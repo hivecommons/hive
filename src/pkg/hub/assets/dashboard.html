@@ -46,6 +46,16 @@
         link.setAttribute('href', '/api/skin.css?surface=hub');
       });
     }
+    /* Experience tier early apply (hub My Hives): read persisted tier and
+       apply body classes before first paint to avoid flash of full layout.
+       Mirrors spoke's approach: localStorage key includes viewer login so
+       multiple accounts in one browser don't leak preferences. The viewer
+       login is learned from the "Viewing as <login>" banner (loadUser payload),
+       but that runs later; here we use a best-effort prefix match. The main
+       script block will re-apply with the correct login once loadUser runs.
+       NOTE: the apply itself lives in the early-apply <script> just after
+       <body> opens — document.body is null while <head> parses, so touching
+       it here threw and the "pre-paint" class never landed. */
   </script>
   <style>
     :root {
@@ -67,6 +77,18 @@
       --hub-header-pad-y: var(--sp-4);
       --hub-header-control-h: var(--sp-9);
       --hub-build-panel-min-w: calc(var(--sp-9) * 7);
+      /* Banner status colors, derived from the ADR-0018 status tokens so a
+         light theme (or a skin) recolors the banners with everything else.
+         These replace the hardcoded rgba() greens/reds/ambers the banner
+         stack used to inline, which only read correctly on the dark page. */
+      --hub-success-bg: color-mix(in srgb, var(--green) 12%, transparent);
+      --hub-success-line: color-mix(in srgb, var(--green) 30%, transparent);
+      --hub-danger-bg: color-mix(in srgb, var(--red) 12%, transparent);
+      --hub-danger-line: color-mix(in srgb, var(--red) 30%, transparent);
+      --hub-warning-bg: color-mix(in srgb, var(--amber) 12%, transparent);
+      --hub-warning-line: color-mix(in srgb, var(--amber) 30%, transparent);
+      --hub-info-bg: color-mix(in srgb, var(--blue) 12%, transparent);
+      --hub-info-line: color-mix(in srgb, var(--blue) 30%, transparent);
     }
     * { margin: var(--sp-0); padding: var(--sp-0); box-sizing: border-box; }
     body { font-family: var(--font-ui);
@@ -237,28 +259,91 @@
       font-weight: 900;
     }
     h1 { letter-spacing: 0; font-size: clamp(2rem, 4vw, 3rem); line-height: .98; margin-bottom: .8rem; }
-    .subtitle { color: var(--muted); font-size: 1.02rem; line-height: 1.7; margin-bottom: var(--sp-9); }
+    .subtitle { color: var(--muted); font-size: var(--fs-lg); line-height: 1.7; margin-bottom: var(--sp-9); }
     .benchmarks-pointer { margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-5); border: 1px solid var(--line); border-radius: var(--r-sm); font-size: var(--fs-sm); color: var(--muted); }
     .benchmarks-pointer a { color: var(--amber); font-weight: 700; }
 
-    /* ── Hub skin card (RFC #22969 S-45) ──
-       Colored through the --hub-dashboard-* aliases so a skin restyles its
-       own switcher along with the page. */
-    .hub-skin-card { position: relative; display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); padding: var(--sp-3) var(--sp-5); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r-sm); font-size: var(--fs-sm); color: var(--hub-dashboard-muted); width: fit-content; background: color-mix(in srgb, var(--hub-dashboard-surface) 55%, transparent); }
+    /* ── Hub settings popover (spoke's single-settings-button pattern) ──
+       One gear button in the navbar opens ONE popover holding everything the
+       spoke's theme menu holds minus Coach: THEME (dark-mode toggle), VIEW
+       AND LOOK (the Beginner / Intermediate / Full segmented control plus its
+       helper line) and a collapsible Skins section with the existing picker
+       and a Gallery link. This replaces the old navbar chips (skin card,
+       Change, Gallery, segmented control) so there is exactly one entry
+       point. Colored through the --hub-dashboard-* aliases so a skin restyles
+       its own switcher along with the page. */
+    .hub-settings { position: relative; display: inline-flex; }
+    .hub-settings-btn { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--hub-header-control-h); padding: var(--sp-2) var(--sp-4); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r); background: var(--surface); color: var(--hub-dashboard-text); font: inherit; font-size: var(--fs-2xs); font-weight: 700; cursor: pointer; }
+    .hub-settings-btn:hover, .hub-settings-btn:focus-visible { border-color: var(--hub-dashboard-accent); color: var(--hub-dashboard-accent); }
+    .hub-settings-btn[aria-expanded="true"] { border-color: var(--hub-dashboard-accent); }
+    /* Right-anchored so the popover grows leftward from the bar's right edge;
+       width clamped to the viewport so a 360px phone never scrolls sideways. */
+    .hub-settings-popover { position: absolute; top: 100%; right: 0; z-index: 70; margin-top: var(--sp-2); padding: var(--sp-4); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r); background: var(--hub-dashboard-surface); box-shadow: var(--shadow-raised); display: flex; flex-direction: column; gap: var(--sp-2); width: min(320px, calc(100vw - var(--sp-8))); max-height: 70vh; overflow-y: auto; }
+    .hub-settings-popover[hidden] { display: none; }
+    .hub-settings-section-label { font-size: var(--fs-2xs); font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: var(--hub-dashboard-muted); }
+    .hub-settings-divider { border: 0; border-top: 1px solid var(--hub-dashboard-line); margin: var(--sp-2) 0; }
+    .hub-settings-item { display: flex; align-items: center; gap: var(--sp-3); width: 100%; background: none; border: 0; border-radius: var(--r-sm); color: var(--hub-dashboard-text); padding: var(--sp-2) var(--sp-3); font: inherit; font-size: var(--fs-sm); cursor: pointer; text-align: left; min-height: 44px; }
+    .hub-settings-item:hover, .hub-settings-item:focus-visible { background: color-mix(in srgb, var(--hub-dashboard-accent) 12%, transparent); }
+    .hub-settings-switch { justify-content: space-between; }
+    .hub-settings-switch-knob { flex: none; width: 34px; height: 18px; border-radius: var(--r-pill); border: 1px solid var(--hub-dashboard-line); background: var(--surface); position: relative; transition: background .15s; }
+    .hub-settings-switch-knob::after { content: ''; position: absolute; top: 1px; left: 1px; width: 14px; height: 14px; border-radius: var(--r-pill); background: var(--hub-dashboard-muted); transition: transform .15s; }
+    .hub-settings-switch[aria-checked="true"] .hub-settings-switch-knob { background: color-mix(in srgb, var(--hub-dashboard-accent) 40%, transparent); border-color: var(--hub-dashboard-accent); }
+    .hub-settings-switch[aria-checked="true"] .hub-settings-switch-knob::after { transform: translateX(15px); background: var(--surface-0); }
+    .hub-settings-caption { margin: var(--sp-1) 0 0; font-size: var(--fs-2xs); color: var(--hub-dashboard-muted); line-height: 1.4; }
+    .xp-tier-segmented { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1); background: var(--surface); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r); padding: var(--sp-1); }
+    .xp-tier-option { min-width: 0; min-height: 44px; padding: var(--sp-2) var(--sp-2); border: 0; background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs); font-weight: 700; border-radius: var(--r-sm); cursor: pointer; transition: all .15s; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hub-skins-caret { margin-left: auto; color: var(--hub-dashboard-muted); transition: transform .15s; }
+    #hub-skin-change[aria-expanded="true"] .hub-skins-caret { transform: rotate(180deg); }
+    .hub-skins-section[hidden] { display: none; }
     .hub-skin-name { color: var(--hub-dashboard-text); font-weight: 700; }
     .hub-skin-dots { display: inline-flex; gap: 3px; align-items: center; }
     .hub-skin-dot { width: 10px; height: 10px; border-radius: var(--r-pill); border: 1px solid var(--hub-dashboard-line); display: inline-block; }
-    .hub-skin-change { background: none; border: 1px solid var(--hub-dashboard-line); color: var(--hub-dashboard-accent); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-4); font-size: var(--fs-xs); font-weight: 700; cursor: pointer; font-family: inherit; }
-    .hub-skin-change:hover, .hub-skin-change:focus-visible { border-color: var(--hub-dashboard-accent); }
-    .hub-skin-gallery { color: var(--hub-dashboard-muted); }
+    .hub-skin-change .hub-skin-dots { margin-left: 0; }
+    .hub-skin-gallery { color: var(--hub-dashboard-muted); font-size: var(--fs-xs); padding: var(--sp-2) var(--sp-3); }
     .hub-skin-gallery:hover, .hub-skin-gallery:focus-visible { color: var(--hub-dashboard-text); }
-    .hub-skin-picker { position: absolute; top: 100%; left: 0; z-index: 60; margin-top: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r); background: var(--hub-dashboard-surface); box-shadow: var(--shadow-raised); display: flex; flex-direction: column; gap: var(--sp-1); max-height: 45vh; overflow-y: auto; min-width: 230px; }
-    .hub-skin-card[hidden], .hub-skin-picker[hidden], .hub-skin-jam[hidden], .hub-skin-week[hidden] { display: none; }
+    .hub-skin-picker { margin-top: var(--sp-1); padding: var(--sp-2); border: 1px solid var(--hub-dashboard-line); border-radius: var(--r-sm); background: var(--surface); display: flex; flex-direction: column; gap: var(--sp-1); max-height: 40vh; overflow-y: auto; }
+    .hub-skin-picker[hidden], .hub-skin-jam[hidden], .hub-skin-week[hidden] { display: none; }
     .hub-skin-option { display: flex; align-items: center; gap: var(--sp-3); background: none; border: 0; border-radius: var(--r-sm); color: var(--hub-dashboard-text); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); font-family: inherit; cursor: pointer; text-align: left; }
     .hub-skin-option:hover, .hub-skin-option:focus-visible { background: color-mix(in srgb, var(--hub-dashboard-accent) 12%, transparent); }
     .hub-skin-option[aria-pressed="true"] { background: color-mix(in srgb, var(--hub-dashboard-accent) 18%, transparent); font-weight: 700; }
     .hub-skin-more { color: var(--hub-dashboard-muted); font-size: var(--fs-xs); padding: var(--sp-2) var(--sp-3); }
     .hub-skin-more:hover, .hub-skin-more:focus-visible { color: var(--hub-dashboard-text); }
+
+    /* ── Beginner cards (hub My Hives, beginner tier) ──
+       The beginner tier replaces the fleet table with one compact card per
+       assigned hive: name, a plain state word and exactly one primary action.
+       Written for someone who has never seen a hive - no hashes, versions,
+       token counts or operator vocabulary. */
+    .hub-beginner-cards { display: grid; gap: var(--sp-5); margin-bottom: var(--sp-8); }
+    .hub-beginner-card { border: 1px solid var(--hub-dashboard-line); border-radius: var(--r-lg); background: var(--hub-dashboard-surface); padding: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-4); max-width: 560px; }
+    .hub-beginner-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-4); flex-wrap: wrap; }
+    .hub-beginner-name { font-size: var(--fs-lg); font-weight: 800; color: var(--hub-dashboard-text); word-break: break-word; }
+    .hub-beginner-state { font-size: var(--fs-sm); font-weight: 700; white-space: nowrap; }
+    .hub-beginner-state--ready { color: var(--green); }
+    .hub-beginner-state--attention { color: var(--amber); }
+    .hub-beginner-fix { font-size: var(--fs-sm); color: var(--hub-dashboard-accent); }
+    .hub-beginner-open { align-self: flex-start; }
+    .hub-beginner-quiet { margin-top: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); }
+
+    /* ── Light mode (settings popover dark-mode toggle) ──
+       tokens.css carries the light palette under body.light-mode; this page
+       adds a handful of hardcoded darks of its own (the body gradient and the
+       frosted header) that the token flip cannot reach, so they are
+       overridden here as page-scoped aliases, mirroring how :root carries
+       the dark ones. Everything else follows the tokens. */
+    body.light-mode {
+      --hub-light-glow-a: #80bfff2e;
+      --hub-light-glow-b: #f4c75f29;
+      --hub-light-page-top: #f7f8fa;
+      --hub-light-page-bottom: #eef1f5;
+      --hub-light-header-bg: #f7f8fad9;
+      --hub-light-header-line: #11242e14;
+      background:
+        radial-gradient(circle at 18% 8%, var(--hub-light-glow-a), transparent 24rem),
+        radial-gradient(circle at 86% 4%, var(--hub-light-glow-b), transparent 20rem),
+        linear-gradient(180deg, var(--hub-light-page-top) 0%, var(--bg) 48%, var(--hub-light-page-bottom) 100%);
+    }
+    body.light-mode .site-header { background: var(--hub-light-header-bg); border-bottom-color: var(--hub-light-header-line); }
 
     /* ── Skin Jam banner and Skin of the Week (RFC #22969 S-50) ──
        Spotlight surfaces over the marketplace catalogue, both filled by
@@ -277,6 +362,25 @@
     .hub-skin-week-meta { color: var(--hub-dashboard-muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
     .hub-skin-week-link { color: var(--hub-dashboard-accent); font-weight: 700; white-space: nowrap; }
     .hub-skin-week-link:hover, .hub-skin-week-link:focus-visible { color: var(--hub-dashboard-text); }
+
+    /* ── Experience tier control (hub My Hives) ──
+       Mirrors spoke's xp-tier-option styles. The control lives in the header;
+       gated blocks use .xp-tier-hidden (toggled by hubExperienceApplyTier). */
+    .xp-tier-option:hover:not(.xp-tier-option--selected) { background: color-mix(in srgb, var(--hub-dashboard-accent) 12%, transparent); color: var(--hub-dashboard-text); }
+    .xp-tier-option:focus-visible { outline: 2px solid var(--hub-dashboard-accent); outline-offset: 2px; }
+    .xp-tier-option--selected { background: var(--hub-dashboard-accent); color: var(--surface-0); }
+    .xp-tier-hidden { display: none !important; }
+    /* Body classes for CSS fallbacks when JS hasn't run yet. The first three
+       rules hide operator detail below the viewer's tier; the last two hide
+       beginner-only scaffolding (the plain-words intro, the card list, the
+       quiet welcome line) above it, so data-ux-tier="beginner" reads as
+       "beginner only" the way "intermediate"/"advanced" read as "that tier
+       and up". */
+    body.xp-tier-beginner [data-ux-tier="intermediate"],
+    body.xp-tier-beginner [data-ux-tier="advanced"],
+    body.xp-tier-intermediate [data-ux-tier="advanced"],
+    body.xp-tier-intermediate [data-ux-tier="beginner"],
+    body.xp-tier-advanced [data-ux-tier="beginner"] { display: none !important; }
 
     /* ── Hub getting-started gate (hub half of the spoke gate, #23061) ──
        While the viewer's only hive is still being set up, the gate owns the
@@ -302,13 +406,13 @@
     /* Status filter chips above the My Hives table. --chip-color is set inline
        per chip so one rule serves every state colour. */
     #hive-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-5); flex-wrap: wrap; margin-bottom: 14px; }
-    #hive-drift-summary { margin-bottom: var(--sp-5); padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: rgba(248,81,73,0.04); }
+    #hive-drift-summary { margin-bottom: var(--sp-5); padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--red) 4%, transparent); }
     .filter-chips { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap; }
-    .filter-chip { display: inline-flex; align-items: center; gap: var(--sp-3); padding: 5px 12px; background: var(--surface); color: var(--muted); border: 1px solid var(--border); border-radius: var(--r-pill); font-size: 0.72rem; font-weight: 600; cursor: pointer; font-family: inherit; transition: all .15s; }
+    .filter-chip { display: inline-flex; align-items: center; gap: var(--sp-3); padding: 5px 12px; background: var(--surface); color: var(--muted); border: 1px solid var(--border); border-radius: var(--r-pill); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; font-family: inherit; transition: all .15s; }
     .filter-chip:hover { border-color: var(--chip-color, var(--muted)); color: var(--text); }
-    .filter-chip.on { color: var(--chip-color); border-color: var(--chip-color); background: rgba(255,255,255,0.06); }
+    .filter-chip.on { color: var(--chip-color); border-color: var(--chip-color); background: color-mix(in srgb, var(--text) 6%, transparent); }
     .filter-chip-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
-    .filter-chip-count { font-size: 0.65rem; opacity: 0.75; font-variant-numeric: tabular-nums; }
+    .filter-chip-count { font-size: var(--fs-xs); opacity: 0.75; font-variant-numeric: tabular-nums; }
     .filter-chip-clear { color: var(--muted); }
     /* Active-selection chips beside the "N filters active" summary. flex:1
        keeps them hugging the summary with Clear still pinned to the right. */
@@ -316,7 +420,7 @@
     .filter-chip-active { color: var(--text); border-color: var(--hub-dashboard-accent, var(--muted)); cursor: pointer; }
     .filter-chip-active:hover { color: var(--red); border-color: var(--red); }
     .filter-chip-x { font-size: var(--fs-sm); line-height: 1; opacity: 0.75; }
-    .filter-summary { font-size: 0.72rem; color: var(--muted); white-space: nowrap; }
+    .filter-summary { font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
 
     /* ── Attention needed (fleet alerts) ── */
     /* The panel inverts the default reading of My Hives: instead of scanning 40+
@@ -333,20 +437,27 @@
     #fleet-summary-tiles { margin-bottom: var(--sp-5); }
     .fleet-tiles { display: flex; gap: var(--sp-4); flex-wrap: wrap; }
     .fleet-tile { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 8px 14px; min-width: 84px; text-align: center; }
-    .fleet-tile-n { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .fleet-tile-n { font-size: var(--fs-lg); font-weight: 700; font-variant-numeric: tabular-nums; }
     .fleet-tile-label { font-size: var(--fs-2xs); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
-    .fleet-tile.warn { border-color: rgba(245,158,11,0.4); }
-    .fleet-tile.bad { border-color: rgba(248,81,73,0.45); }
+    .fleet-tile.warn { border-color: var(--hub-warning-line); }
+    .fleet-tile.bad { border-color: var(--hub-danger-line); }
     .alert-panel { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: var(--sp-5) var(--sp-6); }
-    .alert-panel.has-critical { border-color: rgba(248,81,73,0.45); background: rgba(248,81,73,0.06); }
-    .alert-panel.has-warning { border-color: rgba(245,158,11,0.4); background: rgba(245,158,11,0.05); }
-    .alert-panel-clean { display: flex; align-items: center; gap: var(--sp-4); font-size: 0.78rem; color: var(--muted); }
+    .alert-panel.has-critical { border-color: var(--hub-danger-line); background: color-mix(in srgb, var(--red) 6%, transparent); }
+    .alert-panel.has-warning { border-color: var(--hub-warning-line); background: color-mix(in srgb, var(--amber) 5%, transparent); }
+    .alert-panel-clean { display: flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-sm); color: var(--muted); }
+    .alert-panel-summary { cursor: pointer; justify-content: space-between; }
+    .alert-ok { color: var(--green); }
+    .alert-expand-icon { transition: transform .2s; color: var(--muted); }
+    .alert-panel-detail { display: none; margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--border); }
+    .access-note { border-radius: var(--r); padding: var(--sp-5) var(--sp-6); margin-bottom: var(--sp-4); display: flex; align-items: center; gap: 10px; }
+    .access-note--warning { background: var(--hub-warning-bg); border: 1px solid var(--hub-warning-line); }
+    .access-note--success { background: var(--hub-success-bg); border: 1px solid var(--hub-success-line); }
     .alert-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-5); flex-wrap: wrap; }
-    .alert-panel-title { display: flex; align-items: center; gap: var(--sp-4); font-size: 0.85rem; font-weight: 700; color: var(--text); }
-    .alert-sev-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 700; background: rgba(255,255,255,0.05); color: var(--alert-color); border: 1px solid var(--alert-color); font-variant-numeric: tabular-nums; }
+    .alert-panel-title { display: flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-base); font-weight: 700; color: var(--text); }
+    .alert-sev-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 700; background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--alert-color); border: 1px solid var(--alert-color); font-variant-numeric: tabular-nums; }
     .alert-type-chips { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap; margin-top: 10px; }
     .alert-rows { margin-top: 10px; display: flex; flex-direction: column; gap: var(--sp-3); }
-    .alert-row { display: flex; align-items: baseline; gap: var(--sp-4); flex-wrap: wrap; font-size: 0.74rem; padding: 5px 8px; border-radius: var(--r); background: rgba(255,255,255,0.03); }
+    .alert-row { display: flex; align-items: baseline; gap: var(--sp-4); flex-wrap: wrap; font-size: var(--fs-sm); padding: 5px 8px; border-radius: var(--r); background: color-mix(in srgb, var(--text) 3%, transparent); }
     .alert-row.acked { opacity: 0.55; }
     /* An alert row is a real button: clicking it jumps to that hive's row in the
        table below. Styled to look clickable (pointer, hover lift, focus ring)
@@ -368,9 +479,9 @@
     .alert-row-reason { color: var(--muted); }
     .alert-row-age { color: var(--muted); font-size: var(--fs-xs); margin-left: auto; white-space: nowrap; }
     .release-tracking-off { font-size: var(--fs-xs); color: var(--muted); }
-    .alert-ack-btn { background: none; border: 1px solid var(--border); color: var(--muted); border-radius: 5px; padding: 1px 8px; font-size: 0.66rem; font-family: inherit; cursor: pointer; }
+    .alert-ack-btn { background: none; border: 1px solid var(--border); color: var(--muted); border-radius: 5px; padding: 1px 8px; font-size: var(--fs-xs); font-family: inherit; cursor: pointer; }
     .alert-ack-btn:hover { color: var(--text); border-color: var(--muted); }
-    .alert-panel-more { margin-top: var(--sp-4); font-size: 0.7rem; color: var(--muted); background: none; border: none; font-family: inherit; cursor: pointer; text-decoration: underline; padding: var(--sp-0); }
+    .alert-panel-more { margin-top: var(--sp-4); font-size: var(--fs-xs); color: var(--muted); background: none; border: none; font-family: inherit; cursor: pointer; text-decoration: underline; padding: var(--sp-0); }
     .cluster-health-message { margin: var(--sp-4) var(--sp-0); padding: 6px 10px; border-radius: var(--r); font-size: var(--fs-sm); }
     .cluster-health-message.error { color: var(--red); background: var(--surface); border: 1px solid var(--red); }
     .cluster-health-message.info { color: var(--muted); background: var(--surface); border: 1px solid var(--border); }
@@ -401,7 +512,7 @@
        panels (.hive-access-pop / healthBadge's custom panel, z-index 60), so a
        row's panel always draws above the tray rather than behind it. */
     #hive-search-row { display: flex; align-items: center; gap: 10px; margin-bottom: var(--sp-5); }
-    #hive-search { flex: 1; min-width: 0; padding: 8px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); color: var(--text); font-size: 0.85rem; font-family: inherit; }
+    #hive-search { flex: 1; min-width: 0; padding: 8px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); color: var(--text); font-size: var(--fs-base); font-family: inherit; }
     #hive-search:focus { outline: none; border-color: var(--hub-dashboard-accent); }
     #hive-search-clear { flex: none; }
     /* "Does this build contain PR #N?" (#18915). Tokens only. */
@@ -429,7 +540,7 @@
     /* Always-visible collapsed affordance. .has-active turns it accent-coloured
        and reveals the badge, so a filtered list always has a visible cause even
        with the tray shut. */
-    .facet-rail-tab { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); width: var(--facet-rail-w); padding: var(--sp-4) var(--sp-0); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; color: var(--muted); font: inherit; font-size: 0.8rem; cursor: pointer; }
+    .facet-rail-tab { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); width: var(--facet-rail-w); padding: var(--sp-4) var(--sp-0); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; color: var(--muted); font: inherit; font-size: var(--fs-base); cursor: pointer; }
     .facet-rail-tab:hover, .facet-rail-tab:focus-visible { color: var(--text); border-color: var(--muted); }
     .facet-rail-tab.has-active { border-color: var(--hub-dashboard-accent); color: var(--hub-dashboard-accent); }
     .facet-rail-word { writing-mode: vertical-rl; letter-spacing: 0.08em; font-size: var(--fs-2xs); text-transform: uppercase; }
@@ -439,18 +550,18 @@
        every control inside it out of the tab order. */
     .facet-tray { display: none; position: absolute; top: 0; left: 0; z-index: 40; width: var(--facet-tray-w); max-height: 70vh; overflow-y: auto; padding: 10px; background: var(--bg-soft, var(--surface)); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,0.5); }
     .facet-shell.facet-open .facet-tray { display: block; }
-    .facet-tray-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-4); color: var(--muted); font-size: 0.66rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
-    .facet-tray-close { background: none; border: none; color: var(--muted); font: inherit; font-size: 0.9rem; line-height: 1; cursor: pointer; padding: var(--sp-1) var(--sp-2); }
+    .facet-tray-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-4); color: var(--muted); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+    .facet-tray-close { background: none; border: none; color: var(--muted); font: inherit; font-size: var(--fs-md); line-height: 1; cursor: pointer; padding: var(--sp-1) var(--sp-2); }
     .facet-tray-close:hover { color: var(--text); }
     .facet-group { margin-bottom: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow: hidden; }
-    .facet-group-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); width: 100%; padding: 8px 10px; background: none; border: none; color: var(--muted); font: inherit; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; cursor: pointer; text-align: left; }
+    .facet-group-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); width: 100%; padding: 8px 10px; background: none; border: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; cursor: pointer; text-align: left; }
     .facet-group-head:hover { color: var(--text); }
     .facet-values { padding: var(--sp-1) var(--sp-3) var(--sp-4); }
-    .facet-value { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); width: 100%; padding: var(--sp-2) var(--sp-3); background: none; border: none; border-radius: var(--r-sm); color: var(--muted); font: inherit; font-size: 0.74rem; cursor: pointer; text-align: left; }
+    .facet-value { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); width: 100%; padding: var(--sp-2) var(--sp-3); background: none; border: none; border-radius: var(--r-sm); color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; text-align: left; }
     .facet-value:hover { background: rgba(255,255,255,0.05); color: var(--text); }
     .facet-value.on { color: var(--hub-dashboard-accent); font-weight: 700; background: color-mix(in srgb,var(--hub-dashboard-accent) 8%,transparent); }
     .facet-value-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .facet-value-count { flex: none; font-size: 0.65rem; opacity: 0.75; font-variant-numeric: tabular-nums; }
+    .facet-value-count { flex: none; font-size: var(--fs-xs); opacity: 0.75; font-variant-numeric: tabular-nums; }
     /* Section headers double as expand/collapse buttons for the admin
        assigned/unassigned groups. */
     .hive-section-head td { cursor: pointer; user-select: none; }
@@ -461,19 +572,20 @@
     .view-ctls { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap; }
     .view-ctl { display: inline-flex; align-items: center; gap: var(--sp-3); }
     .view-ctl-label { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600; }
-    .view-select { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r); padding: var(--sp-2) var(--sp-4); font-size: 0.72rem; font-family: inherit; cursor: pointer; max-width: 220px; }
-    .view-btn { background: var(--surface); color: var(--muted); border: 1px solid var(--border); border-radius: var(--r); padding: 4px 10px; font-size: 0.7rem; font-weight: 600; font-family: inherit; cursor: pointer; transition: all .15s; }
+    .view-select { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r); padding: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); font-family: inherit; cursor: pointer; max-width: 220px; }
+    .view-btn { background: var(--surface); color: var(--muted); border: 1px solid var(--border); border-radius: var(--r); padding: 4px 10px; font-size: var(--fs-xs); font-weight: 600; font-family: inherit; cursor: pointer; transition: all .15s; }
     .view-btn:hover:not(:disabled) { color: var(--text); border-color: var(--muted); }
     .view-btn:disabled { opacity: 0.4; cursor: not-allowed; }
     /* Group header rows nest one step in from the Assigned/Unassigned headers,
        so the outer section split stays legible as the outer structure. */
     .hive-group-head td { cursor: pointer; }
     .hive-group-head:hover td { color: var(--text) !important; }
-    .hive-group-caret { display: inline-block; width: 12px; font-size: 0.7rem; }
+    .hive-group-caret { display: inline-block; width: 12px; font-size: var(--fs-xs); }
     .table-wrap { overflow: visible; margin: 0 auto; position: relative; }
     .hive-menu-cell:hover .hive-menu-dropdown,
     .hive-menu-cell:focus-within .hive-menu-dropdown { display: block !important; }
     .hive-menu-item { display: block; padding: var(--sp-3) var(--sp-5); color: var(--text); text-decoration: none; font-size: var(--fs-sm); cursor: pointer; }
+    .hive-menu-sep { border-top: 1px solid var(--hub-dashboard-line); margin: var(--sp-2) var(--sp-0); }
     .hive-menu-dropdown a:hover, .hive-menu-dropdown div[onclick]:hover { background: color-mix(in srgb,var(--hub-dashboard-accent) 8%,transparent); border-radius: var(--r-sm); }
     .table-wrap::-webkit-scrollbar { height: 10px; display: block; }
     .table-wrap::-webkit-scrollbar-track { background: var(--bg-soft); border-radius: var(--r-sm); }
@@ -533,7 +645,7 @@
     .access-add-controls { display:flex;flex-wrap:wrap;gap:var(--sp-4);align-items:center; }
     .access-typeahead { position: relative; flex: 1 1 340px; min-width: 260px; }
     .access-add-panel .access-typeahead { flex:1 1 auto;min-height:0;display:flex;flex-direction:column;width:100%; }
-    .access-typeahead-input { width: 100%; box-sizing: border-box; padding: var(--sp-4) calc(var(--sp-9) + var(--sp-2)) var(--sp-4) var(--sp-5); background: var(--bg); border: 1px solid var(--border); border-radius: var(--r); color: var(--text); font-size: 0.85rem; }
+    .access-typeahead-input { width: 100%; box-sizing: border-box; padding: var(--sp-4) calc(var(--sp-9) + var(--sp-2)) var(--sp-4) var(--sp-5); background: var(--bg); border: 1px solid var(--border); border-radius: var(--r); color: var(--text); font-size: var(--fs-base); }
     .access-typeahead-input[aria-expanded="true"] { border-color: var(--hub-dashboard-accent); }
     .access-typeahead-toggle { position: absolute; top: 1px; right: 1px; width: 36px; height: 36px; border: 0; border-left: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; }
     .access-typeahead-toggle:hover { color: var(--text); background: color-mix(in srgb, var(--hub-dashboard-accent) 8%, transparent); }
@@ -602,7 +714,7 @@
       z-index: 60; width: 240px; padding: 10px 12px; text-align: left;
       background: var(--bg-soft); border: 1px solid var(--line); border-radius: 8px;
       box-shadow: 0 8px 24px rgba(0,0,0,0.45); cursor: default; white-space: normal;
-      font-size: 0.72rem; line-height: 1.4; color: var(--text);
+      font-size: var(--fs-sm); line-height: 1.4; color: var(--text);
     }
     .quadrant-cell:hover .quadrant-hover, .quadrant-cell:focus-within .quadrant-hover { display: block; }
     /* Per-axis explainers: the ⓘ beside each axis label opens one popover
@@ -639,7 +751,7 @@
     .hive-org { font-size: var(--fs-sm); color: var(--muted); }
 
     /* ── Badges ── */
-    .role-badge { display: inline-block; padding: 2px 10px; border-radius: var(--r-pill); font-size: 0.7rem; font-weight: 600; }
+    .role-badge { display: inline-block; padding: 2px 10px; border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 600; }
     .role-owner { background: rgba(244,199,95,0.15); color: var(--amber); border: 1px solid rgba(244,199,95,0.3); }
     .role-read { background: rgba(128,191,255,0.15); color: var(--blue); border: 1px solid rgba(128,191,255,0.3); }
     .role-read-write { background: rgba(116,223,154,0.15); color: var(--green); border: 1px solid rgba(116,223,154,0.3); }
@@ -655,7 +767,7 @@
       background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
       background-repeat: no-repeat; background-position: right 7px center; }
     .role-select option { color: initial; background: #fff; }
-    .acmm-badge { display: inline-block; padding: var(--sp-2) var(--sp-5); border-radius: var(--r-pill); font-size: 0.7rem; font-weight: 700; white-space: nowrap; cursor: help; }
+    .acmm-badge { display: inline-block; padding: var(--sp-2) var(--sp-5); border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 700; white-space: nowrap; cursor: help; }
     .acmm-1 { background: rgba(128,191,255,0.15); color: #80bfff; border: 1px solid rgba(128,191,255,0.3); }
     .acmm-2 { background: rgba(116,223,154,0.15); color: #74df9a; border: 1px solid rgba(116,223,154,0.3); }
     /* L3 gets its own teal so it is distinct from L2's green (they were both #74df9a). */
@@ -668,7 +780,7 @@
        Severity drives the color so a stalled hive is scannable at a glance:
        green = nothing outstanding, blue = a gentle nudge, amber = overdue,
        red = a de-provision warning has been sent. */
-    .journey-badge { display: inline-block; padding: 3px 9px; border-radius: var(--r-pill); font-size: 0.65rem; font-weight: 700; white-space: nowrap; cursor: help; }
+    .journey-badge { display: inline-block; padding: 3px 9px; border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 700; white-space: nowrap; cursor: help; }
     .journey-none { background: rgba(116,223,154,0.12); color: #74df9a; border: 1px solid rgba(116,223,154,0.28); }
     .journey-gentle { background: rgba(128,191,255,0.15); color: #80bfff; border: 1px solid rgba(128,191,255,0.3); }
     .journey-firm { background: rgba(244,199,95,0.15); color: #f4c75f; border: 1px solid rgba(244,199,95,0.3); }
@@ -843,7 +955,7 @@
     .hive-confirm-error { min-height: 1.2em; color: var(--red); font-size: 0.78rem; margin: calc(-1 * var(--sp-4)) var(--sp-0) var(--sp-4); }
     .hive-confirm-btns { display: flex; gap: var(--sp-4); justify-content: flex-end; }
     .empty-state { text-align: center; padding: 48px; color: var(--muted); }
-    .dash-link { color: var(--blue); font-size: 0.8rem; }
+    .dash-link { color: var(--blue); font-size: var(--fs-base); }
     /* Access hover panel on the My Hives status dot. Guarded by hover:hover so
        touch devices don't latch it open with no way to dismiss — the row's own
        Manage Access dialog is the path there. */
@@ -861,7 +973,7 @@
        clickable says so. */
     .hover-view-timeline { cursor: pointer; }
     .hover-view-timeline:hover { color: #79c0ff !important; }
-    .repo-link { color: var(--blue); font-size: 0.8rem; }
+    .repo-link { color: var(--blue); font-size: var(--fs-base); }
     .hive-name-link { color: #58a6ff; font-weight: 700; text-decoration: none; }
     .hive-name-link:hover { color: #79c0ff; text-decoration: underline; }
     /* "Open hive ↗" affordance on the hive-name link. A new owner reads the
@@ -931,18 +1043,25 @@
       .brand { font-size: 0.95rem; }
       h1 { font-size: var(--fs-2xl); }
       .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-      .hive-table { font-size: 0.72rem; min-width: 600px; }
+      .hive-table { font-size: var(--fs-sm); min-width: 600px; }
       .hive-table td, .hive-table th { padding: var(--sp-4) var(--sp-3); }
       .hive-modal { width: 95vw; max-height: 90vh; padding: var(--sp-7); }
       .empty-state { padding: var(--sp-8); }
       .hive-confirm-btns { flex-direction: column; }
       .hive-confirm-btns button { width: 100%; }
+      /* The settings gear drops its word on a narrow phone (the gear glyph
+         carries the meaning), and the chip group (settings + version +
+         Logout) wraps inside the group rather than pushing the page past
+         the viewport. The popover itself is width-clamped to
+         calc(100vw - padding) so it never overflows a 360px phone. */
+      .hub-settings-btn span:last-child { display: none; }
+      .header-right { flex-wrap: wrap; justify-content: flex-end; row-gap: var(--sp-2); }
     }
     @media (max-width: 400px) {
       .content { padding: var(--sp-6) var(--sp-4) var(--sp-8); }
       .site-header nav { gap: var(--sp-4); font-size: 0.7rem; }
       .hive-modal { padding: 14px; }
-      h1 { font-size: 1.2rem; }
+      h1 { font-size: var(--fs-xl); }
     }
     .admin-collapsible-section { margin-top: 48px; }
     .admin-collapsible-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-6); }
@@ -1010,6 +1129,48 @@
   </style>
 </head>
 <body>
+  <!-- Early apply, before first paint: experience tier + theme mode. This
+       script sits immediately after <body> opens because document.body is
+       NULL while <head> parses — the previous copy lived in <head>, touched
+       document.body there, threw, and the pre-paint class never landed. -->
+  <script>
+    /* Experience tier early apply (hub My Hives): read persisted tier and
+       apply body classes before first paint to avoid flash of full layout.
+       Mirrors spoke's approach: localStorage key includes viewer login so
+       multiple accounts in one browser don't leak preferences. The viewer
+       login is learned from the "Viewing as <login>" banner (loadUser payload),
+       but that runs later; here we use a best-effort prefix match. The main
+       script block will re-apply with the correct login once loadUser runs. */
+    (function () {
+      var HUB_EXPERIENCE_TIER_RANK = { beginner: 0, intermediate: 1, advanced: 2 };
+      var HUB_EXPERIENCE_TIERS = ['beginner', 'intermediate', 'advanced'];
+      var HUB_EXPERIENCE_DEFAULT_TIER = 'beginner';
+      var HUB_EXPERIENCE_STORAGE_PREFIX = 'hive.hub.experience.tier.';
+      try {
+        var keys = Object.keys(localStorage);
+        var tier = HUB_EXPERIENCE_DEFAULT_TIER;
+        for (var i = 0; i < keys.length; i++) {
+          if (keys[i].indexOf(HUB_EXPERIENCE_STORAGE_PREFIX) === 0) {
+            var v = localStorage.getItem(keys[i]);
+            if (v && HUB_EXPERIENCE_TIER_RANK.hasOwnProperty(v)) { tier = v; break; }
+          }
+        }
+        document.body.classList.add('xp-tier-' + tier);
+      } catch (e) { document.body.classList.add('xp-tier-' + HUB_EXPERIENCE_DEFAULT_TIER); }
+    })();
+    /* Theme mode early apply: the settings popover's dark-mode toggle
+       persists at hive.hub.theme.mode; applying the body class here, before
+       first paint, avoids a flash of the dark page when light was chosen.
+       tokens.css carries the light palette under body.light-mode; the few
+       hardcoded darks this page adds are overridden in its own style block. */
+    (function () {
+      try {
+        if (localStorage.getItem('hive.hub.theme.mode') === 'light') {
+          document.body.classList.add('light-mode');
+        }
+      } catch (e) {}
+    })();
+  </script>
   <!-- Admin "View as user" banner. Hidden until loadUser() detects an active
        impersonation session, then fixed to the very top of every hub page so it
        is unmissable. The Exit button POSTs the exit endpoint and reloads. -->
@@ -1041,6 +1202,70 @@
       <!-- Ask AI help opener (#19181): stays empty unless the hub serves the
            panel script below, which it does only when Ask is on. -->
       <span id="hive-ask-slot"></span>
+      <!-- Hub settings popover (RFC #22969 S-45 follow-up): ONE control in
+           the navbar, mirroring the spoke's single theme-menu button (minus
+           its Coach entry, which the hub does not have). Opens a popover
+           holding, in order: THEME with a dark-mode toggle; VIEW AND LOOK
+           with the segmented Beginner / Intermediate / Full control plus its
+           helper line; and a collapsible "Skins - <current>" section with the
+           existing one-click picker and a Gallery link. Replaces the old
+           navbar chips (skin card, Change, Gallery, standalone segmented
+           control) so there is exactly one entry point. Keyboard: Enter/Space
+           opens, Escape closes and returns focus to the button, click-outside
+           closes. The skins section stays hidden when the skin engine does
+           not answer; theme and view level always work. -->
+      <div id="hub-settings" class="hub-settings">
+        <button type="button" id="hub-settings-btn" class="hub-settings-btn"
+                aria-haspopup="dialog" aria-expanded="false" aria-controls="hub-settings-popover"
+                title="Theme, view level and skins">
+          <span aria-hidden="true">&#9881;</span><span>Settings</span>
+        </button>
+        <div id="hub-settings-popover" class="hub-settings-popover" role="dialog" aria-label="Settings" hidden>
+          <div class="hub-settings-section-label" id="hub-settings-theme-label">Theme</div>
+          <button type="button" id="hub-theme-mode" class="hub-settings-item hub-settings-switch" role="switch" aria-checked="false" aria-labelledby="hub-settings-theme-label">
+            <span id="hub-theme-mode-label">Dark mode</span>
+            <span class="hub-settings-switch-knob" aria-hidden="true"></span>
+          </button>
+          <div class="hub-settings-divider"></div>
+          <div class="hub-settings-section-label">View and look</div>
+          <!-- Experience tier control (hub My Hives): segmented three-button
+               group for Beginner / Intermediate / Full. Mirrors spoke's
+               oc-xp-tier. role="group" with aria-label, each button
+               aria-pressed, keyboard reachable (arrows / Home / End), min
+               44x44 CSS px on touch. Persists in localStorage per viewer. -->
+          <div id="hub-experience-tier" class="xp-tier-segmented" role="group" aria-label="Experience level" aria-describedby="hub-xp-tier-caption">
+            <button type="button" data-xp-tier-option="beginner"
+                    class="xp-tier-option"
+                    aria-pressed="false" tabindex="-1"
+                    title="Beginner — the simplest view, for someone new to Hive">Beginner</button>
+            <button type="button" data-xp-tier-option="intermediate"
+                    class="xp-tier-option"
+                    aria-pressed="false" tabindex="-1"
+                    title="Intermediate — more detail, still approachable">Intermediate</button>
+            <button type="button" data-xp-tier-option="advanced"
+                    class="xp-tier-option"
+                    aria-pressed="false" tabindex="-1"
+                    title="Full — complete view with all details">Full</button>
+          </div>
+          <p class="hub-settings-caption" id="hub-xp-tier-caption">View level changes what you see, never what you may do.</p>
+          <div class="hub-settings-divider"></div>
+          <div id="hub-skins-section" class="hub-skins-section" hidden>
+            <button type="button" class="hub-settings-item hub-skin-change" id="hub-skin-change" aria-expanded="false" aria-controls="hub-skin-picker">
+              <span class="hub-skin-dots" id="hub-skin-dots" aria-hidden="true"></span>
+              <span>Skins - <span class="hub-skin-name" id="hub-skin-name">Default</span></span>
+              <span class="hub-skins-caret" aria-hidden="true">&#9662;</span>
+            </button>
+            <div id="hub-skin-picker" class="hub-skin-picker" hidden>
+              <button type="button" class="hub-skin-option" data-hub-skin="">
+                <span class="hub-skin-dots" aria-hidden="true"></span>
+                <span>Default (safe mode)</span>
+              </button>
+              <a class="hub-skin-more" href="/skins" target="_blank" rel="noopener">More skins in the gallery ↗</a>
+            </div>
+            <a class="hub-skin-gallery" href="/skins" target="_blank" rel="noopener" title="Browse the skin marketplace">Gallery ↗</a>
+          </div>
+        </div>
+      </div>
       <div id="hub-version"></div>
       <a href="#" class="header-link" onclick="fetch('/api/auth/logout',{method:'POST'}).then(function(){location.href='/'});return false;">Logout</a>
     </div>
@@ -1071,37 +1296,26 @@
       <div>
         <p class="section-label">Dashboard</p>
         <h1>My Hives</h1>
-        <p class="subtitle">Hive instances you own or have access to</p>
+        <!-- Experience-gated: the operator subtitle assumes the word "hive"
+             already landed. Beginner instead gets the plain-words intro below
+             (data-ux-tier="beginner" = beginner only). -->
+        <p class="subtitle" data-experience-control="page-subtitle" data-ux-tier="intermediate">Hive instances you own or have access to</p>
+        <p class="subtitle" data-experience-control="beginner-intro" data-ux-tier="beginner">A hive is an AI team that works on your open-source project: it picks up issues, writes code, and opens pull requests for you to review. These are the hives you can open.</p>
         <p id="profile-share-link" hidden><a href="/profile-share">Profile sharing</a></p>
         <!-- GitHub login link (#19992, UI #20467): shown only to a non-GitHub
              sign-in on a hub with GitHub OAuth configured. loadGitHubLink()
              fills it from GET /api/auth/github-link. -->
         <div id="github-link-panel" class="github-link-panel" hidden></div>
-        <p style="margin-top:var(--sp-4);padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--hub-dashboard-accent) 8%,transparent);font-size:0.85rem">👋 New to Hive? Read the <a href="https://docs.hivecommons.dev/docs/hive/getting-started" target="_blank" rel="noopener" style="color:var(--amber);font-weight:700">Getting Started Guide</a> before diving in.</p>
-        <p id="benchmarks-pointer" class="benchmarks-pointer">📊 See how models perform across the fleet &mdash; merge rate, CI first-try and estimated cost per PR, from real hive output. <a href="https://hivecommons.dev/benchmarks/" target="_blank" rel="noopener">Open the benchmarks ↗</a></p>
-        <!-- Hub skin card (RFC #22969 S-45): the look this dashboard wears,
-             swappable in one click. The built-ins come from the public
-             /api/skins; the Gallery link opens the marketplace storefront
-             (the hub's /skins redirects there too). The card stays hidden
-             when the skin engine does not answer, so a hub build without
-             skins keeps today's page exactly. -->
-        <div id="hub-skin-card" class="hub-skin-card" hidden>
-          <span class="hub-skin-dots" id="hub-skin-dots" aria-hidden="true"></span>
-          <span class="hub-skin-name" id="hub-skin-name">Skin</span>
-          <button type="button" class="hub-skin-change" id="hub-skin-change" aria-expanded="false" aria-controls="hub-skin-picker">Change</button>
-          <a class="hub-skin-gallery" href="/skins" target="_blank" rel="noopener" title="Browse the skin marketplace">Gallery ↗</a>
-          <div id="hub-skin-picker" class="hub-skin-picker" hidden>
-            <button type="button" class="hub-skin-option" data-hub-skin="">
-              <span class="hub-skin-dots" aria-hidden="true"></span>
-              <span>Default (safe mode)</span>
-            </button>
-            <a class="hub-skin-more" href="/skins" target="_blank" rel="noopener">More skins in the gallery ↗</a>
-          </div>
-        </div>
+        <!-- Experience-gated welcome banners: beginner folds both rows into
+             ONE quiet line (below); intermediate and Full keep the two
+             banners they have today. -->
+        <p data-experience-control="welcome-banners" data-ux-tier="intermediate" style="margin-top:var(--sp-4);padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--hub-dashboard-accent) 8%,transparent);font-size:var(--fs-base)">👋 New to Hive? Read the <a href="https://docs.hivecommons.dev/docs/hive/getting-started" target="_blank" rel="noopener" style="color:var(--amber);font-weight:700">Getting Started Guide</a> before diving in.</p>
+        <p id="benchmarks-pointer" data-experience-control="welcome-banners" data-ux-tier="intermediate" class="benchmarks-pointer">📊 See how models perform across the fleet &mdash; merge rate, CI first-try and estimated cost per PR, from real hive output. <a href="https://hivecommons.dev/benchmarks/" target="_blank" rel="noopener">Open the benchmarks ↗</a></p>
+        <p data-experience-control="welcome-line" data-ux-tier="beginner" class="hub-beginner-quiet">New to Hive? Read the <a href="https://docs.hivecommons.dev/docs/hive/getting-started" target="_blank" rel="noopener">Getting Started Guide</a>, or see <a href="https://hivecommons.dev/benchmarks/" target="_blank" rel="noopener">how models perform</a> on real work.</p>
         <!-- Skin Jam banner (RFC #22969 S-50): the two-week launch jam,
              admin-set on the hub (skin-jam.json in the catalogue root) and
              shown only while its window is open. Presentation only. -->
-        <div id="hub-skin-jam" class="hub-skin-jam" hidden>
+        <div id="hub-skin-jam" class="hub-skin-jam" data-experience-control="skin-spotlight" data-ux-tier="intermediate" hidden>
           <span class="hub-skin-jam-title" id="hub-skin-jam-title">Skin Jam</span>
           <span class="hub-skin-jam-text" id="hub-skin-jam-text"></span>
           <a class="hub-skin-jam-link" id="hub-skin-jam-link" href="/skins" target="_blank" rel="noopener">Enter ↗</a>
@@ -1109,7 +1323,7 @@
         <!-- Skin of the Week (RFC #22969 S-50): the catalogue's spotlight
              pick — admin-pinned or top-rated — with a live preview link.
              Presentation only; hidden when the catalogue is empty. -->
-        <div id="hub-skin-week" class="hub-skin-week" hidden>
+        <div id="hub-skin-week" class="hub-skin-week" data-experience-control="skin-spotlight" data-ux-tier="intermediate" hidden>
           <span class="hub-skin-dots" id="hub-skin-week-dots" aria-hidden="true"></span>
           <span class="hub-skin-week-label">Skin of the Week</span>
           <span class="hub-skin-week-name" id="hub-skin-week-name">Skin</span>
@@ -1117,19 +1331,33 @@
           <a class="hub-skin-week-link" id="hub-skin-week-preview" href="/skins" target="_blank" rel="noopener">Preview ↗</a>
           <a class="hub-skin-week-link" id="hub-skin-week-detail" href="/skins" target="_blank" rel="noopener">Gallery ↗</a>
         </div>
-        <p id="latest-image-sha" style="font-size:0.7rem;color:var(--muted);margin-top:var(--sp-2)"></p>
-        <!-- Image-pulls bar chart: per-release container-image PULLS of the
-             public spoke image (ghcr.io/hivecommons/hive), bucketed by the
-             ACTIVE release line's release boundaries (the line the "stable"
-             channel currently resolves to — v4 today, v5 after the next
-             rollover, with no code change). Gauges external adoption beyond
-             the hosted fleet. Derived from GitHub's cumulative "Total
-             downloads" counter — it is pulls, NOT unique downloads
-             (uniqueness is not measurable). Populated by loadImagePulls(),
-             which also fills the per-line mini charts in the
-             "Latest available images" rows. Hidden until there is data. -->
-        <div id="image-pulls-spark" style="display:none;margin-top:var(--sp-4)"
-             title="Container-image pulls per release of the active release line: the pulls that landed while each of the last ~10 releases was the newest, of the public hive image (ghcr.io/hivecommons/hive). Derived from GitHub's cumulative download counter — pulls, not unique downloads."></div>
+        <!-- Experience-gated container: release channels (stable only for intermediate).
+             beginner: hidden; intermediate: stable channel only; advanced: all channels. -->
+        <div id="hub-release-channels" data-experience-control="release-channels" data-ux-tier="intermediate"
+             style="margin-top:var(--sp-4);padding:var(--sp-3);border:1px solid var(--border);border-radius:var(--r);background:var(--surface)">
+          <p id="latest-image-sha" style="font-size:var(--fs-xs);color:var(--muted);margin-top:var(--sp-2)"></p>
+        </div>
+        <!-- Experience-gated container: latest available images hash list (advanced only). -->
+        <div id="hub-latest-images" data-experience-control="latest-images" data-ux-tier="advanced"
+             style="margin-top:var(--sp-4);padding:var(--sp-3);border:1px solid var(--border);border-radius:var(--r);background:var(--surface);display:none">
+          <div id="latest-images-content" style="font-size:var(--fs-xs);color:var(--muted)"></div>
+        </div>
+        <!-- Experience-gated container: pulls-per-release sparkline (advanced only). -->
+        <div id="hub-pulls-sparkline" data-experience-control="pulls-sparkline" data-ux-tier="advanced"
+             style="margin-top:var(--sp-4);padding:var(--sp-3);border:1px solid var(--border);border-radius:var(--r);background:var(--surface);display:none">
+          <!-- Image-pulls bar chart: per-release container-image PULLS of the
+               public spoke image (ghcr.io/hivecommons/hive), bucketed by the
+               ACTIVE release line's release boundaries (the line the "stable"
+               channel currently resolves to — v4 today, v5 after the next
+               rollover, with no code change). Gauges external adoption beyond
+               the hosted fleet. Derived from GitHub's cumulative "Total
+               downloads" counter — it is pulls, NOT unique downloads
+               (uniqueness is not measurable). Populated by loadImagePulls(),
+               which also fills the per-line mini charts in the
+               "Latest available images" rows. Hidden until there is data. -->
+          <div id="image-pulls-spark" style="display:none;margin-top:var(--sp-4)"
+               title="Container-image pulls per release of the active release line: the pulls that landed while each of the last ~10 releases was the newest, of the public hive image (ghcr.io/hivecommons/hive). Derived from GitHub's cumulative download counter — pulls, not unique downloads."></div>
+        </div>
       </div>
       <div style="display:flex;gap:var(--sp-4);align-items:center">
         <button class="hv-btn btn-primary btn-primary" id="btn-send-banner-top" style="display:none" onclick="_bannerTargetHive=null;document.getElementById('banner-modal').style.display='flex';hiveHubRememberModalOpen(document.getElementById('banner-modal'));loadBannerHiveList()">Send Banner</button>
@@ -1167,7 +1395,7 @@
           onclick="togglePastRequests()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();togglePastRequests();}"
           style="font-size:var(--fs-lg);color:var(--hub-dashboard-accent);margin:20px 0 10px;cursor:pointer;user-select:none;display:flex;align-items:center;gap:var(--sp-3)">
         <span id="past-requests-toggle" aria-hidden="true">&#9656;</span><span>Past Requests</span>
-        <span id="past-requests-count" style="font-size:0.7rem;color:var(--muted);font-weight:400"></span>
+        <span id="past-requests-count" style="font-size:var(--fs-xs);color:var(--muted);font-weight:400"></span>
       </h3>
       <div id="past-requests-body" style="display:none;overflow-x:auto"><div id="admin-request-history"></div></div>
     </div>
@@ -1175,7 +1403,7 @@
     <!-- Spoke pointer: "Your hive X is ready → Open your hive". Sits ABOVE
          usage/attention/the list so it is the first thing a new owner reads,
          and tells them the hub is not their hive. See renderSpokePointer(). -->
-    <div id="spoke-pointer" hidden aria-live="polite"></div>
+    <div id="spoke-pointer" data-experience-control="spoke-pointer" data-ux-tier="intermediate" hidden aria-live="polite"></div>
     <!-- Usage renders ABOVE the attention strip on purpose: the strip's drift
          pills filter the hive list, so the strip and the list it narrows must
          sit directly adjacent with no unrelated card between them. -->
@@ -1183,15 +1411,18 @@
          #22969 S-32): a skin's layout rules (order, collapse, spans) and its
          CSS target hub panels by these names, the same way spoke sections
          are registered. -->
-    <div id="usage-panel" data-hive-section="usage-panel" style="display:none;margin-bottom:var(--sp-8)"></div>
-    <div id="hive-drift-summary" style="display:none"></div>
-    <div id="fleet-summary-tiles" style="display:none"></div>
+    <div id="usage-panel" data-hive-section="usage-panel" data-experience-control="usage-panel" data-ux-tier="intermediate" style="display:none;margin-bottom:var(--sp-8)"></div>
+    <div id="hive-drift-summary" data-experience-control="drift-summary" data-ux-tier="intermediate" style="display:none"></div>
+    <div id="fleet-summary-tiles" data-experience-control="fleet-summary-tiles" data-ux-tier="intermediate" style="display:none"></div>
+    <!-- The panel container itself is NOT tier-gated: beginner needs the
+         "N hive(s) need attention" line inside it. renderAlertsPanel gates
+         the summary line (beginner only) and the detail block separately. -->
     <div id="fleet-alerts-panel" style="display:none"></div>
-    <div id="hive-view-bar" style="display:none"></div>
-    <div id="hive-filter-bar" style="display:none"></div>
-    <div id="bulk-action-bar" style="display:none"></div>
+    <div id="hive-view-bar" data-experience-control="view-bar" data-ux-tier="advanced" style="display:none"></div>
+    <div id="hive-filter-bar" data-experience-control="filter-bar" data-ux-tier="intermediate" style="display:none"></div>
+    <div id="bulk-action-bar" data-experience-control="bulk-bar" data-ux-tier="advanced" style="display:none"></div>
     <div class="hive-layout">
-      <div class="facet-shell" id="hive-facet-shell">
+      <div class="facet-shell" id="hive-facet-shell" data-experience-control="facet-rail" data-ux-tier="intermediate">
         <button type="button" class="facet-rail-tab" id="hive-facet-toggle"
                 aria-expanded="false" aria-controls="hive-facet-tray"
                 title="Show filters">
@@ -1209,17 +1440,17 @@
         </div>
       </div>
       <div>
-        <div id="hive-search-row" style="display:none">
+        <div id="hive-search-row" data-experience-control="search-row" data-ux-tier="intermediate" style="display:none">
           <input type="text" id="hive-search" placeholder="Search hives — org, repo, cluster, branch, user… (space = OR)" oninput="onHiveSearchInput()" autocomplete="off">
           <button type="button" id="hive-search-clear" class="filter-chip filter-chip-clear" onclick="clearHiveSearch()">Clear</button>
         </div>
-        <div id="hive-contains-row" hidden>
+        <div id="hive-contains-row" data-experience-control="contains-probe" data-ux-tier="advanced" hidden>
           <label class="hive-contains-label" for="hive-contains-q">Contains</label>
           <input type="text" id="hive-contains-q" placeholder="Does each running build contain PR # or commit SHA?" onkeydown="if(event.key==='Enter'){event.preventDefault();runBuildContains()}" autocomplete="off">
           <button type="button" id="hive-contains-go" class="filter-chip" onclick="runBuildContains()">Check</button>
           <button type="button" id="hive-contains-clear" class="filter-chip filter-chip-clear" hidden onclick="clearBuildContains()">Clear</button>
         </div>
-        <div id="hive-contains-result" class="hive-contains-result" role="status" aria-live="polite" hidden></div>
+        <div id="hive-contains-result" class="hive-contains-result" data-experience-control="contains-probe" data-ux-tier="advanced" role="status" aria-live="polite" hidden></div>
         <div id="hives-container"><div class="loading">Loading your hives...</div></div>
       </div>
     </div>
@@ -1228,7 +1459,7 @@
          self-service form (#18145): online badge, last accepted heartbeat,
          Rotate key and Remove. Hidden unless /api/hub/selfservice/status says
          the feature is on; filled by renderSelfServiceList(). -->
-    <div id="selfservice-section" class="ss-section">
+    <div id="selfservice-section" class="ss-section" data-experience-control="selfservice-list" data-ux-tier="intermediate">
       <div class="ss-section-head">
         <h2 class="ss-section-title">Self-hosted hives</h2>
         <span id="selfservice-cap" class="ss-note"></span>
@@ -1236,8 +1467,8 @@
       <div id="selfservice-list"></div>
     </div>
 
-    <div id="public-hives-section" data-hive-section="public-hives-section" style="display:none;margin-top:48px">
-      <h2 style="font-size:1.3rem;color:var(--hub-dashboard-accent);margin-bottom:var(--sp-6)">Public Hives</h2>
+    <div id="public-hives-section" data-hive-section="public-hives-section" data-experience-control="public-hives-expanded" data-ux-tier="intermediate" style="display:none;margin-top:48px">
+      <h2 style="font-size:var(--fs-xl);color:var(--hub-dashboard-accent);margin-bottom:var(--sp-6)">Public Hives</h2>
       <div id="public-hives-container"></div>
     </div>
 
@@ -1459,6 +1690,282 @@
       var cls = /^[a-z_]+$/.test(ws) ? ws : 'unknown';
       return '<span class="ws-badge ws-badge--' + cls + '" title="Work source: ' + escAttr(ws) + '">' + esc(labels[ws] || ws) + '</span>';
     }
+
+    /* ---- Experience tiers (hub My Hives) -----------------------------------
+       Mirrors the spoke's experience.js (RFC #22969, ADR-0102 section 6).
+       A tier is a presentation preference only: it NEVER changes permissions
+       or what data the server returns. The control is a segmented three-button
+       group inside the hub settings popover; the choice persists in
+       localStorage per viewer. Tiers: beginner (default) < intermediate <
+       advanced. The user-facing label for advanced is "Full" (spoke shows
+       "Full console" at L6). Do NOT rename the tier ids.
+       Control IDs (data-experience-control) mirror the spoke's
+       experienceControls shape. Each gated block carries
+       data-experience-control="<id>" + data-ux-tier, where the tier reads:
+         - "beginner": beginner ONLY (the plain-words scaffolding a first-time
+           visitor needs and nothing else);
+         - "intermediate": intermediate and up;
+         - "advanced": Full only. */
+    var HUB_EXPERIENCE_TIER_RANK = { beginner: 0, intermediate: 1, advanced: 2 };
+    var HUB_EXPERIENCE_TIERS = ['beginner', 'intermediate', 'advanced'];
+    var HUB_EXPERIENCE_TIER_LABELS = { beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Full' };
+    var HUB_EXPERIENCE_DEFAULT_TIER = 'beginner';
+    // localStorage key: hive.hub.experience.tier.<viewerLogin> so one browser with
+    // several logins does not leak preferences across accounts. The viewer login
+    // is learned from the "Viewing as <login>" banner state (loadUser payload).
+    var HUB_EXPERIENCE_STORAGE_PREFIX = 'hive.hub.experience.tier.';
+    var _hubExperienceViewerLogin = '';
+    // Control IDs and their tier. Mirrors experienceControls in
+    // src/pkg/dashboard/experience.go. Beginner hides everything operator:
+    // the whole fleet table (replaced by one compact card per hive), usage
+    // panel, attention chips, GROUP BY and saved views, both search inputs,
+    // version SHA badges, per-row toggles and the two welcome banners.
+    // Intermediate keeps the table's core columns (hive, version number,
+    // repos, agents, activity), the attention detail, one search box and the
+    // usage summary as a single line. Full is today's page unchanged.
+    var HUB_EXPERIENCE_CONTROLS = {
+      "release-channels":        { tier: 'intermediate' }, // Stable channel row (intermediate+)
+      'latest-images':        { tier: 'advanced' },     // Latest available images hash list (Full only)
+      'pulls-sparkline':        { tier: 'advanced' },     // Pulls per release sparkline (Full only)
+      'fleet-quadrant':        { tier: 'intermediate' }, // Fleet quadrant card + prose (intermediate+)
+      'usage-panel':        { tier: 'intermediate' }, // Usage panel; beginner hides it entirely (intermediate+)
+      'usage-trend':        { tier: 'advanced' },     // Usage scope chip + trend sparkline (Full only)
+      'usage-by-org':        { tier: 'advanced' },     // By org/repo table (Full only; intermediate keeps the single summary line)
+      'usage-by-owner':        { tier: 'advanced' },     // By owner table (Full only)
+      'usage-by-cluster':        { tier: 'advanced' },     // By cluster table (Full only)
+      'zero-consumption':        { tier: 'advanced' },     // Zero consumption chip block (Full only)
+      'usage-note':        { tier: 'advanced' },     // The "Tokens only -" currency note paragraph (Full only)
+      'drift-summary':        { tier: 'intermediate' }, // Attention/drift chips row above the list (intermediate+)
+      'fleet-summary-tiles':        { tier: 'intermediate' }, // Fleet summary tiles (intermediate+)
+      'view-bar':        { tier: 'advanced' },     // GROUP BY + saved-view management row (Full only)
+      'search-row':        { tier: 'intermediate' }, // Free-text hive search (intermediate+)
+      'contains-probe':        { tier: 'advanced' },     // "Contains PR # or commit SHA?" probe (Full only)
+      'facet-rail':        { tier: 'intermediate' }, // Filters tray (intermediate+)
+      'filter-bar':        { tier: 'intermediate' }, // Status filter chips row (intermediate+)
+      'bulk-bar':        { tier: 'advanced' },     // Bulk action bar (Full only)
+      'fleet-table':        { tier: 'intermediate' }, // The fleet table itself; beginner gets cards instead (intermediate+)
+      'beginner-cards':        { tier: 'beginner' },     // Beginner's compact per-hive card list (beginner only)
+      'beginner-intro':        { tier: 'beginner' },     // Plain-words "what is a hive" intro (beginner only)
+      'beginner-empty':        { tier: 'beginner' },     // Teaching empty state (beginner only)
+      'operator-empty':        { tier: 'intermediate' }, // The operator empty state with both CTAs (intermediate+)
+      'welcome-line':        { tier: 'beginner' },     // The one quiet welcome line folding both banners (beginner only)
+      'welcome-banners':        { tier: 'intermediate' }, // The two welcome banner rows (intermediate+)
+      'page-subtitle':        { tier: 'intermediate' }, // Operator subtitle under the h1 (intermediate+)
+      'skin-spotlight':        { tier: 'intermediate' }, // Skin Jam + Skin of the Week banners (intermediate+)
+      'spoke-pointer':        { tier: 'intermediate' }, // "Your hive is ready" callout; beginner cards replace it (intermediate+)
+      'selfservice-list':        { tier: 'intermediate' }, // Self-hosted hives section (intermediate+)
+      'bulk-column':        { tier: 'advanced' },     // Per-row select toggles / select-all column (Full only)
+      'version-detail':        { tier: 'advanced' },     // Version SHA badge, behind count, next check, Upgrade now, auto-upgrade select (Full only)
+      'fleet-table-advanced':        { tier: 'advanced' },     // Wide fleet table advanced columns (Full only)
+      'public-hives-expanded':        { tier: 'intermediate' }, // Public Hives list expanded by default (intermediate+)
+      'alerts-detail':        { tier: 'intermediate' }, // Attention needed detail (vs beginner's one-line summary) (intermediate+)
+      'beginner-alert-line':        { tier: 'beginner' },     // Beginner's one-line "N hive(s) need attention" summary (beginner only)
+      'usage-split':        { tier: 'advanced' },     // Per-owner/per-cluster split (vs totals) (Full only)
+      'channel-detail':        { tier: 'advanced' },     // Candidate/edge SHA lines (Full only)
+    };
+    function hubExperienceStorageKey() {
+      return HUB_EXPERIENCE_STORAGE_PREFIX + (_hubExperienceViewerLogin || 'anonymous');
+    }
+    function hubExperiencePersistedTier() {
+      try {
+        var v = localStorage.getItem(hubExperienceStorageKey());
+        return v && HUB_EXPERIENCE_TIER_RANK.hasOwnProperty(v) ? v : HUB_EXPERIENCE_DEFAULT_TIER;
+      } catch (e) { return HUB_EXPERIENCE_DEFAULT_TIER; }
+    }
+    function hubExperienceTierRank(tier) {
+      return HUB_EXPERIENCE_TIER_RANK[HUB_EXPERIENCE_TIERS.indexOf(tier) >= 0 ? tier : HUB_EXPERIENCE_DEFAULT_TIER];
+    }
+    function hubExperienceTierLabel(tier) {
+      return HUB_EXPERIENCE_TIER_LABELS[tier] || HUB_EXPERIENCE_TIER_LABELS[HUB_EXPERIENCE_DEFAULT_TIER];
+    }
+    /* hubExperienceShows: whether a block gated at requiredTier is visible at
+       normalized. "beginner" reads as beginner-ONLY (the inverse direction of
+       the other two, which mean "that tier and up"). */
+    function hubExperienceShows(normalized, requiredTier) {
+      if (requiredTier === 'beginner') return normalized === 'beginner';
+      return hubExperienceTierRank(normalized) >= hubExperienceTierRank(requiredTier);
+    }
+    function hubExperienceApplyTier(tier) {
+      var normalized = HUB_EXPERIENCE_TIERS.indexOf(tier) >= 0 ? tier : HUB_EXPERIENCE_DEFAULT_TIER;
+      // Toggle visibility of gated blocks via data-experience-control + data-ux-tier
+      var nodes = document.querySelectorAll('[data-experience-control][data-ux-tier]');
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        var controlId = el.getAttribute('data-experience-control');
+        var requiredTier = el.getAttribute('data-ux-tier');
+        var show = true;
+        if (controlId && HUB_EXPERIENCE_CONTROLS[controlId]) {
+          show = hubExperienceShows(normalized, HUB_EXPERIENCE_CONTROLS[controlId].tier);
+        } else if (requiredTier) {
+          show = hubExperienceShows(normalized, requiredTier);
+        }
+        el.classList.toggle('xp-tier-hidden', !show);
+      }
+      // Update the segmented control buttons
+      var group = document.getElementById('hub-experience-tier');
+      if (group) {
+        var buttons = group.querySelectorAll('[data-xp-tier-option]');
+        for (var i = 0; i < buttons.length; i++) {
+          var btn = buttons[i];
+          var optionTier = btn.getAttribute('data-xp-tier-option');
+          var selected = optionTier === normalized;
+          btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+          btn.setAttribute('tabindex', selected ? '0' : '-1');
+          btn.classList.toggle('xp-tier-option--selected', selected);
+        }
+      }
+      // Persist
+      try { localStorage.setItem(hubExperienceStorageKey(), normalized); } catch (e) {}
+      // Body classes for CSS fallbacks
+      document.body.classList.remove('xp-tier-beginner', 'xp-tier-intermediate', 'xp-tier-advanced');
+      document.body.classList.add('xp-tier-' + normalized);
+    }
+    /* hubExperienceRepaint re-renders the blocks whose CONTENT depends on the
+       tier (not just their visibility): the beginner card list vs the fleet
+       table, the beginner alerts line vs the detail, and the usage summary
+       line. Guarded so it is a no-op before the first data lands. */
+    function hubExperienceRepaint() {
+      try {
+        if (typeof renderAlertsPanel === 'function') renderAlertsPanel();
+        if (typeof renderUsagePanel === 'function' && typeof _usageData !== 'undefined' && _usageData) renderUsagePanel();
+        if (typeof renderHives === 'function' && typeof _allDashHives !== 'undefined' && _allDashHives.length) renderHives(_allDashHives, true);
+      } catch (e) { /* a repaint failure must never break the tier switch */ }
+    }
+    function hubExperienceSetTier(tier) {
+      hubExperienceApplyTier(tier);
+      var label = hubExperienceTierLabel(tier);
+      if (typeof hiveToast === 'function') hiveToast('View: ' + label, 'info');
+      hubExperienceRepaint();
+    }
+    function hubExperienceKeydown(event) {
+      if (!event || !event.target || typeof event.target.getAttribute !== 'function') return;
+      if (!event.target.getAttribute('data-xp-tier-option')) return;
+      var buttons = document.querySelectorAll('[data-xp-tier-option]');
+      if (!buttons.length) return;
+      var current = -1;
+      for (var i = 0; i < buttons.length; i++) {
+        if (buttons[i] === event.target) { current = i; break; }
+      }
+      if (current < 0) return;
+      var next = current;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (current + 1) % buttons.length;
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (current - 1 + buttons.length) % buttons.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = buttons.length - 1;
+      else return;
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      var tier = buttons[next].getAttribute('data-xp-tier-option');
+      if (tier) hubExperienceSetTier(tier);
+      if (typeof buttons[next].focus === 'function') buttons[next].focus();
+    }
+    /* Guarded so extracted-script harnesses that eval page fragments under
+       node (no DOM) stay side-effect free; in the browser document always
+       exists and the listener wires exactly as before. */
+    if (typeof document !== 'undefined') document.addEventListener('keydown', hubExperienceKeydown);
+    /* THE CLICK PATH. The segmented control's buttons carry no inline
+       onclick, so a delegated document listener is what actually switches
+       the tier when a viewer CLICKS Beginner / Intermediate / Full. This was
+       the view-level bug: the buttons rendered and the arrow-key roving
+       worked, but no click handler existed anywhere, so clicking did
+       nothing at all - no localStorage write, no body class, no gating. */
+    if (typeof document !== 'undefined') document.addEventListener('click', function (event) {
+      var btn = event.target && event.target.closest ? event.target.closest('[data-xp-tier-option]') : null;
+      if (!btn) return;
+      var tier = btn.getAttribute('data-xp-tier-option');
+      if (tier) hubExperienceSetTier(tier);
+    });
+
+    /* ---- Hub settings popover --------------------------------------------
+       ONE navbar control (a gear button) opening ONE popover, mirroring the
+       spoke's theme menu MINUS its Coach entry (the hub has no coach).
+       Inside, in order: THEME with a dark-mode toggle; VIEW AND LOOK with
+       the experience tier segmented control plus its helper line; and a
+       collapsible "Skins - <current>" section holding the existing one-click
+       picker and a Gallery link. Enter/Space open (native button), Escape
+       closes and returns focus to the button, click-outside closes, and the
+       skins sub-picker closes on a first Escape before the popover does.
+       The popover is width-clamped to the viewport so a 360px phone never
+       scrolls sideways. */
+    var HUB_THEME_MODE_KEY = 'hive.hub.theme.mode';
+    function hubThemeMode() {
+      try { return localStorage.getItem(HUB_THEME_MODE_KEY) === 'light' ? 'light' : 'dark'; } catch (e) { return 'dark'; }
+    }
+    function hubApplyThemeMode(mode) {
+      var light = mode === 'light';
+      document.body.classList.toggle('light-mode', light);
+      var row = document.getElementById('hub-theme-mode');
+      var label = document.getElementById('hub-theme-mode-label');
+      if (row) row.setAttribute('aria-checked', light ? 'true' : 'false');
+      if (label) label.textContent = light ? 'Light mode' : 'Dark mode';
+    }
+    function hubToggleThemeMode() {
+      var next = hubThemeMode() === 'light' ? 'dark' : 'light';
+      try { localStorage.setItem(HUB_THEME_MODE_KEY, next); } catch (e) {}
+      hubApplyThemeMode(next);
+    }
+    function hubSettingsPopover() { return document.getElementById('hub-settings-popover'); }
+    function hubSettingsButton() { return document.getElementById('hub-settings-btn'); }
+    function hubSettingsFocusables() {
+      var pop = hubSettingsPopover();
+      if (!pop || !pop.querySelectorAll) return [];
+      return pop.querySelectorAll('button, [href], input, select');
+    }
+    function hubSettingsOpen(focusFirst) {
+      var pop = hubSettingsPopover();
+      if (!pop) return;
+      pop.hidden = false;
+      /* Reflect the persisted theme in the switch every time the popover
+         opens, so the toggle can never drift from the actual body class. */
+      hubApplyThemeMode(hubThemeMode());
+      var btn = hubSettingsButton();
+      if (btn) btn.setAttribute('aria-expanded', 'true');
+      if (focusFirst) {
+        var f = hubSettingsFocusables();
+        if (f.length && typeof f[0].focus === 'function') f[0].focus();
+      }
+    }
+    function hubSettingsClose(returnFocus) {
+      var pop = hubSettingsPopover();
+      if (!pop || pop.hidden) return;
+      pop.hidden = true;
+      /* The skins sub-picker is this popover's child: any path that closes
+         the parent must take it with it, like the spoke's theme menu does. */
+      if (typeof hubSkinTogglePicker === 'function') hubSkinTogglePicker(false);
+      var btn = hubSettingsButton();
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+      if (returnFocus && btn && typeof btn.focus === 'function') btn.focus();
+    }
+    function hubSettingsToggle() {
+      var pop = hubSettingsPopover();
+      if (!pop) return;
+      if (pop.hidden) hubSettingsOpen(true); else hubSettingsClose(false);
+    }
+    if (typeof document !== 'undefined') (function () {
+      document.addEventListener('click', function (ev) {
+        var t = ev.target;
+        if (!t || !t.closest) return;
+        if (t.closest('#hub-settings-btn')) { hubSettingsToggle(); return; }
+        var pop = hubSettingsPopover();
+        if (pop && !pop.hidden && !pop.contains(t)) hubSettingsClose(false);
+      });
+      document.addEventListener('keydown', function (ev) {
+        if (ev.key !== 'Escape') return;
+        var pop = hubSettingsPopover();
+        if (!pop || pop.hidden) return;
+        /* Unwind the skins sub-picker first: one Escape closes it, a second
+         closes the popover. Both handlers are idempotent so registration
+         order cannot double-close. */
+        var picker = document.getElementById('hub-skin-picker');
+        if (picker && !picker.hidden) {
+          if (typeof hubSkinTogglePicker === 'function') hubSkinTogglePicker(false);
+          return;
+        }
+        hubSettingsClose(true);
+      });
+      var themeBtn = document.getElementById('hub-theme-mode');
+      if (themeBtn) themeBtn.addEventListener('click', hubToggleThemeMode);
+      hubApplyThemeMode(hubThemeMode());
+    })();
 
     /* ---- Quadrant kite -------------------------------------------------
        Trust / Productivity / Satisfaction / Efficiency, drawn as a four-axis
@@ -6651,7 +7158,24 @@
 
     /* renderAlertsPanel draws the "Attention needed" panel above the hive list.
        When the fleet is clean it renders one quiet line instead of hiding
-       entirely, so the operator can trust that the check actually ran. */
+       entirely, so the operator can trust that the check actually ran.
+       Experience tier gating: beginner sees a summary line that expands on click;
+       intermediate+ sees full detail. */
+    /* Beginner expansion state for the alerts panel: once a beginner clicks
+       the "N hive(s) need attention" line, the detail stays open across the
+       30s poll re-renders until the tier changes. */
+    var _alertDetailExpanded = false;
+    /* hubBeginnerShowAttention is the one link a beginner gets for problems:
+       it opens the attention detail and scrolls it into view. Plain words,
+       no severity pills, no type chips. */
+    function hubBeginnerShowAttention() {
+      _alertDetailExpanded = true;
+      if (typeof renderAlertsPanel === 'function') renderAlertsPanel();
+      var panel = document.getElementById('fleet-alerts-panel');
+      if (panel && typeof panel.scrollIntoView === 'function') {
+        panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
     function renderAlertsPanel() {
       var panel = document.getElementById('fleet-alerts-panel');
       if (!panel) return;
@@ -6676,11 +7200,14 @@
           : '';
         var ackedRows = (_alertShowAcked && ackedTotal) ? renderAlertRows(all, true) : '';
         panel.innerHTML = '<div class="alert-panel">' +
-          '<div class="alert-panel-clean"><span style="color:#3fb950">&#10003;</span>' +
+          '<div class="alert-panel-clean"><span class="alert-ok">&#10003;</span>' +
           '<span>Nothing needs your attention.</span>' + cleanNote + '</div>' +
           ackedRows + '</div>';
         return;
       }
+
+      // Check experience tier for gating detail level
+      var isBeginner = (typeof hubExperiencePersistedTier === 'function' && hubExperiencePersistedTier() === 'beginner');
 
       var cls = 'alert-panel';
       if (counts.critical) cls += ' has-critical';
@@ -6703,7 +7230,7 @@
       });
       var chips = typeKeys.map(function(k) {
         var on = _alertTypeFilter === k;
-        var color = ALERT_SEVERITY_COLORS[alertTypeWorstSeverity(k)] || '#8b949e';
+        var color = ALERT_SEVERITY_COLORS[alertTypeWorstSeverity(k)] || 'var(--muted)';
         return '<button type="button" class="filter-chip' + (on ? ' on' : '') +
           '" aria-pressed="' + (on ? 'true' : 'false') +
           '" onclick="toggleAlertFilter(\'' + esc(k) + '\')" style="--chip-color:' + color + '">' +
@@ -6720,7 +7247,21 @@
           (_alertShowAcked ? 'Hide' : 'Show') + ' ' + ackedTotal + ' acknowledged</button>'
         : '';
 
-      panel.innerHTML = '<div class="' + cls + '">' +
+      /* ONE markup for every tier: the beginner summary line is gated
+         data-ux-tier="beginner" (beginner only, via CSS), and the detail
+         block carries data-experience-control="alerts-detail" with the
+         xp-tier-hidden class applied at render time while the viewer is a
+         beginner who has not clicked the line yet. hubBeginnerShowAttention
+         clears that state; intermediate and Full always see the detail. */
+      var detailHidden = isBeginner && !_alertDetailExpanded;
+      var beginnerLine = '<div class="alert-panel-clean alert-panel-summary" data-experience-control="beginner-alert-line" data-ux-tier="beginner">' +
+        '<a href="#" onclick="hubBeginnerShowAttention();return false" style="display:flex;align-items:center;gap:var(--sp-3);color:inherit;text-decoration:none">' +
+          '<span class="alert-ok">&#9888;</span>' +
+          '<span><b>' + total + (total === 1 ? ' hive needs' : ' hives need') + ' attention.</b> See what needs fixing.</span>' +
+        '</a>' +
+        '<span class="alert-expand-icon"' + (detailHidden ? '' : ' rotated') + '>&#9656;</span>' +
+      '</div>';
+      var detail = '<div id="fleet-alerts-detail" data-experience-control="alerts-detail" class="alert-panel-detail' + (detailHidden ? ' xp-tier-hidden' : '') + '">' +
         '<div class="alert-panel-head">' +
           '<div class="alert-panel-title"><span>&#9888;</span><span>Attention needed</span></div>' +
           '<div style="display:flex;gap:var(--sp-3);flex-wrap:wrap">' + pills + '</div>' +
@@ -6730,6 +7271,8 @@
         (_alertShowAcked ? renderAlertRows(all, true) : '') +
         ackNote +
       '</div>';
+
+      panel.innerHTML = '<div class="' + cls + '">' + beginnerLine + detail + '</div>';
     }
 
     /* ALERT_SEVERITY_COLORS maps a severity to its chip colour, derived from
@@ -6778,7 +7321,7 @@
       var limit = expanded ? rows.length : ALERT_ROWS_SHOWN_MIN;
       var shown = rows.slice(0, limit);
       var html = shown.map(function(a) {
-        var color = ALERT_SEVERITY_COLORS[a.severity] || '#8b949e';
+        var color = ALERT_SEVERITY_COLORS[a.severity] || 'var(--muted)';
         var age = alertAge(a.firstSeen);
         /* Every interpolated value below is spoke- or admin-supplied and is
            escaped: hive names, reasons (which embed check names and provision
@@ -8417,26 +8960,39 @@
           'Zero consumption (' + zero.length + ')</div>' + chips + zMore + '</div>';
       }
 
+      /* Experience gating: intermediate sees the usage summary as a SINGLE
+         line (the "Usage" heading plus the total); the scope chip, trend
+         sparkline, the by-org/owner/cluster rollups, the zero-consumption
+         chips and the currency note are Full only. Beginner hides the whole
+         panel (the container carries data-ux-tier="intermediate"). */
       el.innerHTML =
         '<div style="background:var(--card,var(--surface));border:1px solid var(--border);border-radius:8px;padding:14px 16px">' +
           '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:var(--sp-5)">' +
             '<h3 style="font-size:0.95rem;color:var(--hub-dashboard-accent);margin:var(--sp-0)">Usage</h3>' +
-            '<span style="font-size:0.7rem;color:var(--muted);border:1px solid var(--border);border-radius:10px;padding:1px 7px">' + esc(scopeLabel) + '</span>' +
+            '<span data-experience-control="usage-trend" data-ux-tier="advanced" style="font-size:0.7rem;color:var(--muted);border:1px solid var(--border);border-radius:10px;padding:1px 7px">' + esc(scopeLabel) + '</span>' +
             '<span style="flex:1"></span>' +
-            trend +
+            '<span data-experience-control="usage-trend" data-ux-tier="advanced">' + trend + '</span>' +
             '<span style="font-size:0.8rem;color:var(--text)"><strong>' + fmtTokens(d.totalTokens) + '</strong> tokens' +
             ' <span style="color:var(--muted);font-size:0.72rem">across ' + (Number(d.hiveCount) || 0) + ' hive' + ((Number(d.hiveCount) || 0) === 1 ? '' : 's') + '</span></span>' +
           '</div>' +
           '<div style="display:flex;gap:var(--sp-7);flex-wrap:wrap">' +
             /* byOrg buckets on org/repo (usageOrgRepoKey in usage.go), so the
                label says so; the JSON field keeps its original name. */
-            renderUsageSection('By org / repo', d.byOrg, 'org') +
-            renderUsageSection('By owner', d.byOwner, 'owner') +
+            '<div data-experience-control="usage-by-org" data-ux-tier="advanced">' +
+              renderUsageSection('By org / repo', d.byOrg, 'org') +
+            '</div>' +
+            '<div data-experience-control="usage-by-owner" data-ux-tier="advanced">' +
+              renderUsageSection('By owner', d.byOwner, 'owner') +
+            '</div>' +
             /* A self-hosted hub runs no clusters of its own (#20199). */
-            (_hubSelfHosted ? '' : renderUsageSection('By cluster', d.byCluster, 'cluster')) +
+            '<div data-experience-control="usage-by-cluster" data-ux-tier="advanced">' +
+              (_hubSelfHosted ? '' : renderUsageSection('By cluster', d.byCluster, 'cluster')) +
+            '</div>' +
           '</div>' +
-          zeroHtml +
-          '<div style="margin-top:10px;font-size:0.66rem;color:var(--muted);line-height:1.4">' + esc(d.currencyNote || '') + '</div>' +
+          '<div data-experience-control="zero-consumption" data-ux-tier="advanced">' +
+            zeroHtml +
+          '</div>' +
+          '<div data-experience-control="usage-note" data-ux-tier="advanced" style="margin-top:10px;font-size:0.66rem;color:var(--muted);line-height:1.4">' + esc(d.currencyNote || '') + '</div>' +
         '</div>';
     }
 
@@ -8520,21 +9076,21 @@
                    start so the ticker can recompute without a server round-trip.
                    Omitted when the hub hasn't reported a start time yet. */
                 var _timerHTML = _bStart
-                  ? '<span class="build-timer" data-build-start="' + _bStart + '" style="font-size:0.65rem;color:var(--muted);opacity:0.7;white-space:nowrap;font-variant-numeric:tabular-nums">' + fmtBuildElapsed(_bStart) + '</span>'
+                  ? '<span class="build-timer" data-build-start="' + _bStart + '" style="font-size:var(--fs-xs);color:var(--muted);opacity:0.7;white-space:nowrap;font-variant-numeric:tabular-nums">' + fmtBuildElapsed(_bStart) + '</span>'
                   : '';
-                brStatusHTML = '<span style="display:inline-block;flex:none;width:10px;height:10px;border:2px solid rgba(255,255,255,0.2);border-top-color:var(--hub-dashboard-accent);border-radius:50%;animation:spin 1s linear infinite" title="Container image for this commit is still building"></span><span style="font-size:0.65rem;color:var(--muted);opacity:0.7;white-space:nowrap">building image…</span>' + _timerHTML;
+                brStatusHTML = '<span style="display:inline-block;flex:none;width:10px;height:10px;border:2px solid rgba(255,255,255,0.2);border-top-color:var(--hub-dashboard-accent);border-radius:50%;animation:spin 1s linear infinite" title="Container image for this commit is still building"></span><span style="font-size:var(--fs-xs);color:var(--muted);opacity:0.7;white-space:nowrap">building image…</span>' + _timerHTML;
               } else if (brStatus === 'failed') {
                 var _bURL = _latestBuildURLs[br] || '';
-                var _failText = '<span style="color:var(--red);font-size:0.65rem;white-space:nowrap">build failed</span>';
-                if (_bURL) _failText = '<a href="' + escAttr(_bURL) + '" target="_blank" rel="noopener" style="color:var(--red);font-size:0.65rem;white-space:nowrap;text-decoration:none" title="Open failed Docker workflow run">build failed</a>';
-                brStatusHTML = '<span style="color:var(--red);font-size:0.7rem;cursor:help" title="Image build failed for this commit — upgrades keep using the previous image">✗</span>' + _failText;
+                var _failText = '<span style="color:var(--red);font-size:var(--fs-xs);white-space:nowrap">build failed</span>';
+                if (_bURL) _failText = '<a href="' + escAttr(_bURL) + '" target="_blank" rel="noopener" style="color:var(--red);font-size:var(--fs-xs);white-space:nowrap;text-decoration:none" title="Open failed Docker workflow run">build failed</a>';
+                brStatusHTML = '<span style="color:var(--red);font-size:var(--fs-xs);cursor:help" title="Image build failed for this commit — upgrades keep using the previous image">✗</span>' + _failText;
               } else if (brStatus === 'stale') {
                 var _staleURL = _latestBuildURLs[br] || '';
-                var _staleText = '<span style="color:var(--orange,#f59e0b);font-size:0.65rem;white-space:nowrap">build stale/unknown</span>';
-                if (_staleURL) _staleText = '<a href="' + escAttr(_staleURL) + '" target="_blank" rel="noopener" style="color:var(--orange,#f59e0b);font-size:0.65rem;white-space:nowrap;text-decoration:none" title="Open Docker workflow run">build stale/unknown</a>';
-                brStatusHTML = '<span style="color:var(--orange,#f59e0b);font-size:0.7rem;cursor:help" title="Image is still unavailable after the configured build window">!</span>' + _staleText;
+                var _staleText = '<span style="color:var(--orange,#f59e0b);font-size:var(--fs-xs);white-space:nowrap">build stale/unknown</span>';
+                if (_staleURL) _staleText = '<a href="' + escAttr(_staleURL) + '" target="_blank" rel="noopener" style="color:var(--orange,#f59e0b);font-size:var(--fs-xs);white-space:nowrap;text-decoration:none" title="Open Docker workflow run">build stale/unknown</a>';
+                brStatusHTML = '<span style="color:var(--orange,#f59e0b);font-size:var(--fs-xs);cursor:help" title="Image is still unavailable after the configured build window">!</span>' + _staleText;
               }
-              lines += '<div style="display:flex;align-items:center;gap:var(--sp-3);margin-bottom:var(--sp-1)"><span style="display:inline-block;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:rgba(59,130,246,0.15);color:#60a5fa;border:1px solid rgba(59,130,246,0.3)">' + esc(br) + '</span><span style="font-family:monospace;color:var(--muted)">' + esc(_latestSHAs[br]) + '</span>' + (brMsg ? '<span style="font-size:0.7rem;color:var(--muted);opacity:0.7">: ' + esc(brMsg) + '</span>' : '') + brStatusHTML +
+              lines += '<div style="display:flex;align-items:center;gap:var(--sp-3);margin-bottom:var(--sp-1)"><span style="display:inline-block;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:var(--hub-info-bg);color:var(--blue);border:1px solid var(--hub-info-line)">' + esc(br) + '</span><span style="font-family:monospace;color:var(--muted)">' + esc(_latestSHAs[br]) + '</span>' + (brMsg ? '<span style="font-size:var(--fs-xs);color:var(--muted);opacity:0.7">: ' + esc(brMsg) + '</span>' : '') + brStatusHTML +
                 /* Per-line pulls mini chart: a .line-pulls span each
                    row, filled from the cached /api/hub/image-pulls payload now
                    and refreshed by loadImagePulls() on every dashboard poll.
@@ -8561,27 +9117,29 @@
             var sct = _channelTargets[si] || {};
             if (sct.channel && sct.committed_at) chStampByName[sct.channel] = sct.committed_at;
           }
+          var stableChLines = '';
+          var detailChLines = '';
           for (var ci = 0; ci < _channelTargets.length; ci++) {
             var ct = _channelTargets[ci] || {};
             if (ct.channel === 'stable' && ct.stable_promotion) _stablePromotion = ct.stable_promotion;
             var ctTarget;
             if (ct.branch) {
               var ctMsg = _latestSHAMessages[ct.branch] || '';
-              ctTarget = '<span style="display:inline-block;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:rgba(59,130,246,0.15);color:#60a5fa;border:1px solid rgba(59,130,246,0.3)">' + esc(ct.branch) + '</span><span style="font-family:monospace;color:var(--muted);margin-left:var(--sp-3)">' + esc(ct.sha || '') + '</span>' + (ctMsg ? '<span style="font-size:0.7rem;color:var(--muted);opacity:0.7">: ' + esc(ctMsg) + '</span>' : '');
+              ctTarget = '<span style="display:inline-block;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:var(--hub-info-bg);color:var(--blue);border:1px solid var(--hub-info-line)">' + esc(ct.branch) + '</span><span style="font-family:monospace;color:var(--muted);margin-left:var(--sp-3)">' + esc(ct.sha || '') + '</span>' + (ctMsg ? '<span style="font-size:var(--fs-xs);color:var(--muted);opacity:0.7">: ' + esc(ctMsg) + '</span>' : '');
             } else if (ct.sha) {
               /* Resolved to a build no tracked branch tip points at (stable
                  lags v4-latest by design), but the image's revision label
                  names its commit. Show THAT — it is the same SHA the spokes on
                  this channel report, so the header and the fleet agree. Still
                  no branch pill: a label names a commit, not a branch. */
-              ctTarget = '<span style="font-family:monospace;color:var(--muted)" title="' + escAttr(ct.digest || '') + '">' + esc(ct.sha) + '</span>' + (ct.message ? '<span style="font-size:0.7rem;color:var(--muted);opacity:0.7">: ' + esc(ct.message) + '</span>' : '');
+              ctTarget = '<span style="font-family:monospace;color:var(--muted)" title="' + escAttr(ct.digest || '') + '">' + esc(ct.sha) + '</span>' + (ct.message ? '<span style="font-size:var(--fs-xs);color:var(--muted);opacity:0.7">: ' + esc(ct.message) + '</span>' : '');
             } else if (ct.digest) {
               /* Resolved, but to something no tracked branch points at and
                  whose image carries no revision label. Show the digest so the
                  operator can still identify it; do NOT attribute it to a branch. */
               ctTarget = '<span style="font-family:monospace;color:var(--muted)" title="' + escAttr(ct.digest) + '">' + esc(shortDigest(ct.digest)) + '</span>';
             } else {
-              ctTarget = '<span style="color:var(--muted);opacity:0.7;font-size:0.7rem" title="Channel tag could not be resolved on GHCR">unknown</span>';
+              ctTarget = '<span style="color:var(--muted);opacity:0.7;font-size:var(--fs-xs)" title="Channel tag could not be resolved on GHCR">unknown</span>';
             }
             /* Distance to the channel one stage upstream in the promotion
                order (server-computed; see channel_distance.go). Absent whenever
@@ -8592,8 +9150,8 @@
             var ctDist = '';
             if (ct.compare_to && ct.compare_status) {
               var dBits = [];
-              if (ct.behind) dBits.push('<span style="color:#fbbf24">&darr;' + ct.behind + '</span>');
-              if (ct.ahead) dBits.push('<span style="color:#60a5fa">&uarr;' + ct.ahead + '</span>');
+              if (ct.behind) dBits.push('<span style="color:var(--amber)">&darr;' + ct.behind + '</span>');
+              if (ct.ahead) dBits.push('<span style="color:var(--blue)">&uarr;' + ct.ahead + '</span>');
               var dTitle;
               if (ct.compare_status === 'identical') {
                 dTitle = 'Same commit as ' + ct.compare_to;
@@ -8621,7 +9179,7 @@
                 ctDist = '<span style="font-size:var(--fs-2xs);color:var(--muted);opacity:0.7" title="' + escAttr(dTitle) + '">in sync with ' + esc(ct.compare_to) + '</span>';
               } else {
                 ctDist = '<span style="font-size:var(--fs-2xs);font-family:monospace;display:inline-flex;gap:var(--sp-2)" title="' + escAttr(dTitle) + '">' + dBits.join('') +
-                  (ctLag ? '<span style="color:#fbbf24;opacity:0.85">' + esc(ctLag) + '</span>' : '') +
+                  (ctLag ? '<span style="color:var(--amber);opacity:0.85">' + esc(ctLag) + '</span>' : '') +
                   '<span style="color:var(--muted);opacity:0.6;font-family:inherit">vs ' + esc(ct.compare_to) + '</span></span>';
               }
             }
@@ -8633,21 +9191,32 @@
               ctTarget += '<span style="font-size:var(--fs-2xs);font-family:monospace;color:var(--muted);opacity:0.75;margin-left:var(--sp-3)" title="Committed ' + escAttr(ct.committed_at) + ' (UTC)">' + esc(ctStamp) + '</span>';
             }
             var stableCtl = (ct.channel === 'stable') ? stablePromotionControlHTML(ct) : '';
-            chLines += '<div style="display:flex;align-items:center;gap:var(--sp-3);margin-bottom:var(--sp-1);flex-wrap:wrap"><span style="display:inline-block;min-width:' + CHANNEL_NAME_MIN_W_PX + 'px;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:rgba(34,197,94,0.15);color:#4ade80;border:1px solid rgba(34,197,94,0.3);text-align:center" title="Release channel — a moving tag that follows whichever build is currently promoted to this track">' + esc(ct.channel) + '</span><span style="color:var(--muted);opacity:0.6;font-size:0.7rem">-&gt;</span>' + ctTarget + ctDist + stableCtl + '</div>';
+            var rowHTML = '<div style="display:flex;align-items:center;gap:var(--sp-3);margin-bottom:var(--sp-1);flex-wrap:wrap"><span style="display:inline-block;min-width:' + CHANNEL_NAME_MIN_W_PX + 'px;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:var(--hub-success-bg);color:var(--green);border:1px solid var(--hub-success-line);text-align:center" title="Release channel — a moving tag that follows whichever build is currently promoted to this track">' + esc(ct.channel) + '</span><span style="color:var(--muted);opacity:0.6;font-size:var(--fs-xs)">-&gt;</span>' + ctTarget + ctDist + stableCtl + '</div>';
+            if (ct.channel === 'stable') {
+              stableChLines += rowHTML;
+            } else {
+              detailChLines += rowHTML;
+            }
           }
-          if (chLines) {
-            chLines = '<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-1)">Release channels:</div>' + chLines +
+          if (stableChLines) {
+            stableChLines = '<div style="font-size:var(--fs-xs);color:var(--muted);margin-bottom:var(--sp-1)">Release channels:</div>' + stableChLines +
               '<div style="height:6px"></div>';
           }
+          if (detailChLines) {
+            detailChLines = '<div data-experience-control="channel-detail" data-ux-tier="advanced">' + detailChLines + '</div>';
+          }
+          var chLines = stableChLines + detailChLines;
           /* The branch rows keep their original header; the channel block gets
              its own above it, so neither reads as a subheading of the other. */
-          if (lines) lines = '<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-1)">Latest available images:</div>' + lines;
-          lines = chLines + lines;
+          var branchLines = lines;
+          if (branchLines) branchLines = '<div data-experience-control="latest-images" data-ux-tier="advanced" style="font-size:var(--fs-xs);color:var(--muted);margin-bottom:var(--sp-1)">Latest available images:</div>' + branchLines;
           /* Tracking off (#20188): the channel and branch rows could only
              ever read "unknown" and the empty state would spin forever, so
              one line says why instead. */
           if (_releaseTrackingDisabled) shaEl.innerHTML = '<div>' + RELEASE_TRACKING_OFF_HTML + '</div>';
-          else shaEl.innerHTML = lines ? lines :'<div style="display:flex;align-items:center;gap:var(--sp-3);font-size:0.7rem;color:var(--muted)"><span style="display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,0.2);border-top-color:var(--hub-dashboard-accent);border-radius:50%;animation:spin 1s linear infinite"></span>Resolving latest available images…</div>';
+          else shaEl.innerHTML = chLines ? chLines : '<div style="display:flex;align-items:center;gap:var(--sp-3);font-size:var(--fs-xs);color:var(--muted)"><span style="display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,0.2);border-top-color:var(--hub-dashboard-accent);border-radius:50%;animation:spin 1s linear infinite"></span>Resolving release channels…</div>';
+          var lic = document.getElementById('latest-images-content');
+          if (lic) lic.innerHTML = _releaseTrackingDisabled ? '' : (branchLines ? branchLines : '<div style="display:flex;align-items:center;gap:var(--sp-3);font-size:var(--fs-xs);color:var(--muted)"><span style="display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,0.2);border-top-color:var(--hub-dashboard-accent);border-radius:50%;animation:spin 1s linear infinite"></span>Resolving latest available images…</div>');
         }
         var hubHash = data.hub_git_hash || '';
         var hubBranch = data.hub_git_branch || STABLE_BRANCH_LABEL;
@@ -8685,7 +9254,7 @@
             if (!isCurrent && hubBranchLatest && _isAdmin && !hubIsUpgrading && !hubQueued) {
               hubUpgradeBtn = ' <button class="hv-btn btn-primary btn-sm" id="hub-upgrade-btn" onclick="upgradeHub(\'' + esc(hubHash) + '\')">Upgrade</button>';
             } else if (hubIsUpgrading) {
-              hubUpgradeBtn = ' <span title="Upgrading to ' + esc(hubBranchLatest || '?') + '" style="display:inline-block;padding:var(--sp-1) var(--sp-4);background:var(--surface);border:1px solid var(--border);border-radius:var(--r-sm);font-size:0.65rem;margin-left:var(--sp-3);white-space:nowrap;opacity:0.8"><span style="display:inline-block;width:10px;height:10px;border:2px solid rgba(255,255,255,0.3);border-top-color:#fff;border-radius:50%;animation:spin 1s linear infinite;vertical-align:middle;margin-right:3px"></span>Upgrading</span>';
+              hubUpgradeBtn = ' <span title="Upgrading to ' + esc(hubBranchLatest || '?') + '" style="display:inline-block;padding:var(--sp-1) var(--sp-4);background:var(--surface);border:1px solid var(--border);border-radius:var(--r-sm);font-size:var(--fs-xs);margin-left:var(--sp-3);white-space:nowrap;opacity:0.8"><span style="display:inline-block;width:10px;height:10px;border:2px solid rgba(255,255,255,0.3);border-top-color:#fff;border-radius:50%;animation:spin 1s linear infinite;vertical-align:middle;margin-right:3px"></span>Upgrading</span>';
             } else if (hubQueued) {
               // While the image is still building we do NOT offer click-to-upgrade-now
               // (there is no built image to roll to); once built, an admin can click.
@@ -8693,7 +9262,7 @@
                 ? 'Image for ' + esc(hubBranchLatest || '?') + ' is still building — upgrade will be available once it is published'
                 : 'Auto-upgrade will apply ' + esc(hubBranchLatest || '?') + ' shortly' + (_isAdmin ? ' — click to upgrade now' : '');
               var hubQueuedClickable = _isAdmin && !hubImageBuilding;
-              hubUpgradeBtn = ' <span title="' + hubQueuedTitle + '"' + (hubQueuedClickable ? ' onclick="upgradeHub(\'' + esc(hubHash) + '\')" style="cursor:pointer;' : ' style="') + 'display:inline-block;padding:var(--sp-1) var(--sp-4);background:var(--surface);color:var(--muted);border:1px dashed var(--border);border-radius:var(--r-sm);font-size:0.65rem;margin-left:var(--sp-3);white-space:nowrap">queued</span>';
+              hubUpgradeBtn = ' <span title="' + hubQueuedTitle + '"' + (hubQueuedClickable ? ' onclick="upgradeHub(\'' + esc(hubHash) + '\')" style="cursor:pointer;' : ' style="') + 'display:inline-block;padding:var(--sp-1) var(--sp-4);background:var(--surface);color:var(--muted);border:1px dashed var(--border);border-radius:var(--r-sm);font-size:var(--fs-xs);margin-left:var(--sp-3);white-space:nowrap">queued</span>';
             } else if (hubLatestUnknown && _isAdmin) {
               hubUpgradeBtn = ' <button class="hv-btn btn-danger btn-sm" disabled title="Waiting for latest version…">Upgrade</button>';
             }
@@ -8756,7 +9325,9 @@
         renderUpgradePauseBanner();
         renderPendingBanner(data.hives || []);
         renderUserAccessBanner();
-        renderProvisionRequestBanner(data.my_provision_request || null);
+        /* hives ride along so the banner can tell an APPROVED request whose
+           hive is still unassigned from one the viewer already owns. */
+        renderProvisionRequestBanner(data.my_provision_request || null, data.hives || []);
         renderAdminProvisionRequests(data.provision_requests || []);
         loadPublicHives(data.hives || []);
         loadUsage();
@@ -8812,7 +9383,7 @@
         var sha = esc(String(p.sha || ''));
         var tip = sha + ': ' + v + ' pulls' + (p.date ? ' (since ' + esc(String(p.date)) + ')' : '');
         // The newest bar (last) is highlighted; older ones muted.
-        var fill = (i === points.length - 1) ? '#60a5fa' : 'rgba(96,165,250,0.45)';
+        var fill = (i === points.length - 1) ? 'var(--blue)' : 'rgba(96,165,250,0.45)';
         bars += '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + BAR_W + '" height="' + h.toFixed(1) + '" rx="1.5" fill="' + fill + '"><title>' + tip + '</title></rect>';
       });
       return '<svg width="' + chartW + '" height="' + BAR_H + '" viewBox="0 0 ' + chartW + ' ' + BAR_H + '" ' +
@@ -8827,7 +9398,7 @@
       var s = _imagePullLines[br];
       var points = (s && s.points) || [];
       if (!s || s.collecting || points.length < 1) {
-        return '<span style="color:var(--muted);opacity:0.5;font-size:0.65rem;cursor:help" title="No image-pull data for this line yet — a bar appears once two releases have been published on it">—</span>';
+        return '<span style="color:var(--muted);opacity:0.5;font-size:var(--fs-xs);cursor:help" title="No image-pull data for this line yet — a bar appears once two releases have been published on it">—</span>';
       }
       var latest = Number(s.latest) || 0;
       var total = Number(s.total_window) || 0;
@@ -8837,7 +9408,7 @@
         ' (package-wide pulls landing during each release window)';
       return '<span style="display:inline-flex;align-items:center;gap:var(--sp-2)" title="' + escAttr(tip) + '">' +
         pullBarsSVG(points, 5, 2, 14) +
-        '<span style="font-size:0.65rem;color:#60a5fa;font-variant-numeric:tabular-nums">' + esc(String(latest)) + '</span>' +
+        '<span style="font-size:var(--fs-xs);color:var(--blue);font-variant-numeric:tabular-nums">' + esc(String(latest)) + '</span>' +
         '</span>';
     }
 
@@ -8880,7 +9451,7 @@
 
       /* Cold start: needs at least two release snapshots to close one window. */
       if ((data && data.collecting) || points.length < 1) {
-        host.innerHTML = '<div style="font-size:0.7rem;color:var(--muted)">Image ' + lineLabel.toLowerCase() + ': <span style="opacity:0.7">collecting… (a bar appears once a second release is published)</span></div>';
+        host.innerHTML = '<div style="font-size:var(--fs-xs);color:var(--muted)">Image ' + lineLabel.toLowerCase() + ': <span style="opacity:0.7">collecting… (a bar appears once a second release is published)</span></div>';
         return;
       }
 
@@ -8896,10 +9467,10 @@
       var newestSHA = points.length ? esc(String(points[points.length - 1].sha || '')) : '';
       host.innerHTML =
         '<div style="display:flex;align-items:center;gap:10px">' +
-          '<div style="font-size:0.7rem;color:var(--muted);white-space:nowrap">' + lineLabel + '</div>' +
+          '<div style="font-size:var(--fs-xs);color:var(--muted);white-space:nowrap">' + lineLabel + '</div>' +
           svg +
-          '<div style="font-size:0.7rem;color:var(--muted);white-space:nowrap">' +
-            '<span style="color:#60a5fa;font-weight:600">' + esc(String(latest)) + '</span> on ' + newestSHA +
+          '<div style="font-size:var(--fs-xs);color:var(--muted);white-space:nowrap">' +
+            '<span style="color:var(--blue);font-weight:600">' + esc(String(latest)) + '</span> on ' + newestSHA +
             ' &middot; ' + esc(String(total)) + ' over last ' + points.length + ' releases' +
           '</div>' +
         '</div>';
@@ -8920,10 +9491,10 @@
       var box = document.createElement('div');
       box.className = 'empty-state hives-load-error';
       var title = document.createElement('p');
-      title.style.cssText = 'font-size:1.1rem;margin-bottom:var(--sp-4);color:var(--red)';
+      title.style.cssText = 'font-size:var(--fs-lg);margin-bottom:var(--sp-4);color:var(--red)';
       title.textContent = 'Could not load your hives';
       var detail = document.createElement('p');
-      detail.style.cssText = 'font-size:0.8rem;color:var(--muted);word-break:break-word';
+      detail.style.cssText = 'font-size:var(--fs-base);color:var(--muted);word-break:break-word';
       detail.textContent = (err && (err.message || String(err))) || 'Unknown error';
       var hint = document.createElement('p');
       hint.style.cssText = 'font-size:var(--fs-sm);color:var(--muted);opacity:0.8;margin-top:6px';
@@ -8983,18 +9554,18 @@
           // domain, so the hardcoded host 503'd/failed to resolve.
           var cBase = resolvedBase(h);
           var contributeAction = cBase
-            ? '<a href="' + cBase + '/contribute" target="_blank" style="padding:3px 10px;background:rgba(34,197,94,0.15);color:#4ade80;border:1px solid rgba(34,197,94,0.3);border-radius:var(--r-sm);font-size:0.7rem;text-decoration:none">Contribute</a>'
-            : '<span style="padding:3px 10px;color:var(--muted);font-size:0.7rem" title="hive has not reported its dashboard URL yet">Contribute unavailable</span>';
+            ? '<a href="' + cBase + '/contribute" target="_blank" style="padding:3px 10px;background:var(--hub-success-bg);color:var(--green);border:1px solid var(--hub-success-line);border-radius:var(--r-sm);font-size:var(--fs-xs);text-decoration:none">Contribute</a>'
+            : '<span style="padding:3px 10px;color:var(--muted);font-size:var(--fs-xs)" title="hive has not reported its dashboard URL yet">Contribute unavailable</span>';
           // Access is the SECONDARY, less-prominent action: a small link for the
           // user who genuinely wants sign-in / manage access. Pending state is
           // preserved (no re-request while one is outstanding).
           var accessSecondary;
           if (access && access.status === 'accepted') {
-            accessSecondary = '<span style="font-size:0.65rem;color:var(--green)" title="you have access to this hive">✓ access</span>';
+            accessSecondary = '<span style="font-size:var(--fs-xs);color:var(--green)" title="you have access to this hive">✓ access</span>';
           } else if (access && access.status === 'pending') {
-            accessSecondary = '<span style="font-size:0.65rem;color:#fbbf24" title="access request pending">Pending</span>';
+            accessSecondary = '<span style="font-size:var(--fs-xs);color:var(--amber)" title="access request pending">Pending</span>';
           } else {
-            accessSecondary = '<a href="#" onclick="dashRequestAccess(\'' + esc(h.id) + '\',this);return false" style="font-size:0.65rem;color:#60a5fa;text-decoration:none" title="request sign-in / manage access to this hive">Request access</a>';
+            accessSecondary = '<a href="#" onclick="dashRequestAccess(\'' + esc(h.id) + '\',this);return false" style="font-size:var(--fs-xs);color:var(--blue);text-decoration:none" title="request sign-in / manage access to this hive">Request access</a>';
           }
           actionCell = '<div style="display:flex;gap:var(--sp-4);align-items:center;justify-content:flex-end">' + contributeAction + accessSecondary + '</div>';
           return '<tr>' +
@@ -9190,11 +9761,13 @@
 
     /* Row checkbox markup. section scopes it to a select-all group. */
     function bulkCheckboxCell(h, section) {
+      /* The whole column carries bulk-column/advanced: intermediate has no
+         per-row toggles either, matching the header cell above. */
       if (!isBulkEligible(h)) {
-        return '<td style="width:26px;text-align:center"></td>';
+        return '<td data-experience-control="bulk-column" data-ux-tier="advanced" style="width:26px;text-align:center"></td>';
       }
       var checked = _bulkSelected[h.id] ? ' checked' : '';
-      return '<td style="width:26px;text-align:center">' +
+      return '<td data-experience-control="bulk-column" data-ux-tier="advanced" style="width:26px;text-align:center">' +
         '<input type="checkbox" data-bulk-id="' + esc(h.id) + '" data-bulk-section="' + esc(section) + '"' + checked +
         ' onclick="event.stopPropagation()" onchange="toggleBulkHive(\'' + esc(h.id) + '\',this.checked)"' +
         ' title="Select for bulk actions" style="cursor:pointer"></td>';
@@ -9598,6 +10171,44 @@
       }, 0);
     }
 
+    /* ---- Beginner cards --------------------------------------------------
+       The beginner tier replaces the fleet table with ONE compact card per
+       assigned hive, written for someone who has never seen a hive: the
+       project name, a plain state word (Ready / Needs attention) and exactly
+       one primary action ("Open your hive"). A hive that has drift signals,
+       unacknowledged fleet alerts or no heartbeat says "Needs attention" and
+       carries one plain-words link into the attention detail - no severity
+       pills, no type chips, no hashes, no "behind by 24". Placeholders
+       (unassigned pool slots) are operator inventory and never render here. */
+    function hiveBeginnerNeedsAttention(h) {
+      if (!h) return false;
+      if (!h.online) return true;
+      return spokeAttentionKinds(h).length > 0;
+    }
+    function renderBeginnerHives(assignedHives) {
+      var out = '';
+      (assignedHives || []).forEach(function (h) {
+        if (!h || isPlaceholderHive(h)) return;
+        var label = hiveLabel(h);
+        var open = spokeOpenLink(h, 'Open your hive', 'hv-btn btn-primary hub-beginner-open');
+        if (!open) return; /* no usable link: nothing to open, nothing to say */
+        var attention = hiveBeginnerNeedsAttention(h);
+        out += '<div class="hub-beginner-card">' +
+          '<div class="hub-beginner-card-head">' +
+            '<span class="hub-beginner-name">' + esc(label.line1) + '</span>' +
+            (attention
+              ? '<span class="hub-beginner-state hub-beginner-state--attention">Needs attention</span>'
+              : '<span class="hub-beginner-state hub-beginner-state--ready">Ready</span>') +
+          '</div>' +
+          (attention
+            ? '<a href="#" class="hub-beginner-fix" onclick="hubBeginnerShowAttention();return false">Something needs fixing in your hive - see what</a>'
+            : '') +
+          open +
+        '</div>';
+      });
+      return out ? '<div class="hub-beginner-cards">' + out + '</div>' : '';
+    }
+
     function renderHives(allHives, force) {
       allHives = allHives || [];
       /* Defer the whole render while a branch/channel menu is open. Skipping
@@ -9687,7 +10298,19 @@
         if (driftEl0) driftEl0.style.display = 'none';
         document.getElementById('hives-container').innerHTML =
           '<div class="empty-state">' +
-          '<p style="font-size:1.2rem;margin-bottom:var(--sp-4)">No hives yet</p>' +
+          /* Beginner's empty state TEACHES: it says what a hive is and what
+             requesting one means, instead of reporting emptiness. The
+             operator variant below is unchanged for intermediate and Full. */
+          '<div data-experience-control="beginner-empty" data-ux-tier="beginner">' +
+            '<p style="font-size:var(--fs-xl);margin-bottom:var(--sp-4)">You do not have a hive yet</p>' +
+            '<p class="mb-6">A hive is an AI team that works on your open-source project: it picks up issues, writes code, and opens pull requests for you to review.</p>' +
+            '<p class="mb-6">Request one and an admin will set it up for you.</p>' +
+            '<div style="display:flex;gap:var(--sp-5);justify-content:center;flex-wrap:wrap;margin-bottom:var(--sp-5)">' +
+            '<a class="hv-btn btn-primary btn-primary hosted-fleet-only" href="/get-started" style="text-decoration:none" title="We host the hive for you">Request a hive</a>' +
+            '</div>' +
+          '</div>' +
+          '<div data-experience-control="operator-empty" data-ux-tier="intermediate">' +
+          '<p style="font-size:var(--fs-xl);margin-bottom:var(--sp-4)">No hives yet</p>' +
           '<p class="mb-6">' + (_hubSelfHosted ? 'Register a hive you run to attach it to this hub:' : 'Get started in one of two ways:') + '</p>' +
           '<div style="display:flex;gap:var(--sp-5);justify-content:center;flex-wrap:wrap;margin-bottom:var(--sp-5)">' +
           /* Request-a-hive → the EXISTING Request-a-Hive wizard at /get-started
@@ -9701,7 +10324,8 @@
              on the header copy of this CTA). */
           '<a class="hv-btn btn-primary btn-primary" href="/get-started#self-host" onclick="return selfServiceCtaClick(event)" style="background:var(--surface);color:var(--text);border:1px solid var(--border);text-decoration:none" title="You self-host the hive and attach it to this hub">Register your own hive</a>' +
           '</div>' +
-          '<p style="color:var(--muted);font-size:0.85rem">…or contribute to a public hive below.</p>' +
+          '<p style="color:var(--muted);font-size:var(--fs-base)">…or contribute to a public hive below.</p>' +
+          '</div>' +
           '</div>';
         return;
       }
@@ -9710,7 +10334,7 @@
            way back rather than looking like the list failed to load. */
         document.getElementById('hives-container').innerHTML =
           '<div class="empty-state">' +
-          '<p style="font-size:1.2rem;margin-bottom:var(--sp-4)">No hives match these filters</p>' +
+          '<p style="font-size:var(--fs-xl);margin-bottom:var(--sp-4)">No hives match these filters</p>' +
           '<p>' + allHives.length + (allHives.length === 1 ? ' hive is' : ' hives are') + ' hidden by the search, facets or status filters.</p>' +
           /* clearAllHiveFilters, not clearStatusFilters: a search term, a facet
              or an alert drill-down can empty the list too, and a button that
@@ -9800,19 +10424,19 @@
         var apiUrl = apiLink(h);
         var menuItems = [];
         if (_profileShareHiveIDs.has(h.id)) menuItems.push('<a href="/profile-share?hive=' + encodeURIComponent(h.id) + '" class="hive-menu-item">Profile sharing</a>');
-        if (_isAdmin && h.provStatus === 'available' && !h.assigning) menuItems.push('<div onclick="openAssignModal(\'' + esc(h.id) + '\')" class="hive-menu-item" style="color:#3fb950;font-weight:600">Assign / Claim</div><div style="border-top:1px solid #30363d;margin:var(--sp-2) var(--sp-0)"></div>');
+        if (_isAdmin && h.provStatus === 'available' && !h.assigning) menuItems.push('<div onclick="openAssignModal(\'' + esc(h.id) + '\')" class="hive-menu-item" style="color:var(--green);font-weight:600">Assign / Claim</div><div class="hive-menu-sep"></div>');
         /* Reset assignment: escape hatch for a placeholder wedged at
            assigned && !claim_delivered (assignedUnclaimed) — its spoke never
            reported the project back, so it can be neither re-approved (needs a
            pending request) nor re-assigned (needs an available slot). This
            returns the slot to the pool so it can be re-armed. Admin-only,
            mirroring the endpoint's own guard. */
-        if (_isAdmin && h.assignedUnclaimed) menuItems.push('<div onclick="resetAssignment(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item" style="color:#d29922;font-weight:600">Reset assignment</div><div style="border-top:1px solid #30363d;margin:var(--sp-2) var(--sp-0)"></div>');
+        if (_isAdmin && h.assignedUnclaimed) menuItems.push('<div onclick="resetAssignment(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item" style="color:#d29922;font-weight:600">Reset assignment</div><div class="hive-menu-sep"></div>');
         if (contributeUrl) menuItems.push('<a href="' + contributeUrl + '" target="_blank" class="hive-menu-item">Contribute</a>');
         if (h.snapshotUrl) menuItems.push('<a href="' + esc(h.snapshotUrl) + '" target="_blank" class="hive-menu-item">Preview</a>');
         var apiBase = rb ? esc(rb) : '';
         if (apiBase) menuItems.push('<a href="' + apiBase + '/api/docs" target="_blank" class="hive-menu-item">API Docs</a>');
-        if (menuItems.length > 0 && (canConvert || isHosted || isLocal)) menuItems.push('<div style="border-top:1px solid #30363d;margin:var(--sp-2) var(--sp-0)"></div>');
+        if (menuItems.length > 0 && (canConvert || isHosted || isLocal)) menuItems.push('<div class="hive-menu-sep"></div>');
         if (canConvert) menuItems.push('<div onclick="openConvert(this)" data-hive-id="' + esc(h.id) + '" data-dash-url="' + esc(h.dashboardUrl||'') + '" data-org="' + esc(h.org) + '" data-repos="' + esc((h.repos||[]).join(', ')) + '" data-primary="' + esc(h.primaryRepo) + '" data-level="' + (h.acmmLevel||1) + '" data-name="' + esc(h.name||'') + '" class="hive-menu-item">Convert to Hosted</div>');
         if (canManageAccess(h)) menuItems.push('<div onclick="openAccessModal(\'' + esc(h.id) + '\',\'' + esc(h.dashboardUrl || '') + '\')" class="hive-menu-item">Permissions</div>');
         /* Timeline is owner-or-admin, matching the API's authorization. */
@@ -9839,7 +10463,7 @@
            instance while costing the healthy one a single rolling restart. */
         if (_isAdmin && isHosted) menuItems.push('<div onclick="restartHiveSpoke(\'' + esc(h.id) + '\',\'' + esc(h.name || h.id) + '\')" class="hive-menu-item">Restart Spoke</div>');
         if (isLocal && h.role === 'owner') menuItems.push('<div onclick="removeLocalHive(\'' + esc(h.id) + '\')" class="hive-menu-item">Remove</div>');
-        if (isHosted && h.role === 'owner') menuItems.push('<div style="border-top:1px solid #30363d;margin:var(--sp-2) var(--sp-0)"></div><div onclick="deleteHive(\'' + esc(h.id) + '\')" class="hive-menu-item" style="color:#f85149">Delete</div>');
+        if (isHosted && h.role === 'owner') menuItems.push('<div class="hive-menu-sep"></div><div onclick="deleteHive(\'' + esc(h.id) + '\')" class="hive-menu-item" style="color:#f85149">Delete</div>');
         var sha = h.gitHash || '';
         /* Drift folded ONTO Version: config drift is overwhelmingly "this hive's
            version/branch differs from the fleet", so the drift indicator reads as
@@ -9892,7 +10516,7 @@
                  tracking "stable" (currently a v4 image) must still offer v4
                  here — picking it is a real action, un-tracking the channel. */
               if (tb !== versionSel) {
-                branchOptions += '<div onclick="event.stopPropagation();switchBranch(\'' + esc(h.id) + '\',\'' + esc(tb) + '\',this)" style="padding:4px 10px;cursor:pointer;font-size:0.65rem;white-space:nowrap;color:#c9d1d9;border-radius:var(--r-sm)" onmouseover="this.style.background=\'rgba(59,130,246,0.2)\'" onmouseout="this.style.background=\'transparent\'">' + esc(tb) + '</div>';
+                branchOptions += '<div onclick="event.stopPropagation();switchBranch(\'' + esc(h.id) + '\',\'' + esc(tb) + '\',this)" style="padding:4px 10px;cursor:pointer;font-size:var(--fs-xs);white-space:nowrap;color:var(--text);border-radius:var(--r-sm)" onmouseover="this.style.background=\'color-mix(in srgb, var(--blue) 20%, transparent)\'" onmouseout="this.style.background=\'transparent\'">' + esc(tb) + '</div>';
               }
             }
             var chOpts = '';
@@ -9919,10 +10543,10 @@
                  while the switch VALUE stays the bare channel name: the hive
                  is pinned to the moving tag, not to the branch it happens to
                  resolve to today. */
-              chOpts += '<div onclick="event.stopPropagation();switchBranch(\'' + esc(h.id) + '\',\'' + esc(cb) + '\',this)" title="' + escAttr(cbTitle) + '" style="padding:4px 10px;cursor:pointer;font-size:0.65rem;white-space:nowrap;color:#4ade80;border-radius:var(--r-sm)" onmouseover="this.style.background=\'rgba(34,197,94,0.2)\'" onmouseout="this.style.background=\'transparent\'">' + esc(versionLabel(cb)) + '</div>';
+              chOpts += '<div onclick="event.stopPropagation();switchBranch(\'' + esc(h.id) + '\',\'' + esc(cb) + '\',this)" title="' + escAttr(cbTitle) + '" style="padding:4px 10px;cursor:pointer;font-size:var(--fs-xs);white-space:nowrap;color:var(--green);border-radius:var(--r-sm)" onmouseover="this.style.background=\'color-mix(in srgb, var(--green) 20%, transparent)\'" onmouseout="this.style.background=\'transparent\'">' + esc(versionLabel(cb)) + '</div>';
             }
             if (chOpts) {
-              branchOptions += '<div style="border-top:1px solid #30363d;margin:var(--sp-2) var(--sp-0)"></div>' +
+              branchOptions += '<div class="hive-menu-sep"></div>' +
                 '<div style="padding:2px 10px;font-size:var(--fs-2xs);color:var(--muted);text-transform:uppercase;letter-spacing:0.05em">Channels</div>' + chOpts;
             }
           }
@@ -9933,8 +10557,8 @@
              hive renders unchanged. Display-only: versionSel/branchName stay
              bare values, and every switch payload sends the bare name. */
           var branch = canSwitchBranch
-            ? '<span id="branch-pill-' + esc(h.id) + '" style="display:inline-block;position:relative;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:rgba(59,130,246,0.15);color:#60a5fa;border:1px solid rgba(59,130,246,0.3);cursor:pointer" onclick="toggleBranchMenu(\'' + esc(h.id) + '\')" title="Click to switch branch">' + esc(versionLabel(versionSel)) + ' ▾<div id="branch-menu-' + esc(h.id) + '" style="display:none;position:absolute;top:100%;left:0;margin-top:var(--sp-2);background:#1c2128;border:1px solid #30363d;border-radius:var(--r);padding:var(--sp-2) var(--sp-0);z-index:1000;min-width:60px;box-shadow:0 4px 12px rgba(0,0,0,0.4)">' + branchOptions + '</div></span>'
-            : '<span style="display:inline-block;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:rgba(59,130,246,0.15);color:#60a5fa;border:1px solid rgba(59,130,246,0.3)">' + esc(versionLabel(versionSel)) + '</span>';
+            ? '<span id="branch-pill-' + esc(h.id) + '" style="display:inline-block;position:relative;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:var(--hub-info-bg);color:var(--blue);border:1px solid var(--hub-info-line);cursor:pointer" onclick="toggleBranchMenu(\'' + esc(h.id) + '\')" title="Click to switch branch">' + esc(versionLabel(versionSel)) + ' ▾<div id="branch-menu-' + esc(h.id) + '" style="display:none;position:absolute;top:100%;left:0;margin-top:var(--sp-2);background:var(--hub-dashboard-surface);border:1px solid var(--hub-dashboard-line);border-radius:var(--r);padding:var(--sp-2) var(--sp-0);z-index:1000;min-width:60px;box-shadow:0 4px 12px rgba(0,0,0,0.4)">' + branchOptions + '</div></span>'
+            : '<span style="display:inline-block;padding:1px 6px;border-radius:var(--r-pill);font-size:var(--fs-2xs);background:var(--hub-info-bg);color:var(--blue);border:1px solid var(--hub-info-line)">' + esc(versionLabel(versionSel)) + '</span>';
           var latestUnknown = !branchLatest;
           var isCurrent = branchLatest && sameShaJS(sha, branchLatest);
           /* Branch switch in flight: the hive still reports the OLD branch
@@ -10072,7 +10696,7 @@
                upgrade cannot be read as progress. It self-suppresses when the
                start time is unknown or the rollout is still fast (see
                renderUpgradeElapsed), so a healthy fleet looks unchanged. */
-            upgradeIcon = '<span title="' + progressTitle + '" style="font-size:0.7rem;white-space:nowrap;opacity:0.8;color:var(--muted)"><span style="display:inline-block;width:10px;height:10px;border:2px solid rgba(255,255,255,0.3);border-top-color:currentColor;border-radius:50%;animation:spin 1s linear infinite;vertical-align:middle;margin-right:var(--sp-2)"></span>' + progressLabel + '</span>' + renderUpgradeElapsed(h);
+            upgradeIcon = '<span title="' + progressTitle + '" style="font-size:var(--fs-xs);white-space:nowrap;opacity:0.8;color:var(--muted)"><span style="display:inline-block;width:10px;height:10px;border:2px solid rgba(255,255,255,0.3);border-top-color:currentColor;border-radius:50%;animation:spin 1s linear infinite;vertical-align:middle;margin-right:var(--sp-2)"></span>' + progressLabel + '</span>' + renderUpgradeElapsed(h);
           } else if (!isCurrent && !latestUnknown && isHosted && h.role === 'owner' && h.autoUpgrade) {
             /* STATE and ACTION are split. The old single "queued" pill WAS the
                click-to-upgrade affordance, and owners could not find it (real
@@ -10121,7 +10745,7 @@
             upgradeIcon = '<span title="' + escAttr(queuedTitle) + '" style="' + UPGRADE_STATE_BADGE_STYLE + '">' + esc(queuedLabel) + '</span>' +
               '<span id="upgrade-' + escAttr(h.id) + '"' +
               upgradeNowAttrs('Upgrade to ' + branchLatest + ' now instead of waiting for auto-upgrade' + buildingHint + pendingImageNote + floatingLagNote + verificationNote, '') +
-              ' style="' + UPGRADE_LINK_STYLE + ';color:var(--green);font-weight:600;font-size:0.7rem">Upgrade now</span>';
+              ' style="' + UPGRADE_LINK_STYLE + ';color:var(--green);font-weight:600;font-size:var(--fs-xs)">Upgrade now</span>';
           } else if (!isCurrent && !latestUnknown && isHosted && h.role === 'owner') {
             /* Manual path (auto-upgrade OFF): a real primary-ish button, not
                text-with-an-underline. The bare word "Upgrade" read as a label,
@@ -10139,7 +10763,7 @@
                behind hive read as current. Passive badge, no handler. */
             upgradeIcon = '<span title="' + escAttr('A newer build is available (' + branchLatest + ') — the hive owner or an admin can trigger the upgrade') + '" style="' + UPGRADE_STATE_BADGE_STYLE + '">Update available</span>';
           } else if (latestUnknown && !_releaseTrackingDisabled && isHosted && h.role === 'owner') {
-            upgradeIcon = '<span title="Waiting for latest version…" style="font-size:0.7rem;color:var(--muted);white-space:nowrap;cursor:not-allowed;opacity:0.5">Upgrade</span>';
+            upgradeIcon = '<span title="Waiting for latest version…" style="font-size:var(--fs-xs);color:var(--muted);white-space:nowrap;cursor:not-allowed;opacity:0.5">Upgrade</span>';
           }
           /* Auto-upgrade control: a single select replaces the old checkbox.
              The dense table has no room for a checkbox PLUS a mode dropdown,
@@ -10172,7 +10796,7 @@
                names the CURRENT mode; title explains what the modes are. */
             d.setAttribute('aria-label', autoUpgradeAriaLabel(mode));
             d.title = autoUpgradeAriaLabel(mode) + ' — ' + AUTO_UPGRADE_TITLE;
-            d.setAttribute('style', 'font-size:0.65rem;color:var(--muted);background:var(--surface);border:1px solid var(--border);border-radius:var(--r-sm);' +
+            d.setAttribute('style', 'font-size:var(--fs-xs);color:var(--muted);background:var(--surface);border:1px solid var(--border);border-radius:var(--r-sm);' +
               'height:' + AUTO_SELECT_H_PX + 'px;min-width:' + AUTO_SELECT_MIN_W_PX + 'px;padding:0 ' + AUTO_SELECT_PAD_X_PX + 'px;cursor:pointer;vertical-align:middle;line-height:' + AUTO_SELECT_H_PX + 'px');
             d.innerHTML = opts;
             if (scheduleBypass) {
@@ -10243,8 +10867,12 @@
              an action nor a select, so a read-only row stays one line tall. */
           var statusLine = (upgradeIcon || '') + (autoUpgradeCheck ? ' ' + autoUpgradeCheck : '');
           versionCell = '<div class="version-stack">' +
-            '<div class="version-line version-line-id">' + branch + ' ' + shaLine + '</div>' +
-            (statusLine ? '<div class="version-line version-line-status">' + statusLine + '</div>' : '') +
+            /* version-detail is Full-only: intermediate keeps the version
+               pill (the number the row is about) but not the SHA hash, the
+               "N behind" badge, "next check", "Upgrade now" or the
+               auto-upgrade select. */
+            '<div class="version-line version-line-id">' + branch + ' <span data-experience-control="version-detail" data-ux-tier="advanced">' + shaLine + '</span></div>' +
+            (statusLine ? '<div class="version-line version-line-status" data-experience-control="version-detail" data-ux-tier="advanced">' + statusLine + '</div>' : '') +
             '</div>';
         /* No version reported, but drift can still exist (e.g. heartbeat-stale on a
            spoke too old to report a SHA) — surface the dot beside the dash so
@@ -10277,7 +10905,7 @@
           : '';
         var pendingPill = '';
         if (h.pendingRequestCount > 0 && (roleAtLeast(h.role, 'read-write'))) {
-          pendingPill = '<a href="#" onclick="togglePendingRow(\'' + esc(h.id) + '\');return false" style="display:inline-flex;align-items:center;gap:var(--sp-2);padding:3px 10px;background:rgba(59,130,246,0.12);color:#60a5fa;border:1px solid rgba(59,130,246,0.3);border-radius:var(--r-sm);font-size:0.7rem;text-decoration:none;cursor:pointer;white-space:nowrap">&#x1F514; ' + h.pendingRequestCount + ' pending</a>';
+          pendingPill = '<a href="#" onclick="togglePendingRow(\'' + esc(h.id) + '\');return false" style="display:inline-flex;align-items:center;gap:var(--sp-2);padding:3px 10px;background:var(--hub-info-bg);color:var(--blue);border:1px solid var(--hub-info-line);border-radius:var(--r-sm);font-size:var(--fs-xs);text-decoration:none;cursor:pointer;white-space:nowrap">&#x1F514; ' + h.pendingRequestCount + ' pending</a>';
         }
         // 12 columns after the 15-to-9 fold. The visible cells are: bulk-select,
         // the ⋮ menu, Hive, Location, Uptime, Version, Repos, Maturity, Agents,
@@ -10331,7 +10959,7 @@
           /* Branch 3 — everyone else: read-only state, no affordance implied. */
           return pub ? '<span class="text-success">✓</span>' : '<span class="text-muted">—</span>';
         })();
-        var locationBadge = isLocal ? '<span style="display:inline-block;padding:var(--sp-1) var(--sp-4);border-radius:var(--r-pill);font-size:0.65rem;font-weight:600;background:rgba(107,114,128,0.15);color:#9ca3af;border:1px solid rgba(107,114,128,0.3)">local</span>' : clusterBadge(h.clusterId, h.clusterName);
+        var locationBadge = isLocal ? '<span style="display:inline-block;padding:var(--sp-1) var(--sp-4);border-radius:var(--r-pill);font-size:var(--fs-xs);font-weight:600;background:rgba(107,114,128,0.15);color:#9ca3af;border:1px solid rgba(107,114,128,0.3)">local</span>' : clusterBadge(h.clusterId, h.clusterName);
         /* Location on top, visibility beneath, GitHub host last — three stacked
            lines, matching the three-line Version treatment. The owner toggle is
            a 36x20 switch and keeps its own box on its own line, so it stays an
@@ -10349,7 +10977,7 @@
            space in a permanent column. */
         var locationCell = '<div style="' + STACKED_CELL_STYLE + '">' +
           '<div style="' + STACKED_LINE_STYLE + '">' + locationBadge + '</div>' +
-          '<div style="' + STACKED_LINE_STYLE + ';font-size:0.7rem">' + visibilityCell + '</div>' +
+          '<div style="' + STACKED_LINE_STYLE + ';font-size:var(--fs-xs)">' + visibilityCell + '</div>' +
           '</div>';
         var pendingExpandRow = '';
         if (h.pendingRequestCount > 0 && (roleAtLeast(h.role, 'read-write')) && (h.pending_requests || []).length > 0) {
@@ -10366,32 +10994,32 @@
             var note = (pr.note || '').trim();
             var noteHtml = note
               ? '<div style="margin-top:var(--sp-2);font-size:var(--fs-sm);color:var(--text);white-space:pre-wrap;word-break:break-word;background:rgba(0,0,0,0.15);border-left:2px solid var(--hub-dashboard-accent);padding:var(--sp-2) var(--sp-4);border-radius:2px">' + esc(note) + '</div>'
-              : '<div style="margin-top:var(--sp-2);font-size:0.72rem;color:var(--muted);font-style:italic">(no note)</div>';
+              : '<div style="margin-top:var(--sp-2);font-size:var(--fs-sm);color:var(--muted);font-style:italic">(no note)</div>';
             return '<div style="padding:var(--sp-3) var(--sp-0);border-bottom:1px solid var(--border)">' +
               '<div style="display:flex;align-items:center;justify-content:space-between">' +
-              '<div>' + avatar + '<span style="font-size:0.85rem">' + esc(userLabel || rawUser) + '</span>' + authKey + '</div>' +
+              '<div>' + avatar + '<span style="font-size:var(--fs-base)">' + esc(userLabel || rawUser) + '</span>' + authKey + '</div>' +
               '<div style="display:flex;gap:var(--sp-2)">' +
               '<button class="hv-btn btn-primary btn-sm" onclick="inlineApproveAccess(\'' + esc(h.id) + '\',\'' + esc(pr.username) + '\',this)">Approve</button>' +
               '<button class="hv-btn btn-danger btn-sm" onclick="inlineDenyAccess(\'' + esc(h.id) + '\',\'' + esc(pr.username) + '\',this)">Deny</button>' +
               '</div></div>' + noteHtml + '</div>';
           }).join('');
           var pendingRowStyle = _expandedPendingRows.has(String(h.id || '')) ? '' : 'display:none';
-          pendingExpandRow = '<tr id="pending-row-' + esc(h.id) + '"' + ((i % 2 === 1) ? ' class="hive-row-alt"' : '') + ' style="' + pendingRowStyle + '"><td colspan="' + TOTAL_COLUMNS + '"><div style="padding:var(--sp-4) var(--sp-6);background:rgba(59,130,246,0.05);border-radius:var(--r);margin:var(--sp-2) var(--sp-0)">' + prItems + '</div></td></tr>';
+          pendingExpandRow = '<tr id="pending-row-' + esc(h.id) + '"' + ((i % 2 === 1) ? ' class="hive-row-alt"' : '') + ' style="' + pendingRowStyle + '"><td colspan="' + TOTAL_COLUMNS + '"><div style="padding:var(--sp-4) var(--sp-6);background:color-mix(in srgb, var(--blue) 5%, transparent);border-radius:var(--r);margin:var(--sp-2) var(--sp-0)">' + prItems + '</div></td></tr>';
         }
         /* Stable per-hive anchor so the "Attention needed" panel can scroll a
            specific row into view and highlight it. Built from the hive id, which
            is unique across both the assigned and unassigned sections. */
         return '<tr id="' + escAttr(hiveRowDomId(h.id)) + '"' + ((i % 2 === 1) ? ' class="hive-row-alt"' : '') + '>' +
           bulkCheckboxCell(h, section || 'all') +
-          '<td class="hive-menu-cell" style="position:relative;width:30px;text-align:center;overflow:visible">' + ('<span role="button" tabindex="0" aria-haspopup="menu" aria-label="Manage hive" title="' + HIVE_MENU_HINT + '" onkeydown="hiveMenuKey(event)" style="cursor:pointer;font-size:1.1rem;color:var(--muted);user-select:none">⋮</span>' + pendingBadge + '<div class="hive-menu-dropdown" style="display:none;position:absolute;left:0;bottom:auto;background:#1c2128;border:1px solid #30363d;border-radius:8px;min-width:160px;padding:var(--sp-2) var(--sp-0);z-index:1000;box-shadow:0 8px 24px rgba(0,0,0,0.5)">' + menuItems.join('') + '</div>') + '</td>' +
-          '<td style="text-align:left;line-height:1.4">' + (function() { var openUrl = hiveOpenURL(h); var dh = openUrl || (rb ? esc(rb) : ''); /* Label derived from the PROJECT (org + primary repo), not by splitting h.name — see hiveLabel. */ var label = hiveLabel(h); var orgName = label.line1; var repoName = label.line2; /* rp is the repo path shown in the GitHub-icon tooltip; use the same doubling-safe path the label shows (repoDisplayLine / hiveLabel), never org + '/' + primaryRepo which doubles the owner on a github.io/GHE hive whose primaryRepo is already 'owner/repo'. */ var rp = repoName || ''; /* The icon href must resolve to a real GitHub path. When primaryRepo already carries 'owner/repo', that pair IS the owner/repo the URL needs (not org, which may be a mis-parsed host); otherwise fall back to org + primaryRepo. */ var hasRepoPath = h.primaryRepo && h.primaryRepo.indexOf('/') !== -1; var rpOwner = hasRepoPath ? h.primaryRepo.split('/')[0] : h.org; var rpName = hasRepoPath ? h.primaryRepo.split('/').slice(1).join('/') : h.primaryRepo; var rpHref = hiveRepoURL(h, rpOwner, rpName); var ghIcon = (rp && rpHref) ? '<a href="' + rpHref + '" target="_blank" style="opacity:0.5;vertical-align:middle" title="' + esc(rp) + '">' + hiveRepoIconSVG(h) + '</a>' : (rp ? '<span style="opacity:0.5;vertical-align:middle" title="' + esc(rp) + '">' + hiveRepoIconSVG(h) + '</span>' : ''); /* vanityDisplay is the friendly host shown in the status bar on hover. rb is resolvedBase(h), which the hub has already overlaid with the claimed vanity_url; it is only a DISPLAY url here, never the click target — see ssoDisplayLink. Empty for a row with no vanity host, which falls back to today's /open href. Only set on rows hiveOpenURL routes through /open: a direct row's dh IS rb already. */ var vanityDisplay = openUrl && rb ? rb : ''; var link = function(text, bold) { if (dh) { return ssoDisplayLink(dh, vanityDisplay, text, bold ? 'hive-name-link' : 'hive-sub-link'); } var s = bold ? 'font-weight:700;color:inherit' : 'color:#6b7280;font-weight:400'; return '<span style="' + s + '">' + esc(text) + '</span>'; }; /* repoLink wraps the second line (the org/repo) in a link to the ACTUAL FORGE REPO (github.com / GHE host), NOT the spoke dashboard: the top line already opens the dashboard, so the repo path should take an operator to the code. rpHref is the same doubling-safe forge URL the repo icon uses (hiveRepoURL(h, rpOwner, rpName)); when it is empty (BYO/mis-parsed host) fall back to plain non-link text, never to the dashboard. */ var repoLink = function(text) { if (rpHref) { return '<a href="' + rpHref + '" target="_blank" rel="noopener" class="hive-sub-link" title="Open repository on ' + escAttr((hiveForgeHost(h) || 'github.com')) + '">' + esc(text) + '</a>'; } return '<span style="color:#6b7280;font-weight:400">' + esc(text) + '</span>'; }; var line1 = dot + ' ' + link(orgName, true) + heartbeatHeart(h) + nameEditAffordance(h); var fcPill = h.online ? failingCheckSummary(h) : ''; /* Forge egress broken, pod healthy: the labelled pill replaces the stale-advisory pill and the github_auth entry (failingChecks already drops it), but any other failing check still renders beside it. Not re-gated on h.online here because the hub already blanks forgeUnreachableLabel for offline hives (forgeUnreachableLabel in Go), so the rule cannot drift between the API and this row. */ var fuPill = forgeUnreachableSummary(h); /* Advisory-staleness pill sits right beside the failing-check pill: both are "something is quietly wrong with this working hive" signals, and advisoryStaleSummary already self-suppresses (empty string) unless the hub flagged the digest stale, so unaffected rows are pixel-identical. */ var advPill = h.online && !fuPill ? advisoryStaleSummary(h) : ''; /* Advisory finding-count pill rides beside the staleness pill and carries the "(top N)" marker when the spoke capped its digest. */ var advCountPill = h.online ? advisoryFindingsSummary(h) : ''; /* Dead-link pill is deliberately NOT gated on h.online: the entire point is a hive that IS online and heartbeating while its public URL is broken, so gating it the way the other pills are gated would hide exactly the case it exists to surface. */ var dlPill = deadLinkSummary(h); var privatePill = privateURLSummary(h); /* Inference-auth pill: like the dead-link pill it is NOT gated on h.online, because the hive being online while every inference call 401s is exactly the case it surfaces. */ var iaPill = inferenceAuthSummary(h); var rsPill = restartStormSummary(h); /* Inline access faces sit on the name cell's second line, immediately after this row's own role badge: the badge already answers "what am I on this hive", so the co-members read as the natural continuation of the same thought, in the one cell that is left-aligned and has room to grow. It also keeps them out of the 16 dense metric columns, none of which is about people. Empty string when the viewer is the only member, so those rows are pixel-identical to today. */ var accessFaces = hiveAccessAvatars(h); /* Keyed off repoName, not orgName: line 1 now always carries SOME identity, so the presence of a second line is decided purely by whether there is a repo to put on it. Without a repo the row still shows the GitHub icon, role badge, faces and failing-check pill on the compact variant. */ var line2 = repoName ? '<div style="padding-left:18px;font-size:0.8rem">' + repoLink(repoName) + ' ' + ghIcon + ' ' + roleBadge(h.role) + accessFaces + fuPill + fcPill + advPill + advCountPill + dlPill + privatePill + iaPill + rsPill + '</div>' : '<div style="padding-left:18px">' + ghIcon + ' ' + roleBadge(h.role) + accessFaces + fuPill + fcPill + advPill + advCountPill + dlPill + privatePill + iaPill + rsPill + '</div>'; var line3 = pendingPill ? '<div style="margin-top:var(--sp-2);padding-left:18px">' + pendingPill + '</div>' : ''; return line1 + line2 + line3; })() + '</td>' +
+          '<td class="hive-menu-cell" style="position:relative;width:30px;text-align:center;overflow:visible">' + ('<span role="button" tabindex="0" aria-haspopup="menu" aria-label="Manage hive" title="' + HIVE_MENU_HINT + '" onkeydown="hiveMenuKey(event)" style="cursor:pointer;font-size:var(--fs-lg);color:var(--muted);user-select:none">⋮</span>' + pendingBadge + '<div class="hive-menu-dropdown" style="display:none;position:absolute;left:0;bottom:auto;background:var(--hub-dashboard-surface);border:1px solid var(--hub-dashboard-line);border-radius:8px;min-width:160px;padding:var(--sp-2) var(--sp-0);z-index:1000;box-shadow:0 8px 24px rgba(0,0,0,0.5)">' + menuItems.join('') + '</div>') + '</td>' +
+          '<td style="text-align:left;line-height:1.4">' + (function() { var openUrl = hiveOpenURL(h); var dh = openUrl || (rb ? esc(rb) : ''); /* Label derived from the PROJECT (org + primary repo), not by splitting h.name — see hiveLabel. */ var label = hiveLabel(h); var orgName = label.line1; var repoName = label.line2; /* rp is the repo path shown in the GitHub-icon tooltip; use the same doubling-safe path the label shows (repoDisplayLine / hiveLabel), never org + '/' + primaryRepo which doubles the owner on a github.io/GHE hive whose primaryRepo is already 'owner/repo'. */ var rp = repoName || ''; /* The icon href must resolve to a real GitHub path. When primaryRepo already carries 'owner/repo', that pair IS the owner/repo the URL needs (not org, which may be a mis-parsed host); otherwise fall back to org + primaryRepo. */ var hasRepoPath = h.primaryRepo && h.primaryRepo.indexOf('/') !== -1; var rpOwner = hasRepoPath ? h.primaryRepo.split('/')[0] : h.org; var rpName = hasRepoPath ? h.primaryRepo.split('/').slice(1).join('/') : h.primaryRepo; var rpHref = hiveRepoURL(h, rpOwner, rpName); var ghIcon = (rp && rpHref) ? '<a href="' + rpHref + '" target="_blank" style="opacity:0.5;vertical-align:middle" title="' + esc(rp) + '">' + hiveRepoIconSVG(h) + '</a>' : (rp ? '<span style="opacity:0.5;vertical-align:middle" title="' + esc(rp) + '">' + hiveRepoIconSVG(h) + '</span>' : ''); /* vanityDisplay is the friendly host shown in the status bar on hover. rb is resolvedBase(h), which the hub has already overlaid with the claimed vanity_url; it is only a DISPLAY url here, never the click target — see ssoDisplayLink. Empty for a row with no vanity host, which falls back to today's /open href. Only set on rows hiveOpenURL routes through /open: a direct row's dh IS rb already. */ var vanityDisplay = openUrl && rb ? rb : ''; var link = function(text, bold) { if (dh) { return ssoDisplayLink(dh, vanityDisplay, text, bold ? 'hive-name-link' : 'hive-sub-link'); } var s = bold ? 'font-weight:700;color:inherit' : 'color:var(--muted);font-weight:400'; return '<span style="' + s + '">' + esc(text) + '</span>'; }; /* repoLink wraps the second line (the org/repo) in a link to the ACTUAL FORGE REPO (github.com / GHE host), NOT the spoke dashboard: the top line already opens the dashboard, so the repo path should take an operator to the code. rpHref is the same doubling-safe forge URL the repo icon uses (hiveRepoURL(h, rpOwner, rpName)); when it is empty (BYO/mis-parsed host) fall back to plain non-link text, never to the dashboard. */ var repoLink = function(text) { if (rpHref) { return '<a href="' + rpHref + '" target="_blank" rel="noopener" class="hive-sub-link" title="Open repository on ' + escAttr((hiveForgeHost(h) || 'github.com')) + '">' + esc(text) + '</a>'; } return '<span style="color:var(--muted);font-weight:400">' + esc(text) + '</span>'; }; var line1 = dot + ' ' + link(orgName, true) + heartbeatHeart(h) + nameEditAffordance(h); var fcPill = h.online ? failingCheckSummary(h) : ''; /* Forge egress broken, pod healthy: the labelled pill replaces the stale-advisory pill and the github_auth entry (failingChecks already drops it), but any other failing check still renders beside it. Not re-gated on h.online here because the hub already blanks forgeUnreachableLabel for offline hives (forgeUnreachableLabel in Go), so the rule cannot drift between the API and this row. */ var fuPill = forgeUnreachableSummary(h); /* Advisory-staleness pill sits right beside the failing-check pill: both are "something is quietly wrong with this working hive" signals, and advisoryStaleSummary already self-suppresses (empty string) unless the hub flagged the digest stale, so unaffected rows are pixel-identical. */ var advPill = h.online && !fuPill ? advisoryStaleSummary(h) : ''; /* Advisory finding-count pill rides beside the staleness pill and carries the "(top N)" marker when the spoke capped its digest. */ var advCountPill = h.online ? advisoryFindingsSummary(h) : ''; /* Dead-link pill is deliberately NOT gated on h.online: the entire point is a hive that IS online and heartbeating while its public URL is broken, so gating it the way the other pills are gated would hide exactly the case it exists to surface. */ var dlPill = deadLinkSummary(h); var privatePill = privateURLSummary(h); /* Inference-auth pill: like the dead-link pill it is NOT gated on h.online, because the hive being online while every inference call 401s is exactly the case it surfaces. */ var iaPill = inferenceAuthSummary(h); var rsPill = restartStormSummary(h); /* Inline access faces sit on the name cell's second line, immediately after this row's own role badge: the badge already answers "what am I on this hive", so the co-members read as the natural continuation of the same thought, in the one cell that is left-aligned and has room to grow. It also keeps them out of the 16 dense metric columns, none of which is about people. Empty string when the viewer is the only member, so those rows are pixel-identical to today. */ var accessFaces = hiveAccessAvatars(h); /* Keyed off repoName, not orgName: line 1 now always carries SOME identity, so the presence of a second line is decided purely by whether there is a repo to put on it. Without a repo the row still shows the GitHub icon, role badge, faces and failing-check pill on the compact variant. */ var line2 = repoName ? '<div style="padding-left:18px;font-size:var(--fs-base)">' + repoLink(repoName) + ' ' + ghIcon + ' ' + roleBadge(h.role) + accessFaces + fuPill + fcPill + advPill + advCountPill + dlPill + privatePill + iaPill + rsPill + '</div>' : '<div style="padding-left:18px">' + ghIcon + ' ' + roleBadge(h.role) + accessFaces + fuPill + fcPill + advPill + advCountPill + dlPill + privatePill + iaPill + rsPill + '</div>'; var line3 = pendingPill ? '<div style="margin-top:var(--sp-2);padding-left:18px">' + pendingPill + '</div>' : ''; return line1 + line2 + line3; })() + '</td>' +
           '<td>' + locationCell + '</td>' +
           '<td style="white-space:nowrap">' + uptimeCell(h) + '</td>' +
           /* No white-space:nowrap on the cell itself: the stacked lines each
              carry their own nowrap, so the SHA still never breaks mid-hash,
              but the COLUMN is no longer forced to the width of every part laid
              end to end. That nowrap was the main reason this column was wide. */
-          '<td class="version-cell" style="font-size:0.7rem">' + versionCell + '</td>' +
+          '<td class="version-cell" style="font-size:var(--fs-xs)">' + versionCell + '</td>' +
           /* Repo count over the GitHub-instance pill: the host qualifies WHICH
              GitHub these repos live on, so the two belong together. Stacked
              rather than inline to keep the numeric column narrow. */
@@ -10431,7 +11059,7 @@
              carries a native title so a folded value is never ambiguous. All
              three sorts stay reachable from the ACTIVITY header's three ⇅
              controls (actionableIssues, actionablePRs, activeContributors). */
-          '<td style="font-size:0.72rem">' +
+          '<td style="font-size:var(--fs-sm)">' +
             '<div style="' + STACKED_CELL_STYLE + ';align-items:flex-start">' +
               '<div style="' + STACKED_LINE_STYLE + '" title="Actionable issues"><span style="color:var(--muted);min-width:24px;display:inline-block">Iss</span>' + sparkline(h.issueHistory, '#f59e0b', 40, 12) + (h.actionableIssues || 0) + wsBadge(h.workSource) + '</div>' +
               '<div style="' + STACKED_LINE_STYLE + '" title="Actionable PRs"><span style="color:var(--muted);min-width:24px;display:inline-block">PRs</span>' + sparkline(h.prHistory, '#3b82f6', 40, 12) + (h.actionablePRs || 0) + '</div>' +
@@ -10470,7 +11098,7 @@
           'style="padding:14px 12px 6px;color:var(--muted);font-weight:600;font-size:var(--fs-sm);' +
           'text-transform:uppercase;letter-spacing:0.5px;text-align:left">' +
           '<span class="hive-section-caret" aria-hidden="true">' + (collapsed ? '▸' : '▾') + '</span>' +
-          (sectionKey && selectable !== false ? bulkSectionCheckbox(sectionKey) : '') +
+          (sectionKey && selectable !== false ? '<span data-experience-control="bulk-column" data-ux-tier="advanced">' + bulkSectionCheckbox(sectionKey) + '</span>' : '') +
           esc(label) + ' (' + count + ')</td></tr>';
       };
       /* Group-header row: nested one indent step inside a section header, with
@@ -10494,7 +11122,7 @@
           'title="Click to ' + (collapsed ? 'expand' : 'collapse') + '">' +
           '<td colspan="' + TOTAL_COLUMNS_HEADER + '" ' +
           'style="padding:8px 12px 6px ' + GROUP_HEADER_INDENT_PX + 'px;color:var(--muted);font-weight:600;' +
-          'font-size:0.72rem;letter-spacing:0.3px;text-align:left">' +
+          'font-size:var(--fs-sm);letter-spacing:0.3px;text-align:left">' +
           '<span class="hive-group-caret" aria-hidden="true">' + (collapsed ? '▸' : '▾') + '</span>' +
           esc(label) + ' <span style="opacity:0.7">(' + count + ')</span></td></tr>';
       };
@@ -10582,33 +11210,47 @@
         rows = hives.map(function(h, i) { return buildRow(h, i, 'all'); }).join('');
       }
       document.getElementById('hives-container').innerHTML =
+        '<div data-experience-control="fleet-quadrant" data-ux-tier="intermediate">' +
         fleetQuadrantHeaderHTML() + fleetQuadrantFallbackHTML() +
-        '<div class="table-wrap"><table class="hive-table"><thead><tr>' +
+        '</div>' +
+        /* Beginner's card list: one compact card per assigned hive (name,
+           plain state word, ONE primary action), rendered from the same
+           data the table below uses. Gated data-ux-tier="beginner" so it
+           exists in every tier's DOM (nothing becomes unreachable) and CSS
+           swaps it against the table when the tier changes. */
+        '<div id="hub-beginner-hives" data-experience-control="beginner-cards" data-ux-tier="beginner">' +
+        renderBeginnerHives(assignedAll) +
+        '</div>' +
+        '<div class="table-wrap" data-experience-control="fleet-table" data-ux-tier="intermediate"><table class="hive-table"><thead><tr>' +
         /* Non-admin lists have no section headers, so the flat list's
-           select-all lives in the table head instead. */
-        '<th style="width:26px;text-align:center">' + (_isAdmin ? '' : bulkSectionCheckbox('all')) + '</th>' +
+           select-all lives in the table head instead. The whole column is
+           Full-only: intermediate has no per-row toggles either. */
+        '<th data-experience-control="bulk-column" data-ux-tier="advanced" style="width:26px;text-align:center">' + (_isAdmin ? '' : bulkSectionCheckbox('all')) + '</th>' +
         /* A combined-column header carries ONE sort control per folded field: the
            header cell can no longer own a single onclick once it hosts two or three
            sort keys, so each key gets its own inline clickable span. subSort() is
            the shared helper; every folded sort therefore stays reachable directly
            from the header, exactly as the standalone columns were. */
-        '<th></th><th onclick="sortDashHives(\'name\')" style="cursor:pointer">Hive ⇅</th><th onclick="sortDashHives(\'clusterId\')" style="cursor:pointer;vertical-align:middle" title="Where this hive runs, and whether it is listed publicly">' + stackHeader('Location /', 'Public ⇅') + '</th>' +
+        '<th></th><th onclick="sortDashHives(\'name\')" style="cursor:pointer">Hive ⇅</th>' +
+        '<th data-experience-control="fleet-table-advanced" data-ux-tier="advanced" onclick="sortDashHives(\'clusterId\')" style="cursor:pointer;vertical-align:middle" title="Where this hive runs, and whether it is listed publicly">' + stackHeader('Location /', 'Public ⇅') + '</th>' +
         /* Uptime hosts BOTH temporal sorts: live uptime (startedAt) and the folded
            provision-date sort (registeredAt, the old "Prov ⇅"). The date itself now
            lives in the status hover; only its sort trigger rides here. */
-        '<th onclick="sortDashHives(\'startedAt\')" style="cursor:pointer;vertical-align:middle" title="Process uptime since the last restart — a short value that keeps resetting means the pod is restarting">' + stackHeader('Uptime ⇅', subSort('registeredAt', 'Prov ⇅', 'Sort by when this hive was first provisioned (the hub&apos;s first-seen time). The date itself now lives in the status hover.')) + '</th>' +
+        '<th data-experience-control="fleet-table-advanced" data-ux-tier="advanced" onclick="sortDashHives(\'startedAt\')" style="cursor:pointer;vertical-align:middle" title="Process uptime since the last restart — a short value that keeps resetting means the pod is restarting">' + stackHeader('Uptime ⇅', subSort('registeredAt', 'Prov ⇅', 'Sort by when this hive was first provisioned (the hub&apos;s first-seen time). The date itself now lives in the status hover.')) + '</th>' +
         '<th title="Version, branch and any configuration drift from the fleet norm — a coloured dot appears beside the commit when this hive drifts; hover it for the specific signals">Version</th><th>Repos</th>' +
         /* MATURITY folds ACMM (where it is) and Journey (what it owes next); both
            sorts survive as inline ⇅ controls. */
-        '<th style="vertical-align:middle" title="Adoption maturity: ACMM level and the next journey step">' + stackHeader('Maturity', subSort('acmmLevel', 'ACMM ⇅', 'Sort by ACMM level') + subSort('journey', 'Journey ⇅', 'Where this hive is on the adoption journey: install the GitHub App, assign a method/model (or run ClankeR, the contributor relay), then raise the ACMM level')) + '</th>' +
-        '<th onclick="sortDashHives(\'agentCount\')" style="cursor:pointer">Agents ⇅</th><th onclick="sortDashHives(\'totalTokens24h\')" style="cursor:pointer" title="Cumulative tokens consumed, as of the last heartbeat">Tokens ⇅</th><th onclick="sortDashHives(\'governorMode\')" style="cursor:pointer">Mode ⇅</th>' +
+        '<th data-experience-control="fleet-table-advanced" data-ux-tier="advanced" style="vertical-align:middle" title="Adoption maturity: ACMM level and the next journey step">' + stackHeader('Maturity', subSort('acmmLevel', 'ACMM ⇅', 'Sort by ACMM level') + subSort('journey', 'Journey ⇅', 'Where this hive is on the adoption journey: install the GitHub App, assign a method/model (or run ClankeR, the contributor relay), then raise the ACMM level')) + '</th>' +
+        '<th onclick="sortDashHives(\'agentCount\')" style="cursor:pointer">Agents ⇅</th>' +
+        '<th data-experience-control="fleet-table-advanced" data-ux-tier="advanced" onclick="sortDashHives(\'totalTokens24h\')" style="cursor:pointer" title="Cumulative tokens consumed, as of the last heartbeat">Tokens ⇅</th>' +
+        '<th data-experience-control="fleet-table-advanced" data-ux-tier="advanced" onclick="sortDashHives(\'governorMode\')" style="cursor:pointer">Mode ⇅</th>' +
         /* ACTIVITY folds Issues, PRs and Contrib; each keeps its own sort ⇅. */
         '<th style="vertical-align:middle" title="Actionable issues, actionable PRs and active contributors">' + stackHeader('Activity', subSort('actionableIssues', 'Iss ⇅', 'Sort by actionable issues') + subSort('actionablePRs', 'PRs ⇅', 'Sort by actionable PRs') + subSort('activeContributors', 'Ctr ⇅', 'Sort by active contributors')) + '</th>' +
         /* QUADRANT folds the four axis sorts plus the composite. Sorting by a
            single axis is the point of the column: "weakest efficiency" turns
            the table into a worklist rather than a picture. */
-        '<th style="vertical-align:middle" title="Trust, Efficiency, Satisfaction and Productivity, each scored 0–100 on fixed curves from the hive\'s own evidence; the fleet shape behind each kite is the median. Hover a kite for the numbers and ⓘ for what each axis covers.">' + stackHeader('Quadrant', subSort('quadrant', 'All ⇅', 'Sort by the composite of every scored axis') + subSort('quadrantTrust', 'T ⇅', 'Sort by Trust: revert rate, false-approve rate, autonomy level, delegation, merge acceptance, evidence coverage and boundary blocks') + subSort('quadrantEfficiency', 'E ⇅', 'Sort by Efficiency: tokens per merged PR, burn rate, rework, output per agent and agent idle time') + subSort('quadrantProductivity', 'P ⇅', 'Sort by Productivity: merge throughput per active repo, relay throughput, contributor engagement, work-source autonomy and work stalled on a human')) + '</th>' +
-        '<th class="th-mid" title="Compliance framework profiles and the pass rate of the latest posture-check run; click the pill to open the hive&#39;s Compliance settings">Compliance</th>' +
+        '<th data-experience-control="fleet-table-advanced" data-ux-tier="advanced" style="vertical-align:middle" title="Trust, Efficiency, Satisfaction and Productivity, each scored 0–100 on fixed curves from the hive\'s own evidence; the fleet shape behind each kite is the median. Hover a kite for the numbers and ⓘ for what each axis covers.">' + stackHeader('Quadrant', subSort('quadrant', 'All ⇅', 'Sort by the composite of every scored axis') + subSort('quadrantTrust', 'T ⇅', 'Sort by Trust: revert rate, false-approve rate, autonomy level, delegation, merge acceptance, evidence coverage and boundary blocks') + subSort('quadrantEfficiency', 'E ⇅', 'Sort by Efficiency: tokens per merged PR, burn rate, rework, output per agent and agent idle time') + subSort('quadrantProductivity', 'P ⇅', 'Sort by Productivity: merge throughput per active repo, relay throughput, contributor engagement, work-source autonomy and work stalled on a human')) + '</th>' +
+        '<th data-experience-control="fleet-table-advanced" data-ux-tier="advanced" class="th-mid" title="Compliance framework profiles and the pass rate of the latest posture-check run; click the pill to open the hive&#39;s Compliance settings">Compliance</th>' +
         '</tr></thead><tbody>' + rows + '</tbody></table></div>';
       /* Delegated, so binding once is enough no matter how often the table is
          re-rendered. The guard keeps repeated renders from stacking listeners. */
@@ -11881,8 +12523,8 @@
       var more = pending.length - shown.length;
       var banner = document.createElement('div');
       banner.id = 'pending-banner';
-      banner.style.cssText = 'background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.3);border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-6);display:flex;align-items:flex-start;gap:10px';
-      banner.innerHTML = '<span style="font-size:1.1rem">📬</span><span style="font-size:0.85rem;color:var(--text);line-height:1.55">' +
+      banner.style.cssText = 'background:var(--hub-info-bg);border:1px solid var(--hub-info-line);border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-6);display:flex;align-items:flex-start;gap:10px';
+      banner.innerHTML = '<span style="font-size:var(--fs-lg)">📬</span><span style="font-size:var(--fs-base);color:var(--text);line-height:1.55">' +
         shown.map(pendingBannerLine).join('<br>') +
         (more > 0 ? '<br><span class="text-muted">and ' + more + ' more hive' + (more === 1 ? '' : 's') + ' with pending access requests</span>' : '') +
         '<br><span class="text-muted">' + total + ' pending access request' + (total > 1 ? 's' : '') + ' across ' + pending.length + ' hive' + (pending.length > 1 ? 's' : '') + '.</span></span>';
@@ -11914,16 +12556,16 @@
         if (pendingIds.length) {
           var pKey = 'pending:' + pendingIds.sort().join(',');
           if (!dismissed[pKey]) {
-            html += '<div style="background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.3);border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-4);display:flex;align-items:center;gap:10px">' +
-              '<span style="font-size:1.1rem">&#x1F514;</span><span style="flex:1;font-size:0.85rem;color:var(--text)">Access pending: <strong>' + pendingIds.map(esc).join(', ') + '</strong></span>' +
+            html += '<div class="access-note access-note--warning">' +
+              '<span style="font-size:var(--fs-lg)">&#x1F514;</span><span style="flex:1;font-size:var(--fs-base);color:var(--text)">Access pending: <strong>' + pendingIds.map(esc).join(', ') + '</strong></span>' +
               '<button class="hv-btn btn-icon btn-sm" onclick="dismissBanner(\'' + pKey.replace(/'/g,'') + '\',this)" title="Dismiss">&times;</button></div>';
           }
         }
         if (acceptedIds.length) {
           var aKey = 'accepted:' + acceptedIds.sort().join(',');
           if (!dismissed[aKey]) {
-            html += '<div style="background:rgba(34,197,94,0.12);border:1px solid rgba(34,197,94,0.3);border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-4);display:flex;align-items:center;gap:10px">' +
-              '<span style="font-size:1.1rem">&#x2705;</span><span style="flex:1;font-size:0.85rem;color:var(--text)">Access granted: <strong>' + acceptedIds.map(esc).join(', ') + '</strong> — Start contributing!</span>' +
+            html += '<div class="access-note access-note--success">' +
+              '<span style="font-size:var(--fs-lg)">&#x2705;</span><span style="flex:1;font-size:var(--fs-base);color:var(--text)">Access granted: <strong>' + acceptedIds.map(esc).join(', ') + '</strong> — Start contributing!</span>' +
               '<button class="hv-btn btn-icon btn-sm" onclick="dismissBanner(\'' + aKey.replace(/'/g,'') + '\',this)" title="Dismiss">&times;</button></div>';
           }
         }
@@ -11932,53 +12574,101 @@
       } catch(e) {}
     }
 
-    function renderProvisionRequestBanner(req) {
+    // provisionBannerEpoch returns the dismissal-key fragment that tells a
+    // re-filed request apart from the one it replaced. ProvisionRequest
+    // carries no id, but every filing stamps requested_at (RFC3339,
+    // saas_provisioning.go), which makes it the request epoch. Records from
+    // before that field existed return ''.
+    function provisionBannerEpoch(req) {
+      return String(req.requested_at || '').replace(/[^0-9A-Za-z]/g, '');
+    }
+
+    // provisionBannerKey is the dismissal identity: the request (org/repo it
+    // targets plus its filing epoch) and the VIEWER's login. The status is
+    // deliberately NOT in the key. Keying on status was the re-raise bug:
+    // dismissing 'pending' and having the request flip to 'approved' changed
+    // the key and re-raised the banner. Keying on the viewer's login keeps
+    // one account's acknowledgement from hiding another's banner on a
+    // shared browser.
+    function provisionBannerKey(req) {
+      return ('provision:' + (req.org || '') + '/' +
+        (req.primary_repo || req.repos || '') + ':' +
+        provisionBannerEpoch(req) + ':' + (_currentUser || '')).replace(/'/g, '');
+    }
+
+    // provisionRequestAssigned reports whether the hive this request created
+    // has appeared in the viewer's My Hives list. The approved banner's copy
+    // promises an admin will assign the hive "shortly"; once the hive is
+    // there that copy is stale, so the banner hides regardless of dismissal
+    // state. Only called for approved requests: a pending request for a
+    // repo the viewer already hives must keep its banner. Available
+    // placeholders ('available-' orgs) are pool inventory, never an
+    // assignment. primaryRepo may be 'repo' or 'owner/repo', so both shapes
+    // match the requested org/repo pair.
+    function provisionRequestAssigned(req, hives) {
+      if (!req || !(hives || []).length) return false;
+      var org = String(req.org || '').toLowerCase();
+      if (!org) return false;
+      var repo = String(req.primary_repo || req.repos || '').toLowerCase();
+      for (var i = 0; i < hives.length; i++) {
+        var h = hives[i];
+        if (!h || !h.org) continue;
+        if (String(h.org).indexOf('available-') === 0) continue;
+        if (String(h.org).toLowerCase() !== org) continue;
+        var hRepo = String(h.primaryRepo || '').toLowerCase();
+        if (!hRepo || !repo || hRepo === repo || hRepo === org + '/' + repo) return true;
+      }
+      return false;
+    }
+
+    function renderProvisionRequestBanner(req, hives) {
       var el = document.getElementById('provision-request-banner');
       if (!el) return;
+      /* The banner starts display:none in the markup and is revealed only
+         below, after every hide condition has been checked, so an
+         acknowledged banner can never flash before JS runs. */
       if (!req) { el.style.display = 'none'; return; }
-      el.style.display = '';
       var project = esc(req.org) + '/' + esc(req.primary_repo || req.repos);
-      var status = req.status || 'pending';
+      var status = normalizeProvisionStatus(req.status);
       var icon, bg, border, msg;
       if (status === 'approved') {
+        /* Approved is terminal: the dismissal key carries no status, so a
+           'pending' dismissal keeps holding, and once the assigned hive
+           shows up in My Hives the banner is hidden outright. */
+        if (provisionRequestAssigned(req, hives)) { el.style.display = 'none'; return; }
         icon = '&#x2705;';
-        bg = 'rgba(34,197,94,0.12)'; border = 'rgba(34,197,94,0.3)';
+        bg = 'var(--hub-success-bg)'; border = 'var(--hub-success-line)';
         msg = 'Your hive request for <strong>' + project + '</strong> has been approved! An admin will assign your hive shortly.';
       } else if (status === 'denied') {
         icon = '&#x274C;';
-        bg = 'rgba(239,68,68,0.12)'; border = 'rgba(239,68,68,0.3)';
+        bg = 'var(--hub-danger-bg)'; border = 'var(--hub-danger-line)';
         msg = 'Your hive request for <strong>' + project + '</strong> was denied by an admin.';
       } else {
         icon = '&#x1F3D7;&#xFE0F;';
-        bg = 'rgba(245,158,11,0.12)'; border = 'rgba(245,158,11,0.3)';
+        bg = 'var(--hub-warning-bg)'; border = 'var(--hub-warning-line)';
         msg = 'Your hive request for <strong>' + project + '</strong> is pending admin approval.';
       }
-      /* The banner is purely informational in EVERY state now that the
-         Provision button is gone (hives are assigned by an admin), so all
-         three states are dismissable. The earlier carve-out that kept
-         'approved' non-dismissable existed only because that state carried the
-         Provision button — the sole place the action was offered — and
-         dismissals never expire (see dismissBanner: the stored timestamp is
-         written but no reader ever compares it), so a stray click would have
-         stranded the user. With no unique action left in any state, there is
-         nothing to strand and the carve-out no longer applies.
-
-         The key embeds BOTH the request identity and its status, so a
-         dismissed 'pending' banner re-raises on its own once the request flips
-         to approved or denied — a stray click can never permanently hide a
-         status change. ProvisionRequest carries no id, so identity is the
-         org/primary-repo pair it targets: the same thing the banner text
-         names. */
-      var dismissKey = ('provision:' + (req.org || '') + '/' +
-        (req.primary_repo || req.repos || '') + ':' + status).replace(/'/g, '');
+      /* All three states stay dismissable: the banner is purely
+         informational in every state now that the Provision button is gone
+         (hives are assigned by an admin), and dismissals never expire (see
+         dismissBanner: the stored timestamp is written but no reader ever
+         compares it). */
+      var dismissKey = provisionBannerKey(req);
+      var epoch = provisionBannerEpoch(req);
       var dismissedReqs = {};
       try {
         dismissedReqs = JSON.parse(localStorage.getItem('hive-dismissed-banners') || '{}') || {};
       } catch (e) { dismissedReqs = {}; } /* corrupted value — show the banner */
-      if (dismissedReqs[dismissKey]) { el.style.display = 'none'; return; }
+      var suppressed = !!dismissedReqs[dismissKey];
+      /* A legacy record with no requested_at cannot tell a re-filed request
+         from the denied one it replaced (same org/repo, same empty epoch),
+         so a dismissal must not swallow it: show again after a denial. */
+      if (status === 'denied' && !epoch) suppressed = false;
+      if (suppressed) { el.style.display = 'none'; return; }
+      el.style.display = '';
       el.innerHTML = '<div style="background:' + bg + ';border:1px solid ' + border + ';border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-6);display:flex;align-items:center;gap:10px">' +
-        '<span style="font-size:1.1rem">' + icon + '</span>' +
-        '<span style="flex:1;font-size:0.85rem;color:var(--text)">' + msg + '</span>' +
+        '<span style="font-size:var(--fs-lg)">' + icon + '</span>' +
+        '<span style="flex:1;font-size:var(--fs-base);color:var(--text)">' + msg + '</span>' +
         '<button class="hv-btn btn-icon btn-sm" onclick="dismissBanner(\'' + esc(dismissKey) + '\',this)" title="Dismiss">&times;</button>' +
         '</div>';
     }
@@ -13366,12 +14056,12 @@
     }
 
     async function loadHubSkinCard() {
-      var card = document.getElementById('hub-skin-card');
-      if (!card) return;
+      var section = document.getElementById('hub-skins-section');
+      if (!section) return;
       var skins;
       try {
         var resp = await fetch('/api/skins?surface=hub');
-        if (!resp.ok) return; /* hub build without the skin engine: keep the card hidden */
+        if (!resp.ok) return; /* hub build without the skin engine: keep the skins section hidden */
         var data = await resp.json();
         skins = data.skins || [];
       } catch (e) { return; }
@@ -13395,17 +14085,15 @@
         ev.stopPropagation();
         hubSkinTogglePicker();
       });
-      /* Clicking anywhere else closes the picker, like the other popovers. */
+      /* Clicking anywhere outside the picker (but inside the settings
+         popover) collapses the skins section, like the other popovers. */
       document.addEventListener('click', function (ev) {
         var pickerEl = document.getElementById('hub-skin-picker');
         if (pickerEl && !pickerEl.hidden && !pickerEl.contains(ev.target)) hubSkinTogglePicker(false);
       });
-      document.addEventListener('keydown', function (ev) {
-        if (ev.key === 'Escape') hubSkinTogglePicker(false);
-      });
       picker.querySelector('.hub-skin-option[data-hub-skin=""]').addEventListener('click', function () { hubSkinChoose(''); });
       hubSkinRenderCard();
-      card.hidden = false;
+      section.hidden = false;
     }
 
     /* ── Skin Jam banner and Skin of the Week (RFC #22969 S-50) ──
@@ -13939,6 +14627,12 @@
          scroll during a slow load is still captured. */
       window.addEventListener('scroll', persistHiveScroll, {passive: true});
       await loadUser();
+      /* Experience tier: now that _currentUser is known, set the viewer login
+         for localStorage key, show the control, and apply the persisted tier. */
+      _hubExperienceViewerLogin = _currentUser || '';
+      var xpGroup = document.getElementById('hub-experience-tier');
+      if (xpGroup) xpGroup.hidden = false;
+      hubExperienceApplyTier(hubExperiencePersistedTier());
       /* After loadUser so the byo-<login>- prefix is known; not awaited, the
          CTAs keep their link behaviour until the status answers. */
       loadSelfServiceStatus();

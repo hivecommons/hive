@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/pkg/hivectl"
 	"github.com/hivecommons/hive/pkg/tui/panes"
 )
 
@@ -13,7 +14,7 @@ import (
 func relayFixture() []panes.HiveRow {
 	rows := hiveFixture()
 	rows[0].Relays = []panes.RelayRow{
-		{Name: "acme-opus", Hive: "acme", Backend: "claude", Model: "claude-opus-4-6", Effort: "high"},
+		{Name: "acme-opus", Hive: "acme", Backend: "claude", Model: "claude-opus-4-6", Effort: "high", QuotaReserve: hivectl.QuotaReserve{MinRemainingPct: "10", WeeklyMinRemainingPct: "30"}},
 		{Name: "acme-codex", Hive: "acme", Backend: "codex", Model: "gpt-5"},
 	}
 	return rows
@@ -227,21 +228,27 @@ func TestHivesEditRelayForm(t *testing.T) {
 		t.Fatal("m did not open the edit form on a stopped relay")
 	}
 	view := o.View(120)
-	for _, want := range []string{`Edit relay "acme-opus" on acme`, "acme-opus (fixed)", "save relay"} {
+	for _, want := range []string{`Edit relay "acme-opus" on acme`, "acme-opus (fixed)", "save relay", "quota reserve (%)  [10]"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("edit form is missing %q:\n%s", want, view)
 		}
 	}
 	// Tabbing wraps past the fixed name field, both ways.
-	o = o.NextField(1).NextField(1).NextField(1) // model, effort, backend
-	o = o.NextField(-1)                          // effort
+	o = o.NextField(-1)             // skip fixed name and wrap to the weekly reserve
+	o = o.NextField(1)              // skip fixed name and wrap to backend
+	o = o.NextField(1).NextField(1) // model, effort
 	for range "high" {
 		o = o.Backspace()
 	}
-	o = o.Type("low")
+	o = o.Type("low").NextField(1).Backspace().Backspace().Type("101")
+	if invalid, _, ok := o.Submit(); ok || !strings.Contains(invalid.View(120), "0 to 100") {
+		t.Fatal("edit accepted a reserve above 100")
+	}
+	o = o.Backspace().Backspace().Backspace().Type("0")
 	next, action, ok := o.Submit()
 	if !ok || action.Kind != panes.HivesActionEditRelay || action.Name != "acme-opus" || action.Relay != "acme-opus" ||
-		action.Model != "claude-opus-4-6" || action.Effort != "low" {
+		action.Model != "claude-opus-4-6" || action.Effort != "low" ||
+		action.QuotaReserve != (hivectl.QuotaReserve{MinRemainingPct: "0", WeeklyMinRemainingPct: "30"}) {
 		t.Fatalf("edit = %+v (ok=%v)", action, ok)
 	}
 	next = next.SetActionError(errors.New("hub said no"))

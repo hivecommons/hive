@@ -55,7 +55,7 @@ func TestSendHeartbeat_TimedOutCollectStillPostsCachedPayload(t *testing.T) {
 	// Beat 1: a fast collect populates the last-good cache and is delivered.
 	sendHeartbeat(ctx, server.URL, func() *HeartbeatPayload {
 		return &HeartbeatPayload{HiveID: "wedged-hive", Org: "org", PrimaryRepo: "repo"}
-	}, nil2Logger())
+	}, nil2Logger(), nil)
 
 	if got := posts.Load(); got != 1 {
 		t.Fatalf("expected 1 POST after the fresh beat, got %d", got)
@@ -69,7 +69,7 @@ func TestSendHeartbeat_TimedOutCollectStillPostsCachedPayload(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 
-	sendHeartbeat(ctx, server.URL, blockUntilClosed(release, &HeartbeatPayload{HiveID: "late"}), nil2Logger())
+	sendHeartbeat(ctx, server.URL, blockUntilClosed(release, &HeartbeatPayload{HiveID: "late"}), nil2Logger(), nil)
 
 	if got := posts.Load(); got != 2 {
 		t.Fatalf("timed-out collect did NOT POST a heartbeat (posts=%d) — the hub would receive nothing and mark the hive OFFLINE", got)
@@ -100,7 +100,7 @@ func TestSendHeartbeat_TimedOutCollectMarksStatsStale(t *testing.T) {
 	// Fresh beat: cache populated, must NOT be marked stale.
 	sendHeartbeat(ctx, server.URL, func() *HeartbeatPayload {
 		return &HeartbeatPayload{HiveID: "hive", Org: "org", PrimaryRepo: "repo"}
-	}, nil2Logger())
+	}, nil2Logger(), nil)
 	if got := <-stale; got {
 		t.Fatalf("fresh beat was marked StatsStale=true, want false")
 	}
@@ -129,7 +129,7 @@ func TestSendHeartbeat_TimedOutCollectOverlaysFreshAgentStats(t *testing.T) {
 			ProviderLimitReason: "cached provider limit",
 			ProviderLimitAgents: []string{"quality"},
 		}
-	}, nil2Logger())
+	}, nil2Logger(), nil)
 	<-got
 
 	release := make(chan struct{})
@@ -137,6 +137,7 @@ func TestSendHeartbeat_TimedOutCollectOverlaysFreshAgentStats(t *testing.T) {
 	sendHeartbeat(ctx, server.URL,
 		blockUntilClosed(release, &HeartbeatPayload{HiveID: "late"}),
 		nil2Logger(),
+		nil,
 		FreshStatusCollector(func() *HeartbeatPayload {
 			return &HeartbeatPayload{
 				Agents: []AgentSummary{{Name: "quality", State: "running"}},
@@ -178,14 +179,14 @@ func TestSendHeartbeat_TimedOutCollectMarksCachedStatsStale(t *testing.T) {
 	ctx := context.Background()
 	sendHeartbeat(ctx, server.URL, func() *HeartbeatPayload {
 		return &HeartbeatPayload{HiveID: "hive", Org: "org", PrimaryRepo: "repo"}
-	}, nil2Logger())
+	}, nil2Logger(), nil)
 	if got := <-stale; got {
 		t.Fatalf("fresh beat was marked StatsStale=true, want false")
 	}
 	// Timed-out beat: cached stats, must be marked stale.
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
-	sendHeartbeat(ctx, server.URL, blockUntilClosed(release, &HeartbeatPayload{HiveID: "late"}), nil2Logger())
+	sendHeartbeat(ctx, server.URL, blockUntilClosed(release, &HeartbeatPayload{HiveID: "late"}), nil2Logger(), nil)
 	if got := <-stale; !got {
 		t.Fatalf("beat sent on a timed-out collect was NOT marked StatsStale — the hub would treat cached numbers as fresh")
 	}
@@ -297,13 +298,13 @@ func TestSendHeartbeat_TimedOutCollectStillAdvancesAttempt(t *testing.T) {
 	// Prime the cache with one good beat.
 	sendHeartbeat(ctx, server.URL, func() *HeartbeatPayload {
 		return &HeartbeatPayload{HiveID: "hive", Org: "org", PrimaryRepo: "repo"}
-	}, nil2Logger())
+	}, nil2Logger(), nil)
 
 	before := time.Now().Truncate(time.Second)
 
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
-	sendHeartbeat(ctx, server.URL, blockUntilClosed(release, &HeartbeatPayload{HiveID: "late"}), nil2Logger())
+	sendHeartbeat(ctx, server.URL, blockUntilClosed(release, &HeartbeatPayload{HiveID: "late"}), nil2Logger(), nil)
 
 	att, ok := LastHeartbeatAttempt()
 	if !ok || att.Before(before) {
@@ -355,7 +356,7 @@ func TestSendHeartbeat_FirstBeatTimeoutWithNoCacheStillReportsLiveness(t *testin
 
 	done := make(chan struct{})
 	go func() {
-		sendHeartbeat(context.Background(), server.URL, blockUntilClosed(release, &HeartbeatPayload{HiveID: "late"}), nil2Logger())
+		sendHeartbeat(context.Background(), server.URL, blockUntilClosed(release, &HeartbeatPayload{HiveID: "late"}), nil2Logger(), nil)
 		close(done)
 	}()
 
@@ -419,7 +420,7 @@ func TestSendHeartbeat_NoCacheAndNoIdentityStillSkips(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		sendHeartbeat(context.Background(), server.URL, blockUntilClosed(release, &HeartbeatPayload{HiveID: "late"}), nil2Logger())
+		sendHeartbeat(context.Background(), server.URL, blockUntilClosed(release, &HeartbeatPayload{HiveID: "late"}), nil2Logger(), nil)
 		close(done)
 	}()
 
@@ -466,12 +467,12 @@ func TestSendHeartbeat_CachedPayloadPreferredOverMinimal(t *testing.T) {
 			PrimaryRepo: "repo",
 			Agents:      []AgentSummary{{Name: "scanner", State: "running"}},
 		}
-	}, nil2Logger())
+	}, nil2Logger(), nil)
 	<-got
 
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
-	sendHeartbeat(ctx, server.URL, blockUntilClosed(release, &HeartbeatPayload{HiveID: "late"}), nil2Logger())
+	sendHeartbeat(ctx, server.URL, blockUntilClosed(release, &HeartbeatPayload{HiveID: "late"}), nil2Logger(), nil)
 
 	p := <-got
 	if len(p.Agents) != 1 || p.Agents[0].Name != "scanner" {

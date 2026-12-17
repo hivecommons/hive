@@ -66,11 +66,10 @@ var adoptClosesPattern = regexp.MustCompile(`(?im)^\s*(?:fixes|closes|resolves|r
 
 var adoptHiveRunPattern = regexp.MustCompile(`(?im)^\s*Hive-Run\s*:\s*(?:[\w.-]+/[\w.-]+)?#(\d+)\s*$`)
 
-// adoptRefsNotePattern matches a soft `Refs #N — partial` line: the
-// reference carries into the copy as a bare `Refs #N` so the issue keeps
-// its "covered by" link (hivecommons/hive#15499 read "no linked issue"
-// because its original #15400 only had an annotated Refs line).
-var adoptRefsNotePattern = regexp.MustCompile(`(?im)^\s*refs\s+((?:[\w.-]+/[\w.-]+)?#\d+)\s*[—–-]\s*\S.*$`)
+// adoptRefsNotePattern matches a Refs line with a note after the issue
+// number. The copy carries the bare reference so the issue keeps its
+// "covered by" link. The number must end before the note starts.
+var adoptRefsNotePattern = regexp.MustCompile(`(?im)^[ \t]*refs[ \t]+((?:[\w.-]+/[\w.-]+)?#\d+)[^\w\r\n][^\r\n]*\r?$`)
 
 // adoptionGrace returns the grace that applies to the record's first nudge.
 func adoptionGrace(rec stagelabels.Record, policy StageLabelPolicy) time.Duration {
@@ -388,7 +387,7 @@ func (c *Engine) adoptionDiffFilesPR(ctx context.Context, obs stageObservation) 
 // head moved after the lane observed it.
 const adoptionReasonHeadChanged = "head-changed-since-eval"
 
-// adoptionCloses extracts the closing-keyword lines from the original body.
+// adoptionCloses extracts closing-keyword lines and Refs from the original body.
 func adoptionCloses(body string) []string {
 	var out []string
 	seen := map[string]bool{}

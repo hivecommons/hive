@@ -147,6 +147,7 @@ type Server struct {
 
 	nativeQueueTracker  nativeQueueTrackerRuntime
 	ask                 askRuntime         // Ask AI help asker, built on first use (#19183)
+	buzzsaw             buzzsawRuntime     // Buzzsaw CI panel cache (#24523)
 	consoleDiag         consoleDiagRuntime // contributor console diagnostics store, opened on first use (#22612)
 	integration         integrationRuntime
 	webhookSigWarnMu    sync.Mutex     // guards webhookSigWarnAt
@@ -588,6 +589,11 @@ type Server struct {
 	// (api_sessions_queue.go); guarded by sessionQueuesMu.
 	sessionQueuesMu sync.Mutex
 	sessionQueues   map[string]*sessionQueue
+	// sessionTurns tracks which sessions were last seen mid-turn and since
+	// when, for the self-upgrade drain (api_sessions_midturn.go, #24513);
+	// guarded by sessionTurnsMu.
+	sessionTurnsMu sync.Mutex
+	sessionTurns   map[string]sessionTurn
 	// sessionQueueTiming overrides the workers' pacing (tests); zero = defaults.
 	sessionQueueTiming sessionQueuePacing
 	// sessionStartups holds the startup auto-answer state of running sessions
@@ -1077,6 +1083,9 @@ type StatusPayload struct {
 	// (#6960). Always present: an unknown lag renders as "unknown", never a
 	// healthy zero.
 	ReleaseLineLag *FrontendReleaseLineLag `json:"releaseLineLag,omitempty"`
+	// RequestWatcher is the issue-request watcher's activity since process
+	// start (hivecommons/hive#24287); nil without a GitHub client.
+	RequestWatcher *FrontendRequestWatcher `json:"requestWatcher,omitempty"`
 	Inception      *FrontendInception      `json:"inception,omitempty"`
 	Spektacular    *FrontendSpektacular    `json:"spektacular,omitempty"`
 }
@@ -3592,7 +3601,7 @@ func (s *Server) roleEnforcement(next http.Handler) http.Handler {
 			// "/api/contributors/...", letting a "read" viewer promote/revoke/delete
 			// contributors past this gate.
 			isContributeFlow := r.URL.Path == "/api/contribute" || strings.HasPrefix(r.URL.Path, "/api/contribute/")
-			if !isContributeFlow && r.URL.Path != "/api/gh-user-auth/status" && !readOnlySelfService(r) {
+			if !isContributeFlow && r.URL.Path != "/api/gh-user-auth/status" {
 				http.Error(w, `{"error":"your permissions on this hive are read-only, so changes are not allowed. Contact the owner of this hive to ask for write permissions."}`, http.StatusForbidden)
 				return
 			}
@@ -6320,6 +6329,14 @@ type FrontendReleaseLineLag struct {
 	Known        bool   `json:"known"`
 	Threshold    int    `json:"threshold"`
 	Exceeded     bool   `json:"exceeded"`
+}
+
+// FrontendRequestWatcher reports issue-request watcher activity since process
+// start (hivecommons/hive#24287).
+type FrontendRequestWatcher struct {
+	// Consolidated counts agent findings folded into an open twin instead of
+	// filed; each one is also an agent_issue_folded row in /api/audit.
+	Consolidated int64 `json:"consolidated"`
 }
 
 // RecordStdioBuild records the last-seen stdio client build and the time it was seen (#12318).

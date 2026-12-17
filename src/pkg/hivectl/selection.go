@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -33,6 +35,10 @@ type RepositorySelection struct {
 	// hivectl ignores the field and keeps the membership, so it degrades to
 	// "chosen by hand".
 	Auto []string `yaml:"auto,omitempty" json:"auto,omitempty"`
+	// Unknown keeps keys this hivectl does not recognise, so a save never drops
+	// a field a newer hivectl added within the same schema version
+	// (docs/contributor-relay.md#profilesyml-schema-policy).
+	Unknown map[string]yaml.Node `yaml:",inline" json:"-"`
 }
 
 // IsAuto reports whether id was added automatically by following the Hive.
@@ -55,6 +61,10 @@ type PresetProvenance struct {
 	Source           string    `yaml:"source"`
 	ReviewedRevision string    `yaml:"reviewed_revision"`
 	AcceptedAt       time.Time `yaml:"accepted_at,omitempty"`
+	// Unknown keeps keys this hivectl does not recognise, so a save never drops
+	// a field a newer hivectl added within the same schema version
+	// (docs/contributor-relay.md#profilesyml-schema-policy).
+	Unknown map[string]yaml.Node `yaml:",inline" json:"-"`
 }
 
 // NormalizeRepositoryID requires a forge, host and full repository path. Nested

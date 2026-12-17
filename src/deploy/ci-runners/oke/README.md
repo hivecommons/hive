@@ -1,0 +1,62 @@
+# CI runners on OKE (the second half of the permanent LKE/OKE split)
+
+Self-hosted CI for `hivecommons/hive` runs on two clusters at the same time:
+`hive-ci` on Linode LKE (scale set `hive-runners-lke`, see [../lke](../lke/README.md))
+and `hive-oke` on Oracle OKE (scale set `hive-runners-oke`, this directory). The
+split is permanent. Either pool can carry the whole load if the other is down.
+
+| Item | Value |
+| --- | --- |
+| OKE cluster | `hive-oke`, us-ashburn-1; shared with ingress-nginx and mail, which the CI pool never schedules onto (runner pods select `hive-ci-pool=oke`) |
+| Node pool | `hive-ci-e5`, `VM.Standard.E5.Flex` 8 OCPU / 64 GB (16 vCPU, x86_64), 200 GB boot volume, labels `hive-ci-runner=true`, `hive-ci-pool=oke`; cluster-autoscaler min 2, max 100 |
+| ARC | controller `gha-runner-scale-set-controller` 0.14.2 in `arc-systems`; scale set `hive-runners-oke` in `arc-hive`, same chart, image and pod shape as LKE |
+| Caches | `registry-cache` (`arc-systems`) and MinIO `hive-gocache` (same service DNS name as LKE, so `HIVE_GOCACHEPROG_ENDPOINT` works on both), both on the existing arm64 nodes |
+
+## Routing
+
+Workflows pick a pool per run, from repo variables:
+
+| Variable | Meaning |
+| --- | --- |
+| `HIVE_RUNNER_LABELS` | LKE labels, unchanged (`["hive-runners-lke"]`) |
+| `HIVE_RUNNER_LABELS_OKE` | OKE labels (`["hive-runners-oke"]`); empty means no OKE routing |
+| `HIVE_RUNNER_OKE_SHARE` | percent of runs on OKE, multiples of 10, default 0 |
+
+The last digit of `github.run_id` is the bucket, so one run (and its reruns)
+stays on one pool and the split is stable and unbiased. `set-share.sh` sets the
+variables:
+
+```sh
+unset GITHUB_TOKEN && src/deploy/ci-runners/oke/set-share.sh 50   # half and half
+unset GITHUB_TOKEN && src/deploy/ci-runners/oke/set-share.sh 0    # everything on LKE
+unset GITHUB_TOKEN && src/deploy/ci-runners/oke/set-share.sh 100  # everything on OKE
+```
+
+`apply-routing.py` converts a workflow's `HIVE_RUNNER_LABELS` expressions to the
+split expression, one family at a time. `v2-tests.yml`, `v2-ci.yml`,
+`docker.yml`, `go-security-analysis.yml` and `coverage-hourly.yml` are converted;
+lines naming `HIVE_ARM64_RUNNER` (the arm64 QEMU lane) are skipped and stay on LKE.
+
+## Node setup
+
+`cloud-init.sh` grows the root filesystem before the kubelet starts. Without it
+the image's 30 GB root makes the node advertise 28 GB of ephemeral storage and
+only one runner pod (25 GiB request) fits per node.
+
+The OKE managed cluster-autoscaler needs an instance-principal dynamic group
+(`hive-oke-ca`, matching instances in the cluster compartment) and policy
+`hive-oke-ca` (manage cluster-node-pools and instance-family, use subnets and
+vnics in that compartment), and a `--nodes=2:100:<pool ocid>` argument.
+
+## Scale and roll back
+
+See `files/oke-pool.md` in the session notes for the full runbook; short form:
+
+```sh
+# resize the node pool floor or ceiling (cluster-autoscaler argument)
+kubectl --context hive-oke -n kube-system edit deploy cluster-autoscaler
+# runner bounds
+helm --kube-context hive-oke upgrade hive-runners-oke -n arc-hive \
+  oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set --version 0.14.2 \
+  -f src/deploy/ci-runners/oke/hive-runners-oke-values.yaml --set minRunners=8
+```

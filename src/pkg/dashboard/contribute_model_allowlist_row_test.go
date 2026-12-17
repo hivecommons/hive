@@ -1,9 +1,15 @@
 package dashboard
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // TestModelAllowlistRowHidesPatternsFromContributors is the #24279 acceptance
@@ -59,5 +65,80 @@ assert.ok(guidedOwner.includes('claude-opus|'), guidedOwner);
 `
 	if out, err := exec.Command("node", "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("ccModelAllowlistCell check failed: %v\n%s", err, strings.TrimSpace(string(out)))
+	}
+}
+
+// TestModelAllowlistRowFromFleetPayload is the #24561 regression: it renders the
+// row from what GET /api/contribute/fleet really sends each viewer. The test
+// above hands the function a pattern the server had stopped sending, so it kept
+// passing while owners could no longer see their own allowlist.
+func TestModelAllowlistRowFromFleetPayload(t *testing.T) {
+	srv := newFullServer(t)
+	srv.authToken = "dashboard-secret"
+	hub := &srv.deps.Config.Hub
+	hub.ContributeRejectUnknownModels = true
+	hub.ContributeAllowModels = []string{`/(claude-(opus|sonnet)-5|gpt-6(\.\d+)?-sol)/`, `/^deepseek-v\d+$/`}
+
+	policyFor := func(role string) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/contribute/fleet", nil)
+		if role != "" {
+			req.Header.Set("X-Hive-Role", role)
+		}
+		rec := httptest.NewRecorder()
+		srv.handleContributeFleet(rec, req)
+		var resp struct {
+			Policy json.RawMessage `json:"policy"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("role %q: %v", role, err)
+		}
+		return string(resp.Policy)
+	}
+	allowed := func(policy string) []string {
+		t.Helper()
+		var p ContributeAdmissionPolicy
+		if err := json.Unmarshal([]byte(policy), &p); err != nil {
+			t.Fatal(err)
+		}
+		if (p.ModelNamesWarning != "") != (len(p.AllowModels) > 0) {
+			t.Errorf("the owner warning should travel with the stored patterns: %s", policy)
+		}
+		return p.AllowModels
+	}
+
+	for _, role := range []string{config.RoleOwner, config.RoleReadWrite} {
+		if got := allowed(policyFor(role)); !slices.Equal(got, hub.ContributeAllowModels) {
+			t.Errorf("role %q sees allowlist %q, want every stored pattern", role, got)
+		}
+	}
+	for _, role := range []string{"", config.RoleRead, config.RoleMerger} {
+		if got := allowed(policyFor(role)); len(got) != 0 {
+			t.Errorf("role %q must not receive a regex, got %q", role, got)
+		}
+	}
+
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed: ccModelAllowlistCell was not executed")
+	}
+	page := renderContributePage(t)
+	script := `
+const assert = require('node:assert/strict');
+` + extractJSFunc(t, page, "function esc(s){") + "\n" +
+		jsFunc(t, page, "ccModelAllowlistCell") + `
+const owner = ccModelAllowlistCell(` + policyFor(config.RoleOwner) + `, true);
+assert.ok(owner.includes('Show patterns'), owner);
+assert.ok(owner.includes('deepseek-v'), owner);
+assert.ok(owner.includes('/#settings/hub.contribute_accepted_model_names[]'), owner);
+const reader = ccModelAllowlistCell(` + policyFor("") + `, false);
+assert.ok(reader.includes('claude-opus-5, claude-sonnet-5, gpt-6-sol'), reader);
+assert.ok(reader.includes('Ask a maintainer which ones.'), reader);
+assert.ok(!reader.includes('Show patterns') && !reader.includes('deepseek-v') && !reader.includes('#settings/'), reader);
+// A list that is complete needs no guidance, and must not fall back to a dash.
+const full = {reject_unknown_models: true, model_notice: {models_enforced: true, models_are_patterns: true, models: ['claude-opus-5']}};
+assert.equal(ccModelAllowlistCell(full, false), 'strict &middot; claude-opus-5');
+`
+	if out, err := exec.Command("node", "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("Model allowlist row check failed: %v\n%s", err, strings.TrimSpace(string(out)))
 	}
 }

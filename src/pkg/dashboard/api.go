@@ -242,7 +242,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("PUT /api/config/agent/{name}/tools", s.handleAgentConfigTools)
 	s.mux.HandleFunc("PUT /api/config/agent/{name}/connections", s.handleAgentConfigConnections)
 	s.mux.HandleFunc("GET /api/config/stat-sources", s.handleStatSources)
-
+	s.mux.HandleFunc("GET /api/config/dashboard/effective-models/preview", s.handleEffectiveModelsSettingsPreview)
 	s.mux.HandleFunc("GET /api/config/governor", s.handleGovernorConfigGet)
 	s.mux.HandleFunc("PATCH /api/config/governor", s.handleGovernorMergeTrainPatch)
 	s.mux.HandleFunc("GET /api/config/dashboard", s.handleDashboardSettingsGet)
@@ -730,6 +730,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// CI cost per repo (#22642, api_ci_cost.go). Registered last for the
 	// same reason.
 	s.mux.HandleFunc("GET /api/ci-cost", s.handleCICost)
+	s.mux.HandleFunc("GET /api/buzzsaw/panel", s.handleBuzzsawPanel)
 	// Settings → Skills: the server-side /data/skills registry browser and
 	// editor, because a hosted user has no PVC access to the directory
 	// (#22797, api_config_skills.go). Registered last so the api-reference
@@ -749,7 +750,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET "+widgetCostPath, s.handleWidgetCost)
 	s.mux.HandleFunc("GET "+widgetGovernorPath, s.handleWidgetGovernor)
 	s.mux.HandleFunc("GET "+widgetContributorsPath, s.handleWidgetContributors)
-	s.mux.HandleFunc("GET "+widgetCustomersPath, s.handleWidgetCustomers)
+	// The customers panel answers only to the customers role gate (owner,
+	// merger, read-write); every other role gets its empty fallback.
+	s.mux.HandleFunc("GET "+widgetCustomersPath, s.handleWidgetCustomersRoleGated)
 	s.mux.HandleFunc("GET "+widgetActivityDetailPath, s.handleWidgetActivityDetail)
 	// The manifest is served with the display member resolved from
 	// dashboard.pwa_display; the exact path wins over the static "GET /"

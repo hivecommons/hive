@@ -1930,6 +1930,11 @@
     .ham-merged-count .ham-merged-n { font-variant-numeric: tabular-nums; font-weight: var(--fw-semibold); font-size: var(--ham-odo-digit); color: var(--text); }
     .ham-merged-count .ham-merged-sub { color: var(--text-muted); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); }
     .ham-merged-count .ham-merged-vel { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); white-space: nowrap; }
+
+    .ham-merged-count .ham-merged-proj { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); white-space: nowrap; }
+
+    .ham-merged-count .ham-merged-spark { display: inline-flex; align-items: center; padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); vertical-align: middle; }
+    .ham-merged-count .ham-merged-spark svg { height: 14px; width: 60px; }
     .ham-merged-count.cue-tick { animation: cue-count-pop 320ms ease-out; }
     .ham-merged-count .ham-merged-n, .ham-merged-count .ham-merged-sub { position: relative; display: inline-flex; align-items: center; }
     .ham-odo { display: inline-flex; align-items: stretch; white-space: pre; pointer-events: none; }
@@ -2584,6 +2589,9 @@
     .gov-pr-verdict-row:hover, .gov-pr-verdict-row:focus-visible { background:var(--bg); }
     .gov-pr-verdict-colhead { cursor:default; color:var(--muted); font-size:var(--fs-2xs); text-transform:uppercase; letter-spacing:0.06em; border-top:0; }
     .gov-pr-verdict-nums { display:grid; grid-auto-flow:column; grid-auto-columns:6.5rem; text-align:right; font-variant-numeric:tabular-nums; }
+    .gov-pr-verdict-secondary, .gov-pr-verdict-marker { font-size:var(--fs-xs); }
+    .gov-pr-verdict-low-sample { color:var(--muted); }
+    .gov-pr-verdict-sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
     .gov-pr-verdict-reason { white-space:normal; }
     @media (max-width: 620px) {
       .gov-pr-verdict-row { grid-template-columns:1fr; }
@@ -3032,6 +3040,29 @@
     .lc-detail-note { margin-top: var(--sp-3); font-size: var(--fs-xs); overflow-wrap: anywhere; }
     .lc-empty { color: var(--muted); font-size: 0.85rem; padding: var(--sp-3) var(--sp-0); }
 
+    .bz-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); margin-bottom: var(--sp-2); font-size: var(--fs-xs); }
+    .bz-sub { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); font-weight: 600; }
+    .bz-empty { padding: var(--sp-3); border: 1px dashed var(--border); border-radius: var(--r-sm); color: var(--muted); font-size: var(--fs-xs); }
+    .bz-stale { margin-bottom: var(--sp-2); border-color: var(--yellow); }
+    .bz-pace { margin: var(--sp-2) 0 var(--sp-3); }
+    .bz-pace-bar { position: relative; height: 10px; border-radius: var(--r-sm); background: var(--border); overflow: hidden; }
+    .bz-pace-fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); }
+    .bz-pace-avg { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); }
+    .bz-pace-legend { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-1); font-size: var(--fs-2xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+    .bz-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--sp-2); }
+    .bz-tile { min-width: 0; }
+    .bz-sinks { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); }
+    .bz-sinks li { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); }
+    .bz-sink-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bz-sink-bar { height: 6px; border-radius: var(--r-sm); background: var(--border); overflow: hidden; }
+    .bz-sink-bar span { display: block; height: 100%; background: var(--orange); }
+    .bz-sink-val { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .bz-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--sp-2); }
+    .bz-card { min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--card-bg); font-size: var(--fs-xs); }
+    .bz-card h4 { margin: 0 0 var(--sp-1); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+    .bz-card p { margin: var(--sp-2) 0; overflow-wrap: anywhere; }
+    .bz-card-meta { display: flex; flex-wrap: wrap; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-2xs); }
+    .bz-no-issue { color: var(--muted); }
     .repos { margin-bottom: var(--sp-8); }
     .repos h2 { font-size: var(--fs-xs); font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--amber); margin-bottom: var(--sp-4); }
     .repo-grid { --repo-cols: 4; --repo-gap: var(--sp-4); display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--repo-gap); }
@@ -3595,6 +3626,7 @@
     .overview-card-issue-not-work, .overview-card-pr-not-work { --slice-c: var(--card-band-not-work); }
     .overview-card-issue-draft, .overview-card-pr-draft { --slice-c: var(--card-band-draft); }
     .overview-card-issue-held, .overview-card-pr-held { --slice-c: var(--card-band-held); }
+    .overview-card-issue-writeback-suppressed, .overview-card-pr-writeback-suppressed { --slice-c: var(--card-band-held); }
     .overview-card-group-your-turn { --slice-c: var(--band-needs-human); }
     .overview-card-group-waiting-elsewhere { --slice-c: var(--card-band-waiting-group); }
     .overview-card-group-blocked { --slice-c: var(--band-blocked); }
@@ -5170,6 +5202,19 @@
     .twf-node-failed { border-color: var(--status-error); }
     .twf-node-retry-wait, .twf-node-awaiting-approval { border-color: var(--status-warn); }
     .twf-node-skipped, .twf-node-cancelled { opacity: .6; }
+    .twf-graph { display: flex; align-items: flex-start; gap: var(--sp-2); overflow-x: auto; padding: var(--sp-2) var(--sp-0); }
+    .twf-gcol { list-style: none; margin: var(--sp-0); padding: var(--sp-0); display: flex; flex-direction: column; gap: var(--sp-2); }
+    .twf-garrow { color: var(--muted); align-self: center; }
+    .twf-gnode { display: flex; flex-direction: column; background: var(--panel-strong); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); min-width: 8rem; }
+    .twf-gid { font-weight: 700; overflow-wrap: anywhere; }
+    .twf-gst, .twf-gdeps { color: var(--muted); }
+    .twf-gnode-running { border-color: var(--status-info); }
+    .twf-gnode-succeeded { border-color: var(--status-ok); }
+    .twf-gnode-failed { border-color: var(--status-error); }
+    .twf-gnode-retry-wait, .twf-gnode-awaiting-approval { border-color: var(--status-warn); }
+    .twf-gnode-skipped, .twf-gnode-cancelled { opacity: .6; }
+    .twf-failure { color: var(--status-error); font-size: var(--fs-sm); margin: var(--sp-2) var(--sp-0); }
+    .twf-prompt pre, .twf-result pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }
     .twf-node-head { display: flex; justify-content: space-between; gap: var(--sp-2); align-items: center; }
     .twf-attempts { list-style: none; padding: var(--sp-0); margin: var(--sp-2) var(--sp-0); font-size: var(--fs-xs); }
     .twf-result pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; font-size: var(--fs-xs); }
@@ -6041,11 +6086,84 @@
       .inbox-tx-provider { grid-template-columns: minmax(0, 1fr) auto; }
       .inbox-tx-provider-desc, .inbox-tx-provider-detail { grid-column: 1 / -1; }
       .inbox-tx-provider-status { grid-row: 1; grid-column: 2; }
+      .inbox-mail { position: relative; display: block; }
+      .inbox-folders-toggle { display: inline-flex; }
+      .inbox-folders-rail { position: absolute; top: var(--sp-0); left: var(--sp-0); z-index: 3; display: none; width: min(78vw, 280px); max-height: 70vh; overflow: auto; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow-raised); }
+      .inbox-mail.drawer-open .inbox-folders-rail { display: flex; }
+      .inbox-folder-select, .inbox-folder-edit { min-height: var(--tap-target-touch); min-width: var(--tap-target-touch); }
+      .inbox-mail-main { min-width: 0; }
+      .inbox-mail.has-reading .inbox-mail-main { display: none; }
+      .inbox-reading-close { min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
+      .inbox-reading { border-top: 3px solid var(--accent); }
     }
     a.inbox-share-pill { text-decoration: none; color: inherit; cursor: pointer; }
     a.inbox-share-pill:hover, a.inbox-share-pill:focus-visible { text-decoration: underline; }
     .inbox-share-more { text-decoration: none; color: var(--text-faint); }
     .inbox-share-more:hover, .inbox-share-more:focus-visible { text-decoration: underline; }
+    .inbox-mail { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--sp-5); align-items: start; }
+    .inbox-mail.no-rail { grid-template-columns: minmax(0, 1fr); }
+    .inbox-mail.has-reading { grid-template-columns: 200px minmax(0, 1.1fr) minmax(0, 1fr); }
+    .inbox-mail.no-rail.has-reading { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+    .inbox-reading { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); }
+    .inbox-reading-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+    .inbox-reading-title-label { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+    .inbox-reading-item { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+    .inbox-reading-empty { align-self: center; margin: var(--sp-8) var(--sp-0); }
+    .inbox-reading-section { margin-top: var(--sp-2); }
+    .inbox-reading-text { white-space: pre-wrap; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+    .inbox-reading-pre { font-family: inherit; font-size: var(--fs-sm); max-height: 40em; overflow: auto; margin: var(--sp-1) 0 0; padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--r); background: var(--bg); }
+    .inbox-item.is-reading { box-shadow: inset 2px 0 0 var(--accent); }
+    .inbox-title[role="button"] { cursor: pointer; }
+    .inbox-title[role="button"]:hover, .inbox-title[role="button"]:focus-visible { color: var(--accent); }
+    .inbox-folders-rail { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+    .inbox-folders-head-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+    .inbox-folders-head { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--tap-target); padding: var(--sp-0) var(--sp-1); border: 0; background: none; color: var(--text-muted); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; cursor: pointer; }
+    .inbox-folders-head:hover, .inbox-folders-head:focus-visible { color: var(--text); }
+    .inbox-folder-chevron { width: 1em; text-align: center; }
+    .inbox-folder-new { flex: none; }
+    .inbox-folders-list { display: flex; flex-direction: column; gap: var(--sp-1); }
+    .inbox-folder-row { display: flex; align-items: center; gap: var(--sp-1); border-radius: var(--r); }
+    .inbox-folder-row.is-selected { background: var(--bg-soft); box-shadow: inset 2px 0 0 var(--accent); }
+    .inbox-folder-select { display: flex; align-items: center; gap: var(--sp-2); flex: 1 1 auto; min-width: 0; min-height: var(--tap-target-touch); padding: var(--sp-1) var(--sp-2); border: 0; border-radius: var(--r); background: none; color: var(--text); font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+    .inbox-folder-select:hover, .inbox-folder-select:focus-visible { background: var(--bg-soft); }
+    .inbox-folder-row.is-selected .inbox-folder-select { font-weight: 600; color: var(--accent); }
+    .inbox-folder-icon { flex: none; }
+    .inbox-folder-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .inbox-folder-count { flex: none; margin-right: var(--sp-2); color: var(--text-faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+    .inbox-folder-count strong { color: var(--text); font-weight: 700; }
+    .inbox-folder-edit { flex: none; width: var(--tap-target-touch); height: var(--tap-target-touch); border: 0; border-radius: var(--r); background: none; color: var(--text-muted); cursor: pointer; }
+    .inbox-folder-edit:hover, .inbox-folder-edit:focus-visible { background: var(--bg-soft); color: var(--text); }
+    .inbox-folder-row.is-drop-target { outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .inbox-folder-row.is-drop-target .inbox-folder-select { background: none; }
+    .inbox-list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+    .inbox-sort { display: inline-flex; align-items: center; gap: var(--sp-2); }
+    .inbox-sort .kb-search-box { margin: var(--sp-0); min-height: var(--tap-target); }
+    .inbox-list-count { flex: none; }
+    .inbox-date-group { padding: var(--sp-3) var(--sp-0) var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1px solid var(--line-subtle); }
+    .inbox-date-group + .kb-fact-item { border-top: 0; }
+    .inbox-item-draggable { cursor: grab; }
+    .inbox-drag-ghost { position: fixed; z-index: 1000; max-width: 320px; padding: var(--sp-1) var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface); color: var(--text); font-size: var(--fs-sm); box-shadow: var(--shadow-raised); pointer-events: none; transform: translate(-50%, -150%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    body.inbox-pointer-dragging { user-select: none; -webkit-user-select: none; }
+    body.inbox-pointer-dragging .inbox-item-draggable { cursor: grabbing; }
+    .inbox-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .inbox-folder-pill { cursor: default; }
+    #inbox-section[data-role-hidden="true"] { display: none !important; }
+    .oc-nav-item[data-section="inbox-section"][data-role-hidden="true"] { display: none !important; }
+    .inbox-role-refused { padding: var(--sp-4) var(--sp-0); }
+    .inbox-title.is-unread { font-weight: 700; }
+    .inbox-unread-dot { display: inline-block; width: 0.5em; height: 0.5em; margin-right: var(--sp-2); border-radius: var(--r-pill); background: var(--accent); vertical-align: middle; }
+    .inbox-item.is-cursor { outline: 1px solid var(--accent); outline-offset: -1px; }
+    .inbox-flag-mark { display: block; text-align: center; color: var(--amber); font-size: var(--fs-2xs, var(--fs-xs)); }
+    .inbox-thread { display: grid; gap: var(--sp-2); padding: var(--sp-2); border: 1px solid var(--line-subtle); border-radius: var(--r); }
+    .inbox-thread-head { font-size: var(--fs-xs); }
+    .inbox-search-box { flex: 1 1 12rem; min-width: 0; margin: var(--sp-0); min-height: var(--tap-target); }
+    .inbox-search-head { justify-content: space-between; }
+    .inbox-shortcuts-table { width: 100%; border-collapse: collapse; }
+    .inbox-shortcuts-table td { padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-0); font-size: var(--fs-sm); }
+    .inbox-shortcuts-table kbd { font-family: var(--font-mono); font-size: var(--fs-xs); padding: var(--sp-0) var(--sp-2); border: 1px solid var(--border); border-radius: var(--r); background: var(--bg); }
+    .inbox-folders-group-title { margin-top: var(--sp-4); padding-top: var(--sp-3); border-top: 1px solid var(--line-subtle); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+    .inbox-folders-toggle { display: none; }
+
     .inbox-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin-bottom: var(--sp-3); }
     .inbox-input-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
     .kc-pill.inbox-input-chip { position: relative; border: var(--line-width) dashed var(--border); background: transparent; color: var(--muted); font-family: inherit; font-weight: 400; cursor: help; }
@@ -6199,6 +6317,7 @@
     .ma-my-emails { list-style: none; margin: var(--sp-1) 0; padding: 0; display: grid; gap: var(--sp-1); }
     .ma-add-email { display: flex; gap: var(--sp-2); align-items: center; margin: var(--sp-1) 0 var(--sp-2); }
     .ma-add-email .kb-search-box { flex: 1; min-width: 0; }
+    #customers-section.customers-role-denied:not(.customers-role-denied-open) { display: none; }
     .customers-panel { display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; max-width: 100%; --customers-actions-w: 17rem; font-size: var(--fs-xs); }
     .customers-panel .muted-xs, .customers-panel .empty-dashed, .customers-panel .kb-search-box, .customers-panel .hv-btn, .customers-panel .badge, .customers-panel label { font-size: var(--fs-xs); }
     .customers-panel > * { min-width: 0; max-width: 100%; }
@@ -6800,7 +6919,7 @@
       #activity-monitor-meta > :not(.ham-count) { display: none; }
       #activity-monitor-section .dash-card-body { overflow: clip; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
-      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel { display: none; }
+      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel, .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
@@ -7549,7 +7668,7 @@
       #activity-monitor-section .dash-card-body { overflow: clip; }
       #activity-monitor-panel .ham-cols { display: none; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
-      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel { display: none; }
+      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel, .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
@@ -11289,6 +11408,7 @@ html[data-ff="phone"] .hive-row-menu {
     <div class="section-body">
       <div id="pr-throughput-card" class="prt-card advisory-subsection-card"></div>
       <div id="evidence-card" class="prt-card advisory-subsection-card evidence-card" aria-live="polite" aria-busy="true"><div class="ev-status ev-status-loading" role="status"><span class="ev-spinner" aria-hidden="true"></span>Loading evidence…</div></div>
+      <div id="buzzsaw-card" class="prt-card advisory-subsection-card" aria-live="polite"></div>
     </div>
   </div>
 
@@ -11685,7 +11805,7 @@ html[data-ff="phone"] .hive-row-menu {
           <button type="button" class="ham-chip ham-compact-more" id="activity-monitor-filters" data-action="openStageTrackerFilterSheet" aria-haspopup="dialog" aria-expanded="false" title="Repo, search, since, author, decisions, sort, group, per page and labels">⋯ Filters<span class="ham-chip-n" hidden>0</span></button>
         </div>
         <span class="ham-sticky-live" id="activity-monitor-merged-live" role="status" aria-live="polite"></span>
-        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg><span class="ham-merged-word">Merged </span><span class="ham-merged-n">0</span><span class="ham-merged-sub">0 today · 0 this week</span><span class="ham-merged-vel" hidden></span></button>
+        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg><span class="ham-merged-word">Merged </span><span class="ham-merged-n">0</span><span class="ham-merged-sub">0 today · 0 this week</span><span class="ham-merged-vel" hidden></span><span class="ham-merged-proj" hidden></span><span class="ham-merged-spark" hidden></span></button>
         <div class="ham-merged-pop" id="activity-monitor-merged-pop" role="dialog" aria-label="Recent merges" hidden></div>
         <button type="button" class="ham-chip ham-queue-chip" id="activity-monitor-queue" data-action="hamQueueToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-queue-pop" title="Merge queue: empty" hidden>⛓ Merge queue <span class="ham-queue-n">0</span></button>
         <div class="ham-merged-pop ham-queue-pop" id="activity-monitor-queue-pop" role="dialog" aria-label="Merge queue" hidden></div>
@@ -32387,9 +32507,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // blocking check "Let hive decide" is not a merge decision: it posts one
     // instruction to make CI green, and it reads "Ask author to fix CI"
     // everywhere the row names it. A head with no verdict keeps the plain
-    // label. '' for every other verb and row.
+    // label. A sentinel hold also keeps "Let hive decide" (hivecommons/hive#24344).
+    // '' for every other verb and row.
     function stageTrackerCIVerbLabel(id, item) {
-      if (id !== 'decide:delegate' || typeof stageTrackerCIFixWarranted !== 'function' || !stageTrackerCIFixWarranted(item)) return '';
+      if (id !== 'decide:delegate' || typeof stageTrackerCINudgeOffered !== 'function' || !stageTrackerCINudgeOffered(item)) return '';
       return typeof STAGE_TRACKER_CI_NUDGE_LABEL === 'string' ? STAGE_TRACKER_CI_NUDGE_LABEL : 'Ask author to fix CI';
     }
     // Actions that end with a commit on the base branch — the lead
@@ -33528,8 +33649,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const tkTarget = typeof stageTrackerTakeoverTarget === 'function' ? stageTrackerTakeoverTarget(item) : null;
       if (tkTarget && tkTarget !== item) for (const a of stageTrackerTakeoverActions(tkTarget, ctx || { user: false, canHold: false, canHuman: false })) if (!flat[a.id]) flat[a.id] = a;
       // The head's CI state narrows the server's list the same way it
-      // narrows the row's own: no approval, no merge, and the delegate
-      // verb reads as the author nudge.
+      // narrows the row's own: no approval, no merge, and the delegate verb
+      // reads as the author nudge only where a check is actually failing.
       const blockedCi = typeof stageTrackerCIBlocksHead === 'function' && stageTrackerCIBlocksHead(item);
       const allowed = o => {
         if (!blockedCi) return true;
@@ -34101,9 +34222,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Run one action over the items in order, one request each (a hive-wide
     // one once), reporting progress and the per-row outcome.
     async function stageTrackerRunActions(items, id, payload, rows) {
-      // A CI-blocked delegate is the author nudge, and every toast and
-      // summary line reads that name.
-      const nudge = items && items.length && typeof stageTrackerCIBlocksHead === 'function' && items.every(stageTrackerCIBlocksHead) ? ((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel(id, items[0]) : '')) : '';
+      // A delegate on a head with a failing check is the author nudge, and
+      // every toast and summary line reads that name.
+      const nudge = items && items.length && typeof stageTrackerCINudgeOffered === 'function' && items.every(stageTrackerCINudgeOffered) ? ((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel(id, items[0]) : '')) : '';
       const label = nudge || stageTrackerActionLabel(id);
       const prog = stageTrackerProgressToast(label, items.length);
       const results = [];
@@ -34298,19 +34419,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerDelegateConfirm(items) {
       const refs = (items || []).map(stageTrackerRefOf).join(', ');
       const sentinel = stageTrackerSentinelPreface(items);
-      // A head whose CI is red or inconclusive is not decided: the one
-      // action is the nudge to its author, and the dialog says that, not
-      // "Let hive decide".
+      // A head with a check actually failing is not decided: the one action
+      // is the nudge to its author, and the dialog says that, not "Let hive
+      // decide".
       const list = (items || []).filter(Boolean);
-      if (list.length && typeof stageTrackerCIBlocksHead === 'function' && list.every(stageTrackerCIBlocksHead)) {
+      if (list.length && typeof stageTrackerCINudgeOffered === 'function' && list.every(stageTrackerCINudgeOffered)) {
+        const failing = typeof stageTrackerCIFailingWord === 'function' ? stageTrackerCIFailingWord(list[0]) : '';
         return {
           title: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', list[0]) : '') || 'Ask author to fix CI',
-          message: (sentinel ? sentinel + '\n\n' : '') + 'Ask the author of ' + refs + ' to make CI green? The hive posts one instruction on the PR — make the failing checks pass — and nothing else: nothing is approved, merged, or re-authored. Merge stays with you once the checks pass.',
+          message: (sentinel ? sentinel + '\n\n' : '') + 'Ask the author of ' + refs + ' to make CI green? The hive posts one instruction on the PR — make the failing checks pass' + failing + ' — and nothing else: nothing is approved, merged, or re-authored. Merge stays with you once the checks pass.',
           confirmLabel: (typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', list[0]) : '') || 'Ask author to fix CI',
           danger: !!sentinel,
         };
       }
-      return { title: 'Let hive decide', message: (sentinel ? sentinel + '\n\n' : '') + 'Let the hive decide ' + refs + ' as the owner\'s delegate, under the owner-delegate policy? ' + STAGE_TRACKER_DELEGATE_EXPLANATION, confirmLabel: 'Let hive decide', danger: !!sentinel };
+      // A sentinel hold on a red head keeps the delegate decision, but the
+      // dialog still says CI is red (the server's popover consequence and
+      // the verb hover do too): nothing is approved or merged on that head.
+      const ciRed = list.length && typeof stageTrackerCIGateState === 'function' && list.every(it => stageTrackerCIGateState(it) === 'red');
+      const ciWhyRed = ciRed && typeof stageTrackerCIWhyRed === 'function' ? stageTrackerCIWhyRed(list[0]).trim() : '';
+      return { title: 'Let hive decide', message: (sentinel ? sentinel + '\n\n' : '') + (ciWhyRed ? ciWhyRed + '\n\n' : '') + 'Let the hive decide ' + refs + ' as the owner\'s delegate, under the owner-delegate policy? ' + STAGE_TRACKER_DELEGATE_EXPLANATION, confirmLabel: 'Let hive decide', danger: !!sentinel };
     }
     // The "Let hive decide" preview (hivecommons/hive#15126), redesigned on
     // operator feedback from hive's own spoke (the dialog for
@@ -34782,10 +34909,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const pend = stageTrackerSetPending([].concat(...items.map(it => stageTrackerPendingKeys(it, rows))).filter((k, i, a) => a.indexOf(k) === i), caption, undefined, 'decide:delegate');
       let picked;
       try {
-        // A batch where every head's CI is red or inconclusive is the nudge,
-        // not a merge decision: the dialog says so and offers no merge
-        //.
-        const nudge = items.length > 0 && typeof stageTrackerCIBlocksHead === 'function' && items.every(stageTrackerCIBlocksHead);
+        // A batch where every head has a check actually failing is the
+        // nudge, not a merge decision: the dialog says so and offers no
+        // merge.
+        const nudge = items.length > 0 && typeof stageTrackerCINudgeOffered === 'function' && items.every(stageTrackerCINudgeOffered);
         const nudgeLabel = nudge ? ((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', items[0]) : '')) : '';
         picked = await stageTrackerDelegatePlanDialog(() => Promise.all(items.map(stageTrackerFetchDelegatePlan)), stageTrackerSentinelPreface(items), { subject: stageTrackerDelegatePlanSubject(items), caption, copy: nudge ? { nudge: true, title: nudgeLabel, primary: nudgeLabel } : null, onSettled: () => stageTrackerClearPending(pend) });
       } finally {
@@ -35759,20 +35886,31 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const onlyDecision = (reasons || []).length && reasons.every(r => r.key === 'decision');
       // A red or inconclusive head offers no approval or merge. Only a
       // failing blocking check turns the delegate verb into the author
-      // nudge; a head with no verdict keeps it as a plain decision.
+      // nudge; a head with no verdict keeps it as a plain decision. A
+      // sentinel hold is a maintainer confirmation, not a repair, so it
+      // keeps "Let hive decide" even on a red head (hivecommons/hive#24344).
       const ciBlocked = typeof stageTrackerCIBlocksHead === 'function' && stageTrackerCIBlocksHead(item);
       // Only a failing blocking check warrants the author nudge; a head with
       // no verdict keeps its plain delegate label (the CI reason still says
-      // why approve and merge are gone).
-      const ciNudge = ciBlocked && typeof stageTrackerCIFixWarranted === 'function' && stageTrackerCIFixWarranted(item);
+      // why approve and merge are gone). A sentinel hold also keeps it.
+      const ciNudge = ciBlocked && typeof stageTrackerCINudgeOffered === 'function' && stageTrackerCINudgeOffered(item);
       const ciReason = ciNudge && typeof stageTrackerCIBlockReason === 'function' ? stageTrackerCIBlockReason(item) : '';
+      // A sentinel hold on a red head keeps the verb, not the warning: the
+      // delegate verb's hover still says why approve and merge are gone.
+      const ciRed = typeof stageTrackerCIGateState === 'function' && stageTrackerCIGateState(item) === 'red';
+      const ciWhyRed = ciRed && !ciNudge && typeof stageTrackerCIWhyRed === 'function' ? stageTrackerCIWhyRed(item) : '';
       // A harness that lifts this module alone may not carry the CI tables;
       // no table, no narrowing (the shipped bundle always has them).
       const ciBlockedVerbs = typeof STAGE_TRACKER_CI_BLOCKED_VERBS !== 'undefined' ? STAGE_TRACKER_CI_BLOCKED_VERBS : [];
       const ciNudgeLabel = typeof STAGE_TRACKER_CI_NUDGE_LABEL === 'string' ? STAGE_TRACKER_CI_NUDGE_LABEL : 'Ask author to fix CI';
       const out = ids.map(id => ({ id, label: id === 'decide:approve' && onlyDecision ? STAGE_TRACKER_GATE_APPROVE_AS_IS : STAGE_TRACKER_GATE_LABELS[id] || id, posts: STAGE_TRACKER_GATE_POSTS[id] || '' }))
         .filter(v => !(ciBlocked && ciBlockedVerbs.indexOf(v.id) >= 0))
-        .map(v => (ciNudge && v.id === 'decide:delegate' ? Object.assign({}, v, { label: ciNudgeLabel, posts: ciReason || v.posts }) : v));
+        .map(v => {
+          if (v.id !== 'decide:delegate') return v;
+          if (ciNudge) return Object.assign({}, v, { label: ciNudgeLabel, posts: ciReason || v.posts });
+          if (ciWhyRed) return Object.assign({}, v, { posts: ciWhyRed + (v.posts || '') });
+          return v;
+        });
       const taken = out.map(v => String(v.label).replace(/…$/, '').toLowerCase());
       (Array.isArray(modelVerbs) ? modelVerbs : []).forEach(verb => {
         const v = String(verb || '').trim();
@@ -36084,11 +36222,23 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
          running       in flight: the mid-flight rule already disables the
                        decision verbs; nothing extra here
          ''            no evidence: nothing is hidden
+       The nudge is the author's move and is offered only when a check is
+       actually failing: a head whose checks all passed but whose required
+       set the hive has not read reads "unknown" and must not ask its author
+       to repair green checks (the sentinel row the owner saw on a hive
+       PR, hivecommons/hive#24344). A sentinel hold never takes the nudge:
+       its delegate verb is "Let hive decide", the hive's own answer, and
+       "Confirm safe" is the person's.
        The server states the state per row as `human_gate.ci`; the client
        derives it from the CI track when an older payload omits it. */
     const STAGE_TRACKER_CI_NUDGE_LABEL = 'Ask author to fix CI';
     const STAGE_TRACKER_CI_NUDGE_POSTS = 'Posts one instruction to the author: make the failing checks pass. Nothing is approved, merged, or re-authored.';
     const STAGE_TRACKER_CI_BLOCKED_VERBS = ['decide:approve', 'decide:merge-now', 'decide:queue-merge'];
+    // How many failing checks the nudge's hover names before "and N more".
+    // The Go side spells the same rule for decision_needed.options
+    // (decisionCINudgeChecksNamed in stage_tracker_decision.go): keep the
+    // two in step.
+    const STAGE_TRACKER_CI_FAILING_NAMED = 3;
     // Pure: the CI state of the item whose decision is asked — its own PR,
     // or the one parked nested PR an issue row decides.
     function stageTrackerCICIActivityOf(item) {
@@ -36113,7 +36263,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return '';
     }
-    // Pure: whether the head's CI forbids an approval or a merge.
+    // Pure: whether the head's CI forbids an approval or a merge. An
+    // inconclusive head is blocked too: the checks gave no verdict, so
+    // nothing is approved or merged on it.
     function stageTrackerCIBlocksHead(item) {
       const s = stageTrackerCIGateState(item);
       return s === 'red' || s === 'inconclusive';
@@ -36126,11 +36278,42 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerCIFixWarranted(item) {
       return stageTrackerCIGateState(item) === 'red';
     }
+    // Pure: the head's failing checks, as the nudge names them.
+    function stageTrackerCIFailingChecks(item) {
+      const ci = typeof stageTrackerCICIActivityOf === 'function' ? stageTrackerCICIActivityOf(item) : null;
+      const list = ci && Array.isArray(ci.checks_failing) ? ci.checks_failing : [];
+      return list.map(n => String(n || '').trim()).filter(Boolean);
+    }
+    // Pure: whether the nudge is offered on this row. Only a head with a
+    // check actually failing asks its author to fix anything, and a
+    // sentinel hold is a maintainer confirmation, not a repair, so its
+    // delegate verb is "Let hive decide" even on a red head.
+    function stageTrackerCINudgeOffered(item) {
+      if (stageTrackerCIGateState(item) !== 'red') return false;
+      return !(item && item.sentinel_alert && !item.sentinel_notice);
+    }
+    // Pure: " (lint, build)", the failing checks named for the hover and the
+    // nudge dialog; '' when the row does not say which.
+    function stageTrackerCIFailingWord(item) {
+      const failing = stageTrackerCIFailingChecks(item);
+      if (!failing.length) return '';
+      const named = failing.slice(0, STAGE_TRACKER_CI_FAILING_NAMED);
+      const more = failing.length - named.length;
+      return ' (' + named.join(', ') + (more > 0 ? ' and ' + more + ' more' : '') + ')';
+    }
+    // Pure: why approve and merge are not offered on a red head — the
+    // sentence that rides in front of the delegate option's own
+    // consequence. The Go side's twin is decisionCINudgeWhyRedFor
+    // (stage_tracker_decision.go), with the same named-checks limit.
+    function stageTrackerCIWhyRed(item) {
+      return 'CI is red on this head' + stageTrackerCIFailingWord(item) + ', so nothing is approved or merged. ';
+    }
     // Pure: why approve and merge are not offered, in the option's hover.
     function stageTrackerCIBlockReason(item) {
-      return (stageTrackerCIGateState(item) === 'red'
-        ? 'CI is red on this head, so nothing is approved or merged. '
-        : 'CI has not reported a verdict on this head, so nothing is approved or merged. ') + STAGE_TRACKER_CI_NUDGE_POSTS;
+      if (stageTrackerCIGateState(item) !== 'red') {
+        return 'CI has not reported a verdict on this head, so nothing is approved or merged.';
+      }
+      return stageTrackerCIWhyRed(item) + STAGE_TRACKER_CI_NUDGE_POSTS;
     }
     // Pure: the options a CI-blocked head must not offer.
     function stageTrackerCIVerbBlocked(id, item) {
@@ -36143,14 +36326,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Pure: a decline/merge option list narrowed by the head's CI state, the
     // same rule the server applies to decision_needed.options: the approval
     // and the merges go on a red or inconclusive head, and only a head with a
-    // failing blocking check reads delegate as the author nudge.
+    // failing blocking check reads delegate as the author nudge. A sentinel
+    // hold on a red head keeps "Let hive decide", but its consequence still
+    // carries the CI-red warning (the server's decisionApplyCIGate does the
+    // same for the popover), so a delegate decision is never offered beside
+    // failing CI with no hint of it.
     function stageTrackerCIGateOptions(options, item) {
       const blocked = stageTrackerCIBlocksHead(item);
-      const nudge = blocked && stageTrackerCIFixWarranted(item);
+      const nudge = blocked && stageTrackerCINudgeOffered(item);
+      const red = stageTrackerCIGateState(item) === 'red';
       const reason = nudge ? stageTrackerCIBlockReason(item) : '';
       return (options || []).filter(o => !(blocked && o && STAGE_TRACKER_CI_BLOCKED_VERBS.indexOf(o.id) >= 0)).map(o => {
-        if (!nudge || !o || o.id !== 'decide:delegate') return o;
-        return Object.assign({}, o, { label: STAGE_TRACKER_CI_NUDGE_LABEL, consequence: reason });
+        if (!o || o.id !== 'decide:delegate') return o;
+        if (nudge) return Object.assign({}, o, { label: STAGE_TRACKER_CI_NUDGE_LABEL, consequence: stageTrackerCIBlockReason(item) });
+        if (red) return Object.assign({}, o, { consequence: stageTrackerCIWhyRed(item) + String(o.consequence || '') });
+        return o;
       });
     }
     // Pure: whether the hive parks the row on a person. A PR (or an issue
@@ -36685,6 +36875,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // drawing a fake zero; a genuine 0 renders "0.0/hr".
         velocity_per_hour: m.velocity_per_hour == null || !Number.isFinite(Number(m.velocity_per_hour)) ? null : Number(m.velocity_per_hour),
         velocity_window_minutes: Number(m.velocity_window_minutes) || 0,
+        // Sparkline series: the server's 24 hourly buckets. null (not [])
+        // when the payload predates the field, so the chip hides the
+        // sparkline rather than drawing a fake empty one; a live hive's
+        // quiet day carries 24 real zeros.
+        velocity_series: Array.isArray(m.velocity_series) ? m.velocity_series.map(Number) : null,
       } : (prev.server || null);
       const known = {};
       for (const e of (server ? server.recent : [])) known[stageTrackerMergedIdent(e.repo, e.number)] = true;
@@ -36739,10 +36934,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const velocityWindow = Math.max(1, Math.floor(Number(server.velocity_window_minutes) || 60));
       const velocityText = velocity == null ? '' : velocity.toFixed(1) + '/hr';
       const velocityTip = 'Merges per hour · trailing ' + velocityWindow + ' min';
+      // Projections: week = velocity * 168, year = velocity * 8760.
+      // Format: a measured zero is the integer "0" (0/wk, 0/yr) the way the
+      // velocity keeps its "0.0/hr"; one decimal under 10, rounded integers
+      // to 999, and formatNumber's thousands separators from 1000 up.
+      const fmtProj = v => {
+        if (v === 0) return '0';
+        if (v < 10) return v.toFixed(1);
+        if (v < 1000) return Math.round(v).toString();
+        return formatNumber(Math.round(v));
+      };
+      const projectionWeekText = velocity == null ? '' : fmtProj(velocity * 168) + '/wk';
+      const projectionYearText = velocity == null ? '' : fmtProj(velocity * 8760) + '/yr';
+      const projectionTip = 'Projected from the trailing ' + velocityWindow + ' min merge rate';
+      const projectionWeekTip = projectionWeekText ? projectionWeekText + ' · ' + projectionTip : '';
+      const projectionYearTip = projectionYearText ? projectionYearText + ' · ' + projectionTip : '';
       const velocityHead = velocity == null ? '' : `\n${velocityText} · ${velocityTip}`;
       const head = `Merged: ${count} all time\n${sub}${server.tz ? ' (' + server.tz + ')' : ''}${velocityHead}`;
       const title = (lines.length ? head + '\n' + lines.join('\n') : head) + '\nClick for the recent list';
-      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz, velocity, velocityText, velocityTip };
+      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz, velocity, velocityText, velocityTip, velocityWindow, projectionWeekText, projectionYearText, projectionWeekTip, projectionYearTip, velocitySeries: server.velocity_series || null };
     }
     // Pure: who merged, for a list line — the hive, a login, or nothing known.
     function stageTrackerMergedByText(by) {
@@ -37102,6 +37312,54 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (vel.title !== txt.velocityTip) vel.title = txt.velocityTip;
         const velLabel = txt.velocity == null ? '' : txt.velocityText + ' · ' + txt.velocityTip;
         if (vel.getAttribute('aria-label') !== velLabel) vel.setAttribute('aria-label', velLabel);
+      }
+      // Projections: week/year extrapolations from the hourly velocity.
+      // Hidden when velocity is null (older hive), shown (including 0) when velocity is present.
+      const proj = chip.querySelector('.ham-merged-proj');
+      if (proj) {
+        const pw = txt.projectionWeekText || '';
+        const py = txt.projectionYearText || '';
+        const combined = pw && py ? pw + ' · ' + py : (pw || py);
+        if (proj.textContent !== combined) proj.textContent = combined;
+        const hasProj = !!combined;
+        if (proj.hidden !== !hasProj) proj.hidden = !hasProj;
+        // Tooltip and aria-label name the projection basis: the trailing
+        // window the rate was measured over (velocityWindowMinutes, never
+        // a hardcoded 60). The aria-label also says the word "projected"
+        // up front, so a screen reader hears what the numbers are before
+        // the basis that produced them.
+        const projBasis = 'Projected from the trailing ' + (txt.velocityWindow || 60) + ' min merge rate';
+        const projTip = hasProj ? combined + ' · ' + projBasis : '';
+        if (proj.title !== projTip) proj.title = projTip;
+        const projLabel = hasProj ? 'Projected merges ' + combined.replace(' · ', ' and ') + ', ' + projBasis : '';
+        if (proj.getAttribute('aria-label') !== projLabel) proj.setAttribute('aria-label', projLabel);
+      }
+      // Sparkline: hourly merges-per-hour series over trailing 24h.
+      // Only rendered when a series exists (non-null). A genuine zero velocity with
+      // a series shows an empty-but-present sparkline; null velocity hides it.
+      const spark = chip.querySelector('.ham-merged-spark');
+      if (spark && typeof renderSparkline === 'function' && Array.isArray(txt.velocitySeries) && txt.velocitySeries.length) {
+        // Use the existing sparkline vocabulary: .spark inline span, currentColor stroke.
+        // The series is merges-per-hour per bucket; we render it as-is.
+        // We use a minimal inline sparkline (no wrapper) to fit in the chip.
+        const series = txt.velocitySeries;
+        const hasData = series.some(v => v > 0);
+        const color = hasData ? 'var(--accent)' : 'var(--muted)';
+        const ariaDetail = hasData ? 'latest ' + (series[series.length - 1] || 0).toFixed(1) + '/hr, 24-hour trend' : 'no merges in trailing 24 hours';
+        const aria = 'Merge velocity sparkline: ' + ariaDetail + ' · projected from trailing ' + (txt.velocityWindow || 60) + ' min rate';
+        renderSparkline(spark, series, {
+          width: 60, height: 14,
+          color: color,
+          wrapper: false,
+          ariaLabel: aria,
+          svgTitle: '24-hour merge velocity trend · ' + ariaDetail,
+          strokeWidth: 1.2,
+          dot: false,
+        });
+        if (spark.hidden !== !hasData) spark.hidden = !hasData;
+      } else if (spark) {
+        // No series available (older hive or no data in window): hide the sparkline.
+        if (!spark.hidden) spark.hidden = true;
       }
       if (tick && !hold) {
         chip.classList.remove('cue-tick'); void chip.offsetWidth; stageTrackerTransient(chip, 'cue-tick', 320);
@@ -42490,11 +42748,26 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ['not_enough_data', 'Not enough data', 'Below the minimum sample: never judged Good or Poor'],
     ];
     const GOV_PR_MODEL_SUMMARY_COLUMNS = {
-      merged_prs: 'Merged PRs',
-      merge_rate: 'Merge rate',
-      first_pass_rate: 'First pass',
-      time_to_merge: 'Time to merge',
-      cost_per_merged_pr: 'Cost / merged PR',
+      merged_prs: {
+        label: 'Merged PRs',
+        help: 'Of this model’s PRs in the selected window, how many merged. This is the sample size. Below the minimum in Settings → Dashboard → Model effectiveness rank, the row is unranked. Give small samples less weight.',
+      },
+      merge_rate: {
+        label: 'Merge rate',
+        help: 'Merged PRs divided by all decided PRs (merged or closed without merging). This shows how often the model’s work is accepted. Higher is better. Give small gaps less weight, especially with few decided PRs.',
+      },
+      first_pass_rate: {
+        label: 'First pass',
+        help: 'Share of merged PRs that needed no fix attempts, review rework or follow-up commits. This shows how much follow-up the model’s accepted work needs. Higher is better. Compare with the hive’s first-pass baseline.',
+      },
+      time_to_merge: {
+        label: 'Time to merge',
+        help: 'Median time from opening a PR to merging it. This reflects both rework and review waits. Lower is better. Compare within the same repos to account for differences in review practices.',
+      },
+      cost_per_merged_pr: {
+        label: 'Cost / merged PR',
+        help: 'Estimated cost from reported token usage divided by merged PRs. This measures the cost of getting work merged. A dash means no estimate is available. Lower is better at similar first-pass and merge rates.',
+      },
     };
 
     async function loadGovernorPRModelsSummary(force, windowName = govPRModelsWindow) {
@@ -42549,6 +42822,27 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return '—';
     }
 
+    function governorPRModelFirstPassDirection(row) {
+      const bounds = row.baseline_first_pass_interval;
+      if (row.first_pass_rate == null || !Array.isArray(bounds) || bounds.length !== 2) return '';
+      if (row.first_pass_rate > bounds[1]) return 'Above';
+      if (row.first_pass_rate < bounds[0]) return 'Below';
+      return '';
+    }
+
+    function governorPRModelSummaryCell(row, col, sampleNote) {
+      const { label, help } = GOV_PR_MODEL_SUMMARY_COLUMNS[col];
+      const secondary = col === 'merge_rate' || col === 'time_to_merge';
+      const firstPass = col === 'first_pass_rate';
+      const lowSample = sampleNote && (firstPass || secondary);
+      const classes = [secondary ? 'gov-pr-verdict-secondary' : '', lowSample ? 'gov-pr-verdict-low-sample' : ''].filter(Boolean);
+      const direction = firstPass ? governorPRModelFirstPassDirection(row) : '';
+      const comparison = direction ? `${direction} the first-pass baseline for this row’s repos` : '';
+      const title = [lowSample ? sampleNote : '', comparison ? `${comparison}.` : '', help].filter(Boolean).join(' ');
+      const marker = direction ? ` <span class="gov-pr-verdict-marker" aria-hidden="true">${direction === 'Above' ? '↑' : '↓'}</span><span class="gov-pr-verdict-sr-only"> ${comparison}</span>` : '';
+      return `<div data-label="${escapeHtml(label)}"${classes.length ? ` class="${classes.join(' ')}"` : ''} title="${escapeHtml(title)}">${escapeHtml(governorPRModelSummaryValue(row, col))}${marker}</div>`;
+    }
+
     function governorPRModelsSummaryCurrent() {
       const d = govPRModelsSummaryData;
       return d && d.window === govPRModelsWindow ? d : null;
@@ -42560,8 +42854,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const rows = Array.isArray(d.rows) ? d.rows : [];
       if (!rows.length) return '<div class="gov-pr-models-empty">No agent-authored PRs in window.</div>';
       // Only the columns some row has data for (the server lists them).
-      const cols = (Array.isArray(d.columns) && d.columns.length ? d.columns : ['merged_prs']).filter(c => GOV_PR_MODEL_SUMMARY_COLUMNS[c]);
-      const head = `<div class="gov-pr-verdict-row gov-pr-verdict-colhead" aria-hidden="true"><div>Model</div><div class="gov-pr-verdict-nums">${cols.map(c => `<div>${escapeHtml(GOV_PR_MODEL_SUMMARY_COLUMNS[c])}</div>`).join('')}</div></div>`;
+      const columns = Array.isArray(d.columns) && d.columns.length ? d.columns : ['merged_prs'];
+      const cols = columns.filter(key => Object.hasOwn(GOV_PR_MODEL_SUMMARY_COLUMNS, key) && key !== 'first_pass_rate');
+      if (columns.includes('first_pass_rate')) cols.unshift('first_pass_rate');
+      const minMerged = Number(d.min_merged_prs) || 5;
+      const helpHeaders = cols.map(key => {
+        const { label, help } = GOV_PR_MODEL_SUMMARY_COLUMNS[key];
+        const name = escapeHtml(label);
+        return `<div role="group" aria-label="${name}" tabindex="0" title="${escapeHtml(help)}">${name}</div>`;
+      }).join('');
+      const head = `<div class="gov-pr-verdict-row gov-pr-verdict-colhead"><div>Model</div><div class="gov-pr-verdict-nums">${helpHeaders}</div></div>`;
       const groups = GOV_PR_MODEL_VERDICTS.map(([verdict, label, help]) => {
         const inGroup = rows.filter(r => r.verdict === verdict);
         if (!inGroup.length) return '';
@@ -42574,15 +42876,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const seen = Array.isArray(r.model_spellings) && r.model_spellings.length > 1 ? `\nseen as: ${r.model_spellings.join(', ')}` : '';
           const interval = Array.isArray(r.score_interval) && r.score_interval.length === 2 ? ` · score interval ${(Number(r.score_interval[0]) || 0).toFixed(3)}–${(Number(r.score_interval[1]) || 0).toFixed(3)}` : '';
           const tip = `${heading} · ${r.setup || 'unknown'}\n${r.configuration || ''}${seen}\n${label}: ${r.reason || ''}${interval}\n\nClick for the detailed analysis of this model.`;
+          const merged = Number(r.merged_prs) || 0;
+          const sampleNote = merged < minMerged ? `Only ${merged} merged ${merged === 1 ? 'PR' : 'PRs'}. These numbers move a lot until ${minMerged}.` : '';
           return `<button type="button" class="gov-pr-verdict-row verdict-${verdict}" data-action="openGovernorPRModelDetail" data-arg0="${escapeHtml(model)}" title="${escapeHtml(tip)}">
             <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div><div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div><div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.reason || '')}</div></div>
-            <div class="gov-pr-verdict-nums">${cols.map(c => `<div data-label="${escapeHtml(GOV_PR_MODEL_SUMMARY_COLUMNS[c])}">${escapeHtml(governorPRModelSummaryValue(r, c))}</div>`).join('')}</div>
+            <div class="gov-pr-verdict-nums">${cols.map(c => governorPRModelSummaryCell(r, c, sampleNote)).join('')}</div>
+            ${sampleNote ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(sampleNote)}</span>` : ''}
           </button>${governorPRModelSummaryBreakdownHtml(r)}`;
         }).join('');
         return `<div class="gov-pr-verdict-group verdict-${verdict}"><div class="gov-pr-verdict-head" title="${escapeHtml(help)}">${escapeHtml(label)} · ${inGroup.length}</div>${items}</div>`;
       }).join('');
       const perRepo = d.baseline_scope === 'repo' ? ' First pass and merge rate are compared per repo: each model against the repos it worked in.' : '';
-      const baseline = `Baseline: this hive's pooled effectiveness ${(Number(d.baseline) || 0).toFixed(3)} (first pass alone ${Math.round((Number(d.baseline_first_pass) || 0) * 100)}%).${perRepo} Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${d.min_merged_prs || 5} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
+      const baseline = `Baseline: this hive's pooled effectiveness ${(Number(d.baseline) || 0).toFixed(3)} (first pass alone ${Math.round((Number(d.baseline_first_pass) || 0) * 100)}%).${perRepo} Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${minMerged} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
       return `<div class="gov-pr-verdicts">${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
         <div class="gov-pr-model-sub gov-pr-model-sub-spaced" title="${escapeHtml(d.rule || '')}">${escapeHtml(baseline)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
       </div>`;
@@ -54637,6 +54942,7 @@ function burnAreaChart() {
 
     async function fetchPRThroughput() {
       fetchEvidenceSummary();
+      fetchBuzzsawPanel();
       const hours = prtHours;
       const repo = prtRepo;
       const role = prtRole;
@@ -54686,6 +54992,117 @@ function burnAreaChart() {
     window.setPRThroughputTrendView = setPRThroughputTrendView;
     window.exportPRThroughputCSV = exportPRThroughputCSV;
 
+    // ── Buzzsaw CI panel (Throughput section, #24523) ────────────────────────
+    // Reads /api/buzzsaw/panel, which proxies Buzzsaw's read-only serve API and
+    // caches it server-side. Opt-in: the server answers state "disabled" until
+    // HIVE_BUZZSAW_URL is set. No toasts: every state renders inline.
+    const BZ_DEFAULT_REFRESH_MS = 10 * 60 * 1000;
+    const BZ_LOADING_RETRY_MS = 30 * 1000;
+    const BZ_MIN_REFRESH_MS = 60 * 1000;
+    const BZ_SINK_BAR_MAX_PCT = 100;
+    let bzLast = null;
+    let bzInflight = false;
+    let bzNextAt = 0;
+
+    function bzEsc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+    function bzNum(v, digits) {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return 'n/a';
+      return n.toFixed(digits == null ? 1 : digits).replace(/\.0+$/, '');
+    }
+    function bzSafeURL(u) {
+      return /^https?:\/\//i.test(String(u || '')) ? String(u) : '';
+    }
+
+    function bzTile(label, value, sub, tip) {
+      return `<div class="prt-metric bz-tile"${tip ? ` title="${bzEsc(tip)}"` : ''}><div class="mval">${bzEsc(value)}</div><div class="mlbl">${bzEsc(label)}</div>${sub ? `<div class="overview-kpi-subline">${bzEsc(sub)}</div>` : ''}</div>`;
+    }
+
+    function bzPace(p) {
+      const pace = p.pace || {};
+      const peak = Number(pace.peak_per_hr) || 1;
+      const rate = Number(p.merges_per_hr) || 0;
+      const fill = Math.min(BZ_SINK_BAR_MAX_PCT, (rate / peak) * 100);
+      const avgAt = Math.min(BZ_SINK_BAR_MAX_PCT, ((Number(pace.avg_per_hr) || 0) / peak) * 100);
+      const label = `Merges per hour ${bzNum(rate, 2)}; ${pace.profile || '250k'} pace line ${bzNum(pace.avg_per_hr)} average, ${bzNum(pace.peak_per_hr)} peak`;
+      return `<div class="bz-pace" role="img" aria-label="${bzEsc(label)}"><div class="bz-pace-bar"><span class="bz-pace-fill" data-bz-w="${fill.toFixed(1)}"></span><span class="bz-pace-avg" data-bz-l="${avgAt.toFixed(1)}"></span></div><div class="bz-pace-legend"><span>${bzNum(rate, 2)} merges/hr</span><span>average line ${bzNum(pace.avg_per_hr)}</span><span>peak line ${bzNum(pace.peak_per_hr)}</span></div></div>`;
+    }
+
+    function bzSinks(p) {
+      const sinks = p.sinks || [];
+      if (!sinks.length) return '<div class="overview-empty">No minute sinks in this window.</div>';
+      const top = Math.max.apply(null, sinks.map(s => Number(s.minutes_per_head) || 0)) || 1;
+      return `<ul class="bz-sinks" aria-label="Top minute sinks per head">${sinks.map(s => {
+        const v = Number(s.minutes_per_head) || 0;
+        return `<li><span class="bz-sink-name" title="${bzEsc(s.kind)}">${bzEsc(s.name)}</span><span class="bz-sink-bar"><span data-bz-w="${((v / top) * 100).toFixed(1)}"></span></span><span class="bz-sink-val">${bzNum(v)} min/head</span></li>`;
+      }).join('')}</ul>`;
+    }
+
+    function bzCards(p) {
+      const recs = p.recommendations || [];
+      if (!recs.length) return '<div class="overview-empty">No recommendations for this window.</div>';
+      return `<div class="bz-cards">${recs.map(r => {
+        const saving = r.est_minutes_saved_per_head || {};
+        const url = bzSafeURL(r.issue_url);
+        return `<article class="bz-card" data-bz-id="${bzEsc(r.id)}"><h4>${bzEsc(r.title)}</h4><div class="bz-card-meta"><code>${bzEsc(r.id)}</code><span>size ${bzEsc(r.size)}</span><span>saves ${bzNum(saving.value, 2)} min/head (${bzEsc(saving.label || 'estimate')})</span><span>replay ${bzEsc(r.replay_status || 'n/a')}</span></div><p>${bzEsc(r.evidence_summary)}</p>${url ? `<a href="${bzEsc(url)}" target="_blank" rel="noopener noreferrer">Open the issue</a>` : '<span class="bz-no-issue">No issue filed yet</span>'}</article>`;
+      }).join('')}</div>`;
+    }
+
+    function renderBuzzsawPanel(dto) {
+      const el = document.getElementById('buzzsaw-card');
+      if (!el) return;
+      const head = '<div class="bz-head"><strong>Buzzsaw CI</strong><span class="dash-card-subtitle">read-only, from buzzsaw serve</span></div>';
+      if (!dto || !dto.enabled || !dto.panel) {
+        const state = dto && dto.state ? dto.state : 'disabled';
+        const msg = (dto && dto.message) || 'Buzzsaw is not configured.';
+        el.innerHTML = `${head}<div class="bz-empty" data-bz-state="${bzEsc(state)}" role="status">${bzEsc(msg)}</div>`;
+        return;
+      }
+      const p = dto.panel;
+      const note = dto.message ? `<div class="bz-empty bz-stale" data-bz-state="stale" role="status">${bzEsc(dto.message)}</div>` : '';
+      const when = dto.fetched_at ? `<span class="dash-card-subtitle">${bzEsc(p.repo)}${p.branch ? ' @ ' + bzEsc(p.branch) : ''} · ${bzNum(p.window_hours)}h window · read ${bzEsc(dto.fetched_at)}</span>` : '';
+      const q = p.queue_seconds || {};
+      const mpp = p.minutes_per_merged_pr || {};
+      el.innerHTML = `<div class="bz-head"><strong>Buzzsaw CI</strong>${when}</div>${note}
+        ${bzPace(p)}
+        <div class="bz-tiles">
+          ${bzTile('Minutes per merged PR', bzNum(mpp.p50, 0), `p50 · p90 ${bzNum(mpp.p90, 0)} · mean ${bzNum(p.minutes_per_merged_pr_mean, 0)}`, 'Runner minutes spent per PR that merged, all heads included')}
+          ${bzTile('Heads per merged PR', bzNum(p.heads_per_merged_pr, 2), `${bzNum(p.merged_prs, 0)} merged, ${bzNum(p.heads, 0)} heads`, 'Pushes tested per merged PR; above 1 means stale reruns')}
+          ${bzTile('Queue time', `${bzNum(q.p50, 0)} s`, `p50 · p90 ${bzNum(q.p90, 0)} s`, 'Seconds a job waits for a runner')}
+        </div>
+        <h4 class="bz-sub">Top minute sinks per head</h4>${bzSinks(p)}
+        <h4 class="bz-sub">Recommendations</h4>${bzCards(p)}`;
+      el.querySelectorAll('[data-bz-w]').forEach((n) => { n.style.width = n.getAttribute('data-bz-w') + '%'; });
+      el.querySelectorAll('[data-bz-l]').forEach((n) => { n.style.left = n.getAttribute('data-bz-l') + '%'; });
+    }
+
+    function bzNextDelay(dto) {
+      if (dto && dto.state === 'loading') return BZ_LOADING_RETRY_MS;
+      const s = Number(dto && dto.refresh_seconds) * 1000;
+      return Number.isFinite(s) && s >= BZ_MIN_REFRESH_MS ? s : BZ_DEFAULT_REFRESH_MS;
+    }
+
+    // fetchBuzzsawPanel is called on every Throughput poll but only hits the
+    // server once per refresh interval, never concurrently.
+    async function fetchBuzzsawPanel() {
+      if (bzInflight || Date.now() < bzNextAt) return;
+      bzInflight = true;
+      try {
+        const r = await fetch('/api/buzzsaw/panel');
+        if (!r.ok) throw new Error('status ' + r.status);
+        bzLast = await r.json();
+        bzNextAt = Date.now() + bzNextDelay(bzLast);
+        renderBuzzsawPanel(bzLast);
+      } catch (e) {
+        bzNextAt = Date.now() + BZ_DEFAULT_REFRESH_MS;
+        if (!bzLast) renderBuzzsawPanel({ enabled: false, state: 'unreachable', message: 'The dashboard could not read the Buzzsaw panel. It will try again later.' });
+      } finally {
+        bzInflight = false;
+      }
+    }
+    window.fetchBuzzsawPanel = fetchBuzzsawPanel;
     // Evidence sub-panel (#12064, RFC #12062): read-only reporting from
     // /api/evidence/summary for the Throughput window and repo selector.
     // Panels 1 (outcome by author kind), 2 (reviewer calibration), 3 (reviewer
@@ -61529,6 +61946,29 @@ function burnAreaChart() {
     function inboxRoleKnown() { return window._hiveRoleSettled === true || window._hiveRole !== undefined; }
     function inboxOnRoleReady() { if (_inboxCache) renderInbox(); }
     (window._hiveRoleListeners = window._hiveRoleListeners || []).push(inboxOnRoleReady);
+    // Access control: the Inbox is owner, merger and read-write only. The
+    // server refuses every inbox route below read-write; the client hides
+    // the section and its nav item outright - through a role attribute,
+    // never the user's hide preference, so a viewer cannot unhide it - and
+    // a deep link shows an explicit refusal panel instead of a list.
+    function inboxRoleAllowed() { return typeof dashboardRoleAtLeast === 'function' ? dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write') : false; }
+    function inboxDeepLinked() { return String(location.hash || '').indexOf('section-inbox-section') >= 0; }
+    function inboxApplyRoleVisibility() {
+      const allowed = inboxRoleAllowed();
+      const sec = document.getElementById('inbox-section');
+      if (sec) {
+        if (allowed || inboxDeepLinked()) sec.removeAttribute('data-role-hidden');
+        else sec.setAttribute('data-role-hidden', 'true');
+      }
+      const nav = document.querySelector('.oc-nav-item[data-section="inbox-section"]');
+      if (nav) {
+        if (allowed) nav.removeAttribute('data-role-hidden');
+        else nav.setAttribute('data-role-hidden', 'true');
+      }
+      if (!allowed) renderInbox();
+    }
+    (window._hiveRoleListeners = window._hiveRoleListeners || []).push(inboxApplyRoleVisibility);
+    window.addEventListener('hashchange', inboxApplyRoleVisibility);
     function inboxItemKey(it) { return it.source + '/' + it.id; }
     // Playback is a read of private audio: owners and read-write sessions.
     function inboxViewerCanPlay() { return window._hiveRole === 'owner' || window._hiveRole === 'read-write'; }
@@ -61548,8 +61988,15 @@ function burnAreaChart() {
     function inboxTxAnyBusy(items) { return (items || []).some(it => inboxTxBusy(it.transcription)); }
 
     async function fetchInbox() {
+      // A viewer below read-write never asks: the server would refuse, and
+      // the section shows its refusal panel instead of a list.
+      if (inboxRoleKnown() && !inboxRoleAllowed()) return;
       try {
-        const r = await fetch('/api/inbox');
+        // The date orders (Newest, Oldest) are decided server-side so paging
+        // stays correct; Title and Source are presentational and sorted in
+        // the browser. inbox-folders.js builds the URL (and the fallback
+        // keeps a hive without it listing as before).
+        const r = await fetch(typeof inboxListUrl === 'function' ? inboxListUrl() : '/api/inbox');
         if (!r.ok) {
           // Never leave "Loading inbox…" up: a 404/500 becomes a visible error.
           const body = await r.json().catch(() => ({}));
@@ -61891,6 +62338,9 @@ function burnAreaChart() {
 
     function inboxItemHtml(it) {
       const key = inboxItemKey(it);
+      // Filing into folders needs the folder payload and a writable viewer
+      // (inbox-folders.js); only then is the item draggable.
+      const canFile = typeof inboxFoldersCanFile === 'function' && inboxFoldersCanFile();
       const checked = _inboxSelected.has(key) ? ' checked' : '';
       const when = it.recorded_at && !String(it.recorded_at).startsWith('0001') ? relativeTimeShort(it.recorded_at) : '';
       const dur = inboxFmtDuration(it.duration_ms);
@@ -61913,6 +62363,10 @@ function burnAreaChart() {
       const routes = it.routes || {};
       let pills = '';
       for (const d of Object.keys(routes)) pills += inboxStatePill(d, routes[d]) + ' ';
+      if (it.folder_id && typeof inboxFoldersEnabled === 'function' && inboxFoldersEnabled()) {
+        const folder = ((_inboxCache || {}).folders || []).find(f => f.id === it.folder_id);
+        if (folder) pills += '<span class="kc-pill inbox-folder-pill" title="Filed in this folder; deleting the folder returns it to the Inbox">📁 ' + escapeHtml(folder.name) + '</span> ';
+      }
       if (it.dismissed) pills += '<span class="kc-pill" title="Kept as a Knowledge fact only">knowledge only</span>';
       if (it.awaiting_approval) pills += '<span class="kc-pill" data-status="warn" title="Mailed in by a sender outside this hive\'s allowlist: it cannot be shared or transcribed until the owner approves it">awaiting approval</span> ';
       pills += inboxSharePillsHtml(it, key);
@@ -61941,14 +62395,25 @@ function burnAreaChart() {
       } else {
         actions += '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-share" data-action="inboxShare" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Share" title="Share: file this item in the hive, or copy a link to it (not the recording)" data-arg-types="s,s,t" aria-haspopup="menu" aria-expanded="false">' + inboxIconSvg('share') + '</button>';
       }
+      // Move to folder: the keyboard-accessible filing path, so drag and
+      // drop is never the only way (inbox-folders.js).
+      if (typeof inboxMoveButtonHtml === 'function') actions += inboxMoveButtonHtml(it);
+      // Mail actions (inbox-mail.js): flag, archive, trash or restore.
+      if (typeof inboxMailRowButtonsHtml === 'function') actions += inboxMailRowButtonsHtml(it);
       // Delete for every item kind (#18694, inbox-delete.js) is the last
-      // control, set apart by a separator.
-      const del = typeof inboxDeleteButtonHtml === 'function' ? inboxDeleteButtonHtml(it) : '';
+      // control, set apart by a separator. With mail state it is the
+      // permanent delete and only shows in the Trash view; elsewhere 🗑
+      // moves the item to Trash instead.
+      const trashView = typeof inboxMailViewSel === 'function' && inboxMailViewSel() === 'trash';
+      const del = (!inboxFoldersEnabled() || trashView) && typeof inboxDeleteButtonHtml === 'function' ? inboxDeleteButtonHtml(it) : '';
       if (del) actions += '<span class="inbox-actions-sep" role="separator"></span>' + del;
-      return '<div class="kb-fact-item inbox-item" data-inbox-key="' + escapeHtml(key) + '">' +
+      const unread = typeof inboxMailIsUnread === 'function' ? inboxMailIsUnread(it) : false;
+      const flagged = !!it.flagged;
+      const cursor = typeof _inboxMailCursor !== 'undefined' && _inboxMailCursor === key;
+      return '<div class="kb-fact-item inbox-item' + (canFile ? ' inbox-item-draggable' : '') + (typeof _inboxReadingKey !== 'undefined' && _inboxReadingKey === key ? ' is-reading' : '') + (unread ? ' is-unread' : '') + (cursor ? ' is-cursor' : '') + '" data-inbox-key="' + escapeHtml(key) + '"' + (canFile ? ' draggable="true" data-inbox-drag="' + escapeHtml(key) + '"' : '') + (it.thread_id ? ' data-thread-id="' + escapeHtml(it.thread_id) + '"' : '') + '>' +
         (inboxCanShare(window._hiveRole) ? '<label class="inbox-check"><input type="checkbox" data-change-action="inboxToggleSelect" data-arg0="' + src + '" data-arg1="' + id + '"' + checked + ' aria-label="Select ' + escapeHtml(tp.title) + '"></label>' : '') +
-        '<div class="inbox-icon" title="' + src + '">' + inboxSourceIcon(it.source) + '</div>' +
-        '<div class="kb-fact-body"><div class="kb-fact-title inbox-title"' + (tp.id ? ' title="' + escapeHtml(tp.full) + '"' : '') + '>' + escapeHtml(tp.title) + '</div>' +
+        '<div class="inbox-icon" title="' + src + '">' + inboxSourceIcon(it.source) + (flagged ? '<span class="inbox-flag-mark" title="Flagged" aria-hidden="true">★</span>' : '') + '</div>' +
+        '<div class="kb-fact-body"><div class="kb-fact-title inbox-title' + (unread ? ' is-unread' : '') + '"' + (tp.id ? ' title="' + escapeHtml(tp.full) + '"' : '') + ' data-action="inboxOpenReading" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" data-keydown-action="inboxOpenReading" data-keys="Enter" role="button" tabindex="0" aria-label="Read ' + escapeHtml(tp.title) + ' in the reading pane">' + (unread ? '<span class="inbox-unread-dot" title="Unread" aria-hidden="true"></span>' : '') + escapeHtml(tp.title) + '</div>' +
         '<div class="muted-xs inbox-meta">' + meta + '</div>' +
         inboxSummaryHtml(it, key) +
         '<div class="inbox-media" data-inbox-media="' + escapeHtml(key) + '"></div>' +
@@ -62025,7 +62490,8 @@ function burnAreaChart() {
     function inboxPlay(src, id) {
       if (src === 'meeting') return;
       const key = src + '/' + id;
-      const target = document.querySelector('[data-inbox-media="' + CSS.escape(key) + '"]');
+      // The reading pane's slot wins while the item is open there.
+      const target = document.querySelector('[data-inbox-reading-media="' + CSS.escape(key) + '"]') || document.querySelector('[data-inbox-media="' + CSS.escape(key) + '"]');
       if (!target) return;
       target.innerHTML = '';
       const audio = document.createElement('audio');
@@ -62147,11 +62613,13 @@ function burnAreaChart() {
       const entry = (group === 'hive' ? inboxShareHiveActions : inboxShareLinkActions).find(a => a.id === act);
       if (it && entry) await entry.run(it);
     }
-    // Bulk Hive menu: entries with bulk(), owner or read-write.
+    // Bulk Hive menu: entries with bulk(), owner or read-write, plus the
+    // mail actions (inbox-mail.js) when the payload carries them.
     function inboxBulkMenuGroups() {
       if (!inboxCanShare(window._hiveRole)) return [];
       const items = inboxShareHiveActions.filter(a => typeof a.bulk === 'function').map(a => ({ id: a.id, label: a.bulkLabel || (typeof a.label === 'function' ? a.id : a.label), disabled: false, hint: '' }));
-      return items.length ? [{ id: 'hive', label: 'Hive', items }] : [];
+      const groups = items.length ? [{ id: 'hive', label: 'Hive', items }] : [];
+      return typeof inboxMailBulkGroups === 'function' ? groups.concat(inboxMailBulkGroups()) : groups;
     }
     function inboxBulkMenuRun(act) {
       const entry = inboxShareHiveActions.find(a => a.id === act);
@@ -62219,7 +62687,11 @@ function burnAreaChart() {
     // inboxBulkMenu opens the Hive menu of the multi-select bar.
     function inboxBulkMenu(btn) {
       const manage = typeof inboxDeleteBulkGroups === 'function' ? inboxDeleteBulkGroups() : [];
-      inboxPopMenu(btn, inboxShareMenuHtml(inboxBulkMenuGroups().concat(manage), '', ''), d => d.inboxShareGroup === 'manage' ? inboxDeleteSelected() : inboxBulkMenuRun(d.inboxShareAct));
+      inboxPopMenu(btn, inboxShareMenuHtml(inboxBulkMenuGroups().concat(manage), '', ''), d => {
+        if (d.inboxShareGroup === 'manage') return inboxDeleteSelected();
+        if (d.inboxShareGroup === 'mail' && typeof inboxMailBulkRun === 'function') return inboxMailBulkRun(d.inboxShareAct);
+        inboxBulkMenuRun(d.inboxShareAct);
+      });
     }
     let _inboxFocusKey = inboxFocusKeyFromHash(location.hash);
     window.addEventListener('hashchange', (e) => {
@@ -62257,6 +62729,11 @@ function burnAreaChart() {
       const data = _inboxCache;
       if (!panel) return;
       if (!data || !inboxRoleKnown()) { panel.innerHTML = '<div class="muted-note">Loading inbox…</div>'; return; }
+      // A role lookup that gave up: say so and retry, never guess read.
+      if (window._hiveRoleFailed && !window._hiveRole) { panel.innerHTML = '<div class="muted-note" role="note">Could not determine your role, so the Inbox is hidden for now. It will retry automatically.</div>'; return; }
+      // The explicit refusal: never an empty list, never a spinner, never a
+      // partially rendered panel.
+      if (!inboxRoleAllowed()) { panel.innerHTML = '<div class="muted-note inbox-role-refused" role="note">The Inbox is not available for your role. Ask this hive\'s owner for read-write access.</div>'; return; }
       const items = data.items || [];
       const unprocessed = Number(data.unprocessed) || 0;
       if (badge) setSidebarCountBadge(badge, unprocessed, unprocessed + ' unprocessed');
@@ -62265,7 +62742,10 @@ function burnAreaChart() {
       const settings = data.settings || {};
       const rules = Array.isArray(settings.rules) ? settings.rules.length : 0;
       if (_inboxFocusKey && items.some(it => it.processed && inboxItemKey(it) === _inboxFocusKey)) _inboxShowProcessed = true;
-      const shown = inboxShownItems();
+      let shown = inboxShownItems();
+      // The date orders come back from the server; the presentational ones
+      // (Title, Source) are applied here (inbox-folders.js).
+      if (typeof inboxSortedItems === 'function') shown = inboxSortedItems(shown);
       const selectedBeforeRender = _inboxSelected.size;
       inboxPruneSelection(shown);
       const closeBulkMenu = _inboxSelected.size !== selectedBeforeRender && _inboxShareMenu?.btn.dataset.action === 'inboxBulkMenu';
@@ -62287,9 +62767,10 @@ function burnAreaChart() {
         (typeof inboxRecordButtonHtml === 'function' ? inboxRecordButtonHtml(settings) : '') +
         (inboxCanAdd() ? '<button type="button" class="hv-btn btn-primary btn-sm" data-action="inboxToggleAdd" aria-expanded="' + (_inboxAddOpen ? 'true' : 'false') + '" aria-controls="inbox-add" title="Add files, a link or a quick note to the Inbox (or drop files anywhere on it, or paste with Ctrl/Cmd+V)">＋ Add</button>' : '') +
         '</div><div class="inbox-toolbar-group">' +
+        (inboxFoldersEnabled() ? '<button type="button" class="hv-btn btn-secondary btn-sm inbox-folders-toggle" data-action="inboxFolderDrawerToggle" data-ux-tier="beginner" aria-expanded="' + (_inboxFolderDrawerOpen ? 'true' : 'false') + '" aria-controls="inbox-folders-rail" title="Show or hide the folder list">Folders</button>' : '') +
         '<button type="button" class="hv-btn btn-secondary btn-sm inbox-filter" data-action="inboxToggleProcessed" aria-pressed="' + (_inboxShowProcessed ? 'true' : 'false') + '" title="Also list items already filed or kept as Knowledge">Show processed</button>' +
         (canSelect ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxSelectAll" title="' + (sel === shown.length ? 'Clear the selection' : 'Select every listed item for the Hive menu') + '">' + (sel === shown.length ? 'Clear selection' : 'Select all') + '</button>' : '') +
-        (canSelect && sel ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxBulkMenu" data-arg-types="t" aria-haspopup="menu" aria-expanded="false" title="File, keep or delete the selected items">Hive (' + sel + ') ▾</button>' : '') +
+        (canSelect && sel ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxBulkMenu" data-ux-tier="beginner" data-arg-types="t" aria-haspopup="menu" aria-expanded="false" title="File, keep or delete the selected items">Hive (' + sel + ') ▾</button>' : '') +
         (owner ? '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxOpenSettings" title="Auto-routing rules, default RFC repository, dibs URL, transcription">⚙ Auto-routing (' + rules + ')</button>' : '') +
         '</div></div>';
       if (typeof inboxInputMethodsHtml === 'function') html += inboxInputMethodsHtml();
@@ -62298,8 +62779,14 @@ function burnAreaChart() {
       if (window._hiveRoleFailed && !window._hiveRole) html += '<div class="muted-xs">Could not determine your role, so actions are read-only. It will retry automatically.</div>';
       if (inboxCanAdd()) html += inboxAddPanelHtml() + inboxUploadsHtml();
       if (!settings.spek_ready && owner) html += '<p class="muted-xs">RFC filing needs at least one enabled, unpaused agent to draft the spec with spektacular (<code>inbox.spek.agent</code> overrides the default; <code>inbox.spek.binary</code> names the CLI the agent runs).</p>';
-      if (!shown.length) html += '<div class="muted-note">' + (items.length ? 'Everything is triaged. Toggle “show processed” to see filed and dismissed items.' : 'Nothing yet. Connect Plaud or another voice source under Knowledge → Integrations; new recordings land here after the next sync (a newly added connector starts on the next hive restart).') + '</div>';
-      else html += '<div class="kb-fact-list inbox-list">' + shown.map(inboxItemHtml).join('') + '</div>';
+      // The mail layer may own the main pane (search results); null falls
+      // back to the plain message list and its empty state.
+      const mailMain = typeof inboxMailMainHtml === 'function' ? inboxMailMainHtml(shown) : null;
+      if (!shown.length && mailMain === null) html += '<div class="muted-note">' + (typeof inboxEmptyMessage === 'function' ? inboxEmptyMessage(items.length) : (items.length ? 'Everything is triaged. Toggle “show processed” to see filed and dismissed items.' : 'Nothing yet. Connect Plaud or another voice source under Knowledge → Integrations; new recordings land here after the next sync (a newly added connector starts on the next hive restart).')) + '</div>';
+      else {
+        const inner = mailMain !== null ? mailMain : inboxListHtml(shown);
+        html += typeof inboxMailShellHtml === 'function' ? inboxMailShellHtml(inner) : inner;
+      }
       const paint = () => { panel.innerHTML = html; };
       inboxPreserveAudio(panel, typeof inboxNoteKeepFocus === 'function' ? () => inboxNoteKeepFocus(paint) : paint);
       if (restoreBulkFocus) {
@@ -62329,7 +62816,15 @@ function burnAreaChart() {
     function inboxToggleSources() { _inboxSourcesOpen = !_inboxSourcesOpen; renderInbox(); }
 
     function inboxShownItems() {
-      return ((_inboxCache || {}).items || []).filter(it => _inboxShowProcessed || !it.processed);
+      // Mail state (inbox-mail.js) decides first: search results, or the
+      // selected view's items; null falls through to the plain list.
+      if (typeof inboxMailListItems === 'function') {
+        const mail = inboxMailListItems();
+        if (mail !== null) return mail;
+      }
+      // With folders, the list shows the selected folder's items only
+      // ('' is the Inbox); without a folder payload every item shows.
+      return ((_inboxCache || {}).items || []).filter(it => (_inboxShowProcessed || !it.processed) && (!inboxFoldersEnabled() || (it.folder_id || '') === (_inboxFolderSel || '')));
     }
     function inboxPruneSelection(shown) {
       if (!_inboxSelected.size) return;
@@ -63160,6 +63655,813 @@ function burnAreaChart() {
     document.addEventListener('drop', inboxOnDrop);
     document.addEventListener('paste', inboxOnPaste);
     document.addEventListener('pointerdown', e => { _inboxPointerInside = inboxInSection(e.target); }, true);
+    // ── Inbox folders, Apple Mail style: mailboxes rail, sorting, drag and
+    // drop ── Folder state is per-identity sidecar state on the hive
+    // (pkg/inbox/folders.go): GET /api/inbox carries the viewer's folders and
+    // each item's folder_id. An older hive sends neither, and then none of
+    // this renders: the Inbox stays the single implicit list. Folder writes
+    // (create, rename, delete, move) are owner/read-write, like every other
+    // Inbox action that changes an item; a read-only viewer still sees
+    // folders and items.
+    // Sort orders: Newest and Oldest are decided server-side (GET
+    // /api/inbox?sort=, the default total order or its reverse) so paging
+    // stays correct; Title and Source are purely presentational and sorted
+    // in the browser. The choice is persisted per identity, as is the rail's
+    // expanded/collapsed state - one browser serves several logins.
+    const INBOX_SORT_NEWEST = 'newest';
+    const INBOX_SORT_OLDEST = 'oldest';
+    const INBOX_SORT_TITLE = 'title';
+    const INBOX_SORT_SOURCE = 'source';
+    const INBOX_SORTS = [INBOX_SORT_NEWEST, INBOX_SORT_OLDEST, INBOX_SORT_TITLE, INBOX_SORT_SOURCE];
+    const INBOX_SORT_LABELS = { newest: 'Newest', oldest: 'Oldest', title: 'Title', source: 'Source' };
+    const INBOX_SORT_DEFAULT = INBOX_SORT_NEWEST;
+    // localStorage keys are suffixed with the identity so one browser's
+    // logins never read each other's choices.
+    const INBOX_SORT_KEY_PREFIX = 'hive.inbox.sort:';
+    const INBOX_FOLDER_UI_KEY_PREFIX = 'hive.inbox.folders.ui:';
+    // A long press this long (ms) starts a touch drag; moving further than
+    // the slop (px) before it fires is a scroll and cancels the press.
+    const INBOX_DRAG_LONGPRESS_MS = 350;
+    const INBOX_DRAG_SLOP_PX = 8;
+    // ms in one day, for the Today / Yesterday date groups.
+    const INBOX_DAY_MS = 86400000;
+    // Selected folder ('' = the Inbox), and whether the phone drawer is open.
+    let _inboxFolderSel = '';
+    let _inboxFolderDrawerOpen = false;
+    // Live drag state: the HTML5 drag key, the pointer-drag ghost and the
+    // pending long press.
+    let _inboxDragKey = '';
+    let _inboxDragGhost = null;
+    let _inboxPointerDrag = null;
+    let _inboxPointerPending = null;
+
+    function inboxFoldersEnabled() { return Array.isArray((_inboxCache || {}).folders); }
+    // Filing needs owner or read-write, the same admission as the folder APIs.
+    function inboxFoldersCanFile() { return inboxFoldersEnabled() && inboxCanShare(window._hiveRole); }
+    function inboxIdentity() { return window._hiveUser || 'local'; }
+
+    // Sort choice, persisted per identity. Default Newest.
+    function inboxSortRead() {
+      try { const v = localStorage.getItem(INBOX_SORT_KEY_PREFIX + inboxIdentity()); return INBOX_SORTS.indexOf(v) >= 0 ? v : ''; } catch (e) { return ''; }
+    }
+    function inboxSortEffective() { return inboxSortRead() || INBOX_SORT_DEFAULT; }
+    function inboxSortPersist(v) { try { if (INBOX_SORTS.indexOf(v) >= 0) localStorage.setItem(INBOX_SORT_KEY_PREFIX + inboxIdentity(), v); } catch (e) { /* convenience only */ } }
+    // Only the date orders go to the server; the rest are presentational.
+    function inboxSortServerValue(v) { return v === INBOX_SORT_OLDEST ? INBOX_SORT_OLDEST : INBOX_SORT_NEWEST; }
+    // The listing URL carries the server-side sort choice.
+    function inboxListUrl() { return '/api/inbox?sort=' + inboxSortServerValue(inboxSortEffective()); }
+    function inboxSortChange(el) {
+      const v = el ? el.value : '';
+      if (INBOX_SORTS.indexOf(v) < 0) return;
+      inboxSortPersist(v);
+      if (v === INBOX_SORT_NEWEST || v === INBOX_SORT_OLDEST) fetchInbox();
+      else renderInbox();
+    }
+    // The server already decided the date orders; the browser only re-sorts
+    // for the presentational ones, so the payload order is never fighting
+    // the client.
+    function inboxSortedItems(items) {
+      const order = inboxSortEffective();
+      const list = (items || []).slice();
+      const byKey = (a, b) => inboxItemKey(a).localeCompare(inboxItemKey(b));
+      if (order === INBOX_SORT_TITLE) list.sort((a, b) => String(a.title || a.id || '').localeCompare(String(b.title || b.id || '')) || byKey(a, b));
+      else if (order === INBOX_SORT_SOURCE) list.sort((a, b) => String(a.source || '').localeCompare(String(b.source || '')) || byKey(a, b));
+      return list;
+    }
+    function inboxSortControlHtml() {
+      const cur = inboxSortEffective();
+      return '<label class="inbox-sort"><span class="muted-xs">Sort</span><select class="kb-search-box" data-change-action="inboxSortChange" data-ux-tier="beginner" data-arg-types="t" aria-label="Sort messages">' +
+        INBOX_SORTS.map(v => '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + INBOX_SORT_LABELS[v] + '</option>').join('') + '</select></label>';
+    }
+
+    // Rail (expanded/collapsed) state, persisted per identity; the group
+    // starts expanded, like Apple Mail's mailbox list.
+    function inboxFolderUIRead() {
+      try { const v = JSON.parse(localStorage.getItem(INBOX_FOLDER_UI_KEY_PREFIX + inboxIdentity())); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; }
+    }
+    function inboxFolderUIWrite(st) { try { localStorage.setItem(INBOX_FOLDER_UI_KEY_PREFIX + inboxIdentity(), JSON.stringify(st)); } catch (e) { /* convenience only */ } }
+    function inboxFolderGroupOpen() { return inboxFolderUIRead().groupOpen !== false; }
+    function inboxFolderToggleGroup() {
+      const st = inboxFolderUIRead();
+      st.groupOpen = !inboxFolderGroupOpen();
+      inboxFolderUIWrite(st);
+      renderInbox();
+    }
+    function inboxFolderDrawerToggle() { _inboxFolderDrawerOpen = !_inboxFolderDrawerOpen; renderInbox(); }
+    function inboxFolderSelect(id) {
+      _inboxFolderSel = id || '';
+      _inboxFolderDrawerOpen = false;
+      // Selecting a folder leaves the system views (archive, trash).
+      if (typeof inboxMailNoteFolderSelected === 'function') inboxMailNoteFolderSelected();
+      renderInbox();
+    }
+
+    // Per-folder counts: unfiled items belong to the Inbox row (''). Unread
+    // is the viewer's read state when the payload carries it (inbox-mail.js),
+    // else the triaged state.
+    function inboxFolderCounts() {
+      const counts = { '': { unread: 0, total: 0 } };
+      for (const f of (_inboxCache || {}).folders || []) counts[f.id] = { unread: 0, total: 0 };
+      for (const it of (_inboxCache || {}).items || []) {
+        const id = it.folder_id || '';
+        if (!counts[id]) counts[id] = { unread: 0, total: 0 };
+        counts[id].total++;
+        if (typeof inboxMailIsUnread === 'function' ? inboxMailIsUnread(it) : !it.processed) counts[id].unread++;
+      }
+      return counts;
+    }
+    function inboxFolderCountHtml(c) {
+      if (!c || (!c.total && !c.unread)) return '<span class="inbox-folder-count" aria-hidden="true"></span>';
+      return '<span class="inbox-folder-count">' + (c.unread ? '<strong>' + c.unread + '</strong>/' : '') + c.total + '<span class="inbox-sr-only"> items</span></span>';
+    }
+    // The mailboxes rail: one collapsible Folders group (chevron, name,
+    // per-row unread/total count on the right, a selected state), the
+    // implicit Inbox row first. Writers get the ＋ new-folder control and a
+    // per-folder actions menu; drop targets accept dragged items.
+    function inboxFoldersRailHtml() {
+      const folders = (_inboxCache || {}).folders || [];
+      const counts = inboxFolderCounts();
+      const canFile = inboxFoldersCanFile();
+      const open = inboxFolderGroupOpen();
+      const row = (id, icon, name, extra) => {
+        const sel = (_inboxFolderSel || '') === id;
+        return '<div class="inbox-folder-row' + (sel ? ' is-selected' : '') + '" data-inbox-drop="' + escapeHtml(id) + '">' +
+          '<button type="button" class="inbox-folder-select" data-action="inboxFolderSelect" data-ux-tier="beginner" data-arg0="' + escapeHtml(id) + '"' + (sel ? ' aria-current="true"' : '') + ' title="' + escapeHtml(name) + '">' +
+          '<span class="inbox-folder-icon" aria-hidden="true">' + icon + '</span><span class="inbox-folder-name">' + escapeHtml(name) + '</span></button>' +
+          inboxFolderCountHtml(counts[id]) + (extra || '') + '</div>';
+      };
+      const editBtn = f => '<button type="button" class="inbox-folder-edit" data-action="inboxFolderMenu" data-ux-tier="beginner" data-arg0="' + escapeHtml(f.id) + '" data-arg-types="s,t" aria-haspopup="menu" aria-expanded="false" aria-label="Folder actions for ' + escapeHtml(f.name) + '" title="Rename or delete this folder">⋯</button>';
+      return '<nav class="inbox-folders-rail" id="inbox-folders-rail" aria-label="Mailboxes">' +
+        '<div class="inbox-folders-head-row">' +
+        '<button type="button" class="inbox-folders-head" data-action="inboxFolderToggleGroup" data-ux-tier="beginner" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + (open ? 'Collapse' : 'Expand') + ' the folder list"><span class="inbox-folder-chevron" aria-hidden="true">' + (open ? '▾' : '▸') + '</span> Folders</button>' +
+        (canFile ? '<button type="button" class="hv-btn btn-secondary btn-sm inbox-folder-new" data-action="inboxFolderNew" data-ux-tier="beginner" title="New folder" aria-label="New folder">＋</button>' : '') +
+        '</div>' +
+        '<div class="inbox-folders-list"' + (open ? '' : ' hidden') + '>' +
+        row('', '📥', 'Inbox') +
+        folders.map(f => row(f.id, '📁', f.name, canFile ? editBtn(f) : '')).join('') +
+        '</div>' +
+        // The system views (Archive, Trash) sit in their own group.
+        (typeof inboxMailRailHtml === 'function' ? inboxMailRailHtml() : '') +
+        '</nav>';
+    }
+
+    // The mail layout, three panes: the rail (when the payload has
+    // folders), the message list, and the reading pane for the item opened
+    // last. On phone widths the rail becomes a drawer behind the Folders
+    // toolbar button and the reading pane replaces the list.
+    function inboxMailShellHtml(inner) {
+      const rail = inboxFoldersEnabled() ? inboxFoldersRailHtml() : '';
+      const reading = typeof inboxReadingPaneHtml === 'function' ? inboxReadingPaneHtml() : '';
+      return '<div class="inbox-mail' + (rail ? '' : ' no-rail') + (_inboxReadingKey ? ' has-reading' : '') + (_inboxFolderDrawerOpen ? ' drawer-open' : '') + '">' + rail +
+        '<div class="inbox-mail-main">' + inner + '</div>' + reading + '</div>';
+    }
+
+    // ── Reading pane ── Clicking an item's title (or pressing Enter on it)
+    // opens it here: the full summary, transcript and highlights, the audio
+    // player, attachments and the item's actions. Esc or the ✕ closes it.
+    let _inboxReadingKey = '';
+    function inboxOpenReading(src, id) {
+      _inboxReadingKey = src + '/' + id;
+      renderInbox();
+      // Opening an item reads it, like every mail client.
+      if (typeof inboxMailMarkRead === 'function') inboxMailMarkRead(src, id);
+      const cached = _inboxContent[_inboxReadingKey];
+      if (!cached || cached.error) inboxLoadContent(src, id);
+    }
+    function inboxCloseReading() {
+      if (!_inboxReadingKey) return;
+      _inboxReadingKey = '';
+      renderInbox();
+    }
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || !_inboxReadingKey) return;
+      // A modal or a pop menu owns Esc while it is open.
+      const overlay = document.getElementById('kb-modal-overlay');
+      if ((overlay && overlay.style.display !== 'none') || document.querySelector('.ham-menu')) return;
+      _inboxReadingKey = '';
+      renderInbox();
+    });
+    // The pane's action row: the same actions the list row has, plus close.
+    function inboxReadingActionsHtml(it) {
+      const src = escapeHtml(it.source), id = escapeHtml(it.id);
+      let html = '';
+      if (inboxViewerCanPlay() && inboxItemHasAudio(it) && !it.audio_expired) html += '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxPlay" data-arg0="' + src + '" data-arg1="' + id + '" data-ux-tier="beginner" title="Play recording (streams through this hive)">▶ Play</button>';
+      if (it.source === 'email' && inboxViewerCanPlay()) html += '<a class="hv-btn btn-secondary btn-sm" href="' + escapeHtml(inboxEmailFileUrl(it)) + '" target="_blank" rel="noopener noreferrer" data-ux-tier="beginner">Open file</a>';
+      html += (typeof inboxMoveButtonHtml === 'function' ? inboxMoveButtonHtml(it) : '');
+      return html ? '<div class="inbox-actions">' + html + '</div>' : '';
+    }
+    function inboxReadingPaneHtml() {
+      const head = '<div class="inbox-reading-head"><span class="muted-xs inbox-reading-title-label">Reading</span>' +
+        '<button type="button" class="hv-btn btn-icon btn-sm inbox-reading-close" data-action="inboxCloseReading" data-ux-tier="beginner" aria-label="Close reading pane" title="Close (Esc)">✕</button></div>';
+      if (!_inboxReadingKey) return '<aside class="inbox-reading" id="inbox-reading" aria-label="Reading pane">' + head +
+        '<div class="muted-note inbox-reading-empty">Select an item to read it here.</div></aside>';
+      const ref = inboxKeyRef(_inboxReadingKey);
+      const it = typeof inboxFind === 'function' ? inboxFind(ref.source, ref.id) : null;
+      if (!it) return '<aside class="inbox-reading" id="inbox-reading" aria-label="Reading pane">' + head +
+        '<div class="muted-note inbox-reading-empty">Select an item to read it here.</div></aside>';
+      const key = _inboxReadingKey;
+      const c = (typeof _inboxContent !== 'undefined' && _inboxContent[key]) || {};
+      const tp = inboxTitleParts(it.title || it.id);
+      const when = it.recorded_at && !String(it.recorded_at).startsWith('0001') ? formatDashboardDateTime(it.recorded_at) : 'no date';
+      let body = '';
+      if (c.error) body += '<div class="kc-error muted-xs" role="alert">' + escapeHtml(c.error) + '</div>';
+      if (!c.error && !c.transcript && !c.summary && !c.markdown && !c.pending && !c.highlights) body += '<div class="muted-xs">Loading…</div>';
+      if (c.summary) body += '<div class="inbox-reading-section"><div class="muted-xs"><strong>Summary</strong></div><div class="inbox-reading-text">' + escapeHtml(c.summary) + '</div></div>';
+      if (c.transcript) body += '<div class="inbox-reading-section"><div class="muted-xs"><strong>' + (c.transcript_label ? escapeHtml(c.transcript_label) : 'Transcript') + '</strong></div><pre class="inbox-reading-text inbox-reading-pre">' + escapeHtml(c.transcript) + '</pre></div>';
+      else if (c.markdown && it.source === 'upload' && !inboxItemHasAudio(it)) body += '<div class="inbox-reading-section"><div class="muted-xs"><strong>Extracted text</strong></div><pre class="inbox-reading-text inbox-reading-pre">' + escapeHtml(c.markdown) + '</pre></div>';
+      if (c.highlights) body += '<div class="inbox-reading-section"><div class="muted-xs"><strong>Highlights</strong> (flagged on the device)</div><pre class="inbox-reading-text inbox-reading-pre">' + escapeHtml(c.highlights) + '</pre></div>';
+      if (c.pending) body += '<div class="muted-xs">This item has no text yet; it appears here once it is transcribed.</div>';
+      return '<aside class="inbox-reading" id="inbox-reading" aria-label="Reading pane">' + head +
+        '<div class="inbox-reading-item">' +
+        '<div class="kb-fact-title inbox-title">' + escapeHtml(tp.title) + '</div>' +
+        '<div class="muted-xs inbox-meta">' + [escapeHtml(it.source), when, it.sender ? 'from ' + escapeHtml(it.sender) : '', it.origin ? escapeHtml(it.origin) : ''].filter(Boolean).join(' · ') + '</div>' +
+        (it.excerpt && !c.summary && !c.transcript ? '<div class="kb-fact-snippet">' + escapeHtml(it.excerpt) + '</div>' : '') +
+        '<div class="inbox-media" data-inbox-reading-media="' + escapeHtml(key) + '"></div>' +
+        (it.source === 'email' && it.upload_kind === 'image' && inboxViewerCanPlay() ? '<img class="inbox-email-image" loading="lazy" src="' + escapeHtml(inboxEmailFileUrl(it)) + '" alt="' + escapeHtml(it.title || 'mailed-in image') + '">' : '') +
+        body + inboxReadingActionsHtml(it) + '</div></aside>';
+    }
+
+    // Date groups, Apple Mail style: Today, Yesterday, then the date. Only
+    // the date orders group (a title or source order would interleave the
+    // groups); items the source never dated close the list as "No date".
+    function inboxDateGroupLabel(ts) {
+      if (!ts || String(ts).startsWith('0001')) return 'No date';
+      const t = Date.parse(ts);
+      if (isNaN(t)) return 'No date';
+      const day = new Date(t); day.setHours(0, 0, 0, 0);
+      const today = new Date(); today.setHours(0, 0, 0, 0);
+      const diff = Math.round((today - day) / INBOX_DAY_MS);
+      if (diff === 0) return 'Today';
+      if (diff === 1) return 'Yesterday';
+      return formatDashboardDate(ts, { month: 'short', day: 'numeric', year: 'numeric' });
+    }
+    // Conversation threading, only where the data supports it: consecutive
+    // items carrying the same real thread id collapse into one block. No
+    // source is forced to group; an item without a thread id stands alone.
+    function inboxThreadWrap(items) {
+      let html = '', run = [], runId = '';
+      const flush = () => {
+        if (!run.length) return;
+        if (runId) html += '<div class="inbox-thread" data-thread-id="' + escapeHtml(runId) + '"><div class="inbox-thread-head muted-xs">' + run.length + ' message' + (run.length === 1 ? '' : 's') + ' in this thread</div>' + run.map(inboxItemHtml).join('') + '</div>';
+        else html += run.map(inboxItemHtml).join('');
+        run = [];
+      };
+      for (const it of items || []) {
+        const tid = it.thread_id || '';
+        if (tid && tid === runId) run.push(it);
+        else { flush(); runId = tid; run = [it]; }
+      }
+      flush();
+      return html;
+    }
+    function inboxGroupedItemsHtml(items) {
+      const order = inboxSortEffective();
+      const list = items || [];
+      if (order !== INBOX_SORT_NEWEST && order !== INBOX_SORT_OLDEST) return inboxThreadWrap(list);
+      let html = '', label = null, group = [];
+      const flushGroup = () => { html += inboxThreadWrap(group); group = []; };
+      for (const it of list) {
+        const l = inboxDateGroupLabel(it.recorded_at);
+        if (l !== label) { flushGroup(); label = l; html += '<div class="inbox-date-group" role="heading" aria-level="3">' + escapeHtml(l) + '</div>'; }
+        group.push(it);
+      }
+      flushGroup();
+      return html;
+    }
+    // The message list for whichever folder is selected, in the chosen
+    // order, with date groups and the sort control (or the search results
+    // header, while a search is active) on top.
+    function inboxListHtml(shown) {
+      const searching = typeof inboxMailSearchActive === 'function' && inboxMailSearchActive();
+      if (!shown.length && !searching) return '';
+      const head = searching && typeof inboxMailSearchHeadHtml === 'function'
+        ? inboxMailSearchHeadHtml()
+        : '<div class="inbox-list-head">' + inboxSortControlHtml() + (typeof inboxMailSearchBoxHtml === 'function' ? inboxMailSearchBoxHtml() : '') + '<span class="muted-xs inbox-list-count">' + shown.length + ' item' + (shown.length === 1 ? '' : 's') + '</span></div>';
+      return head + '<div class="kb-fact-list inbox-list">' + (shown.length ? inboxGroupedItemsHtml(shown) : '<div class="muted-note">No results.</div>') + '</div>';
+    }
+    function inboxEmptyMessage(hasItems) {
+      if (inboxFoldersEnabled() && _inboxFolderSel) return 'This folder is empty. Drag items onto it, or use Move to folder on an item, to file them here.';
+      return hasItems ? 'Everything is triaged. Toggle “show processed” to see filed and dismissed items.' : 'Nothing yet. Connect Plaud or another voice source under Knowledge → Integrations; new recordings land here after the next sync (a newly added connector starts on the next hive restart).';
+    }
+
+    // ── Folder writes: dialogs, then POST; every failure is visible ──
+    function inboxFolderNameField(id, value) {
+      return '<label class="muted-note inbox-field">Name<input class="kb-search-box mt-2" id="' + id + '" maxlength="80" autocomplete="off" value="' + escapeHtml(value || '') + '"></label>';
+    }
+    function inboxFolderNew() {
+      if (!inboxFoldersCanFile()) return;
+      kbShowModal('New folder',
+        '<p class="muted-note m-0">A folder holds inbox items you file into it. Items are never changed or deleted by filing; deleting the folder returns them to the Inbox.</p>' +
+        inboxFolderNameField('inbox-folder-name', '') +
+        '<div class="hive-dialog-error" role="alert" id="inbox-folder-error"></div>' +
+        '<div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-secondary hive-dialog-btn" data-action="kbCloseModal" data-ux-tier="beginner">Cancel</button>' +
+        '<button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-action="inboxFolderCreate" data-ux-tier="beginner">Create</button></div>', { width: '440px' });
+      const el = document.getElementById('inbox-folder-name');
+      if (el && el.focus) el.focus();
+    }
+    async function inboxFolderCreate() {
+      const el = document.getElementById('inbox-folder-name');
+      const errEl = document.getElementById('inbox-folder-error');
+      const name = el ? String(el.value || '').trim() : '';
+      if (!name) { if (errEl) errEl.textContent = 'A folder needs a name.'; return; }
+      try {
+        const r = await fetch('/api/inbox/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+        kbCloseModal();
+        showToast('Folder created', 'success');
+        await fetchInbox();
+      } catch (e) {
+        if (errEl) errEl.textContent = e.message; else showToast('Could not create the folder: ' + e.message, 'error');
+      }
+    }
+    function inboxFolderRenameDialog(id) {
+      const f = ((_inboxCache || {}).folders || []).find(x => x.id === id);
+      if (!f) return;
+      kbShowModal('Rename folder',
+        '<p class="muted-note m-0">Renaming keeps the folder and everything filed in it; only the name changes.</p>' +
+        inboxFolderNameField('inbox-folder-name', f.name) +
+        '<div class="hive-dialog-error" role="alert" id="inbox-folder-error"></div>' +
+        '<div class="hive-dialog-buttons"><button type="button" class="hv-btn btn-secondary hive-dialog-btn" data-action="kbCloseModal" data-ux-tier="beginner">Cancel</button>' +
+        '<button type="button" class="hv-btn btn-primary hive-dialog-btn primary" data-action="inboxFolderRename" data-ux-tier="beginner" data-arg0="' + escapeHtml(id) + '">Rename</button></div>', { width: '440px' });
+      const el = document.getElementById('inbox-folder-name');
+      if (el && el.focus) { el.focus(); el.select(); }
+    }
+    async function inboxFolderRename(id) {
+      const el = document.getElementById('inbox-folder-name');
+      const errEl = document.getElementById('inbox-folder-error');
+      const name = el ? String(el.value || '').trim() : '';
+      if (!name) { if (errEl) errEl.textContent = 'A folder needs a name.'; return; }
+      try {
+        const r = await fetch('/api/inbox/folders/' + encodeURIComponent(id) + '/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+        kbCloseModal();
+        showToast('Folder renamed', 'success');
+        await fetchInbox();
+      } catch (e) {
+        if (errEl) errEl.textContent = e.message; else showToast('Could not rename the folder: ' + e.message, 'error');
+      }
+    }
+    async function inboxFolderDelete(id) {
+      const f = ((_inboxCache || {}).folders || []).find(x => x.id === id);
+      if (!f) return;
+      const n = (inboxFolderCounts()[id] || {}).total || 0;
+      const ok = await hiveConfirm({
+        title: 'Delete folder “' + f.name + '”?',
+        message: 'The folder goes away and its ' + n + ' item' + (n === 1 ? '' : 's') + ' return' + (n === 1 ? 's' : '') + ' to the Inbox. No item is deleted.',
+        confirmLabel: 'Delete folder',
+        danger: true
+      });
+      if (!ok) return;
+      try {
+        const r = await fetch('/api/inbox/folders/' + encodeURIComponent(id) + '/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+        if (_inboxFolderSel === id) _inboxFolderSel = '';
+        showToast('Folder deleted; its items are back in the Inbox', 'success');
+        await fetchInbox();
+      } catch (e) {
+        showToast('Could not delete the folder: ' + e.message, 'error');
+      }
+    }
+    // Per-folder actions menu (⋯ on a rail row).
+    function inboxFolderMenu(id, btn) {
+      const f = ((_inboxCache || {}).folders || []).find(x => x.id === id);
+      if (!f || !btn) return;
+      const items = [{ id: 'rename', label: 'Rename…', run: () => inboxFolderRenameDialog(id) }, { id: 'delete', label: 'Delete…', run: () => inboxFolderDelete(id) }];
+      inboxPopMenu(btn, '<div class="ham-menu inbox-share-menu" role="menu" aria-label="Folder actions" tabindex="-1">' + items.map(a =>
+        '<button type="button" role="menuitem" class="ham-menu-item" tabindex="-1" data-inbox-folder-act="' + a.id + '"><span>' + escapeHtml(a.label) + '</span></button>').join('') + '</div>',
+        d => { const a = items.find(x => x.id === d.inboxFolderAct); if (a) a.run(); });
+    }
+
+    // ── Moving items ── Every move is optimistic: the cache is updated and
+    // re-rendered at once, rolled back and reported loudly on failure.
+    async function inboxMoveItems(keys, folderId) {
+      if (!inboxFoldersCanFile() || !keys.length) return;
+      const items = (_inboxCache || {}).items || [];
+      const touched = [];
+      for (const it of items) {
+        if (keys.indexOf(inboxItemKey(it)) >= 0 && (it.folder_id || '') !== folderId) touched.push([it, it.folder_id || '']);
+      }
+      if (!touched.length) return;
+      for (const [it] of touched) it.folder_id = folderId;
+      renderInbox();
+      try {
+        const r = await fetch('/api/inbox/folders/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: keys.map(inboxKeyRef), folder_id: folderId || '' }) });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+      } catch (e) {
+        for (const [it, prev] of touched) it.folder_id = prev;
+        renderInbox();
+        showToast('Could not move ' + (touched.length === 1 ? 'the item' : touched.length + ' items') + ': ' + e.message, 'error');
+        return;
+      }
+      const name = folderId ? (((_inboxCache || {}).folders || []).find(f => f.id === folderId) || {}).name || 'the folder' : 'the Inbox';
+      showToast('Moved ' + touched.length + ' item' + (touched.length === 1 ? '' : 's') + ' to ' + name, 'success');
+      fetchInbox();
+    }
+    // Move to folder: the accessible menu on every item, so filing never
+    // needs a pointer drag.
+    function inboxMoveMenu(src, id, btn) {
+      if (!inboxFoldersCanFile() || !btn) return;
+      const folders = (_inboxCache || {}).folders || [];
+      const cur = (inboxFind(src, id) || {}).folder_id || '';
+      const entries = [{ id: '', label: '📥 Inbox', run: () => inboxMoveItems([src + '/' + id], '') }]
+        .concat(folders.map(f => ({ id: f.id, label: '📁 ' + f.name, run: () => inboxMoveItems([src + '/' + id], f.id) })));
+      inboxPopMenu(btn, '<div class="ham-menu inbox-share-menu" role="menu" aria-label="Move to folder" tabindex="-1">' + entries.map(a =>
+        '<button type="button" role="menuitem" class="ham-menu-item' + (a.id === cur ? ' ham-menu-item-hinted' : '') + '" tabindex="-1" data-inbox-move-dest="' + escapeHtml(a.id) + '"' + (a.id === cur ? ' aria-disabled="true"' : '') + '><span>' + escapeHtml(a.label) + (a.id === cur ? ' (current)' : '') + '</span></button>').join('') + '</div>',
+        d => { const a = entries.find(x => x.id === d.inboxMoveDest); if (a && a.id !== cur) a.run(); });
+    }
+    function inboxMoveButtonHtml(it) {
+      if (!inboxFoldersCanFile()) return '';
+      return '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-move" data-action="inboxMoveMenu" data-ux-tier="beginner" data-arg0="' + escapeHtml(it.source) + '" data-arg1="' + escapeHtml(it.id) + '" data-arg-types="s,s,t" aria-haspopup="menu" aria-expanded="false" aria-label="Move to folder" title="Move to folder (or drag the item onto a folder)">📁</button>';
+    }
+
+    // ── Drag and drop ── Desktop uses HTML5 drag-and-drop (with a drag
+    // image that carries the item title); touch uses a long press, because
+    // iOS has no HTML5 DnD. A press that moves before the long-press fires
+    // is a scroll and cancels, so list scrolling is never broken.
+    function inboxDragCleanup() {
+      _inboxDragKey = '';
+      if (_inboxDragGhost) { _inboxDragGhost.remove(); _inboxDragGhost = null; }
+      document.querySelectorAll('.inbox-folder-row.is-drop-target').forEach(el => el.classList.remove('is-drop-target'));
+      document.body.classList.remove('inbox-pointer-dragging');
+    }
+    function inboxDragGhostFor(key, title) {
+      const ghost = document.createElement('div');
+      ghost.className = 'inbox-drag-ghost';
+      ghost.textContent = '📁 ' + (title || key);
+      document.body.appendChild(ghost);
+      return ghost;
+    }
+    document.addEventListener('dragstart', e => {
+      if (!inboxFoldersCanFile()) return;
+      const row = e.target && e.target.closest ? e.target.closest('[data-inbox-drag]') : null;
+      if (!row) return;
+      _inboxDragKey = row.getAttribute('data-inbox-drag') || '';
+      const it = inboxKeyRef(_inboxDragKey);
+      const item = inboxFind(it.source, it.id);
+      if (e.dataTransfer) {
+        e.dataTransfer.setData('text/plain', _inboxDragKey);
+        e.dataTransfer.effectAllowed = 'move';
+        _inboxDragGhost = inboxDragGhostFor(_inboxDragKey, item && item.title);
+        e.dataTransfer.setDragImage(_inboxDragGhost, 0, 0);
+      }
+    });
+    document.addEventListener('dragover', e => {
+      if (!_inboxDragKey) return;
+      const row = e.target && e.target.closest ? e.target.closest('[data-inbox-drop]') : null;
+      if (!row) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      document.querySelectorAll('.inbox-folder-row.is-drop-target').forEach(el => { if (el !== row) el.classList.remove('is-drop-target'); });
+      row.classList.add('is-drop-target');
+    });
+    document.addEventListener('drop', e => {
+      if (!_inboxDragKey) return;
+      const row = e.target && e.target.closest ? e.target.closest('[data-inbox-drop]') : null;
+      if (!row) return;
+      e.preventDefault();
+      const key = _inboxDragKey;
+      inboxDragCleanup();
+      inboxMoveItems([key], row.getAttribute('data-inbox-drop') || '');
+    });
+    document.addEventListener('dragend', inboxDragCleanup);
+
+    // Long-press drag (touch, and a pointer fallback for desktops whose
+    // HTML5 DnD is unavailable). The ghost follows the pointer; the drop
+    // target is whatever folder row is under it on release.
+    function inboxPointerDragBegin(key, x, y) {
+      const it = inboxKeyRef(key);
+      const item = inboxFind(it.source, it.id);
+      _inboxPointerDrag = { key, ghost: inboxDragGhostFor(key, item && item.title) };
+      document.body.classList.add('inbox-pointer-dragging');
+      inboxPointerDragMove(x, y);
+    }
+    function inboxPointerDragMove(x, y) {
+      const d = _inboxPointerDrag;
+      if (!d) return;
+      d.ghost.style.setProperty('left', x + 'px');
+      d.ghost.style.setProperty('top', y + 'px');
+      const row = inboxDropRowAt(x, y);
+      document.querySelectorAll('.inbox-folder-row.is-drop-target').forEach(el => { if (el !== row) el.classList.remove('is-drop-target'); });
+      if (row) row.classList.add('is-drop-target');
+    }
+    function inboxDropRowAt(x, y) {
+      const el = document.elementFromPoint(x, y);
+      return el && el.closest ? el.closest('[data-inbox-drop]') : null;
+    }
+    function inboxPointerDragEnd(e) {
+      const d = _inboxPointerDrag;
+      if (!d) return;
+      const row = inboxDropRowAt(e.clientX, e.clientY);
+      const key = d.key;
+      inboxDragCleanup();
+      _inboxPointerDrag = null;
+      if (row) inboxMoveItems([key], row.getAttribute('data-inbox-drop') || '');
+    }
+    function inboxPointerCancel() {
+      if (_inboxPointerPending) { clearTimeout(_inboxPointerPending.timer); _inboxPointerPending = null; }
+      if (_inboxPointerDrag) { inboxDragCleanup(); _inboxPointerDrag = null; }
+    }
+    document.addEventListener('pointerdown', e => {
+      if (!inboxFoldersCanFile() || e.pointerType === 'mouse') return; // HTML5 DnD covers the mouse
+      const row = e.target && e.target.closest ? e.target.closest('[data-inbox-drag]') : null;
+      if (!row || (e.target.closest && e.target.closest('button, input, textarea, select, a, label, [contenteditable="true"]'))) return;
+      const start = { x: e.clientX, y: e.clientY };
+      const key = row.getAttribute('data-inbox-drag') || '';
+      const timer = setTimeout(() => {
+        _inboxPointerPending = null;
+        inboxPointerDragBegin(key, start.x, start.y);
+      }, INBOX_DRAG_LONGPRESS_MS);
+      _inboxPointerPending = { timer, start };
+    });
+    document.addEventListener('pointermove', e => {
+      if (_inboxPointerDrag) { inboxPointerDragMove(e.clientX, e.clientY); return; }
+      const p = _inboxPointerPending;
+      if (p && Math.hypot(e.clientX - p.start.x, e.clientY - p.start.y) > INBOX_DRAG_SLOP_PX) inboxPointerCancel();
+    });
+    document.addEventListener('pointerup', e => { if (_inboxPointerDrag) inboxPointerDragEnd(e); else inboxPointerCancel(); });
+    document.addEventListener('pointercancel', inboxPointerCancel);
+    // Once a long-press drag is live, the touch must not scroll the list.
+    document.addEventListener('touchmove', e => { if (_inboxPointerDrag && e.cancelable) e.preventDefault(); }, { passive: false });
+    // ── Inbox mail actions (hivecommons/hive#24422), on the folder shell:
+    // read/unread and flags, the Archive and Trash mailboxes, server-side
+    // search, bulk actions and Apple Mail's keyboard shortcuts. All state
+    // is per-identity sidecar state on the hive; an older hive without the
+    // folder payload renders none of this. The Inbox is a reader and
+    // organizer: there is no compose or send surface.
+    // System views in the rail, next to the user folders.
+    const INBOX_MAIL_VIEW_ARCHIVE = 'archive';
+    const INBOX_MAIL_VIEW_TRASH = 'trash';
+    const INBOX_MAIL_VIEW_ICONS = { archive: '📦', trash: '🗑' };
+    const INBOX_MAIL_VIEW_LABELS = { archive: 'Archive', trash: 'Trash' };
+    // Keyboard shortcuts, Apple Mail's idiom. ? shows this list.
+    const INBOX_SHORTCUTS = [['j / ↓', 'next item'], ['k / ↑', 'previous item'], ['Enter', 'open in the reading pane'], ['e', 'archive'], ['#', 'move to Trash'], ['s', 'flag or unflag'], ['x', 'select'], ['/', 'search'], ['Esc', 'close the reading pane'], ['?', 'this list']];
+    // Selected system view ('' = the Inbox or a folder), the keyboard
+    // cursor, the last checkbox ticked (for shift-click ranges), and the
+    // active search and its results.
+    let _inboxMailViewSel = '';
+    let _inboxMailCursor = '';
+    let _inboxLastCheck = '';
+    let _inboxMailSearchQ = '';
+    let _inboxMailSearchItems = null;
+
+    function inboxMailEnabled() { return inboxFoldersEnabled(); }
+    function inboxMailViewSel() { return inboxMailEnabled() ? _inboxMailViewSel : ''; }
+    function inboxMailSearchActive() { return !!_inboxMailSearchItems; }
+    function inboxMailCanWrite() { return inboxMailEnabled() && inboxCanShare(window._hiveRole); }
+
+    // Which items the list shows: search results while searching, otherwise
+    // the selected view's items (the Inbox or a folder lists mailbox ""
+    // items, Archive and Trash their own).
+    // The "show processed" triage filter applies to the Inbox and folders
+    // only: Archive and Trash hold items that are done being triaged.
+    function inboxMailListItems() {
+      if (!inboxMailEnabled()) return null;
+      if (_inboxMailSearchItems) return _inboxMailSearchItems;
+      const triage = _inboxMailViewSel === '';
+      return ((_inboxCache || {}).items || []).filter(it => (!triage || _inboxShowProcessed || !it.processed) &&
+        ((it.mailbox || '') === _inboxMailViewSel) &&
+        (!triage || (it.folder_id || '') === (_inboxFolderSel || '')));
+    }
+    // The main pane: the search results (whose header renders even with no
+    // hits). Null lets the plain message list and its empty state render.
+    function inboxMailMainHtml(shown) {
+      if (!inboxMailEnabled()) return null;
+      if (_inboxMailSearchItems) return inboxListHtml(shown);
+      return null;
+    }
+    function inboxMailSelectView(view) {
+      _inboxMailViewSel = view || '';
+      _inboxFolderSel = '';
+      _inboxFolderDrawerOpen = false;
+      inboxMailSearchClear();
+      renderInbox();
+    }
+    // Selecting a folder leaves the system views.
+    function inboxMailNoteFolderSelected() { _inboxMailViewSel = ''; }
+
+    // ── Read/unread and flags ── Optimistic, rolled back and reported on
+    // failure, like moves.
+    async function inboxMailSetState(keys, patch, onDone) {
+      if (!inboxMailCanWrite() || !keys.length) return;
+      const items = (_inboxCache || {}).items || [];
+      const touched = [];
+      for (const it of items) {
+        const k = inboxItemKey(it);
+        if (keys.indexOf(k) < 0) continue;
+        const before = { read: it.read, flagged: it.flagged, mailbox: it.mailbox || '' };
+        let changed = false;
+        for (const f of Object.keys(patch)) {
+          if ((it[f] === undefined ? (f === 'read' ? it.processed : f === 'mailbox' ? '' : false) : it[f]) !== patch[f]) changed = true;
+        }
+        if (!changed) continue;
+        touched.push([it, before]);
+        Object.assign(it, patch);
+      }
+      if (!touched.length) { if (onDone) onDone(true); return; }
+      renderInbox();
+      try {
+        const r = await fetch('/api/inbox/mail/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: keys.map(inboxKeyRef), read: patch.read, flagged: patch.flagged, mailbox: patch.mailbox }) });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+      } catch (e) {
+        for (const [it, before] of touched) { it.read = before.read; it.flagged = before.flagged; it.mailbox = before.mailbox; }
+        renderInbox();
+        showToast('Could not save: ' + e.message, 'error');
+        if (onDone) onDone(false);
+        return;
+      }
+      if (onDone) onDone(true);
+      fetchInbox();
+    }
+    function inboxMailMarkRead(src, id) {
+      const it = inboxFind(src, id);
+      if (it && it.read === false) inboxMailSetState([src + '/' + id], { read: true });
+    }
+    function inboxMailFlag(src, id) {
+      if (!inboxMailCanWrite()) return;
+      const it = inboxFind(src, id);
+      if (!it) return;
+      inboxMailSetState([src + '/' + id], { flagged: !it.flagged });
+    }
+    function inboxMailArchive(src, id) { inboxMailSetState([src + '/' + id], { mailbox: INBOX_MAIL_VIEW_ARCHIVE }); }
+    function inboxMailTrash(src, id) { inboxMailSetState([src + '/' + id], { mailbox: INBOX_MAIL_VIEW_TRASH }); }
+    function inboxMailRestore(src, id) { inboxMailSetState([src + '/' + id], { mailbox: '' }); }
+    // The row's mail buttons: a flag toggle always, Archive and Trash
+    // outside the Trash view, Restore inside it (the permanent delete is
+    // the row's own Delete button, shown only in Trash).
+    function inboxMailRowButtonsHtml(it) {
+      if (!inboxMailCanWrite()) return '';
+      const src = escapeHtml(it.source), id = escapeHtml(it.id);
+      const flag = '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-flag" data-action="inboxMailFlag" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" aria-pressed="' + (it.flagged ? 'true' : 'false') + '" aria-label="' + (it.flagged ? 'Unflag' : 'Flag') + '" title="' + (it.flagged ? 'Unflag (s)' : 'Flag (s)') + '">' + (it.flagged ? '★' : '☆') + '</button>';
+      if (inboxMailViewSel() === INBOX_MAIL_VIEW_TRASH) {
+        return flag + '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-restore" data-action="inboxMailRestore" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Restore to the Inbox" title="Restore to the Inbox">♻</button>';
+      }
+      return flag +
+        '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-archive" data-action="inboxMailArchive" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Archive" title="Archive (e)">🗄</button>' +
+        '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-trash" data-action="inboxMailTrash" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Move to Trash" title="Move to Trash (#)">🗑</button>';
+    }
+    // Bulk, from the multi-select Hive menu.
+    function inboxMailSelectedKeys() { return Array.from(_inboxSelected); }
+    function inboxMailBulkRun(act) {
+      const keys = inboxMailSelectedKeys();
+      if (!keys.length) return;
+      if (act === 'mail-read') return inboxMailSetState(keys, { read: true }).then(() => { _inboxSelected.clear(); });
+      if (act === 'mail-unread') return inboxMailSetState(keys, { read: false }).then(() => { _inboxSelected.clear(); });
+      if (act === 'mail-archive') return inboxMailSetState(keys, { mailbox: INBOX_MAIL_VIEW_ARCHIVE }).then(() => { _inboxSelected.clear(); });
+      if (act === 'mail-trash') return inboxMailSetState(keys, { mailbox: INBOX_MAIL_VIEW_TRASH }).then(() => { _inboxSelected.clear(); });
+      if (act === 'mail-move') return inboxMailMovePicker(keys);
+    }
+    function inboxMailBulkGroups() {
+      if (!inboxMailCanWrite()) return [];
+      return [{ id: 'mail', label: 'Mailbox', items: [
+        { id: 'mail-move', label: 'Move to folder…' },
+        { id: 'mail-read', label: 'Mark read' },
+        { id: 'mail-unread', label: 'Mark unread' },
+        { id: 'mail-archive', label: 'Archive' },
+        { id: 'mail-trash', label: 'Move to Trash' },
+      ] }];
+    }
+    function inboxMailMovePicker(keys) {
+      const folders = (_inboxCache || {}).folders || [];
+      const entries = [{ id: '', label: '📥 Inbox' }].concat(folders.map(f => ({ id: f.id, label: '📁 ' + f.name })));
+      const btn = document.querySelector('[data-action="inboxBulkMenu"]');
+      if (!btn) return;
+      inboxPopMenu(btn, '<div class="ham-menu inbox-share-menu" role="menu" aria-label="Move to folder" tabindex="-1">' + entries.map(a =>
+        '<button type="button" role="menuitem" class="ham-menu-item" tabindex="-1" data-inbox-move-dest="' + escapeHtml(a.id) + '"><span>' + escapeHtml(a.label) + '</span></button>').join('') + '</div>',
+        d => { const a = entries.find(x => x.id === d.inboxMoveDest); if (a) inboxMoveItems(keys, a.id).then(() => { _inboxSelected.clear(); renderInbox(); }); });
+    }
+
+    // Shift-click range selection: the click records the anchor and fills
+    // the range; the checkbox's own change handler then toggles the clicked
+    // item on top.
+    document.addEventListener('click', e => {
+      const box = e.target && e.target.closest ? e.target.closest('.inbox-check input') : null;
+      if (!box || !inboxMailEnabled()) return;
+      const row = box.closest('[data-inbox-key]');
+      const key = row ? row.getAttribute('data-inbox-key') : '';
+      if (!key) return;
+      if (e.shiftKey && _inboxLastCheck && _inboxLastCheck !== key) {
+        const shown = inboxShownItems().map(inboxItemKey);
+        const a = shown.indexOf(_inboxLastCheck), b = shown.indexOf(key);
+        if (a >= 0 && b >= 0) {
+          for (const k of shown.slice(Math.min(a, b), Math.max(a, b) + 1)) {
+            if (k !== key) _inboxSelected.add(k);
+          }
+          renderInbox();
+        }
+      }
+      _inboxLastCheck = key;
+    });
+
+    // ── The rail's system views ── Archive and Trash with counts.
+    function inboxMailRailHtml() {
+      if (!inboxMailEnabled()) return '';
+      const items = (_inboxCache || {}).items || [];
+      const counts = {};
+      for (const it of items) counts[it.mailbox || ''] = (counts[it.mailbox || ''] || 0) + 1;
+      const row = (view, n) => {
+        const sel = _inboxMailViewSel === view && !_inboxFolderSel;
+        return '<div class="inbox-folder-row' + (sel ? ' is-selected' : '') + '" data-inbox-drop="' + (view === INBOX_MAIL_VIEW_TRASH ? view : '') + '">' +
+          '<button type="button" class="inbox-folder-select" data-action="inboxMailSelectView" data-ux-tier="beginner" data-arg0="' + view + '"' + (sel ? ' aria-current="true"' : '') + ' title="' + INBOX_MAIL_VIEW_LABELS[view] + '">' +
+          '<span class="inbox-folder-icon" aria-hidden="true">' + INBOX_MAIL_VIEW_ICONS[view] + '</span><span class="inbox-folder-name">' + INBOX_MAIL_VIEW_LABELS[view] + '</span></button>' +
+          '<span class="inbox-folder-count">' + (n || '') + '</span></div>';
+      };
+      return '<div class="inbox-folders-group-title muted-xs">Mailbox</div>' +
+        '<div class="inbox-folders-list">' +
+        row(INBOX_MAIL_VIEW_ARCHIVE, counts[INBOX_MAIL_VIEW_ARCHIVE]) +
+        row(INBOX_MAIL_VIEW_TRASH, counts[INBOX_MAIL_VIEW_TRASH]) +
+        '</div>';
+    }
+    // Unread is the viewer's read state (an unprocessed item starts
+    // unread); an older payload falls back to the triaged state.
+    function inboxMailIsUnread(it) { return it.read === false || (it.read === undefined && !it.processed); }
+
+    // ── Search ── Server-side (GET /api/inbox/search), so it spans every
+    // folder, not just the loaded page. Operators: from:, subject:,
+    // has:attachment, is:unread, in:<folder>, before:/after:.
+    const INBOX_SEARCH_PLACEHOLDER = 'Search (from:, subject:, has:attachment, is:unread, in:, before:, after:)';
+    function inboxMailSearchRun(q) {
+      q = String(q || '').trim();
+      if (!q || !inboxMailEnabled()) return Promise.resolve();
+      _inboxMailSearchQ = q;
+      return fetch('/api/inbox/search?q=' + encodeURIComponent(q))
+        .then(r => r.json().catch(() => ({})))
+        .then(data => {
+          if (!Array.isArray(data.items)) throw new Error(data.error || 'search failed');
+          _inboxMailSearchItems = data.items;
+          renderInbox();
+        })
+        .catch(e => { showToast('Search failed: ' + e.message, 'error'); });
+    }
+    function inboxMailSearchClear() {
+      if (!_inboxMailSearchItems && !_inboxMailSearchQ) return;
+      _inboxMailSearchQ = '';
+      _inboxMailSearchItems = null;
+      const box = document.getElementById('inbox-search-box');
+      if (box) box.value = '';
+      renderInbox();
+    }
+    function inboxMailSearchHeadHtml() {
+      return '<div class="inbox-list-head inbox-search-head"><span class="muted-xs">Results for <strong>' + escapeHtml(_inboxMailSearchQ) + '</strong> · ' + _inboxMailSearchItems.length + '</span>' +
+        '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxMailSearchClear" data-ux-tier="beginner" title="Back to the folder">✕ Clear</button></div>';
+    }
+    function inboxMailSearchBoxHtml() {
+      if (!inboxMailEnabled()) return '';
+      return '<input type="search" class="kb-search-box inbox-search-box" id="inbox-search-box" placeholder="' + INBOX_SEARCH_PLACEHOLDER + '" aria-label="Search the inbox" data-enter-action="inboxMailSearchRun" data-arg-types="w" value="' + escapeHtml(_inboxMailSearchQ) + '">';
+    }
+
+    // ── Keyboard shortcuts, Apple Mail's idiom ── Active only when the
+    // Inbox is on screen, nothing is focused that takes keys, and no modal
+    // or menu is open. ? shows the list.
+    function inboxMailShortcutsActive(e) {
+      if (e.metaKey || e.ctrlKey || e.altKey) return false;
+      const t = e.target;
+      if (t && t.closest && t.closest('input, textarea, select, [contenteditable="true"]')) return false;
+      const overlay = document.getElementById('kb-modal-overlay');
+      if ((overlay && overlay.style.display !== 'none') || document.querySelector('.ham-menu')) return false;
+      return !!document.getElementById('inbox-panel');
+    }
+    function inboxMailCursorMove(delta) {
+      const shown = inboxShownItems();
+      if (!shown.length) return;
+      const keys = shown.map(inboxItemKey);
+      let i = keys.indexOf(_inboxMailCursor);
+      if (i < 0) i = delta > 0 ? -1 : 0;
+      i = Math.max(0, Math.min(keys.length - 1, i + delta));
+      _inboxMailCursor = keys[i];
+      renderInbox();
+      const row = document.querySelector('[data-inbox-key="' + CSS.escape(_inboxMailCursor) + '"]');
+      if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
+    }
+    function inboxMailCursorItem() {
+      const ref = inboxKeyRef(_inboxMailCursor);
+      return _inboxMailCursor ? inboxFind(ref.source, ref.id) : null;
+    }
+    document.addEventListener('keydown', e => {
+      if (!inboxMailEnabled() || !inboxMailShortcutsActive(e)) return;
+      const it = inboxMailCursorItem();
+      const open = () => { if (it) { const ref = inboxKeyRef(_inboxMailCursor); inboxOpenReading(ref.source, ref.id); } };
+      switch (e.key) {
+        case 'j': case 'ArrowDown': e.preventDefault(); inboxMailCursorMove(1); break;
+        case 'k': case 'ArrowUp': e.preventDefault(); inboxMailCursorMove(-1); break;
+        case 'Enter': if (it) { e.preventDefault(); open(); } break;
+        case 'e': if (it) { e.preventDefault(); inboxMailArchive(it.source, it.id); } break;
+        case '#': if (it) { e.preventDefault(); inboxMailTrash(it.source, it.id); } break;
+        case 's': if (it) { e.preventDefault(); inboxMailFlag(it.source, it.id); } break;
+        case 'x': if (it) { e.preventDefault(); const k = inboxItemKey(it); if (_inboxSelected.has(k)) _inboxSelected.delete(k); else _inboxSelected.add(k); renderInbox(); } break;
+        case '/': { e.preventDefault(); const box = document.getElementById('inbox-search-box'); if (box && box.focus) box.focus(); break; }
+        case '?': e.preventDefault(); inboxShortcutsHelp(); break;
+      }
+    });
+    function inboxShortcutsHelp() {
+      kbShowModal('Keyboard shortcuts',
+        '<table class="inbox-shortcuts-table"><tbody>' + INBOX_SHORTCUTS.map(([k, d]) =>
+          '<tr><td><kbd>' + escapeHtml(k) + '</kbd></td><td>' + escapeHtml(d) + '</td></tr>').join('') + '</tbody></table>', { width: '440px' });
+    }
     // ── Inbox: delete any item (hivecommons/hive#18694) ──
     // 🗑 Delete on every item and Delete… in the bulk menu, through the
     // in-page dialog. POST /api/inbox/delete {items, remove_knowledge}. What
@@ -66786,10 +68088,9 @@ function burnAreaChart() {
       return '<svg class="gv" viewBox="0 0 ' + layout.width + ' ' + layout.height + '" role="img" aria-label="Graph of ' + escapeHtml(layout.nodes[0].label) + ' and what they touched">' + lines + dots + '</svg>';
     }
     // ── Customers: a profile per person (hivecommons/hive#18742) ──
-    // GET /api/customers returns the viewer's own profile ("me") and, for
-    // the owner and read-write users, every customer and every suggested
-    // person. A read-only user sees only "me" and edits it through
-    // POST /api/customers/me/edit. Nothing shown here leaves the hive.
+    // GET /api/customers returns every customer and every suggested person
+    // to the owner, mergers and read-write users; the server refuses every
+    // other role, so the page never asks. Nothing shown here leaves the hive.
     const CUSTOMERS_POLL_MS = 60000;
     const CUSTOMERS_KIND_LABELS = {
       hive_user: 'Hive user', github: 'GitHub', email: 'Email', git_email: 'Git email', discord: 'Discord',
@@ -66842,20 +68143,62 @@ function burnAreaChart() {
     function customersIsFull() { return !!(_customersData && _customersData.full); }
     function customersIsOwner() { return !!(_customersData && _customersData.owner); }
 
-    // ── Visibility: the section shows only while customers are enabled ──
+    // ── Role gate: customer information is owner, merger and read-write ──
+    // The server refuses every customers route below read-write, so the page
+    // never asks: no fetch, no poll, no skeleton. Until /api/role settles the
+    // role is unknown and treated as read-only (fail closed, like the
+    // server). The gate is the CUSTOMERS_ROLE_DENIED_CLASS on the section,
+    // never the dashboard hide-preference (dashboard-section-hidden), which
+    // a viewer can toggle back on from the sidebar.
+    const CUSTOMERS_ROLE_DENIED_CLASS = 'customers-role-denied';
+    const CUSTOMERS_ROLE_DENIED_OPEN_CLASS = 'customers-role-denied-open';
+    const CUSTOMERS_ROLE_DENIED_TEXT = 'Customers are not available for your role.';
+    function customersRoleKnown() { return window._hiveRoleSettled === true || window._hiveRole !== undefined; }
+    function customersViewerAllowed() { return typeof dashboardRoleAtLeast === 'function' && dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write'); }
+    function customersRoleDenied() { return customersRoleKnown() && !customersViewerAllowed(); }
+    // A deep link (#section-customers-section) is an explicit visit: a denied
+    // role sees the panel that says so, never a list, a spinner or a
+    // half-rendered section.
+    function customersDeepLinked() { return String(location.hash || '').split('?')[0] === '#section-customers-section'; }
+
+    // ── Visibility: the section shows only while customers are enabled and
+    // the viewer's role may see it ──
     function customersApplyVisibility() {
-      const on = customersIsEnabled();
+      const denied = customersRoleDenied();
+      const on = !denied && customersIsEnabled();
+      const reveal = denied && customersDeepLinked();
+      const show = on || reveal;
       const el = document.getElementById('customers-section');
       const nav = document.querySelector('.oc-nav-item[data-section="customers-section"]');
-      const changed = (el && el.hidden === on) || (nav && nav.hidden === on);
-      if (el) el.hidden = !on;
+      const changed = (el && el.hidden === show) || (nav && nav.hidden === on);
+      if (el) {
+        el.classList.toggle(CUSTOMERS_ROLE_DENIED_CLASS, denied);
+        el.classList.toggle(CUSTOMERS_ROLE_DENIED_OPEN_CLASS, reveal);
+        el.hidden = !show;
+      }
       if (nav) nav.hidden = !on;
       if (changed && typeof dashboardApplyLayout === 'function' && typeof dashboardLayoutNormalize === 'function') {
         dashboardApplyLayout(dashboardLayoutNormalize(dashboardLayoutRead()));
       }
     }
 
+    // A denied viewer who follows a deep link gets the explicit panel, the
+    // same way ocNavigate unhides a section it is asked to show: the viewer's
+    // own hide-preference must not keep the answer invisible either.
+    function customersRevealDeniedPanel() {
+      if (!customersRoleDenied() || !customersDeepLinked()) return;
+      if (typeof dashboardSectionHidden === 'function' && typeof dashboardSetSectionHidden === 'function' && dashboardSectionHidden('customers-section')) {
+        dashboardSetSectionHidden('customers-section', false);
+      }
+      renderCustomers();
+      const el = document.getElementById('customers-section');
+      if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView();
+    }
+
     async function fetchCustomers() {
+      // A role the server will refuse is never asked: the one request that
+      // could leak is not made.
+      if (customersRoleKnown() && !customersViewerAllowed()) { customersApplyVisibility(); return; }
       try {
         const r = await fetch('/api/customers');
         const data = await r.json().catch(() => ({}));
@@ -66871,8 +68214,27 @@ function burnAreaChart() {
       customersApplyVisibility();
       renderCustomers();
     }
-    dashboardScheduleWork('customers', fetchCustomers).catch(console.error);
-    dashboardSetInterval('customers', fetchCustomers, CUSTOMERS_POLL_MS);
+
+    // The poll starts only for a role the server will answer.
+    let _customersPollStarted = false;
+    function customersStartPolling() {
+      if (_customersPollStarted || !customersViewerAllowed()) return;
+      _customersPollStarted = true;
+      dashboardScheduleWork('customers', fetchCustomers).catch(console.error);
+      dashboardSetInterval('customers', fetchCustomers, CUSTOMERS_POLL_MS);
+    }
+    function customersOnRoleReady() {
+      customersApplyVisibility();
+      if (customersRoleDenied()) { customersRevealDeniedPanel(); return; }
+      customersStartPolling();
+    }
+    (window._hiveRoleListeners = window._hiveRoleListeners || []).push(customersOnRoleReady);
+    window.addEventListener('hashchange', function () {
+      customersApplyVisibility();
+      customersRevealDeniedPanel();
+    });
+    customersApplyVisibility();
+    if (customersRoleKnown()) customersOnRoleReady();
 
     async function customersRequest(method, path, body) {
       const init = { method: method };
@@ -67576,6 +68938,13 @@ function burnAreaChart() {
       const revealId = _customersUi.revealRow;
       _customersUi.anchorRow = '';
       _customersUi.revealRow = '';
+      // A role below read-write never sees a list, a count or a spinner:
+      // the one explicit answer, and nothing else.
+      if (customersRoleDenied()) {
+        host.innerHTML = '<p class="empty-dashed">' + escapeHtml(CUSTOMERS_ROLE_DENIED_TEXT) + '</p>';
+        setSectionSummary('customers-section', 'unavailable');
+        return;
+      }
       if (_customersError && !_customersData) {
         host.innerHTML = '<p class="kc-error muted-xs">' + escapeHtml(_customersError) + '</p>';
         setSectionSummary('customers-section', 'unavailable');
@@ -73223,9 +74592,9 @@ function burnAreaChart() {
     // the page's script.
     const SESSIONS_PUBLISH_HANDOVER_SCHEMA = '{"kind":"rfc","rfc":{"title":"RFC: Widget export","body":"The spec.\\n\\n\u003c!-- spek:publish name=widget-export artifact_id=hive/spec/widget-export target=github -->"},"plan":[{"id":"t1","title":"Add the export API","body":"Return the report as CSV.","acceptance":["the API returns CSV"]},{"id":"t2","title":"Add the export button","body":"Download the CSV from the report page.","depends_on":["t1"],"acceptance":["the button downloads the CSV"]}],"labels":["v6"]}';
     const SESSIONS_PUBLISH_HANDOVER_KIND = '"kind" is one string: "rfc" (the default) files an RFC for discussion, and the hive files its plan\'s tasks only after a maintainer approves it; "feature" releases the work at once and files a multi-task plan as ordered children. Keep the spec\'s spek:publish umbrella marker (target=github, no task=) in rfc.body, and make every depends_on name the id of another task in the same plan.';
-    const SESSIONS_PUBLISH_HANDOVER_LIMITS = '`plan`, `labels` and `children` with per-child `blocked_by` are optional; `plan` and `children` are mutually exclusive; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, the RFC body plus the embedded plan together at most 60 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
+    const SESSIONS_PUBLISH_HANDOVER_LIMITS = 'Use `plan` if the work must wait for RFC approval. Publishing an RFC files `children` immediately, without waiting for approval. Each child accepts only `title`, `body` and optional `blocked_by`; `blocked_by` uses 0-based positions in `children`, not IDs. `plan`, `labels` and `children` are optional; `plan` and `children` are mutually exclusive; at most 20 tasks, titles one line of at most 200 runes, bodies at most 48 KiB, the RFC body plus the embedded plan together at most 60 KiB, optional labels (spektacular\'s publish.github.labels, at most 10) applied when the repository has them, the file at most 1 MiB, and no other fields';
     const SESSIONS_PUBLISH_KINDS = [
-      { value: 'rfc', label: 'RFC (needs approval before work)' },
+      { value: 'rfc', label: 'RFC (plan waits for approval)' },
       { value: 'feature', label: 'Feature issue (worked once published)' }
     ];
     function sessionsPublishKind(kind) { return kind === 'feature' ? 'feature' : 'rfc'; }
@@ -74614,14 +75983,47 @@ function burnAreaChart() {
       }
       const sessionKind = sessionsPublishKind(s.output);
       const titles = sessionsPublishRequestTitles(listed);
-      const choices = requests.map(function(n) { return { value: n, label: titles[n] ? titles[n] + ' (' + n + ')' : n }; });
+      const previews = listed.previews || {};
+      const previewFor = (name) => Object.hasOwn(previews, name) ? previews[name] : null;
+      const choices = requests.map(function(n) {
+        let label = titles[n] ? titles[n] + ' (' + n + ')' : n;
+        const preview = previewFor(n);
+        if (preview) {
+          const rfcCount = 1 + preview.children;
+          const featureCount = preview.tasks > 1 ? 1 + preview.tasks : 1;
+          label += ' — RFC: ' + rfcCount + (rfcCount === 1 ? ' issue' : ' issues') + ' now';
+          label += preview.children ? '; Feature: not supported with children'
+            : '; Feature: ' + featureCount + (featureCount === 1 ? ' issue' : ' issues') + ' now';
+        }
+        return { value: n, label: label };
+      });
       const answer = await hivePrompt({ title: 'Publish spec', label: 'Spec this session handed over (read-only; the title comes from the file). The hive pushes hive-session/' + s.id + ' and files the spec in ' + s.workspace_repo + '. To change the title, edit the issue after publishing, or ask the session to change it in the file and open Publish spec… again.', confirmLabel: 'Publish', choices: choices, select: { label: 'Publish as', value: sessionKind, options: SESSIONS_PUBLISH_KINDS }, validate: sessionsCheckPublishName });
       if (!answer) return;
       const name = typeof answer === 'string' ? answer : answer.value;
       const kind = (answer && typeof answer === 'object' && answer.select) ? sessionsPublishKind(answer.select) : sessionKind;
+      const preview = previewFor(name);
+      let immediate;
+      if (preview) {
+        if (kind === 'feature' && preview.children) {
+          await hiveAlert('This handover carries children and can only be published as an RFC.', 'Cannot publish as a feature');
+          return;
+        }
+        immediate = kind === 'rfc' ? 1 + preview.children : (preview.tasks > 1 ? 1 + preview.tasks : 1);
+        if (kind === 'rfc' && preview.children && !await hiveConfirm({
+          title: 'Publish RFC and child issues now?',
+          message: 'This will file ' + immediate + ' issues (the RFC and its child issues) now, before a maintainer approves the RFC. To wait for approval, cancel and ask the session to use a plan instead.',
+          confirmLabel: 'Publish now', cancelLabel: 'Cancel', danger: false
+        })) return;
+      } else if (listed.previews) {
+        // The listing could not read this handover. Do not publish it if it
+        // becomes readable between listing and the write.
+        immediate = 0;
+      }
       const attempt = sessionsPublishAttemptId();
       try {
-        const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', { name: String(name).trim(), kind: kind, attempt: attempt });
+        const body = { name: String(name).trim(), kind: kind, attempt: attempt };
+        if (immediate !== undefined) body.immediate_issues = immediate;
+        const data = await sessionsApi('/' + encodeURIComponent(id) + '/publish-request', 'POST', body);
         sessionsPublishShow({ state: 'published', publish: data.publish || {} }, kind, '');
       } catch (e) {
         if (sessionsPublishDefinitive(e)) {
@@ -81542,7 +82944,7 @@ function burnAreaChart() {
       { tab: 'Features', section: 'Review gate', label: 'Benchmarks', key: 'benchmarks.publish', text: 'benchmarks leaderboard publish anonymized hive hash repo consent benchmarks.publish benchmarks.repo_consent hivecommons.dev/benchmarks' },
       { tab: 'Features', section: 'Integrations & observability', label: 'GitLab, Gitea and Forgejo forges', key: 'gitlab.gitlab_url', text: 'gitlab gitea forgejo codeberg forge instance url token env token file gitlab.gitlab_url gitlab.token_env gitlab.token_file gitea.gitea_url gitea.token_env gitea.token_file forgejo.forgejo_url forgejo.token_env forgejo.token_file' },
       { tab: 'Features', section: 'Agents & tooling', label: 'Token mint key and TTL', key: 'mint.max_ttl_seconds', text: 'token mint signing key path max ttl lifetime jwt mint.key_path mint.max_ttl_seconds' },
-      { tab: 'Features', section: 'Autonomy & ACMM', label: 'Design-first planning', key: 'planning.design_approved_label', text: 'planning design approved label architect revisions concurrent designs plan from label planning.design_approved_label planning.max_concurrent_designs planning.max_design_revisions planning.plan_from_label' },
+      { tab: 'Features', section: 'Autonomy & ACMM', label: 'Design-first planning', key: 'planning.design_approved_label', text: 'planning design approved label architect revisions concurrent designs plan from label child routing route children workers planning.design_approved_label planning.max_concurrent_designs planning.max_design_revisions planning.plan_from_label planning.child_routing' },
       { tab: 'Features', section: 'Autonomy & ACMM', label: 'Write-back containment', key: 'writeback.unsolicited.min_level', text: 'write-back writeback containment unsolicited comments labels sentinel hold-gate stage labels opt-in label backfill per repo mode suppressed acmm level duplicate dedupe burst rate cap hourly writeback.unsolicited.min_level writeback.unsolicited.require_labels writeback.unsolicited.backfill writeback.per_repo writeback.kinds unlabeled_min_level own_only without label hive-authored only writeback.dedupe.enabled writeback.dedupe.same_item_ttl writeback.dedupe.burst_items writeback.dedupe.burst_window writeback.dedupe.hourly_cap' },
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Superseded PR grace period', key: 'supersession_sweep.grace_period', text: 'supersession superseded grace period close contributor pr supersession_sweep.grace_period' },
       { tab: 'Features', section: 'Quality loops & release health', label: 'Shared-CI recovery', key: 'shared_ci_rerun.enabled', text: 'shared ci rerun re-run failed jobs incident recovery tracking issue outage actions write shared_ci_rerun.enabled' },
@@ -83195,6 +84597,12 @@ function burnAreaChart() {
           '<textarea id="skills-default" rows="4" placeholder="company-context">' + esc((data.default || []).join('\n')) + '</textarea>' +
           '<div class="config-help">Defaults apply first, so an agent gets them even when added later by a level pack. Names may refer to a repo-local skill.</div>' +
         '</div>' +
+        '<div class="config-subgroup">Skill bundle sources ' + yamlHint('skills.sources[]') + '</div>' +
+        '<div class="config-field"><label>One source per line: name url [ref] [path]</label>' +
+          '<textarea id="skills-sources" rows="3" placeholder="ace-skills https://github.com/org/skills main skills">' + esc((data.sources || []).map(x => [x.name, x.url, x.ref || '', x.path || ''].join(' ').trim()).join('\n')) + '</textarea>' +
+          '<div class="config-help">Each subdirectory holding a <code>SKILL.md</code> is imported unmodified (scripts and references included) into the registry directory, re-synced periodically. Name it in a skill list above like any other skill.</div>' +
+          '<div class="config-help">Fields: <code>skills.sources[].name</code>, <code>skills.sources[].url</code>, <code>skills.sources[].ref</code>, <code>skills.sources[].path</code>. Re-sync cadence is <code>skills.sync_interval</code> in hive.yaml (default 30m).</div>' +
+        '</div>' +
         '<div class="config-subgroup">Per-agent skills ' + yamlHint('agents.<key>.skills[]') + '</div>' +
         (agentRows || '<p class="text-muted fs-sm">No agents configured.</p>') +
         '<div class="mt-3"><button class="hv-btn btn-primary btn-sm" data-action="skillsSaveDeclarations">Save assignments</button></div>';
@@ -83318,7 +84726,14 @@ function burnAreaChart() {
     }
 
     async function skillsSaveDeclarations() {
-      const payload = { default: splitConfigLines(document.getElementById('skills-default').value || ''), agents: {} };
+      const payload = {
+        default: splitConfigLines(document.getElementById('skills-default').value || ''),
+        sources: splitConfigLines(document.getElementById('skills-sources').value || '').map(line => {
+          const [name, url, ref, path] = line.split(/\s+/);
+          return { name: name, url: url || '', ref: ref || '', path: path || '' };
+        }),
+        agents: {},
+      };
       document.querySelectorAll('[data-skills-agent]').forEach(el => {
         payload.agents[el.dataset.skillsAgent] = splitConfigLines(el.value || '');
       });
@@ -87349,7 +88764,7 @@ function burnAreaChart() {
         </div>
 
         <div class="config-field">
-          <label for="hub-accepted-model-names">Accepted models shown to contributors ${yamlHint('hub.contribute_accepted_model_names[]')} ${settingHelpMark('contributor-relay', '', 'Accepted models shown to contributors', `Readable model names, one per line (for example Claude Opus 5), shown on the contributor page and in the relay's rejection message while the allowlist is enforced. Display only: admission still follows the patterns above. If empty, simple patterns can be shown; regular expressions are hidden.`)}</label>
+          <label for="hub-accepted-model-names">Accepted models shown to contributors ${yamlHint('hub.contribute_accepted_model_names[]')} ${settingHelpMark('contributor-relay', '', 'Accepted models shown to contributors', `Readable model names, one per line (for example Claude Opus 5), shown on the contributor page and in the relay's rejection message while the allowlist is enforced. Display only: admission still follows the patterns above. If empty, the patterns are listed, with regular expressions spelled out as names where possible and never shown as written.`)}</label>
           <textarea id="hub-accepted-model-names" data-ux-tier="advanced" rows="3" placeholder="Claude Opus 5\nClaude Sonnet 5" data-change-action="setContributeAcceptedModelNamesFromText" data-arg-types="v">${esc(acceptedModelNamesText)}</textarea>
           ${modelNamesWarning ? '<div class="config-hint config-hint-warn" role="alert">' + esc(modelNamesWarning) + '</div>' : ''}
           ${(modelNamesUnmatched.length || modelPatternsUncovered.length) ? '<div class="config-hint" role="alert" style="color:var(--yellow);font-size:var(--fs-sm);margin-top:var(--sp-2)">The names and the patterns have drifted apart' + (modelNamesUnmatched.length ? '; no pattern admits: ' + modelNamesUnmatched.map(esc).join(', ') : '') + (modelPatternsUncovered.length ? '; no name shown for: ' + modelPatternsUncovered.map(esc).join(', ') : '') + '. Contributors see the names, but admission follows the patterns.</div>' : ''}
@@ -97795,7 +99210,14 @@ function burnAreaChart() {
     function twfRenderRuns(owner) {
       const d = _twf.def;
       const params = (d && d.workflow && d.workflow.spec && d.workflow.spec.params) || [];
-      const paramInputs = params.map(p => `<label class="config-field">${esc(p.name)}${p.required ? ' *' : ''}<input type="text" class="twf-param" data-param="${esc(p.name)}" placeholder="${esc(p.default || '')}" title="${esc(p.description || '')}"></label>`).join('');
+      const paramInputs = params.map(p => {
+        const label = esc(p.name) + (p.required ? ' *' : '');
+        if (Array.isArray(p.enum) && p.enum.length) {
+          const opts = p.enum.map(v => `<option value="${esc(v)}"${v === p.default ? ' selected' : ''}>${esc(v)}</option>`).join('');
+          return `<label class="config-field">${label}<select class="twf-param" data-param="${esc(p.name)}" title="${esc(p.description || '')}">${p.default ? '' : '<option value="">(default)</option>'}${opts}</select></label>`;
+        }
+        return `<label class="config-field">${label}<input type="text" class="twf-param" data-param="${esc(p.name)}" placeholder="${esc(p.default || '')}"${p.pattern ? ` pattern="${esc(p.pattern)}"` : ''} title="${esc(p.description || '')}"></label>`;
+      }).join('');
       const rows = (_twf.runs || []).map(r => `<tr><td><a href="#" class="wf-key" data-action="twfOpenRun" data-arg0="${esc(r.id)}" data-prevent="1">${esc(r.id)}</a></td><td>${twfState(r.status)}</td><td>${esc(r.trigger && r.trigger.kind || '')}${r.trigger && r.trigger.by ? ' <span class="text-muted">' + esc(r.trigger.by) + '</span>' : ''}</td><td>${esc(formatDashboardDateTime(r.created_at))}</td><td class="wf-num">${esc(twfDuration(r.created_at, r.finished_at))}</td></tr>`).join('');
       return '<div class="config-section" data-section="task-workflow-runs">' +
         `<div class="wf-detail-head"><h3>${esc(_twf.name)}: runs</h3><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfShow" data-arg0="list">← Task workflows</button></div>` +
@@ -97948,8 +99370,59 @@ function burnAreaChart() {
       if (!a || !a.kicked_at) return '';
       const key = runId + '/' + stepId + '/' + a.n;
       const log = _twf.logs[key];
-      return ` <button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfLoadKickLog" data-arg0="${esc(key)}" data-arg1="${esc(a.agent)}" data-arg2="${esc(a.kicked_at)}">${log === undefined ? 'Kick log' : 'Reload kick log'}</button>` +
+      return ` <button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfLoadKickLog" data-arg0="${esc(key)}" data-arg1="${esc(a.agent)}" data-arg2="${esc(a.kicked_at)}">${log === undefined ? 'Kick log (input)' : 'Reload kick log'}</button>` +
         (log !== undefined ? `<div class="twf-kick-log">${log}</div>` : '');
+    }
+
+    // Pure: a step's structured result as pretty JSON, from a server-parsed
+    // result_json when present, else a result that itself parses to an object.
+    function twfResultJson(s) {
+      let v = s && s.result_json;
+      if (v === undefined || v === null) {
+        const t = s && typeof s.result === 'string' ? s.result.trim() : '';
+        if (t.charAt(0) !== '{' && t.charAt(0) !== '[') return '';
+        try { v = JSON.parse(t); } catch (e) { return ''; }
+      }
+      try { return JSON.stringify(v, null, 2); } catch (e) { return ''; }
+    }
+
+    // Pure: why a step failed, from the step reason and its last attempt.
+    function twfFailureText(s) {
+      const att = (s && s.attempts) || [];
+      const last = att.length ? att[att.length - 1] : null;
+      const parts = [];
+      if (s && s.reason) parts.push(s.reason);
+      if (last && last.reason && last.reason !== (s && s.reason)) parts.push('attempt #' + last.n + ': ' + last.reason);
+      return parts.join('; ');
+    }
+
+    // Pure: a compact map of the DAG: one chip per step coloured by status,
+    // stages left to right, each chip listing the steps it waits for.
+    function twfGraphHtml(specSteps, state) {
+      const cols = twfLevels(specSteps);
+      if (!cols.length) return '';
+      const body = cols.map(col => '<ol class="twf-gcol">' + col.map(sp => {
+        const st = (state[sp.id] || { status: 'pending' }).status;
+        const deps = sp.depends_on && sp.depends_on.length ? `<span class="twf-gdeps">after ${esc(sp.depends_on.join(', '))}</span>` : '';
+        return `<li class="twf-gnode twf-gnode-${esc(st)}"><span class="twf-gid">${esc(sp.id)}</span><span class="twf-gst">${esc(st)}</span>${deps}</li>`;
+      }).join('') + '</ol>').join('<span class="twf-garrow" aria-hidden="true">→</span>');
+      return `<div class="twf-graph" role="group" aria-label="Step graph, stages left to right">${body}</div>`;
+    }
+
+    async function twfResume(id) {
+      const ok = await hiveConfirm({ title: 'Resume run ' + id + '?', message: 'Starts a linked run that reuses the steps that already succeeded and runs the rest again, on the saved spec.', confirmLabel: 'Resume' });
+      if (!ok) return;
+      const d = await twfRunAction('/api/task-workflows/' + encodeURIComponent(_twf.name) + '/runs/' + encodeURIComponent(id) + '/resume', 'Resumed as a new run; finished steps are reused.');
+      if (d && d.run_id) await twfOpenRun(d.run_id);
+    }
+
+    // The latest hive-step-progress of a running attempt.
+    function twfProgressHtml(a) {
+      const p = a.progress;
+      if (!p || (a.status !== 'running' && a.status !== 'dispatching')) return '';
+      const pct = typeof p.percent === 'number' ? `<progress max="100" value="${esc(String(p.percent))}"></progress> ${esc(String(p.percent))}% ` : '';
+      const link = p.log_url && /^https?:\/\//.test(p.log_url) ? ` <a href="${esc(p.log_url)}" target="_blank" rel="noopener noreferrer">log</a>` : '';
+      return `<div class="twf-progress fs-xs">${pct}${esc(p.message || '')}${link}</div>`;
     }
 
     function twfRenderRun(owner) {
@@ -97960,24 +99433,32 @@ function burnAreaChart() {
       (r.steps || []).forEach(s => { state[s.id] = s; });
       const active = TWF_ACTIVE_RUN.indexOf(r.status) >= 0;
       const canRun = twfCanRun();
+      const resumable = r.status === 'failed' || r.status === 'cancelled';
       const cols = twfLevels(specSteps).map((col, i) => '<div class="twf-col"><div class="twf-col-head">stage ' + (i + 1) + '</div>' + col.map(sp => {
         const s = state[sp.id] || { status: 'pending', attempts: [] };
-        const attempts = (s.attempts || []).map(a => `<li><span class="text-muted">#${esc(String(a.n))}</span> <a href="${esc(kickHistoryUrl(a.agent))}" target="_blank" rel="noopener" data-action="openAuthenticatedLink" title="Past kicks of ${esc(a.agent)}">${esc(a.agent)}</a> ${twfState(a.status)} <span class="text-muted">${esc(twfDuration(a.kicked_at || a.dispatched_at, a.finished_at))}</span>${a.reason ? ` <span class="text-muted">${esc(a.reason)}</span>` : ''}${twfKickLogHtml(r.id, sp.id, a)}</li>`).join('');
+        const attempts = (s.attempts || []).map(a => `<li><span class="text-muted">#${esc(String(a.n))}</span> <a href="${esc(kickHistoryUrl(a.agent))}" target="_blank" rel="noopener" data-action="openAuthenticatedLink" title="Past kicks of ${esc(a.agent)}">${esc(a.agent)}</a> ${twfState(a.status)} <span class="text-muted">${esc(twfDuration(a.kicked_at || a.dispatched_at, a.finished_at))}</span>${a.reason ? ` <span class="text-muted">${esc(a.reason)}</span>` : ''}${a.result ? `<details class="twf-result"><summary>attempt result</summary><pre>${esc(a.result)}</pre></details>` : ''}${twfProgressHtml(a)}${twfKickLogHtml(r.id, sp.id, a)}</li>`).join('');
         const deps = sp.depends_on && sp.depends_on.length ? `<div class="text-muted fs-xs">after ${esc(sp.depends_on.join(', '))}</div>` : '';
         const approve = owner && s.status === 'awaiting-approval' && active ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfApprove" data-arg0="${esc(sp.id)}">Approve</button>` : '';
-        const result = s.result ? `<details class="twf-result" data-step="${esc(sp.id)}"><summary>result${s.result_truncated ? ' (truncated)' : ''}</summary><pre>${esc(s.result)}</pre></details>` : '';
-        return `<div class="twf-node twf-node-${esc(s.status)}"><div class="twf-node-head"><strong>${esc(sp.id)}</strong> ${twfState(s.status)}</div>${deps}${s.reason ? `<div class="text-muted fs-xs">${esc(s.reason)}</div>` : ''}${attempts ? `<ul class="twf-attempts">${attempts}</ul>` : ''}${result}${approve}</div>`;
+        const resultJson = twfResultJson(s);
+        const result = s.result ? `<details class="twf-result" data-step="${esc(sp.id)}"><summary>result${s.result_truncated ? ' (truncated)' : ''}</summary>${resultJson ? `<pre>${esc(resultJson)}</pre>` : `<pre>${esc(s.result)}</pre>`}</details>` : '';
+        const prompt = sp.prompt ? `<details class="twf-prompt"><summary>prompt template</summary><pre>${esc(sp.prompt)}</pre><p class="text-muted fs-xs">The rendered, redacted input of each attempt is under its Kick log.</p></details>` : '';
+        const failed = s.status === 'failed' ? twfFailureText(s) : '';
+        const failure = s.status === 'failed' ? `<div class="twf-failure" role="alert"><strong>Failed</strong>${failed ? ': ' + esc(failed) : ''}${canRun && !active && resumable ? ` <button type="button" class="hv-btn btn-primary btn-sm" data-action="twfResume" data-ux-tier="intermediate" data-arg0="${esc(r.id)}">Resume</button>` : ''}</div>` : '';
+        const badges = (s.reused ? ' <span class="text-muted fs-xs">reused</span>' : '') + (sp.run === 'always' ? ' <span class="text-muted fs-xs">always runs</span>' : '') + (sp.wait === 'callback' ? ' <span class="text-muted fs-xs">waits for callback</span>' : '');
+        return `<div class="twf-node twf-node-${esc(s.status)}" id="twf-step-${esc(sp.id)}"><div class="twf-node-head"><strong>${esc(sp.id)}</strong>${badges} ${twfState(s.status)}</div>${deps}${s.reason && s.status !== 'failed' ? `<div class="text-muted fs-xs">${esc(s.reason)}</div>` : ''}${failure}${attempts ? `<ul class="twf-attempts">${attempts}</ul>` : ''}${prompt}${result}${approve}</div>`;
       }).join('') + '</div>').join('');
+      const resumedFrom = r.resumed_from || (r.trigger && r.trigger.resumed_from) || '';
       const params = Object.keys(r.params || {}).map(k => `<code>${esc(k)}=${esc(r.params[k])}</code>`).join(' ');
       return '<div class="config-section" data-section="task-workflow-run">' +
         `<div class="wf-detail-head"><h3>${esc(r.workflow)} · ${esc(r.id)}</h3><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfOpenRuns" data-arg0="${esc(r.workflow)}">← Runs</button></div>` +
         `<dl class="wf-facts"><dt>Status</dt><dd>${twfState(r.status)}${r.paused_reason ? ' <span class="text-muted">' + esc(r.paused_reason) + '</span>' : ''}${r.reason ? ' <span class="text-muted">' + esc(r.reason) + '</span>' : ''}</dd>` +
         `<dt>Trigger</dt><dd>${esc(r.trigger && r.trigger.kind || '')} ${esc(r.trigger && r.trigger.by || '')}</dd><dt>Params</dt><dd>${params || '<span class="text-muted">none</span>'}</dd>` +
-        `<dt>Duration</dt><dd>${esc(twfDuration(r.started_at || r.created_at, r.finished_at))}</dd><dt>Spec revision</dt><dd>${esc(String(r.revision))}</dd></dl>` +
+        `<dt>Duration</dt><dd>${esc(twfDuration(r.started_at || r.created_at, r.finished_at))}</dd><dt>Spec revision</dt><dd>${esc(String(r.revision))}</dd>${resumedFrom ? `<dt>Resumed from</dt><dd><a href="#" data-action="twfOpenRun" data-arg0="${esc(resumedFrom)}" data-prevent="1">${esc(resumedFrom)}</a></dd>` : ''}</dl>` +
         `<div class="kc-actions"><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfOpenRun" data-arg0="${esc(r.id)}">Refresh</button>` +
         (canRun && active ? `<button type="button" class="hv-btn btn-danger btn-sm" data-action="twfCancel" data-arg0="${esc(r.id)}">Cancel run</button>` : '') +
-        (canRun && !active ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfRerun" data-arg0="${esc(r.id)}">Re-run</button>` : '') + '</div>' +
-        `<div class="twf-dag">${cols}</div></div>`;
+        (canRun && resumable ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfResume" data-ux-tier="intermediate" data-arg0="${esc(r.id)}" title="Reuse finished steps and run the rest">Resume</button>` : '') +
+        (canRun && !active ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfRerun" data-arg0="${esc(r.id)}">Re-run</button>` : '') + '</div>' +
+        twfGraphHtml(specSteps, state) + `<div class="twf-dag">${cols}</div></div>`;
     }
 
     async function twfRunAction(path, done) {
@@ -100040,6 +101521,9 @@ function burnAreaChart() {
       const integrationExecutionProfile = Object.assign({}, integrationExecution);
       delete integrationExecutionProfile.mode;
       const planOn = f.planFromLabel === true;
+      // Plan-child routing (#24362) defaults ON at ACMM L5+, so the toggle
+      // shows the effective value; flipping it saves an explicit override.
+      const childRoutingOn = f.childRoutingEffective === true;
       const formalAvailable = f.formalAvailable === true;
       const formalMinACMMLevel = f.formalMinACMMLevel || 5;
       const checkpointImplementAvailable = f.checkpointImplementAvailable === true;
@@ -100791,6 +102275,10 @@ function burnAreaChart() {
             <span class="config-toggle-label">Auto-plan from label ${yamlHint('planning.plan_from_label')} ${settingHelpMark('settings', 'features', 'Auto-plan from label', `When on, an actionable issue carrying the plan/epic label auto-mints an epic and requests decomposition — no per-kick review. Opt-in for safety.`)}</span>
           </div>
           <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-3) var(--sp-0) var(--sp-0)">Auto-plan issues carrying the plan/epic label — L5+ only.</p>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${childRoutingOn ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="features" data-key="childRouting"></div>
+            <span class="config-toggle-label">Route plan children to workers ${yamlHint('planning.child_routing')} ${settingHelpMark('settings', 'features', 'Route plan children to workers', `When on, each eval cycle copies approved, dependency-ready agent-suitable plan children from the architect&apos;s ledger into an eligible worker&apos;s, so that worker&apos;s own claim flow can pick them up. On by default at L5+; off keeps children in the architect&apos;s ledger only.`)}</span>
+          </div>
         </div>
 
         <div class="settings-subsection">
@@ -102326,10 +103814,11 @@ function burnAreaChart() {
       if (!agent) {
         const rp = d.agentSandboxJobGithubReadProxy || {};
         html += `<div class="settings-subsection-title mt-4">GitHub read relay</div>
-          <p class="config-help">Off by default. When on, hive serves a TLS relay that adds a read-only, repo-scoped GitHub token to each Job's GitHub reads; writes are refused and the token never enters the Job. Hive-wide only: an agent's Job block cannot change it. Takes effect when hive restarts. You expose the listener to the Job pods yourself (a Service and a NetworkPolicy).</p>
+          <p class="config-help">On by default once a listen address and an https endpoint are set; untick it to opt Jobs out. When on, hive serves a TLS relay that adds a read-only, repo-scoped GitHub token to each Job's GitHub reads; writes are refused and the token never enters the Job. Hive-wide only: an agent's Job block cannot change it. Takes effect when hive restarts. You expose the listener to the Job pods yourself (a Service and a NetworkPolicy).</p>
           ${sandboxSchedCheckbox(scope, 'rpEnabled', 'Enable the GitHub read relay', 'agent_sandbox.job.github_read_proxy.enabled', !!rp.enabled, 'Needs a listen address and an https endpoint.')}
           ${sandboxSchedInput(scope, 'rpListenAddr', 'Listen address', 'agent_sandbox.job.github_read_proxy.listen_addr', rp.listenAddr || '', ':8443', 'The host:port hive binds. There is no default, so hive never opens a port you did not name.')}
           ${sandboxSchedInput(scope, 'rpEndpoint', 'Endpoint', 'agent_sandbox.job.github_read_proxy.endpoint', rp.endpoint || '', 'https://hive-read-relay:8443', 'The <code>https://host:port</code> Job pods use to reach the relay, for example the in-namespace Service. No user or password: hive adds a per-kick key itself.')}
+          ${sandboxSchedInput(scope, 'rpRequestsPerHour', 'Requests per hour per Job', 'agent_sandbox.job.github_read_proxy.requests_per_hour', rp.requestsPerHour || '', '600', 'Each Job\'s budget of requests that reach api.github.com, so one Job cannot drain the shared limit. Cached answers do not count. 0 or empty uses 600.', 'number')}
           ${sandboxSchedTextarea(scope, 'rpNoProxy', 'Bypass hosts', 'agent_sandbox.job.github_read_proxy.no_proxy[]', (rp.noProxy || []).join('\n'), 'registry.internal', 'Extra hosts or domains a Job reaches directly, one per line, on top of localhost, .svc and .cluster.local.', 2)}`;
       }
       return html;
@@ -102417,6 +103906,7 @@ function burnAreaChart() {
         const rp = { enabled: !!read('rpEnabled') };
         let ok = take('rpListenAddr', sandboxParseListenAddr(read('rpListenAddr')), v => { rp.listenAddr = v; });
         ok = take('rpEndpoint', sandboxParseEndpoint(read('rpEndpoint')), v => { rp.endpoint = v; }) && ok;
+        ok = take('rpRequestsPerHour', sandboxParseSeconds(read('rpRequestsPerHour')), v => { if (v) rp.requestsPerHour = v; }) && ok;
         ok = take('rpNoProxy', { value: String(read('rpNoProxy') || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean), errors: [] }, v => { rp.noProxy = v; }) && ok;
         if (rp.enabled && (!rp.listenAddr || !rp.endpoint)) {
           sandboxSchedShowErrors(scope, 'rpEnabled', ['the relay needs a listen address and an endpoint']);

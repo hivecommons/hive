@@ -1,0 +1,353 @@
+package hub
+
+import (
+	"strings"
+	"testing"
+)
+
+// The experience tier control (Beginner / Intermediate / Full) for the hub
+// My Hives page lives entirely inside the dashboardHTML raw string. These
+// tests guard the wiring: the settings popover that hosts the control, the
+// CLICK path that applies the gating (the view-level bug was a control that
+// rendered but had no click handler at all), the localStorage key, the gated
+// blocks and their data-experience-control/data-ux-tier attributes, the
+// Beginner/Intermediate/Full split, and the invariant that the
+// read-only/impersonation banner is NOT gated.
+
+func TestHubExperienceTierControlMarkup(t *testing.T) {
+	html := dashScript(t)
+
+	// The segmented control group now lives inside the settings popover.
+	for _, want := range []string{
+		`id="hub-experience-tier"`,
+		`role="group"`,
+		`aria-label="Experience level"`,
+		`data-xp-tier-option="beginner"`,
+		`data-xp-tier-option="intermediate"`,
+		`data-xp-tier-option="advanced"`,
+		`class="xp-tier-option"`,
+		`aria-pressed`,
+		`tabindex`,
+		`>Beginner<`,
+		`>Intermediate<`,
+		`>Full<`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("experience control markup missing %q", want)
+		}
+	}
+}
+
+// TestHubExperienceTierClickPathWired is the regression test for the
+// view-level bug: the segmented control rendered, the arrow-key roving
+// worked, but NO click handler existed anywhere, so clicking Beginner /
+// Intermediate / Full did nothing at all. The click path must be a real
+// handler that routes through hubExperienceSetTier (which applies the body
+// class, the gated blocks and the localStorage pick), not just markup.
+func TestHubExperienceTierClickPathWired(t *testing.T) {
+	html := dashScript(t)
+
+	clickStart := strings.Index(html, "THE CLICK PATH")
+	if clickStart < 0 {
+		t.Fatal("the tier click-path handler comment was not found")
+	}
+	window := html[clickStart : clickStart+1200]
+	for _, want := range []string{
+		`document.addEventListener('click'`,
+		`closest('[data-xp-tier-option]')`,
+		`hubExperienceSetTier(tier)`,
+	} {
+		if !strings.Contains(window, want) {
+			t.Errorf("tier click path missing %q — clicking the segmented control would be a no-op", want)
+		}
+	}
+	// The apply path must set the body class and persist, and a tier change
+	// must repaint the tier-dependent renders.
+	for _, want := range []string{
+		`document.body.classList.add('xp-tier-' + normalized)`,
+		`localStorage.setItem(hubExperienceStorageKey(), normalized)`,
+		`function hubExperienceRepaint()`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("tier apply path missing %q", want)
+		}
+	}
+}
+
+func TestHubExperienceTierStorageKey(t *testing.T) {
+	html := dashScript(t)
+
+	// localStorage key includes viewer login so multiple accounts don't leak
+	for _, want := range []string{
+		`HUB_EXPERIENCE_STORAGE_PREFIX = 'hive.hub.experience.tier.'`,
+		`_hubExperienceViewerLogin`,
+		`hubExperienceStorageKey`,
+		`hubExperiencePersistedTier`,
+		`hubExperienceApplyTier`,
+		`hubExperienceSetTier`,
+		`hubExperienceKeydown`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("experience storage key logic missing %q", want)
+		}
+	}
+}
+
+func TestHubExperienceTierDefaultBeginner(t *testing.T) {
+	html := dashScript(t)
+
+	// Default tier is beginner
+	for _, want := range []string{
+		`HUB_EXPERIENCE_DEFAULT_TIER = 'beginner'`,
+		`HUB_EXPERIENCE_TIER_LABELS = { beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Full' }`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("default tier constant missing %q", want)
+		}
+	}
+}
+
+// TestHubExperienceTierSplit pins the Beginner / Intermediate / Full split:
+// every control id, its tier, and the markup that carries it. Beginner sees
+// only the heading, one compact card per hive, the one-line problems link
+// and the register/request actions; Intermediate keeps the table's core
+// columns, the attention detail, one search box and the usage summary line;
+// Full is the whole page.
+func TestHubExperienceTierSplit(t *testing.T) {
+	html := dashScript(t)
+
+	controls := []struct {
+		id   string
+		tier string
+	}{
+		{"release-channels", "intermediate"},
+		{"latest-images", "advanced"},
+		{"pulls-sparkline", "advanced"},
+		{"fleet-quadrant", "intermediate"},
+		{"usage-panel", "intermediate"},
+		{"usage-trend", "advanced"},
+		{"usage-by-org", "advanced"},
+		{"usage-by-owner", "advanced"},
+		{"usage-by-cluster", "advanced"},
+		{"zero-consumption", "advanced"},
+		{"usage-note", "advanced"},
+		{"drift-summary", "intermediate"},
+		{"fleet-summary-tiles", "intermediate"},
+		{"view-bar", "advanced"},
+		{"search-row", "intermediate"},
+		{"contains-probe", "advanced"},
+		{"facet-rail", "intermediate"},
+		{"filter-bar", "intermediate"},
+		{"bulk-bar", "advanced"},
+		{"fleet-table", "intermediate"},
+		{"beginner-cards", "beginner"},
+		{"beginner-intro", "beginner"},
+		{"beginner-empty", "beginner"},
+		{"beginner-alert-line", "beginner"},
+		{"welcome-line", "beginner"},
+		{"welcome-banners", "intermediate"},
+		{"page-subtitle", "intermediate"},
+		{"skin-spotlight", "intermediate"},
+		{"spoke-pointer", "intermediate"},
+		{"selfservice-list", "intermediate"},
+		{"bulk-column", "advanced"},
+		{"version-detail", "advanced"},
+		{"fleet-table-advanced", "advanced"},
+		{"public-hives-expanded", "intermediate"},
+		{"alerts-detail", "intermediate"},
+		{"channel-detail", "advanced"},
+	}
+
+	for _, c := range controls {
+		mapEntry := `'` + c.id + `':`
+		if !strings.Contains(html, mapEntry) && !strings.Contains(html, `"`+c.id+`":`) {
+			t.Errorf("HUB_EXPERIENCE_CONTROLS missing entry for control ID %q", c.id)
+			continue
+		}
+		tierEntry := `{ tier: '` + c.tier + `' }`
+		idx := strings.Index(html, `'`+c.id+`':`)
+		if idx < 0 {
+			idx = strings.Index(html, `"`+c.id+`":`)
+		}
+		if idx < 0 || !strings.Contains(html[idx:idx+200], tierEntry) {
+			t.Errorf("HUB_EXPERIENCE_CONTROLS entry for %q must set tier %q", c.id, c.tier)
+		}
+	}
+
+	// Markup spot-checks: the gated attribute pairs must actually be carried
+	// by the elements, or the CSS body-class rules match nothing.
+	markupPairs := []struct {
+		id   string
+		tier string
+	}{
+		{"usage-panel", "intermediate"},
+		{"drift-summary", "intermediate"},
+		{"view-bar", "advanced"},
+		{"search-row", "intermediate"},
+		{"contains-probe", "advanced"},
+		{"facet-rail", "intermediate"},
+		{"bulk-bar", "advanced"},
+		{"bulk-column", "advanced"},
+		{"version-detail", "advanced"},
+		{"welcome-banners", "intermediate"},
+		{"welcome-line", "beginner"},
+		{"beginner-intro", "beginner"},
+	}
+	for _, m := range markupPairs {
+		want := `data-experience-control="` + m.id + `" data-ux-tier="` + m.tier + `"`
+		if !strings.Contains(html, want) {
+			t.Errorf("gated element %q missing attribute pair %q", m.id, want)
+		}
+	}
+}
+
+// TestHubExperienceTierBeginnerHides asserts the Beginner rendering path
+// contains NONE of the operator surfaces: the usage panel, GROUP BY, the
+// saved-view row, both search inputs, the fleet table and the version SHA
+// text must all be tier-gated above beginner.
+func TestHubExperienceTierBeginnerHides(t *testing.T) {
+	html := dashScript(t)
+
+	// Everything beginner hides must be gated at intermediate or advanced —
+	// i.e. no ungated copy of these surfaces may exist in the markup the
+	// beginner path renders. The gates themselves (not deletion) are what
+	// keep the items reachable at higher tiers.
+	gates := []struct {
+		id   string
+		tier string
+	}{
+		{"usage-panel", "intermediate"},      // Usage panel + its currency-note paragraph
+		{"drift-summary", "intermediate"},    // attention chips row
+		{"view-bar", "advanced"},             // GROUP BY + VIEW / Save view / Rename / Delete / Set default
+		{"search-row", "intermediate"},       // free-text search input
+		{"contains-probe", "advanced"},       // "Contains PR # or commit SHA?" probe
+		{"fleet-table", "intermediate"},      // fleet table header + VERSION/REPOS/AGENTS/ACTIVITY columns
+		{"version-detail", "advanced"},       // version SHA badge, "behind", "next check", "Upgrade now"
+		{"bulk-column", "advanced"},          // per-row toggles
+		{"fleet-table-advanced", "advanced"}, // SURGE / Mode column and friends
+		{"welcome-banners", "intermediate"},  // the two welcome banners
+	}
+	for _, g := range gates {
+		want := `data-experience-control="` + g.id + `" data-ux-tier="` + g.tier + `"`
+		if !strings.Contains(html, want) {
+			t.Errorf("beginner must hide %q behind %q — gate not found", g.id, want)
+		}
+	}
+
+	// The two welcome banners fold into ONE quiet beginner line, not two rows.
+	if !strings.Contains(html, `data-experience-control="welcome-line" data-ux-tier="beginner"`) {
+		t.Error("beginner must carry the single quiet welcome line (welcome-line)")
+	}
+	// The beginner problems line is a sentence link, not a chip row.
+	if !strings.Contains(html, `data-experience-control="beginner-alert-line" data-ux-tier="beginner"`) {
+		t.Error("beginner must carry the one-line \"N hive(s) need attention\" summary (beginner-alert-line)")
+	}
+	if !strings.Contains(html, `hubBeginnerShowAttention`) {
+		t.Error("the beginner problems line must link into the detail via hubBeginnerShowAttention()")
+	}
+	// Beginner's per-hive surface is the card list, not the table.
+	for _, want := range []string{
+		`function renderBeginnerHives(`,
+		`hub-beginner-card`,
+		`Open your hive`,
+		`Needs attention`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("beginner card list missing %q", want)
+		}
+	}
+	// Beginner's empty state teaches instead of reporting emptiness.
+	if !strings.Contains(html, `You do not have a hive yet`) {
+		t.Error("beginner empty state must teach (\"You do not have a hive yet\")")
+	}
+}
+
+// TestHubExperienceTierBeginnerCSSRules: the CSS must hide beginner-only
+// scaffolding above beginner, the same way it hides intermediate/advanced
+// content below the viewer's tier.
+func TestHubExperienceTierCSS(t *testing.T) {
+	html := dashScript(t)
+
+	for _, want := range []string{
+		`.xp-tier-option:hover:not(.xp-tier-option--selected)`,
+		`.xp-tier-option--selected`,
+		`.xp-tier-hidden { display: none !important; }`,
+		`body.xp-tier-beginner [data-ux-tier="intermediate"]`,
+		`body.xp-tier-beginner [data-ux-tier="advanced"]`,
+		`body.xp-tier-intermediate [data-ux-tier="advanced"]`,
+		`body.xp-tier-intermediate [data-ux-tier="beginner"]`,
+		`body.xp-tier-advanced [data-ux-tier="beginner"]`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("experience tier CSS missing %q", want)
+		}
+	}
+}
+
+func TestHubExperienceTierReadOnlyBannerNotGated(t *testing.T) {
+	html := dashScript(t)
+
+	// The impersonation/read-only banner must NOT be inside any tier-gated block
+	// It is rendered by applyImpersonationBanner and has id="impersonation-banner"
+	bannerIdx := strings.Index(html, `id="impersonation-banner"`)
+	if bannerIdx < 0 {
+		t.Fatal("impersonation banner not found")
+	}
+	// The invariant: the banner element is a direct child of <body>, emitted
+	// before the site header, and not enclosed in any tier-gated container.
+	// Enclosure is checked structurally: nothing in the ~400 characters
+	// preceding the banner's id may carry a data-experience-control (that
+	// window spans the banner's own open tag and the markup above it).
+	if window := html[max(0, bannerIdx-400):bannerIdx]; strings.Contains(window, `data-experience-control`) {
+		t.Error("impersonation banner is enclosed in a tier-gated block")
+	}
+	headerIdx := strings.Index(html, `<header class="site-header">`)
+	if headerIdx < 0 || headerIdx < bannerIdx {
+		t.Error("impersonation banner must be emitted before the site header")
+	}
+	// The banner is positioned fixed at top:0, outside the normal flow
+	if !strings.Contains(html, `position:fixed`) || !strings.Contains(html, `top:0`) {
+		t.Error("impersonation banner should be fixed position")
+	}
+}
+
+func TestHubExperienceTierEarlyApply(t *testing.T) {
+	html := dashScript(t)
+
+	// Early apply in head script to avoid flash
+	for _, want := range []string{
+		`HUB_EXPERIENCE_TIER_RANK = { beginner: 0, intermediate: 1, advanced: 2 }`,
+		`document.body.classList.add('xp-tier-'`,
+		`HUB_EXPERIENCE_STORAGE_PREFIX = 'hive.hub.experience.tier.'`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("early apply logic missing %q", want)
+		}
+	}
+}
+
+func TestHubExperienceTierAlertsPanelSummary(t *testing.T) {
+	html := dashScript(t)
+
+	// Beginner tier gets a one-line summary that expands into the detail
+	for _, want := range []string{
+		`isBeginner`,
+		`hubExperiencePersistedTier() === 'beginner'`,
+		`alert-panel-clean`,
+		`alert-expand-icon`,
+		`alert-panel-detail`,
+		`xp-tier-hidden`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("beginner alerts summary logic missing %q", want)
+		}
+	}
+}
+
+// max helper for TestHubExperienceTierReadOnlyBannerNotGated
+func max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}

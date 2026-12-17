@@ -236,6 +236,14 @@ normal path is:
    countdown, the agents whose turns are holding it, and a persisted
    `upgradeHistory` of the last 14 attempts and held windows — see
    [operator-reference.md](operator-reference.md#scheduled-upgrade-progress-and-history).
+   The drain also waits for Inception (spek) sessions whose agent is
+   **mid-turn**: thinking or working, or stopped at a question form or
+   permission dialog. A session idle at its prompt never holds it, however
+   long it has been open. A turn that just ended holds for 60 more seconds,
+   and one turn holds for at most 60 minutes, after which the drain proceeds
+   with a warning. These sessions are reported to the hub as numbered entries
+   (`inception-session-1`, …) with their turn's age, never by name
+   ([#24513](https://github.com/hivecommons/hive/issues/24513)).
 5. **Need it now?** Once `stable` itself points at the desired build,
    **Upgrade now** skips the automatic-upgrade wait for that hive and arms the
    rollout immediately. It does not promote `stable`; it only follows the channel

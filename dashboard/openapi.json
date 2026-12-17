@@ -278,7 +278,7 @@
           "Task workflows"
         ],
         "summary": "Start a run",
-        "description": "Starts a run with {params}; answers 202 with run_id, 409 while the workflow already has an active run, 429 past workflow.tasks.max_active_runs. Owner; a merger may start a run with no params (the workflow's defaults). Audited.",
+        "description": "Starts a run with {params}; a param outside its enum or pattern is refused with 400 naming the param. Answers 202 with run_id, 409 while the workflow already has an active run, 429 past workflow.tasks.max_active_runs. Owner; a merger may start a run with no params (the workflow's defaults). Audited.",
         "responses": {
           "200": {
             "description": "OK"
@@ -301,7 +301,7 @@
           "Task workflows"
         ],
         "summary": "Get a run",
-        "description": "The run with its spec snapshot, params, steps and attempts.",
+        "description": "The run with its spec snapshot, params, steps and attempts. A running attempt carries its latest hive-step-progress report as progress (message, percent, log_url, at).",
         "responses": {
           "200": {
             "description": "OK"
@@ -348,6 +348,29 @@
           },
           "403": {
             "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/{name}/runs/{run}/resume": {
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Resume a failed run",
+        "description": "Continues a failed or cancelled run as a new run (resumed_from), reusing the steps that succeeded and their results. Refused with 409 if the run is active or succeeded, or the workflow changed since. Merger or owner; audited.",
+        "responses": {
+          "202": {
+            "description": "Resumed run started"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "409": {
+            "description": "The run cannot be resumed, or the active-run limit is reached"
+          },
+          "403": {
+            "description": "Merger or owner access required"
           }
         }
       }
@@ -521,6 +544,29 @@
           },
           "404": {
             "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/hooks/{name}/runs/{run}/steps/{step}/complete": {
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Complete a callback step with a run-trigger token",
+        "description": "Completes a wait: callback step with status succeeded or failed and a result. The first call wins; a repeat with the same status answers 200 with replayed true.",
+        "responses": {
+          "200": {
+            "description": "Step completed, or the same completion was repeated"
+          },
+          "401": {
+            "description": "Run-trigger token missing or refused"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "409": {
+            "description": "The step is not a callback step waiting to complete, or already ended with another status"
           }
         }
       }
@@ -24683,6 +24729,41 @@
         }
       }
     },
+    "/api/contribute/contributor": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Get one contributor's public contribution summary",
+        "description": "Returns the same contribution figures as /api/contribute/me for any GitHub login, which the dashboard's contributor panel shows when a name is clicked. Only a GitHub login names a person here; a contributor ID does not resolve. A login with no profile on this hive answers 200 with has_profile false. Read-only.",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "query",
+            "required": true,
+            "description": "GitHub login, with or without a leading @",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The contributor's contribution summary, or has_profile false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "username is missing"
+          }
+        }
+      }
+    },
     "/api/contribute/me": {
       "get": {
         "tags": [
@@ -26494,6 +26575,72 @@
       }
     },
     "/api/contributors/{id}/model-exception": {
+      "get": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "Read a contributor's model exception",
+        "description": "Requires dashboard authentication and the owner role. Returns the stored exception and the revision to use as If-Match on an update or removal.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Contributor ID or GitHub username"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Contributor model exception settings",
+            "headers": {
+              "ETag": {
+                "description": "Current model exception revision",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "github_username",
+                    "trust_tier",
+                    "model_exception",
+                    "revision"
+                  ],
+                  "properties": {
+                    "github_username": {
+                      "type": "string"
+                    },
+                    "trust_tier": {
+                      "type": "string"
+                    },
+                    "model_exception": {
+                      "type": "object",
+                      "nullable": true,
+                      "description": "Stored exception, or null when none is set"
+                    },
+                    "revision": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "Contributor not found"
+          }
+        }
+      },
       "put": {
         "tags": [
           "Contributors"
@@ -38031,6 +38178,62 @@
         }
       }
     },
+    "/api/buzzsaw/panel": {
+      "get": {
+        "tags": [
+          "History"
+        ],
+        "summary": "Get the Buzzsaw CI panel",
+        "description": "Opt-in, read-only proxy over Buzzsaw's serve API (GET /v1/panel). With HIVE_BUZZSAW_URL unset it answers state disabled and makes no outbound call. Otherwise it returns the cached Buzzsaw panel document (merges per hour against the 250k pace line, minutes and heads per merged PR, queue p50 and p90, top minute sinks, recommendation cards) and starts at most one background refresh per refresh interval (HIVE_BUZZSAW_REFRESH, default 10 minutes). state is disabled, loading, ready or unreachable; stale is true when the last refresh failed and the last good reading is shown. Always HTTP 200: a missing or unreachable Buzzsaw is a state, not an error.",
+        "responses": {
+          "200": {
+            "description": "Buzzsaw panel state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "disabled",
+                        "loading",
+                        "ready",
+                        "unreachable"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "stale": {
+                      "type": "boolean"
+                    },
+                    "fetched_at": {
+                      "type": "string"
+                    },
+                    "refresh_seconds": {
+                      "type": "integer"
+                    },
+                    "panel": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "state",
+                    "message",
+                    "stale"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ci-cost": {
       "get": {
         "tags": [
@@ -46602,6 +46805,96 @@
         }
       }
     },
+    "/api/config/dashboard/effective-models/preview": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Preview model ranking settings",
+        "description": "Owner-only preview of ranking verdict changes across the 7-day, 30-day, and all-time windows. Omitted parameters keep their saved values. The preview does not save changes.",
+        "parameters": [
+          {
+            "name": "min_merged_prs",
+            "in": "query",
+            "description": "Minimum merged PRs for ranking. Zero uses the environment or default.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "min_runs",
+            "in": "query",
+            "description": "Minimum contributor runs for ranking. Zero uses the environment or default.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "half_life_days",
+            "in": "query",
+            "description": "Recency half-life in days. Zero disables recency weighting.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 365
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved ranking settings and effects of the proposed changes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "effective_models",
+                    "effects"
+                  ],
+                  "properties": {
+                    "effective_models": {
+                      "type": "object",
+                      "required": [
+                        "min_merged_prs",
+                        "min_runs",
+                        "half_life_days"
+                      ],
+                      "properties": {
+                        "min_merged_prs": {
+                          "type": "integer"
+                        },
+                        "min_runs": {
+                          "type": "integer"
+                        },
+                        "half_life_days": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "effects": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown, repeated, or invalid preview parameter"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
     "/api/config/dashboard/skin": {
       "get": {
         "tags": [
@@ -53284,6 +53577,491 @@
           },
           "503": {
             "description": "Inbox not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/folders": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Create an inbox folder",
+        "description": "Owner or read-write. Creates a folder for the requesting identity; a stable id is assigned and the display name can be renamed later. Deleting a folder returns its items to the Inbox and never deletes items.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Folder created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "folder": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "created_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid name or too many folders",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or read-write access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/folders/{id}/rename": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Rename an inbox folder",
+        "description": "Owner or read-write. Changes the folder's display name; the id and every membership stay stable.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Folder renamed"
+          },
+          "404": {
+            "description": "No such folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or read-write access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/folders/{id}/delete": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Delete an inbox folder",
+        "description": "Owner or read-write. Removes the folder and returns its items to the Inbox; nothing is deleted. The response says how many items went back.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Folder deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "returned": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or read-write access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/folders/move": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Move inbox items into a folder",
+        "description": "Owner or read-write. Files items in a folder (or back in the Inbox with an empty folder_id). Each item is in at most one folder. Per-identity sidecar state; the upstream facts are never touched.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "items"
+                ],
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "source",
+                        "item_id"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string"
+                        },
+                        "item_id": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "folder_id": {
+                    "type": "string",
+                    "description": "Target folder id; empty returns the items to the Inbox"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Items moved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "moved": {
+                      "type": "integer"
+                    },
+                    "folder_id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "items[] is required or too many items",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or read-write access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/mail/state": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Set inbox mail state (read, flag, mailbox)",
+        "description": "Owner or read-write. Sets per-identity mailbox state on items: read/unread, flags, and moves between the Inbox, Archive and Trash. Trash is a holding place; the permanent delete is the delete API.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "items"
+                ],
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "source",
+                        "item_id"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string"
+                        },
+                        "item_id": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "read": {
+                    "type": "boolean"
+                  },
+                  "flagged": {
+                    "type": "boolean"
+                  },
+                  "mailbox": {
+                    "type": "string",
+                    "description": "\"\" (Inbox), archive or trash"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "State updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "changed": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field to set is required, or an unknown mailbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or read-write access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/search": {
+      "get": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Search the inbox",
+        "description": "Owner, merger or read-write. Runs the query on the hive so it spans every folder, not just the loaded page. Operators: from:, subject:, has:attachment, is:unread, in:<folder>, before:/after:, plus plain and quoted terms. Trash is not searched.",
+        "responses": {
+          "200": {
+            "description": "Search results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "q is required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or read-write access required",
             "content": {
               "application/json": {
                 "schema": {
@@ -60244,6 +61022,233 @@
           },
           "500": {
             "description": "Config save failed; no change applied"
+          }
+        }
+      }
+    },
+    "/api/knowledge/resolutions": {
+      "get": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "List failure-resolution records",
+        "description": "Every recorded failure fix with its status (pending or approved). Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "Resolution records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "resolutions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "signature": {
+                            "type": "string"
+                          },
+                          "fix": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "approved"
+                            ]
+                          },
+                          "recorder": {
+                            "type": "string"
+                          },
+                          "approver": {
+                            "type": "string"
+                          },
+                          "recordedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "approvedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "workflow": {
+                            "type": "string"
+                          },
+                          "step": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Record a fix for a failure",
+        "description": "Stores a pending fix keyed by the normalized failure text. It is never surfaced to a prompt until a human approves it. Recording the same failure again replaces the fix and returns it to pending. Requires owner role.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "failure",
+                  "fix"
+                ],
+                "properties": {
+                  "failure": {
+                    "type": "string"
+                  },
+                  "fix": {
+                    "type": "string"
+                  },
+                  "workflow": {
+                    "type": "string"
+                  },
+                  "step": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The pending record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "signature": {
+                      "type": "string"
+                    },
+                    "fix": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "approved"
+                      ]
+                    },
+                    "recorder": {
+                      "type": "string"
+                    },
+                    "approver": {
+                      "type": "string"
+                    },
+                    "recordedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "approvedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "workflow": {
+                      "type": "string"
+                    },
+                    "step": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Failure text too short, or fix empty or too long"
+          }
+        }
+      }
+    },
+    "/api/knowledge/resolutions/{id}/approve": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Approve a recorded fix",
+        "description": "Marks the record approved by the calling user, after which a prompt carrying the same failure signature receives the fix. Requires owner role.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The approved record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "signature": {
+                      "type": "string"
+                    },
+                    "fix": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "approved"
+                      ]
+                    },
+                    "recorder": {
+                      "type": "string"
+                    },
+                    "approver": {
+                      "type": "string"
+                    },
+                    "recordedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "approvedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "workflow": {
+                      "type": "string"
+                    },
+                    "step": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such record"
           }
         }
       }

@@ -532,6 +532,7 @@ func TestPlatformSettingsRenderEveryKey(t *testing.T) {
 		{"renderGovFeatures", "planning.max_concurrent_designs", `data-arg0="features" data-arg1="planningMaxConcurrentDesigns" data-arg-types="s,s,N"`},
 		{"renderGovFeatures", "planning.max_design_revisions", `data-arg0="features" data-arg1="planningMaxDesignRevisions" data-arg-types="s,s,N"`},
 		{"renderGovFeatures", "planning.plan_from_label", `data-section="features" data-key="planFromLabel"`},
+		{"renderGovFeatures", "planning.child_routing", `data-section="features" data-key="childRouting"`},
 		{"renderGovFeatures", "publication.owner", `data-arg0="features" data-arg1="publicationOwner" data-arg-types="s,s,w"`},
 		{"renderGovFeatures", "swarm.event_name", `data-arg0="features" data-arg1="swarmEventName" data-arg-types="s,s,w"`},
 		{"renderGovFeatures", "swarm.call_to_arms", `data-arg0="features" data-arg1="swarmCallToArms" data-arg-types="s,s,w"`},

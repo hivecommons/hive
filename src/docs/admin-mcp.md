@@ -1259,6 +1259,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Review settings              | `review.settings`                                                                                                                                                                                                                       |
 | Scanner settings             | `scanner.settings` |
 | Session publishing           | `sessions.publish` |
+| Model effectiveness rank     | `dashboard.effective_models` |
 | Advisor lane                 | `advisor.settings`, `advisor.agent`, `advisor.roles`                                                                                                                                                                                    |
 | Repositories                 | `repository.pause`, `repository.resume`, `repository.auto_merge`, `repository.item_hold`                                                                                                                                                |
 | Clanker-requested policy     | `repository.clanker_requested`, `repository.clanker_requested_backlog` (see [Clanker-requested policy](#clanker-requested-policy)) |
@@ -2216,18 +2217,26 @@ The previews read the stored lists through
 `GET /api/contribute/queue?controls=1`, which answers owner and read-write
 only. A hive too old to answer it says so, and the preview is refused.
 
-`contribute.admission` changes the contributor model filter and reasoning
-effort floor (Governor → Hub) through the owner-only
-`PUT /api/config/governor/hub` the dashboard saves them with.
+`contribute.admission` changes the contributor model filter, model notice,
+and reasoning effort floor (Governor → Hub) through the owner-only
+`PUT /api/config/governor/hub` the dashboard uses.
 
 - Pass only what changes: `allow_models` (the whole new list of model
   patterns; `[]` clears it), `reject_unknown_models`, `min_reasoning_effort`
-  (a level on the effort ladder, or `""` for no floor) and
+  (a level on the effort ladder, or `""` for no floor), and
   `reject_unknown_effort`. Only changed fields are sent, as the
   `hub.contribute_*` keys.
+- Use `accepted_model_names` to replace the readable names shown to
+  contributors. Pass `[]` to return to the allowlist-derived notice. Use
+  `model_request_url` to set an absolute HTTP or HTTPS request link, or
+  pass `""` to restore the default link. Both settings affect the notice
+  only.
 - The preview reads `settings_read` section `governor` and shows each field
   before and after. It says when a change has no effect: an allowlist with
-  `reject_unknown_models` off rejects nobody.
+  `reject_unknown_models` off rejects nobody. It lists display names that
+  match no allowlist entry and entries that no name covers. It also warns
+  when an enforced regex allowlist needs display names to tell contributors
+  what is accepted.
 - When the model filter changes, the preview lists which models contributor
   runs reported in the last 30 days would be admitted and which rejected, so
   a pattern that locks out working relays shows before it is confirmed.
@@ -2237,6 +2246,42 @@ effort floor (Governor → Hub) through the owner-only
   lowering the effort floor is disclosed as widening.
 - `write_confirm` refuses if a named field changed after the preview, then
   reads the settings back.
+
+### Per-contributor model exceptions
+
+`contributor.model_exception` grants or replaces an exception for one
+contributor. Pass their GitHub login or profile ID as `contributor_id` and
+supply `models`, `min_reasoning_effort`, or both. Model patterns must name a
+model. An effort of `none` waives the hive floor for the contributor. Grants
+expire 14 days after confirmation by default. Set `expires_in_days` to a value
+from 1 to 365, or set `no_expiry: true`. Use `note` to record the reason.
+
+The preview shows the existing exception and the replacement, including its
+expiry. It discloses widening and checks up to 100 of the contributor's
+runs from the last 30 days for models the exception would admit past the
+hive-wide model filter. It explains when model rejection is off or when
+the filter already admits matching models.
+
+`contributor.model_exception_clear` takes only `contributor_id` and restores
+the hive-wide rules for that contributor's next connection. Both operations
+require the owner role and use the same endpoint as the Governor’s Hub
+panel. Confirmation refuses if the stored exception changed and reads back
+the saved state after a successful write.
+
+### Model effectiveness rank
+
+`dashboard.effective_models` changes **Settings → Dashboard → Model effectiveness
+rank** through the owner-only `PUT /api/config/dashboard`. Pass one or more of
+`min_merged_prs` and `min_runs` (0–1000), or `half_life_days` (0–365). Only named
+fields are saved. Zero uses the environment or default for the minimums and
+disables recency weighting for detailed ranking scores.
+
+The preview shows the saved settings and verdict changes on the same data for
+the 7-day, 30-day and all-time windows. A positive effective `min_runs` keeps
+hive-agent-only rows unranked because they have no contributor runs. Changing
+`half_life_days` affects detailed scores, not the Good/Mixed/Poor verdicts.
+`write_confirm` refuses if the ranking settings changed after the preview,
+then reads back the saved values.
 
 ### Activity monitor row actions
 

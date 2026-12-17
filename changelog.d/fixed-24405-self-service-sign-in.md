@@ -1,1 +1,0 @@
-- When GitHub rejects a hub sign-in during self-hosted hive registration, the hub asks you to sign out and sign in again instead of telling you to install the Hive GitHub App ([#24405](https://github.com/hivecommons/hive/issues/24405)).

@@ -1414,6 +1414,9 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			resp.AlreadyExisted = res.AlreadyExisted
 			resp.Consolidated = res.Consolidated
 			resp.ConsolidatedReason = res.FoldReason
+			if res.Consolidated && res.FoldRecorded {
+				c.recordIssueFold(meta, req.Repo, req.Title, res)
+			}
 			// Best-effort GitHub sub-issue link (#9435): the child issue is
 			// already created at this point, so a link failure (parent
 			// missing, already at GitHub's sub-issue cap, transient API
@@ -2175,6 +2178,12 @@ type CreateIssueResult struct {
 	// FoldReason says what matched when Consolidated is set: "subject",
 	// "file_set", or "component:<path>" (#14360).
 	FoldReason string
+	// FoldRecorded is true when Consolidated and this call wrote the finding
+	// onto the twin. A human-filed twin that already carries the
+	// <!-- hive-finding-folded --> marker is reused silently (#11681): that
+	// re-file is Consolidated but not FoldRecorded, so it is neither audited
+	// nor counted as a fold (hivecommons/hive#24287).
+	FoldRecorded bool
 	// SameFileAs is the open issue CreateIssueRequest.FoldMatch refused to
 	// fold into: it cites the same files but not the same finding, so a new
 	// issue was created instead (#13906). 0 otherwise.
@@ -2410,11 +2419,12 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 		// A human-filed twin was not created by this hive, so the finding's
 		// detail would otherwise vanish: leave it as a comment (#11576).
 		if consolidateOpen && len(c.hiveBotLogins()) > 0 && !isHiveBotLogin(c.hiveBotLogins(), existing.GetUser().GetLogin()) {
-			if err := c.commentOnHumanFiledTwin(ctx, owner, repoName, existing,
-				subjectMatchFindingComment(title, body)); err != nil {
+			posted, err := c.commentOnHumanFiledTwin(ctx, owner, repoName, existing,
+				subjectMatchFindingComment(title, body))
+			if err != nil {
 				return CreateIssueResult{}, err
 			}
-			return CreateIssueResult{Number: existing.GetNumber(), URL: existing.GetHTMLURL(), ID: existing.GetID(), AlreadyExisted: true, Consolidated: true, FoldReason: "subject"}, nil
+			return CreateIssueResult{Number: existing.GetNumber(), URL: existing.GetHTMLURL(), ID: existing.GetID(), AlreadyExisted: true, Consolidated: true, FoldReason: "subject", FoldRecorded: posted}, nil
 		}
 		c.logger.Info("CreateIssue: open issue with the same subject exists, reusing",
 			slog.String("repo", repoName), slog.Int("number", existing.GetNumber()),
@@ -2460,10 +2470,13 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 	}
 	if fileSetTwin != nil {
 		comment := consolidatedFindingComment(title, body, wantFiles)
+		recorded := true
 		if !isHiveBotLogin(c.hiveBotLogins(), fileSetTwin.GetUser().GetLogin()) {
-			if err := c.commentOnHumanFiledTwin(ctx, owner, repoName, fileSetTwin, comment); err != nil {
+			posted, err := c.commentOnHumanFiledTwin(ctx, owner, repoName, fileSetTwin, comment)
+			if err != nil {
 				return CreateIssueResult{}, err
 			}
+			recorded = posted
 		} else {
 			item := c.WritebackItemForIssue(Issue{Number: fileSetTwin.GetNumber(), Author: safeGetLogin(fileSetTwin.GetUser()), Labels: issueLabelNames(fileSetTwin.Labels), CreatedAt: fileSetTwin.GetCreatedAt().Time})
 			if d := c.WritebackAllowed(owner+"/"+repoName, item, writeback.KindGateComment, comment); !d.Allowed {
@@ -2476,7 +2489,7 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 		c.logger.Info("CreateIssue: consolidated finding into open issue over the same file set",
 			slog.String("repo", repoName), slog.Int("number", fileSetTwin.GetNumber()),
 			slog.String("existing_title", fileSetTwin.GetTitle()))
-		return CreateIssueResult{Number: fileSetTwin.GetNumber(), URL: fileSetTwin.GetHTMLURL(), AlreadyExisted: true, Consolidated: true, FoldReason: "file_set"}, nil
+		return CreateIssueResult{Number: fileSetTwin.GetNumber(), URL: fileSetTwin.GetHTMLURL(), AlreadyExisted: true, Consolidated: true, FoldReason: "file_set", FoldRecorded: recorded}, nil
 	}
 
 	// Same-component fold (#11239): exact file-set equality misses a stream
@@ -2520,7 +2533,7 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 			slog.String("repo", repoName), slog.Int("number", componentTwin.GetNumber()),
 			slog.String("path", componentPath), slog.Int("open_siblings", componentCount),
 			slog.Int("recently_closed_siblings", componentClosed))
-		return CreateIssueResult{Number: componentTwin.GetNumber(), URL: componentTwin.GetHTMLURL(), AlreadyExisted: true, Consolidated: true, FoldReason: "component:" + componentPath}, nil
+		return CreateIssueResult{Number: componentTwin.GetNumber(), URL: componentTwin.GetHTMLURL(), AlreadyExisted: true, Consolidated: true, FoldReason: "component:" + componentPath, FoldRecorded: true}, nil
 	}
 
 	// Ensure labels exist. Retryable failures keep the whole request queued
@@ -3100,8 +3113,9 @@ const hiveFindingFoldedMarker = "<!-- hive-finding-folded -->"
 // once. Scanner re-files are reworded across sweeps, so the body-digest claim
 // cannot dedupe them; a marker already on the issue means the finding was
 // recorded and this re-file reuses the issue silently. A failed lookup
-// comments anyway — suppression only on positive evidence.
-func (c *Client) commentOnHumanFiledTwin(ctx context.Context, owner, repo string, twin *gh.Issue, comment string) error {
+// comments anyway — suppression only on positive evidence. posted reports
+// whether this call wrote the comment.
+func (c *Client) commentOnHumanFiledTwin(ctx context.Context, owner, repo string, twin *gh.Issue, comment string) (posted bool, err error) {
 	found, err := c.IssueCommentsContain(ctx, owner+"/"+repo, twin.GetNumber(), hiveFindingFoldedMarker)
 	if err != nil {
 		c.logger.Warn("CreateIssue: folded-comment lookup on human-filed issue failed, commenting anyway",
@@ -3109,16 +3123,16 @@ func (c *Client) commentOnHumanFiledTwin(ctx context.Context, owner, repo string
 	} else if found {
 		c.logger.Info("CreateIssue: human-filed issue already carries a folded finding, reusing without another comment",
 			slog.String("repo", repo), slog.Int("number", twin.GetNumber()))
-		return nil
+		return false, nil
 	}
 	item := c.WritebackItemForIssue(Issue{Number: twin.GetNumber(), Author: safeGetLogin(twin.GetUser()), Labels: issueLabelNames(twin.Labels), CreatedAt: twin.GetCreatedAt().Time})
 	if d := c.WritebackAllowed(owner+"/"+repo, item, writeback.KindGateComment, comment); !d.Allowed {
-		return fmt.Errorf("%w: %s", writeback.ErrSuppressed, d.Detail)
+		return false, fmt.Errorf("%w: %s", writeback.ErrSuppressed, d.Detail)
 	}
 	if err := c.CreateIssueComment(ctx, owner+"/"+repo, twin.GetNumber(), comment); err != nil { // writeback:gated
-		return fmt.Errorf("CreateIssue: commenting on human-filed issue #%d in %s/%s: %w", twin.GetNumber(), owner, repo, err)
+		return false, fmt.Errorf("CreateIssue: commenting on human-filed issue #%d in %s/%s: %w", twin.GetNumber(), owner, repo, err)
 	}
-	return nil
+	return true, nil
 }
 
 // subjectMatchFindingComment renders a finding folded into a human-filed issue

@@ -44,8 +44,10 @@ func TestVersionCellIsTwoWrappingLines(t *testing.T) {
 	expr := versionCellExpr(t)
 	for _, frag := range []string{
 		`'<div class="version-stack">'`,
-		`'<div class="version-line version-line-id">' + branch + ' ' + shaLine + '</div>'`,
-		`'<div class="version-line version-line-status">' + statusLine + '</div>'`,
+		// The SHA line and the status line carry the version-detail gate
+		// (Full-only) inside their spans; the two-line shape is unchanged.
+		`'<div class="version-line version-line-id">' + branch + ' <span data-experience-control="version-detail" data-ux-tier="advanced">' + shaLine + '</span></div>'`,
+		`'<div class="version-line version-line-status" data-experience-control="version-detail" data-ux-tier="advanced">' + statusLine + '</div>'`,
 		`var statusLine = (upgradeIcon || '') + (autoUpgradeCheck ? ' ' + autoUpgradeCheck : '');`,
 	} {
 		if !strings.Contains(expr, frag) {
@@ -72,8 +74,18 @@ func TestVersionCellOmitsEmptyStatusLine(t *testing.T) {
 // without white-space:normal the inherited nowrap wins.
 func TestVersionColumnIsWidthBoundedAndWraps(t *testing.T) {
 	html := dashboardHTML
-	if !strings.Contains(html, `'<td class="version-cell" style="font-size:0.7rem">' + versionCell + '</td>'`) {
+	// The td carries the class the width bound hangs on, and its inline font
+	// size comes from a typography token: the My Hives token sweep replaced
+	// the old 0.7rem literal, so the token form is pinned rather than the
+	// raw value.
+	if !strings.Contains(html, `'<td class="version-cell" style="font-size:var(--fs-`) {
 		t.Error("the Version <td> lost the version-cell class the width bound is keyed on")
+	}
+	if !strings.Contains(html, `">' + versionCell + '</td>'`) {
+		t.Error("the Version <td> no longer assembles around versionCell")
+	}
+	if strings.Contains(html, `td class="version-cell" style="font-size:0.7rem"`) {
+		t.Error("the Version <td> inline font size regressed to the raw 0.7rem literal; use an --fs-* token")
 	}
 	css := cssRule(t, ".hive-table td.version-cell")
 	for _, want := range []string{"min-width:", "max-width:", "white-space: normal", "overflow-wrap: anywhere"} {

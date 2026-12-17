@@ -1,6 +1,6 @@
 # RFC #23833: More contributor CLI backends (headless-first)
 
-Status: proposal, slice 1 implemented alongside this document (qwen, crush). Maintainer decisions requested below are open; nothing here changes assignment, trust, or tier enforcement beyond the new backends' own entries.
+Status: slices 1 (qwen, crush; #23836) and 2 (droid, codewhale, kiro, grok, hermes; #23841) are merged on v6. Maintainer decision 1 is resolved (host-installed, see Decisions); decisions 2 and 3 stay open. Amp and OpenClaw were re-verified on 2026-12-17 and remain deferred (see Remaining candidates). Nothing here changes assignment, trust, or tier enforcement beyond the new backends' own entries.
 
 Scope: contributor relay backends only. Hub-agent launch paths, model capability tiers (RFC #6825), and provider placement (RFC #5698) are separate documents and are not changed.
 
@@ -12,7 +12,7 @@ Contributors reach Hive through coding-agent CLIs ("backends"). KNOWN_BACKENDS i
 
 Add backends headless-first at the tier the evidence supports, under the acceptance bar in src/docs/backend-support-tiers.md: list parity, declared local posture, flag-honoring proof, honest credential detection, documentation rows, changelog fragment, and for T3 a per-backend refusal gate. Headless-only backends (opencode, kilo, muse precedent) get a HEADLESS_BACKENDS entry only after the one-shot argv is verified against the installed binary, and get no interactive tmux wiring.
 
-## Slice 1: qwen and crush (this change)
+## Slice 1: qwen and crush (#23836, merged)
 
 | Tool | Binary | Install | Headless invocation | Model flag | Unattended flag | Tier |
 |---|---|---|---|---|---|---|
@@ -30,7 +30,7 @@ Evidence gathered against the installed binaries:
 
 Neither binary is added to the contributor image in this slice (agy precedent: headless-capable on host, out of the image, out of K8S_HEADLESS_BACKENDS). Container mode refuses up front in the Justfile; local mode refuses without the per-backend HIVE_QWEN_DANGEROUSLY_RUN_UNCONFINED=1 or HIVE_CRUSH_DANGEROUSLY_RUN_UNCONFINED=1 opt-in.
 
-## Slice 2: droid, codewhale, kiro, grok, hermes
+## Slice 2: droid, codewhale, kiro, grok, hermes (#23841, merged)
 
 Verified against installed binaries in a dev container (parse and auth-gate level; no valid credentials were available for any tool, so no end-to-end task run is claimed for any backend in this slice or slice 1):
 
@@ -45,25 +45,53 @@ Hermes Agent 0.19.0 was verified in the same pass and included: `hermes -z` is t
 
 OpenClaw was verified and deferred: `openclaw agent exec` is a genuine isolated headless turn, but there is no per-run permission flag — unattended posture requires mutating persistent user config via `openclaw exec-policy preset`, which is not a Hive-style per-invocation gated flag. It also needs stdin from /dev/null and slow-startup timeout headroom. Revisit once the per-run `--config-override` policy overlay is verified end to end.
 
-## Phase 2 candidates (verification required before any claim)
+## Remaining candidates
 
-| Tool | Known shape | Missing evidence |
-|---|---|---|
-| Factory Droid | droid exec is non-interactive; -m/--model and --auto low/medium/high exist (verified against @factory/cli 1.33.0 --help) | --skip-permissions-unsafe must never be wired; default autonomy in exec mode and browser-login credential story need capture |
-| Cursor Agent | renamed Grok Build on 2026-11-30; covered by the grok backend above | legacy cursor-agent Node CLI not registered separately |
-| Amp | execute mode reported upstream | verify binary, flags, auth headlessly |
-| Hermes Agent | single-shot mode reported upstream | verify flag name, install, credential probe |
-| OpenClaw | gateway-shaped agent | headless task contract (argv, exit codes) |
-| Kiro CLI | chat non-interactive mode reported | AWS SSO credential story for unattended runs |
-| DeepSeek TUI, Grok Build | mentioned by routers | binary name, headless mode, auth |
+Every phase-2 candidate from the original table is now either registered or deferred with evidence:
+
+| Tool | Outcome |
+|---|---|
+| Factory Droid | registered as `droid` (slice 2) |
+| Cursor Agent | covered by `grok` after the Cursor to Grok Build rename (slice 2) |
+| Hermes Agent | registered as `hermes` (slice 2) |
+| Kiro CLI | registered as `kiro` (slice 2) |
+| DeepSeek TUI | registered as `codewhale`, its new name (slice 2) |
+| Grok Build | registered as `grok` (slice 2) |
+| Amp | deferred, re-verified 2026-12-17 (below) |
+| OpenClaw | deferred, re-verified 2026-12-17 (below) |
+
+### Amp re-verification (2026-12-17)
+
+Checked against `@ampcode/cli` 0.0.1797465653-g86823f. The npm package `@sourcegraph/amp` is now a stub that tells the user to install `@ampcode/cli`, and `@ampcode/cli` downloads a native binary in its postinstall step.
+
+- `-x/--execute` is documented as execute mode: it takes the prompt as an argument or on stdin.
+- The unattended flag `--dangerously-allow-all` is still absent from `--help`. The CLI does parse it: `--dangerously-allow-all=banana` exits 1 with `unknown option`. Unknown flags such as `--totally-bogus` are also rejected with exit 1.
+- Without credentials, `-x` now fails on its own: it tries a login flow, prints `Login failed: The operation timed out.` and exits 1 after about 10 s. The hang recorded in slice 2 no longer happens in this case.
+- With a bogus `AMP_API_KEY`, `-x` still produced nothing after 30 s, when the outer timeout killed it.
+- Tool permissions are now set by rules (`amp permissions`), and a run can be given its own settings with `--settings-file`. That route could become a per-run control. It has not been tested here.
+
+Amp stays deferred. It needs two things before a slice: a documented unattended flag, or a verified `--settings-file` permission-rule posture, and a run with a bad credential that fails within a bounded time.
+
+### OpenClaw re-verification (2026-12-17)
+
+Checked against `openclaw` 2026.12.13 (f3484c0) with a fresh `HOME`.
+
+- `openclaw agent exec` now has `--config-override <json>`. The help text says it overlays a JSON object on the run's config, can be repeated, and does not save changes. This is the per-run overlay that slice 2 was waiting for.
+- The overlay is validated. `--config-override '{"tools":{"exec":{"mode":"banana"}}}'` exits 1 with `Invalid option: expected one of "deny"|"allowlist"|"ask"|"auto"|"full"`. So `{"tools":{"exec":{"mode":"full"}}}` passes the flag-honoring bar as a parsed value.
+- `--config-override` cannot be combined with `--auth-env-only` (exit 1). A hive invocation therefore cannot pin credentials to the environment and set the posture per run at the same time.
+- The effective exec policy is the host approvals policy, stored persistently in `~/.openclaw/state/openclaw.sqlite`, intersected with the requested `tools.exec` policy (`openclaw exec-policy show --json`). A per-run `mode: full` therefore cannot widen a host that an operator set to `cautious`. On a fresh host the defaults are already `mode full`, `ask off`.
+- Without a provider key, a run exits 1 in about 16 s with `No route-compatible authentication source is configured for openai.`
+- With a bogus `OPENAI_API_KEY` and `--timeout 60`, the run was still going after 150 s, when the outer timeout killed it.
+
+OpenClaw stays deferred. A T3 slice could wire `agent exec --config-override '{"tools":{"exec":{"mode":"full"}}}' --model MODEL prompt` with stdin from /dev/null. First, a bad credential must fail within a bounded time, or the relay must enforce its own deadline. The PR must also state that host approvals can narrow the posture, which is safe because it only narrows it, and that ambient stored credentials are used.
 
 ## Out of scope as backends
 
-No headless CLI task shape: Claude Cowork, Roo Code, Continue, Devin, OpenDesign, Cursor desktop. Antigravity IDE and Kiro IDE are reached by 9Router through MITM interception, not by a CLI hive can launch; agy already covers Antigravity CLI. Names with no upstream binary evidence yet (jcode, ForgeCode, Smelt, CodeWhale) need a binary and docs link before discussion.
+No headless CLI task shape: Claude Cowork, Roo Code, Continue, Devin, OpenDesign, Cursor desktop. Antigravity IDE and Kiro IDE are reached by 9Router through MITM interception, not by a CLI hive can launch; agy already covers Antigravity CLI. Names with no upstream binary evidence yet (jcode, ForgeCode, Smelt) need a binary and docs link before discussion. CodeWhale has since been identified as the renamed DeepSeek TUI and is registered (slice 2).
 
 ## Decisions requested
 
-1. Host-installed binary for T3 headless-only backends (agy precedent) versus requiring a pinned, checksummed image install in the same PR.
+1. Resolved by a maintainer on #23833: the new backends stay **host-installed**. They are not added to the contributor image, they remain host CLIs found by the credential probe, and they stay out of K8S_HEADLESS_BACKENDS. A pinned layer would add about 250 MB per backend plus pin maintenance for each release, and container mode does not need these backends today. Checksum discipline stays on the omp and muse layers that ship inside the image. Revisit image installs only if container-mode use of these backends becomes real. Each further backend family lands as its own slice, one PR each, with the evidence that src/docs/backend-support-tiers.md requires.
 2. Qwen sandbox promotion bar: accept T3 until --sandbox rejects invalid values, or wire the container boundary first.
 3. Crush -y: keep T3 refusal-gated until the vendor deny patterns are inspected and tested, or audit them now for a T2 denylist claim.
 
