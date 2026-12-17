@@ -9,6 +9,8 @@ import (
 )
 
 func TestCapabilitiesCommandListsPreserveUnknown(t *testing.T) {
+	t.Setenv("HIVE_CONTRIBUTOR_CONFIG_DIR", t.TempDir())
+	t.Setenv("HIVE_RELAY_STATUS_FILE", "")
 	var out, errOut strings.Builder
 	root := NewRootCommand(strings.NewReader(""), &out, &errOut)
 	root.SetArgs([]string{"capabilities", "-o", "json"})
@@ -21,8 +23,15 @@ func TestCapabilitiesCommandListsPreserveUnknown(t *testing.T) {
 		Schemas        map[string]int `json:"schemas"`
 		Features       []string       `json:"features"`
 	}
+	var raw map[string]any
 	if err := json.Unmarshal([]byte(out.String()), &report); err != nil {
 		t.Fatalf("decode %q: %v", out.String(), err)
+	}
+	if err := json.Unmarshal([]byte(out.String()), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := raw["contributor_protocol_version"]; !ok || value != nil {
+		t.Fatalf("contributor_protocol_version = %v (present = %t), want null without a live relay", value, ok)
 	}
 	if report.Schema != hivectl.CapabilitiesSchema || report.HivectlVersion == "" {
 		t.Fatalf("report header: %+v", report)
