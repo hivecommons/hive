@@ -122,6 +122,13 @@ func (p dashboardAdminMCPProvider) Read(_ context.Context, tool string, args map
 	if adminmcp.DiagTool(tool) {
 		return p.readDiag(tool, args)
 	}
+	if tool == adminmcp.ContributorModelExceptionStateRead || tool == adminmcp.ContributorModelExceptionRunsRead {
+		path, err := adminmcp.ContributorModelExceptionReadPath(tool, args)
+		if err != nil {
+			return nil, err
+		}
+		return p.getVerified(tool, path, p.ownerVerified)
+	}
 	if tool == adminmcp.ToolContributorQueue || tool == adminmcp.ContributorQueueStateRead {
 		// The Operations card's own GET, as the caller: its controls view
 		// (the write previews' state read) answers owner/read-write only.
@@ -409,6 +416,9 @@ func (p dashboardAdminMCPProvider) ExecuteWrite(_ context.Context, req adminmcp.
 	httpReq := httptest.NewRequest(req.Method, req.Path, body)
 	if req.Body != nil {
 		httpReq.Header.Set("Content-Type", "application/json")
+	}
+	if req.IfMatch != "" {
+		httpReq.Header.Set("If-Match", req.IfMatch)
 	}
 	p.adminMCPWriteRequest(httpReq).ServeHTTP(rec, httpReq)
 	status := rec.statusCode()
