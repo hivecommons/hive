@@ -5656,6 +5656,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 	b.cfg.Hub.Enabled, b.cfg.Hub.URL, b.cfg.Hub.ClusterID = hubTgt.enabled, hubTgt.url, hubTgt.clusterID
 	spoke.SetHeartbeatOmit(b.cfg.Hub.HeartbeatOmit)
 	if hubTgt.heartbeatsToHub() {
+		b.startHubTunnel()
 		// Publish the collect-independent identity BEFORE the loop starts, so
 		// this spoke can report liveness even if its very first collects time
 		// out. collect() below reaches api.github.com (owner-token validation,
