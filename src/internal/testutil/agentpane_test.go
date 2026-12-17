@@ -41,3 +41,36 @@ func TestGuardAgentPaneIsolatesTmuxOutsideAPane(t *testing.T) {
 		t.Fatal("TMUX/TMUX_PANE still point at the caller's server")
 	}
 }
+
+func TestVerifyTmuxIsolationCatchesTheCallersServer(t *testing.T) {
+	savedDir, savedCaller, savedSessions := privateTmuxDir, callerTmuxTmpDir, callerTmuxSessions
+	t.Cleanup(func() { privateTmuxDir, callerTmuxTmpDir, callerTmuxSessions = savedDir, savedCaller, savedSessions })
+	callerDir := t.TempDir()
+	t.Setenv("TMUX_TMPDIR", callerDir)
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_PANE", "")
+	IsolateTmux()
+	t.Cleanup(func() { _ = os.RemoveAll(privateTmuxDir) })
+
+	if err := VerifyTmuxIsolation(); err != nil {
+		t.Fatalf("isolated run flagged: %v", err)
+	}
+	private := os.Getenv("TMUX_TMPDIR")
+
+	t.Setenv("TMUX_TMPDIR", callerDir)
+	if err := VerifyTmuxIsolation(); err == nil || !strings.Contains(err.Error(), "caller's server") {
+		t.Errorf("TMUX_TMPDIR pointing at the caller was not caught: %v", err)
+	}
+	t.Setenv("TMUX_TMPDIR", private)
+
+	t.Setenv("TMUX", "/tmp/tmux-1000/default,1,0")
+	if err := VerifyTmuxIsolation(); err == nil || !strings.Contains(err.Error(), "TMUX") {
+		t.Errorf("restored TMUX was not caught: %v", err)
+	}
+	t.Setenv("TMUX", "")
+
+	callerTmuxSessions = map[string]bool{"vanished-session": true}
+	if err := VerifyTmuxIsolation(); err == nil || !strings.Contains(err.Error(), "vanished-session") {
+		t.Errorf("a vanished caller session was not caught: %v", err)
+	}
+}

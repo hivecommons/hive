@@ -1,8 +1,12 @@
 package testutil
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"sort"
+	"strings"
 )
 
 // AllowAgentPaneTestsEnv lets a human or CI run a guarded test binary from a
@@ -44,10 +48,47 @@ func RefuseInAgentPane() {
 	}
 }
 
+var (
+	privateTmuxDir     string
+	callerTmuxTmpDir   string
+	callerTmuxSessions = map[string]bool{}
+)
+
+// tmuxSessionsAt lists session names on the default socket under tmpDir ("" is
+// tmux's own default); a missing tmux binary or server yields no sessions.
+func tmuxSessionsAt(tmpDir string) map[string]bool {
+	cmd := exec.Command("tmux", "list-sessions", "-F", "#{session_name}")
+	env := make([]string, 0, len(os.Environ()))
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "TMUX=") && !strings.HasPrefix(kv, "TMUX_PANE=") && !strings.HasPrefix(kv, "TMUX_TMPDIR=") {
+			env = append(env, kv)
+		}
+	}
+	if tmpDir != "" {
+		env = append(env, "TMUX_TMPDIR="+tmpDir)
+	}
+	cmd.Env = env
+	out, err := cmd.Output()
+	names := map[string]bool{}
+	if err != nil {
+		return names
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line != "" {
+			names[line] = true
+		}
+	}
+	return names
+}
+
 // IsolateTmux points any real tmux call this test binary makes at a private
 // server: TMUX and TMUX_PANE are dropped so nothing attaches to the caller's,
-// and TMUX_TMPDIR moves the default socket into a fresh directory.
+// and TMUX_TMPDIR moves the default socket into a fresh directory. It also
+// records the caller's own sessions so VerifyTmuxIsolation can prove none were
+// touched.
 func IsolateTmux() {
+	callerTmuxTmpDir = os.Getenv("TMUX_TMPDIR")
+	callerTmuxSessions = tmuxSessionsAt(callerTmuxTmpDir)
 	os.Unsetenv("TMUX")
 	os.Unsetenv("TMUX_PANE")
 	dir, err := os.MkdirTemp("", "ht-")
@@ -55,7 +96,52 @@ func IsolateTmux() {
 		fmt.Fprintln(os.Stderr, "cannot create a private TMUX_TMPDIR:", err)
 		os.Exit(2)
 	}
+	privateTmuxDir = dir
 	os.Setenv("TMUX_TMPDIR", dir)
+}
+
+// VerifyTmuxIsolation is the probe: it errors when the tmux server this
+// process would use is not the private one IsolateTmux set up, or when a
+// session that existed on the caller's default socket before the run is gone.
+func VerifyTmuxIsolation() error {
+	if privateTmuxDir == "" {
+		return errors.New("IsolateTmux was never called")
+	}
+	if got := os.Getenv("TMUX_TMPDIR"); got != privateTmuxDir {
+		return fmt.Errorf("TMUX_TMPDIR is %q, not the private %q: tmux calls would reach the caller's server", got, privateTmuxDir)
+	}
+	if os.Getenv("TMUX") != "" || os.Getenv("TMUX_PANE") != "" {
+		return errors.New("TMUX or TMUX_PANE is set again: tmux calls would attach to the caller's server")
+	}
+	if privateTmuxDir == callerTmuxTmpDir {
+		return errors.New("the private tmux dir equals the caller's TMUX_TMPDIR")
+	}
+	now := tmuxSessionsAt(callerTmuxTmpDir)
+	var gone []string
+	for name := range callerTmuxSessions {
+		if !now[name] {
+			gone = append(gone, name)
+		}
+	}
+	if len(gone) > 0 {
+		sort.Strings(gone)
+		return fmt.Errorf("caller tmux sessions vanished during the test run: %s (hivecommons/hive#24860)", strings.Join(gone, ", "))
+	}
+	return nil
+}
+
+// FinishTmuxProbe is for TestMain: pass m.Run()'s code and it returns the code
+// to exit with, 3 when VerifyTmuxIsolation fails, and removes the private dir.
+func FinishTmuxProbe(code int) int {
+	err := VerifyTmuxIsolation()
+	if privateTmuxDir != "" {
+		_ = os.RemoveAll(privateTmuxDir)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tmux isolation probe failed:", err)
+		return 3
+	}
+	return code
 }
 
 // GuardAgentPane is the one call a test binary that can reach tmux or agent
