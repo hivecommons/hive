@@ -1,1 +1,0 @@
-- The Governor’s PRs by model card shows the hive’s pooled baseline in the header and explains each model’s first-pass rate against its repositories’ range on hover and for screen readers ([#24816](https://github.com/hivecommons/hive/issues/24816)).
