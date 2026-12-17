@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.279.1)
+
+### Changed
+
+- The Hives overlay of `hivectl tui --hives` now stops relays through hivectl's own relay control (the code `hivectl relay stop` runs) instead of shelling out to `just contribute-stop`, so the overlay's stop path needs no hive checkout and no `just`. Starting a relay from the overlay still uses `just contribute-hive-instance` until `hivectl relay start` exists. ([#24535](https://github.com/hivecommons/hive/issues/24535))
+
 ## 2026-12-17 (v6.279.0)
 
 ### Added
