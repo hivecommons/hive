@@ -34,7 +34,6 @@ on:
       - 'src/pkg/hub/static/**'
       - 'src/pkg/hub/assets/**'
       - 'src/scripts/dashboard-render-evidence.mjs'
-      - 'src/scripts/dashboard-publish-layout.test.mjs'
       - 'src/scripts/render-evidence-comment.mjs'
       - 'src/scripts/lib/render-evidence*.mjs'
       - 'src/scripts/fixtures/render-evidence/**'
@@ -79,11 +78,6 @@ jobs:
           test -x "$bin"
           "$bin" --version
           echo "CHROME_BIN=$bin" >> "$GITHUB_ENV"
-
-      - name: Check Publish spec dialog layout
-        if: ${{ env.CHROME_BIN != '' }}
-        continue-on-error: true
-        run: node --test src/scripts/dashboard-publish-layout.test.mjs
 
       - name: List changed files
         continue-on-error: true

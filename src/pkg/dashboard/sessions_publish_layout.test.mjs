@@ -1,4 +1,4 @@
-// CHROME_BIN=/path/to/chrome node --test src/scripts/dashboard-publish-layout.test.mjs
+// CHROME_BIN=/path/to/chrome node --test src/pkg/dashboard/sessions_publish_layout.test.mjs
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 
-const html = readFileSync(new URL('../pkg/dashboard/static/index.html', import.meta.url), 'utf8');
+const html = readFileSync(new URL('./static/index.html', import.meta.url), 'utf8');
 function block(start, end) {
   const from = html.indexOf(start);
   const to = html.indexOf(end, from + start.length);
