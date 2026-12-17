@@ -44,7 +44,7 @@ func TestInboxDeleteRoleMatrix(t *testing.T) {
 func TestInboxDeleteSyncedItemTombstonedAndAudited(t *testing.T) {
 	s, deps := apiServer(t)
 	deps.Inbox = newInboxTestService(t, config.InboxConfig{})
-	before := decodeInboxList(t, doGet(s, "/api/inbox").Body.Bytes())
+	before := decodeInboxList(t, doGetInbox(s, "/api/inbox").Body.Bytes())
 	if len(before.Items) != 1 || before.Items[0].FactPath == "" {
 		t.Fatalf("fixture = %+v", before.Items)
 	}
@@ -62,7 +62,7 @@ func TestInboxDeleteSyncedItemTombstonedAndAudited(t *testing.T) {
 	if _, err := os.Stat(before.Items[0].FactPath); err != nil {
 		t.Fatalf("a synced source's Knowledge fact must stay: %v", err)
 	}
-	if after := decodeInboxList(t, doGet(s, "/api/inbox").Body.Bytes()); len(after.Items) != 0 {
+	if after := decodeInboxList(t, doGetInbox(s, "/api/inbox").Body.Bytes()); len(after.Items) != 0 {
 		t.Fatalf("deleted item is listed again: %+v", after.Items)
 	}
 	if s.audit != nil {

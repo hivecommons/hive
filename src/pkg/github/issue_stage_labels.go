@@ -1298,7 +1298,9 @@ func (c *Client) noteArchivedLabelRefusal(key string, err error) {
 // write to an archived, read-only repository and reports whether it was one
 // (hivecommons/hive#14177, #14213).
 func (c *Client) noteArchivedWrite(key string, err error) bool {
-	if githubStatusError(err, http.StatusForbidden) && strings.Contains(strings.ToLower(err.Error()), "archived") {
+	var refusal *gh.ErrorResponse
+	if errors.As(err, &refusal) && refusal.Response != nil && refusal.Response.StatusCode == http.StatusForbidden &&
+		strings.Contains(strings.ToLower(refusal.Message), "repository was archived") {
 		c.stageArchived.mark(key)
 		return true
 	}

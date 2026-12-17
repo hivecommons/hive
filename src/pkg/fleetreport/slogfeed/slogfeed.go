@@ -158,8 +158,20 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+prMergeabilityFetchTimeoutKey, r.Message, diagnostics(r, h.attrs))
 		return
 	}
+	if advisoryLookupTimeout(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+advisoryLookupTimeoutKey, r.Message, diagnostics(r, h.attrs))
+		return
+	}
+	if prBatchGraphQLTransportDrop(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+prBatchGraphQLTransportDropKey, r.Message, diagnostics(r, h.attrs))
+		return
+	}
 	if sentinelListingTransportDrop(r) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"sentinel listing transport drop", r.Message, diagnostics(r, h.attrs))
+		return
+	}
+	if prBatchGraphQLTransportDrop(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"pr batch graphql transport drop", r.Message, diagnostics(r, h.attrs))
 		return
 	}
 	if openPRGuardTransportDrop(r) {
@@ -905,6 +917,64 @@ func prMergeabilityFetchTimeout(r slog.Record) bool {
 	return isTimeoutText(err)
 }
 
+const advisoryLookupTimeoutKey = "advisory lookup timeout"
+
+// advisoryLookupTimeout reports whether r is the advisory digest's per-ref
+// GitHub read (a cited issue's state, or a cited path's existence at the
+// pinned commit) failing because the request timed out. The digest treats
+// the read as inconclusive (the finding stays open, the path counts as
+// existing) and re-reads it next cycle, so the stall is a transient fetch
+// failure, not an unclassified runtime error (hivecommons/hive#24560). HTTP
+// status failures stay unclassified.
+func advisoryLookupTimeout(r slog.Record) bool {
+	switch strings.TrimSpace(r.Message) {
+	case "advisory: issue state lookup failed", "advisory: path existence check failed":
+	default:
+		return false
+	}
+	err := ""
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "error" {
+			err = a.Value.String()
+			return false
+		}
+		return true
+	})
+	return isTimeoutText(err)
+}
+
+const prBatchGraphQLTransportDropKey = "pr batch graphql transport drop"
+
+// prBatchGraphQLTransportDrop reports whether r is the GitHub client's open-PR
+// GraphQL batch prefetch failing because the connection to GitHub dropped
+// mid-response (unexpected EOF, EOF, connection reset) or the request timed
+// out. The client already falls back to per-PR REST enrichment and batches
+// again on its next pass, so the blip is a transient GitHub fetch, not an
+// unclassified runtime error (hivecommons/hive#24652). HTTP status and
+// GraphQL errors stay unclassified.
+func prBatchGraphQLTransportDrop(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != "github GraphQL PR batch failed; falling back to REST enrichment" {
+		return false
+	}
+	err := ""
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "error" {
+			err = strings.TrimSpace(a.Value.String())
+			return false
+		}
+		return true
+	})
+	if isTimeoutText(err) {
+		return true
+	}
+	for _, tail := range []string{"unexpected EOF", "EOF", "connection reset by peer"} {
+		if err == tail || strings.HasSuffix(err, ": "+tail) {
+			return true
+		}
+	}
+	return false
+}
+
 // automergeMergeGuardSkip reports whether r is an automerge sweep lane
 // (queued, self-authored, trusted-author or contributor) declining to refresh
 // a PR's base while a merge to that destination is already in flight (reason
@@ -1040,6 +1110,34 @@ func sentinelListingTransportDrop(r slog.Record) bool {
 			match = strings.Contains(d, "listing open PRs for supersession sweep in ") &&
 				strings.Contains(d, `"https://api.github.com/repos/`) &&
 				(strings.HasSuffix(d, ": unexpected EOF") || strings.HasSuffix(d, ": EOF") || strings.HasSuffix(d, ": connection reset by peer"))
+			return false
+		}
+		return true
+	})
+	return match
+}
+
+// prBatchGraphQLMessage is the GitHub client's WARN when one repo's GraphQL
+// open-PR batch fails (src/pkg/github/pr_batch_graphql.go).
+const prBatchGraphQLMessage = "github GraphQL PR batch failed; falling back to REST enrichment"
+
+// prBatchGraphQLTransportDrop reports whether r is the GraphQL PR batch
+// failing because the connection to GitHub dropped mid-response (unexpected
+// EOF, EOF, connection reset). The client already falls back to per-PR REST
+// enrichment and batches again next pass, so the blip is a transient GitHub
+// fetch, not an unclassified runtime error (hivecommons/hive#24649). GraphQL
+// error payloads, HTTP statuses and decode failures stay reportable.
+func prBatchGraphQLTransportDrop(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != prBatchGraphQLMessage {
+		return false
+	}
+	match := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "error" {
+			e := strings.TrimSpace(a.Value.String())
+			match = e == "unexpected EOF" || e == "EOF" ||
+				strings.HasSuffix(e, ": unexpected EOF") || strings.HasSuffix(e, ": EOF") ||
+				strings.HasSuffix(e, ": connection reset by peer")
 			return false
 		}
 		return true

@@ -1,1 +1,0 @@
-- The task workflow run page now draws the step graph with status, shows each step's structured result, progress, failure details and prompt template, marks reused and always-run steps, and has a Resume button (and a link to the run it resumed) wired to the resume route ([#24454](https://github.com/hivecommons/hive/issues/24454)).

@@ -369,10 +369,14 @@ func plaudAuthError(err error) error {
 
 // Attrs returned by the MCP server for one recording.
 type plaudFile struct {
-	ID         string
-	Name       string
-	CreatedAt  time.Time
-	StartAt    time.Time
+	ID        string
+	Name      string
+	CreatedAt time.Time
+	StartAt   time.Time
+	// ModifiedAt is the file's last change time, when the MCP reports one;
+	// it is the last resort for sorting a recording whose start and created
+	// times are both absent (a just-recorded note).
+	ModifiedAt time.Time
 	DurationMS int64
 	Serial     string
 }
@@ -452,11 +456,12 @@ func decodePlaudFiles(text string) ([]plaudFile, error) {
 			continue
 		}
 		f := plaudFile{
-			ID:        plaudString(m, "id", "file_id"),
-			Name:      plaudString(m, "name", "title", "filename"),
-			Serial:    plaudString(m, "serial_number"),
-			CreatedAt: plaudTime(m, "created_at", "create_time"),
-			StartAt:   plaudTime(m, "start_at", "start_time"),
+			ID:         plaudString(m, "id", "file_id"),
+			Name:       plaudString(m, "name", "title", "filename"),
+			Serial:     plaudString(m, "serial_number"),
+			CreatedAt:  plaudTime(m, "created_at", "create_time"),
+			StartAt:    plaudTime(m, "start_at", "start_time"),
+			ModifiedAt: plaudTime(m, "modified_at", "update_time", "updated_at", "mtime"),
 		}
 		if d, ok := m["duration"].(float64); ok {
 			f.DurationMS = int64(d)

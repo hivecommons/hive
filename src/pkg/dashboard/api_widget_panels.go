@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
@@ -73,8 +74,27 @@ type widgetActivityRun struct {
 }
 
 // widgetActivityResponse is the activity panel: recent runs, the PRs and
-// issues the hive opened, and the merges it landed, over the window, with a
-// compact per-bucket merge sparkline.
+// issues the hive opened, and every merge observed in the watched repos, over
+// the window, with a compact per-bucket merge sparkline.
+//
+// What each count measures (all over the same trailing WindowHours window,
+// UTC, half-open [Since, now); the sources are the audit actions named):
+//   - Merged: pr_merged entries, one per PR (terminal picks dedupe a merge
+//     the hive made and then observed): every merge the hive performed
+//     (sweep/queue/relay/forge/dashboard) plus every merge the PR poller
+//     observed in a watched repo, whoever merged it (hive, human or other
+//     automation). A PR opened before the window, by anyone, still counts
+//     when it merges inside the window, so Merged can legitimately exceed
+//     PRsOpened by an order of magnitude: they measure different populations
+//     (any-author terminal events vs hive-filed creations).
+//   - PRsOpened: agent_pr_created entries only: PRs the hive's agents opened.
+//   - IssuesCreated: agent_issue_created + hive_issue_created entries only:
+//     issues the hive filed.
+//   - Closed: pr_closed entries: PRs closed without merging (hive-closed or
+//     observed); a merged PR is never also counted here.
+//
+// The sparkline is the per-bucket Merged count (BucketSeconds per bucket)
+// over the same window, with the still-filling trailing bucket trimmed.
 type widgetActivityResponse struct {
 	Available     bool   `json:"available"`
 	WindowHours   int    `json:"windowHours"`
@@ -88,8 +108,16 @@ type widgetActivityResponse struct {
 	// SparklinePartialOmitted is true when the trailing, still-filling bucket
 	// was dropped: a per-interval series drawn with a partial sample reads as
 	// a false collapse to zero at the right edge.
-	SparklinePartialOmitted bool                `json:"sparklinePartialOmitted"`
-	RecentRuns              []widgetActivityRun `json:"recentRuns"`
+	SparklinePartialOmitted bool `json:"sparklinePartialOmitted"`
+	// RunsKnown reports whether the run-history source could project runs at
+	// all. False means the status snapshot carries no RunHistory block, which
+	// RunHistory's own contract says must render "runs unknown", never zero:
+	// an empty RecentRuns is then a missing source, not missing activity.
+	// True with an empty RecentRuns means the history exists and genuinely
+	// has no finished runs. RecentRuns itself is NOT window-filtered: it is
+	// the most recent finished runs whenever they completed.
+	RunsKnown  bool                `json:"runsKnown"`
+	RecentRuns []widgetActivityRun `json:"recentRuns"`
 }
 
 func (s *Server) handleWidgetActivity(w http.ResponseWriter, r *http.Request) {
@@ -126,6 +154,9 @@ func (s *Server) handleWidgetActivity(w http.ResponseWriter, r *http.Request) {
 	resp.IssuesCreated = widgetIssueCreatedCount(prThroughputEntries(audit), now, hours)
 
 	if status != nil && status.RunHistory != nil {
+		// The run history could be projected: an empty Recent below is a real
+		// "no finished runs", never a missing source rendered as none.
+		resp.RunsKnown = true
 		for i := len(status.RunHistory.Recent) - 1; i >= 0 && len(resp.RecentRuns) < widgetActivityRecentRuns; i-- {
 			run := status.RunHistory.Recent[i]
 			resp.RecentRuns = append(resp.RecentRuns, widgetActivityRun{
@@ -581,6 +612,16 @@ type widgetActivityDetailItem struct {
 	// the dashboard, where the action executes under the operator's session.
 	// Empty when the row offers none (a merged row, or a row nobody parked).
 	Decisions []widgetActivityDetailDecision `json:"decisions,omitempty"`
+	// ClaimantKind is who holds the row's live claim, in the tracker's author
+	// kinds (hive / clanker / human) — the same claim record the Activity
+	// Monitor's chevron suffix renders (stage_tracker_claimant.go), never
+	// inferred from lane or age. ClaimantName is the compact holder identity
+	// (the agent lane, the login, or the foreign hive) and ClaimantAgeSeconds
+	// how long they have held the row. All three are omitempty, so an unheld
+	// row's payload is unchanged and the widget draws no indicator.
+	ClaimantKind       string `json:"claimantKind,omitempty"`
+	ClaimantName       string `json:"claimantName,omitempty"`
+	ClaimantAgeSeconds int64  `json:"claimantAgeSeconds,omitempty"`
 }
 
 // widgetActivityDetailDecision is one decision affordance on a widget row. It
@@ -1005,6 +1046,22 @@ func widgetActivityDetailRows(tr *StageTrackerResponse, now time.Time) []widgetA
 		if since != nil && now.After(*since) {
 			out.AgeSeconds = int64(now.Sub(*since) / time.Second)
 		}
+		// The row's holder rides along the same way the decision does: the
+		// issue's own live claim first, else the paired PR whose work the row
+		// is showing. The claimant comes from the tracker's claim record, so
+		// precedence matches the dashboard's (worker ledger, then the claim
+		// marker, then an assignee, then the busy agent — resolved inside
+		// stageTrackerIssueClaimant / stageTrackerPRClaimant before the
+		// payload is built); an expired claim carries nothing.
+		claimant := it.Claimant
+		if claimant == nil {
+			claimant = lead.Claimant
+		}
+		if kind, name, age := widgetActivityDetailClaimant(claimant, now); kind != "" || name != "" {
+			out.ClaimantKind = kind
+			out.ClaimantName = name
+			out.ClaimantAgeSeconds = age
+		}
 		if why != nil {
 			out.NeedsHumanReason = why.Reason
 		}
@@ -1020,6 +1077,55 @@ func widgetActivityDetailRows(tr *StageTrackerResponse, now time.Time) []widgetA
 		return b.Lane - a.Lane
 	})
 	return items
+}
+
+// widgetActivityDetailClaimantKind maps the claimant record's kind onto the
+// tracker's author kinds the widget renders (hive / clanker / human), so the
+// row payload speaks the same vocabulary as claimant_kind on the tracker item.
+// "" when the record carries a kind the widget does not name; the widget then
+// falls back to its default holder treatment, never to a wrong name.
+func widgetActivityDetailClaimantKind(kind string) string {
+	switch kind {
+	case claimantKindHiveAgent:
+		return authorKindHive
+	case claimantKindClanker:
+		return authorKindClanker
+	case claimantKindPerson:
+		return authorKindHuman
+	}
+	return ""
+}
+
+// widgetActivityDetailClaimant carries the row's live claim: the holder's
+// kind (hive / clanker / human), compact name and claim age. The claim record
+// is the one the Activity Monitor renders (stageTrackerIssueClaimant /
+// stageTrackerPRClaimant, fed by stageTrackerLiveIssueClaim), so the widget
+// and the dashboard agree on who holds a row by construction — the widget
+// never infers a holder from lane or age. An expired claim is not "working":
+// a claim past its expiry (or a record that names neither a kind nor a
+// holder) carries nothing, and the row draws no indicator rather than one
+// the server would not consider live.
+func widgetActivityDetailClaimant(c *StageTrackerClaimant, now time.Time) (kind, name string, age int64) {
+	if c == nil {
+		return "", "", 0
+	}
+	if c.ExpiresAt != nil && !now.Before(*c.ExpiresAt) {
+		return "", "", 0
+	}
+	kind = widgetActivityDetailClaimantKind(c.Kind)
+	for _, n := range []string{c.Agent, c.Login, c.Hive} {
+		if n = strings.TrimSpace(n); n != "" {
+			name = n
+			break
+		}
+	}
+	if kind == "" && name == "" {
+		return "", "", 0
+	}
+	if c.Since != nil && now.After(*c.Since) {
+		age = int64(now.Sub(*c.Since) / time.Second)
+	}
+	return kind, name, age
 }
 
 // widgetActivityDetailTitle trims a title to widgetActivityDetailTitleMax on a
