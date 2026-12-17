@@ -570,6 +570,14 @@ jobs:
       - name: Changelog fragment compiler properties (#5675)
         run: bash scripts/test-compile-changelog.sh
 
+      # #24596: changelog-fragment-guard.yml's autofix creates exactly the file
+      # the guard names from the PR title and branch, so pin the naming (title,
+      # then branch, then `changed`), the slug sanitising that keeps a hostile
+      # branch inside changelog.d/, and that only a missing fragment produces a
+      # suggestion.
+      - name: Changelog fragment guard names the fragment (#24596)
+        run: bash scripts/test-check-changelog-fragment.sh
+
       # #5934: a hand-rescued v4.8.0 tag had no GitHub Release, and v4.9.0's
       # dated changelog heading was empty while generated release notes still
       # listed shipped PRs. The tagged release workflow now uses the tagged

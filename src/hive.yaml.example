@@ -1036,6 +1036,11 @@ governor:
 # the decomposing architect only has a cadence at L5+.
 # planning:
 #   plan_from_label: false
+#   # Route approved plan children into worker stores so their own `bd ready`
+#   # can claim them (the plan-child governor sweep). ON at ACMM L5+; setting
+#   # this to false is the durable kill switch (HIVE_PLAN_CHILD_ROUTING=off is
+#   # the no-config-write emergency lever).
+#   child_routing: true
 
 # Optional formal-verification capability for the quality lane. OFF by default
 # and effective only at ACMM L5/L6. When enabled, quality may author
@@ -1857,17 +1862,22 @@ nous:
 
 # Sandbox Job GitHub read relay (docs/sandbox-isolation.md): lets sandbox Jobs
 # make authenticated, read-only GitHub reads without ever holding a credential.
-# Default off. There is NO default bind: with enabled: true, listen_addr is
-# required, and endpoint must be https:// (hive serves TLS with a certificate
-# from its proxy CA for the endpoint host). Hive-wide only; a per-agent job
-# block cannot enable or repoint it. Pair it with a NetworkPolicy.
+# On by default where configured (#24715): setting listen_addr and endpoint
+# enrolls every Job; enabled: false is the explicit opt-out. There is NO
+# default bind, so a hive with no listen_addr runs without a relay (Jobs are
+# told so in their prompt). endpoint must be https:// (hive serves TLS with a
+# certificate from its proxy CA for the endpoint host). Hive-wide only; a
+# per-agent job block cannot enable, opt out of or repoint it. Pair it with a
+# NetworkPolicy. Reads are cached and revalidated with ETags, and each Job has
+# a request budget so the shared REST limit is not burned.
 # agent_sandbox:
 #   job:
 #     github_read_proxy:
-#       enabled: false
-#       listen_addr: ":8443"                       # required when enabled; no default
-#       endpoint: https://hive.hive-system.svc:8443  # how Job pods reach hive; required when enabled
+#       # enabled: false                           # opt out; omit to enroll every Job
+#       listen_addr: ":8443"                       # no default; setting it (with endpoint) turns the relay on
+#       endpoint: https://hive.hive-system.svc:8443  # how Job pods reach hive; https only
 #       no_proxy: []                               # optional extra hosts Jobs reach directly
+#       requests_per_hour: 600                     # per-Job api.github.com budget; 0 = 600, negative = no cap
 
 # Sandbox Job inference listener (docs/sandbox-isolation.md, #19619): lets
 # Job kicks on a model gateway backend reach hive's inference translator with

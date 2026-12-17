@@ -72,6 +72,37 @@ const (
 	// from the planner's "[verify:<check>]" annotation. A guard that compares
 	// an output against itself does not qualify (hivecommons/hive#21369).
 	MetaVerify = "verify"
+
+	// MetaPlanRoute on a ROUTED copy of a child marks it as a plan child
+	// released under the plan gate without a local epic. Its value
+	// is PlanStatusApproved; beads.Store.Ready honors it (see its planGated).
+	// Only the plan-child governor sweep writes it, and only for children of
+	// an approved epic (hivecommons/hive#24362).
+	MetaPlanRoute = "plan_route"
+	// MetaOriginBead on a routed copy holds the ID of the origin child in the
+	// source store. It is the stable link ListPlans uses to count the plan
+	// across stores without double-counting (hivecommons/hive#24362).
+	MetaOriginBead = "origin_bead"
+	// MetaOriginStore on a routed copy names the agent whose store holds the
+	// epic and origin child. Revocation uses it to re-check the origin plan.
+	MetaOriginStore = "origin_store"
+	// MetaPlanRoutedAt is the RFC3339 time the copy was created.
+	MetaPlanRoutedAt = "plan_routed_at"
+	// MetaPlanRouteRevoked is set on a copy whose origin plan stopped being
+	// approved. The copy's plan_route is cleared (re-gating it) and this keeps
+	// the revocation observable.
+	MetaPlanRouteRevoked = "plan_route_revoked"
+	// MetaRoutedTo on the ORIGIN child names the agent the child was routed to.
+	// Its presence is the idempotence marker: the sweep never routes the same
+	// origin child twice.
+	MetaRoutedTo = "plan_routed_to"
+	// MetaRoutedBead on the ORIGIN child holds the routed copy's bead ID.
+	MetaRoutedBead = "plan_routed_bead"
+	// MetaRoutedAt is the RFC3339 time the origin child was routed. Its key
+	// deliberately differs from MetaPlanRoutedAt (the copy-side timestamp):
+	// both land in bead metadata, and sharing one key would blur which side
+	// a "plan_routed_at" value came from.
+	MetaRoutedAt = "plan_routed_to_at"
 )
 
 const (

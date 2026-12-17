@@ -11,6 +11,40 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.253.0)
+
+### Added
+
+- `hivectl contribute github-sign-in --stdin` stores a GitHub sign-in made by another client (such as a desktop app) after checking it with GitHub, and `hivectl contribute github-sign-out` removes it. While one is stored, `hivectl hives add`, `hives reissue`, `contribute login` and `just contribute-hive` use it instead of the `gh` CLI, so a contributor machine no longer needs `gh` installed ([#24539](https://github.com/hivecommons/hive/issues/24539)).
+- The hub's hive listing, `GET /api/hives`, can now say what each hive works on and whether it has anything to do ([#24543](https://github.com/hivecommons/hive/issues/24543)). Each entry gains an optional `description` (the owner's plain-text summary, at most 200 characters, no markup or links) and `open_work` (`count` of work the hive would offer a contributor, plus `as_of`). A hive sends `description` on `POST /api/hives/register` or a heartbeat, and its heartbeat's `actionable_items` sets `open_work`; the listing drops a figure older than an hour. Owners set the text with the new `project.description` key, which the hive also serves on `GET /api/contribute/status`; config load refuses one that is too long or carries markup or a link. `hivectl`'s hub discovery passes both fields through.
+- `hivectl capabilities -o json` now reports `contributor_protocol_version`, read from the live local relay and `null` when it is unknown, matching `hivectl version` ([#24613](https://github.com/hivecommons/hive/issues/24613)).
+- Admin MCP can preview the impact of model effectiveness settings on 7-day, 30-day, and all-time verdicts and save the selected settings after confirmation ([#24700](https://github.com/hivecommons/hive/issues/24700)).
+
+### Changed
+
+- A failing `changelog-fragment-guard` now names the exact `changelog.d/` file to create (category from the PR title or branch, the PR number and a branch slug), suggests the `git mv` for a near-miss prefix such as `fix-`, and spells out the `no-changelog` label that exempts a non-user-visible change; `AGENTS.md` states the fragment rule where agents read it ([#24596](https://github.com/hivecommons/hive/issues/24596)).
+- Governor’s PRs by model summary leads with First pass against each model’s repo baseline, fades rates and times below the minimum sample, and gives Merge rate and Time to merge less visual emphasis ([#24706](https://github.com/hivecommons/hive/issues/24706)).
+
+### Fixed
+
+- The Opportunistic Work panel and API omit issues on contributor queue hold ([#24533](https://github.com/hivecommons/hive/issues/24533)).
+- A busy contributor relay can now send a fix-only ready without the hub releasing the task it holds, so queued rework reaches it before the task ends ([#24549](https://github.com/hivecommons/hive/issues/24549)).
+- A claude agent whose caveman plugin is not registered now gets it back: the launch's repair installs the plugin at Claude Code's local scope for the agent's workdir, instead of a user-scope install that could never write the hive-owned shared `settings.json`, so `caveman_plugin_missing` no longer stays raised with a forced reinstall at every launch ([#24554](https://github.com/hivecommons/hive/issues/24554)).
+- A contributor PR that only partly covered an issue (`Refs #N`) kept the issue out of every relay for the full week-long completion cooldown after it merged, even though the hive had moved the issue back to actionable and labelled it `hive/partially-addressed` ([#24716](https://github.com/hivecommons/hive/issues/24716)). The cooldown now ends when that partial PR merges, so the remainder is offered again; a completion recorded after the merge keeps its own cooldown.
+- Superseding copies of adopted pull requests now carry `Refs` issue links followed by notes such as `(partial: …)`, so the issue can track the copy without closing when it merges. ([#24717](https://github.com/hivecommons/hive/issues/24717))
+
+## 2026-12-17 (v6.252.1)
+
+### Changed
+
+- Extended the LKE/OKE CI runner split to the other heavy workflows: `v2-ci.yml`, `docker.yml`, `go-security-analysis.yml` and `coverage-hourly.yml` now pick a pool per run from `vars.HIVE_RUNNER_OKE_SHARE` like `v2-tests.yml`. Fork PRs stay on `ubuntu-latest`, the arm64 lane keeps its labels, and nothing changes while the share is 0 or `HIVE_RUNNER_LABELS_OKE` is unset.
+
+### Fixed
+
+- Issue rows with a linked PR at review-approved (stage 60) or ready-for-human-merge (stage 90) that is green and approved now offer the next step (Merge now, Queue merge, Let hive decide) instead of being silently empty. Neighboring states (needs-rebase, waiting on checks, PR merged/closed) also offer truthful actions. Refs #24395
+- fix(dashboard): offer next step for issue with linked PR at review-approved (#24515)
+- Contributor model exceptions and the `contribute.admission` preview now match a relay's bare model name (after the last `/`) as well as its full provider-prefixed name, like the hive-wide model filter, so prefixed relays are no longer refused or misreported as rejected.
+
 ## 2026-12-17 (v6.252.0)
 
 ### Added
