@@ -246,6 +246,18 @@ func (p dashboardAdminMCPProvider) Read(_ context.Context, tool string, args map
 		}
 		return p.get(tool, path)
 	}
+	if tool == adminmcp.ToolClaimsList {
+		// One issue's claim with owner, repo and number; the list without.
+		path, err := adminmcp.ClaimsListReadPath(args)
+		if err != nil {
+			return nil, err
+		}
+		data, err := p.get(tool, path)
+		if err != nil {
+			return nil, err
+		}
+		return adminmcp.CapResult(data, adminmcp.LimitFromArgs(args)), nil
+	}
 	if tool == adminmcp.ToolSkinsList {
 		// The public catalogue, as the caller: built-in and installed skins
 		// with the default look and the viewer-choice policy.

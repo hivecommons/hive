@@ -15,6 +15,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/convergence/mutation"
 	"github.com/hivecommons/hive/pkg/dashboard"
+	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/issueclaim"
 	"github.com/hivecommons/hive/pkg/scheduler"
@@ -242,6 +243,24 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		// agent's own dispatch and its PR-backed start both refuse an
 		// issue that agent filed for outside help.
 		prev, held := ledger.Lookup(req.Repo, req.Issue)
+		if held {
+			// A hive owner's `/unclaim` comment releases the claim whoever
+			// holds it, as an owner override with the commenter as the actor
+			// (hivecommons/hive#24823). The holder's own renewal and the
+			// release tick's recheck are refused with that reason; another
+			// claimant goes on as if the issue were free. A lookup failure
+			// keeps the claim.
+			if owner, oerr := gh.IssueOwnerUnclaimedSince(ctx, req.Repo, req.Issue, prev.ClaimedAt, hiveOwnerCheck(cfg)); oerr == nil && owner != "" && !strings.EqualFold(owner, prev.Holder) {
+				reason := claims.OwnerUnclaimReason(owner)
+				if ledger.ForceReleaseClaim(prev, reason) {
+					slog.Info("[claims] owner /unclaim comment released the claim", "repo", req.Repo, "issue", req.Issue, "holder", prev.Holder, "kind", prev.Kind, "by", owner)
+				}
+				if strings.EqualFold(req.Holder, prev.Holder) && req.Kind == prev.Kind {
+					return reason, nil
+				}
+				prev, held = ledger.Lookup(req.Repo, req.Issue)
+			}
+		}
 		if held && req.Kind == claims.KindAgent && prev.Kind == claims.KindHuman && !strings.EqualFold(prev.Holder, req.Holder) {
 			// The person withdrew their claim with `/unclaim` after the
 			// ledger recorded it: release it now rather than refusing
@@ -327,6 +346,29 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		}
 		return human.Reason, nil
 	})
+}
+
+// hiveOwnerCheck reports whether a GitHub login is one of this hive's owners
+// (dashboard.authorized_users entries with the owner role), read from the
+// live config on every call so an edit applies without a restart. nil when
+// the hive names no owner, so no comments are read for an owner `/unclaim`.
+func hiveOwnerCheck(cfg *config.Config) func(string) bool {
+	if cfg == nil {
+		return nil
+	}
+	owners := fleetreport.NormalizeLogins(cfg.Dashboard.OwnerLogins())
+	if len(owners) == 0 {
+		return nil
+	}
+	return func(login string) bool {
+		login = fleetreport.NormalizeLogin(login)
+		for _, o := range owners {
+			if login != "" && o == login {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // recordForgeHumanClaim registers a person's forge claim signal the claim gate

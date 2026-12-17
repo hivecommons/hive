@@ -84,6 +84,7 @@ func (s *Server) InstallClaimHooks(base claims.Hooks) {
 			prevReleased(c, reason)
 		}
 		s.contributorReleasedForHumanClaim(c, reason)
+		s.auditOwnerUnclaim(c, reason)
 	}
 	base.OnTakenOver = func(now, previous claims.Claim) {
 		s.contributeHub.noteContributorClaimReleased(previous)
@@ -95,6 +96,18 @@ func (s *Server) InstallClaimHooks(base claims.Hooks) {
 		s.preemptDisplacedHolder(now, previous)
 	}
 	l.SetHooks(base)
+}
+
+// auditOwnerUnclaim records a hive owner's `/unclaim` comment releasing a
+// claim someone else held (hivecommons/hive#24823) as the same claim_release
+// audit row a dashboard or admin MCP release writes, with the owner as the
+// actor. Those releases audit in handleClaimRelease; this one has no request.
+func (s *Server) auditOwnerUnclaim(c claims.Claim, reason string) {
+	owner, ok := claims.ParseOwnerUnclaimReason(reason)
+	if !ok {
+		return
+	}
+	s.AuditLog(owner, "claim_release", claimReleaseAuditDetail(c, reason), "")
 }
 
 // preemptDisplacedHolder is the "stop work and move on" signal for a relay
@@ -739,9 +752,19 @@ func (s *Server) handleClaimRelease(w http.ResponseWriter, r *http.Request) {
 		reason = "released by " + holder
 	}
 	c, ok, rerr := l.Release(repo, number, holder, claims.KindHuman, reason)
-	if !ok && rerr != nil && owner && body.Force {
-		c, ok = l.ForceRelease(repo, number, reason+" (owner override)")
+	override := false
+	if !ok && rerr != nil && body.Force {
+		if !owner {
+			// Releasing another person's claim is an owner override
+			// (hivecommons/hive#24823): refuse it plainly rather than with
+			// the same-rank conflict a holder's own release would get.
+			writeClaimsJSON(w, http.StatusForbidden, map[string]any{"released": false, "claim": c, "error": claimOwnerOnlyRelease})
+			return
+		}
+		reason = claims.OwnerOverrideReason(reason)
+		c, ok = l.ForceRelease(repo, number, reason)
 		rerr = nil
+		override = ok
 	}
 	switch {
 	case rerr != nil:
@@ -749,10 +772,21 @@ func (s *Server) handleClaimRelease(w http.ResponseWriter, r *http.Request) {
 	case !ok:
 		writeClaimsJSON(w, http.StatusOK, map[string]any{"released": false})
 	default:
-		s.AuditLog(holder, "claim_release", c.Key()+" from "+c.Holder, "")
+		s.AuditLog(holder, "claim_release", claimReleaseAuditDetail(c, reason), "")
 		s.fireClaimHook(r, hooks.TransitionIssueReleased, c, holder)
-		writeClaimsJSON(w, http.StatusOK, map[string]any{"released": true, "claim": c})
+		writeClaimsJSON(w, http.StatusOK, map[string]any{"released": true, "claim": c, "owner_override": override, "reason": reason})
 	}
+}
+
+// claimOwnerOnlyRelease is the refusal a non-owner gets for a forced release
+// of a claim someone else holds.
+const claimOwnerOnlyRelease = "only a hive owner can release a claim another person holds"
+
+// claimReleaseAuditDetail is the claim_release audit row: the issue, the
+// previous holder and kind, and the reason, so an owner override can be
+// traced to who was released and why (hivecommons/hive#24823).
+func claimReleaseAuditDetail(c claims.Claim, reason string) string {
+	return fmt.Sprintf("%s from %s (%s): %s", c.Key(), c.Holder, c.Kind, reason)
 }
 
 func (s *Server) fireClaimHook(r *http.Request, transition hooks.Transition, c claims.Claim, actor string) {

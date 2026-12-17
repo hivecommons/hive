@@ -146,7 +146,7 @@ func LedgerNotifiesHuman(previous string, c Claim) bool {
 // holder gets. It carries no claim marker: the ledger is the record, this
 // is only the email.
 func LedgerNoticeComment(c Claim) string {
-	return fmt.Sprintf("%s you now hold this issue (%s%s); the claim ledger comment above tracks it. Reply `/unclaim` to release.", mention(c), c.Kind, hiveSuffix(c))
+	return fmt.Sprintf("%s you now hold this issue (%s%s); the claim ledger comment above tracks it. Reply `/unclaim` to release it; a hive owner can also release it.", mention(c), c.Kind, hiveSuffix(c))
 }
 
 // LedgerDisplacedNotice is the notifying comment a displaced human holder

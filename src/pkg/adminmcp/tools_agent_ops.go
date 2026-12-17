@@ -31,6 +31,7 @@ func DefaultWriteOps() []WriteOp {
 	ops := append(agentOps, repoOpsWriteOps()...)
 	ops = append(ops, fleetWriteOps()...)
 	ops = append(ops, stageTrackerWriteOps()...)
+	ops = append(ops, claimReleaseWriteOps()...)
 	ops = append(ops, githubCapWriteOps()...)
 	ops = append(ops, githubSettingsWriteOps()...)
 	ops = append(ops, configSurfaceWriteOps()...)
