@@ -49,6 +49,12 @@ func newExternalVerdictTestClient(t *testing.T, pr ReviewedPR) *externalVerdictT
 		if login == "granted" && strings.EqualFold(repo, "o/r") {
 			return true, ""
 		}
+		// Mirror config.ExternalVerdictsConfig.Allowed: a granted login
+		// whose grant does not cover the repository is a repo refusal, not
+		// an unknown identity.
+		if login == "granted" {
+			return false, fmt.Sprintf("grant for %q does not name repository %q; add it to review.external_verdicts.grants repos", login, repo)
+		}
 		return false, "no external review verdict grant for " + login + " in " + repo
 	})
 	h.client.externalVerdictState().post = func(_ context.Context, _ string, _ int, r *gh.PullRequestReviewRequest) error {

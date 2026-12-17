@@ -394,7 +394,7 @@ func (c *Client) postCommentOnlyReview(ctx context.Context, repo string, number 
 	if postClient == nil {
 		return ErrNoGitHubClient
 	}
-	_, _, err := postClient.PullRequests.CreateReview(WithRESTCaller(ctx, "hive:external_review_verdict"), owner, name, number, req)
+	_, _, err := postClient.PullRequests.CreateReview(WithRESTCaller(ctx, "hive:external_review_verdict"), owner, name, number, req) // writeback:solicited an authenticated external reviewer explicitly submitted this verdict through the contribute route (#24977)
 	return err
 }
 
