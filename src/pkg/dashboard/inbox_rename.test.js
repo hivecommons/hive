@@ -256,10 +256,12 @@ test('the pencil renders on the title line beside the title, not in the action c
   assert.ok(!/actions\s*\+=\s*inboxRenameButtonHtml/.test(itemSrc), 'the pencil left the action cluster');
   // The title line wraps the title and the pencil together, before the meta line.
   assert.match(itemSrc, /<div class="inbox-title-line">' \+ titleLine \+ '<\/div>'/);
-  const lineAt = itemSrc.indexOf('inbox-title-line');
+  // The pencil is built in that titleLine expression, right after the title
+  // element (the wrapper that renders titleLine comes before the meta line).
+  const titleAt = itemSrc.indexOf('kb-fact-title inbox-title');
   const pencilAt = itemSrc.indexOf('inboxRenameButtonHtml');
-  const metaAt = itemSrc.indexOf('inbox-meta');
-  assert.ok(lineAt >= 0 && pencilAt > lineAt, 'the pencil is built with the title line');
+  const metaAt = itemSrc.indexOf('muted-xs inbox-meta');
+  assert.ok(titleAt >= 0 && pencilAt > titleAt, 'the pencil is built beside the title');
   assert.ok(pencilAt < metaAt, 'the pencil comes before the meta line, on the title line');
   // The same control: its markup is untouched.
   const { api } = harness();
