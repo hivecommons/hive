@@ -24,6 +24,8 @@ const contributeSweepHubURL = "https://hub.sweep.test"
 
 func TestReconcileCreatesMissingAPIXHRIngress(t *testing.T) {
 	t.Setenv("HIVE_HUB_PUBLIC_URL", contributeSweepHubURL)
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
 	s := netAdminSweepServer(t)
 	const hiveID = "hosted-drift-ci01"
 	if err := saveSaaSHive(&SaaSHive{ID: hiveID, Status: "available"}); err != nil {
@@ -33,6 +35,8 @@ func TestReconcileCreatesMissingAPIXHRIngress(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("HIVE_TEST_INGRESS_DIR", dir)
 	script := `#!/bin/sh
+[ "$1" = "--kubeconfig" ] || exit 1
+shift 2
 case "$1 $2 $3" in
   "get ingress hive-api-xhr")
     if [ -f "$HIVE_TEST_INGRESS_DIR/created.json" ]; then
