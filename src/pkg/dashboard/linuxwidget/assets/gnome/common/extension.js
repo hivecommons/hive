@@ -44,6 +44,23 @@ function px(n) {
     return `${Math.round(n)}px`;
 }
 
+// setName gives an actor an accessible name: the population qualifier a stats
+// cell or sparkline carries (what and who the number counts). Accessibility
+// is best-effort: a host without ATK support, or a name that is absent,
+// simply leaves the actor as it was.
+function setName(actor, name) {
+    if (!name)
+        return;
+    try {
+        const acc = actor.get_accessible();
+        if (acc && typeof acc.set_name === 'function')
+            acc.set_name(String(name));
+    } catch (e) {
+        // no accessible object on this host: the visible label still carries
+        // the window suffix
+    }
+}
+
 function label(text, color, size, extra) {
     return new St.Label({
         text: String(text ?? ''),
@@ -166,6 +183,7 @@ function renderBlock(b, C) {
             const small = b.type === 'summary';
             cell.add_child(label(it.label, it.labelColor || b.labelColor, small ? 9 : 8, font));
             cell.add_child(label(it.value, it.color, small ? 11 : 18, ` font-weight: bold; ${font}`));
+            setName(cell, it.title);
             box.add_child(cell);
         }
         return box;
@@ -184,8 +202,11 @@ function renderBlock(b, C) {
         col.add_child(labels);
         return col;
     }
-    case 'spark':
-        return sparkArea(b.points || [], b.color);
+    case 'spark': {
+        const area = sparkArea(b.points || [], b.color);
+        setName(area, b.title);
+        return area;
+    }
     case 'gauges': {
         const box = row([], 'margin-top: 6px;');
         for (const g of b.items)

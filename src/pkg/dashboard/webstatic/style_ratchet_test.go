@@ -44,11 +44,18 @@ var styleRatchetBaselines = map[string]styleRatchetCounts{
 		rawBorderRadii: 53,
 	},
 	"hub static pages": {
-		inlineStyles:   928,
-		rawColors:      448,
-		rawFontSizes:   425,
-		rawPadding:     164,
-		rawBorderRadii: 104,
+		// Lowered with the My Hives experience-tiers work (#24418): the
+		// typography/color token sweep replaced raw literals with --fs-* /
+		// --hub-* tokens, and the new markup's repeated inline styles moved
+		// to classes (hive-menu-sep, access-note, alert-panel helpers) so
+		// the style= count stays under the old baseline too. Lowered again
+		// with the settings popover + Beginner trim (#24595): the popover
+		// markup is class-based, so two inline styles went away.
+		inlineStyles:   922,
+		rawColors:      389,
+		rawFontSizes:   344,
+		rawPadding:     160,
+		rawBorderRadii: 103,
 	},
 	"design system preview": {},
 }

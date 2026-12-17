@@ -95,6 +95,7 @@ function makePage(ids, viewport, scrollY, shiftOnRender) {
     'let _customersUi = { open: {}, expanded: {}, picker: "", profilePicker: false, focusRow: "", anchorRow: "" };',
     'let _customersOpen = null; let _customersError = ""; let _customersData = { enabled: true };',
     'function refreshSectionCardShell() {} function setSectionSummary() {} function customersSummaryText() { return ""; }',
+    'function customersRoleDenied() { return false; }',
     'function customersListHtml() { return _customersOpen ? (_customersOpen.me ? "me" : _customersOpen.id) : ""; }',
     'function customersTimelineLoad() {} function fetchCustomers() { return Promise.resolve(); } function showToast(m) { throw new Error(m); }',
     'function customersRequest(method, p) { const id = decodeURIComponent(p.split("/").pop()); return Promise.resolve({ id: id, me: id === "me" }); }',

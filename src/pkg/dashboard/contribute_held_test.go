@@ -162,3 +162,32 @@ func TestIssueHolds_RelayHoldOmitsSessionLabel(t *testing.T) {
 		t.Fatalf("detail = %q, want the account without the session label", item.Detail)
 	}
 }
+
+func TestIssueHolds_QueueNamesKickListing(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	li, ok := l.MarkListed("myorg/repo1", 1, "scanner")
+	if !ok {
+		t.Fatal("could not list issue")
+	}
+	setStatusIssues(s, intgIssue(1, "listed in the kick", "someone", nil))
+
+	snap := hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll)
+	item, found := findWithheld(snap.withheld, "myorg/repo1#1")
+	want := "listed in a kick to scanner until " + li.ExpiresAt.UTC().Format(time.RFC3339)
+	if !found || item.Reason != withheldReasonInFlight || !strings.Contains(item.Detail, want) {
+		t.Fatalf("withheld row = %+v (found %v), want in_flight with %q", item, found, want)
+	}
+	if hold := hub.issueHolds("c-worker", nil, time.Now())["myorg/repo1#1"]; hold != want {
+		t.Fatalf("assigner hold = %q, want %q", hold, want)
+	}
+	if err := l.EndKick("scanner", li.ListedAt, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	snap = hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll)
+	if len(snap.queue) != 1 || snap.queue[0].Number != 1 {
+		t.Fatalf("queue after turn end = %+v, want issue #1", snap.queue)
+	}
+	if msg := hub.selectTask(heldTestConn(hub)); msg == nil || msg.Type != "task_assign" || msg.Number != 1 {
+		t.Fatalf("assignment after turn end = %+v, want issue #1", msg)
+	}
+}

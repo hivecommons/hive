@@ -199,7 +199,7 @@ func TestWriteMergeEligible_ReturnsVerdictsForEveryPR(t *testing.T) {
 	heldGreen := github.PullRequest{Repo: "other", Number: 3, Mergeable: github.MergeableYes, MergeableState: "clean", CIStatus: "success"}
 	actionable := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{green, red}, Held: []github.PullRequest{heldGreen}}}
 
-	got := writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil,
+	got := writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "org", nil, false, nil, false, nil,
 		nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	want := map[string]github.MergeVerdictState{
@@ -302,14 +302,14 @@ func TestWriteMergeEligible_ForgejoPRWithUnreadCIIsUnknown(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	forgejo := &config.Config{Project: config.ProjectConfig{Forge: config.ForgeForgejo}}
-	got := writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, forgejo, logger)
+	got := writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, forgejo, logger)
 	if v := got[github.MergeVerdictKey(pr)]; v.State != github.MergeVerdictUnknown {
 		t.Errorf("Forgejo hive: verdict = %+v, want unknown", v)
 	}
 
 	// A nil config is a GitHub hive whose repo auto-merge policy is not
 	// consulted; an empty Config would read v6's below-L6 hand-merge rule.
-	got = writeMergeEligible(actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, nil, logger)
+	got = writeMergeEligible(t.Context(), actionable, github.HoldResult{}, "org", nil, false, nil, false, nil, nil, nil, logger)
 	if v := got[github.MergeVerdictKey(pr)]; v.State != github.MergeVerdictEligible {
 		t.Errorf("GitHub hive: verdict = %+v, want eligible as before", v)
 	}
