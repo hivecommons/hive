@@ -5829,6 +5829,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				OpenFDs:     spoke.TimedSection("open_fds", spoke.OpenFDCount),
 				FDSoftLimit: spoke.FDSoftLimit(),
 				DataVolume:  b.dataVolumeForHeartbeat(),
+				// Outbound-tunnel state (#24407): the hub cannot reach a
+				// tailnet-only hive except over the tunnel, so a down tunnel
+				// must be visible next to the heartbeat that still arrives.
+				HubTunnel: b.hubTunnelHeartbeat(),
 				// Reporter names THIS process (the pod) so the hub can tell two
 				// instances reporting as one hive apart — the pod name is the
 				// hostname inside the container.
@@ -6310,10 +6314,15 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						// public-directory row (no repo link) and rendering the
 						// hive name as "org/". Both values are plain config reads,
 						// exactly as cheap as Org above.
-						Repos:                   b.cfg.Project.Repos,
-						PrimaryRepo:             b.cfg.Project.PrimaryRepo,
-						ProjectName:             b.cfg.Project.Name,
-						Description:             new(b.cfg.Project.Description),
+						Repos:       b.cfg.Project.Repos,
+						PrimaryRepo: b.cfg.Project.PrimaryRepo,
+						ProjectName: b.cfg.Project.Name,
+						Description: new(b.cfg.Project.Description),
+						// Same verbatim-rebuild rule as the identity fields
+						// above: the tunnel state is two cheap reads, so even
+						// this minimal beat carries it rather than blanking it
+						// (#24407).
+						HubTunnel:               b.hubTunnelHeartbeat(),
 						ACMMLevel:               acmmLvl,
 						Agents:                  agents,
 						GitHash:                 gitShort,
@@ -7046,12 +7055,16 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					outputFreshnessHeartbeatFields(acmmLvl, govState, agents)
 				openIssues, openPRs := b.gov.LatestRepoTotals()
 				return &spoke.HeartbeatPayload{
-					HiveID:                  b.cfg.HiveID,
-					Org:                     b.cfg.Project.Org,
-					Repos:                   b.cfg.Project.Repos,
-					PrimaryRepo:             b.cfg.Project.PrimaryRepo,
-					ProjectName:             b.cfg.Project.Name,
-					Description:             new(b.cfg.Project.Description),
+					HiveID:      b.cfg.HiveID,
+					Org:         b.cfg.Project.Org,
+					Repos:       b.cfg.Project.Repos,
+					PrimaryRepo: b.cfg.Project.PrimaryRepo,
+					ProjectName: b.cfg.Project.Name,
+					Description: new(b.cfg.Project.Description),
+					// The hub rebuilds the registry entry from each payload
+					// verbatim, so the fresh overlay carries the tunnel state
+					// too rather than blanking it (#24407).
+					HubTunnel:               b.hubTunnelHeartbeat(),
 					ACMMLevel:               acmmLvl,
 					Agents:                  agents,
 					Governor:                spoke.GovernorSummary{Mode: string(govState.Mode), Issues: govState.QueueIssues, PRs: govState.QueuePRs, OpenIssues: openIssues, OpenPRs: openPRs},

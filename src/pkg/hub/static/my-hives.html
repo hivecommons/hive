@@ -667,6 +667,12 @@ function diagnosisHTML(h) {
   add("runs", runsHTML(h), !!h.stalledRuns);
   if (h.agentRosterMismatch && h.agentRosterMismatch.reason) add("agent roster", esc(h.agentRosterMismatch.reason), false);
   if (h.urlUnreachableReason) add("dashboard url", esc(h.urlUnreachableReason), true);
+  // A self-hosted hive behind a tailnet or NAT is reachable only over its
+  // outbound hub tunnel (hub.tunnel, #24407). When the spoke reports the
+  // tunnel down, contributor relays and the tunnelled dashboard answer as
+  // offline even though the heartbeat keeps arriving. Only the down case is
+  // shown: an up tunnel is a working hive, and green rows stay empty.
+  if (h.hubTunnel && !h.hubTunnel.up) add("hub tunnel", "down; contributor relays and the tunnelled dashboard answer as offline until it reconnects (hub.tunnel)", true);
   if (!h.online && h.lastHeartbeat) add("last heartbeat", esc(relTime(h.lastHeartbeat)), true);
   if (!rows.length) return "";
   return '<div class="diag">' + rows.join("") + '</div>';

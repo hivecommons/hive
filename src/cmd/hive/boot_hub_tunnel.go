@@ -28,3 +28,17 @@ func (b *boot) startHubTunnel() {
 		},
 	})
 }
+
+// hubTunnelHeartbeat builds the heartbeat's hub_tunnel field
+// (hivecommons/hive#24407): nil when this spoke runs no tunnel (hub.tunnel
+// off), otherwise whether the outbound connection is currently up. Cheap by
+// design (a config read and an atomic load) so every beat, including the
+// identity-only minimal one, can carry it: the hub rebuilds the registry
+// entry from each payload verbatim, so omitting it on any beat would blank
+// the state the previous beat reported.
+func (b *boot) hubTunnelHeartbeat() *spoke.HubTunnelReport {
+	if !b.cfg.Hub.Tunnel {
+		return nil
+	}
+	return &spoke.HubTunnelReport{Up: hubtunnel.Connected()}
+}
