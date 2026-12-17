@@ -20,6 +20,7 @@ func newBackendsCommand(env *commandEnv) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "backends",
 		Short: "Check which AI backends this machine can run relays with (no checkout needed)",
+		Example: "  hivectl backends list -o json\n  hivectl backends check claude -o json",
 	}
 	cmd.AddCommand(newBackendsCheckCommand(env), newBackendsListCommand(env))
 	return cmd
