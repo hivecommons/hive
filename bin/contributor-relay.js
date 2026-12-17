@@ -3132,6 +3132,9 @@ function writeRelayStatus() {
           filtered: hub.noWorkState ? (hub.noWorkFiltered || null) : null,
           actionable_items: hubActionableItems(hub),
           share: hub.share,
+          // #24846 H12: the longest the hive holds a paused task for this relay,
+          // in seconds. 0 means the hive refuses pauses or is not connected.
+          pause_max_hold_s: hubAdvertises(hub, 'task_pause_v1') && Number.isSafeInteger(hub.taskPauseMaxHoldS) ? hub.taskPauseMaxHoldS : 0,
         };
       }),
       current_task: currentTask && !currentTask.synthetic ? {

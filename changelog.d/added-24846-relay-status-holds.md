@@ -1,0 +1,1 @@
+- `hivectl relay status` lists each hive with the maximum pause hold it advertises (`pause_max_hold_s`), so a client can show a hold longer than 60 minutes that the hive allows (#24846 H12).

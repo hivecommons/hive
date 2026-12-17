@@ -190,3 +190,15 @@ func TestInstanceRelayStatusReportsAPausedRelayWithoutATask(t *testing.T) {
 		t.Fatalf("status = %+v, want paused with no task", got)
 	}
 }
+
+func TestRelayStatusAdvertisesEachHivesPauseHold(t *testing.T) {
+	_, instance := liveRelayDir(t, `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","subscriptions":[`+
+		`{"hive":"a.example","readiness":"ready","pause_max_hold_s":14400},`+
+		`{"hive":"b.example","readiness":"ready","pause_max_hold_s":0},`+
+		`{"hive":"old.example","readiness":"ready"}]}`)
+	got := InstanceRelayStatus(context.Background(), "acme", "", instance)
+	want := []RelayHiveV1{{Hive: "a.example", PauseMaxHoldS: 14400}, {Hive: "b.example", PauseMaxHoldS: 0}}
+	if len(got.Hives) != len(want) || got.Hives[0] != want[0] || got.Hives[1] != want[1] {
+		t.Fatalf("hives = %+v, want %+v (a relay that does not report the field is left out, not shown as 0)", got.Hives, want)
+	}
+}
