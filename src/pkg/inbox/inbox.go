@@ -123,6 +123,11 @@ type Item struct {
 	// per-identity view state layered on by the dashboard, never part of
 	// the persisted fact or item state, and older hives never send it.
 	FolderID string `json:"folder_id,omitempty"`
+	// Private and Access are the item's own privacy (privacy.go), layered on
+	// by the dashboard for viewers who may see the item. Older hives never
+	// send them.
+	Private bool     `json:"private,omitempty"`
+	Access  []string `json:"access,omitempty"`
 	// Read, Flagged and Mailbox are the viewer's mailbox state for the item
 	// (mailbox.go): Read defaults to the triaged state, Mailbox is "" (the
 	// Inbox), archive or trash. Like FolderID they are per-identity view

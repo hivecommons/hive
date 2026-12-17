@@ -87,6 +87,15 @@ func (s *Server) handleInboxMailState(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "items[] entries need source and item_id", http.StatusBadRequest)
 		return
 	}
+	// A state write to an item the caller cannot see answers like an unknown
+	// item, so marking read or archiving never confirms a hidden item.
+	visible := s.inboxVisibleKeys(r, svc)
+	for _, key := range keys {
+		if !visible[key] {
+			jsonError(w, "unknown inbox item", http.StatusNotFound)
+			return
+		}
+	}
 	// Each optional field is applied only when present: dereferencing a
 	// nil *bool here would panic, so no eager struct literal.
 	if req.Read != nil {
@@ -143,7 +152,7 @@ func (s *Server) handleInboxSearch(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "q is required", http.StatusBadRequest)
 		return
 	}
-	items, err := svc.Search(r.Context(), requestUser(r), q)
+	items, err := svc.SearchVisible(r.Context(), requestUser(r), q, s.inboxViewer(r))
 	if err != nil {
 		jsonError(w, "search failed: "+err.Error(), http.StatusInternalServerError)
 		return

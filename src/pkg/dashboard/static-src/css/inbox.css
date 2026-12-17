@@ -258,3 +258,15 @@
        nothing overflows horizontally at 360px. */
     .inbox-folders-toggle { display: none; }
 
+
+    /* Inbox privacy selector: a native checkbox per person, a labelled
+       fieldset so a screen reader announces the group, and a visible lock
+       control on every folder row. */
+    .inbox-folder-privacy { border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 0 var(--sp-1); min-height: var(--tap-target); }
+    .inbox-folder-privacy:hover, .inbox-folder-privacy:focus-visible { color: var(--accent); }
+    .inbox-privacy-toggle { display: flex; gap: var(--sp-2); align-items: center; margin: var(--sp-3) 0; font-size: var(--fs-sm); }
+    .inbox-privacy-people { border: 1px solid var(--line-subtle); border-radius: var(--r); padding: var(--sp-2) var(--sp-3); margin: 0 0 var(--sp-2); max-height: 40vh; overflow: auto; }
+    .inbox-privacy-person { display: flex; gap: var(--sp-2); align-items: center; min-height: var(--tap-target); font-size: var(--fs-sm); }
+    .inbox-privacy-person-role { margin-left: auto; text-transform: uppercase; letter-spacing: 0.03em; }
+    .inbox-private-pill { color: var(--amber); }
+    .inbox-empty-shared { padding: var(--sp-5); text-align: center; }

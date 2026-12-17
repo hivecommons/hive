@@ -180,13 +180,19 @@
         return '<div class="inbox-folder-row' + (sel ? ' is-selected' : '') + '" data-inbox-drop="' + (view === INBOX_MAIL_VIEW_TRASH ? view : '') + '">' +
           '<button type="button" class="inbox-folder-select" data-action="inboxMailSelectView" data-ux-tier="beginner" data-arg0="' + view + '"' + (sel ? ' aria-current="true"' : '') + ' title="' + INBOX_MAIL_VIEW_LABELS[view] + '">' +
           '<span class="inbox-folder-icon" aria-hidden="true">' + INBOX_MAIL_VIEW_ICONS[view] + '</span><span class="inbox-folder-name">' + INBOX_MAIL_VIEW_LABELS[view] + '</span></button>' +
-          '<span class="inbox-folder-count">' + (n || '') + '</span></div>';
+          '<span class="inbox-folder-count">' + (n || '') + '</span>' +
+          (typeof inboxFolderPrivacyButtonHtml === 'function' ? inboxFolderPrivacyButtonHtml(view, INBOX_MAIL_VIEW_LABELS[view]) : '') + '</div>';
       };
-      return '<div class="inbox-folders-group-title muted-xs">Mailbox</div>' +
-        '<div class="inbox-folders-list">' +
-        row(INBOX_MAIL_VIEW_ARCHIVE, counts[INBOX_MAIL_VIEW_ARCHIVE]) +
-        row(INBOX_MAIL_VIEW_TRASH, counts[INBOX_MAIL_VIEW_TRASH]) +
-        '</div>';
+      // Only the system mailboxes the server says this viewer may see are
+      // rendered; Archive and Trash are owner-only by default and may be
+      // private. A hidden one never appears, even as an empty row.
+      // An older hive sends no system_folders, so both mailboxes render as
+      // before. A newer one lists exactly what the viewer may see.
+      const systems = (_inboxCache || {}).system_folders;
+      const sys = kind => Array.isArray(systems) ? systems.find(f => f.kind === kind) : true;
+      const rows = [INBOX_MAIL_VIEW_ARCHIVE, INBOX_MAIL_VIEW_TRASH].filter(v => sys(v)).map(v => row(v, counts[v])).join('');
+      return rows ? '<div class="inbox-folders-group-title muted-xs">Mailbox</div>' +
+        '<div class="inbox-folders-list">' + rows + '</div>' : '';
     }
     // Unread is the viewer's read state (an unprocessed item starts
     // unread); an older payload falls back to the triaged state.

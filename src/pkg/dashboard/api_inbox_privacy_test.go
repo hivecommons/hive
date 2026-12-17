@@ -1,0 +1,324 @@
+package dashboard
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/inbox"
+)
+
+// Inbox privacy: default visibility (owner and read-write; Archive and Trash
+// owner-only), per-item and per-folder private access lists, and the same
+// enforcement on the list, item, content, audio, search and counts.
+
+func newInboxPrivacyTestServer(t *testing.T) *Server {
+	t.Helper()
+	s, deps := apiServer(t)
+	deps.Config.Inbox = config.InboxConfig{Spek: config.InboxSpek{Repo: "myorg/rfcs"}}
+	deps.Config.Dashboard.AuthorizedUsers = []string{"ana:owner", "bole:read-write", "cyd:read-write"}
+	deps.Inbox = newInboxTestService(t, deps.Config.Inbox)
+	deps.Inbox.EnableFolders(inbox.NewFolderStore(filepath.Join(t.TempDir(), "folders.json")))
+	return s
+}
+
+func inboxReq(s *Server, method, path string, body any, role, user string) *httptest.ResponseRecorder {
+	var buf bytes.Buffer
+	if body != nil {
+		_ = json.NewEncoder(&buf).Encode(body)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(method, path, &buf)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Hive-Role", role)
+	req.Header.Set("X-Hive-User", user)
+	if role == config.RoleOwner {
+		req.Header.Set(ownerRoleVerifiedHeader, "true")
+	}
+	s.mux.ServeHTTP(rec, req)
+	return rec
+}
+
+func listAs(s *Server, role, user string) InboxListResponse {
+	rec := inboxReq(s, http.MethodGet, "/api/inbox", nil, role, user)
+	if rec.Code != http.StatusOK {
+		panic("GET /api/inbox = " + rec.Body.String())
+	}
+	var resp InboxListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		panic(err)
+	}
+	return resp
+}
+
+func hasItem(resp InboxListResponse, source, id string) bool {
+	for _, it := range resp.Items {
+		if it.Source == source && it.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func hasFolder(resp InboxListResponse, id string) bool {
+	for _, f := range resp.Folders {
+		if f.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSystemFolder(resp InboxListResponse, id string) bool {
+	for _, f := range resp.SystemFolders {
+		if f.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// A normal item is visible to the owner and to a read-write identity.
+func TestInboxPrivacyNormalItemVisibleToOwnerAndReadWrite(t *testing.T) {
+	s := newInboxPrivacyTestServer(t)
+	if !hasItem(listAs(s, config.RoleOwner, "ana"), "plaud", "rec-1") {
+		t.Fatal("owner does not see the normal item")
+	}
+	if !hasItem(listAs(s, config.RoleReadWrite, "bole"), "plaud", "rec-1") {
+		t.Fatal("read-write does not see the normal item")
+	}
+}
+
+// A private item is hidden from a read-writer who is not listed, and from
+// every surface, not just the list.
+func TestInboxPrivacyPrivateItemHiddenFromUnlisted(t *testing.T) {
+	s := newInboxPrivacyTestServer(t)
+	rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/item", map[string]any{
+		"source": "plaud", "item_id": "rec-1", "private": true, "access": []string{"ana"},
+	}, config.RoleReadWrite, "ana")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set private = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	bole := listAs(s, config.RoleReadWrite, "bole")
+	if hasItem(bole, "plaud", "rec-1") {
+		t.Fatal("unlisted read-writer sees the private item in the list")
+	}
+	if bole.Unprocessed != 0 {
+		t.Fatalf("unprocessed = %d for a hidden private item, want 0", bole.Unprocessed)
+	}
+	for _, path := range []string{
+		"/api/inbox/plaud/rec-1/content",
+		"/api/inbox/plaud/rec-1/audio",
+	} {
+		if rec := inboxReq(s, http.MethodGet, path, nil, config.RoleReadWrite, "bole"); rec.Code != http.StatusNotFound {
+			t.Fatalf("%s = %d, want 404 for a hidden item", path, rec.Code)
+		}
+	}
+	rec = inboxReq(s, http.MethodGet, "/api/inbox/search?q=ship", nil, config.RoleReadWrite, "bole")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search = %d", rec.Code)
+	}
+	var sr InboxSearchResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &sr); err != nil {
+		t.Fatal(err)
+	}
+	if len(sr.Items) != 0 {
+		t.Fatalf("search returned %d items for a hidden private item, want 0", len(sr.Items))
+	}
+
+	// The owner, listed, still sees it.
+	if !hasItem(listAs(s, config.RoleOwner, "ana"), "plaud", "rec-1") {
+		t.Fatal("listed owner does not see the private item")
+	}
+}
+
+// A private item is visible to a listed identity.
+func TestInboxPrivacyPrivateItemVisibleToListed(t *testing.T) {
+	s := newInboxPrivacyTestServer(t)
+	rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/item", map[string]any{
+		"source": "plaud", "item_id": "rec-1", "private": true, "access": []string{"bole"},
+	}, config.RoleOwner, "ana")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set private = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !hasItem(listAs(s, config.RoleReadWrite, "bole"), "plaud", "rec-1") {
+		t.Fatal("listed read-writer does not see the private item")
+	}
+	if hasItem(listAs(s, config.RoleReadWrite, "cyd"), "plaud", "rec-1") {
+		t.Fatal("unlisted read-writer sees the private item")
+	}
+}
+
+// The access list is intersected with live hive access: a listed identity
+// that lost hive access stops seeing the item.
+func TestInboxPrivacyAccessIntersectsLiveHiveAccess(t *testing.T) {
+	s, deps := apiServer(t)
+	deps.Config.Inbox = config.InboxConfig{Spek: config.InboxSpek{Repo: "myorg/rfcs"}}
+	deps.Config.Dashboard.AuthorizedUsers = []string{"ana:owner", "bole:read-write"}
+	deps.Inbox = newInboxTestService(t, deps.Config.Inbox)
+	deps.Inbox.EnableFolders(inbox.NewFolderStore(filepath.Join(t.TempDir(), "folders.json")))
+
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/item", map[string]any{
+		"source": "plaud", "item_id": "rec-1", "private": true, "access": []string{"bole"},
+	}, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("set private = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !hasItem(listAs(s, config.RoleReadWrite, "bole"), "plaud", "rec-1") {
+		t.Fatal("listed read-writer with live access does not see the item")
+	}
+	// Bole loses read-write in the hive's access list.
+	deps.Config.Dashboard.AuthorizedUsers = []string{"ana:owner", "bole:read"}
+	if hasItem(listAs(s, config.RoleReadWrite, "bole"), "plaud", "rec-1") {
+		t.Fatal("a listed identity that lost hive access still sees the private item")
+	}
+}
+
+// Folder defaults: a read-writer sees the Inbox and no Archive or Trash; an
+// owner sees all three.
+func TestInboxPrivacySystemFolderDefaults(t *testing.T) {
+	s := newInboxPrivacyTestServer(t)
+	bole := listAs(s, config.RoleReadWrite, "bole")
+	if !hasSystemFolder(bole, inbox.FolderIDRoot) {
+		t.Fatal("read-writer cannot see the Inbox root")
+	}
+	if hasSystemFolder(bole, inbox.FolderIDArchive) || hasSystemFolder(bole, inbox.FolderIDTrash) {
+		t.Fatal("read-writer sees Archive or Trash, want owner-only")
+	}
+	owner := listAs(s, config.RoleOwner, "ana")
+	for _, id := range []string{inbox.FolderIDRoot, inbox.FolderIDArchive, inbox.FolderIDTrash} {
+		if !hasSystemFolder(owner, id) {
+			t.Fatalf("owner cannot see system folder %q", id)
+		}
+	}
+}
+
+// A private Archive is visible to a listed read-writer and not an unlisted
+// one, even though the default is owner-only.
+func TestInboxPrivacyPrivateArchive(t *testing.T) {
+	s := newInboxPrivacyTestServer(t)
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/folder", map[string]any{
+		"folder_id": "archive", "private": true, "access": []string{"bole"},
+	}, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("set archive private = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !hasSystemFolder(listAs(s, config.RoleReadWrite, "bole"), inbox.FolderIDArchive) {
+		t.Fatal("listed read-writer does not see the private Archive")
+	}
+	if hasSystemFolder(listAs(s, config.RoleReadWrite, "cyd"), inbox.FolderIDArchive) {
+		t.Fatal("unlisted read-writer sees the private Archive")
+	}
+}
+
+// A custom folder defaults to owner plus read-writer, and a private one is
+// hidden from an unlisted read-writer and shown to a listed one.
+func TestInboxPrivacyCustomFolder(t *testing.T) {
+	s := newInboxPrivacyTestServer(t)
+	rec := inboxReq(s, http.MethodPost, "/api/inbox/folders", map[string]string{"name": "Specs"}, config.RoleReadWrite, "ana")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created InboxFolderResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if !hasFolder(listAs(s, config.RoleReadWrite, "bole"), created.Folder.ID) {
+		t.Fatal("read-writer does not see the normal custom folder")
+	}
+	// Make it private for ana only: bole no longer sees it.
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/folder", map[string]any{
+		"folder_id": created.Folder.ID, "private": true, "access": []string{"ana"},
+	}, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("set folder private = %d: %s", rec.Code, rec.Body.String())
+	}
+	if hasFolder(listAs(s, config.RoleReadWrite, "bole"), created.Folder.ID) {
+		t.Fatal("unlisted read-writer sees the private custom folder")
+	}
+	if !hasFolder(listAs(s, config.RoleOwner, "ana"), created.Folder.ID) {
+		t.Fatal("listed owner does not see the private custom folder")
+	}
+	// Renaming and deleting a hidden folder answer like an unknown one.
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/"+created.Folder.ID+"/rename", map[string]string{"name": "x"}, config.RoleReadWrite, "bole"); rec.Code != http.StatusNotFound {
+		t.Fatalf("rename of a hidden folder = %d, want 404", rec.Code)
+	}
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/"+created.Folder.ID+"/delete", map[string]string{}, config.RoleReadWrite, "bole"); rec.Code != http.StatusNotFound {
+		t.Fatalf("delete of a hidden folder = %d, want 404", rec.Code)
+	}
+}
+
+// A private Inbox root hides every item and leaves a caller with no visible
+// folder in the defined empty state, leaking no folder name.
+func TestInboxPrivacyPrivateRootEmptyState(t *testing.T) {
+	s := newInboxPrivacyTestServer(t)
+	// Move the item into Archive so the Inbox itself has no items to show.
+	// (A private root must still hide the item list and the rail.)
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/folder", map[string]any{
+		"folder_id": "inbox", "private": true, "access": []string{"ana"},
+	}, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("set root private = %d: %s", rec.Code, rec.Body.String())
+	}
+	bole := listAs(s, config.RoleReadWrite, "bole")
+	if len(bole.Items) != 0 || len(bole.Folders) != 0 || len(bole.SystemFolders) != 0 {
+		t.Fatalf("unlisted read-writer sees data under a private root: %+v", bole)
+	}
+	if !bole.EmptyState {
+		t.Fatal("empty_state is not set when nothing is visible")
+	}
+	// A listed identity sees the root again.
+	if !hasSystemFolder(listAs(s, config.RoleOwner, "ana"), inbox.FolderIDRoot) {
+		t.Fatal("listed owner does not see the private root")
+	}
+}
+
+// Every privacy change is audited with who set it and the resulting list.
+func TestInboxPrivacyIsAudited(t *testing.T) {
+	s := newInboxPrivacyTestServer(t)
+	before := time.Now().Add(-time.Second)
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/item", map[string]any{
+		"source": "plaud", "item_id": "rec-1", "private": true, "access": []string{"ana", "bole"},
+	}, config.RoleReadWrite, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("set private = %d: %s", rec.Code, rec.Body.String())
+	}
+	rows := s.audit.RecentWithPrefixSince(before, "inbox_item_privacy")
+	if len(rows) != 1 {
+		t.Fatalf("inbox_item_privacy audit rows = %d, want 1: %+v", len(rows), rows)
+	}
+	row := rows[0]
+	if row.User != "ana" || !bytes.Contains([]byte(row.Detail), []byte("private=true")) || !bytes.Contains([]byte(row.Detail), []byte("ana,bole")) {
+		t.Fatalf("audit row = %+v, want actor ana and the resulting access list", row)
+	}
+}
+
+// Moving an item into a folder the caller cannot see is refused, and a
+// private item cannot be moved by an identity that cannot see it.
+func TestInboxPrivacyMoveDoesNotReveal(t *testing.T) {
+	s := newInboxPrivacyTestServer(t)
+	// Private folder for ana only.
+	rec := inboxReq(s, http.MethodPost, "/api/inbox/folders", map[string]string{"name": "Secret"}, config.RoleReadWrite, "ana")
+	var created InboxFolderResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/folder", map[string]any{
+		"folder_id": created.Folder.ID, "private": true, "access": []string{"ana"},
+	}, config.RoleOwner, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("folder private = %d", rec.Code)
+	}
+	move := map[string]any{"items": []map[string]string{{"source": "plaud", "item_id": "rec-1"}}, "folder_id": created.Folder.ID}
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/move", move, config.RoleReadWrite, "bole"); rec.Code != http.StatusNotFound {
+		t.Fatalf("move into a hidden folder = %d, want 404", rec.Code)
+	}
+	// A private item hidden from bole cannot be moved by bole either.
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/item", map[string]any{
+		"source": "plaud", "item_id": "rec-1", "private": true, "access": []string{"ana"},
+	}, config.RoleReadWrite, "ana"); rec.Code != http.StatusOK {
+		t.Fatalf("item private = %d", rec.Code)
+	}
+	toInbox := map[string]any{"items": []map[string]string{{"source": "plaud", "item_id": "rec-1"}}, "folder_id": ""}
+	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/move", toInbox, config.RoleReadWrite, "bole"); rec.Code != http.StatusNotFound {
+		t.Fatalf("move of a hidden item = %d, want 404", rec.Code)
+	}
+}

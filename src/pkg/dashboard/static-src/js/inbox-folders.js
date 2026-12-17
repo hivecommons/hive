@@ -134,14 +134,23 @@
           inboxFolderCountHtml(counts[id]) + (extra || '') + '</div>';
       };
       const editBtn = f => '<button type="button" class="inbox-folder-edit" data-action="inboxFolderMenu" data-ux-tier="beginner" data-arg0="' + escapeHtml(f.id) + '" data-arg-types="s,t" aria-haspopup="menu" aria-expanded="false" aria-label="Folder actions for ' + escapeHtml(f.name) + '" title="Rename or delete this folder">⋯</button>';
+      // The Inbox row and the system mailboxes are governed by the server's
+      // system_folders list: one the viewer may not see is absent, so it is
+      // never rendered even as an empty row.
+      // An older hive sends no system_folders and the rail keeps its original
+      // look (Inbox always); a newer one lists exactly the visible system
+      // folders, so a hidden Inbox renders no row.
+      const systems = (_inboxCache || {}).system_folders;
+      const hasRoot = Array.isArray(systems) ? systems.some(f => f.kind === 'root') : true;
+      const privacyBtn = typeof inboxFolderPrivacyButtonHtml === 'function' ? inboxFolderPrivacyButtonHtml : () => '';
       return '<nav class="inbox-folders-rail" id="inbox-folders-rail" aria-label="Mailboxes">' +
         '<div class="inbox-folders-head-row">' +
         '<button type="button" class="inbox-folders-head" data-action="inboxFolderToggleGroup" data-ux-tier="beginner" aria-expanded="' + (open ? 'true' : 'false') + '" title="' + (open ? 'Collapse' : 'Expand') + ' the folder list"><span class="inbox-folder-chevron" aria-hidden="true">' + (open ? '▾' : '▸') + '</span> Folders</button>' +
         (canFile ? '<button type="button" class="hv-btn btn-secondary btn-sm inbox-folder-new" data-action="inboxFolderNew" data-ux-tier="beginner" title="New folder" aria-label="New folder">＋</button>' : '') +
         '</div>' +
         '<div class="inbox-folders-list"' + (open ? '' : ' hidden') + '>' +
-        row('', '📥', 'Inbox') +
-        folders.map(f => row(f.id, '📁', f.name, canFile ? editBtn(f) : '')).join('') +
+        (hasRoot ? row('', '📥', 'Inbox', privacyBtn('inbox', 'Inbox')) : '') +
+        folders.map(f => row(f.id, '📁', f.name, (canFile ? editBtn(f) : '') + privacyBtn(f.id, f.name))).join('') +
         '</div>' +
         // The system views (Archive, Trash) sit in their own group.
         (typeof inboxMailRailHtml === 'function' ? inboxMailRailHtml() : '') +
@@ -194,6 +203,7 @@
       if (it.source === 'email' && inboxViewerCanPlay()) html += '<a class="hv-btn btn-secondary btn-sm" href="' + escapeHtml(inboxEmailFileUrl(it)) + '" target="_blank" rel="noopener noreferrer" data-ux-tier="beginner">Open file</a>';
       if (typeof inboxRenameButtonHtml === 'function') html += inboxRenameButtonHtml(it);
       html += (typeof inboxMoveButtonHtml === 'function' ? inboxMoveButtonHtml(it) : '');
+      if (typeof inboxItemPrivacyButtonHtml === 'function') html += inboxItemPrivacyButtonHtml(it);
       return html ? '<div class="inbox-actions">' + html + '</div>' : '';
     }
     function inboxReadingPaneHtml() {
@@ -427,7 +437,11 @@
       if (!inboxFoldersCanFile() || !btn) return;
       const folders = (_inboxCache || {}).folders || [];
       const cur = (inboxFind(src, id) || {}).folder_id || '';
-      const entries = [{ id: '', label: '📥 Inbox', run: () => inboxMoveItems([src + '/' + id], '') }]
+      // Only destinations the viewer can see: the Inbox when its root is
+      // visible, then the visible folders. A hidden folder is not offered.
+      const systems = (_inboxCache || {}).system_folders;
+      const hasRoot = Array.isArray(systems) ? systems.some(f => f.kind === 'root') : true;
+      const entries = (hasRoot ? [{ id: '', label: '📥 Inbox', run: () => inboxMoveItems([src + '/' + id], '') }] : [])
         .concat(folders.map(f => ({ id: f.id, label: '📁 ' + f.name, run: () => inboxMoveItems([src + '/' + id], f.id) })));
       inboxPopMenu(btn, '<div class="ham-menu inbox-share-menu" role="menu" aria-label="Move to folder" tabindex="-1">' + entries.map(a =>
         '<button type="button" role="menuitem" class="ham-menu-item' + (a.id === cur ? ' ham-menu-item-hinted' : '') + '" tabindex="-1" data-inbox-move-dest="' + escapeHtml(a.id) + '"' + (a.id === cur ? ' aria-disabled="true"' : '') + '><span>' + escapeHtml(a.label) + (a.id === cur ? ' (current)' : '') + '</span></button>').join('') + '</div>',

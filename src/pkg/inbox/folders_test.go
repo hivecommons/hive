@@ -6,10 +6,10 @@ import (
 	"testing"
 )
 
-// Folder state (folders.go): a per-identity sidecar store of folder
-// definitions and (Source, ID) memberships. Deleting a folder returns its
-// items to the Inbox and deletes nothing; one identity's folders are
-// invisible to another.
+// Folder state (folders.go): a hive-scoped sidecar store of folder
+// definitions and (Source, ID) memberships, with per-identity mailbox state
+// (mailbox.go). Deleting a folder returns its items to the Inbox and deletes
+// nothing. Visibility follows the privacy rules in privacy.go.
 
 func newFolderTestStore(t *testing.T) *FolderStore {
 	t.Helper()
@@ -74,9 +74,9 @@ func TestFolderDuplicateNamesRefused(t *testing.T) {
 	if err := fs.RenameFolder("ana", specs.ID, "Specs"); err != nil {
 		t.Fatalf("rename to own name err = %v, want nil", err)
 	}
-	// Another identity may use the same name: folders are per identity.
-	if _, err := fs.CreateFolder("bole", "Specs"); err != nil {
-		t.Fatalf("cross-identity duplicate err = %v, want nil", err)
+	// Folders are hive-scoped, so another identity may not reuse the name.
+	if _, err := fs.CreateFolder("bole", "Specs"); !errors.Is(err, ErrFolderDuplicateName) {
+		t.Fatalf("cross-identity duplicate err = %v, want ErrFolderDuplicateName", err)
 	}
 }
 
@@ -171,9 +171,9 @@ func TestFolderDeleteReturnsItemsToInboxAndDeletesNothing(t *testing.T) {
 	}
 }
 
-// Folder state is scoped per identity: one login's folders and filings are
-// invisible to another on the same hive.
-func TestFolderStateIsPerIdentity(t *testing.T) {
+// Folders and their filings are hive-scoped: the owner and every read-write
+// identity see the same rail, subject to the privacy rules (privacy.go).
+func TestFolderStateIsHiveScoped(t *testing.T) {
 	fs := newFolderTestStore(t)
 	ana, err := fs.CreateFolder("ana", "Ana's specs")
 	if err != nil {
@@ -183,31 +183,72 @@ func TestFolderStateIsPerIdentity(t *testing.T) {
 	if err := fs.MoveItem("ana", key, ana.ID); err != nil {
 		t.Fatal(err)
 	}
-	// Bole sees no folder of Ana's, and the item is unfiled for Bole.
-	if folders := fs.Folders("bole"); len(folders) != 0 {
-		t.Fatalf("bole sees ana's folders: %v", folders)
+	// Bole sees the same folder and filing.
+	if folders := fs.Folders("bole"); len(folders) != 1 || folders[0].ID != ana.ID {
+		t.Fatalf("bole sees folders %v, want ana's", folders)
 	}
-	if _, ok := fs.Folder("bole", ana.ID); ok {
-		t.Fatal("bole resolves ana's folder")
+	if _, ok := fs.Folder("bole", ana.ID); !ok {
+		t.Fatal("bole does not resolve the shared folder")
 	}
-	if got := fs.FolderOf("bole", key); got != "" {
-		t.Fatalf("bole sees ana's filing: %q", got)
+	if got := fs.FolderOf("bole", key); got != ana.ID {
+		t.Fatalf("bole's view of the filing = %q, want %q", got, ana.ID)
 	}
-	// Bole cannot move into a folder that is not theirs.
-	if err := fs.MoveItem("bole", key, ana.ID); !errors.Is(err, ErrFolderNotFound) {
-		t.Fatalf("bole moving into ana's folder err = %v, want ErrFolderNotFound", err)
-	}
-	// ApplyTo layers only the requesting identity's memberships.
+	// ApplyTo layers the shared membership for every identity.
 	items := []Item{{Source: "plaud", ID: "rec-1"}, {Source: "plaud", ID: "rec-2"}}
 	fs.ApplyTo(items, "bole")
-	for i, it := range items {
-		if it.FolderID != "" {
-			t.Fatalf("items[%d].FolderID = %q for bole, want the Inbox", i, it.FolderID)
+	if items[0].FolderID != ana.ID || items[1].FolderID != "" {
+		t.Fatalf("shared memberships = %q, %q", items[0].FolderID, items[1].FolderID)
+	}
+}
+
+// Default folder visibility follows the kind, encoded once in
+// FolderKindDefaultRoles: root and custom are owner+read-write, Archive and
+// Trash are owner-only.
+func TestFolderKindDefaults(t *testing.T) {
+	rw := Viewer{Identity: "bole", Role: "read-write"}
+	owner := Viewer{Identity: "ana", Role: "owner"}
+	for _, kind := range []string{FolderKindRoot, FolderKindCustom} {
+		if !rw.CanSeeFolder(kind, Privacy{}) {
+			t.Errorf("read-write cannot see a non-private %s folder", kind)
 		}
 	}
-	fs.ApplyTo(items, "ana")
-	if items[0].FolderID != ana.ID || items[1].FolderID != "" {
-		t.Fatalf("ana's memberships = %q, %q", items[0].FolderID, items[1].FolderID)
+	for _, kind := range []string{FolderKindArchive, FolderKindTrash} {
+		if rw.CanSeeFolder(kind, Privacy{}) {
+			t.Errorf("read-write sees a non-private %s folder, want owner-only", kind)
+		}
+		if !owner.CanSeeFolder(kind, Privacy{}) {
+			t.Errorf("owner cannot see a non-private %s folder", kind)
+		}
+	}
+}
+
+// A private folder's list replaces the kind default and is intersected with
+// live hive access.
+func TestPrivateFolderAccess(t *testing.T) {
+	fs := newFolderTestStore(t)
+	if fs.Privacy == nil {
+		t.Fatal("folder store has no privacy sidecar")
+	}
+	if err := fs.Privacy.SetFolderPrivacy(FolderIDArchive, Privacy{Private: true, Access: []string{"bole"}}); err != nil {
+		t.Fatal(err)
+	}
+	live := map[string]string{"bole": "read-write", "cyd": "read-write"}
+	listed := Viewer{Identity: "bole", Role: "read-write", Access: live}
+	unlisted := Viewer{Identity: "cyd", Role: "read-write", Access: live}
+	owner := Viewer{Identity: "ana", Role: "owner", Access: live}
+	if !listed.CanSeeFolder(FolderKindArchive, Privacy{Private: true, Access: []string{"bole"}}) {
+		t.Fatal("listed read-write cannot see the private Archive")
+	}
+	if unlisted.CanSeeFolder(FolderKindArchive, Privacy{Private: true, Access: []string{"bole"}}) {
+		t.Fatal("unlisted read-write sees the private Archive")
+	}
+	if owner.CanSeeFolder(FolderKindArchive, Privacy{Private: true, Access: []string{"bole"}}) {
+		t.Fatal("owner not on the list sees the private Archive; the list is authoritative")
+	}
+	// A listed identity that lost hive access is intersected away.
+	revoked := map[string]string{"bole": "read"}
+	if (Viewer{Identity: "bole", Role: "read-write", Access: revoked}).CanSeeFolder(FolderKindArchive, Privacy{Private: true, Access: []string{"bole"}}) {
+		t.Fatal("a listed identity that lost hive access still sees the private folder")
 	}
 }
 

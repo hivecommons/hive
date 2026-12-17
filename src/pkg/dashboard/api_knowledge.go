@@ -187,6 +187,7 @@ func (s *Server) handleKnowledgeList(w http.ResponseWriter, r *http.Request) {
 		facts = knowledge.FilterByLifecycle(all, includeStates)
 	}
 	facts = filterFactsByAllTags(facts, splitCSV(r.URL.Query().Get("tag")))
+	facts = s.filterHiddenInboxFacts(r, facts)
 	// Search merges multiple stores; impose a stable order before slicing pages.
 	sort.SliceStable(facts, func(i, j int) bool {
 		if facts[i].Layer != facts[j].Layer {
@@ -328,6 +329,7 @@ func (s *Server) handleKnowledgeExport(w http.ResponseWriter, r *http.Request) {
 	// The export seeds contributor agents' startup context, so it carries
 	// approved knowledge only, whoever asks (#14546).
 	facts := knowledge.FilterByLifecycle(s.deps.Knowledge.SearchAllWithVaults(s.deps.Ctx, "", "", 0), nil)
+	facts = s.filterHiddenInboxFacts(r, facts)
 
 	grouped := make(map[string][]knowledge.Fact)
 	for _, f := range facts {
@@ -528,12 +530,30 @@ func (s *Server) handleKnowledgeSearch(w http.ResponseWriter, r *http.Request) {
 		results = knowledge.FilterByLifecycle(s.deps.Knowledge.SearchAllWithVaults(s.deps.Ctx, query, typeFilter, limit), includeStates)
 	}
 
+	results = s.filterHiddenInboxFacts(r, results)
 	jsonResponse(w, map[string]interface{}{
 		"query":   query,
 		"tag":     tagFilter,
 		"count":   len(results),
 		"results": results,
 	})
+}
+
+// filterHiddenInboxFacts drops Knowledge facts that back an Inbox item the
+// caller may not see, so a private item cannot resurface through Knowledge.
+func (s *Server) filterHiddenInboxFacts(r *http.Request, facts []knowledge.Fact) []knowledge.Fact {
+	hidden := s.inboxHiddenFactSlugs(r)
+	if len(hidden) == 0 {
+		return facts
+	}
+	out := make([]knowledge.Fact, 0, len(facts))
+	for _, f := range facts {
+		if hidden[strings.TrimSpace(f.Slug)] {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
 }
 
 // handleKnowledgeHealth reports per-layer health plus the kick primer

@@ -1,0 +1,63 @@
+// Inbox privacy selector: one checkbox per person who can access the hive,
+// inside a labelled fieldset, with the current access list checked. Functions
+// are extracted from the generated page and run in a sandbox.
+// Run: node --test src/pkg/dashboard/*.test.js
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const html = fs.readFileSync(path.join(__dirname, 'static', 'index.html'), 'utf8');
+const fnSrc = name => {
+  let start = html.indexOf('function ' + name + '(');
+  assert.ok(start >= 0, name + ' not found');
+  let depth = 0;
+  for (let i = html.indexOf('{', start); i < html.length; i++) {
+    if (html[i] === '{') depth++;
+    else if (html[i] === '}' && --depth === 0) return html.slice(start, i + 1);
+  }
+  throw new Error('unbalanced ' + name);
+};
+const escapeHtml = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+const harness = (people, selected) => {
+  const src = [
+    'let _inboxCache = { access_people: ' + JSON.stringify(people) + ' };',
+    fnSrc('inboxPrivacyPeople'),
+    fnSrc('inboxPersonLabel'),
+    fnSrc('inboxPrivacyPeopleHtml'),
+    'return inboxPrivacyPeopleHtml(' + JSON.stringify(selected) + ", 'inbox-privacy-person');",
+  ].join('\n');
+  // eslint-disable-next-line no-new-func
+  return new Function('escapeHtml', src)(escapeHtml);
+};
+
+test('one checkbox per person with hive access', () => {
+  const out = harness([
+    { identity: 'ana', name: 'Ana', role: 'owner' },
+    { identity: 'bole', name: 'Bole', role: 'read-write' },
+  ], []);
+  assert.equal((out.match(/type="checkbox"/g) || []).length, 2, out);
+  assert.match(out, /<fieldset[^>]*class="inbox-privacy-people"/);
+  assert.match(out, /<legend[^>]*>People who can see this when private<\/legend>/);
+  assert.match(out, /value="ana"/);
+  assert.match(out, /value="bole"/);
+  assert.match(out, /Ana/);
+});
+
+test('the current selection is checked', () => {
+  const out = harness([
+    { identity: 'ana', name: 'Ana', role: 'owner' },
+    { identity: 'bole', name: 'Bole', role: 'read-write' },
+  ], ['bole']);
+  const bole = out.slice(out.indexOf('value="bole"'));
+  assert.match(bole.slice(0, bole.indexOf('>')), /checked/, 'bole is selected but not checked');
+  const ana = out.slice(out.indexOf('value="ana"'));
+  assert.doesNotMatch(ana.slice(0, ana.indexOf('>')), /checked/, 'ana is not selected but is checked');
+});
+
+test('an empty access list renders the explicit nobody message', () => {
+  const out = harness([], []);
+  assert.match(out, /no owner or read-write people/i);
+  assert.doesNotMatch(out, /type="checkbox"/);
+});

@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -98,6 +99,11 @@ func (s *Server) handleInboxFolderRename(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	user, id := requestUser(r), strings.TrimSpace(r.PathValue("id"))
+	if _, visible := s.inboxFolderVisibleToRequest(r, fs, id); !visible {
+		// Unknown and not-permitted answer the same 404.
+		jsonError(w, inbox.ErrFolderNotFound.Error(), http.StatusNotFound)
+		return
+	}
 	if err := fs.RenameFolder(user, id, strings.TrimSpace(req.Name)); err != nil {
 		s.inboxFolderWriteError(w, err)
 		return
@@ -130,6 +136,10 @@ func (s *Server) handleInboxFolderDelete(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	user, id := requestUser(r), strings.TrimSpace(r.PathValue("id"))
+	if _, visible := s.inboxFolderVisibleToRequest(r, fs, id); !visible {
+		jsonError(w, inbox.ErrFolderNotFound.Error(), http.StatusNotFound)
+		return
+	}
 	returned, err := fs.DeleteFolder(user, id)
 	if err != nil {
 		s.inboxFolderWriteError(w, err)
@@ -180,9 +190,29 @@ func (s *Server) handleInboxFolderMove(w http.ResponseWriter, r *http.Request) {
 	user := requestUser(r)
 	folderID := strings.TrimSpace(req.FolderID)
 	if folderID != "" {
-		if _, found := fs.Folder(user, folderID); !found {
+		// A folder the caller cannot see is not a selectable destination and
+		// answers the same 404 as an unknown one.
+		if _, visible := s.inboxFolderVisibleToRequest(r, fs, folderID); !visible {
 			s.inboxFolderWriteError(w, inbox.ErrFolderNotFound)
 			return
+		}
+	}
+	// Resolve the requested keys once, so moving an item the caller cannot
+	// see fails the same way as moving an unknown one.
+	ctx, cancel := context.WithTimeout(r.Context(), inboxListTimeout)
+	defer cancel()
+	all, err := svc.Items(ctx)
+	if err != nil && len(all) == 0 {
+		jsonError(w, "unknown inbox item", http.StatusNotFound)
+		return
+	}
+	fs.ApplyTo(all, user)
+	fs.ApplyMailState(all, user)
+	visible := make(map[string]bool, len(all))
+	viewer := s.inboxViewer(r)
+	for _, it := range all {
+		if fs.ItemVisible(viewer, it) {
+			visible[it.Key()] = true
 		}
 	}
 	moved := 0
@@ -190,7 +220,12 @@ func (s *Server) handleInboxFolderMove(w http.ResponseWriter, r *http.Request) {
 		if it.Source == "" || it.ItemID == "" {
 			continue
 		}
-		if err := fs.MoveItem(user, inbox.Key(it.Source, it.ItemID), folderID); err != nil {
+		key := inbox.Key(it.Source, it.ItemID)
+		if !visible[key] {
+			jsonError(w, "unknown inbox item", http.StatusNotFound)
+			return
+		}
+		if err := fs.MoveItem(user, key, folderID); err != nil {
 			s.inboxFolderWriteError(w, err)
 			return
 		}
