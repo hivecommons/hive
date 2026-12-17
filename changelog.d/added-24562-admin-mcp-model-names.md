@@ -1,1 +1,0 @@
-- Owners can set the contributor model notice's display names and request link through admin MCP, with preview warnings for mismatched or missing names ([#24562](https://github.com/hivecommons/hive/issues/24562)).
