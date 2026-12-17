@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.275.0)
+
+### Added
+
+- Governor → PRs by model now says why each model is Good, Mixed, Poor or not judged: every summary row carries `verdict_why`, a plain sentence naming the deciding rule (its range is above, overlaps or is below the baseline for its repos, most of its PRs come from one contributor, too few PRs, or no baseline this window) followed by the numbers that decided it, shown in the row's hover and screen-reader text and returned by MCP `pr_models_read` ([#24950](https://github.com/hivecommons/hive/issues/24950)).
+- The Buzzsaw CI panel now draws a sparkline (through the shared hiveChart renderer, which gains an opt-in `gaps` option) under each stat block from Buzzsaw's new optional `history` field, with a trend arrow (green when the change improves the stat, red when it regresses, neutral when flat), min and max on hover, gaps for missing buckets and a muted "no history yet" state; it also shows review wait, in review and throttled share blocks when present and renders a null queue time as "n/a" instead of "0 s".
+- An issue opened by an end-user customer now carries an "end user" chip on its activity monitor row and is listed ahead of ordinary work in the agent kick, the contributor and Clanker offer order, and the activity monitor, so the people the hive is built for are picked up first. The classification is the existing Customers `end-user` tag, resolved from the issue author's GitHub login.
+
+### Changed
+
+- Go Security Analysis now skips its scan jobs on a refresh-only head (a verified hive App merge of the base that leaves the PR diff unchanged, after a passing run on the previous head), using the same rule as FOSSA and Mutation (`src/docs/ci-refresh-only-heads.md`). The required contexts still report success; push, schedule and merge-group runs scan in full. This trims about 10 runner-minutes from each base refresh of a pull request.
+
+### Fixed
+
+- The dashboard test binary now probes tmux isolation after its run and fails (exit 3) if its tmux calls could reach the caller's default server or its server socket, present before the run, has vanished, so a leak shows up as a red test instead of a dead pane. ([#24860](https://github.com/hivecommons/hive/issues/24860))
+
 ## 2026-12-17 (v6.274.0)
 
 ### Added
