@@ -44,3 +44,26 @@ func TestClineProviderMaterialNeverEntersPodmanEnvOrArgv(t *testing.T) {
 		}
 	}
 }
+
+func TestSanitizedEnvKeepsOnlyTheRelayGHPlaceholder(t *testing.T) {
+	has := func(env []string, want string) bool {
+		for _, e := range env {
+			if e == want {
+				return true
+			}
+		}
+		return false
+	}
+	kept := SanitizedEnv(nil, nil, map[string]string{"GH_TOKEN": RelayGHTokenPlaceholder})
+	if !has(kept, "GH_TOKEN="+RelayGHTokenPlaceholder) {
+		t.Errorf("relay placeholder GH_TOKEN dropped: %v", kept)
+	}
+	for _, v := range []string{"ghs_realtoken", RelayGHTokenPlaceholder + "x", ""} {
+		if got := SanitizedEnv(nil, nil, map[string]string{"GH_TOKEN": v}); len(got) != 0 {
+			t.Errorf("GH_TOKEN=%q must still be dropped, got %v", v, got)
+		}
+	}
+	if got := SanitizedEnv(nil, nil, map[string]string{"GITHUB_TOKEN": RelayGHTokenPlaceholder}); len(got) != 0 {
+		t.Errorf("placeholder exemption must be GH_TOKEN only, got %v", got)
+	}
+}
