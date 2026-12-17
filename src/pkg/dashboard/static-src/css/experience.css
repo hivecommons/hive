@@ -130,6 +130,25 @@ body.onboarding-gate-open .onboarding-gate-optional {
   border-radius: var(--r-lg, var(--radius-lg));
 }
 
+.hive-description-prompt {
+  margin: var(--sp-0) var(--sp-0) var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line, var(--border));
+  border-radius: var(--r-lg);
+  background: var(--panel, var(--surface-1));
+  font-size: var(--fs-sm);
+}
+.hive-description-prompt a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+}
+.hive-description-prompt span {
+  display: block;
+  margin-top: var(--sp-1);
+  color: var(--muted);
+}
+
 .onboarding-gate-card {
   border: 1px solid var(--line, var(--border));
   border-radius: var(--r-lg, 14px);

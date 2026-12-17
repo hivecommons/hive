@@ -131,6 +131,9 @@ type OnboardingStatus struct {
 	// BudgetPresets drives the OPTIONAL budget step. It is separate from
 	// Steps on purpose: nothing here can hold the gate up.
 	BudgetPresets []BudgetPreset `json:"budget_presets,omitempty"`
+	// The optional description prompt uses the same listing flag as the hub.
+	DescriptionMissing bool `json:"description_missing,omitempty"`
+	PublicHive         bool `json:"public_hive,omitempty"`
 }
 
 // onboardingStatusFor derives the required getting-started steps from a
@@ -140,6 +143,10 @@ type OnboardingStatus struct {
 // provisioner's env stamp.
 func onboardingStatusFor(status *StatusPayload, cfg *config.Config) *OnboardingStatus {
 	out := &OnboardingStatus{}
+	if cfg != nil {
+		out.DescriptionMissing = strings.TrimSpace(cfg.Project.Description) == ""
+		out.PublicHive = cfg.Hub.IsPublic
+	}
 	if cfg != nil && !cfg.Dashboard.Onboarding.GateEnabled() {
 		// The gate is off: nothing is required, so the dashboard opens and
 		// the first-time skin is never selected.

@@ -52,6 +52,31 @@ func TestOnboardingStatus_StepOrderAndIDs(t *testing.T) {
 	}
 }
 
+func TestOnboardingStatus_DescriptionReminder(t *testing.T) {
+	off := false
+	cfg := &config.Config{}
+	cfg.Dashboard.Onboarding.Gate = &off
+	cfg.Hub.IsPublic = true
+	cfg.Project.Description = "  "
+	st := onboardingStatusFor(nil, cfg)
+	if !st.Done || len(st.Steps) != 0 || !st.PublicHive || !st.DescriptionMissing {
+		t.Fatalf("public hive with a blank description and gate disabled: %+v", st)
+	}
+
+	cfg.Project.Description = "Bug fixes and docs for the project"
+	if st := onboardingStatusFor(nil, cfg); !st.PublicHive || st.DescriptionMissing {
+		t.Fatalf("public hive with a description: %+v", st)
+	}
+
+	cfg.Dashboard.Onboarding.Gate = nil
+	cfg.Hub.IsPublic = false
+	cfg.Project.Description = ""
+	st = onboardingStatusFor(nil, cfg)
+	if st.Done || st.PublicHive || !st.DescriptionMissing {
+		t.Fatalf("private hive during setup with a blank description: %+v", st)
+	}
+}
+
 func TestOnboardingStatus_GitHubAppStep(t *testing.T) {
 	cases := []struct {
 		name   string

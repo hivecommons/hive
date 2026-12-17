@@ -8158,6 +8158,25 @@ body.onboarding-gate-open .onboarding-gate-optional {
   border-radius: var(--r-lg, var(--radius-lg));
 }
 
+.hive-description-prompt {
+  margin: var(--sp-0) var(--sp-0) var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--line, var(--border));
+  border-radius: var(--r-lg);
+  background: var(--panel, var(--surface-1));
+  font-size: var(--fs-sm);
+}
+.hive-description-prompt a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+}
+.hive-description-prompt span {
+  display: block;
+  margin-top: var(--sp-1);
+  color: var(--muted);
+}
+
 .onboarding-gate-card {
   border: 1px solid var(--line, var(--border));
   border-radius: var(--r-lg, 14px);
@@ -10804,6 +10823,10 @@ html[data-ff="phone"] .hive-row-menu {
   <div id="dash-notices">
     <div id="release-status" class="release-status" hidden></div>
     <div id="planning-intro" hidden></div>
+    <p id="hive-description-reminder" class="hive-description-prompt" hidden>
+      <a href="#settings/project.description">Describe this hive for contributors</a>
+      <span>Add one line to help people decide whether to contribute to your hive.</span>
+    </p>
   <div id="gh-app-install-banner" class="gh-app-install-banner" hidden>
     <span class="fs-2xl">&#9888;&#65039;</span>
     <div style="flex:1">
@@ -10920,6 +10943,10 @@ html[data-ff="phone"] .hive-row-menu {
       <!-- Optional, never a gate condition: set a budget/guardrail before the
            agents start spending. Rendered by js/onboarding-gate.js. -->
       <div id="onboarding-gate-optional" class="onboarding-gate-optional" hidden></div>
+      <p id="onboarding-description-prompt" class="hive-description-prompt" hidden>
+        <a href="#settings/project.description">Describe this hive for contributors</a>
+        <span>Optional. Add one line about your project and what the hive works on. The hub shows it when your hive is listed publicly.</span>
+      </p>
       <div class="onboarding-gate-footer">
         <a href="https://docs.hivecommons.dev" target="_blank" rel="noopener noreferrer">Docs</a>
         <a href="https://hivecommons.dev/discord" target="_blank" rel="noopener">Ask for help</a>
@@ -72898,6 +72925,15 @@ function burnAreaChart() {
         });
       }
     }
+    function hiveRenderDescriptionPrompts(status, state) {
+      var role = window._hiveRole || _onboardingGateRole;
+      var show = role === 'owner' && status && status.description_missing === true;
+      var setup = document.getElementById('onboarding-description-prompt');
+      var reminder = document.getElementById('hive-description-reminder');
+      if (setup) setup.hidden = !(show && state === 'gated');
+      if (reminder) reminder.hidden = !(show && state === 'open' && status.public_hive === true);
+    }
+
     function hiveApplyOnboardingGate(status) {
       if (!hiveOnboardingGateModes()) return 'open';
       _onboardingGateStatus = status || _onboardingGateStatus;
@@ -72905,6 +72941,7 @@ function burnAreaChart() {
       if (state === 'unknown') return _onboardingGateState;
       var previous = _onboardingGateState;
       _onboardingGateState = state;
+      hiveRenderDescriptionPrompts(_onboardingGateStatus, state);
       if (state === 'gated') {
         hiveOnboardingGateRender(_onboardingGateStatus);
         hiveOnboardingGateOpen();
@@ -73017,6 +73054,7 @@ function burnAreaChart() {
           _onboardingGateRole = window._hiveRole;
           if (_onboardingGateState === 'gated') hiveOnboardingGateRender(_onboardingGateStatus);
         }
+        hiveRenderDescriptionPrompts(_onboardingGateStatus, _onboardingGateState);
       });
     });
     // ── Skin Coach (RFC #22969, ADR-0102 section 9) ──────────────────────
@@ -91354,7 +91392,7 @@ function burnAreaChart() {
           <label for="cfg-hive-description">Description ${yamlHint('project.description')} ${settingHelpMark('settings', 'general', 'Description', `One line of plain text that a hub lists next to this hive's name, so contributors can see what it works on. At most 200 characters, no markup or links. Clear the field and save to remove it from the listing. Owner only.`)}</label>
           <div class="cfg-desc-row">
             <input type="text" id="cfg-hive-description" value="${esc(genAdv.description || '')}" maxlength="200" placeholder="What this hive works on" ${descriptionOwner ? '' : 'readonly disabled'}>
-            ${descriptionOwner ? '<button class="hv-btn btn-primary btn-sm" data-ux-tier="intermediate" data-action="saveHiveDescription">Save</button>' : '<span class="cfg-desc-owner-note">&#128274; Owner only</span>'}
+            ${descriptionOwner ? '<button class="hv-btn btn-primary btn-sm" data-ux-tier="beginner" data-action="saveHiveDescription">Save</button>' : '<span class="cfg-desc-owner-note">&#128274; Owner only</span>'}
           </div>
           <span id="cfg-hive-description-error" class="cfg-desc-error" role="alert" hidden></span>
         </div>
