@@ -628,6 +628,20 @@ tracker it commented on). Deleting
 it resets the epoch counters and makes the hive forget which upstream issues
 are already open, so a persisting condition can file again.
 
+## Sandbox failure classes
+
+Three runtime-error classes cover sandbox failures that used to be silent:
+
+- `sandbox_job_deadline_exceeded`: a kick Job hit its active deadline. Reported after 3 occurrences for the same repo within 24h.
+- `sandbox_verify_failed`: the sandbox verify step failed (for example a pytest timeout). Same threshold.
+- `sandbox_relay_refused`: the GitHub read relay refused Job requests with 407, 403 or 503, 5 within 10 minutes. The relay now logs each refusal (throttled to one line per status per 10 seconds) and keeps per-status counters.
+
+Each report carries a short diagnostics bundle: the relay refusal counts, the Job exit reason and a scrubbed tail of the failure output (at most 1500 characters). The dedupe key is the class, the repo and the phase, never an agent or pod name, so one issue covers every agent that hits the same fault.
+
+## The fail-open outbox
+
+When no writer can deliver a report (the direct credential gets 403 and there is no hub relay, or the relay is unreachable), the report is kept in `/data/selfreport-outbox.json` instead of being dropped. One entry per fingerprint, the last error is scrubbed, at most 50 entries, and entries older than 30 days are dropped. The publisher keeps retrying with backoff and removes the entry once a write succeeds. Read the queue at `GET /api/selfreport/outbox` (owner only) or with `hivectl selfreport export`.
+
 ## Previewing before you opt in
 
 The evaluation runs on every dashboard status refresh **regardless of the
