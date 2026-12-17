@@ -726,6 +726,25 @@ Details worth knowing:
   @anthropic-ai/claude-code`); `hivectl capabilities` reports whether
   `ai_login.claude` is available.
 
+### owner-action — sign hub actions for your self-hosted hive
+
+```bash
+hivectl owner-action keygen --key-file ~/.config/hive/owner-action.key
+hivectl owner-action sign --key-file ~/.config/hive/owner-action.key \
+  --hive byo-alice--lab --owner alice --kind breaker --arg state=engage
+```
+
+A self-hosted hive runs an action queued from **My Hives** on the hub only with
+an approval signed by its owner's own key. `keygen` writes a new Ed25519 private
+key (mode 0600, never overwriting) and prints the `hub.owner_action_public_key`
+block to put in the hive's `hive.yaml`. `sign` prints one line of JSON (`id`,
+`kind`, `args`, `approval`) to paste into the My Hives dialog or send to
+`POST /api/hub/selfservice/hives/{id}/action`. `--owner` is the GitHub login
+that registered the hive; `--kind` is `upgrade`, `switch_channel`, `restart`,
+`breaker` or `reset_agent_restarts`; `--ttl` defaults to 10m (at most 15m). Both
+commands run locally and contact neither the hub nor the hive. See
+[Upgrade, restart or pause a self-hosted hive from the hub](hosted-hub.md#5-upgrade-restart-or-pause-a-self-hosted-hive-from-the-hub).
+
 ### tui — live terminal dashboard
 
 ```bash

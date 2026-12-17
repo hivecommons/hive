@@ -90,6 +90,9 @@ type PendingOwnerAction struct {
 	RequestedAt  string                        `json:"requested_at"`
 	Acknowledged bool                          `json:"acknowledged"`
 	Approval     *spokesig.OwnerActionApproval `json:"approval,omitempty"`
+	// Result and CompletedAt are the spoke's report from its next heartbeat.
+	Result      string `json:"result,omitempty"`
+	CompletedAt string `json:"completed_at,omitempty"`
 }
 
 // OwnerActionRequest is the request body for queuing an owner action.

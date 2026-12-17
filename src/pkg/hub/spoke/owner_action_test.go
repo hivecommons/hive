@@ -5,12 +5,15 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -122,24 +125,57 @@ func TestOwnerActionRequiresIndependentApproval(t *testing.T) {
 			}
 			policy := NewOwnerActionPolicy(hiveID, c, dashboard)
 			calls := 0
-			callback := func(got *OwnerAction) {
+			callback := func(got *OwnerAction) error {
 				if got.ID != a.ID || got.Kind != a.Kind || !maps.Equal(got.Args, a.Args) {
 					t.Errorf("callback action = %+v, want %+v", got, a)
 				}
 				calls++
+				return nil
 			}
 			ack := policy.dispatch(send(a, !tc.unsigned), callback, now, logger)
 			if tc.wantExecute {
-				if calls != 1 || ack != a.ID {
-					t.Fatalf("verified approval: callback calls = %d, ack = %q", calls, ack)
+				if calls != 1 || ack != (ownerActionAck{ID: a.ID, Result: OwnerActionResultOK}) {
+					t.Fatalf("verified approval: callback calls = %d, ack = %+v", calls, ack)
 				}
 				policy.dispatch(send(a, true), callback, now, logger)
 				if calls != 1 {
 					t.Fatalf("same owner approval in a new signed heartbeat ran again: calls = %d", calls)
 				}
-			} else if calls != 0 || ack != "" {
-				t.Fatalf("unapproved action: callback calls = %d, ack = %q", calls, ack)
+				// A restart (possibly caused by the action) loses in-memory state;
+				// the persisted record must still stop a redelivery.
+				restarted := NewOwnerActionPolicy(hiveID, c, dashboard)
+				if ack := restarted.dispatch(send(a, true), callback, now, logger); calls != 1 || ack.ID != a.ID {
+					t.Fatalf("redelivery after restart: calls = %d, ack = %+v", calls, ack)
+				}
+			} else if calls != 0 || ack != (ownerActionAck{ID: a.ID, Result: OwnerActionResultRejected}) {
+				t.Fatalf("unapproved action: callback calls = %d, ack = %+v", calls, ack)
 			}
 		})
 	}
+
+	t.Run("failure is reported in the ack", func(t *testing.T) {
+		a, approval := action, *action.Approval
+		a.ID, a.Approval = "oa-owner-fails", &approval
+		sign(&a, hiveID, ownerPriv)
+		policy := NewOwnerActionPolicy(hiveID, cfg, dashboard)
+		ack := policy.dispatch(send(a, true), func(*OwnerAction) error { return errors.New("bridge\nnot mounted") }, now, logger)
+		if ack != (ownerActionAck{ID: a.ID, Result: "failed: bridge not mounted"}) {
+			t.Fatalf("ack = %+v", ack)
+		}
+	})
+
+	t.Run("unrecordable approval is not run", func(t *testing.T) {
+		a, approval := action, *action.Approval
+		a.ID, a.Approval = "oa-owner-unrecorded", &approval
+		sign(&a, hiveID, ownerPriv)
+		stateDir := spokeVerifierStateDir
+		spokeVerifierStateDir = filepath.Join(t.TempDir(), "missing")
+		defer func() { spokeVerifierStateDir = stateDir }()
+		policy := NewOwnerActionPolicy(hiveID, cfg, dashboard)
+		calls := 0
+		ack := policy.dispatch(send(a, true), func(*OwnerAction) error { calls++; return nil }, now, logger)
+		if calls != 0 || ack.ID != a.ID || !strings.HasPrefix(ack.Result, "failed: ") {
+			t.Fatalf("calls = %d, ack = %+v", calls, ack)
+		}
+	})
 }

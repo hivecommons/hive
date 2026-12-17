@@ -962,6 +962,40 @@ func TestSelfServiceAPIOwnerActionDeliveredOnce(t *testing.T) {
 	}
 }
 
+// TestSelfServiceAPIOwnerActionResultRecorded pins that the spoke's reported
+// result for a delivered action reaches the list view, and that an ack for an
+// action the hub never delivered is ignored.
+func TestSelfServiceAPIOwnerActionResultRecorded(t *testing.T) {
+	env := newSelfServiceTestEnv(t)
+	id, _ := env.registerHappy(t)
+	if rec := env.action(t, selfServiceTestUser, id, `{"kind":"restart"}`); rec.Code != http.StatusOK {
+		t.Fatalf("action: status %d body %s", rec.Code, rec.Body.String())
+	}
+	if rec := env.action(t, selfServiceTestUser, id, `{"kind":"breaker","args":{"state":"engage"}}`); rec.Code != http.StatusOK {
+		t.Fatalf("action: status %d body %s", rec.Code, rec.Body.String())
+	}
+	delivered := env.s.pendingOwnerActionForHeartbeat(id)
+	if delivered == nil {
+		t.Fatal("nothing delivered")
+	}
+	env.s.recordOwnerActionResult(id, delivered.ID, "failed: "+strings.Repeat("x", 300))
+	views := decodeList(t, env.list(t, selfServiceTestUser))
+	for _, a := range views[0].PendingActions {
+		if a.ID == delivered.ID {
+			if !strings.HasPrefix(a.Result, "failed: ") || len(a.Result) != 200 || a.CompletedAt == "" {
+				t.Errorf("delivered action result = %q at %q", a.Result, a.CompletedAt)
+			}
+			continue
+		}
+		env.s.recordOwnerActionResult(id, a.ID, "ok")
+	}
+	for _, a := range decodeList(t, env.list(t, selfServiceTestUser))[0].PendingActions {
+		if a.ID != delivered.ID && (a.Result != "" || a.CompletedAt != "") {
+			t.Errorf("undelivered action %s took a result: %+v", a.ID, a)
+		}
+	}
+}
+
 // TestSelfServiceAPIOwnerActionOldestFirst pins the ordering contract: with
 // two pending actions the heartbeat delivers the older one first, and the
 // list view sorts oldest first. The actions are seeded through the store

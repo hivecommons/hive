@@ -1218,6 +1218,9 @@ type HeartbeatPayload struct {
 	// heartbeat response. The spoke sends this on the next beat so the hub
 	// knows the action was received and processed.
 	OwnerActionAck string `json:"owner_action_ack,omitempty"`
+	// OwnerActionResult is the spoke's outcome for OwnerActionAck: "ok",
+	// "rejected" (local authorization failed) or "failed: <reason>".
+	OwnerActionResult string `json:"owner_action_result,omitempty"`
 	// ComponentReach carries the spoke's in-process component reach counters
 	// (#3993, phase 2a of #3973): per (component, running commit) span counts
 	// that increment REGARDLESS of whether an OTel exporter is configured, so
@@ -1499,7 +1502,7 @@ type BreakerCallback func(action string)
 // OwnerActionCallback handles a hub-delivered owner action for a self-service
 // (byo-) hive after both the reply and the locally enrolled owner's approval
 // have been verified and the spoke has opted into the action kind.
-type OwnerActionCallback func(action *OwnerAction)
+type OwnerActionCallback func(action *OwnerAction) error
 
 type UpgradeCallback func(targetSHA string)
 
@@ -1547,7 +1550,7 @@ func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector,
 	var onPermissionsSignal PermissionsSignalCallback
 	var onSkinUpdates SkinUpdatesCallback
 	var activitySrc *ActivitySource
-	var pendingOwnerActionAck string
+	var pendingOwnerActionAck ownerActionAck
 	for _, cb := range callbacks {
 		switch fn := cb.(type) {
 		case UpgradeCallback:
@@ -1680,7 +1683,7 @@ func StartHeartbeat(ctx context.Context, hubURL string, collect StatusCollector,
 		if resp.Breaker != "" && onBreaker != nil {
 			onBreaker(resp.Breaker)
 		}
-		if ack := ownerActions.dispatch(resp, onOwnerAction, time.Now(), logger); ack != "" {
+		if ack := ownerActions.dispatch(resp, onOwnerAction, time.Now(), logger); ack.ID != "" {
 			pendingOwnerActionAck = ack
 		}
 		if (resp.PermissionsManifestVersion > 0 || resp.PermissionRecheck != nil) && onPermissionsSignal != nil {
@@ -1817,7 +1820,7 @@ func waitForReady(ctx context.Context, logger *slog.Logger) {
 
 var validNamePattern = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
-func sendHeartbeat(ctx context.Context, hubURL string, collect StatusCollector, logger *slog.Logger, pendingOwnerActionAck *string, freshCollectors ...FreshStatusCollector) *HeartbeatResponse {
+func sendHeartbeat(ctx context.Context, hubURL string, collect StatusCollector, logger *slog.Logger, pendingOwnerActionAck *ownerActionAck, freshCollectors ...FreshStatusCollector) *HeartbeatResponse {
 	// Record the attempt before anything that can bail out early (including a
 	// nil payload from collect): reaching this point proves the loop goroutine
 	// is still running its schedule, which is exactly what liveness needs to
@@ -1893,9 +1896,10 @@ func sendHeartbeat(ctx context.Context, hubURL string, collect StatusCollector, 
 		publishHeartbeatIdentity(payload)
 	}
 	payload.Timestamp = time.Now().UTC().Format(time.RFC3339)
-	if pendingOwnerActionAck != nil && *pendingOwnerActionAck != "" {
-		payload.OwnerActionAck = *pendingOwnerActionAck
-		*pendingOwnerActionAck = "" // Clear after sending
+	if pendingOwnerActionAck != nil && pendingOwnerActionAck.ID != "" {
+		payload.OwnerActionAck = pendingOwnerActionAck.ID
+		payload.OwnerActionResult = pendingOwnerActionAck.Result
+		*pendingOwnerActionAck = ownerActionAck{}
 	}
 	payload.PublicURLSelfCheck = publicURLSelfCheckFor(ctx, payload.DashboardURL, logger)
 	payload.RouteExists = routeExistenceCheckFor(ctx, payload.DashboardURL, logger)

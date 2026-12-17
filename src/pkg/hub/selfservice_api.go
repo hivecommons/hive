@@ -309,6 +309,10 @@ type selfServiceOwnerActionView struct {
 	// (delivery is at most once); it stays false while the action is queued
 	// and waiting.
 	Acknowledged bool `json:"acknowledged"`
+	// Result is the spoke's reported outcome: "ok", "rejected" or
+	// "failed: <reason>"; empty until the spoke reports.
+	Result      string `json:"result,omitempty"`
+	CompletedAt string `json:"completed_at,omitempty"`
 }
 
 // selfServiceKeySnippets are copy-paste deployment stubs for a self-hosted
@@ -373,6 +377,7 @@ func selfServiceOwnerActionViews(m map[string]*PendingOwnerAction) []selfService
 		}
 		out = append(out, selfServiceOwnerActionView{
 			ID: a.ID, Kind: a.Kind, RequestedBy: a.RequestedBy, RequestedAt: a.RequestedAt, Acknowledged: a.Acknowledged,
+			Result: a.Result, CompletedAt: a.CompletedAt,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RequestedAt < out[j].RequestedAt })
@@ -1088,5 +1093,36 @@ func (s *HubServer) pendingOwnerActionForHeartbeat(hiveID string) *OwnerAction {
 		RequestedBy: oldest.RequestedBy,
 		RequestedAt: oldest.RequestedAt,
 		Approval:    oldest.Approval,
+	}
+}
+
+// recordOwnerActionResult stores what the spoke reported for a delivered owner
+// action, so My Hives can show whether it ran, failed or was refused.
+func (s *Server) recordOwnerActionResult(hiveID, actionID, result string) {
+	if s.selfService == nil {
+		return
+	}
+	if len(result) > 200 {
+		result = result[:200]
+	}
+	result = strings.ToValidUTF8(result, "")
+	if result == "" {
+		result = "acknowledged"
+	}
+	if _, err := s.selfService.update(hiveID, "", func(n *SelfServiceHive) error {
+		action, ok := n.PendingOwnerActions[actionID]
+		if !ok || action == nil || !action.Acknowledged {
+			return nil
+		}
+		// Copy so the stored map value is never mutated in place.
+		updated := *action
+		updated.Result = result
+		updated.CompletedAt = time.Now().UTC().Format(time.RFC3339)
+		n.PendingOwnerActions = maps.Clone(n.PendingOwnerActions)
+		n.PendingOwnerActions[actionID] = &updated
+		s.logger.Info("audit: owner action reported by spoke", "hive_id", hiveID, "action_id", actionID, "kind", action.Kind, "requested_by", action.RequestedBy, "result", result)
+		return nil
+	}); err != nil {
+		s.logger.Warn("owner action: failed to process acknowledgment", "hive_id", hiveID, "action_id", actionID, "error", err)
 	}
 }

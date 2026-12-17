@@ -388,12 +388,15 @@ type HeartbeatPayload struct {
 	// OwnerActionAck acknowledges an owner action delivered via the previous
 	// heartbeat response. The spoke sends this on the next beat so the hub
 	// knows the action was received and processed.
-	OwnerActionAck  string               `json:"owner_action_ack,omitempty"`
-	ComponentReach  *tracing.ReachReport `json:"component_reach,omitempty"`
-	StatsStale      bool                 `json:"stats_stale,omitempty"`
-	FreshAgentStats bool                 `json:"fresh_agent_stats,omitempty"`
-	Compliance      *HeartbeatCompliance `json:"compliance,omitempty"`
-	Evidence        *HeartbeatEvidence   `json:"evidence,omitempty"`
+	OwnerActionAck string `json:"owner_action_ack,omitempty"`
+	// OwnerActionResult is the spoke's outcome for OwnerActionAck: "ok",
+	// "rejected" or "failed: <reason>". Advisory; shown on My Hives.
+	OwnerActionResult string               `json:"owner_action_result,omitempty"`
+	ComponentReach    *tracing.ReachReport `json:"component_reach,omitempty"`
+	StatsStale        bool                 `json:"stats_stale,omitempty"`
+	FreshAgentStats   bool                 `json:"fresh_agent_stats,omitempty"`
+	Compliance        *HeartbeatCompliance `json:"compliance,omitempty"`
+	Evidence          *HeartbeatEvidence   `json:"evidence,omitempty"`
 	// Improve is the optional Betty improvement summary; absent from older
 	// spokes and from hives whose loop is off.
 	Improve *HeartbeatImprove `json:"improve,omitempty"`

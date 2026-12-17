@@ -226,7 +226,8 @@ func TestDashboardSelfServiceUXEscaping(t *testing.T) {
 // (#24791): the four buttons exist per row and call their handlers, the
 // pending/delivered badges render from the API's pending_actions, every
 // server-provided action field is escaped, and the upgrade prompt accepts
-// only a channel name or a commit SHA.
+// only a channel name or a commit SHA. Each action carries the owner's
+// hivectl-signed approval, and the spoke's reported result renders as a badge.
 func TestDashboardSelfServiceUXOwnerActions(t *testing.T) {
 	html := dashScript(t)
 	for _, want := range []string{
@@ -237,7 +238,10 @@ func TestDashboardSelfServiceUXOwnerActions(t *testing.T) {
 		`pending_actions`,
 		`ss-badge pending`,
 		`acknowledged: !!a.acknowledged`,
-		`kind: kind, args: args || {}`,
+		`kind: kind, args: args, approval: signed.approval`,
+		`result: String(a.result || '')`,
+		`hivectl owner-action sign --key-file`,
+		`parseSelfServiceOwnerApproval(v, kind, args)`,
 		`{ target: value } : { channel: value }`,
 		`queueSelfServiceOwnerAction(id, 'breaker', { state: state })`,
 	} {
@@ -250,6 +254,7 @@ func TestDashboardSelfServiceUXOwnerActions(t *testing.T) {
 		`esc(a.kind)`,
 		`esc(selfServiceAgo(a.requestedAt))`,
 		`esc(acts[i].kind)`,
+		`escAttr(tip)`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("dashboardHTML is missing escaped action render %q", want)

@@ -1,13 +1,34 @@
 package spoke
 
 import (
+	"encoding/json"
+	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 )
+
+// ownerActionConsumedFile records approved action IDs until their approval
+// expires, so a redelivery after a restart (including one the action itself
+// caused) does not run the action again.
+const ownerActionConsumedFile = "owner-actions-consumed.json"
+
+const (
+	OwnerActionResultOK       = "ok"
+	OwnerActionResultRejected = "rejected"
+	ownerActionResultMaxLen   = 200
+)
+
+// ownerActionAck is what the next heartbeat reports for a delivered action.
+type ownerActionAck struct {
+	ID     string
+	Result string
+}
 
 // OwnerActionPolicy holds local enrollment and opt-in, never hub-supplied
 // settings. Dispatch is serialized by the heartbeat loop.
@@ -17,6 +38,7 @@ type OwnerActionPolicy struct {
 	kinds     []string
 	dashboard config.DashboardConfig
 	consumed  map[string]int64
+	loaded    bool
 }
 
 func NewOwnerActionPolicy(hiveID string, hub config.HubConfig, dashboard config.DashboardConfig) *OwnerActionPolicy {
@@ -29,31 +51,104 @@ func NewOwnerActionPolicy(hiveID string, hub config.HubConfig, dashboard config.
 	}
 }
 
-func (p *OwnerActionPolicy) dispatch(resp *HeartbeatResponse, callback OwnerActionCallback, now time.Time, logger *slog.Logger) string {
-	if resp.OwnerAction == nil {
-		return ""
+func (p *OwnerActionPolicy) dispatch(resp *HeartbeatResponse, callback OwnerActionCallback, now time.Time, logger *slog.Logger) ownerActionAck {
+	if resp == nil || resp.OwnerAction == nil {
+		return ownerActionAck{}
 	}
 	a := resp.OwnerAction
+	if a.ID == "" || len(a.ID) > 128 {
+		return ownerActionAck{}
+	}
 	if !p.allows(resp, now) {
 		logger.Info("owner action ignored: local authorization failed", "action_id", a.ID, "kind", a.Kind, "requested_by", a.RequestedBy)
-		return ""
+		return ownerActionAck{ID: a.ID, Result: OwnerActionResultRejected}
 	}
 	if callback == nil {
-		return ""
+		return ownerActionAck{ID: a.ID, Result: "failed: this spoke cannot run owner actions"}
 	}
+	p.load(logger)
 	for id, expiresAt := range p.consumed {
 		if expiresAt <= now.Unix() {
 			delete(p.consumed, id)
 		}
 	}
 	if _, seen := p.consumed[a.ID]; seen {
-		return a.ID
+		logger.Info("owner action already run; acknowledging the redelivery only", "action_id", a.ID, "kind", a.Kind)
+		return ownerActionAck{ID: a.ID, Result: OwnerActionResultOK}
 	}
-	id := a.ID
-	p.consumed[id] = a.Approval.ExpiresAt
-	logger.Info("audit: owner action authorized", "action_id", id, "kind", a.Kind, "requested_by", a.RequestedBy)
-	callback(a)
-	return id
+	// Record before acting: a restart may end this process before the ack.
+	p.consumed[a.ID] = a.Approval.ExpiresAt
+	if err := p.save(); err != nil {
+		delete(p.consumed, a.ID)
+		logger.Error("owner action not run: could not record it against replay", "action_id", a.ID, "kind", a.Kind, "error", err)
+		return ownerActionAck{ID: a.ID, Result: ownerActionFailure(fmt.Errorf("could not record the action against replay: %w", err))}
+	}
+	logger.Info("audit: owner action authorized", "action_id", a.ID, "kind", a.Kind, "requested_by", a.RequestedBy)
+	if err := callback(a); err != nil {
+		logger.Warn("owner action failed", "action_id", a.ID, "kind", a.Kind, "requested_by", a.RequestedBy, "error", err)
+		return ownerActionAck{ID: a.ID, Result: ownerActionFailure(err)}
+	}
+	logger.Info("audit: owner action applied", "action_id", a.ID, "kind", a.Kind, "requested_by", a.RequestedBy)
+	return ownerActionAck{ID: a.ID, Result: OwnerActionResultOK}
+}
+
+func ownerActionFailure(err error) string {
+	msg := "failed: " + strings.Join(strings.Fields(err.Error()), " ")
+	if len(msg) > ownerActionResultMaxLen {
+		msg = msg[:ownerActionResultMaxLen]
+	}
+	return msg
+}
+
+func (p *OwnerActionPolicy) consumedPath() string {
+	return filepath.Join(spokeVerifierStateDir, ownerActionConsumedFile)
+}
+
+func (p *OwnerActionPolicy) load(logger *slog.Logger) {
+	if p.loaded {
+		return
+	}
+	p.loaded = true
+	raw, err := os.ReadFile(p.consumedPath())
+	if err != nil {
+		if !os.IsNotExist(err) {
+			logger.Warn("owner action replay record unreadable", "path", p.consumedPath(), "error", err)
+		}
+		return
+	}
+	var stored map[string]int64
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		logger.Warn("owner action replay record corrupt", "path", p.consumedPath(), "error", err)
+		return
+	}
+	for id, exp := range stored {
+		p.consumed[id] = exp
+	}
+}
+
+func (p *OwnerActionPolicy) save() error {
+	raw, err := json.Marshal(p.consumed)
+	if err != nil {
+		return err
+	}
+	path := p.consumedPath()
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+ownerActionConsumedFile+"-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 func (p *OwnerActionPolicy) allows(resp *HeartbeatResponse, now time.Time) bool {
