@@ -158,6 +158,10 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+prMergeabilityFetchTimeoutKey, r.Message, diagnostics(r, h.attrs))
 		return
 	}
+	if advisoryLookupTimeout(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+advisoryLookupTimeoutKey, r.Message, diagnostics(r, h.attrs))
+		return
+	}
 	if sentinelListingTransportDrop(r) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"sentinel listing transport drop", r.Message, diagnostics(r, h.attrs))
 		return
@@ -892,6 +896,32 @@ const prMergeabilityFetchTimeoutKey = "pr mergeability fetch timeout"
 // error (hivecommons/hive#22566). HTTP status failures stay unclassified.
 func prMergeabilityFetchTimeout(r slog.Record) bool {
 	if strings.TrimSpace(r.Message) != "failed to fetch PR mergeability" {
+		return false
+	}
+	err := ""
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "error" {
+			err = a.Value.String()
+			return false
+		}
+		return true
+	})
+	return isTimeoutText(err)
+}
+
+const advisoryLookupTimeoutKey = "advisory lookup timeout"
+
+// advisoryLookupTimeout reports whether r is the advisory digest's per-ref
+// GitHub read (a cited issue's state, or a cited path's existence at the
+// pinned commit) failing because the request timed out. The digest treats
+// the read as inconclusive (the finding stays open, the path counts as
+// existing) and re-reads it next cycle, so the stall is a transient fetch
+// failure, not an unclassified runtime error (hivecommons/hive#24560). HTTP
+// status failures stay unclassified.
+func advisoryLookupTimeout(r slog.Record) bool {
+	switch strings.TrimSpace(r.Message) {
+	case "advisory: issue state lookup failed", "advisory: path existence check failed":
+	default:
 		return false
 	}
 	err := ""

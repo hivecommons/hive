@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.248.2)
+
+### Fixed
+
+- Spek’s Publish spec dialog shows how many issues will be filed immediately and asks for confirmation before filing an RFC with child issues. Use a plan instead if the work should wait for RFC approval.
+
+## 2026-12-16 (v6.248.1)
+
+### Fixed
+
+- A timed-out GitHub read while the advisory digest checks a cited issue's state or a cited path is now reported as a transient GitHub fetch instead of filing an unclassified error report. ([#24560](https://github.com/hivecommons/hive/issues/24560))
+- The desktop activity widget now says what each number measures: every stat label carries the shared trailing window (MERGES · 24h), each stat's tooltip states its population (merges is any-author observations in the watched repos, PRs and issues are hive-filed), the sparkline is labelled as merges per hour over the window, and an empty run list distinguishes a missing run-history source ("run history unavailable") from a quiet one ("no finished runs recorded") instead of rendering both as "no recent runs" ([#24564](https://github.com/hivecommons/hive/issues/24564)).
+- Issues listed in a kick return to the contributor queue when the agent's turn ends unless they were claimed. While a listing holds an issue, the queue and relay log show the agent and expiry. ([#24603](https://github.com/hivecommons/hive/issues/24603))
+
 ## 2026-12-16 (v6.248.0)
 
 ### Added
