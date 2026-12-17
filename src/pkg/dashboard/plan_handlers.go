@@ -462,12 +462,14 @@ func (s *Server) handlePlanList(w http.ResponseWriter, r *http.Request) {
 // epic (the epic + its children with execution tags and dependency edges).
 func (s *Server) handlePlanTree(w http.ResponseWriter, r *http.Request) {
 	epicID := r.PathValue("epicID")
-	store, _ := s.findEpicStore(epicID)
-	if store == nil {
-		jsonError(w, "epic not found in any bead store", http.StatusNotFound)
-		return
+	var stores map[string]*beads.Store
+	if s.deps != nil {
+		stores = s.deps.BeadStores
 	}
-	tree, err := planning.GetPlanTree(store, epicID)
+	// Cross-store: an approved child may have been routed into a worker's
+	// store, and the review view must show that copy's progress
+	// (hivecommons/hive#24362).
+	tree, err := planning.GetPlanTreeAcross(stores, epicID)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusNotFound)
 		return

@@ -1,1 +1,0 @@
-- Superseding copies of adopted pull requests now carry `Refs` issue links followed by notes such as `(partial: …)`, so the issue can track the copy without closing when it merges. ([#24717](https://github.com/hivecommons/hive/issues/24717))

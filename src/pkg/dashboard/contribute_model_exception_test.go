@@ -369,3 +369,49 @@ func TestModelExceptionMatchesBareModelName(t *testing.T) {
 		t.Error("exception should admit a provider-prefixed relay by its bare name")
 	}
 }
+
+func TestModelExceptionAPIConditionalWrites(t *testing.T) {
+	setupContributeEnv(t)
+	if err := saveContributorProfile(&ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice"}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := apiServer(t)
+	do := func(method, body, match string, owner bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/api/contributors/alice/model-exception", strings.NewReader(body))
+		if owner {
+			req.Header.Set("X-Hive-Role", "owner")
+			req.Header.Set(ownerRoleVerifiedHeader, "true")
+		}
+		req.Header.Set("If-Match", match)
+		rec := httptest.NewRecorder()
+		s.mux.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := do(http.MethodGet, "", "", false); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-owner state read returned %d", rec.Code)
+	}
+	get := do(http.MethodGet, "", "", true)
+	before := get.Header().Get("ETag")
+	if get.Code != http.StatusOK || before == "" {
+		t.Fatalf("initial state = %d, ETag = %q", get.Code, before)
+	}
+	if rec := do(http.MethodPut, `{"models":["gpt-x"]}`, before, true); rec.Code != http.StatusOK {
+		t.Fatalf("grant returned %d: %s", rec.Code, rec.Body)
+	}
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		if rec := do(method, `{"models":["gpt-y"]}`, before, true); rec.Code != http.StatusPreconditionFailed {
+			t.Fatalf("stale %s returned %d: %s", method, rec.Code, rec.Body)
+		}
+	}
+	get = do(http.MethodGet, "", "", true)
+	after := get.Header().Get("ETag")
+	if get.Code != http.StatusOK || after == "" || after == before || !strings.Contains(get.Body.String(), "gpt-x") {
+		t.Fatalf("grant state = %d %s, ETag = %q", get.Code, get.Body, after)
+	}
+	if rec := do(http.MethodDelete, "", after, true); rec.Code != http.StatusOK {
+		t.Fatalf("clear returned %d: %s", rec.Code, rec.Body)
+	}
+	if rec := do(http.MethodDelete, "", after, true); rec.Code != http.StatusPreconditionFailed {
+		t.Fatalf("stale clear returned %d: %s", rec.Code, rec.Body)
+	}
+}
