@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.250.0)
+
+### Added
+
+- The Inbox is a mail client now (#24421): the list is always newest first under a total order (undated items sort last in their own group, never mid-list; a just-recorded Plaud note falls back to the file's created, then modified, time instead of landing wherever the source loop put it), and it gains Apple Mail style folders - create, rename and delete them in a new left rail with unread/total counts, drag items onto them (long-press on a phone) or use the per-item Move to folder menu, with a sort control (Newest, Oldest, Title, Source) above date-grouped messages and a reading pane for the opened item. Folders, memberships and the sort choice are per-login sidecar state; deleting a folder returns its items to the Inbox and deletes nothing; read-only viewers see folders but cannot write them; older hives that send no folder fields keep the plain single Inbox.
+- The Inbox mail client grows its actions on top of the folders shell (#24422): opening an item marks it read, ☆ flags it, Archive and Trash (with restore; the permanent delete only exists inside Trash) sit in the rail, and the search box queries the hive itself with `from:`, `subject:`, `has:attachment`, `is:unread`, `in:`, `before:`/`after:` operators so it spans every folder. Multi-select gains move / mark read / unread / archive / trash with shift-click ranges, and Apple Mail's keyboard shortcuts (j/k, Enter, e, #, s, x, /, Esc, ? for the help overlay) drive it all. The Inbox stays a reader and organizer: there is no compose or send surface.
+- Owners can set the contributor model notice's display names and request link through admin MCP, with preview warnings for mismatched or missing names ([#24562](https://github.com/hivecommons/hive/issues/24562)).
+
+### Fixed
+
+- fix(dashboard): offer Let hive decide on all needs-human rows (#24524)
+- Keep issues open when a PR's reference line says the work is partial, including wording such as “first slice”, “still open”, and “still to do” ([#24605](https://github.com/hivecommons/hive/issues/24605)).
+- Contributor push hold notices now identify GitHub’s workflow scope requirement and explain how to refresh a sign-in obtained through another client ([#24615](https://github.com/hivecommons/hive/issues/24615)).
+- Sandbox Jobs enrolled in Hive's GitHub read relay get instructions for reading PR metadata, discussion, and diffs through the relay without a `gh` login ([#24623](https://github.com/hivecommons/hive/issues/24623)).
+- Plan stall alerts now freeze their reported stall duration at the time of the first emission for each action, preventing the "15h6m" age from growing hours after the plan actually stopped stalling or the issue closed.
+
+### Security
+
+- The Inbox is now visible only to the owner, mergers and read-write users: every inbox route, including GET /api/inbox which was previously open to every authenticated role and exposed items, sources, settings and the email-in state, refuses read-only and view-only callers with a 403 whose body carries no inbox data. The dashboard section and its nav item are hidden for those roles through a role attribute (never the user's hide preference), and a deep link shows an explicit "not available for your role" panel. Settings mutations stay owner-only as before.
+
 ## 2026-12-17 (v6.249.0)
 
 ### Added
