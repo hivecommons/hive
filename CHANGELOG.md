@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.260.3)
+
+### Fixed
+
+- Fix dispatch leases that expire while the contributor lane is absent are now released by the hub's 30-second cleanup loop instead of waiting for a relay's task boundary, so the rework returns to the global queue where another relay or the hive adoption lane can take it, with the release recorded; a dispatch a live relay still holds is never requeued mid-run — its expired lease is re-armed so progress renewals keep it alive until the connection drops (hivecommons/hive#24607).
+
 ## 2026-12-17 (v6.260.2)
 
 ### Fixed
