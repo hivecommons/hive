@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.254.0)
+
+### Added
+
+- feat: owner-only hub actions for self-service hives (Refs #24408) (#24594)
+- Admin MCP owners can preview, grant, replace, and clear a contributor’s model and reasoning effort exception, with expiry, recent model impact, and stale-confirmation checks ([#24610](https://github.com/hivecommons/hive/issues/24610)).
+
 ## 2026-12-17 (v6.253.1)
 
 ### Fixed

@@ -1,1 +1,0 @@
-- Admin MCP owners can preview, grant, replace, and clear a contributor’s model and reasoning effort exception, with expiry, recent model impact, and stale-confirmation checks ([#24610](https://github.com/hivecommons/hive/issues/24610)).
