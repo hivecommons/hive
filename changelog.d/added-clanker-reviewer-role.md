@@ -1,0 +1,1 @@
+- An operator can now add or convert an agent into the `reviewer` role under any name: the dashboard's role validation accepts `reviewer`, and the reviewer lane, the review swarm's admission rule and the reviewer autoscaler key on the configured Role instead of the agent's key. A name that carries `review` is still accepted, so pack-defined reviewers are unchanged.

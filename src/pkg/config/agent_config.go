@@ -17,6 +17,14 @@ func sortedRuntimeNames() []string {
 	return names
 }
 
+// RoleReviewer is the AgentConfig.Role value that marks an agent as a
+// reviewer. Role, not the agent's key, is the authority: an operator may add or
+// convert an agent into the reviewer role under any name, and the reviewer
+// lane, the review-swarm admission rule and the reviewer autoscaler all read
+// this value. A name that happens to carry "review" is still accepted for the
+// legacy pack agents whose Role defaults to their name.
+const RoleReviewer = "reviewer"
+
 // MaxBobSessionLabelLen bounds bob reporting labels:
 // governor.bob.session_prefix + <agent> and agents.<name>.bob.session_label.
 const MaxBobSessionLabelLen = 64

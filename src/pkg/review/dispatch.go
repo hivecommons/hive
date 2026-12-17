@@ -2664,8 +2664,9 @@ func reviewCapableAgents(opts DispatchOptions) []AgentCapability {
 
 // ReviewCapable reports whether one agent is a reviewer under the same rule
 // the dispatcher uses to hand out review kicks: when review.reviewer_agents
-// names lanes, membership in that set decides; otherwise the agent's name,
-// role, aliases or keywords must carry the review token. The relay uses it to
+// names lanes, membership in that set decides; otherwise the agent's role is
+// reviewer, or (legacy) its name, aliases or keywords carry the review token.
+// The relay uses it to
 // decide whose dispatch-less verdicts may be recorded. A replica is review-
 // capable when its base agent is a listed reviewer.
 func ReviewCapable(a AgentCapability, reviewerAgents map[string]bool) bool {
@@ -2691,6 +2692,12 @@ func ReviewerAgentSet(names []string) map[string]bool {
 }
 
 func hasReviewCapability(a AgentCapability) bool {
+	// Role is the authority: an operator-added reviewer may be named
+	// anything. The token scan below stays for the legacy pack agents whose
+	// Role defaults to their name and for alias/keyword declarations.
+	if strings.EqualFold(strings.TrimSpace(a.Role), config.RoleReviewer) {
+		return true
+	}
 	fields := append([]string{a.Name, a.Role}, a.Aliases...)
 	fields = append(fields, a.LaneKeywords...)
 	fields = append(fields, a.DetectKeywords...)
