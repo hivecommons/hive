@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.269.2)
+
+### Changed
+
+- Operations now explains whether a relay is fixing a PR as its main task, in a second session, or while its main task is paused. When the main task is known, the repair label links to it ([#24877](https://github.com/hivecommons/hive/issues/24877)).
+
+### Fixed
+
+- A fix held by one contributor no longer fills the slots of every other contributor's relays. The fix queue stays global, but slots count only the fixes the asking contributor holds, so an idle relay gets queued rework or ordinary issues instead of `fix_pr_in_flight`. ([#24841](https://github.com/hivecommons/hive/issues/24841))
+- The dashboard test suite no longer kills the tmux session of the relay pane it runs in. Tests now drop the inherited agent session and tmux variables and use a private tmux directory. ([#24860](https://github.com/hivecommons/hive/issues/24860))
+- The Prow merge-gate self-satisfaction pass now reports itself at INFO — one line per enabled pass with seen/skipped/applied counts, the repos swept and the stage-050 knob state, plus each otherwise-eligible PR's skip reason once per head — and the governor PATCH readback names the repositories the hive watches, so a knob enabled on a hive that does not watch the target repository is visible immediately ([#24861](https://github.com/hivecommons/hive/issues/24861)).
+
 ## 2026-12-17 (v6.269.1)
 
 ### Changed
