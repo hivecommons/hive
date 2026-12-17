@@ -463,6 +463,95 @@ func TestWidgetActivityDetailPRWithoutKnownIssueStaysSingle(t *testing.T) {
 	}
 }
 
+// TestWidgetActivityDetailCarriesRowClaimant: the row payload carries who
+// holds a live claim — kind (hive / clanker / human), compact name and claim
+// age — from the same claim record the Activity Monitor renders. An unheld
+// row carries none of the claimant fields, a person claim is never mislabeled
+// clanker, a claim past its expiry carries nothing (an expired claim is not
+// "working"), and a folded row names the paired PR's holder when the issue
+// itself is unheld — the same ride-along precedence the decision uses.
+func TestWidgetActivityDetailCarriesRowClaimant(t *testing.T) {
+	s := govServer(t)
+	now := time.Now().UTC()
+	claimedAt := now.Add(-12 * time.Minute)
+	expiredAt := now.Add(-time.Minute)
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{
+		Items: []StageTrackerItem{
+			{Repo: "org/repo", Number: 1, Kind: "issue", Title: "clanker-held", Stage: 20, StageSince: &claimedAt,
+				Claimant: &StageTrackerClaimant{Kind: claimantKindClanker, Login: "honeycomb", Since: &claimedAt}},
+			{Repo: "org/repo", Number: 2, Kind: "issue", Title: "human-held", Stage: 20, StageSince: &claimedAt,
+				Claimant: &StageTrackerClaimant{Kind: claimantKindPerson, Login: "alice", Since: &claimedAt}},
+			{Repo: "org/repo", Number: 3, Kind: "issue", Title: "unheld", Stage: 10, StageSince: &claimedAt},
+			{Repo: "org/repo", Number: 4, Kind: "issue", Title: "expired claim", Stage: 20, StageSince: &claimedAt,
+				Claimant: &StageTrackerClaimant{Kind: claimantKindClanker, Login: "stale", Since: &claimedAt, ExpiresAt: &expiredAt}},
+			{Repo: "org/repo", Number: 5, Kind: "issue", Title: "covered issue", Stage: 10, StageSince: &claimedAt},
+			{Repo: "org/repo", Number: 6, Kind: "pr", Title: "its PR", Stage: 30, NestedUnder: 5, StageSince: &claimedAt,
+				Claimant: &StageTrackerClaimant{Kind: claimantKindHiveAgent, Agent: "quality", Since: &claimedAt}},
+		},
+	})
+
+	body := callWidgetActivityDetail(t, s)
+	items, _ := body["items"].([]any)
+	if len(items) != 5 {
+		t.Fatalf("items = %d, want the 5 monitor rows: %v", len(items), items)
+	}
+	byTitle := map[string]map[string]any{}
+	for _, raw := range items {
+		it, _ := raw.(map[string]any)
+		if title, _ := it["title"].(string); title != "" {
+			byTitle[title] = it
+		}
+	}
+	claimantKeys := []string{"claimantKind", "claimantName", "claimantAgeSeconds"}
+
+	clanker := byTitle["clanker-held"]
+	if clanker == nil {
+		t.Fatal("clanker-held row missing from the payload")
+	}
+	if kind, _ := clanker["claimantKind"].(string); kind != "clanker" {
+		t.Errorf("clanker-held claimantKind = %v, want clanker", clanker["claimantKind"])
+	}
+	if name, _ := clanker["claimantName"].(string); name != "honeycomb" {
+		t.Errorf("clanker-held claimantName = %v, want honeycomb", clanker["claimantName"])
+	}
+	if age, _ := clanker["claimantAgeSeconds"].(float64); age < 710 || age > 730 {
+		t.Errorf("clanker-held claimantAgeSeconds = %v, want ~720", clanker["claimantAgeSeconds"])
+	}
+
+	human := byTitle["human-held"]
+	if human == nil {
+		t.Fatal("human-held row missing from the payload")
+	}
+	if kind, _ := human["claimantKind"].(string); kind != "human" {
+		t.Errorf("human-held claimantKind = %v, want human (a person claim is never mislabeled clanker)", human["claimantKind"])
+	}
+	if name, _ := human["claimantName"].(string); name != "alice" {
+		t.Errorf("human-held claimantName = %v, want alice", human["claimantName"])
+	}
+
+	for title, row := range map[string]map[string]any{"unheld": byTitle["unheld"], "expired claim": byTitle["expired claim"]} {
+		if row == nil {
+			t.Fatalf("%s row missing from the payload", title)
+		}
+		for _, key := range claimantKeys {
+			if _, ok := row[key]; ok {
+				t.Errorf("%s row carries %s = %v; an unheld or expired claim must carry no claimant fields", title, key, row[key])
+			}
+		}
+	}
+
+	covered := byTitle["covered issue"]
+	if covered == nil {
+		t.Fatal("covered issue row missing from the payload")
+	}
+	if kind, _ := covered["claimantKind"].(string); kind != "hive" {
+		t.Errorf("covered issue claimantKind = %v, want hive (the paired PR's holder)", covered["claimantKind"])
+	}
+	if name, _ := covered["claimantName"].(string); name != "quality" {
+		t.Errorf("covered issue claimantName = %v, want quality (the paired PR's agent)", covered["claimantName"])
+	}
+}
+
 func callWidgetPanel(t *testing.T, s *Server, path string, handler func(*Server, http.ResponseWriter, *http.Request)) map[string]any {
 	t.Helper()
 	rec := httptest.NewRecorder()
