@@ -67,6 +67,12 @@ func (f *sentinelFixture) prByNumber(num int) map[string]any {
 
 func newSentinelServer(t *testing.T, f *sentinelFixture) *httptest.Server {
 	t.Helper()
+	// The sentinel clients go through the process-wide slow-start pacer. A
+	// caution window an earlier test in this binary engaged (any fake 403/429)
+	// queues or sheds these requests, so a sweep silently drops a PR and the
+	// counts below go wrong (hivecommons/hive#24855). Start from a clear pacer.
+	ResetRateLimitPacingForTest()
+	t.Cleanup(ResetRateLimitPacingForTest)
 	if f.labels == nil {
 		f.labels = map[int][]string{}
 	}
