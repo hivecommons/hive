@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -140,6 +141,10 @@ type SandboxReadRelayOptions struct {
 	// RootsPEM is the trust bundle handed to a Job alongside the hive CA, so
 	// the Job still trusts the real internet. Empty means the hive CA alone.
 	RootsPEM []byte
+	// RequestsPerHour is each kick's budget of requests sent to api.github.com;
+	// answers served from the relay's cache do not spend it. 0 uses
+	// SandboxReadDefaultRequestsPerHour; a negative value removes the limit.
+	RequestsPerHour int
 }
 
 // SandboxReadRelay is the Job-facing read relay.
@@ -150,6 +155,7 @@ type SandboxReadRelay struct {
 
 	keysMu sync.RWMutex
 	keys   map[[sha256.Size]byte]*sandboxReadKick // sha256(key) -> kick
+	cache  *sandboxReadCache
 
 	tokMu      sync.Mutex
 	tok        string
@@ -166,6 +172,7 @@ type sandboxReadKick struct {
 	agent    string
 	released chan struct{}
 	once     sync.Once
+	budget   sandboxReadBudget
 }
 
 func (k *sandboxReadKick) release() { k.once.Do(func() { close(k.released) }) }
@@ -190,7 +197,7 @@ func NewSandboxReadRelay(p *GitHubProxy, opts SandboxReadRelayOptions) (*Sandbox
 	if err != nil || u.Hostname() == "" || u.Scheme != "https" || u.User != nil {
 		return nil, errors.New("sandbox read relay: endpoint must be an https://host:port URL without credentials")
 	}
-	return &SandboxReadRelay{p: p, opts: opts, endpoint: u, keys: map[[sha256.Size]byte]*sandboxReadKick{}, now: time.Now}, nil
+	return &SandboxReadRelay{p: p, opts: opts, endpoint: u, keys: map[[sha256.Size]byte]*sandboxReadKick{}, cache: newSandboxReadCache(), now: time.Now}, nil
 }
 
 // TLSConfig is the server configuration for the relay's listener. The relay
@@ -428,6 +435,15 @@ func (r *SandboxReadRelay) intercept(conn net.Conn, host string, kick *sandboxRe
 			return
 		}
 		d := SandboxReadPolicy(host, req.Method, req.URL.Path, req.URL.RawQuery)
+		if sandboxReadIsGraphQL(host, req) {
+			// The method policy refuses every API POST; the one it admits is a
+			// GraphQL document proven to be a single read-only query.
+			if gerr := sandboxReadGraphQLBody(req); gerr != nil {
+				d = SandboxReadDecision{Reason: gerr.Error()}
+			} else {
+				d = SandboxReadDecision{Allowed: true, Inject: true}
+			}
+		}
 		if d.Allowed && !sandboxReadRequestTargetsHost(req, host) {
 			// The policy and the credential decision were made for the CONNECT
 			// host; a request naming a different Host or an absolute URL for
@@ -444,6 +460,27 @@ func (r *SandboxReadRelay) intercept(conn net.Conn, host string, kick *sandboxRe
 			writeRelayRefusal(client, d.Reason)
 			return
 		}
+		cacheKey := sandboxReadCacheKey(host, req, d)
+		var cached sandboxReadCacheEntry
+		haveCached := false
+		if cacheKey != "" {
+			if cached, haveCached = r.cache.get(cacheKey); haveCached && r.now().Sub(cached.stored) < sandboxReadCacheFreshFor {
+				if err := writeCachedResponse(&stallBoundedWriter{conn: client, idle: httpWriteTimeout}, req, cached, "hit"); err != nil || req.Close {
+					return
+				}
+				continue
+			}
+		}
+		if host == sandboxReadAPIHost {
+			perHour := r.requestsPerHour()
+			if ok, wait := kick.budget.take(r.now(), perHour); !ok {
+				r.p.logger.Info("sandbox read relay: per-kick budget exhausted", "agent", agentName, "host", host)
+				if err := writeRelayRateLimited(client, wait, perHour); err != nil || req.Close {
+					return
+				}
+				continue
+			}
+		}
 		if upstream == nil {
 			up, derr := r.dialUpstream(host)
 			if derr != nil {
@@ -456,7 +493,22 @@ func (r *SandboxReadRelay) intercept(conn net.Conn, host string, kick *sandboxRe
 		if d.Inject {
 			token = r.readToken()
 		}
+		if d.Inject && token == "" && r.opts.Token != nil {
+			// Fail closed: a read token that cannot be minted must not
+			// downgrade the Job to anonymous requests that burn the shared
+			// per-IP limit; the Job gets an explicit, retryable error.
+			r.p.logger.Warn("sandbox read relay: refusing request, no read credential available", "agent", agentName, "host", host)
+			writeRelayUnavailable(client, "the GitHub read credential is unavailable; retry shortly")
+			return
+		}
 		applySandboxReadAuth(req, d, token)
+		if haveCached {
+			if cached.etag != "" {
+				req.Header.Set("If-None-Match", cached.etag)
+			} else if cached.lastMod != "" {
+				req.Header.Set("If-Modified-Since", cached.lastMod)
+			}
+		}
 		// Log the decision, never the credential.
 		r.p.logger.Debug("sandbox read relay: request", "agent", agentName, "host", host, "method", req.Method, "injected", token != "")
 
@@ -474,6 +526,26 @@ func (r *SandboxReadRelay) intercept(conn net.Conn, host string, kick *sandboxRe
 		}
 		resp.Body = &stallBoundedBody{body: resp.Body, conn: upstream, idle: r.p.bodyStallTimeoutDuration()}
 		stripRelayResponseHeaders(resp)
+		if haveCached && resp.StatusCode == http.StatusNotModified {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			r.cache.refresh(cacheKey, r.now())
+			werr := writeCachedResponse(&stallBoundedWriter{conn: client, idle: httpWriteTimeout}, req, cached, "revalidated")
+			_ = client.SetWriteDeadline(time.Time{})
+			if werr != nil || resp.Close || req.Close {
+				return
+			}
+			continue
+		}
+		if cacheKey != "" {
+			body, rerr := readCacheableBody(resp)
+			if rerr != nil {
+				return
+			}
+			if body != nil {
+				r.cache.put(cacheKey, resp.Header, body, r.now())
+			}
+		}
 		werr := resp.Write(&stallBoundedWriter{conn: client, idle: httpWriteTimeout})
 		_ = resp.Body.Close()
 		_ = client.SetWriteDeadline(time.Time{})
@@ -501,6 +573,13 @@ func sandboxReadRequestTargetsHost(req *http.Request, host string) bool {
 	return true
 }
 
+func (r *SandboxReadRelay) requestsPerHour() int {
+	if r.opts.RequestsPerHour == 0 {
+		return SandboxReadDefaultRequestsPerHour
+	}
+	return r.opts.RequestsPerHour
+}
+
 // dialUpstream opens the TLS leg to a read host. It is a method so
 // tests can drive the relay without network access by replacing r.dial.
 func (r *SandboxReadRelay) dialUpstream(host string) (net.Conn, error) {
@@ -512,6 +591,11 @@ func (r *SandboxReadRelay) dialUpstream(host string) (net.Conn, error) {
 
 func writeRelayStatus(conn net.Conn, status int, msg, extraHeaders string) {
 	_, _ = fmt.Fprintf(conn, "HTTP/1.1 %d %s\r\n%sContent-Length: %d\r\nConnection: close\r\n\r\n%s", status, http.StatusText(status), extraHeaders, len(msg), msg)
+}
+
+func writeRelayUnavailable(w net.Conn, reason string) {
+	body, _ := json.Marshal(map[string]string{"message": "blocked by hive: " + reason})
+	_, _ = fmt.Fprintf(w, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nRetry-After: 30\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
 }
 
 func writeRelayRefusal(w net.Conn, reason string) {

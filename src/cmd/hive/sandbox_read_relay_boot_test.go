@@ -17,7 +17,7 @@ func TestWireSandboxGitHubReadRelayDefaultOff(t *testing.T) {
 	cfgs := []*config.Config{
 		{},
 		withJob(&config.SandboxJobConfig{}),
-		withJob(&config.SandboxJobConfig{GitHubReadProxy: &config.SandboxGitHubReadProxy{Enabled: false, Endpoint: "http://h:1"}}),
+		withJob(&config.SandboxJobConfig{GitHubReadProxy: &config.SandboxGitHubReadProxy{Enabled: new(bool), Endpoint: "http://h:1"}}),
 	}
 	for i, cfg := range cfgs {
 		b := &boot{cfg: cfg, logger: quietLogger()}
