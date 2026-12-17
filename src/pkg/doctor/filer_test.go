@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -245,5 +246,69 @@ func TestFilerRejectsInvalidPayloadWithoutWriting(t *testing.T) {
 	}
 	if filer.WritesThisRun() != 0 {
 		t.Error("an invalid payload must not consume the run budget")
+	}
+}
+
+type memoryLedger struct {
+	day string
+	n   int
+}
+
+func (m *memoryLedger) Load(day string) (int, error) {
+	if m.day == day {
+		return m.n, nil
+	}
+	return 0, nil
+}
+
+func (m *memoryLedger) Save(day string, writes int) error {
+	m.day = day
+	m.n = writes
+	return nil
+}
+
+// The daily cap must survive the process that enforced it: a doctor run is a
+// separate process, so without a ledger every run would reset the day.
+func TestFilerDailyCapSurvivesRestartWithLedger(t *testing.T) {
+	sink := newFakeSink()
+	ledger := &memoryLedger{}
+	now := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	first := NewFilerWithLedger(sink, func() time.Time { return now }, ledger)
+	for i := 0; i < MaxWritesPerDay; i++ {
+		first.BeginRun()
+		payload := validPayload(SourceSignals()[i%len(SourceSignals())])
+		payload.HiveID = fmt.Sprintf("hive-%d", i)
+		if outcome, err := first.File(context.Background(), payload); err != nil || outcome.Kind != OutcomeFiled {
+			t.Fatalf("write %d: outcome=%q err=%v", i, outcome.Kind, err)
+		}
+	}
+	second := NewFilerWithLedger(sink, func() time.Time { return now }, ledger)
+	second.BeginRun()
+	outcome, err := second.File(context.Background(), validPayload("health"))
+	if err != nil {
+		t.Fatalf("File() error after restart: %v", err)
+	}
+	if outcome.Kind != OutcomeRefused {
+		t.Fatalf("a fresh process must inherit the day's budget; outcome = %q", outcome.Kind)
+	}
+	if !strings.Contains(outcome.Reason, "writes per day") {
+		t.Errorf("refusal = %q, want the daily cap", outcome.Reason)
+	}
+}
+
+func TestFileLedgerRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "doctor-ledger.json")
+	ledger := FileLedger{Path: path}
+	if n, err := ledger.Load("2026-12-17"); err != nil || n != 0 {
+		t.Fatalf("empty ledger Load = (%d, %v), want (0, nil)", n, err)
+	}
+	if err := ledger.Save("2026-12-17", 4); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if n, err := ledger.Load("2026-12-17"); err != nil || n != 4 {
+		t.Fatalf("Load after Save = (%d, %v), want (4, nil)", n, err)
+	}
+	if n, err := ledger.Load("2026-12-18"); err != nil || n != 0 {
+		t.Fatalf("a new day must start at zero, got (%d, %v)", n, err)
 	}
 }

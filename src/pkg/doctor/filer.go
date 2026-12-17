@@ -72,26 +72,37 @@ type Outcome struct {
 // Filer must not be shared between hives. A run is one diagnosis session; call
 // BeginRun before each.
 type Filer struct {
-	sink Sink
-	now  func() time.Time
+	sink   Sink
+	now    func() time.Time
+	ledger DayLedger
 
 	runWrites int
 	day       string
 	dayWrites int
 }
 
-// NewFiler returns a Filer using the wall clock.
+// NewFiler returns a Filer using the wall clock and no day ledger. The per-run
+// cap is enforced; the per-day cap is per process. Use NewFilerWithLedger to
+// make the daily cap survive a run boundary.
 func NewFiler(sink Sink) *Filer {
-	return NewFilerWithClock(sink, time.Now)
+	return NewFilerWithLedger(sink, time.Now, nil)
 }
 
 // NewFilerWithClock returns a Filer using now for its day rollover, so tests
 // can cross a day boundary without sleeping.
 func NewFilerWithClock(sink Sink, now func() time.Time) *Filer {
+	return NewFilerWithLedger(sink, now, nil)
+}
+
+// NewFilerWithLedger returns a Filer whose daily count is persisted through
+// ledger. A doctor run is a separate process, so without a ledger every run
+// would start the day at zero; a relay that runs the doctor should pass a
+// FileLedger.
+func NewFilerWithLedger(sink Sink, now func() time.Time, ledger DayLedger) *Filer {
 	if now == nil {
 		now = time.Now
 	}
-	return &Filer{sink: sink, now: now}
+	return &Filer{sink: sink, now: now, ledger: ledger}
 }
 
 // BeginRun starts a new diagnosis session: the per-run budget resets, the
@@ -121,7 +132,9 @@ func (f *Filer) File(ctx context.Context, payload Payload) (Outcome, error) {
 	if err := payload.Validate(); err != nil {
 		return Outcome{Kind: OutcomeRefused, Reason: err.Error()}, err
 	}
-	f.rollDay()
+	if err := f.rollDayErr(); err != nil {
+		return Outcome{Kind: OutcomeRefused, Reason: err.Error()}, err
+	}
 
 	if f.runWrites >= MaxWritesPerRun {
 		return Outcome{
@@ -148,7 +161,7 @@ func (f *Filer) File(ctx context.Context, payload Payload) (Outcome, error) {
 		f.dayWrites++
 		return Outcome{
 			Kind:   OutcomeCommented,
-			Reason: fmt.Sprintf("an open issue already tracks %q on this hive; added this run's evidence to #%d instead of opening a duplicate", payload.Signal, existing.Number),
+			Reason: fmt.Sprintf("an open issue already tracks %q on this hive; added this run's evidence to #%d instead of opening a duplicate", payload.Signal, existing.Number) + f.persistDay(),
 			Issue:  *existing,
 		}, nil
 	}
@@ -161,9 +174,22 @@ func (f *Filer) File(ctx context.Context, payload Payload) (Outcome, error) {
 	f.dayWrites++
 	return Outcome{
 		Kind:   OutcomeFiled,
-		Reason: fmt.Sprintf("filed %q as #%d (%d of %d this run, %d of %d today)", payload.Signal, created.Number, f.runWrites, MaxWritesPerRun, f.dayWrites, MaxWritesPerDay),
+		Reason: fmt.Sprintf("filed %q as #%d (%d of %d this run, %d of %d today)", payload.Signal, created.Number, f.runWrites, MaxWritesPerRun, f.dayWrites, MaxWritesPerDay) + f.persistDay(),
 		Issue:  created,
 	}, nil
+}
+
+// persistDay writes the day count through the ledger, if one is configured.
+// A save failure does not undo a write that already happened; it is reported in
+// the outcome so the next run can be refused rather than overrun silently.
+func (f *Filer) persistDay() string {
+	if f.ledger == nil {
+		return ""
+	}
+	if err := f.ledger.Save(f.day, f.dayWrites); err != nil {
+		return fmt.Sprintf(" (warning: could not persist the daily filing count: %v)", err)
+	}
+	return ""
 }
 
 // rollDay resets the daily counter when the UTC day changed. UTC is the day
@@ -171,11 +197,26 @@ func (f *Filer) File(ctx context.Context, payload Payload) (Outcome, error) {
 // zones, and a local-midnight budget would let a travelling contributor file
 // two days' worth in one.
 func (f *Filer) rollDay() {
+	_ = f.rollDayErr()
+}
+
+// rollDayErr is rollDay with the ledger read's error, so File can fail closed:
+// a daily budget that cannot be read must not be treated as an empty one.
+func (f *Filer) rollDayErr() error {
 	day := f.now().UTC().Format("2006-01-02")
-	if day != f.day {
-		f.day = day
-		f.dayWrites = 0
+	if day == f.day {
+		return nil
 	}
+	f.day = day
+	f.dayWrites = 0
+	if f.ledger != nil {
+		writes, err := f.ledger.Load(day)
+		if err != nil {
+			return fmt.Errorf("hive doctor could not read its daily filing ledger: %w", err)
+		}
+		f.dayWrites = writes
+	}
+	return nil
 }
 
 // SignalTitleMatches reports whether an issue title is for signal on a hive.
