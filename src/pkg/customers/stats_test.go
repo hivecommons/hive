@@ -61,6 +61,128 @@ func TestStatsCarriesNoCustomerIdentifier(t *testing.T) {
 	}
 }
 
+// TestStatsTotalTagPartition pins the relationship between the aggregate's
+// Total and its ByTag distribution, which is what makes the Customers widget's
+// "total 32, tags 15+10+4 = 29" read as intended rather than as a lost count.
+//
+// Total is every profile the store holds. ByTag counts only tags whose state
+// is on, so a person with no tag on (never tagged, or every tag off) adds to
+// Total but to no ByTag bucket. The two therefore partition the store:
+// people with at least one tag on, plus people with none, is every profile.
+// A zero-count tag is absent from the map rather than present as 0, which is
+// why a widget can show fewer tag keys than the four default tags the owner
+// page offers.
+func TestStatsTotalTagPartition(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "customers"), nil)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	add := func(name, login string) Person {
+		t.Helper()
+		p, err := store.Add(name, []Identity{{Kind: KindGitHub, Value: login}}, "owner")
+		if err != nil {
+			t.Fatalf("Add %s: %v", name, err)
+		}
+		return p
+	}
+	tagged := add("Tagged Contributor", "tagged-contributor")
+	if _, err := store.SetTag(tagged.ID, TagContributor, true, "owner"); err != nil {
+		t.Fatalf("SetTag contributor: %v", err)
+	}
+	// A profile may carry more than one on tag, so sum(ByTag) counts tag
+	// incidences, not people: it is why 32 minus 29 need not be the number of
+	// untagged profiles on a real hive.
+	if _, err := store.SetTag(tagged.ID, TagMaintainer, true, "owner"); err != nil {
+		t.Fatalf("SetTag maintainer: %v", err)
+	}
+	taggedEndUser := add("Tagged End User", "tagged-end-user")
+	if _, err := store.SetTag(taggedEndUser.ID, TagEndUser, true, "owner"); err != nil {
+		t.Fatalf("SetTag end-user: %v", err)
+	}
+	add("Never Tagged", "never-tagged")
+	toggledOff := add("Tag Toggled Off", "tag-toggled-off")
+	if _, err := store.SetTag(toggledOff.ID, TagStakeholder, true, "owner"); err != nil {
+		t.Fatalf("SetTag on: %v", err)
+	}
+	if _, err := store.SetTag(toggledOff.ID, TagStakeholder, false, "owner"); err != nil {
+		t.Fatalf("SetTag off: %v", err)
+	}
+
+	svc := NewService(store, nil, nil)
+	stats := svc.Stats()
+	people := store.People()
+
+	// Total is the whole store, with no identity, origin, bot or state filter.
+	if stats.Total != len(people) {
+		t.Fatalf("Total = %d, want every stored profile = %d", stats.Total, len(people))
+	}
+	if stats.Total != 4 {
+		t.Fatalf("Total = %d, want 4", stats.Total)
+	}
+
+	// ByTag counts exactly the on-state tags, and a zero-count tag has no key.
+	wantByTag := map[string]int{TagContributor: 1, TagMaintainer: 1, TagEndUser: 1}
+	if len(stats.ByTag) != len(wantByTag) {
+		t.Fatalf("ByTag = %v, want only the non-empty buckets %v", stats.ByTag, wantByTag)
+	}
+	for name, want := range wantByTag {
+		if got := stats.ByTag[name]; got != want {
+			t.Fatalf("ByTag[%s] = %d, want %d", name, got, want)
+		}
+	}
+	for name, n := range stats.ByTag {
+		if n == 0 {
+			t.Fatalf("ByTag carries a zero-count bucket %q; absent is the contract", name)
+		}
+	}
+
+	// Every profile is either tagged or untagged, and the two add up.
+	taggedPeople := 0
+	for _, p := range people {
+		for _, tg := range p.Tags {
+			if tg.State == TagOn {
+				taggedPeople++
+				break
+			}
+		}
+	}
+	sumByTag := 0
+	for _, n := range stats.ByTag {
+		sumByTag += n
+	}
+	if sumByTag != 3 {
+		t.Fatalf("sum(ByTag) = %d, want 3 tag incidences", sumByTag)
+	}
+	if sumByTag < taggedPeople {
+		t.Fatalf("sum(ByTag) = %d < %d people with a tag on", sumByTag, taggedPeople)
+	}
+	// The untagged count comes from people, not from Total minus sum(ByTag):
+	// one profile above carries two on tags, so 4-3 is not the untagged count.
+	untagged := stats.Total - taggedPeople
+	if untagged != 2 {
+		t.Fatalf("untagged = %d, want 2 (never tagged and toggled off)", untagged)
+	}
+	if taggedPeople+untagged != stats.Total {
+		t.Fatalf("tagged %d + untagged %d != Total %d", taggedPeople, untagged, stats.Total)
+	}
+	if stats.Total-sumByTag != 1 {
+		t.Fatalf("Total - sum(ByTag) = %d, want 1 tag incidence gap", stats.Total-sumByTag)
+	}
+
+	// Satisfaction partitions too: every profile sits at a level, unknown by
+	// default, so this distribution always sums to Total.
+	sumLevels := 0
+	for _, n := range stats.Satisfaction {
+		sumLevels += n
+	}
+	if sumLevels != stats.Total {
+		t.Fatalf("sum(Satisfaction) = %d, want Total %d", sumLevels, stats.Total)
+	}
+	if stats.Satisfaction[string(LevelUnknown)] != stats.Total {
+		t.Fatalf("Satisfaction = %v, want every profile unknown by default", stats.Satisfaction)
+	}
+}
+
 // statsAt keeps the windowed counts deterministic for the widget and leans on
 // Person.CreatedAt; this pins the 7/30-day buckets and the 14-day sparkline.
 func TestStatsWindowsWithFixedClock(t *testing.T) {
