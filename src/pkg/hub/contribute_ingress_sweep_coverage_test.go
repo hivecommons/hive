@@ -2,7 +2,10 @@ package hub
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +21,110 @@ import (
 
 // contributeSweepHubURL keeps hubPublicURL() deterministic for these tests.
 const contributeSweepHubURL = "https://hub.sweep.test"
+
+func TestReconcileCreatesMissingAPIXHRIngress(t *testing.T) {
+	t.Setenv("HIVE_HUB_PUBLIC_URL", contributeSweepHubURL)
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
+	s := netAdminSweepServer(t)
+	const hiveID = "hosted-drift-ci01"
+	if err := saveSaaSHive(&SaaSHive{ID: hiveID, Status: "available"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("HIVE_TEST_INGRESS_DIR", dir)
+	script := `#!/bin/sh
+[ "$1" = "--kubeconfig" ] || exit 1
+shift 2
+case "$1 $2 $3" in
+  "get ingress hive-api-xhr")
+    if [ -f "$HIVE_TEST_INGRESS_DIR/created.json" ]; then
+      echo ingress.networking.k8s.io/hive-api-xhr
+    fi
+    ;;
+  "get ingress hive")
+    cat "$HIVE_TEST_INGRESS_DIR/page.json"
+    ;;
+  "create -n hive-hosted-hosted-drift-ci01")
+    [ ! -f "$HIVE_TEST_INGRESS_DIR/created.json" ] || touch "$HIVE_TEST_INGRESS_DIR/duplicate"
+    cat > "$HIVE_TEST_INGRESS_DIR/created.json"
+    ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "kubectl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	page := `{
+		"apiVersion":"networking.k8s.io/v1", "kind":"Ingress",
+		"metadata":{"name":"hive","annotations":{
+			"cert-manager.io/cluster-issuer":"letsencrypt-prod",
+			"nginx.ingress.kubernetes.io/auth-signin":"https://hub.sweep.test/login",
+			"nginx.ingress.kubernetes.io/custom-http-errors":"502,503,504"
+		}},
+		"spec":{"ingressClassName":"nginx","tls":[
+			{"hosts":["placeholder.example.test","vanity.example.test"],"secretName":"hive-tls"}
+		],"rules":[
+			{"host":"placeholder.example.test","http":{"paths":[{"path":"/","pathType":"Prefix","backend":{"service":{"name":"hive","port":{"number":8080}}}}]}},
+			{"host":"vanity.example.test","http":{"paths":[{"path":"/","pathType":"Prefix","backend":{"service":{"name":"hive","port":{"number":8080}}}}]}}
+		]}
+	}`
+	if err := os.WriteFile(filepath.Join(dir, "page.json"), []byte(page), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s.reconcileContributeIngress()
+
+	created, err := os.ReadFile(filepath.Join(dir, "created.json"))
+	if err != nil {
+		t.Fatalf("sweep did not install the API Ingress: %v", err)
+	}
+	var got struct {
+		Metadata struct {
+			Name        string
+			Annotations map[string]string
+		}
+		Spec json.RawMessage
+	}
+	if err := json.Unmarshal(created, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Metadata.Name != "hive-api-xhr" {
+		t.Errorf("created ingress = %q, want hive-api-xhr", got.Metadata.Name)
+	}
+	_, templateAnnotations, _ := apiXHRIngress(t, false)
+	for key, want := range templateAnnotations {
+		switch key {
+		case ingressAuthURLAnnotation:
+			want = contributeSweepHubURL + "/api/saas/auth-check?hive=" + hiveID + "&uri=$request_uri"
+		case "cert-manager.io/cluster-issuer":
+			want = "letsencrypt-prod"
+		}
+		if got.Metadata.Annotations[key] != want {
+			t.Errorf("annotation %s = %q, want %q", key, got.Metadata.Annotations[key], want)
+		}
+	}
+	if _, redirects := got.Metadata.Annotations[ingressAuthSigninAnnotation]; redirects {
+		t.Error("API ingress must return 401 without a login redirect")
+	}
+	var source struct{ Spec json.RawMessage }
+	if err := json.Unmarshal([]byte(page), &source); err != nil {
+		t.Fatal(err)
+	}
+	var wantSpec bytes.Buffer
+	if err := json.Compact(&wantSpec, bytes.ReplaceAll(source.Spec, []byte(`"path":"/"`), []byte(`"path":"/api"`))); err != nil {
+		t.Fatal(err)
+	}
+	if string(got.Spec) != wantSpec.String() {
+		t.Errorf("API ingress should keep both hosts, TLS, class and service with an /api prefix\ngot:  %s\nwant: %s", got.Spec, wantSpec.String())
+	}
+
+	s.reconcileContributeIngress()
+	if _, err := os.Stat(filepath.Join(dir, "duplicate")); !os.IsNotExist(err) {
+		t.Fatalf("second sweep attempted to recreate the API ingress (stat error: %v)", err)
+	}
+}
 
 // driftedContributeIngressJSON is a hive-contribute Ingress as a pre-#7457
 // spoke serves it: cert-manager issuer present, neither auth annotation.
