@@ -1,1 +1,0 @@
-- Implement bounded lease for rework in the global fix queue: fixes are now lane-agnostic once a PR is opened, with ownership released at PR-open and expiry as a backstop for abandoned claims. Atomic claiming ensures two lanes never work the same PR; declined or expired claims return to the queue head; completed fixes are never re-offered; merged or closed PRs are never offered.

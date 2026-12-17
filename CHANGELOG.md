@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.258.0)
+
+### Added
+
+- feat: implement bounded lease for rework in global fix queue (#24702)
+
+### Fixed
+
+- When a claim's stage write times out, the claim label it just applied is now rolled back instead of staying on an issue at `stage/010-actionable`: the rollback no longer reuses the already-expired request deadline ([#24534](https://github.com/hivecommons/hive/issues/24534)).
+- Implement bounded lease for rework in the global fix queue: fixes are now lane-agnostic once a PR is opened, with ownership released at PR-open and expiry as a backstop for abandoned claims. Atomic claiming ensures two lanes never work the same PR; declined or expired claims return to the queue head; completed fixes are never re-offered; merged or closed PRs are never offered.
+
 ## 2026-12-17 (v6.257.0)
 
 ### Added
