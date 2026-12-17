@@ -97,6 +97,7 @@ type UpgradeAttempt struct {
 	Target    string    `json:"target,omitempty"`
 	From      string    `json:"from,omitempty"`
 	Trigger   string    `json:"trigger,omitempty"`
+	StartedBy string    `json:"startedBy,omitempty"`
 	StartedAt time.Time `json:"startedAt"`
 	EndedAt   time.Time `json:"endedAt,omitempty"`
 	// Outcome is "" while the attempt is still open.

@@ -590,8 +590,15 @@ func stageWithClaimLabel(ctx context.Context, gh *github.Client, c claims.Claim,
 	if stageErr := gh.StageFacts().Claimed(ctx, gh.IssueStageRef(c.Repo, c.Issue), claimFactFor(c)); stageErr != nil {
 		// The stage could not be written, so the claim's label must not stay:
 		// that is exactly stage/010-actionable sitting next to a live claim.
+		// The rollback gets a budget of its own (hivecommons/hive#24534): the
+		// label and stage writes share ctx's deadline, so a stage write that
+		// failed by timing out left the rollback an already-expired context,
+		// and it failed every time with "context deadline exceeded".
 		if labels := gh.ClaimedByLabels(c); len(labels) > 0 {
-			if rerr := gh.RemoveLabelsFresh(ctx, c.Repo, c.Issue, labels...); rerr != nil && logger != nil { // writeback:solicited rollback of the label this claim hook just wrote
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), claimsGitHubTimeout)
+			rerr := gh.RemoveLabelsFresh(rctx, c.Repo, c.Issue, labels...) // writeback:solicited rollback of the label this claim hook just wrote
+			cancel()
+			if rerr != nil && logger != nil {
 				logger.Warn("issue-claims: claim label rollback after stage write failure failed",
 					"issue", c.Key(), "labels", labels, "error", rerr)
 			}

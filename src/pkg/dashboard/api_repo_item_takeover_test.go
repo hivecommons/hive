@@ -247,7 +247,7 @@ func TestRepoItemReroutePickupLapseFallsBackToAdoptNow(t *testing.T) {
 	c.mu.Unlock()
 	hub.fixQueue().Enqueue("bee2", fixqueue.Item{Repo: "org/other", Number: 1, HeadSHA: "x"})
 	hub.rememberFixOwner("bee2", fixqueue.Key("org/other", 1))
-	hub.dispatchFixes("bee2", []*ContributorConnection{c}, false)
+	hub.dispatchFixes([]*ContributorConnection{c}, false)
 	var fallback func()
 	srv.rerouteAfterFunc = func(_ time.Duration, f func()) { fallback = f }
 	var nudged []int

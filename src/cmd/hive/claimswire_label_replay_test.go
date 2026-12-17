@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -89,7 +90,11 @@ func TestClaimHooksRemoveLabelAfterSecondClaimExpires(t *testing.T) {
 	wait := func(wantAdds, wantRemoves int) {
 		t.Helper()
 		key := mutation.TaskClaim("o/r", "o/r#label_mutation/63").Key()
-		testutil.Eventually(t, 5*time.Second, func() bool {
+		// The failure message is rendered lazily, under mu: passing
+		// adds/removes/labels as eager printf arguments would read the
+		// handler's counters without the mutex while the server goroutine
+		// is still writing them — a data race under -race.
+		testutil.EventuallyEveryFunc(t, 5*time.Second, 10*time.Millisecond, func() bool {
 			mu.Lock()
 			a, r := adds, removes
 			claimedBy := labels[claims.ClaimedByHumanLabel]
@@ -106,7 +111,11 @@ func TestClaimHooksRemoveLabelAfterSecondClaimExpires(t *testing.T) {
 			// and released the writer before starting the next hook.
 			entry, ok := ml.Get(key)
 			return ok && entry.State == mutation.StateReleased
-		}, "hooks did not complete: want adds=%d removes=%d (adds=%d removes=%d labels=%v)", wantAdds, wantRemoves, adds, removes, labels)
+		}, func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			return fmt.Sprintf("hooks did not complete: want adds=%d removes=%d (adds=%d removes=%d labels=%v)", wantAdds, wantRemoves, adds, removes, labels)
+		})
 	}
 	for cycle := 1; cycle <= 2; cycle++ {
 		if _, err := l.Claim(claims.Request{Repo: "o/r", Issue: 63, Holder: "alice", Kind: claims.KindHuman, TTL: time.Minute}); err != nil {
