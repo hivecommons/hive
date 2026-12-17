@@ -84,7 +84,7 @@ func (c *Client) reconcileExpiredContributorClaim(ctx context.Context, in IssueS
 		actors.labeled.at.Before(marker.StartedAt) || actors.labeled.at.After(marker.ExpiresAt) || active() {
 		return false
 	}
-	if err := c.RemoveLabelsFresh(ctx, in.Repo, in.Number, claims.ClaimedByHumanLabel); err != nil { // writeback:gated — uses the stage labeler
+	if err := c.RemoveLabelsFresh(ctx, in.Repo, in.Number, claims.ClaimedByHumanLabel); err != nil { // writeback:gated: uses the stage labeler
 		if logger != nil {
 			logger.Warn("expired contributor claim: removing label failed", "repo", in.Repo, "issue", in.Number, "error", err)
 		}
