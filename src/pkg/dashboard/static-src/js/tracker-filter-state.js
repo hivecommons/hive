@@ -448,7 +448,7 @@
       if (!f || !f.waitingOnYou) return '';
       const kind = f.yourTurnKind || 'all';
       if (typeof STAGE_TRACKER_YOUR_TURN_FILTERS === 'undefined') return '';
-      return `<div class="ham-yourturn-filters" role="group" aria-label="Your turn by kind">${STAGE_TRACKER_YOUR_TURN_FILTERS.map(x => `<button type="button" class="ham-chip ham-yourturn-filter" data-action="hamYourTurnFilter" data-arg0="${esc(x.id)}" aria-pressed="${kind === x.id ? 'true' : 'false'}">${esc(x.label)}</button>`).join('')}</div>`;
+      return `<div class="ham-yourturn-filters" role="group" aria-label="Your turn by kind">${STAGE_TRACKER_YOUR_TURN_FILTERS.map(x => `<button type="button" class="ham-chip ham-yourturn-filter" data-ux-tier="beginner" data-action="hamYourTurnFilter" data-arg0="${esc(x.id)}" aria-pressed="${kind === x.id ? 'true' : 'false'}">${esc(x.label)}</button>`).join('')}</div>`;
     }
     function stageTrackerOnHoldChipHtml(oh) {
       if (!oh) return '';
