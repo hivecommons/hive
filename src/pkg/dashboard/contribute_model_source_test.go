@@ -192,6 +192,7 @@ func TestTerminalFrameModelSourceBooked(t *testing.T) {
 		wantOutcome  string
 		wantResolved string
 	}{
+		{"complete carries proxy config", WSMessage{Type: "task_complete", Result: "completed", ModelSource: modelSourceRouterAlias, ResolvedModel: "openai/glm-5.3", ResolvedModelSource: "proxy_config"}, outcomeCompleted, "openai/glm-5.3"},
 		{"complete carries terminal resolved", WSMessage{Type: "task_complete", Result: "completed", ModelSource: modelSourceRouterAlias, ResolvedModel: "deepseek-v4"}, outcomeCompleted, "deepseek-v4"},
 		{"failed carries terminal resolved", WSMessage{Type: "task_failed", Reason: "tests failed", ModelSource: modelSourceRouterAlias, ResolvedModel: "deepseek-v4"}, outcomeFailed, "deepseek-v4"},
 		{"failed without a source keeps earlier state", WSMessage{Type: "task_failed", Reason: "tests failed"}, outcomeFailed, "gpt-6.1-terra"},
@@ -227,6 +228,9 @@ func TestTerminalFrameModelSourceBooked(t *testing.T) {
 		}, "terminal run record")
 		if rec.Outcome != tc.wantOutcome {
 			t.Fatalf("%s: outcome = %q, want %q", tc.name, rec.Outcome, tc.wantOutcome)
+		}
+		if rec.ResolvedModelSource != tc.frame.ResolvedModelSource {
+			t.Errorf("%s: booked resolution source = %q, want %q", tc.name, rec.ResolvedModelSource, tc.frame.ResolvedModelSource)
 		}
 		if rec.ModelSource != modelSourceRouterAlias || rec.ResolvedModel != tc.wantResolved {
 			t.Errorf("%s: booked provenance = %q/%q, want %q/%q", tc.name, rec.ModelSource, rec.ResolvedModel, modelSourceRouterAlias, tc.wantResolved)
@@ -455,6 +459,8 @@ func TestCCModelWithSource_Behaviour(t *testing.T) {
 const out = {
   unresolved: ccModelWithSource({model: '9router/hive-free', model_source: 'router_alias'}),
   resolved: ccModelWithSource({model: '9router/hive-free', model_source: 'router_alias', resolved_model: 'gpt-5.6-terra'}),
+  proxyFleet: ccModelWithSource({model: 'team/glm', model_source: 'router_alias', resolved_model: 'openai/glm-5.3', resolved_model_source: 'proxy_config'}),
+  proxyActivity: ccFormatLoadout({cli: 'litellm', model: 'team/glm', model_source: 'router_alias', resolved_model: 'openai/glm-5.3', resolved_model_source: 'proxy_config'}, 'ref'),
   observed: ccModelWithSource({model: 'gpt-5.6-terra', model_source: 'observed', resolved_model: 'x'}),
   configured: ccModelWithSource({model: 'm', model_source: 'configured'}),
   unknown: ccModelWithSource({model: 'm', model_source: 'unknown'}),
@@ -476,15 +482,17 @@ console.log(JSON.stringify(out));
 		t.Fatalf("decode %q: %v", raw, err)
 	}
 	want := map[string]string{
-		"unresolved": "9router/hive-free &middot; router alias (upstream unknown)",
-		"resolved":   "9router/hive-free &rarr; gpt-5.6-terra",
-		"observed":   "gpt-5.6-terra",
-		"configured": "m",
-		"unknown":    "m &middot; model source unknown",
-		"absent":     "m",
-		"none":       "",
-		"override":   "exec &middot; router alias (upstream unknown)",
-		"history":    ` <span class="feed-cli">via omp CLI with r/a &middot; router alias (upstream unknown) (high &middot; observed)</span>`,
+		"proxyFleet":    `<span title="From LiteLLM proxy configuration">glm-5.3 via LiteLLM</span>`,
+		"proxyActivity": ` <span class="ref"><span title="From LiteLLM proxy configuration">glm-5.3 via LiteLLM</span></span>`,
+		"unresolved":    "9router/hive-free &middot; router alias (upstream unknown)",
+		"resolved":      "9router/hive-free &rarr; gpt-5.6-terra",
+		"observed":      "gpt-5.6-terra",
+		"configured":    "m",
+		"unknown":       "m &middot; model source unknown",
+		"absent":        "m",
+		"none":          "",
+		"override":      "exec &middot; router alias (upstream unknown)",
+		"history":       ` <span class="feed-cli">via omp CLI with r/a &middot; router alias (upstream unknown) (high &middot; observed)</span>`,
 		// #23794: a model the relay gave no provenance for is never shown
 		// as a concrete model on the feed line.
 		"feedUnknown": ` <span class="ref">via omp CLI with 9router/hive-free &middot; model source unknown</span>`,

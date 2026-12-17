@@ -395,6 +395,9 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
     fs.mkdirSync(path.join(detectScratch, sub), { recursive: true });
     process.env[dirVar] = path.join(detectScratch, sub);
   }
+  // Only LiteLLM tests with an explicit stub may query a proxy.
+  delete process.env.HIVE_LITELLM_ENDPOINT;
+  delete process.env.HIVE_LITELLM_API_KEY;
   Object.assign(process.env, env);
 
   // Keep the relay's task-file/token writes out of the real prod paths.
@@ -24758,6 +24761,57 @@ test('#23358 a litellm route is router_alias and its recorded response model is 
     fs.rmSync(fx.root, { recursive: true, force: true });
   }
 });
+
+for (const scenario of ['single upstream', 'response evidence', 'different upstreams', 'incomplete deployment', 'HTTP error', 'redirect', 'timeout']) {
+  test(`#24853 LiteLLM model info: ${scenario}`, async () => {
+    const http = require('http');
+    const seen = [];
+    const entry = (model, alias = 'team/glm') => ({ model_name: alias, litellm_params: { model } });
+    const proxy = http.createServer((req, res) => {
+      seen.push([req.method, req.url, req.headers.authorization]);
+      if (scenario === 'timeout') return;
+      if (scenario === 'redirect') {
+        res.writeHead(302, { Location: '/should-not-follow' }).end();
+        return;
+      }
+      res.statusCode = scenario === 'HTTP error' ? 403 : 200;
+      const second = scenario === 'different upstreams' ? 'openai/other'
+        : scenario === 'incomplete deployment' ? undefined : 'openai/glm-5.3';
+      res.end(JSON.stringify({ data: [entry('openai/glm-5.3'), entry(second), entry('openai/other', 'unrelated')] }));
+    });
+    await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+    const hasResponse = scenario === 'response evidence';
+    const fx = makeClaudeFixture([assistantTurn(hasResponse ? 'glm-5.2' : 'team/glm')]);
+    const later = new Date(Date.now() + 60000);
+    fs.utimesSync(fx.file, later, later);
+    const relay = loadRelay({ backend: 'litellm', model: 'team/glm', env: {
+      HIVE_LITELLM_ENDPOINT: `http://127.0.0.1:${proxy.address().port}/v1/`,
+      HIVE_LITELLM_API_KEY: 'local-test-key',
+      HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir,
+    } });
+    try {
+      const hub = relay.getHubs()[0];
+      await relay.handleMessage(JSON.stringify({ type: 'auth_challenge' }), hub);
+      relay.requestWork(hub, 'test_litellm_model_info');
+      relay.setCurrentTask({ task_id: 'proxy-model-info', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1 });
+      relay.finishCurrentTask({ completionSignal: 'verdict', summary: 'done', tmuxLines: '', prURL: null, noWork: null });
+      for (const type of ['auth_response', 'ready', 'task_complete']) {
+        const frame = relay.__sent.find(m => m.type === type);
+        assert.ok(frame, `missing ${type}`);
+        assert.strictEqual(frame.model_source, 'router_alias');
+        const resolved = hasResponse ? 'glm-5.2' : scenario === 'single upstream' ? 'openai/glm-5.3' : undefined;
+        assert.strictEqual(frame.resolved_model, resolved, type);
+        assert.strictEqual(frame.resolved_model_source, scenario === 'single upstream' ? 'proxy_config' : undefined, type);
+        assert.ok(!JSON.stringify(frame).includes('local-test-key'));
+      }
+      assert.deepStrictEqual(seen, [['GET', '/model/info', 'Bearer local-test-key']]);
+    } finally {
+      teardown(relay);
+      fs.rmSync(fx.root, { recursive: true, force: true });
+      await new Promise(resolve => proxy.close(resolve));
+    }
+  });
+}
 
 test('#23358 a pi custom provider with its own baseUrl is router_alias', () => {
   const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');

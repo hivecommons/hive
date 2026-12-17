@@ -3865,6 +3865,15 @@ function requestWork(hub, trigger, expectedConnectGeneration = null) {
     logSkippedWorkRequest(hub, trigger, 'hub socket is not open');
     return false;
   }
+  const modelInfo = refreshLiteLLMModelInfo();
+  if (modelInfo) {
+    const generation = hub.connectGeneration;
+    const active = activeHubIndex;
+    modelInfo.then(() => {
+      if (activeHubIndex === active) requestWork(hub, trigger, generation);
+    }).catch(() => debugLog('Could not resume work request after LiteLLM model info'));
+    return false;
+  }
   invalidateReadyRetry(hub, `superseded by ${trigger}`);
   const request = ++hub.readyRequestSeq;
   // A retry is the same question asked again; only the first ask per trigger is
@@ -7671,11 +7680,10 @@ function reportedEffortSource() {
 // a provider the CLI ships with), configured (AGENT_MODEL or a config file
 // only, not evidence of the served model), router_alias (the selection
 // resolves through a user-defined provider or an inference route) or unknown.
-// resolved_model rides along only for a router_alias, and only when the CLI
-// recorded response metadata naming an upstream model other than the alias.
-// Whether a selection is routed is decided from the provider definition,
-// never from the alias name. Nothing but the model fields is read: no
-// prompts, completions, credentials or request bodies.
+// resolved_model rides along only for a router_alias, when response metadata,
+// a router request log, or unanimous LiteLLM deployment metadata names an
+// upstream. Whether a selection is routed is decided from the provider
+// definition, never from the alias name.
 const MODEL_SOURCE_OBSERVED = 'observed';
 const MODEL_SOURCE_CONFIGURED = 'configured';
 const MODEL_SOURCE_ROUTER_ALIAS = 'router_alias';
@@ -7917,6 +7925,54 @@ function litellmRecordedUpstream() {
   return none;
 }
 
+// Cache only alias/model pairs from the contributor's own LiteLLM proxy.
+const LITELLM_ENDPOINT = (process.env.HIVE_LITELLM_ENDPOINT || '').trim();
+const LITELLM_API_KEY = (process.env.HIVE_LITELLM_API_KEY || '').trim();
+const LITELLM_MODEL_INFO_TTL_MS = 60_000;
+const LITELLM_MODEL_INFO_TIMEOUT_MS = 3000;
+let liteLLMModelInfo = new Map();
+let liteLLMModelInfoExpiresAt = 0;
+let liteLLMModelInfoPending = null;
+
+function parseLiteLLMModelInfo(doc) {
+  const models = new Map();
+  if (!doc || !Array.isArray(doc.data)) return models;
+  for (const deployment of doc.data) {
+    if (!deployment || typeof deployment.model_name !== 'string') continue;
+    const alias = deployment.model_name;
+    const upstream = deployment.litellm_params && deployment.litellm_params.model;
+    // A missing, placeholder or conflicting deployment invalidates the whole
+    // alias. A later matching deployment cannot make it unambiguous again.
+    // Match the hub's 64-character capability limit so a model ID is never
+    // truncated into a different model during attribution.
+    const valid = typeof upstream === 'string' && /^[a-z0-9][a-z0-9._:/@+-]{0,63}$/i.test(upstream) &&
+      !upstream.endsWith('/') && (!LITELLM_API_KEY || upstream !== LITELLM_API_KEY);
+    if (!valid || (models.has(alias) && models.get(alias) !== upstream)) models.set(alias, '');
+    else models.set(alias, upstream);
+  }
+  return models;
+}
+
+// Refresh at authentication and at the work boundary, single-flight across
+// hubs. A failed lookup replaces the old result and is cached too, so a
+// proxy that denies model info cannot stall every idle poll.
+function refreshLiteLLMModelInfo() {
+  if (BACKEND !== 'litellm' || !LITELLM_ENDPOINT || Date.now() < liteLLMModelInfoExpiresAt) return null;
+  if (liteLLMModelInfoPending) return liteLLMModelInfoPending;
+  let url;
+  try { url = new URL(LITELLM_ENDPOINT); } catch (_) { return null; }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+  url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/v1$/, '') + '/model/info';
+  url.search = '';
+  url.hash = '';
+  const headers = LITELLM_API_KEY ? { Authorization: `Bearer ${LITELLM_API_KEY}` } : {};
+  liteLLMModelInfoPending = getRouterJSON(url, headers, { signal: AbortSignal.timeout(LITELLM_MODEL_INFO_TIMEOUT_MS) }).then(doc => {
+    liteLLMModelInfo = parseLiteLLMModelInfo(doc);
+    liteLLMModelInfoExpiresAt = Date.now() + LITELLM_MODEL_INFO_TTL_MS;
+  }).finally(() => { liteLLMModelInfoPending = null; });
+  return liteLLMModelInfoPending;
+}
+
 // reportedModelSource is the provenance of the model sent to the hub
 // (#23358): router_alias when the selection resolves through a user-defined
 // provider, else observed when the CLI's own records name it (a session
@@ -7940,22 +7996,24 @@ function reportedModelSource() {
   return MODEL_SOURCE_UNKNOWN;
 }
 
-// modelSourceFields returns model_source and, for a router alias whose
-// recorded response metadata names a different upstream model, resolved_model
-// (#23358). Both additive: an older hub ignores them, and resolved_model is
-// omitted whenever it is not known, never guessed from the alias.
+// modelSourceFields prefers recorded response evidence, then the request log,
+// then a LiteLLM alias's unanimous deployment model. A response echoing the
+// alias is not evidence, while a proxy can explicitly configure that same name.
 function modelSourceFields() {
   const source = reportedModelSource();
   const out = { model_source: source };
   if (source !== MODEL_SOURCE_ROUTER_ALIAS) return out;
   const model = effectiveModel();
   const up = detectedUpstream.model;
-  // #23795: with no recorded upstream, the opt-in router request log may
-  // name it; routerUsageResolvedFields is {} when that adapter is off.
-  if (!up || detectedUpstream.forModel !== model) return Object.assign(out, routerUsageResolvedFields(model));
   const slash = model.indexOf('/');
   const bare = slash > 0 ? model.slice(slash + 1) : model;
-  if (up !== model && up !== bare) out.resolved_model = up;
+  if (up && detectedUpstream.forModel === model && up !== model && up !== bare) {
+    return { ...out, resolved_model: up };
+  }
+  const recorded = routerUsageResolvedFields(model);
+  if (recorded.resolved_model) return { ...out, ...recorded };
+  const configured = liteLLMModelInfo.get(model);
+  if (configured) return { ...out, resolved_model: configured, resolved_model_source: 'proxy_config' };
   return out;
 }
 
@@ -8112,17 +8170,17 @@ function routerUsagePagination(adapter, doc) {
   } catch (_) { return null; }
 }
 
-// routerUsageGet fetches one log page as parsed JSON, or null on any failure:
+// getRouterJSON fetches proxy metadata as parsed JSON, or null on any failure:
 // a non-2xx answer, a redirect, a timeout, a body over ROUTER_USAGE_MAX_BYTES
 // or one that does not parse. The body is never logged.
-function routerUsageGet(url, headers) {
+function getRouterJSON(url, headers, requestOptions) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (v) => { if (!done) { done = true; resolve(v); } };
     let req;
     try {
       const mod = url.protocol === 'https:' ? https : http;
-      req = mod.get(url, { headers: { Accept: 'application/json', ...headers }, timeout: ROUTER_USAGE_TIMEOUT_MS }, (res) => {
+      req = mod.get(url, { headers: { Accept: 'application/json', ...headers }, ...requestOptions }, (res) => {
         if (res.statusCode < 200 || res.statusCode >= 300) {
           res.resume();
           finish(null);
@@ -8139,6 +8197,7 @@ function routerUsageGet(url, headers) {
           try { finish(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (_) { finish(null); }
         });
         res.on('error', () => finish(null));
+        res.on('aborted', () => finish(null));
       });
     } catch (_) { finish(null); return; }
     req.on('timeout', () => { req.destroy(); finish(null); });
@@ -8186,7 +8245,7 @@ function refreshRouterServedModel(model, { force = false } = {}) {
     for (let page = 1; page <= ROUTER_USAGE_MAX_PAGES; page++) {
       let url;
       try { url = routerUsageUrl(adapter, sinceIso, page); } catch (_) { return null; }
-      const doc = await routerUsageGet(url, headers);
+      const doc = await getRouterJSON(url, headers, { timeout: ROUTER_USAGE_TIMEOUT_MS });
       const got = routerUsageEntries(adapter, doc);
       if (!got) return null;
       entries.push(...got);
@@ -15661,6 +15720,49 @@ function declareStandby(hub) {
   });
 }
 
+function sendAuthResponse(hub) {
+  // Always replies on the SAME hub that challenged us, regardless of
+  // currentTask/activeHubIndex — send() would route elsewhere.
+  sendTo(hub, {
+    type: 'auth_response',
+    seq: nextSeq(),
+    registration_token: hub.regToken,
+    cli_backend: BACKEND,
+    // Pi/Cline derive this evidence from the canonical provider/model input. It
+    // remains advisory and is never used by the hub to route work.
+    provider: effectiveProvider() || undefined,
+    // #4117: AGENT_MODEL if set, else the model detected from the CLI's
+    // own session transcript, else '' (today's degrade for backends with
+    // no known transcript format).
+    model: refreshDetectedModel(),
+    // #21723: `default` when no effort is set or recorded by the CLI.
+    reasoning_effort: reportedReasoningEffort(),
+    ...fusionTierFields(),
+    // #22390: where that effort came from. Additive and optional; an
+    // older hub ignores it, an older relay omits it (read as unknown).
+    reasoning_effort_source: reportedEffortSource(),
+    // Additive provenance for the selected model and any resolved upstream.
+    ...modelSourceFields(),
+    // #7760: the second model that reviews this contributor's work, when
+    // its CLI runs one. Optional and additive; an older hub ignores it.
+    ...advisorFields(),
+    // #21253: omp prewalk's planner and executor, when prewalk is on.
+    ...prewalkFields(),
+    // #21934: explicit on/off for prewalk and the advisor, when known.
+    ...roleStateFields(),
+    role: AGENT_ROLE,
+    // Multi-session-per-account: additive, optional. An older hub ignores
+    // this unknown field and treats the relay as a single session.
+    session: AGENT_SESSION || undefined,
+    ...currentKnowledgeState(),
+    // #2547 declare half + #2567: additive, optional self-report of runtime
+    // posture and protocol version. An older hub ignores these unknown fields.
+    protocol_version: RELAY_PROTOCOL_VERSION,
+    capabilities: detectCapabilities(),
+    team: optInTeamMetadata(),
+  });
+}
+
 function handleMessage(data, hub) {
   // hub defaults to hubs[0] so existing single-hub callers (and the test
   // harness, which calls handleMessage(json) directly with no hub arg) keep
@@ -15670,49 +15772,20 @@ function handleMessage(data, hub) {
   try { msg = JSON.parse(data); } catch (_) { return; }
 
   switch (msg.type) {
-    case 'auth_challenge':
-      // Always replies on the SAME hub that challenged us, regardless of
-      // currentTask/activeHubIndex — send() would route elsewhere.
-      sendTo(hub, {
-        type: 'auth_response',
-        seq: nextSeq(),
-        registration_token: hub.regToken,
-        cli_backend: BACKEND,
-        // Pi/Cline derive this evidence from the canonical provider/model input. It
-        // remains advisory and is never used by the hub to route work.
-        provider: effectiveProvider() || undefined,
-        // #4117: AGENT_MODEL if set, else the model detected from the CLI's
-        // own session transcript, else '' (today's degrade for backends with
-        // no known transcript format).
-        model: refreshDetectedModel(),
-        // #21723: `default` when no effort is set or recorded by the CLI.
-        reasoning_effort: reportedReasoningEffort(),
-        ...fusionTierFields(),
-        // #22390: where that effort came from. Additive and optional; an
-        // older hub ignores it, an older relay omits it (read as unknown).
-        reasoning_effort_source: reportedEffortSource(),
-        // #23358: model_source, plus resolved_model for a router alias whose
-        // responses named an upstream model. Additive; older hubs ignore them.
-        ...modelSourceFields(),
-        // #7760: the second model that reviews this contributor's work, when
-        // its CLI runs one. Optional and additive; an older hub ignores it.
-        ...advisorFields(),
-        // #21253: omp prewalk's planner and executor, when prewalk is on.
-        ...prewalkFields(),
-        // #21934: explicit on/off for prewalk and the advisor, when known.
-        ...roleStateFields(),
-        role: AGENT_ROLE,
-        // Multi-session-per-account: additive, optional. An older hub ignores
-        // this unknown field and treats the relay as a single session.
-        session: AGENT_SESSION || undefined,
-        ...currentKnowledgeState(),
-        // #2547 declare half + #2567: additive, optional self-report of runtime
-        // posture and protocol version. An older hub ignores these unknown fields.
-        protocol_version: RELAY_PROTOCOL_VERSION,
-        capabilities: detectCapabilities(),
-        team: optInTeamMetadata(),
+    case 'auth_challenge': {
+      const modelInfo = refreshLiteLLMModelInfo();
+      if (!modelInfo) {
+        sendAuthResponse(hub);
+        break;
+      }
+      const socket = hub.ws;
+      const generation = hub.connectGeneration;
+      return modelInfo.then(() => {
+        if (hub.ws === socket && hub.connectGeneration === generation && !shuttingDown) {
+          inConsoleHub(hub, () => sendAuthResponse(hub));
+        }
       });
-      break;
+    }
 
     case 'auth_ok':
       // The hive names itself: its hostname is minted once at claim time and
@@ -16580,7 +16653,8 @@ function connectHub(hub) {
   hub.ws.on('message', (data) => {
     if (gen !== hub.connectGeneration) return;
     try {
-      inConsoleHub(hub, () => handleMessage(data.toString(), hub));
+      const pending = inConsoleHub(hub, () => handleMessage(data.toString(), hub));
+      if (pending) pending.catch(err => console.error('Error handling hub message:', err));
     } catch (err) {
       console.error('Error handling hub message:', err);
     }

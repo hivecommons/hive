@@ -209,10 +209,11 @@ type FleetClanker struct {
 	ReasoningEffortSource string `json:"reasoning_effort_source,omitempty"`
 	// ModelSource / ResolvedModel: provenance of Model and a router alias's
 	// upstream model (hivecommons/hive#23359).
-	ModelSource     string `json:"model_source,omitempty"`
-	ResolvedModel   string `json:"resolved_model,omitempty"`
-	KnowledgeLoaded *bool  `json:"knowledge_loaded,omitempty"`
-	KnowledgeError  string `json:"knowledge_error,omitempty"`
+	ModelSource         string `json:"model_source,omitempty"`
+	ResolvedModel       string `json:"resolved_model,omitempty"`
+	ResolvedModelSource string `json:"resolved_model_source,omitempty"`
+	KnowledgeLoaded     *bool  `json:"knowledge_loaded,omitempty"`
+	KnowledgeError      string `json:"knowledge_error,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model reviewing this
 	// contributor's work and its effort (hivecommons/hive#7760); omitted for a
 	// single-model backend.
@@ -408,6 +409,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 			ReasoningEffortSource: c.reasoningEffortSource,
 			ModelSource:           c.modelSource,
 			ResolvedModel:         c.resolvedModel,
+			ResolvedModelSource:   c.resolvedModelSource,
 			KnowledgeLoaded:       c.knowledgeLoaded,
 			KnowledgeError:        c.knowledgeError,
 			AdvisorModel:          c.advisorModel,

@@ -146,21 +146,22 @@ func (h *ContributeWSHub) recordFixTaskRun(c *ContributorConnection, taskID stri
 	harnessVersion := contributorHarnessVersion(c)
 	c.mu.Lock()
 	rec := TaskRunRecord{
-		TaskID:         taskID,
-		Kind:           taskKindFixPR,
-		Username:       c.profile.GitHubUsername,
-		Backend:        c.cliBackend,
-		Model:          c.model,
-		Effort:         c.reasoningEffort,
-		EffortSource:   c.reasoningEffortSource,
-		ModelSource:    c.modelSource,
-		ResolvedModel:  c.resolvedModel,
-		AdvisorModel:   c.advisorModel,
-		AdvisorEffort:  c.advisorEffort,
-		RunConfig:      h.runConfigLocked(c, taskID, res.Outcome == outcomeCompleted),
-		Role:           c.role,
-		HarnessName:    c.cliBackend,
-		HarnessVersion: harnessVersion,
+		TaskID:              taskID,
+		Kind:                taskKindFixPR,
+		Username:            c.profile.GitHubUsername,
+		Backend:             c.cliBackend,
+		Model:               c.model,
+		Effort:              c.reasoningEffort,
+		EffortSource:        c.reasoningEffortSource,
+		ModelSource:         c.modelSource,
+		ResolvedModel:       c.resolvedModel,
+		ResolvedModelSource: c.resolvedModelSource,
+		AdvisorModel:        c.advisorModel,
+		AdvisorEffort:       c.advisorEffort,
+		RunConfig:           h.runConfigLocked(c, taskID, res.Outcome == outcomeCompleted),
+		Role:                c.role,
+		HarnessName:         c.cliBackend,
+		HarnessVersion:      harnessVersion,
 	}
 	c.mu.Unlock()
 	if rec.Backend == "pi" {

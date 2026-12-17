@@ -6269,7 +6269,7 @@ function renderClankers(list){
       var efSrc=ccEffortWithSource(c),efVal=String(c.reasoning_effort||'').trim();
       modelBit=ccModelWithSource(c)+(efSrc?(' (<span title="'+'reasoning effort: '+efSrc+'. observed, explicit_override and inferred_default describe where the reasoning effort came from, not the identity of the model'+'">'+(efVal?esc(efVal):efSrc)+'</span>)'):'');
     }
-    var sub=[c.cli_backend?esc(c.cli_backend):'',modelBit].filter(Boolean).concat(pwLabel?[ccPrewalkActiveLabel(c),pwLabel].filter(Boolean):[]).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
+    var sub=[c.cli_backend&&!(modelBit&&c.resolved_model_source==='proxy_config')?esc(c.cli_backend):'',modelBit].filter(Boolean).concat(pwLabel?[ccPrewalkActiveLabel(c),pwLabel].filter(Boolean):[]).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
     // Small tier badge from this clanker's REAL trust_tier (defaults to newcomer).
     var tierPill=tierBadge(c.trust_tier,'tier-inline');
     var trustedBadge=c.eligible_for_trusted?'<span class="clanker-status reviewing" title="20+ PR tasks; use the tier dropdown to grant trusted">eligible for trusted</span>':'';
@@ -8438,6 +8438,10 @@ function ccModelWithSource(o,model){
   if(src&&src!=='observed'&&src!=='configured'&&src!=='router_alias')return esc(m)+' &middot; model source unknown';
   if(src!=='router_alias')return esc(m);
   var rm=String(o.resolved_model||'').trim();
+  if(rm&&o.resolved_model_source==='proxy_config'){
+    var upstream=rm.split('/').pop().replace(/(\d)-(?=\d)/g,'$1.');
+    return '<span title="From LiteLLM proxy configuration">'+esc(upstream)+' via LiteLLM</span>';
+  }
   if(rm)return esc(m)+' &rarr; '+esc(rm);
   return esc(m)+' &middot; router alias (upstream unknown)';
 }
@@ -8455,7 +8459,7 @@ function ccFormatLoadout(e,cls){
   var pw=ccPrewalkLabel(e);
   if(pw)text+=' with '+pw;
   else{
-    if(m)text+=' with '+m;
+    if(m)text=e.resolved_model_source==='proxy_config'?m:text+' with '+m;
     if(ef)text+=' ('+ef+')';
   }
   // #7760: the reviewing model, when the CLI ran one, after the primary.
