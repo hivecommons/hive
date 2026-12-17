@@ -3,6 +3,7 @@ package fleetreport
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -59,5 +60,48 @@ func TestOutboxScrubsErrorsAndBoundsQueue(t *testing.T) {
 	}
 	if got, _ := o.List(); len(got) != 1 {
 		t.Fatalf("entries older than %s must age out; len = %d", OutboxMaxAge, len(got))
+	}
+}
+
+func TestOutboxErrorPaths(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+
+	corrupt := filepath.Join(dir, "corrupt.json")
+	if err := os.WriteFile(corrupt, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o := NewOutbox(corrupt)
+	if _, err := o.List(); err == nil {
+		t.Fatal("List must report a corrupt outbox")
+	}
+	if err := o.Add(Report{Fingerprint: "x"}, nil, now); err == nil {
+		t.Fatal("Add must report a corrupt outbox")
+	}
+	if err := o.Remove("x"); err == nil {
+		t.Fatal("Remove must report a corrupt outbox")
+	}
+
+	blocker := filepath.Join(dir, "file")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewOutbox(filepath.Join(blocker, "sub", "outbox.json")).Add(Report{Fingerprint: "x"}, nil, now); err == nil {
+		t.Fatal("Add must report an unwritable path")
+	}
+
+	empty := NewOutbox(filepath.Join(dir, "empty.json"))
+	if err := empty.Remove("missing"); err != nil {
+		t.Fatalf("Remove on an empty outbox: %v", err)
+	}
+	if err := empty.Add(Report{Fingerprint: "a"}, errors.New(strings.Repeat("e", outboxMaxErrorLen*2)), now); err != nil {
+		t.Fatal(err)
+	}
+	if err := empty.Remove("other"); err != nil {
+		t.Fatalf("Remove of an unknown fingerprint: %v", err)
+	}
+	got, _ := empty.List()
+	if len(got) != 1 || len(got[0].LastError) > outboxMaxErrorLen {
+		t.Fatalf("error must be bounded: %+v", got)
 	}
 }
