@@ -386,7 +386,10 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 	// any row lock is taken so no two connections are ever locked at once.
 	// The fix queue is global, so a dispatch held by another contributor's
 	// relay is live, not orphaned (hivecommons/hive#24835); this is the same
-	// set releaseOrphanedFixes uses (heldFixTaskIDs).
+	// set releaseOrphanedFixes uses (heldFixTaskIDs). heldFixTaskIDs is the
+	// authority for what counts as held; this loop mirrors it only because
+	// that helper takes h.mu.RLock and FleetSnapshot already holds it. Keep
+	// the two in step when either changes.
 	heldFix := map[string]bool{}
 	for _, c := range h.connections {
 		c.mu.Lock()
