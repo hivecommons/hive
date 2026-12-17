@@ -75,12 +75,16 @@ checked list is not a diagnosis.
 
 ## How you write
 
+${WRITING_GUIDE}
+
 You have no hive App credential and no issue-write scope of your own. File and
 comment only with `hive-doctor-file`. That command performs the duplicate
 search, reserves each write from a per-hive daily ledger, and refuses any
 action outside the declared set above. Do not run `gh issue create`,
-`gh issue comment`, `hive-open-issue` or any other write command: those bypass
-the dedupe and the caps, and a report they file is not a doctor report.
+`gh issue comment`, the hive's issue relay or any other issue write command.
+
+Describe any step that requires an owner's decision or action in your run
+report. The hive owner handles parking and routing those issues.
 
 ## Filing an issue
 

@@ -18,7 +18,11 @@ import (
 func hiveDoctorTestScheduler(t *testing.T) *Scheduler {
 	t.Helper()
 	cfg := &config.Config{
-		Project: config.ProjectConfig{Org: "test-org", Repos: []string{"test-org/console"}},
+		Project: config.ProjectConfig{
+			Org:          "test-org",
+			Repos:        []string{"test-org/console"},
+			WritingGuide: "Use plain language in issue summaries.",
+		},
 		AgentRuntimeConfig: config.AgentRuntimeConfig{
 			Agents: map[string]config.AgentConfig{
 				// The name is deliberately not "hive-doctor": the ROLE is what
@@ -69,6 +73,11 @@ func TestHiveDoctorRoleRoutesByRoleNotName(t *testing.T) {
 	// the resident agent's App-token write contract.
 	if !strings.Contains(msg, "hive-doctor-file") {
 		t.Errorf("doctor kick must name hive-doctor-file as its only write path:\n%s", msg)
+	}
+	guide := strings.Index(msg, s.cfg.Project.WritingGuide)
+	filing := strings.Index(msg, "hive-doctor-file --repo")
+	if guide < 0 || filing < 0 || guide > filing {
+		t.Errorf("doctor kick must put the writing guide before the filing command:\n%s", msg)
 	}
 	if strings.Contains(msg, "## Project Authentication") {
 		t.Errorf("doctor kick must not carry the App-token write contract:\n%s", msg)
