@@ -314,6 +314,11 @@ func TestStageTrackerHumanMergeReason(t *testing.T) {
 	if pr401.HumanMergeReason != "workflow-files" || !strings.HasPrefix(pr401.HumanMergeReasonText, "It changes GitHub workflow files") || pr401.NestedUnder != 400 {
 		t.Fatalf("PR 401 = reason %q text %q nested %d", pr401.HumanMergeReason, pr401.HumanMergeReasonText, pr401.NestedUnder)
 	}
+	if !pr401.WaitingOnYou || resp.YourTurn == nil || !slices.ContainsFunc(resp.YourTurn.Items, func(item StageTrackerWaitingItem) bool {
+		return item.Type == "pr" && item.Number == 401
+	}) {
+		t.Fatalf("nested PR #401 carries the merge gate and must stay in Your turn: %+v", resp.YourTurn)
+	}
 	issue400 := trackerItem(t, resp, "issue", 400)
 	if len(issue400.LinkedPRs) != 1 {
 		t.Fatalf("issue 400 linked_prs = %+v", issue400.LinkedPRs)

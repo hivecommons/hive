@@ -163,8 +163,10 @@ var cardBandDefs = map[string]cardBandDef{
 		rule: "The hive's write-back gate refused to write the stage label (backfill off, no opt-in label, repo not listed, etc.). The hive retries on every sweep; fix the policy to unblock."},
 }
 
-// cardYourTurnRule is the your-turn tile's rule.
-const cardYourTurnRule = "No agent will move these until a person acts. Each row says what to do next, for example decide, review or close. No rule matched (hive bug) is listed here only so a person sees it."
+// cardYourTurnRule is the your-turn group's rule (the tile that opens this
+// group's Projects filter; the Your turn KPI tile is a different set, see
+// cardGroupDefs below).
+const cardYourTurnRule = "No agent will move these until a person acts. Each row says what to do next, for example decide, review or close. No rule matched (hive bug) is listed here only so a person sees it. This is the card's equation term, not the Your turn count: the topbar pill, the sidebar badge, the activity monitor chip and the Overview's Your turn tile read the tracker's your_turn set (/api/stage-tracker), which is computed per person and does not include Admit, Check if finished, Yours to close or No rule matched."
 
 // cardGroupDef is one group's spec; term is its Actionable-now equation term.
 type cardGroupDef struct {
@@ -173,9 +175,15 @@ type cardGroupDef struct {
 }
 
 // The your-turn group reads "Needs a person": the card is the same for every
-// owner, so "your" would be wrong for most of what it counts. Only the words
-// changed; its key (your-turn, the card_group value and the card_band alias)
-// did not, and code and comments still call it the Your turn group.
+// owner, so "your" would be wrong for most of what it counts, and its rule
+// (Admit, Check if finished, Yours to close, Other reason, No rule matched…)
+// is not the tracker's your_turn set. "Your turn" — the one name and one
+// count of hivecommons/hive#24141 P0-3 — is the Overview tile, the topbar
+// pill, the sidebar badge and the activity monitor chip, all reading
+// /api/stage-tracker → your_turn; this group stays the equation term behind
+// them under its own name. Only the words differ; its key (your-turn, the
+// card_group value and the card_band alias) did not change, and code and
+// comments still call it the Your turn group.
 var cardGroupDefs = map[string]cardGroupDef{
 	cardGroupYourTurn:   {label: "Needs a person", term: overviewTermYourTurn, headed: true, rule: cardYourTurnRule},
 	cardGroupWaiting:    {label: "Waiting on someone else", term: overviewTermWaiting, headed: true, rule: "Someone other than you has the next move. Nothing to do until they act."},
