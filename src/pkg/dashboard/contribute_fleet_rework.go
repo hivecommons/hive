@@ -51,8 +51,13 @@ type FleetInFlightItem struct {
 	Stage string `json:"stage,omitempty"`
 	// Mode is the fix-pr dispatch mode (spawn / preempt / boundary); empty
 	// for a primary task.
-	Mode      string `json:"mode,omitempty"`
-	StartedAt string `json:"started_at,omitempty"`
+	Mode string `json:"mode,omitempty"`
+	// PrimaryRef is the relay's main task (repo#number) during a parallel or
+	// preempting fix, when the connection still has that task.
+	PrimaryRef string `json:"primary_ref,omitempty"`
+	// PrimaryURL is the main task's canonical link, when supplied.
+	PrimaryURL string `json:"primary_url,omitempty"`
+	StartedAt  string `json:"started_at,omitempty"`
 }
 
 // FleetReworkPR is one of the contributor's OPEN PRs waiting in stage 072
@@ -377,6 +382,7 @@ func (h *ContributeWSHub) fleetReworkFor(c *ContributorConnection, stale bool, o
 
 	inFlightKeys := map[string]bool{}
 	if !stale {
+		var primaryRef, primaryURL string
 		if t := c.currentTask; t != nil {
 			kind, stage := workKindFor(store, t.Kind, t.Repo, t.Number)
 			item := FleetInFlightItem{TaskID: t.TaskID, Kind: kind, TaskKind: t.Kind, Repo: t.Repo, Number: t.Number, Title: t.Title, URL: t.URL, Stage: stage}
@@ -385,6 +391,10 @@ func (h *ContributeWSHub) fleetReworkFor(c *ContributorConnection, stale bool, o
 			}
 			out.InFlight = append(out.InFlight, item)
 			inFlightKeys[fixqueue.Key(t.Repo, t.Number)] = true
+			if strings.TrimSpace(t.Repo) != "" && t.Number > 0 {
+				primaryRef = fixqueue.Key(t.Repo, t.Number)
+				primaryURL = t.URL
+			}
 		}
 		fixIDs := make([]string, 0, len(c.fixTasks))
 		for id := range c.fixTasks {
@@ -404,12 +414,16 @@ func (h *ContributeWSHub) fleetReworkFor(c *ContributorConnection, stale bool, o
 			if len(prs) == 0 {
 				prs = []WSFixPR{{Repo: t.Repo, Number: t.Number, Title: t.Title, URL: t.URL}}
 			}
+			var ref, url string
+			if t.Mode == string(fixqueue.ModeSpawn) || t.Mode == string(fixqueue.ModePreempt) {
+				ref, url = primaryRef, primaryURL
+			}
 			for _, pr := range prs {
 				_, stage := workKindFor(store, taskKindFixPR, pr.Repo, pr.Number)
 				out.InFlight = append(out.InFlight, FleetInFlightItem{
 					TaskID: t.TaskID, Kind: FleetWorkKindRework, TaskKind: taskKindFixPR,
 					Repo: pr.Repo, Number: pr.Number, Title: pr.Title, URL: pr.URL,
-					Stage: stage, Mode: t.Mode, StartedAt: started,
+					Stage: stage, Mode: t.Mode, PrimaryRef: ref, PrimaryURL: url, StartedAt: started,
 				})
 				inFlightKeys[fixqueue.Key(pr.Repo, pr.Number)] = true
 			}
