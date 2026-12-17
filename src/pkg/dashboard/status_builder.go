@@ -367,9 +367,6 @@ type statusOptions struct {
 	mergeLaneTakesAuthor func(repo, author string) bool
 	// trustedBotReviewAdvisory: see ownershipEnv.trustedBotReviewAdvisory.
 	trustedBotReviewAdvisory func(repo, author string) bool
-	// stuckDelegatedDecision checks if an item has a stuck delegated decision
-	// due to a hive capability gap. Set from the server's operator actions.
-	stuckDelegatedDecision func(repo string, number int) (string, bool)
 }
 
 // StatusOption adjusts BuildFrontendStatus.
