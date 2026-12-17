@@ -153,8 +153,10 @@ func TestReviewerAutoscaleDefaultsToAnAgentTheSwarmDispatchesTo(t *testing.T) {
 		},
 	}}
 	cfg.Review.Reviewers.Autoscale = ReviewerAutoscaleConfig{Enabled: true}
-	if got := cfg.ReviewerAutoscaleAgent(); got != "qa" {
-		t.Fatalf("keyword lane = %q, want qa", got)
+	// The agent keyed "reviewer" owns the autoscaled lane, so a second
+	// reviewer whose name sorts earlier cannot take it over on a restart.
+	if got := cfg.ReviewerAutoscaleAgent(); got != "reviewer" {
+		t.Fatalf("keyword lane = %q, want reviewer (the pack's keyed lane)", got)
 	}
 
 	// Nothing takes reviews: autoscale is not enabled, and says why.
@@ -399,5 +401,30 @@ func TestExpandAgentReplicasAutoscaleClampsDeclared(t *testing.T) {
 	}
 	if got := agentNames(cfg); strings.Join(got, " ") != "reviewer reviewer-2 reviewer-3 reviewer-4 reviewer-5 scanner" {
 		t.Fatalf("autoscale off ignores active: %v", got)
+	}
+}
+
+// Adding a second reviewer must not silently relocate the autoscaled lane:
+// the agent keyed "reviewer" keeps ownership even when a new reviewer sorts
+// earlier, so the existing lane's replicas are not retired.
+func TestSecondReviewerDoesNotRelocateAutoscaledLane(t *testing.T) {
+	cfg := &Config{AgentRuntimeConfig: AgentRuntimeConfig{
+		Agents: map[string]AgentConfig{
+			"reviewer":   {ID: "reviewer", Enabled: true, Role: RoleReviewer},
+			"gatekeeper": {ID: "gatekeeper", Enabled: true, Role: RoleReviewer},
+		},
+	}}
+	cfg.Review.Reviewers.Autoscale = ReviewerAutoscaleConfig{Enabled: true, Min: 1, Max: 3}
+	if got := cfg.ReviewerAutoscaleAgent(); got != "reviewer" {
+		t.Fatalf("lane with two reviewers = %q, want reviewer", got)
+	}
+	cfg.Agents["alpha-review"] = AgentConfig{ID: "alpha-review", Enabled: true, Role: RoleReviewer}
+	if got := cfg.ReviewerAutoscaleAgent(); got != "reviewer" {
+		t.Fatalf("lane after adding alpha-review = %q, want reviewer (must not relocate)", got)
+	}
+	// An explicit autoscale agent still owns the lane.
+	cfg.Review.Reviewers.Autoscale.Agent = "gatekeeper"
+	if got := cfg.ReviewerAutoscaleAgent(); got != "gatekeeper" {
+		t.Fatalf("explicit lane = %q, want gatekeeper", got)
 	}
 }

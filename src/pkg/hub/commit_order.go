@@ -87,26 +87,63 @@ var fetchCommitCompareStatus = func(base, head string, logger *slog.Logger) (str
 // background resolve, so the caller's next pass gets the real answer.
 //
 // Empty inputs are false: an unknown state must never read as "complete".
-// logger may be nil.
+// logger may be nil. Callers that must tell "not at or ahead" apart from "not
+// resolved yet" — anything deciding whether to move a hive — use
+// commitOrderKnown instead.
 func commitAtOrAheadOfTarget(reported, target string, logger *slog.Logger) bool {
+	atOrAhead, _ := commitOrderKnownWithLogger(reported, target, logger)
+	return atOrAhead
+}
+
+// commitOrderProvenNewer reports whether moving a hive from `reported` to
+// `target` is PROVEN not to be a rollback: the ancestry answer is known and says
+// `reported` is neither the same commit as nor a descendant of `target`.
+//
+// This is the predicate upgrade INSTRUCTIONS are gated on. The distinction it
+// draws is the whole point: "not at or ahead" (a real forward move) permits the
+// instruction, while "not resolved yet" does not. Treating those the same is how
+// a channel whose target momentarily resolves to an older commit rolls a hive
+// backwards — the hive is told to reach a commit it has already passed, the
+// hub's own completion check drains the latch, and the roll is only visible
+// afterwards in the dashboard as "rolled externally".
+func commitOrderProvenNewer(reported, target string, logger *slog.Logger) bool {
+	atOrAhead, known := commitOrderKnownWithLogger(reported, target, logger)
+	return known && !atOrAhead
+}
+
+// commitOrderKnown is commitAtOrAheadOfTarget that also reports whether the
+// answer is KNOWN.
+//
+// commitAtOrAheadOfTarget deliberately collapses "no" and "not resolved yet"
+// into a single false, because an unknown state must never read as "complete"
+// on the read paths that gate a badge or a latch. A caller deciding whether to
+// MOVE a hive needs the opposite distinction: "not at or ahead" is permission
+// to upgrade, while "not resolved yet" must not be read as permission to roll a
+// build backwards. This is that door. An unknown pair still starts the same
+// deduplicated background resolve, so the next call gets the real answer.
+func commitOrderKnown(reported, target string) (atOrAhead bool, known bool) {
+	return commitOrderKnownWithLogger(reported, target, nil)
+}
+
+func commitOrderKnownWithLogger(reported, target string, logger *slog.Logger) (atOrAhead bool, known bool) {
 	if sameCommit(reported, target) {
-		return true
+		return true, true
 	}
 	reported = shortSHA(reported)
 	target = shortSHA(target)
 	if reported == "" || target == "" {
-		return false
+		return false, false
 	}
 	key := commitOrderKey{target: target, reported: reported}
 
 	commitOrderMu.Lock()
-	if atOrAhead, ok := commitOrderCache[key]; ok {
+	if cached, ok := commitOrderCache[key]; ok {
 		commitOrderMu.Unlock()
-		return atOrAhead
+		return cached, true
 	}
 	if commitOrderInFlight[key] {
 		commitOrderMu.Unlock()
-		return false
+		return false, false
 	}
 	commitOrderInFlight[key] = true
 	// Capture the fetcher under the same mutex tests use to stub it, so a
@@ -115,7 +152,7 @@ func commitAtOrAheadOfTarget(reported, target string, logger *slog.Logger) bool 
 	commitOrderMu.Unlock()
 
 	go resolveCommitOrder(key, fetch, logger)
-	return false
+	return false, false
 }
 
 // resolveCommitOrder performs the one compare API call for key and stores the

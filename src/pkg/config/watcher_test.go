@@ -1,12 +1,15 @@
 package config
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -159,35 +162,58 @@ func TestWatcher_CancelStops(t *testing.T) {
 }
 
 func TestWatcher_Debounce(t *testing.T) {
-	dir := t.TempDir()
+	dir := isolateDiskStateLayers(t)
 	path := filepath.Join(dir, "hive.yaml")
 	if err := os.WriteFile(path, []byte(minimalValidYAML("o", "ghp_tok")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	var reloadCount atomic.Int32
-	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	w := NewWatcher(path, func(cfg *Config) {
-		reloadCount.Add(1)
-	}, logger)
+	synctest.Test(t, func(t *testing.T) {
+		var reloads atomic.Int32
+		var logs syncBuffer
+		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		w := NewWatcher(path, func(*Config) {
+			reloads.Add(1)
+		}, logger)
+		defer w.cancelTimer()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go w.Start(ctx)
-	time.Sleep(100 * time.Millisecond)
+		// Trigger twice within the original debounce window: the second
+		// trigger must push the reload out to a full debounceDelay after it.
+		w.Trigger()
+		time.Sleep(debounceDelay / 2)
+		w.Trigger()
 
-	// Write multiple times in quick succession — should debounce to one reload
-	const rapidWrites = 5
-	for i := 0; i < rapidWrites; i++ {
-		os.WriteFile(path, []byte(minimalValidYAML("o", "ghp_tok")), 0o600)
-		time.Sleep(50 * time.Millisecond)
-	}
+		// Just past the first trigger's deadline: nothing may have fired.
+		time.Sleep(debounceDelay/2 + time.Millisecond)
+		synctest.Wait()
+		if got := reloads.Load(); got != 0 {
+			t.Fatalf("reloads past the original deadline = %d, want 0\nwatcher log:\n%s", got, logs.String())
+		}
 
-	// Wait for debounce to settle
-	time.Sleep(time.Second)
+		// Just past the second trigger's deadline: exactly one reload.
+		time.Sleep(debounceDelay / 2)
+		synctest.Wait()
+		if got := reloads.Load(); got != 1 {
+			t.Fatalf("reloads after the debounce window = %d, want 1\nwatcher log:\n%s", got, logs.String())
+		}
+	})
+}
 
-	count := reloadCount.Load()
-	if count > 2 {
-		t.Errorf("expected debouncing to reduce reloads, got %d reloads for %d writes", count, rapidWrites)
-	}
+// syncBuffer is a bytes.Buffer safe for the watcher's timer goroutine to
+// write while the test reads it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

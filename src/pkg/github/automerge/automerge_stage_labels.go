@@ -1871,10 +1871,14 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			obs.Detail.DCOUnsignedHive = stats.unsignedHive
 			obs.Detail.DCOUnsignedOther = stats.unsignedOther
 			obs.Detail.DCOSquashUnsafeHive = stats.squashUnsafeHive
+			obs.Detail.DCOSquashUnsafeOther = stats.squashUnsafeOther
+			obs.Detail.DCOMismatchedSignoff = stats.mismatchedSignoff
 			want.DCO = obs.Detail.DCO
-			if dcoRead && stats.squashUnsafeHive == 0 {
+			if dcoRead && stats.squashUnsafeHive == 0 && stats.squashUnsafeOther == 0 {
 				// Nothing a squash would misattribute: a head that no
-				// longer needs the merge commit drops the label.
+				// longer needs the merge commit drops the label. A head
+				// with another author's self-signed fixes still needs it
+				// (#24908), so a label already on the PR is kept.
 				want.MergeCommit = stagelabels.MergeCommitNotWanted
 			}
 			pass.DCO, pass.DCOKnown = want.DCO, true
@@ -1940,6 +1944,58 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 					}
 					verdict.Rank = stageRankOwned
 					obs.Reason = stagelabels.LaneReasonHiveSignoffAttribution
+				}
+			} else if stats.squashUnsafeOther > 0 && !pass.AuthorIsApp {
+				// A person's own self-signed fix commits on someone else's
+				// PR (hivecommons/hive#24908): a maintainer reviewed the
+				// PR and pushed a fix authored and signed off as
+				// themselves. A squash would land those commits under the
+				// PR author's name with someone else's sign-off — the
+				// attribution gate's foreign-signoff — and the contributor
+				// did not make them and cannot re-sign them. When every
+				// commit on the head is signed by its own author or by the
+				// PR author, and the head is one the lane may merge
+				// (role/trusted, or a trusted human's approval of exactly
+				// this head — the same anchors as the hive-commit election
+				// above; the commit's author login is
+				// contributor-controlled and never elects on its own), the
+				// lane selects the same merge commit it uses for its own
+				// pushes: nothing is squashed, every commit keeps its own
+				// author and sign-off, and the attribution check accepts
+				// the head under the label. Refused, the head stays in its
+				// lane exactly as before — no park, no nudge: the ask is a
+				// maintainer's, and the CI check says so already.
+				approved := obs.Detail.HumanApprover != "" && obs.Detail.HumanApprovalHead == obs.HeadSHA
+				election := mergerCommitElection(stats, role, approved, policy, stageRepoFullName(obs))
+				_, mergersConfigured := c.isTrustedMerger("")
+				if election.Refused == mergeCommitRefusedRole && mergersConfigured && obs.HeadSHA != "" && !(obs.Detail.ReviewsKnown && obs.Detail.Reviews == 0) {
+					// No lane asked for the approval on this head yet:
+					// read it once here rather than leave a PR a
+					// maintainer already approved waiting on nothing.
+					if login, ok := c.latestTrustedHumanApproval(ctx, obs.Owner, obs.Repo, obs.Number, obs.HeadSHA); ok {
+						obs.Detail.HumanApprover, obs.Detail.HumanApprovalHead = login, obs.HeadSHA
+						election = mergerCommitElection(stats, role, true, policy, stageRepoFullName(obs))
+					}
+				}
+				if election.Elected && hadPrev && prevRec.LabelsSuppressed && !stagelabels.HasMergeCommitLabel(obs.Labels) {
+					// The write-back gate keeps the hive's labels off this
+					// PR, so `merge-method/merge` cannot land and the
+					// attribution check would stay on the squash rule
+					// (hivecommons/hive#15710): refuse rather than promise
+					// a label that cannot land.
+					election = mergeCommitDecision{Refused: mergeCommitRefusedLabelsSuppressed}
+				}
+				obs.Detail.MergeCommit, obs.Detail.MergeCommitRefused = election.Elected, election.Refused
+				if election.Elected {
+					want.MergeCommit = stagelabels.MergeCommitWanted
+					pass.MergeCommit = want.MergeCommit
+					elected := stats
+					mergeCommitStats = &elected
+				} else {
+					// Leave the label as found (MergeCommitUnknown): a
+					// maintainer may have added `merge-method/merge` by
+					// hand, and the head still needs it.
+					want.MergeCommit, pass.MergeCommit = stagelabels.MergeCommitUnknown, stagelabels.MergeCommitUnknown
 				}
 			} else if want.DCO == stagelabels.DCONo {
 				// Not enforced here: keep the lane's stage and do not ask
@@ -2250,6 +2306,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			noteSoak(store, key, obs.Reason, obs.HeadSHA, pass.Route, c.contributorSoakWindow(obs.Owner, obs.Repo, obs.Number, obs.HeadSHA), soakFirstGreen, now)
 			if dcoRead {
 				store.NoteDCO(key, obs.HeadSHA, obs.Detail.DCOTotal, obs.Detail.DCOUnsigned, obs.Detail.DCOUnsignedHive, obs.Detail.DCOSquashUnsafeHive, policy.HiveAuthor != nil)
+				store.NoteDCOSignoff(key, obs.HeadSHA, obs.Detail.DCOSquashUnsafeOther, obs.Detail.DCOMismatchedSignoff)
 			}
 			if verdict.Stage != stagelabels.ReturnedToContributor && verdict.Stage != stagelabels.NeedsAuthor {
 				c.resolveNudge(ctx, prevRec, hadPrev, obs)

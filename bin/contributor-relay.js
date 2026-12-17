@@ -349,6 +349,10 @@ const relayStartedAt = new Date().toISOString();
 const RELAY_CONTROL_FILE = process.env.HIVE_RELAY_CONTROL_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-control.json');
 const RELAY_CONTROL_SCHEMA = 'hive.relay.control/v1';
 const RELAY_CONTROL_POLL_MS = 2000;
+// `hivectl relay permit` (#24846 H21) writes this file beside the control
+// file: a one-task permit that lifts HIVE_MAX_NEW_TASKS once for a running relay.
+const RELAY_PERMIT_FILE = process.env.HIVE_RELAY_PERMIT_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-permit.json');
+const RELAY_PERMIT_SCHEMA = 'hive.relay.permit/v1';
 const HUBS_SEEN_MIN_WRITE_MS = 60000;
 let hubsSeenWriteTimer = null;
 let hubsSeenDirty = false;
@@ -2947,10 +2951,28 @@ function noteTaskReleased(taskID) {
   writeRelayStatus();
 }
 
+// checkRelayPermit takes a one-task permit the operator wrote for this run
+// (same pid and started_at as the control file) exactly once, keyed by its id.
+let relayPermitHandledId = null;
+function checkRelayPermit() {
+  let permit;
+  try { permit = JSON.parse(fs.readFileSync(RELAY_PERMIT_FILE, 'utf8')); } catch (_) { return false; }
+  if (!permit || permit.schema !== RELAY_PERMIT_SCHEMA) return false;
+  if (permit.pid !== process.pid || permit.started_at !== relayStartedAt) return false;
+  if (typeof permit.id !== 'string' || !permit.id || permit.id === relayPermitHandledId) return false;
+  relayPermitHandledId = permit.id;
+  if (!batch.grantPermit()) {
+    console.log('Permit ignored: this run has no HIVE_MAX_NEW_TASKS cap or HIVE_FIX_ONLY to lift.');
+    return true;
+  }
+  console.log(`Permit: one more new task allowed (cap now ${batch.effectiveMax()}); asking for work again.`);
+  return true;
+}
+
 function checkRelayControl() {
   const request = readRelayControlRequest();
   const directive = request && RELAY_CONTROL_HOLDING.has(request.directive) ? request.directive : null;
-  let changed = false;
+  let changed = checkRelayPermit();
   // A pause outlives nothing: a task that ended or changed takes it along.
   if (pausedTask && !pausedTaskIsCurrent()) { thawAgent(); changed = true; }
   const drained = directive !== null;
@@ -3083,6 +3105,14 @@ function writeRelayStatus() {
       control: relayControlDirective,
       pause_error: pauseError,
       hand_back: relayHandBack ? { ...relayHandBack } : null,
+      batch: batch.enabled() ? {
+        max_new_tasks: BATCH_CONFIG.maxNewTasks,
+        effective_max_new_tasks: batch.effectiveMax(),
+        new_tasks: batch.newTaskCount(),
+        permits: batch.permitCount(),
+        permit_id: relayPermitHandledId,
+        fix_only: batch.fixOnly(),
+      } : null,
       cli_reason: cliNotReadyReason,
       queue_state: relayQueueState(),
     };
@@ -5301,6 +5331,10 @@ function recordActivityForFrame(msg) {
   if (!facts) return;
   activityAttempts.delete(key);
   endCommandAudit(facts);
+  // The terminal frame's token counts and model go on the row so `hivectl
+  // hives audit` can price the task (#24846 H18); counts only, never a price.
+  if (msg.usage && typeof msg.usage === 'object') facts.usage = msg.usage;
+  if (typeof msg.model === 'string' && msg.model) facts.model = msg.model;
   appendTaskActivity(facts, msg.type === 'task_complete' ? 'success' : 'failure');
 }
 
@@ -5370,7 +5404,8 @@ function appendTaskActivity(facts, outcome, now = Date.now()) {
     started_at: facts.started_at || new Date(now).toISOString(),
     ended_at: new Date(now).toISOString(),
     backend: BACKEND,
-    model: MODEL || undefined,
+    model: MODEL || facts.model || undefined,
+    usage: facts.usage || undefined,
   };
   try {
     const existing = readActivityRecords();
@@ -9755,7 +9790,7 @@ function trackBatchFixPRs(task) {
 // primary task. fix-pr rework is never counted against the cap.
 function noteBatchAssignment(task) {
   if (!batch.enabled() || !task || task.kind === FIX_PR_KIND) return;
-  const max = BATCH_CONFIG.maxNewTasks;
+  const max = batch.effectiveMax();
   if (batch.noteNewTask()) {
     console.log(`Batch: new task ${batch.newTaskCount()}/${max} assigned — fix-only from now on: no new work is requested; ` +
       'fix-pr rework for this run\'s PRs is still taken, and the relay exits once those PRs no longer wait on you');
@@ -10866,21 +10901,27 @@ function renderBoxedBanner(lines) {
 // here is reported and retried on the next poll rather than thrown.
 const TMUX_SESSION_GEOMETRY = '-x 200 -y 50';
 
-function tmuxSessionMissing() {
+// 'present', 'gone', or 'unresponsive' (the probe itself timed out, so a
+// hung tmux server cannot be told apart from a dead one by its exit status).
+function probeTmuxSession() {
   if (PANE_HOST === 'herdr') {
     try {
       herdrPaneExec(['get', herdrPaneId()]);
-      return false;
+      return 'present';
     } catch (_) {
-      return true;
+      return 'gone';
     }
   }
   try {
     execSync(`tmux has-session -t ${TMUX_SESSION} 2>/dev/null`, { timeout: TMUX_COMMAND_TIMEOUT_MS });
-    return false;
-  } catch (_) {
-    return true;
+    return 'present';
+  } catch (e) {
+    return (e && (e.code === 'ETIMEDOUT' || e.signal === 'SIGTERM')) ? 'unresponsive' : 'gone';
   }
+}
+
+function tmuxSessionMissing() {
+  return probeTmuxSession() !== 'present';
 }
 
 function recreateTmuxSession() {
@@ -11048,6 +11089,11 @@ function handleClaudeExitedAtConsent() {
   return 'relaunched';
 }
 
+// >0 while stopAgentForTaskExit() is on the stack: the caller owns the task
+// exit, so the readiness poll's synchronous first check must not fail the task
+// itself (#24851).
+let taskExitDepth = 0;
+
 function waitForCLI() {
   let loginMessageShown = false;
   let dismissAttempts = 0;
@@ -11056,6 +11102,7 @@ function waitForCLI() {
   let unrecognisedDialogTicks = 0;
   return new Promise((resolve, reject) => {
     const start = Date.now();
+    // Tests find this poll by its name (readinessPolls24847); keep it `check`.
     const check = () => {
       // #7863: a missing SESSION is a hard condition, not `starting`. Handle it
       // before classifying the (necessarily empty) capture.
@@ -11068,7 +11115,14 @@ function waitForCLI() {
           } catch (e) {
             console.error(`Recreated tmux session '${TMUX_SESSION}' but could not type the ${BACKEND} launch: ${e && e.message ? e.message : e}`);
           }
-        } else if (currentTask) {
+        } else if (currentTask && taskExitDepth === 0) {
+          // taskExitDepth: when this check runs synchronously from inside a
+          // task exit (relaunchCLI() arming the poll from stopAgentForTaskExit),
+          // that exit already owns the task. Failing it here would re-enter
+          // failCurrentTask() with currentTask still set and recurse without
+          // bound, or null currentTask under finishCurrentTask() (#24851).
+          // The next tick runs after the exit has unwound.
+          //
           // The task cannot be worked on this host right now; hand it back at
           // once instead of holding its lease for CLI_READY_TIMEOUT_MS. The
           // poll keeps going so a session an operator recreates by hand — or
@@ -13379,11 +13433,31 @@ function relaunchCLI() {
   // The pane may be wedged in bash PS2 continuation; clear it or the relaunch
   // command is swallowed as more continuation text and never runs.
   recoverWedgedShell();
-  const launchCmd = typeLaunchCommand();
   // The CLI is NOT up yet. cliReady must stay false until the readiness
   // classifier positively confirms it, or a task prompt sent in the meantime
   // is typed as literal keystrokes into a bare shell (issue #2203, bug 2).
   cliReady = false;
+  let launchCmd;
+  try {
+    launchCmd = typeLaunchCommand();
+  } catch (e) {
+    // #24847: a throw here (tmux server gone) must still arm the readiness
+    // poll, which holds the #7863 session recovery. Check the session first:
+    // the poll's first, synchronous check recreates it and relaunches.
+    const probe = probeTmuxSession();
+    const sessionGone = probe === 'gone';
+    if (sessionGone) {
+      console.error(`tmux session '${TMUX_SESSION}' is gone at relaunch: handing the relaunch to the readiness poll, which recreates it (#7863, #24847).`);
+    } else if (probe === 'unresponsive') {
+      // Not reported as gone: a hung server is a failure the operator must see.
+      console.error(`tmux server is unresponsive at relaunch (has-session timed out); the readiness poll keeps retrying (#24847).`);
+    }
+    armCLIReadyWait();
+    if (sessionGone) {
+      return `(tmux session '${TMUX_SESSION}' was gone; the readiness poll recreates it and launches ${BACKEND})`;
+    }
+    throw e;
+  }
   // Same recovery contract as the startup path: a relaunch that never reaches
   // a prompt must hand its task back rather than sit on it silently.
   armCLIReadyWait();
@@ -13557,6 +13631,15 @@ function preserveTaskLeftovers(task, reason) {
 // exit path, and a relaunch that lands badly is recovered by the
 // armCLIReadyWait() contract.
 function stopAgentForTaskExit(opts) {
+  taskExitDepth++;
+  try {
+    stopAgentForTaskExitInner(opts);
+  } finally {
+    taskExitDepth--;
+  }
+}
+
+function stopAgentForTaskExitInner(opts) {
   const skipCLI = !!(opts && opts.skipCLI);
   const noRelaunch = !!(opts && opts.noRelaunch);
   const reason = (opts && opts.reason) || 'a task exit';
@@ -13598,6 +13681,8 @@ function stopAgentForTaskExit(opts) {
   try {
     console.log(`Relaunching ${BACKEND} after ${reason}: ${relaunchCLI()}`);
   } catch (e) {
+    // Not permanent: relaunchCLI() arms the readiness poll even when it
+    // throws (#24847), and that poll clears cliReadyFailed once the CLI is up.
     cliReadyFailed = true;
     console.error(`Failed to stop and relaunch ${BACKEND} after ${reason}: ${e.message}`);
   }

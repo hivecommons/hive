@@ -140,6 +140,11 @@ func TestValidateAgentGeneralInput(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			name:    "reviewer role is normalized before validation",
+			body:    map[string]interface{}{"role": " Reviewer "},
+			wantErr: false,
+		},
+		{
 			name:    "valid telemetry role",
 			body:    map[string]interface{}{"role": "telemetry"},
 			wantErr: false,

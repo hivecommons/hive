@@ -3431,6 +3431,17 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 					"hive_id", payload.HiveID, "channel", channel, "armed_target", hbTarget)
 				hbTarget = ""
 			case sameCommit(payload.GitHash, reach.SHA) || commitAtOrAheadOfTarget(payload.GitHash, reach.SHA, s.logger):
+				if !sameCommit(payload.GitHash, reach.SHA) {
+					// The armed target is being re-aimed at the channel, and the
+					// spoke already runs a DESCENDANT of what the channel carries.
+					// Delivering the channel commit here would roll the hive
+					// backwards. Refuse explicitly — a silent drain left operators
+					// reading the resulting roll as "rolled externally" with no
+					// record of why.
+					s.logger.Warn("heartbeat: refusing to instruct an older target — the spoke is ahead of its release channel's commit; draining the armed upgrade instead of rolling the hive back",
+						"hive_id", payload.HiveID, "channel", channel,
+						"running", payload.GitHash, "channel_sha", reach.SHA, "armed_target", hbTarget)
+				}
 				s.logger.Info("heartbeat: draining hub-managed upgrade — spoke is at its release channel's commit",
 					"hive_id", payload.HiveID, "channel", channel, "current", payload.GitHash, "armed_target", hbTarget)
 				s.mu.Lock()
@@ -3443,7 +3454,17 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 				}
 				s.mu.Unlock()
 				hbTarget = ""
-			case !sameCommit(hbTarget, reach.SHA):
+			case !commitOrderProvenNewer(payload.GitHash, reach.SHA, s.logger):
+				// The channel's commit is not provably ahead of what the hive
+				// runs, whether or not the armed target already names it, so
+				// delivering it could hand the spoke a rollback. Withhold this
+				// beat; the resolve this call kicked decides the next one. The
+				// armed entry itself is left intact.
+				s.logger.Debug("heartbeat: hub-managed upgrade withheld — the channel's commit is not proven newer than the running build",
+					"hive_id", payload.HiveID, "channel", channel,
+					"running", payload.GitHash, "channel_sha", reach.SHA, "armed_target", hbTarget)
+				hbTarget = ""
+			default:
 				s.logger.Info("heartbeat: re-aiming hub-managed upgrade at the spoke's release channel",
 					"hive_id", payload.HiveID, "channel", channel, "armed_target", hbTarget, "reachable", reach.SHA)
 				s.mu.Lock()
@@ -3540,9 +3561,14 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 				"image_ref", payload.ImageRef)
 		case reach.SHA == "" || sameCommit(payload.GitHash, reach.SHA):
 			// Nothing verified to move to, or already there.
-		case reach.Channel != "" && commitAtOrAheadOfTarget(payload.GitHash, reach.SHA, s.logger):
-			// Ahead of the channel it tracks — instructing it would downgrade.
-			s.logger.Debug("heartbeat: no upgrade — spoke is at or ahead of its release channel",
+		case reach.Channel != "" && !commitOrderProvenNewer(payload.GitHash, reach.SHA, s.logger):
+			// Either the spoke is at or ahead of the channel's commit (the
+			// instruction would be a downgrade), or the ancestry is not resolved
+			// yet. Both withhold: a channel target can move backwards (see
+			// channelTargetFloor), so "not resolved yet" must never be read as
+			// permission to roll. The resolve this call kicks answers on the next
+			// beat, so a genuinely-behind hive is at most one beat late.
+			s.logger.Debug("heartbeat: no upgrade — spoke is at or ahead of its release channel, or the comparison is not resolved yet",
 				"hive_id", payload.HiveID, "channel", reach.Channel,
 				"current", payload.GitHash, "channel_sha", reach.SHA)
 		default:
