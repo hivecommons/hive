@@ -212,11 +212,11 @@
        go down - so a new field ships as token-valued classes, not inline
        styling. Mirrors the Project URL label/select shapes beside it. */
     .forge-field { margin-bottom: var(--sp-6); }
-    .forge-field-label {
+    .wizard-field-label {
       display: block; font-size: var(--fs-base); color: var(--muted);
       margin-bottom: var(--sp-3);
     }
-    .forge-select {
+    .wizard-field-control {
       width: 100%; padding: var(--sp-4) var(--sp-5); background: var(--bg-soft);
       border: 1px solid var(--line); border-radius: var(--r);
       color: var(--text); font-size: var(--fs-base);
@@ -226,6 +226,14 @@
       display: none; font-size: var(--fs-sm);
       margin-top: var(--sp-4); margin-bottom: var(--sp-0);
     }
+
+    .description-field { margin-top: var(--sp-8); }
+    .description-optional { font-weight: 400; }
+    .description-error, .wizard-panel .description-help {
+      font-size: var(--fs-base); margin-top: var(--sp-3);
+    }
+    .description-error { color: var(--red); }
+    .wizard-panel .description-help { margin-bottom: var(--sp-0); }
 
     /* ── Alt sections (self-host / contribute) ── */
     .alt-section { scroll-margin-top: 5.5rem; }
@@ -333,14 +341,14 @@
         <h2>Your project</h2>
         <p>Paste the URL of the project or source repository the hive should manage. You can add more later from your dashboard.</p>
         <div class="forge-field">
-          <label for="forge-kind" class="forge-field-label">
+          <label for="forge-kind" class="wizard-field-label">
             Forge
           </label>
           <!-- The selector is additive (#22076): GitHub is the default and an
                untouched form submits forge:"" exactly as before. Forgejo names
                a Forgejo instance, self-hosted or Codeberg; the repository URL
                then must carry that instance's host. -->
-          <select id="forge-kind" onchange="onForgeKindChange()" class="forge-select">
+          <select id="forge-kind" onchange="onForgeKindChange()" class="wizard-field-control">
             <option value="">GitHub - github.com or GitHub Enterprise</option>
             <option value="forgejo">Forgejo - self-hosted or Codeberg</option>
           </select>
@@ -403,16 +411,15 @@
              repository's GitHub description (prefillDescription). The server
              checks it with config.ValidateHiveDescription; checkDescription
              mirrors those rules so a bad value is reported here. -->
-        <div style="margin-top:1.4rem">
-          <label for="req-description" style="display:block;font-size:0.86rem;color:var(--muted);margin-bottom:var(--sp-3)">
-            What this hive works on <span style="color:var(--muted);font-weight:400">(recommended)</span>
+        <div class="description-field">
+          <label for="req-description" class="wizard-field-label">
+            What this hive works on <span class="description-optional">(recommended)</span>
           </label>
-          <input type="text" id="req-description" maxlength="200"
+          <input type="text" id="req-description" class="wizard-field-control" maxlength="200"
             placeholder="Bug fixes and docs for the Bluefin images"
-            oninput="clearDescriptionError();updateSummary()" onblur="checkDescription()"
-            style="width:100%;padding:9px 12px;background:var(--bg-soft);border:1px solid var(--line);border-radius:var(--r);color:var(--text);font-size:0.88rem">
-          <div id="description-err" role="alert" style="display:none;margin-top:var(--sp-3);font-size:0.8rem;color:var(--red)"></div>
-          <p style="font-size:0.8rem;margin-top:var(--sp-3);margin-bottom:var(--sp-0)">
+            oninput="clearDescriptionError();updateSummary()" onblur="checkDescription()">
+          <div id="description-err" class="description-error" role="alert" hidden></div>
+          <p class="description-help">
             One line for contributors deciding whether to help: what the project is and what kind of work
             the hive does. It is listed next to your hive's name. Plain text, at most 200 characters, no links.
             You can change it later in your hive's Settings.
@@ -947,7 +954,7 @@ just contribute-hive              # start taking tasks</code></pre>
 
     function clearDescriptionError() {
       var err = document.getElementById('description-err');
-      if (err) err.style.display = 'none';
+      if (err) err.hidden = true;
     }
 
     /* checkDescription shows the problem with the typed description, if any,
@@ -957,7 +964,7 @@ just contribute-hive              # start taking tasks</code></pre>
       var err = document.getElementById('description-err');
       if (err) {
         err.textContent = problem;
-        err.style.display = problem ? 'block' : 'none';
+        err.hidden = !problem;
       }
       return !problem;
     }
