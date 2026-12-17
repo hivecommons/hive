@@ -133,7 +133,9 @@ func TestFiledForHelpOperatorReleaseNote(t *testing.T) {
 // note so it opens the pull request instead of redoing the work.
 func TestRepoItemReleaseFiledForHelpNamesReadyBranch(t *testing.T) {
 	m := &repoItemDecisionMock{issueBody: releaseFiledForHelpBody, priorComments: []string{
-		"Tests are ready on branch `quality/cover-scripts` ... I could not open the pull request.", "unrelated"}}
+		"Tests are ready on branch `quality/cover-scripts` ... I could not open the pull request.\n\n-- hive: agent=scanner backend=claude model=claude-sonnet-5-5",
+		"Another agent pushed branch `hive/other`.\n\n-- hive: agent=other backend=claude model=x",
+		"please rebase branch `main`", "unrelated"}}
 	s := newRepoItemDecisionServer(t, m)
 	w := postRepoItemDecision(t, s, 7, "writer", `{"decision":"release-filed-for-help","type":"issue"}`)
 	if w.Code != http.StatusOK {
@@ -154,8 +156,11 @@ func TestRepoItemReleaseFiledForHelpReportsRefusedEdit(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newRepoItemDecisionServer(t, m)
 			w := postRepoItemDecision(t, s, 7, "writer", `{"decision":"release-filed-for-help","type":"issue"}`)
-			if w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), `"status":"released"`) {
+			if (w.Code != http.StatusBadGateway && w.Code != http.StatusInternalServerError) || !strings.Contains(w.Body.String(), "release note is posted") || strings.Contains(w.Body.String(), `"status":"released"`) {
 				t.Fatalf("got %d: %s", w.Code, w.Body.String())
+			}
+			if len(m.comments) != 2 || !strings.Contains(m.comments[1], "Correction:") {
+				t.Fatalf("a failed release must post a correction after the note: %v", m.comments)
 			}
 			if s.filedForHelpReleasedSince("testorg/testrepo", 7, time.Time{}, time.Now()) {
 				t.Fatal("a failed release must not hide the marker from the tracker")

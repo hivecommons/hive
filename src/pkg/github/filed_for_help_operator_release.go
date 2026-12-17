@@ -27,16 +27,34 @@ var ErrFiledForHelpMarkerKept = errors.New("GitHub accepted the edit but the iss
 // are ready on branch `quality/x`".
 var readyBranchRe = regexp.MustCompile("(?i)\\bbranch\\s+`([^`\\s]+)`")
 
-// filerReadyBranch returns the branch the latest comment that names one
-// points at ("" when none): the work the filer already pushed and could not
-// open a pull request for (hivecommons/hive#24893). Best effort.
-func (c *Client) filerReadyBranch(ctx context.Context, owner, name string, number int) string {
-	comments, _, err := c.client.Issues.ListComments(ctx, owner, name, number, &gh.IssueListCommentsOptions{ListOptions: gh.ListOptions{PerPage: 100}})
-	if err != nil {
-		return ""
+// filerReadyBranch returns the branch the filer's own latest comment that
+// names one points at ("" when none): the work the filer already pushed and
+// could not open a pull request for (hivecommons/hive#24893). A comment
+// counts as the filer's only when its `-- hive: agent=` trailer names filer,
+// because every agent posts under the same forge login and a maintainer or
+// another agent may mention a branch too. It reads every page of comments so
+// a busy issue does not push the filer's comment out of view. Best effort.
+func (c *Client) filerReadyBranch(ctx context.Context, owner, name string, number int, filer string) string {
+	var all []*gh.IssueComment
+	opts := &gh.IssueListCommentsOptions{ListOptions: gh.ListOptions{PerPage: 100}}
+	for page := 0; page < 10; page++ {
+		comments, resp, err := c.client.Issues.ListComments(ctx, owner, name, number, opts)
+		if err != nil {
+			break
+		}
+		all = append(all, comments...)
+		if resp == nil || resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
 	}
-	for i := len(comments) - 1; i >= 0; i-- {
-		if m := readyBranchRe.FindStringSubmatch(comments[i].GetBody()); m != nil {
+	for i := len(all) - 1; i >= 0; i-- {
+		body := all[i].GetBody()
+		meta, ok := ParseAttributionTrailer(body)
+		if !ok || !strings.EqualFold(meta.Agent, filer) {
+			continue
+		}
+		if m := readyBranchRe.FindStringSubmatch(body); m != nil {
 			return m[1]
 		}
 	}
@@ -81,7 +99,7 @@ func (c *Client) ReleaseFiledForHelpByOperator(ctx context.Context, repo string,
 		return "", ErrFiledForHelpIssueClosed
 	}
 	note := FiledForHelpOperatorReleaseNote(actor, filer, comment)
-	if branch := c.filerReadyBranch(ctx, owner, name, number); branch != "" {
+	if branch := c.filerReadyBranch(ctx, owner, name, number, filer); branch != "" {
 		note += fmt.Sprintf("\n\n`%s` already pushed its fix to branch `%s`: open the pull request from it on your next pass instead of redoing the work.", filer, branch)
 	}
 	if err := c.CreateIssueComment(ctx, owner+"/"+name, number, note); err != nil { // writeback:solicited a maintainer's dashboard release of this issue
@@ -90,12 +108,28 @@ func (c *Client) ReleaseFiledForHelpByOperator(ctx context.Context, repo string,
 	body := stripFiledForHelpMarker(issue.GetBody())
 	edited, _, err := c.client.Issues.Edit(ctx, owner, name, number, &gh.IssueRequest{Body: gh.Ptr(body)}) // writeback:solicited a maintainer's dashboard release of this issue
 	if err != nil {
-		return "", fmt.Errorf("the release note is posted but dropping the filed-for-help marker failed: %w", err)
+		c.retractFiledForHelpReleaseNote(ctx, owner, name, number, filer)
+		return "", fmt.Errorf("the release note is posted (with a correction) but dropping the filed-for-help marker failed: %w", err)
 	}
 	if ParseFiledForHelpMarker(edited.GetBody()) != "" {
-		return "", ErrFiledForHelpMarkerKept
+		c.retractFiledForHelpReleaseNote(ctx, owner, name, number, filer)
+		return "", fmt.Errorf("the release note is posted (with a correction) but %w", ErrFiledForHelpMarkerKept)
 	}
 	return filer, nil
+}
+
+// retractFiledForHelpReleaseNote posts a one-line correction after a release
+// whose marker removal failed, so the filer is not left reading "may claim it
+// now" while the marker still refuses its claim. Best effort: the maintainer
+// already gets the error.
+func (c *Client) retractFiledForHelpReleaseNote(ctx context.Context, owner, name string, number int, filer string) {
+	_ = c.CreateIssueComment(ctx, owner+"/"+name, number, FiledForHelpReleaseFailedNote(filer)) // writeback:solicited corrects the release note a maintainer's dashboard release just posted
+}
+
+// FiledForHelpReleaseFailedNote is the correction posted when the marker could
+// not be removed after the release note went out.
+func FiledForHelpReleaseFailedNote(filer string) string {
+	return fmt.Sprintf("Correction: the release note above did not take effect. The filed-for-help marker is still on this issue, so `%s` cannot claim it yet. A maintainer can retry the release from the Hive dashboard.", filer)
 }
 
 // FiledForHelpOperatorReleaseNote is the note a maintainer's release posts on
