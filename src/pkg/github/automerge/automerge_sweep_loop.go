@@ -953,10 +953,12 @@ func (c *Engine) sweepPass(ctx context.Context, maxMerges int, acmmAllowed bool,
 	// allows self-merge, so an L4/L5 hive cannot approve its way past its
 	// hold policy.
 	if acmmAllowed {
-		if selfResult, selfErr := c.SweepSelfSatisfyMergeGate(ctx, AutoMergeSweepOptions{Targets: targets}); selfErr != nil {
+		// The pass reports itself: one INFO line per enabled pass with
+		// seen/skipped/applied, the repos swept and the stage-050 knob state,
+		// so a pass that applied nothing is not silent
+		// (hivecommons/hive#24861).
+		if _, selfErr := c.SweepSelfSatisfyMergeGate(ctx, AutoMergeSweepOptions{Targets: targets}); selfErr != nil {
 			c.warn("self-satisfy merge gate failed", "error", selfErr, "cause", cause)
-		} else if selfResult.Applied > 0 {
-			c.info("self-satisfy merge gate pass complete", "applied", selfResult.Applied, "seen", selfResult.Seen, "skipped", selfResult.Skipped, "cause", cause)
 		}
 	}
 	if forkResult, forkErr := c.SweepForkPRAutomation(ctx, targets); forkErr != nil {

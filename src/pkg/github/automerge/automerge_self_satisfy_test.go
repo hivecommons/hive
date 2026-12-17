@@ -578,6 +578,98 @@ func TestSelfSatisfyPassDisabled(t *testing.T) {
 	}
 }
 
+// An enabled pass reports itself at INFO once per pass — seen/skipped/applied,
+// the repos it swept and the stage-050 knob state — even when it applied
+// nothing, so a knob enabled on a hive that does not watch the target repo
+// cannot look dead (hivecommons/hive#24861). A disabled pass stays silent.
+func TestSelfSatisfyPassCompletionLineAtInfo(t *testing.T) {
+	const review = "stage/050-review-pending"
+	run := func(enabled bool) string {
+		engine, _, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
+			Number: 7, Labels: []string{"role/trusted", review}, Mergeable: "blocked",
+		}}, SelfSatisfyPolicy{Enabled: enabled, Soak: 15 * time.Minute, MaxPerPass: 3, Stage050: false})
+		var logs bytes.Buffer
+		engine.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+		if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
+			t.Fatalf("pass error = %v", err)
+		}
+		return logs.String()
+	}
+	enabled := run(true)
+	for _, want := range []string{
+		`msg="self-satisfy merge gate pass complete"`,
+		"seen=1", "skipped=1", "applied=0",
+		"repos=acme/widget", "stage_050=false",
+	} {
+		if !strings.Contains(enabled, want) {
+			t.Fatalf("enabled pass log = %q, want it to contain %s", enabled, want)
+		}
+	}
+	if disabled := run(false); strings.Contains(disabled, "pass complete") {
+		t.Fatalf("disabled pass log = %q, want no completion line", disabled)
+	}
+}
+
+// The pass records, once per PR head, why it declined a PR that otherwise
+// looks eligible — the live miss was a green trusted stage/050 PR skipped
+// silently with the knob off (hivecommons/hive#24861). Routine refusals
+// (a draft, an untrusted author) stay DEBUG-only.
+func TestSelfSatisfyPassSkipReasonLoggedOncePerHead(t *testing.T) {
+	const review = "stage/050-review-pending"
+	engine, transport, api, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
+		Number: 7, Labels: []string{"role/trusted", review}, Mergeable: "blocked",
+	}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
+	var logs bytes.Buffer
+	engine.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	countSkips := func() int {
+		return strings.Count(logs.String(), `msg="self-satisfy merge gate skipped PR"`)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
+			t.Fatalf("pass %d error = %v", i, err)
+		}
+	}
+	if got := countSkips(); got != 1 {
+		t.Fatalf("skip lines after two passes on the same head = %d, want 1:\n%s", got, logs.String())
+	}
+	if !strings.Contains(logs.String(), "reason=stage:"+review) {
+		t.Fatalf("skip line does not name the stage reason:\n%s", logs.String())
+	}
+	transport.mu.Lock()
+	calls := len(transport.calls)
+	transport.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("label writes = %d, want none with the knob off", calls)
+	}
+	// A new push re-arms the record for the new head.
+	api.mu.Lock()
+	spec := api.specs[7]
+	spec.Head = "head7-new"
+	api.specs[7] = spec
+	api.mu.Unlock()
+	logs.Reset()
+	if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	if got := countSkips(); got != 1 {
+		t.Fatalf("skip lines on a new head = %d, want 1:\n%s", got, logs.String())
+	}
+	// Routine refusals are not recorded: a draft and a contributor PR never
+	// produce the INFO skip line.
+	logs.Reset()
+	engine2, _, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{
+		{Number: 8, Labels: []string{"author/hive", review}, Mergeable: "blocked", Draft: true},
+		{Number: 9, Labels: []string{"author/clanker", review}, Mergeable: "blocked"},
+	}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
+	engine2.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if _, err := engine2.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	if got := strings.Count(logs.String(), `msg="self-satisfy merge gate skipped PR"`); got != 0 {
+		t.Fatalf("routine refusals logged at INFO:\n%s", logs.String())
+	}
+}
+
 func TestSelfSatisfyPassSkipsProtectedRepo(t *testing.T) {
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	hgithub.ResetREST404NegativeCacheForTest()
