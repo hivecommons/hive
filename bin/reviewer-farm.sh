@@ -1,0 +1,356 @@
+#!/bin/bash
+# reviewer-farm.sh — run N background reviewer workers on an operator's laptop.
+#
+# Each worker runs in its own detached tmux session, which is the same survival
+# mechanism the repo's agent supervisor uses: closing the terminal does not
+# stop it. A worker loop re-checks the hive authorization gate on every cycle,
+# pulls the ranked review queue from the hive, atomically claims one PR, and
+# runs one reviewer turn for it.
+#
+# Authorization (default deny): the hive must explicitly grant the caller the
+# requested role. A contributor who is trusted for ordinary relay work, or a
+# role that merely appears in hub.contribute_delegatable_roles, is not enough.
+# The worker calls GET /api/contribute/role-trust before every cycle and refuses
+# to start (or to continue) when the answer is not allowed:true. A grant removed
+# in the dashboard therefore stops new work on the next cycle, with no hive
+# restart and no farm restart.
+#
+# Usage:
+#   reviewer-farm.sh start [--workers N] [--role reviewer|scanner]
+#   reviewer-farm.sh status
+#   reviewer-farm.sh stop
+#   reviewer-farm.sh gate [--role reviewer|scanner]
+#   reviewer-farm.sh worker <id> [--once]
+#
+# Configuration (sourced in order, later wins):
+#   $HIVE_REVIEWER_FARM_CONFIG (default ~/.config/hive/reviewer-farm.env)
+#   environment
+#
+#   HIVE_URL                        hive base URL (default http://127.0.0.1:8080)
+#   HIVE_REVIEWER_TOKEN             GitHub token used for the gate and queue reads
+#   HIVE_REVIEWER_TOKEN_FILE        file holding that token (default ~/.config/hive/reviewer-token)
+#   HIVE_REVIEWER_FARM_WORKERS      number of workers (default 5)
+#   HIVE_REVIEWER_FARM_ROLE         reviewer (default) or scanner
+#   HIVE_REVIEWER_FARM_STATE        state directory
+#   HIVE_REVIEWER_FARM_POLL_SEC     idle poll interval seconds (default 60)
+#   HIVE_REVIEWER_FARM_CLAIM_TTL    claim expiry seconds (default 1800)
+#   HIVE_REVIEWER_FARM_AGENT_CMD    executable that receives the review prompt as $1.
+#                                   Default: agent-launch.sh --exec claude -p
+#
+# The token is sent to curl through --config on stdin, never on the command
+# line, and is unset for the reviewer agent process. Nothing in this script
+# writes it to a log.
+#
+# Test seams (do not set in production): HIVE_REVIEWER_FARM_GATE_FILE and
+# HIVE_REVIEWER_FARM_QUEUE_FILE make the gate and queue come from local JSON
+# files instead of the hive.
+set -euo pipefail
+
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
+
+CONFIG_FILE="${HIVE_REVIEWER_FARM_CONFIG:-$HOME/.config/hive/reviewer-farm.env}"
+if [[ -r "$CONFIG_FILE" ]]; then
+  # shellcheck source=/dev/null
+  source "$CONFIG_FILE"
+fi
+
+HIVE_URL="${HIVE_URL:-http://127.0.0.1:8080}"
+HIVE_URL="${HIVE_URL%/}"
+WORKERS="${HIVE_REVIEWER_FARM_WORKERS:-5}"
+ROLE="${HIVE_REVIEWER_FARM_ROLE:-reviewer}"
+STATE="${HIVE_REVIEWER_FARM_STATE:-$HOME/.local/state/hive/reviewer-farm}"
+POLL_SEC="${HIVE_REVIEWER_FARM_POLL_SEC:-60}"
+CLAIM_TTL="${HIVE_REVIEWER_FARM_CLAIM_TTL:-1800}"
+QUEUE_LIMIT="${HIVE_REVIEWER_FARM_QUEUE_LIMIT:-50}"
+WORKDIR="${HIVE_REVIEWER_FARM_WORKDIR:-$ROOT_DIR}"
+POLICY="${HIVE_REVIEWER_FARM_POLICY:-$ROOT_DIR/src/policies/reviewer-queue.md}"
+LOG_DIR="$STATE/logs"
+export HIVE_REVIEWER_FARM_STATE="$STATE"
+
+log() { printf '%s [reviewer-farm] %s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$*"; }
+
+load_token() {
+  if [[ -n "${HIVE_REVIEWER_TOKEN:-}" ]]; then
+    TOKEN="$HIVE_REVIEWER_TOKEN"
+  else
+    local f="${HIVE_REVIEWER_TOKEN_FILE:-$HOME/.config/hive/reviewer-token}"
+    if [[ -r "$f" ]]; then
+      TOKEN="$(tr -d '\r\n' <"$f")"
+    fi
+  fi
+  if [[ -z "${TOKEN:-}" ]]; then
+    echo "reviewer-farm: no reviewer token (set HIVE_REVIEWER_TOKEN or HIVE_REVIEWER_TOKEN_FILE)" >&2
+    return 1
+  fi
+}
+
+# auth_curl <url> — GET url with the token in a curl config on stdin, so it
+# never appears in the process table or a shell history.
+auth_curl() {
+  local url="$1"
+  printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
+    curl -sS --fail-with-body --max-time 30 --config - "$url"
+}
+
+gate_json() {
+  if [[ -n "${HIVE_REVIEWER_FARM_GATE_FILE:-}" ]]; then
+    cat "$HIVE_REVIEWER_FARM_GATE_FILE"
+    return
+  fi
+  auth_curl "$HIVE_URL/api/contribute/role-trust?role=$ROLE"
+}
+
+# gate_check returns 0 only when the hive says allowed:true. Anything it cannot
+# determine is a refusal.
+gate_check() {
+  GATE_REASON=""
+  if ! command -v jq >/dev/null 2>&1; then
+    GATE_REASON="jq is required to evaluate the authorization gate; refusing"
+    return 1
+  fi
+  local body allowed
+  if ! body="$(gate_json 2>/dev/null)"; then
+    GATE_REASON="authorization gate unreachable at $HIVE_URL; refusing"
+    return 1
+  fi
+  allowed="$(printf '%s' "$body" | jq -r 'if .allowed == true then "true" else "false" end' 2>/dev/null || printf 'false')"
+  GATE_REASON="$(printf '%s' "$body" | jq -r '.reason // "not trusted for this role"' 2>/dev/null || printf 'not trusted for this role')"
+  [[ "$allowed" == "true" ]]
+}
+
+queue_json() {
+  if [[ -n "${HIVE_REVIEWER_FARM_QUEUE_FILE:-}" ]]; then
+    cat "$HIVE_REVIEWER_FARM_QUEUE_FILE"
+    return
+  fi
+  auth_curl "$HIVE_URL/api/contribute/review-queue?limit=$QUEUE_LIMIT"
+}
+
+# reviewable_rows prints: repo<TAB>number<TAB>head_sha for every queue row the
+# hive has not already given a verdict at the current head.
+reviewable_rows() {
+  jq -r '.items[]? | select(.reviewed != true) | [.repo, (.number|tostring), (.head_sha // "")] | @tsv'
+}
+
+build_prompt() {
+  local repo="$1" number="$2" sha="$3"
+  cat <<PROMPT
+You are the hive reviewer agent running as a local Clanker worker.
+
+Read the reviewer policy at ${POLICY} and follow it exactly.
+
+Review exactly one pull request: ${repo}#${number} at head ${sha}. Do not pick
+other work. Another worker cannot claim this PR while you hold the claim, so do
+not wait for a second reviewer.
+
+Hard rules:
+- Post the review with ${ROOT_DIR}/bin/hive-review.sh, never with gh directly.
+- The review event is COMMENT. Never APPROVE, never REQUEST_CHANGES, never merge,
+  never close, never push to the PR branch, and never edit labels or titles.
+- Write a structured verdict with --verdict-file for every perspective the hive
+  configured. A clean PR still gets a full verdict.
+- If you cannot verify a finding, say so or drop it. Do not invent evidence.
+
+When the review is posted and the verdict is recorded, exit.
+PROMPT
+}
+
+run_review() {
+  local repo="$1" number="$2" sha="$3" prompt
+  prompt="$(build_prompt "$repo" "$number" "$sha")"
+  # The token is for the farm's own gate and queue reads only. Never hand it to
+  # the reviewer agent.
+  if [[ -n "${HIVE_REVIEWER_FARM_AGENT_CMD:-}" ]]; then
+    env -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE "$HIVE_REVIEWER_FARM_AGENT_CMD" "$prompt"
+  else
+    env -u HIVE_REVIEWER_TOKEN -u HIVE_REVIEWER_TOKEN_FILE \
+      "$BIN_DIR/agent-launch.sh" --exec "${HIVE_REVIEWER_FARM_AGENT_BIN:-claude}" -p "$prompt"
+  fi
+}
+
+worker_once() {
+  local id="$1" wid="worker-$1"
+  if ! gate_check; then
+    log "$wid refused: $GATE_REASON"
+    return 0
+  fi
+  local queue
+  if ! queue="$(queue_json 2>/dev/null)"; then
+    log "$wid could not read the review queue"
+    return 1
+  fi
+  "$BIN_DIR/reviewer-claim.sh" prune "$CLAIM_TTL" || true
+
+  local repo number sha chosen_repo="" chosen_number="" chosen_sha=""
+  while IFS=$'\t' read -r repo number sha; do
+    [[ -n "$repo" && -n "$number" ]] || continue
+    if "$BIN_DIR/reviewer-claim.sh" held "$repo" "$number"; then
+      continue
+    fi
+    if "$BIN_DIR/reviewer-claim.sh" claim "$repo" "$number" "$wid" >/dev/null 2>&1; then
+      chosen_repo="$repo"; chosen_number="$number"; chosen_sha="$sha"
+      break
+    fi
+  done < <(printf '%s' "$queue" | reviewable_rows)
+
+  if [[ -z "$chosen_repo" ]]; then
+    log "$wid found no reviewable PRs"
+    return 0
+  fi
+
+  CURRENT_REPO="$chosen_repo"
+  CURRENT_NUMBER="$chosen_number"
+  log "$wid claimed $chosen_repo#$chosen_number at ${chosen_sha:-unknown-head}"
+  if run_review "$chosen_repo" "$chosen_number" "$chosen_sha"; then
+    log "$wid finished $chosen_repo#$chosen_number"
+    # Keep the claim in place until the queue reports the verdict or the TTL
+    # expires, so a second worker cannot re-review before the verdict lands.
+    CURRENT_REPO=""
+    CURRENT_NUMBER=""
+  else
+    log "$wid reviewer turn failed for $chosen_repo#$chosen_number; releasing the claim"
+    "$BIN_DIR/reviewer-claim.sh" release "$chosen_repo" "$chosen_number" "$wid" || true
+    CURRENT_REPO=""
+    CURRENT_NUMBER=""
+    return 1
+  fi
+  return 0
+}
+
+release_on_exit() {
+  if [[ -n "${CURRENT_REPO:-}" && -n "${CURRENT_NUMBER:-}" ]]; then
+    "$BIN_DIR/reviewer-claim.sh" release "$CURRENT_REPO" "$CURRENT_NUMBER" "worker-${WORKER_ID:-unknown}" || true
+  fi
+}
+
+run_worker() {
+  local id="$1" once="${2:-}"
+  WORKER_ID="$id"
+  CURRENT_REPO=""
+  CURRENT_NUMBER=""
+  mkdir -p "$LOG_DIR"
+  trap release_on_exit EXIT INT TERM
+  log "worker $id starting (role=$ROLE, once=${once:-no})"
+  while :; do
+    worker_once "$id" || true
+    if [[ -n "$once" ]]; then
+      log "worker $id exiting after one cycle"
+      return 0
+    fi
+    sleep "$POLL_SEC"
+  done
+}
+
+start_farm() {
+  load_token || exit 1
+  if ! gate_check; then
+    echo "reviewer-farm: refusing to start: $GATE_REASON" >&2
+    echo "reviewer-farm: an owner must grant role '$ROLE' to this identity in the hive's contributor settings" >&2
+    exit 2
+  fi
+  mkdir -p "$LOG_DIR"
+  printf 'WORKERS=%s\nROLE=%s\n' "$WORKERS" "$ROLE" >"$STATE/farm.env"
+  local i sess log_file
+  for ((i = 1; i <= WORKERS; i++)); do
+    sess="reviewer-farm-$i"
+    log_file="$LOG_DIR/worker-$i.log"
+    if tmux has-session -t "$sess" 2>/dev/null; then
+      echo "reviewer-farm: worker $i already running"
+      continue
+    fi
+    tmux new-session -d -s "$sess" "exec '$SELF' worker '$i' >>'$log_file' 2>&1"
+    echo "reviewer-farm: started worker $i (session $sess, log $log_file)"
+  done
+}
+
+status_farm() {
+  if [[ -r "$STATE/farm.env" ]]; then
+    # shellcheck source=/dev/null
+    source "$STATE/farm.env"
+  fi
+  load_token >/dev/null 2>&1 || true
+  if gate_check; then
+    echo "gate: allowed (role=$ROLE)"
+  else
+    echo "gate: REFUSED (role=$ROLE): $GATE_REASON"
+  fi
+  echo "workers:"
+  local i sess
+  for ((i = 1; i <= WORKERS; i++)); do
+    sess="reviewer-farm-$i"
+    if tmux has-session -t "$sess" 2>/dev/null; then
+      printf '  %s: running\n' "$sess"
+    else
+      printf '  %s: stopped\n' "$sess"
+    fi
+    local log_file="$LOG_DIR/worker-$i.log"
+    [[ -r "$log_file" ]] && printf '    %s\n' "$(tail -n 1 "$log_file")"
+  done
+  echo "claims:"
+  "$BIN_DIR/reviewer-claim.sh" list | sed 's/^/  /'
+}
+
+stop_farm() {
+  if [[ -r "$STATE/farm.env" ]]; then
+    # shellcheck source=/dev/null
+    source "$STATE/farm.env"
+  fi
+  local i sess
+  for ((i = 1; i <= WORKERS; i++)); do
+    sess="reviewer-farm-$i"
+    if tmux has-session -t "$sess" 2>/dev/null; then
+      tmux kill-session -t "$sess" 2>/dev/null || true
+      echo "reviewer-farm: stopped $sess"
+    fi
+  done
+}
+
+usage() {
+  sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+main() {
+  local cmd="${1:-}"
+  shift || true
+  case "$cmd" in
+    start)
+      while [[ $# -gt 0 ]]; do
+        case "$1" in
+          --workers) WORKERS="$2"; shift 2 ;;
+          --role) ROLE="$2"; shift 2 ;;
+          *) echo "unknown flag: $1" >&2; exit 2 ;;
+        esac
+      done
+      start_farm
+      ;;
+    status) status_farm ;;
+    stop) stop_farm ;;
+    gate)
+      while [[ $# -gt 0 ]]; do
+        case "$1" in
+          --role) ROLE="$2"; shift 2 ;;
+          *) echo "unknown flag: $1" >&2; exit 2 ;;
+        esac
+      done
+      load_token || exit 1
+      if gate_check; then
+        echo "allowed (role=$ROLE)"
+      else
+        echo "refused (role=$ROLE): $GATE_REASON" >&2
+        exit 2
+      fi
+      ;;
+    worker)
+      local id="${1:?worker id required}"; shift || true
+      local once=""
+      [[ "${1:-}" == "--once" ]] && once=1
+      run_worker "$id" "$once"
+      ;;
+    ""|-h|--help|help) usage ;;
+    *) echo "unknown command: $cmd" >&2; usage >&2; exit 2 ;;
+  esac
+}
+
+main "$@"
