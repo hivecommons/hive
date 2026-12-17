@@ -64729,8 +64729,8 @@ function burnAreaChart() {
         '<input type="text" class="kb-search-box inbox-rename-input" value="' + escapeHtml(_inboxRenameDraft) + '" maxlength="' + INBOX_RENAME_MAX + '" autocomplete="off" spellcheck="false" aria-label="New name for this item" placeholder="A name for this item"' +
         ' data-input-action="inboxRenameField" data-keydown-action="inboxRenameField" data-arg-types="s,s,v,e" data-keys="Enter,Escape"' +
         ' data-arg0="' + src + '" data-arg1="' + id + '">' +
-        '<button type="button" class="hv-btn btn-primary btn-sm" data-action="inboxRenameSave" data-arg0="' + src + '" data-arg1="' + id + '" title="Save the new name (Enter)">Save</button>' +
-        '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxRenameCancel" title="Keep the current name (Esc)">Cancel</button>' +
+        '<button type="button" class="hv-btn btn-primary btn-sm" data-action="inboxRenameSave" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" title="Save the new name (Enter)">Save</button>' +
+        '<button type="button" class="hv-btn btn-secondary btn-sm" data-action="inboxRenameCancel" data-ux-tier="beginner" title="Keep the current name (Esc)">Cancel</button>' +
         '<span class="muted-xs inbox-rename-hint">Enter saves · Esc cancels</span>' +
         (original ? '<span class="muted-xs inbox-rename-original">Original: ' + escapeHtml(original) + '</span>' : '') +
         '</div>';
@@ -64744,7 +64744,7 @@ function burnAreaChart() {
       const esc = s => String(s).replace(/["\\]/g, '\\$&');
       let btn = null;
       try {
-        btn = document.querySelector('[data-action="inboxRenameStart"][data-arg0="' + esc(key.slice(0, i)) + '"][data-arg1="' + esc(key.slice(i + 1)) + '"]');
+        btn = document.querySelector('.inbox-rename[data-arg0="' + esc(key.slice(0, i)) + '"][data-arg1="' + esc(key.slice(i + 1)) + '"]');
       } catch (e) {
         return; // an id the selector grammar cannot carry: focus stays where it is
       }

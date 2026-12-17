@@ -59547,6 +59547,147 @@
         }
       }
     },
+"/api/inbox/rename": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Rename an inbox item of any kind",
+        "description": "Owner or read-write. Sets the display name of one item, whatever its source: a Plaud recording listed as its timestamp, a meeting, a dropped file, a mailed-in attachment or a hive recording. The name is hive-wide display state stored with the item, so it survives a reload and every viewer of the hive sees it. The source's own title is never replaced (it stays on the item as `title`), and the item keeps its key, routes, shares and Knowledge fact. The name is trimmed; an empty name, one over 200 characters and one carrying control characters are refused. Audited as inbox_item_rename.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "source",
+                  "item_id",
+                  "name"
+                ],
+                "properties": {
+                  "source": {
+                    "type": "string"
+                  },
+                  "item_id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "The new display name: trimmed, 1 to 200 characters, no control characters"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The name was stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rename": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string"
+                        },
+                        "item_id": {
+                          "type": "string"
+                        },
+                        "display_name": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string",
+                          "description": "The source's own title, kept for provenance"
+                        },
+                        "renamed_by": {
+                          "type": "string"
+                        },
+                        "renamed_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, missing source/item_id, or an invalid name (empty, too long, control characters)"
+          },
+          "403": {
+            "description": "Read role or anonymous caller"
+          },
+          "404": {
+            "description": "Unknown or deleted item"
+          }
+        }
+      }
+    },
+    "/api/inbox/rename/reset": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Drop an inbox item's custom name",
+        "description": "Owner or read-write. Removes the display name a person gave one item, so it is listed under its source's own title again. Audited as inbox_item_rename_reset when a name was set.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "source",
+                  "item_id"
+                ],
+                "properties": {
+                  "source": {
+                    "type": "string"
+                  },
+                  "item_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The custom name was dropped (reset is false when there was none)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reset": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or missing source/item_id"
+          },
+          "403": {
+            "description": "Read role or anonymous caller"
+          },
+          "404": {
+            "description": "Unknown or deleted item"
+          }
+        }
+      }
+    },
     "/api/customers/enrichment/settings": {
       "get": {
         "tags": [
