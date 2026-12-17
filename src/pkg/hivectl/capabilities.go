@@ -31,6 +31,11 @@ const (
 	// Whether the host can run it (the claude CLI must be on PATH) is
 	// reported separately by `hivectl capabilities` as feature availability.
 	FeatureAILoginClaude = "ai_login.claude"
+
+	// FeatureGitHubSignInStdin means this hivectl has
+	// `hivectl contribute github-sign-in --stdin` (#24539): a GitHub sign-in
+	// handed over on stdin and stored 0600, with `github-sign-out` to clear it.
+	FeatureGitHubSignInStdin = "github.sign_in_stdin"
 )
 
 // Capabilities is the `hivectl capabilities` report.
@@ -46,7 +51,7 @@ type Capabilities struct {
 
 // Features lists the features this hivectl supports, sorted.
 func Features() []string {
-	features := []string{FeatureProfilesPreserveUnknown, FeatureAILoginClaude}
+	features := []string{FeatureProfilesPreserveUnknown, FeatureAILoginClaude, FeatureGitHubSignInStdin}
 	sort.Strings(features)
 	return features
 }

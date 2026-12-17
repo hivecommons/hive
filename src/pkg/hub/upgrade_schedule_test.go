@@ -438,29 +438,46 @@ func TestHandleToggleAutoUpgradeModePersistence(t *testing.T) {
 
 // TestHandleToggleAutoUpgradeClearsLastFired verifies that changing mode resets
 // the day's fire record, so a hive switched to daily after an instant upgrade
-// earlier the same day is not held until tomorrow.
+// earlier the same day is not held until tomorrow, while re-saving the same
+// setting keeps it, so a no-op save cannot reopen a window already used today.
 func TestHandleToggleAutoUpgradeClearsLastFired(t *testing.T) {
-	cleanup := helperSetupTempDirs(t)
-	defer cleanup()
-	mkUser(t, "alice")
-	saveSaaSHive(&SaaSHive{
-		ID: "h1", Owner: "alice",
-		AutoUpgrade:          true,
-		AutoUpgradeMode:      AutoUpgradeModeDaily,
-		AutoUpgradeLastFired: "2026-07-15",
-	})
-	s := &HubServer{logger: slog.Default(), hubSecret: testHubSecret, heartbeatUpgrade: make(map[string]string)}
-
-	rec := httptest.NewRecorder()
-	req := setPathValue(reqWithUser(http.MethodPut,
-		"/au", `{"auto_upgrade":true,"auto_upgrade_mode":"daily"}`, "alice"), "id", "h1")
-	s.handleToggleAutoUpgrade(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	cases := []struct {
+		name       string
+		storedMode string
+		want       string
+	}{
+		{name: "mode change clears", storedMode: AutoUpgradeModeInstant, want: ""},
+		{name: "same setting keeps", storedMode: AutoUpgradeModeDaily, want: "2026-07-15"},
 	}
-	if got := loadSaaSHive("h1"); got == nil || got.AutoUpgradeLastFired != "" {
-		t.Errorf("AutoUpgradeLastFired not cleared: %+v", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cleanup := helperSetupTempDirs(t)
+			defer cleanup()
+			mkUser(t, "alice")
+			saveSaaSHive(&SaaSHive{
+				ID: "h1", Owner: "alice",
+				AutoUpgrade:          true,
+				AutoUpgradeMode:      tc.storedMode,
+				AutoUpgradeLastFired: "2026-07-15",
+			})
+			s := &HubServer{logger: slog.Default(), hubSecret: testHubSecret, heartbeatUpgrade: make(map[string]string)}
+
+			rec := httptest.NewRecorder()
+			req := setPathValue(reqWithUser(http.MethodPut,
+				"/au", `{"auto_upgrade":true,"auto_upgrade_mode":"daily"}`, "alice"), "id", "h1")
+			s.handleToggleAutoUpgrade(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+			}
+			got := loadSaaSHive("h1")
+			if got == nil {
+				t.Fatal("hive record disappeared")
+			}
+			if got.AutoUpgradeLastFired != tc.want {
+				t.Errorf("AutoUpgradeLastFired = %q, want %q", got.AutoUpgradeLastFired, tc.want)
+			}
+		})
 	}
 }
 

@@ -61,10 +61,13 @@ type MyHiveEntry struct {
 	AutoUpgradeMode string `json:"autoUpgradeMode,omitempty"`
 	// AutoUpgradeSchedule is the EFFECTIVE schedule: the configured mode, or
 	// "candidate-bypass" when a candidate-channel hive ignores the window.
-	AutoUpgradeSchedule string `json:"autoUpgradeSchedule,omitempty"`
-	NextUpdateAt        string `json:"nextUpdateAt,omitempty"`
-	NextUpdateStatus    string `json:"nextUpdateStatus,omitempty"`
-	UpgradeWhyNotNow    string `json:"upgradeWhyNotNow,omitempty"`
+	AutoUpgradeSchedule      string `json:"autoUpgradeSchedule,omitempty"`
+	NextUpdateAt             string `json:"nextUpdateAt,omitempty"`
+	NextUpdateStatus         string `json:"nextUpdateStatus,omitempty"`
+	UpgradeWhyNotNow         string `json:"upgradeWhyNotNow,omitempty"`
+	CanStartScheduledUpgrade bool   `json:"canStartScheduledUpgrade,omitempty"`
+	CanRescheduleUpgrade     bool   `json:"canRescheduleUpgrade,omitempty"`
+	UpgradeRescheduledAt     string `json:"upgradeRescheduledAt,omitempty"`
 	// UpgradeState is the derived upgrade state machine for this hive
 	// (scheduled / draining / pulling / rolling / verifying / done / missed)
 	// with the drain countdown and the agents holding it; UpgradeHistory is
@@ -1105,7 +1108,17 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 			}
 		}
 
-		result[i].UpgradeState, result[i].UpgradeHistory = s.upgradeProgressForRow(&result[i].RegistryEntry, saasByID[result[i].ID], result[i].TrackedChannel, journeyNow)
+		sh := saasByID[result[i].ID]
+		channel := spokeReleaseChannel(result[i].ImageRef, result[i].TrackedChannel)
+		result[i].UpgradeState, result[i].UpgradeHistory = s.upgradeProgressForRow(&result[i].RegistryEntry, sh, channel, journeyNow)
+		if sh != nil && sh.AutoUpgrade {
+			decision, moved := hiveUpgradeSchedule(sh, channel, journeyNow)
+			result[i].CanRescheduleUpgrade = scheduledWindowToday(sh.AutoUpgradeMode, sh.AutoUpgradeLastFired, channel, journeyNow).FireDate != ""
+			result[i].CanStartScheduledUpgrade = decision.FireDate != "" && result[i].UpgradeState.State == spoke.UpgradeStateDelayed
+			if moved != nil {
+				result[i].UpgradeRescheduledAt = moved.At.UTC().Format(time.RFC3339)
+			}
+		}
 		if _, ok := s.upgradeInterrupts.pending(result[i].ID, journeyNow); ok && result[i].Upgrading {
 			result[i].UpgradeInterruptPending = true
 		}
