@@ -757,7 +757,7 @@
         const role = String((d && d.role) || '');
         const key = _doctorKey(login);
         const open = _doctorOpen.has(login);
-        return '<button type="button" class="oc-nav-item oc-doctor-row" data-doctor="' + esc(login) + '" data-action="ocToggleDoctorDetail" data-arg0="' + esc(login) + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="oc-doctor-detail-' + key + '" title="' + esc(login + ' — hive doctor' + (role ? ' (' + role + ')' : '') + ' running in a ClankeR. Open for this hive\'s self-report identity.') + '">' +
+        return '<button type="button" class="oc-nav-item oc-doctor-row" data-ux-tier="advanced" data-doctor="' + esc(login) + '" data-action="ocToggleDoctorDetail" data-arg0="' + esc(login) + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="oc-doctor-detail-' + key + '" title="' + esc(login + ' — hive doctor' + (role ? ' (' + role + ')' : '') + ' running in a ClankeR. Open for this hive\'s self-report identity.') + '">' +
           '<span class="oc-nav-emoji" aria-hidden="true">🩺</span><span class="oc-nav-text">' + esc(login) + '</span>' +
           '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span></button>' +
           '<div class="oc-doctor-detail" id="oc-doctor-detail-' + key + '"' + (open ? '' : ' hidden') + '></div>';

@@ -11181,7 +11181,7 @@ html[data-ff="phone"] .hive-row-menu {
       <!-- Hive Doctors (#24939): its own collapsible section AFTER All agents,
            inside the Agents group so it follows the group's order and
            visibility without introducing a second reorderable group. -->
-      <div class="oc-tree-toggle" id="oc-doctor-tree-toggle" data-action="ocToggleDoctorTree" data-arg-types="t">
+      <div class="oc-tree-toggle" id="oc-doctor-tree-toggle" data-ux-tier="advanced" data-action="ocToggleDoctorTree" data-arg-types="t">
         <span class="oc-tree-arrow" aria-hidden="true">▼</span> <span class="oc-tree-label">Hive Doctors <span id="oc-doctor-tree-count" class="oc-tree-count">(0)</span></span>
       </div>
       <div class="oc-tree-children" id="oc-doctor-tree-body">
@@ -20108,7 +20108,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const role = String((d && d.role) || '');
         const key = _doctorKey(login);
         const open = _doctorOpen.has(login);
-        return '<button type="button" class="oc-nav-item oc-doctor-row" data-doctor="' + esc(login) + '" data-action="ocToggleDoctorDetail" data-arg0="' + esc(login) + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="oc-doctor-detail-' + key + '" title="' + esc(login + ' — hive doctor' + (role ? ' (' + role + ')' : '') + ' running in a ClankeR. Open for this hive\'s self-report identity.') + '">' +
+        return '<button type="button" class="oc-nav-item oc-doctor-row" data-ux-tier="advanced" data-doctor="' + esc(login) + '" data-action="ocToggleDoctorDetail" data-arg0="' + esc(login) + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="oc-doctor-detail-' + key + '" title="' + esc(login + ' — hive doctor' + (role ? ' (' + role + ')' : '') + ' running in a ClankeR. Open for this hive\'s self-report identity.') + '">' +
           '<span class="oc-nav-emoji" aria-hidden="true">🩺</span><span class="oc-nav-text">' + esc(login) + '</span>' +
           '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span></button>' +
           '<div class="oc-doctor-detail" id="oc-doctor-detail-' + key + '"' + (open ? '' : ' hidden') + '></div>';
@@ -89506,7 +89506,7 @@ function burnAreaChart() {
           <div class="clanker-settings" id="hub-clanker-agent-roles">
             ${clankerAvailable.length === 0 ? '<span class="fs-xs text-muted">No selectable agent roles are configured.</span>' : clankerAvailable.map(function(r) {
               const checked = clankerRoles.includes(String(r).toLowerCase());
-              return '<label class="clanker-role-option"><input type="checkbox" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">may be run by a ClankeR (still needs a grant)</span></label>';
+              return '<label class="clanker-role-option"><input type="checkbox" data-ux-tier="advanced" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">may be run by a ClankeR (still needs a grant)</span></label>';
             }).join('')}
           </div>
         </div>
@@ -89518,11 +89518,11 @@ function burnAreaChart() {
             : '<div class="clanker-grants">' + clankerGrants.map(function(g) {
                 const login = esc(String((g && g.login) || ''));
                 const role = esc(String((g && g.role) || ''));
-                return '<span class="clanker-grant-chip">' + login + ' <span class="clanker-grant-as">as</span> ' + role + ' <span class="clanker-grant-remove" data-action="removeClankerAgentGrant" data-arg0="' + login + '" data-arg1="' + role + '" role="button" tabindex="0" aria-label="Remove grant for ' + login + ' as ' + role + '">✕</span></span>';
+                return '<span class="clanker-grant-chip">' + login + ' <span class="clanker-grant-as">as</span> ' + role + ' <span class="clanker-grant-remove" data-ux-tier="advanced" data-action="removeClankerAgentGrant" data-arg0="' + login + '" data-arg1="' + role + '" role="button" tabindex="0" aria-label="Remove grant for ' + login + ' as ' + role + '">✕</span></span>';
               }).join('') + '</div>'}
           ${clankerRoles.length === 0
             ? '<div class="config-help clanker-help">Tick at least one role above before adding a grant; a grant for a role that is not permitted could never take effect.</div>'
-            : '<div class="clanker-grant-form"><input class="clanker-grant-login" type="text" id="hub-clanker-grant-login" placeholder="GitHub login" aria-label="Contributor GitHub login for the grant"><select id="hub-clanker-grant-role" aria-label="Role for the grant">' + clankerRoles.map(function(r) { return '<option value="' + esc(r) + '">' + esc(r) + '</option>'; }).join('') + '</select><button class="hv-btn btn-secondary btn-sm" data-action="addClankerAgentGrant">Add grant</button></div>'}
+            : '<div class="clanker-grant-form"><input class="clanker-grant-login" type="text" id="hub-clanker-grant-login" placeholder="GitHub login" aria-label="Contributor GitHub login for the grant"><select id="hub-clanker-grant-role" aria-label="Role for the grant">' + clankerRoles.map(function(r) { return '<option value="' + esc(r) + '">' + esc(r) + '</option>'; }).join('') + '</select><button class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="addClankerAgentGrant">Add grant</button></div>'}
         </div>
 
         <div class="config-field">
