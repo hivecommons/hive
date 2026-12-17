@@ -184,6 +184,7 @@ func TestUnauthorizedDashboardRequestNeverReachesSpoke(t *testing.T) {
 func TestLargeBodyToSlowClientIsNotTruncated(t *testing.T) {
 	reg, hub := startHub(t, allow)
 	const size = 12 << 20
+	var written atomic.Int64
 	h := http.NewServeMux()
 	h.HandleFunc("/api/contribute/big", func(w http.ResponseWriter, r *http.Request) {
 		chunk := make([]byte, 64<<10)
@@ -191,6 +192,7 @@ func TestLargeBodyToSlowClientIsNotTruncated(t *testing.T) {
 			if _, err := w.Write(chunk); err != nil {
 				return
 			}
+			written.Add(int64(len(chunk)))
 		}
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -204,7 +206,8 @@ func TestLargeBodyToSlowClientIsNotTruncated(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	time.Sleep(300 * time.Millisecond) // let the sender outrun the reader
+	// Let the sender get ahead of the reader before reading anything.
+	waitFor(t, func() bool { return written.Load() >= 1<<20 })
 	n, err := io.Copy(io.Discard, resp.Body)
 	if err != nil || n != size {
 		t.Fatalf("read %d of %d bytes, err %v", n, size, err)
