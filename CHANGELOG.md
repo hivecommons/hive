@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.260.1)
+
+### Fixed
+
+- The integration orchestration journal now compacts itself before it fills up, so it no longer refuses every new observation once it holds 100,000 records. The old records are archived next to the journal, a journal that is already full recovers the next time hive starts, and the settings panel warns when the journal nears its limit or compaction fails ([#24590](https://github.com/hivecommons/hive/issues/24590)).
+
+## 2026-12-17 (v6.260.0)
+
+### Added
+
+- `hivectl capabilities` now advertises `github.sign_in_stdin`, so desktop apps and scripts can detect `hivectl contribute github-sign-in --stdin` without guessing from the version (#24539).
+
 ## 2026-12-17 (v6.259.0)
 
 ### Added

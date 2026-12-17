@@ -1,1 +1,0 @@
-- `hivectl capabilities` now advertises `github.sign_in_stdin`, so desktop apps and scripts can detect `hivectl contribute github-sign-in --stdin` without guessing from the version (#24539).
