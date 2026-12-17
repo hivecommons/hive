@@ -99,6 +99,15 @@ const (
 	// read as not held, exactly as before, and a relay only sends it to a hub
 	// that advertises this token.
 	capQuotaHoldV1 = "quota_hold_v1"
+	// Values of login_hold's Login field.
+	loginHoldAIToolValue = "ai_tool"
+	loginHoldGitHubValue = "github"
+	// capLoginHoldV1: the hub accepts login_hold messages (State "held" or
+	// "released", Login "ai_tool" or "github") telling it the relay's expired
+	// login is withholding `ready` (hivecommons/hive#24538). A held connection
+	// does not count as contributor-first cover. Purely additive, like
+	// quota_hold_v1.
+	capLoginHoldV1 = "login_hold_v1"
 	// capBusyElsewhereV1: the hub accepts busy_elsewhere messages (State
 	// "busy" or "clear") telling it the relay is working ANOTHER hive's task.
 	// A relay subscribed to several hives works one task at a time, so while
@@ -177,6 +186,7 @@ func serverCapabilities() []string {
 		capFixPRInterrupt,
 		capRepoScope,
 		capQuotaHoldV1,
+		capLoginHoldV1,
 		capBusyElsewhereV1,
 		capFixOnlyReadyV1,
 		capEvalTaskV1,

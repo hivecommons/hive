@@ -73,6 +73,7 @@ func TestInstanceRelayStatusStates(t *testing.T) {
 		inspect    string
 		wantState  string
 		wantReason string
+		wantLogin  string
 		wantTask   *RelayTaskV1
 		wantIso    *RelayIsolationV1
 	}{
@@ -99,6 +100,23 @@ func TestInstanceRelayStatusStates(t *testing.T) {
 			status:     `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","subscriptions":[{"readiness":"quota-held"}],"current_task":null,"idle_reason":null}`,
 			wantState:  RelayStateHeld,
 			wantReason: "quota_held",
+			wantIso:    &RelayIsolationV1{Runtime: "native"},
+		},
+		{
+			name:       "an expired login names which sign-in to renew",
+			record:     nativeRecord,
+			status:     `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","subscriptions":[{"readiness":"connected"}],"current_task":null,"idle_reason":null,"login_hold":{"reason":"login_expired","login":"ai_tool","backend":"claude"}}`,
+			wantState:  RelayStateHeld,
+			wantReason: "login_expired",
+			wantLogin:  "ai_tool",
+			wantIso:    &RelayIsolationV1{Runtime: "native"},
+		},
+		{
+			name:       "no quota reading holds as unmeasurable",
+			record:     nativeRecord,
+			status:     `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","subscriptions":[{"readiness":"quota-held"}],"current_task":null,"idle_reason":null,"quota_hold_reason":"quota_unmeasurable"}`,
+			wantState:  RelayStateHeld,
+			wantReason: "quota_unmeasurable",
 			wantIso:    &RelayIsolationV1{Runtime: "native"},
 		},
 		{
@@ -148,6 +166,9 @@ func TestInstanceRelayStatusStates(t *testing.T) {
 			}
 			if got.State != tt.wantState || got.Reason != tt.wantReason {
 				t.Fatalf("state = %q (%q), want %q (%q)", got.State, got.Reason, tt.wantState, tt.wantReason)
+			}
+			if got.Login != tt.wantLogin {
+				t.Errorf("login = %q, want %q", got.Login, tt.wantLogin)
 			}
 			if (got.Isolation == nil) != (tt.wantIso == nil) || (got.Isolation != nil && *got.Isolation != *tt.wantIso) {
 				t.Errorf("isolation = %+v, want %+v", got.Isolation, tt.wantIso)
