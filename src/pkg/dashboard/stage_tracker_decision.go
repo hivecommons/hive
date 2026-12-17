@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -114,17 +115,28 @@ const (
 // decisionWhyPersonOnly is why "Let hive decide" is off on an owner-only ask.
 const decisionWhyPersonOnly = "Only a person can decide this; the hive would hand it to an agent that cannot act on it"
 
-// A head whose CI is red or inconclusive offers no approval and no merge,
-// and its delegate verb is not a merge decision: it asks the author to fix
-// CI. Offer "Approve as-is" beside "CI 73/77 · 4 failing" and the
-// two read as contradictory.
+// A head with a check actually failing offers no approval and no merge, and
+// its delegate verb is not a merge decision: it asks the author to fix CI.
+// Offer "Approve as-is" beside "CI 73/77 · 4 failing" and the two read as
+// contradictory. A head whose checks reported no verdict (inconclusive)
+// also blocks an approval and a merge, but there is nothing for an author to
+// fix, so its delegate verb stays "Let hive decide". A sentinel hold is a
+// maintainer confirmation, not a repair, and keeps it too
+// (hivecommons/hive#24344).
 const (
 	decisionNudgeFixCILabel       = "Ask author to fix CI"
 	decisionNudgeFixCIConsequence = "Posts one instruction to the author: make the failing checks pass. Nothing is approved, merged, or re-authored."
-	// decisionCINudgeWhyRed / decisionCINudgeWhyInconclusive say why the
-	// row offers no approval or merge, in front of what the nudge does.
-	decisionCINudgeWhyRed          = "CI is red on this head, so nothing is approved or merged. "
+	// decisionCINudgeWhyRed says why the row offers no approval or merge, in
+	// front of what the nudge does.
+	decisionCINudgeWhyRed = "CI is red on this head, so nothing is approved or merged. "
+	// decisionCINudgeWhyInconclusive says why the row offers no approval or
+	// merge when the head's checks reported no verdict.
 	decisionCINudgeWhyInconclusive = "CI has not reported a verdict on this head, so nothing is approved or merged. "
+	// decisionCINudgeChecksNamed bounds the failing check names the reason
+	// prints before "and N more". The SPA spells the same rule for its own
+	// surfaces (stageTrackerCIWhyRed in tracker-gate-truth.js, on
+	// STAGE_TRACKER_CI_FAILING_NAMED): keep the two in step.
+	decisionCINudgeChecksNamed = 3
 )
 
 // decisionCINudgeWarranted reports a head that may be told to fix its CI:
@@ -137,12 +149,37 @@ func decisionCINudgeWarranted(it StageTrackerItem) bool {
 	return stageTrackerHumanGateCIState(it) == gateCIRed
 }
 
+// decisionCINudgeWhyRedFor names the failing checks in the red reason, so the
+// author knows what to fix; the plain sentence when the row does not say.
+// The JS twin is stageTrackerCIWhyRed (tracker-gate-truth.js), which the
+// client's verb hover and menu consequence build on the same way.
+func decisionCINudgeWhyRedFor(it StageTrackerItem) string {
+	failing := stageTrackerCIFailingChecks(it)
+	if len(failing) == 0 {
+		return decisionCINudgeWhyRed
+	}
+	more := 0
+	if len(failing) > decisionCINudgeChecksNamed {
+		more = len(failing) - decisionCINudgeChecksNamed
+		failing = failing[:decisionCINudgeChecksNamed]
+	}
+	what := " (" + strings.Join(failing, ", ")
+	if more > 0 {
+		what += fmt.Sprintf(" and %d more", more)
+	}
+	what += ")"
+	return "CI is red on this head" + what + ", so nothing is approved or merged. "
+}
+
 // decisionCINoVerdictBlocker says why an approval and a merge are absent
 // when the head's CI has not decided. It is the row's reason line, so the
-// reason never names a CI failure the checks do not show.
-func decisionCINoVerdictBlocker(state string) string {
+// reason never names a CI failure the checks do not show; on a red head it
+// names the failing checks with the same cap as the nudge, since
+// hivecommons/hive#24524 moved the CI state here from the delegate verb
+// (the JS twin is stageTrackerCIBlockReason in tracker-gate-truth.js).
+func decisionCINoVerdictBlocker(it StageTrackerItem, state string) string {
 	if state == gateCIRed {
-		return strings.TrimSpace(decisionCINudgeWhyRed)
+		return strings.TrimSpace(decisionCINudgeWhyRedFor(it))
 	}
 	return strings.TrimSpace(decisionCINudgeWhyInconclusive)
 }
@@ -165,19 +202,19 @@ func decisionCIAdjustedQuestion(state, question string) string {
 	return decisionCINotReadyPrefix(state) + " " + q
 }
 
-// decisionApplyCIGate narrows a PR row's options for its head's CI state:
-// red or inconclusive removes the approval and the merges. Only a head with
-// a failing blocking check (nudge) reads its delegate as the author nudge;
-// a head with no verdict keeps "Let hive decide". Any other state leaves the
-// options unchanged.
-func decisionApplyCIGate(opts []StageTrackerDecisionOption, state string, nudge bool) []StageTrackerDecisionOption {
+// decisionApplyCIGate narrows a PR row's options for its head's CI state,
+// which the caller has already read (stageTrackerHumanGateCIState): red or
+// inconclusive removes the approval and the merges. Only a red head turns
+// the delegate verb into the author nudge; a sentinel hold is a maintainer
+// confirmation, not a repair, so it keeps "Let hive decide" — though on a
+// red head its consequence still carries the CI-red warning, so a delegate
+// decision is never offered beside failing CI with no hint of it. Any other
+// state leaves the options unchanged.
+func decisionApplyCIGate(opts []StageTrackerDecisionOption, it StageTrackerItem, state string) []StageTrackerDecisionOption {
 	if state != gateCIRed && state != gateCIInconclusive {
 		return opts
 	}
-	why := decisionCINudgeWhyInconclusive
-	if state == gateCIRed {
-		why = decisionCINudgeWhyRed
-	}
+	nudge := state == gateCIRed && !stageTrackerSentinelHeld(it)
 	out := make([]StageTrackerDecisionOption, 0, len(opts))
 	for _, o := range opts {
 		switch o.Action {
@@ -186,11 +223,14 @@ func decisionApplyCIGate(opts []StageTrackerDecisionOption, state string, nudge 
 			// reads as a merge decision.
 			continue
 		case decisionActionDelegate:
+			// Not a merge decision on this head: name the one thing it
+			// does, and why approve and merge are gone. A held verb keeps
+			// its own reading, prefixed by the same warning.
 			if nudge {
-				// Not a merge decision on this head: name the one thing it
-				// does, and why approve and merge are gone.
 				o.Label = decisionNudgeFixCILabel
-				o.Consequence = why + decisionNudgeFixCIConsequence
+				o.Consequence = decisionCINudgeWhyRedFor(it) + decisionNudgeFixCIConsequence
+			} else if state == gateCIRed {
+				o.Consequence = decisionCINudgeWhyRedFor(it) + o.Consequence
 			}
 		}
 		out = append(out, o)
@@ -297,11 +337,11 @@ func stageTrackerDecisionNeededWith(it StageTrackerItem, verdict *review.Aggrega
 	// merge, a needs-human label) reads the same.
 	if d != nil && it.Kind == "pr" {
 		state := stageTrackerHumanGateCIState(it)
-		d.Options = decisionApplyCIGate(d.Options, state, decisionCINudgeWarranted(it))
+		d.Options = decisionApplyCIGate(d.Options, it, state)
 		if state == gateCIRed || state == gateCIInconclusive {
 			// The reason line owns the same fact the options do: an approval
 			// and a merge are absent because CI has no passing verdict.
-			d.Blocker = strings.TrimSpace(strings.TrimSpace(d.Blocker) + " " + decisionCINoVerdictBlocker(state))
+			d.Blocker = strings.TrimSpace(strings.TrimSpace(d.Blocker) + " " + decisionCINoVerdictBlocker(it, state))
 			if it.Stage == stagelabels.ReadyForHumanMerge.Number() {
 				d.Question = decisionCIAdjustedQuestion(state, d.Question)
 			}
@@ -331,7 +371,7 @@ func stageTrackerDecisionForRow(it StageTrackerItem, verdict *review.Aggregate, 
 		return decisionForFiledForHelpPR(it, held)
 	case it.Kind == "pr" && (it.Stage == stagelabels.NeedsDecision.Number() || slices.Contains(it.Modifiers, modNeedsDecision)):
 		return decisionForPR(it, verdict, sentinelLabel, held)
-	case it.Kind == "pr" && it.Stage == stagelabels.ReadyForHumanMerge.Number() && it.SentinelAlert && !it.SentinelNotice:
+	case it.Kind == "pr" && it.Stage == stagelabels.ReadyForHumanMerge.Number() && stageTrackerSentinelHeld(it):
 		// The sentinel is a gate on the PR's real stage, not a stage of its
 		// own (hivecommons/hive#17327): a green, reviewed head sits in the
 		// merge queue as "held" and asks the sentinel question — Approve,

@@ -1,9 +1,11 @@
-// The activity-detail widget's letter affordances follow the row's state
-//: the same matrix as the Activity Monitor's gate
-// pill and row menu. On a head whose CI is red or inconclusive the widget
-// hides `a` (approve) and `m` (merge) and names `l` "Ask author to fix CI";
-// on a green head it shows the present set; a hold row keeps `h`. Runs the
-// shipped hive-widget-actions block out of the canonical widget source.
+// The activity-detail widget's letter affordances follow the row's state:
+// the same matrix as the Activity Monitor's gate pill and row menu. On a
+// head whose CI is red or inconclusive the widget hides `a` (approve) and
+// `m` (merge); only a red head names `l` "Ask author to fix CI". An
+// inconclusive head and a sentinel hold keep "Let hive decide"
+// (hivecommons/hive#24344). On a green head it shows the present set; a hold
+// row keeps `h`. Runs the shipped hive-widget-actions block out of the
+// canonical widget source.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -47,11 +49,18 @@ test('CI red: the server relabel wins for the decision letter', () => {
   assert.strictEqual(named(it, 'l'), 'Ask author to fix CI');
 });
 
-test('CI inconclusive: the same matrix', () => {
+test('CI inconclusive: no approve or merge, and l stays a decision', () => {
   for (const ci of ['inconclusive']) {
     const it = row(ci);
     assert.deepStrictEqual(letters(it), ['l', 'h'], ci);
-    assert.strictEqual(named(it, 'l'), 'Ask author to fix CI', ci);
+    assert.strictEqual(named(it, 'l'), 'Let hive decide', ci);
+  }
+});
+
+test('a sentinel hold keeps l as Let hive decide, red or green', () => {
+  for (const ci of ['green', 'red', 'inconclusive']) {
+    const it = row(ci, { sentinelAlert: true });
+    assert.strictEqual(named(it, 'l'), 'Let hive decide', ci);
   }
 });
 

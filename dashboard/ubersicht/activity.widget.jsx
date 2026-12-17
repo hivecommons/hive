@@ -10,8 +10,9 @@
 // Install: copy this file into ~/Library/Application Support/Übersicht/widgets/
 // Requires: a Hive dashboard and a read-only widget token (Export → ⬇ macOS widgets).
 //
-// One focused panel: recent runs, PRs and issues the hive opened, and the
-// merges it landed, with a compact merge sparkline. Skin-aware (RFC #22969
+// One focused panel: recent runs, the PRs and issues the hive opened, every
+// merge observed in the watched repos (any author), and a compact merge
+// sparkline, all over the same trailing window. Skin-aware (RFC #22969
 // S-51): the palette, fonts and radius come from GET /api/widget/skin, re-read
 // at most every SKIN_REFRESH_S seconds. Offline or unauthenticated, the widget
 // keeps the plain palette below and shows "no data".
@@ -279,8 +280,62 @@ const onDragStart = (e) => {
   e.preventDefault();
 };
 
-const stat = (C, label, value, color) => (
-  <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+// hive-widget-activity:start
+// What each stat measures, in the words the widget renders beside the number.
+// The server-side twin is widgetActivityResponse's doc comment
+// (api_widget_panels.go); keep the two in step.
+//
+// Every count shares the same trailing window (the payload's windowHours).
+// The populations differ, and the labels must not let one number be read as
+// another's kind:
+//   merges - every merge observed in the repos the hive watches, by any
+//            author (a hive path, a person, or another bot);
+//   PRs    - pull requests the hive's agents opened;
+//   issues - issues the hive filed (agents or the hive itself).
+// The sparkline is merges per hour over that window, with the still-filling
+// current hour trimmed so the right edge cannot read as a collapse.
+const HIVE_ACTIVITY_LEGACY_RUNS_NOTE = "no recent runs";
+
+// hiveActivityWindowSuffix renders the window a stat counts over, so a bare
+// number is never read as all time. windowHours <= 0 (a payload that predates
+// the field) renders no suffix rather than a wrong one.
+function hiveActivityWindowSuffix(windowHours) {
+  return windowHours > 0 ? " · " + windowHours + "h" : "";
+}
+
+// hiveActivityStatTitles is each stat's population qualifier: the tooltip that
+// says WHO and WHAT the number counts, not just when.
+function hiveActivityStatTitles(windowHours) {
+  const windowText = windowHours > 0 ? " over the trailing " + windowHours + " hours" : "";
+  return {
+    merges: "Merges observed in the repos the hive watches" + windowText + ", by any author (hive, human or bot)",
+    prs: "Pull requests the hive's agents opened" + windowText,
+    issues: "Issues the hive filed (agents or the hive itself)" + windowText,
+  };
+}
+
+// hiveActivitySparklineLabel names the sparkline's series and window.
+function hiveActivitySparklineLabel(windowHours) {
+  return windowHours > 0
+    ? "Merges per hour over the trailing " + windowHours + " hours"
+    : "Merges per hour";
+}
+
+// hiveActivityRunsEmptyNote distinguishes the two ways the run list can be
+// empty, so an absence of run history is never rendered as an absence of
+// activity. runsKnown is false when the run-history source itself is absent
+// (the status snapshot carries no RunHistory); true when it projected and
+// found no finished runs; undefined on a payload from before the field, where
+// the two cannot be told apart and the legacy wording stays.
+function hiveActivityRunsEmptyNote(runsKnown) {
+  if (runsKnown === true) return "no finished runs recorded";
+  if (runsKnown === false) return "run history unavailable";
+  return HIVE_ACTIVITY_LEGACY_RUNS_NOTE;
+}
+// hive-widget-activity:end
+
+const stat = (C, label, value, color, title) => (
+  <div title={title} style={{ display: "flex", flexDirection: "column", gap: 1 }}>
     <span style={{ fontSize: 8, color: C.muted, textTransform: "uppercase", letterSpacing: 0.6 }}>{label}</span>
     <span style={{ fontSize: 18, fontWeight: 700, color: color || C.text }}>{value}</span>
   </div>
@@ -295,6 +350,12 @@ export const render = ({ output }) => {
   const configured = widgetConfigured();
   const fetchOk = configured && code === "200" && !!d;
   const online = fetchOk && d.available !== false;
+  // The window every count shares, and the population words each stat's
+  // tooltip carries: a bare number must never be read as all time, and the
+  // merges count (any author) must never be read as hive-opened PRs.
+  const statHours = online ? (d.windowHours || 0) : 0;
+  const statTitles = hiveActivityStatTitles(statHours);
+  const statSuffix = hiveActivityWindowSuffix(statHours);
 
   const container = {
     position: "fixed", top: pos.top, left: pos.left, width: 300, boxSizing: "border-box",
@@ -325,11 +386,20 @@ export const render = ({ output }) => {
       ) : (
         <div>
           <div style={grid}>
-            {stat(C, "merges", d.merged || 0, C.ok)}
-            {stat(C, "PRs", d.prsOpened || 0, C.info)}
-            {stat(C, "issues", d.issuesCreated || 0, C.accent)}
+            {stat(C, "merges" + statSuffix, d.merged || 0, C.ok, statTitles.merges)}
+            {stat(C, "PRs opened" + statSuffix, d.prsOpened || 0, C.info, statTitles.prs)}
+            {stat(C, "issues" + statSuffix, d.issuesCreated || 0, C.accent, statTitles.issues)}
           </div>
-          <svg width="100%" height={SPARK_H} viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} preserveAspectRatio="none" style={{ display: "block", marginBottom: 8 }}>
+          <svg
+            width="100%"
+            height={SPARK_H}
+            viewBox={`0 0 ${SPARK_W} ${SPARK_H}`}
+            preserveAspectRatio="none"
+            role="img"
+            aria-label={hiveActivitySparklineLabel(d.windowHours || 0)}
+            style={{ display: "block", marginBottom: 8 }}
+          >
+            <title>{hiveActivitySparklineLabel(d.windowHours || 0)}</title>
             <polyline fill="none" stroke={C.ok} strokeWidth="1.5" points={sparkPoints(d.sparkline, SPARK_W, SPARK_H)} />
           </svg>
           <div style={{ borderTop: `1px solid ${C.border}`, paddingTop: 6 }}>
@@ -342,7 +412,9 @@ export const render = ({ output }) => {
                 <span style={{ marginLeft: "auto", color: C.muted, fontSize: 8 }}>{r.stage || ""}</span>
               </div>
             ))}
-            {(d.recentRuns || []).length === 0 && <div style={{ fontSize: 9, color: C.muted }}>no recent runs</div>}
+            {(d.recentRuns || []).length === 0 && (
+              <div style={{ fontSize: 9, color: C.muted }}>{hiveActivityRunsEmptyNote(d.runsKnown)}</div>
+            )}
           </div>
         </div>
       )}
