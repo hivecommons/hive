@@ -99,6 +99,10 @@ type gitHubForge struct {
 	refs   githubRefDeleter
 	gate   githubApprovalLabelGate
 	org    string
+	// token and apiURL let the merge queue adapter (queue_github.go) call the
+	// REST endpoints go-github services do not wrap; apiURL empty is github.com.
+	token  string
+	apiURL string
 
 	// consolidator, when set, routes CreateIssue through the consolidating
 	// create so publisher filings fold into open twins like the agent lane.
@@ -124,6 +128,8 @@ func newGitHubForge(token string, opts Options) *gitHubForge {
 		refs:   client.GoGitHub().Git,
 		gate:   client,
 		org:    opts.Org,
+		token:  token,
+		apiURL: opts.BaseURL,
 	}
 }
 
