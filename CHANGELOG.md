@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.280.0)
+
+### Added
+
+- The relay quota guard takes a per-hive reserve (`HIVE_CONTRIBUTOR_QUOTA_HIVE_RESERVES`) and lets several relays run on one shared quota pool (`HIVE_QUOTA_POOL_MAX_CONCURRENT`) while the reading stays above the reserve (#24846 H10).
+- Hive agents can now be run by a contributor's ClankeR, behind two explicit, empty-by-default settings in the contributor relay section of the dashboard. `hub.clanker_agent_roles` names the roles allowed to run in a ClankeR at all and `hub.clanker_agent_grants` grants one identity, one role; a role must be listed and the contributor must hold a grant for that same role, so nothing widens until an operator ticks a role and adds a grant, and supervisor is never permitted. Which agents run in a ClankeR is reported per connection by the server, so the hive's own agent of the same role is never relabelled, and revoking a grant or a role closes the live Clanker connection or refuses its next task rather than waiting for a reconnect.
+- The left menu lists each hive agent a contributor is running in a ClankeR as its own row with a visible "ClankeR" label and the accessible name "Runs in a ClankeR", and lists connected hive doctors in a collapsible "Hive Doctors" section after All agents ([#24939](https://github.com/hivecommons/hive/issues/24939)). A doctor row reads as the person's login, not a synthetic agent name, and opening it shows this hive's self-report identity fields with the same labels the report uses.
+
+### Fixed
+
+- Successful recovery of a contributor claim during lease renewal now logs at info level, so recovery attempts no longer trigger a fleet warning before their outcome is known ([#24963](https://github.com/hivecommons/hive/issues/24963)).
+- `hive-baseline-check.sh` now returns `BOT_REBASE` for a behind dependency-bot pull request before the merge-base drift threshold is applied, so a bot branch a few commits behind no longer comes back `FIX_DIFF` and invites an agent to commit to it. A non-numeric `HIVE_BASELINE_MERGE_BASE_MIN_BEHIND` is rejected like its sibling knobs instead of silently falling back to 10, and the `FIX_DIFF` text now reports how far behind the branch is (#24958).
+
 ## 2026-12-17 (v6.279.1)
 
 ### Changed

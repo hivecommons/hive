@@ -1,1 +1,0 @@
-- Successful recovery of a contributor claim during lease renewal now logs at info level, so recovery attempts no longer trigger a fleet warning before their outcome is known ([#24963](https://github.com/hivecommons/hive/issues/24963)).
