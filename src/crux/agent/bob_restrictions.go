@@ -331,6 +331,15 @@ func (m *Manager) applyBobCommandDenials(agentName, home string, uid int, r bobR
 			m.logger.Warn("bob restrictions: write failed", "agent", agentName, "path", path, "error", err)
 			return
 		}
+		// Bob rewrites settings.json at startup as the agent UID. The hive runs
+		// as dev and cannot chown on unprivileged deployments, and WriteFile's
+		// mode is umask-reduced (0644), so without this chmod the file stays
+		// dev:node read-only to the agent: Bob exits with EACCES on every
+		// launch and the agent never becomes ready (#24563). 0664 is the
+		// shared file's mode, reached through group node.
+		if err := os.Chmod(path, config.BobSettingsFileMode); err != nil {
+			m.logger.Warn("bob restrictions: chmod failed", "agent", agentName, "path", path, "error", err)
+		}
 		if uid > 0 {
 			_ = os.Chown(path, uid, -1)
 		}
