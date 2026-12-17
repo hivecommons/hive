@@ -17,10 +17,8 @@ import (
 	"github.com/hivecommons/hive/pkg/hivectl"
 )
 
-// `hivectl relay` (#24535): read and control a saved relay with only the
-// installed hivectl — no hive checkout and no `just`. Status, stop, drain and
-// resume, pause hand-back and permit are here, along with start and its detached supervisor
-// (#24866).
+// `hivectl relay` (#24535) reads and controls a saved relay. The start verb
+// runs a detached supervisor that uses the launcher from a hive checkout (#24866).
 
 // Seams for tests; production reads the real instance directory.
 var (
