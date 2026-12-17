@@ -1,0 +1,1 @@
+- fix: keep the Activity Monitor anchored when paging (#24831)
