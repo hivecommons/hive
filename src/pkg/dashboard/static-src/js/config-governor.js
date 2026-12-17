@@ -28,11 +28,11 @@
         </div>
         <div class="config-field" data-setting-key="project.description">
           <label for="cfg-hive-description">Description ${yamlHint('project.description')} ${settingHelpMark('settings', 'general', 'Description', `One line of plain text that a hub lists next to this hive's name, so contributors can see what it works on. At most 200 characters, no markup or links. Clear the field and save to remove it from the listing. Owner only.`)}</label>
-          <div style="display:flex;gap:var(--sp-4);align-items:center">
-            <input type="text" id="cfg-hive-description" value="${esc(genAdv.description || '')}" maxlength="200" placeholder="What this hive works on" style="flex:1" ${descriptionOwner ? '' : 'readonly disabled'}>
-            ${descriptionOwner ? '<button class="hv-btn btn-primary btn-sm" data-action="saveHiveDescription">Save</button>' : '<span style="font-size:0.7rem;color:var(--muted);white-space:nowrap">&#128274; Owner only</span>'}
+          <div class="cfg-desc-row">
+            <input type="text" id="cfg-hive-description" value="${esc(genAdv.description || '')}" maxlength="200" placeholder="What this hive works on" ${descriptionOwner ? '' : 'readonly disabled'}>
+            ${descriptionOwner ? '<button class="hv-btn btn-primary btn-sm" data-ux-tier="intermediate" data-action="saveHiveDescription">Save</button>' : '<span class="cfg-desc-owner-note">&#128274; Owner only</span>'}
           </div>
-          <span id="cfg-hive-description-error" role="alert" style="font-size:0.65rem;color:var(--red);margin-top:var(--sp-2);display:block" hidden></span>
+          <span id="cfg-hive-description-error" class="cfg-desc-error" role="alert" hidden></span>
         </div>
         <div class="config-field" data-setting-key="acmm_level">
           <label>Maturity Level ${settingHelpMark('agent-configuration', 'acmm-levels-agent-rosters-as-packs', 'Maturity Level', `ACMM (AI Codebase Maturity Model) level — controls which agents run and how autonomous they are, from advisory-only (L1) to autonomous (L6).`)}</label>
