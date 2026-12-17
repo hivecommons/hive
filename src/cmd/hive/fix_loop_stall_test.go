@@ -56,12 +56,19 @@ func TestFixLoopStallDetector(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Decisions.FixLoop.StallAfter = "2h"
 	runFixLoopStallDetector(cfg, snap, sink, tracker, t0, logger)
+	running := red
+	running.CIChecksRunning = true
+	snap.PRs.Items[0] = running
 	runFixLoopStallDetector(cfg, snap, sink, tracker, t0.Add(time.Hour), logger)
 	if len(sink.alerts) != 0 {
 		t.Fatalf("alert raised inside the window: %v", sink.alerts)
 	}
 
+	snap.PRs.Items[0] = red
 	runFixLoopStallDetector(cfg, snap, sink, tracker, t0.Add(2*time.Hour), logger)
+	if _, ok := sink.alerts[id]; !ok {
+		t.Fatalf("rerun without a push reset the stall clock: %v", sink.alerts)
+	}
 	runFixLoopStallDetector(cfg, snap, sink, tracker, t0.Add(3*time.Hour), logger)
 	if len(sink.alerts) != 1 || !strings.Contains(sink.alerts[id], "org/repo#7") {
 		t.Fatalf("want one stall alert for org/repo#7, got %v", sink.alerts)
@@ -70,19 +77,38 @@ func TestFixLoopStallDetector(t *testing.T) {
 		t.Fatalf("want one audit event per stalled head, got %v", sink.audits)
 	}
 
-	// A head push restarts the clock and clears the alert.
-	pushed := red
-	pushed.HeadSHA = "dddddddddd"
-	snap.PRs.Items = []github.PullRequest{pushed, green, human}
+	// Running checks clear the alert, but must not write another audit on the same SHA.
+	snap.PRs.Items[0] = running
 	runFixLoopStallDetector(cfg, snap, sink, tracker, t0.Add(4*time.Hour), logger)
 	if len(sink.alerts) != 0 {
-		t.Fatalf("alert survived a head push: %v", sink.alerts)
+		t.Fatalf("alert survived a CI rerun: %v", sink.alerts)
+	}
+	snap.PRs.Items[0] = red
+	runFixLoopStallDetector(cfg, snap, sink, tracker, t0.Add(5*time.Hour), logger)
+	if _, ok := sink.alerts[id]; !ok || len(sink.audits) != 1 {
+		t.Fatalf("want restored alert with no duplicate audit, got alerts=%v audits=%v", sink.alerts, sink.audits)
+	}
+
+	// A head push resets the clock, even if it is first seen with CI pending.
+	pushed := running
+	pushed.HeadSHA = "dddddddddd"
+	snap.PRs.Items[0] = pushed
+	runFixLoopStallDetector(cfg, snap, sink, tracker, t0.Add(6*time.Hour), logger)
+	pushed.CIChecksRunning = false
+	snap.PRs.Items[0] = pushed
+	runFixLoopStallDetector(cfg, snap, sink, tracker, t0.Add(7*time.Hour), logger)
+	if len(sink.alerts) != 0 || len(sink.audits) != 1 {
+		t.Fatalf("new head stalled before its window elapsed: alerts=%v audits=%v", sink.alerts, sink.audits)
+	}
+	runFixLoopStallDetector(cfg, snap, sink, tracker, t0.Add(8*time.Hour), logger)
+	if !strings.Contains(sink.alerts[id], "ddddddd") || len(sink.audits) != 2 {
+		t.Fatalf("want a new stall alert and audit at the new head's threshold, got alerts=%v audits=%v", sink.alerts, sink.audits)
 	}
 }
 
 func TestFixLoopStallCandidateSkipsDeferredReds(t *testing.T) {
 	base := github.PullRequest{Repo: "org/repo", Number: 1, HiveAttributed: true, CIStatus: "failure", HeadSHA: "abc"}
-	if !fixLoopStallCandidate(base) {
+	if !fixLoopStallTrackable(base) || !fixLoopStallSettledRed(base) {
 		t.Fatal("red hive PR should be a candidate")
 	}
 	for name, mut := range map[string]func(*github.PullRequest){
@@ -95,7 +121,7 @@ func TestFixLoopStallCandidateSkipsDeferredReds(t *testing.T) {
 	} {
 		pr := base
 		mut(&pr)
-		if fixLoopStallCandidate(pr) {
+		if fixLoopStallTrackable(pr) && fixLoopStallSettledRed(pr) {
 			t.Errorf("%s: should not be a candidate", name)
 		}
 	}
