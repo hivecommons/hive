@@ -590,6 +590,14 @@ spec:
 
 Client support for an `https://` proxy URL varies. Go, Node (through its proxy agents) and libcurl 7.52 or newer (curl, and git built on it) can speak TLS to a proxy. libcurl checks an https proxy against its own CA setting rather than the origin's, so hive also sets `http.proxySSLCAInfo` through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0` (skipped when the Job already defines `GIT_CONFIG_COUNT`). Some clients, for example Python HTTP stacks built on urllib3 older than 2.0, cannot speak TLS to a proxy; for those the Job's reads go out anonymously, as without the relay. Hive does not downgrade to a cleartext proxy for them.
 
+Hive adds REST read instructions to the kick after the Job enrolls in the relay. Use a PR snapshot and checkout if the kick provides them. For other PR reads, including scheduled reviewer queue work, use curl with the Job's proxy environment and pass the CA bundle to `--proxy-cacert`. For example, replace `OWNER`, `REPO`, and `NUMBER` in this request for the PR body and metadata.
+
+```sh
+curl -fsS --proxy-cacert "$SSL_CERT_FILE" 'https://api.github.com/repos/OWNER/REPO/pulls/NUMBER'
+```
+
+The command uses no GitHub login inside the Job. If a reviewer needs API reads beyond its local snapshot, the operator can enable `agent_sandbox.job.github_read_proxy.enabled` with the listener and endpoint described above.
+
 What the relay does:
 
 | Host | Request | What hive does |

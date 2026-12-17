@@ -327,6 +327,11 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 			}
 		}()
 	}
+	relayEnv, releaseRelay := e.enrollGitHubReadRelay(spec, workspace)
+	defer releaseRelay()
+	if len(relayEnv) > 0 {
+		spec.Message = sandboxGitHubReadPrompt + spec.Message
+	}
 	// Prepended after workspace prep, so it opens the prompt ahead of any
 	// review or target-PR section.
 	spec.Message = sandboxEnvironmentPromptSection(spec.Environment) + spec.Message
@@ -366,8 +371,6 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 			e.Logger.Warn("sandbox review spool: could not mark the kick ended", "agent", spec.Agent, "error", err)
 		}
 	}()
-	relayEnv, releaseRelay := e.enrollGitHubReadRelay(spec, workspace)
-	defer releaseRelay()
 	inferenceEnv, releaseInference := e.enrollInferenceRelay(spec, workspace)
 	defer releaseInference()
 	inferenceEnv = mergeSandboxEnv(inferenceEnv, spec.ClaudeContextEnv)
