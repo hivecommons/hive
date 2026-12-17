@@ -74,6 +74,12 @@ type Detail struct {
 	DCOUnsignedHive     int
 	DCOUnsignedOther    int
 	DCOSquashUnsafeHive int
+	// DCOSquashUnsafeOther / DCOMismatchedSignoff split the signed commits
+	// the PR author did not certify (hivecommons/hive#24908): self-signed by
+	// another author (a maintainer's fix on someone else's PR — merge-commit
+	// material), or signed by nobody involved (no merge method repairs it).
+	DCOSquashUnsafeOther int
+	DCOMismatchedSignoff int
 	// MergeCommit says the pass elected a merge commit for the head
 	// (mergeCommitElection); MergeCommitRefused names why it could not
 	// when squash-unsafe hive commits are present ("" when it did or the
