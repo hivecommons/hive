@@ -102,7 +102,7 @@ func TestLocalClankerGateDefaultDeny(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s.deps.Config.Hub.ClankerAgentRoles = tc.roles
 			s.deps.Config.Hub.ClankerAgentGrants = tc.grants
-			got, reason := s.localClankerGate("alice", tc.role)
+			got, reason, _ := s.localClankerGate("alice", tc.role)
 			if got != tc.want {
 				t.Fatalf("localClankerGate(alice, %s) = %v (%s), want %v", tc.role, got, reason, tc.want)
 			}
@@ -123,7 +123,7 @@ func TestLocalClankerGateRefusesBelowTrustedTier(t *testing.T) {
 			ContributorID:  "c-alice",
 			TrustTier:      tier,
 		})
-		if ok, reason := s.localClankerGate("alice", "reviewer"); ok {
+		if ok, reason, _ := s.localClankerGate("alice", "reviewer"); ok {
 			t.Fatalf("tier %q with a grant must be refused; reason=%q", tier, reason)
 		}
 	}
@@ -132,16 +132,16 @@ func TestLocalClankerGateRefusesBelowTrustedTier(t *testing.T) {
 func TestLocalClankerGateFailsClosedOnUnknownState(t *testing.T) {
 	s := localClankerTestServer(t)
 
-	if ok, reason := s.localClankerGate("", "reviewer"); ok || !strings.Contains(reason, "identity unknown") {
+	if ok, reason, _ := s.localClankerGate("", "reviewer"); ok || !strings.Contains(reason, "identity unknown") {
 		t.Fatalf("empty identity must refuse, got ok=%v reason=%q", ok, reason)
 	}
-	if ok, reason := s.localClankerGate("nobody", "reviewer"); ok || !strings.Contains(reason, "no contributor profile") {
+	if ok, reason, _ := s.localClankerGate("nobody", "reviewer"); ok || !strings.Contains(reason, "no contributor profile") {
 		t.Fatalf("identity with no profile must refuse, got ok=%v reason=%q", ok, reason)
 	}
 
 	cfg := s.deps.Config
 	s.deps.Config = nil
-	if ok, reason := s.localClankerGate("alice", "reviewer"); ok || !strings.Contains(reason, "configuration unavailable") {
+	if ok, reason, _ := s.localClankerGate("alice", "reviewer"); ok || !strings.Contains(reason, "configuration unavailable") {
 		t.Fatalf("missing hive config must refuse, got ok=%v reason=%q", ok, reason)
 	}
 	s.deps.Config = cfg
@@ -158,19 +158,47 @@ func TestLocalClankerGateSeesGrantRemovalImmediately(t *testing.T) {
 	})
 	s.deps.Config.Hub.ClankerAgentRoles = []string{"reviewer"}
 	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}}
-	if ok, reason := s.localClankerGate("alice", "reviewer"); !ok {
+	if ok, reason, _ := s.localClankerGate("alice", "reviewer"); !ok {
 		t.Fatalf("granted reviewer should be admitted: %s", reason)
 	}
 
 	s.deps.Config.Hub.ClankerAgentGrants = nil
-	if ok, reason := s.localClankerGate("alice", "reviewer"); ok {
+	if ok, reason, _ := s.localClankerGate("alice", "reviewer"); ok {
 		t.Fatalf("reviewer should be refused after grant removal; reason=%q", reason)
 	}
 
 	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}}
 	s.deps.Config.Hub.ClankerAgentRoles = nil
-	if ok, reason := s.localClankerGate("alice", "reviewer"); ok {
+	if ok, reason, _ := s.localClankerGate("alice", "reviewer"); ok {
 		t.Fatalf("reviewer should be refused after role removal; reason=%q", reason)
+	}
+}
+
+// A GitHub login that equals another contributor's public ContributorID must
+// not inherit that profile's trust tier or Clanker grant. findContributor also
+// matches ContributorID, so the gate must resolve only by the login the
+// authenticated token owns.
+func TestLocalClankerGateRejectsContributorIDLoginCollision(t *testing.T) {
+	s := localClankerTestServer(t)
+	const victimID = "c-abcdef123456"
+	writeContributorProfileForTest(t, &ContributorProfile{
+		GitHubUsername: "victim",
+		ContributorID:  victimID,
+		TrustTier:      "trusted",
+	})
+	s.deps.Config.Hub.ClankerAgentRoles = []string{"reviewer"}
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "victim", Role: "reviewer"}}
+
+	if ok, reason, _ := s.localClankerGate("victim", "reviewer"); !ok {
+		t.Fatalf("the owning login should be admitted: %s", reason)
+	}
+
+	ok, reason, profile := s.localClankerGate(victimID, "reviewer")
+	if ok {
+		t.Fatalf("a login matching another contributor's id must be refused; profile=%+v", profile)
+	}
+	if !strings.Contains(reason, "no contributor profile") {
+		t.Fatalf("collision refusal reason = %q, want no contributor profile", reason)
 	}
 }
 

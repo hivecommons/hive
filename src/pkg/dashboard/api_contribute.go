@@ -729,6 +729,47 @@ func (s *Server) resolveVerifiedContributorIdentity(r *http.Request) string {
 	return validateGitHubToken(token, s.deps.Config.GitHub.OAuthAPIURL())
 }
 
+// findContributorByVerifiedLogin resolves a contributor profile ONLY by the
+// GitHub login the caller proved they own. findContributor also matches
+// ContributorID, which is a public opaque id on contribute payloads; an account
+// whose login happens to equal another contributor's id would otherwise inherit
+// that profile's trust tier and Clanker grant. The same guard is applied by
+// handleContributeContributor (contribute_person.go), and the hazard is noted
+// in github_link.go next to contributorIDLikeRE.
+func findContributorByVerifiedLogin(login string) *ContributorProfile {
+	login = strings.TrimSpace(login)
+	if login == "" {
+		return nil
+	}
+	profile := findContributor(login)
+	if profile == nil {
+		return nil
+	}
+	if !strings.EqualFold(profile.GitHubUsername, login) {
+		return nil
+	}
+	return profile
+}
+
+// auditActionClankerRoleRefused records an HTTP local-Clanker gate refusal so a
+// denial can be explained later, the same way the relay path logs and audits a
+// rejected role claim.
+const auditActionClankerRoleRefused = "clanker-role-refused"
+
+func (s *Server) recordClankerGateRefusal(username, role, reason string) {
+	if s == nil {
+		return
+	}
+	if s.logger != nil {
+		s.logger.Warn("[contribute] local Clanker role trust refused",
+			"username", username, "role", role, "reason", reason)
+	}
+	if s.audit != nil && username != "" {
+		s.AuditLog(username, auditActionClankerRoleRefused,
+			auditDetail("role", role, "reason", reason), "")
+	}
+}
+
 // localClankerGate resolves the caller's permission to run a hive agent role in
 // a local Clanker from the persisted contributor profile and the live hive
 // config on every call. It delegates to the same role admission the contributor
@@ -736,23 +777,34 @@ func (s *Server) resolveVerifiedContributorIdentity(r *http.Request) string {
 // hub.clanker_agent_roles and the identity must hold an explicit grant in
 // hub.clanker_agent_grants. An unknown profile or config fails closed. Reading
 // the profile from disk on each call is what makes a grant removed in the
-// dashboard take effect on the next resolution without a hive restart.
-func (s *Server) localClankerGate(username, role string) (bool, string) {
+// dashboard take effect on the next resolution without a hive restart. The
+// resolved profile is returned so a caller can answer without reading it again.
+func (s *Server) localClankerGate(username, role string) (bool, string, *ContributorProfile) {
 	if strings.TrimSpace(username) == "" {
-		return false, "caller identity unknown: refusing"
+		reason := "caller identity unknown: refusing"
+		s.recordClankerGateRefusal("", role, reason)
+		return false, reason, nil
 	}
 	if s == nil || s.deps == nil || s.deps.Config == nil {
-		return false, "hive configuration unavailable: trust state unknown"
+		reason := "hive configuration unavailable: trust state unknown"
+		s.recordClankerGateRefusal(username, role, reason)
+		return false, reason, nil
 	}
-	profile := findContributor(username)
+	profile := findContributorByVerifiedLogin(username)
 	if profile == nil {
-		return false, fmt.Sprintf("no contributor profile for %q: trust state unknown", username)
+		reason := fmt.Sprintf("no contributor profile for %q: trust state unknown", username)
+		s.recordClankerGateRefusal(username, role, reason)
+		return false, reason, nil
 	}
 	// A hub value is only a carrier for the server's config here; the
 	// constructor is deliberately not used, so no background goroutines or
 	// contributor ledgers are created per request.
 	h := &ContributeWSHub{server: s, logger: s.logger}
-	return h.roleClaimAllowedForRunner(&ContributorConnection{profile: profile}, role, true)
+	allowed, reason := h.roleClaimAllowedForRunner(&ContributorConnection{profile: profile}, role, true)
+	if !allowed {
+		s.recordClankerGateRefusal(username, role, reason)
+	}
+	return allowed, reason, profile
 }
 
 // handleContributeRoleTrust serves GET /api/contribute/role-trust?role=<role>: a
@@ -776,10 +828,10 @@ func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	resp["github_username"] = username
-	if profile := findContributor(username); profile != nil {
+	allowed, reason, profile := s.localClankerGate(username, role)
+	if profile != nil {
 		resp["trust_tier"] = profile.TrustTier
 	}
-	allowed, reason := s.localClankerGate(username, role)
 	resp["allowed"] = allowed
 	if !allowed {
 		resp["reason"] = reason
@@ -799,7 +851,7 @@ func (s *Server) handleContributeReviewQueue(w http.ResponseWriter, r *http.Requ
 		jsonError(w, "GitHub identity required to read the reviewer queue", http.StatusUnauthorized)
 		return
 	}
-	if allowed, reason := s.localClankerGate(username, "reviewer"); !allowed {
+	if allowed, reason, _ := s.localClankerGate(username, "reviewer"); !allowed {
 		jsonError(w, "reviewer role not permitted: "+reason, http.StatusForbidden)
 		return
 	}
