@@ -57,6 +57,9 @@ type RelayStatusV1 struct {
 	// HandBack is the relay's last `hivectl relay hand-back`, while that
 	// request stands.
 	HandBack *RelayHandBackV1 `json:"hand_back,omitempty" yaml:"hand_back,omitempty"`
+	// Batch is the relay's task cap (HIVE_MAX_NEW_TASKS, HIVE_FIX_ONLY) and
+	// how much of it is used (#24846 H21). Absent when the relay has no cap.
+	Batch *RelayBatchV1 `json:"batch,omitempty" yaml:"batch,omitempty"`
 	// UpdatedAt is when the relay last wrote its status file, when known.
 	UpdatedAt string `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
 	// Supervisor is the `hivectl relay supervise` process of a relay started
@@ -102,6 +105,18 @@ type RelayHandBackV1 struct {
 	ReleasedAt string `json:"released_at,omitempty" yaml:"released_at,omitempty"`
 }
 
+// RelayBatchV1 is a relay's task cap. MaxNewTasks is HIVE_MAX_NEW_TASKS (0
+// when only HIVE_FIX_ONLY is set); EffectiveMaxNewTasks adds the permits
+// granted since the relay started. FixOnly is true while the relay asks for no
+// new work.
+type RelayBatchV1 struct {
+	MaxNewTasks          int  `json:"max_new_tasks" yaml:"max_new_tasks"`
+	EffectiveMaxNewTasks int  `json:"effective_max_new_tasks" yaml:"effective_max_new_tasks"`
+	NewTasks             int  `json:"new_tasks" yaml:"new_tasks"`
+	Permits              int  `json:"permits" yaml:"permits"`
+	FixOnly              bool `json:"fix_only" yaml:"fix_only"`
+}
+
 // relayStatusSnapshot is the subset of relay-status.json the v1 projection
 // reads. Unlike LoadRelayStatus it is lenient: a relay newer than this hivectl
 // may add readiness values or fields, and status must still answer.
@@ -136,6 +151,15 @@ type relayStatusSnapshot struct {
 	// Control is the directive the relay honours ("drain", "pause",
 	// "hand_back"); relays older than pause do not write it.
 	Control *string `json:"control"`
+	// Batch is the relay's task cap; permit_id names the last permit it took.
+	Batch *struct {
+		MaxNewTasks          int     `json:"max_new_tasks"`
+		EffectiveMaxNewTasks int     `json:"effective_max_new_tasks"`
+		NewTasks             int     `json:"new_tasks"`
+		Permits              int     `json:"permits"`
+		PermitID             *string `json:"permit_id"`
+		FixOnly              bool    `json:"fix_only"`
+	} `json:"batch"`
 	// PauseError says why the relay could not freeze its agent.
 	PauseError *string `json:"pause_error"`
 	HandBack   *struct {
@@ -193,6 +217,10 @@ func instanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 		status.UpdatedAt = info.ModTime().UTC().Format(time.RFC3339)
 	}
 	status.Quota = snap.Quota
+	if b := snap.Batch; b != nil {
+		status.Batch = &RelayBatchV1{MaxNewTasks: b.MaxNewTasks, EffectiveMaxNewTasks: b.EffectiveMaxNewTasks,
+			NewTasks: b.NewTasks, Permits: b.Permits, FixOnly: b.FixOnly}
+	}
 	control := ""
 	if snap.Control != nil {
 		control = *snap.Control

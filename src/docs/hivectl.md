@@ -2196,6 +2196,7 @@ hivectl relay drain acme-opus               # finish the current task, then take
 hivectl relay pause acme-opus               # freeze the current task's agent; take no new work
 hivectl relay hand-back acme-opus           # give the current task back to the hive; stay connected
 hivectl relay resume acme-opus              # undo a drain, pause or hand-back
+hivectl relay permit acme-opus              # let a capped relay take one more new task
 ```
 
 `relay start` launches the relay in the background under a detached `hivectl relay supervise <name>` process and returns once the relay has written its first status, with that status ([#24866](https://github.com/hivecommons/hive/issues/24866)). The supervisor owns the launch for the whole run, as a foreground `just contribute-hive-instance` does: the launcher's staging dirs, credential re-staging and sync-back, and container cleanup all run under it, and it exits only when the launcher has. It holds `relay-supervisor.lock` for its whole run (`start` takes the lock before it spawns the supervisor and hands it over, so two concurrent starts never launch one instance twice), records itself in `relay-supervisor.json` before it starts the launcher, and writes its own and the launcher's output to `relay-launch.log`, both in the instance directory. If the supervisor exits before the first status, or `--wait` (default 10m) runs out, `start` fails and prints the end of that log. Starting a relay that is already running, or already starting, waits for it and reports `changed: false`. `--quota-reserve N` (a whole percentage from 0 to 100) overrides the saved reserve for this run only; `relay status` reports it as `quota.reserve_percent`.
@@ -2210,7 +2211,9 @@ For now the supervisor launches the relay with the launcher of a hive checkout, 
 
 `relay hand-back` writes a `hand_back` request: the relay sends `task_release` (reason `contributor_hand_back`, capability `task_release_v1`), stops its agent as a revoke does, and stays connected without taking new work until `relay resume`. The hive books no failure and can offer the issue to someone else at once. The verb returns once the hive acknowledges with `task_released`, or after 15 seconds without failing; the status's `hand_back.state` says where it stands. A hive that is not connected or does not take the frame fails the verb and the relay keeps the task (reason `hand_back_unsupported`). Handing back again before a resume succeeds with `changed: false`.
 
-With `-o json` (or `yaml`, `jsonl`), `start`, `stop`, `drain`, `pause`, `hand-back` and `resume` print one [result object](#result-object-for-commands-that-change-state) whose `data` is the status below; `status` prints the status object itself.
+With `-o json` (or `yaml`, `jsonl`), `start`, `stop`, `drain`, `pause`, `hand-back`, `resume` and `permit` print one [result object](#result-object-for-commands-that-change-state) whose `data` is the status below; `status` prints the status object itself.
+
+`relay permit` (`relay.permit`) lets a relay started with `HIVE_MAX_NEW_TASKS` or `HIVE_FIX_ONLY` take one more new task without a restart. It writes `relay-permit.json` beside the control file (a file of its own, so it never replaces a drain, pause or hand-back), and returns once the relay reports the permit in the status's `batch.permit_id` (within 15 seconds). Each permit allows one task and permits do not outlive the run. A relay with no cap, or one older than this hivectl, has nothing to permit and the verb says so. A relay that is already waiting on a `ready` it sent while capped answers that first, so the new task can take a moment to arrive.
 
 `relay status -o json` (and `yaml`) prints this object. Readers must ignore fields they do not know; fields are only ever added within a `schema` major version.
 
@@ -2236,6 +2239,7 @@ With `-o json` (or `yaml`, `jsonl`), `start`, `stop`, `drain`, `pause`, `hand-ba
 | `quota` | The reading behind quota holds: `source` (`automatic`, `file` or `unprovisioned`), `left_percent` (the tightest remaining window) and `reserve_percent` (the reserve that triggers a hold). The percentages are `null` when there is no fresh reading. Omitted by relays that predate it; advertised as `relay.status_quota`. |
 | `task` | The current task, or `null`: `id`, `repo` (`owner/repo` on GitHub, else the relay's canonical repository ID), `number` and `started_at`, each omitted when the relay did not report it; `paused_at` and `hold_deadline` while it is paused (`hold_deadline` only when the hive said its maximum hold). |
 | `hand_back` | While a `relay hand-back` request stands: `task_id`, `state` (`sent`, `released` once the hive acknowledged, `no_task`, or `unsupported`) and `released_at`. Omitted otherwise. |
+| `batch` | The relay's task cap, omitted when it has none: `max_new_tasks` (`HIVE_MAX_NEW_TASKS`, 0 with only `HIVE_FIX_ONLY`), `effective_max_new_tasks` (with permits), `new_tasks` taken, `permits` granted and `fix_only` (true while it asks for no new work). |
 
 `relay pause` and `relay hand-back` need a relay at least as new as this hivectl; an older relay ignores the request, and `pause` then fails after 15 seconds while the request stands until `relay resume`.
 

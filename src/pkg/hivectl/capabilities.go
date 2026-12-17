@@ -59,6 +59,10 @@ const (
 	// an older relay ignores the request, and the verb says so.
 	FeatureRelayPause    = "relay.pause"
 	FeatureRelayHandBack = "relay.hand_back"
+	// FeatureRelayPermit means `hivectl relay permit` lets a running relay
+	// take one more new task past HIVE_MAX_NEW_TASKS (#24846 H21), and `relay
+	// status` carries the cap as batch.
+	FeatureRelayPermit = "relay.permit"
 	// FeatureRelayLoginHold means `relay status` reports an expired login as
 	// state "held", reason "login_expired", with login "ai_tool" or "github"
 	// (#24538).
@@ -134,7 +138,7 @@ func Features() []string {
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
 		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable, FeatureRelayStart,
 		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost,
-		FeatureRelayPause, FeatureRelayHandBack,
+		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit,
 	}
 	sort.Strings(features)
 	return features

@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-17 (v6.278.0)
+
+### Added
+
+- `hivectl hives audit --json` now prints a versioned `hive.audit/v1` object, advertised as the `hives.audit_json` feature and a `hive.audit` schema version in `hivectl capabilities`, so a client such as Forager can read the audit rows without guessing at their shape ([#24846](https://github.com/hivecommons/hive/issues/24846) H16).
+
+### Fixed
+
+- The reviewer role is now authoritative after #24937: a configured non-reviewer role can no longer be made review-capable by a name, alias or keyword (so a `role: worker` agent named `reviewer` no longer receives review work while being refused the reviewer lane), the role is trimmed and lower-cased once for dispatch, the reviewer autoscaler, the token tier and dashboard validation, and the autoscaled lane stays with the agent keyed `reviewer` when a second reviewer is added.
+
 ## 2026-12-17 (v6.277.1)
 
 ### Fixed

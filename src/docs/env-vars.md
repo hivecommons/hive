@@ -979,6 +979,7 @@ The same client id and secret also serve GitHub sign-in to the hub, if that is e
 | `HIVE_FIX_ONLY` | No | off | `1`/`true`/`yes`/`on` starts the relay in fix-only mode: no new work, fix-pr rework only. It exits once the reworked PRs clear or after `HIVE_BATCH_IDLE_TIMEOUT`. |
 | `HIVE_BATCH_IDLE_TIMEOUT` | No | `60m` with `HIVE_FIX_ONLY`, otherwise none | Idle exit for a fix-only relay: `90m`, `6h`, `3600s`, `1d`, or a bare number of minutes; `0` disables. |
 | `HIVE_BATCH_POLL_INTERVAL` | No | `5m` | How often an idle fix-only relay re-reads its PRs with the contributor's `gh` login (at least `1s`). |
+| `HIVE_RELAY_PERMIT_FILE` | No | `relay-permit.json` beside the relay status file | Where the relay looks for a one-task permit written by `hivectl relay permit` ([#24846](https://github.com/hivecommons/hive/issues/24846) H21), which lets a run past `HIVE_MAX_NEW_TASKS` or `HIVE_FIX_ONLY` take one more new task. Leave it unset unless the status file was moved. |
 | `AGENT_BACKEND` | No | `claude` | Contributor/agent CLI backend selector. |
 | `AGENT_MODEL` | No | backend default, or `GOOSE_MODEL` for Goose fallback | Contributor/agent model override. |
 | `HIVE_MLX_PYTHON` | For optional MLX when `python3` is not its native environment | `python3` | Native Apple Silicon Python 3.10+ virtualenv executable containing MLX/MLX-LM; metadata-only preflight never initializes the GPU. [MLX setup](contributor-relay.md#apple-mlx-local-inference). |

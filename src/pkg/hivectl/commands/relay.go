@@ -19,7 +19,7 @@ import (
 
 // `hivectl relay` (#24535): read and control a saved relay with only the
 // installed hivectl — no hive checkout and no `just`. Status, stop, drain and
-// resume, pause and hand-back are here, and start with its detached supervisor
+// resume, pause hand-back and permit are here, along with start and its detached supervisor
 // (#24866).
 
 // Seams for tests; production reads the real instance directory.
@@ -31,6 +31,7 @@ var (
 	relayInstancePause    = hivectl.PauseRelayInstance
 	relayInstanceHandBack = hivectl.HandBackRelayInstance
 	relayInstanceStart    = hivectl.StartRelayInstance
+	relayInstancePermit   = hivectl.PermitRelayInstance
 	relayWatchInterval    = time.Second
 	// relayExecutable is the hivectl the supervisor runs as.
 	relayExecutable = os.Executable
@@ -45,7 +46,7 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
 			"through the files it keeps in its instance directory, ~/.config/hive/instances/<name>, and the " +
 			"container runtime its PID record names. No hive checkout or just is needed.\n\n" +
 			"'-o json' prints the versioned status object (schema " + hivectl.RelayStatusSchemaV1 + "); readers must " +
-			"ignore fields they do not know. stop, drain, pause, hand-back and resume print one " + resultSchema + " object with the " +
+			"ignore fields they do not know. stop, drain, pause, hand-back, resume and permit print one " + resultSchema + " object with the " +
 			"relay's status as its data. start does too, once the relay has written its first status.",
 		Example: `  hivectl relay start acme-opus --quota-reserve 25 -o json
   hivectl relay status acme-opus
@@ -64,7 +65,25 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
 	cmd.AddCommand(reportsResult(env, newRelayPauseCommand(env)))
 	cmd.AddCommand(reportsResult(env, newRelayHandBackCommand(env)))
 	cmd.AddCommand(reportsResult(env, newRelayResumeCommand(env)))
+	cmd.AddCommand(reportsResult(env, newRelayPermitCommand(env)))
 	return cmd
+}
+
+func newRelayPermitCommand(env *commandEnv) *cobra.Command {
+	return &cobra.Command{
+		Use:   "permit <name>",
+		Short: "Let a running relay take one more new task past its cap",
+		Long: "A relay started with HIVE_MAX_NEW_TASKS stops asking for work after that many new tasks, and " +
+			"HIVE_FIX_ONLY starts it in that state; 'hivectl relay status' shows the cap as batch. Permit lets the " +
+			"running relay take one more new task without a restart: it asks for work again, and returns once the " +
+			"relay has taken the permit (within 15 seconds). Each permit allows one task, and permits do not carry " +
+			"over a restart. A relay with no cap has nothing to permit, and permit says so. A drain, pause or " +
+			"hand-back in force still holds the relay.",
+		Args: argsExact(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return env.runRelayControl(cmd, args[0], "permit", relayInstancePermit)
+		},
+	}
 }
 
 func newRelayStatusCommand(env *commandEnv) *cobra.Command {
