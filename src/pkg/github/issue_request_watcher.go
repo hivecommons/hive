@@ -40,6 +40,11 @@ import (
 // as a bead).
 const IssueRequestDir = "/var/run/hive-metrics/issue-requests"
 
+// claimRollbackTimeout bounds the ownership-label rollback after a failed
+// claim stage write. It runs on a context detached from the claim's own,
+// which may already have expired (hivecommons/hive#24534).
+const claimRollbackTimeout = 15 * time.Second
+
 // issueRequestDirForTest lets tests point the watcher at a temp dir.
 var issueRequestDirForTest string
 
@@ -1658,7 +1663,13 @@ func (c *Client) claimIssueForAgent(ctx context.Context, repo string, number int
 		// write that failed must not leave the issue wearing a claim's label
 		// at stage/010-actionable (hivecommons/hive#24247). The ledger claim
 		// recorded above still stands, and Activity Detail renders it.
-		if rerr := c.RemoveLabelsFresh(ctx, repo, number, ownership); rerr != nil { // writeback:solicited rollback of the ownership label this claim just wrote
+		// The rollback gets a budget of its own (hivecommons/hive#24534): a
+		// stage write that failed by timing out leaves ctx expired, and the
+		// rollback would then fail every time without reaching GitHub.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), claimRollbackTimeout)
+		rerr := c.RemoveLabelsFresh(rctx, repo, number, ownership) // writeback:solicited rollback of the ownership label this claim just wrote
+		cancel()
+		if rerr != nil {
 			c.logger.Warn("issue-request watcher: claim label rollback after stage write failure failed",
 				slog.String("repo", repo), slog.Int("number", number), slog.String("agent", agent), slog.String("error", rerr.Error()))
 		}

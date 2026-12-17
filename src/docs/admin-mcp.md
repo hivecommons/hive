@@ -1980,7 +1980,8 @@ turn [API budget pacing](operator-reference/runtime-and-quota.md#api-budget-paci
 on or off, or to turn
 [`issues.write_for_floor_tier`](agent-configuration.md#writing-issues-for-the-weakest-model-contributors-use-issueswrite_for_floor_tier)
 on or off, or to turn `project.plain_text_agent_footer` (agent footers
-without the emoji) on or off.
+without the emoji) on or off, or to set or clear `project.description`, the
+hive's one-line summary on a hub's listing.
 
 - **Pass only what changes.** The fields are `eval_interval_s` (10 to 86400),
   `api_budget_pacing` (`true` or `false`), `eval_interval_max_s`,
@@ -1989,7 +1990,9 @@ without the emoji) on or off.
   `optional_sweep_every_n_cycles`, `provider_budget_probe_interval_s` (for
   these seven, `0` restores the default), `explain_mode` (`off`, `brief`,
   `full`, or empty to clear it), `attribution_trailer`,
-  `write_for_floor_tier` and `plain_text_agent_footer` (`true` or `false`;
+  `description` (plain text, one line, at most 200 characters, no markup or
+  links; empty clears it), `write_for_floor_tier` and
+  `plain_text_agent_footer` (`true` or `false`;
   `settings_read` section `general_advanced` shows their current values, and
   section `project` also reports `plain_text_agent_footer`). An unknown field is refused,
   and the refusal lists the fields that are accepted.

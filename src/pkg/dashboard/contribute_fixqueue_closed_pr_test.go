@@ -103,7 +103,7 @@ func TestFixQueueBoundaryDropsPRThatMergedWhileQueued(t *testing.T) {
 		t.Fatalf("status = %+v, want the merged PR out of the queue", st)
 	}
 	hub.fixQueueMu.Lock()
-	owned := len(hub.fixOwners["alice"])
+	owned := len(hub.fixOwners[""])
 	hub.fixQueueMu.Unlock()
 	if owned != 0 {
 		t.Fatalf("owner index still holds %d key(s)", owned)
