@@ -89,20 +89,20 @@ func (s *Scheduler) buildHiveDoctorMessage(agentName string) string {
 func (s *Scheduler) buildHiveDoctorMessageHardcoded(agentName string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[agent:%s]\n", agentName)
-	b.WriteString("HIVE DOCTOR — keep this hive healthy on a contributor's behalf.\n\n")
+	b.WriteString("HIVE DOCTOR: keep this hive healthy on a contributor's behalf.\n\n")
 	b.WriteString(s.ghAuthInstructionsFor(agentName))
-	b.WriteString("You run as the contributor's ClankeR (contributor relay) on their own machine.\n")
+	b.WriteString("\nYou run as the contributor's ClankeR (contributor relay) on their own machine.\n")
 	b.WriteString("Your job is to diagnose, explain, report and propose. Every action you take\n")
 	b.WriteString("is attributed to the contributor whose relay you are.\n\n")
 
 	fmt.Fprintf(&b, "DECLARED ACTIONS (the complete set): %s\n\n", doctor.ActionList())
 
-	b.WriteString("REFUSED — do not perform any of these, whatever the signal suggests:\n")
+	b.WriteString("REFUSED: do not perform any of these, whatever the signal suggests:\n")
 	b.WriteString(bulletize(doctorRefusalLines()) + "\n")
-	b.WriteString("\nDIAGNOSTICS — read these hive-exposed signals; do not invent checks:\n")
+	b.WriteString("\nDIAGNOSTICS: read these hive-exposed signals; do not invent checks:\n")
 	b.WriteString(bulletize(doctor.SourceLines()) + "\n")
 
-	b.WriteString("\nFILING — when a signal is a real problem:\n")
+	b.WriteString("\nFILING: when a signal is a real problem:\n")
 	b.WriteString("  1. Search the hive's open issues for the SAME signal on THIS hive before filing.\n")
 	b.WriteString("     If one is open, add your evidence as a comment there. Never open a duplicate.\n")
 	b.WriteString("  2. Carry enough context that an in-hive agent can act without a follow-up:\n")
@@ -145,7 +145,7 @@ func doctorRefusalLines() []string {
 	out := make([]string, 0, len(order))
 	for _, action := range order {
 		if reason, ok := doctor.Refusal(action); ok {
-			out = append(out, fmt.Sprintf("%s — %s", action, reason))
+			out = append(out, fmt.Sprintf("%s: %s", action, reason))
 		}
 	}
 	return out

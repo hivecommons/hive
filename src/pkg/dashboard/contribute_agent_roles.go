@@ -6,8 +6,8 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/hivecommons/hive/crux/agentsmd"
-	"github.com/hivecommons/hive/pkg/doctor"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -20,7 +20,7 @@ var roleClaimMinTier = map[string]string{
 	"architect":     "trusted",
 	// The doctor reads a hive's internals and files issues against it, so it
 	// starts no lower than the other privileged publish-capable roles.
-	doctor.Role: "trusted",
+	scheduler.RoleHiveDoctor: "trusted",
 }
 
 var roleClaimNeedsGrant = map[string]bool{
@@ -30,7 +30,7 @@ var roleClaimNeedsGrant = map[string]bool{
 	// Default deny: an operator grants hive-doctor per contributor, and the
 	// grant names the role. The hive must also allow-list it in
 	// hub.contribute_delegatable_roles (it is not in the default list).
-	doctor.Role: true,
+	scheduler.RoleHiveDoctor: true,
 }
 
 var trustTierRank = map[string]int{
@@ -112,7 +112,7 @@ func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, ro
 	// entry in agents. It is checked before the no-config fallback so an
 	// unconfigured hive refuses it instead of treating it as a display label
 	// (hivecommons/hive#24939).
-	if role == doctor.Role {
+	if role == scheduler.RoleHiveDoctor {
 		return h.hiveDoctorClaimAllowed(c, role, clankerAgent)
 	}
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {

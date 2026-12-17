@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/config"
-	"github.com/hivecommons/hive/pkg/doctor"
+	"github.com/hivecommons/hive/pkg/scheduler"
 )
 
 // The doctor role must be accepted wherever agent roles are validated, and the
@@ -14,10 +14,10 @@ import (
 // (hivecommons/hive#24939).
 
 func TestAgentRoleValidationAcceptsHiveDoctor(t *testing.T) {
-	if !knownRoles[doctor.Role] {
-		t.Fatalf("knownRoles is missing %q; the dashboard would refuse the role", doctor.Role)
+	if !knownRoles[scheduler.RoleHiveDoctor] {
+		t.Fatalf("knownRoles is missing %q; the dashboard would refuse the role", scheduler.RoleHiveDoctor)
 	}
-	if err := validateAgentGeneralInput(map[string]interface{}{"role": doctor.Role}); err != nil {
+	if err := validateAgentGeneralInput(map[string]interface{}{"role": scheduler.RoleHiveDoctor}); err != nil {
 		t.Errorf("validateAgentGeneralInput(role=hive-doctor) = %v, want nil", err)
 	}
 }
@@ -29,7 +29,7 @@ func TestHiveDoctorClaimRequiresAllowListAndGrant(t *testing.T) {
 	conn := &ContributorConnection{profile: &ContributorProfile{TrustTier: "trusted"}}
 
 	// Not allow-listed: refused before the grant is even considered.
-	ok, reason := hub.roleClaimAllowed(conn, doctor.Role)
+	ok, reason := hub.roleClaimAllowed(conn, scheduler.RoleHiveDoctor)
 	if ok {
 		t.Fatal("hive-doctor must be refused when the hive does not allow-list it")
 	}
@@ -37,8 +37,8 @@ func TestHiveDoctorClaimRequiresAllowListAndGrant(t *testing.T) {
 		t.Errorf("refusal = %q, want it to name contributor delegation", reason)
 	}
 
-	cfg.Hub.ContributeDelegatableRoles = []string{doctor.Role}
-	ok, reason = hub.roleClaimAllowed(conn, doctor.Role)
+	cfg.Hub.ContributeDelegatableRoles = []string{scheduler.RoleHiveDoctor}
+	ok, reason = hub.roleClaimAllowed(conn, scheduler.RoleHiveDoctor)
 	if ok {
 		t.Fatal("hive-doctor must be refused without a per-contributor grant")
 	}
@@ -46,8 +46,8 @@ func TestHiveDoctorClaimRequiresAllowListAndGrant(t *testing.T) {
 		t.Errorf("refusal = %q, want it to name the missing grant", reason)
 	}
 
-	conn.profile.AgentRoleGrants = []string{doctor.Role}
-	if ok, reason := hub.roleClaimAllowed(conn, doctor.Role); !ok {
+	conn.profile.AgentRoleGrants = []string{scheduler.RoleHiveDoctor}
+	if ok, reason := hub.roleClaimAllowed(conn, scheduler.RoleHiveDoctor); !ok {
 		t.Fatalf("granted hive-doctor was refused: %s", reason)
 	}
 
@@ -61,7 +61,7 @@ func TestHiveDoctorClaimRequiresAllowListAndGrant(t *testing.T) {
 func TestHiveDoctorClaimDefaultsDenyWithoutConfig(t *testing.T) {
 	hub := NewContributeWSHub(slog.Default(), &Server{})
 	conn := &ContributorConnection{profile: &ContributorProfile{TrustTier: "trusted"}}
-	if ok, _ := hub.roleClaimAllowed(conn, doctor.Role); ok {
+	if ok, _ := hub.roleClaimAllowed(conn, scheduler.RoleHiveDoctor); ok {
 		t.Fatal("hive-doctor must default-deny when the hive has no configuration")
 	}
 }

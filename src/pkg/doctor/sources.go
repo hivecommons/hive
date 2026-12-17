@@ -64,7 +64,7 @@ var Sources = []Source{
 func SourceLines() []string {
 	out := make([]string, 0, len(Sources))
 	for _, source := range Sources {
-		out = append(out, source.Signal+" — "+source.What+" ("+source.Where+")")
+		out = append(out, source.Signal+": "+source.What+" ("+source.Where+")")
 	}
 	return out
 }
