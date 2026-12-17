@@ -207,6 +207,33 @@ type ReviewQueueEntry struct {
 	// tracking-issue, file-overlap).
 	FixesMain    bool   `json:"fixes_main,omitempty"`
 	FixesMainVia string `json:"fixes_main_via,omitempty"`
+	// ReviewTiming (hivecommons/hive#24919): when review of this head was
+	// requested, each perspective's run on it, and the intervals provider
+	// headroom withheld a spare review. All optional — zero or empty when
+	// the swarm has nothing recorded for the head, and a reader falls back
+	// to its own estimates then.
+	ReviewRequestedAt  time.Time                     `json:"review_requested_at,omitzero"`
+	Perspectives       []ReviewQueuePerspective      `json:"perspectives,omitempty"`
+	ThrottledIntervals []ReviewQueueThrottleInterval `json:"throttled_intervals,omitempty"`
+}
+
+// ReviewQueuePerspective is one perspective's run on a PR head
+// (hivecommons/hive#24919): started when the planner dispatched it, done
+// when its report settled. DoneAt is zero while it is still in flight.
+type ReviewQueuePerspective struct {
+	Name      string    `json:"name"`
+	StartedAt time.Time `json:"started_at"`
+	DoneAt    time.Time `json:"done_at,omitzero"`
+}
+
+// ReviewQueueThrottleInterval is one stretch in which the planner withheld
+// a spare review of the head for provider headroom
+// (hivecommons/hive#24919). End is zero while the hold still stands.
+// Reason names the provider guard (provider-headroom or provider-budget).
+type ReviewQueueThrottleInterval struct {
+	Start  time.Time `json:"start"`
+	End    time.Time `json:"end,omitzero"`
+	Reason string    `json:"reason,omitempty"`
 }
 
 // ReviewQueueStage is ReviewQueueEntry.Stage.
@@ -528,7 +555,103 @@ func buildReviewQueueEntry(pr PullRequest, full, key string, opts ReviewQueueOpt
 	if pr.MergeableState == reviewQueueMergeableStateDirty {
 		e.Reasons = append(e.Reasons, "has merge conflicts")
 	}
+	reviewQueueTiming(&e, pr, full, agg, opts)
 	return e
+}
+
+// reviewQueueTiming fills the review-lane timing fields from the dispatch
+// state and the verdict artifact (hivecommons/hive#24919):
+//
+//   - ReviewRequestedAt is the earliest review dispatch recorded for the
+//     head — when the head became review-eligible and review was asked for.
+//     Zero when nothing was ever dispatched for it.
+//   - Perspectives lists each perspective the head was asked for, started
+//     when dispatched and done when its report settled (zero while in
+//     flight). A perspective re-dispatched on the same head spans from its
+//     first dispatch to its last settlement. Dispatch rows older than
+//     RecentDispatchTTL are gone, so the artifact's report receipts — which
+//     live as long as the head's verdict — fill what they still know.
+//   - ThrottledIntervals are the stretches provider headroom withheld a
+//     spare review of the head, the open one's end left zero while the hold
+//     stands.
+//
+// Everything is keyed by head, so a PR whose head is unknown gets nothing
+// and a reader keeps its own fallback. agg is the head's verdict aggregate
+// as buildReviewQueueEntry already read it (zero when there is none).
+func reviewQueueTiming(e *ReviewQueueEntry, pr PullRequest, full string, agg review.Aggregate, opts ReviewQueueOptions) {
+	if strings.TrimSpace(pr.HeadSHA) == "" {
+		return
+	}
+	started := map[review.Perspective]time.Time{}
+	done := map[review.Perspective]time.Time{}
+	note := func(p review.Perspective, dispatched, settled time.Time) {
+		if dispatched.IsZero() {
+			return
+		}
+		if cur, ok := started[p]; !ok || dispatched.Before(cur) {
+			started[p] = dispatched
+		}
+		if settled.IsZero() {
+			return
+		}
+		if cur, ok := done[p]; !ok || settled.After(cur) {
+			done[p] = settled
+		}
+	}
+	for _, repo := range reviewQueueRepoAliases(full, pr.Repo) {
+		for _, p := range opts.Dispatch.Pending {
+			if p.Number == pr.Number && review.SameHeadSHA(p.HeadSHA, pr.HeadSHA) && strings.EqualFold(strings.TrimSpace(p.Repo), repo) {
+				note(p.Perspective, p.Dispatched, time.Time{})
+			}
+		}
+		for _, r := range opts.Dispatch.Recent {
+			if r.Number == pr.Number && review.SameHeadSHA(r.HeadSHA, pr.HeadSHA) && strings.EqualFold(strings.TrimSpace(r.Repo), repo) {
+				note(r.Perspective, r.Dispatched, r.Confirmed)
+			}
+		}
+	}
+	for _, rc := range agg.ReportReceipts {
+		note(rc.Perspective, rc.DispatchedAt, rc.ReceivedAt)
+	}
+	if len(started) > 0 {
+		names := make([]string, 0, len(started))
+		for p := range started {
+			names = append(names, string(p))
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			p := review.Perspective(name)
+			e.Perspectives = append(e.Perspectives, ReviewQueuePerspective{Name: name, StartedAt: started[p], DoneAt: done[p]})
+			if e.ReviewRequestedAt.IsZero() || started[p].Before(e.ReviewRequestedAt) {
+				e.ReviewRequestedAt = started[p]
+			}
+		}
+	}
+	record, ok := opts.Dispatch.ThrottleIntervalsFor(full, pr.Number, pr.HeadSHA)
+	if !ok && full != pr.Repo {
+		record, ok = opts.Dispatch.ThrottleIntervalsFor(pr.Repo, pr.Number, pr.HeadSHA)
+	}
+	if !ok {
+		return
+	}
+	for _, iv := range record.Intervals {
+		e.ThrottledIntervals = append(e.ThrottledIntervals, ReviewQueueThrottleInterval{Start: iv.Start, End: iv.End, Reason: iv.Reason})
+	}
+	if !record.StartedAt.IsZero() {
+		e.ThrottledIntervals = append(e.ThrottledIntervals, ReviewQueueThrottleInterval{Start: record.StartedAt, Reason: record.Reason})
+	}
+}
+
+// reviewQueueRepoAliases lists the repo names a state or artifact row for
+// this PR may be keyed under: the org-qualified name, then the bare name
+// when it differs (governor.repos may be bare while rows are recorded under
+// GitHub's full name, and the other way round for the artifact's fallback).
+func reviewQueueRepoAliases(full, repo string) []string {
+	aliases := []string{full}
+	if repo != full && strings.TrimSpace(repo) != "" {
+		aliases = append(aliases, repo)
+	}
+	return aliases
 }
 
 func reviewClassReason(tier string, class ReviewClass, source string) string {

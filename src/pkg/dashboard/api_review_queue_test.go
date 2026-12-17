@@ -148,6 +148,61 @@ func TestHandleReviewQueue_UnreadableVerdictsIs500(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#24919: the queue entry carries the review-lane timing
+// read from the dispatch state on disk — when review of the head was
+// requested, each perspective's run, and the intervals provider headroom
+// withheld it — so an external reader measures reviewer time per head from
+// the API instead of estimating it from comment timestamps.
+func TestHandleReviewQueue_ExposesReviewTiming(t *testing.T) {
+	orig := review.ReviewDispatchStatePath
+	review.ReviewDispatchStatePath = filepath.Join(t.TempDir(), review.ReviewDispatchStateFile)
+	t.Cleanup(func() { review.ReviewDispatchStatePath = orig })
+	dispatched := time.Now().Add(-30 * time.Minute)
+	settled := time.Now().Add(-10 * time.Minute)
+	if err := review.WriteDispatchState("", review.DispatchState{
+		Pending: []review.PendingReview{
+			{Repo: "myorg/repo1", Number: 2, HeadSHA: "h2", Perspective: review.PerspectiveCorrectness, Agent: "r1", Dispatched: dispatched},
+		},
+		Recent: []review.RecentReview{
+			{Repo: "myorg/repo1", Number: 2, HeadSHA: "h2", Perspective: review.PerspectiveSecurity, Agent: "r1", Dispatched: dispatched, Confirmed: settled},
+		},
+		Throttles: []review.ReviewThrottleRecord{{
+			Repo: "myorg/repo1", Number: 2, HeadSHA: "h2", Reason: "provider-headroom",
+			Intervals: []review.ReviewThrottleInterval{{Start: dispatched, End: settled, Reason: "provider-budget"}},
+			StartedAt: time.Now().Add(-5 * time.Minute),
+		}},
+	}); err != nil {
+		t.Fatalf("WriteDispatchState: %v", err)
+	}
+	s := reviewQueueTestServer(t, filepath.Join(t.TempDir(), "missing.json"))
+	resp := decodeReviewQueue(t, doOwnerGet(s, "/api/review/queue"))
+	var entry ghpkg.ReviewQueueEntry
+	found := false
+	for _, e := range resp.Items {
+		if e.Number == 2 {
+			entry, found = e.ReviewQueueEntry, true
+		}
+	}
+	if !found {
+		t.Fatalf("contributor fix missing from the queue: %+v", resp.Items)
+	}
+	if !entry.ReviewRequestedAt.Equal(dispatched) {
+		t.Fatalf("review_requested_at = %v, want %v", entry.ReviewRequestedAt, dispatched)
+	}
+	if len(entry.Perspectives) != 2 {
+		t.Fatalf("perspectives = %+v, want the settled security run and the in-flight correctness one", entry.Perspectives)
+	}
+	if entry.Perspectives[0].Name != string(review.PerspectiveCorrectness) || !entry.Perspectives[0].DoneAt.IsZero() {
+		t.Fatalf("in-flight perspective = %+v, want correctness with no done_at", entry.Perspectives[0])
+	}
+	if entry.Perspectives[1].Name != string(review.PerspectiveSecurity) || !entry.Perspectives[1].DoneAt.Equal(settled) {
+		t.Fatalf("settled perspective = %+v, want security done at %v", entry.Perspectives[1], settled)
+	}
+	if len(entry.ThrottledIntervals) != 2 || !entry.ThrottledIntervals[0].End.Equal(settled) || !entry.ThrottledIntervals[1].End.IsZero() {
+		t.Fatalf("throttled_intervals = %+v, want one closed interval and the open hold", entry.ThrottledIntervals)
+	}
+}
+
 func TestHandleReviewQueue_NoSnapshotIsEmpty(t *testing.T) {
 	orig := review.ReviewVerdictsPath
 	review.ReviewVerdictsPath = filepath.Join(t.TempDir(), "missing.json")

@@ -424,6 +424,14 @@ type DispatchState struct {
 	// rest of the list; the record is dropped once it is dispatched or
 	// settled.
 	Waits []ReviewWaitRecord `json:"review_waits,omitempty"`
+	// Throttles records, per head, the intervals in which the planner
+	// withheld a spare review for provider headroom (the autoscale provider
+	// guard on pending-CI heads, hivecommons/hive#24919): the closed
+	// intervals plus the open one's start while the hold stands. Unlike
+	// Waits the closed intervals are kept, so the review queue can report
+	// when review was withheld, not only that it is now; pruneState drops
+	// the record once the head is no longer open.
+	Throttles []ReviewThrottleRecord `json:"review_throttles,omitempty"`
 	// CheckRecovered records, per head of another bot's PR, the required
 	// checks that were red when its changes_requested verdict arrived,
 	// and when the one re-review their recovery earns was asked
@@ -455,6 +463,132 @@ type ReviewWaitRecord struct {
 // enough that a head is not left half-reviewed for an hour while fresher PRs
 // keep taking the free reviewers (hivecommons/hive#15229).
 const ReviewWaitStarvationCycles = 3
+
+// reviewThrottleMaxIntervals bounds how many closed throttle intervals one
+// head keeps. The record exists so a reader can compute the share of a head's
+// review time that provider headroom withheld (hivecommons/hive#24919); a
+// head that oscillates in and out of the hold for its whole life would
+// otherwise grow the durable state without bound. Oldest intervals drop
+// first.
+const reviewThrottleMaxIntervals = 64
+
+// ReviewThrottleInterval is one stretch in which the planner withheld a
+// spare review of a PR head for provider headroom (the autoscale provider
+// guard on pending-CI heads, hivecommons/hive#24919): a closed {start, end}
+// pair. Reason names the guard (autoscale.GuardProviderHeadroom or
+// autoscale.GuardProviderBudget).
+type ReviewThrottleInterval struct {
+	Start  time.Time `json:"start"`
+	End    time.Time `json:"end"`
+	Reason string    `json:"reason,omitempty"`
+}
+
+// ReviewThrottleRecord is the durable per-head record of review withheld for
+// provider headroom: the closed intervals, and the still-open one's start.
+// Unlike a wait record the history is kept, because the question a reader
+// asks is "how much of this head's time in review was throttled", which one
+// live interval cannot answer.
+type ReviewThrottleRecord struct {
+	Repo    string `json:"repo"`
+	Number  int    `json:"number"`
+	HeadSHA string `json:"head_sha,omitempty"`
+	// Intervals are the closed intervals, earliest first.
+	Intervals []ReviewThrottleInterval `json:"intervals,omitempty"`
+	// StartedAt is when the current, still-open interval began; zero when
+	// the head is not being throttled now.
+	StartedAt time.Time `json:"started_at,omitzero"`
+	// LastAt is when the hold was last seen standing; it is the end the
+	// open interval takes when it closes.
+	LastAt time.Time `json:"last_at,omitempty"`
+	// Reason is the provider guard the open interval is held by.
+	Reason string `json:"reason,omitempty"`
+}
+
+// providerHeadroomHold reports whether a spare-CI hold reason is the provider
+// guard — the throttle this record exists for. review.spare_ci_pending
+// (SpareCIPendingSettingHold) is an owner policy choice, not provider
+// headroom, so it is not recorded as throttling.
+func providerHeadroomHold(reason string) bool {
+	return reason == autoscale.GuardProviderHeadroom || reason == autoscale.GuardProviderBudget
+}
+
+// reconcileThrottles folds this cycle's provider-headroom holds into the
+// durable throttle records: a head held again extends its open interval (or
+// opens one), a head no longer held closes the interval it had open. Only
+// the provider guard reasons record (providerHeadroomHold); the
+// review.spare_ci_pending setting hold is deliberate policy, not throttling.
+// A record with neither an open interval nor a closed one is dropped, and a
+// head's closed intervals are capped at reviewThrottleMaxIntervals, oldest
+// first. Like reconcileWaits it runs inside PlanDispatch, so the state it
+// returns is what the caller persists.
+func reconcileThrottles(records []ReviewThrottleRecord, held []ReviewWait, org string, now time.Time) []ReviewThrottleRecord {
+	stillHeld := make(map[string]ReviewWait, len(held))
+	for _, w := range held {
+		if !providerHeadroomHold(w.Reason) {
+			continue
+		}
+		stillHeld[reviewKey(fullRepoName(w.Repo, org), w.Number, w.HeadSHA, "")] = w
+	}
+	out := make([]ReviewThrottleRecord, 0, len(records))
+	for _, r := range records {
+		key := reviewKey(fullRepoName(r.Repo, org), r.Number, r.HeadSHA, "")
+		w, holding := stillHeld[key]
+		if !holding {
+			if !r.StartedAt.IsZero() {
+				// The hold ended: close the interval at the last cycle it
+				// was seen standing.
+				r.Intervals = appendThrottleInterval(r.Intervals, ReviewThrottleInterval{Start: r.StartedAt, End: r.LastAt, Reason: r.Reason})
+				r.StartedAt = time.Time{}
+				r.Reason = ""
+			}
+			if len(r.Intervals) == 0 {
+				continue
+			}
+			out = append(out, r)
+			continue
+		}
+		if r.StartedAt.IsZero() {
+			r.StartedAt = now
+		}
+		r.LastAt = now
+		r.Reason = w.Reason
+		out = append(out, r)
+		delete(stillHeld, key)
+	}
+	for _, w := range held {
+		key := reviewKey(fullRepoName(w.Repo, org), w.Number, w.HeadSHA, "")
+		if _, seen := stillHeld[key]; !seen {
+			continue
+		}
+		out = append(out, ReviewThrottleRecord{Repo: fullRepoName(w.Repo, org), Number: w.Number, HeadSHA: w.HeadSHA, StartedAt: now, LastAt: now, Reason: w.Reason})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// appendThrottleInterval appends one closed interval, keeping the per-head
+// cap: past reviewThrottleMaxIntervals the oldest drop first.
+func appendThrottleInterval(intervals []ReviewThrottleInterval, add ReviewThrottleInterval) []ReviewThrottleInterval {
+	intervals = append(intervals, add)
+	if len(intervals) > reviewThrottleMaxIntervals {
+		intervals = intervals[len(intervals)-reviewThrottleMaxIntervals:]
+	}
+	return intervals
+}
+
+// ThrottleIntervalsFor returns the head's provider-headroom throttle record —
+// the closed intervals and the open one's start — if the planner ever
+// withheld a spare review of it for provider headroom.
+func (s DispatchState) ThrottleIntervalsFor(repo string, number int, headSHA string) (ReviewThrottleRecord, bool) {
+	for _, r := range s.Throttles {
+		if samePRHead(r.Repo, r.Number, r.HeadSHA, repo, number, headSHA) {
+			return r, true
+		}
+	}
+	return ReviewThrottleRecord{}, false
+}
 
 // RevisitStarvation is the per-head counter behind RevisitStarvationCycles.
 type RevisitStarvation struct {
@@ -1340,6 +1474,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 		}
 	}
 	plan.State.Waits = reconcileWaits(plan.State.Waits, plan.Waiting, opts.ProjectOrg, now)
+	plan.State.Throttles = reconcileThrottles(plan.State.Throttles, plan.SpareCIPendingHeld, opts.ProjectOrg, now)
 	plan.markCheckRecoveredAsked(recoveredDue, now)
 	return plan
 }
@@ -2923,6 +3058,13 @@ func pruneState(state DispatchState, prs []PullRequest, org string) DispatchStat
 		}
 	}
 	state.Waits = waits
+	var throttles []ReviewThrottleRecord
+	for _, r := range state.Throttles {
+		if openHeads[reviewKey(r.Repo, r.Number, r.HeadSHA, "")] {
+			throttles = append(throttles, r)
+		}
+	}
+	state.Throttles = throttles
 	var recovered []CheckRecoveredRevisit
 	for _, r := range state.CheckRecovered {
 		if openHeads[reviewKey(r.Repo, r.Number, r.HeadSHA, "")] {
