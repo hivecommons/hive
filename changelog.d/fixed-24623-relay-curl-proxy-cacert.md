@@ -1,0 +1,1 @@
+- Plain `curl` in a sandbox Job enrolled in the GitHub read relay no longer exits 60 (self-signed certificate) without `--proxy-cacert`: hive now writes a `.curlrc` with `proxy-cacert` for the relay bundle and sets `CURL_HOME` to its directory ([#24623](https://github.com/hivecommons/hive/issues/24623)).
