@@ -398,12 +398,16 @@ const owned = [
   { kind: 'pr', repo: 'a/b', number: 42, stage: 80, modifiers: ['hold'], ownership: { waiting_elsewhere: true } },
   { kind: 'pr', repo: 'a/b', number: 43, stage: 80, modifiers: ['hold'], ownership: { your_turn: true } },
   { kind: 'issue', repo: 'a/b', number: 44, stage: 40, ownership: { waiting_elsewhere: true } },
+  // A hold pill on a row whose decision is neither your_turn nor
+  // waiting_elsewhere: still on hold — the pill must not drop the row out
+  // of both chips.
+  { kind: 'pr', repo: 'a/b', number: 45, stage: 80, modifiers: ['hold'], ownership: { your_turn: false } },
 ];
 fac = stageTrackerLabelFacets(owned, F());
 const humanRows = nums(stageTrackerVisible(owned, F({ needsHuman: true }), ctx));
 const heldRows = nums(stageTrackerVisible(owned, F({ onHold: true }), ctx));
 assert.deepStrictEqual(humanRows, [40, 43]);
-assert.deepStrictEqual(heldRows, [42]);
+assert.deepStrictEqual(heldRows, [42, 45]);
 assert.strictEqual(fac.needsHuman.count, humanRows.length);
 assert.strictEqual(fac.onHold.count, heldRows.length);
 `

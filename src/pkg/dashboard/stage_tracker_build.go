@@ -812,11 +812,12 @@ var stageTrackerNeedsHumanAuthorStages = []int{stagelabels.NeedsAuthor.Number(),
 // needs-rebase and draft are the hive's or nobody's to move.
 var stageTrackerNeedsHumanMods = []string{modNeedsHuman, modNeedsDecision, modUnauthorized}
 
-// stageTrackerNeedsHuman is the ONE definition of "Needs human" behind the
-// payload's per-item flag, its count and the SPA's chip + filter
-// (dashboard stageTrackerItemNeedsHuman mirrors it): a human decision or
-// action is the only thing that advances the item. A hold wins: a held
-// item is paused, not waiting on a person (hivecommons/hive#15008).
+// stageTrackerNeedsHuman is the stage/modifier fallback for "Needs human" —
+// the payload's per-item flag and count read it only for rows without an
+// ownership decision (stageTrackerHumanCounts), as does the SPA's mirror
+// (dashboard stageTrackerItemNeedsHuman): a human decision or action is the
+// only thing that advances the item. A hold wins: a held item is paused, not
+// waiting on a person (hivecommons/hive#15008).
 func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	// An advisory waits on nobody: reading and closing it is a courtesy,
 	// not a decision the pipeline is parked on (hivecommons/hive#15381).
@@ -842,20 +843,33 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	return slices.Contains(stageTrackerNeedsHumanAuthorStages, it.Stage) && humanOwner && !stageTrackerPushPending(it)
 }
 
-// stageTrackerOnHold mirrors the dashboard's stageTrackerItemOnHold: the
-// row wears the hold pill.
+// stageTrackerOnHold is the hold-pill fallback, read for rows without an
+// ownership decision (stageTrackerHumanCounts); it mirrors the dashboard's
+// stageTrackerItemOnHold fallback: the row wears the hold pill.
 func stageTrackerOnHold(it StageTrackerItem) bool {
 	return slices.Contains(it.Modifiers, modHold)
 }
 
 // stageTrackerHumanCounts sets every item's NeedsHuman / OnHold / WaitingOnPR
-// flag and returns the three totals for the payload header.
+// flag and returns the three totals for the payload header. When a row carries
+// the ownership decision (stageTrackerSetFinisher), that decision alone
+// decides NeedsHuman / OnHold — the same field the SPA's chip and filter read
+// (dashboard stageTrackerItemNeedsHuman / stageTrackerItemOnHold) — so the
+// per-item flags, the payload totals and the chips cannot disagree. A held
+// row that is not the operator's turn counts as on hold whether or not it is
+// waiting on someone else: no row wearing the hold pill drops out of both
+// chips. Rows without a decision keep the stage/modifier predicates below.
 func stageTrackerHumanCounts(items []StageTrackerItem) (needsHuman, onHold, waitingOnPR int) {
 	for i := range items {
 		items[i].NeedsHumanWhy = stageTrackerNeedsHumanWhyFor(items[i])
 		items[i].WaitingOnPR = stageTrackerIssueWaitingOnCoveringPR(items[i])
-		items[i].NeedsHuman = stageTrackerNeedsHuman(items[i]) || items[i].NeedsHumanWhy != nil
-		items[i].OnHold = stageTrackerOnHold(items[i])
+		if items[i].Ownership != nil {
+			items[i].NeedsHuman = items[i].Ownership.YourTurn
+			items[i].OnHold = slices.Contains(items[i].Modifiers, modHold) && !items[i].Ownership.YourTurn
+		} else {
+			items[i].NeedsHuman = stageTrackerNeedsHuman(items[i]) || items[i].NeedsHumanWhy != nil
+			items[i].OnHold = stageTrackerOnHold(items[i])
+		}
 		if items[i].NeedsHuman {
 			needsHuman++
 		}

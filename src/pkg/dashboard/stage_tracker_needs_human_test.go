@@ -59,3 +59,35 @@ func TestStageTrackerNeedsHuman(t *testing.T) {
 		}
 	}
 }
+
+// A row carrying an ownership decision reads it alone for NeedsHuman /
+// OnHold — the same decision the SPA's chip and filter use — so the payload's
+// flags and totals cannot disagree with the chips. A held row that is not the
+// operator's turn counts as on hold whether or not it waits on someone else:
+// no row wearing the hold pill drops out of both chips.
+func TestStageTrackerHumanCountsOwnership(t *testing.T) {
+	items := []StageTrackerItem{
+		// your turn, low stage
+		{Kind: "issue", Stage: 40, Ownership: &Ownership{YourTurn: true}},
+		// 045 alone no longer counts: the decision is authoritative
+		{Kind: "issue", Stage: 45, Ownership: &Ownership{}},
+		// held, waiting on someone else
+		{Kind: "pr", Stage: 80, Modifiers: []string{modHold}, Ownership: &Ownership{WaitingElsewhere: true}},
+		// held, the hive's turn: still on hold
+		{Kind: "pr", Stage: 80, Modifiers: []string{modHold}, Ownership: &Ownership{}},
+		// held but your turn: needs human, not on hold
+		{Kind: "pr", Stage: 80, Modifiers: []string{modHold}, Ownership: &Ownership{YourTurn: true}},
+		// waiting elsewhere without a hold pill: not on hold
+		{Kind: "issue", Stage: 15, Ownership: &Ownership{WaitingElsewhere: true, ReasonCode: OwnershipReasonAdjudicatorWaitElapsed}},
+	}
+	nh, oh, _ := stageTrackerHumanCounts(items)
+	if nh != 2 || oh != 2 {
+		t.Fatalf("counts = (%d, %d), want (2, 2)", nh, oh)
+	}
+	want := [][2]bool{{true, false}, {false, false}, {false, true}, {false, true}, {true, false}, {false, false}}
+	for i, w := range want {
+		if items[i].NeedsHuman != w[0] || items[i].OnHold != w[1] {
+			t.Fatalf("item %d: flags (%v,%v), want (%v,%v)", i, items[i].NeedsHuman, items[i].OnHold, w[0], w[1])
+		}
+	}
+}

@@ -88,18 +88,22 @@ test('needs-human: stage/modifier predicate, labels alone never qualify (hivecom
   assert.strictEqual(h.stageTrackerItemNeedsHuman(null), false);
 });
 
-test('needs-human / on-hold facets: count equals server ownership engine (your_turn / waiting_elsewhere with hold source)', () => {
+test('needs-human / on-hold facets: count equals server ownership engine (your_turn / hold pill on a row that is not your turn)', () => {
   const yourTurn = (n) => item(n, [], { your_turn: true, reason_code: 'parked_needs_decision' });
   const waitingElsewhereHold = (n) => ({ ...item(n, [], { waiting_elsewhere: true }), modifiers: ['hold'] });
   const waitingElsewhereOther = (n) => item(n, [], { your_turn: false, waiting_elsewhere: true, reason_code: 'adjudicator_wait' });
   const notYourTurn = (n) => ({ ...item(n, [], {}), stage: 45 });
-  const items = [yourTurn(1), yourTurn(2), waitingElsewhereHold(3), waitingElsewhereOther(4), notYourTurn(5)];
+  // A hold pill on a row whose decision is neither your_turn nor
+  // waiting_elsewhere (the hive's turn): still on hold — the pill must not
+  // drop the row out of both chips.
+  const heldHiveTurn = (n) => ({ ...item(n, [], { your_turn: false }), modifiers: ['hold'] });
+  const items = [yourTurn(1), yourTurn(2), waitingElsewhereHold(3), waitingElsewhereOther(4), notYourTurn(5), heldHiveTurn(6)];
   const fac = h.stageTrackerLabelFacets(items, F());
   // needs-human = your_turn (2 items)
-  // on-hold = waiting_elsewhere with a hold (1 item)
-  assert.deepStrictEqual([fac.needsHuman.count, fac.needsHuman.on, fac.onHold.count, fac.onHold.on], [2, false, 1, false]);
+  // on-hold = hold pill on a row that is not your turn (2 items)
+  assert.deepStrictEqual([fac.needsHuman.count, fac.needsHuman.on, fac.onHold.count, fac.onHold.on], [2, false, 2, false]);
   assert.deepStrictEqual(items.filter(h.stageTrackerItemNeedsHuman).map(it => it.number), [1, 2]);
-  assert.deepStrictEqual(items.filter(h.stageTrackerItemOnHold).map(it => it.number), [3]);
+  assert.deepStrictEqual(items.filter(h.stageTrackerItemOnHold).map(it => it.number), [3, 6]);
   assert.deepStrictEqual(h.stageTrackerLabelFacets(items, F({ needsHuman: true })).needsHuman.on, true);
   assert.deepStrictEqual(h.stageTrackerLabelFacets(items, F({ onHold: true })).onHold.on, true);
   assert.deepStrictEqual([h.stageTrackerLabelFacets([], F()).needsHuman.count, h.stageTrackerLabelFacets([], F()).onHold.count], [0, 0], 'chips always exist');

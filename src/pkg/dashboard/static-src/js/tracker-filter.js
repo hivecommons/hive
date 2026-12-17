@@ -107,11 +107,14 @@
     }
 
     // label facet helpers begin
-    // A hold pauses the row when ownership says the next move is elsewhere.
-    // A row with no ownership decision still uses its hold modifier.
+    // A hold pauses the row when the next move is not the operator's: with an
+    // ownership decision the row counts as on hold unless the decision says
+    // your_turn (a held your-turn row is a needs-human row — the hold is
+    // yours to release), so no row wearing the hold pill drops out of both
+    // chips. A row with no ownership decision still uses its hold modifier.
     function stageTrackerItemOnHold(item) {
       const mods = item && Array.isArray(item.modifiers) ? item.modifiers : [];
-      return mods.includes('hold') && (!item.ownership || item.ownership.waiting_elsewhere === true);
+      return mods.includes('hold') && (!item.ownership || item.ownership.your_turn !== true);
     }
     // Use the ownership decision shared with the overview. Older rows
     // without ownership still carry the stage and its human-gate reasons.
