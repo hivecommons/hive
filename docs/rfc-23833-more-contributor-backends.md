@@ -1,6 +1,6 @@
 # RFC #23833: More contributor CLI backends (headless-first)
 
-Status: slices 1 (qwen, crush; #23836) and 2 (droid, codewhale, kiro, grok, hermes; #23841) are merged on v6. Maintainer decisions 1 (host-installed) and 2 (qwen stays T3 until --sandbox rejects invalid values) are resolved, see Decisions; decision 3 stays open. Amp and OpenClaw were re-verified on 2026-12-17 and remain deferred (see Remaining candidates). Nothing here changes assignment, trust, or tier enforcement beyond the new backends' own entries.
+Status: slices 1 (qwen, crush; #23836) and 2 (droid, codewhale, kiro, grok, hermes; #23841) are merged on v6. All three maintainer decisions are resolved (see Decisions). Amp and OpenClaw were re-verified on 2026-12-17 and remain deferred (see Remaining candidates). Amp meets the posture condition and still needs a bounded failure on bad credentials (#24795). Nothing here changes assignment, trust, or tier enforcement beyond the new backends' own entries.
 
 Scope: contributor relay backends only. Hub-agent launch paths, model capability tiers (RFC #6825), and provider placement (RFC #5698) are separate documents and are not changed.
 
@@ -26,7 +26,7 @@ Evidence gathered against the installed binaries:
 - qwen with no credential selected fails its first one-shot run ("No auth type is selected"). detect_cli therefore probes OPENAI_API_KEY, DASHSCOPE_API_KEY, QWEN_API_KEY, or a non-empty ~/.qwen/settings.json. An OpenAI-compatible gateway works through --openai-base-url and --openai-api-key.
 - crush --yolo=banana is rejected with an ERROR line and a non-zero exit, proving the flag is parsed, not ignored.
 - crush run -y with no provider configured fails with "No providers configured". detect_cli probes ~/.config/crush/crush.json or an ambient provider key (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY).
-- crush -y blocks dangerous commands by vendor deny patterns. Those patterns are not inspected or tested by hive, so crush is refusal-gated T3, not T2 denylisted. -yy (sysadmin mode) is never wired.
+- crush -y blocks dangerous commands by vendor deny patterns. Those patterns are not inspected or tested by hive, so crush is refusal-gated T3, not T2 denylisted. -yy (sysadmin mode) is never wired. Decision 3 keeps it that way (#24797).
 
 Neither binary is added to the contributor image in this slice (agy precedent: headless-capable on host, out of the image, out of K8S_HEADLESS_BACKENDS). Container mode refuses up front in the Justfile; local mode refuses without the per-backend HIVE_QWEN_DANGEROUSLY_RUN_UNCONFINED=1 or HIVE_CRUSH_DANGEROUSLY_RUN_UNCONFINED=1 opt-in.
 
@@ -72,6 +72,17 @@ Checked against `@ampcode/cli` 0.0.1797465653-g86823f. The npm package `@sourceg
 
 Amp stays deferred. It needs two things before a slice: a documented unattended flag, or a verified `--settings-file` permission-rule posture, and a run with a bad credential that fails within a bounded time.
 
+#### Second pass, same day (#24795)
+
+Checked against `@ampcode/cli` 0.0.1797494452-g419e3d (released 2026-12-17T08:00Z) with a fresh `HOME`.
+
+- `--dangerously-allow-all` is still absent from `--help`. The help's settings reference now documents `amp.dangerouslyAllowAll`, but the setting is not validated: a settings file with `"amp.dangerouslyAllowAll": "banana"` is accepted without error, so that setting does not pass the flag-honoring bar.
+- Permission rules given per run with `--settings-file` are validated. With `{"amp.permissions":[{"tool":"Bash","action":"banana"}]}`, `amp --settings-file FILE permissions test Bash` exits 1 with `Invalid permissions configuration ... expected one of "allow"|"reject"|"ask"|"delegate"`. With `{"amp.permissions":[{"tool":"*","action":"allow"}]}` the same command exits 0 and reports `action: allow`, `source: user`; without the file the built-in rule answers `ask`. **Condition 1 is met** by a per-run settings file with an allow-all permission rule. The settings file replaces the default settings location for that run, so it does not touch the operator's own settings.
+- Without credentials, `-x` still exits 1 after about 10 s (`Login failed: The operation timed out.`). That run does not validate the settings file first: a file with an invalid rule fails the same way.
+- With a bogus `AMP_API_KEY`, `-x` (stdin from /dev/null, the allow-all settings file) printed nothing and was killed by the outer timeout at 60 s. **Condition 2 is not met.**
+
+Amp stays deferred until a bad credential fails within a bounded time, or the relay enforces a deadline for Amp. The startup deadline added by #24798 covers codex, cline, and pi. Once Amp has a bounded failure path, the slice can wire `amp --settings-file <hive-written file with an allow-all permission rule> -x PROMPT` with stdin from /dev/null, following #23841, and its probe must be `AMP_API_KEY` or a stored login, since `amp --version` succeeds unauthenticated.
+
 ### OpenClaw re-verification (2026-12-17)
 
 Checked against `openclaw` 2026.12.13 (f3484c0) with a fresh `HOME`.
@@ -93,7 +104,7 @@ No headless CLI task shape: Claude Cowork, Roo Code, Continue, Devin, OpenDesign
 
 1. Resolved by a maintainer on #23833: the new backends stay **host-installed**. They are not added to the contributor image, they remain host CLIs found by the credential probe, and they stay out of K8S_HEADLESS_BACKENDS. A pinned layer would add about 250 MB per backend plus pin maintenance for each release, and container mode does not need these backends today. Checksum discipline stays on the omp and muse layers that ship inside the image. Revisit image installs only if container-mode use of these backends becomes real. Each further backend family lands as its own slice, one PR each, with the evidence that src/docs/backend-support-tiers.md requires.
 2. Resolved on #24796 (option A): Qwen Code **stays T3 refusal-gated**. No code changes now. Hive promotes qwen to T2 only after an upstream qwen release makes `qwen --sandbox <invalid>` exit non-zero. The promotion PR then wires `--sandbox` and carries a transcript from that release, showing an invalid value rejected with a non-zero exit and a valid value honored, as criterion 3 of src/docs/backend-support-tiers.md requires. Wiring a container boundary first (option B) was not chosen, because it conflicts with decision 1 (host-installed, not in the image).
-3. Crush -y: keep T3 refusal-gated until the vendor deny patterns are inspected and tested, or audit them now for a T2 denylist claim.
+3. Resolved on #24797 (option A, the recommended one): crush stays **T3 refusal-gated**. No code changes: `crush run -y` keeps its unconfined-local opt-in (`HIVE_CRUSH_DANGEROUSLY_RUN_UNCONFINED=1`), `-yy` stays unwired, and src/docs/backend-support-tiers.md makes no denylist claim. This choice is reversible. A T2 denylisted claim needs its own implementation issue that audits the vendor deny patterns at a pinned crush version, adds tests showing that representative dangerous commands are refused, and attaches the audit to the tiers doc.
 
 ## Acceptance (slice 1)
 
