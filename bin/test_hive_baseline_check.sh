@@ -95,6 +95,8 @@ export MOCK_BASE_RUNS="$TMP_ROOT/base.json"
 export MOCK_PRS="$TMP_ROOT/prs.json"
 export MOCK_PR_VIEW="$TMP_ROOT/pr.json"
 export MOCK_COMPARE='{}'
+# The suite's behind-by fixtures are small; the shipped default (10) is tested below.
+export HIVE_BASELINE_MERGE_BASE_MIN_BEHIND=1
 # Pin "now" to 2026-08-30T12:00:00Z so the fixtures' timestamps have a stable
 # age: a base run at 01:00 the same day is 11h old (fresh under the 24h
 # default); one on 2026-08-25 is days old (stale).
@@ -270,6 +272,11 @@ check_status 1 "behind PR is PR-local"
 check_output '"action":"MERGE_BASE"' "behind PR must merge base first"
 check_output '"reason":"stale-branch"' "behind PR reason names the drift"
 check_output '"pr_behind_by":4' "JSON carries behind_by"
+
+HIVE_BASELINE_MERGE_BASE_MIN_BEHIND=10 MOCK_COMPARE='{"eee":4}' run_helper acme/widgets pytest 41 --json
+check_output '"action":"FIX_DIFF"' "a PR only a few commits behind keeps its red as its own"
+HIVE_BASELINE_MERGE_BASE_MIN_BEHIND=10 MOCK_COMPARE='{"eee":12}' run_helper acme/widgets pytest 41 --json
+check_output '"action":"MERGE_BASE"' "a PR far behind still merges base first"
 
 MOCK_COMPARE='{"eee":0}' run_helper acme/widgets pytest 41 --json
 check_status 1 "current PR is PR-local"
