@@ -3,6 +3,7 @@ package dashboard
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -407,6 +408,12 @@ func stageTrackerDecisionForRow(it StageTrackerItem, verdict *review.Aggregate, 
 		// needs-triage label on an 018 discussion (which the stage engine
 		// deliberately puts past 015) no longer asks to accept triage.
 		return decisionForTriage(it, held)
+	case it.Kind == "issue" && len(it.LinkedPRs) > 0 && !it.Mirrored && stageTrackerHasLinkedPRAtReviewStage(it):
+		// The issue has a linked PR at a review/ready stage (Reviewed=60 or
+		// ReadyForHumanMerge=90) that is green and approved. The issue row
+		// projects the linked PR's next step so the row is never silently
+		// empty (hivecommons/hive#24395).
+		return decisionForIssueWithLinkedPR(it, held)
 	case slices.Contains(it.Modifiers, modNeedsHuman):
 		return decisionForNeedsHuman(it, held)
 	case slices.Contains(it.Modifiers, modUnauthorized):
@@ -483,4 +490,210 @@ func decisionForVerifyClose(it StageTrackerItem, held bool) *StageTrackerDecisio
 		decisionHoldOption(held),
 	}
 	return d
+}
+
+// stageTrackerHasLinkedPRAtReviewStage reports whether the issue has a
+// linked PR at a review/ready stage (Reviewed=60 or ReadyForHumanMerge=90)
+// that is green and approved, so the issue row should project the PR's
+// next step.
+func stageTrackerHasLinkedPRAtReviewStage(it StageTrackerItem) bool {
+	for i := range it.LinkedPRs {
+		lp := &it.LinkedPRs[i]
+		if lp.Stage == stagelabels.Reviewed.Number() || lp.Stage == stagelabels.ReadyForHumanMerge.Number() {
+			// The linked PR must be green (CI passing) and approved
+			// (review approved or human_decision). If it has a decision
+			// needed, it's already handled by the nested PR row.
+			if stageTrackerLinkedPRIsGreenAndApproved(lp) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// stageTrackerLinkedPRIsGreenAndApproved reports whether a linked PR is
+// green and approved. A missing CI or review verdict is not green: the
+// issue row must not project a merge the evidence does not back (a PR with
+// no verdict is exactly the row decisionApplyCIGate narrows on its own
+// nested row). CI still running admits the PR — its question then says the
+// row waits on checks — and the review must say approved or a human
+// decision. The CI states are read through the tracker's own gate
+// classification (stageTrackerCIGateState), never raw strings.
+func stageTrackerLinkedPRIsGreenAndApproved(lp *StageTrackerLinkedPR) bool {
+	if lp.CIActivity == nil || lp.ReviewActivity == nil {
+		return false
+	}
+	if s := stageTrackerCIGateState(lp.CIActivity); s != gateCIGreen && s != gateCIRunning {
+		return false
+	}
+	if s := lp.ReviewActivity.State; s != "approved" && s != "human_decision" {
+		return false
+	}
+	// If it has a decision_needed, it's parked and handled by the nested PR row
+	if lp.DecisionNeeded != nil {
+		return false
+	}
+	return true
+}
+
+// decisionForIssueWithLinkedPR builds a decision for an issue row that has
+// a linked PR at a review/ready stage (Reviewed=60 or ReadyForHumanMerge=90)
+// that is green and approved. It projects the linked PR's next step so the
+// issue row is never silently empty (hivecommons/hive#24395).
+func decisionForIssueWithLinkedPR(it StageTrackerItem, held bool) *StageTrackerDecision {
+	// Find the lead linked PR at review/ready stage
+	var leadLP *StageTrackerLinkedPR
+	for i := range it.LinkedPRs {
+		lp := &it.LinkedPRs[i]
+		if (lp.Stage == stagelabels.Reviewed.Number() || lp.Stage == stagelabels.ReadyForHumanMerge.Number()) && stageTrackerLinkedPRIsGreenAndApproved(lp) {
+			leadLP = lp
+			break
+		}
+	}
+	if leadLP == nil {
+		return nil
+	}
+
+	d := &StageTrackerDecision{Since: it.StageSince, AskedBy: decisionAskedByLane, BlockerReason: "linked-pr-reviewed"}
+
+	// Determine the question and blocker based on the linked PR's state
+	var question, blocker string
+	var options []StageTrackerDecisionOption
+
+	// Check if the linked PR is mergeable (no conflicts, no blocking checks)
+	needsRebase := stageTrackerLinkedPRNeedsRebase(leadLP)
+	hasBlockingChecks := stageTrackerLinkedPRHasBlockingChecks(leadLP)
+	isMerged := strings.EqualFold(leadLP.State, "merged")
+	isClosed := strings.EqualFold(leadLP.State, "closed")
+
+	switch {
+	case isMerged:
+		// Linked PR merged but issue not closed
+		question = "The linked PR #" + strconv.Itoa(leadLP.Number) + " has merged. Close this issue as completed?"
+		blocker = "The issue remains open after its covering PR merged. A person must close it."
+		options = []StageTrackerDecisionOption{
+			decisionOption(decisionActionCloseIssue, "Close issue as completed", true, ""),
+			decisionOption(decisionActionDirection, "Send back", true, ""),
+			decisionHoldOption(held),
+		}
+		if len(options) > 0 {
+			options[0].Lead = true
+			options[0].Consequence = "Closes this issue as completed, attributed to you"
+		}
+	case isClosed:
+		// Linked PR closed without merge
+		question = "The linked PR #" + strconv.Itoa(leadLP.Number) + " was closed without merging. Close this issue or keep it open?"
+		blocker = "The covering PR was closed without merging. The issue has no active PR."
+		options = []StageTrackerDecisionOption{
+			decisionOption(decisionActionCloseWontfix, "Close issue as won't fix", true, ""),
+			decisionOption(decisionActionDirection, "Send back", true, ""),
+			decisionHoldOption(held),
+		}
+		if len(options) > 0 {
+			options[0].Lead = true
+			options[0].Consequence = "Closes this issue as not planned, attributed to you"
+		}
+		if len(options) > 1 {
+			// The question offers keeping it open; say what that does.
+			options[1].Consequence = "Keeps the issue open and posts your direction for what should happen next"
+		}
+	case needsRebase:
+		// Linked PR has conflicts with base
+		question = "The linked PR #" + strconv.Itoa(leadLP.Number) + " is approved but has conflicts with the base branch. Rebase it, then merge, or give direction?"
+		blocker = "The PR conflicts with the base branch; the merge queue cannot take it until rebased."
+		options = []StageTrackerDecisionOption{
+			decisionOption(decisionActionDelegate, "Let hive decide", !held, decisionWhyHeld),
+			decisionOption(decisionActionMergeNow, "Rebase, then merge as maintainer", !held, "Release the hold first"),
+			decisionOption(decisionActionDirection, "Give direction", true, ""),
+			decisionOption(decisionActionCloseSuperseded, "Close as superseded", true, ""),
+			decisionOption(decisionActionCloseWontfix, "Close as won't fix", true, ""),
+			decisionHoldOption(held),
+		}
+		if len(options) > 1 {
+			options[1].Lead = true
+			options[1].Consequence = "Rebases the PR onto the latest base and merges it via hive's identity, attributed to you"
+		}
+	case hasBlockingChecks:
+		// Linked PR has blocking checks (e.g., waiting on release, base refresh)
+		question = "The linked PR #" + strconv.Itoa(leadLP.Number) + " is approved but waiting on required checks. Let the hive decide, or give direction?"
+		blocker = "Required checks are still running or pending (release in progress, base refresh). The hive will merge when they pass."
+		options = []StageTrackerDecisionOption{
+			decisionOption(decisionActionDelegate, "Let hive decide", true, ""),
+			decisionOption(decisionActionDirection, "Give direction", true, ""),
+			decisionOption(decisionActionCloseSuperseded, "Close as superseded", true, ""),
+			decisionOption(decisionActionCloseWontfix, "Close as won't fix", true, ""),
+			decisionHoldOption(held),
+		}
+		if len(options) > 0 {
+			options[0].Lead = true
+			options[0].Consequence = "The hive will merge the PR when required checks pass; recorded as your decision with an audit marker"
+		}
+	default:
+		// Linked PR is green, approved, and mergeable
+		question = "The linked PR #" + strconv.Itoa(leadLP.Number) + " is approved and ready to merge. Merge it now, queue it, or give direction?"
+		blocker = "The PR is green, approved, and mergeable. A maintainer can merge it now or queue it for the merge queue."
+		options = []StageTrackerDecisionOption{
+			decisionOption(decisionActionDelegate, "Let hive decide", true, ""),
+			decisionOption(decisionActionMergeNow, "Merge now", !held, "Release the hold first"),
+			decisionOption(decisionActionQueueMerge, "Queue merge", !held, "Release the hold first"),
+			decisionOption(decisionActionDirection, "Give direction", true, ""),
+			decisionOption(decisionActionCloseSuperseded, "Close as superseded", true, ""),
+			decisionOption(decisionActionCloseWontfix, "Close as won't fix", true, ""),
+			decisionHoldOption(held),
+		}
+		if len(options) > 1 {
+			options[1].Lead = true
+			options[1].Consequence = "Merges the PR into main now via hive's identity, attributed to you"
+		}
+		if len(options) > 2 {
+			options[2].Consequence = "Enqueues the PR in the merge queue; the hive merges it when it reaches the front"
+		}
+	}
+
+	d.Question = question
+	d.Blocker = blocker
+	if held {
+		d.Blocker += " " + decisionHeldBlocker(it.Hold)
+		if d.BlockerReason == "" {
+			d.BlockerReason = decisionBlockerHold
+		}
+	}
+	d.Options = options
+	return d
+}
+
+// stageTrackerLinkedPRNeedsRebase reports whether a linked PR needs rebase
+// (has conflicts with the base branch). Structured fields only — the
+// needs-rebase modifier and the merge gate's conflicts state — never
+// caption substrings, which matching unrelated text would misread.
+func stageTrackerLinkedPRNeedsRebase(lp *StageTrackerLinkedPR) bool {
+	if lp == nil {
+		return false
+	}
+	for _, m := range lp.Modifiers {
+		if m == "needs-rebase" {
+			return true
+		}
+	}
+	return lp.MergeGate != nil && lp.MergeGate.State == "conflicts"
+}
+
+// stageTrackerLinkedPRHasBlockingChecks reports whether a linked PR has
+// blocking checks that prevent merge (checks still running, a release in
+// progress, a base refresh). Structured fields only, read through the
+// tracker's own CI gate classification.
+func stageTrackerLinkedPRHasBlockingChecks(lp *StageTrackerLinkedPR) bool {
+	if lp == nil {
+		return false
+	}
+	if lp.CIActivity != nil && stageTrackerCIGateState(lp.CIActivity) == gateCIRunning {
+		return true
+	}
+	if lp.MergeGate != nil {
+		state := strings.ToLower(lp.MergeGate.State)
+		if state == "waiting" || state == "pending" || state == "release" || state == "base-refresh" {
+			return true
+		}
+	}
+	return false
 }
