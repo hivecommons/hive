@@ -77,6 +77,35 @@ var (
 	errSelfServiceStale = errors.New("self-service hive changed since it was read")
 )
 
+// PendingOwnerAction tracks an owner-queued management action for a self-service
+// hive. It is stored in the self-service registry and delivered at most once
+// via the heartbeat response.
+type PendingOwnerAction struct {
+	ID           string            `json:"id"`
+	Kind         OwnerActionKind   `json:"kind"`
+	Args         map[string]string `json:"args,omitempty"`
+	RequestedBy  string            `json:"requested_by"`
+	RequestedAt  string            `json:"requested_at"`
+	Acknowledged bool              `json:"acknowledged"`
+}
+
+// OwnerActionRequest is the request body for queuing an owner action.
+type OwnerActionRequest struct {
+	Kind OwnerActionKind           `json:"kind"`
+	Args map[string]string `json:"args,omitempty"`
+}
+
+// OwnerActionKind is the type of management action an owner can queue.
+type OwnerActionKind string
+
+const (
+	OwnerActionUpgrade            OwnerActionKind = "upgrade"
+	OwnerActionSwitchChannel      OwnerActionKind = "switch_channel"
+	OwnerActionRestart            OwnerActionKind = "restart"
+	OwnerActionBreaker            OwnerActionKind = "breaker"
+	OwnerActionResetAgentRestarts OwnerActionKind = "reset_agent_restarts"
+)
+
 // SelfServiceHive is one owner-registered hive. Only hashes of its keys are
 // ever stored; the raw key exists in memory for the duration of the register
 // or rotate call that minted it.
@@ -123,6 +152,9 @@ type SelfServiceHive struct {
 	// written before the field existed load as 0, which is still a valid
 	// revision.
 	Revision int64 `json:"revision,omitempty"`
+	// PendingOwnerActions tracks management actions queued by the owner.
+	// Keyed by action ID. Delivered at most once via heartbeat response.
+	PendingOwnerActions map[string]*PendingOwnerAction `json:"pending_owner_actions,omitempty"`
 }
 
 // selfServiceProofTimes returns the per-repo proof map for repos: repos in

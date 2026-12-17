@@ -461,6 +461,32 @@ func TestEnsureIssueStagePRLinkEditsHiveDefaultBranchPR(t *testing.T) {
 	}
 }
 
+// These are the affected PR descriptions from #24605, using #7 for the fixtures.
+var partialContributorDescriptions24605 = map[string]string{
+	"24545": "Refs #7 — first slice: `relay status` and `relay stop`. Still open on the issue: `relay start` (porting the container launch recipe out of the Justfile), and `drain` / `pause` / `resume` / `hand-back`, which need a control channel the relay owns in its instance directory. Listing the verbs in `hivectl capabilities` depends on #24536.",
+	"24556": "Refs #7. Still to do: advertise `github.sign_in_stdin` in `hivectl capabilities`. v6 does not have that command yet; open PR #24548 adds it.",
+	"24558": "Refs #7. Still open on the issue: listing `hive.result` in `hivectl capabilities`. The command comes in open PR #24548, and `hivectl.Features()` there is the one list to extend. The `relay` verbs come in #24545, which can wrap them with the same `reportsResult` helper.",
+}
+
+func TestEnsureIssueStagePRLinkKeepsPartialContributorDescriptions(t *testing.T) {
+	for name, body := range partialContributorDescriptions24605 {
+		t.Run(name, func(t *testing.T) {
+			f := &issueStagePRLinkFixture{body: body, base: "v6", defaultBranch: "v6", author: "hive[bot]"}
+			c := newIssueStagePRLinkClient(t, f)
+			got, err := c.EnsureIssueStagePRLink(context.Background(), "hivecommons/hive", 7, &IssueClaimContext{PRNumber: 1, Reference: true})
+			if err != nil {
+				t.Fatalf("EnsureIssueStagePRLink: %v", err)
+			}
+			if got.EditedBody || f.patches.Load() != 0 || got.Skipped != "partial-reference" {
+				t.Fatalf("result=%+v patches=%d patched=%q, want partial-reference no-op", got, f.patches.Load(), f.patchedBody)
+			}
+			if got := ClosingContradictions(body+"\n\nCloses #7", "hivecommons/hive"); len(got) != 1 || got[0] != 7 {
+				t.Fatalf("ClosingContradictions = %v, want [7]", got)
+			}
+		})
+	}
+}
+
 func TestEnsureIssueStagePRLinkLeavesPartialPRBodyAlone(t *testing.T) {
 	f := &issueStagePRLinkFixture{body: "## Fix\n\nPart of #7; leaves follow-up work open.", base: "v5", defaultBranch: "v5", author: "hive[bot]"}
 	c := newIssueStagePRLinkClient(t, f)
@@ -576,6 +602,14 @@ func TestRefsLineSaysStaysOpen(t *testing.T) {
 		{"Refs #1730 (other sub-issues of the dedupe plan remain open)", 1730, true},
 		{"Refs #7 — #7 stays open for the docs half", 7, true},
 		{"Refs #7; this does not close it", 7, true},
+		{"Refs #7 (partial)", 7, true},
+		{"Refs #7 — first slice: relay status", 7, true},
+		{"Refs #7 — first part: relay status", 7, true},
+		{"Refs #7 — first step: relay status", 7, true},
+		{"Refs #7. Still to come: relay start.", 7, true},
+		{"Refs #7. To do next: relay start.", 7, true},
+		{"Refs #7. The rest of the relay commands will ship separately.", 7, true},
+		{"Refs #7. The relay still reports its status.", 7, false},
 		{"Refs #7 (partial fix)", 7, true},
 		{"Refs #7 — implemented by this Hive PR.", 7, false},
 		{"Refs #7", 7, false},

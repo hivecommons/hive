@@ -43,6 +43,13 @@ const (
 	// file holds live registration tokens the hub will never reprint, so a
 	// partial parse that then round-trips through Save would silently drop
 	// fields an older binary does not know about.
+	//
+	// Within one version the schema only grows: a new optional field whose
+	// absence means the old behaviour keeps the version, and every struct
+	// below carries an inline Unknown map so an older hivectl's Save writes
+	// such a field back untouched. A renamed or removed field, a changed
+	// meaning, or a field whose absence an older reader would misread bumps
+	// this constant instead (docs/contributor-relay.md#profilesyml-schema-policy).
 	ProfilesVersion = 1
 
 	CommonsStrategyRanked   = "ranked"
@@ -95,14 +102,19 @@ type Profile struct {
 	// (AGENT_REASONING_EFFORT). Two profiles may target the SAME hive as
 	// separate instances (different model or effort, same contributor), so this
 	// selection lives on the profile rather than in shared shell state.
-	Effort     string               `yaml:"effort,omitempty" json:"effort,omitempty"`
-	AuditLevel string               `yaml:"audit_level,omitempty" json:"audit_level,omitempty"`
-	AddedAt    time.Time            `yaml:"added_at,omitempty" json:"added_at,omitempty"`
-	Selection  *RepositorySelection `yaml:"selection,omitempty" json:"-"`
+	Effort       string               `yaml:"effort,omitempty" json:"effort,omitempty"`
+	QuotaReserve QuotaReserve         `yaml:"quota_reserve,omitempty" json:"quota_reserve,omitzero"`
+	AuditLevel   string               `yaml:"audit_level,omitempty" json:"audit_level,omitempty"`
+	AddedAt      time.Time            `yaml:"added_at,omitempty" json:"added_at,omitempty"`
+	Selection    *RepositorySelection `yaml:"selection,omitempty" json:"-"`
 	// Relays are extra named relays on this hive (#24315), each with its own
 	// backend, model and effort. They share this profile's registration and
 	// repository selection; see relays.go.
 	Relays []Relay `yaml:"relays,omitempty" json:"relays,omitempty"`
+	// Unknown keeps keys this hivectl does not recognise, so a save never drops
+	// a field a newer hivectl added within the same schema version
+	// (docs/contributor-relay.md#profilesyml-schema-policy).
+	Unknown map[string]yaml.Node `yaml:",inline" json:"-"`
 }
 
 // ProfileSet is the whole file: every hive, plus which one is active.
@@ -114,6 +126,10 @@ type ProfileSet struct {
 	Presets          []PresetProvenance `yaml:"presets,omitempty" json:"-"`
 	Hubs             []HubEntry         `yaml:"hubs,omitempty" json:"-"`
 	RepoScopeVersion uint64             `yaml:"repo_scope_version,omitempty" json:"-"`
+	// Unknown keeps keys this hivectl does not recognise, so a save never drops
+	// a field a newer hivectl added within the same schema version
+	// (docs/contributor-relay.md#profilesyml-schema-policy).
+	Unknown map[string]yaml.Node `yaml:",inline" json:"-"`
 
 	// revision is the content hash of the profiles.yml this set was read
 	// from or last written to; "" for a set that never touched the file.
@@ -139,6 +155,10 @@ type HubEntry struct {
 	URL      string   `yaml:"url" json:"url"`
 	Follow   string   `yaml:"follow,omitempty" json:"follow"`
 	Reviewed []string `yaml:"reviewed,omitempty" json:"reviewed,omitempty"`
+	// Unknown keeps keys this hivectl does not recognise, so a save never drops
+	// a field a newer hivectl added within the same schema version
+	// (docs/contributor-relay.md#profilesyml-schema-policy).
+	Unknown map[string]yaml.Node `yaml:",inline" json:"-"`
 }
 
 // EffectiveFollow reports the follow policy, treating an unset value as off.
@@ -300,6 +320,7 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 	if relay != nil {
 		instanceName = relay.Name
 		selected.Backend, selected.Model, effort = relay.Backend, relay.Model, relay.Effort
+		selected.QuotaReserve = relay.QuotaReserve
 		selected.Session = InstanceName(relay.Name)
 	}
 	sourceEnv, err := readEnvFile(s.EnvPath())
@@ -345,12 +366,14 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 			env.set("HIVE_LITELLM_ENDPOINT", endpoint)
 		}
 	}
-	// A per-hub instance or relay may run the same model at a different
-	// effort; the isolated env carries its own value and drops the source's.
+	// Project only the selected instance's launch settings.
 	for key, value := range map[string]string{
 		"AGENT_BACKEND":          selected.Backend,
 		"AGENT_MODEL":            selected.Model,
 		"AGENT_REASONING_EFFORT": effort,
+		"HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT":        selected.QuotaReserve.MinRemainingPct,
+		"HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT":  selected.QuotaReserve.ShortMinRemainingPct,
+		"HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT": selected.QuotaReserve.WeeklyMinRemainingPct,
 	} {
 		if value == "" {
 			env.unset(key)
@@ -359,7 +382,7 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 		}
 	}
 	if err := instance.writeFile(instance.EnvPath(), "contributor-*.env.tmp", env.render()); err != nil {
-		return "", fmt.Errorf("write isolated backend selection: %w", err)
+		return "", fmt.Errorf("write isolated launch settings: %w", err)
 	}
 	claudePath := filepath.Join(dir, "claude-config.json")
 	claudeConfig, err := os.ReadFile(filepath.Join(s.dir, "claude-config.json"))
@@ -514,6 +537,17 @@ func (set *ProfileSet) Ordered() []Profile {
 func (p Profile) Redacted() Profile {
 	// Local consent and provenance are not portable profile exports.
 	p.Selection = nil
+	// Keys this hivectl does not know may be secrets a newer one added: never
+	// print them.
+	p.Unknown = nil
+	if len(p.Relays) > 0 {
+		relays := make([]Relay, len(p.Relays))
+		for i, relay := range p.Relays {
+			relay.Unknown = nil
+			relays[i] = relay
+		}
+		p.Relays = relays
+	}
 	if p.RegistrationToken != "" {
 		p.RegistrationToken = "(set)"
 	}
@@ -560,6 +594,9 @@ func (set *ProfileSet) Validate() error {
 			if err := validateEnvValue(field, value); err != nil {
 				return fmt.Errorf("profile %q: %w", p.Name, err)
 			}
+		}
+		if err := p.QuotaReserve.Validate(); err != nil {
+			return fmt.Errorf("profile %q: %w", p.Name, err)
 		}
 		if err := validateEnvValue("contributor_id", p.ContributorID); err != nil {
 			return fmt.Errorf("profile %q: %w", p.Name, err)

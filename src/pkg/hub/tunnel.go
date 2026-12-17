@@ -1,0 +1,62 @@
+package hub
+
+import (
+	"net/http"
+	"os"
+	"strings"
+)
+
+// tunnelContributePrefix is the one spoke path tree anyone may reach through
+// the hub: contributor relays, which the spoke authenticates itself (task
+// tokens, audit). Every other path is the owner's dashboard.
+const tunnelContributePrefix = "api/contribute"
+
+// registerTunnelRoutes wires the spoke tunnel: the hive dials GET /api/tunnel
+// (authenticated with its per-hive heartbeat bearer), and the hub forwards
+// /h/<hive-id>/... over it. HIVE_HUB_TUNNEL_DISABLED=1 turns it all off.
+func (s *HubServer) registerTunnelRoutes() {
+	s.tunnels.Disabled = os.Getenv("HIVE_HUB_TUNNEL_DISABLED") == "1"
+	s.tunnels.OnEvent = func(hiveID, event, detail string) {
+		s.logger.Info("audit: hub tunnel", "hive", hiveID, "event", event, "detail", detail)
+	}
+	s.mux.Handle("GET /api/tunnel", s.tunnels.AcceptHandler(s.authenticateTunnel))
+	// Method-qualified: a bare "/h/" conflicts with the "GET /" catch-all
+	// (ServeMux rejects overlapping patterns where neither is more specific).
+	// "GET /h/" also serves HEAD.
+	proxy := s.tunnels.ProxyHandler(s.authorizeTunnelRequest)
+	for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
+		s.mux.Handle(m+" /h/", proxy)
+	}
+}
+
+// authenticateTunnel binds the tunnel to the hive the bearer verifies for.
+// Only self-service (self-hosted) hives may tunnel; hosted hives have ingress.
+func (s *HubServer) authenticateTunnel(r *http.Request) (string, bool) {
+	hiveID := r.URL.Query().Get("hive_id")
+	bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || hiveID == "" || !isValidName(hiveID) || !IsSelfServiceHiveID(hiveID) {
+		return "", false
+	}
+	if s.hubSecret == "" || !s.verifyHeartbeatBearer(bearer, hiveID) {
+		return "", false
+	}
+	return hiveID, true
+}
+
+// authorizeTunnelRequest returns 0 to forward, or the status to answer with.
+// Relay paths pass (the spoke authenticates them). Everything else requires a
+// signed-in hub session of the hive's owner.
+func (s *HubServer) authorizeTunnelRequest(r *http.Request, hiveID string) int {
+	rest := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/h/"+hiveID), "/")
+	if rest == tunnelContributePrefix || strings.HasPrefix(rest, tunnelContributePrefix+"/") {
+		return 0
+	}
+	actor, user, _ := s.hubMCPSessionUser(r)
+	if user == nil {
+		return http.StatusUnauthorized
+	}
+	if !s.hubMCPOwnsHive(actor, user, hiveID) {
+		return http.StatusForbidden
+	}
+	return 0
+}

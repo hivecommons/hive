@@ -129,7 +129,9 @@ func (h *ContributeWSHub) isTaskInCooldownKey(key string) bool {
 		return false
 	}
 	h.completedMu.Unlock()
-	if h.issueReopenedAfter(key, t) {
+	// A post-merge reopen (#24084) or a merged partial `Refs #N` PR
+	// (#24716) ends the work this completion guarded.
+	if h.issueReopenedAfter(key, t) || h.partialPRMergedAfter(key, t) {
 		h.completedMu.Lock()
 		cur, stillOK := h.completedTasks[key]
 		if !stillOK {

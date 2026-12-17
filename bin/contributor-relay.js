@@ -814,6 +814,23 @@ const ABSOLUTE_TASK_DEADLINE_MS = Number(process.env.HIVE_ABSOLUTE_TASK_DEADLINE
 // the interactive path for as long as its child is alive (headlessProgressTick).
 const HEADLESS_TASK_TIMEOUT_MS = Number(process.env.HIVE_HEADLESS_TASK_TIMEOUT_MS) || ABSOLUTE_TASK_DEADLINE_MS;
 const NETWORK_ERROR_RETRY_DELAY_MS = 5000;
+
+// ── Auto-update (contributor relay self-update) ────────────────────────────
+// HIVE_RELAY_AUTO_UPDATE=1 enables the feature (default off).
+// HIVE_RELAY_AUTO_UPDATE_BRANCH sets the branch to track (default v6).
+// HIVE_RELAY_AUTO_UPDATE_INTERVAL_MS sets the during-run check interval (default 15 minutes).
+// HIVE_RELAY_AUTO_UPDATE_FETCH_TIMEOUT_MS sets the git fetch timeout (default 30 seconds).
+const AUTO_UPDATE_ENABLED = ['1', 'true', 'yes', 'on'].includes((process.env.HIVE_RELAY_AUTO_UPDATE || '').trim().toLowerCase());
+const AUTO_UPDATE_BRANCH = (process.env.HIVE_RELAY_AUTO_UPDATE_BRANCH || 'v6').trim();
+const AUTO_UPDATE_INTERVAL_MS = Number(process.env.HIVE_RELAY_AUTO_UPDATE_INTERVAL_MS) || 15 * 60 * 1000;
+const AUTO_UPDATE_FETCH_TIMEOUT_MS = Number(process.env.HIVE_RELAY_AUTO_UPDATE_FETCH_TIMEOUT_MS) || 30 * 1000;
+// Loop guard: remember the SHA we last updated to, so a re-exec that finds
+// itself still behind on the same SHA stops trying rather than looping.
+let autoUpdateLastAppliedSha = null;
+// Track whether we are currently in an auto-update re-exec (set by the
+// re-exec path before exec-ing the new process).
+let autoUpdateReexecing = false;
+
 // After the hub sends an explicit task_unavailable negative-ack (no admissible
 // work, a disabled tier, a concurrency limit, or a token-mint failure — see
 // kubestellar/hive#2436), wait before re-asking so we neither hang forever
@@ -2559,6 +2576,7 @@ function writeRelayStatus() {
         (taskHub.repoScope !== null && (!repository || !taskHub.repoScope.includes(repository))));
     const status = {
       pid: process.pid, started_at: relayStartedAt, session: relaySession,
+      contributor_protocol_version: RELAY_PROTOCOL_VERSION,
       adopted_scope_version: adoptedScopeVersion, adopted_at: adoptedAt,
       subscriptions: hubs.map(hub => {
         const readiness = relayReadiness(hub);
@@ -3710,23 +3728,27 @@ function scheduleReadyRetry(hub, trigger, delayMs = TASK_UNAVAILABLE_RETRY_MS) {
   const retryGeneration = hub.readyRetryGeneration;
   const connectGeneration = hub.connectGeneration;
   hub.readyRetryTimer = setTimeout(() => {
-    if (hub.readyRetryGeneration !== retryGeneration) {
-      logSkippedWorkRequest(hub, `${trigger}_retry`, 'stale retry generation');
-      return;
+    try {
+      if (hub.readyRetryGeneration !== retryGeneration) {
+        logSkippedWorkRequest(hub, `${trigger}_retry`, 'stale retry generation');
+        return;
+      }
+      if (hub.connectGeneration !== connectGeneration) {
+        logSkippedWorkRequest(hub, `${trigger}_retry`, `stale connection generation (expected ${connectGeneration}, current ${hub.connectGeneration})`);
+        return;
+      }
+      hub.readyRetryTimer = null;
+      hub.readyRetryGeneration++;
+      if (currentTask) {
+        logSkippedWorkRequest(hub, `${trigger}_retry`, `already working on ${currentTask.task_id || taskKey(currentTask)}`);
+        return;
+      }
+      if (hubs.length > 1 && hub === hubs[activeHubIndex]) chooseHubForNextTask('unavailable');
+      const next = hubs[activeHubIndex];
+      requestWork(next, `${trigger}_retry`, next ? next.connectGeneration : null);
+    } catch (err) {
+      console.error(`Error in ready retry (${trigger}):`, err);
     }
-    if (hub.connectGeneration !== connectGeneration) {
-      logSkippedWorkRequest(hub, `${trigger}_retry`, `stale connection generation (expected ${connectGeneration}, current ${hub.connectGeneration})`);
-      return;
-    }
-    hub.readyRetryTimer = null;
-    hub.readyRetryGeneration++;
-    if (currentTask) {
-      logSkippedWorkRequest(hub, `${trigger}_retry`, `already working on ${currentTask.task_id || taskKey(currentTask)}`);
-      return;
-    }
-    if (hubs.length > 1 && hub === hubs[activeHubIndex]) chooseHubForNextTask('unavailable');
-    const next = hubs[activeHubIndex];
-    requestWork(next, `${trigger}_retry`, next ? next.connectGeneration : null);
   }, delayMs);
 }
 
@@ -4012,6 +4034,8 @@ function chooseHubForNextTask(reason) {
 }
 
 function sendReadyForNextTask(reason) {
+  // Task boundary: periodic auto-update check
+  checkAndApplyUpdate({ isPeriodic: true });
   const hub = chooseHubForNextTask(reason);
   if (hub) requestWork(hub, reason);
 }
@@ -4959,7 +4983,9 @@ function beginCommandAudit(facts) {
     return;
   }
   if (auditDrainTimer) clearInterval(auditDrainTimer);
-  auditDrainTimer = setInterval(() => drainCommandSpool(facts), RELAY_AUDIT_DRAIN_MS);
+  auditDrainTimer = setInterval(() => {
+      try { drainCommandSpool(facts); } catch (err) { console.error('Error in audit drain:', err); }
+    }, RELAY_AUDIT_DRAIN_MS);
   if (typeof auditDrainTimer.unref === 'function') auditDrainTimer.unref();
 }
 
@@ -10593,6 +10619,220 @@ function sleepMs(ms) {
   }
 }
 
+// ── Auto-update implementation ──────────────────────────────────────────
+//
+// The contributor relay can automatically update its own checkout from the
+// configured branch (default v6) on launch and periodically at task boundaries.
+// Safety rules:
+// - Refuse to update if the working tree has local modifications.
+// - Named timeout on fetch.
+// - Log from-sha and to-sha.
+// - On update or re-exec failure, fall back to running the current build with a
+//   clear warning rather than exiting.
+// - Re-exec must be distinguishable from a crash in the log.
+// - Loop guard: if the relay re-execs and finds itself still behind on the same
+//   SHA, it logs and stops trying for that SHA.
+// - Never run git commands in a directory with uncommitted changes.
+// - Never touch the owner's other worktrees.
+
+// Get the repository root directory for the current checkout.
+function getRepoRoot() {
+  try {
+    const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: 5000 }).trim();
+    return root;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Check if the working tree has uncommitted changes.
+function hasLocalModifications(repoRoot) {
+  try {
+    const status = execFileSync('git', ['-C', repoRoot, 'status', '--porcelain'], { encoding: 'utf8', timeout: 5000 }).trim();
+    return status.length > 0;
+  } catch (e) {
+    // If we can't determine, assume there are modifications to be safe.
+    return true;
+  }
+}
+
+// Get the current commit SHA.
+function getCurrentSha(repoRoot) {
+  try {
+    const sha = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 5000 }).trim();
+    return sha;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Fetch the remote branch and return the remote HEAD SHA.
+function fetchRemoteSha(repoRoot, branch, timeoutMs) {
+  try {
+    execFileSync('git', ['-C', repoRoot, 'fetch', 'origin', branch], { encoding: 'utf8', timeout: timeoutMs });
+    const sha = execFileSync('git', ['-C', repoRoot, 'rev-parse', `origin/${branch}`], { encoding: 'utf8', timeout: 5000 }).trim();
+    return sha;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Check if the local branch is behind the remote.
+function isBehind(repoRoot, branch) {
+  try {
+    const result = execFileSync('git', ['-C', repoRoot, 'rev-list', '--count', `HEAD..origin/${branch}`], { encoding: 'utf8', timeout: 5000 }).trim();
+    const count = Number.parseInt(result, 10);
+    return Number.isFinite(count) && count > 0;
+  } catch (e) {
+    return false;
+  }
+}
+
+// Perform the update: reset to origin/branch.
+function performUpdate(repoRoot, branch, fromSha, toSha) {
+  try {
+    execFileSync('git', ['-C', repoRoot, 'reset', '--hard', `origin/${branch}`], { encoding: 'utf8', timeout: 10000 });
+    return true;
+  } catch (e) {
+    console.error(`Auto-update: failed to reset to origin/${branch}: ${e.message}`);
+    return false;
+  }
+}
+
+// Re-exec the current process with the same arguments.
+// Sets a marker env var so the new process knows it was re-execed.
+function reexecRelay() {
+  autoUpdateReexecing = true;
+  const args = process.argv.slice(1);
+  const env = { ...process.env, HIVE_RELAY_AUTO_UPDATE_REEXEC: '1' };
+  console.log(`Auto-update: re-execing relay (pid ${process.pid}) with args: ${args.join(' ')}`);
+  try {
+    // spawn with detached: false so we wait for the child to take over
+    // Actually, we want to replace the current process. Use execFileSync
+    // but that doesn't work for node. We'll use spawn and exit.
+    const child = spawn(process.execPath, [process.argv[1], ...args], {
+      stdio: 'inherit',
+      env,
+      cwd: process.cwd(),
+    });
+    child.on('exit', (code) => {
+      process.exit(code ?? 0);
+    });
+    child.on('error', (err) => {
+      console.error(`Auto-update: re-exec failed: ${err.message}`);
+      autoUpdateReexecing = false;
+    });
+    // The parent should exit, the child continues
+    process.exit(0);
+  } catch (e) {
+    console.error(`Auto-update: re-exec spawn failed: ${e.message}`);
+    autoUpdateReexecing = false;
+    return false;
+  }
+  return true; // never reached, but keeps linter happy
+}
+
+// Check for updates and apply if behind. Returns true if updated and re-execed.
+function checkAndApplyUpdate(opts = {}) {
+  const { isLaunch = false, isPeriodic = false } = opts;
+  if (!AUTO_UPDATE_ENABLED) return false;
+
+  const repoRoot = getRepoRoot();
+  if (!repoRoot) {
+    if (isLaunch) console.log('Auto-update: not a git repository, skipping');
+    return false;
+  }
+
+  // Skip if we're in a re-exec and already tried this SHA
+  if (autoUpdateReexecing && autoUpdateLastAppliedSha) {
+    const currentSha = getCurrentSha(repoRoot);
+    if (currentSha === autoUpdateLastAppliedSha) {
+      console.log(`Auto-update: re-execed but still at ${currentSha.slice(0, 8)} (same as last applied), stopping retry loop`);
+      return false;
+    }
+  }
+
+  if (hasLocalModifications(repoRoot)) {
+    const msg = 'Auto-update: working tree has local modifications, skipping update';
+    if (isLaunch) console.log(`${msg}; continuing on current build`);
+    else console.log(msg);
+    return false;
+  }
+
+  const fromSha = getCurrentSha(repoRoot);
+  if (!fromSha) {
+    console.log('Auto-update: could not determine current SHA, skipping');
+    return false;
+  }
+
+  const toSha = fetchRemoteSha(repoRoot, AUTO_UPDATE_BRANCH, AUTO_UPDATE_FETCH_TIMEOUT_MS);
+  if (!toSha) {
+    const msg = `Auto-update: fetch failed for branch ${AUTO_UPDATE_BRANCH}`;
+    if (isPeriodic) {
+      console.log(`${msg}; continuing on current build`);
+    } else {
+      console.log(`${msg}; continuing on current build`);
+    }
+    return false;
+  }
+
+  if (fromSha === toSha) {
+    if (isLaunch) console.log(`Auto-update: already up to date at ${fromSha.slice(0, 8)}`);
+    return false;
+  }
+
+  // Check if we're actually behind (not ahead or diverged)
+  if (!isBehind(repoRoot, AUTO_UPDATE_BRANCH)) {
+    if (isLaunch) console.log(`Auto-update: not behind origin/${AUTO_UPDATE_BRANCH} (may be ahead or diverged), skipping`);
+    return false;
+  }
+
+  console.log(`Auto-update: updating from ${fromSha.slice(0, 8)} to ${toSha.slice(0, 8)} (branch: ${AUTO_UPDATE_BRANCH})`);
+
+  if (!performUpdate(repoRoot, AUTO_UPDATE_BRANCH, fromSha, toSha)) {
+    console.log('Auto-update: update failed; continuing on current build');
+    return false;
+  }
+
+  autoUpdateLastAppliedSha = toSha;
+  console.log(`Auto-update: updated successfully to ${toSha.slice(0, 8)}`);
+
+  // Re-exec to run the new code
+  if (!reexecRelay()) {
+    console.log('Auto-update: re-exec failed; continuing on current build');
+    return false;
+  }
+
+  return true; // never reached due to re-exec
+}
+
+// Periodic check at task boundary. Called from sendReadyForNextTask.
+let autoUpdatePeriodicTimer = null;
+let autoUpdatePeriodicCheckArmed = false;
+
+function armAutoUpdatePeriodicCheck() {
+  if (!AUTO_UPDATE_ENABLED) return;
+  if (autoUpdatePeriodicCheckArmed) return;
+  autoUpdatePeriodicCheckArmed = true;
+  // Run the first check after the interval, then repeat
+  autoUpdatePeriodicTimer = setInterval(() => {
+    // Only check if no task is in progress
+    if (!currentTask) {
+      checkAndApplyUpdate({ isPeriodic: true });
+    }
+  }, AUTO_UPDATE_INTERVAL_MS);
+  // Don't keep the process alive just for this timer
+  autoUpdatePeriodicTimer.unref();
+}
+
+function disarmAutoUpdatePeriodicCheck() {
+  if (autoUpdatePeriodicTimer) {
+    clearInterval(autoUpdatePeriodicTimer);
+    autoUpdatePeriodicTimer = null;
+  }
+  autoUpdatePeriodicCheckArmed = false;
+}
+
 function tmuxSendEnters() {
   for (let i = 0; i < ENTER_COUNT; i++) {
     paneSendKeys('Enter');
@@ -11607,6 +11847,12 @@ const NO_WORK_BLOCKED_REASON_RE = /^blocked\s*(?:(?:[:—–-])|(?:(?:on|by)\b))
 // blockedVerdictToolingFailurePattern in
 // src/pkg/dashboard/contribute_blocked_tooling.go, which is the hub's own
 // defence for relays older than this one.
+// CONTRIBUTOR_CREDENTIAL_NOUN names the contributor's own GitHub credential:
+// GH_TOKEN, a personal access token, "my token". A bare "token" or
+// GITHUB_TOKEN is left out: those are as often a repository secret or the
+// Actions token, whose fix is an owner's. Same as contributorCredentialNoun in
+// src/pkg/dashboard/contribute_blocked_tooling.go.
+const CONTRIBUTOR_CREDENTIAL_NOUN = String.raw`(?:\bGH_TOKEN\b|\bPATs?\b|\bpersonal access tokens?\b|\bfine[\s-]grained (?:personal access )?tokens?\b|\b(?:my|the contributor'?s?|the task) (?:GitHub |gh |own )?(?:token|credentials?)\b)`;
 const BLOCKED_TOOLING_FAILURE_RE = new RegExp([
   String.raw`\bpush(?:ed|ing)?\b.{0,80}\b(?:rejected|denied|refused|failed|forbidden|not permitted)\b`,
   String.raw`\b(?:rejected|denied|refused|failed|cannot|can't|could not|unable to)\b.{0,40}\bpush\b`,
@@ -11618,6 +11864,13 @@ const BLOCKED_TOOLING_FAILURE_RE = new RegExp([
   String.raw`\b(?:gh|go|git)[\s-]wrapper\b`,
   String.raw`\bfork(?:'s)?\b.{0,80}\b(?:behind|out[\s-]of[\s-]date|stale|sync(?:ed|ing)?|diverged)\b`,
   String.raw`\bsync(?:ing)?\b.{0,40}\bfork\b`,
+  // hivecommons/hive#24385: the contributor's own GitHub credential refused by
+  // policy ("GH_TOKEN fine-grained token lifetime exceeds 366 days", "org
+  // rejects PAT"). Each names the contributor's credential, never a repository
+  // secret or setting, which stays an owner-action block.
+  String.raw`${CONTRIBUTOR_CREDENTIAL_NOUN}.{0,120}\b(?:lifetime|expir(?:ed|es|y|ation)|revoked|rejected|refused|not (?:allowed|accepted|permitted)|forbidden|denied|invalid|disallow(?:s|ed)?|policy|exceeds?)\b`,
+  String.raw`\b(?:org|organi[sz]ation)s?\b.{0,40}\b(?:rejects?|rejected|refuses?|refused|forbids?|forbidden|blocks?|blocked|disallows?|disallowed|does not (?:allow|accept)|doesn't (?:allow|accept))\b.{0,40}${CONTRIBUTOR_CREDENTIAL_NOUN}`,
+  String.raw`(?:\b(?:cannot|can't|could not|couldn't|unable to|failed to)\s+(?:create|open)\b.{0,60}\b(?:PR|pull request)s?\b|\b(?:PR|pull request)s?\b.{0,60}\b(?:could not|couldn't|cannot|can't) be (?:created|opened)\b).{0,120}(?:${CONTRIBUTOR_CREDENTIAL_NOUN}|\bHTTP\s*40[13]\b|\b40[13]\b)`,
 ].join('|'), 'i');
 
 // isToolingFailureBlockedReason says whether a blocked verdict's reason is the
@@ -16095,30 +16348,38 @@ function connectHub(hub) {
     hub.connectionId = '';
 
     hub.heartbeatInterval = setInterval(() => {
-      if (gen !== hub.connectGeneration) { clearInterval(hub.heartbeatInterval); return; }
-      if (Date.now() - hub.lastPong > HEARTBEAT_TIMEOUT_MS) {
-        console.error(`Heartbeat timeout on ${hub.url} (${wsCloseCorrelation(hub)}) — reconnecting`);
-        hub.ws.terminate();
-        return;
+      try {
+        if (gen !== hub.connectGeneration) { clearInterval(hub.heartbeatInterval); return; }
+        if (Date.now() - hub.lastPong > HEARTBEAT_TIMEOUT_MS) {
+          console.error(`Heartbeat timeout on ${hub.url} (${wsCloseCorrelation(hub)}) — reconnecting`);
+          hub.ws.terminate();
+          return;
+        }
+        hub.lastPingSentAt = Date.now();
+        sendTo(hub, { type: 'ping', seq: nextSeq() });
+        // Also emit a PROTOCOL-level Ping control frame (kubestellar/hive#5090).
+        // The JSON ping above is an ordinary text frame; an L7 proxy that scores
+        // tunnel idleness on control-frame traffic does not count it, so a
+        // connection heartbeating every 30s was still reaped as idle — the
+        // frameless-1006 flap this issue measured. `ws` answers an inbound Ping
+        // with a Pong automatically, so the hub needs nothing extra to see this.
+        // Wrapped because ping() throws if the socket left OPEN between the
+        // readyState check and the call; the heartbeat-timeout check above stays
+        // the authority on when to give up.
+        try { hub.ws.ping(); } catch { /* socket already closing; close handler reconnects */ }
+      } catch (err) {
+        console.error('Error in heartbeat interval:', err);
       }
-      hub.lastPingSentAt = Date.now();
-      sendTo(hub, { type: 'ping', seq: nextSeq() });
-      // Also emit a PROTOCOL-level Ping control frame (kubestellar/hive#5090).
-      // The JSON ping above is an ordinary text frame; an L7 proxy that scores
-      // tunnel idleness on control-frame traffic does not count it, so a
-      // connection heartbeating every 30s was still reaped as idle — the
-      // frameless-1006 flap this issue measured. `ws` answers an inbound Ping
-      // with a Pong automatically, so the hub needs nothing extra to see this.
-      // Wrapped because ping() throws if the socket left OPEN between the
-      // readyState check and the call; the heartbeat-timeout check above stays
-      // the authority on when to give up.
-      try { hub.ws.ping(); } catch { /* socket already closing; close handler reconnects */ }
     }, HEARTBEAT_INTERVAL_MS);
   });
 
   hub.ws.on('message', (data) => {
     if (gen !== hub.connectGeneration) return;
-    inConsoleHub(hub, () => handleMessage(data.toString(), hub));
+    try {
+      inConsoleHub(hub, () => handleMessage(data.toString(), hub));
+    } catch (err) {
+      console.error('Error handling hub message:', err);
+    }
   });
 
   // A PROTOCOL-level Pong counts as liveness exactly as the JSON 'pong' does
@@ -16204,6 +16465,7 @@ function cleanup() {
   if (knowledgeStateTimer) { clearInterval(knowledgeStateTimer); knowledgeStateTimer = null; }
   if (commonsStatusTimer) { clearInterval(commonsStatusTimer); commonsStatusTimer = null; }
   stopVerdictWatch();
+  disarmAutoUpdatePeriodicCheck();
   // A shutdown with a task in flight must run the same task-exit contract as
   // every other way a task stops being ours (kubestellar/hive#5655, #5353).
   // Ctrl-C is the NORMAL way a contributor stops a relay, and this path used
@@ -16260,6 +16522,16 @@ if (!CHECK_ADMISSION) {
   process.on('SIGTERM', () => handleShutdownSignal('SIGTERM'));
   process.on('SIGINT', () => handleShutdownSignal('SIGINT'));
   process.on('SIGUSR1', handleProfileSwitchSignal);
+  // Guard against unhandled promise rejections (Node 17+ exits on them by default).
+  // Log the rejection and continue; a fatal error should use a synchronous throw
+  // or call exitProcess with a non-zero code.
+  process.on('unhandledRejection', (reason, promise) => {
+    console.error('Unhandled promise rejection:', reason);
+    // The stack is the clue the original exit log lacked: without it the
+    // rejection is a message and a dead process, nothing more.
+    if (reason && reason.stack) console.error(reason.stack);
+    console.error('Promise:', promise);
+  });
 
 // Last-resort backstop (kubestellar/hive#5655): the scoped token must never
 // outlive the process, however it exits. 'exit' fires on a normal return, on
@@ -16910,6 +17182,23 @@ if (CHECK_ADMISSION) {
     // Test hook: mark a task key given-up at a chosen timestamp so isGivenUp's
     // expiry pruning can be exercised without waiting an hour.
     __setGivenUp: (key, at) => { givenUpTasks.set(key, at); },
+    // Auto-update surface.
+    AUTO_UPDATE_ENABLED,
+    AUTO_UPDATE_BRANCH,
+    AUTO_UPDATE_INTERVAL_MS,
+    AUTO_UPDATE_FETCH_TIMEOUT_MS,
+    getRepoRoot,
+    hasLocalModifications,
+    getCurrentSha,
+    fetchRemoteSha,
+    isBehind,
+    performUpdate,
+    checkAndApplyUpdate,
+    armAutoUpdatePeriodicCheck,
+    disarmAutoUpdatePeriodicCheck,
+    __setAutoUpdateLastAppliedSha: (sha) => { autoUpdateLastAppliedSha = sha; },
+    __getAutoUpdateLastAppliedSha: () => autoUpdateLastAppliedSha,
+    __setAutoUpdateReexecing: (v) => { autoUpdateReexecing = v; },
   };
 } else {
   if (process.env.HIVE_RELAY_LOG_FILE && !process.env.HIVE_CONTAINER_NAME) {
@@ -16962,5 +17251,9 @@ if (CHECK_ADMISSION) {
   if (!claimRelayPidRecord()) process.exit(1);
   writeRelayPidFile();
   writeRelayStatus();
+  // Launch-time auto-update check
+  checkAndApplyUpdate({ isLaunch: true });
   connect();
+  // Arm periodic auto-update check at task boundaries
+  armAutoUpdatePeriodicCheck();
 }

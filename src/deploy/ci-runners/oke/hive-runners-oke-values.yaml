@@ -94,6 +94,10 @@ template:
         name: runner-home
       - mountPath: /var/run
         name: dind-sock
+      # CRI-O's container rootfs is itself overlayfs, so nested overlay
+      # (buildx/docker pulls) fails unless /var/lib/docker is a real volume.
+      - mountPath: /var/lib/docker
+        name: dind-data
     initContainers:
     - command:
       - bash
@@ -190,6 +194,8 @@ template:
       name: runner-home
     - emptyDir: {}
       name: dind-sock
+    - emptyDir: {}
+      name: dind-data
     - hostPath:
         path: /var/lib/hive-ci/gomod
         type: DirectoryOrCreate

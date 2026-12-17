@@ -70,11 +70,12 @@ type cardStageFacts struct {
 	Reason string
 	// Head is the head the stage pass last saw (Record.ActivityHead), so a
 	// rule keyed on the reason can tell it is this head's.
-	Head             string
-	EnteredAt        time.Time
-	AdoptionBlocked  string
-	PersonNoticeAt   time.Time
-	LabelsSuppressed bool
+	Head                  string
+	EnteredAt             time.Time
+	AdoptionBlocked       string
+	PersonNoticeAt        time.Time
+	LabelsSuppressed      bool
+	LabelsSuppressedReason string
 }
 
 // cardStashKey is the lower-case owner/repo#N every stash map is keyed by.
@@ -202,13 +203,14 @@ func (st *cardStash) addStages(status *StatusPayload, store *stagelabels.Store) 
 			return
 		}
 		st.stages[cardStashKey(repoFull, number)] = cardStageFacts{
-			Stage:            rec.Stage,
-			Reason:           rec.Reason,
-			Head:             rec.ActivityHead,
-			EnteredAt:        rec.EnteredAt,
-			AdoptionBlocked:  rec.AdoptionBlocked(head),
-			PersonNoticeAt:   rec.PersonNoticeAt,
-			LabelsSuppressed: rec.LabelsSuppressed,
+			Stage:                   rec.Stage,
+			Reason:                  rec.Reason,
+			Head:                    rec.ActivityHead,
+			EnteredAt:               rec.EnteredAt,
+			AdoptionBlocked:         rec.AdoptionBlocked(head),
+			PersonNoticeAt:          rec.PersonNoticeAt,
+			LabelsSuppressed:        rec.LabelsSuppressed,
+			LabelsSuppressedReason:  rec.LabelsSuppressedReason,
 		}
 	}
 	for _, repo := range status.Repos {
