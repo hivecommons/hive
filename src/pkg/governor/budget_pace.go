@@ -52,7 +52,8 @@ type BudgetPace struct {
 	// Ratio is actual / expected spend; 1 means exactly on pace.
 	Ratio float64 `json:"ratio"`
 	// ProjectedExhaustion is when the budget runs out at the current burn
-	// rate; zero when nothing is burning.
+	// rate; zero when nothing is burning. It is capped at one window period
+	// past now, so a tiny burn rate cannot overflow time.Duration.
 	ProjectedExhaustion time.Time `json:"projected_exhaustion,omitempty"`
 	// ExhaustsBeforeReset is true when ProjectedExhaustion falls before the
 	// window ends.
@@ -109,6 +110,13 @@ func ComputeBudgetPace(in BudgetPaceInput) (BudgetPace, bool) {
 	if burnPerHour > 0 {
 		remaining := math.Max(0, 1-pace.UsedFraction)
 		hours := remaining / burnPerHour
+		// A very slow burn projects centuries out, past what time.Duration
+		// holds; the conversion would wrap negative and read as already
+		// exhausted. Anything past now + period is after the window end
+		// anyway (now > WindowStart), so the cap does not change the answer.
+		if maxHours := period.Hours(); hours > maxHours || math.IsInf(hours, 0) || math.IsNaN(hours) {
+			hours = maxHours
+		}
 		pace.ProjectedExhaustion = in.Now.Add(time.Duration(hours * float64(time.Hour)))
 		pace.ExhaustsBeforeReset = pace.ProjectedExhaustion.Before(in.WindowEnd)
 		pace.DaysToExhaustion = (in.Now.Sub(in.WindowStart).Hours() + hours) / hoursPerDay
@@ -153,6 +161,11 @@ type PaceOffloadInput struct {
 	Contributors []PaceContributor
 	LastStep     time.Time
 	Now          time.Time
+	// HandedBack is when each role was last handed back (keyed lower-case).
+	// A role handed back less than PaceRoleCooldown ago is not offloaded
+	// again automatically, so a pace flapping across the band does not
+	// repeat the same handoff.
+	HandedBack map[string]time.Time
 	// Force is the owner's manual override: PaceActionOffload ("Offload
 	// now") or PaceActionHandBack ("Hand back now"). It acts regardless of
 	// pace, cool-down, mode and the kill switch.
@@ -251,6 +264,15 @@ func DecidePaceOffload(in PaceOffloadInput) PaceOffloadDecision {
 		Reason: reason, Apply: apply, Manual: manual}
 }
 
+// PaceRoleCooldown is how long a handed-back role stays ineligible for an
+// automatic re-offload: a few step cool-downs, so one flap of the pace ratio
+// across the band cannot hand the same role out again on the next step.
+func PaceRoleCooldown(policy config.PaceOffloadPolicy) time.Duration {
+	return paceRoleCooldownSteps * policy.Effective().MinStep()
+}
+
+const paceRoleCooldownSteps = 4
+
 // PaceOffloadModeOn is config.PaceOffloadOn, named here for readers of the
 // governor package.
 const PaceOffloadModeOn = config.PaceOffloadOn
@@ -275,9 +297,15 @@ func newestOffload(roles []PaceOffloadedRole) PaceOffloadedRole {
 	return newest
 }
 
-// nextPaceOffload picks the most expensive role not already offloaded and not
-// kept on the hive, and an eligible contributor for it.
+// nextPaceOffload picks the most expensive role not already offloaded, not
+// kept on the hive and (unless forced) not handed back within the role
+// cool-down, that has an eligible contributor. A role nobody can take is
+// skipped so it does not hold up cheaper roles; when no role has a taker it
+// returns the most expensive candidate with an empty contributor, for the
+// reason text.
 func nextPaceOffload(in PaceOffloadInput, policy config.PaceOffloadPolicy) (role, contributor string) {
+	manual := in.Force == PaceActionOffload
+	cooldown := PaceRoleCooldown(policy)
 	taken := map[string]bool{}
 	assigned := map[string]bool{}
 	for _, o := range in.Offloaded {
@@ -286,9 +314,13 @@ func nextPaceOffload(in PaceOffloadInput, policy config.PaceOffloadPolicy) (role
 	}
 	roles := make([]string, 0, len(in.RoleSpend))
 	for r := range in.RoleSpend {
-		if !taken[strings.ToLower(r)] && !policy.IsNeverOffload(r) {
-			roles = append(roles, r)
+		if taken[strings.ToLower(r)] || policy.IsNeverOffload(r) {
+			continue
 		}
+		if at, ok := in.HandedBack[strings.ToLower(r)]; ok && !manual && in.Now.Sub(at) < cooldown {
+			continue
+		}
+		roles = append(roles, r)
 	}
 	sort.Slice(roles, func(i, j int) bool {
 		if in.RoleSpend[roles[i]] != in.RoleSpend[roles[j]] {
@@ -299,13 +331,14 @@ func nextPaceOffload(in PaceOffloadInput, policy config.PaceOffloadPolicy) (role
 	if len(roles) == 0 {
 		return "", ""
 	}
-	role = roles[0]
-	for _, c := range in.Contributors {
-		if !assigned[c.ID] && paceContributorEligible(c, role) {
-			return role, c.ID
+	for _, r := range roles {
+		for _, c := range in.Contributors {
+			if !assigned[c.ID] && paceContributorEligible(c, r) {
+				return r, c.ID
+			}
 		}
 	}
-	return role, ""
+	return roles[0], ""
 }
 
 // paceContributorEligible: online, trusted tier or above, an accepted model,
@@ -340,9 +373,10 @@ type PaceOffloader struct {
 	HandBack func(role, contributor string) error
 	Audit    func(d PaceOffloadDecision)
 
-	mu        sync.Mutex
-	offloaded []PaceOffloadedRole
-	lastStep  time.Time
+	mu         sync.Mutex
+	offloaded  []PaceOffloadedRole
+	lastStep   time.Time
+	handedBack map[string]time.Time
 }
 
 // Offloaded returns the roles currently handed out.
@@ -352,14 +386,18 @@ func (o *PaceOffloader) Offloaded() []PaceOffloadedRole {
 	return append([]PaceOffloadedRole(nil), o.offloaded...)
 }
 
-// Step decides one step from in (Offloaded and LastStep are filled from the
-// offloader's own state), and carries it out and audits it when the decision
+// Step decides one step from in (Offloaded, LastStep and HandedBack are
+// filled from the offloader's own state), and carries it out and audits it when the decision
 // says to apply it. A recommend-mode step is only returned, for display.
 func (o *PaceOffloader) Step(in PaceOffloadInput) (PaceOffloadDecision, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	in.Offloaded = append([]PaceOffloadedRole(nil), o.offloaded...)
 	in.LastStep = o.lastStep
+	in.HandedBack = make(map[string]time.Time, len(o.handedBack))
+	for r, at := range o.handedBack {
+		in.HandedBack[r] = at
+	}
 	d := DecidePaceOffload(in)
 	if d.Action == PaceActionNone {
 		return d, nil
@@ -386,6 +424,10 @@ func (o *PaceOffloader) Step(in PaceOffloadInput) (PaceOffloadDecision, error) {
 				}
 			}
 			o.offloaded = kept
+			if o.handedBack == nil {
+				o.handedBack = map[string]time.Time{}
+			}
+			o.handedBack[strings.ToLower(d.Role)] = in.Now
 		}
 		o.lastStep = in.Now
 		if o.Audit != nil {

@@ -180,8 +180,8 @@ func TestPaceOffloadModes(t *testing.T) {
 	}
 
 	in := paceInput(config.PaceOffloadOn, 1.5)
-	in.Contributors = paceContributors()[:4] // nobody eligible for reviewer
-	if d, _ := o.Step(in); d.Action != PaceActionNone || calls != 0 {
+	in.Contributors = paceContributors()[:3] // nobody eligible for any role
+	if d, _ := o.Step(in); d.Action != PaceActionNone || d.Role != "" || calls != 0 {
 		t.Fatalf("no eligible contributor = %+v calls=%d", d, calls)
 	}
 
@@ -228,5 +228,77 @@ func TestPaceOffloadReasonLine(t *testing.T) {
 	want := "on track to run out on day 2.1 of 7 (pace 1.31×); offloaded reviewer to merger"
 	if d.Reason != want {
 		t.Fatalf("reason = %q, want %q", d.Reason, want)
+	}
+}
+
+// A tiny burn against a large limit projects past what time.Duration holds;
+// it must read as "lasts past the window", not wrap to the far past (#24947).
+func TestComputeBudgetPaceTinyBurnDoesNotOverflow(t *testing.T) {
+	in := BudgetPaceInput{
+		Limit: 1_000_000_000, Spend: 200,
+		WindowStart: paceT0, WindowEnd: paceT0.Add(7 * 24 * time.Hour),
+		Now: paceT0.Add(time.Hour),
+	}
+	p, ok := ComputeBudgetPace(in)
+	if !ok {
+		t.Fatal("want a pace")
+	}
+	if p.ExhaustsBeforeReset || !p.ProjectedExhaustion.After(in.WindowEnd) {
+		t.Fatalf("tiny burn: exhausts=%v projected=%v, want after the window end", p.ExhaustsBeforeReset, p.ProjectedExhaustion)
+	}
+	in.RecentBurnPerHour = 1e-9
+	if p, _ := ComputeBudgetPace(in); p.ExhaustsBeforeReset || p.ProjectedExhaustion.Before(in.Now) {
+		t.Fatalf("tiny recent burn: %+v", p)
+	}
+	d := DecidePaceOffload(PaceOffloadInput{Mode: config.PaceOffloadOn, Pace: p, PaceOK: true,
+		RoleSpend: map[string]int64{"reviewer": 1}, Contributors: paceContributors(), Now: in.Now})
+	if d.Action != PaceActionNone {
+		t.Fatalf("tiny early spend = %+v, want none", d)
+	}
+}
+
+// A top-spend role nobody can take must not hold up cheaper roles (#24947).
+func TestPaceOffloadSkipsRoleWithNoTaker(t *testing.T) {
+	in := paceInput(config.PaceOffloadOn, 1.5)
+	in.Contributors = paceContributors()[:4] // only "busy", who already works reviewer
+	d := DecidePaceOffload(in)
+	if d.Action != PaceActionOffload || d.Role != "architect" || d.Contributor != "busy" {
+		t.Fatalf("decision = %+v, want architect → busy", d)
+	}
+}
+
+// A role just handed back is not re-offloaded on the next over-pace step
+// (#24947); Offload now still may.
+func TestPaceOffloadRoleCooldownAfterHandBack(t *testing.T) {
+	o := &PaceOffloader{}
+	in := paceInput(config.PaceOffloadOn, 1.5)
+	if d, _ := o.Step(in); d.Role != "reviewer" {
+		t.Fatalf("first step = %+v", d)
+	}
+	in.Now = paceT0.Add(time.Hour)
+	in.Pace.Ratio = 0.5
+	if d, _ := o.Step(in); d.Action != PaceActionHandBack || d.Role != "reviewer" {
+		t.Fatalf("hand back = %+v", d)
+	}
+
+	in.Now = paceT0.Add(time.Hour + 31*time.Minute)
+	in.Pace.Ratio = 1.5
+	d, _ := o.Step(in)
+	if d.Action != PaceActionOffload || d.Role != "architect" {
+		t.Fatalf("re-offload inside the role cool-down = %+v, want architect, not reviewer", d)
+	}
+
+	in.Now = in.Now.Add(time.Minute)
+	in.Force = PaceActionOffload
+	if d, _ := o.Step(in); d.Action != PaceActionOffload || d.Role != "reviewer" || !d.Manual {
+		t.Fatalf("Offload now inside the role cool-down = %+v, want reviewer", d)
+	}
+
+	// Past the role cool-down, reviewer is eligible again automatically.
+	in2 := paceInput(config.PaceOffloadOn, 1.5)
+	in2.HandedBack = map[string]time.Time{"reviewer": paceT0}
+	in2.Now = paceT0.Add(PaceRoleCooldown(in2.Policy) + time.Second)
+	if d := DecidePaceOffload(in2); d.Role != "reviewer" {
+		t.Fatalf("after the role cool-down = %+v, want reviewer", d)
 	}
 }
