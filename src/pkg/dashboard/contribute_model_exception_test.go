@@ -262,6 +262,15 @@ func exceptionRelayServer(t *testing.T, rejectUnknown bool, ex *ContributorModel
 	c := fixConn(hub, "alice", nil, time.Now())
 	c.mu.Lock()
 	c.profile.ContributorID = "c-alice"
+	if ex != nil {
+		// The profile copy a relay runs against is taken at connect, so an
+		// exception already on disk is part of it — the starting state
+		// #24654's removal path has to reach. Copy it, as the live-relay
+		// refresh does, so the saved profile and the connection's stay
+		// independent.
+		cp := *ex
+		c.profile.ModelException = &cp
+	}
 	c.cliBackend = "omp"
 	c.model = model
 	c.mu.Unlock()
