@@ -41,10 +41,10 @@ func offeringsIssueWithLinkedPR(issueStage stagelabels.Stage, linkedPRStage stag
 		}
 	}
 	lp := StageTrackerLinkedPR{
-		Number:  24402,
-		Stage:   linkedPRStage.Number(),
+		Number:    24402,
+		Stage:     linkedPRStage.Number(),
 		Modifiers: mods,
-		State:   lpState,
+		State:     lpState,
 		CIActivity: &StageTrackerActivity{
 			Head: "abc1234", State: ciState, ChecksPassed: 91, ChecksTotal: 91,
 		},
@@ -308,7 +308,7 @@ func TestDecisionOfferingsMatchState(t *testing.T) {
 			Repo: "acme/api", Number: 24395, Kind: "issue", Stage: stagelabels.CoveredByPR.Number(), StageSlug: stagelabels.CoveredByPR.Slug(),
 			LinkedPRs: []StageTrackerLinkedPR{{
 				Number: 24402, Stage: stagelabels.Reviewed.Number(), State: "merged",
-				CIActivity: &StageTrackerActivity{Head: "abc1234", State: "passing", ChecksPassed: 91, ChecksTotal: 91},
+				CIActivity:     &StageTrackerActivity{Head: "abc1234", State: "passing", ChecksPassed: 91, ChecksTotal: 91},
 				ReviewActivity: &StageTrackerActivity{Head: "abc1234", State: "approved"},
 			}},
 			AuthorKind: authorKindClanker,
@@ -327,7 +327,7 @@ func TestDecisionOfferingsMatchState(t *testing.T) {
 			Repo: "acme/api", Number: 24395, Kind: "issue", Stage: stagelabels.CoveredByPR.Number(), StageSlug: stagelabels.CoveredByPR.Slug(),
 			LinkedPRs: []StageTrackerLinkedPR{{
 				Number: 24402, Stage: stagelabels.Reviewed.Number(), State: "closed",
-				CIActivity: &StageTrackerActivity{Head: "abc1234", State: "passing", ChecksPassed: 91, ChecksTotal: 91},
+				CIActivity:     &StageTrackerActivity{Head: "abc1234", State: "passing", ChecksPassed: 91, ChecksTotal: 91},
 				ReviewActivity: &StageTrackerActivity{Head: "abc1234", State: "approved"},
 			}},
 			AuthorKind: authorKindClanker,
