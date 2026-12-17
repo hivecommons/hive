@@ -185,8 +185,8 @@ func newRelayHarnessWithLogger(t *testing.T, token SandboxReadTokenFunc, logger 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	// The relay is only ever served over TLS, exactly as boot does it.
-	go func() { _ = relay.Serve(tls.NewListener(ln, relay.TLSConfig())) }()
+	// Served exactly as boot does it: TLS and plain-HTTP CONNECT on one port.
+	go func() { _ = relay.Serve(relay.ServingListener(ln)) }()
 	h.addr = ln.Addr().String()
 	return h
 }

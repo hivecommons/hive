@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"net"
 	"os"
@@ -87,10 +86,10 @@ func (b *boot) wireSandboxGitHubReadRelay() {
 		b.logger.Error("sandbox GitHub read relay not started: cannot listen", "addr", rp.Listen(), "error", err.Error())
 		return
 	}
-	// TLS only: the per-kick key is carried in Proxy-Authorization, so a
-	// plain-HTTP connection is never served. The certificate comes from the
+	// TLS for curl, git, gh, node and requests; plain-HTTP CONNECT for Python
+	// urllib, which cannot do TLS to a proxy. The certificate comes from the
 	// hive proxy CA for the endpoint's host.
-	tlsLn := tls.NewListener(ln, relay.TLSConfig())
+	tlsLn := relay.ServingListener(ln)
 	go func() {
 		// Serve only returns when the listener fails, always with an error.
 		b.logger.Error("sandbox GitHub read relay stopped", "error", relay.Serve(tlsLn).Error())
