@@ -41,7 +41,7 @@ const FOLDER_FNS = ['inboxFoldersEnabled', 'inboxFoldersCanFile', 'inboxIdentity
   'inboxSortServerValue', 'inboxListUrl', 'inboxSortChange', 'inboxSortedItems', 'inboxSortControlHtml', 'inboxFolderUIRead', 'inboxFolderUIWrite',
   'inboxFolderGroupOpen', 'inboxFolderToggleGroup', 'inboxFolderSelect', 'inboxFolderDrawerToggle', 'inboxFolderCounts', 'inboxFolderCountHtml',
   'inboxFoldersRailHtml', 'inboxMailShellHtml', 'inboxReadingPaneHtml', 'inboxReadingActionsHtml', 'inboxOpenReading', 'inboxCloseReading', 'inboxThreadWrap',
-  'inboxDateGroupLabel', 'inboxGroupedItemsHtml', 'inboxListHtml', 'inboxEmptyMessage',
+  'inboxDateGroupLabel', 'inboxGroupedItemsHtmlParts', 'inboxGroupedItemsHtml', 'inboxListHtml', 'inboxEmptyMessage',
   'inboxMoveButtonHtml', 'inboxMoveItems', 'inboxKeyRef', 'inboxWireItems', 'inboxItemKey'];
 
 const mkStorage = () => {
@@ -52,7 +52,7 @@ const mkStorage = () => {
 // Sandbox for the folder functions. cache is the GET /api/inbox payload;
 // role and user shape the viewer; failMove makes the move API fail; content
 // is the per-item content cache the reading pane reads.
-const folderHarness = ({ cache = {}, role = 'owner', user = 'ana@example.com', storage = mkStorage(), failMove = false, content = {} } = {}) => {
+const folderHarness = ({ cache = {}, role = 'owner', user = 'ana@example.com', storage = mkStorage(), failMove = false, content = {}, searching = false } = {}) => {
   const calls = { renders: 0, toasts: [], fetches: [], loads: [] };
   const document = { getElementById: () => null };
   const fetch = async (url, opts) => {
@@ -63,6 +63,7 @@ const folderHarness = ({ cache = {}, role = 'owner', user = 'ana@example.com', s
   const api = new Function('_inboxCache', '_inboxContent', 'window', 'localStorage', 'document', 'fetch', 'escapeHtml', 'renderInbox', 'fetchInbox', 'showToast',
     'inboxCanShare', 'inboxFind', 'inboxItemHtml', 'formatDashboardDate', 'formatDashboardDateTime', 'inboxTitleParts', 'inboxViewerCanPlay',
     'inboxItemHasAudio', 'inboxEmailFileUrl', 'inboxLoadContent', 'hiveConfirm', 'kbShowModal', 'kbCloseModal', 'inboxPopMenu', 'calls',
+    'inboxMailSearchActive', 'inboxMailSearchHeadHtml',
     CONST_LINES + '\n' +
     'let _inboxFolderSel = "", _inboxFolderDrawerOpen = false, _inboxReadingKey = "";\n' +
     FOLDER_FNS.map(fnSrc).join('\n') +
@@ -76,7 +77,8 @@ const folderHarness = ({ cache = {}, role = 'owner', user = 'ana@example.com', s
     () => 'Jan 1, 2026', () => 'Jan 1, 2026 09:00', t => ({ title: String(t || ''), id: '' }),
     () => role === 'owner' || role === 'merger' || role === 'read-write', () => true, it => '/api/inbox/email/' + (it || {}).id + '/file',
     (s, i) => { calls.loads.push(s + '/' + i); },
-    async () => true, () => {}, () => {}, () => {}, calls);
+    async () => true, () => {}, () => {}, () => {}, calls,
+    () => searching, () => '<div class="inbox-list-head inbox-search-head"><span class="muted-xs">Results</span></div>');
   return { api, calls, storage };
 };
 
@@ -352,6 +354,52 @@ test('the oldest order groups oldest-first and still closes with No date', () =>
   const keys = grouped.match(/data-inbox-key="[^"]+"/g).map(s => s.slice(s.indexOf('"') + 1, -1));
   assert.deepStrictEqual(keys, ['upload/old', 'plaud/mid', 'email/new', 'plaud/n'], 'the server order is rendered as-is, undated last');
   assert.ok(grouped.lastIndexOf('No date') > grouped.indexOf('email/new'), 'No date closes the list');
+});
+
+// ── The list header owns the controls and the first date heading, so the
+// item list starts at the first card and the reading pane (CSS) can start
+// from the same grid row without an offset constant ──
+test('the list header carries the controls and the first date heading, and the item list starts with the first item', () => {
+  const { api } = folderHarness({ cache: cacheWithFolders() });
+  const items = [
+    { source: 'plaud', id: 't', title: 'today', recorded_at: new Date().toISOString() },
+    { source: 'plaud', id: 'o', title: 'older', recorded_at: '2026-11-01T09:00:00Z' },
+  ];
+  api.inboxSortPersist('newest');
+  const list = api.inboxListHtml(items);
+  // One header block opens the list: the controls row, then the first date
+  // heading, and nothing else before the item list.
+  assert.match(list, /^<div class="inbox-list-header has-lead"><div class="inbox-list-head">.*<div class="inbox-date-group" role="heading" aria-level="3">Today<\/div><\/div><div class="kb-fact-list inbox-list">/);
+  // The item list opens with the first item, not a second copy of the lead
+  // heading, so its top edge is the first card's top edge.
+  const listBody = list.slice(list.indexOf('<div class="kb-fact-list'));
+  assert.ok(listBody.startsWith('<div class="kb-fact-list inbox-list"><div class="kb-fact-item'), 'the item list starts at the first card');
+  assert.ok(!listBody.slice(0, listBody.indexOf('data-inbox-key="plaud/t"')).includes('inbox-date-group'), 'no date heading precedes the first item inside the list');
+  // Every later group heading stays between items.
+  assert.ok(listBody.indexOf('Jan 1, 2026') > listBody.indexOf('plaud/t'), 'the next group heading stays inside the list');
+  // The whole-list renderer still emits every heading for its other callers.
+  const grouped = api.inboxGroupedItemsHtml(items);
+  assert.strictEqual((grouped.match(/inbox-date-group/g) || []).length, 2);
+  assert.ok(grouped.indexOf('Today') < grouped.indexOf('data-inbox-key="plaud/t"'));
+});
+
+test('a presentational order has a header of controls only, with no heading height to assume', () => {
+  const { api } = folderHarness({ cache: cacheWithFolders() });
+  api.inboxSortPersist('title');
+  const list = api.inboxListHtml([{ source: 'plaud', id: 'a', title: 'Aardvark', recorded_at: '2026-11-01T09:00:00Z' }]);
+  assert.match(list, /^<div class="inbox-list-header"><div class="inbox-list-head">/);
+  const header = list.slice(0, list.indexOf('<div class="kb-fact-list'));
+  assert.ok(!header.includes('inbox-date-group'), 'no date heading without a date order');
+  assert.ok(!header.includes('has-lead'));
+});
+
+test('a filtered empty list keeps the header, so the reading pane aligns with the list body where the first item would be', () => {
+  const { api } = folderHarness({ cache: cacheWithFolders(), searching: true });
+  const list = api.inboxListHtml([]);
+  assert.match(list, /^<div class="inbox-list-header"><div class="inbox-list-head inbox-search-head">/);
+  assert.ok(list.endsWith('</div><div class="kb-fact-list inbox-list"><div class="muted-note">No results.</div></div>'));
+  assert.ok(!list.includes('inbox-date-group'));
+  assert.ok(!list.includes('has-lead'));
 });
 
 // ── Older hives: no folder fields in the payload, no folder UI ──
