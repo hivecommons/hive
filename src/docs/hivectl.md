@@ -158,6 +158,32 @@ hivectl system events --follow --timeout 2m -o jsonl   # SSE stream as JSONL
 
 `events` is a stream, so `--follow` is required and output must be `jsonl`.
 
+### capabilities — what this hivectl supports
+
+`capabilities` reports this binary's version, the versions of the file schemas it writes and the features it supports, without contacting a server. A client that drives hivectl checks a feature here instead of guessing from the version string.
+
+```bash
+hivectl capabilities -o json
+```
+
+```json
+{
+  "features": ["ai_login.claude", "profiles.preserve_unknown"],
+  "feature_availability": [
+    {
+      "name": "ai_login.claude",
+      "available": true,
+      "detail": "claude CLI at /usr/local/bin/claude"
+    }
+  ],
+  "hivectl_version": "(devel)",
+  "schema": "hive.capabilities/v1",
+  "schemas": { "hive.profiles": 1 }
+}
+```
+
+Feature names are only ever added; removing one bumps the `schema` major version. Readers ignore features and fields they do not know. `profiles.preserve_unknown` means a save of `~/.config/hive/profiles.yml` keeps keys this hivectl does not recognise; see the [`profiles.yml` schema policy](contributor-relay.md#profilesyml-schema-policy). `ai_login.claude` means this build has `hivectl ai-login claude`; because that flow drives the claude CLI, `feature_availability` reports whether the CLI is on this machine's PATH, so a client such as Forager can check before driving the command.
+
 ### agent — manage and operate agents
 
 List agents to get an exact name, then inspect that agent and its logs. `kick` asks it to work; pause, resume, restart and delete are operational changes, not log filters. The `pause|resume|restart` line below denotes three alternatives: choose one word, rather than pasting the `|` characters into a shell.
@@ -647,18 +673,6 @@ Details worth knowing:
 - **The flow needs the claude CLI on this machine** (`npm i -g
   @anthropic-ai/claude-code`); `hivectl capabilities` reports whether
   `ai_login.claude` is available.
-
-### capabilities — what this hivectl can do
-
-```bash
-hivectl capabilities            # table
-hivectl capabilities -o json
-```
-
-A local, server-free listing of the optional features this hivectl build and
-host support, named `<area>.<tool>`, for clients that drive hivectl without
-a terminal and want to adapt instead of parsing command errors. Today the
-one feature is `ai_login.claude` — available when the claude CLI is on PATH.
 
 ### tui — live terminal dashboard
 

@@ -22,7 +22,7 @@ const src = [
   'const formatFixTime = m => m + "m";',
   pick(/    \/\/ PRs by model verdict summary \(#22628\)[\s\S]*?function governorPRModelsSummaryCounts\(\) \{[\s\S]*?\n    \}\n/, 'verdict summary'),
 ].join('\n');
-const lifted = new Function(src + '; return { set: d => { govPRModelsSummaryData = d; }, html: governorPRModelsSummaryHtml, counts: governorPRModelsSummaryCounts, detailed: () => govPRModelsDetailed };')();
+const lifted = new Function(src + '; return { set: d => { govPRModelsSummaryData = d; }, html: governorPRModelsSummaryHtml, counts: governorPRModelsSummaryCounts, detailed: () => govPRModelsDetailed, columns: GOV_PR_MODEL_SUMMARY_COLUMNS, escapeHtml };')();
 
 const summary = {
   window: '7d', view: 'summary', baseline: 0.42, baseline_first_pass: 0.6, min_merged_prs: 5, total: 20,
@@ -50,12 +50,34 @@ test('summary is the default view and groups rows best first', () => {
   assert.strictEqual(lifted.counts(), '1 good · 1 poor · 1 not enough data');
 });
 
-test('columns with no data in the window are hidden', () => {
-  lifted.set(summary);
+function assertColumnHelp(columns, labels) {
+  lifted.set({ ...summary, columns });
   const out = lifted.html();
-  assert.match(out, /Merge rate/);
-  assert.ok(!out.includes('Time to merge'), 'time to merge column shown without data');
-  assert.ok(!out.includes('Cost / merged PR'), 'cost column shown without data');
+  const [header] = out.split('<div class="gov-pr-verdict-group');
+  assert.doesNotMatch(header, /aria-hidden="true"/);
+  const headings = [...header.matchAll(/<div role="group" aria-label="([^"]+)" tabindex="0" title="([^"]+)">([^<]+)<\/div>/g)];
+  assert.deepStrictEqual(headings.map(m => m[3]), labels);
+
+  const expectedHelp = columns.map(c => lifted.columns[c].help);
+  assert.ok(expectedHelp.every(help => help.trim()), 'empty column help');
+  const escapedHelp = expectedHelp.map(lifted.escapeHtml);
+  assert.deepStrictEqual(headings.map(m => m[1]), labels);
+  assert.deepStrictEqual(headings.map(m => m[2]), escapedHelp);
+
+  const cells = [...out.matchAll(/<div data-label="([^"]+)" title="([^"]+)">/g)];
+  const expectedCells = labels.map((label, i) => [label, escapedHelp[i]]);
+  assert.deepStrictEqual(cells.map(m => [m[1], m[2]]), summary.rows.flatMap(() => expectedCells));
+}
+
+test('all metric headers and cells show the column help', () => {
+  assertColumnHelp(
+    ['merged_prs', 'merge_rate', 'first_pass_rate', 'time_to_merge', 'cost_per_merged_pr'],
+    ['Merged PRs', 'Merge rate', 'First pass', 'Time to merge', 'Cost / merged PR'],
+  );
+});
+
+test('only server-listed columns and their help render, in server order', () => {
+  assertColumnHelp(['time_to_merge', 'merged_prs'], ['Time to merge', 'Merged PRs']);
 });
 
 test('a summary for another window is not shown', () => {

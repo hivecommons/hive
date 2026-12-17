@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -221,8 +222,9 @@ func TestAILoginClaudeStatusJSON(t *testing.T) {
 }
 
 // TestCapabilitiesAdvertisesAILoginClaude is the issue's advertisement
-// contract: `hivectl capabilities` names ai_login.claude and reports whether
-// it is usable on this machine.
+// contract: `hivectl capabilities` names ai_login.claude among its features
+// and reports, under feature_availability, whether it is usable on this
+// machine.
 func TestCapabilitiesAdvertisesAILoginClaude(t *testing.T) {
 	server := httptest.NewServer(nil)
 	defer server.Close()
@@ -235,17 +237,21 @@ func TestCapabilitiesAdvertisesAILoginClaude(t *testing.T) {
 			t.Fatalf("capabilities = %v (stdout %s)", err, stdout)
 		}
 		var view struct {
-			Features []struct {
+			Features            []string `json:"features"`
+			FeatureAvailability []struct {
 				Name      string `json:"name"`
 				Available bool   `json:"available"`
 				Detail    string `json:"detail"`
-			} `json:"features"`
+			} `json:"feature_availability"`
 		}
 		if err := json.Unmarshal([]byte(stdout), &view); err != nil {
 			t.Fatalf("capabilities stdout is not JSON: %q (%v)", stdout, err)
 		}
+		if !slices.Contains(view.Features, "ai_login.claude") {
+			t.Errorf("capabilities does not list ai_login.claude among features: %s", stdout)
+		}
 		found := false
-		for _, feature := range view.Features {
+		for _, feature := range view.FeatureAvailability {
 			if feature.Name == "ai_login.claude" {
 				found = true
 				if !feature.Available {
@@ -254,7 +260,7 @@ func TestCapabilitiesAdvertisesAILoginClaude(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Errorf("capabilities does not advertise ai_login.claude: %s", stdout)
+			t.Errorf("capabilities does not report ai_login.claude availability: %s", stdout)
 		}
 	})
 
@@ -265,11 +271,20 @@ func TestCapabilitiesAdvertisesAILoginClaude(t *testing.T) {
 		if err != nil {
 			t.Fatalf("capabilities = %v (stdout %s)", err, stdout)
 		}
-		if !strings.Contains(stdout, "ai_login.claude") {
-			t.Errorf("capabilities does not name ai_login.claude: %s", stdout)
+		var view struct {
+			FeatureAvailability []struct {
+				Name      string `json:"name"`
+				Available bool   `json:"available"`
+			} `json:"feature_availability"`
 		}
-		if !strings.Contains(stdout, "\"available\": false") {
-			t.Errorf("capabilities does not report the feature unavailable: %s", stdout)
+		if err := json.Unmarshal([]byte(stdout), &view); err != nil {
+			t.Fatalf("capabilities stdout is not JSON: %q (%v)", stdout, err)
 		}
+		for _, feature := range view.FeatureAvailability {
+			if feature.Name == "ai_login.claude" && !feature.Available {
+				return // reported unavailable: the contract holds
+			}
+		}
+		t.Errorf("capabilities does not report ai_login.claude unavailable: %s", stdout)
 	})
 }
