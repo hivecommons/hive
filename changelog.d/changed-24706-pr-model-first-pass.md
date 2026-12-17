@@ -1,1 +1,0 @@
-- Governor’s PRs by model summary leads with First pass against each model’s repo baseline, fades rates and times below the minimum sample, and gives Merge rate and Time to merge less visual emphasis ([#24706](https://github.com/hivecommons/hive/issues/24706)).
