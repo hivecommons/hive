@@ -20,7 +20,7 @@
     // is drawn on every surface that opens the set, and the hub board pins
     // it verbatim (TestActivityDisplay_DefinesTrackerViewGlobalsWithSpokeValues),
     // so it stays one line the contract test can read.
-    const STAGE_TRACKER_YOUR_TURN_FILTERS = [ { id: 'all', label: 'All', kinds: [] }, { id: 'decisions', label: 'Decisions', kinds: ['needs-decision'] }, { id: 'triage', label: 'Triage', kinds: ['triage'] }, { id: 'review-merge', label: 'Review & merge', kinds: ['ready-for-human-merge', 're-review-requested', 'approve-needed'] }, { id: 'release', label: 'Release to agent', kinds: ['returned-to-contributor', 'returned-to-contributor-offline', 'other-human-wait'] } ];
+    const STAGE_TRACKER_YOUR_TURN_FILTERS = [ { id: 'all', label: 'All', kinds: [] }, { id: 'decisions', label: 'Decisions', kinds: ['needs-decision'] }, { id: 'triage', label: 'Triage', kinds: ['triage'] }, { id: 'review-merge', label: 'Review & merge', kinds: ['ready-for-human-merge', 're-review-requested', 'approve-needed'] }, { id: 'release', label: 'Release to agent', kinds: ['returned-to-contributor', 'returned-to-contributor-offline'] } ];
     const STAGE_TRACKER_WAIT_KIND_WORDS = {
       'needs-decision': 'needs your decision',
       'triage': 'needs your triage',
@@ -98,19 +98,9 @@
       }
       const chip = document.getElementById('activity-monitor-waiting');
       if (chip) chip.textContent = w.count ? STAGE_TRACKER_YOUR_TURN_WORD + ' (' + w.count + ')' : STAGE_TRACKER_YOUR_TURN_WORD;
-      // The Overview tile is the fourth surface: patch its number from the
-      // same block when the tracker payload lands after the tile drew. The
-      // data attributes go with the text so the KPI machinery (the count-up
-      // animation and its delta) reads the same number the tile shows, not
-      // the card value it was rendered with; renderOverviewKPIs draws this
-      // count directly once _stageTracker is in hand, so a re-render cannot
-      // revert the tile in between.
+      // The tracker can arrive after Overview renders its separate tile.
       const tile = document.getElementById('overview-tile-your-turn-count');
-      if (tile) {
-        tile.textContent = String(w.count);
-        tile.setAttribute('data-overview-kpi-value', String(w.count));
-        tile.setAttribute('data-overview-kpi-display', String(w.count));
-      }
+      if (tile) tile.textContent = String(w.count);
       const compact = document.getElementById('activity-monitor-compact-waiting');
       const compactN = compact && compact.querySelector('.ham-chip-n');
       if (compactN) { compactN.textContent = String(w.count); compactN.hidden = !w.count; }
@@ -156,10 +146,6 @@
       if (typeof ocNavigate === 'function') ocNavigate('activity-monitor-section');
       if (typeof hamYourTurnFilter === 'function') hamYourTurnFilter(which || 'all');
     }
-    // The sidebar's activity monitor item is the same click as the pill and
-    // the tile: it always opens the Your turn list — at zero included — so
-    // a stored sub-filter or a stale waitingOnYou state cannot leave a
-    // different list behind.
     function showYourTurnSection() { showYourTurn('all'); }
 
     // ?filter=waiting-on-you (from a notification link or the pill's URL)

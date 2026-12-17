@@ -583,7 +583,7 @@ type StageTrackerItem struct {
 	OnHold bool `json:"on_hold,omitempty"`
 	// WaitingOnYou is true when the item is parked on the signed-in
 	// operator / maintainers (stage_tracker_waiting.go); WaitKind names
-	// why (needs-decision, ready-for-human-merge, approve-needed,
+	// why (needs-decision, triage, ready-for-human-merge, approve-needed,
 	// returned-to-contributor, returned-to-contributor-offline,
 	// re-review-requested, other-human-wait).
 	WaitingOnYou bool   `json:"waiting_on_you,omitempty"`

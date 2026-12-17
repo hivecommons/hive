@@ -488,7 +488,7 @@
     function stageTrackerRenderLabelDialog() {
       const body = document.getElementById('activity-monitor-labels-body');
       if (!body || !_stageTracker || !Array.isArray(_stageTracker.items)) return;
-      const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter);
+      const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter, stageTrackerYourTurn(_stageTracker).count);
       const data = stageTrackerLabelDialogData(facets, _stageTrackerLabelQuery);
       const q = document.getElementById('activity-monitor-labels-q');
       if (!q || document.activeElement !== q) { setIfChanged(body, stageTrackerLabelDialogHtml(data)); return; }

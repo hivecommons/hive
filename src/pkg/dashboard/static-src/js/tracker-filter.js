@@ -645,7 +645,7 @@
     // chip (hivecommons/hive#24141 P0-3): the filter migrates to Your turn
     // in stageTrackerNormalizeFilter, and stageTrackerItemNeedsHuman stays
     // only as the row predicate (the strip's blocker note).
-    function stageTrackerLabelFacets(items, f, opts) {
+    function stageTrackerLabelFacets(items, f, yourTurnCount) {
       f = stageTrackerNormalizeFilter(f);
       items = (items || []).filter(it => !stageTrackerIsStandingMeta(it));
       const counts = {};
@@ -657,7 +657,7 @@
       const chip = l => ({ label: l, count: counts[l], on: f.labels.indexOf(l) >= 0 });
       // The Your turn facet is the server's own set (waiting_on_you), the
       // same rows the badge/pill/tile count (hivecommons/hive#24141 P0-3).
-      const yourTurn = { count: items.filter(it => it && it.waiting_on_you && !it.nested_under).length, on: f.waitingOnYou, kind: f.yourTurnKind };
+      const yourTurn = { count: yourTurnCount ?? items.filter(it => it && it.waiting_on_you && !it.nested_under).length, on: f.waitingOnYou, kind: f.yourTurnKind };
       const onHold = { count: items.filter(stageTrackerItemOnHold).length, on: f.onHold };
       return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), yourTurn, onHold, filter: f };
     }

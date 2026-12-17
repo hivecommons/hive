@@ -3449,6 +3449,7 @@
     .overview-kpi-range-btn.active { border-color: var(--accent); color: var(--accent); }
     .overview-kpi { display: grid; min-width: 0; gap: var(--sp-1); text-align: left; border: 1px solid var(--border); border-radius: var(--r); background: var(--bg); color: var(--text); padding: var(--sp-3); min-height: 5.9rem; cursor: pointer; }
     .overview-kpi:hover { border-color: var(--accent); }
+    .overview-kpi-your-turn { justify-self: start; min-height: 0; }
     .overview-kpi-value { font-size: var(--fs-lg); font-weight: 800; font-variant-numeric: tabular-nums; }
     .overview-kpi-label { color: var(--muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
     .overview-kpi-subline { color: var(--muted); font-size: var(--fs-2xs); line-height: 1.25; min-width: 0; overflow-wrap: anywhere; }
@@ -6826,6 +6827,8 @@
     .nous-config-pill { background: color-mix(in srgb, var(--brand) 8%, transparent); border-color: color-mix(in srgb, var(--brand) 35%, transparent); color: var(--brand); cursor: pointer; }
     .oc-nav-count { margin-left: auto; flex: none; order: 1; }
     .oc-nav-count[hidden] { display: none; }
+    .oc-nav-item > a.oc-nav-text { color: inherit; text-decoration: none; }
+    button.oc-nav-count--waiting { cursor: pointer; }
     .oc-nav-count--waiting:not([data-zero]) + .oc-nav-count { margin-left: var(--sp-1); }
     .oc-nav-count--waiting:not([data-zero]) { --component-status: var(--status-attention); background: color-mix(in srgb, var(--component-status) 16%, transparent); border-color: color-mix(in srgb, var(--component-status) 50%, transparent); color: var(--component-status); }
     .oc-nav-count--waiting[data-zero] { display: none; }
@@ -11051,7 +11054,7 @@ html[data-ff="phone"] .hive-row-menu {
     <div class="oc-nav-group" id="dashboard-section-nav-group">
       <div class="oc-nav-label">Dashboard</div>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section"><span class="oc-nav-emoji">🍩</span><span class="oc-nav-text">Overview</span><span id="overview-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>BP = 0/0</span></a>
-      <a class="oc-nav-item" data-ux-tier="beginner" data-section="activity-monitor-section" data-action="showYourTurnSection"><span class="oc-nav-emoji">📍</span><span class="oc-nav-text">Hive activity monitor</span><span id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-zero title="Nothing is in your turn" aria-label="0 in your turn">0</span><span id="activity-monitor-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
+      <div class="oc-nav-item" data-ux-tier="beginner" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section" data-prevent="1"><span class="oc-nav-emoji">📍</span><a class="oc-nav-text" href="#activity-monitor-section">Hive activity monitor</a><button type="button" id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-action="showYourTurnSection" data-stop="1" data-zero title="Nothing is in your turn" aria-label="0 in your turn">0</button><span id="activity-monitor-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></div>
       <a class="oc-nav-item active" data-section="governor" data-action="ocNavigate" data-arg0="governor"><span class="oc-nav-emoji">🚦</span><span class="oc-nav-text">Governor</span><span id="governor-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0/0</span></a>
       <a class="oc-nav-item" data-section="runs-section" data-action="ocNavigate" data-arg0="runs-section"><span class="oc-nav-emoji">🏃</span><span class="oc-nav-text">Runs</span><span id="runs-sidebar-badge" class="oc-nav-count" style="display:none"></span></a>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section"><span class="oc-nav-emoji">📈</span><span class="oc-nav-text">Throughput</span></a>
@@ -30713,7 +30716,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // chip (hivecommons/hive#24141 P0-3): the filter migrates to Your turn
     // in stageTrackerNormalizeFilter, and stageTrackerItemNeedsHuman stays
     // only as the row predicate (the strip's blocker note).
-    function stageTrackerLabelFacets(items, f, opts) {
+    function stageTrackerLabelFacets(items, f, yourTurnCount) {
       f = stageTrackerNormalizeFilter(f);
       items = (items || []).filter(it => !stageTrackerIsStandingMeta(it));
       const counts = {};
@@ -30725,7 +30728,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const chip = l => ({ label: l, count: counts[l], on: f.labels.indexOf(l) >= 0 });
       // The Your turn facet is the server's own set (waiting_on_you), the
       // same rows the badge/pill/tile count (hivecommons/hive#24141 P0-3).
-      const yourTurn = { count: items.filter(it => it && it.waiting_on_you && !it.nested_under).length, on: f.waitingOnYou, kind: f.yourTurnKind };
+      const yourTurn = { count: yourTurnCount ?? items.filter(it => it && it.waiting_on_you && !it.nested_under).length, on: f.waitingOnYou, kind: f.yourTurnKind };
       const onHold = { count: items.filter(stageTrackerItemOnHold).length, on: f.onHold };
       return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), yourTurn, onHold, filter: f };
     }
@@ -31305,7 +31308,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerRenderLabelDialog() {
       const body = document.getElementById('activity-monitor-labels-body');
       if (!body || !_stageTracker || !Array.isArray(_stageTracker.items)) return;
-      const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter);
+      const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter, stageTrackerYourTurn(_stageTracker).count);
       const data = stageTrackerLabelDialogData(facets, _stageTrackerLabelQuery);
       const q = document.getElementById('activity-monitor-labels-q');
       if (!q || document.activeElement !== q) { setIfChanged(body, stageTrackerLabelDialogHtml(data)); return; }
@@ -32242,7 +32245,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');
-      if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f)));
+      if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f, stageTrackerYourTurn(d).count)));
       stageTrackerRenderLabelDialog();
       const meta = document.getElementById('activity-monitor-meta');
       if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}`);
@@ -39042,7 +39045,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // is drawn on every surface that opens the set, and the hub board pins
     // it verbatim (TestActivityDisplay_DefinesTrackerViewGlobalsWithSpokeValues),
     // so it stays one line the contract test can read.
-    const STAGE_TRACKER_YOUR_TURN_FILTERS = [ { id: 'all', label: 'All', kinds: [] }, { id: 'decisions', label: 'Decisions', kinds: ['needs-decision'] }, { id: 'triage', label: 'Triage', kinds: ['triage'] }, { id: 'review-merge', label: 'Review & merge', kinds: ['ready-for-human-merge', 're-review-requested', 'approve-needed'] }, { id: 'release', label: 'Release to agent', kinds: ['returned-to-contributor', 'returned-to-contributor-offline', 'other-human-wait'] } ];
+    const STAGE_TRACKER_YOUR_TURN_FILTERS = [ { id: 'all', label: 'All', kinds: [] }, { id: 'decisions', label: 'Decisions', kinds: ['needs-decision'] }, { id: 'triage', label: 'Triage', kinds: ['triage'] }, { id: 'review-merge', label: 'Review & merge', kinds: ['ready-for-human-merge', 're-review-requested', 'approve-needed'] }, { id: 'release', label: 'Release to agent', kinds: ['returned-to-contributor', 'returned-to-contributor-offline'] } ];
     const STAGE_TRACKER_WAIT_KIND_WORDS = {
       'needs-decision': 'needs your decision',
       'triage': 'needs your triage',
@@ -39120,19 +39123,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       const chip = document.getElementById('activity-monitor-waiting');
       if (chip) chip.textContent = w.count ? STAGE_TRACKER_YOUR_TURN_WORD + ' (' + w.count + ')' : STAGE_TRACKER_YOUR_TURN_WORD;
-      // The Overview tile is the fourth surface: patch its number from the
-      // same block when the tracker payload lands after the tile drew. The
-      // data attributes go with the text so the KPI machinery (the count-up
-      // animation and its delta) reads the same number the tile shows, not
-      // the card value it was rendered with; renderOverviewKPIs draws this
-      // count directly once _stageTracker is in hand, so a re-render cannot
-      // revert the tile in between.
+      // The tracker can arrive after Overview renders its separate tile.
       const tile = document.getElementById('overview-tile-your-turn-count');
-      if (tile) {
-        tile.textContent = String(w.count);
-        tile.setAttribute('data-overview-kpi-value', String(w.count));
-        tile.setAttribute('data-overview-kpi-display', String(w.count));
-      }
+      if (tile) tile.textContent = String(w.count);
       const compact = document.getElementById('activity-monitor-compact-waiting');
       const compactN = compact && compact.querySelector('.ham-chip-n');
       if (compactN) { compactN.textContent = String(w.count); compactN.hidden = !w.count; }
@@ -39178,10 +39171,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof ocNavigate === 'function') ocNavigate('activity-monitor-section');
       if (typeof hamYourTurnFilter === 'function') hamYourTurnFilter(which || 'all');
     }
-    // The sidebar's activity monitor item is the same click as the pill and
-    // the tile: it always opens the Your turn list — at zero included — so
-    // a stored sub-filter or a stale waitingOnYou state cannot leave a
-    // different list behind.
     function showYourTurnSection() { showYourTurn('all'); }
 
     // ?filter=waiting-on-you (from a notification link or the pill's URL)
@@ -48027,13 +48016,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // The six term tiles in tile order: the key (also the card group and the
     // Projects filter), the equation term, the label and the sparkline
     // field. Card samples use their own history fields, so a sample of
-    // today's equation never draws into a card tile's sparkline. The
-    // your-turn tile wears the one name "Your turn" and counts the
-    // tracker's your_turn set (hivecommons/hive#24141); its group keeps
-    // "Needs a person" everywhere else (legend, equation, Projects filter).
+    // today's equation never draws into a card tile's sparkline.
     function overviewCardTileDefs() {
       return [
-        { key: 'your-turn', term: 'your_turn', label: 'Your turn', field: 'overviewCardYourTurn' },
+        { key: 'your-turn', term: 'your_turn', label: 'Needs a person', field: 'overviewCardYourTurn' },
         { key: 'waiting-elsewhere', term: 'waiting_elsewhere', label: 'Waiting on someone else', field: 'overviewCardWaiting' },
         { key: 'held', term: 'held', label: 'Held', field: 'overviewCardHeld' },
         { key: 'blocked', term: 'blocked', label: 'Blocked', field: 'overviewCardBlocked' },
@@ -48169,20 +48155,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const tile = byKey.get(card.key);
         if (!tile) return;
         card.field = tile.field;
-        if (card.key === 'your-turn') {
-          // The Your turn tile is the fourth surface of the tracker's
-          // your_turn set (hivecommons/hive#24141 P0-3), not this group:
-          // keep the card's history field (sampling stays on the group
-          // term the server records) and the group's own partition info
-          // (its title names "Needs a person", so the breakdown never
-          // reads as this tile's count), but not the group's count or
-          // tip; renderOverviewKPIs states those from the tracker block,
-          // and the group keeps its own name on the legend and the
-          // equation.
-          card.label = 'Your turn';
-          card.infoHTML = overviewPartitionInfo(overviewCardTermInfo(tile, kpi), 'overview-kpi-' + card.key);
-          return;
-        }
         card.label = tile.label;
         // Hive has it is the mock-up's blue in both themes (--accent turns
         // red in light mode).
@@ -48235,7 +48207,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         { key: 'open-issues', field: 'overviewOpenIssues', label: 'Total open issues', value: openIssues, rawValue: openIssues, color: 'var(--orange)', tip: 'All open GitHub issues (pull requests excluded) across the selected configured repos. Each one counts in exactly one term: your turn, waiting on someone else, held, outside, or actionable. Click to filter Projects to matching issues.', subline: renderOverviewTotalPartitionSubline(issueEq) },
         { key: 'open-prs', field: 'overviewOpenPrs', label: 'Total open PRs', value: openPRs, rawValue: openPRs, color: 'var(--green)', tip: 'All open GitHub pull requests across the selected configured repos, including drafts. Each one counts in exactly one term: your turn, waiting on someone else, held, blocked, outside (drafts are outside until ready), or actionable. Click to filter Projects to matching PRs.', subline: renderOverviewTotalPartitionSubline(prEq) },
         { key: 'actionable-now', field: 'overviewActionable', label: 'Actionable now', value: actionableNow, rawValue: actionableNow, color: 'var(--accent)', tip: equationTitle + ' Click to filter Projects to this term.', subline: renderOverviewSplitSubline(actionableNow, actionableIssueSplit, actionablePRSplit, 'actionable') },
-        { key: 'your-turn', field: 'overviewYourTurn', label: 'Your turn', value: yourTurn, rawValue: yourTurn, color: 'var(--red)', tip: `${yourTurn} your turn = ${yourTurnIssues} issues + ${yourTurnPRs} PRs. Items Hive is stuck on a person for, including the ones to close. Click to open the Your turn list in the activity monitor.`, subline: renderOverviewSplitSubline(yourTurn, yourTurnIssues, yourTurnPRs, 'your turn'), infoHTML: termInfo('your_turn', 'overview-kpi-your-turn') },
+        { key: 'your-turn', field: 'overviewYourTurn', label: 'Your turn', value: yourTurn, rawValue: yourTurn, color: 'var(--red)', tip: `${yourTurn} your turn = ${yourTurnIssues} issues + ${yourTurnPRs} PRs. Items Hive is stuck on a person for, including the ones to close. Click to filter Projects.`, subline: renderOverviewSplitSubline(yourTurn, yourTurnIssues, yourTurnPRs, 'your turn'), infoHTML: termInfo('your_turn', 'overview-kpi-your-turn') },
         { key: 'waiting-elsewhere', field: 'overviewWaiting', label: 'Waiting on someone else', value: waiting, rawValue: waiting, color: 'var(--muted)', tip: `${waiting} waiting on someone else = ${waitingIssues} issues + ${waitingPRs} PRs. Gated on a person's hold or a pause, the adjudicator, a reporter, or an open PR. Click to filter Projects.`, subline: renderOverviewSplitSubline(waiting, waitingIssues, waitingPRs, 'waiting'), infoHTML: termInfo('waiting_elsewhere', 'overview-kpi-waiting') },
         { key: 'held', field: 'overviewHeld', label: 'Held', value: held, rawValue: held, color: 'color-mix(in srgb, var(--orange) 65%, var(--muted))', tip: `${held} held = ${heldIssues} issues + ${heldPRs} PRs. Issues and PRs paused by a hold that no earlier term claimed. Click to filter Projects.`, subline: renderOverviewSplitSubline(held, heldIssues, heldPRs, 'held') },
         { key: 'blocked', field: 'overviewBlocked', label: 'Blocked', value: blocked, rawValue: blocked, color: 'var(--red)', tip: `${blocked} blocked PRs. Pull requests with a blocked verdict, merge conflicts or failing CI. Click to filter Projects.`, subline: renderOverviewSplitSubline(blocked, 0, blockedPRs, 'blocked') },
@@ -48266,27 +48238,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       if (!state.showKPIs) return '';
       if (snapshotComplete) overviewKPIRecordLocal(overviewKPICurrentSample(coverageCard ? cards.concat([coverageCard]) : cards));
-      // One count everywhere (hivecommons/hive#24141 P0-3): once the stage
-      // tracker payload is in hand, the Your turn tile shows the tracker's
-      // your_turn count — the same set as the topbar pill, the sidebar badge
-      // and the activity monitor chip — never the card group's (the
-      // "Needs a person" equation term, a different rule the legend and the
-      // equation still total). The card count stood in only before the
-      // first tracker payload; stageTrackerRenderWaiting keeps this render,
-      // the tile text and its data attributes in agreement between renders.
-      const yourTurnTile = cards.find(c => c.key === 'your-turn');
-      const yourTurnSet = (typeof _stageTracker !== 'undefined' && _stageTracker && typeof stageTrackerYourTurn === 'function') ? stageTrackerYourTurn(_stageTracker) : null;
-      if (yourTurnTile && yourTurnSet && Number.isFinite(yourTurnSet.count)) {
-        const n = yourTurnSet.count;
-        const prs = yourTurnSet.items.filter(it => it && it.type === 'pr').length;
-        yourTurnTile.value = n;
-        yourTurnTile.rawValue = n;
-        yourTurnTile.subline = renderOverviewSplitSubline(n, n - prs, prs, 'your turn');
-        yourTurnTile.tip = `${n} in your turn = ${n - prs} issues + ${prs} PRs. Items the hive is waiting on you for — the same set as the topbar pill, the sidebar badge and the activity monitor chip. Click to open the list.`;
-        // The sparkline charts the card group's history, not this set, so
-        // the tile does not wear it.
-        yourTurnTile.spark = false;
-      }
+      // The hive-wide tracker count is not part of the selected repos' equation.
+      const yourTurnCount = (typeof _stageTracker !== 'undefined' && typeof stageTrackerYourTurn === 'function') ? stageTrackerYourTurn(_stageTracker).count : null;
+      const yourTurnTile = `<button type="button" class="overview-kpi overview-kpi-your-turn" data-action="showYourTurn" data-arg0="all"><span class="overview-kpi-value" id="overview-tile-your-turn-count">${yourTurnCount ?? '—'}</span><span class="overview-kpi-label">Your turn</span><small class="overview-kpi-subline">All repositories</small></button>`;
       const staleBadge = staleText ? `<span class="overview-kpi-stale" role="status" title="${esc(staleText.title)}">${esc(staleText.icon)} ${esc(staleText.text)}</span>` : '';
       const unlistedBadge = unlisted.issues + unlisted.prs > 0 ? `<span class="overview-kpi-stale" role="status" title="${esc(overviewUnlistedNote(unlisted))}">+${unlisted.issues + unlisted.prs} not yet listed</span>` : '';
       // A repo listing open PRs but no issues while its issue side is
@@ -48294,20 +48248,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // not an empty backlog: the issue total is a lower bound until the
       // list comes back (open_items.go markIssuesSyncing).
       const syncingBadge = unlisted.syncing > 0 ? `<span class="overview-kpi-stale" role="status" title="${esc(overviewSyncingNote(unlisted))}">⏳ issues syncing · ${unlisted.syncing} ${unlisted.syncing === 1 ? 'repo' : 'repos'}</span>` : '';
-      return `<div class="overview-headline sec-headline" data-collapsed-keep>${overviewKPIWindowControls()}${staleBadge}${syncingBadge}${unlistedBadge}<div class="overview-kpis" aria-label="${esc(equationLabel)}">${cards.map((card, i) => {
+      return `<div class="overview-headline sec-headline" data-collapsed-keep>${overviewKPIWindowControls()}${staleBadge}${syncingBadge}${unlistedBadge}${yourTurnTile}<div class="overview-kpis" aria-label="${esc(equationLabel)}">${cards.map((card, i) => {
         const value = card.value;
         const n = Number(card.rawValue);
         const attrs = Number.isFinite(n) ? ` data-overview-kpi-key="${esc(card.key)}" data-overview-kpi-value="${n}" data-overview-kpi-display="${esc(String(value ?? '—'))}"` : '';
         const subline = card.subline ? `<span class="overview-kpi-subline">${card.subline}</span>` : '';
         const label = `<span class="overview-kpi-label">${esc(card.label)}${card.infoHTML || ''}</span>`;
-        // Your turn is one concept everywhere (hivecommons/hive#24141): its
-        // tile carries the id the tracker patches and opens the same list as
-        // the topbar pill, the sidebar badge and the activity monitor chip.
-        const yourTurn = card.key === 'your-turn';
-        const valueId = yourTurn ? ' id="overview-tile-your-turn-count"' : '';
-        const action = yourTurn ? 'showYourTurn' : 'overviewApplyKPIProjectFilter';
-        const arg0 = yourTurn ? 'all' : card.key;
-        const tile = `<div class="overview-kpi" role="button" tabindex="0" data-action="${action}" data-keydown-action="${action}" data-keys="Enter, " data-prevent="1" data-arg0="${esc(arg0)}" data-arg1="${Number.isFinite(n) ? n : 0}" data-arg-types="s,j" data-stop="1" aria-label="${esc(card.tip)}"><span class="overview-kpi-value"${valueId}${attrs}>${esc(String(value ?? '—'))}</span>${label}${subline}${card.spark === false ? '' : overviewKPISpark(card, useServerHistory)}</div>`;
+        const tile = `<div class="overview-kpi" role="button" tabindex="0" data-action="overviewApplyKPIProjectFilter" data-keydown-action="overviewApplyKPIProjectFilter" data-keys="Enter, " data-prevent="1" data-arg0="${esc(card.key)}" data-arg1="${Number.isFinite(n) ? n : 0}" data-arg-types="s,j" data-stop="1" aria-label="${esc(card.tip)}"><span class="overview-kpi-value"${attrs}>${esc(String(value ?? '—'))}</span>${label}${subline}${overviewKPISpark(card, useServerHistory)}</div>`;
         return tile + (ops[i] ? `<span class="overview-kpi-operator" aria-hidden="true">${ops[i]}</span>` : '');
       }).join('')}${coverageCard ? `<span class="overview-kpi-coverage-spacer" aria-hidden="true"></span>${renderOverviewCoverageKPI(coverageCard, useServerHistory)}` : ''}</div></div>`;
     }

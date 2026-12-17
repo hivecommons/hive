@@ -63,7 +63,7 @@ const STAGE_TRACKER_SORTS = ['furthest', 'waiting', 'newest', 'number', 'finishe
 // The Your turn sub-filter vocabulary, verbatim from the spoke's
 // tracker-waiting.js: the shared view asset normalises am.* filter state
 // against it, so both hosts must draw the same list.
-const STAGE_TRACKER_YOUR_TURN_FILTERS = [ { id: 'all', label: 'All', kinds: [] }, { id: 'decisions', label: 'Decisions', kinds: ['needs-decision'] }, { id: 'triage', label: 'Triage', kinds: ['triage'] }, { id: 'review-merge', label: 'Review & merge', kinds: ['ready-for-human-merge', 're-review-requested', 'approve-needed'] }, { id: 'release', label: 'Release to agent', kinds: ['returned-to-contributor', 'returned-to-contributor-offline', 'other-human-wait'] } ];
+const STAGE_TRACKER_YOUR_TURN_FILTERS = [ { id: 'all', label: 'All', kinds: [] }, { id: 'decisions', label: 'Decisions', kinds: ['needs-decision'] }, { id: 'triage', label: 'Triage', kinds: ['triage'] }, { id: 'review-merge', label: 'Review & merge', kinds: ['ready-for-human-merge', 're-review-requested', 'approve-needed'] }, { id: 'release', label: 'Release to agent', kinds: ['returned-to-contributor', 'returned-to-contributor-offline'] } ];
 const STAGE_TRACKER_GROUPS = ['hive', 'none'];
 const STAGE_TRACKER_GROUP_DEFAULT = 'hive';
 // The view kind every playlist entry on this page is: the Fleet activity

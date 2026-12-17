@@ -799,11 +799,10 @@ the KPI strip is off.
 The equation is an exact partition: every open issue and pull request counts in
 the first term it matches, so the issue equation and the PR equation each sum to
 their open counts. With the Overview card the term tiles count the card's
-groups instead. The Your turn tile (key `your-turn`) is the exception: it
-counts the stage tracker's `your_turn` set — the same number as the topbar
-pill, the sidebar badge and the activity monitor chip — while the card group
-behind the equation term keeps its own name, **Needs a person**, on the
-legend and the Projects filter; see
+groups instead, including **Needs a person** (key `your-turn`). The separate,
+hive-wide **Your turn** tile is not part of the equation. It counts the stage
+tracker's `your_turn` set — the same number as the topbar pill, the sidebar
+badge and the activity monitor chip; see
 [Overview](dashboard-sections/overview-and-metrics.md#overview).
 The terms, in the order they are tried:
 
@@ -846,10 +845,10 @@ hold-adjacent/other remainder rows. See [Outside buckets](#outside-buckets)
 for the bucket-by-bucket rules and [labels-and-control-signals.md](labels-and-control-signals.md)
 for the label semantics behind hold, exempt, and hard-suppress signals. Its
 `actionableNow.issues` and `actionableNow.prs` splits always sum to
-`actionableNow.total`. Clicking the **Your turn** tile opens the same
+`actionableNow.total`. Clicking the separate **Your turn** tile opens the same
 Your turn list in the activity monitor as the topbar pill, the sidebar badge
-and the monitor chip; every other tile filters Projects to the items it
-counts. No tile or filter on the Overview is labelled blocked/needs-human
+and the monitor chip; the equation tiles filter Projects to the items they
+count. No tile or filter on the Overview is labelled blocked/needs-human
 any more.
 
 Operators can view each Issues or PRs panel as a donut, pie, horizontal bar,

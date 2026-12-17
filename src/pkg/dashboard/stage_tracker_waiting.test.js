@@ -93,12 +93,8 @@ test('badge, pill and chip read the block; pill hides at zero', () => {
   assert.match(pill.title, /r#15312 — needs your decision · 6h/);
   assert.match(pill.title, /r#41 — contributor offline — adopt or reroute \(@karibhou\)/);
   assert.strictEqual(api.els['activity-monitor-waiting'].textContent, 'Your turn (3)');
-  // The Overview tile patch carries its data attributes with the text, so
-  // the KPI animation and delta read the same number the tile shows.
   const tile = api.els['overview-tile-your-turn-count'];
   assert.strictEqual(tile.textContent, '3');
-  assert.strictEqual(tile.attrs['data-overview-kpi-value'], '3');
-  assert.strictEqual(tile.attrs['data-overview-kpi-display'], '3');
   api.stageTrackerRenderWaiting(payload([]), T0);
   assert.strictEqual(badge.textContent, '0');
   assert.ok(badge.hasAttribute('data-zero'));

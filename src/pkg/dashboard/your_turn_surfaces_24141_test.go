@@ -95,6 +95,7 @@ assert.strictEqual(stageTrackerYourTurnMatch(row('triage'), 'triage'), true);
 assert.strictEqual(stageTrackerYourTurnMatch(row('ready-for-human-merge'), 'review-merge'), true);
 assert.strictEqual(stageTrackerYourTurnMatch(row('re-review-requested'), 'review-merge'), true);
 assert.strictEqual(stageTrackerYourTurnMatch(row('returned-to-contributor'), 'release'), true);
+assert.strictEqual(stageTrackerYourTurnMatch(row('other-human-wait'), 'release'), false);
 assert.strictEqual(stageTrackerYourTurnMatch(row('other-human-wait'), 'all'), true);
 assert.strictEqual(stageTrackerYourTurnMatch(row('nonsense'), 'all'), true, 'unknown kind stays in All');
 
@@ -122,22 +123,18 @@ assert.strictEqual(badge.textContent, '3', 'sidebar badge');
 assert.strictEqual(pill.children['.nav-chip__label'].textContent, 'Your turn · 3', 'topbar pill');
 assert.strictEqual(chip.textContent, 'Your turn (3)', 'activity monitor chip');
 assert.strictEqual(tile.textContent, '3', 'Overview tile');
-// The tile patch carries its data attributes with the text so the KPI
-// animation and delta read the same number the tile shows.
-assert.strictEqual(tile.attrs['data-overview-kpi-value'], '3', 'tile data-overview-kpi-value follows the patch');
-assert.strictEqual(tile.attrs['data-overview-kpi-display'], '3', 'tile data-overview-kpi-display follows the patch');
 assert.ok(badge.attrs['aria-label'] === '3 in your turn' && pill.attrs['aria-label'].indexOf('3 in your turn') === 0, 'both announce the same set');
 `)
 	// One open path and one vocabulary are wired into the bundle: the tile,
-	// the pill and the sidebar item all land on showYourTurn, which sets the
+	// the pill and the sidebar badge all land on showYourTurn, which sets the
 	// Your turn filter and one sub-filter (hamYourTurnFilter implies it, so
 	// there is no second hamFilter call to save and render twice).
 	for _, want := range []string{
 		`function showYourTurn(which) {`,
 		`hamYourTurnFilter(which || 'all')`,
-		`const action = yourTurn ? 'showYourTurn' : 'overviewApplyKPIProjectFilter';`,
-		`<div class="overview-kpi" role="button" tabindex="0" data-action="${action}"`,
-		`data-action="showYourTurnSection"`,
+		`class="overview-kpi overview-kpi-your-turn" data-action="showYourTurn"`,
+		`data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section" data-prevent="1"`,
+		`id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-action="showYourTurnSection"`,
 		`data-action="showYourTurn" data-arg0="all"`,
 		`data-action="hamYourTurnFilter"`,
 		`id="overview-tile-your-turn-count"`,
@@ -166,38 +163,11 @@ assert.ok(badge.attrs['aria-label'] === '3 in your turn' && pill.attrs['aria-lab
 	}
 }
 
-// The Overview tile and the card group are two sets under two names: the
-// tile reads the tracker's your_turn block at render time (the same count
-// the four surfaces above read), while the card's equation group keeps
-// "Needs a person" — a different rule — on the legend, the equation and the
-// Projects filter, with its rule saying how the two relate. This pins both
-// sides of that deliberate divergence (hivecommons/hive#24141 P0-3).
-func TestYourTurnTileAndCardGroupDivergence(t *testing.T) {
+func TestYourTurnCardGroupRule(t *testing.T) {
 	if got := cardGroupDefs[cardGroupYourTurn].label; got != "Needs a person" {
 		t.Fatalf("card group label = %q, want %q", got, "Needs a person")
 	}
 	if rule := cardGroupDefs[cardGroupYourTurn].rule; !strings.Contains(rule, "your_turn") {
 		t.Errorf("the card group rule must name the tracker's your_turn set as the other count: %q", rule)
-	}
-	html := indexHTML(t)
-	// The tile render prefers the tracker block once it is in hand, so an
-	// Overview re-render cannot revert the patched number.
-	for _, want := range []string{
-		"const yourTurnSet = (typeof _stageTracker !== 'undefined' && _stageTracker && typeof stageTrackerYourTurn === 'function') ? stageTrackerYourTurn(_stageTracker) : null;",
-		"yourTurnTile.tip = `${n} in your turn = ${n - prs} issues + ${prs} PRs.",
-		"yourTurnTile.spark = false;",
-	} {
-		if !strings.Contains(html, want) {
-			t.Errorf("index.html lacks %q", want)
-		}
-	}
-	// The legend and the equation keep the group's own name.
-	for _, want := range []string{
-		"const todoLabel = (groups.get(todoGroup) || {}).label || 'Needs a person';",
-		"cardKPI ? 'needs a person' : 'your turn'",
-	} {
-		if !strings.Contains(html, want) {
-			t.Errorf("index.html lacks %q", want)
-		}
 	}
 }
