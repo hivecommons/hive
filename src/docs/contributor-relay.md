@@ -447,7 +447,7 @@ A contributor's ClankeR can run a hive agent role itself, so the hive reports th
 - `hub.clanker_agent_roles` lists the roles a ClankeR may run at all. `supervisor` is never runnable and is dropped if listed.
 - `hub.clanker_agent_grants` lists explicit grants, each one contributor `login` and one `role`. A grant for one role does not admit another, and one login's grant says nothing about another's. A grant for a role that `hub.clanker_agent_roles` does not list is refused at load, because it could never take effect.
 
-A contributor may run a role only when the role is listed and they hold a grant for that same role; the hive's ordinary identity, trust-tier and agent-enabled checks still apply. Removing a role or a grant takes effect on the next resolution, without a restart.
+A contributor may run a role only when the role is listed and they hold a grant for that same role; the hive's ordinary identity, trust-tier and agent-enabled checks still apply. Removing a role or a grant closes any live ClankeR connection it no longer allows at the next config save and, for changes made outside the dashboard, within one heartbeat window; task requests re-check the grant too. No restart is needed.
 
 ## Optional local spend and egress view
 
