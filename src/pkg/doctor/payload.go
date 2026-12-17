@@ -115,19 +115,28 @@ func (p Payload) Validate() error {
 }
 
 // SignalKey is the dedupe identity of a finding: the hive plus the signal.
-// It is what a duplicate search matches, so two runs that see the same signal
-// on the same hive resolve to the same key regardless of wording.
+// Both parts are reduced to a safe alphabet, so a hive id cannot smuggle
+// "::" or an HTML comment into the key and redirect dedupe to another signal.
 func (p Payload) SignalKey() string {
-	return strings.TrimSpace(p.HiveID) + "::" + strings.TrimSpace(p.Signal)
+	return safeKeyPart(p.HiveID) + "::" + safeKeyPart(p.Signal)
 }
 
 // Title is the issue title. It is stable for a signal on a hive so a search
 // by title is useful, and it is not the dedupe mechanism (the marker is).
+// The summary is an agent-written sentence, so it is reduced to one line.
 func (p Payload) Title() string {
-	return TitlePrefix + strings.TrimSpace(p.Signal) + ": " + strings.TrimSpace(p.Summary)
+	return TitlePrefix + safeKeyPart(p.Signal) + ": " + singleLine(p.Summary)
 }
 
-// Marker is the hidden HTML marker embedded in the body.
+// MarkerForSignalKey is the marker a sink searches for. It is exported so a
+// sink and the filer agree on the exact bytes without reimplementing the rule.
+func MarkerForSignalKey(signalKey string) string {
+	return SignalMarkerPrefix + signalKey + " -->"
+}
+
+// Marker is the hidden HTML marker embedded in the body. It is built only from
+// SignalKey, whose parts are already reduced to safe characters, so no
+// contributor-controlled text can plant a second marker.
 func (p Payload) Marker() string {
 	return SignalMarkerPrefix + p.SignalKey() + " -->"
 }
@@ -140,25 +149,25 @@ func (p Payload) Body() string {
 	b.WriteString(p.Marker())
 	b.WriteString("\n\n")
 	b.WriteString("## Hive doctor report\n\n")
-	fmt.Fprintf(&b, "%s\n\n", emptyDash(strings.TrimSpace(p.Summary)))
+	fmt.Fprintf(&b, "%s\n\n", emptyDash(markdownCell(p.Summary)))
 	b.WriteString("### Identity\n\n| Field | Value |\n|---|---|\n")
-	fmt.Fprintf(&b, "| %s | %s |\n", HiveIDField, emptyDash(p.HiveID))
-	fmt.Fprintf(&b, "| %s | %s |\n", HiveSlugField, emptyDash(p.HiveSlug))
-	fmt.Fprintf(&b, "| %s | %s |\n", fleetreport.HiveNameField, emptyDash(p.HiveName))
-	fmt.Fprintf(&b, "| %s | %s |\n", fleetreport.SpokeField, fleetreport.SpokeLink(fleetreport.NormalizeHiveName(p.HiveName), p.HiveID, fleetreport.NormalizeSpokeURL(p.SpokeURL)))
-	fmt.Fprintf(&b, "| %s | %s |\n", ProjectOrgField, emptyDash(p.ProjectOrg))
+	fmt.Fprintf(&b, "| %s | %s |\n", HiveIDField, emptyDash(markdownCell(p.HiveID)))
+	fmt.Fprintf(&b, "| %s | %s |\n", HiveSlugField, emptyDash(markdownCell(p.HiveSlug)))
+	fmt.Fprintf(&b, "| %s | %s |\n", fleetreport.HiveNameField, emptyDash(markdownCell(fleetreport.NormalizeHiveName(p.HiveName))))
+	fmt.Fprintf(&b, "| %s | %s |\n", fleetreport.SpokeField, markdownCell(fleetreport.SpokeLink(fleetreport.NormalizeHiveName(p.HiveName), p.HiveID, fleetreport.NormalizeSpokeURL(p.SpokeURL))))
+	fmt.Fprintf(&b, "| %s | %s |\n", ProjectOrgField, emptyDash(markdownCell(p.ProjectOrg)))
 	fmt.Fprintf(&b, "| %s | L%d |\n", ACMMLevelField, p.ACMMLevel)
-	fmt.Fprintf(&b, "| %s | %s (%s) |\n", HiveVersionField, emptyDash(p.Version), emptyDash(p.Commit))
-	fmt.Fprintf(&b, "| %s | %s |\n", ClusterIDField, emptyDash(p.ClusterID))
+	fmt.Fprintf(&b, "| %s | %s (%s) |\n", HiveVersionField, emptyDash(markdownCell(p.Version)), emptyDash(markdownCell(p.Commit)))
+	fmt.Fprintf(&b, "| %s | %s |\n", ClusterIDField, emptyDash(markdownCell(p.ClusterID)))
 
 	b.WriteString("\n### Failing signal\n\n| Field | Value |\n|---|---|\n")
-	fmt.Fprintf(&b, "| %s | `%s` |\n", SignalField, emptyDash(p.Signal))
-	fmt.Fprintf(&b, "| %s | %s |\n", CheckedField, emptyDash(strings.Join(p.Checked, "; ")))
-	fmt.Fprintf(&b, "| %s | %s |\n", ReproField, emptyDash(strings.TrimSpace(p.Repro)))
+	fmt.Fprintf(&b, "| %s | `%s` |\n", SignalField, safeKeyPart(p.Signal))
+	fmt.Fprintf(&b, "| %s | %s |\n", CheckedField, emptyDash(markdownCell(strings.Join(p.Checked, "; "))))
+	fmt.Fprintf(&b, "| %s | %s |\n", ReproField, emptyDash(markdownCell(p.Repro)))
 	fmt.Fprintf(&b, "| %s | %s |\n", CapturedAtField, capturedAt(p.CapturedAt))
 
 	b.WriteString("\n### Attribution\n\n")
-	fmt.Fprintf(&b, "%s ran the hive doctor as a ClankeR (contributor relay) on their own machine, on this hive's behalf.\n", emptyDash(p.Contributor))
+	fmt.Fprintf(&b, "%s ran the hive doctor as a ClankeR (contributor relay) on their own machine, on this hive's behalf.\n", emptyDash(markdownCell(p.Contributor)))
 	b.WriteString("The doctor diagnoses and reports. It does not merge, push to another branch, change this hive's configuration, restart or upgrade anything.\n")
 	return b.String()
 }
@@ -176,4 +185,44 @@ func emptyDash(s string) string {
 		return unknownValue
 	}
 	return s
+}
+
+// safeKeyPart reduces a value to the alphabet a dedupe key may contain. Any
+// other character becomes "-", so a crafted hive id or signal cannot inject
+// "::", an HTML comment opener, or whitespace into a key or marker.
+func safeKeyPart(s string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(s) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+// markdownCell makes a free-text value safe inside a Markdown table cell. It
+// is used for every field the doctor or its caller supplies: a value carrying
+// "|" would break the table, and a value carrying "<" could otherwise plant an
+// HTML comment (including a second dedupe marker) that a later search reads.
+func markdownCell(s string) string {
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "|", "\\|")
+	s = strings.ReplaceAll(s, "<", "&lt;")
+	s = strings.ReplaceAll(s, ">", "&gt;")
+	s = strings.ReplaceAll(s, "`", "'")
+	s = strings.Join(strings.Fields(s), " ")
+	return strings.TrimSpace(s)
+}
+
+// singleLine reduces a title fragment to one line without table escaping.
+func singleLine(s string) string {
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "<", "&lt;")
+	s = strings.ReplaceAll(s, ">", "&gt;")
+	return strings.TrimSpace(strings.Join(strings.Fields(s), " "))
 }

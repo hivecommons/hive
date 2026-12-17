@@ -64,6 +64,18 @@ func TestHiveDoctorRoleRoutesByRoleNotName(t *testing.T) {
 			t.Errorf("doctor kick is missing the volume rule %q:\n%s", want, msg)
 		}
 	}
+	// The doctor is a guest with no hive App credential. It must be told the
+	// one command that enforces dedupe and the caps, and it must not be handed
+	// the resident agent's App-token write contract.
+	if !strings.Contains(msg, "hive-doctor-file") {
+		t.Errorf("doctor kick must name hive-doctor-file as its only write path:\n%s", msg)
+	}
+	if strings.Contains(msg, "## Project Authentication") {
+		t.Errorf("doctor kick must not carry the App-token write contract:\n%s", msg)
+	}
+	if !strings.Contains(msg, "Do not use `gh issue create`") {
+		t.Errorf("doctor kick must forbid every write path except hive-doctor-file:\n%s", msg)
+	}
 }
 
 // The shipped template and the compiled-in fallback must render identically;

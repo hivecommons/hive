@@ -254,16 +254,28 @@ type memoryLedger struct {
 	n   int
 }
 
-func (m *memoryLedger) Load(day string) (int, error) {
+func (m *memoryLedger) Current(day, hiveID string) (int, error) {
 	if m.day == day {
 		return m.n, nil
 	}
 	return 0, nil
 }
 
-func (m *memoryLedger) Save(day string, writes int) error {
-	m.day = day
-	m.n = writes
+func (m *memoryLedger) Reserve(day, hiveID string, max int) (int, error) {
+	if m.day != day {
+		m.day, m.n = day, 0
+	}
+	if m.n >= max {
+		return m.n, ErrDailyCapExceeded
+	}
+	m.n++
+	return m.n, nil
+}
+
+func (m *memoryLedger) Release(day, hiveID string) error {
+	if m.day == day && m.n > 0 {
+		m.n--
+	}
 	return nil
 }
 
@@ -277,14 +289,14 @@ func TestFilerDailyCapSurvivesRestartWithLedger(t *testing.T) {
 	for i := 0; i < MaxWritesPerDay; i++ {
 		first.BeginRun()
 		payload := validPayload(SourceSignals()[i%len(SourceSignals())])
-		payload.HiveID = fmt.Sprintf("hive-%d", i)
-		if outcome, err := first.File(context.Background(), payload); err != nil || outcome.Kind != OutcomeFiled {
+		payload.HiveID = "hive-123"
+		if outcome, err := first.File(context.Background(), payload); err != nil || (outcome.Kind != OutcomeFiled && outcome.Kind != OutcomeCommented) {
 			t.Fatalf("write %d: outcome=%q err=%v", i, outcome.Kind, err)
 		}
 	}
 	second := NewFilerWithLedger(sink, func() time.Time { return now }, ledger)
 	second.BeginRun()
-	outcome, err := second.File(context.Background(), validPayload("health"))
+	outcome, err := second.File(context.Background(), validPayload("ci-state"))
 	if err != nil {
 		t.Fatalf("File() error after restart: %v", err)
 	}
@@ -299,19 +311,45 @@ func TestFilerDailyCapSurvivesRestartWithLedger(t *testing.T) {
 	}
 }
 
+// A failed write must give its reservation back, or a transient sink error
+// would quietly spend the day's budget.
+func TestFilerReleasesReservationWhenTheWriteFails(t *testing.T) {
+	sink := newFakeSink()
+	ledger := &memoryLedger{}
+	filer := NewFilerWithLedger(sink, nil, ledger)
+	filer.BeginRun()
+	sink.searchErr = errors.New("search unavailable")
+	if _, err := filer.File(context.Background(), validPayload("status")); err == nil {
+		t.Fatal("File() error = nil, want the search error")
+	}
+	if ledger.n != 0 {
+		t.Errorf("ledger writes = %d after a failed write, want 0", ledger.n)
+	}
+}
+
 func TestFileLedgerRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "doctor-ledger.json")
-	ledger := FileLedger{Path: path}
-	if n, err := ledger.Load("2026-12-17"); err != nil || n != 0 {
-		t.Fatalf("empty ledger Load = (%d, %v), want (0, nil)", n, err)
+	ledger := FileLedger{HiveID: "hive-1", Path: path}
+	if n, err := ledger.Current("2026-12-17", "hive-1"); err != nil || n != 0 {
+		t.Fatalf("empty ledger Current = (%d, %v), want (0, nil)", n, err)
 	}
-	if err := ledger.Save("2026-12-17", 4); err != nil {
-		t.Fatalf("Save: %v", err)
+	n, err := ledger.Reserve("2026-12-17", "hive-1", MaxWritesPerDay)
+	if err != nil || n != 1 {
+		t.Fatalf("Reserve = (%d, %v), want (1, nil)", n, err)
 	}
-	if n, err := ledger.Load("2026-12-17"); err != nil || n != 4 {
-		t.Fatalf("Load after Save = (%d, %v), want (4, nil)", n, err)
+	if n, err := ledger.Current("2026-12-17", "hive-1"); err != nil || n != 1 {
+		t.Fatalf("Current after Reserve = (%d, %v), want (1, nil)", n, err)
 	}
-	if n, err := ledger.Load("2026-12-18"); err != nil || n != 0 {
+	if err := ledger.Release("2026-12-17", "hive-1"); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	if n, err := ledger.Current("2026-12-17", "hive-1"); err != nil || n != 0 {
+		t.Fatalf("Current after Release = (%d, %v), want (0, nil)", n, err)
+	}
+	if n, err := ledger.Current("2026-12-18", "hive-1"); err != nil || n != 0 {
 		t.Fatalf("a new day must start at zero, got (%d, %v)", n, err)
+	}
+	if _, err := ledger.Reserve("2026-12-17", "hive-2", MaxWritesPerDay); err == nil {
+		t.Fatal("a ledger scoped to one hive must refuse another hive")
 	}
 }

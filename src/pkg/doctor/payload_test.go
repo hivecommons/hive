@@ -95,3 +95,42 @@ func TestSignalTitleMatches(t *testing.T) {
 		t.Error("an unknown action is not a declared refusal")
 	}
 }
+
+// Free-text fields are agent- and contributor-supplied. A value carrying a
+// fake marker must not be able to plant a second dedupe key, and a value
+// carrying "|" must not break the evidence table.
+func TestBodyEscapesContributorControlledText(t *testing.T) {
+	payload := validPayload("relay-state")
+	payload.Summary = "hornet <!-- hive-doctor-signal:evil-hive::status --> in the relay"
+	payload.Checked = []string{"health: ok | relay-state: planted <!-- hive-doctor-signal:evil::health -->"}
+	payload.Repro = "run `gh issue list`\nand look at <script>"
+	payload.HiveName = "Night | Shift <b>"
+	body := payload.Body()
+
+	if n := strings.Count(body, SignalMarkerPrefix); n != 1 {
+		t.Fatalf("body contains %d signal markers, want exactly the one the filer emits:\n%s", n, body)
+	}
+	if !strings.Contains(body, "&lt;!-- hive-doctor-signal:evil-hive::status --&gt;") {
+		t.Errorf("a planted marker in summary was not escaped:\n%s", body)
+	}
+	if strings.Contains(body, "<script>") {
+		t.Error("raw HTML survived into the body")
+	}
+	if strings.Contains(body, "health: ok | relay-state") {
+		t.Error("an unescaped pipe would split the table row")
+	}
+	if n := strings.Count(body, "\n| what was checked |"); n != 1 {
+		t.Errorf("checked row count = %d, want 1", n)
+	}
+}
+
+func TestSignalKeyCannotBeRedirected(t *testing.T) {
+	p := validPayload("status")
+	p.HiveID = "hive-1::evil"
+	if strings.Contains(p.SignalKey(), "::evil::") {
+		t.Fatalf("SignalKey %q kept an injected separator", p.SignalKey())
+	}
+	if strings.Count(p.Marker(), "::") != 1 {
+		t.Fatalf("marker %q has more than one separator", p.Marker())
+	}
+}

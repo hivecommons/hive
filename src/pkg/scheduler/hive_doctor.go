@@ -90,10 +90,24 @@ func (s *Scheduler) buildHiveDoctorMessageHardcoded(agentName string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[agent:%s]\n", agentName)
 	b.WriteString("HIVE DOCTOR: keep this hive healthy on a contributor's behalf.\n\n")
-	b.WriteString(s.ghAuthInstructionsFor(agentName))
-	b.WriteString("\nYou run as the contributor's ClankeR (contributor relay) on their own machine.\n")
+	b.WriteString("You run as the contributor's ClankeR (contributor relay) on their own machine.\n")
 	b.WriteString("Your job is to diagnose, explain, report and propose. Every action you take\n")
 	b.WriteString("is attributed to the contributor whose relay you are.\n\n")
+
+	b.WriteString("WRITE PATH: you hold no hive App credential and no issue-write scope of your own:\n")
+	b.WriteString("  - Read the hive with the endpoints listed below and with read-only `hive-gh` or\n")
+	b.WriteString("    `gh ... view` / `gh ... list` commands.\n")
+	b.WriteString("  - File or comment ONLY with `hive-doctor-file`. That command performs the\n")
+	b.WriteString("    duplicate search and enforces the per-run cap and the per-hive per-day\n")
+	b.WriteString("    ledger. Do not use `gh issue create`, `gh issue comment`, `hive-open-issue`\n")
+	b.WriteString("    or any other write path: a report filed around the command has no dedupe\n")
+	b.WriteString("    and no cap, and is not a hive-doctor report.\n")
+	b.WriteString("  - Shape:\n")
+	b.WriteString("      hive-doctor-file --repo <owner/repo> --hive-id <id> --version <v> --commit <sha> \\\n")
+	b.WriteString("        --signal <signal> --summary \"<one sentence>\" \\\n")
+	b.WriteString("        --checked \"health: ok; relay-state: <what you saw>\" \\\n")
+	b.WriteString("        --repro \"<command, log pointer or metric>\" --contributor <your GitHub login>\n")
+	b.WriteString("  - `--dry-run` prints the exact issue title and body and writes nothing.\n\n")
 
 	fmt.Fprintf(&b, "DECLARED ACTIONS (the complete set): %s\n\n", doctor.ActionList())
 

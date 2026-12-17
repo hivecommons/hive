@@ -44,6 +44,8 @@ func TestHiveDoctorPolicyDeclaresTheContract(t *testing.T) {
 		"3 writes per run", "10 per UTC day",
 		// attribution
 		"names the contributor",
+		// the only write path
+		"hive-doctor-file",
 	} {
 		if !strings.Contains(strings.ToLower(src), strings.ToLower(want)) {
 			t.Errorf("hive-doctor.md is missing %q", want)
