@@ -1386,6 +1386,8 @@ func (h *ContributeWSHub) declineFixTask(c *ContributorConnection, msg WSMessage
 }
 
 // heldFixTaskIDs returns the fix-pr task IDs every live connection currently holds.
+// It is the authoritative definition of "held": FleetSnapshot repeats the loop
+// inline because it already holds h.mu, so change both together.
 func (h *ContributeWSHub) heldFixTaskIDs() map[string]bool {
 	held := map[string]bool{}
 	h.mu.RLock()
