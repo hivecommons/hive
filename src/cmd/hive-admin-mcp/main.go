@@ -311,7 +311,11 @@ func (p readProvider) ExecuteWrite(ctx context.Context, req adminmcp.WriteReques
 			"archive":     "[not exposed through admin MCP]",
 		}, nil
 	}
-	data, err := client.Do(ctx, req.Method, req.Path, nil, req.Body)
+	var headers http.Header
+	if req.IfMatch != "" {
+		headers = http.Header{"If-Match": {req.IfMatch}}
+	}
+	data, err := client.DoWithHeaders(ctx, req.Method, req.Path, nil, req.Body, headers)
 	if err != nil {
 		var api *hivectl.APIError
 		if errors.As(err, &api) {
@@ -353,6 +357,17 @@ func (p readProvider) Read(ctx context.Context, tool string, args map[string]any
 	}
 	if adminmcp.DiagTool(tool) {
 		return p.readDiag(ctx, tool, args)
+	}
+	if tool == adminmcp.ContributorModelExceptionStateRead || tool == adminmcp.ContributorModelExceptionRunsRead {
+		path, err := adminmcp.ContributorModelExceptionReadPath(tool, args)
+		if err != nil {
+			return nil, err
+		}
+		client, _, err := p.roster.activeClient()
+		if err != nil {
+			return nil, err
+		}
+		return getPath(ctx, client, path)
 	}
 	if tool == adminmcp.ToolContributorQueue || tool == adminmcp.ContributorQueueStateRead {
 		path, err := adminmcp.ContributorQueueReadPath(tool, args)

@@ -49,6 +49,10 @@
 # POSIX sh compatible (dash-safe): no bashisms, and `unset` of an absent
 # variable is not an error. Keep the variable list in sync with
 # bin/test_agent_env_scrub.sh, which source-asserts every name below.
+# The sandbox read relay placeholder is not a credential (the relay strips it and
+# injects its own token); keep it so plain gh starts in enrolled Jobs.
+_hive_keep_gh_placeholder=
+if [ "${GH_TOKEN-}" = hive-relay-placeholder ]; then _hive_keep_gh_placeholder=1; fi
 unset GITHUB_TOKEN
 unset GH_TOKEN
 unset GH_ENTERPRISE_TOKEN
@@ -59,3 +63,5 @@ unset HIVE_GITHUB_TOKEN
 unset GITLAB_TOKEN
 unset GITEA_TOKEN
 unset FORGEJO_TOKEN
+if [ -n "$_hive_keep_gh_placeholder" ]; then GH_TOKEN=hive-relay-placeholder; export GH_TOKEN; fi
+unset _hive_keep_gh_placeholder

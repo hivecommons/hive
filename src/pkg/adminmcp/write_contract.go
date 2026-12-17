@@ -42,9 +42,10 @@ type WriteClient interface {
 }
 
 type WriteRequest struct {
-	Method string `json:"method"`
-	Path   string `json:"path"`
-	Body   any    `json:"body,omitempty"`
+	Method  string `json:"method"`
+	Path    string `json:"path"`
+	Body    any    `json:"body,omitempty"`
+	IfMatch string `json:"if_match,omitempty"`
 }
 
 type WritePreview struct {
