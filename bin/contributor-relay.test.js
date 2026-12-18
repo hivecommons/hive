@@ -5406,6 +5406,105 @@ test('relay status lists every held task by id, and a pause shows on its row (#2
   } finally { console.log = log; teardown(t.relay); }
 });
 
+function taskControlFile(t, id, task_id, action) {
+  fs.writeFileSync(t.relay.RELAY_TASK_CONTROL_FILE, JSON.stringify({
+    schema: t.relay.RELAY_TASK_CONTROL_SCHEMA, id, pid: process.pid, started_at: t.relay.relayStartedAt, task_id, action }));
+}
+
+test('a per-task pause freezes that task only and survives the relay-wide control poll (#24846 H13)', () => {
+  const t = pauseTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    const task = { task_id: 'pt-1', task_gen: 1, kind: 'issue', repo: 'x/y', number: 3, title: 't', _hub: t.hub };
+    t.relay.setCurrentTask(task);
+
+    taskControlFile(t, 'r1', 'other-task', 'pause');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'task_not_found');
+    assert.deepStrictEqual(t.signals, [], 'a request for another task freezes nothing');
+
+    taskControlFile(t, 'r2', 'pt-1', 'pause');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'applied');
+    assert.ok(t.relay.getPausedTask(), 'the named task is frozen');
+    assert.strictEqual(t.read().drain, false, 'a per-task pause does not drain the relay');
+    t.relay.checkRelayControl();
+    assert.ok(t.relay.getPausedTask(), 'the relay-wide poll must not thaw a per-task pause');
+    assert.ok(t.sent.some(m => m.type === 'task_paused' && m.task_id === 'pt-1'));
+
+    taskControlFile(t, 'r3', 'pt-1', 'resume');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'applied');
+    assert.strictEqual(t.relay.getPausedTask(), null);
+    assert.ok(t.sent.some(m => m.type === 'task_resumed' && m.task_id === 'pt-1'));
+
+    t.control('pause', '2026-12-17T11:00:00Z');
+    t.relay.checkRelayControl();
+    taskControlFile(t, 'r4', 'pt-1', 'resume');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'relay_pause_holds', 'a relay-wide pause is lifted with relay resume');
+    assert.ok(t.relay.getPausedTask());
+  } finally { console.log = log; teardown(t.relay); }
+});
+
+test('a per-task hand-back releases the primary task without withholding work (#24846 H13)', () => {
+  const t = pauseTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    const task = { task_id: 'hb-1', task_gen: 2, kind: 'issue', repo: 'x/y', number: 4, title: 't', _hub: t.hub };
+    t.relay.setCurrentTask(task);
+    taskControlFile(t, 'h1', 'hb-1', 'hand_back');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'sent');
+    assert.ok(t.sent.some(m => m.type === 'task_release' && m.task_id === 'hb-1' && m.reason === 'contributor_hand_back'));
+    assert.strictEqual(t.read().drain, false);
+    assert.strictEqual(t.read().control, null);
+    t.relay.handleMessage(JSON.stringify({ type: 'task_released', task_id: 'hb-1' }), t.hub);
+    assert.strictEqual(t.read().task_control.state, 'released');
+  } finally { console.log = log; teardown(t.relay); }
+});
+
+test('per-task control reaches a parallel fix session and leaves the primary alone (#24846 H13)', () => {
+  const t = pauseTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    const primary = { task_id: 'p-1', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1, title: 'p', _hub: t.hub };
+    t.relay.setCurrentTask(primary);
+    const fix = { task_id: 'fx-1', task_gen: 3, kind: 'fix-pr', repo: 'x/y', number: 9, title: 'f' };
+    const child = { pid: 5555, killed: false, kill() { this.killed = true; } };
+    t.relay.parallelFixes.set('fx-1', { task: fix, hub: t.hub, child, mode: 'spawn', startedAt: Date.now(), timer: null });
+    t.relay.writeRelayStatus();
+    assert.deepStrictEqual(t.read().tasks.map(r => [r.task_id, r.role, r.state]), [['p-1', 'primary', 'running'], ['fx-1', 'parallel_fix', 'running']]);
+
+    taskControlFile(t, 'f1', 'fx-1', 'pause');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'applied');
+    assert.deepStrictEqual(t.signals, [[5555, 'SIGSTOP']]);
+    assert.strictEqual(t.relay.getPausedTask(), null, 'the primary task keeps running');
+    assert.deepStrictEqual(t.read().tasks.map(r => r.state), ['running', 'paused']);
+
+    taskControlFile(t, 'f2', 'fx-1', 'resume');
+    t.relay.checkRelayControl();
+    assert.deepStrictEqual(t.signals[1], [5555, 'SIGCONT']);
+    assert.ok(t.sent.some(m => m.type === 'task_resumed' && m.task_id === 'fx-1'));
+
+    taskControlFile(t, 'f3', 'fx-1', 'hand_back');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'sent');
+    assert.strictEqual(child.killed, true);
+    assert.strictEqual(t.relay.parallelFixes.has('fx-1'), false);
+    assert.ok(t.sent.some(m => m.type === 'task_release' && m.task_id === 'fx-1'));
+    assert.ok(!t.sent.some(m => m.type === 'task_failed' && m.task_id === 'fx-1'), 'a hand-back books no failure');
+    assert.strictEqual(t.read().tasks.length, 1);
+  } finally { console.log = log; teardown(t.relay); }
+});
+
 test('time spent paused does not count against the absolute task deadline (#24535)', () => {
   const t = pauseTestRelay();
   const log = console.log; console.log = () => {};

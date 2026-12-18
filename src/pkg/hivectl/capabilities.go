@@ -45,6 +45,10 @@ const (
 	// the relay holds under `tasks` (#24846 H13).
 	FeatureRelayStatusTasks = "relay.status_tasks"
 
+	// FeatureRelayTaskControl means `hivectl relay task pause|resume|hand-back`
+	// (#24846 H13): control of one task by id.
+	FeatureRelayTaskControl = "relay.task_control"
+
 	// FeatureHivesRelayBackend means `hives relay edit --backend`.
 	FeatureHivesRelayBackend = "hives.relay_backend"
 
@@ -157,7 +161,7 @@ func Features() []string {
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
 		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable,
 		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost,
-		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds, FeatureRelayIntake, FeatureRelayStatusTasks,
+		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds, FeatureRelayIntake, FeatureRelayStatusTasks, FeatureRelayTaskControl,
 	}
 	sort.Strings(features)
 	return features
