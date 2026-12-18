@@ -84,9 +84,22 @@ jobs:
       # The mutation run executes PR-controlled test code, so it gets no token:
       # it only writes mutation-out/comment.md. The token is scoped to the
       # separate comment-upsert step below.
+      # Superseded heads stop early without being cancelled (#24960). A
+      # concurrency cancel would leave "Job mutation has not succeeded" for
+      # Tide, so instead a watcher polls the PR head once a minute while the
+      # run executes and, when the head has moved, terminates the run and ends
+      # the step successfully. The report would describe a head nobody will
+      # merge, so the comment upsert is skipped too. The token is given only to
+      # the watcher: the PR-controlled mutation process runs without it.
       - name: Run mutation report
+        id: mutate
         if: steps.refresh.outputs.refresh_only != 'true'
         env:
+          WATCH_TOKEN: ${{ github.token }}
+          WATCH_REPO: ${{ github.repository }}
+          WATCH_PR: ${{ github.event.pull_request.number }}
+          WATCH_SHA: ${{ github.event.pull_request.head.sha }}
+          WATCH_INTERVAL_SECONDS: '60'
           BASE_REF: ${{ github.base_ref }}
           # Must stay under timeout-minutes (40m = 2400s): a job killed by that
           # timeout is `cancelled` and loses the report; the script stops itself
@@ -95,9 +108,45 @@ jobs:
           MUTATION_BUDGET_SECONDS: '2100'
         run: |
           export PATH="$(go env GOPATH)/bin:$PATH"
-          bash src/scripts/mutation-report.sh run
+          # True only when the API answered and names a different head; any
+          # lookup failure means "not moved", so the run continues as before.
+          head_moved() {
+            local cur
+            cur=$(curl -fsS --max-time 20 -H "Authorization: Bearer ${WATCH_TOKEN}" -H "Accept: application/vnd.github+json" \
+              "${GITHUB_API_URL:-https://api.github.com}/repos/${WATCH_REPO}/pulls/${WATCH_PR}" | jq -r '.head.sha // empty') || return 1
+            [ -n "$cur" ] && [ "$cur" != "$WATCH_SHA" ]
+          }
+          if head_moved; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            echo "PR head moved before the run started; skipping."
+            exit 0
+          fi
+          setsid env -u WATCH_TOKEN bash src/scripts/mutation-report.sh run &
+          pid=$!
+          superseded=false
+          while kill -0 "$pid" 2>/dev/null; do
+            for _ in $(seq "$WATCH_INTERVAL_SECONDS"); do
+              kill -0 "$pid" 2>/dev/null || break
+              sleep 1
+            done
+            if kill -0 "$pid" 2>/dev/null && head_moved; then
+              superseded=true
+              echo "PR head moved; stopping the superseded mutation run."
+              kill -TERM -- "-$pid" 2>/dev/null || true
+              sleep 5
+              kill -KILL -- "-$pid" 2>/dev/null || true
+              break
+            fi
+          done
+          status=0
+          wait "$pid" || status=$?
+          if [ "$superseded" = true ]; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          exit "$status"
       - name: Upsert mutation comment
-        if: always() && steps.refresh.outputs.refresh_only != 'true'
+        if: always() && steps.refresh.outputs.refresh_only != 'true' && steps.mutate.outputs.superseded != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
