@@ -65,3 +65,37 @@ func TestHiveDoctorClaimDefaultsDenyWithoutConfig(t *testing.T) {
 		t.Fatal("hive-doctor must default-deny when the hive has no configuration")
 	}
 }
+
+// A relay that asks to RUN the doctor in a Clanker is authorized by the
+// Clanker allow-list and per-identity grant (hub.clanker_agent_roles /
+// hub.clanker_agent_grants), the same path every Clanker-run role takes, so
+// the base dashboard's Hive Doctors section lists it. No resident agent named
+// hive-doctor is needed, and the trust-tier floor still applies.
+func TestHiveDoctorClankerClaimUsesClankerGrant(t *testing.T) {
+	cfg := &config.Config{}
+	s := &Server{deps: &Dependencies{Config: cfg}, logger: slog.Default()}
+	hub := NewContributeWSHub(s.logger, s)
+	conn := &ContributorConnection{profile: &ContributorProfile{GitHubUsername: "doc", TrustTier: "trusted"}}
+
+	if ok, _ := hub.roleClaimAllowedForRunner(conn, scheduler.RoleHiveDoctor, true); ok {
+		t.Fatal("Clanker-run hive-doctor must be refused without the Clanker allow-list and grant")
+	}
+
+	// The ordinary-relay authorization does not stand in for the Clanker one.
+	cfg.Hub.ContributeDelegatableRoles = []string{scheduler.RoleHiveDoctor}
+	conn.profile.AgentRoleGrants = []string{scheduler.RoleHiveDoctor}
+	if ok, _ := hub.roleClaimAllowedForRunner(conn, scheduler.RoleHiveDoctor, true); ok {
+		t.Fatal("a contribute-delegation grant must not authorize a Clanker-run hive-doctor")
+	}
+
+	cfg.Hub.ClankerAgentRoles = []string{scheduler.RoleHiveDoctor}
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "doc", Role: scheduler.RoleHiveDoctor}}
+	if ok, reason := hub.roleClaimAllowedForRunner(conn, scheduler.RoleHiveDoctor, true); !ok {
+		t.Fatalf("granted Clanker-run hive-doctor was refused: %s", reason)
+	}
+
+	conn.profile.TrustTier = "contributor"
+	if ok, _ := hub.roleClaimAllowedForRunner(conn, scheduler.RoleHiveDoctor, true); ok {
+		t.Fatal("the trust-tier floor must still apply to a Clanker-run hive-doctor")
+	}
+}
