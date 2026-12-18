@@ -400,9 +400,12 @@ func (c *customersDashboard) CustomerAggregate() (dashboard.CustomerAggregate, b
 // while colony.db is there: after the colony-only migration it holds the
 // only copy.
 func customersOnlyInColony(dataDir string) bool {
+	// #nosec G703 -- dataDir is the hive's configured data directory joined with a
+	// fixed file name, not request input; it is only stat'd for existence.
 	if _, err := os.Stat(filepath.Join(dataDir, customers.FileName)); !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
+	// #nosec G703 -- configured data directory plus a fixed file name; stat only.
 	_, err := os.Stat(filepath.Join(dataDir, customers.ColonyFileName))
 	return err == nil
 }
