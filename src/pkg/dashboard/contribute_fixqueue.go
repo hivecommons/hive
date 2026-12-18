@@ -1269,6 +1269,14 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 	lentKey := h.fixPushKeyOf(taskID)
 	defer h.endFixPushKey(taskID)
 	relayPush := fixRunPushState(prs, msg.PRURL, msg.CompletionSignal)
+	if lentKey == nil && relayPush == fixPushPushed && len(prs) > 1 {
+		// In a coalesced run, evidence of a push clears only that PR.
+		repo, number := parsePRURL(msg.PRURL)
+		otherPRs := slices.DeleteFunc(slices.Clone(prs), func(pr WSFixPR) bool {
+			return pr.Number == number && strings.EqualFold(strings.TrimSpace(pr.Repo), repo)
+		})
+		h.recordFixPRPushDenials(c, taskID, otherPRs, reason)
+	}
 	blocked := lentKey == nil && relayPush != fixPushPushed && h.recordFixPRPushDenials(c, taskID, prs, reason)
 	res := fixRunResult{
 		Outcome:          outcomeCompleted,

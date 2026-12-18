@@ -63,14 +63,44 @@ func TestFixPushHold_GitHubWriteDenialBlocksOnlyTheRefusedPR(t *testing.T) {
 			if msg := hub.selectFixTask(alice); msg != nil {
 				t.Fatalf("Alice's next ready got the refused PR: %+v", msg)
 			}
+			if out := hub.Nudge(context.Background(), fixNudge("r", 2, "lint")); out.Mode != string(fixqueue.ModeBoundary) {
+				t.Fatalf("Alice's other PR in the same repository = %+v, want a boundary dispatch", out)
+			}
 			bob := fixConn(hub, "bob", fixCaps(capFixPRInterrupt), time.Now())
 			if msg := hub.selectFixTask(bob); msg == nil || msg.Number != 1 {
 				t.Fatalf("Bob's ready = %+v, want the PR Alice cannot push", msg)
 			}
-			if out := hub.Nudge(context.Background(), fixNudge("r", 2, "lint")); out.Mode != string(fixqueue.ModeBoundary) {
-				t.Fatalf("Alice's other PR in the same repository = %+v, want a boundary dispatch", out)
-			}
 		})
+	}
+}
+
+func TestFixPushHold_CoalescedCompletionWithPushAndRefusal(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	hub.taskRunLogFile = filepath.Join(t.TempDir(), taskRunLogFileName)
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	cause := fixqueue.Cause{Check: "build", Signature: "sig"}
+	for _, n := range []int{1, 2} {
+		hub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: n, Cause: cause})
+	}
+	msg := hub.selectFixTask(alice)
+	if msg == nil || len(msg.FixPRs) != 2 {
+		t.Fatalf("setup: assignment = %+v, want both PRs", msg)
+	}
+	hub.completeFixTaskFrame(alice, WSMessage{
+		TaskID:        msg.TaskID,
+		PRURL:         "https://github.com/org/r/pull/1",
+		VerdictReason: "remote: Write access to repository not granted.",
+	})
+	if _, held := hub.contributorPushHeldLogin("alice", "org/r", 1, time.Now()); held {
+		t.Error("the PR with a confirmed relay push must not be held")
+	}
+	if _, held := hub.contributorPushHeldLogin("alice", "org/r", 2, time.Now()); !held {
+		t.Error("the other PR must keep its write refusal hold")
+	}
+	hub.fixPushChecks.Wait()
+	runs, _, err := readEffectiveModelRunsWithRework(hub.taskRunLogFile, 0)
+	if err != nil || len(runs) != 1 || runs[0].Outcome != outcomeCompleted || runs[0].FixPush != fixPushPushed {
+		t.Fatalf("runs = %+v, err = %v; want the partial success recorded as a push", runs, err)
 	}
 }
 

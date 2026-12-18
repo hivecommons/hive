@@ -485,6 +485,9 @@ func readTaskRunStats(path string, window time.Duration) ([]taskRunBackendStats,
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
 			continue // a torn tail line must not poison the aggregate
 		}
+		if rec.Outcome == outcomeBlocked {
+			continue
+		}
 		if cutoff != "" && rec.TS < cutoff { // RFC3339 is lexically sortable
 			continue
 		}
