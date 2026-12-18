@@ -290,6 +290,42 @@ func ReleaseDecomposeClaim(store *beads.Store, epicID string) error {
 	})
 }
 
+// decomposeClaimStale reports whether v is a claim value older than
+// DecomposeClaimStaleAfter (or one whose time does not parse), the same test
+// ClaimDecompose uses to take a claim over.
+func decomposeClaimStale(v string, now time.Time) bool {
+	if !strings.HasPrefix(v, decomposeClaimPrefix) {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339, strings.TrimPrefix(v, decomposeClaimPrefix))
+	return err != nil || now.Sub(at) >= DecomposeClaimStaleAfter
+}
+
+// ReclaimStaleDecomposeClaim hands an abandoned claim back to the pending
+// queue: a writer that panicked in materializeTasks, or whose
+// ReleaseDecomposeClaim failed, leaves decompose_pending at a claim value that
+// is neither "true" nor absent. Nothing that keys off DecomposePending (the
+// ingest, the label trigger, DecomposeStuck) would see that epic again, so it
+// would stay stuck with no visible state. It reports whether the claim was
+// reset; a fresh claim, or any other value, is left alone.
+func ReclaimStaleDecomposeClaim(store *beads.Store, epicID string) (bool, error) {
+	now := decomposeNow()
+	errNotStale := errors.New("claim not stale")
+	err := store.UpdateIf(epicID, func(b *beads.Bead) error {
+		// Re-checked under the store lock: a writer may have finished or
+		// re-claimed since the caller's snapshot. Aborting skips the write.
+		if !decomposeClaimStale(metaString(b, MetaDecomposePending), now) {
+			return errNotStale
+		}
+		b.Metadata[MetaDecomposePending] = "true"
+		return nil
+	})
+	if errors.Is(err, errNotStale) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // DecomposeClaimed reports whether a writer currently holds the
 // materialization claim on epic (see ClaimDecompose).
 func DecomposeClaimed(epic *beads.Bead) bool {

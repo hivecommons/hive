@@ -414,3 +414,68 @@ func TestBuildPrompt_NamesDaemonPlanFile(t *testing.T) {
 		t.Fatalf("PlanFilePath = %q, want %q", got, want)
 	}
 }
+
+// A writer that died holding the materialization claim (a panic in
+// materializeTasks, or a failed ReleaseDecomposeClaim) must not leave the epic
+// stuck: once the claim is stale the ingest hands it back to pending and
+// ingests the plan.
+func TestIngestPendingPlans_ReclaimsStaleClaim(t *testing.T) {
+	store := newStore(t)
+	now := withDecomposeClock(t, time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC))
+	epic := pendingIssueEpic(t, store, 1)
+	if err := ClaimDecompose(store, epic.ID); err != nil {
+		t.Fatalf("ClaimDecompose: %v", err)
+	}
+	writePlanFile(t, store, epic.ID, ingestTestPlan)
+
+	// A fresh claim is honoured: the epic is being materialized right now.
+	if res := IngestPendingPlans(store, Options{}); len(res.Ingested)+len(res.Rejected) != 0 {
+		t.Fatalf("ingest under a fresh claim = %+v, want nothing", res)
+	}
+	if !DecomposeClaimed(reload(t, store, epic.ID)) {
+		t.Fatal("fresh claim was taken back")
+	}
+
+	*now = now.Add(DecomposeClaimStaleAfter + time.Minute)
+	res := IngestPendingPlans(store, Options{})
+	if len(res.Ingested) != 1 || res.Ingested[0] != epic.ID {
+		t.Fatalf("ingest after the claim went stale = %+v, want epic %s ingested", res, epic.ID)
+	}
+	if got := len(childrenOf(store, epic.ID)); got != 2 {
+		t.Fatalf("children = %d, want 2", got)
+	}
+	if got := reload(t, store, epic.ID); DecomposePending(got) || DecomposeClaimed(got) {
+		t.Fatalf("decompose_pending = %q after ingest, want cleared", got.Meta(MetaDecomposePending))
+	}
+}
+
+// With no plan file yet, a stale claim still goes back to plain pending, so
+// the label trigger can re-kick it and the stuck view can report it.
+func TestReclaimStaleDecomposeClaim_ReturnsEpicToPending(t *testing.T) {
+	store := newStore(t)
+	now := withDecomposeClock(t, time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC))
+	epic := pendingIssueEpic(t, store, 1)
+	if err := ClaimDecompose(store, epic.ID); err != nil {
+		t.Fatalf("ClaimDecompose: %v", err)
+	}
+	if ok, err := ReclaimStaleDecomposeClaim(store, epic.ID); ok || err != nil {
+		t.Fatalf("reclaim of a fresh claim = (%v, %v), want (false, nil)", ok, err)
+	}
+	*now = now.Add(DecomposeClaimStaleAfter)
+	IngestPendingPlans(store, Options{})
+	if !DecomposePending(reload(t, store, epic.ID)) {
+		t.Fatal("stale claim was not returned to decompose_pending")
+	}
+}
+
+// The eval cycle ingests before it mints and kicks, so the plan directory must
+// exist after an ingest pass that found nothing pending: a store's first kick
+// tells the architect to write there.
+func TestIngestPendingPlans_CreatesPlanDirWithNothingPending(t *testing.T) {
+	store := newStore(t)
+	IngestPendingPlans(store, Options{})
+	info, err := os.Stat(filepath.Join(store.Dir(), PlanFileDirName))
+	if err != nil || !info.IsDir() {
+		t.Fatalf("plan directory missing after an empty ingest pass (err=%v)", err)
+	}
+}
