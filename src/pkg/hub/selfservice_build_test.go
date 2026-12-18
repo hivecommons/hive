@@ -1,8 +1,13 @@
 package hub
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
 // seedSelfServiceRegistry puts the registry entry a self-hosted hive's
@@ -127,5 +132,85 @@ func TestSelfServiceListWithoutBuildFields(t *testing.T) {
 	}
 	if v.Build != nil {
 		t.Fatalf("an older spoke that reported no build fields shows a build: %+v", v.Build)
+	}
+}
+
+func TestSelfServiceUpgradeReportSurvivesMinimalHeartbeat(t *testing.T) {
+	env := newSelfServiceTestEnv(t)
+	// Authenticate with the hive's own key: blanking the hub secret instead
+	// would also invalidate the owner's session cookie the list call uses.
+	id, key := env.registerHappy(t)
+	beat := func(fields string) {
+		t.Helper()
+		body := `{"hive_id":"` + id + `","org":"alice",` + fields + `}`
+		req := httptest.NewRequest(http.MethodPost, "/api/heartbeat", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+key)
+		w := httptest.NewRecorder()
+		env.s.handleHeartbeat(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("heartbeat status %d: %s", w.Code, w.Body.String())
+		}
+	}
+	beat(`"self_service_upgrade":{"runtime":"podman-quadlet","schedule":"external","last_outcome":{"target":"1234567","outcome":"done","endedAt":"2026-12-17T12:00:00Z"}}`)
+	beat(`"stats_stale":true`)
+	b := listOneSelfServiceHive(t, env).Build
+	if b == nil || b.UpgradeDetails == nil || b.UpgradeDetails.Runtime != "podman-quadlet" || b.UpgradeDetails.Schedule != "external" {
+		t.Fatalf("want the reported runtime and schedule after a minimal heartbeat, got %+v", b)
+	}
+	if history := b.UpgradeDetails.History; len(history) != 1 || history[0].Target != "1234567" || history[0].Outcome != "done" {
+		t.Fatalf("want one successful upgrade in history, got %+v", history)
+	}
+	if views := decodeList(t, env.list(t, "bob")); len(views) != 0 {
+		t.Fatal("another user can see the self-hosted hive's upgrade report")
+	}
+	beat(`"version":"old-spoke"`)
+	if b := listOneSelfServiceHive(t, env).Build; b == nil || b.UpgradeDetails != nil {
+		t.Fatalf("full older-spoke heartbeat should omit upgrade details, got %+v", b)
+	}
+}
+
+// A reported failed attempt keeps its history row but stops driving the
+// "upgrade failed" badge once the hive runs a different commit: an external
+// upgrade rewrites neither spoke record, so the row would otherwise stay red.
+func TestSelfServiceBuildReportedFailureClearsAfterRecovery(t *testing.T) {
+	s := &HubServer{logger: targetingLogger()}
+	failed := &spoke.UpgradeAttempt{Target: "bbbbbbb", From: "aaaaaaa", Outcome: "failed",
+		EndedAt: time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)}
+	report := &spoke.SelfServiceUpgradeReport{Runtime: "docker-compose", Schedule: "external", LastOutcome: failed}
+
+	b := s.selfServiceBuildFor(&RegistryEntry{GitHash: "aaaaaaa0123456789", SelfServiceUpgrade: report})
+	if b == nil || !b.UpgradeFailed {
+		t.Fatalf("still on the starting commit: want upgrade_failed, got %+v", b)
+	}
+	for name, running := range map[string]string{"moved externally": "ccccccc0123456789", "landed on target": "bbbbbbb0123456789"} {
+		b := s.selfServiceBuildFor(&RegistryEntry{GitHash: running, SelfServiceUpgrade: report})
+		if b == nil || b.UpgradeFailed || b.UpgradeFailedAt != nil {
+			t.Errorf("%s: a recovered hive still shows upgrade failed: %+v", name, b)
+		}
+		if b == nil || b.UpgradeDetails == nil || len(b.UpgradeDetails.History) != 1 || b.UpgradeDetails.History[0].Outcome != "failed" {
+			t.Errorf("%s: want the failed attempt kept in history, got %+v", name, b)
+		}
+	}
+}
+
+// The registry latch and a current reported failure are the same attempt:
+// one history row carrying the latch's cause, and the error is not blanked,
+// even though their timestamps come from different clocks.
+func TestSelfServiceBuildFailureListedOnce(t *testing.T) {
+	s := &HubServer{logger: targetingLogger()}
+	spokeEnded := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	hubLatched := spokeEnded.Add(-3 * time.Second) // hub clock behind the spoke's
+	b := s.selfServiceBuildFor(&RegistryEntry{
+		GitHash: "aaaaaaa0123456789", UpgradeFailed: true, UpgradeError: "image pull failed", UpgradeFailedAt: hubLatched,
+		SelfServiceUpgrade: &spoke.SelfServiceUpgradeReport{LastOutcome: &spoke.UpgradeAttempt{
+			Target: "bbbbbbb", From: "aaaaaaa", Outcome: "failed", EndedAt: spokeEnded}},
+	})
+	if b == nil || !b.UpgradeFailed || b.UpgradeError != "image pull failed" {
+		t.Fatalf("want upgrade_failed with the registry cause kept, got %+v", b)
+	}
+	h := b.UpgradeDetails.History
+	if len(h) != 1 || h[0].Target != "bbbbbbb" || h[0].Reason != "image pull failed" {
+		t.Fatalf("want one failed row with target and cause, got %+v", h)
 	}
 }

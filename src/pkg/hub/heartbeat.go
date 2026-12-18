@@ -349,6 +349,7 @@ type HeartbeatPayload struct {
 	UpgradeError                 string                          `json:"upgrade_error,omitempty"`
 	UpgradePendingRestart        bool                            `json:"upgrade_pending_restart,omitempty"`
 	UpgradeDrain                 *UpgradeDrainReport             `json:"upgrade_drain,omitempty"`
+	SelfServiceUpgrade           *spoke.SelfServiceUpgradeReport `json:"self_service_upgrade,omitempty"`
 	PendingGitHubAppInstall      bool                            `json:"pending_github_app_install,omitempty"`
 	ClusterHealth                *HeartbeatClusterHealthReport   `json:"cluster_health,omitempty"`
 	PRsMerged90d                 *int                            `json:"prs_merged_90d,omitempty"`
@@ -386,12 +387,12 @@ type HeartbeatPayload struct {
 	// OwnerActionAck acknowledges an owner action delivered via the previous
 	// heartbeat response. The spoke sends this on the next beat so the hub
 	// knows the action was received and processed.
-	OwnerActionAck               string                          `json:"owner_action_ack,omitempty"`
-	ComponentReach               *tracing.ReachReport            `json:"component_reach,omitempty"`
-	StatsStale                   bool                            `json:"stats_stale,omitempty"`
-	FreshAgentStats              bool                            `json:"fresh_agent_stats,omitempty"`
-	Compliance                   *HeartbeatCompliance            `json:"compliance,omitempty"`
-	Evidence                     *HeartbeatEvidence              `json:"evidence,omitempty"`
+	OwnerActionAck  string               `json:"owner_action_ack,omitempty"`
+	ComponentReach  *tracing.ReachReport `json:"component_reach,omitempty"`
+	StatsStale      bool                 `json:"stats_stale,omitempty"`
+	FreshAgentStats bool                 `json:"fresh_agent_stats,omitempty"`
+	Compliance      *HeartbeatCompliance `json:"compliance,omitempty"`
+	Evidence        *HeartbeatEvidence   `json:"evidence,omitempty"`
 	// Improve is the optional Betty improvement summary; absent from older
 	// spokes and from hives whose loop is off.
 	Improve *HeartbeatImprove `json:"improve,omitempty"`

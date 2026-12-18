@@ -417,7 +417,8 @@ The quota guard checks your provider's remaining allowance **before accepting ne
 
 Read the relay's startup/hold diagnostics, not only its connected status:
 
-- `unprovisioned` means there is no usable route to a reading: **work is held** with reason `quota_unmeasurable` (in `relay-status.json` as `quota_hold_reason`, in `hivectl relay status` as `reason`, and in the `quota_hold` frame). To run without quota protection on purpose, set `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit`; the startup warning stays. A `codex` API-key login reported as `available` with no windows is unaffected.
+- `unprovisioned` means there is no usable route to a reading: **work is held** with reason `quota_unmeasurable` (in `relay-status.json` as `quota_hold_reason`, in `hivectl relay status` as `reason`, and in the `quota_hold` frame). To run without quota protection on purpose, set `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit`; the startup warning stays. For one relay, `hivectl hives relay edit <name> --budget-kind local|pay_per_use` does the same without the process-wide variable (the relay reads `HIVE_CONTRIBUTOR_BUDGET_KIND`), and `--monthly-cap <usd>` holds new tasks with reason `budget_hold` once the month's estimated spend, recorded by hivectl in `budget-state.json`, reaches it (`HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD`; #25051 H20). A `codex` API-key login reported as `available` with no windows is unaffected.
+- A relay with a local model server (`hivectl hives relay edit <name> --model-server <url>`, [hivectl](hivectl.md)) gets `HIVE_LOCAL_MODEL_URL` and optionally `HIVE_LOCAL_MODEL_KEY_ENV` from its projected env. The launcher passes the container `HIVE_LOCAL_MODEL_ENDPOINT` (loopback rewritten to the host alias) and, when a key variable is named, `HIVE_LOCAL_MODEL_KEY` by name only; the entrypoint maps them to `ANTHROPIC_BASE_URL`/`ANTHROPIC_API_KEY` (claude) or `OPENAI_BASE_URL`/`OPENAI_API_KEY` (codex, opencode). Its tasks carry `local_model: true` on the activity record.
 - A configured reading that is missing, malformed, `unknown`, or `stale` **holds** work. A fresh publisher marker can also make a missing automatic reading hold. In the derived default pool dir, a `stale` reading with no fresh publisher marker is a dead publisher's leftover that nothing will refresh, so it counts as `unprovisioned` and logs a one-time warning instead of holding forever ([#22729](https://github.com/hivecommons/hive/issues/22729)).
 - A `codex` API-key login has no subscription windows. When `auth.json` contains an API key, or sets Codex's own `auth_mode: "apikey"` alongside an `OPENAI_API_KEY` or `CODEX_API_KEY` environment variable, the publisher writes an `available` reading with `auth_mode: "api_key"` and no windows. The relay **admits** work with a one-time warning that each task spends metered API credits. A ChatGPT login always wins; an environment key alone does not prove the login mode, so an ambiguous failed probe still holds ([#19932](https://github.com/hivecommons/hive/issues/19932), [#19943](https://github.com/hivecommons/hive/issues/19943)).
 - A low reading names the window/reserve; a held relay retries automatically. An explicit contributor pause still wins when headroom returns.
@@ -1435,6 +1436,7 @@ Each level includes everything below it. Set it per hive with `hivectl hives set
 - **Reading and clearing.** `hivectl hives audit [--since 24h|7d|<RFC 3339>] [--task <id>] [--level <level>] [--json]` prints the stream in file order; `--task` gives the per-task story (lifecycle, then each command with its exit and reason). `hivectl hives audit --clear --level reasoning` removes only the `reason`/`reason_source` column and keeps every row; `hivectl hives activity --clear` still deletes the whole file.
 
 - **Cost.** A terminal row also carries the `model` and the per-role token counts (`usage`) from the task's closing frame; never a price. `hivectl hives audit` prices them when it reads the row, with the same list-price table the hub uses, so each terminal row shows `cost_usd` with `cost_status` `priced` (exact model price) or `estimated` (a coarse tier price for a model the table lacks) and `cost_price_source`; or `cost_status: "unknown"` with `cost_reason`: `no_usage` (the backend has no usage reader, or reported no counts), `no_model`, `model_unpriced` or `multi_role_usage` (prewalk or advisor tokens, which may run another model the row does not name). These are list prices, not billed amounts: subscription plans and local models differ ([#24846](https://github.com/hivecommons/hive/issues/24846) H18).
+- **What is waiting on you.** `hivectl hives waiting [<name>] [-o json]` asks each saved hive (or just `<name>`) for the questions and review requests waiting on you, via `GET /api/v1/contributor/me/waiting` with that hive's registration token, and prints one list per hive: the stable wait `id`, `kind` (`question` or `review`), repository, number, link and `started_at`. JSON is `{"schema": "hive.waiting/v1", "hives": [{name, hub, status, items}]}`. A hub without the endpoint has `status: "unsupported"`, which is not an error when several hives are queried; naming a single unsupported hive exits non-zero. `hivectl capabilities` advertises `hives.waiting` ([#25003](https://github.com/hivecommons/hive/issues/25003), [#24846](https://github.com/hivecommons/hive/issues/24846) H17).
 
 The first `hivectl hives` command on a machine that still has a positional `contributor.env` migrates it in place — entries named after their hub host, the first hub still active — and leaves `contributor.env` untouched until a later command actually changes your hives. A legacy file whose three lists disagree in length is refused rather than guessed at.
 
@@ -1453,9 +1455,13 @@ and log location; old records show an explicit unknown-session message.
 
 The upper pane mirrors the agent with `tmux capture-pane` once a second; it is
 not a tmux client and does not defer automatic retry recovery. The lower pane
-follows the relay log. In local mode this is a private `0600` live-tail buffer,
-`~/.config/hive/contributor-relay.log`, capped at 10 MiB with one previous file
-and reset each launch. Output still appears in the launch terminal. Container
+follows the relay log. In local mode this is a private `0600` live-tail buffer
+capped at 10 MiB with one previous file and reset each launch:
+`~/.config/hive/contributor-relay.log` for the default instance,
+`contributor-relay.<instance>.log` for a named one (the same per-instance
+shape as the pid record), and whatever a launcher's explicit
+`HIVE_RELAY_LOG_FILE` names when it runs several relays. Output still appears
+in the launch terminal. Container
 mode follows the recorded Docker or Podman runtime's logs instead. Headless
 contributors explicitly show that no session is available.
 
@@ -1792,6 +1798,17 @@ The PRs are grouped four ways:
 | **Waiting on author** | 071 and 072 PRs with no commit pushed since the return and no fix session running |
 | **Reworking** | 071 and 072 PRs with a commit pushed since the return, or a fix-pr or rework session running on the PR |
 | **Hive fixing** | 070 (a hive PR the hive is fixing) and 074 (a contributor PR the hive adopted) |
+
+Before the hive hands a PR's rework to a relay as a `fix-pr` task, it checks that the relay's contributor can push to the PR's head branch — a run that ends in GitHub refusing the push is wasted and used to consume one of the PR's few hand-outs. Where the head branch lives decides who can push:
+
+| The PR's head branch is in | Who can push to it |
+| --- | --- |
+| The PR's own repository (not a fork) | Anyone with `write` or `admin` on that repository, the author included |
+| A fork | The PR's author and the fork's owner |
+| A fork with "Allow edits by maintainers" on | Also anyone with `write` or `admin` on the PR's own repository |
+| A fork that was deleted | Nobody |
+
+A relay whose contributor cannot push is skipped, and it is offered the rework it *can* push even when a PR it cannot is first in the queue. A hand-out is spent only on a relay that can push, and one contributor's refused push no longer takes the repository's fixes away from every other relay. A PR nobody connected can push to keeps its hand-outs and waits for someone who can. A PR an operator rerouted to a relay is offered to that relay regardless. When GitHub cannot be read, only the PR's author is offered it.
 
 Each row shows:
 
@@ -3088,6 +3105,25 @@ negotiated: a relay or a hub without them behaves exactly as before.
 - The run log records the task as `abandoned` with scenario
   `abandoned_release`, and the Operations tab's decisions as `handed_back`;
   neither counts as a failure.
+
+**Parking** (`task_park_v1`, #24846 H14). A relay that froze its task may park it, so the same relay is handed new work while the parked agent stays frozen on the contributor's machine:
+
+```jsonc
+// relay -> hub
+{ "type": "task_park", "task_id": "ct-...", "task_gen": 7 }
+// hub -> relay
+{ "type": "task_parked", "task_id": "ct-..." }
+{ "type": "task_park_refused", "task_id": "ct-...", "reason": "not_held | unsupported" }
+// later, when the relay has no task
+{ "type": "task_unpark", "task_id": "ct-...", "task_gen": 7 }
+{ "type": "task_unparked", "task_id": "ct-..." }
+{ "type": "task_unpark_refused", "task_id": "ct-...", "reason": "busy | not_parked" }
+```
+
+- The hub advertises `task_park_v1` exactly when it advertises `task_pause_v1`. A relay never sends `task_park` to a hub that does not, and an older hub is never sent one.
+- A parked task leaves the connection's one task slot but keeps its lease on the pause clock and its issue claim renewed, to `contribute.pause_max_hold_s`; the same item is never offered twice. It reports no progress. Past the hold the hub releases it as a hand-back (no failure, no cooldown) and sends `task_revoke` with `pause_hold_expired`.
+- `task_unpark` puts the task back in the slot when it is free, takes its lease off the pause clock and re-mints its credential on the next heartbeat. `task_release` on a parked task hands it back.
+- A parked task does not survive its connection: the hub forgets the slot on a reconnect (the lease runs out at the hold), and the relay drops its frozen agent then.
 
 Compare an unsolicited `ready` while holding a task, which the hub still books
 as `abandoned_handback` with a failure cooldown, and `task_failed`, which counts

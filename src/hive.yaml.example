@@ -950,6 +950,8 @@ governor:
     # endpoint: https://litellm.example.com
     # api_key_env: HIVE_LITELLM_API_KEY
     # api_key_file: /secrets/litellm_api_key
+    # (With no key of its own, a named model gateway serving the same endpoint
+    #  supplies its key — the one Settings → Model Gateways manages.)
     # interval_s: 300
     # model: gpt-4o-mini
     # transcript_lines: 200

@@ -162,7 +162,9 @@ func (h *ContributeWSHub) ClankerDoctors(now time.Time) []FrontendDoctor {
 // relay busy on another hive that this hub has also handed a task or a fix-pr
 // task: it is working this lane too.) Whether
 // the relay is ALLOWED the role (trust tier, grants, the delegatable list) was
-// settled when the hub set c.role; nothing is re-derived here.
+// settled when the hub set c.role. The one exception is a Clanker-run
+// connection: its grant is re-derived here, so a revoked Clanker stops covering
+// a lane on the next coverage sample instead of waiting for its heartbeat.
 func (h *ContributeWSHub) RoleCoverage(now time.Time) map[string]governor.ContributorCoverage {
 	if h == nil || h.contributionsSuspended() {
 		return nil
@@ -186,9 +188,22 @@ func (h *ContributeWSHub) RoleCoverage(now time.Time) map[string]governor.Contri
 		}
 		notTakingWork := c.standbyDeclared || len(c.standby) > 0 || c.quotaHeld || c.loginHeld || c.busyElsewhereLocked()
 		queueEmpty := c.noWorkForWindowLocked(now)
+		// clankerAgent is cleared by a dashboard revoke before the connection is
+		// cleaned up; clankerAgentAdmitted survives that so this loop still
+		// applies the Clanker admission instead of treating the demoted
+		// connection as an ordinary relay (which the flag-only check would).
+		admittedClanker := c.clankerAgent || c.clankerAgentAdmitted
 		c.mu.Unlock()
 		if role == "" || !fresh || login == "" || notTakingWork || queueEmpty {
 			continue
+		}
+		// A Clanker-run connection must still hold the grant that admitted it.
+		// The heartbeat re-check usually closes it first; this keeps a coverage
+		// report sampled in that window from counting a revoked Clanker.
+		if admittedClanker {
+			if ok, _ := h.roleClaimAllowedForRunner(c, role, true); !ok {
+				continue
+			}
 		}
 		candidates = append(candidates, candidate{role: role, login: login, identity: identityOf(c), account: accountOf(c), tier: tier})
 	}

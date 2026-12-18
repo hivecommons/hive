@@ -21,6 +21,10 @@ const (
 	// CostStatusUnknown carries no cost_usd, and a cost_reason.
 	CostStatusUnknown = "unknown"
 
+	// CostPriceSourceLocal marks a task that ran on the contributor's own
+	// model server: a real zero, not a tier estimate (#25051 H19).
+	CostPriceSourceLocal = "local"
+
 	CostReasonNoUsage        = "no_usage"
 	CostReasonNoModel        = "no_model"
 	CostReasonModelUnpriced  = "model_unpriced"
@@ -48,6 +52,11 @@ func (u AuditUsage) counted() bool {
 // applyAuditCost sets the cost fields of a terminal row.
 func (r *RelayAuditRecord) applyAuditCost() {
 	r.CostUSD, r.CostStatus, r.CostPriceSource, r.CostReason = nil, "", "", ""
+	if r.LocalModel {
+		zero := 0.0
+		r.CostUSD, r.CostStatus, r.CostPriceSource = &zero, CostStatusPriced, CostPriceSourceLocal
+		return
+	}
 	roles := 0
 	for _, u := range r.Usage {
 		if u.counted() {

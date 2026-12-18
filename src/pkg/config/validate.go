@@ -710,6 +710,11 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.validateClankerAgents(); err != nil {
 		return err
 	}
+	// External review verdict grants. Checked last so the api-reference
+	// citations above keep their line numbers.
+	if err := c.Review.ExternalVerdicts.Validate(); err != nil {
+		return err
+	}
 	return nil
 }
 

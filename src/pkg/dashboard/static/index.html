@@ -5072,6 +5072,12 @@
     .clanker-grant-remove:hover, .clanker-grant-remove:focus-visible { opacity: 1; }
     .clanker-grant-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
     .clanker-grant-login { max-width: 16rem; }
+
+    .contrib-clanker { margin-top: var(--sp-5); padding-top: var(--sp-4); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: var(--sp-2); }
+    .contrib-clanker-title { font-size: var(--fs-2xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .contrib-clanker .clanker-role-option { flex-wrap: wrap; }
+    .contrib-clanker .clanker-role-note { flex-basis: 100%; }
+    .contrib-clanker .clanker-grant-remove { background: none; border: 0; padding: 0; color: inherit; font: inherit; }
     .gov-bulk-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-5); }
     .gov-bulk-all { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
     .gov-bulk-filter { padding: var(--sp-2) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font-size: var(--fs-sm); }
@@ -32851,6 +32857,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge PR…',
       'decide:adopt-now': 'Adopt now — hive takes it over', 'decide:reroute': 'Reroute to another clanker',
       hold: 'Hold', release: 'Release hold', retry: 'Refresh from GitHub', 'accept-triage': 'Accept triage', 'needs-human': 'Mark needs-human',
+      'claim:release': 'Release claim',
       open: 'Open on GitHub', copy: 'Copy link',
       // A PR at 090 renders its diff for the person who merges it
       // (hivecommons/hive#24141 P0-2): the row had only the generic item.
@@ -33352,6 +33359,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!url) return '';
       return /\/pull\/\d+\/?$/.test(url) ? url.replace(/\/$/, '') + '/files' : url;
     }
+    // Pure: an owner's "Release claim…" on an issue whose claim the ledger
+    // holds (hivecommons/hive#24823). It releases whoever holds it, with a
+    // reason, through DELETE /api/claims with force, the request `hivectl
+    // unclaim --force` sends. Owners only: nobody else sees it, and the
+    // endpoint refuses a forced release from anyone else.
+    function stageTrackerClaimReleaseAction(item, ctx) {
+      const c = item && item.claimant;
+      if (!ctx || !ctx.owner || ctx.authPending || !item || item.kind !== 'issue' || !c || c.source !== 'claim-ledger') return null;
+      if (String(item.state || '').toLowerCase() === 'closed') return null;
+      const who = c.login || c.agent || c.session || c.kind || 'its holder';
+      return { id: 'claim:release', label: STAGE_TRACKER_ACTION_LABELS['claim:release'] + '…', hint: 'held by ' + who, enabled: true, why: '' };
+    }
     function stageTrackerRowActions(item, ctx) {
       ctx = ctx || {};
       if (typeof stageTrackerMergedPRKnown === 'function' && stageTrackerMergedPRKnown(item)) {
@@ -33435,6 +33454,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // (cncf/techdocs#395): the owner can send it now.
       const wfDispatch = typeof stageTrackerWorkflowDispatchAction === 'function' && typeof _stageTracker !== 'undefined' && _stageTracker ? stageTrackerWorkflowDispatchAction(item, _stageTracker.workflows, ctx) : null;
       if (wfDispatch) out.push(wfDispatch);
+      const claimRelease = stageTrackerClaimReleaseAction(item, ctx);
+      if (claimRelease) out.push(claimRelease);
       if (!has('needs-human')) out.push({ id: 'needs-human', label: 'Mark needs-human…', enabled: !!ctx.canHuman, why: ctx.canHuman ? '' : STAGE_TRACKER_WHY_ROLE });
       if (item.kind === 'issue' && String(item.state || '').toLowerCase() !== 'closed') out.push(Object.assign({ id: 'decide:close-issue', label: 'Close issue…', danger: true, hint: 'only this issue · completed' }, stageTrackerActionAllowed('decide:close-issue', ctx)));
       // A row waiting on a filed-for-help marker links the hive-wide
@@ -34429,6 +34450,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'wf-dispatch': return { url: '/api/workflows/dispatch', body: { repo: item.repo, number: n } };
         case 'needs-human': return { url: '/api/review/pipeline/' + seg + '/' + n + '/send-to-human', body: { reason: payload.comment || ('flagged from the activity monitor for ' + stageTrackerRefOf(item)) } };
         case 'accept-triage': return item.kind === 'pr' ? null : { url: '/api/repos/' + seg + '/items/' + n + '/accept-triage', body: {} };
+        case 'claim:release': return item.kind !== 'issue' ? null : { url: '/api/claims/' + seg + '/' + n, method: 'DELETE', body: { force: true, reason: String(payload.comment || '').trim() } };
         case 'blocker:handoff': return item.kind === 'pr' ? null : { url: '/api/repos/' + seg + '/items/' + n + '/blocker/handoff', body: {} };
         case 'blocker:recheck': return item.kind === 'pr' ? null : { url: '/api/repos/' + seg + '/items/' + n + '/blocker/recheck', body: {} };
         case 'blocker:close-partial': return item.kind === 'pr' ? null : { url: '/api/repos/' + seg + '/items/' + n + '/blocker/close-partial', body: { comment: payload.comment || '' } };
@@ -34629,7 +34651,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         pending.push(pend);
         stageTrackerClearActionFailure(it);
         try {
-          let r = await fetch(req.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req.body) });
+          let r = await fetch(req.url, { method: req.method || 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req.body) });
           let data = await r.json().catch(() => ({}));
           // An open change request (hivecommons/hive#20067): the server
           // names it first; the decision proceeds only with a reason the
@@ -34642,6 +34664,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           }
           if (!r.ok) throw new Error(stageTrackerActionError(r.status, data));
           if (id === 'accept-triage' && data.ok !== true) throw new Error(data.error || 'The server did not confirm the triage handoff');
+          if (id === 'claim:release' && data.released !== true) throw new Error(data.error || 'Nobody holds a claim on this issue now');
           if (id === 'decide:close-issue' && data.status !== 'closed' && data.status !== 'refused') throw new Error(data.error || 'The server did not confirm that the issue closed');
           if (data.minStatusSeq != null) _statusSeqFloor = Math.max(_statusSeqFloor || 0, Number(data.minStatusSeq) || 0);
           if (req.poll && !stageTrackerDelegatedDone(data)) {
@@ -35402,6 +35425,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const why = items.map(it => stageTrackerAdoptionTip(it)).filter(Boolean).join('\n');
           return (await hiveConfirm({ title: 'Adopt pull request' + (items.length > 1 ? 's' : ''), message: (why ? why + '\n\n' : '') + 'Have the hive adopt ' + refs + '? The author\'s commits and sign-off are kept; the hive rebases and fixes CI (in place when GitHub allows, else on a superseding hive PR that closes this one when it merges). The hive takes the PR over, not you; only the decision is recorded as yours on the PR.', confirmLabel: 'Adopt' })) ? {} : null;
         }
+        case 'claim:release': {
+          // The reason is required and recorded in the claim ledger comment
+          // and the audit log, so this prompt is never skipped; its
+          // confirm button is the confirmation.
+          const holders = items.map(it => { const c = it.claimant || {}; return c.login || c.agent || c.session || c.kind || 'its holder'; });
+          const v = await hivePrompt({ title: 'Release claim — ' + refs, label: 'Release the claim ' + holders.join(', ') + ' holds on ' + refs + ' as ' + who + '? The issue becomes free for the next pass, and the claim ledger comment and the audit log record your reason. Reason', placeholder: 'e.g. the work merged in another PR', confirmLabel: 'Release claim', danger: true, validate: x => String(x || '').trim() ? true : 'A reason is required to release a claim.' });
+          if (v == null) return null;
+          const reason = String(typeof v === 'object' ? v.value : v).trim();
+          return reason ? { comment: reason } : null;
+        }
         case 'needs-human': {
           const v = await stageTrackerAsk(id, 'prompt', { title: 'Mark needs-human', label: 'Why does ' + refs + ' need a human? (optional)', placeholder: 'Reason', confirmLabel: 'Mark' });
           return v == null ? null : { comment: v };
@@ -35509,7 +35542,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerMergeBannerMs() { return stageTrackerToastMs('info') * STAGE_TRACKER_MERGE_BANNER_FACTOR; }
     const STAGE_TRACKER_ACTING_MAX_MS = 180000;
     const STAGE_TRACKER_ACTING_CAPTIONS = {
-      'hold': 'Holding…', 'release': 'Releasing hold…', 'sha-waive': 'Waiving SHA requirement…', 'sha-restore': 'Restoring SHA requirement…', 'retry': 'Re-evaluating…', 'wf-dispatch': 'Sending to the agent…', 'needs-human': 'Marking needs-human…', 'accept-triage': 'Accepting triage…',
+      'hold': 'Holding…', 'release': 'Releasing hold…', 'sha-waive': 'Waiving SHA requirement…', 'sha-restore': 'Restoring SHA requirement…', 'retry': 'Re-evaluating…', 'wf-dispatch': 'Sending to the agent…', 'needs-human': 'Marking needs-human…', 'accept-triage': 'Accepting triage…', 'claim:release': 'Releasing claim…',
       'blocker:handoff': 'Handing to workflows lane…', 'blocker:recheck': 'Checking App permissions…', 'blocker:close-partial': 'Closing as partial…',
       'decide:delegate': 'Hive deciding…', 'decide:delegate:preview': 'Asking the hive…', 'decide:delegate-all': 'Hive deciding each PR…', 'decide:delegate:rerun': 'Hive deciding again…', 'decide:approve': 'Approving…', 'decide:direction': 'Recording direction…', 'decide:close-superseded': 'Closing…', 'decide:close-wontfix': 'Closing…', 'decide:close-read': 'Closing…', 'decide:close-deferred': 'Closing…', 'decide:close-issue': 'Closing…', 'decide:release-filed-for-help': 'Handing back to its filer…',
       'decide:merge-now': 'Merging…', 'decide:queue-merge': 'Recording approval…',
@@ -44660,6 +44693,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               const agentBreakdown = (b.agents || []).map(a => `${a.agent || 'unknown'} / ${a.backend || b.backend || 'unknown'}: ${a.prs} PRs (${a.merged || 0} merged, ${a.open || 0} open, ${a.closed_unmerged || 0} closed-unmerged)`).join('\n');
               // Why the closed-unmerged PRs were closed (#18719); empty when the server predates the field.
               const closeReasons = b.closed_unmerged_reasons && (b.closed_unmerged || 0) > 0 ? ` (${b.closed_unmerged_reasons.superseded || 0} superseded · ${b.closed_unmerged_reasons.duplicate || 0} duplicate · ${b.closed_unmerged_reasons.other || 0} other)` : '';
+              // PRs a replacement carried forward (#24969): counted through that chain, not as closed.
+              const movedReasons = b.closed_unmerged_reasons && (b.closed_unmerged_reasons.moved || 0) > 0 ? ` · ${b.closed_unmerged_reasons.moved} moved into a replacement PR` : '';
               const scoreFormula = measured ? ` × (1 − upper bound of fail) × (1 − upper bound of no ship)${((eff.rework_pushed_runs || 0) + (eff.rework_no_push_runs || 0)) > 0 ? ` × (1 − upper bound of rework no-push, ${eff.rework_no_push_runs || 0} of ${(eff.rework_pushed_runs || 0) + (eff.rework_no_push_runs || 0)} rework runs with a known push)` : ''}, over ${eff.runs} runs` : ' (first-pass bound only: no runs recorded, so the run factors were skipped)';
               const scoreLine = eff.rank ? `\nRank #${eff.rank} · score ${(Number(eff.score) || 0).toFixed(3)} = Wilson lower bound(${eff.first_pass_merged ?? '?'}/${eff.merged_prs ?? b.merged ?? 0} first pass)${scoreFormula}` : (unattributed ? '\nUnattributed: no model recorded, listed but not ranked' : `\nUnranked: fewer than ${data.min_merged_prs || 5} merged PRs${minRuns ? ` or ${minRuns} runs` : ''}`);
               const adjusted = eff.adjusted_score != null || eff.difficulty_factor != null
@@ -44667,7 +44702,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               const tierLine = eff.tier ? `\nTier ${eff.tier}${Array.isArray(eff.score_interval) && eff.score_interval.length === 2 ? ` · score interval ${(Number(eff.score_interval[0]) || 0).toFixed(3)}–${(Number(eff.score_interval[1]) || 0).toFixed(3)}` : ''}` : '';
               const evidenceLine = evidence ? `\nEvidence: ${evidence}${eff.concentrated ? ' · single setup' : ''}` : '';
               const effortChip = governorPRModelEffortChipHtml(b); const modelDisplay = b.model === 'router-alias-unresolved' ? 'router alias (model not resolved)' : (b.model || 'unknown'); const outsideQueueChip = (b.outside_queue_prs || 0) > 0 ? `<span class="gov-pr-model-effort" title="${b.outside_queue_prs} of ${prs} PRs opened outside the hive queue">${pct(b.outside_queue_share)} outside the queue</span>` : '';
-              const tip = `${modelDisplay}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}${adjusted}${tierLine}${evidenceLine}\n${prs} PRs (${share.toFixed(1)}%)${(b.outside_queue_prs || 0) > 0 ? ` · ${b.outside_queue_prs} outside the queue (${pct(b.outside_queue_share)})` : ''}\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}\nCI 1st push ${values.ci_first} of ${eff.first_push_ci_samples || 0} measured · maintainer edit ${values.maint_edit} of ${eff.maintainer_edit_samples || 0} measured · reverted within 14d ${values.revert} of ${eff.revert_eligible_14d || 0} old enough · claim→PR over ${eff.claim_to_pr_samples || 0} runs · PR→merge over ${eff.pr_to_merge_samples || 0} PRs${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
+              const tip = `${modelDisplay}${b.effort ? ` at effort ${b.effort}` : ''} via ${backends.join(', ')}${scoreLine}${adjusted}${tierLine}${evidenceLine}\n${prs} PRs (${share.toFixed(1)}%)${(b.outside_queue_prs || 0) > 0 ? ` · ${b.outside_queue_prs} outside the queue (${pct(b.outside_queue_share)})` : ''}\n${b.merged || 0} merged · ${b.open || 0} open · ${b.closed_unmerged || 0} closed-unmerged${closeReasons}${movedReasons}\nFirst-pass ${values.first_pass}${ci(eff.first_pass_merge_rate_ci || rw.first_pass_merge_rate_ci)} · PR run rate ${values.pr_runs}${measured ? ci(eff.verified_pr_run_rate_ci) : ''} · failure ${values.fail}${measured ? ci(eff.failure_rate_ci) : ''} · nothing-to-ship ${values.no_ship}${measured ? ci(eff.nothing_to_ship_rate_ci) : ''}${measured ? '' : '\n— = no runs recorded, not a measured 0%'}\nAvg rounds ${(rw.avg_review_rounds || 0).toFixed(1)} · avg fix attempts ${(rw.avg_fix_attempts || 0).toFixed(1)}\nCI 1st push ${values.ci_first} of ${eff.first_push_ci_samples || 0} measured · maintainer edit ${values.maint_edit} of ${eff.maintainer_edit_samples || 0} measured · reverted within 14d ${values.revert} of ${eff.revert_eligible_14d || 0} old enough · claim→PR over ${eff.claim_to_pr_samples || 0} runs · PR→merge over ${eff.pr_to_merge_samples || 0} PRs${sources ? '\n\nRaw model ids folded into this row:\n' + sources : ''}${agentBreakdown ? '\n\n' + agentBreakdown : ''}${effortBreakdown ? '\n\nBy effort:\n' + effortBreakdown : ''}${governorPRModelHiveCostTip(b, data)}${sliceDetail ? '\n\n' + sliceDetail : ''}`;
               return `${tierHead}<div class="gov-pr-model-row${unattributed ? ' unattributed' : ''}" title="${escapeHtml(tip)}">
                 <div><div class="gov-pr-model-name">${rank}<b>${escapeHtml(modelDisplay)}</b>${effortChip}${singleSetup}${outsideQueueChip}</div><div class="gov-pr-model-sub">${backendChips}${b.effort ? '' : governorPRModelPRsToggleHtml(b.model || 'unknown')}</div>${evidence ? `<div class="gov-pr-model-sub gov-pr-model-evidence">${escapeHtml(evidence)}</div>` : ''}</div>
                 <div class="gov-pr-model-bar" aria-label="${escapeHtml(tip)}">
@@ -63406,7 +63441,20 @@ function burnAreaChart() {
       await fetchInbox();
     }
     function inboxEmailApprove(id) { return inboxEmailAct(id, 'approve'); }
-    function inboxEmailDecline(id) { return inboxEmailAct(id, 'decline'); }
+    // Decline deletes the mailed-in file. Ask first, naming the item, so a
+    // stray click or key press cannot erase what arrived without approval.
+    async function inboxEmailDecline(id) {
+      const it = typeof inboxFind === 'function' ? inboxFind('email', id) : null;
+      const name = (it && (it.title || it.display_name)) || 'this mailed-in item';
+      const ok = await hiveConfirm({
+        title: 'Decline this mailed-in item?',
+        message: 'This deletes "' + name + '" and the file it brought from this hive. This cannot be undone.',
+        confirmLabel: 'Decline and delete',
+        danger: true
+      });
+      if (!ok) return;
+      return inboxEmailAct(id, 'decline');
+    }
 
     async function inboxDismiss(src, id) {
       try { const d = await inboxPostDismiss([{ source: src, item_id: id }], false); showToast(d && d.waiting_transcript ? 'Transcribing, then → Knowledge' : 'Kept as a Knowledge fact only', 'success'); await fetchInbox(); }
@@ -65123,7 +65171,9 @@ function burnAreaChart() {
           kept ? n(kept, 'Knowledge fact', 'Knowledge facts') + ' of synced sources ' + (kept === 1 ? 'is' : 'are') + ' kept: the sync maintains ' + (kept === 1 ? 'it' : 'them') + '.' : ''
         ];
       }
-      parts.push(list.map(it => '• ' + (it.title || inboxItemKey(it))).join('\n'), inboxDeleteSharesText(shares), 'This cannot be undone.');
+      // Name each item by title and source so the confirmation says exactly
+      // what goes, not just how many rows.
+      parts.push(list.map(it => '• ' + (it.title || inboxItemKey(it)) + ' (' + (it.source || 'unknown source') + ')').join('\n'), inboxDeleteSharesText(shares), 'This cannot be undone.');
       return {
         title: list.length === 1 ? 'Delete this item?' : 'Delete ' + list.length + ' items?',
         message: parts.filter(Boolean).join('\n\n'),
@@ -66305,7 +66355,24 @@ function burnAreaChart() {
       if (typeof fetchInbox === 'function') await fetchInbox();
     }
     function inboxMailLogApprove(ids) { return inboxMailLogAct(ids, 'approve'); }
-    function inboxMailLogDecline(ids) { return inboxMailLogAct(ids, 'decline'); }
+    // Decline deletes every item a held mail brought. Ask first, with the
+    // count and the names this hive knows, so a bulk action cannot erase
+    // files in one click.
+    async function inboxMailLogDecline(ids) {
+      const list = String(ids || '').split(',').filter(Boolean);
+      const found = list.map(id => (typeof inboxFind === 'function' ? inboxFind('email', id) : null)).filter(Boolean);
+      const names = found.map(it => it.title || it.display_name || it.id);
+      const sample = names.length ? names.map(n => '• ' + n).join('\n') + '\n\n' : '';
+      const ok = await hiveConfirm({
+        title: list.length === 1 ? 'Decline this mailed-in item?' : 'Decline ' + list.length + ' mailed-in items?',
+        message: 'This deletes the ' + (list.length === 1 ? 'file this held mail brought' : list.length + ' files these held mails brought') +
+          ' from this hive, and ' + (list.length === 1 ? 'its Inbox item' : 'their Inbox items') + '.\n\n' + sample + 'This cannot be undone.',
+        confirmLabel: 'Decline and delete',
+        danger: true
+      });
+      if (!ok) return;
+      return inboxMailLogAct(ids, 'decline');
+    }
     function inboxMailLogHtml(data) {
       const events = (data && Array.isArray(data.events)) ? data.events : [];
       if (!events.length) return '';
@@ -71371,6 +71438,12 @@ function burnAreaChart() {
     // Cache the last fetched contributor list for re-rendering on filter change
     let _cachedContributors = [];
     let _contributorFetchID = 0;
+    // Clanker grant state for the contributor cards. The server sends this
+    // block only to a verified owner; null means "no card control". The grant
+    // list is flattened into a Map once per fetch so a card costs one lookup
+    // however many grants the hive has.
+    let _clankerAgent = null;
+    let _clankerGrantsByLogin = new Map();
 
     const CONTRIBUTOR_FILTER_ALL = 'all';
     const CONTRIBUTOR_FILTER_ACTIVE = 'active';
@@ -71441,6 +71514,15 @@ function burnAreaChart() {
         if (!Array.isArray(data.contributors)) throw new Error('Invalid contributor roster');
         const clankerStats = (data.clanker_stats && typeof data.clanker_stats === 'object') ? data.clanker_stats : {};
         data.contributors.forEach(c => { c.clanker_stats = clankerStats[String(c.github_username || '').toLowerCase()] || null; });
+        _clankerAgent = (data.clanker_agent && typeof data.clanker_agent === 'object') ? data.clanker_agent : null;
+        _clankerGrantsByLogin = new Map();
+        if (_clankerAgent) {
+          const grants = (_clankerAgent.grants && typeof _clankerAgent.grants === 'object') ? _clankerAgent.grants : {};
+          Object.keys(grants).forEach(login => {
+            const roles = Array.isArray(grants[login]) ? grants[login] : [];
+            _clankerGrantsByLogin.set(String(login).toLowerCase(), new Set(roles.map(r => String(r || '').toLowerCase())));
+          });
+        }
         _cachedContributors = data.contributors;
         renderContributorFilters(_cachedContributors);
         renderContributors(_cachedContributors);
@@ -71652,6 +71734,147 @@ function burnAreaChart() {
       }).join('');
     }
 
+    /* ---- Clanker role grants on a contributor card -----------------------
+       An owner grants a Clanker role to one identity here, without leaving
+       the Contributors section. The data comes from the owner-only
+       clanker_agent block of /api/contributors, and every write goes through
+       the settings panel's own PUT /api/config/governor/hub, which is
+       owner-only on the server. A role that hub.clanker_agent_roles does not
+       permit is shown disabled with the reason; ticking it there is refused
+       and nothing else is offered, so the card points at Settings -> Hub
+       instead of failing silently. The trust floor is stated up front: a tick
+       for a below-floor identity saves (the grant is real) but admission
+       still refuses the claim until the tier reaches the floor. */
+    const CONTRIB_CLANKER_TIER_RANK = { newcomer: 0, advisor: 0, contributor: 1, trusted: 2, merger: 3 };
+
+    function contributorCanGrantClankerRole() {
+      return _clankerAgent !== null &&
+        typeof dashboardRoleAtLeast === 'function' &&
+        dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
+    }
+
+    function contributorClankerGranted(login) {
+      return _clankerGrantsByLogin.get(String(login || '').toLowerCase()) || new Set();
+    }
+
+    function contributorClankerSection(c, login) {
+      if (!login || !contributorCanGrantClankerRole()) return '';
+      const available = Array.isArray(_clankerAgent.roles_available) ? _clankerAgent.roles_available : [];
+      const permitted = new Set((Array.isArray(_clankerAgent.roles_permitted) ? _clankerAgent.roles_permitted : [])
+        .map(r => String(r || '').toLowerCase()));
+      const floors = (_clankerAgent.role_floors && typeof _clankerAgent.role_floors === 'object') ? _clankerAgent.role_floors : {};
+      const granted = contributorClankerGranted(login);
+      // With no configured role and no grant there is nothing to show. A
+      // stale grant for a role that is no longer available still renders, so
+      // the owner can remove it from the card.
+      if (!available.length && !granted.size) return '';
+      const tier = String(c.trust_tier || '').toLowerCase();
+      const tierRank = CONTRIB_CLANKER_TIER_RANK[tier] === undefined ? 0 : CONTRIB_CLANKER_TIER_RANK[tier];
+      const rows = available.map(rawRole => {
+        const role = String(rawRole || '').toLowerCase();
+        if (!role) return '';
+        const roleEsc = esc(role);
+        const isPermitted = permitted.has(role);
+        const isGranted = granted.has(role);
+        const floor = String(floors[role] || 'trusted').toLowerCase();
+        const belowFloor = tierRank < (CONTRIB_CLANKER_TIER_RANK[floor] === undefined ? 2 : CONTRIB_CLANKER_TIER_RANK[floor]);
+        let note;
+        if (!isPermitted) {
+          note = 'not permitted yet: enable it in Settings > Hub > ClankeR-run hive agent roles';
+        } else if (belowFloor) {
+          note = 'needs trust tier ' + esc(floor) + '; this identity is ' + esc(tier || 'newcomer') +
+            ', so the grant is saved but admission refuses the claim until the tier reaches ' + esc(floor);
+        } else {
+          note = 'may run this role in a ClankeR';
+        }
+        const inputId = esc(contributorClankerInputID(login, role));
+        return '<div class="clanker-role-option contrib-clanker-row">' +
+          '<input type="checkbox" data-ux-tier="advanced" id="' + inputId + '"' +
+          (isGranted ? ' checked' : '') +
+          (isPermitted ? '' : ' disabled') +
+          ' data-change-action="setContributorClankerGrant" data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s,c"' +
+          ' aria-describedby="' + inputId + '-note">' +
+          '<label for="' + inputId + '">' + roleEsc + '</label>' +
+          '<span class="clanker-role-note" id="' + inputId + '-note">' + note + '</span>' +
+          '</div>';
+      }).join('');
+      const chips = Array.from(granted).sort()
+        .map(role => {
+          const roleEsc = esc(role);
+          return '<span class="clanker-grant-chip">' + roleEsc +
+            '<button type="button" data-ux-tier="advanced" class="clanker-grant-remove" data-action="removeContributorClankerGrant"' +
+            ' data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s"' +
+            ' aria-label="Remove grant for ' + esc(login) + ' to run ' + roleEsc + '">✕</button></span>';
+        }).join('');
+      return '<div class="contrib-clanker" data-contrib-clanker-login="' + esc(login) + '">' +
+        '<div class="contrib-clanker-title">ClankeR agent roles</div>' +
+        (chips
+          ? '<div class="clanker-grants">' + chips + '</div>'
+          : '<div class="clanker-help">No role granted. Ticking one lets this identity run that hive agent inside its ClankeR.</div>') +
+        '<div class="clanker-settings">' + rows + '</div>' +
+        '</div>';
+    }
+
+    // contributorClankerWrite PUTs the whole grant list through the settings
+    // endpoint (there is no third endpoint). The list is rebuilt from the
+    // server's flattened map, so a save never drops another identity's grant.
+    async function contributorClankerWrite(login, role, granted) {
+      login = String(login || '').trim().toLowerCase();
+      role = String(role || '').trim().toLowerCase();
+      if (!login || !role || !_clankerAgent) return;
+      const grants = [];
+      _clankerGrantsByLogin.forEach((roles, otherLogin) => {
+        roles.forEach(r => {
+          if (otherLogin === login && r === role) return;
+          grants.push({ login: otherLogin, role: r });
+        });
+      });
+      if (granted) grants.push({ login: login, role: role });
+      grants.sort((a, b) => (a.role === b.role ? (a.login < b.login ? -1 : a.login > b.login ? 1 : 0) : (a.role < b.role ? -1 : 1)));
+      try {
+        const res = await fetch('/api/config/governor/hub', {
+          method: 'PUT',
+          headers: _inceptionAuthHeaders(),
+          body: JSON.stringify({ clanker_agent_grants: grants }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          await hiveAlert('Failed to save the ClankeR grant: ' + (err.error || res.statusText));
+          return;
+        }
+        const roles = _clankerGrantsByLogin.get(login) || new Set();
+        if (granted) roles.add(role); else roles.delete(role);
+        if (roles.size) _clankerGrantsByLogin.set(login, roles); else _clankerGrantsByLogin.delete(login);
+        renderContributors(_cachedContributors);
+        restoreContributorClankerFocus(login, role);
+      } catch (e) {
+        await hiveAlert('Error saving the ClankeR grant: ' + e.message);
+      }
+    }
+
+    function setContributorClankerGrant(login, role, granted) {
+      contributorClankerWrite(login, role, granted === true);
+    }
+
+    function removeContributorClankerGrant(login, role) {
+      contributorClankerWrite(login, role, false);
+    }
+
+    // contributorClankerInputID names one role's checkbox. The id is derived
+    // here and used both in the markup and in the focus restore, so the
+    // restore never has to search the document by a quoted attribute.
+    function contributorClankerInputID(login, role) {
+      return 'contrib-clanker-' + String(login || '').toLowerCase() + '-' + String(role || '').toLowerCase();
+    }
+
+    // restoreContributorClankerFocus puts keyboard focus back on the role's
+    // checkbox after the re-render (both a toggle and a removal re-render the
+    // grid, and losing focus would send a keyboard user back to the top).
+    function restoreContributorClankerFocus(login, role) {
+      const el = document.getElementById(contributorClankerInputID(login, role));
+      if (el && typeof el.focus === 'function') el.focus();
+    }
+
     function renderContributors(contributors) {
       refreshSectionCardShell('contributors-section');
       setSectionSummary('contributors-section', contributorsSectionSummary(contributors, null));
@@ -71740,6 +71963,7 @@ function burnAreaChart() {
               <select data-change-action="changeContributorTier" data-arg0="${esc(c.contributor_id)}" data-arg-types="s,v" style="background:var(--card-bg);color:var(--fg);border:1px solid var(--border);border-radius:var(--r-sm);padding:var(--sp-1) var(--sp-3);font-size:var(--fs-sm)">${tierOptions}</select>
               <button class="hv-btn btn-danger btn-sm" data-action="revokeContributor" data-arg0="${esc(c.contributor_id)}">Revoke</button>
             </div>
+            ${contributorClankerSection(c, login)}
           </div>`;
         }).join('');
         // min(500px,100%) so the track can collapse below 500px. Plain
@@ -78272,20 +78496,53 @@ function burnAreaChart() {
     function hiveWireDialog(overlay, resolve, cancelValue, okSelector, cancelSelector, submit, submitOnEnter = true) {
       let done = false;
       const focusableSelector = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+      // Remember the control that opened the dialog so Escape or Cancel puts
+      // the keyboard user back where they were instead of at the top of the
+      // page. A destructive action re-renders its list on confirm, so the
+      // trigger may be detached by then; focus only moves when it still is.
+      const trigger = typeof document !== 'undefined' ? document.activeElement : null;
+      const okButton = okSelector ? overlay.querySelector(okSelector) : null;
+      const cancelButton = cancelSelector ? overlay.querySelector(cancelSelector) : null;
+      // Reads a class whether classList is a DOMTokenList (the browser) or the
+      // plain array the node dialog harness builds.
+      const hasClass = (el, name) => {
+        if (!el) return false;
+        if (el.classList && typeof el.classList.contains === 'function') return el.classList.contains(name);
+        return String(el.className || '').split(/\s+/).indexOf(name) >= 0;
+      };
+      const danger = hasClass(okButton, 'btn-danger');
       const close = (val) => {
         if (done) return;
         done = true;
         document.removeEventListener('keydown', onKey, true);
         for (const el of overlay.querySelectorAll('.modal-scroll')) el.hiveModalScrollCleanup?.();
         overlay.remove();
+        if (trigger && trigger !== document.body && typeof trigger.focus === 'function' &&
+            (typeof document.contains !== 'function' || document.contains(trigger))) {
+          try { trigger.focus(); } catch (e) { /* focus is a courtesy, never a failure */ }
+        }
         resolve(val);
       };
       overlay.hiveDialogClose = () => close(cancelValue);
       const onKey = (e) => {
-        if (e.key === 'Escape') { e.preventDefault(); close(cancelValue); return; }
+        if (e.key === 'Escape') {
+          // The dialog owns Escape while it is open: keep the same guard the
+          // inline rename editor uses so the reading pane (or another overlay)
+          // behind this one does not also close (#18694 follow-up).
+          e.preventDefault();
+          e.stopPropagation();
+          close(cancelValue);
+          return;
+        }
         if (e.key === 'Enter' && submitOnEnter) {
           const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
-          if (tag !== 'textarea') { e.preventDefault(); submit(close); }
+          if (tag === 'textarea') return;
+          // Never let Enter confirm a destructive action unless the danger
+          // button itself holds focus. Enter on Cancel cancels; Enter on the
+          // dialog body does nothing, so a stray key press cannot delete.
+          if (danger && document.activeElement !== okButton) return;
+          e.preventDefault();
+          submit(close);
           return;
         }
         if (e.key !== 'Tab') return;
@@ -78297,13 +78554,13 @@ function burnAreaChart() {
         else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       };
       overlay.addEventListener('click', (e) => { if (e.target === overlay) close(cancelValue); });
-      const ok = overlay.querySelector(okSelector);
-      const cancel = cancelSelector ? overlay.querySelector(cancelSelector) : null;
-      if (ok) ok.addEventListener('click', () => submit(close));
-      if (cancel) cancel.addEventListener('click', () => close(cancelValue));
+      if (okButton) okButton.addEventListener('click', () => submit(close));
+      if (cancelButton) cancelButton.addEventListener('click', () => close(cancelValue));
       document.addEventListener('keydown', onKey, true);
       if (typeof hiveModalSheetDecorate === 'function') hiveModalSheetDecorate(overlay, () => close(cancelValue));
-      const initial = overlay.querySelector('[data-initial-focus]') || ok || cancel;
+      // A destructive dialog starts on Cancel, not on the red button, so a
+      // stray Enter immediately after it opens cancels instead of deleting.
+      const initial = overlay.querySelector('[data-initial-focus]') || (danger ? cancelButton : okButton) || okButton || cancelButton;
       if (initial) setTimeout(() => { initial.focus(); if (initial.select) initial.select(); }, 0);
       return close;
     }
@@ -89410,6 +89667,10 @@ function burnAreaChart() {
       const clankerRoles = (hub.clanker_agent_roles || []).map(function(r) { return String(r || '').toLowerCase(); });
       const clankerGrants = Array.isArray(hub.clanker_agent_grants) ? hub.clanker_agent_grants : [];
       const clankerAvailable = (hub.clanker_agent_roles_available || []);
+      // Which roles have work a ClankeR can actually be handed (a review or
+      // issue lane) and which have none, with the server's reason. A role with
+      // no lane is marked so an operator does not grant a role that sits idle.
+      const clankerLanes = (hub.clanker_agent_role_lanes || {});
       const helpLinksText = (hub.contribute_help_links || []).map(function(l) { return (l.label || '') + ' | ' + (l.url || ''); }).join('\n');
       const privilegedDelegatableRoles = ['ci-maintainer', 'sec-check', 'architect'];
       // Filter modes: 'allow' = only matching pass; 'deny' (default) = matching skipped.
@@ -89539,13 +89800,18 @@ function burnAreaChart() {
           <div class="clanker-settings" id="hub-clanker-agent-roles">
             ${clankerAvailable.length === 0 ? '<span class="fs-xs text-muted">No selectable agent roles are configured.</span>' : clankerAvailable.map(function(r) {
               const checked = clankerRoles.includes(String(r).toLowerCase());
-              return '<label class="clanker-role-option"><input type="checkbox" data-ux-tier="advanced" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">may be run by a ClankeR (still needs a grant)</span></label>';
+              const lane = clankerLanes[r] || {};
+              const hasLane = lane.lane === 'review_queue' || lane.lane === 'issue_lane';
+              const note = hasLane
+                ? ('work lane: ' + (lane.lane === 'review_queue' ? 'review queue' : 'issue lane') + ' (still needs a grant)')
+                : ('no work lane - ' + esc(String(lane.reason || 'a ClankeR holding this role would sit idle')));
+              return '<label class="clanker-role-option' + (hasLane ? '' : ' clanker-role-nolane') + '"><input type="checkbox" data-ux-tier="advanced" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">' + note + '</span></label>';
             }).join('')}
           </div>
         </div>
 
         <div class="config-field">
-          <label>ClankeR-run grants ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run grants', `An explicit permission for one contributor identity (GitHub login) to run one hive agent role in their ClankeR. Each grant is one identity and one role: a grant for scanner does not admit reviewer, and one contributor's grant says nothing about another. With no grant nobody may run any role, whatever the role list above says. Grants require the trusted trust tier or higher, like every role claim. Removing a grant or a role closes affected live ClankeR connections at once and is re-checked on every heartbeat, without a restart.`)}</label>
+          <label>ClankeR-run grants ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run grants', `An explicit permission for one contributor identity (GitHub login) to run one hive agent role in their ClankeR. Each grant is one identity and one role: a grant for scanner does not admit reviewer, and one contributor's grant says nothing about another. With no grant nobody may run any role, whatever the role list above says. A grant is necessary but not sufficient: the identity must also meet the role's own trust floor, which is contributor for scanner, quality and outreach and trusted for reviewer and the privileged roles. Removing a grant or a role closes affected live ClankeR connections at once and is re-checked on every heartbeat, without a restart.`)}</label>
           ${clankerGrants.length === 0
             ? '<div class="config-help clanker-help">No grants. No contributor may run a hive agent in a ClankeR. This is the default.</div>'
             : '<div class="clanker-grants">' + clankerGrants.map(function(g) {
@@ -102972,6 +103238,10 @@ function burnAreaChart() {
           <div class="config-toggle">
             <div class="config-toggle-switch ${rv.require_approval ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="review" data-key="require_approval"></div>
             <span class="config-toggle-label">Require review-swarm approval before merge ${settingHelpMark('review-swarm', 'configuration', 'Require review-swarm approval before merge', `When on, a PR is not merge-eligible until the reviewer agents record an aggregate approval. Off by default, which preserves the existing behaviour of not consulting review verdicts at all. Typically used at ACMM L4 and above.`)}</span>
+          </div>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${rv.trusted_approval_satisfies ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="review" data-key="trusted_approval_satisfies"></div>
+            <span class="config-toggle-label">A trusted merger&apos;s approval satisfies the review gate ${yamlHint('review.trusted_approval_satisfies')} ${settingHelpMark('review-swarm', 'a-trusted-approval-in-place-of-a-missing-verdict', 'A trusted merger&apos;s approval satisfies the review gate', `OFF by default. For a hive whose reviewers run short of inference while a maintainer reviews pull requests by hand: with Require review-swarm approval on, an APPROVED review on a PR&apos;s current head from a trusted merger (a dashboard.authorized_users login at merger or owner) stands in for the review swarm&apos;s verdict when the swarm has none for that head yet, or only an incomplete one. Every other merge gate still applies; the PR author&apos;s own approval never counts; a swarm changes_requested, reject or requires_human on the head still wins; and a new push needs a new approval.`)}</span>
           </div>
           <div class="config-toggle">
             <div class="config-toggle-switch ${rv.shadow ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="review" data-key="shadow"></div>

@@ -145,6 +145,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	// required_review: a review submission or request a merge depends on.
 	"github.(*Client).QueuePRAutoMergeWithNoteResultAtHead": {Class: NotificationClassRequiredReview},
 	"github.(*Client).handleOneReviewRequest":               {Class: NotificationClassRequiredReview},
+	"github.(*Client).postCommentOnlyReview":                {Class: NotificationClassRequiredReview},
 	"github.(*Client).rerequestReview":                      {Class: NotificationClassRequiredReview},
 	"main.reviewFeedbackSweep.rerequestAddressedReviews":    {Class: NotificationClassRequiredReview},
 	"main.reviewFeedbackSweep.rerequestStaleApprovals":      {Class: NotificationClassRequiredReview},

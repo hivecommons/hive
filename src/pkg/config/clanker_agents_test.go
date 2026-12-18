@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -115,15 +116,20 @@ func TestValidateClankerAgents(t *testing.T) {
 		}
 	}
 	cases := []struct {
-		name    string
-		mutate  func(*Config)
-		wantErr string
+		name      string
+		mutate    func(*Config)
+		wantErr   string
+		wantRoles []string
 	}{
 		{name: "empty is valid", mutate: func(c *Config) {}},
 		{name: "known role valid", mutate: func(c *Config) { c.Hub.ClankerAgentRoles = []string{"scanner"} }},
 		{name: "unknown role rejected", mutate: func(c *Config) { c.Hub.ClankerAgentRoles = []string{"nope"} }, wantErr: "not a configured agent role"},
 		{name: "supervisor rejected", mutate: func(c *Config) { c.Hub.ClankerAgentRoles = []string{"supervisor"} }, wantErr: "never runnable"},
-		{name: "mixed case rejected", mutate: func(c *Config) { c.Hub.ClankerAgentRoles = []string{"Scanner"} }, wantErr: "lower case"},
+		// Spelling is cosmetic on load: it is normalized, not refused. The
+		// strict refusal belongs to the dashboard write path (an operator is
+		// there to fix it) and is pinned by
+		// TestValidateClankerAgentSettingsWriteRefusesMixedCase.
+		{name: "mixed case normalized", mutate: func(c *Config) { c.Hub.ClankerAgentRoles = []string{"Scanner", " reviewer "} }, wantRoles: []string{"scanner", "reviewer"}},
 		{name: "grant without login rejected", mutate: func(c *Config) {
 			c.Hub.ClankerAgentRoles = []string{"scanner"}
 			c.Hub.ClankerAgentGrants = []ClankerAgentGrant{{Role: "scanner"}}
@@ -145,6 +151,9 @@ func TestValidateClankerAgents(t *testing.T) {
 			if tc.wantErr == "" {
 				if err != nil {
 					t.Fatalf("validateClankerAgents() = %v, want nil", err)
+				}
+				if tc.wantRoles != nil && !slices.Equal(c.Hub.ClankerAgentRoles, tc.wantRoles) {
+					t.Fatalf("roles = %v, want normalized %v", c.Hub.ClankerAgentRoles, tc.wantRoles)
 				}
 				return
 			}

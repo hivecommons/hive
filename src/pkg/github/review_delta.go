@@ -43,7 +43,9 @@ func (c *Client) ReviewDeltaDiff(ctx context.Context, repo, baseRef, previousHea
 	}
 	out.Known = true
 	for _, f := range comparison.Files {
-		out.Files = append(out.Files, review.DeltaFile{Path: f.GetFilename(), Additions: f.GetAdditions(), Deletions: f.GetDeletions()})
+		// PreviousFilename is set for a rename or a copy: the delta changed
+		// that path too, and the planner's docs-only proof must see it.
+		out.Files = append(out.Files, review.DeltaFile{Path: f.GetFilename(), PreviousPath: f.GetPreviousFilename(), Additions: f.GetAdditions(), Deletions: f.GetDeletions()})
 	}
 	baseRef = strings.TrimSpace(baseRef)
 	if len(out.Files) == 0 || baseRef == "" {

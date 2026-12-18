@@ -59,6 +59,22 @@ func getEscalationStore() *escalation.Store {
 	return escalationStore
 }
 
+// reviewerPassedHead is the head the reviewer lane's escalation ledger records
+// a pass on for this PR, "" when the lane has never passed on it. The review
+// planner reads the `reviewer-passed` label as an approval only when this is
+// the PR's current head: the label is not bound to a commit, the ledger is.
+func reviewerPassedHead(fullRepo string, number int) string {
+	store := getEscalationStore()
+	if store == nil {
+		return ""
+	}
+	sha, _, ok := store.ReviewerPass(fullRepo, number)
+	if !ok {
+		return ""
+	}
+	return sha
+}
+
 // hivePRObservations projects the enumerated hive-authored PRs into escalation
 // observations (repo fully-qualified, Red == a required check failed). Shared
 // by recordRedStaleness and the reaper so both classify PRs identically.
@@ -441,6 +457,34 @@ func extraPushCapableFixerLanes(cfg *config.Config) []string {
 	return out
 }
 
+// fixerCandidatePushCapableReason is the Reason of a candidate that can take a fix.
+const fixerCandidatePushCapableReason = "push-capable"
+
+// fixerCandidateStatus classifies one fixer candidate: its mode and either why
+// the hive would refuse it or fixerCandidatePushCapableReason. The escalation
+// comment and `hive doctor` share it so they cannot drift.
+func fixerCandidateStatus(cfg *config.Config, name string) escalation.FixerCandidate {
+	c := escalation.FixerCandidate{Name: name}
+	switch ac, ok := cfg.Agents[name]; {
+	case !ok:
+		c.Reason = "not configured in this hive"
+	case !ac.Enabled:
+		c.Reason = "disabled"
+	case ac.Paused:
+		c.Reason = "paused"
+	case ac.OnDemand || !ac.UsesGovernorKick():
+		c.Reason = "not kick-driven, so it cannot receive a fix kick"
+	default:
+		c.Mode = cfg.AgentInteractionMode(name).String()
+		if cfg.AgentPushBlocked(name) {
+			c.Reason = "its credential cannot push contents in this mode"
+		} else {
+			c.Reason = fixerCandidatePushCapableReason
+		}
+	}
+	return c
+}
+
 // noPusherDetail explains why no fixer could take a PR owned by owner: the
 // owner and its mode, each candidate and why it was refused, and the agent to
 // name as review.fixer_agent.
@@ -459,24 +503,7 @@ func noPusherDetail(cfg *config.Config, owner string) *escalation.NoPusherDetail
 			continue
 		}
 		seen[name] = true
-		c := escalation.FixerCandidate{Name: name}
-		switch ac, ok := cfg.Agents[name]; {
-		case !ok:
-			c.Reason = "not configured in this hive"
-		case !ac.Enabled:
-			c.Reason = "disabled"
-		case ac.Paused:
-			c.Reason = "paused"
-		case ac.OnDemand || !ac.UsesGovernorKick():
-			c.Reason = "not kick-driven, so it cannot receive a fix kick"
-		default:
-			c.Mode = cfg.AgentInteractionMode(name).String()
-			if cfg.AgentPushBlocked(name) {
-				c.Reason = "its credential cannot push contents in this mode"
-			} else {
-				c.Reason = "push-capable"
-			}
-		}
+		c := fixerCandidateStatus(cfg, name)
 		d.Candidates = append(d.Candidates, c)
 	}
 	// Prefer an agent that already pushes; otherwise raise the mode of the
@@ -3384,6 +3411,9 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	}
 	prAgents := auditPRAgents(cfg.Project.Org, time.Now().Add(-auditPRAttributionWindow), "")
 	candidates := make([]github.PullRequest, 0, len(actionable.PRs.Items)+len(actionable.PRs.Held))
+	// heldPRs remembers which candidates came from the hold class, so the
+	// planner never reads a held head's approval label as settled.
+	heldPRs := map[string]bool{}
 	seenPRs := map[string]bool{}
 	labelGated := 0
 	// Only skip on a readable artifact: an unread one cannot show the swarm
@@ -3392,7 +3422,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	if err == nil || os.IsNotExist(err) {
 		approvalStandsIn = trustedApprovalSatisfiesMerger(cfg)
 	}
-	addCandidates := func(items []github.PullRequest) {
+	addCandidates := func(items []github.PullRequest, held bool) {
 		for _, pr := range items {
 			fullRepo := fullRepoName(pr.Repo, cfg.Project.Org)
 			key := github.ReviewQueueKey(fullRepo, pr.Number)
@@ -3424,11 +3454,14 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 				labelGated++
 				continue
 			}
+			if held {
+				heldPRs[key] = true
+			}
 			candidates = append(candidates, pr)
 		}
 	}
-	addCandidates(actionable.PRs.Items)
-	addCandidates(actionable.PRs.Held)
+	addCandidates(actionable.PRs.Items, false)
+	addCandidates(actionable.PRs.Held, true)
 	if labelGated > 0 && logger != nil {
 		logger.Info("review label gate withheld PRs from review dispatch",
 			"withheld", labelGated, "candidates", len(candidates),
@@ -3455,16 +3488,23 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		lane := classify.Classify(github.Issue{Title: pr.Title, Labels: pr.Labels}).Lane
 		fullRepo := fullRepoName(pr.Repo, cfg.Project.Org)
 		item := review.PullRequest{
-			Repo:       pr.Repo,
-			Number:     pr.Number,
-			Title:      pr.Title,
-			Author:     pr.Author,
-			Labels:     append([]string(nil), pr.Labels...),
-			HeadSHA:    pr.HeadSHA,
-			UpdatedAt:  pr.UpdatedAt,
-			BodyDigest: pr.BodyDigest,
-			URL:        pr.URL,
-			Lane:       string(lane),
+			Repo: pr.Repo,
+			// A held head is never settled for merge by a label
+			// (review.SettledForMerge).
+			Held:   heldPRs[github.ReviewQueueKey(fullRepo, pr.Number)],
+			Number: pr.Number,
+			Title:  pr.Title,
+			Author: pr.Author,
+			Labels: append([]string(nil), pr.Labels...),
+			// The reviewer lane's pass, bound to a head by the escalation
+			// ledger: the `reviewer-passed` label alone is not an approval
+			// for a commit (review.SettledForMerge).
+			ReviewerPassedHead: reviewerPassedHead(fullRepo, pr.Number),
+			HeadSHA:            pr.HeadSHA,
+			UpdatedAt:          pr.UpdatedAt,
+			BodyDigest:         pr.BodyDigest,
+			URL:                pr.URL,
+			Lane:               string(lane),
 			// Attribution trailer, carried for consumers and the audit trail.
 			// Not a planner input: the fix gate decides on the login author
 			// alone (#8421, #13124).
@@ -3588,6 +3628,15 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		AnsweredHeadsOnly:    answeredOnly,
 		MaxParallelReviews:   cfg.Review.EffectiveMaxParallelReviews(),
 		MaxPerspectivesPerPR: cfg.Review.MaxPerspectivesPerPR,
+		// The label a merger or owner queue action applies. A head that
+		// already carries it is settled for merge and is not review work
+		// (review.SettledForMerge); empty falls back to the default in
+		// review.MergeApprovalLabels.
+		AutoMergeLabel: cfg.Governor.Labels.AutoMerge,
+		// A head carrying a hold label is never settled by an approval, so
+		// the configured spellings ride along with the built-in ones.
+		HoldLabels: append([]string{cfg.Sentinel.LabelOrDefault()},
+			cfg.Project.IssueFilter.HardSuppressLabels.EffectiveNeedsHuman()...),
 		Perspectives:         reviewPerspectiveSet(cfg, logger),
 		CombinedPerspectives: cfg.Review.CombinedPerspectives,
 		ReviewerAgents:       cfg.Review.ReviewerAgents,
@@ -3698,6 +3747,12 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		logger.Log(context.Background(), reviewPromotedWarn.level(key), "review dispatch promoted: head starved of a reviewer walked ahead of the queue", "repo", w.Repo, "pr", w.Number, "head", w.HeadSHA, "reason", w.Reason, "cycles", w.Cycles, "since", w.FirstAt, "limit", review.ReviewWaitStarvationCycles)
 	}
 	reviewPromotedWarn.retain(promotedNow)
+	for _, w := range plan.SettledForMerge {
+		// A settled head costs no reviewer. Logged so the saving is visible
+		// next to the wait and promotion lines rather than only in the
+		// reviewer count.
+		logger.Debug("review dispatch settled: head already carries its merge approval, not queued", "repo", w.Repo, "pr", w.Number, "head", w.HeadSHA, "reason", w.Reason)
+	}
 	for _, w := range plan.Waiting {
 		logger.Info("review dispatch waiting: perspectives still owed, no reviewer this cycle", "repo", w.Repo, "pr", w.Number, "head", w.HeadSHA, "reason", w.Reason)
 	}
@@ -3782,7 +3837,15 @@ func recordReviewDeltaRestamps(plan review.DispatchPlan, logger *slog.Logger) {
 			note = r.Aggregate.Delta.Note
 		}
 		baseSync := r.Aggregate.Delta != nil && r.Aggregate.Delta.BaseSync
-		logger.Info("review delta re-stamped verdict without a session", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "previous_head", r.PreviousHead, "verdict", r.Aggregate.Verdict, "base_sync", baseSync, "note", note)
+		carried := ""
+		if r.Aggregate.Delta != nil && len(r.Aggregate.Delta.CarriedPerspectives) > 0 {
+			names := make([]string, 0, len(r.Aggregate.Delta.CarriedPerspectives))
+			for _, p := range r.Aggregate.Delta.CarriedPerspectives {
+				names = append(names, string(p))
+			}
+			carried = strings.Join(names, ",")
+		}
+		logger.Info("review delta re-stamped verdict without a session", "repo", r.Repo, "pr", r.Number, "head", r.HeadSHA, "previous_head", r.PreviousHead, "verdict", r.Aggregate.Verdict, "base_sync", baseSync, "carried", carried, "note", note)
 	}
 	if _, err := review.RecordDeltaRestamps("", plan.DeltaRestamps, time.Now().UTC()); err != nil {
 		logger.Warn("failed to record review delta re-stamps", "error", err, "count", len(plan.DeltaRestamps))

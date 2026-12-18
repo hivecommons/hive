@@ -254,12 +254,13 @@ every 15 seconds and says which hives are stale or not reporting. See
 
 If you registered your own hive through the self-service form, the
 **Self-hosted hives** list on **My Hives** has an owner-action button row on
-every entry: **Upgrade**, **Restart**, **Pause** and **Resume**, next to
+every entry: **Upgrade now**, **Restart**, **Pause** and **Resume**, next to
 **Rotate key** and **Remove**. Only the GitHub login that registered the hive
 sees them; a hub admin cannot queue an action for someone else's hive.
 
-- **Upgrade** asks for a release channel (`stable`, `candidate` or `edge`) or
-  a commit SHA, and queues an upgrade to it.
+- **Upgrade now** and the channel selector are disabled until the hub can
+  carry independently approved owner requests. Use the hive's own
+  dashboard or deployment host to change its image.
 - **Restart** queues a restart of the hive.
 - **Pause** and **Resume** engage and release the fleet breaker, the same
   mechanism as the pause button on the hive's own dashboard.
@@ -269,9 +270,8 @@ and the hive picks it up in the reply to the heartbeat it already sends every
 couple of minutes. This needs no inbound connection, so it works for a hive
 behind a tailnet or NAT. The list shows what is queued: an amber
 `pending <kind>` badge while the action waits for the next heartbeat, and a
-`delivered <kind>` badge once the hive has taken it. Each action is delivered
-at most once, oldest first, and the hive reports the action's ID back on its
-next heartbeat, so a dropped reply does not double-execute.
+`delivered <kind>` badge once the hub has sent it. Delivery is not execution.
+The hub offers each action at most once, oldest first.
 
 ### The spoke opt-in: `hub.owner_actions`
 
@@ -287,24 +287,19 @@ hub:
     - reset_agent_restarts
 ```
 
-With the list empty or absent — the default — nothing is ever acted on: the
-hive takes the action, acknowledges it and logs it, and the My Hives entry
-still shows it as delivered. A hive that opts into `upgrade` but not
-`restart` ignores a queued restart the same way. When the spoke takes an
-action it also checks that the reply's signature verifies (it needs
-`HIVE_SSO_PUBLIC_KEY`, which the registration snippets set) and that the
-requester is the hive's registered owner; the hub's credential fence zeroes
-the action for anyone else before it ever reaches the hive.
+The list is empty by default. Opting in does not make a queued action
+executable on its own.
 
-Two follow-ups to this feature are still open: the spoke-side wiring that
-hands a delivered action to the upgrade, restart and breaker paths
-([#24790](https://github.com/hivecommons/hive/issues/24790)), and the
-decision on the trust boundary — whether a hub-signed reply is sufficient
-proof of the owner's request, or the owner must hold a key enrolled locally
-on the hive
-([#24789](https://github.com/hivecommons/hive/issues/24789)). Until #24790
-lands, a delivered action is acknowledged and logged by the spoke but does
-not yet execute.
+Queued actions do not execute on the spoke yet. The hub's signature is not
+owner approval: the spoke must verify proof from an owner-held key enrolled
+locally ([#24789](https://github.com/hivecommons/hive/issues/24789)).
+
+The build line uses the last heartbeat to show the running version, channel,
+behind count, upgrade state and reported upgrade outcomes. Self-hosted hives
+do not use the hub's hosted upgrade schedule. For Podman Quadlet, Kubernetes,
+and Compose, My Hives cannot see any timer or timezone configured on the
+deployment host. As a result, the schedule picker, **Start now**, and
+**Move today's upgrade** are read-only or disabled.
 
 ## Common problems and fixes
 

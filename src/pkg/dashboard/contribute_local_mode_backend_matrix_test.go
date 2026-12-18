@@ -127,7 +127,9 @@ var localBackendPostures = map[string]localConfinementPosture{
 	"kiro":      postureRefusalGated,
 	"grok":      postureRefusalGated,
 	"hermes":    postureRefusalGated,
-	"openclaw":  postureRefusalGated,
+	// The fake-hub fixture's test double (#24541): no real tool behind it.
+	"fakeclaude": postureRefusalGated,
+	"openclaw":   postureRefusalGated,
 }
 
 func shellKnownLocalBackends(t *testing.T) []string {
