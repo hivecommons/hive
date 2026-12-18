@@ -1,6 +1,7 @@
 package hivectl
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -8,13 +9,10 @@ import (
 
 func intakeSnap() relayStatusSnapshot {
 	var snap relayStatusSnapshot
-	snap.Subscriptions = append(snap.Subscriptions, struct {
-		Hive      string `json:"hive"`
-		Readiness string `json:"readiness"`
-	}{Hive: "https://a.example"}, struct {
-		Hive      string `json:"hive"`
-		Readiness string `json:"readiness"`
-	}{Hive: "https://b.example"})
+	raw := `{"subscriptions":[{"hive":"https://a.example"},{"hive":"https://b.example"}]}`
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		panic(err)
+	}
 	return snap
 }
 
