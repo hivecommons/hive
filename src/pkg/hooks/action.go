@@ -227,7 +227,8 @@ func (d *Dispatcher) execute(ctx context.Context, h Hook, p Payload) error {
 			if engine == nil {
 				return fmt.Errorf("notify: no operator notice engine wired")
 			}
-			return engine.Handle(prnotice.Transition(p.Transition), prNoticeAttrs(p))
+			_, err := engine.Handle(prnotice.Transition(p.Transition), prNoticeAttrs(p))
+			return err
 		}
 		if d.notifier == nil {
 			return fmt.Errorf("notify: no notifier wired")
