@@ -26830,3 +26830,51 @@ test('unpark needs a free slot, restores the task, and a renewed connection drop
     assert.ok(t.child.killed);
   } finally { console.log = log; teardown(t.relay); }
 });
+
+test('a parked task keeps its checkout: the next task sweeps its own slot, not the parked tree (#24846 H14)', () => {
+  const { ws, checkout } = fakeWorkspaceWithCheckout('foo/bar');
+  const slotCheckout = path.join(ws, '.hive-slot-1', 'foo/bar');
+  fs.mkdirSync(path.join(slotCheckout, '.git'), { recursive: true });
+  const t = pauseTestRelay({ env: { CONTRIBUTOR_MODE: 'headless', HIVE_WORKSPACE_DIR: ws }, gitStatus: DIRTY_TREE });
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1', 'task_park_v1']);
+    const child = { pid: 4242, killed: false, kill() { this.killed = true; } };
+    t.relay.setHeadlessChild(child);
+    t.relay.setCurrentTask({ task_id: 'pk-ws-1', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 't', _hub: t.hub });
+    taskControlFile(t, 'p1', 'pk-ws-1', 'park');
+    t.relay.checkRelayControl();
+    t.relay.handleMessage(JSON.stringify({ type: 'task_parked', task_id: 'pk-ws-1', task_gen: 1 }), t.hub);
+    assert.strictEqual(t.relay.getActiveWorkspaceDir(), path.join(ws, '.hive-slot-1'));
+
+    const next = { task_id: 'pk-ws-2', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 2, title: 't', _hub: t.hub };
+    assert.strictEqual(t.relay.taskCheckoutDir('foo/bar'), slotCheckout);
+    const before = t.relay.__commands.length;
+    t.relay.preserveTaskLeftovers(next, 'test exit');
+    const after = t.relay.__commands.slice(before);
+    assert.ok(after.some(c => c.startsWith(`git -C ${slotCheckout} stash push`)), `the slot task's own tree is swept; got ${JSON.stringify(after)}`);
+    assert.ok(!after.some(c => c.startsWith(`git -C ${checkout} `)), `the parked task's tree is never touched; got ${JSON.stringify(after)}`);
+  } finally { console.log = log; teardown(t.relay); fs.rmSync(ws, { recursive: true, force: true }); }
+});
+
+test('a dropped parked task has its own checkout swept (#24846 H14)', () => {
+  const { ws, checkout } = fakeWorkspaceWithCheckout('foo/bar');
+  const t = pauseTestRelay({ env: { CONTRIBUTOR_MODE: 'headless', HIVE_WORKSPACE_DIR: ws }, gitStatus: DIRTY_TREE });
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1', 'task_park_v1']);
+    t.relay.setHeadlessChild({ pid: 4242, killed: false, kill() { this.killed = true; } });
+    t.relay.setCurrentTask({ task_id: 'pk-ws-3', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 3, title: 't', _hub: t.hub });
+    taskControlFile(t, 'p1', 'pk-ws-3', 'park');
+    t.relay.checkRelayControl();
+    t.relay.handleMessage(JSON.stringify({ type: 'task_parked', task_id: 'pk-ws-3', task_gen: 1 }), t.hub);
+    const before = t.relay.__commands.length;
+    taskControlFile(t, 'p2', 'pk-ws-3', 'hand_back');
+    t.relay.checkRelayControl();
+    const after = t.relay.__commands.slice(before);
+    assert.ok(after.some(c => c.startsWith(`git -C ${checkout} stash push --include-untracked -m hive leftover pk-ws-3`)),
+      `the dropped parked task's tree is swept; got ${JSON.stringify(after)}`);
+  } finally { console.log = log; teardown(t.relay); fs.rmSync(ws, { recursive: true, force: true }); }
+});

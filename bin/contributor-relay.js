@@ -3316,6 +3316,7 @@ function dropParkedTask(taskID, why) {
   if (record.child && !record.child.killed) {
     try { record.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL'); } catch (_) {}
   }
+  preserveTaskLeftovers(record.task, `parked task dropped: ${why}`, record.workspace);
   console.log(`Dropped parked ${taskKey(record.task)}: ${why}.`);
   writeRelayStatus();
   return true;
@@ -14125,10 +14126,14 @@ const TASK_REPO_SHAPE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 // touch a checkout that is not the task's. The '.git' probe is the second half
 // of that guarantee: `git -C <dir>` on a directory that exists but is not
 // itself a repository would operate on whatever repository ENCLOSES it.
-function taskCheckoutDir(repo) {
+// workspace is the task's workspace (activeWorkspaceDir, or a parked record's), #24846 H14.
+function taskCheckoutDir(repo, workspace = activeWorkspaceDir) {
   if (!TASK_CHECKOUT_ROOT || typeof repo !== 'string' || !TASK_REPO_SHAPE.test(repo)) return '';
   if (repo.split('/').some(seg => seg === '.' || seg === '..')) return '';
-  const dir = path.join(TASK_CHECKOUT_ROOT, repo);
+  // A parked task's successor works in a slot under the workspace (#24846 H14);
+  // the unslotted workspace is TASK_CHECKOUT_ROOT itself.
+  const root = !workspace || workspace === TASK_WORKSPACE_DIR ? TASK_CHECKOUT_ROOT : workspace;
+  const dir = path.join(root, repo);
   try {
     if (!fs.existsSync(path.join(dir, '.git'))) return '';
   } catch (_) {
@@ -14172,9 +14177,9 @@ function taskCheckoutDir(repo) {
 //
 // task is the exiting task ({ repo, number, task_id }); callers that have
 // already cleared currentTask pass it explicitly.
-function preserveTaskLeftovers(task, reason) {
+function preserveTaskLeftovers(task, reason, workspace = activeWorkspaceDir) {
   if (!task || !task.repo) return;
-  const dir = taskCheckoutDir(task.repo);
+  const dir = taskCheckoutDir(task.repo, workspace);
   if (!dir) return;
   const label = `${task.repo}#${task.number}`;
   let status = '';

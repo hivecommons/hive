@@ -1,0 +1,1 @@
+- A relay that parks a headless task no longer stashes the parked task's uncommitted work when the next task on the same repository exits; the exit sweep and toolchain install now use the task's own workspace slot, and a dropped parked task's checkout is swept too ([#25163](https://github.com/hivecommons/hive/issues/25163)).
