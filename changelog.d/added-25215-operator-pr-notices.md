@@ -1,0 +1,1 @@
+- Wire the operator PR notice route, settle flusher and `notifications.pr_events` settings, so an operator can be told over their chosen channel when a watched PR merges, closes, is sent back, stalls, needs a decision or is ready to merge ([#25215](https://github.com/hivecommons/hive/issues/25215)).
