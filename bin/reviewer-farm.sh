@@ -124,6 +124,16 @@ gate_json() {
 # determine is a refusal.
 gate_check() {
   GATE_REASON=""
+  # SELF_LOGIN is the GitHub login the hive resolved for this worker's token.
+  # A reviewer may not review a PR it authored (the hive refuses the verdict as
+  # author_self_review), so the queue filter uses this to skip those rows
+  # instead of spending a whole turn to be refused. SELF_IS_OWNER is the one
+  # exemption: the hive owner reviews its own PRs from a different session and
+  # a different agent run than the authoring work, so the gate names the owner
+  # and the filter keeps those rows. An absent is_owner is false, which keeps
+  # the skip for every older hive and every non-owner.
+  SELF_LOGIN=""
+  SELF_IS_OWNER="false"
   if ! command -v jq >/dev/null 2>&1; then
     GATE_REASON="jq is required to evaluate the authorization gate; refusing"
     return 1
@@ -135,6 +145,8 @@ gate_check() {
   fi
   allowed="$(printf '%s' "$body" | jq -r 'if .allowed == true then "true" else "false" end' 2>/dev/null || printf 'false')"
   GATE_REASON="$(printf '%s' "$body" | jq -r '.reason // "not trusted for this role"' 2>/dev/null || printf 'not trusted for this role')"
+  SELF_LOGIN="$(printf '%s' "$body" | jq -r '.github_username // ""' 2>/dev/null || true)"
+  SELF_IS_OWNER="$(printf '%s' "$body" | jq -r 'if .is_owner == true then "true" else "false" end' 2>/dev/null || printf 'false')"
   [[ "$allowed" == "true" ]]
 }
 
@@ -152,12 +164,13 @@ queue_json() {
 # dispatched@<sha> and says to skip it, and reviewing it again would duplicate
 # the in-flight review.
 reviewable_rows() {
-  jq -r --arg repos "${REPOS:-}" '
+  jq -r --arg repos "${REPOS:-}" --arg self "${SELF_LOGIN:-}" --arg self_owner "${SELF_IS_OWNER:-false}" '
     ($repos | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $allow
     | .items[]?
     | select(.reviewed != true)
     | select((.pending_since // "") == "")
     | select(($allow | length) == 0 or (.repo as $r | $allow | index($r)))
+    | select(($self_owner == "true") or ($self | length) == 0 or ((.author // "") | ascii_downcase) != ($self | ascii_downcase))
     | [.repo, (.number|tostring), (.head_sha // "")] | @tsv'
 }
 
