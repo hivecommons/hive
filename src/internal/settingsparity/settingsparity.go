@@ -383,10 +383,9 @@ func Allowlist(path string) (map[string]string, error) {
 // have the go tool, and keeping the module path out of os.Getenv avoids a
 // path-traversal taint flow with no privilege boundary to protect.)
 func cruxModuleDir(repoRoot string) string {
-	if candidate := filepath.Join(repoRoot, ".crux-src"); candidate != "" {
-		if st, err := os.Stat(filepath.Join(candidate, "config")); err == nil && st.IsDir() {
-			return candidate
-		}
+	candidate := filepath.Join(repoRoot, ".crux-src")
+	if st, err := os.Stat(filepath.Join(candidate, "config")); err == nil && st.IsDir() {
+		return candidate
 	}
 	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", cruxModule).Output()
 	if err != nil {
