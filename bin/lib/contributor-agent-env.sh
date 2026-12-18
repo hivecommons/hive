@@ -17,15 +17,18 @@ contributor_agent_require_tmux() {
   return 1
 }
 
-# Filter a new server's process environment, and mask values in the global
-# environment of an already-running server without changing other sessions.
+# Filter a new server's process environment, mask the new session, and
+# remove relay-only values from any pre-existing server's global environment.
 contributor_agent_tmux_new_session() {
   local name
   local -a mask=()
   for name in "${contributor_relay_only_env[@]}"; do
     mask+=(-e "${name}=")
   done
-  contributor_agent_exec tmux new-session "$@" "${mask[@]}"
+  contributor_agent_exec tmux new-session "$@" "${mask[@]}" || return
+  for name in "${contributor_relay_only_env[@]}"; do
+    contributor_agent_exec tmux set-environment -gu "$name" || return
+  done
 }
 
 contributor_agent_pane_command() {

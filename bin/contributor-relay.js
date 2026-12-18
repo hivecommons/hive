@@ -11434,6 +11434,9 @@ function recreateTmuxSession() {
   try {
     execSync(`tmux new-session -d -s ${TMUX_SESSION} ${TMUX_SESSION_GEOMETRY}${cwd ? ` -c ${shellQuote(cwd)}` : ''} ${mask}`,
       { timeout: TMUX_COMMAND_TIMEOUT_MS, env: agentChildEnv() });
+    for (const name of RELAY_ONLY_ENV) {
+      execSync(`tmux set-environment -gu ${name}`, { timeout: TMUX_COMMAND_TIMEOUT_MS, env: agentChildEnv() });
+    }
     return true;
   } catch (e) {
     console.error(`Could not recreate tmux session '${TMUX_SESSION}' (requires tmux 3.2+ for environment masking): ${e && e.message ? e.message : e}`);

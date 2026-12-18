@@ -24691,6 +24691,7 @@ test('agent environments omit relay secrets, and eval additionally removes GitHu
     for (const [name, value] of Object.entries(relaySecrets)) {
       for (const env of [evalEnv, headlessEnv, session.env]) assert.ok(!Object.hasOwn(env, name), name);
       assert.match(session.cmd, new RegExp(`-e ${name}=(?: |$)`));
+      assert.ok(relay.__commands.includes(`tmux set-environment -gu ${name}`), name);
       assert.match(launch, new RegExp(`^env (?:-u \\w+ )*-u ${name} `));
       assert.strictEqual(process.env[name], value, `${name} must remain available to the relay`);
     }

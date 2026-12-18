@@ -1659,7 +1659,8 @@ if ! grep -q "tmux set-option -s -a terminal-overrides ',\*:Tc'" "$agent_src"; t
 fi
 
 # Exercise the same launcher wrapper used by local and container mode without
-# starting a tmux server. Values already held by a server are masked per session.
+# starting a tmux server. Values already held by a server are also removed
+# from its global environment.
 (
   source "$(dirname "$agent_src")/lib/contributor-agent-env.sh"
   export HIVE_REGISTRATION_TOKEN=registration-test-token HIVE_LITELLM_API_KEY=model-info-test-key
@@ -1668,6 +1669,11 @@ fi
   tmux() {
     if [[ "$*" == "-V" ]]; then
       printf 'tmux %s\n' "$tmux_version"
+      return
+    fi
+    if [[ "$1" == set-environment ]]; then
+      [[ "$2" == -gu && " ${contributor_relay_only_env[*]} " == *" $3 "* && ! -v HIVE_REGISTRATION_TOKEN ]] || return 1
+      printf "%s\n" "$3" >> "$seed_home/tmux-cleared-env"
       return
     fi
     [[ ! -v HIVE_REGISTRATION_TOKEN && ! -v HIVE_LITELLM_API_KEY &&
@@ -1683,6 +1689,9 @@ fi
   tmux_version=3.2a
   contributor_agent_require_tmux
   contributor_agent_tmux_new_session -d -s test
+  for name in "${contributor_relay_only_env[@]}"; do
+    grep -Fxq "$name" "$seed_home/tmux-cleared-env"
+  done
   # The CLI is exec'd through env, so the check is a real command. The
   # VAR=value prefix also proves env carries local mode's leading assignments.
   pane_check='[[ . -ef "$HIVE_TEST_EXPECT_CWD" && ! -v HIVE_REGISTRATION_TOKEN && ! -v HIVE_LITELLM_API_KEY && $ANTHROPIC_API_KEY == "inference-test-key" ]]'
