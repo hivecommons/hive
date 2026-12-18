@@ -229,12 +229,22 @@ func TestRoleCoverageDropsRevokedClanker(t *testing.T) {
 	}
 
 	cfg.Hub.ClankerAgentGrants = nil
+	// The dashboard save path revalidates live connections. It must not clear
+	// the admission marker, or the live-grant re-check would treat the
+	// connection as an ordinary relay and keep counting it as coverage.
+	hub.RevalidateClankerAgents()
+	conn.mu.Lock()
+	stillMarked := conn.clankerAgent
+	conn.mu.Unlock()
+	if !stillMarked {
+		t.Fatal("RevalidateClankerAgents cleared the admission marker")
+	}
 	if got := hub.RoleCoverage(now); len(got["reviewer"].Contributors) != 0 {
 		t.Fatalf("a revoked Clanker must not cover reviewer, got %+v", got)
 	}
 }
 
-func TestReviewerQueueRefusedWithoutVerifiedIdentity(t *testing.T) {
+func TestReviewerQueueRefusesAnonymousAndUngranted(t *testing.T) {
 	s := localClankerTestServer(t)
 
 	// An unsigned caller gets 401, never the queue.
@@ -245,14 +255,15 @@ func TestReviewerQueueRefusedWithoutVerifiedIdentity(t *testing.T) {
 		t.Fatalf("anonymous queue request status = %d, want 401", rec.Code)
 	}
 
-	// An X-Hive-User header alone is not a server-verified identity and must not
-	// open the gate.
+	// X-Hive-User is the middleware-validated identity (the middleware deletes
+	// an unproven inbound header before a handler sees it). Here it names a
+	// login with no profile, so the request is authenticated but ungranted.
 	req = httptest.NewRequest(http.MethodGet, "/api/contribute/review-queue", nil)
 	req.Header.Set("X-Hive-User", "alice")
 	rec = httptest.NewRecorder()
 	s.handleContributeReviewQueue(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("header-only queue request status = %d, want 401", rec.Code)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("ungranted queue request status = %d, want 403", rec.Code)
 	}
 }
 

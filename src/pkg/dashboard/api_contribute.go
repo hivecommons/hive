@@ -706,18 +706,22 @@ func (s *Server) resolveContributeCaller(r *http.Request) string {
 }
 
 // resolveVerifiedContributorIdentity resolves the caller's GitHub login from a
-// server-verified source only: an authenticated dashboard session or a GitHub
-// token validated against the API. Unlike resolveContributeCaller it never
-// trusts an X-Hive-User header on its own, because the local-Clanker gate below
-// must not be spoofable by a caller that can set request headers.
+// source the auth middleware already validated: the X-Hive-User it sets after
+// checking the session against the live allowlist or verifying the hub's proxy
+// proof, or a GitHub token validated against the API.
+//
+// It deliberately does NOT read the session cookie itself. These routes are on
+// the public /api/contribute prefix, where the middleware (server.go, the
+// public-path branch of authenticate) is what applies liveSessionRole and
+// clears X-Hive-User for a user removed from a direct-route spoke's
+// authorized_users. Re-reading the cookie here would let a revoked user coast
+// on a stale session for the rest of its 30-day TTL and still receive
+// allowed:true and the queue. The middleware also deletes any inbound
+// X-Hive-User before re-setting it only behind a verified proxy proof, so the
+// header is trustworthy by the time a handler sees it.
 func (s *Server) resolveVerifiedContributorIdentity(r *http.Request) string {
-	if sess := s.sessionFromRequest(r); sess != nil {
-		if login := sess.activeGitHubLogin(time.Now()); login != "" {
-			return login
-		}
-		if sess.Username != "" {
-			return sess.Username
-		}
+	if user := strings.TrimSpace(r.Header.Get("X-Hive-User")); user != "" {
+		return user
 	}
 	token := registrationTokenFromAuthorization(r)
 	if token == "" {
@@ -756,16 +760,29 @@ func findContributorByVerifiedLogin(login string) *ContributorProfile {
 // rejected role claim.
 const auditActionClankerRoleRefused = "clanker-role-refused"
 
+// clankerRefusalGate bounds the log and audit volume these public routes see
+// from probing: one row per user, role and reason per minute. Anonymous
+// callers are audited under "anonymous" rather than skipped, because a refusal
+// with no identity is still a refusal an operator may need to explain.
+var clankerRefusalGate = &warnGate{interval: time.Minute}
+
 func (s *Server) recordClankerGateRefusal(username, role, reason string) {
 	if s == nil {
 		return
 	}
+	auditUser := username
+	if auditUser == "" {
+		auditUser = "anonymous"
+	}
+	if _, ok := clankerRefusalGate.allow(auditUser+"|"+role+"|"+reason, time.Now()); !ok {
+		return
+	}
 	if s.logger != nil {
 		s.logger.Warn("[contribute] local Clanker role trust refused",
-			"username", username, "role", role, "reason", reason)
+			"username", auditUser, "role", role, "reason", reason)
 	}
-	if s.audit != nil && username != "" {
-		s.AuditLog(username, auditActionClankerRoleRefused,
+	if s.audit != nil {
+		s.AuditLog(auditUser, auditActionClankerRoleRefused,
 			auditDetail("role", role, "reason", reason), "")
 	}
 }
