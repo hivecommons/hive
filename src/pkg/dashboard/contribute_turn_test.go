@@ -10,7 +10,8 @@ import (
 )
 
 func TestSelectTaskPersistsTurnEnvelopeWhenOptedIn(t *testing.T) {
-	hub, s := depTestHub(t, nil)
+	hub, s := covK2Hub(t)
+	oneScannerActionableIssue(s)
 	dir := t.TempDir()
 	hub.turnEnvelopeDir = dir
 	yes := true
