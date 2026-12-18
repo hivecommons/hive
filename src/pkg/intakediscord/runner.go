@@ -216,9 +216,15 @@ func (r *Runner) stopWithState(state string) {
 
 func (r *Runner) state(state string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if state != r.lastState {
-		r.lastState = state
+	changed := r.lastState != state
+	r.lastState = state
+	r.mu.Unlock()
+	// Like the Ask front-end's runner, the plain "off" state is never
+	// logged: the runner's goroutine outlives the boot call, and anything
+	// reading the log buffer right after boot (a test, a CLI subcommand)
+	// would race a background "off" line. Every other transition, including
+	// "off: <problem>", is logged.
+	if changed && state != "off" {
 		r.opts.Logger.Info("intake discord: " + state)
 	}
 }
