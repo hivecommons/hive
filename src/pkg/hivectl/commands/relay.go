@@ -26,6 +26,7 @@ var (
 	relayInstanceHandBack = hivectl.HandBackRelayInstance
 	relayInstancePermit   = hivectl.PermitRelayInstance
 	relayInstanceIntake   = hivectl.IntakeRelayInstance
+	relayInstanceTask     = hivectl.ControlRelayTask
 	relayWatchInterval    = time.Second
 )
 
@@ -45,6 +46,7 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
   hivectl relay pause acme-opus
   hivectl relay hand-back acme-opus
   hivectl relay resume acme-opus
+  hivectl relay task pause acme-opus <task-id>
   hivectl relay stop acme-opus -o json`,
 	}
 	cmd.AddCommand(newRelayStatusCommand(env))
@@ -55,6 +57,7 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
 	cmd.AddCommand(reportsResult(env, newRelayResumeCommand(env)))
 	cmd.AddCommand(reportsResult(env, newRelayPermitCommand(env)))
 	cmd.AddCommand(reportsResult(env, newRelayIntakeCommand(env)))
+	cmd.AddCommand(newRelayTaskCommand(env))
 	return cmd
 }
 
@@ -73,6 +76,38 @@ func newRelayPermitCommand(env *commandEnv) *cobra.Command {
 			return env.runRelayControl(cmd, args[0], "permit", relayInstancePermit)
 		},
 	}
+}
+
+func newRelayTaskCommand(env *commandEnv) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "task",
+		Short: "Pause, resume or hand back one task of a running relay by id (#24846 H13)",
+		Long: "Acts on the one task named by its task id (see 'hivectl relay status -o json', field tasks), " +
+			"leaving the relay's other tasks and its asking for work alone. The task is the relay's primary " +
+			"task or one of its parallel fix sessions. Each verb returns once the relay has applied it (within " +
+			"15 seconds); a relay older than this hivectl ignores it. pause needs the task's hive to support " +
+			"task_pause_v1 and hand-back task_release_v1. A task paused by the relay-wide pause is resumed " +
+			"with 'hivectl relay resume'.",
+		Example: "  hivectl relay task pause acme-opus 3f9c1d\n  hivectl relay task resume acme-opus 3f9c1d\n  hivectl relay task hand-back acme-opus 3f9c1d",
+	}
+	for _, v := range []struct{ use, action, short string }{
+		{"pause", hivectl.RelayTaskPause, "Freeze one task's agent and tell its hive the task is paused"},
+		{"resume", hivectl.RelayTaskResume, "Thaw one paused task"},
+		{"hand-back", hivectl.RelayTaskHandBack, "Release one task to the hive for another contributor"},
+	} {
+		cmd.AddCommand(reportsResult(env, &cobra.Command{
+			Use:   v.use + " <name> <task-id>",
+			Short: v.short,
+			Args:  argsExact(2),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				act := func(ctx context.Context, instance *hivectl.ProfileStore) (bool, error) {
+					return relayInstanceTask(ctx, instance, args[1], v.action)
+				}
+				return env.runRelayControl(cmd, args[0], "task "+v.use, act)
+			},
+		}))
+	}
+	return cmd
 }
 
 func newRelayIntakeCommand(env *commandEnv) *cobra.Command {

@@ -207,6 +207,13 @@ type relayStatusSnapshot struct {
 		All   bool     `json:"all"`
 		Hives []string `json:"hives"`
 	} `json:"intake"`
+	// TaskControl is the outcome of the last per-task request; ID names it.
+	TaskControl *struct {
+		ID     string `json:"id"`
+		TaskID string `json:"task_id"`
+		Action string `json:"action"`
+		State  string `json:"state"`
+	} `json:"task_control"`
 	// PauseError says why the relay could not freeze its agent.
 	PauseError *string `json:"pause_error"`
 	HandBack   *struct {

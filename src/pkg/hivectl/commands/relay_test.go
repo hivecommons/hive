@@ -257,6 +257,39 @@ func TestRelayPauseAndHandBackAreIdempotentResults(t *testing.T) {
 	}
 }
 
+func TestRelayTaskVerbsPassTheTaskIDAndAction(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	withRelaySeams(t, hivectl.RelayStateIdle)
+	prev := relayInstanceTask
+	t.Cleanup(func() { relayInstanceTask = prev })
+	var got []string
+	relayInstanceTask = func(_ context.Context, _ *hivectl.ProfileStore, taskID, action string) (bool, error) {
+		got = append(got, taskID+" "+action)
+		return true, nil
+	}
+	for _, verb := range []string{"pause", "resume", "hand-back"} {
+		if err := h.run(t, "", "relay", "task", verb, "acme-opus", "t-9", "-o", "json"); err != nil {
+			t.Fatalf("relay task %s: %v", verb, err)
+		}
+		res := decodeOneResult(t, h.out.String())
+		if !res.OK || !res.Changed || res.Command != "relay task "+verb {
+			t.Fatalf("relay task %s result = %+v", verb, res)
+		}
+		h.out.Reset()
+	}
+	if want := "t-9 pause,t-9 resume,t-9 hand_back"; strings.Join(got, ",") != want {
+		t.Fatalf("calls = %v, want %s", got, want)
+	}
+
+	relayInstanceTask = func(context.Context, *hivectl.ProfileStore, string, string) (bool, error) {
+		return false, hivectl.ErrRelayTaskNotFound
+	}
+	if err := h.run(t, "", "relay", "task", "pause", "acme-opus", "nope"); err == nil || ExitCode(err) != ExitFailure {
+		t.Fatalf("an unknown task = %v (exit %d), want a failure", err, ExitCode(err))
+	}
+}
+
 func TestRelayDrainOfAStoppedRelayFails(t *testing.T) {
 	h := newHivesHarness(t)
 	h.seed(t, twoHivesWithRelay())
