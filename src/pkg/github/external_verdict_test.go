@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -225,6 +226,111 @@ func TestExternalVerdictAuthorCannotReviewOwnPR(t *testing.T) {
 	}
 	if len(h.posted) != 0 {
 		t.Fatalf("self review posted %d reviews, want 0", len(h.posted))
+	}
+}
+
+// collectExternalVerdictAudits returns every audit entry the client writes
+// from here on, in "action detail" form.
+func collectExternalVerdictAudits(c *Client) *[]string {
+	var mu sync.Mutex
+	audits := &[]string{}
+	c.SetAttributionAudit(func(action, detail, agent string) {
+		mu.Lock()
+		defer mu.Unlock()
+		*audits = append(*audits, action+" "+detail)
+	})
+	return audits
+}
+
+// The owner is the one exemption from the self-review rule: the owner's
+// reviews come from a different session and agent run than the authoring
+// work, so they are adversarial enough to be useful. The admission is not
+// silent: it leaves the same agent_pr_reviewed audit row every other verdict
+// adjudication leaves, with a state that names the exemption.
+func TestExternalVerdictOwnerMayReviewOwnPR(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "granted"})
+	h.client.SetExternalVerdictOwnerFunc(func(login string) bool { return strings.EqualFold(login, "granted") })
+	audits := collectExternalVerdictAudits(h.client)
+	report := externalReport(t, "o/r", 12, "correctness", "approve", externalTestHead)
+
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 12, "granted", report))
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if !out.OK || out.Status != ExternalVerdictRecorded || !out.Recorded {
+		t.Fatalf("outcome = %+v, want recorded for the owner", out)
+	}
+	if len(h.posted) != 1 {
+		t.Fatalf("owner self review posted %d reviews, want 1", len(h.posted))
+	}
+	if _, ok := aggregateFor(t, h.dir, "o/r", 12); !ok {
+		t.Fatal("the owner's self verdict was not recorded")
+	}
+	row := ""
+	for _, a := range *audits {
+		if strings.HasPrefix(a, AuditActionPRReviewed+" ") && strings.Contains(a, "state="+externalVerdictOwnerSelfReviewAudit) {
+			row = a
+			break
+		}
+	}
+	if row == "" {
+		t.Fatalf("no audit row names the owner self-review exemption; audits = %v", *audits)
+	}
+	for _, want := range []string{"author=granted", "author_is_owner=true", "perspective=correctness", "head=" + externalTestHead} {
+		if !strings.Contains(row, want) {
+			t.Errorf("audit row %q does not carry %q", row, want)
+		}
+	}
+}
+
+// A merger who is not an owner is not the exemption: the self-review refusal
+// stays exactly as it is, reason text included.
+func TestExternalVerdictNonOwnerAuthorStillRefused(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "granted"})
+	// The caller is granted and holds a trusted role; the owner resolver
+	// says it is not the owner, so the exemption must not apply.
+	h.client.SetExternalVerdictOwnerFunc(func(login string) bool { return strings.EqualFold(login, "owner") })
+	audits := collectExternalVerdictAudits(h.client)
+	report := externalReport(t, "o/r", 13, "correctness", "approve", externalTestHead)
+
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 13, "granted", report))
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if out.OK || out.Status != ExternalVerdictRefusedAuthor {
+		t.Fatalf("outcome = %+v, want author_self_review", out)
+	}
+	if out.Reason != "the reviewer authored this PR; a reviewer may not review its own work" {
+		t.Fatalf("reason = %q, want the unchanged self-review refusal", out.Reason)
+	}
+	if len(h.posted) != 0 {
+		t.Fatalf("non-owner self review posted %d reviews, want 0", len(h.posted))
+	}
+	if len(*audits) != 0 {
+		t.Fatalf("a refused self review wrote audit rows: %v", *audits)
+	}
+}
+
+// A PR authored by someone else is unaffected by the owner check: the
+// reviewer is not the author, so no exemption is in play and no exemption
+// row is written.
+func TestExternalVerdictOwnerReviewOfAnotherAuthorUnaffected(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone-else"})
+	h.client.SetExternalVerdictOwnerFunc(func(login string) bool { return strings.EqualFold(login, "granted") })
+	audits := collectExternalVerdictAudits(h.client)
+	report := externalReport(t, "o/r", 14, "correctness", "approve", externalTestHead)
+
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 14, "granted", report))
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if !out.OK || out.Status != ExternalVerdictRecorded {
+		t.Fatalf("outcome = %+v, want recorded", out)
+	}
+	for _, a := range *audits {
+		if strings.Contains(a, externalVerdictOwnerSelfReviewAudit) {
+			t.Fatalf("a review of another author wrote the owner exemption row: %v", *audits)
+		}
 	}
 }
 
@@ -564,6 +670,37 @@ func TestExternalVerdictArrayPostsOneReviewAndRecordsEveryPerspective(t *testing
 	for _, perspective := range []string{"correctness", "security"} {
 		if !strings.Contains(body, perspective) {
 			t.Errorf("the one posted body does not name perspective %q: %q", perspective, body)
+		}
+	}
+}
+
+func TestExternalVerdictOwnerArrayAuditsEachPerspective(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "granted"})
+	h.client.SetExternalVerdictOwnerFunc(func(login string) bool { return strings.EqualFold(login, "granted") })
+	audits := collectExternalVerdictAudits(h.client)
+	array := externalReportArray(t,
+		externalReport(t, "o/r", 40, "correctness", "approve", externalTestHead),
+		externalReport(t, "o/r", 40, "security", "approve", externalTestHead),
+	)
+
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 40, "granted", array))
+	if err != nil || !out.OK || !out.Recorded || len(h.posted) != 1 {
+		t.Fatalf("owner array outcome = %+v, error = %v, posted = %d; want recorded with one review", out, err, len(h.posted))
+	}
+	var rows []string
+	for _, row := range *audits {
+		if strings.HasPrefix(row, AuditActionPRReviewed+" ") && strings.Contains(row, "state="+externalVerdictOwnerSelfReviewAudit) {
+			rows = append(rows, row)
+		}
+	}
+	if len(rows) != 2 {
+		t.Fatalf("owner exemption audit rows = %v, want two", rows)
+	}
+	for i, perspective := range []string{"correctness", "security"} {
+		for _, want := range []string{"author=granted", "author_is_owner=true", "perspective=" + perspective, "head=" + externalTestHead} {
+			if !strings.Contains(rows[i], want) {
+				t.Errorf("audit row %q does not carry %q", rows[i], want)
+			}
 		}
 	}
 }
