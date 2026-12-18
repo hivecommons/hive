@@ -77,7 +77,11 @@ func (s *issueScanScope) openIssuePage(ctx context.Context, c *Client, owner, re
 	defer s.mu.Unlock()
 	key := strings.ToLower(owner + "/" + repo)
 	if page := opts.ListOptions.Page; page <= len(s.pages[key]) {
-		return s.pages[key][page-1], !s.done[key], nil
+		// more means "a page after this one exists": a cached page followed
+		// by other cached pages has one even when the listing is exhausted,
+		// so done (set by the LAST fetched page) must not speak for it.
+		more := page < len(s.pages[key]) || !s.done[key]
+		return s.pages[key][page-1], more, nil
 	} else if page > len(s.pages[key])+1 {
 		// Unreachable from scanOpenIssues, which advances pages one at a
 		// time; fetch without caching rather than store a hole.

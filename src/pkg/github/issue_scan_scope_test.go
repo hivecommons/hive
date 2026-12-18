@@ -149,3 +149,40 @@ func TestIssueScanScopeFetchesEachPageOnce(t *testing.T) {
 		t.Fatalf("second lookup fetched to %d page(s) total, want 3", n)
 	}
 }
+
+// A cached page reports whether a page after IT exists, not whether the
+// listing is exhausted: after one lookup walks a listing to its end, a
+// second lookup must still walk the cached pages and find a twin sitting
+// on a later page (regression: the cached page reported the listing's
+// done flag as its own, so the second lookup stopped after page 1 and
+// missed the twin while making zero extra calls).
+func TestIssueScanScopeCachedPageReportsFurtherPages(t *testing.T) {
+	org, repo := "testorg", "testrepo"
+	srv := newScanScopeServer(t, org, repo, 3)
+	c := newTestClient(t, srv.Server, org, []string{repo})
+
+	ctx := WithIssueScanScope(context.Background())
+	// No match anywhere: the first lookup walks all three pages, so the
+	// scope caches them and marks the listing exhausted.
+	if err := scanScopePreview(ctx, c, org, repo, "[ACMM L2] Add Nothing"); err != nil {
+		t.Fatalf("PreviewIssue(full scan): %v", err)
+	}
+	if n := srv.listingCalls(); n != 3 {
+		t.Fatalf("full scan fetched %d page(s), want 3", n)
+	}
+	// The twin sits on page 2, already cached: the second lookup must reach
+	// it and reuse the issue without a single further listing call.
+	res, err := c.PreviewIssue(ctx, CreateIssueRequest{
+		Repo: org + "/" + repo, Title: "existing page 2 title A", Body: "exact twin",
+		Origin: config.OriginSourceDashboard, ConsolidateOpen: true,
+	})
+	if err != nil {
+		t.Fatalf("PreviewIssue(twin on cached page 2): %v", err)
+	}
+	if !res.AlreadyExisted || res.Number != 201 {
+		t.Fatalf("twin on cached page 2: AlreadyExisted=%v Number=%d, want true/201", res.AlreadyExisted, res.Number)
+	}
+	if n := srv.listingCalls(); n != 3 {
+		t.Fatalf("second lookup made %d listing call(s) total, want 3 (every page cached)", n)
+	}
+}
