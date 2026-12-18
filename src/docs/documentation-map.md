@@ -36,6 +36,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Operator reference](operator-reference.md) — top-level config blocks, hive flags/env, GitHub token scopes, and image provenance.
 - [Running a hive at ACMM Level 6](running-at-level-6.md) — preparation, GitHub/coverage/knowledge/Hive/ClankeR settings, weekly routine, and incident recovery.
 - [Maintainer commands](maintainer-commands.md) — slash-command reference for `/hive approve`, `/hive decision`, `/hive done`, `/hive help`, `/fixed`, `/reopen`, and label/assignment helpers.
+- [Inbound issue intake](issue-intake.md) - file a GitHub issue by typing an idea into a bound chat channel: operator-only allowlist, channel-to-repo or channel-to-project bindings, title/body shape, provenance and idempotency, with Discord as the first transport (#25186).
 - [Token mint](token-mint.md) — the opt-in `mint:` block (`pkg/mint`): what a minted token grants, key lifecycle, and the trust boundary an operator must get right before enabling it. Companion to [ADR-0007](adr/0007-token-mint.md).
 - [Changelog](../../CHANGELOG.md) — recent user-visible changes and release notes.
 - [Work-source terminology](work-source-terminology.md) — glossary and audit notes for keeping user-facing copy neutral across GitHub, GitLab, Gitea, Linear, Jira, and future work sources.

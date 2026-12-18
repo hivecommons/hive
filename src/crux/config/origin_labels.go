@@ -78,6 +78,9 @@ const (
 	OriginSourceForge = "forge"
 	// OriginSourceConvergence is the convergence finding publisher.
 	OriginSourceConvergence = "convergence"
+	// OriginSourceIntake is the inbound issue intake: an operator message
+	// from a chat transport (Discord today) filed as an issue by the hive.
+	OriginSourceIntake = "intake"
 )
 
 // OriginSourceReviewer is the reviewer lane's name. It is no longer an origin
@@ -107,6 +110,7 @@ var originSourceDescriptions = map[string]string{
 	OriginSourceDashboard:   "Filed by an operator action in the Hive dashboard (provenance only, not a routing or hold signal)",
 	OriginSourceForge:       "Filed through the Hive forge issue seam (provenance only, not a routing or hold signal)",
 	OriginSourceConvergence: "Filed by the Hive convergence finding publisher (provenance only, not a routing or hold signal)",
+	OriginSourceIntake:      "Filed by the Hive inbound issue intake from an operator chat message (provenance only)",
 }
 
 // OriginLabel returns origin/<source> for a source name. The source is
