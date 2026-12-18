@@ -31,6 +31,9 @@
 #   HIVE_REVIEWER_TOKEN_FILE        file holding that token (default ~/.config/hive/reviewer-token)
 #   HIVE_REVIEWER_FARM_WORKERS      number of workers (default 5)
 #   HIVE_REVIEWER_FARM_ROLE         reviewer (default) or scanner
+#   HIVE_REVIEWER_FARM_REPOS        optional comma-separated allowlist of repos
+#                                   (owner/name). Empty (default) means every
+#                                   repo in the queue.
 #   HIVE_REVIEWER_FARM_STATE        state directory
 #   HIVE_REVIEWER_FARM_POLL_SEC     idle poll interval seconds (default 60)
 #   HIVE_REVIEWER_FARM_CLAIM_TTL    claim expiry seconds (default 1800)
@@ -58,8 +61,15 @@ fi
 
 HIVE_URL="${HIVE_URL:-http://127.0.0.1:8080}"
 HIVE_URL="${HIVE_URL%/}"
+# The reviewer agent delivers through bin/hive-review-verdict.sh, which reads
+# HIVE_URL from its own environment. Export it so the worker's child process
+# talks to the same hive this farm just passed the gate against.
+export HIVE_URL
 WORKERS="${HIVE_REVIEWER_FARM_WORKERS:-5}"
 ROLE="${HIVE_REVIEWER_FARM_ROLE:-reviewer}"
+# Optional comma-separated allowlist of owner/name repos. reviewable_rows reads
+# it through REPOS to skip queue rows the farm's grant does not cover.
+REPOS="${HIVE_REVIEWER_FARM_REPOS:-}"
 STATE="${HIVE_REVIEWER_FARM_STATE:-$HOME/.local/state/hive/reviewer-farm}"
 STOP_MARKER="$STATE/stopped"
 SESSIONS_FILE="$STATE/sessions"
@@ -142,9 +152,12 @@ queue_json() {
 # dispatched@<sha> and says to skip it, and reviewing it again would duplicate
 # the in-flight review.
 reviewable_rows() {
-  jq -r '.items[]?
+  jq -r --arg repos "${REPOS:-}" '
+    ($repos | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $allow
+    | .items[]?
     | select(.reviewed != true)
     | select((.pending_since // "") == "")
+    | select(($allow | length) == 0 or (.repo as $r | $allow | index($r)))
     | [.repo, (.number|tostring), (.head_sha // "")] | @tsv'
 }
 
@@ -153,18 +166,30 @@ build_prompt() {
   cat <<PROMPT
 You are the hive reviewer agent running as a local Clanker worker.
 
-Read the reviewer policy at ${POLICY} and follow it exactly.
+Read the reviewer policy at ${POLICY} and follow it exactly, with one
+substitution: everywhere the policy says hive-review, use
+${ROOT_DIR}/bin/hive-review-verdict.sh (see Hard rules). The pod-only command submits
+through a directory that only exists inside the hive pod.
 
 Review exactly one pull request: ${repo}#${number} at head ${sha}. Do not pick
 other work. Another worker cannot claim this PR while you hold the claim, so do
 not wait for a second reviewer.
 
 Hard rules:
-- Post the review with ${ROOT_DIR}/bin/hive-review.sh, never with gh directly.
+- Deliver the review with ${ROOT_DIR}/bin/hive-review-verdict.sh --repo ${repo}
+  --number ${number} --head ${sha} --verdict-file <verdict.json> --body-file
+  <comment.md>, never with gh directly. hive-review.sh writes to the hive pod's
+  /var/run/hive-metrics and does not exist on this machine; the verdict command
+  is the off-pod path. The hive posts the comment with its App identity and
+  appends the footer naming the contributor whose grant authorized it.
 - The review event is COMMENT. Never APPROVE, never REQUEST_CHANGES, never merge,
   never close, never push to the PR branch, and never edit labels or titles.
-- Write a structured verdict with --verdict-file for every perspective the hive
-  configured. A clean PR still gets a full verdict.
+- Write a structured verdict with --verdict-file. The off-pod route records ONE
+  perspective per call and posts one comment per call, so deliver your main
+  judgement (correctness for a defect review, intent-alignment for a scope
+  review) in a single call carrying the full comment. A clean PR still gets a
+  full verdict; skip a verdict only if you genuinely could not read the PR, and
+  say so in your exit message.
 - If you cannot verify a finding, say so or drop it. Do not invent evidence.
 
 When the review is posted and the verdict is recorded, exit.

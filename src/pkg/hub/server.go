@@ -2152,21 +2152,8 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	// record, and only when the value is a well-formed digest that changed.
 	s.adoptSpokeDashboardTokenHash(&payload)
 	// Process owner action acknowledgment from self-service hives.
-	if payload.OwnerActionAck != "" && IsSelfServiceHiveID(payload.HiveID) && s.selfService != nil {
-		if _, err := s.selfService.update(payload.HiveID, "", func(n *SelfServiceHive) error {
-			if n.PendingOwnerActions != nil {
-				if action, ok := n.PendingOwnerActions[payload.OwnerActionAck]; ok {
-					// Mark as fully acknowledged (delivered and confirmed by spoke)
-					// We could add a ConfirmedAt field, but for now just log it.
-					s.logger.Info("owner action confirmed by spoke", "hive_id", payload.HiveID, "action_id", payload.OwnerActionAck, "kind", action.Kind)
-					// Optionally remove the action from pending since it's confirmed
-					// For now, keep it with Acknowledged=true (set at delivery time)
-				}
-			}
-			return nil
-		}); err != nil {
-			s.logger.Warn("owner action: failed to process acknowledgment", "hive_id", payload.HiveID, "action_id", payload.OwnerActionAck, "error", err)
-		}
+	if payload.OwnerActionAck != "" && IsSelfServiceHiveID(payload.HiveID) {
+		s.recordOwnerActionResult(payload.HiveID, payload.OwnerActionAck, payload.OwnerActionResult)
 	}
 	// Normalize the reported SHA to the canonical short length up front so every
 	// downstream comparison is same-length against the hub's 7-char stored SHAs.

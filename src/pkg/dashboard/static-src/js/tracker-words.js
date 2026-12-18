@@ -353,6 +353,8 @@
       const r = stageTrackerReworkOf(item);
       if (!r) return '';
       if (r.state === 'requested' && r.evidence === 'queued') return 'queued';
+      // Nobody connected can push to the PR's branch (hivecommons/hive#25016).
+      if (r.state === 'requested' && r.evidence === 'no_pusher') return 'nobody can push';
       // A DCO ask on the pushed head queues no re-review (hivecommons/hive#17789).
       if (r.state === 'pushed' && /^(dco-missing|hive-signoff-attribution)$/.test(String(item.reason || '').trim())) return 'sign-off owed';
       return STAGE_TRACKER_REWORK_WORDS[r.state];
@@ -407,10 +409,11 @@
         case 'pushed':
           return who + ' pushed a new head' + (since ? ' ' + since : '') + (stageTrackerReReviewOwedByHive(item) ? ' · hive reviewer owes the ' + stageTrackerReReviewWord(item) : ' · re-review pending');
         case 'in_progress':
-          return who + "'s clanker picked up the rework" + (since ? ' ' + since : '') + (r.mode ? ' (' + r.mode + ')' : '');
+          return who + "'s clanker picked up the rework" + (since ? ' ' + since : '') + (r.mode ? ' (' + r.mode + ')' : '') + (r.lent_push ? ' · pushing with a key lent by the hive' : '');
         case 'acknowledged':
           return who + ' acknowledged · activity on the PR' + (since ? ' ' + since : '');
         default:
+          if (r.evidence === 'no_pusher') return 'rework waiting · no connected clanker can push to this branch';
           if (r.evidence === 'queued') return 'rework queued for ' + who + "'s clanker" + (r.ahead ? ' · ' + r.ahead + ' ahead' : '') + (since ? ' · queued ' + since : '');
           return 'rework requested' + (req ? ' ' + req : '') + ' · no response from ' + who + ' yet';
       }

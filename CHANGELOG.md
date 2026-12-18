@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.299.0)
+
+### Added
+
+- **A contributor above newcomer can fix a rework PR they cannot push to, with a push key the hive lends** ([#25022](https://github.com/hivecommons/hive/issues/25022)). Since #25016 a PR's rework goes only to a relay whose contributor can push to its branch, which on a hive with few writers leaves the PR waiting for its author. The new `hub.contribute_fix_lent_push` (`off` by default, `fallback` or `always`, under Governor → Hub → Contributor queue) lets the hive hand such a PR to a relay at or above `hub.contribute_fix_lent_push_min_tier` (default `trusted`) and lend that one task a short-lived, one-repository key, sent in a new `fix_push_credential` frame after the relay accepts, renewed with the heartbeat and revoked when the task ends. Relays opt in with the `fix_lent_push_v1` capability; a refused lent push returns the PR without counting an attempt or holding the contributor. This is the hub half; the relay's push command ships separately.
+
+## 2026-12-18 (v6.298.5)
+
+### Security
+
+- The owner of a self-hosted hive can upgrade, switch channel, restart, pause or resume it from My Hives on the hub: the action travels in the heartbeat reply, runs only with an approval signed by the owner's own key enrolled on the hive (`hivectl owner-action keygen` / `sign`), never runs twice, and its result shows on the hub. ([#24408](https://github.com/hivecommons/hive/issues/24408), [#24789](https://github.com/hivecommons/hive/issues/24789))
+
+## 2026-12-18 (v6.298.4)
+
+### Fixed
+
+- A fix-pr for a PR another contributor opened now says whose PR it is and asks the relay to sign off only the commits it adds, and a PR nobody connected can push to is shown as waiting: the relay card and the Activity monitor say it waits for someone who can push ([#25016](https://github.com/hivecommons/hive/issues/25016)).
+
+## 2026-12-18 (v6.298.3)
+
+### Fixed
+
+- A local reviewer-farm worker can now deliver a review from an operator's laptop: the worker prompt points at `bin/hive-review-verdict.sh` and the external verdict route instead of the pod-only `hive-review.sh`, `HIVE_URL` is exported so the client targets the hive the farm gated against, and `HIVE_REVIEWER_FARM_REPOS` keeps a single-repository farm from claiming work its grant does not cover (#25102).
+
 ## 2026-12-18 (v6.298.2)
 
 ### Fixed

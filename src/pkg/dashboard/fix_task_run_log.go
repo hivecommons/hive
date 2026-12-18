@@ -141,6 +141,8 @@ type fixRunResult struct {
 	FailureReason    string
 	Reason           string
 	ModelVersion     string
+	// LentPush: the hive lent this run a push key (hivecommons/hive#25022).
+	LentPush bool
 }
 
 // recordFixTaskRun appends one rework record for fix-pr task taskID, run by
@@ -202,6 +204,7 @@ func (h *ContributeWSHub) fixTaskRunRecord(c *ContributorConnection, taskID stri
 	rec.Outcome = res.Outcome
 	rec.FixPush = res.Push
 	rec.FixPushChecked = res.PushChecked
+	rec.FixLentPush = res.LentPush
 	rec.CompletionSignal = normalizeCompletionSignal(res.CompletionSignal)
 	if res.Outcome == outcomeFailed {
 		rec.FailureKind = NormalizeTaskFailureKind(res.FailureKind)
