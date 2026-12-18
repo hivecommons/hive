@@ -45,7 +45,7 @@ func (s *Server) handleACMMCreateIssue(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	resp := map[string]any{"tracker": target.tracker, "issue_number": issue.number, "issue_url": issue.url}
+	resp := map[string]any{"tracker": target.tracker, "issue_number": issue.number, "issue_url": issue.url, "reused": issue.reused}
 	if target.linear != nil {
 		resp["identifier"], resp["team"] = issue.identifier, target.team
 	} else {
@@ -166,7 +166,13 @@ func (s *Server) fileACMMIssue(r *http.Request, target acmmFilingTarget, criteri
 		fields = append(fields, "identifier", issue.identifier, "team", target.team)
 	}
 	if issue.skipped == "" {
-		s.auditFromRequest(r, github.AuditActionHiveIssueCreated, draft.meta.AuditDetail(fields...), "")
+		// A reused issue is not a creation: audit it as such so the
+		// issue-created counts never count a reuse (#25074).
+		action := github.AuditActionHiveIssueCreated
+		if issue.reused {
+			action = github.AuditActionHiveIssueReused
+		}
+		s.auditFromRequest(r, action, draft.meta.AuditDetail(fields...), "")
 	}
 	return issue, nil
 }
