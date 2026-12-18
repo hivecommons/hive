@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.283.0)
+
+### Added
+
+- A self-hosted hive's outbound tunnel state is now visible on the hub (#24407). A tailnet- or NAT-bound hive with `hub.tunnel: true` reports on every heartbeat whether its tunnel to the hub is currently connected, and the hub's My Hives row shows a "hub tunnel down" diagnostic line when it is not, so a hive whose relays and tunnelled dashboard answer as offline is distinguishable from one that is merely unreachable: the heartbeat keeps arriving either way. Hives that run no tunnel (and spokes too old to report it) show nothing. The state is carried in the heartbeat's new `hub_tunnel` field, rebuilt verbatim on each beat, mirrored to mirror hubs, and documented in the self-hosted registration guide.
+- `hivectl relay status` lists each hive with the maximum pause hold it advertises (`pause_max_hold_s`), so a client can show a hold longer than 60 minutes that the hive allows (#24846 H12).
+- Contributor run history now says whose PR each rework run was for: every rework row shows "PR by @author" after the PR link ("(own PR)" when it is the contributor's own, "rerouted from @author" for a rerouted fix), and the header splits the rework count into own PRs versus PRs reworked for others, so help given to other contributors is no longer indistinguishable from the contributor's own rework (#24967).
+
+### Fixed
+
+- Claude Code agents can repair a missing Caveman registration at local scope again: the installer restores its per-agent temp directory after switching users instead of aborting before it registers the plugin ([#25021](https://github.com/hivecommons/hive/issues/25021)).
+
 ## 2026-12-18 (v6.282.0)
 
 ### Added
