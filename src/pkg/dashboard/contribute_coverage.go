@@ -58,6 +58,13 @@ func (h *ContributeWSHub) clankerAgentRunsLocked(now time.Time) []FrontendClanke
 		if role == "" || !fresh || login == "" || demoted {
 			continue
 		}
+		// A doctor is a privileged surface, not an ordinary agent: its
+		// authority is the owner's per-contributor grant, so a relay that
+		// never cleared the Clanker gate is not a doctor. The widening above
+		// is for working agents only and must not reach this role.
+		if role == clankerDoctorRole && !clanker {
+			continue
+		}
 		// No-op for a connection that never took the granted-agent path; a
 		// live-grant recheck for one that did.
 		if ok, _ := h.clankerAgentStillAllowed(c); !ok {
