@@ -11,6 +11,36 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.290.0)
+
+### Added
+
+- The hub accepts `task_park` and `task_unpark` (capability `task_park_v1`, advertised with `task_pause_v1`): a relay can park a paused task, free its slot for new work, and unpark it later; the parked task keeps its lease and claim to the pause hold and is released with no failure when it runs out (#24846 H14).
+- Added `GET /api/v1/contributor/me/stats`, a self-scoped endpoint a contributor reads with their registration token to see their own tasks completed, PRs opened and merged, trust tier with what it allows and what the next tier needs, and leaderboard rank (`null` when opted out), cached for 60 seconds, so a desktop client no longer needs a browser session to show standing ([#25051](https://github.com/hivecommons/hive/issues/25051)).
+- `hivectl hives relay edit <name> --budget-kind subscription|pay_per_use|local [--monthly-cap <usd>]` lets a relay declare its budget, so a local or pay-per-use relay is no longer held by `quota_unmeasurable` without the process-wide `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit`, and a monthly cap holds new tasks as `budget_hold`; detect it with the `relay.budget_declaration` feature (#25051 H20).
+
+### Changed
+
+- The `Mutation (advisory)` workflow now cancels the run for a superseded PR head instead of queueing one per head, saving about 8 runner-minutes per merged PR; this is safe because the `mutation` and `Mutation (advisory)` contexts are optional in Tide (kubestellar/infra#165) (#24960).
+
+## 2026-12-18 (v6.289.0)
+
+### Added
+
+- `hivectl relay start <name>` launches a relay under a detached `hivectl relay supervise` process that owns the launch's staging, credential sync-back and cleanup, and returns at the relay's first status; `--quota-reserve` overrides the saved reserve for that run, `relay stop` waits for the supervisor's cleanup, and `relay status` reports a dead supervisor as `supervisor_dead`. For now it launches through a hive checkout's Justfile ([#24866](https://github.com/hivecommons/hive/issues/24866)).
+
+### Fixed
+
+- Relaunching a Bob agent whose settings file is owned by the agent UID now replaces the file when the hive can, and otherwise logs an Info only if the existing file still carries the deny rules and guard hook; if it does not, the "bob restrictions: write failed" warning stays (#24925).
+
+## 2026-12-18 (v6.288.0)
+
+### Added
+
+- Hive owners can release a claim someone else holds: a **Release claim…** action on the Activity monitor row (asks for a reason), the admin MCP write operation `repository.item_claim_release` (its preview names the holder, kind, since and expiry), and a hive owner's `/unclaim` comment on the issue, which now releases the claim whoever holds it as an owner override instead of being ignored; a forced release from a non-owner is refused with 403, and every release is audited with the caller, the previous holder and the reason ([#24823](https://github.com/hivecommons/hive/issues/24823)).
+- `hivectl relay task pause|resume|hand-back <name> <task-id>` pauses, resumes or hands back one task of a running relay by id, its primary task or a parallel fix session, without touching its other tasks or its asking for work; the relay reports the outcome as `task_control` in its status and `hivectl capabilities` lists `relay.task_control` (#24846 H13).
+- `hive doctor` (text or `--json`) now checks the review fixer configuration: whether `review.fixer_agent` and `review.fixer_fallback_agents` name enabled, unpaused, push-capable agents, why any is refused, and the YAML to fix it, sharing its classifier with the startup `review fixer config` warning and the escalation comment (Refs hivecommons/hive#24923).
+
 ## 2026-12-18 (v6.287.0)
 
 ### Added

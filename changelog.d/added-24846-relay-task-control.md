@@ -1,1 +1,0 @@
-- `hivectl relay task pause|resume|hand-back <name> <task-id>` pauses, resumes or hands back one task of a running relay by id, its primary task or a parallel fix session, without touching its other tasks or its asking for work; the relay reports the outcome as `task_control` in its status and `hivectl capabilities` lists `relay.task_control` (#24846 H13).

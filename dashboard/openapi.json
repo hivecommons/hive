@@ -26862,6 +26862,210 @@
         }
       }
     },
+    "/api/v1/contributor/me/stats": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Get the caller's own contributor stats",
+        "description": "Authenticated by the contributor registration token (`Authorization: Bearer <token>`); the token identifies the contributor and there is no contributor parameter, so it only answers for its caller. Schema `hive.contributor.stats/v1`. Cached for 60 seconds per contributor. `leaderboard` is null when the contributor opted out of the leaderboard.",
+        "responses": {
+          "200": {
+            "description": "Contributor stats",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "schema": {
+                      "type": "string",
+                      "example": "hive.contributor.stats/v1"
+                    },
+                    "contributor": {
+                      "type": "string"
+                    },
+                    "window": {
+                      "type": "string",
+                      "example": "all_time"
+                    },
+                    "tasks_completed": {
+                      "type": "integer"
+                    },
+                    "prs_opened": {
+                      "type": "integer"
+                    },
+                    "prs_merged": {
+                      "type": "integer"
+                    },
+                    "tier": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "allows": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "next": {
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "requires": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "progress": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "integer"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "leaderboard": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "rank": {
+                          "type": "integer"
+                        },
+                        "of": {
+                          "type": "integer"
+                        },
+                        "opted_in": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked registration token"
+          }
+        }
+      }
+    },
+    "/api/v1/contributor/me/waiting": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "List what is waiting on the calling contributor",
+        "description": "Authenticates the contributor registration token sent as `Authorization: Bearer <token>` and returns only that contributor's wait records, schema `hive.contributor.waiting/v1`. Open items (`answered_at` null) by default, oldest start first so the newest wait is last. `include_answered=1` adds answered records, and `since` (RFC 3339) keeps only those answered at or after it. A record carries a stable `id` (a UUID minted when the wait began), the `kind` (`question` or `review`), the GitHub link, repository, number, a fixed summary phrase (never issue or PR text), `started_at` and `answered_at`. Answered records are kept 90 days (`HIVE_CONTRIBUTOR_WAITING_RETENTION_DAYS`).",
+        "parameters": [
+          {
+            "name": "include_answered",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Also return answered records"
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "With include_answered, only records answered at or after this RFC 3339 time"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's waiting list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "schema": {
+                      "type": "string",
+                      "enum": [
+                        "hive.contributor.waiting/v1"
+                      ]
+                    },
+                    "hive": {
+                      "type": "string"
+                    },
+                    "contributor": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "question",
+                              "review"
+                            ]
+                          },
+                          "contributor": {
+                            "type": "string"
+                          },
+                          "hive": {
+                            "type": "string"
+                          },
+                          "repo": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "integer"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "started_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "answered_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "include_answered or since is malformed"
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked registration token"
+          }
+        }
+      }
+    },
     "/api/contributors/{id}/model-exception": {
       "get": {
         "tags": [

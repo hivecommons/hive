@@ -417,7 +417,7 @@ The quota guard checks your provider's remaining allowance **before accepting ne
 
 Read the relay's startup/hold diagnostics, not only its connected status:
 
-- `unprovisioned` means there is no usable route to a reading: **work is held** with reason `quota_unmeasurable` (in `relay-status.json` as `quota_hold_reason`, in `hivectl relay status` as `reason`, and in the `quota_hold` frame). To run without quota protection on purpose, set `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit`; the startup warning stays. A `codex` API-key login reported as `available` with no windows is unaffected.
+- `unprovisioned` means there is no usable route to a reading: **work is held** with reason `quota_unmeasurable` (in `relay-status.json` as `quota_hold_reason`, in `hivectl relay status` as `reason`, and in the `quota_hold` frame). To run without quota protection on purpose, set `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit`; the startup warning stays. For one relay, `hivectl hives relay edit <name> --budget-kind local|pay_per_use` does the same without the process-wide variable (the relay reads `HIVE_CONTRIBUTOR_BUDGET_KIND`), and `--monthly-cap <usd>` holds new tasks with reason `budget_hold` once the month's estimated spend, recorded by hivectl in `budget-state.json`, reaches it (`HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD`; #25051 H20). A `codex` API-key login reported as `available` with no windows is unaffected.
 - A configured reading that is missing, malformed, `unknown`, or `stale` **holds** work. A fresh publisher marker can also make a missing automatic reading hold. In the derived default pool dir, a `stale` reading with no fresh publisher marker is a dead publisher's leftover that nothing will refresh, so it counts as `unprovisioned` and logs a one-time warning instead of holding forever ([#22729](https://github.com/hivecommons/hive/issues/22729)).
 - A `codex` API-key login has no subscription windows. When `auth.json` contains an API key, or sets Codex's own `auth_mode: "apikey"` alongside an `OPENAI_API_KEY` or `CODEX_API_KEY` environment variable, the publisher writes an `available` reading with `auth_mode: "api_key"` and no windows. The relay **admits** work with a one-time warning that each task spends metered API credits. A ChatGPT login always wins; an environment key alone does not prove the login mode, so an ambiguous failed probe still holds ([#19932](https://github.com/hivecommons/hive/issues/19932), [#19943](https://github.com/hivecommons/hive/issues/19943)).
 - A low reading names the window/reserve; a held relay retries automatically. An explicit contributor pause still wins when headroom returns.
@@ -3088,6 +3088,25 @@ negotiated: a relay or a hub without them behaves exactly as before.
 - The run log records the task as `abandoned` with scenario
   `abandoned_release`, and the Operations tab's decisions as `handed_back`;
   neither counts as a failure.
+
+**Parking** (`task_park_v1`, #24846 H14). A relay that froze its task may park it, so the same relay is handed new work while the parked agent stays frozen on the contributor's machine:
+
+```jsonc
+// relay -> hub
+{ "type": "task_park", "task_id": "ct-...", "task_gen": 7 }
+// hub -> relay
+{ "type": "task_parked", "task_id": "ct-..." }
+{ "type": "task_park_refused", "task_id": "ct-...", "reason": "not_held | unsupported" }
+// later, when the relay has no task
+{ "type": "task_unpark", "task_id": "ct-...", "task_gen": 7 }
+{ "type": "task_unparked", "task_id": "ct-..." }
+{ "type": "task_unpark_refused", "task_id": "ct-...", "reason": "busy | not_parked" }
+```
+
+- The hub advertises `task_park_v1` exactly when it advertises `task_pause_v1`. A relay never sends `task_park` to a hub that does not, and an older hub is never sent one.
+- A parked task leaves the connection's one task slot but keeps its lease on the pause clock and its issue claim renewed, to `contribute.pause_max_hold_s`; the same item is never offered twice. It reports no progress. Past the hold the hub releases it as a hand-back (no failure, no cooldown) and sends `task_revoke` with `pause_hold_expired`.
+- `task_unpark` puts the task back in the slot when it is free, takes its lease off the pause clock and re-mints its credential on the next heartbeat. `task_release` on a parked task hands it back.
+- A parked task does not survive its connection: the hub forgets the slot on a reconnect (the lease runs out at the hold), and the relay drops its frozen agent then.
 
 Compare an unsolicited `ready` while holding a task, which the hub still books
 as `abandoned_handback` with a failure cooldown, and `task_failed`, which counts

@@ -124,6 +124,7 @@ const {
 
 // Cross-process quota-pool store + scoped override channel (hivecommons/hive#6953).
 const quotaPoolStore = require('./lib/quota-pool-store.js');
+const relayBudget = require('./lib/relay-budget.js');
 const { parseModelRotation, createModelRotation } = require('./lib/model-rotation.js');
 
 const rawHub = process.env.HIVE_HUB || 'wss://hive.hivecommons.dev/contribute';
@@ -1186,6 +1187,7 @@ const QUOTA_GUARD_MODE = (process.env.HIVE_CONTRIBUTOR_QUOTA_GUARD || 'ask').tri
 // contributor's explicit opt-out and runs work without quota protection.
 const QUOTA_UNPROVISIONED_ADMIT_VALUE = 'admit';
 const QUOTA_UNMEASURABLE_REASON = 'quota_unmeasurable';
+const RELAY_BUDGET = relayBudget.parseBudget(process.env);
 const QUOTA_UNPROVISIONED_ADMIT = (process.env.HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED || '').trim().toLowerCase() === QUOTA_UNPROVISIONED_ADMIT_VALUE;
 const QUOTA_GUARD_DEFAULT_RESERVE = parseQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT', 20);
 const QUOTA_GUARD_SHORT_RESERVE = parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT');
@@ -1801,8 +1803,12 @@ function evaluateContributorQuota(task, reading = readContributorQuotaReading(),
   if (quotaPauseOverrideActive(override, reading)) {
     return { admit: false, wait: true, reason: 'override_pause' };
   }
+  if (relayBudget.budgetCapReached(RELAY_BUDGET, CONTRIBUTOR_CONFIG_DIR)) {
+    return { admit: false, wait: true, reason: relayBudget.BUDGET_HOLD_REASON };
+  }
   const state = (reading && reading.state) || 'unknown';
   if (state === 'unprovisioned') {
+    if (relayBudget.budgetAdmitsUnprovisioned(RELAY_BUDGET)) return { admit: true, reason: 'budget' };
     warnQuotaGuardUnprovisionedOnce();
     if (!QUOTA_UNPROVISIONED_ADMIT) return { admit: false, wait: true, reason: QUOTA_UNMEASURABLE_REASON };
     return { admit: true, reason: 'unprovisioned' };
@@ -2766,6 +2772,17 @@ function heldPause() {
 // relayTaskControl is the last per-task request and how it ended (#24846 H13):
 // { id, task_id, action, state }; state is applied, sent, released,
 // task_not_found, unsupported, agent_not_found or relay_pause_holds.
+// parkedTasks are tasks parked with `hivectl relay task park` (#24846 H14):
+// each is a frozen headless agent with the per-task state the relay's single
+// task slot held, so a new primary task can run while it waits. Records live in
+// memory only: a relay exit or a hub reconnect drops them (see dropParkedTask).
+const parkedTasks = new Map();
+let pendingPark = null;
+let pendingUnpark = null;
+// activeWorkspaceDir is where the current primary task works. It is the
+// configured workspace unless a parked task still holds that checkout.
+let activeWorkspaceDir = TASK_WORKSPACE_DIR;
+const PARK_WORKSPACE_PREFIX = '.hive-slot-';
 let relayTaskControl = null;
 let relayTaskControlHandledId = null;
 // pauseError says why the last pause request could not freeze the agent:
@@ -3132,6 +3149,177 @@ function handBackParallelFix(entry) {
   return 'sent';
 }
 
+// Parking (#24846 H14). A parked task is a frozen headless agent held on the
+// hive's pause clock while the relay's one task slot takes new work. Parking
+// needs the hive to advertise task_park_v1 and a headless primary task: the
+// interactive pane is one session and cannot be set aside.
+function parkWorkspaceFor(record) {
+  const used = new Set([...parkedTasks.values()].map(r => r.workspace));
+  if (record) used.add(record.workspace);
+  if (!used.has(TASK_WORKSPACE_DIR)) return TASK_WORKSPACE_DIR;
+  for (let slot = 1; slot < 1000; slot++) {
+    const dir = path.join(TASK_WORKSPACE_DIR, `${PARK_WORKSPACE_PREFIX}${slot}`);
+    if (!used.has(dir)) return dir;
+  }
+  return null;
+}
+
+function setRelayTaskControlState(taskID, action, state) {
+  if (relayTaskControl && relayTaskControl.task_id === taskID && relayTaskControl.action === action && relayTaskControl.state === 'sent') {
+    relayTaskControl.state = state;
+  }
+}
+
+function requestPark(request) {
+  const task = currentTask;
+  const hub = currentTaskHub();
+  if (CONTRIBUTOR_MODE !== MODE_HEADLESS || task.synthetic || isLocalOnlyTask(task) || !hubAdvertises(hub, 'task_park_v1')) return 'unsupported';
+  if (!hub.ws || hub.ws.readyState !== 1) return 'unsupported';
+  if (parkWorkspaceFor(null) === null) return 'unsupported';
+  const held = heldPause();
+  if (!held || !held.scoped) {
+    const state = applyPrimaryTaskControl({ ...request, action: 'pause' });
+    if (state !== 'applied') return state;
+  }
+  pendingPark = { task_id: task.task_id, task_gen: task.task_gen };
+  sendTo(hub, { type: 'task_park', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen });
+  return 'sent';
+}
+
+// completePark runs on the hive's task_parked: the task leaves the slot.
+function completePark(hub, taskID) {
+  const task = currentTask;
+  if (!pendingPark || pendingPark.task_id !== taskID || !task || task.task_id !== taskID || task.task_gen !== pendingPark.task_gen ||
+      currentTaskHub() !== hub || !pausedTaskIsCurrent() || !headlessChild) {
+    console.log(`Ignoring task_parked for ${sanitizeHubText(taskID)}: that task is no longer waiting to be parked`);
+    return;
+  }
+  pendingPark = null;
+  const held = heldPause();
+  const workspace = activeWorkspaceDir;
+  const next = parkWorkspaceFor({ workspace });
+  if (next === null) {
+    console.warn(`Parked ${taskKey(task)} on the hive but found no free workspace; it stays the current task, paused.`);
+    sendTo(hub, { type: 'task_unpark', seq: nextSeq(), task_id: taskID, task_gen: task.task_gen });
+    return;
+  }
+  try { fs.mkdirSync(next, { recursive: true }); } catch (e) { console.warn(`Cannot create workspace ${next}: ${e.message}`); }
+  parkedTasks.set(taskID, {
+    task, hub, child: headlessChild, timers: headlessTaskTimers, held, workspace,
+    started_at: currentTaskStartedAt, assigned_at: taskAssignedAt, paused_time: taskPausedTime,
+    token_expires_at: tokenExpiresAt, connect_generation: hub.connectGeneration,
+    parked_at: new Date().toISOString(),
+  });
+  pausedTasks.delete(taskID);
+  activeWorkspaceDir = next;
+  if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
+  if (taskTimeoutHandle) { clearTimeout(taskTimeoutHandle); taskTimeoutHandle = null; }
+  headlessChild = null;
+  headlessTaskTimers = [];
+  currentTask = null;
+  currentTaskStartedAt = null;
+  taskAssignedAt = 0;
+  taskPausedTime = null;
+  releaseQuotaPoolReservation();
+  dropTaskCredential();
+  setRelayTaskControlState(taskID, 'park', 'parked');
+  console.log(`Parked ${taskKey(task)}: its agent stays frozen and the relay takes new work. Resume it with \`hivectl relay task unpark\`.`);
+  writeHeadlessStatus(HEADLESS_STATE_WAITING);
+  writeRelayStatus();
+  requestWork(hubs[activeHubIndex], 'task_parked');
+}
+
+function refusePark(taskID, reason) {
+  if (!pendingPark || pendingPark.task_id !== taskID) return;
+  pendingPark = null;
+  setRelayTaskControlState(taskID, 'park', reason === 'unsupported' ? 'unsupported' : 'task_not_found');
+  console.warn(`The hive refused to park ${sanitizeHubText(taskID)} (${sanitizeHubText(reason)}); the task stays paused and current.`);
+  writeRelayStatus();
+}
+
+function requestUnpark(record) {
+  const hub = record.hub;
+  if (currentTask || pendingPark || pendingUnpark) return 'slot_busy';
+  if (!hub.ws || hub.ws.readyState !== 1 || hub.connectGeneration !== record.connect_generation) return 'unsupported';
+  pendingUnpark = { task_id: record.task.task_id };
+  sendTo(hub, { type: 'task_unpark', seq: nextSeq(), task_id: record.task.task_id, task_gen: record.task.task_gen });
+  return 'sent';
+}
+
+// completeUnpark runs on the hive's task_unparked: the task takes the slot back.
+function completeUnpark(hub, taskID) {
+  const record = parkedTasks.get(taskID);
+  if (!pendingUnpark || pendingUnpark.task_id !== taskID || !record || record.hub !== hub || currentTask) {
+    console.log(`Ignoring task_unparked for ${sanitizeHubText(taskID)}: that task is not waiting to be unparked`);
+    return;
+  }
+  pendingUnpark = null;
+  parkedTasks.delete(taskID);
+  currentTask = record.task;
+  currentTaskStartedAt = record.started_at;
+  taskAssignedAt = record.assigned_at;
+  taskPausedTime = record.paused_time;
+  tokenExpiresAt = record.token_expires_at;
+  headlessChild = record.child;
+  headlessTaskTimers = record.timers;
+  activeWorkspaceDir = record.workspace;
+  pausedTasks.set(taskID, record.held);
+  reserveQuotaPool();
+  thawAgent();
+  if (record.task.github_token && record.task.forge !== 'forgejo' && (!tokenExpiresAt || tokenExpiresAt > Date.now())) {
+    injectGhToken(record.task.github_token);
+  }
+  progressInterval = setInterval(() => headlessProgressTick(record.task), PROGRESS_REPORT_INTERVAL_MS);
+  setRelayTaskControlState(taskID, 'unpark', 'unparked');
+  console.log(`Unparked ${taskKey(record.task)}: its agent is running again.`);
+  writeHeadlessStatus(HEADLESS_STATE_WORKING, { task_id: taskID, task_gen: record.task.task_gen, repo: record.task.repo, number: record.task.number, result: 'working' });
+  writeRelayStatus();
+}
+
+function refuseUnpark(taskID, reason) {
+  if (!pendingUnpark || pendingUnpark.task_id !== taskID) return;
+  pendingUnpark = null;
+  setRelayTaskControlState(taskID, 'unpark', reason === 'busy' ? 'slot_busy' : 'task_not_found');
+  if (reason === 'not_parked') dropParkedTask(taskID, 'the hive no longer holds it');
+  writeRelayStatus();
+}
+
+// dropParkedTask ends a parked task the relay can no longer keep: its agent is
+// thawed and killed, and the hive gets no failure for it.
+function dropParkedTask(taskID, why) {
+  const record = parkedTasks.get(taskID);
+  if (!record) return false;
+  parkedTasks.delete(taskID);
+  const pids = new Set([...record.held.pids, ...(record.child && record.child.pid ? processTreeOf(record.child.pid) : [])]);
+  signalAgentProcesses([...pids].reverse(), 'SIGCONT');
+  for (const timer of record.timers) timer.clear();
+  if (record.child && !record.child.killed) {
+    try { record.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL'); } catch (_) {}
+  }
+  console.log(`Dropped parked ${taskKey(record.task)}: ${why}.`);
+  writeRelayStatus();
+  return true;
+}
+
+function dropParkedForHub(hub, why) {
+  for (const record of [...parkedTasks.values()]) {
+    if (record.hub === hub && record.connect_generation !== hub.connectGeneration) dropParkedTask(record.task.task_id, why);
+  }
+}
+
+function dropAllParkedTasks(why) {
+  for (const taskID of [...parkedTasks.keys()]) dropParkedTask(taskID, why);
+}
+
+function handBackParkedTask(record) {
+  const hub = record.hub;
+  if (!hubAdvertises(hub, 'task_release_v1') || !hub.ws || hub.ws.readyState !== 1 || hub.connectGeneration !== record.connect_generation) return 'unsupported';
+  const task = record.task;
+  sendTo(hub, { type: 'task_release', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, reason: 'contributor_hand_back' });
+  dropParkedTask(task.task_id, 'handed back to the hive');
+  return 'sent';
+}
+
 function applyPrimaryTaskControl(request) {
   if (request.action === 'pause') {
     if (pausedTaskIsCurrent()) return 'applied';
@@ -3143,6 +3331,7 @@ function applyPrimaryTaskControl(request) {
     pauseError = null;
     return reason || 'agent_not_found';
   }
+  if (request.action === 'park') return pendingPark ? 'sent' : requestPark(request);
   if (request.action === 'resume') {
     if (!pausedTaskIsCurrent()) return 'applied';
     if (!heldPause().scoped) return 'relay_pause_holds';
@@ -3162,14 +3351,21 @@ function checkRelayTaskControl() {
   if (!req || req.schema !== RELAY_TASK_CONTROL_SCHEMA) return false;
   if (req.pid !== process.pid || req.started_at !== relayStartedAt) return false;
   if (typeof req.id !== 'string' || !req.id || req.id === relayTaskControlHandledId) return false;
-  if (typeof req.task_id !== 'string' || !req.task_id || !['pause', 'resume', 'hand_back'].includes(req.action)) return false;
+  if (typeof req.task_id !== 'string' || !req.task_id || !['pause', 'resume', 'hand_back', 'park', 'unpark'].includes(req.action)) return false;
   relayTaskControlHandledId = req.id;
   const request = { id: req.id, task_id: req.task_id, action: req.action };
   if (relayHandBack && relayHandBack.scoped) relayHandBack = null;
   const parallel = parallelFixes.get(request.task_id);
   const primary = currentTask && !currentTask.synthetic && currentTask.task_id === request.task_id;
+  const parked = parkedTasks.get(request.task_id);
   let state;
-  if (parallel) {
+  if (parked) {
+    state = request.action === 'unpark' ? requestUnpark(parked)
+      : request.action === 'hand_back' ? handBackParkedTask(parked) : 'task_parked';
+  } else if (request.action === 'unpark') {
+    state = 'task_not_found';
+  } else if (parallel) {
+    if (request.action === 'park') { relayTaskControl = { ...request, state: 'unsupported' }; return true; }
     state = request.action === 'pause' ? freezeParallelFix(parallel)
       : request.action === 'resume' ? resumeParallelFix(parallel) : handBackParallelFix(parallel);
   } else if (primary) {
@@ -3308,6 +3504,9 @@ function relayTaskTable() {
   for (const entry of parallelFixes.values()) {
     rows.push(row(entry.task, entry.hub, 'parallel_fix', new Date(entry.startedAt).toISOString(), pausedTasks.get(entry.task.task_id)));
   }
+  for (const record of parkedTasks.values()) {
+    rows.push({ ...row(record.task, record.hub, 'primary', record.started_at, record.held), state: 'parked' });
+  }
   return rows.filter(r => r.task_id);
 }
 
@@ -3415,6 +3614,7 @@ function relayQuotaHeld() {
 
 function relayQuotaHoldReason() {
   if (!contributorQuotaPaused) return 'provider_quota';
+  if (contributorQuotaHoldDecisionReason === relayBudget.BUDGET_HOLD_REASON) return relayBudget.BUDGET_HOLD_REASON;
   return contributorQuotaHoldDecisionReason === QUOTA_UNMEASURABLE_REASON ? QUOTA_UNMEASURABLE_REASON : 'quota_guard';
 }
 
@@ -5918,7 +6118,7 @@ function beginCommandAudit(facts) {
       level: facts.audit_level,
       task_id: facts.task_id,
       task_gen: facts.task_gen,
-      checkout: taskCheckoutDir(facts.repo) || AGENT_CWD || TASK_WORKSPACE_DIR,
+      checkout: taskCheckoutDir(facts.repo) || AGENT_CWD || activeWorkspaceDir,
       spool: RELAY_AUDIT_SPOOL_FILE,
       real: { gh: resolve('gh'), git: resolve('git') },
       secret_patterns: relayAudit.serializeSecretPatterns(RELAY_SECRET_PATTERNS),
@@ -9418,7 +9618,7 @@ function headlessProgressTick(task) {
 const WORKSPACE_DIR_VARIABLE = /\$\{?HIVE_WORKSPACE_DIR\}?/g;
 function resolveTaskPrompt(task) {
   const prompt = task.prompt || `Work on ${task.kind} ${taskDisplay(task)}: ${task.title || ''}`;
-  const resolved = prompt.replace(WORKSPACE_DIR_VARIABLE, TASK_WORKSPACE_DIR);
+  const resolved = prompt.replace(WORKSPACE_DIR_VARIABLE, activeWorkspaceDir);
   if (task.forge === 'forgejo') {
     const withCache = resolved.replace(/\$\{HIVE_FORGEJO_TOKEN_CACHE\}/g, shellQuote(FORGEJO_TOKEN_CACHE));
     const branch = forgejoTaskBranch(task);
@@ -10626,7 +10826,7 @@ function runHeadlessTask(task) {
 
   headlessChild = spawn(bin, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
-    cwd: TASK_WORKSPACE_DIR,
+    cwd: activeWorkspaceDir,
     env: headlessChildEnv(task),
   });
   const onHeadlessOutput = chunk => { clearStartupTimer(); output.append(chunk); };
@@ -10652,6 +10852,7 @@ function runHeadlessTask(task) {
   if (progressInterval) clearInterval(progressInterval);
   progressInterval = setInterval(() => headlessProgressTick(task), PROGRESS_REPORT_INTERVAL_MS);
   let routerFinalDone = false;
+  const child = headlessChild;
   const onHeadlessClose = (code, signal) => {
     timeout.clear();
     clearStartupTimer();
@@ -10659,8 +10860,10 @@ function runHeadlessTask(task) {
     // The child is gone: stop renewing the hub's lease for it (#7778). Cleared
     // here rather than only in the exit paths below because the revoked-task
     // return just under this must not leave a timer running either.
-    if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
-    headlessChild = null;
+    // A parked task's child closing must leave the current task's handles alone.
+    const ownsSlot = !!currentTask && currentTask.task_id === task.task_id && currentTask.task_gen === task.task_gen;
+    if (ownsSlot && progressInterval) { clearInterval(progressInterval); progressInterval = null; }
+    if (headlessChild === child) headlessChild = null;
     // Tokens can appear in agent output; redact before the tail leaves the host.
     const outText = output.truncated()
       ? `[relay: captured output truncated to the last ${HEADLESS_MAX_OUTPUT_BYTES} bytes]\n${output.text()}`
@@ -10673,8 +10876,8 @@ function runHeadlessTask(task) {
     // A revoke clears currentTask before killing the child. Ignore any callback
     // that arrives afterwards — including a raced exit 0 — so stale work cannot
     // emit completion after its assignment generation was fenced out.
-    if (!currentTask || currentTask.task_id !== task.task_id || currentTask.task_gen !== task.task_gen) {
-      writeHeadlessStatus(HEADLESS_STATE_WAITING, { revoked_task_id: task.task_id });
+    if (!ownsSlot) {
+      if (!currentTask) writeHeadlessStatus(HEADLESS_STATE_WAITING, { revoked_task_id: task.task_id });
       return;
     }
     refreshDetectedModel();
@@ -16636,7 +16839,14 @@ function handleMessage(data, hub) {
       });
     }
 
+    case 'task_parked': completePark(hub, msg.task_id); break;
+    case 'task_park_refused': refusePark(msg.task_id, msg.reason); break;
+    case 'task_unparked': completeUnpark(hub, msg.task_id); break;
+    case 'task_unpark_refused': refuseUnpark(msg.task_id, msg.reason); break;
     case 'auth_ok':
+      // The hive forgets parked slots when a connection ends, so a parked task
+      // from an earlier connection cannot be resumed.
+      dropParkedForHub(hub, 'the hive connection was renewed');
       // The hive names itself: its hostname is minted once at claim time and
       // never follows a rename, so the name the hub states wins over anything
       // parsed from the URL. A hub that sends none leaves it null.
@@ -17224,6 +17434,10 @@ function handleMessage(data, hub) {
     }
 
     case 'task_revoke':
+      if (parkedTasks.has(msg.task_id) && parkedTasks.get(msg.task_id).hub === hub) {
+        dropParkedTask(msg.task_id, `the hive revoked it (${sanitizeHubText(msg.reason)})`);
+        break;
+      }
       if (!currentTask) {
         console.log(`Ignoring task_revoked from ${hub.url} for ${msg.task_id} — no active task`);
         break;
@@ -17639,6 +17853,7 @@ function cleanup() {
   // this process is exiting, so starting a fresh CLI would only orphan one.
   // The hub is deliberately NOT messaged here: the socket drop already books
   // the release through the disconnect handler's cooldown path (#5097).
+  dropAllParkedTasks('the relay is shutting down');
   if (currentTask) {
     stopAgentForTaskExit({ reason: 'relay shutdown', noRelaunch: true });
     // A local shutdown is a terminal attempt, recorded like a revocation.
@@ -18229,6 +18444,9 @@ if (CHECK_ADMISSION) {
     buildHeadlessArgv,
     runHeadlessTask,
     getHeadlessChild: () => headlessChild,
+    setHeadlessChild: (v) => { headlessChild = v; },
+    getParkedTasks: () => parkedTasks,
+    getActiveWorkspaceDir: () => activeWorkspaceDir,
     // Eval task surface (hivecommons/hive#22316, relay children #22338/#22350).
     // Exported so the safety-critical sandbox behaviour is tested
     // behaviourally: the opt-in gate, the persisted daily cap, the gh shim,
