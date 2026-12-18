@@ -225,6 +225,7 @@ func TestRelayHelperArgv(t *testing.T) {
 	// mount, label separation disabled instead, the rest unchanged.
 	spec.network = false
 	spec.liveTree = true
+	spec.runtime, spec.rootless = "podman", false
 	got = relayHelperArgv(spec)
 	want = []string{
 		"podman", "run", "--rm", "--network=none", "--security-opt=no-new-privileges", "--cap-drop=ALL",

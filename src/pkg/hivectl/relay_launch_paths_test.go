@@ -712,12 +712,24 @@ func TestCheckAdmission(t *testing.T) {
 		t.Errorf("the refusal was not shown:\n%s", stderr.String())
 	}
 
-	if err := os.RemoveAll(p.cfg.Instance.dir); err != nil {
+	// The preflight mounts no host file: it gets the hub, the selection and
+	// the registration token as environment, the token by name only (its
+	// value stays off the runtime's command line), and nothing else.
+	p.env.set("HIVE_REGISTRATION_TOKEN", "reg-secret")
+	p.env.set("AGENT_MODEL", "prov/model")
+	p.env.set("ANTHROPIC_API_KEY", "provider-key")
+	stub = stubRelayRuntimeCommand(t, nil)
+	if err := p.checkAdmission(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	stub = stubRelayRuntimeCommand(t, nil)
-	if err := p.checkAdmission(context.Background()); err != nil || len(stub.find("--check-admission")) != 0 {
-		t.Errorf("no instance dir: no check (err %v)", err)
+	calls = stub.find("--check-admission")
+	if len(calls) != 1 || !contains(calls[0], "-e=HIVE_REGISTRATION_TOKEN") || !contains(calls[0], "-e=AGENT_MODEL=prov/model") {
+		t.Fatalf("admission calls = %v", calls)
+	}
+	for _, arg := range calls[0] {
+		if strings.Contains(arg, "reg-secret") || strings.Contains(arg, "provider-key") || strings.HasPrefix(arg, "-v=") {
+			t.Errorf("the admission check leaks %q into the runtime argv: %v", arg, calls[0])
+		}
 	}
 }
 
@@ -817,15 +829,33 @@ func TestRelayImageLedgerPathFallbacks(t *testing.T) {
 
 // ── timers and cleanup ─────────────────────────────────────────────────────
 
-func TestClaudeRestageTimerRunsTheHelper(t *testing.T) {
-	p, _ := newRelayTestPlan(t, "claude")
+func TestClaudeRestageTimerRunsInGo(t *testing.T) {
+	p, stderr := newRelayTestPlan(t, "claude")
 	stub := stubRelayRuntimeCommand(t, nil)
 	st := newRelayTestStaging(t, p)
+	writeRelayTestFile(t, filepath.Join(p.home, ".claude", ".credentials.json"),
+		`{"claudeAiOauth":{"accessToken":"host-token","refreshToken":"secret","expiresAt":9999999999999}}`)
+	staged := filepath.Join(st.cliStage, ".claude", ".credentials.json")
+	writeRelayTestFile(t, staged, `{"claudeAiOauth":{"accessToken":"old","expiresAt":1}}`)
 	stop := p.startClaudeRestageTimer(st, 5*time.Millisecond, 10*time.Minute)
-	testutil.Eventually(t, 5*time.Second, func() bool { return len(stub.find("once")) > 0 }, "no re-stage pass ran")
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		return strings.Contains(stderr.String(), "Re-staged the host's Claude login")
+	}, "no re-stage pass ran")
 	stop()
-	if call := stub.find("once")[0]; !contains(call, "600") || !contains(call, "/usr/local/bin/claude-login-restage.sh") {
-		t.Errorf("re-stage argv = %v", call)
+	data, err := os.ReadFile(staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"accessToken":"host-token"`) || strings.Contains(string(data), "secret") {
+		t.Errorf("staged copy after the re-stage = %s, want the host's access token without its refresh token", data)
+	}
+	// The pass runs on the host: no helper container ever sees the host
+	// file, and nothing relabels the tree the running container mounts.
+	if calls := stub.find("run"); len(calls) != 0 {
+		t.Errorf("the re-stage ran a container: %v", calls)
+	}
+	if strings.Contains(stderr.String(), "host-token") {
+		t.Errorf("the audit line carries token material:\n%s", stderr.String())
 	}
 }
 
