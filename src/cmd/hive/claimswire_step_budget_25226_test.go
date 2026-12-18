@@ -51,8 +51,13 @@ func TestClaimHooks_StageWriteBudgetIsNotSpentByLabelWrite_25226(t *testing.T) {
 		if r.Method == http.MethodPost {
 			var add []string
 			_ = json.NewDecoder(r.Body).Decode(&add)
-			// The claimed-by label write is slow, as behind the pacer.
-			time.Sleep(labelDelay)
+			// The claimed-by label write is slow, as behind the pacer. A
+			// timer rather than a sleep so the stall ends with the request
+			// if the client gives up first.
+			select {
+			case <-time.After(labelDelay):
+			case <-r.Context().Done():
+			}
 		}
 		_, _ = w.Write([]byte(`[]`))
 	})
