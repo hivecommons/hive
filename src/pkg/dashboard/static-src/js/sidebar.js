@@ -1026,7 +1026,10 @@
       if (!panel) return;
       var expanded = btn.getAttribute('aria-expanded') !== 'true';
       ocNavApplyDisclosure(btn, panel, expanded);
-      if (expanded) ocNavRenderChildren(section);
+      if (expanded) {
+        ocNavStartChildrenRefresh();
+        ocNavRenderChildren(section);
+      }
     }
 
     async function ocNavRenderChildren(section) {
@@ -1071,7 +1074,14 @@
     var OC_NAV_CHILDREN_REFRESH_MS = 15000;
     // Registered through the shared helper so the tick pauses in hidden tabs
     // and is tracked in DASHBOARD_INTERVALS like every other dashboard poll.
-    if (typeof dashboardSetInterval === 'function') {
+    // Registration is deferred to the first expand: this file is concatenated
+    // ahead of history-sparklines.js, whose `const DASHBOARD_INTERVALS` is
+    // still in its temporal dead zone while this file's top level evaluates,
+    // and a tick is pointless until some panel is open anyway.
+    var _navChildrenRefreshStarted = false;
+    function ocNavStartChildrenRefresh() {
+      if (_navChildrenRefreshStarted || typeof dashboardSetInterval !== 'function') return;
+      _navChildrenRefreshStarted = true;
       dashboardSetInterval('oc-nav-children', ocNavRefreshOpenChildren, OC_NAV_CHILDREN_REFRESH_MS);
     }
 
