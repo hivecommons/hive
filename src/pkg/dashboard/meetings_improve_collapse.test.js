@@ -137,9 +137,11 @@ test('expanded markup ships open, with the body focusable again', () => {
   assert.doesNotMatch(out, /dash-card collapsed/);
   assert.match(out, /aria-expanded="true"/);
   assert.doesNotMatch(out, /inert/);
-  // toggleSection() leaves max-height: none inline on an expanded body; the
-  // markup ships the same so a later poll compares equal.
-  assert.match(out, new RegExp('id="' + api.MEETINGS_IMPROVE_BODY_ID + '" style="max-height: none;">'));
+  // The inline max-height toggleSection() leaves on an expanded body is
+  // cleared after the transition, so the markup ships no style attribute
+  // and a later poll compares equal (and the style ratchet stays flat).
+  assert.match(out, new RegExp('id="' + api.MEETINGS_IMPROVE_BODY_ID + '">'));
+  assert.doesNotMatch(out, /style="/);
   assert.doesNotMatch(out, /section-chevron collapsed/);
   assert.match(out, /Open candidates/);
   assert.match(out, /Why did the build fail\?/);
@@ -344,6 +346,21 @@ test('folding clears the inline max-height the animation leaves, so the next pol
   body.attrs.style = 'max-height: 240px;'; // what an animated fold leaves behind
   api.meetingsImproveToggle(); // fold, animated
   assert.strictEqual(body.attrs.inert, '');
+  await new Promise(r => setTimeout(r, 250));
+  assert.strictEqual(body.attrs.style, undefined);
+});
+
+test('unfolding clears the inline max-height the animation leaves, so the next poll is a no-op', async () => {
+  const { api, elements } = load(view);
+  const host = hostEl();
+  const body = bodyFromHost(host);
+  elements[api.MEETINGS_IMPROVE_SECTION_ID] = host;
+  elements[api.MEETINGS_IMPROVE_BODY_ID] = body;
+  await api.loadMeetingsImprove();
+
+  api.meetingsImproveToggle(); // open, animated
+  body.attrs.style = 'max-height: none;'; // what an animated unfold leaves behind
+  assert.strictEqual(body.attrs.inert, undefined);
   await new Promise(r => setTimeout(r, 250));
   assert.strictEqual(body.attrs.style, undefined);
 });

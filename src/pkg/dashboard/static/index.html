@@ -67743,12 +67743,9 @@ function burnAreaChart() {
     // Open candidates drawn per page while expanded. "Show more" adds another
     // page, so a list that keeps growing never renders unbounded into the page.
     const MEETINGS_IMPROVE_PAGE = 5;
-    // The inline style toggleSection() leaves on an expanded body (CSSOM
-    // serialisation of body.style.maxHeight = SECTION_EXPANDED_MAX_HEIGHT).
-    const MEETINGS_IMPROVE_OPEN_BODY_STYLE = 'max-height: none;';
     // How long the section fold animation runs (sections.js
-    // SECTION_TRANSITION_MS); after it the folded body drops its inline
-    // max-height so the DOM matches the folded markup again.
+    // SECTION_TRANSITION_MS); after it the body drops the inline max-height
+    // toggleSection() left so the DOM matches the rendered markup again.
     const MEETINGS_IMPROVE_FOLD_MS = 200;
     let _meetingsImprove = null;
     let _meetingsImproveError = '';
@@ -67847,12 +67844,13 @@ function burnAreaChart() {
         '<span class="dash-card-summary" id="' + MEETINGS_IMPROVE_SUMMARY_ID + '">' + escapeHtml(meetingsImproveSummaryText(v)) + '</span>' +
         '</div>' +
         // The body ships byte-for-byte as the live DOM serialises it after
-        // toggleSection() has drawn the same state: inert="" (a bare `inert`
-        // round-trips with the empty value) while folded, and the inline
-        // max-height: none the expanded path writes while open. That is
-        // what lets setIfChanged() skip a poll that changed nothing.
+        // meetingsImproveApplyOpenState() has drawn the same state: inert=""
+        // (a bare `inert` round-trips with the empty value) while folded and
+        // no style attribute in either state, because the inline max-height
+        // toggleSection() writes is cleared once its transition is over.
+        // That is what lets setIfChanged() skip a poll that changed nothing.
         '<div class="dash-card-body section-body' + (collapsed ? ' collapsed' : '') + '" id="' + bodyId + '"' +
-        (collapsed ? ' inert=""' : ' style="' + MEETINGS_IMPROVE_OPEN_BODY_STYLE + '"') + '>' +
+        (collapsed ? ' inert=""' : '') + '>' +
         meetingsImproveBodyHtml(v, shown) + '</div></div>';
     }
 
@@ -67888,15 +67886,18 @@ function burnAreaChart() {
       } else if (body.classList) {
         body.classList.toggle('collapsed', !_meetingsImproveOpen);
       }
-      if (_meetingsImproveOpen) { body.removeAttribute('inert'); return; }
-      body.setAttribute('inert', '');
-      // An animated fold leaves max-height: <px> inline; .collapsed wins with
-      // !important, so clearing it after the transition is invisible and keeps
-      // the next poll a no-op (the folded markup carries no style attribute).
-      const clearFoldStyle = () => {
-        if (!_meetingsImproveOpen && document.getElementById(MEETINGS_IMPROVE_BODY_ID) === body) body.removeAttribute('style');
+      const open = _meetingsImproveOpen;
+      if (open) body.removeAttribute('inert'); else body.setAttribute('inert', '');
+      // toggleSection() leaves max-height inline either way: a px value
+      // during an animated fold or unfold, none once expanded. Neither is
+      // needed afterwards (.collapsed wins with !important and .section-body
+      // already resolves to max-height: none), so clearing it after the
+      // transition is invisible and keeps the next poll a no-op: the rendered
+      // markup carries no style attribute in either state.
+      const clearSectionStyle = () => {
+        if (_meetingsImproveOpen === open && document.getElementById(MEETINGS_IMPROVE_BODY_ID) === body) body.removeAttribute('style');
       };
-      if (animate === true) setTimeout(clearFoldStyle, MEETINGS_IMPROVE_FOLD_MS); else clearFoldStyle();
+      if (animate === true) setTimeout(clearSectionStyle, MEETINGS_IMPROVE_FOLD_MS); else clearSectionStyle();
     }
 
     function meetingsImproveToggle() {
