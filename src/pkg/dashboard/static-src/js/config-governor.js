@@ -2709,7 +2709,8 @@
           <div class="config-grid notification-event-checkboxes">${eventBoxes}</div>
         </div>
         ${renderGovNotificationsDiscordBot(n)}
-        ${renderGovNotificationsGithubActivity(n)}`;
+        ${renderGovNotificationsGithubActivity(n)}
+        ${renderPRNotificationsPanel()}`;
     }
 
     function markNotificationsList(key, value) {
