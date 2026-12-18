@@ -1532,6 +1532,7 @@ hivectl hives audit --task 1234                               # local audit stor
 hivectl hives audit --clear --level reasoning                 # drop stored reasons, keep rows
 hivectl hives stats acme                                      # your tasks, PRs, tier and rank on the hive
 hivectl hives stats acme -o json                              # the hive.contributor.stats/v1 object
+hivectl hives waiting [acme] [-o json]                        # questions and reviews waiting on you, per hive
 hivectl hives rename acme acme-prod
 hivectl hives remove acme                                     # confirm, or --yes
 hivectl hives hub add commons --url https://hub.example.org   # track a hub
