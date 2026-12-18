@@ -181,6 +181,7 @@ func TestApplyStageLabelsEmitsPRStageChanged(t *testing.T) {
 			name: "leaving stalled fires once",
 			run: func(t *testing.T, h *notifyHarness) {
 				h.observe("head-changed-since-eval")
+				h.emitter.take()
 				h.clock.advance(4 * time.Hour)
 				h.observe("head-changed-since-eval", "stage/100-merge-queue", "role/trusted", "author/human")
 				if events := h.emitter.take(); len(events) != 1 || events[0].To != stageStalledSlug {
