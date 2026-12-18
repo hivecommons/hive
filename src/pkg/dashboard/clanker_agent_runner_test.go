@@ -136,21 +136,49 @@ func TestClankerAgentsAreConnectionKeyedNotRoleNamed(t *testing.T) {
 		clankerAgent: true,
 		lastPong:     now,
 	}
-	// A legacy contributor-relay role claim is contributor work, not a
-	// Clanker-run hive agent.
+	// A contributor relay that holds a role through the ordinary delegatable
+	// path is still an agent running on someone's laptop, so it is listed
+	// too, unadmitted. Before this it was invisible in the left menu even
+	// though it was live and working.
 	legacy := &ContributorConnection{
-		profile:  &ContributorProfile{GitHubUsername: "bob", TrustTier: "contributor"},
+		profile:  &ContributorProfile{GitHubUsername: "bob", TrustTier: "contributor", ContributorID: "c-bob"},
 		role:     "scanner",
 		lastPong: now,
 	}
+	admitted.profile.ContributorID = "c-alice"
 	hub.mu.Lock()
 	hub.connections["c-alice"] = admitted
 	hub.connections["c-bob"] = legacy
 	hub.mu.Unlock()
 
 	runs := hub.ClankerAgents(now)
-	if len(runs) != 1 || runs[0].Login != "alice" || runs[0].Role != "scanner" {
-		t.Fatalf("ClankerAgents = %+v, want exactly alice/scanner", runs)
+	if len(runs) != 2 {
+		t.Fatalf("ClankerAgents = %+v, want both live role holders", runs)
+	}
+	// Sorted by role then login: alice before bob, both scanner.
+	byLogin := map[string]FrontendClankerAgent{}
+	for _, r := range runs {
+		byLogin[r.Login] = r
+	}
+	if r := byLogin["alice"]; r.Role != "scanner" || !r.Admitted || r.ContributorID != "c-alice" {
+		t.Fatalf("admitted Clanker row = %+v, want scanner, admitted, c-alice", r)
+	}
+	if r := byLogin["bob"]; r.Role != "scanner" || r.Admitted || r.ContributorID != "c-bob" {
+		t.Fatalf("ordinary relay row = %+v, want scanner, unadmitted, c-bob", r)
+	}
+
+	// A connection with no role is not running a hive agent, whatever else
+	// it reports, so it stays out of the list.
+	idle := &ContributorConnection{
+		profile:  &ContributorProfile{GitHubUsername: "carol"},
+		role:     "",
+		lastPong: now,
+	}
+	hub.mu.Lock()
+	hub.connections["c-carol"] = idle
+	hub.mu.Unlock()
+	if got := hub.ClankerAgents(now); len(got) != 2 {
+		t.Fatalf("a role-less relay must not be listed, got %+v", got)
 	}
 
 	// The hive's own in-process scanner is a different runner. Building the
@@ -275,22 +303,38 @@ func TestLiveClankerRoleChangeRerunsAdmission(t *testing.T) {
 }
 
 func TestClankerAgentSpoofIsInert(t *testing.T) {
-	// A connection can only become a Clanker-run agent by being admitted
-	// through the grant gate; flipping the wire request on a refused claim
-	// never produces a connection, and a connection that was not admitted
-	// has clankerAgent false. Its role claim contributes nothing.
+	// A connection can only become an ADMITTED Clanker-run agent by passing
+	// the grant gate; flipping the wire request on a refused claim never
+	// produces a connection, and a connection that was not admitted has
+	// clankerAgent false. It is still listed as an ordinary relay holding the
+	// role (operator ask, 2026-12), but Admitted stays false, so nothing that
+	// reads admission - work selection, revalidation, the sidebar badge - can
+	// treat the wire flag as privilege.
 	hub, s := clankerTestHub(t)
 	s.deps.Config.Hub.ClankerAgentRoles = []string{"scanner"}
 	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "scanner"}}
-	hub.mu.Lock()
-	hub.connections["c-x"] = &ContributorConnection{
+	conn := &ContributorConnection{
 		profile:  &ContributorProfile{GitHubUsername: "alice", TrustTier: "trusted"},
 		role:     "scanner",
 		lastPong: time.Now(),
 	}
+	hub.mu.Lock()
+	hub.connections["c-x"] = conn
 	hub.mu.Unlock()
-	if got := hub.ClankerAgents(time.Now()); len(got) != 0 {
-		t.Fatalf("a connection not admitted through the Clanker gate reported a runner: %+v", got)
+	got := hub.ClankerAgents(time.Now())
+	if len(got) != 1 {
+		t.Fatalf("a live relay holding a role must be listed: %+v", got)
+	}
+	if got[0].Admitted {
+		t.Fatalf("a connection not admitted through the Clanker gate reported as admitted: %+v", got[0])
+	}
+	// The spoof still buys no admission flag on the connection itself, which
+	// is what every privileged reader consults.
+	conn.mu.Lock()
+	admitted := conn.clankerAgent
+	conn.mu.Unlock()
+	if admitted {
+		t.Fatal("a non-admitted connection must not carry the Clanker-run flag")
 	}
 }
 

@@ -583,7 +583,12 @@
     .config-tooltip-portal[hidden] { display: none; }
     .contributor-online-tooltip { max-height: calc(100vh - var(--sp-8)); overflow-y: auto; pointer-events: auto; overflow-wrap: anywhere; }
     .contributor-online-ids { display: block; list-style: none; margin: var(--sp-2) 0 0; padding: 0; }
-    .contributor-online-ids li { display: block; }
+    /* One line per online contributor: face, login, relay id, then the two
+       counts. The counts sit right-aligned so they line up down the list and
+       read as a column rather than trailing prose. Tokens only. */
+    .contributor-online-ids li { display: flex; align-items: center; gap: var(--sp-1); }
+    .contributor-online-id { color: var(--muted); font-size: var(--fs-2xs); }
+    .contributor-online-counts { margin-left: auto; padding-left: var(--sp-2); color: var(--text-faint); font-size: var(--fs-2xs); white-space: nowrap; }
     .config-info:hover .config-tooltip, .config-info:focus-within .config-tooltip { display: none; }
     .section-help-mark { text-decoration: none; }
     .section-help-mark .section-help-tip-action { display: block; margin-top: var(--sp-2); color: var(--muted); }

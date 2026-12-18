@@ -866,7 +866,43 @@
       }
       if (!logins.length) return summary + '<div>No contributors online</div>';
       return summary + '<div>Online contributors</div><ul class="contributor-online-ids">' +
-        logins.map(login => '<li>@' + esc(login) + '</li>').join('') + '</ul>';
+        logins.map(login => contributorsOnlineRow(login, pool)).join('') + '</ul>';
+    }
+
+    // One online contributor in the left menu's hover: face, login, relay id,
+    // then the two numbers the operator asked for - what they are working on
+    // right now and how much they have completed. The counts come from the
+    // pool status map (api_contribute.go), so no extra request is made.
+    //
+    // A count the server does not report is omitted rather than rendered as
+    // 0: "unknown" and "none" are different answers, and a contributor who
+    // has completed nothing is simply absent from completed_by_login.
+    const CONTRIBUTORS_ONLINE_AVATAR_PX = 16;
+    function contributorsOnlineRow(login, pool) {
+      const key = String(login || '').toLowerCase();
+      const pickInt = (field) => {
+        const m = pool && pool[field];
+        const v = m && typeof m === 'object' ? m[key] : undefined;
+        const n = Number(v);
+        return v !== undefined && v !== null && Number.isFinite(n) ? n : NaN;
+      };
+      const ids = pool && pool.id_by_login;
+      const id = ids && typeof ids === 'object' && ids[key] ? String(ids[key]) : '';
+      const work = pickInt('working_by_login');
+      const done = pickInt('completed_by_login');
+      // A login is always known here, so the CDN identicon is the fallback
+      // rather than a missing URL: ghAvatarURL serves one for any login.
+      const face = typeof avatarImg === 'function' && typeof ghAvatarURL === 'function'
+        ? avatarImg(ghAvatarURL(key, CONTRIBUTORS_ONLINE_AVATAR_PX * 2), CONTRIBUTORS_ONLINE_AVATAR_PX, 'margin-right:var(--sp-1)')
+        : '';
+      const facts = [];
+      if (Number.isFinite(work)) facts.push(work + ' working');
+      if (Number.isFinite(done)) facts.push(done + ' completed');
+      return '<li>' + face +
+        '<span class="contributor-online-login">@' + esc(login) + '</span>' +
+        (id ? ' <span class="contributor-online-id">' + esc(id) + '</span>' : '') +
+        (facts.length ? ' <span class="contributor-online-counts">' + esc(facts.join(' · ')) + '</span>' : '') +
+        '</li>';
     }
 
     // contributorsOnlineTitle is the presence summary: "3 online · 12 registered

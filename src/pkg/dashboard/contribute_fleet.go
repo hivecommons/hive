@@ -697,6 +697,41 @@ func (h *ContributeWSHub) HeldCount() int {
 	return count
 }
 
+// WorkingByContributor counts the items each contributor is working on right
+// now: the primary task plus every fix task in flight across their live relay
+// connections, keyed by lowercase GitHub login. Only work actually in hand is
+// counted, so a connection that is merely open contributes nothing and the
+// number reads as load rather than presence. It is what the left menu's
+// contributor hover shows beside "completed".
+func (h *ContributeWSHub) WorkingByContributor() map[string]int {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	out := make(map[string]int)
+	for _, c := range h.connections {
+		if c == nil {
+			continue
+		}
+		c.mu.Lock()
+		login := ""
+		if c.profile != nil {
+			login = strings.ToLower(strings.TrimSpace(c.profile.GitHubUsername))
+		}
+		working := len(c.fixTasks)
+		if c.currentTask != nil {
+			working++
+		}
+		c.mu.Unlock()
+		if login == "" || working == 0 {
+			continue
+		}
+		out[login] += working
+	}
+	return out
+}
+
 func (h *ContributeWSHub) ActiveConnections() []ContributorConnection {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
