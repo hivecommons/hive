@@ -3,6 +3,7 @@ package hubtunnel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -62,11 +63,12 @@ func (r *Registry) noteLimited(hiveID, detail string, last *atomic.Int64) {
 		r.limited = map[string]int64{}
 	}
 	r.limited[hiveID]++
+	total := r.limited[hiveID]
 	r.mu.Unlock()
 	now := time.Now().UnixNano()
 	prev := last.Load()
 	if now-prev >= int64(limitLogEvery) && last.CompareAndSwap(prev, now) {
-		r.event(hiveID, "tunnel_limited", detail)
+		r.event(hiveID, "tunnel_limited", fmt.Sprintf("%s (limit events so far: %d)", detail, total))
 	}
 }
 
