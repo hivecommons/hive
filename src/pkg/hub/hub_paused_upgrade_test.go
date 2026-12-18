@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 func writeFakeKubectl(t *testing.T, script string) string {
@@ -94,10 +96,7 @@ func TestRolloutHubToSHASingleWatcher(t *testing.T) {
 	}
 	// Wait for the goroutine to enter the watcher, then make sure the second
 	// trigger did not start another one.
-	deadline := time.Now().Add(5 * time.Second)
-	for watchers() == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
+	testutil.Eventually(t, 5*time.Second, func() bool { return watchers() > 0 }, "the rollout watcher never started")
 	if n := watchers(); n != 1 {
 		t.Fatalf("watchers started = %d, want 1", n)
 	}
@@ -120,23 +119,16 @@ func stubHubRolloutWatch(t *testing.T, s *HubServer) func() int {
 		mu.Unlock()
 		<-release
 	}
+	// Cleanups run last-registered-first: this one runs after the wait below,
+	// so the real watcher comes back even when the wait fails the test.
+	t.Cleanup(func() { hubRolloutWatch = old })
 	t.Cleanup(func() {
 		close(release)
-		deadline := time.Now().Add(5 * time.Second)
-		for {
+		testutil.Eventually(t, 5*time.Second, func() bool {
 			s.hubUpgradeMu.Lock()
-			running := s.hubWatcherRunning
-			s.hubUpgradeMu.Unlock()
-			if !running {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Error("rollout watcher still running after the test ended")
-				break
-			}
-			time.Sleep(time.Millisecond)
-		}
-		hubRolloutWatch = old
+			defer s.hubUpgradeMu.Unlock()
+			return !s.hubWatcherRunning
+		}, "rollout watcher still running after the test ended")
 	})
 	return func() int {
 		mu.Lock()
