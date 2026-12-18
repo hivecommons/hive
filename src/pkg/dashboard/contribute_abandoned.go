@@ -114,6 +114,61 @@ func (h *ContributeWSHub) Abandoned(_ context.Context, a automerge.ContributorAb
 	}
 }
 
+// removeContributorAbandon drops the in-place record of repo#pr from p and
+// reports whether p changed. A record the hive's superseding PR filled in
+// (AdoptedIntoPR > 0) is a real re-home and stays.
+func removeContributorAbandon(p *ContributorProfile, repo string, pr int) bool {
+	key := contributorAbandonKey(repo, pr)
+	for i := range p.AbandonedPRs {
+		if contributorAbandonKey(p.AbandonedPRs[i].Repo, p.AbandonedPRs[i].PR) != key || p.AbandonedPRs[i].AdoptedIntoPR != 0 {
+			continue
+		}
+		p.AbandonedPRs = append(p.AbandonedPRs[:i:i], p.AbandonedPRs[i+1:]...)
+		p.Abandoned = len(p.AbandonedPRs)
+		return true
+	}
+	return false
+}
+
+// revokeContributorAbandon takes one in-place adoption back off the
+// author's profile (hivecommons/hive#25037).
+func revokeContributorAbandon(a automerge.ContributorAbandon) error {
+	login := strings.TrimSpace(strings.TrimPrefix(a.Author, "@"))
+	repo := strings.TrimSpace(a.Repo)
+	if login == "" || repo == "" || a.PR <= 0 {
+		return nil
+	}
+	// Profile files are keyed by the stored casing; resolve it the way
+	// recordContributorAbandon does so a lowercased author still finds it.
+	cur := findContributor(login)
+	if cur == nil || !strings.EqualFold(cur.GitHubUsername, login) {
+		return nil
+	}
+	login = cur.GitHubUsername
+	// Load, remove and save under the save lock, and save without merging the
+	// disk copy back in: the merge is append-only and would restore the record.
+	_, err := updateContributorProfileOpts(login, true, func(p *ContributorProfile) bool {
+		return strings.EqualFold(p.GitHubUsername, login) && removeContributorAbandon(p, repo, a.PR)
+	})
+	return err
+}
+
+// AbandonRevoked implements automerge.ContributorAbandonRevokeSink.
+func (h *ContributeWSHub) AbandonRevoked(_ context.Context, a automerge.ContributorAbandon) {
+	err := revokeContributorAbandon(a)
+	if h != nil && h.server != nil {
+		h.server.clankerLedger().Reopen(a.Repo, a.PR)
+	}
+	if h == nil || h.logger == nil {
+		return
+	}
+	if err != nil {
+		h.logger.Warn("[contribute-ws] abandoned PR not revoked", "username", a.Author, "repo", a.Repo, "pr", a.PR, "error", err)
+		return
+	}
+	h.logger.Info("[contribute-ws] abandoned PR revoked", "username", a.Author, "repo", a.Repo, "pr", a.PR)
+}
+
 // releaseClaimsForAdoptedPR frees the author's claim that was pinned to the PR
 // the hive just adopted (hivecommons/hive#24824). The hive closed that PR and
 // moved the work to its own copy, so the closed-unmerged hold of the #24247
@@ -141,4 +196,7 @@ func (h *ContributeWSHub) releaseClaimsForAdoptedPR(a automerge.ContributorAband
 	}
 }
 
-var _ automerge.ContributorAbandonSink = (*ContributeWSHub)(nil)
+var (
+	_ automerge.ContributorAbandonSink       = (*ContributeWSHub)(nil)
+	_ automerge.ContributorAbandonRevokeSink = (*ContributeWSHub)(nil)
+)
