@@ -38,21 +38,21 @@ type StageChange struct {
 	ObservedAt time.Time
 }
 
-// StageEmitter delivers a StageChange. It is called synchronously from the
-// observing site, so it must not block on delivery: the installed emitter
+// StageChangeEmitter delivers a StageChange. It is called synchronously from
+// the observing site, so it must not block on delivery: the installed emitter
 // hands the payload to the dispatcher's asynchronous Fire.
-type StageEmitter func(StageChange)
+type StageChangeEmitter func(StageChange)
 
 var (
 	stageEmitterMu sync.RWMutex
-	stageEmitter   StageEmitter
+	stageEmitter   StageChangeEmitter
 )
 
 // SetStageChangeEmitter installs the process-wide stage-change emitter. The
 // composition root calls it once at startup, after the hook dispatcher is
 // built; passing nil disarms it. It replaces any previous emitter, so tests
 // can install a fake and restore the previous one.
-func SetStageChangeEmitter(emit StageEmitter) {
+func SetStageChangeEmitter(emit StageChangeEmitter) {
 	stageEmitterMu.Lock()
 	defer stageEmitterMu.Unlock()
 	stageEmitter = emit
