@@ -549,13 +549,29 @@ func (p readProvider) Read(ctx context.Context, tool string, args map[string]any
 	if err != nil {
 		return nil, err
 	}
+	if tool == adminmcp.ToolSettingsRead {
+		// A section may span several Settings blocks (PR notifications): each
+		// endpoint is read as the caller and a block this caller's role cannot
+		// read is omitted with a note. A Settings view is not a list to page.
+		reqs, err := adminmcp.SettingsReadRequests(args)
+		if err != nil {
+			return nil, err
+		}
+		return adminmcp.ReadSettingsSection(reqs, func(path string) (any, error) {
+			data, err := getPath(ctx, client, path)
+			if err != nil {
+				var api *hivectl.APIError
+				if errors.As(err, &api) && api.StatusCode == http.StatusForbidden {
+					return nil, adminmcp.SettingsPartForbidden(err)
+				}
+				return nil, err
+			}
+			return data, nil
+		})
+	}
 	data, err := getPath(ctx, client, path)
 	if err != nil {
 		return nil, err
-	}
-	if tool == adminmcp.ToolSettingsRead {
-		// A Settings view is not a list to page; see the dashboard provider.
-		return data, nil
 	}
 	if tool == adminmcp.ToolIssuesByBand || tool == adminmcp.ToolPrsByBand {
 		return adminmcp.BandReadResult(tool, data, args)
