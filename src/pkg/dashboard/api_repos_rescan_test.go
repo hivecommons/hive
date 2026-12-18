@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
@@ -42,21 +43,15 @@ func postRescan(t *testing.T, s *Server) (*httptest.ResponseRecorder, ReposResca
 
 func waitRescan(t *testing.T, s *Server) ReposRescanResult {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	return testutil.EventuallyValue(t, 5*time.Second, func() (ReposRescanResult, bool) {
 		w := httptest.NewRecorder()
 		s.handleReposRescanStatus(w, httptest.NewRequest(http.MethodGet, "/api/repos/rescan", nil))
 		var got ReposRescanResult
 		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 			t.Fatal(err)
 		}
-		if got.Status != "in-progress" {
-			return got
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatal("rescan never finished")
-	return ReposRescanResult{}
+		return got, got.Status != "in-progress"
+	}, "rescan never finished")
 }
 
 func sampleActionable() *ghpkg.ActionableResult {

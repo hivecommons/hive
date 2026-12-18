@@ -51146,13 +51146,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           showToast('Project rescan failed: ' + (d.error || ('HTTP ' + r.status)), 'error');
           return;
         }
+        // Poll the read-only status endpoint; each request returns promptly.
+        while (d.status === 'in-progress') {
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          const status = await fetch('/api/repos/rescan', { headers: _inceptionAuthHeaders() });
+          if (!status.ok) throw new Error('HTTP ' + status.status);
+          d = await status.json();
+        }
+        if (d.status === 'failed') throw new Error(d.error || 'Scan failed');
         // The server republishes the status snapshot as part of the scan, so
         // re-fetch it here rather than waiting for the next poll to repaint.
         await refreshStatus();
         if (d.status === 'debounced') {
           showToast('Projects are already up to date - next scan in ' + (d.retry_after_s || 0) + 's', 'info');
-        } else if (d.status === 'in-progress') {
-          showToast('A project scan is already running', 'info');
         } else {
           const n = d.repos || 0;
           showToast('Scanned ' + n + ' project' + (n === 1 ? '' : 's') + ' - ' + (d.issues || 0) + ' issues, ' + (d.prs || 0) + ' PRs', 'success');
