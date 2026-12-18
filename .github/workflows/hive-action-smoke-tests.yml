@@ -2,15 +2,16 @@ name: Hive action smoke tests
 
 on:
   # The asserted shape (a pinned v6 action, no local action path) is the v5
-  # default-branch shim; v6's own copy uses ./.github/actions/hive directly.
+  # default-branch shim; v6 and v7 carry the in-repo copy that uses
+  # ./.github/actions/hive directly, so the check only applies on v5.
   pull_request:
-    branches: [v5, v7]
+    branches: [v5]
     paths:
       - '.github/scripts/test-hive-action-smoke.sh'
       - '.github/workflows/hive-action-smoke.yml'
       - '.github/workflows/hive-action-smoke-tests.yml'
   push:
-    branches: [v5, v7]
+    branches: [v5]
     paths:
       - '.github/scripts/test-hive-action-smoke.sh'
       - '.github/workflows/hive-action-smoke.yml'

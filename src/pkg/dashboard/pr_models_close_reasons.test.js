@@ -82,3 +82,12 @@ test('no split when the server predates the field or nothing was closed', () => 
   const none = render(bucket('claude-opus-5.5', 0, { superseded: 0, duplicate: 0, other: 0 }));
   assert.ok(!none.includes('superseded'), 'no split when nothing was closed');
 });
+
+// #24969: PRs a replacement carried forward are "moved", not closed, so
+// they are listed after the closed split even when nothing was closed.
+test('row tooltip lists moved PRs apart from closed ones', () => {
+  const out = render(bucket('claude-opus-5.5', 1, { superseded: 0, duplicate: 0, other: 1, moved: 2 }));
+  assert.ok(out.includes('1 closed-unmerged (0 superseded · 0 duplicate · 1 other) · 2 moved into a replacement PR'), 'moved listed after the split');
+  const none = render(bucket('claude-opus-5.5', 0, { superseded: 0, duplicate: 0, other: 0, moved: 1 }));
+  assert.ok(none.includes('0 closed-unmerged · 1 moved into a replacement PR'), 'moved listed with nothing closed');
+});

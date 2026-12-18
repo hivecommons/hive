@@ -44,6 +44,13 @@ func TestAvatarSitesUseSharedHelper(t *testing.T) {
 		// tile, no fabricated github.com link) — same split as the access tab.
 		{"audit log actor", "face = linkedAvatar(actor, AUDIT_AVATAR_PX, actor, '', 'margin-right:4px');"},
 		{"audit log OIDC actor", "face = accessRowAvatar(actor, actorLabel, AUDIT_AVATAR_PX);"},
+		// The activity monitor's clanker faces go through clankerFace, which
+		// carries its own error fallback (back to the actor glyph) because the
+		// image is decorative-inline, not a profile link.
+		{"activity monitor PR/issue link", "clankerFace(ak, author, authorCls, who)"},
+		{"activity monitor chevron actor", "clankerFace(actorKind, actorLogin, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind)"},
+		{"activity monitor chevron holder", "clankerFace(holderKind, claimant.login, 'ham-ico ham-actor-ico'"},
+		{"activity monitor PR progress worker", "clankerFace(progressActor.kind, progressLogin, 'ham-ico ham-actor-ico', progressLabel)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -86,12 +93,15 @@ func TestAvatarHelpersPresent(t *testing.T) {
 	html := indexHTML(t)
 	for _, snippet := range []string{
 		"function ghProfileURL(username)",
+		"function ghAvatarURL(username, px)",
 		"function avatarProfileLink(username, label, avatarHTML)",
 		"function avatarImg(src, px, extraStyle)",
 		"function linkedAvatar(username, px, label, avatarURL, extraStyle)",
 		"const CONTRIBUTOR_AVATAR_PX = 28;",
 		"const ACCESS_LIST_AVATAR_PX = 20;",
 		"const AUDIT_AVATAR_PX = 16;",
+		"const CLANKER_FACE_PX = 13;",
+		"function clankerFace(kind, login, cls, label, px)",
 	} {
 		if !strings.Contains(html, snippet) {
 			t.Errorf("index.html is missing %q", snippet)
@@ -167,11 +177,35 @@ func TestRedundantProfileAffordancesRemoved(t *testing.T) {
 // profile and imply they performed the action.
 func TestAnonymousAuditActorIsNotLinked(t *testing.T) {
 	html := indexHTML(t)
-	if !strings.Contains(html, "face = avatarImg(ghProfileURL('ghost') + '.png', AUDIT_AVATAR_PX, 'margin-right:4px');") {
+	if !strings.Contains(html, "face = avatarImg(ghAvatarURL('ghost'), AUDIT_AVATAR_PX, 'margin-right:4px');") {
 		t.Error("the audit log's actorless placeholder face is no longer rendered unlinked")
 	}
 	if strings.Contains(html, "linkedAvatar(e.user||'ghost'") {
 		t.Error("the audit log links its 'ghost' placeholder to a real github.com account")
+	}
+}
+
+// TestAvatarImagesUseAvatarCDN asserts avatar <img> sources use the canonical
+// avatars.githubusercontent.com form. The historical github.com/<login>.png
+// answered with a 302 to that host — a cross-origin redirect Safari and Chrome
+// refuse for image loads ("Origin ... is not allowed by
+// Access-Control-Allow-Origin"), which broke every avatar — and 404ed for a
+// login with no GitHub account (probe or synthetic identities) on every load.
+func TestAvatarImagesUseAvatarCDN(t *testing.T) {
+	html := indexHTML(t)
+	if !strings.Contains(html, "https://avatars.githubusercontent.com/${encodeURIComponent(String(username || ''))}") {
+		t.Error("ghAvatarURL no longer builds the canonical avatar CDN URL from an encoded username")
+	}
+	for _, gone := range []string{
+		".png`;",
+		"ghProfileURL('ghost') + '.png'",
+		`src="https://github.com/' + encodeURIComponent(login) + '.png`,
+		`src="https://github.com/' + roleData.user + '.png'`,
+		`src="https://github.com/${encodeURIComponent(login)}.png`,
+	} {
+		if strings.Contains(html, gone) {
+			t.Errorf("an avatar image still uses the redirecting github.com/<login>.png form: %q", gone)
+		}
 	}
 }
 

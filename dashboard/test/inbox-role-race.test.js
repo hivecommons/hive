@@ -26,9 +26,13 @@ function extractFunction(name) {
 }
 
 const NAMES = [
-  'inboxRoleKnown', 'inboxOnRoleReady', 'inboxCanShare', 'inboxViewerCanPlay',
+  'inboxRoleKnown', 'inboxOnRoleReady', 'inboxCanShare', 'inboxViewerCanPlay', 'inboxRoleAllowed',
   'inboxItemKey', 'inboxShownItems', 'inboxPruneSelection', 'renderInbox',
   'hiveFetchRoleOnce', 'hiveRoleSettled', 'hiveApplyRoleData', 'hiveRetryRole',
+  // hiveApplyRoleData builds the signed-in user's avatar with the shared
+  // ghAvatarURL helper (defined in the contributors module of the same
+  // bundled script; extracted here so the sandbox matches the real scope).
+  'ghAvatarURL',
 ];
 
 function makeSandbox(opts) {
@@ -51,6 +55,11 @@ function makeSandbox(opts) {
     inboxSourcesHtml: () => '',
     inboxCanAdd: () => false,
     inboxItemHtml: () => '<div class="item"></div>',
+    // The mail layer (inbox-folders.js / inbox-mail.js) resolves to "no
+    // folders" here, and the role ranking backs the access gate.
+    inboxFoldersEnabled: () => false,
+    inboxListHtml: (shown) => '<div class="kb-fact-list inbox-list">' + shown.map(() => '<div class="item"></div>').join('') + '</div>',
+    dashboardRoleAtLeast: (role, tier) => (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[role] || 0) >= (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[tier] || 0),
     inboxPreserveAudio: (p, fn) => fn(),
     inboxApplyFocus: () => {},
     // Same effect as the real showGHAuthState: it records the role.
@@ -86,12 +95,13 @@ test('role arriving as owner re-renders the Inbox with the Hive actions', () => 
   assert.equal(sb.inboxViewerCanPlay(), true);
 });
 
-test('role arriving as read keeps the Hive actions hidden', () => {
+test('role arriving as read keeps the Hive actions hidden and shows the explicit refusal', () => {
   const sb = makeSandbox({});
   sb.window._hiveRole = 'read';
   sb.hiveRoleSettled(false);
   assert.doesNotMatch(sb.panel.innerHTML, /Loading inbox/);
   assert.doesNotMatch(sb.panel.innerHTML, /Select all/);
+  assert.match(sb.panel.innerHTML, /not available for your role/);
   assert.equal(sb.inboxViewerCanPlay(), false);
 });
 

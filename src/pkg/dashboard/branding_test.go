@@ -57,6 +57,69 @@ func TestBrandingCSSServedWhenPresentAnd404WhenNot(t *testing.T) {
 	if ct := w.Header().Get("Content-Type"); ct != "text/css; charset=utf-8" {
 		t.Errorf("Content-Type = %q", ct)
 	}
+	if cc := w.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Errorf("Cache-Control = %q, want no-cache (an edit must never outlive a reload)", cc)
+	}
+}
+
+// The served document must link the override only when there is one to serve.
+// The link used to be unconditional, so every un-branded hive fetched
+// /branding/custom.css, got a 404 (a text/plain body, which Chrome reports as
+// a refused stylesheet), and logged a failed resource on each load.
+func TestServedIndexLinksBrandingOnlyWhenOverrideExists(t *testing.T) {
+	dir := t.TempDir()
+	cssPath := filepath.Join(dir, "custom.css")
+	t.Setenv("HIVE_BRANDING_CSS", cssPath)
+	s := &Server{}
+	servedIndex := func() []byte {
+		branded := applyBranding([]byte("<html><head><title>hive</title></head><body></body></html>"), Branding{})
+		if s.brandingCSSLinkable() {
+			branded = webstatic.InjectBranding(branded)
+		}
+		return branded
+	}
+
+	if bytes.Contains(servedIndex(), []byte(webstatic.BrandingLinkTag)) {
+		t.Error("absent override: served index must not link /branding/custom.css")
+	}
+
+	if err := os.WriteFile(cssPath, []byte(":root{--accent:#0aa}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(servedIndex(), []byte(webstatic.BrandingLinkTag)) {
+		t.Error("present override: served index must link /branding/custom.css")
+	}
+
+	// A file the handler would refuse must not be linked: the link would only
+	// produce the same 404 the conditional injection exists to avoid.
+	if err := os.Chmod(cssPath, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(servedIndex(), []byte(webstatic.BrandingLinkTag)) {
+		t.Error("refused override: served index must not link /branding/custom.css")
+	}
+}
+
+// The 404 for a missing override must be a real 404 status — never a redirect
+// to a sign-in page and never a 200 body — so a browser that still holds the
+// link (an override deleted after startup) sees an inert missing resource
+// rather than an auth bounce.
+func TestBrandingCSSMissingOverrideIsPlain404(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HIVE_BRANDING_CSS", filepath.Join(dir, "custom.css"))
+	s := &Server{}
+
+	w := httptest.NewRecorder()
+	s.handleBrandingCSS(w, httptest.NewRequest(http.MethodGet, "/branding/custom.css", nil))
+	if w.Code != http.StatusNotFound {
+		t.Errorf("missing override: got %d, want 404", w.Code)
+	}
+	if loc := w.Header().Get("Location"); loc != "" {
+		t.Errorf("missing override: got Location %q; a stylesheet 404 must not redirect", loc)
+	}
+	if ct := w.Header().Get("Content-Type"); strings.Contains(ct, "text/html") {
+		t.Errorf("missing override: Content-Type = %q; must not look like a sign-in page", ct)
+	}
 }
 
 // The one that matters: the SERVED document must carry the override link.

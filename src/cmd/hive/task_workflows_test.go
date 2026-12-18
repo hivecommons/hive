@@ -64,11 +64,16 @@ func TestStepRequestShape(t *testing.T) {
 		{Run: good.Run, Step: " ", Attempt: 1, Status: "succeeded"},
 		{Run: good.Run, Step: "s", Attempt: 0, Status: "succeeded"},
 		{Run: good.Run, Step: "s", Attempt: 1, Status: "done"},
+		{Run: good.Run, Step: "s", Attempt: 1, Op: "unknown"},
 	}
 	for i, req := range bad {
 		if stepRequestShape(req) == "" {
 			t.Errorf("case %d accepted", i)
 		}
+	}
+	progress := stepDoneRequest{Run: good.Run, Step: "s", Attempt: 1, Op: stepOpProgress, Message: "building"}
+	if r := stepRequestShape(progress); r != "" {
+		t.Fatalf("progress request refused: %s", r)
 	}
 }
 
@@ -76,6 +81,7 @@ type fakeTaskMgr struct {
 	procs    map[string]*crux.Process
 	dispatch map[string]crux.KickDispatch
 	kicked   []string
+	messages []string
 }
 
 func (f *fakeTaskMgr) GetStatusFast(name string) (*crux.Process, error) {
@@ -92,6 +98,7 @@ func (f *fakeTaskMgr) KickDispatchState(name string) (crux.KickDispatch, bool) {
 
 func (f *fakeTaskMgr) SendKickAsync(name, message string) (bool, error) {
 	f.kicked = append(f.kicked, name)
+	f.messages = append(f.messages, message)
 	return true, nil
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/actortrail"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	forgequeue "github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
@@ -75,17 +76,28 @@ type StageTrackerResponse struct {
 	// tracker's own "Needs human" chip no longer reads it: it counts
 	// StageTrackerItem.NeedsHuman (hivecommons/hive#15008).
 	NeedsHumanLabels []string `json:"needs_human_labels,omitempty"`
-	// NeedsHuman counts Items whose NeedsHuman flag is set — the number the
-	// SPA's "Needs human" chip shows; OnHold likewise for the "On hold"
-	// chip. Both come from the same predicates the per-item flags do
-	// (stageTrackerNeedsHuman / stageTrackerOnHold), so chip, count and
-	// filter cannot disagree.
+	// NeedsHuman and OnHold count the corresponding per-item tracker flags,
+	// which read each row's ownership decision when it carries one — the same
+	// decision the SPA's chip and filter use — so the totals and the chips
+	// cannot disagree.
 	NeedsHuman int `json:"needs_human"`
 	OnHold     int `json:"on_hold"`
+	// WaitingOnPR counts Items whose only blocker is the open PR covering
+	// them (StageTrackerItem.WaitingOnPR): an issue riding its covering PR's
+	// human gate. That PR is counted once, on its own row, so these issues
+	// are in this bucket and not in NeedsHuman or on_hold.
+	WaitingOnPR int `json:"waiting_on_pr"`
 	// WaitingOnHuman lists the items parked on the operator / maintainers
 	// (stage_tracker_waiting.go): the sidebar badge, topbar pill and
 	// toast read it so a human wait is never silent.
 	WaitingOnHuman StageTrackerWaitingOnHuman `json:"waiting_on_human"`
+	// YourTurn is the same set under the one name every surface now uses
+	// (hivecommons/hive#24141 P0-3): the Overview tile, the topbar pill, the
+	// sidebar badge and the activity monitor chip all read this block and
+	// open the same list. It points at a copy of WaitingOnHuman that shares
+	// the same Items slice, never a second computation, so the two cannot
+	// diverge.
+	YourTurn *StageTrackerWaitingOnHuman `json:"your_turn,omitempty"`
 	// Engine is the ADR-0025 central stage engine's mode and counters for
 	// the tracker's status strip; absent when the hive has no engine.
 	Engine *stageengine.Status `json:"engine,omitempty"`
@@ -414,6 +426,24 @@ type StageTrackerItem struct {
 	// from the author's contributor-hub registration ("registry").
 	AuthorKind       string `json:"author_kind,omitempty"`
 	AuthorKindSource string `json:"author_kind_source,omitempty"`
+	// EndUserIssue marks an issue whose author is a person the hive
+	// classifies as an end user (the customers `end-user` tag). The row
+	// shows a chip for it and the payload orders it ahead of ordinary work
+	// within the same stage and attention tier. It is never set on a PR.
+	EndUserIssue bool `json:"end_user_issue,omitempty"`
+	// FromFork / MaintainerCanModify are the PR's head facts: a fork head is
+	// adoptable only when its author allowed maintainer edits. Adoptable is
+	// true for a red contributor PR parked at 085 that the stage-074 adoption
+	// machinery can take over, so the decision vocabulary can offer the same
+	// adopt action the 074 rows do (hivecommons/hive#24247).
+	FromFork            bool `json:"from_fork,omitempty"`
+	MaintainerCanModify bool `json:"maintainer_can_modify,omitempty"`
+	Adoptable           bool `json:"adoptable,omitempty"`
+	// AdoptionQueued / Adopted read the stage record's adoption write: an
+	// adopt already queued for the sweep, or a head already adopted. Either
+	// leaves the "waiting on you" count immediately.
+	AdoptionQueued bool `json:"adoption_queued,omitempty"`
+	Adopted        bool `json:"adopted,omitempty"`
 	// attrAgent / attrBackend / attrModel are a PR's `— hive:` attribution
 	// trailer values (github.PullRequest.HiveAgent / HiveBackend /
 	// HiveModel). Server-side only: the People block carries the newest
@@ -435,6 +465,11 @@ type StageTrackerItem struct {
 	// each (hivecommons/hive#23629, PR rows hivecommons/hive#23707). Empty
 	// when the body carries none.
 	Credits []string `json:"credits,omitempty"`
+	// Pipeline is the actor trail read from the claim ledger: which root RFC
+	// a child came from, who filed it, who claimed it, which consolidator
+	// folded it and which PR carries it. It is display-only metadata; nil on
+	// an item outside the Spek pipeline, so an ordinary row is unchanged.
+	Pipeline *actortrail.Pipeline `json:"pipeline,omitempty"`
 	// Lane is the pipeline route the item is on: issue, hive or contributor.
 	Lane string `json:"lane"`
 	// Stage is the stage number (0 = no stage known); StageSince is when
@@ -450,6 +485,10 @@ type StageTrackerItem struct {
 	Reason  string `json:"reason,omitempty"`
 	Caption string `json:"caption"`
 	Actor   string `json:"actor,omitempty"`
+	// Ownership is the decision used by the status overview for this row; it
+	// also decides the row's NeedsHuman / OnHold flags and the SPA's
+	// "Needs human" / "On hold" chips and filters (your_turn / hold pill).
+	Ownership *Ownership `json:"ownership,omitempty"`
 	// Finisher says whether the hive can take the item to the end on its
 	// own, from the status refresh's your-turn decision (#11507) rather
 	// than the current step, so a gate a person owns further on (a required
@@ -489,14 +528,25 @@ type StageTrackerItem struct {
 	// Open chevron's word; the row never counts as stalled or attention.
 	Advisory *StageTrackerAdvisory `json:"advisory,omitempty"`
 	// NeedsHuman is true when a person's decision or action is the ONLY
-	// thing that advances the item (stageTrackerNeedsHuman): stages 015
-	// triage-needed, 045/085 needs-decision, 071/072 needs-author /
-	// returned-to-contributor with a human author, 090 ready-for-human-
-	// merge, or a needs-human / needs-decision / unauthorized pill. A
-	// hold is NOT this (OnHold): the owner chose to pause it. Neither are
-	// stalled, a handled regression, blocked-on-pr, 040 covered or a PR
-	// ready for auto-merge — the hive advances those (hivecommons/hive#15008).
+	// thing that advances the item. A row carrying an ownership decision
+	// (Ownership) reads that decision alone — your_turn — the same field the
+	// SPA's chip and filter use. Otherwise the stage/modifier fallback
+	// (stageTrackerNeedsHuman) decides: stages 015 triage-needed, 045/085
+	// needs-decision, 071/072 needs-author / returned-to-contributor with a
+	// human author, 090 ready-for-human-merge, or a needs-human /
+	// needs-decision / unauthorized pill. A hold is NOT this (OnHold): the
+	// owner chose to pause it. Neither are stalled, a handled regression,
+	// blocked-on-pr, 040 covered or a PR ready for auto-merge — the hive
+	// advances those (hivecommons/hive#15008).
 	NeedsHuman bool `json:"needs_human,omitempty"`
+	// WaitingOnPR is true on an issue whose only blocker is the open PR
+	// that covers it (stageTrackerIssueWaitingOnCoveringPR): the row rides
+	// its covering PR's stage and reason ("open PR #N covers it (PR at
+	// 085-needs-decision)") and that PR row carries the gate. Counting the
+	// issue too reported one blocker as two human gates, so such an issue
+	// is counted in the payload's waiting_on_pr bucket instead of
+	// needs_human; its reason and caption stay as they were.
+	WaitingOnPR bool `json:"waiting_on_pr,omitempty"`
 	// HumanAttention is the current item's actionable human requirement,
 	// separate from an actor/claimant icon or optional delegation action.
 	HumanAttention *StageTrackerHumanAttention `json:"human_attention,omitempty"`
@@ -504,18 +554,41 @@ type StageTrackerItem struct {
 	// row a person must move (filed-for-help when no other claimer exists,
 	// blocked-on-owner, decision-pending, level-gate, hive-hold,
 	// needs-approval, triage, author, needs-human); NeedsHuman is true whenever
-	// it is set. FiledForHelp is the agent named by the issue body's
-	// filed-for-help marker: that agent is never handed the issue back unless
+	// it is set. A row whose ownership decision says it is not the operator's
+	// turn is not NeedsHuman and so carries no reason (stageTrackerHumanCounts).
+	// FiledForHelp is the agent named by the issue body's filed-for-help
+	// marker: that agent is never handed the issue back unless
 	// project.filed_for_help_release_after releases it.
 	NeedsHumanWhy           *StageTrackerNeedsHumanWhy `json:"needs_human_why,omitempty"`
 	FiledForHelp            string                     `json:"filed_for_help,omitempty"`
 	filedForHelpStuckReason string
-	// OnHold is true when the item wears a hold pill: paused on purpose,
-	// waiting on nobody.
+	// FiledForHelpIssue is, on a PR parked at 085 because its agent filed
+	// the issue it works on for outside help, that issue's number (same
+	// repository); FiledForHelp then names the filer. The row's "Let <filer>
+	// work on this" releases that issue (hivecommons/hive#24141).
+	FiledForHelpIssue int `json:"filed_for_help_issue,omitempty"`
+	// filedForHelpFilerCanClaim: the filer's own lane could claim the stuck
+	// issue once the marker is gone. filedForHelpReleaseOff /
+	// filedForHelpReleaseAfter / filedForHelpReleaseAt read
+	// project.filed_for_help_release_after for the row's tooltip.
+	// filedForHelpReleased: a maintainer released the PR's issue from the
+	// dashboard since the park was read.
+	filedForHelpFilerCanClaim bool
+	filedForHelpReleaseOff    bool
+	filedForHelpReleaseAfter  string
+	filedForHelpReleaseAt     time.Time
+	filedForHelpReleased      bool
+	// OnHold is true when the item wears a hold pill and, when it carries an
+	// ownership decision, that decision does not say your_turn (a held
+	// your-turn row is a needs-human row — the hold is the operator's to
+	// release): paused on purpose, not the operator's move. Without a
+	// decision the hold pill alone decides. OnHold false does NOT mean the
+	// row is unheld: code that must skip every held row reads the hold pill
+	// (stageTrackerOnHold) too.
 	OnHold bool `json:"on_hold,omitempty"`
 	// WaitingOnYou is true when the item is parked on the signed-in
 	// operator / maintainers (stage_tracker_waiting.go); WaitKind names
-	// why (needs-decision, ready-for-human-merge, approve-needed,
+	// why (needs-decision, triage, ready-for-human-merge, approve-needed,
 	// returned-to-contributor, returned-to-contributor-offline,
 	// re-review-requested, other-human-wait).
 	WaitingOnYou bool   `json:"waiting_on_you,omitempty"`
@@ -578,6 +651,21 @@ type StageTrackerItem struct {
 	// ciChecking is a real check observed running on this snapshot's head
 	// with no failing checks, not a pending reviewer or meta check.
 	ciChecking bool
+	// ciUnsettled is the listing's "CI has not settled" (pr.CIChecksRunning):
+	// at least one non-meta check on the head still runs, including when
+	// another already failed. Unexported: the adopt offering gate reads it,
+	// so a run that has not settled cannot be taken over mid-run
+	// (hivecommons/hive#24922).
+	ciUnsettled bool
+	// hiveAuthored is true when the PR is one of this hive's own posting
+	// identities (the App bot, the configured ai_author), not only what the
+	// author/<kind> label says. Unexported: the adopt offering gate reads it;
+	// the row's kind, lane and actor stay as derived.
+	hiveAuthored bool
+	// linkedIssueNotPlanned is true when a closing issue of the PR is closed
+	// as not planned, so the PR may be moot. Unexported: the adopt offering
+	// gate reads it and points at closing the PR instead.
+	linkedIssueNotPlanned bool
 	// ciReportingStalled is the your-turn decision's instruction for a PR
 	// whose required check GitHub still reports unfinished after its job
 	// finished (ownership_ci_reporting.go), and ciReportingStalledHead the
@@ -858,6 +946,15 @@ type StageTrackerItem struct {
 	// became of it, and OperatorActionCount how many were recorded; the
 	// row's ✓ badge and its hover read these (operator_actions.go).
 	LastOperatorAction *StageTrackerOperatorAction `json:"last_operator_action,omitempty"`
+	// ActorKind says who produced the item's most recent recorded activity,
+	// human (a dashboard action) or clanker (a relay session holding the
+	// work), recorded from evidence, never guessed from the shared
+	// contributor login (actor_kind.go). ActorSession is that relay session's
+	// id when ActorKind is clanker. Both omit when nothing recorded who
+	// produced it: absent means unknown, and the row renders the distinct
+	// unknown indicator, never a confident human or clanker.
+	ActorKind    string `json:"actor_kind,omitempty"`
+	ActorSession string `json:"actor_session,omitempty"`
 	// Decided is the post-decision state machine (hivecommons/hive#15126):
 	// set once the newest recorded operator action is a decision (let hive
 	// decide with a verdict, approve, queue-merge, merge-now). While its
@@ -981,6 +1078,10 @@ type StageTrackerLinkedPR struct {
 	// row fields so its sub-row wears the ✓ badge too.
 	LastOperatorAction  *StageTrackerOperatorAction `json:"last_operator_action,omitempty"`
 	OperatorActionCount int                         `json:"operator_action_count,omitempty"`
+	// ActorKind / ActorSession mirror the nested PR's own row fields so its
+	// sub-row draws the same producer indicator (actor_kind.go).
+	ActorKind    string `json:"actor_kind,omitempty"`
+	ActorSession string `json:"actor_session,omitempty"`
 	// Decided / AdoptedBy / AdoptedByState / AdoptedFrom mirror the nested
 	// PR's own row fields (hivecommons/hive#15126): the sub-row reads the
 	// decided state and its adoption pairing.
@@ -1075,8 +1176,7 @@ const (
 	finisherElsewhere = "elsewhere"
 )
 
-func stageTrackerFinisher(decisions map[string]Ownership, kind string, number int) (finisher, verb, reason string) {
-	o := ownershipFor(decisions, kind, number)
+func stageTrackerFinisher(o *Ownership) (finisher, verb, reason string) {
 	switch {
 	case o == nil:
 		return "", "", ""
@@ -1089,7 +1189,8 @@ func stageTrackerFinisher(decisions map[string]Ownership, kind string, number in
 }
 
 func stageTrackerSetFinisher(it *StageTrackerItem, decisions map[string]Ownership, draft bool) {
-	it.Finisher, it.FinisherVerb, it.FinisherReason = stageTrackerFinisher(decisions, it.Kind, it.Number)
+	it.Ownership = ownershipFor(decisions, it.Kind, it.Number)
+	it.Finisher, it.FinisherVerb, it.FinisherReason = stageTrackerFinisher(it.Ownership)
 	if it.Finisher != finisherHive {
 		return
 	}

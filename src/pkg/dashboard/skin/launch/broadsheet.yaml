@@ -77,7 +77,7 @@ spec:
         order: [overview-section, agents-section, runs-section, pr-throughput-section, review-queue-section, repos-section, inbox-section, meetings-section, calendar-section, contributors-section]
         spans:
           overview-section: full
-          agents-section: half
+          agents-section: full
           runs-section: half
           review-queue-section: half
           repos-section: half
@@ -89,14 +89,14 @@ spec:
           aside: [repos-section, review-queue-section]
         spans:
           overview-section: full
-          agents-section: half
+          agents-section: full
           runs-section: half
       tv:
         order: [overview-section, runs-section, agents-section]
         spans:
           overview-section: full
           runs-section: half
-          agents-section: half
+          agents-section: full
   charts:
     defaults:
       series: sparkline

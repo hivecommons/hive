@@ -625,8 +625,13 @@
       if (!tree) return;
       const agents = _sidebarAgents();
       // "All agents (n)": the live count beside the collapsible agent list.
+      // A doctor is listed in its own section below, so it is not repeated
+      // among the Clanker-run agent rows.
+      const doctorKeys = new Set((window._lastDoctors || []).map(function(d) { return String((d && d.role) || '') + ':' + String((d && d.login) || ''); }));
+      const clankerAgents = (Array.isArray(window._lastClankerAgents) ? window._lastClankerAgents : [])
+        .filter(function(a) { return !doctorKeys.has(String((a && a.role) || '') + ':' + String((a && a.login) || '')); });
       const count = document.getElementById('oc-agent-tree-count');
-      if (count) count.textContent = '(' + agents.length + ')';
+      if (count) count.textContent = '(' + (agents.length + clankerAgents.length) + ')';
       const agentMap = {};
       agents.forEach(a => { agentMap[a.name] = a; });
       const groups = _sidebarBuildGroups(agents);
@@ -653,6 +658,20 @@
         }
       }
 
+      // Clanker-run agents are their own rows, keyed by connection (role plus
+      // the person running it), never a relabel of the hive's in-process
+      // agent of that role. An in-hive agent row therefore stays unmarked.
+      if (clankerAgents.length) {
+        html += '<div class="oc-clanker-agent-list" role="group" aria-label="Hive agents running in a ClankeR">' +
+          clankerAgents.map(function(a) {
+            const login = String((a && a.login) || '');
+            const role = String((a && a.role) || '');
+            return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '" title="' + esc(role + ' is running in ' + login + "'s ClankeR") + '">' +
+              '<span class="oc-nav-emoji" aria-hidden="true">🤖</span>' +
+              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">' + esc(login) + '</span></span>' +
+              '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span></div>';
+          }).join('') + '</div>';
+      }
       tree.innerHTML = html;
       // Queue-effect chips (Producers / Drainers / Checkers / Paused) filter
       // the rows in place; hidden rows keep their DOM for drag ordering.
@@ -672,8 +691,115 @@
       // Refresh Drain mode state (throttled) so an automatic expiry release is
       // reflected here without its own poller.
       ocRefreshDrainState(false);
+      ocUpdateSidebarDoctors();
       if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
     }
+
+    // ── Hive Doctors (hivecommons/hive#24939) ──────────────────────────────
+    // A doctor is a PERSON running a Clanker as the hive-doctor role, so the
+    // row's text is their login, not a synthetic agent name. The section
+    // reuses the All agents collapsible mechanics and persists its own state
+    // under a separate key. Opening a row (click or keyboard on the real
+    // button, or hover) shows the same self-report identity rows the hive
+    // files; they are fetched once, lazily, and never block the sidebar.
+    let _doctorIdentityRows = null;
+    // Detail panels the reader PINNED open by click. The agent-status frame
+    // re-renders this list every few seconds, so an open panel has to be
+    // restored or it would slam shut while being read.
+    const _doctorOpen = new Set();
+
+    function _doctorKey(login) {
+      return String(login || '').replace(/[^A-Za-z0-9_-]/g, '_');
+    }
+
+    function _doctorDetailHtml(rows) {
+      if (!rows || !rows.length) return '<div class="oc-doctor-empty">identity unavailable</div>';
+      return '<dl class="oc-doctor-identity">' + rows.map(function(r) {
+        return '<dt>' + esc(String((r && r.label) || '')) + '</dt><dd>' + esc(String((r && r.value) || '')) + '</dd>';
+      }).join('') + '</dl>';
+    }
+
+    async function _doctorIdentityRowsOnce() {
+      if (_doctorIdentityRows) return _doctorIdentityRows;
+      _doctorIdentityRows = fetch('/api/doctors/identity', { headers: { 'Accept': 'application/json' } })
+        .then(function(r) { return r.ok ? r.json() : { rows: [] }; })
+        .then(function(d) { return (d && d.rows) || []; })
+        .catch(function() { return []; });
+      return _doctorIdentityRows;
+    }
+
+    async function ocShowDoctorDetail(login, pin) {
+      if (pin) _doctorOpen.add(login);
+      const el = document.getElementById('oc-doctor-detail-' + _doctorKey(login));
+      if (!el) return;
+      el.hidden = false;
+      const btn = el.previousElementSibling;
+      if (btn && btn.getAttribute) btn.setAttribute('aria-expanded', 'true');
+      if (el.dataset.loaded === '1') return;
+      el.textContent = 'Loading…';
+      const rows = await _doctorIdentityRowsOnce();
+      el.innerHTML = _doctorDetailHtml(rows);
+      el.dataset.loaded = '1';
+    }
+
+    function ocToggleDoctorDetail(login) {
+      const el = document.getElementById('oc-doctor-detail-' + _doctorKey(login));
+      if (!el) return;
+      if (el.hidden) { ocShowDoctorDetail(login, true); return; }
+      _doctorOpen.delete(login);
+      el.hidden = true;
+      const btn = el.previousElementSibling;
+      if (btn && btn.getAttribute) btn.setAttribute('aria-expanded', 'false');
+    }
+
+    function ocToggleDoctorTree(el) {
+      el.classList.toggle('collapsed');
+      const children = el.nextElementSibling;
+      if (children) children.classList.toggle('collapsed');
+      try { localStorage.setItem('hive-doctor-tree-collapsed', el.classList.contains('collapsed') ? '1' : '0'); } catch (_) {}
+    }
+
+    function ocUpdateSidebarDoctors() {
+      const tree = document.getElementById('oc-doctor-tree');
+      if (!tree) return;
+      const doctors = Array.isArray(window._lastDoctors) ? window._lastDoctors : [];
+      const count = document.getElementById('oc-doctor-tree-count');
+      if (count) count.textContent = '(' + doctors.length + ')';
+      const toggle = document.getElementById('oc-doctor-tree-toggle');
+      if (toggle) toggle.classList.toggle('oc-doctor-idle', doctors.length === 0);
+      if (!doctors.length) {
+        tree.innerHTML = '<div class="oc-nav-item oc-doctor-empty">none connected</div>';
+        return;
+      }
+      tree.innerHTML = doctors.map(function(d) {
+        const login = String((d && d.login) || '');
+        const role = String((d && d.role) || '');
+        const key = _doctorKey(login);
+        const open = _doctorOpen.has(login);
+        return '<button type="button" class="oc-nav-item oc-doctor-row" data-ux-tier="advanced" data-doctor="' + esc(login) + '" data-action="ocToggleDoctorDetail" data-arg0="' + esc(login) + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="oc-doctor-detail-' + key + '" title="' + esc(login + ' — hive doctor' + (role ? ' (' + role + ')' : '') + ' running in a ClankeR. Open for this hive\'s self-report identity.') + '">' +
+          '<span class="oc-nav-emoji" aria-hidden="true">🩺</span><span class="oc-nav-text">' + esc(login) + '</span>' +
+          '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span></button>' +
+          '<div class="oc-doctor-detail" id="oc-doctor-detail-' + key + '"' + (open ? '' : ' hidden') + '></div>';
+      }).join('');
+      tree.querySelectorAll('.oc-doctor-row').forEach(function(btn) {
+        // Hover reveals without pinning; click (or Enter/Space on the button)
+        // pins it open across re-renders.
+        btn.addEventListener('mouseenter', function() { ocShowDoctorDetail(btn.dataset.doctor, false); });
+      });
+      _doctorOpen.forEach(function(login) {
+        if (doctors.some(function(d) { return String((d && d.login) || '') === login; })) ocShowDoctorDetail(login, false);
+        else _doctorOpen.delete(login);
+      });
+    }
+
+    (function() {
+      try {
+        if (localStorage.getItem('hive-doctor-tree-collapsed') === '1') {
+          const t = document.getElementById('oc-doctor-tree-toggle');
+          if (t) { t.classList.add('collapsed'); const c = t.nextElementSibling; if (c) c.classList.add('collapsed'); }
+        }
+      } catch (_) {}
+    })();
 
     // ── Drain mode (#22459) ────────────────────────────────────────────────
     let _drainStateFetchedAt = 0;

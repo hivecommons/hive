@@ -28,6 +28,7 @@
     .overview-kpi-range-btn.active { border-color: var(--accent); color: var(--accent); }
     .overview-kpi { display: grid; min-width: 0; gap: var(--sp-1); text-align: left; border: 1px solid var(--border); border-radius: var(--r); background: var(--bg); color: var(--text); padding: var(--sp-3); min-height: 5.9rem; cursor: pointer; }
     .overview-kpi:hover { border-color: var(--accent); }
+    .overview-kpi-your-turn { justify-self: start; min-height: 0; }
     .overview-kpi-value { font-size: var(--fs-lg); font-weight: 800; font-variant-numeric: tabular-nums; }
     .overview-kpi-label { color: var(--muted); font-size: var(--fs-2xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
     .overview-kpi-subline { color: var(--muted); font-size: var(--fs-2xs); line-height: 1.25; min-width: 0; overflow-wrap: anywhere; }
@@ -223,6 +224,7 @@
     .overview-card-issue-not-work, .overview-card-pr-not-work { --slice-c: var(--card-band-not-work); }
     .overview-card-issue-draft, .overview-card-pr-draft { --slice-c: var(--card-band-draft); }
     .overview-card-issue-held, .overview-card-pr-held { --slice-c: var(--card-band-held); }
+    .overview-card-issue-writeback-suppressed, .overview-card-pr-writeback-suppressed { --slice-c: var(--card-band-held); }
     .overview-card-group-your-turn { --slice-c: var(--band-needs-human); }
     .overview-card-group-waiting-elsewhere { --slice-c: var(--card-band-waiting-group); }
     .overview-card-group-blocked { --slice-c: var(--band-blocked); }

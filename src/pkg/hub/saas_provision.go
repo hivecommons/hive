@@ -440,9 +440,14 @@ type SaaSHive struct {
 	// authoritative and is never blanked by the reconcile.
 	IssueFilter *config.IssueFilterConfig `json:"issue_filter,omitempty"`
 	ACMMLevel   int                       `json:"acmm_level"`
-	Status      string                    `json:"status"`
-	CreatedAt   string                    `json:"created_at"`
-	Subdomain   string                    `json:"subdomain"`
+	// Description is the owner's answer to "what does this hive work on?" from
+	// the Request-a-Hive wizard (#24810). It is delivered to the spoke with the
+	// claim push and becomes project.description there; after that the spoke's
+	// Settings field owns it. Empty = the requester left it blank.
+	Description string `json:"description,omitempty"`
+	Status      string `json:"status"`
+	CreatedAt   string `json:"created_at"`
+	Subdomain   string `json:"subdomain"`
 	// VanityURL is the friendly dashboard URL derived from the claimed project
 	// (e.g. hosted-<org>-<repo>-*.hive.hivecommons.dev), set at ASSIGN time. Its
 	// presence is the explicit marker that a placeholder has been claimed —
@@ -708,7 +713,8 @@ type SaaSHive struct {
 	// preferences, and persisting it means a hub restart at 17:03 cannot re-fire
 	// an upgrade that already went out at 17:01. Empty for instant-mode hives,
 	// which are never gated and never record a date.
-	AutoUpgradeLastFired string `json:"auto_upgrade_last_fired,omitempty"`
+	AutoUpgradeLastFired  string             `json:"auto_upgrade_last_fired,omitempty"`
+	AutoUpgradeReschedule *upgradeReschedule `json:"auto_upgrade_reschedule,omitempty"`
 	// AutoUpgradeLastAt is when an automatic upgrade last went out for this
 	// hive (any mode). Instant-mode hives are held until it is older than
 	// autoUpgradeCooldown() (#11825); persisted so a hub restart cannot reset
@@ -3897,8 +3903,12 @@ spec:
 # Machine callers that can never hold a hub session but still land on a gated
 # Ingress are waved through by the auth-check itself, not by a separate
 # Ingress: see publicExactPaths in saas_auth.go (/api/knowledge/export,
-# /api/widget/summary, /mcp/knowledge, /sso, and the hub's own webhook relay
-# target /api/webhook/github — the spoke verifies each of those on its own).
+# /mcp/knowledge, /sso, and the hub's own webhook relay target
+# /api/webhook/github — the spoke verifies each of those on its own). The
+# widget read paths used to rely on the same wave-through; they now sit on
+# their own ungated hive-widget Ingress below, so a hub rollout window (which
+# turns the auth-check into a 503 and the request into a bare 500) cannot
+# take the polling widgets down with it.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -3948,6 +3958,118 @@ spec:
     http:
       paths:
       - path: /api/v1
+        pathType: Prefix
+        backend:
+          service:
+            name: hive
+            port:
+              number: {{.DashboardPort}}
+{{- if not .UseWildcardTLS}}
+  tls:
+  - hosts:
+    - {{.DashboardHost}}
+    secretName: hive-tls
+{{- end}}
+---
+# The widget read surface (#12147 phone summary, RFC #22969 skin + focused
+# desktop panels, and the per-widget self-update source tree). Every path
+# here authenticates at the SPOKE with the owner-minted widget token (or a
+# Linux widget key) in X-Hive-Widget-Token — the dashboard's closed
+# widgetReadPaths set — so the hub's auth gate adds nothing for them.
+#
+# They must NOT sit behind the auth-url gate: the hub Deployment is Recreate
+# with one replica (colony.db has a single writer, #20103), so every hub
+# rollout has a window with no ready hub pod. During that window the
+# auth-check subrequest answers 503 and nginx's auth_request module fails the
+# CLIENT request with a bare 500 HTML page — the request never reaches the
+# spoke. The desktop widgets poll every 10-30 s, so each rollout window
+# visibly degraded them (the governor panel was the loudest victim purely
+# because it polls fastest) while the hub's own logs showed nothing. Serving
+# the closed widget path set from this ungated Ingress keeps the panels
+# answering through hub rollouts; a spoke without the token still 401s them
+# itself, so nothing opens up.
+#
+# Exact paths win over the gated /api Prefix on hive-api-xhr; the source
+# tree is a Prefix like the hub's publicTreePaths entry. Keep the list in
+# sync with widgetIngressPaths (widget_ingress_reconcile.go), which
+# backfills this Ingress on spokes provisioned before it existed.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: hive-widget
+  namespace: {{.Namespace}}
+  annotations:
+{{- if not .UseWildcardTLS}}
+    cert-manager.io/cluster-issuer: {{.CertIssuer}}
+{{- end}}
+    # Like hive-contribute: only the two statuses that mean "the hive is not
+    # there to answer" are intercepted. 401 must NOT be — the spoke answers
+    # an invalid widget token with a JSON 401 the widgets read by status.
+    nginx.ingress.kubernetes.io/custom-http-errors: "502,503"
+    nginx.ingress.kubernetes.io/default-backend: hive-error-pages
+spec:
+  ingressClassName: {{.IngressClass}}
+  rules:
+  - host: {{.DashboardHost}}
+    http:
+      paths:
+      - path: /api/widget/summary
+        pathType: Exact
+        backend:
+          service:
+            name: hive
+            port:
+              number: {{.DashboardPort}}
+      - path: /api/widget/skin
+        pathType: Exact
+        backend:
+          service:
+            name: hive
+            port:
+              number: {{.DashboardPort}}
+      - path: /api/widget/activity
+        pathType: Exact
+        backend:
+          service:
+            name: hive
+            port:
+              number: {{.DashboardPort}}
+      - path: /api/widget/cost
+        pathType: Exact
+        backend:
+          service:
+            name: hive
+            port:
+              number: {{.DashboardPort}}
+      - path: /api/widget/governor
+        pathType: Exact
+        backend:
+          service:
+            name: hive
+            port:
+              number: {{.DashboardPort}}
+      - path: /api/widget/contributors
+        pathType: Exact
+        backend:
+          service:
+            name: hive
+            port:
+              number: {{.DashboardPort}}
+      - path: /api/widget/customers
+        pathType: Exact
+        backend:
+          service:
+            name: hive
+            port:
+              number: {{.DashboardPort}}
+      - path: /api/widget/activity-detail
+        pathType: Exact
+        backend:
+          service:
+            name: hive
+            port:
+              number: {{.DashboardPort}}
+      - path: /api/widget/source
         pathType: Prefix
         backend:
           service:

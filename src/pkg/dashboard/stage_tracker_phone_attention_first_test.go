@@ -90,7 +90,7 @@ assert.deepStrictEqual(nums(stageTrackerSort(items, stages, F({ attentionFirst: 
 assert.deepStrictEqual(nums(stageTrackerSort(items, stages, F({ sort: 'number' }), { phone: true })), [5, 4, 3, 2, 1]);
 
 const line = stageTrackerAttentionLineHtml(5, 2, false);
-assert.ok(line.includes('5 waiting on you · 2 need attention'), line);
+assert.ok(line.includes('5 in your turn · 2 need attention'), line);
 assert.ok(line.includes('data-action="hamFilter"') && line.includes('data-arg0="waitingOnYou"') && line.includes('data-arg1="toggle"'), line);
 assert.ok(line.includes('aria-pressed="false"') && stageTrackerAttentionLineHtml(5, 2, true).includes('aria-pressed="true"'));
 assert.strictEqual(stageTrackerAttentionLineHtml(0, 0, false), '');

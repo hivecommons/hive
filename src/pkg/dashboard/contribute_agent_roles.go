@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/gorilla/websocket"
 	"github.com/hivecommons/crux/agentsmd"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -16,12 +18,19 @@ var roleClaimMinTier = map[string]string{
 	"ci-maintainer": "trusted",
 	"sec-check":     "trusted",
 	"architect":     "trusted",
+	// The doctor reads a hive's internals and files issues against it, so it
+	// starts no lower than the other privileged publish-capable roles.
+	scheduler.RoleHiveDoctor: "trusted",
 }
 
 var roleClaimNeedsGrant = map[string]bool{
 	"ci-maintainer": true,
 	"sec-check":     true,
 	"architect":     true,
+	// Default deny: an operator grants hive-doctor per contributor, and the
+	// grant names the role. The hive must also allow-list it in
+	// hub.contribute_delegatable_roles (it is not in the default list).
+	scheduler.RoleHiveDoctor: true,
 }
 
 var trustTierRank = map[string]int{
@@ -61,9 +70,35 @@ func hasAgentRoleGrant(profile *ContributorProfile, role string) bool {
 	return false
 }
 
+// roleClaimAllowed is the ordinary contributor-relay role claim: the role
+// must be one hub.contribute_delegatable_roles permits. It is the historical
+// path and is unchanged.
 func (h *ContributeWSHub) roleClaimAllowed(c *ContributorConnection, role string) (bool, string) {
+	return h.roleClaimAllowedForRunner(c, role, false)
+}
+
+// roleClaimAllowedForRunner decides one role claim. clankerAgent says the
+// relay asked to RUN this hive agent role in a Clanker (auth_response
+// clanker_agent), which is the stricter, default-deny path in
+// hub.clanker_agent_roles / hub.clanker_agent_grants. This function is the
+// ONE place the two paths diverge:
+//
+//   - an ordinary claim follows contribute_delegatable_roles exactly as
+//     before, including the per-role operator grant for privileged roles;
+//   - a Clanker claim must instead clear the Clanker allow-list AND hold an
+//     explicit per-identity grant for this role (config.ClankerAgentAllowed).
+//     The separate grant list replaces the privileged-role grant requirement
+//     because it is that path's explicit authorization.
+//
+// Everything else applies to both paths and is never bypassed: the role must
+// name a configured, enabled agent, and the contributor's trust tier must be
+// at least the role floor (unknown or revoked tiers fail closed).
+func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, role string, clankerAgent bool) (bool, string) {
 	role = normalizeAgentRole(role)
 	if role == "" {
+		if clankerAgent {
+			return false, "a Clanker-run hive agent must name a role"
+		}
 		return true, ""
 	}
 	if role == "supervisor" {
@@ -72,21 +107,44 @@ func (h *ContributeWSHub) roleClaimAllowed(c *ContributorConnection, role string
 	if c == nil || c.profile == nil {
 		return false, "missing contributor profile"
 	}
+	// hive-doctor is a contributor-run role with no resident agent: its
+	// authority comes from the owner's per-contributor grant, not from an
+	// entry in agents. It is checked before the no-config fallback so an
+	// unconfigured hive refuses it instead of treating it as a display label
+	// (hivecommons/hive#24939).
+	if role == scheduler.RoleHiveDoctor {
+		return h.hiveDoctorClaimAllowed(c, role, clankerAgent)
+	}
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		// Unit-test and legacy no-config hubs have no work-selector config to
 		// consult. Preserve their historical "role is a display label" behavior;
 		// real hives have Config and are gated below before any role-shaped task.
+		// A Clanker claim cannot be proven against nothing, so it fails closed.
+		if clankerAgent {
+			return false, "Clanker-run hive agents require a configured hive"
+		}
 		return true, ""
 	}
 	cfg := h.server.deps.Config
-	agent, ok := cfg.Agents[role]
+	// Resolve by role, falling back to the agent's name: AgentConfig.Role is
+	// the authority, and the settings panel offers exactly the roles this
+	// resolves, so a role it lists is never one admission calls unknown.
+	_, agent, ok := cfg.AgentForRole(role)
 	if !ok {
 		return false, fmt.Sprintf("unknown agent role %q", role)
 	}
+	// Strict on purpose: admission is the security gate, so a disabled agent
+	// is refused even when the entry never wrote `enabled` (a Config that
+	// skipped defaulting). The settings list is the looser side, so a role it
+	// offers is still refused here when the agent is genuinely off.
 	if !agent.Enabled {
 		return false, fmt.Sprintf("agent role %q is disabled", role)
 	}
-	if !cfg.Hub.IsContributeRoleDelegatable(role) {
+	if clankerAgent {
+		if ok, reason := cfg.Hub.ClankerAgentAllowed(c.profile.GitHubUsername, role); !ok {
+			return false, reason
+		}
+	} else if !cfg.Hub.IsContributeRoleDelegatable(role) {
 		return false, fmt.Sprintf("agent role %q is not enabled for contributor delegation", role)
 	}
 	tier := normalizeAgentRole(c.profile.TrustTier)
@@ -97,7 +155,120 @@ func (h *ContributeWSHub) roleClaimAllowed(c *ContributorConnection, role string
 	if trustTierRank[tier] < trustTierRank[minTier] {
 		return false, fmt.Sprintf("trust tier %q cannot claim agent role %q", tier, role)
 	}
-	if roleClaimNeedsGrant[role] && !hasAgentRoleGrant(c.profile, role) {
+	if !clankerAgent && roleClaimNeedsGrant[role] && !hasAgentRoleGrant(c.profile, role) {
+		return false, fmt.Sprintf("agent role %q requires an operator grant", role)
+	}
+	return true, ""
+}
+
+// clankerAgentStillAllowed re-runs the Clanker admission against the LIVE
+// config for an already-connected agent. The flag c.clankerAgent records how
+// the connection was admitted; it is not evidence that the grant still
+// exists. Every reader that reports or serves a Clanker-run agent calls this,
+// so removing a role or a grant takes effect on the next heartbeat, task
+// request, status build or config save rather than at the relay's next
+// reconnect.
+func (h *ContributeWSHub) clankerAgentStillAllowed(c *ContributorConnection) (bool, string) {
+	if c == nil {
+		return false, "missing contributor connection"
+	}
+	c.mu.Lock()
+	role := normalizeAgentRole(c.role)
+	clanker := c.clankerAgent
+	c.mu.Unlock()
+	if !clanker {
+		return true, ""
+	}
+	return h.roleClaimAllowedForRunner(c, role, true)
+}
+
+// RevalidateClankerAgents drops every live Clanker-run connection whose grant
+// or role the current config no longer allows. It is called after a dashboard
+// save that touches either list, so the operator sees the revocation at once;
+// the heartbeat re-check covers changes made outside the dashboard. Closing
+// (rather than silently demoting) is deliberate: a demoted connection would
+// keep a role that the ordinary contributor-relay path may not permit, and a
+// Clanker must never keep working under a grant that is gone.
+func (h *ContributeWSHub) RevalidateClankerAgents() {
+	if h == nil {
+		return
+	}
+	var revoked []*ContributorConnection
+	var reasons []string
+	h.mu.RLock()
+	for _, c := range h.connections {
+		if c == nil {
+			continue
+		}
+		c.mu.Lock()
+		clanker := c.clankerAgent
+		c.mu.Unlock()
+		if !clanker {
+			continue
+		}
+		if ok, reason := h.clankerAgentStillAllowed(c); !ok {
+			revoked = append(revoked, c)
+			reasons = append(reasons, reason)
+		}
+	}
+	h.mu.RUnlock()
+	for i, c := range revoked {
+		reason := reasons[i]
+		h.logger.Info("[contribute-ws] Clanker grant revoked; closing",
+			"id", c.connID, "username", identityOf(c), "reason", reason)
+		c.setAuditCloseReason("clanker_grant_revoked")
+		if c.ws != nil {
+			_ = c.send(WSMessage{Type: "auth_failed", Reason: "Clanker grant revoked: " + reason})
+		}
+		closeWithReason(c.ws, websocket.ClosePolicyViolation, "Clanker grant revoked")
+		// Demote immediately as well as closing: between the close and the read
+		// loop's cleanup the socket is still registered, and nothing may keep
+		// reporting or serving it as Clanker-run in that window. The separate
+		// clankerAgentAdmitted marker survives this so RoleCoverage can still
+		// re-check the grant instead of mistaking the demoted connection for an
+		// ordinary relay.
+		c.mu.Lock()
+		c.clankerAgent = false
+		c.mu.Unlock()
+	}
+}
+
+// hiveDoctorClaimAllowed is the ClankeR grant gate for the hive-doctor role.
+// It is deliberately the same shape as the rest of roleClaimAllowed minus the
+// agents-map lookup: a hive does not need a resident agent named hive-doctor
+// for a contributor to run one, but the owner must allow-list the role AND
+// grant it to that contributor. Anything missing refuses.
+//
+// clankerAgent selects which owner authorization applies, the same split
+// roleClaimAllowedForRunner makes for every other role: a relay that asks to
+// RUN the doctor in a Clanker must clear hub.clanker_agent_roles and hold a
+// hub.clanker_agent_grants entry for it; an ordinary relay claim needs the
+// role in hub.contribute_delegatable_roles plus a per-contributor grant. The
+// trust-tier floor applies to both.
+func (h *ContributeWSHub) hiveDoctorClaimAllowed(c *ContributorConnection, role string, clankerAgent bool) (bool, string) {
+	if c == nil || c.profile == nil {
+		return false, "missing contributor profile"
+	}
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return false, fmt.Sprintf("agent role %q requires the hive to allow-list it and grant it to this contributor", role)
+	}
+	cfg := h.server.deps.Config
+	if clankerAgent {
+		if ok, reason := cfg.Hub.ClankerAgentAllowed(c.profile.GitHubUsername, role); !ok {
+			return false, reason
+		}
+	} else if !cfg.Hub.IsContributeRoleDelegatable(role) {
+		return false, fmt.Sprintf("agent role %q is not enabled for contributor delegation", role)
+	}
+	tier := normalizeAgentRole(c.profile.TrustTier)
+	minTier := roleClaimMinTier[role]
+	if minTier == "" {
+		minTier = "trusted"
+	}
+	if trustTierRank[tier] < trustTierRank[minTier] {
+		return false, fmt.Sprintf("trust tier %q cannot claim agent role %q", tier, role)
+	}
+	if !clankerAgent && !hasAgentRoleGrant(c.profile, role) {
 		return false, fmt.Sprintf("agent role %q requires an operator grant", role)
 	}
 	return true, ""
@@ -160,30 +331,6 @@ func wrapRoleTaskPrompt(base, role, agentPrompt string) string {
 	return fmt.Sprintf("[clanker-agent-role:%s]\n\nA contributor is temporarily taking on the hive spoke agent role %q. Attribution remains the contributor's GitHub identity, and permissions remain the contributor tier's permissions.\n\n%s\n\nROLE GUIDANCE (how the %s role works; the spoke agent's work lists are not included):\n%s\n\nASSIGNED CONTRIBUTOR TASK (this is your whole job for this session):\n%s", role, role, roleTaskScopeRule, role, agentPrompt, base)
 }
 
-func (h *ContributeWSHub) issueMatchesAgentRole(role, title string, labels []string, lane string) bool {
-	role = normalizeAgentRole(role)
-	if role == "" || role == "scanner" {
-		return true
-	}
-	if strings.EqualFold(strings.TrimSpace(lane), role) {
-		return true
-	}
-	var keywords []string
-	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
-		if agent, ok := h.server.deps.Config.Agents[role]; ok {
-			keywords = append(keywords, agent.LaneKeywords...)
-			keywords = append(keywords, agent.DetectKeywords...)
-		}
-	}
-	if len(keywords) == 0 {
-		keywords = append(keywords, role)
-	}
-	hay := strings.ToLower(title + " " + strings.Join(labels, " "))
-	for _, kw := range keywords {
-		kw = strings.ToLower(strings.TrimSpace(kw))
-		if kw != "" && strings.Contains(hay, kw) {
-			return true
-		}
-	}
-	return false
-}
+// issueMatchesAgentRole now lives in clanker_role_lanes.go, where the role to
+// lane table decides what work exists. Its old scanner wildcard (every issue
+// matched role "scanner" before any lane check) is gone.

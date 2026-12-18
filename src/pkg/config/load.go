@@ -296,6 +296,14 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 			"agents", cfg.RemovedAgents,
 		)
 	}
+	// Adopt only pause state, not the overlay's watched repositories. A full
+	// saved overlay without paused_repos represents an empty list (the last
+	// repo was resumed); a partial overlay must set the field explicitly.
+	if primaryData != nil && overlayReconciledWith(decoded, primaryData) &&
+		strings.EqualFold(cfg.Project.Org, overlay.Project.Org) &&
+		(overlay.Project.PausedRepos != nil || len(overlay.Agents) > 0) {
+		cfg.Project.PausedRepos = overlay.Project.PausedRepos
+	}
 	// Guard: the overlay must look like a full hive config (same check the
 	// entrypoint and validateSaveGuard apply) before we trust its agents.
 	if overlay.Project.Org == "" || len(overlay.Agents) == 0 {

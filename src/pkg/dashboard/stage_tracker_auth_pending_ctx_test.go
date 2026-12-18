@@ -23,6 +23,7 @@ func stageTrackerAuthPendingPreamble(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerAuthPending"),
 		jsFunc(t, html, "stageTrackerActionCtx"),
 		jsFunc(t, html, "hiveAuthResolved"),
+		jsFunc(t, html, "initialsAvatarURI"),
 		jsFunc(t, html, "showGHAuthState"),
 		// showGHAuthState's header DOM, the profile URL helper and the
 		// tracker re-render it schedules, as stubs that record calls.
@@ -41,7 +42,7 @@ func TestStageTrackerActionCtxWhileAuthPending(t *testing.T) {
 	runStageTrackerRowActionsScript(t, stageTrackerAuthPendingPreamble(t, html)+stageTrackerDecisionPopFixture+`
 const mergeDecision = { question: 'Ready for human merge', asked_by: 'the hive', since: '2026-10-27T10:30:00Z', options: [
   { action: 'decide:queue-merge', label: 'Approve and let hive merge', enabled: true },
-  { action: 'decide:merge-now', label: 'Merge now as maintainer', enabled: true },
+  { action: 'decide:merge-now', label: 'Merge PR…', enabled: true },
   { action: 'decide:delegate', label: 'Let hive decide', enabled: true },
 ] };
 const mergePR = Object.assign({}, pr, { number: 9, url: 'https://github.com/o/r/pull/9', manual_merge: true, decision_needed: mergeDecision });
@@ -116,6 +117,18 @@ opts = stageTrackerDecisionOptions(mergePR, actx);
 assert.ok(opts.every(o => !o.enabled), JSON.stringify(opts));
 assert.strictEqual(opts.find(o => o.id === 'decide:delegate').why, STAGE_TRACKER_WHY_WRITE);
 assert.strictEqual(opts.find(o => o.id === 'decide:merge-now').why, STAGE_TRACKER_WHY_ROLE);
+// The tracker must repaint when only the viewer's linked GitHub login
+// changes, and must stop offering Me when the viewer signs out.
+showGHAuthState(true, 'custom:alice', '', 'read', 'Alice', 'octocat');
+assert.strictEqual(window._hiveGitHubLogin, 'octocat');
+const linkedPaints = repaints;
+showGHAuthState(true, 'custom:alice', '', 'read', 'Alice');
+assert.strictEqual(window._hiveGitHubLogin, '');
+assert.strictEqual(repaints, linkedPaints + 1);
+showGHAuthState(true, 'alice', 'https://github.com/alice.png', 'merger');
+assert.strictEqual(window._hiveGitHubLogin, 'alice');
+showGHAuthState(false);
+assert.strictEqual(window._hiveGitHubLogin, '');
 // Giving up on auth (both endpoints failed) also ends the pending state.
 global.window = {};
 hiveAuthResolved()();

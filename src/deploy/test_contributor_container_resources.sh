@@ -51,10 +51,12 @@ FAKE_HOME="$WORK/home"
 STUB_BIN="$WORK/bin"
 CAPTURE="$WORK/runtime-argv"
 FAKE_RUNTIME_DIR="$WORK/runtime-dir"
-mkdir -p "$FAKE_HOME/.config/hive" "$STUB_BIN" "$FAKE_RUNTIME_DIR"
+FAKE_TMP="$WORK/tmp"
+mkdir -p "$FAKE_HOME/.config/hive" "$STUB_BIN" "$FAKE_RUNTIME_DIR" "$FAKE_TMP"
 
 printf '%s\n' \
   'HIVE_HUB=wss://hive.example.test/contribute' \
+  'HIVE_HUB_DISABLED=true' \
   'HIVE_REGISTRATION_TOKEN=placeholder-registration-token' \
   'AGENT_BACKEND=codex' \
   > "$FAKE_HOME/.config/hive/contributor.env"
@@ -207,8 +209,13 @@ ENV_UNSET=(
   -u HIVE_CONTRIBUTOR_IMAGE -u AGENT_MODEL -u AGENT_REASONING_EFFORT
   -u HIVE_CODEX_AUTO_USE_BANKED_RESET -u HIVE_SESSION -u HIVE_KRUN_KVM_DEVICE
   -u HIVE_AGENT_ROLE -u HIVE_CONTRIBUTOR_QUOTA_GUARD
+  -u HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED -u HIVE_CONTRIBUTOR_BUDGET_KIND -u HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD
   -u HIVE_CONTRIBUTOR_QUOTA_POOL_DIR -u HIVE_CONTRIBUTOR_QUOTA_POOL_ACCOUNT
-  -u HIVE_OMP_HOST_NETWORK
+  -u HIVE_OMP_HOST_NETWORK -u HIVE_CONTRIBUTOR_CONFIG_DIR -u HIVE_CONTRIBUTOR_INSTANCE
+  -u HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT -u HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT
+  -u HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT -u HIVE_CONTRIBUTOR_QUOTA_SIMPLE_MIN_REMAINING_PCT
+  -u HIVE_CONTRIBUTOR_QUOTA_MEDIUM_MIN_REMAINING_PCT -u HIVE_CONTRIBUTOR_QUOTA_COMPLEX_MIN_REMAINING_PCT
+  -u HIVE_CONTRIBUTOR_QUOTA_UNKNOWN_MIN_REMAINING_PCT
 )
 for name in ANTHROPIC_API_KEY OPENROUTER_API_KEY OPENAI_API_KEY OPENAI_HOST \
   OPENAI_BASE_PATH GOOGLE_API_KEY GOOSE_API_KEY GOOSE_PROVIDER GOOSE_MODEL \
@@ -224,16 +231,22 @@ done
 run_recipe() {
   local runtime="$1" args="$2"
   shift 2
+  run_launch_recipe "$runtime" contribute-hive "$args" "$@"
+}
+
+run_launch_recipe() {
+  local runtime="$1" recipe="$2" args="$3"
+  shift 3
   rm -f "$CAPTURE" "$CAPTURE.smoke" "$CAPTURE.engine" "$CAPTURE.follow"
   (
     cd "$ROOT" || exit 1
     # shellcheck disable=SC2086 # recipe args split on purpose
     env "${ENV_UNSET[@]}" \
-      HOME="$FAKE_HOME" PATH="$STUB_BIN:$PATH" \
+      HOME="$FAKE_HOME" PATH="$STUB_BIN:$PATH" TMPDIR="$FAKE_TMP" \
       XDG_RUNTIME_DIR="$FAKE_RUNTIME_DIR" \
       RUNTIME_CAPTURE="$CAPTURE" HIVE_CONTAINER_RUNTIME="$runtime" \
       HIVE_SKIP_VERSION_CHECK=true HIVE_SKIP_PULL=true \
-      "$@" just contribute-hive $args 2>&1
+      "$@" just "$recipe" $args 2>&1
   )
 }
 
@@ -265,8 +278,11 @@ run_krun_mode() {
 # The captured argv with the per-run parts (work dir, container suffix)
 # replaced by stable placeholders.
 normalized_capture() {
+  # The env-file staging dir is a per-run mktemp under TMPDIR with a random
+  # suffix; fold both so the golden stays byte-stable across runs and hosts.
   sed -e "s#${WORK}#<WORK>#g" \
-    -e 's/hive-contributor-\([a-z]*\)-[0-9a-f]\{8\}/hive-contributor-\1-<id>/g' "${1:-$CAPTURE}"
+    -e 's/hive-contributor-\([a-z]*\)-[0-9a-f]\{8\}/hive-contributor-\1-<id>/g' \
+    -e 's/\(hive-env-stage\)\.[A-Za-z0-9]\{6\}/\1.<tmp>/g' "${1:-$CAPTURE}"
 }
 
 # Drops exactly what krun mode adds: --runtime krun, krun.* annotations, and
@@ -478,9 +494,13 @@ started_nothing "krun mode on macOS"
 
 # Defence in depth for an image launched by hand with an unknown backend: the
 # entrypoint must not suggest `just contribute-hive krun local`, since there
-# is no host CLI for it to fall back to (#13249). The stub PATH has no
-# `krun` binary, so detect_cli reports NOT_INSTALLED.
-OUT="$(cd "$ROOT" && env "${ENV_UNSET[@]}" HOME="$FAKE_HOME" PATH="$STUB_BIN:/usr/bin:/bin" \
+# is no host CLI for it to fall back to (#13249). Simulate a runner without
+# usable Node to ensure admission cannot mask the unsupported-backend error.
+NO_ADMISSION_BIN="$WORK/no-admission-bin"
+mkdir -p "$NO_ADMISSION_BIN"
+printf '%s\n' '#!/bin/sh' 'exit 127' > "$NO_ADMISSION_BIN/node"
+chmod +x "$NO_ADMISSION_BIN/node"
+OUT="$(cd "$ROOT" && env "${ENV_UNSET[@]}" HOME="$FAKE_HOME" PATH="$NO_ADMISSION_BIN:$STUB_BIN:/usr/bin:/bin" \
   AGENT_BACKEND=krun HIVE_HUB=wss://hive.example.test/contribute \
   HIVE_REGISTRATION_TOKEN=placeholder-registration-token \
   timeout 60 bash bin/contributor-agent.sh 2>&1)"; RC=$?
@@ -792,10 +812,58 @@ if vol_args | grep -q 'hive-quota-pool'; then
 else
   pass "no pool dir means no quota-pool mount"
 fi
+for runtime in docker podman; do
+  OUT="$(run_contributor "$runtime" HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit \
+    HIVE_CONTRIBUTOR_BUDGET_KIND=pay_per_use HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD=20)"; RC=$?
+  check "$runtime: launch with unprovisioned/budget switches succeeds" "0" "$RC"
+  check "$runtime: HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED is forwarded with -e" "HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit" \
+    "$(env_args | grep '^HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=')"
+  check "$runtime: HIVE_CONTRIBUTOR_BUDGET_KIND is forwarded with -e" "HIVE_CONTRIBUTOR_BUDGET_KIND=pay_per_use" \
+    "$(env_args | grep '^HIVE_CONTRIBUTOR_BUDGET_KIND=')"
+  check "$runtime: HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD is forwarded with -e" "HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD=20" \
+    "$(env_args | grep '^HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD=')"
+  OUT="$(run_contributor "$runtime")"; RC=$?
+  check "$runtime: launch with no unprovisioned/budget switches succeeds" "0" "$RC"
+  if env_args | grep -q '^HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=\|^HIVE_CONTRIBUTOR_BUDGET_'; then
+    fail "$runtime: unset unprovisioned/budget switches add no -e argument"
+  else
+    pass "$runtime: unset unprovisioned/budget switches add no -e argument"
+  fi
+done
 OUT="$(run_krun "" codex HIVE_CONTRIBUTOR_QUOTA_GUARD=pause)"; RC=$?
 check "krun launch with a guard mode succeeds" "0" "$RC"
 check "krun forwards the guard mode too" "HIVE_CONTRIBUTOR_QUOTA_GUARD=pause" \
   "$(env_args | grep "^HIVE_CONTRIBUTOR_QUOTA_GUARD=")"
+
+# Stub projection so this exercises the actual named launcher and runtime
+# argv without depending on a built hivectl or a container daemon.
+INSTANCE_DIR="$FAKE_HOME/.config/hive/instances/acme-codex"
+mkdir -p "$INSTANCE_DIR"
+cp "$FAKE_HOME/.config/hive/contributor.env" "$INSTANCE_DIR/contributor.env"
+printf '%s\n' 'HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT=10' \
+  'HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT=0' >> "$INSTANCE_DIR/contributor.env"
+cat > "$STUB_BIN/hivectl" <<'EOF'
+#!/usr/bin/env bash
+[[ "$*" == "hives instance acme-codex" ]] || exit 1
+printf '%s\n' "$HOME/.config/hive/instances/acme-codex"
+EOF
+chmod +x "$STUB_BIN/hivectl"
+for runtime in docker podman; do
+  OUT="$(run_launch_recipe "$runtime" contribute-hive-instance acme-codex \
+    HIVECTL="$STUB_BIN/hivectl" HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT=50 \
+    HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT=30 \
+    HIVE_CONTRIBUTOR_QUOTA_COMPLEX_MIN_REMAINING_PCT=40)"; RC=$?
+  check "$runtime named launch with quota reserves succeeds" "0" "$RC"
+  check "$runtime projected base reserve wins over the shell" "HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT=10" \
+    "$(env_args | grep '^HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT=')"
+  check "$runtime forwards an explicit zero short reserve" "HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT=0" \
+    "$(env_args | grep '^HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT=')"
+  check "$runtime forwards the shell's weekly reserve when no value is projected" \
+    "HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT=30" \
+    "$(env_args | grep '^HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT=')"
+  check "$runtime forwards launch-time complexity reserves" "HIVE_CONTRIBUTOR_QUOTA_COMPLEX_MIN_REMAINING_PCT=40" \
+    "$(env_args | grep '^HIVE_CONTRIBUTOR_QUOTA_COMPLEX_MIN_REMAINING_PCT=')"
+done
 
 # The pool directory is shared state, not a setting: the host's
 # `just contribute-quota` writes overrides into it and the relay reads them,
@@ -917,5 +985,26 @@ for runtime in docker podman; do
   check "$runtime stages CODEX_HOME instead of ~/.codex" \
     "custom-auth-fixture" "$(cat "$CAPTURE.auth" 2>/dev/null)"
 done
+
+echo ""
+echo "-- a stored GitHub sign-in replaces ~/.config/gh (#24539) --"
+mkdir -p "$FAKE_HOME/.config/hive/gh"
+printf '%s\n' 'github.com:' '    oauth_token: placeholder-signin-token' '    user: octocat' \
+  > "$FAKE_HOME/.config/hive/gh/hosts.yml"
+chmod 600 "$FAKE_HOME/.config/hive/gh/hosts.yml"
+for runtime in docker podman; do
+  OUT="$(run_contributor "$runtime")"; RC=$?
+  check "$runtime launch with a stored sign-in succeeds" "0" "$RC"
+  GOT="$(normalized_capture)"
+  lacks "$runtime does not mount the host's ~/.config/gh" "$GOT" "<WORK>/home/.config/gh:"
+  for target in /home/dev/.config/gh /home/dev/.config/hive/gh; do
+    if printf '%s\n' "$GOT" | grep -Eq "^<WORK>/tmp/hive-gh-stage\.[A-Za-z0-9]{6}:${target}:ro(,Z)?\$"; then
+      pass "$runtime mounts the staged sign-in read-only at $target"
+    else
+      fail "$runtime mounts the staged sign-in read-only at $target" "$(grep -n 'gh' <<<"$GOT")"
+    fi
+  done
+done
+rm -rf "$FAKE_HOME/.config/hive/gh"
 
 hive_test_report

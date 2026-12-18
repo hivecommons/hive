@@ -18,6 +18,8 @@ import (
 // second engine can be booted on the same file (a restart).
 func newNudgeEngineAt(t *testing.T, apiURL, storePath string, clock *contributorLaneClock, sink ContributorNudgeSink, policy StageLabelPolicy) *Engine {
 	t.Helper()
+	// Same 404-cache reset as NewClientForTest (hivecommons/hive#23712).
+	hgithub.ResetREST404NegativeCacheForTest()
 	client := hgithub.NewClient("token", "acme", []string{"widget"}, nil, apiURL)
 	client.SetAppBotLogin(testHiveAppBotLogin)
 	store := stagelabels.NewStore(storePath, clock.now)
@@ -31,6 +33,36 @@ func newNudgeEngineAt(t *testing.T, apiURL, storePath string, clock *contributor
 		StageStore:       store,
 		ContributorNudge: sink,
 	})
+}
+
+func TestOptionalRedQueuedContributorDoesNotGetFixTask(t *testing.T) {
+	api, closeAPI := seededStageAPI(t)
+	defer closeAPI()
+	clock := &contributorLaneClock{at: time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)}
+	sink := &fakeNudgeSink{outcome: ContributorNudgeOutcome{Mode: "preempt", Online: true}}
+	e := newNudgeEngineAt(t, apiURLOf(t, api), filepath.Join(t.TempDir(), "stage.json"), clock, sink,
+		StageLabelPolicy{Enabled: true, ContributorNudge: true})
+	pr := nudgePR(7, "aaa", "stage/100-merge-queue", "role/contributor", "author/clanker")
+
+	e.noteStageRedChecks("acme", "widget", 7, "aaa", []string{"e2e (utah)"})
+	e.recordStage(stageLaneContributor, "acme/widget", "acme", "widget", pr, "native-merge-queued", false, nil)
+	e.noteStageRole("acme", "widget", 7, stagelabels.RoleContributor)
+	if _, err := e.ApplyStageLabels(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rec, ok := e.stageStore.Get(stageKey("acme", "widget", 7))
+	if !ok {
+		t.Fatal("queued head has no stage record")
+	}
+	if rec.Stage != stagelabels.MergeQueue {
+		t.Errorf("queued head with only optional red: stage=%v, want %v", rec.Stage, stagelabels.MergeQueue)
+	}
+	if comments := nudgeComments(api); len(comments) != 0 {
+		t.Errorf("queued head with only optional red got nudge comments: %v", comments)
+	}
+	if len(sink.nudges) != 0 {
+		t.Errorf("queued head with only optional red got %d nudge dispatches", len(sink.nudges))
+	}
 }
 
 // CI-failure nudges are keyed on the failing-check set (hivecommons/hive#17328):

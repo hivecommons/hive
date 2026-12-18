@@ -179,6 +179,8 @@ func (h *ContributeWSHub) Reroute(req RerouteRequest) (RerouteOutcome, error) {
 		Cause:       fixqueue.Cause{Check: req.Check, Signature: req.Reason},
 		Summary:     req.Reason,
 		RerouteFrom: req.Author, RerouteBy: req.By, RerouteReason: req.Reason,
+		// The rerouted PR stays its author's (#24967).
+		Author: req.Author,
 	}
 	// The author's own queue no longer owns the PR: a hive that comes back
 	// must not race the target on the same head.
@@ -191,7 +193,7 @@ func (h *ContributeWSHub) Reroute(req RerouteRequest) (RerouteOutcome, error) {
 	if online {
 		failed := h.beginFixWait()
 		defer h.endFixWait()
-		if msg := h.dispatchFixes(target, conns, false); msg != nil {
+		if msg := h.dispatchFixes(conns, false); msg != nil {
 			out.Mode = msg.Mode
 			if reason, refused := h.awaitFixTaskRefusal(msg.TaskID, failed); refused {
 				out.Mode = "queued"
@@ -247,4 +249,82 @@ func (h *ContributeWSHub) CancelReroute(user, repo string, number int) {
 	}
 	h.fixQueue().RemoveFor(user, repo, number, fixRemoveRerouteCancelled)
 	h.forgetFixOwner(user, fixqueue.Key(repo, number))
+}
+
+// FixInFlight reports whether a fix dispatch currently running on any lane
+// carries repo#number: the lane holds the rework, so nothing may take the
+// PR over mid-work. The release handler re-checks the offering gate's
+// in-flight leg with it (hivecommons/hive#25040).
+func (h *ContributeWSHub) FixInFlight(repo string, number int) bool {
+	if h == nil || repo == "" || number <= 0 {
+		return false
+	}
+	key := fixqueue.Key(h.canonicalRepoKey(repo), number)
+	for _, d := range h.fixQueue().InFlight("") {
+		for _, it := range d.Items {
+			if it.Key() == key {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ReleaseToQueue is the operator's alternative to a forced takeover
+// (hivecommons/hive#25040): it clears every claim a lane holds on the PR and
+// enqueues it as a holder-less item no relay is addressed with, so any
+// fix-capable relay, the hive lane, or a person may pick it up. The PR stays
+// its author's; the dispatch prompt tells the taking lane whose PR it is and
+// how to carry the original commits and sign-off (the reroute's carrying
+// rule, worded for unclaimed work).
+//
+// A dispatch already in flight is left to report on its own: the queued-copy
+// removal skips the in-flight set (the running lane keeps its task), and a
+// release whose item went in flight between the handler's gate check and
+// this call refreshes that dispatch in place rather than queueing a second
+// copy — recalling mid-run work would hand the same PR to a second lane.
+func (h *ContributeWSHub) ReleaseToQueue(req RerouteRequest) fixqueue.Item {
+	// One canonical owner/name key, so a bare configured name cannot queue
+	// the same PR twice or slip past the queued-copy removal.
+	req.Repo = h.canonicalRepoKey(req.Repo)
+	key := fixqueue.Key(req.Repo, req.Number)
+	// Whatever lane holds a claim gives it up: the queued copy (a nudge's or
+	// a reroute's) leaves the queue and every ownership record goes, so the
+	// fresh item is holder-less rather than refreshed in place. Resolve
+	// reads the same owner map when the PR leaves stage 072.
+	h.fixQueueMu.Lock()
+	sched := h.fixSched
+	owners := map[string]bool{}
+	for user, owned := range h.fixOwners {
+		if owned[key] {
+			owners[user] = true
+		}
+	}
+	h.fixQueueMu.Unlock()
+	if sched == nil {
+		sched = h.fixQueue()
+	}
+	// Queued copies only: an in-flight dispatch keeps its items and settles
+	// on its own, so the removal never recalls mid-run work. An item that
+	// went in flight after the handler's gate check is refreshed in place
+	// by the Enqueue below (same key, same dispatch), not duplicated.
+	sched.RemoveQueuedFor("", req.Repo, req.Number, fixRemoveReleasedToQueue)
+	for user := range owners {
+		h.forgetFixOwner(user, key)
+	}
+	// Holder-less: Owner stays empty, so any fix-capable relay may take it.
+	// RerouteFrom carries the PR's author so the fix prompt says whose PR
+	// it is; ReleasedToQueue words the hand-off as unclaimed work.
+	item := fixqueue.Item{
+		Repo: req.Repo, Number: req.Number, HeadSHA: req.HeadSHA, Title: req.Title, URL: req.URL,
+		OpenedAt: req.OpenedAt, HumanChangesRequested: req.HumanChangesRequested,
+		Cause:       fixqueue.Cause{Check: req.Check, Signature: req.Reason},
+		Summary:     req.Reason,
+		RerouteFrom: req.Author, RerouteBy: req.By, RerouteReason: req.Reason,
+		Author:          req.Author,
+		ReleasedToQueue: true,
+	}
+	sched.Enqueue("", item)
+	h.logger.Info("[contribute-ws] PR released to the unclaimed fix queue", "repo", req.Repo, "pr", req.Number, "author", req.Author, "by", req.By)
+	return item
 }

@@ -15,14 +15,15 @@ import (
 // RelayStatus is the relay's local, credential-free snapshot of its adopted
 // scope and work. It is advisory until matched to a live PID record.
 type RelayStatus struct {
-	PID                 int                       `json:"pid"`
-	StartedAt           string                    `json:"started_at"`
-	Session             string                    `json:"session"`
-	AdoptedScopeVersion uint64                    `json:"adopted_scope_version"`
-	AdoptedAt           string                    `json:"adopted_at"`
-	Subscriptions       []RelaySubscriptionStatus `json:"subscriptions"`
-	CurrentTask         *RelayCurrentTask         `json:"current_task"`
-	IdleReason          *string                   `json:"idle_reason"`
+	PID                        int                       `json:"pid"`
+	StartedAt                  string                    `json:"started_at"`
+	Session                    string                    `json:"session"`
+	ContributorProtocolVersion string                    `json:"contributor_protocol_version,omitempty"`
+	AdoptedScopeVersion        uint64                    `json:"adopted_scope_version"`
+	AdoptedAt                  string                    `json:"adopted_at"`
+	Subscriptions              []RelaySubscriptionStatus `json:"subscriptions"`
+	CurrentTask                *RelayCurrentTask         `json:"current_task"`
+	IdleReason                 *string                   `json:"idle_reason"`
 }
 
 type RelaySubscriptionStatus struct {
@@ -98,33 +99,7 @@ func (s *ProfileStore) Acknowledgement(subscription string, savedScopeVersion ui
 	if err != nil {
 		return "unknown"
 	}
-	data, err := os.ReadFile(s.RelayPIDPath())
-	if err != nil {
-		return "unknown"
-	}
-	var pidFile struct {
-		PID              int    `json:"pid"`
-		StartedAt        string `json:"started_at"`
-		Session          string `json:"session"`
-		ContainerRuntime string `json:"container_runtime"`
-		ContainerName    string `json:"container_name"`
-	}
-	if json.Unmarshal(data, &pidFile) != nil || pidFile.PID != status.PID ||
-		pidFile.StartedAt != status.StartedAt || pidFile.Session == "" || pidFile.Session != status.Session {
-		return "unknown"
-	}
-	if pidFile.ContainerName != "" {
-		runtime := strings.TrimSpace(pidFile.ContainerRuntime)
-		if runtime == "" {
-			runtime = "docker"
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		out, err := runRelayCommand(ctx, runtime, "inspect", "-f", "{{.State.Running}}", pidFile.ContainerName)
-		if err != nil || strings.TrimSpace(string(out)) != "true" {
-			return "unknown"
-		}
-	} else if err := signalRelayPID(pidFile.PID, syscall.Signal(0)); err != nil {
+	if !s.relayStatusIsLive(context.Background(), status) {
 		return "unknown"
 	}
 	id, err := NormalizeHiveID(subscription)
@@ -149,4 +124,56 @@ func (s *ProfileStore) Acknowledgement(subscription string, savedScopeVersion ui
 		return "acknowledged"
 	}
 	return "pending"
+}
+
+func (s *ProfileStore) relayStatusIsLive(ctx context.Context, status *RelayStatus) bool {
+	// The status snapshot names its PID, so pair it with whichever record in
+	// this config dir carries that PID: one dir can hold several per-instance
+	// records (#24315), and only the matching one may speak for this status.
+	var pidFile struct {
+		PID              int    `json:"pid"`
+		StartedAt        string `json:"started_at"`
+		Session          string `json:"session"`
+		ContainerRuntime string `json:"container_runtime"`
+		ContainerName    string `json:"container_name"`
+	}
+	matched := false
+	for _, path := range s.RelayPIDPaths() {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var candidate struct {
+			PID              int    `json:"pid"`
+			StartedAt        string `json:"started_at"`
+			Session          string `json:"session"`
+			ContainerRuntime string `json:"container_runtime"`
+			ContainerName    string `json:"container_name"`
+		}
+		if json.Unmarshal(data, &candidate) != nil || candidate.PID != status.PID ||
+			candidate.StartedAt != status.StartedAt || candidate.Session == "" || candidate.Session != status.Session {
+			continue
+		}
+		pidFile = candidate
+		matched = true
+		break
+	}
+	if !matched {
+		return false
+	}
+	if pidFile.ContainerName != "" {
+		runtime := strings.TrimSpace(pidFile.ContainerRuntime)
+		if runtime == "" {
+			runtime = "docker"
+		}
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		out, err := runRelayCommand(ctx, runtime, "inspect", "-f", "{{.State.Running}}", pidFile.ContainerName)
+		if err != nil || strings.TrimSpace(string(out)) != "true" {
+			return false
+		}
+	} else if err := signalRelayPID(pidFile.PID, syscall.Signal(0)); err != nil {
+		return false
+	}
+	return true
 }

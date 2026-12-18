@@ -49,7 +49,7 @@ func TestGNOMEPackagesShipTheOpacitySchemaAndPrefs(t *testing.T) {
 	floor := coreOpacityMin(t)
 	for _, id := range WidgetIDs() {
 		pkg := render(t, TargetGNOME, id)
-		schemaID := "org.gnome.shell.extensions.hive-" + id
+		schemaID := "org.gnome.shell.extensions.hive-" + fixtureHiveSlug + "-" + id
 
 		meta, _ := fileOf(pkg, "metadata.json")
 		var m struct {
@@ -77,7 +77,7 @@ func TestGNOMEPackagesShipTheOpacitySchemaAndPrefs(t *testing.T) {
 			t.Fatalf("%s: %d schemas, want 1", id, len(doc.Schemas))
 		}
 		s := doc.Schemas[0]
-		if s.ID != schemaID || s.Path != "/org/gnome/shell/extensions/hive-"+id+"/" {
+		if s.ID != schemaID || s.Path != "/org/gnome/shell/extensions/hive-"+fixtureHiveSlug+"-"+id+"/" {
 			t.Errorf("%s: schema id=%q path=%q", id, s.ID, s.Path)
 		}
 		found := false

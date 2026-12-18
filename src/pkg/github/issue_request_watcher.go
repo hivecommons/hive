@@ -22,6 +22,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/decisionpolicy"
 	"github.com/hivecommons/hive/pkg/effects"
+	"github.com/hivecommons/hive/pkg/gfi"
 	"github.com/hivecommons/hive/pkg/issueshape"
 	"github.com/hivecommons/hive/pkg/prosefilter"
 	"github.com/hivecommons/hive/pkg/prstatus"
@@ -39,6 +40,11 @@ import (
 // sec-check agent's creates timed out mid-flight and the finding survived only
 // as a bead).
 const IssueRequestDir = "/var/run/hive-metrics/issue-requests"
+
+// claimRollbackTimeout bounds the ownership-label rollback after a failed
+// claim stage write. It runs on a context detached from the claim's own,
+// which may already have expired (hivecommons/hive#24534).
+const claimRollbackTimeout = 15 * time.Second
 
 // issueRequestDirForTest lets tests point the watcher at a temp dir.
 var issueRequestDirForTest string
@@ -208,6 +214,12 @@ type IssueRequest struct {
 	// others in between. Without it, the created issue carries a
 	// filed-for-help marker and a later claim of it by Agent is refused.
 	Claim bool `json:"claim,omitempty"` // issue only
+	// ReadyBranch names a pushed branch that already carries the fix for the
+	// issue being filed (hivecommons/hive#24890). The issue is stamped with
+	// the ready-branch marker, so the contributor lane never advertises it
+	// (hivecommons/hive#24891), and it is filed without the filed-for-help
+	// marker, so the filer's claim to open the PR is admitted.
+	ReadyBranch string `json:"ready_branch,omitempty"` // issue only
 }
 
 // IssueResponse is written next to a consumed request as <name>.result.json.
@@ -608,6 +620,14 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			shapeErr = dErr.Error()
 		}
 	}
+	// A ready_branch the marker cannot carry is refused here, with an error in
+	// the result file, instead of silently filing the issue for outside help
+	// (hivecommons/hive#24890). An empty value is the field being absent.
+	if shapeErr == "" && kind == "issue" {
+		if rb := strings.TrimSpace(req.ReadyBranch); rb != "" && !gfi.ValidReadyBranch(rb) {
+			shapeErr = "ready_branch is not a valid branch name: " + strconv.Quote(rb)
+		}
+	}
 	if shapeErr != "" {
 		c.writeIssueResult(path, IssueResponse{OK: false, Error: shapeErr, At: nowFn().UTC().Format(time.RFC3339)})
 		_ = os.Rename(path, path+".bad")
@@ -813,7 +833,13 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 				// action, naming both agents.
 				refusal := repeatBreakdownRefusal(parentRepo, req.Parent, block.Open)
 				reason := "earlier_breakdown"
-				if block.Holder != "" {
+				switch {
+				case block.Sibling.Number > 0:
+					// The duplicate-work rule (#23961): the child repeats an
+					// open sibling of the same root.
+					refusal = duplicateSiblingRefusal(parentRepo, req.Parent, block.Sibling, block.SiblingWhy)
+					reason = "sibling_overlap"
+				case block.Holder != "":
 					refusal = concurrentBreakdownRefusal(parentRepo, req.Parent, block)
 					reason = "concurrent_breakdown"
 					if block.ClaimHeld {
@@ -824,9 +850,12 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 				if block.Holder != "" {
 					extra = append(extra, "holder", block.Holder)
 				}
+				if block.Sibling.Number > 0 {
+					extra = append(extra, "overlap", block.Sibling.String(), "overlap_by", block.SiblingWhy)
+				}
 				c.recordWriteAudit(AuditActionAgentIssueRepeatBreakdownRefused, meta,
 					WriteTarget{Repo: parentRepo, Number: req.Parent}, extra...)
-				c.logger.Info("issue-request watcher: refused a repeat breakdown of a parent",
+				c.logger.Info("issue-request watcher: refused a child request for a decomposed parent",
 					slog.String("repo", req.Repo), slog.Int("parent", req.Parent), slog.Int("open_children", len(block.Open)),
 					slog.String("agent", req.Agent), slog.String("holder", block.Holder), slog.String("reason", reason))
 				c.writeIssueResult(path, IssueResponse{OK: false, Error: refusal, At: nowFn().UTC().Format(time.RFC3339)})
@@ -836,7 +865,13 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			}
 		}
 	}
-	if kind == "issue" && !req.Claim && req.Parent == 0 {
+	readyBranch := strings.TrimSpace(req.ReadyBranch)
+	if kind == "issue" && gfi.ValidReadyBranch(readyBranch) && gfi.ReadyBranch(body) == "" {
+		body = strings.TrimRight(body, "\n") + "\n\n" + gfi.ReadyBranchMarker(readyBranch)
+	}
+	// The marker in the final body is the single signal: the contributor lane
+	// reads it (gfi.ReadyBranch), so the filed-for-help decision reads it too.
+	if kind == "issue" && !req.Claim && req.Parent == 0 && gfi.ReadyBranch(body) == "" {
 		// Filed unclaimed = filed for outside help (#17299): the filer's
 		// later claim is refused by IssueStartBlockReason. --parent children
 		// are the hive's own decomposition backlog, so they stay unmarked.
@@ -1405,6 +1440,9 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 			resp.AlreadyExisted = res.AlreadyExisted
 			resp.Consolidated = res.Consolidated
 			resp.ConsolidatedReason = res.FoldReason
+			if res.Consolidated && res.FoldRecorded {
+				c.recordIssueFold(meta, req.Repo, req.Title, res)
+			}
 			// Best-effort GitHub sub-issue link (#9435): the child issue is
 			// already created at this point, so a link failure (parent
 			// missing, already at GitHub's sub-issue cap, transient API
@@ -1454,6 +1492,17 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 						slog.String("repo", req.Repo), slog.Int("parent", req.Parent),
 						slog.String("directive", stamped), slog.String("agent", req.Agent))
 				}
+				// Actor trail (hivecommons/hive#22377 follow-up): the child
+				// was split out by the filing agent, so the monitor and the
+				// PR note can name the decomposer next to the claimer.
+				rootRepo := req.Repo
+				if pr := c.crossRepoParent(req); pr != "" {
+					rootRepo = pr
+				}
+				c.recordActorTrail(req.Repo, res.Number, claims.TrailEntry{
+					Stage: claims.TrailStageFiled, Role: claims.TrailRoleDecomposer, Actor: req.Agent,
+					At: nowFn(), RootRepo: rootRepo, Root: req.Parent,
+				})
 			}
 			// Best-effort GitHub "blocked by" links (#9839), same contract as
 			// the parent link: never a failure of the create.
@@ -1626,10 +1675,25 @@ func (c *Client) claimIssueForAgent(ctx context.Context, repo string, number int
 		}
 		recorded = holder != IssueClaimUnrecorded
 	}
-	if err := c.AddLabelsFresh(ctx, repo, number, c.claimOwnershipLabel(agent)); err != nil {
+	ownership := c.claimOwnershipLabel(agent)
+	if err := c.AddLabelsFresh(ctx, repo, number, ownership); err != nil {
 		return err
 	}
 	if err := c.submitInProgressFact(ctx, repo, number, agent, nowFn()); err != nil {
+		// The ownership label and the claim stage go on together: a stage
+		// write that failed must not leave the issue wearing a claim's label
+		// at stage/010-actionable (hivecommons/hive#24247). The ledger claim
+		// recorded above still stands, and Activity Detail renders it.
+		// The rollback gets a budget of its own (hivecommons/hive#24534): a
+		// stage write that failed by timing out leaves ctx expired, and the
+		// rollback would then fail every time without reaching GitHub.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), claimRollbackTimeout)
+		rerr := c.RemoveLabelsFresh(rctx, repo, number, ownership) // writeback:solicited rollback of the ownership label this claim just wrote
+		cancel()
+		if rerr != nil {
+			c.logger.Warn("issue-request watcher: claim label rollback after stage write failure failed",
+				slog.String("repo", repo), slog.Int("number", number), slog.String("agent", agent), slog.String("error", rerr.Error()))
+		}
 		return err
 	}
 	c.markInProgressStarted(ctx, repo, number, agent, nowFn())
@@ -2146,6 +2210,12 @@ type CreateIssueResult struct {
 	// FoldReason says what matched when Consolidated is set: "subject",
 	// "file_set", or "component:<path>" (#14360).
 	FoldReason string
+	// FoldRecorded is true when Consolidated and this call wrote the finding
+	// onto the twin. A human-filed twin that already carries the
+	// <!-- hive-finding-folded --> marker is reused silently (#11681): that
+	// re-file is Consolidated but not FoldRecorded, so it is neither audited
+	// nor counted as a fold (hivecommons/hive#24287).
+	FoldRecorded bool
 	// SameFileAs is the open issue CreateIssueRequest.FoldMatch refused to
 	// fold into: it cites the same files but not the same finding, so a new
 	// issue was created instead (#13906). 0 otherwise.
@@ -2154,6 +2224,10 @@ type CreateIssueResult struct {
 	// match was on one component path; "" for an equal file set, where every
 	// cited path is shared.
 	SameFilePath string
+	// LabelsMissing lists the requested labels the create could not ensure
+	// in the repository and filed the issue without (#25113). Nil when every
+	// label was applied or when no issue was created.
+	LabelsMissing []string
 }
 
 // CreateIssueRequest is what every hive issue-create path hands the central
@@ -2173,6 +2247,10 @@ type CreateIssueRequest struct {
 	// ConsolidateOpen turns on open-twin consolidation: a finding over the
 	// same files as an open hive-filed issue is folded into it (#9376).
 	ConsolidateOpen bool
+	// RequireOpenLookup refuses to create when the open-issue lookup fails.
+	// ExpectedOpenIssue pins an already previewed reuse to that open issue.
+	RequireOpenLookup bool
+	ExpectedOpenIssue int
 	// SkipSharedPathFold suppresses the file-set, same-component and
 	// canonical-subject folds (#16065) for a request that declares DAG
 	// placement (--parent or --blocked-by): sibling children routinely share
@@ -2261,6 +2339,17 @@ func (c *Client) CreateIssue(ctx context.Context, req CreateIssueRequest) (Creat
 // backlog, the convergence publisher through the forge seam, and the
 // dashboard's ACMM gap issues) also turn it on.
 func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (CreateIssueResult, error) {
+	return c.planOrCreateIssue(ctx, req, false)
+}
+
+// PreviewIssue runs the shared GitHub matching logic without creating an
+// issue, changing labels, appending comments, or reserving a write claim.
+// A zero Number with no error means the issue is eligible for creation.
+func (c *Client) PreviewIssue(ctx context.Context, req CreateIssueRequest) (CreateIssueResult, error) {
+	return c.planOrCreateIssue(ctx, req, true)
+}
+
+func (c *Client) planOrCreateIssue(ctx context.Context, req CreateIssueRequest, preview bool) (CreateIssueResult, error) {
 	repo, title, body, consolidateOpen := req.Repo, req.Title, req.Body, req.ConsolidateOpen
 	// A dedupe checklist cites every path its pairs touch, so a path fold
 	// would bury the whole repo checklist in whichever finding shares one:
@@ -2304,8 +2393,8 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 	if err := validateIssueTemplateFilled(title, body); err != nil {
 		return CreateIssueResult{}, fmt.Errorf("CreateIssue: %w", permanentIssueRequestErrorf("%v", err))
 	}
-	if leak, ok := c.scanCanaryText(title+"\n"+body, "hive-open-issue:"+repo); ok {
-		if c.canaryFailClosed {
+	if !preview {
+		if leak, ok := c.scanCanaryText(title+"\n"+body, "hive-open-issue:"+repo); ok && c.canaryFailClosed {
 			return CreateIssueResult{}, fmt.Errorf("ioscan canary leak detected: agent=%s source=%s", leak.Agent, leak.Source)
 		}
 	}
@@ -2375,17 +2464,24 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 		if isRetryableGitHubError(err) {
 			return CreateIssueResult{}, fmt.Errorf("CreateIssue: dedupe lookup failed with retryable error in %s/%s: %w", owner, repoName, err)
 		}
+		if preview || req.RequireOpenLookup || req.ExpectedOpenIssue != 0 {
+			return CreateIssueResult{}, fmt.Errorf("CreateIssue: dedupe lookup failed in %s/%s: %w", owner, repoName, err)
+		}
 		c.logger.Warn("CreateIssue: dedupe lookup failed with terminal error, creating without dedupe",
 			slog.String("repo", repoName), slog.String("reason_class", "terminal"), slog.String("error", err.Error()))
 	} else if existing := scan.subject; existing != nil {
+		if err := requireExpectedOpenIssue(req.ExpectedOpenIssue, existing.GetNumber()); err != nil {
+			return CreateIssueResult{}, err
+		}
 		// A human-filed twin was not created by this hive, so the finding's
 		// detail would otherwise vanish: leave it as a comment (#11576).
-		if consolidateOpen && len(c.hiveBotLogins()) > 0 && !isHiveBotLogin(c.hiveBotLogins(), existing.GetUser().GetLogin()) {
-			if err := c.commentOnHumanFiledTwin(ctx, owner, repoName, existing,
-				subjectMatchFindingComment(title, body)); err != nil {
+		if !preview && consolidateOpen && len(c.hiveBotLogins()) > 0 && !isHiveBotLogin(c.hiveBotLogins(), existing.GetUser().GetLogin()) {
+			posted, err := c.commentOnHumanFiledTwin(ctx, owner, repoName, existing,
+				subjectMatchFindingComment(title, body))
+			if err != nil {
 				return CreateIssueResult{}, err
 			}
-			return CreateIssueResult{Number: existing.GetNumber(), URL: existing.GetHTMLURL(), ID: existing.GetID(), AlreadyExisted: true, Consolidated: true, FoldReason: "subject"}, nil
+			return CreateIssueResult{Number: existing.GetNumber(), URL: existing.GetHTMLURL(), ID: existing.GetID(), AlreadyExisted: true, Consolidated: true, FoldReason: "subject", FoldRecorded: posted}, nil
 		}
 		c.logger.Info("CreateIssue: open issue with the same subject exists, reusing",
 			slog.String("repo", repoName), slog.Int("number", existing.GetNumber()),
@@ -2405,6 +2501,9 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 	// already answered this finding, however it is reworded this time. A
 	// failed lookup files anyway — suppression only on positive evidence.
 	if twin, err := c.findRejectedTwin(ctx, owner, repoName, title, body, req.IgnoreClosedTwin); err != nil {
+		if preview || req.RequireOpenLookup {
+			return CreateIssueResult{}, fmt.Errorf("CreateIssue: rejected-twin lookup failed in %s/%s: %w", owner, repoName, err)
+		}
 		c.logger.Warn("CreateIssue: rejected-twin lookup failed, proceeding to create",
 			slog.String("repo", repoName), slog.String("error", err.Error()))
 	} else if twin != nil {
@@ -2430,11 +2529,20 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 		sameFileAs, fileSetTwin = fileSetTwin.GetNumber(), nil
 	}
 	if fileSetTwin != nil {
+		if err := requireExpectedOpenIssue(req.ExpectedOpenIssue, fileSetTwin.GetNumber()); err != nil {
+			return CreateIssueResult{}, err
+		}
+		if preview {
+			return CreateIssueResult{Number: fileSetTwin.GetNumber(), URL: fileSetTwin.GetHTMLURL(), AlreadyExisted: true}, nil
+		}
 		comment := consolidatedFindingComment(title, body, wantFiles)
+		recorded := true
 		if !isHiveBotLogin(c.hiveBotLogins(), fileSetTwin.GetUser().GetLogin()) {
-			if err := c.commentOnHumanFiledTwin(ctx, owner, repoName, fileSetTwin, comment); err != nil {
+			posted, err := c.commentOnHumanFiledTwin(ctx, owner, repoName, fileSetTwin, comment)
+			if err != nil {
 				return CreateIssueResult{}, err
 			}
+			recorded = posted
 		} else {
 			item := c.WritebackItemForIssue(Issue{Number: fileSetTwin.GetNumber(), Author: safeGetLogin(fileSetTwin.GetUser()), Labels: issueLabelNames(fileSetTwin.Labels), CreatedAt: fileSetTwin.GetCreatedAt().Time})
 			if d := c.WritebackAllowed(owner+"/"+repoName, item, writeback.KindGateComment, comment); !d.Allowed {
@@ -2447,7 +2555,7 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 		c.logger.Info("CreateIssue: consolidated finding into open issue over the same file set",
 			slog.String("repo", repoName), slog.Int("number", fileSetTwin.GetNumber()),
 			slog.String("existing_title", fileSetTwin.GetTitle()))
-		return CreateIssueResult{Number: fileSetTwin.GetNumber(), URL: fileSetTwin.GetHTMLURL(), AlreadyExisted: true, Consolidated: true, FoldReason: "file_set"}, nil
+		return CreateIssueResult{Number: fileSetTwin.GetNumber(), URL: fileSetTwin.GetHTMLURL(), AlreadyExisted: true, Consolidated: true, FoldReason: "file_set", FoldRecorded: recorded}, nil
 	}
 
 	// Same-component fold (#11239): exact file-set equality misses a stream
@@ -2482,6 +2590,12 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 		componentTwin = nil
 	}
 	if componentTwin != nil {
+		if err := requireExpectedOpenIssue(req.ExpectedOpenIssue, componentTwin.GetNumber()); err != nil {
+			return CreateIssueResult{}, err
+		}
+		if preview {
+			return CreateIssueResult{Number: componentTwin.GetNumber(), URL: componentTwin.GetHTMLURL(), AlreadyExisted: true}, nil
+		}
 		if err := c.appendFoldedFinding(ctx, owner, repoName, componentTwin.GetNumber(),
 			foldedComponentFindingComment(title, body, componentPath, componentCount, componentClosed)); err != nil {
 			return CreateIssueResult{}, fmt.Errorf("CreateIssue: folding into open issue #%d in %s/%s: %w", componentTwin.GetNumber(), owner, repoName, err)
@@ -2491,7 +2605,14 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 			slog.String("repo", repoName), slog.Int("number", componentTwin.GetNumber()),
 			slog.String("path", componentPath), slog.Int("open_siblings", componentCount),
 			slog.Int("recently_closed_siblings", componentClosed))
-		return CreateIssueResult{Number: componentTwin.GetNumber(), URL: componentTwin.GetHTMLURL(), AlreadyExisted: true, Consolidated: true, FoldReason: "component:" + componentPath}, nil
+		return CreateIssueResult{Number: componentTwin.GetNumber(), URL: componentTwin.GetHTMLURL(), AlreadyExisted: true, Consolidated: true, FoldReason: "component:" + componentPath, FoldRecorded: true}, nil
+	}
+
+	if preview {
+		return CreateIssueResult{}, nil
+	}
+	if err := requireExpectedOpenIssue(req.ExpectedOpenIssue, 0); err != nil {
+		return CreateIssueResult{}, err
 	}
 
 	// Ensure labels exist. Retryable failures keep the whole request queued
@@ -2499,7 +2620,7 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 	// duplicate guards. Terminal label failures still degrade to unlabeled,
 	// and so does any failure on a non-lane origin/* label: those origins are
 	// never gates, so a label-API blip must not block the filing itself.
-	var usable []string
+	var usable, missing []string
 	for _, l := range labels {
 		l = strings.TrimSpace(l)
 		if l == "" {
@@ -2515,6 +2636,7 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 			}
 			c.logger.Warn("CreateIssue: could not ensure label, creating without it",
 				slog.String("repo", repoName), slog.String("label", l), slog.String("reason_class", reasonClass), slog.String("error", err.Error()))
+			missing = append(missing, l)
 			continue
 		}
 		usable = append(usable, l)
@@ -2576,7 +2698,14 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 	}
 	c.logger.Info("CreateIssue: issue created as the App bot",
 		slog.String("repo", repoName), slog.Int("number", issue.GetNumber()))
-	return CreateIssueResult{Number: issue.GetNumber(), URL: issue.GetHTMLURL(), ID: issue.GetID(), SameFileAs: sameFileAs, SameFilePath: sameFilePath}, nil
+	return CreateIssueResult{Number: issue.GetNumber(), URL: issue.GetHTMLURL(), ID: issue.GetID(), SameFileAs: sameFileAs, SameFilePath: sameFilePath, LabelsMissing: missing}, nil
+}
+
+func requireExpectedOpenIssue(expected, actual int) error {
+	if expected != 0 && expected != actual {
+		return fmt.Errorf("open issue match #%d changed; preview the gap again", expected)
+	}
+	return nil
 }
 
 // issueCreateUnknownTTL bounds how long an issue-create operation may sit
@@ -2844,8 +2973,27 @@ var ubiquitousFileRefs = map[string]bool{
 	"pyproject.toml": true, "requirements.txt": true,
 }
 
+// sharedCommandStems are the base names (without extension) of the generic
+// project commands findings cite to say how they were measured or reproduced,
+// e.g. scripts/coverage.sh. Findings about different files that all run the
+// same coverage or lint command share nothing but the command, so it is not
+// a component (#24892).
+var sharedCommandStems = map[string]bool{
+	"coverage": true, "test": true, "tests": true, "lint": true,
+	"check": true, "ci": true, "build": true,
+}
+
+var sharedCommandExts = map[string]bool{".sh": true, ".bash": true, ".py": true}
+
 func isUbiquitousFileRef(p string) bool {
-	return ubiquitousFileRefs[p[strings.LastIndex(p, "/")+1:]]
+	base := p[strings.LastIndex(p, "/")+1:]
+	if ubiquitousFileRefs[base] {
+		return true
+	}
+	if i := strings.LastIndex(base, "."); i > 0 {
+		return sharedCommandExts[base[i:]] && sharedCommandStems[base[:i]]
+	}
+	return false
 }
 
 // scanOpenIssues scans up to the 3 most recent pages of open issues for an
@@ -2877,9 +3025,12 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 		Direction:   "desc",
 		ListOptions: gh.ListOptions{PerPage: 100},
 	}
+	// Under a scan scope (#25075) the pages come from the context's shared
+	// listing, so a batch of lookups over one repository lists it once.
+	scope := issueScanScopeFrom(ctx)
 	for page := 1; page <= scanOpenIssuesMaxPages; page++ {
 		opts.ListOptions.Page = page
-		issues, resp, err := c.client.Issues.ListByRepo(ctx, owner, repo, opts)
+		issues, more, err := c.listOpenIssuePage(ctx, owner, repo, opts, scope)
 		if err != nil {
 			return openIssueMatches{}, err
 		}
@@ -2923,7 +3074,7 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 				}
 			}
 		}
-		if resp == nil || resp.NextPage == 0 {
+		if !more {
 			break
 		}
 	}
@@ -3071,8 +3222,9 @@ const hiveFindingFoldedMarker = "<!-- hive-finding-folded -->"
 // once. Scanner re-files are reworded across sweeps, so the body-digest claim
 // cannot dedupe them; a marker already on the issue means the finding was
 // recorded and this re-file reuses the issue silently. A failed lookup
-// comments anyway — suppression only on positive evidence.
-func (c *Client) commentOnHumanFiledTwin(ctx context.Context, owner, repo string, twin *gh.Issue, comment string) error {
+// comments anyway — suppression only on positive evidence. posted reports
+// whether this call wrote the comment.
+func (c *Client) commentOnHumanFiledTwin(ctx context.Context, owner, repo string, twin *gh.Issue, comment string) (posted bool, err error) {
 	found, err := c.IssueCommentsContain(ctx, owner+"/"+repo, twin.GetNumber(), hiveFindingFoldedMarker)
 	if err != nil {
 		c.logger.Warn("CreateIssue: folded-comment lookup on human-filed issue failed, commenting anyway",
@@ -3080,16 +3232,16 @@ func (c *Client) commentOnHumanFiledTwin(ctx context.Context, owner, repo string
 	} else if found {
 		c.logger.Info("CreateIssue: human-filed issue already carries a folded finding, reusing without another comment",
 			slog.String("repo", repo), slog.Int("number", twin.GetNumber()))
-		return nil
+		return false, nil
 	}
 	item := c.WritebackItemForIssue(Issue{Number: twin.GetNumber(), Author: safeGetLogin(twin.GetUser()), Labels: issueLabelNames(twin.Labels), CreatedAt: twin.GetCreatedAt().Time})
 	if d := c.WritebackAllowed(owner+"/"+repo, item, writeback.KindGateComment, comment); !d.Allowed {
-		return fmt.Errorf("%w: %s", writeback.ErrSuppressed, d.Detail)
+		return false, fmt.Errorf("%w: %s", writeback.ErrSuppressed, d.Detail)
 	}
 	if err := c.CreateIssueComment(ctx, owner+"/"+repo, twin.GetNumber(), comment); err != nil { // writeback:gated
-		return fmt.Errorf("CreateIssue: commenting on human-filed issue #%d in %s/%s: %w", twin.GetNumber(), owner, repo, err)
+		return false, fmt.Errorf("CreateIssue: commenting on human-filed issue #%d in %s/%s: %w", twin.GetNumber(), owner, repo, err)
 	}
-	return nil
+	return true, nil
 }
 
 // subjectMatchFindingComment renders a finding folded into a human-filed issue

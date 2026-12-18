@@ -510,7 +510,7 @@ The `claude` backend, and the inference backends that launch through it, load ev
 
 Hive skips other schemes. For an HTTP server with `auth.type: env`, the entry gets `"headers": {"Authorization": "Bearer ${ENV_VAR}"}`. Hive exports the variable from its own environment into the agent's tmux session with `tmux set-environment`. The Claude CLI expands `${ENV_VAR}` when it connects. The token never appears in the launch command, the pane, or the logs. `auth.type: file` is not applied to MCP connections. A stdio server inherits the agent's environment, so it can read the exported variable itself.
 
-Other backends (copilot, codex, gemini, …) ignore `type: mcp` connections for now.
+The `bob` backend gets the same connections as a workspace `.bob/mcp.json` that Hive writes at launch, with secrets as `${env:VAR}` references and `tools` deny rules translated to Bob's own settings; see [restricting a Bob agent](bob-agent-restrictions.md). Other backends (copilot, codex, gemini, …) ignore `type: mcp` connections for now.
 
 ### Replicated agents
 
@@ -1308,6 +1308,42 @@ agents:
   `/api/config/governor/cadence-scope` routes read and set the hive-level
   scope at runtime; see the [API reference](api-reference.md).
 
+### Budget pace offload
+
+When the inference budget is on pace to run out before the window resets, the
+governor can hand a hive agent role to an eligible contributor and hand it back
+once the pace recovers ([#24945](https://github.com/hivecommons/hive/issues/24945)).
+
+```yaml
+governor:
+  budget:
+    pace_offload: recommend      # off | recommend | on; default recommend
+    pace_offload_policy:
+      upper_ratio: 1.2           # offload while actual / expected spend is above this
+      lower_ratio: 1.0           # hand back below this; must be below upper_ratio
+      max_roles: 2               # roles offloaded at once
+      min_step_minutes: 30       # minimum time between two automatic steps
+      never_offload: [ci-maintainer] # roles kept on the hive
+      stopped: false             # kill switch for automatic steps
+      min_elapsed_pct: 5         # no pace before this much of the window has passed
+      role_cooldown_steps: 4     # step cool-downs before a handed-back role goes again
+```
+
+The pace compares the spend so far with the spend expected at this point of the
+window (`governor.budget.total_tokens` over `period_days`): a ratio of 1 is on
+pace, 1.5 is spending half as fast again. Each tick the governor ranks hive
+agent roles by spend (the supervisor is never offered) and picks the connected
+contributor relays that could take one: online, with a model the hive accepts,
+in an approved tier (`trusted`, `merger` or `advisor`) and not already working
+that role. It logs the step it recommends whenever that changes.
+
+**Show-only for now.** In every mode, `on` included, the governor only shows
+the recommendation; it does not yet assign roles. Read it at
+`GET /api/governor/budget-pace` or with the admin MCP's `budget_pace_read`;
+`acting` is `false` and, under `on`, `note` says so. With no token budget
+(`total_tokens: 0`) there is no pace yet, because the subscription usage gauge
+does not report its window.
+
 ## Queue-effect classes, Drain mode and the auto-balancer
 
 Every agent belongs to one of three queue-effect classes ([#22459](https://github.com/hivecommons/hive/issues/22459)). The class is derived from the agent's role, so replicas (`scanner-2`) inherit it from their base name; an unclassified agent is `unknown`. Set `agents.<name>.queue_effect` to override it (see [Queue categories and mode policies](#queue-categories-and-mode-policies)).
@@ -1688,9 +1724,9 @@ project:
 
 ### Releasing a filed-for-help issue to its filer (`project.filed_for_help_release_after`)
 
-An agent that files an issue without `--claim` marks it `<!-- hive:filed-for-help <agent> -->`, and the hive then refuses that agent's own claim of it ([#17299](https://github.com/hivecommons/hive/issues/17299)): the issue is left for outside help. On a hive with no outside contributors nobody else takes it, so it waits for a maintainer to remove the marker by hand. `project.filed_for_help_release_after` lets the hive hand it back ([#23105](https://github.com/hivecommons/hive/issues/23105)):
+An agent that files an issue without `--claim` marks it `<!-- hive:filed-for-help <agent> -->`, and the hive then refuses that agent's own claim of it ([#17299](https://github.com/hivecommons/hive/issues/17299)): the issue is left for outside help. On a hive with no outside contributors nobody else takes it, so it waits for a maintainer to release it: **Let \<agent\> work on this** on its activity monitor row posts a note and removes the marker ([#24141](https://github.com/hivecommons/hive/issues/24141)), or the marker can be removed from the issue body by hand. `project.filed_for_help_release_after` lets the hive hand it back ([#23105](https://github.com/hivecommons/hive/issues/23105)):
 
-- empty (the default): today's behaviour; only a maintainer removing the marker lets the filer claim it.
+- empty (the default): today's behaviour; only a maintainer's release (the activity monitor action, or removing the marker) lets the filer claim it.
 - a Go duration such as `24h`: once the issue is that old, the filing agent's own claim is admitted. Another holder's live claim still refuses the filer through the claim ledger, so the filer only gets an issue nobody else is working. Until then the filer's refusal names the release time and tells the agent to wait rather than ask a maintainer to remove the marker.
 - `off`: the marker is not written, and a marker already on an issue binds nobody, so a self-filed issue is the filer's to claim at once.
 
@@ -1817,7 +1853,7 @@ Both polarities are enforced at **enumeration** — the point where GitHub issue
 
 ### Agent-filed direction proposals
 
-By default, an issue filed by the Hive app or another bot is held out of the actionable queue when it has an `agent/strategist` or `agent/outreach` label, or its title starts with `[strategist]` or `[outreach]`. Labels match exactly and title prefixes match from the start, both case-insensitively. Human-filed issues and agent-filed issues without these markers are unaffected. A proposal becomes eligible when it has `approved-direction`, a human assignee, or an acknowledged split parent, subject to the other admission rules. Filtered proposals show the reason **Agent proposal awaiting approved-direction**.
+By default, an issue filed by the Hive app or another bot is held out of the actionable queue when it has an `agent/strategist` or `agent/outreach` label, or its title starts with `[strategist]` or `[outreach]`. Labels match exactly and title prefixes match from the start, both case-insensitively. Human-filed issues and agent-filed issues without these markers are unaffected. A proposal becomes eligible when it has `approved-direction`, a human assignee, or an acknowledged split parent, subject to the other admission rules. Filtered proposals show the reason **Agent proposal awaiting approved-direction**. The filter applies only while the self-authorization hold is on for the repo: at ACMM L6, or where a per-repo override lifts the hold, the hive takes its own turn on proposals and they are admitted like any other issue, matching the *your turn* rule ([#25240](https://github.com/hivecommons/hive/issues/25240)).
 
 Set `project.issue_filter.agent_proposal` to replace the default markers; architect is opt-in:
 
@@ -1856,6 +1892,32 @@ github:
 - **Admission.** GitHub reports an `author_association` on every issue. A reporter in `trusted_associations` (or whose login is in `trusted_logins`) has their issues admitted by the ordinary rules. Anyone else's issue is not actionable until a maintainer adds one of `untrusted_require_labels`. On the first excluded enumeration, the core `github.Client.fetchIssues` poller posts one `<!-- hive:reporter-trust-wait ... -->` comment explaining the gate and applies `awaiting_label` (default `needs-triage`) so the wait is visible; later scans do not repeat the comment. This is a poller-side write, not an agent prompt, and is capped at 10 new notices per poll. Once a maintainer adds the required label, the same poll loop removes the awaiting label only if that marker records that Hive added it, then admits the issue. This runs after the hold/exempt checks and **before** `require_labels`, so the ordinary allow-list still applies to trusted reporters afterwards — "everyone needs an approval label" stays expressible exactly as before. Hive- and bot-filed issues are not judged here; the [#5117 self-authorization gate](labels-and-control-signals.md) owns those on the PR side. An unknown reporter (no login, or no association in the payload) is treated as untrusted.
 - **Merge.** A PR whose rationale (its closing or referencing links, or the request's declared issue list) traces to an untrusted reporter's issue without any `untrusted_require_labels` acceptance label receives `hold` at **every** ACMM level, including L6, together with a marked notice naming the issue reporter (not the PR author). Any one unaccepted untrusted citation holds. A configured acceptance label supplies maintainer sign-off, so accepted issues do not trigger a new reporter-trust PR hold. A human removes the label; Hive never auto-releases a reporter-trust hold — the level-hold release path recognises the notice and leaves the label, and holdguard re-holds on a new head SHA. `github.reporter_trust_hold` follows `reporter_trust.enabled` unless set explicitly; `project.repo_policies[].reporter_trust_hold` overrides per repo; `HIVE_REPORTER_TRUST_HOLD` locks it from the environment, exactly like the #5117 knobs.
 - **Where you see it.** Both halves are edited in the dashboard: **Settings → Labels → Reporter trust** (the switch, the association checkboxes, extra logins, triage labels) and **Settings → Repos** (the hold, with the same all-repos default / per-repo override / inherit rows as #5117). An active gate is stated in the read-only note under **Projects**, and each repo card counts issues **needs triage** separately from generic filter refusals. The issue itself carries `needs-triage` while waiting when Hive had to add it. The Overview card shows such an issue in **Admit**, except a design proposal (`stage/018-open-for-discussion`), which is **Decide**, and one whose newest comment by a person is a maintainer's (younger than the dashboard's stale period), which waits on someone else; this is display only and never admits the issue. Holds carry the reason in the PR notice and in the `agent_pr_created` audit entry (`reporter_trust_held`, `reporter_login`, `reporter_association`).
+
+#### Clanker-requested PRs: outside PRs that skip the relay
+
+The same `reporter_trust` block carries the opt-in clanker-requested policy, which acts on PRs from authors the hive has not approved and that did not come through the contributor relay. The full behaviour, the report-first rollout and the backlog close are in [Steering outside PRs to the relay](contributor-relay.md#steering-outside-prs-to-the-relay-clanker_requested); this is the key reference.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `project.issue_filter.reporter_trust.clanker_requested` | `false` | Hive-wide switch. Off: repositories that inherit do nothing. |
+| `…reporter_trust.clanker_requested_label` | `clanker-requested` | The policy's label; joins the hold labels while any repository has the policy active. Must not be blank. |
+| `…reporter_trust.clanker_requested_addendum` | `""` | Text appended to the issue comment and both PR notices; max 1000 bytes. |
+| `…reporter_trust.clanker_requested_action` | `park` | Hive-wide action: `park`, `close` or `report`. There is no hive-wide `off`. |
+| `…reporter_trust.clanker_requested_approved_tiers` | `[trusted, merger, advisor]` when omitted | Contributor tiers that approve a verified, non-revoked author. `[]` means no tier approves. |
+| `…reporter_trust.clanker_requested_approved_users` | none | Approved accounts as `{id, login}`; matched on `id`, so a rename keeps the approval. |
+| `…reporter_trust.clanker_requested_close_message` | built-in wording | Close notice; `{linked_issues}` and `{relay_setup_url}` placeholders; max 4000 bytes. |
+| `…reporter_trust.clanker_requested_park_message` | built-in wording | Park notice; same placeholders and limit. |
+| `project.repo_policies[].clanker_requested_action` | inherit | `off`, `park`, `close` or `report` for this repository; runs even while the hive-wide switch is off. |
+| `project.repo_policies[].clanker_requested_approved_tiers` | inherit | Replaces the hive-wide tier set here; `[]` means no tier approves in this repository. |
+| `project.repo_policies[].clanker_requested_approved_users` | none | Adds accounts for this repository; never removes a hive-wide one. |
+| `project.repo_policies[].clanker_requested_close_message` | inherit | Close notice override for this repository. |
+| `project.repo_policies[].clanker_requested_park_message` | inherit | Park notice override for this repository. |
+
+- **Actions.** `park` labels, holds and posts one park notice. `close` posts one close notice and closes the PR, at most 60 automatic closes per repository per hour (beyond that the PR is parked). `report` changes nothing on GitHub and writes a `clanker_requested_would_close` audit entry. Only PRs opened after a repository enters `close` or `report` are closed or reported; older ones are parked in `close` and ignored in `report`.
+- **Approval.** Any one source approves: a trusted association or trusted login (as for issues), an approved tier with a verified login, or an approved account. These sources do not change issue admission or the reporter-trust merge hold.
+- **Always exempt.** The hive's App and identities, GitHub bot accounts, and PRs that came through the relay. No repository setting removes these or association approval.
+- **Validation.** Unknown actions and tiers, over-long notices and malformed or duplicate account entries are refused at load and on save.
+- **Hub-managed hives.** Upgrade the hub first. The hub's configuration sync replaces the whole issue filter, and an older hub drops these fields on its next re-save.
 
 ### Notification mode: how much of the hive's bookkeeping becomes email
 

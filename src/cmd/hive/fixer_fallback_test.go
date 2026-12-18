@@ -90,6 +90,41 @@ func fallbackTestFleet() (*config.Config, *fixerFallbackRuntime) {
 	return cfg, mgr
 }
 
+func TestReEngagementSkipsMissingRuntimeOwnerWithoutOptionalFallbacks(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		statuses  map[string]*crux.Process
+		wantKicks int
+	}{
+		{
+			name: "default fixer still present",
+			// In default routing, a busy but present fixer still gets asked.
+			statuses:  map[string]*crux.Process{"scanner": {KicksUndeliverable: 3}},
+			wantKicks: 1,
+		},
+		{name: "no fixer present"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := escalationTestConfig()
+			mgr := &fixerFallbackRuntime{statuses: tc.statuses}
+			store, _ := newTestEscalationStore(t)
+			o := escalation.Observation{Repo: "acme/widgets", Number: 7, Agent: "scanner-2"}
+			kicker := &fakeKicker{}
+
+			delivered := deliverReEngagement(cfg, store, o, "abc", kicker, agentAvailability(cfg, mgr), discardLogger())
+			if delivered != (tc.wantKicks > 0) || len(kicker.kicks) != tc.wantKicks {
+				t.Fatalf("delivered = %v, kicks = %+v; want %d kicks", delivered, kicker.kicks, tc.wantKicks)
+			}
+			if delivered && kicker.kicks[0].agent != "scanner" {
+				t.Errorf("kick went to %q, want scanner", kicker.kicks[0].agent)
+			}
+			if got := store.ReEngagements(o.Repo, o.Number); got != tc.wantKicks {
+				t.Errorf("charged %d attempts, want %d", got, tc.wantKicks)
+			}
+		})
+	}
+}
+
 func TestReEngagementFallsBackAndReturnsToRecoveredPrimary(t *testing.T) {
 	store, clock := newTestEscalationStore(t)
 	cfg, mgr := fallbackTestFleet()

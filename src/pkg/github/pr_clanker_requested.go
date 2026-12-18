@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // The clanker-requested policy (hivecommons/hive#10766) is the human-authored
@@ -21,8 +23,16 @@ import (
 // ClankerRequestedNoticeMarker marks the one-shot notice on a parked PR.
 const ClankerRequestedNoticeMarker = "<!-- hive:clanker-requested -->"
 
-// clankerRelayDocURL is the contributor-relay quick start the notices link to.
-const clankerRelayDocURL = "https://github.com/hivecommons/hive/blob/v5/src/docs/contributor-relay.md#basic-setup"
+// ClankerRequestedCloseNoticeMarker marks the one-shot notice on a closed PR.
+// It is deliberately not a prefix of the park marker (nor the other way
+// round) so each notice kind is recognisable on its own.
+const ClankerRequestedCloseNoticeMarker = "<!-- hive:clanker-requested:close -->"
+
+// clankerRelayDocURL is the contributor-relay quick start the notices link
+// to. It is pinned to this release line's documentation branch: the plan's
+// release-line lookup found no build-time branch source, so the constant
+// moves with the release the code ships in (v6).
+const clankerRelayDocURL = "https://github.com/hivecommons/hive/blob/v6/src/docs/contributor-relay.md#basic-setup"
 
 // clankerRequestedPointer is the shared "what ClankeR is" paragraph used by
 // the issue-side wait comment and the PR-side notice.
@@ -92,6 +102,38 @@ func (c *Client) isParkTextContributor(login string) bool {
 	return fn(login)
 }
 
+// SetRelayPR installs the durable relay-provenance predicate for the
+// clanker-requested policy: true when this PR came through the contributor
+// relay, either because a live contributor claim covers its author or because
+// the relay ledger recorded the PR itself. The ledger half survives the relay
+// task's lease, so a relay PR is never parked (or closed) after its task ends
+// (hivecommons/hive#23935). nil knows no relay PRs; the live-claim predicate
+// installed through SetRelayContributor keeps working on its own.
+func (c *Client) SetRelayPR(fn func(repo string, number int, login string) bool) {
+	if c == nil {
+		return
+	}
+	c.reporterTrustMu.Lock()
+	defer c.reporterTrustMu.Unlock()
+	c.relayPR = fn
+}
+
+func (c *Client) isRelayPR(repo string, number int, login string) bool {
+	if c == nil {
+		return false
+	}
+	c.reporterTrustMu.RLock()
+	fn := c.relayPR
+	c.reporterTrustMu.RUnlock()
+	if fn != nil && fn(repo, number, login) {
+		return true
+	}
+	// The live-claim predicate alone still answers when no combined
+	// predicate was installed, so a client wired the pre-#23935 way keeps
+	// its behaviour.
+	return c.isRelayContributor(login)
+}
+
 func clankerRequestedAddendum(cc ReporterTrustClankerConfig) string {
 	if addendum := strings.TrimSpace(cc.ReporterTrustClankerRequestedAddendum()); addendum != "" {
 		return "\n\n" + addendum
@@ -99,12 +141,14 @@ func clankerRequestedAddendum(cc ReporterTrustClankerConfig) string {
 	return ""
 }
 
-// clankerRequestedNotice is the one-shot comment on a parked PR.
+// clankerRequestedNotice is the one-shot comment on a parked PR, rendered
+// from the legacy hive-wide settings.
 func clankerRequestedNotice(label string, cc ReporterTrustClankerConfig) string {
-	return ClankerRequestedNoticeMarker + "\n" +
-		"Thanks for the PR. This hive only works changes from outside the project when they come through its contributor relay, " +
-		"so this PR is parked with the `" + label + "` label until it is resubmitted through the relay or a maintainer removes the label.\n\n" +
-		clankerRequestedPointer + clankerRequestedAddendum(cc)
+	return clankerParkNotice(config.ClankerPolicy{Label: label, Addendum: clankerRequestedAddendumTrimmed(cc)}, nil)
+}
+
+func clankerRequestedAddendumTrimmed(cc ReporterTrustClankerConfig) string {
+	return strings.TrimSpace(cc.ReporterTrustClankerRequestedAddendum())
 }
 
 // IsClankerRequestedNotice reports whether a PR comment is the parking notice.
@@ -150,78 +194,6 @@ func (c *Client) clankerRequestedLabelRemovedByHuman(ctx context.Context, owner,
 		}
 		opts.Page = resp.NextPage
 	}
-}
-
-// parkClankerRequestedPR applies the clanker-requested label and its one-shot
-// notice to an untrusted author's direct PR, and returns the PR's labels as
-// they now stand. Every failure leaves the PR unparked: a park nobody can
-// explain is worse than one a later poll applies.
-func (c *Client) parkClankerRequestedPR(ctx context.Context, repo string, pr *gh.PullRequest, labels []string, budget *reporterTrustWaitBudget) []string {
-	if c == nil || c.client == nil || pr == nil {
-		return labels
-	}
-	cc, ok := reporterTrustClankerConfig(c.getIssueFilter())
-	if !ok {
-		return labels
-	}
-	label := strings.TrimSpace(cc.ReporterTrustClankerRequestedLabel())
-	if label == "" || hasExactLabel(labels, label) {
-		return labels
-	}
-	// App-authored (hive-open-pr), bot and hive-identity PRs are not a
-	// stranger's direct PR.
-	if !c.isHumanAuthor(pr.GetUser()) {
-		return labels
-	}
-	login := strings.TrimSpace(pr.GetUser().GetLogin())
-	if cc.ReporterTrustTrusts(login, strings.TrimSpace(pr.GetAuthorAssociation())) || c.isRelayContributor(login) {
-		return labels
-	}
-
-	number := pr.GetNumber()
-	owner, repoName := c.splitRepo(repo)
-	comments, err := c.listIssueComments(ctx, owner, repoName, number)
-	if err != nil {
-		c.warnClankerRequested("comment scan failed", repo, number, err)
-		return labels
-	}
-	if hasClankerRequestedNotice(comments, c.appBotLogin) {
-		// Already parked once and the label is gone: released.
-		return labels
-	}
-	released, err := c.clankerRequestedLabelRemovedByHuman(ctx, owner, repoName, number, label)
-	if err != nil {
-		c.warnClankerRequested("label history scan failed", repo, number, err)
-		return labels
-	}
-	if released {
-		return labels
-	}
-	if !budget.reserve() {
-		if c.logger != nil {
-			c.logger.Info("clanker-requested notice budget exhausted", slog.String("repo", repo), slog.Int("number", number))
-		}
-		return labels
-	}
-
-	if err := c.EnsureIssueLabel(ctx, repo, label, "ededed", "Parked until resubmitted through the ClankeR contributor relay"); err != nil {
-		c.warnClankerRequested("label ensure failed", repo, number, err)
-		return labels
-	}
-	if err := c.AddLabels(ctx, repo, number, []string{label}); err != nil {
-		c.warnClankerRequested("label add failed", repo, number, err)
-		return labels
-	}
-	if err := c.CreateIssueComment(ctx, repo, number, clankerRequestedNotice(label, cc)); err != nil {
-		c.warnClankerRequested("comment post failed", repo, number, err)
-		if removeErr := c.RemoveLabel(ctx, repo, number, label); removeErr != nil {
-			c.warnClankerRequested("label cleanup failed", repo, number, removeErr)
-		}
-		return labels
-	}
-	c.recordWriteAudit(AuditActionHiveLabelApplied, hiveWriteMeta(),
-		WriteTarget{Repo: c.reporterTrustAuditRepo(repo), Number: number}, "label", label, "reason", "clanker_requested")
-	return append(labels, label)
 }
 
 func (c *Client) warnClankerRequested(msg, repo string, number int, err error) {

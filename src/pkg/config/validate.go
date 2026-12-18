@@ -45,6 +45,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := ValidateWritingGuide(c.Project.WritingGuide); err != nil {
 		return err
 	}
+	if err := ValidateHiveDescription(c.Project.Description); err != nil {
+		return err
+	}
 	if err := validateWorkflowBindings(c.Project.WorkflowBindings); err != nil {
 		return err
 	}
@@ -73,6 +76,15 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		if err := ValidateRepoIgnorePaths(fmt.Sprintf("project.repo_policies: repo %q", rp.Repo), rp.IgnorePaths); err != nil {
 			return err
 		}
+		if err := ValidateRepoPolicyClanker(rp); err != nil {
+			return err
+		}
+	}
+	// The reporter-trust block is validated at load as well as on the
+	// dashboard save, so a typo in hive.yaml cannot silently widen or narrow
+	// a trust set the running hive then acts on (#23935).
+	if err := ValidateReporterTrust(c.Project.IssueFilter.ReporterTrust); err != nil {
+		return err
 	}
 	if err := ValidateMergeFrontTimeout("project", c.Project.MergeFrontTimeout); err != nil {
 		return err
@@ -90,6 +102,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		return err
 	}
 	if err := c.Network.TunnelEgress.Validate(); err != nil {
+		return err
+	}
+	if err := c.Rossoctl.Validate(); err != nil {
 		return err
 	}
 	if _, err := c.Ioscan.Policy(); err != nil {
@@ -283,6 +298,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.validateRepoForges(); err != nil {
 		return err
 	}
+	if err := c.validateForgeTokenTransport(); err != nil {
+		return err
+	}
 	if err := c.validateRepoOpenPRs(); err != nil {
 		return err
 	}
@@ -336,6 +354,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 		return err
 	}
 	if err := c.AutoMerge.ContributorLane.Validate(); err != nil {
+		return err
+	}
+	if err := c.AutoMerge.CIAwareness.Validate(); err != nil {
 		return err
 	}
 	if err := c.AutoMerge.ContributorTier.Validate(); err != nil {
@@ -463,12 +484,6 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if c.Governor.MergeGateSelfSatisfyMaxPerPass < 0 {
 		return fmt.Errorf("governor.merge_gate_self_satisfy_max_per_pass must be at least 0")
 	}
-	if c.Governor.MergeGateSelfSatisfySoak != nil && *c.Governor.MergeGateSelfSatisfySoak < 0 {
-		return fmt.Errorf("governor.merge_gate_self_satisfy_soak must be at least 0")
-	}
-	if c.Governor.MergeGateSelfSatisfyMaxPerPass < 0 {
-		return fmt.Errorf("governor.merge_gate_self_satisfy_max_per_pass must be at least 0")
-	}
 	if c.Governor.ConserveIntervalMultiplier < 0 {
 		return fmt.Errorf("governor.conserve_interval_multiplier must be at least 1")
 	}
@@ -477,6 +492,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	}
 	if c.Governor.Budget.USD < 0 {
 		return fmt.Errorf("governor.budget.usd must be non-negative")
+	}
+	if err := c.Governor.Budget.PaceOffloadPolicy.Validate(); err != nil {
+		return err
 	}
 	for backend, coin := range c.Governor.Budget.Coins {
 		name := strings.TrimSpace(backend)
@@ -688,6 +706,16 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	// Contributor-first lanes: the role must be one contributors may act as,
 	// or the flag can never do anything (contributor_first.go).
 	if err := c.validateContributorFirst(); err != nil {
+		return err
+	}
+	// Clanker-run hive agents: both dimensions ship empty, so a grant that
+	// names an unpermitted role could never take effect (clanker_agents.go).
+	if err := c.validateClankerAgents(); err != nil {
+		return err
+	}
+	// External review verdict grants. Checked last so the api-reference
+	// citations above keep their line numbers.
+	if err := c.Review.ExternalVerdicts.Validate(); err != nil {
 		return err
 	}
 	return nil

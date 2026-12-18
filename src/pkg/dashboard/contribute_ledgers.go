@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -154,36 +155,16 @@ func (h *ContributeWSHub) loadNoPRStreaks() {
 }
 
 func (h *ContributeWSHub) saveNoPRStreaks() {
-	if h != nil && !h.persistTaskLedgers {
-		return
-	}
-	h.completedMu.Lock()
-	saved := make(map[string]noPRStreakRecord, len(h.noPRStreaks))
-	for k, rec := range h.noPRStreaks {
-		if time.Since(rec.LastAt) >= noPRStreakResetAfter {
-			continue
+	saveContributorLedger(h, &h.noPRStreaksSaveMu, h.noPRStreaksPath, func() map[string]noPRStreakRecord {
+		saved := make(map[string]noPRStreakRecord, len(h.noPRStreaks))
+		for k, rec := range h.noPRStreaks {
+			if time.Since(rec.LastAt) >= noPRStreakResetAfter {
+				continue
+			}
+			saved[k] = rec
 		}
-		saved[k] = rec
-	}
-	h.completedMu.Unlock()
-	data, err := json.Marshal(saved)
-	if err != nil {
-		h.logger.Warn("[contribute-ws] no-PR streaks marshal failed", "error", err)
-		return
-	}
-	path := h.noPRStreaksPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		h.logger.Warn("[contribute-ws] no-PR streaks directory creation failed", "error", err)
-		return
-	}
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
-		h.logger.Warn("[contribute-ws] no-PR streaks write failed", "error", err)
-		return
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		h.logger.Warn("[contribute-ws] no-PR streaks rename failed", "error", err)
-	}
+		return saved
+	})
 }
 
 func (h *ContributeWSHub) noPRStreaksPath() string {
@@ -347,36 +328,16 @@ func (h *ContributeWSHub) loadNoWorkVerdicts() {
 }
 
 func (h *ContributeWSHub) saveNoWorkVerdicts() {
-	if h != nil && !h.persistTaskLedgers {
-		return
-	}
-	h.completedMu.Lock()
-	saved := make(map[string]noWorkVerdictRecord, len(h.noWorkVerdicts))
-	for k, rec := range h.noWorkVerdicts {
-		if time.Since(rec.RecordedAt) >= rec.suppressWindow() {
-			continue
+	saveContributorLedger(h, &h.noWorkVerdictsSaveMu, h.noWorkVerdictsPath, func() map[string]noWorkVerdictRecord {
+		saved := make(map[string]noWorkVerdictRecord, len(h.noWorkVerdicts))
+		for k, rec := range h.noWorkVerdicts {
+			if time.Since(rec.RecordedAt) >= rec.suppressWindow() {
+				continue
+			}
+			saved[k] = rec
 		}
-		saved[k] = rec
-	}
-	h.completedMu.Unlock()
-	data, err := json.Marshal(saved)
-	if err != nil {
-		h.logger.Warn("[contribute-ws] no-work verdicts marshal failed", "error", err)
-		return
-	}
-	path := h.noWorkVerdictsPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		h.logger.Warn("[contribute-ws] no-work verdicts directory creation failed", "error", err)
-		return
-	}
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
-		h.logger.Warn("[contribute-ws] no-work verdicts write failed", "error", err)
-		return
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		h.logger.Warn("[contribute-ws] no-work verdicts rename failed", "error", err)
-	}
+		return saved
+	})
 }
 
 // normalizeCompletionVerdict maps the client-reported verdict plus the
@@ -604,6 +565,15 @@ func issueUpdatedAtFromMap(issue map[string]any) time.Time {
 	return t
 }
 
+// issueEndUserFromMap reads the enumerated issue's end_user flag: the
+// author is a person the hive classifies as an end user (the customers
+// `end-user` tag, stamped by the enumeration). Absent or non-bool reads
+// false, so an older snapshot offers the issue as ordinary work.
+func issueEndUserFromMap(issue map[string]any) bool {
+	endUser, _ := issue["end_user"].(bool)
+	return endUser
+}
+
 // issueAuthorTrustedFromMap reads the enumerated issue's author_trusted
 // (github.Issue.AuthorTrusted). Absent or malformed reads as false: an
 // unknown author is not trusted, so the reporter-trust awaiting label keeps
@@ -670,37 +640,13 @@ func (h *ContributeWSHub) loadFailedTasks() {
 }
 
 func (h *ContributeWSHub) saveFailedTasks() {
-	if h != nil && !h.persistTaskLedgers {
-		return
-	}
-	h.completedMu.Lock()
-	saved := make(map[string]failedTaskRecord, len(h.failedTasks))
-	for k, t := range h.failedTasks {
-		rec := failedTaskRecord{FailedAt: t}
-		if h.consecutiveFailures != nil {
-			rec.ConsecutiveFailures = h.consecutiveFailures[k]
+	saveContributorLedger(h, &h.failedTasksSaveMu, h.failedTasksPath, func() map[string]failedTaskRecord {
+		saved := make(map[string]failedTaskRecord, len(h.failedTasks))
+		for k, t := range h.failedTasks {
+			saved[k] = failedTaskRecord{FailedAt: t, ConsecutiveFailures: h.consecutiveFailures[k]}
 		}
-		saved[k] = rec
-	}
-	h.completedMu.Unlock()
-	data, err := json.Marshal(saved)
-	if err != nil {
-		h.logger.Warn("[contribute-ws] failed tasks marshal failed", "error", err)
-		return
-	}
-	path := h.failedTasksPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		h.logger.Warn("[contribute-ws] failed tasks directory creation failed", "error", err)
-		return
-	}
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
-		h.logger.Warn("[contribute-ws] failed tasks write failed", "error", err)
-		return
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		h.logger.Warn("[contribute-ws] failed tasks rename failed", "error", err)
-	}
+		return saved
+	})
 }
 
 func (h *ContributeWSHub) failedTasksPath() string {
@@ -762,41 +708,50 @@ func (h *ContributeWSHub) loadCompletedTasks() {
 }
 
 func (h *ContributeWSHub) saveCompletedTasks() {
-	if h != nil && !h.persistTaskLedgers {
+	saveContributorLedger(h, &h.completedTasksSaveMu, h.completedTasksPath, func() map[string]completedTaskRecord {
+		saved := make(map[string]completedTaskRecord, len(h.completedTasks))
+		for k, t := range h.completedTasks {
+			saved[k] = completedTaskRecord{
+				CompletedAt:   t,
+				CooldownHours: h.completedTaskCooldown[k].Hours(),
+				PRURL:         h.completedTaskPRURL[k],
+			}
+		}
+		return saved
+	})
+}
+
+// saveContributorLedger takes the file's save lock before taking a snapshot
+// under completedMu. It keeps the save lock through publication so an older
+// snapshot cannot replace a newer one, without holding completedMu during I/O.
+func saveContributorLedger[T any](h *ContributeWSHub, saveMu *sync.Mutex, pathFor func() string, snapshot func() T) {
+	if !h.persistTaskLedgers || h.draining.Load() {
+		return
+	}
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	// The replacement hub can already be serving on the shared PVC. Don't
+	// publish a queued save from this hub after the shutdown drain starts.
+	if h.draining.Load() {
 		return
 	}
 	h.completedMu.Lock()
-	saved := make(map[string]completedTaskRecord, len(h.completedTasks))
-	for k, t := range h.completedTasks {
-		rec := completedTaskRecord{CompletedAt: t}
-		if h.completedTaskCooldown != nil {
-			if d, ok := h.completedTaskCooldown[k]; ok {
-				rec.CooldownHours = d.Hours()
-			}
-		}
-		if h.completedTaskPRURL != nil {
-			rec.PRURL = h.completedTaskPRURL[k]
-		}
-		saved[k] = rec
-	}
+	saved := snapshot()
 	h.completedMu.Unlock()
+
 	data, err := json.Marshal(saved)
 	if err != nil {
-		h.logger.Warn("[contribute-ws] completed tasks marshal failed", "error", err)
+		h.logger.Warn("[contribute-ws] contributor ledger marshal failed", "path", pathFor(), "error", err)
 		return
 	}
-	path := h.completedTasksPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		h.logger.Warn("[contribute-ws] completed tasks directory creation failed", "error", err)
+	// An atomic write already in progress may finish; the urgent socket
+	// drain must not wait on disk I/O.
+	if h.draining.Load() {
 		return
 	}
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
-		h.logger.Warn("[contribute-ws] completed tasks write failed", "error", err)
-		return
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		h.logger.Warn("[contribute-ws] completed tasks rename failed", "error", err)
+	path := pathFor()
+	if err := writeFileAtomicUnique(path, data); err != nil {
+		h.logger.Warn("[contribute-ws] contributor ledger save failed", "path", path, "error", err)
 	}
 }
 

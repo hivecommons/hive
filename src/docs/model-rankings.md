@@ -17,11 +17,17 @@ effective models) and by MCP `pr_models_read` with `view=summary`, all from
 one server-side builder, so the three show the same verdicts, reasons and
 numbers for a window.
 
-Each row is one model in one setup (solo, prewalk, advisor, prewalk +
-advisor, roles not reported for runs whose relay does not report
-prewalk/advisor, or legacy / unknown for records without configuration
-metadata; neither is ever counted as solo),
-the same split as the detailed table's configurations. The verdict depends
+Each row is one canonical model (#24297), whatever harness, effort or setup
+produced its PRs: the same grain as the detailed table's model buckets
+(`model_rollup: "model_only"`). Each PR is counted once, under the model it
+recorded, and each run once, under the model that ran it. The row's
+`breakdown` lists every run configuration behind it (harness, effort label
+and setup: solo, prewalk, advisor, prewalk + advisor, roles not reported, or
+legacy / unknown) with its PRs and merge rate, unranked and without a
+verdict of its own, so a broken setup stays visible without splitting the
+ranking. Models that name no concrete model (`unknown`,
+`model-source-unknown`, `router-alias-unresolved`, `none`) are one
+**model not recorded** line, always Not enough data. The verdict depends
 on the window only: the summary ignores `sort`, `failures`, `rank_by`,
 `half_life` and the sample overrides, and uses the hive's saved minimum
 sample and model-attributable failures.
@@ -30,14 +36,33 @@ The rule:
 
 - **Baseline.** The hive's pooled effectiveness over every attributed row in
   the window: first-pass merges / merged PRs x (1 - task failures /
-  model-attributable runs) x (1 - nothing-to-ship runs / those runs). It is
-  served as `baseline`. A row with no recorded runs (hive-agent PRs) is
-  compared with `baseline_first_pass`, the first-pass factor alone, because
-  its own score has no run factors.
+  model-attributable runs) x (1 - nothing-to-ship runs / those runs) x
+  (1 - rework runs that pushed nothing / rework runs whose push is known,
+  #24302). It is served as `baseline`. A row with no recorded runs
+  (hive-agent PRs) is compared with `baseline_first_pass`, the first-pass
+  factor alone, because its own score has no run factors.
+- **Per-repo baseline and one contributor (#24043).** Each row is compared
+  with the pool of the repos it worked in, weighted by its own share of PRs
+  in each (`baseline_scope: "repo"`, the row's `baseline_interval`). A row
+  resting on one contributor, or mostly on one, says so in its reason and is
+  never Good. `contributor_comparison` puts each contributor's models side
+  by side. The full rule is in the repository's `docs/model-rankings.md`.
 - **Confidence.** The row's interval puts every rate at its 95% Wilson
   bound. The low end is the pessimistic score used for ranking (lower bound
-  of first pass, upper bounds of the failure and nothing-to-ship rates); the
-  high end swaps every bound. It is served as `score_interval`.
+  of first pass, upper bounds of the failure, nothing-to-ship and rework
+  no-push rates); the high end swaps every bound. It is served as
+  `score_interval`.
+- **Small run samples (#24701).** A run factor enters a score only once it
+  rests on at least 10 runs: the failure and nothing-to-ship factors on 10
+  model-attributable runs, the rework factor on 10 rework runs whose push is
+  known. Below that the factor is left out of the row and of the baseline it
+  is compared with, so one rework run that pushed nothing cannot zero the
+  baseline. The pooled counts behind the baseline are served as
+  `baseline_counts` (`merged`, `first_pass`, `closed`, `runs`, `failed`,
+  `empty`, `rework_known`, `rework_no_push`, `min_rate_denominator`). When a
+  baseline's low bound is still 0 it is unavailable (`baseline_unavailable`
+  for the hive-wide one): no row is Good against it, and the row's reason
+  says so.
 - **Good:** the whole interval is above the baseline. **Poor:** the whole
   interval is below it. **Mixed:** the interval includes the baseline (an
   end exactly on the baseline is Mixed).
@@ -48,22 +73,56 @@ The rule:
 
 Rows are grouped Good, Mixed, Poor, Not enough data, and within a group by
 the low end of the interval. Each row carries a one-line `reason` in plain
-words (merge rate, first-pass rate, a run problem when at least a quarter of
-runs failed or shipped nothing, and the typical time to merge) and at most
-five numbers: merged PRs, merge rate (merged over merged + closed unmerged),
-first-pass rate, median time to merge and cost per merged PR. `columns`
+words (merge rate, first-pass rate, the split of its runs when at least a
+quarter of runs failed or gave up or a rework run pushed nothing (see
+below), and the typical time to merge) and at most five numbers: merged
+PRs, merge rate (merged over merged + closed unmerged), first-pass rate,
+median time to merge and cost per merged PR. `columns`
 lists only the numbers some row has data for in the window; the dashboard
 hides the rest instead of showing a dash on every row.
+
+## Runs that opened no PR, and rework runs (#24302)
+
+A completed run with no verified pull request is classified by its verdict.
+A run that gave up (`idle`, no verdict, or a PR that did not verify) counts
+against the model, in `nothing_to_ship_runs`. A run that found nothing to do,
+asked a person, was blocked or flagged a wrong base is reported on its own
+count (`no_work_needed_runs`, `needs_decision_runs`, `blocked_runs`,
+`wrong_base_runs`) and not charged. Rework (fix-pr) runs are counted
+too (`rework_runs`, `rework_pushed_runs`, `rework_no_push_runs`), and one that
+pushed nothing is charged by its own factor. The full rule, including how a
+push is recorded, is in the repository's `docs/model-rankings.md`.
+
+## Model spellings: one model, one row
+
+A model's evidence is counted under one canonical id. On top of case and
+provider prefixes, the folds also drop a trailing full stop (`gpt-6.2-sol.`
+is `gpt-6.2-sol`) and a trailing quantization or file-format suffix, so
+`ornith-1.5-35b-a3b-gguf-q6-k`, `ornith-1.5-35b-a3b-gguf` and a hand-truncated
+`ornith-1.5-35b-a3b-g6-k` are one model for ranking. A spelling that instead
+dropped a parameter-count segment of the id itself (`ornith-1.5-35b`, missing
+`a3b`) is not folded — the segment may be architecture — but when a stronger
+row already carries the fuller name, the weaker row shows
+`probable_duplicate_of` naming it and is not ranked or judged separately; its
+counts stay its own, so nothing is merged on a guess. Only parameter counts
+(`35b`, `1.5b`, `a3b`) count as a dropped segment: `gpt-6.2-sol` and
+`gpt-6.2-sol-pro` are different models and are ranked separately.
 
 ## The score
 
 A model row's score is the Wilson 95% lower bound of its first-pass merge
 rate (merged without a review-requested fix round), multiplied by one minus
 the upper Wilson bound of its failure rate and one minus the upper bound of
-its nothing-to-ship rate (completed runs that opened no pull request). Wilson
-bounds are pessimistic on purpose: a perfect record over a handful of PRs or
-runs scores below a near-perfect record over many, and the bounds use the
-same 95% confidence level everywhere.
+its nothing-to-ship rate (completed runs that gave up or named the wrong
+branch: no pull request and no conclusion, see below), and by one minus the
+lower bound of its rework no-push rate (fix-pr runs that pushed nothing, over
+fix-pr runs whose push the hub confirmed against GitHub). The rework factor
+applies only from 10 rework runs with a known push; below that it is left
+out, and from there it charges the lower bound because a rework run that
+pushed nothing is not always a miss. Wilson bounds are pessimistic on
+purpose: a perfect record over a handful of PRs or runs scores below a
+near-perfect record over many, and the bounds use the same 95% confidence
+level everywhere.
 
 Failure attribution changes which failures enter the failure factor. In the
 default `model` mode only task failures the model earned are charged;

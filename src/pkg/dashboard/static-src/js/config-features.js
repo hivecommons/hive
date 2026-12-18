@@ -200,6 +200,55 @@
       return null;
     }
 
+    // ── Spektacular hub executor backend/model/effort pickers ──
+    // Catalog dropdowns like the agents' pickers, with the reasoning-effort
+    // dropdown beside the model (hivecommons/hive#23861). Changing the
+    // backend rebuilds the model options in place and clears model/effort;
+    // changing the model clears an effort it does not offer. The effort
+    // field is patched in place so the rest of the dirty form is untouched.
+    function spekHubBackendOptions(current) {
+      const list = (typeof backendOptionList === 'function' ? backendOptionList() : []).slice();
+      if (current && list.indexOf(current) < 0) list.unshift(current);
+      return list.map(b => `<option value="${esc(b)}"${b === current ? ' selected' : ''}>${esc(typeof backendLabel === 'function' ? backendLabel(b) : b)}</option>`).join('');
+    }
+    function spekHubModelOptions(backend, current) {
+      const models = typeof modelsForBackend === 'function' ? modelsForBackend(backend) : [];
+      let opts = `<option value=""${current ? '' : ' selected'}>backend default</option>`;
+      let found = false;
+      opts += (models || []).map(m => { const sel = m.value === current; if (sel) found = true; return `<option value="${esc(m.value)}"${sel ? ' selected' : ''}>${esc(m.label || m.value)}</option>`; }).join('');
+      if (current && !found) opts += `<option value="${esc(current)}" selected>${esc(current + ' (current)')}</option>`;
+      return opts;
+    }
+    function spekHubEffortFieldHtml(f) {
+      if (typeof spekEffortOptionsHtml !== 'function') return '';
+      const backend = f.spektacularHubExecutorBackend || 'copilot';
+      const opts = spekEffortOptionsHtml(backend, f.spektacularHubExecutorModel || '', f.spektacularHubExecutorReasoningEffort || '');
+      if (!opts) return '';
+      return `<label for="ext-spektacular-hub-effort">Reasoning effort ${yamlHint('runs.spektacular.hub_executor.reasoning_effort')}</label><select id="ext-spektacular-hub-effort" data-ux-tier="beginner" data-change-action="spekHubInput" data-arg0="reasoning_effort" data-arg-types="s,v">${opts}</select>`;
+    }
+    function spekHubInput(key, value) {
+      const fields = { backend: 'spektacularHubExecutorBackend', model: 'spektacularHubExecutorModel', reasoning_effort: 'spektacularHubExecutorReasoningEffort' };
+      if (!fields[key]) return;
+      markDirty('features', fields[key], value || '');
+      const state = typeof _configState !== 'undefined' ? _configState : {};
+      const f = Object.assign({}, (state.data || {}).features || {}, (state.dirty || {}).features || {});
+      if (key === 'backend') {
+        markDirty('features', fields.model, '');
+        markDirty('features', fields.reasoning_effort, '');
+        f.spektacularHubExecutorModel = ''; f.spektacularHubExecutorReasoningEffort = '';
+        const ms = document.getElementById('ext-spektacular-hub-model');
+        if (ms) ms.innerHTML = spekHubModelOptions(value || '', '');
+      }
+      if (key === 'model' && f.spektacularHubExecutorReasoningEffort && typeof spekEffortsFor === 'function') {
+        if (spekEffortsFor(f.spektacularHubExecutorBackend || 'copilot', value || '').indexOf(f.spektacularHubExecutorReasoningEffort) < 0) {
+          markDirty('features', fields.reasoning_effort, '');
+          f.spektacularHubExecutorReasoningEffort = '';
+        }
+      }
+      const wrap = document.getElementById('ext-spektacular-hub-effort-wrap');
+      if (wrap) wrap.innerHTML = spekHubEffortFieldHtml(f);
+    }
+
     function renderGovExtensions(f) {
       const status = window._lastStatus || {};
       const spek = status.spektacular || status.spektacular_status || (((status.health || {}).spektacular) || {});
@@ -242,8 +291,9 @@
           ${extensionSubsection('Hub executor', `
             ${extensionToggleHTML(!!f.spektacularHubExecutor, 'spektacularHubExecutor', 'Hub executes unclaimed spec/plan stages (no ClankeR needed)')}
             <div class="config-field-row">
-              <div class="config-field"><label for="ext-spektacular-hub-backend">Backend</label><input id="ext-spektacular-hub-backend" type="text" value="${esc(f.spektacularHubExecutorBackend || 'copilot')}" placeholder="copilot" data-change-action="markDirty" data-arg0="features" data-arg1="spektacularHubExecutorBackend" data-arg-types="s,s,w"></div>
-              <div class="config-field"><label for="ext-spektacular-hub-model">Model</label><input id="ext-spektacular-hub-model" type="text" value="${esc(f.spektacularHubExecutorModel || '')}" placeholder="backend default" data-change-action="markDirty" data-arg0="features" data-arg1="spektacularHubExecutorModel" data-arg-types="s,s,w"></div>
+              <div class="config-field"><label for="ext-spektacular-hub-backend">Backend ${yamlHint('runs.spektacular.hub_executor.backend')}</label><select id="ext-spektacular-hub-backend" data-change-action="spekHubInput" data-arg0="backend" data-arg-types="s,v">${spekHubBackendOptions(f.spektacularHubExecutorBackend || 'copilot')}</select></div>
+              <div class="config-field"><label for="ext-spektacular-hub-model">Model ${yamlHint('runs.spektacular.hub_executor.model')}</label><select id="ext-spektacular-hub-model" data-change-action="spekHubInput" data-arg0="model" data-arg-types="s,v">${spekHubModelOptions(f.spektacularHubExecutorBackend || 'copilot', f.spektacularHubExecutorModel || '')}</select></div>
+              <div class="config-field" id="ext-spektacular-hub-effort-wrap">${spekHubEffortFieldHtml(f)}</div>
               <div class="config-field"><label for="ext-spektacular-hub-timeout">Timeout seconds</label><input id="ext-spektacular-hub-timeout" type="number" min="1" step="1" value="${esc(String(f.spektacularHubExecutorTimeoutS || 1800))}" data-change-action="markDirty" data-arg0="features" data-arg1="spektacularHubExecutorTimeoutS" data-arg-types="s,s,N"></div>
             </div>
             <div class="config-field-row">
@@ -343,6 +393,140 @@
       }
     }
 
+    // ── Review Gate → External review verdicts (review.external_verdicts) ──
+    // The route by which a reviewer outside the hive records a verdict. The
+    // block is owner-only and off by default; an empty grant list admits nobody
+    // even while it is on. The grant editor stages the whole block (enabled
+    // plus every grant) because the server replaces it whole on each PUT.
+    function externalVerdictsNormalized(value) {
+      const ev = value || {};
+      const grants = Array.isArray(ev.grants) ? ev.grants : [];
+      return {
+        enabled: ev.enabled === true,
+        grants: grants.filter(g => g && typeof g === 'object').map(g => ({
+          login: String(g.login || '').trim(),
+          // The stored role is preserved, never forced to reviewer: the
+          // server refuses anything it will not accept, so the editor must
+          // not rewrite a stored value behind the operator's back.
+          role: String(g.role == null ? '' : g.role).trim(),
+          repos: (Array.isArray(g.repos) ? g.repos : []).map(r => String(r == null ? '' : r).trim()).filter(Boolean)
+        }))
+      };
+    }
+
+    // externalVerdictRepoName returns the trimmed owner/name repository, or ''
+    // when the value is not exactly one slash with a segment on each side.
+    function externalVerdictRepoName(value) {
+      const repo = String(value || '').trim();
+      return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? repo : '';
+    }
+
+    function externalVerdictsWithGrant(value, login, repos) {
+      const ev = externalVerdictsNormalized(value);
+      ev.grants.push({ login: String(login || '').trim(), role: 'reviewer', repos: (Array.isArray(repos) ? repos : []).map(r => String(r || '').trim()).filter(Boolean) });
+      return ev;
+    }
+
+    function externalVerdictsWithoutGrant(value, index) {
+      const ev = externalVerdictsNormalized(value);
+      if (index >= 0 && index < ev.grants.length) ev.grants.splice(index, 1);
+      return ev;
+    }
+
+    // externalVerdictsWithRepo returns null when repo is not owner/name, so the
+    // caller can say so instead of staging an ungrantable value.
+    function externalVerdictsWithRepo(value, index, repo) {
+      const ev = externalVerdictsNormalized(value);
+      const name = externalVerdictRepoName(repo);
+      if (!name || !ev.grants[index]) return null;
+      if (!ev.grants[index].repos.some(r => r.toLowerCase() === name.toLowerCase())) ev.grants[index].repos.push(name);
+      return ev;
+    }
+
+    function externalVerdictsWithoutRepo(value, index, repo) {
+      const ev = externalVerdictsNormalized(value);
+      if (!ev.grants[index]) return ev;
+      const key = String(repo || '').trim().toLowerCase();
+      ev.grants[index].repos = ev.grants[index].repos.filter(r => r.toLowerCase() !== key);
+      return ev;
+    }
+
+    function externalVerdictsCurrent() {
+      const staged = ((_configState.dirty || {}).review || {}).external_verdicts;
+      if (staged) return externalVerdictsNormalized(staged);
+      return externalVerdictsNormalized((((_configState.data || {}).review) || {}).external_verdicts);
+    }
+
+    function externalVerdictsFromDOM() {
+      const sw = document.getElementById('rv-external-verdicts-switch');
+      const grants = Array.from(document.querySelectorAll('#rv-external-verdicts .ev-grant-row')).map(row => ({
+        login: (row.querySelector('.ev-grant-login') || {}).value || '',
+        role: (() => { const el = row.querySelector('.ev-grant-role'); return el ? (el.dataset.role || '') : 'reviewer'; })(),
+        repos: Array.from(row.querySelectorAll('.ev-repo-chip')).map(chip => chip.dataset.repo || '')
+      }));
+      return externalVerdictsNormalized({ enabled: !!(sw && sw.classList.contains('on')), grants });
+    }
+
+    function externalVerdictsStage(next, opts) {
+      markDirty('review', 'external_verdicts', externalVerdictsNormalized(next));
+      const host = document.getElementById('rv-external-verdicts');
+      if (host) {
+        const holder = document.createElement('div');
+        holder.innerHTML = renderExternalVerdictsSection({ external_verdicts: next }, true);
+        const replacement = holder.firstElementChild;
+        if (replacement) host.replaceWith(replacement);
+      }
+      if (opts && opts.focus) {
+        const el = document.querySelector(opts.focus);
+        if (el) el.focus();
+      }
+    }
+
+    function externalVerdictRepoChipHtml(repo, index) {
+      return `<span class="ev-repo-chip" data-repo="${esc(repo)}"><code>${esc(repo)}</code><button type="button" class="ev-repo-chip-x" data-ux-tier="advanced" data-action="gh109" data-arg0="${esc(String(index))}" data-arg1="${esc(repo)}" data-arg-types="s,s" aria-label="Remove repository ${esc(repo)} from this grant">&times;</button></span>`;
+    }
+
+    function externalVerdictGrantRowHtml(grant, index) {
+      const g = grant || {};
+      const repos = Array.isArray(g.repos) ? g.repos : [];
+      return `<tr class="ev-grant-row" data-index="${esc(String(index))}">
+              <td><input type="text" class="ev-grant-login" data-ux-tier="advanced" value="${esc(g.login || '')}" placeholder="lower-case GitHub login" spellcheck="false" autocomplete="off" aria-label="Granted GitHub login, lower-case" data-change-action="gh107"></td>
+              <td><div class="ev-repo-chips">${repos.map(r => externalVerdictRepoChipHtml(r, index)).join('')}</div>
+                <div class="ev-repo-add">
+                  <input type="text" id="ev-grant-repo-${esc(String(index))}" class="ev-grant-repo-input" data-ux-tier="advanced" placeholder="owner/name" spellcheck="false" autocomplete="off" aria-label="Add a repository to this grant, as owner/name" data-keydown-action="gh111" data-keys="Enter" data-prevent="1" data-arg0="${esc(String(index))}" data-arg-types="s">
+                  <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-ux-tier="advanced" data-action="gh111" data-arg0="${esc(String(index))}" data-arg-types="s">add repo</button>
+                </div></td>
+              <td class="ev-grant-role" data-role="${esc(g.role || '')}"><code>${esc(g.role || '(none)')}</code></td>
+              <td><button type="button" class="hv-btn btn-secondary btn-sm btn-small btn-primary" data-ux-tier="advanced" data-action="gh108" data-arg0="${esc(String(index))}" data-arg-types="s" aria-label="Remove the grant for ${esc(g.login || 'this row')}">remove</button></td>
+            </tr>`;
+    }
+
+    // renderExternalVerdictsSection renders the owner-only switch and grant
+    // editor. A non-owner gets nothing: the PUT is owner-gated server-side, so
+    // showing the controls would only invite a refused save.
+    function renderExternalVerdictsSection(rv, canEdit) {
+      if (!canEdit) return '';
+      const saved = (rv && rv.external_verdicts) || {};
+      const staged = ((_configState.dirty || {}).review || {}).external_verdicts;
+      const ev = externalVerdictsNormalized(staged || saved);
+      const rows = ev.grants.map((g, i) => externalVerdictGrantRowHtml(g, i)).join('');
+      return `<div class="settings-subsection" id="rv-external-verdicts">
+          <div class="settings-subsection-title">External review verdicts ${yamlHint('review.external_verdicts.enabled')} ${settingHelpMark('review-swarm', 'configuration', 'External review verdicts', `Lets a reviewer that runs outside the hive record a review verdict, so the Review n/5 counter can advance for it. Off by default. A granted login may record a verdict only for the repositories named on its grant.`)}</div>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${ev.enabled ? 'on' : ''}" id="rv-external-verdicts-switch" data-ux-tier="advanced" data-action="gh106" role="switch" aria-checked="${ev.enabled ? 'true' : 'false'}"></div>
+            <span class="config-toggle-label">Allow granted outside reviewers to record a verdict ${settingHelpMark('review-swarm', 'configuration', 'Allow granted outside reviewers to record a verdict', `Turn on to let a login on the grant list record a review verdict. The default stays off, and an empty grant list admits nobody even while this is on.`)}</span>
+          </div>
+          <p class="config-help" id="rv-external-verdicts-copy">A granted login may record a review verdict for the named repositories only. The hive posts the review as a comment under its own App identity, with a footer naming that contributor. It never approves and never merges. The route refuses an ungranted login, an out-of-grant repository, a pull request the login authored, and a stale head. The grant requires the reviewer role. The hive does not check a contributor tier on this route, so grant only a login you already trust. An empty grant list admits nobody even while the switch is on.</p>
+          <table class="ev-grant-table" aria-describedby="rv-external-verdicts-copy">
+            <thead><tr><th scope="col">Login ${yamlHint('review.external_verdicts.grants[].login')}</th><th scope="col">Repositories ${yamlHint('review.external_verdicts.grants[].repos[]')}</th><th scope="col">Role ${yamlHint('review.external_verdicts.grants[].role')}</th><th scope="col">Actions</th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="4" class="text-muted">No grants. Add one to name a reviewer.</td></tr>'}</tbody>
+          </table>
+          <div class="config-field mt-3">
+            <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-ux-tier="advanced" data-action="gh110">Add grant</button>
+          </div>
+        </div>`;
+    }
+
     // renderGovFeatures renders operational features that are not security posture
     // controls. ioscan moved to Security/Input Defense; OpenTelemetry and retro
     // stay here as observability/quality-loop settings. The tab is organised
@@ -358,6 +542,9 @@
       const integrationExecutionProfile = Object.assign({}, integrationExecution);
       delete integrationExecutionProfile.mode;
       const planOn = f.planFromLabel === true;
+      // Plan-child routing (#24362) defaults ON at ACMM L5+, so the toggle
+      // shows the effective value; flipping it saves an explicit override.
+      const childRoutingOn = f.childRoutingEffective === true;
       const formalAvailable = f.formalAvailable === true;
       const formalMinACMMLevel = f.formalMinACMMLevel || 5;
       const checkpointImplementAvailable = f.checkpointImplementAvailable === true;
@@ -803,6 +990,25 @@
             <input id="am-merge-train-stall" type="number" min="0" step="1" value="${esc(String((_configState.data || {}).merge_train_stall_warn_s ?? 3600))}" data-change-action="markDirty" data-arg0="governor" data-arg1="merge_train_stall_warn_s" data-arg-types="s,s,N">
             <p class="config-help">Seconds; 0 disables the stall warning.</p>
           </div>
+          <div class="config-subgroup">Self-satisfied merge gate</div>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${((_configState.data || {}).merge_gate_self_satisfy_enabled ?? true) ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="governor" data-arg2="merge_gate_self_satisfy_enabled" data-prevent="1" data-section="governor" data-key="merge_gate_self_satisfy_enabled" role="switch" tabindex="0" aria-label="Self-satisfy the Prow merge gate" aria-checked="${((_configState.data || {}).merge_gate_self_satisfy_enabled ?? true) ? 'true' : 'false'}"></div>
+            <span class="config-toggle-label">Self-satisfy the Prow merge gate ${yamlHint('governor.merge_gate_self_satisfy_enabled')} ${settingHelpMark('hive-merge', 'prow-merge-gate-self-satisfaction-lgtm--approved', 'Self-satisfy the Prow merge gate', `Default on. When a hive-authored or trusted PR is green and only the Prow merge-gate labels (lgtm, approved) are missing, the pass applies them itself so Tide can merge. It never merges anything and every other gate still applies; off is the kill switch.`)}</span>
+          </div>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${((_configState.data || {}).merge_gate_self_satisfy_stage_050 ?? false) ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="governor" data-arg2="merge_gate_self_satisfy_stage_050" data-prevent="1" data-section="governor" data-key="merge_gate_self_satisfy_stage_050" role="switch" tabindex="0" aria-label="Also label stage/050-review-pending" aria-checked="${((_configState.data || {}).merge_gate_self_satisfy_stage_050 ?? false) ? 'true' : 'false'}"></div>
+            <span class="config-toggle-label">Also label stage/050-review-pending (default OFF) ${yamlHint('governor.merge_gate_self_satisfy_stage_050')} ${settingHelpMark('hive-merge', 'prow-merge-gate-self-satisfaction-lgtm--approved', 'Also label stage/050-review-pending', `Opt-in (hivecommons/hive#24363). Extends the pass to green trusted PRs still sitting in review at stage/050, so they no longer wait for a person&apos;s label round. Every other gate still applies.`)}</span>
+          </div>
+          <div class="config-field">
+            <label for="am-self-satisfy-soak">Self-satisfy soak (seconds) ${yamlHint('governor.merge_gate_self_satisfy_soak')} ${settingHelpMark('hive-merge', 'prow-merge-gate-self-satisfaction-lgtm--approved', 'Self-satisfy soak', `How old a PR and its current head must be before the pass may label them. Default 900 seconds (15m); 0 disables the pass.`)}</label>
+            <input id="am-self-satisfy-soak" data-ux-tier="advanced" type="number" min="0" step="1" value="${esc(String((_configState.data || {}).merge_gate_self_satisfy_soak_s ?? 900))}" data-change-action="markDirty" data-arg0="governor" data-arg1="merge_gate_self_satisfy_soak_s" data-arg-types="s,s,N">
+            <p class="config-help">Seconds; 0 disables the self-satisfaction pass.</p>
+          </div>
+          <div class="config-field">
+            <label for="am-self-satisfy-max">Self-satisfy max per pass ${yamlHint('governor.merge_gate_self_satisfy_max_per_pass')} ${settingHelpMark('hive-merge', 'prow-merge-gate-self-satisfaction-lgtm--approved', 'Self-satisfy max per pass', `Caps how many PRs one sweep pass labels. Default 3; 0 uses that default.`)}</label>
+            <input id="am-self-satisfy-max" data-ux-tier="advanced" type="number" min="0" step="1" value="${esc(String((_configState.data || {}).merge_gate_self_satisfy_max_per_pass ?? 3))}" data-change-action="markDirty" data-arg0="governor" data-arg1="merge_gate_self_satisfy_max_per_pass" data-arg-types="s,s,N">
+            <p class="config-help">PRs labelled per pass; 0 uses the default (3).</p>
+          </div>
           <div class="config-field">
             <label>Native GitHub merge queue ${yamlHint('auto_merge.native_merge_queue')} ${settingHelpMark('native-merge-queue', 'opting-in', 'Native GitHub merge queue', `Default off. Hive controls admission and repair; GitHub tests and merges the synthetic group. Settings requires explicit repositories and exact repo#base pairs. Existing CI, trust, review, hold and attribution gates stay in force.`)}</label>
             <div class="config-toggle">
@@ -852,6 +1058,10 @@
           <div class="config-toggle">
             <div class="config-toggle-switch ${rv.require_approval ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="review" data-key="require_approval"></div>
             <span class="config-toggle-label">Require review-swarm approval before merge ${settingHelpMark('review-swarm', 'configuration', 'Require review-swarm approval before merge', `When on, a PR is not merge-eligible until the reviewer agents record an aggregate approval. Off by default, which preserves the existing behaviour of not consulting review verdicts at all. Typically used at ACMM L4 and above.`)}</span>
+          </div>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${rv.trusted_approval_satisfies ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="review" data-key="trusted_approval_satisfies"></div>
+            <span class="config-toggle-label">A trusted merger&apos;s approval satisfies the review gate ${yamlHint('review.trusted_approval_satisfies')} ${settingHelpMark('review-swarm', 'a-trusted-approval-in-place-of-a-missing-verdict', 'A trusted merger&apos;s approval satisfies the review gate', `OFF by default. For a hive whose reviewers run short of inference while a maintainer reviews pull requests by hand: with Require review-swarm approval on, an APPROVED review on a PR&apos;s current head from a trusted merger (a dashboard.authorized_users login at merger or owner) stands in for the review swarm&apos;s verdict when the swarm has none for that head yet, or only an incomplete one. Every other merge gate still applies; the PR author&apos;s own approval never counts; a swarm changes_requested, reject or requires_human on the head still wins; and a new push needs a new approval.`)}</span>
           </div>
           <div class="config-toggle">
             <div class="config-toggle-switch ${rv.shadow ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="review" data-key="shadow"></div>
@@ -1022,6 +1232,7 @@
             <div id="review-outcomes-summary" style="font-size:0.72rem;color:var(--muted);margin-top:var(--sp-3)"></div>
           </div>
         </div>
+        ${renderExternalVerdictsSection(rv, rvCanEdit)}
         <div class="settings-subsection">
           <div class="settings-subsection-title">Reviewer-stated rules ${yamlHint('review_feedback.rules')} ${settingHelpMark('settings', 'features', 'Reviewer-stated rules', `When a person reviewing one of the hive's own PRs states a rule or a source of truth, the hive records it in its knowledge (the review-rules channel), replies on the PR with the rule id, and gives it to the authoring agent on its next run. Choose which phrases count and whose rules are recorded at once; others are queued for you.`)}</div>
           <div id="cfg-review-rules-host"><div class="fs-sm text-muted">Loading…</div></div>
@@ -1109,6 +1320,10 @@
             <span class="config-toggle-label">Auto-plan from label ${yamlHint('planning.plan_from_label')} ${settingHelpMark('settings', 'features', 'Auto-plan from label', `When on, an actionable issue carrying the plan/epic label auto-mints an epic and requests decomposition — no per-kick review. Opt-in for safety.`)}</span>
           </div>
           <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-3) var(--sp-0) var(--sp-0)">Auto-plan issues carrying the plan/epic label — L5+ only.</p>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${childRoutingOn ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="features" data-key="childRouting"></div>
+            <span class="config-toggle-label">Route plan children to workers ${yamlHint('planning.child_routing')} ${settingHelpMark('settings', 'features', 'Route plan children to workers', `When on, each eval cycle copies approved, dependency-ready agent-suitable plan children from the architect&apos;s ledger into an eligible worker&apos;s, so that worker&apos;s own claim flow can pick them up. On by default at L5+; off keeps children in the architect&apos;s ledger only.`)}</span>
+          </div>
         </div>
 
         <div class="settings-subsection">
@@ -1313,7 +1528,7 @@
           ${f.customersInferenceEffective !== f.customersInference ? `<p class="config-help">HIVE_CUSTOMERS_INFERENCE_ENABLED (or turning Customers off) overrides this setting: suggestions are currently <b>${f.customersInferenceEffective ? 'on' : 'off'}</b>.</p>` : ''}
           <div class="config-toggle">
             <div class="config-toggle-switch ${f.customersAvatars ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="customersAvatarsEnabled"></div>
-            <span class="config-toggle-label">Customer avatars ${yamlHint('customers.avatars.enabled')} ${settingHelpMark('settings', 'features', 'Customer avatars', `ON by default. The Customers list shows a person's GitHub picture next to their name when they have a confirmed GitHub login. This is the one thing in Customers that leaves your browser: it asks github.com for https://github.com/<login>.png, once per person on screen, and sends no referrer. Nothing goes to the hive's server or the hub, and nobody known only by email is looked up anywhere. Off, the list shows initials and makes no request to github.com. Applies on the next refresh. HIVE_CUSTOMERS_AVATARS_ENABLED overrides it. See src/docs/design/customers.md.`)}</span>
+            <span class="config-toggle-label">Customer avatars ${yamlHint('customers.avatars.enabled')} ${settingHelpMark('settings', 'features', 'Customer avatars', `ON by default. The Customers list shows a person's GitHub picture next to their name when they have a confirmed GitHub login. This is the one thing in Customers that leaves your browser: it asks GitHub's image host for https://avatars.githubusercontent.com/<login>, once per person on screen, and sends no referrer. Nothing goes to the hive's server or the hub, and nobody known only by email is looked up anywhere. Off, the list shows initials and makes no request to GitHub. Applies on the next refresh. HIVE_CUSTOMERS_AVATARS_ENABLED overrides it. See src/docs/design/customers.md.`)}</span>
           </div>
           ${f.customersAvatarsEffective !== f.customersAvatars ? `<p class="config-help">HIVE_CUSTOMERS_AVATARS_ENABLED overrides this setting: avatars are currently <b>${f.customersAvatarsEffective ? 'on' : 'off'}</b>.</p>` : ''}
           <div class="config-toggle">
@@ -1377,6 +1592,18 @@
           <div class="config-toggle">
             <div class="config-toggle-switch ${f.askSendSectionLabel ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="askSendSectionLabel"></div>
             <span class="config-toggle-label">Send the section label with questions ${yamlHint('ask.send_section_label')} ${settingHelpMark('settings', 'features', 'Ask section label', `ON by default. Adds the name of the dashboard section the person is in, taken from a fixed list of section names, so "where is this button" finds the right page. Off sends the question alone. HIVE_ASK_SEND_SECTION_LABEL overrides it.`)}</span>
+          </div>
+        </div>
+        <div class="settings-subsection">
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${f.rossoctlEnabled ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="features" data-key="rossoctlEnabled"></div>
+            <span class="config-toggle-label">Rossoctl runtime backend (experimental) ${yamlHint('rossoctl.enabled')} ${settingHelpMark('settings', 'features', 'Rossoctl runtime backend', `OFF by default: the hive runs the Crux runtime. ON runs agents through the Rossoctl (moca) backend, a spike that implements only the kick path. Needs both endpoints below and the API token in the environment variable named below; a missing value stops the hive at boot instead of falling back to Crux. Restart required: the runtime is built at boot, so a saved change applies after the hive restarts. CRUX_BACKEND must be unset or rossoctl while this is on. Optional egress through cortex is separate: network.upstream_proxy.ca_file (see docs/design/rossoctl-backends.md).`)}</span>
+          </div>
+          <p class="config-help"><b>Restart required.</b> Saved to hive.yaml now; takes effect the next time the hive starts.</p>
+          <div class="config-field-row">
+            <div class="config-field"><label>Control URL ${yamlHint('rossoctl.control_url')} ${settingHelpMark('settings', 'features', 'Control URL', `The moca control endpoint, an http or https URL without credentials. Required while the backend is on.`)}</label><input type="text" value="${esc(f.rossoctlControlUrl || '')}" placeholder="https://moca-control.example" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="features" data-arg1="rossoctlControlUrl" data-arg-types="s,s,w"></div>
+            <div class="config-field"><label>Harness URL ${yamlHint('rossoctl.harness_url')} ${settingHelpMark('settings', 'features', 'Harness URL', `The moca harness endpoint that runs each turn, an http or https URL without credentials. Required while the backend is on.`)}</label><input type="text" value="${esc(f.rossoctlHarnessUrl || '')}" placeholder="https://moca-harness.example" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="features" data-arg1="rossoctlHarnessUrl" data-arg-types="s,s,w"></div>
+            <div class="config-field"><label>API token variable ${yamlHint('rossoctl.token_env')} ${settingHelpMark('settings', 'features', 'API token variable', `The NAME of the environment variable that holds the moca API token (default HIVE_MOCA_API_TOKEN). The token itself is never stored in hive.yaml or shown here. Restart required.`)}</label><input type="text" value="${esc(f.rossoctlTokenEnv || '')}" placeholder="${esc(f.rossoctlTokenEnvDefault || 'HIVE_MOCA_API_TOKEN')}" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="features" data-arg1="rossoctlTokenEnv" data-arg-types="s,s,w"></div>
           </div>
         </div>
         <div class="settings-subsection">

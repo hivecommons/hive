@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# fake-claude — the fake AI tool of the fake-hub fixture (hivecommons/hive#24541).
+#
+# A backend CLI stand-in that behaves like Claude Code at the relay's seams,
+# so a client test can drive the REAL relay and container end to end with no
+# AI quota and no credentials. What the relay actually touches:
+#
+#   * the headless one-shot: `fake-claude [flags] -p "<prompt>"` — run via
+#     execFile with the prompt as the final argv element, stdout+stderr
+#     captured, the exit code read as success/failure (runHeadlessTask in
+#     bin/contributor-relay.js);
+#   * the verdict sentinel: the relay parses a final `HIVE_VERDICT: <kind> —
+#     <reason>` line off the one-shot output (detectHiveVerdict);
+#   * the quota seam: a headless run whose LAST output line matches the
+#     quota-exhaustion wording (bin/lib/pane-classifier.js) and exits non-zero
+#     books a quota hold, not a task failure;
+#   * the login seam: interactive chrome matching the claude readiness
+#     patterns ("Not logged in" → needs-login, "bypass permissions" /
+#     "Welcome back" → ready).
+#   * the interactive pane: without -p it prints ready chrome and answers
+#     stdin lines, so the tmux path (prompt delivery, readiness polling) can
+#     be exercised too.
+#
+# Behaviour is selected two ways, env first:
+#   HIVE_FAKE_CLAUDE_MODE    work (default) | fail | login-wall | quota-refusal
+#   HIVE_FAKE_CLAUDE_WORK_MS milliseconds of scripted "work" (default 200)
+#   HIVE_FAKE_CLAUDE_EXIT_CODE  exit code for fail mode (default 42)
+#   HIVE_FAKE_CLAUDE_VERDICT  verdict text after "HIVE_VERDICT: " (default
+#                             "no_work_needed — fake-claude fixture")
+# or by a directive line inside the task prompt, which lets ONE fixture file
+# script per-task behaviour:
+#   HIVE_FAKE: mode=login-wall
+#   HIVE_FAKE: mode=quota-refusal
+#   HIVE_FAKE: mode=fail exit_code=7
+#   HIVE_FAKE: mode=work work_ms=1500 verdict="complete — fixture PR"
+#
+# The default verdict is no_work_needed (not complete) because a `complete`
+# verdict with no PR behind it triggers the relay's PR-nudge follow-up
+# (#7862); a fixture that wants that path can ask for it explicitly.
+set -uo pipefail
+
+MODE="${HIVE_FAKE_CLAUDE_MODE:-work}"
+WORK_MS="${HIVE_FAKE_CLAUDE_WORK_MS:-200}"
+EXIT_CODE="${HIVE_FAKE_CLAUDE_EXIT_CODE:-42}"
+VERDICT="${HIVE_FAKE_CLAUDE_VERDICT:-no_work_needed — fake-claude fixture}"
+
+# Parse the prompt out of argv: relay invocations are
+#   fake-claude [perm flags] [--model X] [--effort X] -p <prompt>
+# (HEADLESS_BACKENDS 'fakeclaude', claude-shaped). Flags and their values are
+# skipped; the LAST bare positional is the prompt. Anything unrecognized is
+# tolerated the way a real CLI tolerates a superset of flags it ignores.
+PROMPT=""
+PRINT_MODE=0
+ARGS=("$@")
+i=0
+while [ $i -lt ${#ARGS[@]} ]; do
+  arg="${ARGS[$i]}"
+  case "$arg" in
+    -p|--print)
+      PRINT_MODE=1
+      i=$((i + 1))
+      if [ $i -lt ${#ARGS[@]} ]; then PROMPT="${ARGS[$i]}"; fi
+      ;;
+    --model|--effort|--permission-mode|--settings|--disallowed-tools|-c|--add-dir)
+      # Two-token flags: skip the value too.
+      i=$((i + 2))
+      ;;
+    --*)
+      i=$((i + 1))
+      ;;
+    *)
+      PROMPT="$arg"
+      i=$((i + 1))
+      ;;
+  esac
+done
+
+# Directive lines in the prompt override the env, so one fixture scripts
+# per-task behaviour without one environment per task.
+directive_pair='^[[:blank:]]*([a-z_]+)=("([^"]*)"|([^"[:blank:]]*))([[:blank:]]+|$)'
+while IFS= read -r line; do
+  case "$line" in
+    'HIVE_FAKE:'*)
+      directive="${line#HIVE_FAKE:}"
+      while [[ $directive =~ $directive_pair ]]; do
+        key="${BASH_REMATCH[1]}"
+        value="${BASH_REMATCH[3]:-${BASH_REMATCH[4]}}"
+        directive="${directive#"${BASH_REMATCH[0]}"}"
+        case "$key" in
+          mode)      MODE="$value" ;;
+          work_ms)   WORK_MS="$value" ;;
+          exit_code) EXIT_CODE="$value" ;;
+          verdict)   VERDICT="$value" ;;
+        esac
+      done
+      ;;
+  esac
+done <<<"$PROMPT"
+
+case "$MODE" in
+  login-wall)
+    # The headless form of the login wall: no verdict, non-zero exit, and the
+    # wording the readiness classifier reads as claude's signed-out state.
+    echo "Not logged in — please run /login to authenticate fake-claude." >&2
+    exit 1
+    ;;
+  quota-refusal)
+    # The exact seam the relay's headless quota classifier matches on: a
+    # one-shot run whose LAST output line is the claude CLI's limit wording
+    # and exits non-zero is booked as a quota hold (enterQuotaHold), never as
+    # a task failure. Printed verbatim in the CLI's own shape
+    # (CLAUDE_HEADLESS_LIMIT_RE in bin/lib/pane-classifier.js).
+    echo "fake-claude: working"
+    sleep 0.1
+    echo "You've hit your monthly limit."
+    exit 1
+    ;;
+  fail)
+    echo "fake-claude: scripted failure" >&2
+    exit "$EXIT_CODE"
+    ;;
+  work|*)
+    if [ "$PRINT_MODE" = "1" ]; then
+      # One-shot: emit a little output, "work" for the scripted time, end on
+      # the verdict sentinel. The relay's completion contract is exactly this
+      # shape: exit 0 plus a final HIVE_VERDICT line.
+      echo "fake-claude: starting fixture task"
+      if [ "$WORK_MS" -gt 0 ] 2>/dev/null; then
+        # awk, not python3: the fixture image is node-based and busybox awk
+        # (Alpine) and gawk both speak this; python3 is not guaranteed.
+        sleep "$(awk -v ms="$WORK_MS" 'BEGIN { printf "%.3f", ms / 1000 }')"
+      fi
+      echo "fake-claude: fixture task done"
+      echo "HIVE_VERDICT: $VERDICT"
+      exit 0
+    fi
+    # Interactive: print ready chrome the claude readiness patterns classify
+    # as 'ready' ("Welcome back" / "bypass permissions"), then answer stdin
+    # lines so a tmux-driven test can deliver prompts and watch replies. A
+    # delivered task prompt carries the HIVE_VERDICT instruction; answering
+    # it with the verdict line is what the relay's completion detection
+    # waits for on the interactive path.
+    echo "✻ Welcome back to fake-claude (bypass permissions on)"
+    echo "Type a prompt; a line containing HIVE_FAKE: quit exits."
+    while IFS= read -r line; do
+      case "$line" in
+        *'HIVE_FAKE: quit'*)
+          break
+          ;;
+      esac
+      echo "fake-claude: received ${#line} characters"
+      if printf '%s\n' "$line" | grep -q 'HIVE_VERDICT'; then
+        echo "HIVE_VERDICT: $VERDICT"
+      fi
+    done
+    echo "fake-claude: bye"
+    exit 0
+    ;;
+esac

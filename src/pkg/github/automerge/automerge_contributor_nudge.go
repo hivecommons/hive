@@ -135,6 +135,12 @@ type ContributorNudgeOutcome struct {
 	// fix waits in the queue for a retry; RelayError is the relay's reason.
 	RelayFailed bool
 	RelayError  string
+	// PushHeld is true when nothing was queued because the author's relay
+	// is push-held from the repository: GitHub refused its push
+	// (hivecommons/hive#23927).
+	PushHeld bool
+	// PRPushHeld is a push refusal scoped to this PR, not the repository.
+	PRPushHeld bool
 }
 
 // ContributorNudgeSink receives stage-072 nudges. The dashboard hub implements
@@ -419,7 +425,17 @@ func ContributorNudgeComment(n ContributorNudge, out ContributorNudgeOutcome) st
 			b.WriteString("; the hive will retry it from your relay fix queue._\n")
 			break
 		}
+		if out.PRPushHeld {
+			// Queued for other relays, not the author's (#24966); the
+			// sentence below says so.
+			break
+		}
 		fmt.Fprintf(&b, "\n_Queued in your relay fix queue (%d waiting): fixes are handed out before new work as soon as you have capacity._\n", out.QueueDepth)
+	}
+	if out.PushHeld {
+		b.WriteString("\n_GitHub refused your relay's push to this repository, so this fix is not sent to it while that push hold lasts. Give your token the `workflow` scope (`gh auth refresh -h github.com -s workflow`) or bring your fork up to date and push the fix yourself; otherwise the hive adopts the PR or asks a maintainer. Do not revert or hold back files the base branch changed to get a push through._\n")
+	} else if out.PRPushHeld {
+		b.WriteString("\n_GitHub denied your relay permission to push the PR branch, so this fix is offered to other contributors' relays, not yours, while the push hold lasts._\n")
 	}
 	if n.Stalled && n.NoAdoption {
 		b.WriteString("\n_This is the last automatic reminder for this head. The hive cannot update a fork's branch for this change, so if the head does not change a maintainer is asked to bring it up to date._\n")
@@ -705,7 +721,7 @@ func (c *Engine) nudgeContributor(ctx context.Context, store *stagelabels.Store,
 	if ciFailure {
 		store.MarkNudgedCIFailure(key, checks, obs.HeadSHA, nonEmpty(out.Mode, "comment"), attempt, ordinal == 1, now)
 	}
-	c.info("stage labels: contributor nudged", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "nudge", ordinal, "posted", posted == 1, "withheld", bound && posted == 0, "mode", nonEmpty(out.Mode, "comment"), "online", out.Online, "queue_depth", out.QueueDepth, "relay_failed", out.RelayFailed, "reason", obs.Reason)
+	c.info("stage labels: contributor nudged", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "nudge", ordinal, "posted", posted == 1, "withheld", bound && posted == 0, "mode", nonEmpty(out.Mode, "comment"), "online", out.Online, "queue_depth", out.QueueDepth, "relay_failed", out.RelayFailed, "push_held", out.PushHeld, "reason", obs.Reason)
 	return posted, nil
 }
 

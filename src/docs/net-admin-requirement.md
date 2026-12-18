@@ -284,6 +284,9 @@ after the fact), see the
 [Does your cluster grant NET_ADMIN?](manual-provisioning.md#does-your-cluster-grant-net_admin)
 checks in the provisioning guide.
 
+Task workflow step reports also need per-agent UIDs, which this SCC provides; see
+[task workflows on OpenShift](task-workflows-openshift.md).
+
 ### Rootless Podman
 
 Rootless Podman cannot grant the host/network capability needed here. If it

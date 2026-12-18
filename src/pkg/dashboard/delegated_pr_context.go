@@ -77,7 +77,7 @@ func (s *Server) gatherDelegatedPRContext(ctx context.Context, repo string, pr *
 	owner, name, _ := strings.Cut(repo, "/")
 	now := time.Now().UTC()
 	in.HumanAuthor = s.delegatedHumanAuthor(in.Labels)
-	in.OwnerAuthor = s.isAuthorizedUserLogin(in.Author)
+	in.OwnerAuthor = s.delegatedOwnerLogin(in.Author)
 	// A person's PR is never a contributor with an expected connected hive;
 	// "offline" has no meaning for it (hivecommons/hive#15202).
 	if !in.HiveAuthored && !in.PersonAuthored() {
@@ -149,7 +149,7 @@ func (s *Server) delegatedPersonAuthoredCompetitor(other *gh.PullRequest) bool {
 	for _, l := range other.Labels {
 		labels = append(labels, l.GetName())
 	}
-	if s.delegatedHumanAuthor(labels) || s.isAuthorizedUserLogin(other.GetUser().GetLogin()) {
+	if s.delegatedHumanAuthor(labels) || s.delegatedOwnerLogin(other.GetUser().GetLogin()) {
 		return true
 	}
 	if s.delegatedClankerAuthor(labels) {
@@ -266,6 +266,19 @@ func (s *Server) delegatedClankerAuthor(labels []string) bool {
 		}
 	}
 	return false
+}
+
+// delegatedOwnerLogin is the delegated-decision path's owner check
+// (Input.OwnerAuthor and the competing-PR person check): the injected
+// grace-aware check when the composition root wired one
+// (Dependencies.OwnerLogin), so a hub access list that came back short cannot
+// turn an owner's PR into a non-owner's here either (hivecommons/hive#25018);
+// else the bare dashboard.authorized_users check.
+func (s *Server) delegatedOwnerLogin(login string) bool {
+	if s != nil && s.deps != nil && s.deps.OwnerLogin != nil {
+		return s.deps.OwnerLogin(login)
+	}
+	return s.isAuthorizedUserLogin(login)
 }
 
 // isAuthorizedUserLogin: login is one of this hive's dashboard.authorized_users.

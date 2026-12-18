@@ -95,15 +95,25 @@ env:
 jobs:
   required-context-scope:
     name: required context scope
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
-      run-go-security: ${{ steps.scope.outputs.run-go-security }}
+      # A refresh-only head (src/docs/ci-refresh-only-heads.md) scans nothing new:
+      # the scan jobs skip and report success, as on an out-of-scope diff.
+      run-go-security: ${{ steps.refresh.outputs.refresh_only == 'true' && 'false' || steps.scope.outputs.run-go-security }}
       # Non-code diff classification: true only on a pull request whose every
       # changed path is provably outside the Go and runtime surface (see
       # .github/scripts/non-code-diff.sh). The scan jobs below skip on it,
       # exactly as they already skip on run-go-security=false.
       non-code-diff: ${{ steps.scope.outputs.non-code-diff }}
+      # Per-job verdicts from go-security-scope.py: `skip` only on a pull
+      # request whose every changed path is provably outside that job's
+      # inputs; empty (error, push, schedule, merge_group) means run.
+      scope-govulncheck: ${{ steps.scope.outputs.scope-govulncheck }}
+      scope-gosec: ${{ steps.scope.outputs.scope-gosec }}
+      scope-golangci-lint: ${{ steps.scope.outputs.scope-golangci-lint }}
+      scope-notice-drift: ${{ steps.scope.outputs.scope-notice-drift }}
+      scope-action-pins: ${{ steps.scope.outputs.scope-action-pins }}
     steps:
       # Sparse checkout of just the classifier so the scope verdict comes from
       # one shared script instead of per-workflow copies of the allowlist.
@@ -115,13 +125,33 @@ jobs:
           persist-credentials: ${{ !inputs.integration_candidate }}
           sparse-checkout: |
             .github/scripts/non-code-diff.sh
+            .github/scripts/go-security-scope.py
+            .github/scripts/refresh-only-head.sh
           fetch-depth: 1
+      - name: Detect refresh-only head
+        id: refresh
+        if: github.event_name == 'pull_request' && !inputs.integration_candidate
+        continue-on-error: true
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_PATH: .github/workflows/go-security-analysis.yml
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/refresh-only-head.sh
       - name: Decide whether Go security checks need real scans
         id: scope
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           SELECTION_SWITCH: ${{ vars.HIVE_AFFECTED_TEST_SELECTION }}
+          # Set to `off` to run every scan job on every PR again (kill switch
+          # for the per-job scope only).
+          PER_JOB_SCOPE: ${{ vars.HIVE_GO_SECURITY_PER_JOB_SCOPE }}
         run: |
           set -euo pipefail
           if [ "${{ inputs.integration_candidate }}" = true ] &&
@@ -135,6 +165,7 @@ jobs:
             exit 0
           fi
           : > changed-files.txt
+          : > changed-files-status.txt
           page=1
           api_root="${GITHUB_API_URL:-https://api.github.com}"
           while :; do
@@ -144,6 +175,8 @@ jobs:
           with open('changed-files-page.json', encoding='utf-8') as f:
               for item in json.load(f):
                   print(item['filename'])
+                  with open('changed-files-status.txt', 'a', encoding='utf-8') as g:
+                      g.write(item['status'] + '\t' + item['filename'] + '\n')
           PYFILES
             count=$(python3 - <<'PYCOUNT'
           import json
@@ -173,6 +206,15 @@ jobs:
             non_code=true
           fi
           echo "non-code-diff=${non_code}" >> "$GITHUB_OUTPUT"
+          # Per-job scope: same kill switch, fail closed (any error leaves the
+          # outputs empty, which runs every job).
+          if [ "$non_code" != true ] && [ "${SELECTION_SWITCH:-}" != off ] && [ "${PER_JOB_SCOPE:-}" != off ] &&
+             verdicts=$(python3 "$GITHUB_WORKSPACE/.github/scripts/go-security-scope.py" < changed-files-status.txt); then
+            while IFS== read -r job verdict; do
+              echo "scope-${job}=${verdict}" >> "$GITHUB_OUTPUT"
+              echo "scope ${job}: ${verdict}"
+            done <<< "$verdicts"
+          fi
           if [ "$non_code" = true ]; then
             echo "Diff touches only non-code paths; the Go scan jobs will be skipped/success. Push and scheduled runs scan it in full."
           elif [ "$run" = true ]; then
@@ -184,11 +226,11 @@ jobs:
   govulncheck:
     needs: required-context-scope
     # release-gate/* is created only by tagged-release.yml and carries only CHANGELOG.md/changelog.d changes; report the required context immediately (#10863).
-    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
+    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' && needs.required-context-scope.outputs.scope-govulncheck != 'skip' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
     name: govulncheck (known vulnerabilities)
     # Required on v5: keep on the self-hosted pool so a GitHub-hosted runner
     # outage does not make otherwise-mergeable PRs impossible to merge.
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -220,21 +262,26 @@ jobs:
 
       - name: Scan
         working-directory: src
+        # Crux is consumed as the external module github.com/hivecommons/crux;
+        # it is not part of this checkout, so ./... is the whole surface here.
         run: govulncheck ./...
 
   gosec:
     needs: required-context-scope
     # release-gate/* is created only by tagged-release.yml and carries only CHANGELOG.md/changelog.d changes; report the required context immediately (#10863).
-    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
+    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' && needs.required-context-scope.outputs.scope-gosec != 'skip' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
     name: gosec (insecure patterns)
     # Required on v5: keep on the self-hosted pool so a GitHub-hosted runner
     # outage does not make otherwise-mergeable PRs impossible to merge.
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: ${{ !inputs.integration_candidate }}
+          # Two commits so HEAD^1..HEAD is the PR's change to the base for the
+          # package selection below.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       # cache: false — the hive runners mount a persistent GOCACHE/GOMODCACHE;
       # setup-go's post-step would otherwise tar that multi-GB shared cache
@@ -276,6 +323,22 @@ jobs:
       - name: Gosec HIGH gate self-test
         run: python3 .github/scripts/test-gosec-high-gate.py
 
+      # Scan only the packages the diff can affect (gosec-scope.sh: the same
+      # affected-go-packages.sh selection the test shards and golangci-lint
+      # use). Every fallback there, every non-PR event and any error scan the
+      # whole module. The HIGH gate treats a baselined site a partial scan did
+      # not visit as a note, and a new HIGH finding in a selected package
+      # still fails it.
+      - name: Select packages to scan
+        id: scope
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SELECTION_SWITCH: ${{ vars.HIVE_AFFECTED_TEST_SELECTION }}
+          INTEGRATION_CANDIDATE: ${{ inputs.integration_candidate }}
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/gosec-scope.sh" "$RUNNER_TEMP"
+          echo "src=$(cat "$RUNNER_TEMP/gosec-src.args")" >> "$GITHUB_OUTPUT"
+
       # -exclude-generated: generated files are not hand-maintained, so a
       # finding there is not actionable by a reviewer.
       # Test files are IN scope deliberately: a test that shells out on
@@ -305,8 +368,9 @@ jobs:
       - name: Scan
         working-directory: src
         # Crux is consumed as the external module github.com/hivecommons/crux;
-        # it is not part of this checkout, so ./... is the whole surface here.
-        run: '"${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-src.json" -stdout -verbose text ./...'
+        # it is not part of this checkout, so this scan covers the whole
+        # in-repo surface.
+        run: '"${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-src.json" -stdout -verbose text ${{ steps.scope.outputs.src }}'
 
       - name: Fail on HIGH-severity findings
         run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json"
@@ -314,16 +378,19 @@ jobs:
   golangci-lint:
     needs: required-context-scope
     # release-gate/* is created only by tagged-release.yml and carries only CHANGELOG.md/changelog.d changes; report the required context immediately (#10863).
-    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
+    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' && needs.required-context-scope.outputs.scope-golangci-lint != 'skip' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
     name: golangci-lint
     # Required on v5: keep on the self-hosted pool so a GitHub-hosted runner
     # outage does not make otherwise-mergeable PRs impossible to merge.
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: ${{ !inputs.integration_candidate }}
+          # Two commits so HEAD^1..HEAD is the PR's change to the base for the
+          # package selection below.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       # Populate the shared node-local Go tool cache under the runner pods'
       # node-wide lock before setup-go, so parallel jobs on a cold cache (a
@@ -337,11 +404,54 @@ jobs:
           go-version-file: src/go.mod
       - name: Guard shared Go cache (fall back when the runner volume is full)
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+      # Keep lint on the writable local GOCACHE (#24223). Go's package loader
+      # writes and immediately reads compiled-source metadata on a cache miss;
+      # cacheprog's read-only mode disables local puts too.
       # Fill GOMODCACHE up front with bounded retries so a transient
       # proxy.golang.org stream reset (INTERNAL_ERROR, #14976) cannot fail the
       # job's first module-fetching step; see .github/actions/go-mod-download-retry.
       - name: Download Go modules (retry transient proxy resets)
         uses: ./.github/actions/go-mod-download-retry
+
+      # Lint only the packages the diff can affect (the same selection the test
+      # shards use, affected-go-packages.sh: changed packages, their reverse
+      # dependencies and the tree-scanning packages). Every fallback in that
+      # script (go.mod, go.sum, workflows, scripts, internal/, non-Go files
+      # under src/, an unreadable diff) means the whole-program lint, and so
+      # do push, schedule, integration-candidate runs, an empty selection and
+      # HIVE_AFFECTED_TEST_SELECTION=off. Any failure here lints everything.
+      - name: Select packages to lint
+        id: lintsel
+        working-directory: src
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SELECTION_SWITCH: ${{ vars.HIVE_AFFECTED_TEST_SELECTION }}
+          INTEGRATION_CANDIDATE: ${{ inputs.integration_candidate }}
+        run: |
+          set -uo pipefail
+          full='./...'
+          args=$full
+          sel=$RUNNER_TEMP/lint-pkgs.txt
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$INTEGRATION_CANDIDATE" != true ] &&
+             [ "${SELECTION_SWITCH:-}" != off ] && [ -n "${PR_HEAD_SHA:-}" ] &&
+             [ "$(git rev-parse -q --verify 'HEAD^2' || true)" = "$PR_HEAD_SHA" ] &&
+             bash "$GITHUB_WORKSPACE/.github/scripts/affected-go-packages.sh" 'HEAD^1' HEAD "$sel" &&
+             [ -s "$sel" ] && [ "$(head -n1 "$sel")" != all ]; then
+            pkgs=()
+            while IFS= read -r l; do pkgs+=("$l"); done < "$sel"
+            dirs=$(go list -f '{{.Dir}}' "${pkgs[@]}" 2>/dev/null) || dirs=
+            rel=
+            for d in $dirs; do
+              r=${d#"$PWD"/}
+              [ "$r" != "$d" ] || { rel=; break; }
+              rel="$rel ./$r"
+            done
+            if [ -n "$rel" ]; then
+              args=${rel# }
+              echo "Linting $(wc -w <<<"$args") affected package dirs."
+            fi
+          fi
+          echo "args=$args" >> "$GITHUB_OUTPUT"
 
       # skip-cache: the action's own cache save/restore is the same multi-GB
       # tar problem as setup-go's; the runners already keep GOCACHE warm.
@@ -351,14 +461,14 @@ jobs:
           working-directory: src
           # Crux is the external module github.com/hivecommons/crux, so ./...
           # is the entire in-repo Go surface for this line.
-          args: ./...
+          args: ${{ steps.lintsel.outputs.args }}
           skip-cache: true
 
   action-pins:
     name: action pins resolve
     needs: required-context-scope
-    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' }}
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' && needs.required-context-scope.outputs.scope-action-pins != 'skip' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -371,6 +481,8 @@ jobs:
       # only when someone tried to cut a release.
       - name: Action-pins gate self-test
         run: bash src/scripts/test-check-action-pins.sh
+      - name: Per-job scope selector tests
+        run: python3 .github/scripts/test-go-security-scope.py
       - name: Check every pinned action SHA exists
         env:
           GH_TOKEN: ${{ github.token }}
@@ -379,8 +491,8 @@ jobs:
   notice-drift:
     name: NOTICE matches the module graph
     needs: required-context-scope
-    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' }}
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' && needs.required-context-scope.outputs.scope-notice-drift != 'skip' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     # WHY THIS JOB EXISTS: a CNCF General Technical Review asks how the
     # project ensures third-party attribution stays correct and complete. A

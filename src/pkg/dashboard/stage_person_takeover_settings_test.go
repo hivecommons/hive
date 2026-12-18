@@ -73,7 +73,9 @@ func TestHandleGovernorLabels_PersonTakeoverRoundTrip(t *testing.T) {
 		t.Fatalf("clear: code = %d, body = %s", w.Code, w.Body.String())
 	}
 	a = adoption()
-	if a.PersonAfter != "" || a.PersonGrace != "" || len(a.PersonRepos) != 0 || len(a.PersonHumanRepos) != 0 {
+	// "0" is stored for person_after so it stays distinct from the unset
+	// (7d) default; person_grace collapses to "" (the 24h default).
+	if a.PersonAfter != "0" || a.PersonGrace != "" || len(a.PersonRepos) != 0 || len(a.PersonHumanRepos) != 0 {
 		t.Fatalf("clear left %+v", a)
 	}
 	if a.EffectivePersonAfter() != 0 || a.EffectivePersonGrace() != config.DefaultPersonTakeoverGrace {
@@ -172,7 +174,7 @@ func TestStageTrackerPersonTakeoverField(t *testing.T) {
 		s  *Server
 		it StageTrackerItem
 	}{
-		"timer off":           {personTakeoverServer("", ""), human},
+		"timer off":           {personTakeoverServer("0", "0"), human},
 		"not a person":        {s, StageTrackerItem{Kind: "pr", Repo: "acme/widget", Number: 9, Stage: 72, Author: "contributor", AuthorKind: authorKindClanker}},
 		"unlisted repository": {s, StageTrackerItem{Kind: "pr", Repo: "acme/other", Number: 7, Stage: 71, Author: "someone", AuthorKind: authorKindHuman}},
 		"not at 071 / 072":    {s, StageTrackerItem{Kind: "pr", Repo: "acme/widget", Number: 7, Stage: stagelabels.NeedsDecision.Number(), Author: "someone", AuthorKind: authorKindHuman}},

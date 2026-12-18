@@ -15,6 +15,21 @@
       return `https://github.com/${encodeURIComponent(String(username || ''))}`;
     }
 
+    /* Canonical avatar IMAGE url for a github.com login. The old form,
+       github.com/<login>.png, answered with a 302 to
+       avatars.githubusercontent.com — a cross-origin redirect Safari and
+       Chrome refuse for image loads ("Origin ... is not allowed by
+       Access-Control-Allow-Origin"), which broke every avatar — and for a
+       login with no github.com account (probe or synthetic hive identities)
+       it 404ed on every load. The CDN form serves the image directly, and
+       serves a generated identicon rather than 404 for an unknown login.
+       px, when given, requests a square render of that size (?s=). */
+    function ghAvatarURL(username, px) {
+      let u = `https://avatars.githubusercontent.com/${encodeURIComponent(String(username || ''))}`;
+      if (px) u += `?s=${px}`;
+      return u;
+    }
+
     /* Wrap avatar markup in a profile anchor.
 
        display:inline-block with line-height:0 stops the anchor contributing a
@@ -34,9 +49,10 @@
 
     /* Round avatar <img>, at the given rendered size in CSS pixels. src may be
        an explicit avatar_url from the API (GitHub's CDN URL, not derivable from
-       the login) or, when that is absent, github.com/<login>.png. onerror hides
-       a 404 rather than leaving a broken-image glyph — which would read as a
-       dead control now that the image is inside a link. */
+       the login) or, when that is absent, the canonical avatar CDN url
+       (ghAvatarURL). onerror hides a failed load rather than leaving a
+       broken-image glyph — which would read as a dead control now that the
+       image is inside a link. */
     function avatarImg(src, px, extraStyle) {
       return `<img src="${esc(src)}" alt="" width="${px}" height="${px}" ` +
         `style="width:${px}px;height:${px}px;border-radius:50%;vertical-align:middle;` +
@@ -46,8 +62,41 @@
     /* The common case: a linked, round avatar for a github.com login. avatarURL
        is optional and wins when present. */
     function linkedAvatar(username, px, label, avatarURL, extraStyle) {
-      const src = avatarURL || `${ghProfileURL(username)}.png`;
+      const src = avatarURL || ghAvatarURL(username);
       return avatarProfileLink(username, label, avatarImg(src, px, extraStyle));
+    }
+
+    /* A tracker row's clanker face: the contributor whose relay is running the
+       agent, drawn in the slot the robot glyph used to occupy. The operator
+       asked to see WHO is acting without hovering (#22383 extended).
+
+       Deliberately NOT linked. The face sits inside the row's own link (the
+       #number chip) or inside the chevron, and a second anchor inside those
+       would nest one interactive element in another. The row's title already
+       names the person; this only has to show the face.
+
+       Only a login we actually HAVE is drawn. A contributor id (c-<hex>) is a
+       relay identity, not a GitHub account, and there is no avatar URL to
+       derive from it - so a row that knows only the id keeps the existing
+       glyph. On a load error the image is swapped back to that same glyph by
+       the hamFaceFallback handler (data-face-* carries what the fallback
+       needs), never left as a hole or a broken-image icon. */
+    const CLANKER_FACE_PX = 13;
+    function clankerFace(kind, login, cls, label, px) {
+      const name = String(login || '').trim().replace(/^@/, '');
+      const size = Number(px) || CLANKER_FACE_PX;
+      const face = String(kind) === 'clanker' && name && typeof ghAvatarURL === 'function';
+      if (!face) return typeof stageTrackerIcon === 'function' ? stageTrackerIcon(kind, cls, label) : '';
+      const title = String(label || '') || `@${name}'s clanker`;
+      // 2x requested: the rendered slot is 12-13px on a retina dashboard and a
+      // 1x face is visibly soft beside the 1.5px-stroke glyphs around it.
+      // The round crop and baseline nudge live in the .ham-face rule
+      // (tracker.css), not inline: the style ratchet only goes down.
+      return `<img class="${esc(cls || '')} ham-face" src="${esc(ghAvatarURL(name, size * 2))}" ` +
+        `alt="" title="${esc(title)}" width="${size}" height="${size}" loading="lazy" decoding="async" ` +
+        `referrerpolicy="no-referrer" data-error-action="hamFaceFallback" ` +
+        `data-face-kind="${esc(String(kind))}" data-face-class="${esc(cls || '')}" ` +
+        `data-face-label="${esc(title)}">`;
     }
 
     /* identityKeyProvider classifies a raw identity key by its prefix —
@@ -94,6 +143,12 @@
     // Cache the last fetched contributor list for re-rendering on filter change
     let _cachedContributors = [];
     let _contributorFetchID = 0;
+    // Clanker grant state for the contributor cards. The server sends this
+    // block only to a verified owner; null means "no card control". The grant
+    // list is flattened into a Map once per fetch so a card costs one lookup
+    // however many grants the hive has.
+    let _clankerAgent = null;
+    let _clankerGrantsByLogin = new Map();
 
     const CONTRIBUTOR_FILTER_ALL = 'all';
     const CONTRIBUTOR_FILTER_ACTIVE = 'active';
@@ -164,6 +219,15 @@
         if (!Array.isArray(data.contributors)) throw new Error('Invalid contributor roster');
         const clankerStats = (data.clanker_stats && typeof data.clanker_stats === 'object') ? data.clanker_stats : {};
         data.contributors.forEach(c => { c.clanker_stats = clankerStats[String(c.github_username || '').toLowerCase()] || null; });
+        _clankerAgent = (data.clanker_agent && typeof data.clanker_agent === 'object') ? data.clanker_agent : null;
+        _clankerGrantsByLogin = new Map();
+        if (_clankerAgent) {
+          const grants = (_clankerAgent.grants && typeof _clankerAgent.grants === 'object') ? _clankerAgent.grants : {};
+          Object.keys(grants).forEach(login => {
+            const roles = Array.isArray(grants[login]) ? grants[login] : [];
+            _clankerGrantsByLogin.set(String(login).toLowerCase(), new Set(roles.map(r => String(r || '').toLowerCase())));
+          });
+        }
         _cachedContributors = data.contributors;
         renderContributorFilters(_cachedContributors);
         renderContributors(_cachedContributors);
@@ -341,11 +405,23 @@
       return holds.map(h => {
         const until = h.until ? formatDashboardDateTime(h.until, undefined, h.until) : 'it is lifted';
         const count = Number(h.count) || 0;
-        const tooltip = (h.reason ? 'Reported: ' + h.reason + '\n' : '') +
+        const pr = Number(h.pr_number) || 0;
+        const tooltip = (h.reason ? 'Reported: ' + h.reason + '\n' : '') + (pr > 0 ?
+          'Rework on this PR is held until the hold ends. Check the contributor’s write access to the PR branch.' :
           'Not offered tasks from this repository until the hold ends: the agent could not push to the fork. ' +
-          'The contributor fixes it by syncing the fork (Sync fork on the fork\'s GitHub page) or by giving the token the workflow scope: gh auth refresh -h github.com -s workflow';
-        return `<div class="contrib-push-hold" title="${esc(tooltip)}">Push hold: ${esc(String(h.repo || ''))} until ${esc(String(until))}${count > 1 ? ' (hold ' + count + ')' : ''}</div>`;
+          'The contributor fixes it by syncing the fork (Sync fork on the fork\'s GitHub page) or by giving the token the workflow scope: gh auth refresh -h github.com -s workflow');
+        return `<div class="contrib-push-hold" title="${esc(tooltip)}">Push hold: ${esc(String(h.repo || ''))}${pr > 0 ? '#' + pr : ''} until ${esc(String(until))}${count > 1 ? ' (hold ' + count + ')' : ''}</div>`;
       }).join('');
+    }
+
+    // A live relay whose GitHub token lacks the workflow scope (#23930): it
+    // cannot push a branch that carries upstream workflow changes, and the
+    // hive cannot sync its fork when the fork is behind on one.
+    function contributorWorkflowScope(c) {
+      if (c.can_update_workflows !== false) return '';
+      const tooltip = 'The relay reported at start that its GitHub token has no workflow scope. ' +
+        'Pushes and fork syncs that touch .github/workflows/ are refused until the contributor runs: gh auth refresh -h github.com -s workflow';
+      return `<div class="contrib-push-hold" title="${esc(tooltip)}">Token lacks the workflow scope</div>`;
     }
 
     // The holds that keep this contributor from being offered any task right
@@ -363,6 +439,147 @@
           'A task that completes with something to show for it lifts the hold. Tasks that failed this way were not counted as failures of their issues.';
         return `<div class="contrib-quota-hold" title="${esc(tooltip)}">Out of provider quota until ${esc(String(until))}${count > 1 ? ' (hold ' + count + ')' : ''}${h.session ? ' · session ' + esc(String(h.session)) : ''}</div>`;
       }).join('');
+    }
+
+    /* ---- Clanker role grants on a contributor card -----------------------
+       An owner grants a Clanker role to one identity here, without leaving
+       the Contributors section. The data comes from the owner-only
+       clanker_agent block of /api/contributors, and every write goes through
+       the settings panel's own PUT /api/config/governor/hub, which is
+       owner-only on the server. A role that hub.clanker_agent_roles does not
+       permit is shown disabled with the reason; ticking it there is refused
+       and nothing else is offered, so the card points at Settings -> Hub
+       instead of failing silently. The trust floor is stated up front: a tick
+       for a below-floor identity saves (the grant is real) but admission
+       still refuses the claim until the tier reaches the floor. */
+    const CONTRIB_CLANKER_TIER_RANK = { newcomer: 0, advisor: 0, contributor: 1, trusted: 2, merger: 3 };
+
+    function contributorCanGrantClankerRole() {
+      return _clankerAgent !== null &&
+        typeof dashboardRoleAtLeast === 'function' &&
+        dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
+    }
+
+    function contributorClankerGranted(login) {
+      return _clankerGrantsByLogin.get(String(login || '').toLowerCase()) || new Set();
+    }
+
+    function contributorClankerSection(c, login) {
+      if (!login || !contributorCanGrantClankerRole()) return '';
+      const available = Array.isArray(_clankerAgent.roles_available) ? _clankerAgent.roles_available : [];
+      const permitted = new Set((Array.isArray(_clankerAgent.roles_permitted) ? _clankerAgent.roles_permitted : [])
+        .map(r => String(r || '').toLowerCase()));
+      const floors = (_clankerAgent.role_floors && typeof _clankerAgent.role_floors === 'object') ? _clankerAgent.role_floors : {};
+      const granted = contributorClankerGranted(login);
+      // With no configured role and no grant there is nothing to show. A
+      // stale grant for a role that is no longer available still renders, so
+      // the owner can remove it from the card.
+      if (!available.length && !granted.size) return '';
+      const tier = String(c.trust_tier || '').toLowerCase();
+      const tierRank = CONTRIB_CLANKER_TIER_RANK[tier] === undefined ? 0 : CONTRIB_CLANKER_TIER_RANK[tier];
+      const rows = available.map(rawRole => {
+        const role = String(rawRole || '').toLowerCase();
+        if (!role) return '';
+        const roleEsc = esc(role);
+        const isPermitted = permitted.has(role);
+        const isGranted = granted.has(role);
+        const floor = String(floors[role] || 'trusted').toLowerCase();
+        const belowFloor = tierRank < (CONTRIB_CLANKER_TIER_RANK[floor] === undefined ? 2 : CONTRIB_CLANKER_TIER_RANK[floor]);
+        let note;
+        if (!isPermitted) {
+          note = 'not permitted yet: enable it in Settings > Hub > ClankeR-run hive agent roles';
+        } else if (belowFloor) {
+          note = 'needs trust tier ' + esc(floor) + '; this identity is ' + esc(tier || 'newcomer') +
+            ', so the grant is saved but admission refuses the claim until the tier reaches ' + esc(floor);
+        } else {
+          note = 'may run this role in a ClankeR';
+        }
+        const inputId = esc(contributorClankerInputID(login, role));
+        return '<div class="clanker-role-option contrib-clanker-row">' +
+          '<input type="checkbox" data-ux-tier="advanced" id="' + inputId + '"' +
+          (isGranted ? ' checked' : '') +
+          (isPermitted ? '' : ' disabled') +
+          ' data-change-action="setContributorClankerGrant" data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s,c"' +
+          ' aria-describedby="' + inputId + '-note">' +
+          '<label for="' + inputId + '">' + roleEsc + '</label>' +
+          '<span class="clanker-role-note" id="' + inputId + '-note">' + note + '</span>' +
+          '</div>';
+      }).join('');
+      const chips = Array.from(granted).sort()
+        .map(role => {
+          const roleEsc = esc(role);
+          return '<span class="clanker-grant-chip">' + roleEsc +
+            '<button type="button" data-ux-tier="advanced" class="clanker-grant-remove" data-action="removeContributorClankerGrant"' +
+            ' data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s"' +
+            ' aria-label="Remove grant for ' + esc(login) + ' to run ' + roleEsc + '">✕</button></span>';
+        }).join('');
+      return '<div class="contrib-clanker" data-contrib-clanker-login="' + esc(login) + '">' +
+        '<div class="contrib-clanker-title">ClankeR agent roles</div>' +
+        (chips
+          ? '<div class="clanker-grants">' + chips + '</div>'
+          : '<div class="clanker-help">No role granted. Ticking one lets this identity run that hive agent inside its ClankeR.</div>') +
+        '<div class="clanker-settings">' + rows + '</div>' +
+        '</div>';
+    }
+
+    // contributorClankerWrite PUTs the whole grant list through the settings
+    // endpoint (there is no third endpoint). The list is rebuilt from the
+    // server's flattened map, so a save never drops another identity's grant.
+    async function contributorClankerWrite(login, role, granted) {
+      login = String(login || '').trim().toLowerCase();
+      role = String(role || '').trim().toLowerCase();
+      if (!login || !role || !_clankerAgent) return;
+      const grants = [];
+      _clankerGrantsByLogin.forEach((roles, otherLogin) => {
+        roles.forEach(r => {
+          if (otherLogin === login && r === role) return;
+          grants.push({ login: otherLogin, role: r });
+        });
+      });
+      if (granted) grants.push({ login: login, role: role });
+      grants.sort((a, b) => (a.role === b.role ? (a.login < b.login ? -1 : a.login > b.login ? 1 : 0) : (a.role < b.role ? -1 : 1)));
+      try {
+        const res = await fetch('/api/config/governor/hub', {
+          method: 'PUT',
+          headers: _inceptionAuthHeaders(),
+          body: JSON.stringify({ clanker_agent_grants: grants }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          await hiveAlert('Failed to save the ClankeR grant: ' + (err.error || res.statusText));
+          return;
+        }
+        const roles = _clankerGrantsByLogin.get(login) || new Set();
+        if (granted) roles.add(role); else roles.delete(role);
+        if (roles.size) _clankerGrantsByLogin.set(login, roles); else _clankerGrantsByLogin.delete(login);
+        renderContributors(_cachedContributors);
+        restoreContributorClankerFocus(login, role);
+      } catch (e) {
+        await hiveAlert('Error saving the ClankeR grant: ' + e.message);
+      }
+    }
+
+    function setContributorClankerGrant(login, role, granted) {
+      contributorClankerWrite(login, role, granted === true);
+    }
+
+    function removeContributorClankerGrant(login, role) {
+      contributorClankerWrite(login, role, false);
+    }
+
+    // contributorClankerInputID names one role's checkbox. The id is derived
+    // here and used both in the markup and in the focus restore, so the
+    // restore never has to search the document by a quoted attribute.
+    function contributorClankerInputID(login, role) {
+      return 'contrib-clanker-' + String(login || '').toLowerCase() + '-' + String(role || '').toLowerCase();
+    }
+
+    // restoreContributorClankerFocus puts keyboard focus back on the role's
+    // checkbox after the re-render (both a toggle and a removal re-render the
+    // grid, and losing focus would send a keyboard user back to the top).
+    function restoreContributorClankerFocus(login, role) {
+      const el = document.getElementById(contributorClankerInputID(login, role));
+      if (el && typeof el.focus === 'function') el.focus();
     }
 
     function renderContributors(contributors) {
@@ -446,12 +663,14 @@
             </div>
             ${contributorQuotaHolds(c)}
             ${contributorPushHolds(c)}
+            ${contributorWorkflowScope(c)}
             ${(c.active_tasks && c.active_tasks.length > 0) ? '<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Current tasks</div>' + c.active_tasks.map(t => `<div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:var(--sp-2);padding:6px 10px;background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-info">${esc(t.kind)}</span> <a href="https://github.com/${esc(t.repo)}/issues/${t.number}" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:underline;font-weight:600">${esc(t.repo)}#${t.number} ↗</a> — ${esc(t.title)}</div>`).join('') : (c.current_task ? `<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Current task</div><div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:10px;padding:8px 10px;background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-info">${esc(c.current_task.kind)}</span> <a href="https://github.com/${esc(c.current_task.repo)}/issues/${c.current_task.number}" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:underline;font-weight:600">${esc(c.current_task.repo)}#${c.current_task.number} ↗</a> — ${esc(c.current_task.title)}</div>` : (c.last_completed_task ? `<div style="font-size:0.65rem;color:var(--muted);margin-bottom:var(--sp-1);font-weight:600">Last completed</div><div style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:10px;padding:6px 10px;background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.2);border-radius:var(--r-sm);word-wrap:break-word;overflow-wrap:break-word"><span class="text-success">${esc(c.last_completed_task.kind)}</span> <a href="https://github.com/${esc(c.last_completed_task.repo)}/issues/${c.last_completed_task.number}" target="_blank" rel="noopener" style="color:var(--green);text-decoration:underline">${esc(c.last_completed_task.repo)}#${c.last_completed_task.number} ↗</a> — ${esc(c.last_completed_task.title)}</div>` : (c.active ? '<div style="font-size:var(--fs-sm);color:var(--green);margin-bottom:10px">Idle — waiting for task</div>' : '')))}
             ${c.sessions > 1 ? `<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-3)">${c.sessions} active sessions</div>` : ''}
             <div style="display:flex;gap:var(--sp-4);align-items:center;font-size:var(--fs-sm)">
               <select data-change-action="changeContributorTier" data-arg0="${esc(c.contributor_id)}" data-arg-types="s,v" style="background:var(--card-bg);color:var(--fg);border:1px solid var(--border);border-radius:var(--r-sm);padding:var(--sp-1) var(--sp-3);font-size:var(--fs-sm)">${tierOptions}</select>
               <button class="hv-btn btn-danger btn-sm" data-action="revokeContributor" data-arg0="${esc(c.contributor_id)}">Revoke</button>
             </div>
+            ${contributorClankerSection(c, login)}
           </div>`;
         }).join('');
         // min(500px,100%) so the track can collapse below 500px. Plain
@@ -535,10 +754,10 @@
       const rows = entries.map(e => {
         /* The face links to the profile; the @username beside it is plain text
            now that the avatar carries the same destination. An entry with no
-           avatar_url still falls back to github.com/<login>.png, so the grey
-           circle is only for entries with no username at all — and that one is
-           deliberately NOT wrapped in an anchor, since there is no profile to
-           point at. */
+           avatar_url still falls back to the canonical avatar CDN url, so the
+           grey circle is only for entries with no username at all — and that
+           one is deliberately NOT wrapped in an anchor, since there is no
+           profile to point at. */
         const avatarHtml = e.github_username
           ? linkedAvatar(e.github_username, CONTRIBUTOR_AVATAR_PX, `@${e.github_username}`, e.avatar_url)
           : `<span style="display:inline-block;width:${CONTRIBUTOR_AVATAR_PX}px;height:${CONTRIBUTOR_AVATAR_PX}px;border-radius:50%;background:var(--border)"></span>`;

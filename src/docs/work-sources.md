@@ -401,6 +401,11 @@ governor:
       project_keys: [ENG, OPS]                    # used to build the default JQL
       # jql: "project in (ENG) AND statusCategory != Done"  # optional full override
       repo: your-org/default-repo                 # required for agents to know what to clone
+      repos:                                      # optional — route by component or label; first match wins
+        - component: Billing
+          repo: your-org/billing
+        - label: auth
+          repo: your-org/auth
       hold_labels: [hold, blocked]                # optional — Jira labels that gate an issue
       transitions:                                # optional design-mode status transitions
         design_requested: "Design Requested"
@@ -445,7 +450,8 @@ Config fields (`JiraSourceConfig`, `pkg/config/work_sources.go`):
 | `client_key` | `ClientKey` | No | Data Center only. Optional PEM private key for mTLS; set with `client_cert`. Dashboard responses expose only `client_key_set`. |
 | `project_keys` | `ProjectKeys` | No¹ | Project keys to enumerate, e.g. `["ENG","OPS"]`. Used to build the default JQL when `jql` is empty. |
 | `jql` | `JQL` | No | Full JQL override. When empty, the adapter builds `project in (<keys>) AND statusCategory != Done AND issuetype != Epic` (`jira.go:59-67`). |
-| `repo` | `Repo` | Yes in practice | GitHub `owner/name` repo agents clone to work these issues; every returned `Issue.Repo` is set to this single value (`jira.go:214`) — Jira source config maps to exactly one repo, unlike Linear's per-team repo map. |
+| `repo` | `Repo` | Yes in practice | GitHub `owner/name` repo agents clone to work these issues; the fallback for an issue that matches no `repos` rule. |
+| `repos` | `RepoRules` | No | Ordered rules `{component, label, repo}` that send an issue to another GitHub repo. A rule needs a `component`, a `label`, or both (an issue must then carry both); names match case-insensitively. The first matching rule sets `Issue.Repo`; an issue that matches none uses `repo`. A rule with no selector, or whose `repo` is not `owner/name`, is rejected by the dashboard and fails the source build when it comes from `hive.yaml`. Lets one Jira source feed several repositories, like Linear's per-team map. |
 | `hold_labels` | `HoldLabels` | No | Jira label values that gate an issue out of the work list, the Jira analogue of GitHub's `hold` label (`jira.go:33,143-153`). |
 | `transitions` | `Transitions` | No | Maps Hive design status names (for example `design_approved`) to Jira transition names or ids for Spektacular design mode. Empty means label-only. |
 

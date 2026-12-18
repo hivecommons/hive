@@ -67,7 +67,7 @@
   // owns one pill, fully inside the row, at least the tap target tall, its
   // text at least 11px, no strip-row scrolling sideways, no column header,
   // needs-human rows coloured apart from the rest.
-  const phone = matchMedia('(max-width: 640px), ((pointer: coarse) and (max-width: 820px))').matches;
+  const phone = matchMedia('(max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse))').matches;
   if (phone) {
     const tapTarget = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tap-target')) || 40;
     const minFont = 11;
@@ -77,7 +77,9 @@
     assert(!visible(cols), 'phone: the sticky chevron column header is hidden (the pill names the stage)');
     for (const [index, row] of rows.entries()) {
       const name = 'row ' + index + ' ';
-      const stripRow = row.querySelector(':scope > .ham-strip-row') || row.querySelector(':scope > .ham-phone-state > .ham-strip-row');
+      // The head also carries .ham-strip-row (hivecommons/hive#23972), so
+      // select the progress strip row explicitly, never the head.
+      const stripRow = row.querySelector(':scope > .ham-strip-row:not(.ham-head-cols)') || row.querySelector(':scope > .ham-phone-state > .ham-strip-row');
       if (!visible(row) || !visible(stripRow)) continue;
       const strip = stripRow.querySelector(':scope > ol[aria-label="Pipeline progress"]');
       const pill = stripRow.querySelector(':scope > .ham-pill');
@@ -152,10 +154,13 @@
     }
     if (matchMedia('(min-width: 1101px)').matches) {
       assert(near(rect(lead).left, rect(columns[0]).left), name + 'issue starts at Open');
-      assert(near(rect(lead).right, rect(columns[prStart - 1]).right), name + 'issue ends at Claimed');
+      assert(near(rect(lead).right, rect(columns[prStart - 1]).right), name + 'issue ends at Claimed: ' +
+        JSON.stringify({ lead: rect(lead), claimed: rect(columns[prStart - 1]), strip: rect(strip) }));
       if (pr) {
-        assert(near(rect(pr).left, rect(columns[prStart]).left), name + 'PR starts at PR in progress');
-        assert(near(rect(pr).right, rect(columns[lastLane]).right), name + 'PR ends at Merge gate');
+        assert(near(rect(pr).left, rect(columns[prStart]).left), name + 'PR starts at PR in progress: ' +
+          JSON.stringify({ pr: rect(pr), start: rect(columns[prStart]), strip: rect(strip) }));
+        assert(near(rect(pr).right, rect(columns[lastLane]).right), name + 'PR ends at Merge gate: ' +
+          JSON.stringify({ pr: rect(pr), last: rect(columns[lastLane]), strip: rect(strip) }));
       }
       if (visible(badges) && badges.children.length) {
         // Chips ride the PR line (or wrap under its metadata), never a
@@ -186,9 +191,15 @@
         // without that titled ellipsis is still a failure (#21508).
         if (child.clientWidth && child.scrollWidth > child.clientWidth + tolerance) {
           const style = getComputedStyle(child);
-          const titledEllipsis = child.classList.contains('ham-title') &&
+          // A .ham-pr-title is now a chip-internal span whose full text lives
+          // in the enclosing .ham-pr-ref link's title= tooltip. Both it and
+          // the inline .ham-title count as a titled ellipsis when their text
+          // is reachable from the tooltip on the span or its PR link.
+          const text = child.textContent.trim();
+          const tip = child.title || child.closest('.ham-pr-ref')?.title || '';
+          const titledEllipsis = (child.classList.contains('ham-title') || child.classList.contains('ham-pr-title')) &&
             style.textOverflow === 'ellipsis' && style.overflowX === 'hidden' &&
-            child.textContent.trim() !== '' && child.title.includes(child.textContent.trim());
+            text !== '' && tip.includes(text);
           assert(titledEllipsis, name + child.className + ' no horizontal clipping without a titled ellipsis');
         }
       }

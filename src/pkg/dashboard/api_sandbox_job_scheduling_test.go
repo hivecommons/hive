@@ -208,7 +208,7 @@ func TestSecuritySectionSetsJobSchedulingDefaults(t *testing.T) {
 		strings.Join(g.Job.ImagePullSecrets, ",") != "reg" || g.Job.ScheduleTimeoutS != 300 {
 		t.Fatalf("job defaults not stored: %#v", g.Job)
 	}
-	if rp := g.Job.GitHubReadProxy; rp == nil || !rp.Enabled || rp.Listen() != ":8443" || rp.Endpoint != "https://hive-read-relay:8443" || strings.Join(rp.NoProxy, ",") != "registry.internal" {
+	if rp := g.Job.GitHubReadProxy; rp == nil || !rp.IsEnabled() || rp.Listen() != ":8443" || rp.Endpoint != "https://hive-read-relay:8443" || strings.Join(rp.NoProxy, ",") != "registry.internal" {
 		t.Fatalf("read relay = %#v", g.Job.GitHubReadProxy)
 	}
 	if g.Preflight == nil || strings.Join(g.Preflight.Commands, ",") != "nvidia-smi || true" || g.Preflight.TotalTimeoutS != 200 {

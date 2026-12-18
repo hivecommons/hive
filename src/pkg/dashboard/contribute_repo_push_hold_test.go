@@ -102,7 +102,10 @@ func TestContributorForkPushFailure_Evidence(t *testing.T) {
 		"git push rejected: refusing to allow an OAuth App to create or update workflow .github/workflows/ci.yml without workflow scope",
 		"git push failed: refusing to allow a Personal Access Token to create or update workflow `.github/workflows/build.yml` without `workflow` scope",
 		"could not push to my fork: token lacks workflow scope",
-		"push to fork user/repo\nrejected: token lacks\nworkflow scope"} {
+		"push to fork user/repo\nrejected: token lacks\nworkflow scope",
+		// git's own output, with no sentence of the agent's around it
+		// (hivecommons/hive#23927): GitHub's refusal is evidence on its own.
+		"! [remote rejected] fix/563 -> fix/563 (refusing to allow a Personal Access Token to create or update workflow `.github/workflows/actionlint.yml` without `workflow` scope)"} {
 		if got := classifyContributorForkPushFailure(reason, "myorg/repo"); got != forkPushScopeBacked {
 			t.Errorf("want scope-backed evidence, got %d for %q", got, reason)
 		}
@@ -591,6 +594,11 @@ func TestRepoPushHold_FailedPathWireShape(t *testing.T) {
 	if notice.Type != "notice" || !strings.Contains(notice.Message, "myorg/repo") || !strings.Contains(notice.Message, "gh auth refresh -h github.com -s workflow") {
 		t.Fatalf("the failure must be answered with the push hold notice, got %+v", notice)
 	}
+	for _, want := range []string{"GitHub requires the workflow scope for this push", "authorize the workflow scope in that client, save the new sign-in, and restart the relay"} {
+		if !strings.Contains(notice.Message, want) {
+			t.Errorf("the push hold notice must tell the contributor %q, got %q", want, notice.Message)
+		}
+	}
 	conn.WriteJSON(WSMessage{Type: "ready", Seq: 3})
 	next := readMsg(t, conn)
 	if next.Type != "task_unavailable" || next.Reason != taskUnavailableNoMatchingWork || !strings.Contains(next.Message, "myorg/repo") {
@@ -600,6 +608,17 @@ func TestRepoPushHold_FailedPathWireShape(t *testing.T) {
 	hold, active := s.contributeHub.contributorRepoPushHoldActive(reg["contributor_id"], "myorg/repo", time.Now())
 	if !active || hold.Count != 1 || hold.Until.Sub(hold.HeldAt) != 6*time.Hour || hold.Username != "stale-fork-user" {
 		t.Fatalf("want a first hold of 6h for the contributor, got active=%v %+v", active, hold)
+	}
+}
+
+func TestRepoPushHold_FixNoticeNamesWorkflowRequirementOnlyWithEvidence(t *testing.T) {
+	hold := contributorRepoPushHold{Repo: "myorg/repo"}
+	const requirement = "GitHub requires the workflow scope for this push"
+	if notice := contributorRepoPushHoldFixNotice(hold, false); !strings.Contains(notice, requirement) {
+		t.Errorf("scope-backed fix refusal must explain the workflow scope requirement, got %q", notice)
+	}
+	if notice := contributorRepoPushHoldFixNotice(hold, true); strings.Contains(notice, requirement) {
+		t.Errorf("two generic push refusals cannot diagnose a missing scope, got %q", notice)
 	}
 }
 

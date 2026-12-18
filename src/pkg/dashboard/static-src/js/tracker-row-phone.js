@@ -7,7 +7,10 @@
        one dimmed meta line. Built only under STAGE_TRACKER_PHONE_ROW_QUERY;
        every other width keeps stageTrackerRowHtml's strip layout byte for
        byte, so desktop is unchanged. Tokens only (ADR-0018). */
-    const STAGE_TRACKER_PHONE_ROW_QUERY = '(max-width: 480px)';
+    /* The compact/tablet tier plus the landscape phone tier. Kept identical
+       to the phone-row media query in tracker.css: a 768px coarse tablet and
+       an 844x390 landscape phone draw the same row as a 390px portrait one. */
+    const STAGE_TRACKER_PHONE_ROW_QUERY = '(max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse))';
     const STAGE_TRACKER_PHONE_HIVE_HAS_IT = 'Hive has it';
     const STAGE_TRACKER_PHONE_CLAIM_PREFIX = 'claimed by';
     const STAGE_TRACKER_PHONE_CLAIM_MINUTE_MS = 60000;
@@ -72,6 +75,12 @@
       const isComfortable = density === STAGE_TRACKER_DENSITY_COMFORTABLE;
       if (compact) compact.setAttribute('aria-pressed', isComfortable ? 'false' : 'true');
       if (comfortableChip) comfortableChip.setAttribute('aria-pressed', isComfortable ? 'true' : 'false');
+      // The ⋯ Filters sheet carries the same density pair on a phone; keep
+      // every marked control in step with the preference.
+      if (document.querySelectorAll) document.querySelectorAll('[data-ham-density-opt]').forEach(b => b.setAttribute('aria-pressed', b.getAttribute('data-ham-density-opt') === density ? 'true' : 'false'));
+      // Density changes the row and bar heights; republish the sticky bar's
+      // height so whatever sticks below it follows.
+      if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       return density;
     }
     function stageTrackerSetDensity(value) {
@@ -85,6 +94,39 @@
     }
     function hamDensityToggle() {
       return stageTrackerSetDensity(stageTrackerDensity() === STAGE_TRACKER_DENSITY_COMFORTABLE ? STAGE_TRACKER_DENSITY_COMPACT : STAGE_TRACKER_DENSITY_COMFORTABLE);
+    }
+
+    // Portrait phones wrap the compact filter bar into two rows; the Merged
+    // odometer joins that wrap instead of holding the strip to ~100px
+    // (#22814). Runs at startup, on every render and on a breakpoint change,
+    // so a page that mounts its rows directly (the phone acceptance fixture)
+    // gets the two-row bar too. Above the phone row query the chip goes back
+    // beside the bar, so desktop and the 481-640 tier keep their one-line
+    // strip. .ham-compact must stay a rendered box: display: contents on it
+    // leaves no client rect, which the phone probes read as hidden.
+    function stageTrackerPhoneBarSync() {
+      const compact = document.getElementById('activity-monitor-compact');
+      const merged = document.getElementById('activity-monitor-merged');
+      const sticky = document.getElementById('activity-monitor-sticky');
+      const section = document.getElementById('activity-monitor-section');
+      const live = document.getElementById('activity-monitor-merged-live');
+      if (!compact || !merged || !sticky || !section) return false;
+      if (stageTrackerPhoneLayout()) {
+        if (merged.parentElement !== compact) compact.appendChild(merged);
+        // The bar now carries the odometer's counts line and the freshness
+        // row, so its height varies. Publish it so the attention banner and
+        // the column header stick below the real bar, not the tier default.
+        section.style.removeProperty('--ham-sticky-bar-h');
+        section.style.setProperty('--ham-sticky-bar-h', sticky.offsetHeight + 'px');
+        return true;
+      }
+      section.style.removeProperty('--ham-sticky-bar-h');
+      if (merged.parentElement === compact) sticky.insertBefore(merged, live && live.nextSibling ? live.nextSibling : null);
+      return false;
+    }
+    if (typeof document !== 'undefined') {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', stageTrackerPhoneBarSync);
+      else stageTrackerPhoneBarSync();
     }
 
     // Bulk selection left the row's permanent checkbox (phones only): the row
@@ -131,11 +173,20 @@
           return chosen.map((v, idx) => {
             const state = typeof stageTrackerHumanGateVerbState === 'function' ? stageTrackerHumanGateVerbState(v.id, item, ctx || {}, []) : { enabled: true, why: '' };
             const tip = state.enabled ? (v.posts || '') : (state.why || '');
-            return `<button type="button" class="ham-lead-act ${idx === 0 ? 'ham-act-primary' : 'ham-act-secondary'}" data-ham-act="${esc(v.id)}"${state.enabled ? '' : ' aria-disabled="true"'}${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(v.label + (ref ? ' — ' + ref : ''))}">${esc(v.label)}</button>`;
+            return `<button type="button" class="ham-lead-act ${idx === 0 ? 'ham-act-primary' : 'ham-act-secondary'}" data-ham-act="${esc(v.id)}"${state.enabled ? '' : ' aria-disabled="true"'}${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(v.label + (ref ? ' — ' + ref : ''))}"><span class="ham-act-label">${esc(v.label)}</span></button>`;
           }).join('');
         }
       }
-      return fallbackHtml || '';
+      return stageTrackerPhoneActionLabels(fallbackHtml || '');
+    }
+
+    // The desktop lead pills draw their label straight in the button. The
+    // phone action bar paints at 26px and no longer clips its own overflow
+    // (that clipping also cut the 44px tap slop), so each label moves into
+    // an inner span the bar can ellipsize. Markup only; desktop is untouched.
+    function stageTrackerPhoneActionLabels(html) {
+      return String(html || '').replace(/(<button\b[^>]*\bclass="[^"]*\bham-lead-act\b[^"]*"[^>]*>)([\s\S]*?)(<\/button>)/g,
+        (m, open, inner) => inner.indexOf('ham-act-label') >= 0 || !inner.trim() ? m : open + '<span class="ham-act-label">' + inner + '</span>' + '</button>');
     }
 
     // One phone row. `shown` is the item the strip already reduced (a
@@ -159,6 +210,9 @@
 
       const reasons = typeof stageTrackerHumanGateReasons === 'function' ? stageTrackerHumanGateReasons(shown) : [];
       const person = reasons.length ? `<span class="ham-phone-person" role="img" aria-label="needs a person" title="${esc(stageTrackerHumanGateTip(reasons))}">${stageTrackerIcon('human', 'ham-person-ico')}</span>` : '';
+      // The same end-user mark the desktop strip shows; the phone card has no
+      // badges row, so it rides the state line.
+      const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
       const strip = typeof stageTrackerStripItems === 'function' ? `<ol class="ham-strip" aria-label="Pipeline progress">${stageTrackerStripItems(shown, stages, null, nowMs, ctx)}</ol>` : '';
       const pill = typeof stageTrackerPillHtml === 'function' ? stageTrackerPillHtml(shown, stages, null, nowMs, ctx) : '';
       const sinceHtml = typeof stageTrackerSinceHtml === 'function' ? stageTrackerSinceHtml(shown, nowMs) : '';
@@ -182,7 +236,7 @@
       const actions = stageTrackerPhoneActionsHtml(item, ctx, nowMs, extra.subRows, extra.actionsHtml);
       const stageActor = shown.stage_actor && shown.stage_actor.kind ? shown.stage_actor.kind : '';
       const hiveOwns = !actions && !reasons.length && (!!(claimant && (claimant.kind === 'hive-agent' || claimant.kind === 'clanker')) || stageActor === 'hive');
-      const actionHtml = actions || (hiveOwns ? `<button type="button" class="ham-lead-act ham-act-primary" aria-disabled="true" disabled>${esc(STAGE_TRACKER_PHONE_HIVE_HAS_IT)}</button>` : '');
+      const actionHtml = actions || (hiveOwns ? `<button type="button" class="ham-lead-act ham-act-primary" aria-disabled="true" disabled><span class="ham-act-label">${esc(STAGE_TRACKER_PHONE_HIVE_HAS_IT)}</span></button>` : '');
       const tools = typeof stageTrackerRowToolsHtml === 'function' ? stageTrackerRowToolsHtml(item) : '';
       const meta = String(shown.caption || shown.reason || '').trim();
 
@@ -195,7 +249,7 @@
           ${titleTag}${title}
         </div>
         <div class="ham-phone-state">
-          ${person}
+          ${person}${endUser}
           <span class="ham-strip-row ham-phone-strip">${strip}${pill}</span>
           ${age}${claim}
         </div>
@@ -231,6 +285,6 @@
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
       const phoneRowQuery = window.matchMedia(STAGE_TRACKER_PHONE_ROW_QUERY);
       if (phoneRowQuery && typeof phoneRowQuery.addEventListener === 'function') {
-        phoneRowQuery.addEventListener('change', function () { if (typeof renderStageTracker === 'function') renderStageTracker(); });
+        phoneRowQuery.addEventListener('change', function () { stageTrackerPhoneBarSync(); if (typeof renderStageTracker === 'function') renderStageTracker(); });
       }
     }

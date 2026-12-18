@@ -7,13 +7,20 @@
 // the container start-up script keeps owned by the hive's own user with mode
 // 0700, so agent users cannot read them; every file is created 0600.
 //
-//   - start-current.json is the running start's record: its identifier, start
-//     time, when it was last seen alive (rewritten by Heartbeat about every 30
-//     seconds, with the last memory and out-of-memory reading) and, once
-//     Close ran, how it ended.
-//   - starts.log holds one line per start (the newest MaxStartLines), each
-//     carrying the verdict on the run before it, read from start-current.json
-//     as that run left it.
+//   - start-<id>.json is one start's record: its identifier, start time, when
+//     it was last seen alive (rewritten by Heartbeat about every 30 seconds,
+//     with the last memory and out-of-memory reading) and, once Close ran, how
+//     it ended. Each start writes only its own file, so two hive processes
+//     that share the directory during a rolling upgrade cannot overwrite each
+//     other's record (hivecommons/hive#24215).
+//   - starts.log holds one line per start (the newest MaxStartLines lines),
+//     each carrying the verdict on the run before it: the newest other start's
+//     record as that run left it, or the newest start still alive when one
+//     is (hivecommons/hive#24355). When that run was still alive (a rolling
+//     upgrade's overlap), the line reads overlapping and a second line
+//     follows once it closes or its heartbeat goes stale. Any other record
+//     that has closed or gone stale without a verdict (its judging start
+//     died first) gets a line of its own after the start's line.
 //   - crash-<start time>.log is one file per start that the Go runtime writes
 //     an unrecovered panic or fatal runtime error into (debug.SetCrashOutput).
 //
@@ -51,16 +58,32 @@ const (
 	VerdictSelfUpgradeFailed = "self-upgrade-failed"
 	// VerdictUnknown: there is no record of a previous run.
 	VerdictUnknown = "unknown"
+	// VerdictOverlapping: the previous run was still alive when this start
+	// began (its heartbeat was fresh and it had not closed), as during a
+	// rolling upgrade that starts the new process before stopping the old
+	// one. The start settles it later with a second starts.log line once that
+	// run closes or its heartbeat goes stale.
+	VerdictOverlapping = "overlapping"
 
 	// HeartbeatInterval is how often a running start refreshes its
 	// last-seen-alive time and memory reading.
 	HeartbeatInterval = 30 * time.Second
 
+	// StaleAfter is how old a record's last-seen-alive time may be for its
+	// run to count as still alive: two heartbeats and some slack.
+	StaleAfter = 2*HeartbeatInterval + 10*time.Second
+
 	// LogKey is the attribute that ties a hive log line to its start.
 	LogKey = "start"
 
-	// StateFilename is the running start's record.
-	StateFilename = "start-current.json"
+	// StatePrefix and StateSuffix frame each start's record file name:
+	// start-<id>.json (StateFileName).
+	StatePrefix = "start-"
+	StateSuffix = ".json"
+	// LegacyStateFilename is the single shared record that builds before
+	// hivecommons/hive#24215 wrote. Begin still reads it as a previous run
+	// and then removes it.
+	LegacyStateFilename = "start-current.json"
 	// StartsFilename holds one line per start: the starts source.
 	StartsFilename = logread.SourceStarts + ".log"
 
@@ -99,7 +122,7 @@ type MemoryReading struct {
 	OOMKills *int64 `json:"oom_kills,omitempty"`
 }
 
-// state is start-current.json.
+// state is one start's record file.
 type state struct {
 	Start         string         `json:"start"`
 	PID           int            `json:"pid"`
@@ -121,6 +144,9 @@ type Previous struct {
 	Memory        *MemoryReading `json:"memory,omitempty"`
 	// CrashTrace is set when that run left a crash trace (source crash).
 	CrashTrace bool `json:"crash_trace,omitempty"`
+	// Overlapped is set when that run was still alive as this start began;
+	// Verdict is then overlapping, or how it ended once settled.
+	Overlapped bool `json:"overlapped,omitempty"`
 }
 
 // Record is one line of starts.log. Time and level come first, in the shape
@@ -161,6 +187,9 @@ type Recorder struct {
 	st       state
 	closed   bool
 	previous Previous
+	// pending is the record file of an overlapping previous run whose end is
+	// not yet known; Heartbeat and Close settle it.
+	pending  string
 	crashErr error
 
 	beatOnce sync.Once
@@ -188,6 +217,9 @@ func Begin(opts Options) (*Recorder, error) {
 	if strings.TrimSpace(opts.Dir) == "" || strings.TrimSpace(opts.ID) == "" {
 		return nil, errors.New("start record needs a directory and an identifier")
 	}
+	if strings.ContainsAny(opts.ID, `/\`) || strings.Contains(opts.ID, "..") {
+		return nil, fmt.Errorf("start identifier %q is not a plain name", opts.ID)
+	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -204,12 +236,15 @@ func Begin(opts Options) (*Recorder, error) {
 
 	r := &Recorder{opts: opts}
 	now := r.now()
-	prevState, havePrev := readState(opts.Dir)
-	r.previous = judge(prevState, havePrev)
+	others := readOtherStates(opts.Dir, opts.ID)
+	prevState, havePrev := previousRun(others, now)
 	prevTrace := keepCrashTraces(opts.Dir, prevState.CrashFile)
-	if havePrev {
-		r.previous.CrashTrace = prevTrace
+	r.previous = judge(prevState.state, havePrev, prevTrace, now)
+	if r.previous.Verdict == VerdictOverlapping {
+		r.pending = prevState.file
 	}
+	unjudged := r.judgeOthers(others, prevState.file, now)
+	pruneStates(opts.Dir, others, r.pending, now)
 
 	r.st = state{
 		Start:         opts.ID,
@@ -222,10 +257,62 @@ func Begin(opts Options) (*Recorder, error) {
 	if err := writeState(opts.Dir, r.st); err != nil {
 		return nil, err
 	}
-	if err := appendStart(opts.Dir, r.record(now)); err != nil {
+	if err := appendStart(opts.Dir, r.record(now, r.previous, "")); err != nil {
 		return r, err
 	}
+	for _, p := range unjudged {
+		if err := appendStart(opts.Dir, r.recordOther(now, p)); err != nil {
+			return r, err
+		}
+	}
 	return r, nil
+}
+
+// judgeOthers judges every other record that has closed or gone stale but is
+// not the previous run's (file): a start that died before it judged or
+// settled them leaves them behind, and Begin prunes them, so this is their
+// only verdict (hivecommons/hive#24355). Newest first.
+func (r *Recorder) judgeOthers(others []storedState, file string, now time.Time) []Previous {
+	var rest []storedState
+	for _, s := range others {
+		if s.file != file && !isLive(s, now) {
+			rest = append(rest, s)
+		}
+	}
+	sort.SliceStable(rest, func(i, j int) bool { return startedAt(rest[i]).After(startedAt(rest[j])) })
+	out := make([]Previous, 0, len(rest))
+	for _, s := range rest {
+		trace := s.CrashFile != "" && hasTrace(filepath.Join(r.opts.Dir, s.CrashFile))
+		out = append(out, judge(s.state, true, trace, now))
+	}
+	return out
+}
+
+// settle looks again at an overlapping previous run. Once that run has
+// closed its record, or its heartbeat has gone stale without a close, the
+// verdict is replaced and a second starts.log line records it. The caller
+// holds r.mu.
+func (r *Recorder) settle(now time.Time) error {
+	if r.pending == "" {
+		return nil
+	}
+	path := filepath.Join(r.opts.Dir, r.pending)
+	prev, ok := readStateFile(path)
+	if !ok {
+		// Its record is gone (pruned by a later start): nothing to settle.
+		r.pending = ""
+		return nil
+	}
+	if prev.Ended == "" && fresh(prev.LastSeenAlive, now) {
+		return nil
+	}
+	trace := prev.CrashFile != "" && hasTrace(filepath.Join(r.opts.Dir, prev.CrashFile))
+	p := judge(prev, true, trace, now)
+	p.Overlapped = true
+	r.previous = p
+	r.pending = ""
+	_ = os.Remove(path)
+	return appendStart(r.opts.Dir, r.record(now, p, " (it was still running when this start began)"))
 }
 
 func (r *Recorder) now() time.Time { return r.opts.Now().UTC() }
@@ -245,6 +332,8 @@ func (r *Recorder) Previous() Previous {
 	if r == nil {
 		return Previous{Verdict: VerdictUnknown}
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.previous
 }
 
@@ -256,8 +345,9 @@ func (r *Recorder) CrashOutputErr() error {
 	return r.crashErr
 }
 
-// Heartbeat refreshes the last-seen-alive time and the memory reading. It
-// does nothing once the record is closed.
+// Heartbeat refreshes the last-seen-alive time and the memory reading, and
+// settles an overlapping previous run that has since closed or gone stale.
+// It does nothing once the record is closed.
 func (r *Recorder) Heartbeat() error {
 	if r == nil {
 		return nil
@@ -272,7 +362,7 @@ func (r *Recorder) Heartbeat() error {
 	if m := r.reading(now); m != nil {
 		r.st.Memory = m
 	}
-	return writeState(r.opts.Dir, r.st)
+	return errors.Join(writeState(r.opts.Dir, r.st), r.settle(now))
 }
 
 // StartHeartbeat calls Heartbeat every interval until Close. Calls after the
@@ -340,7 +430,8 @@ func (r *Recorder) Close(verdict string) error {
 	if m := r.reading(now); m != nil {
 		r.st.Memory = m
 	}
-	return writeState(r.opts.Dir, r.st)
+	settleErr := r.settle(now)
+	return errors.Join(writeState(r.opts.Dir, r.st), settleErr)
 }
 
 func (r *Recorder) reading(now time.Time) *MemoryReading {
@@ -358,25 +449,37 @@ func (r *Recorder) reading(now time.Time) *MemoryReading {
 	return &m
 }
 
-func (r *Recorder) record(now time.Time) Record {
-	level := "INFO"
-	if r.previous.Verdict == VerdictNotClosed || r.previous.Verdict == VerdictSelfUpgradeFailed {
-		level = "WARN"
+func verdictLevel(verdict string) string {
+	if verdict == VerdictNotClosed || verdict == VerdictSelfUpgradeFailed {
+		return "WARN"
 	}
+	return "INFO"
+}
+
+// recordOther is the starts.log line for an earlier run that is not this
+// start's previous run (judgeOthers). Its Previous names that run.
+func (r *Recorder) recordOther(now time.Time, prev Previous) Record {
+	rec := r.record(now, prev, "")
+	rec.Msg = "hive start " + r.opts.ID + ": earlier run " + prev.Start + " " + prev.Verdict + " (not the previous run; no start had judged it)"
+	return rec
+}
+
+func (r *Recorder) record(now time.Time, prev Previous, note string) Record {
 	return Record{
 		Time:      stamp(now),
-		Level:     level,
-		Msg:       "hive start " + r.opts.ID + ": previous run " + r.previous.Verdict,
+		Level:     verdictLevel(prev.Verdict),
+		Msg:       "hive start " + r.opts.ID + ": previous run " + prev.Verdict + note,
 		Start:     r.opts.ID,
 		PID:       r.opts.PID,
 		StartedAt: r.st.StartedAt,
-		Previous:  r.previous,
+		Previous:  prev,
 	}
 }
 
 // judge turns the previous run's record, as that run left it, into a
-// verdict.
-func judge(prev state, ok bool) Previous {
+// verdict. A run that has not closed is overlapping while its heartbeat is
+// fresh at now and it left no crash trace, otherwise not-closed.
+func judge(prev state, ok, crashTrace bool, now time.Time) Previous {
 	if !ok {
 		return Previous{Verdict: VerdictUnknown}
 	}
@@ -386,20 +489,130 @@ func judge(prev state, ok bool) Previous {
 		LastSeenAlive: prev.LastSeenAlive,
 		EndedAt:       prev.EndedAt,
 		Memory:        prev.Memory,
+		CrashTrace:    crashTrace,
 	}
-	switch prev.Ended {
-	case VerdictClean:
+	switch {
+	case prev.Ended == VerdictClean:
 		p.Verdict = VerdictClean
-	case VerdictSelfUpgradeFailed:
+	case prev.Ended == VerdictSelfUpgradeFailed:
 		p.Verdict = VerdictSelfUpgradeFailed
+	case !crashTrace && fresh(prev.LastSeenAlive, now):
+		p.Verdict = VerdictOverlapping
+		p.Overlapped = true
 	default:
 		p.Verdict = VerdictNotClosed
 	}
 	return p
 }
 
-func readState(dir string) (state, bool) {
-	data, err := os.ReadFile(filepath.Join(dir, StateFilename))
+// fresh reports whether a last-seen-alive time is within StaleAfter of now.
+// A time ahead of now (clock skew between two hosts) counts as fresh.
+func fresh(lastSeen string, now time.Time) bool {
+	t, err := time.Parse(time.RFC3339Nano, lastSeen)
+	if err != nil {
+		return false
+	}
+	return now.Sub(t) <= StaleAfter
+}
+
+// StateFileName is the record file of the start with identifier id.
+func StateFileName(id string) string { return StatePrefix + id + StateSuffix }
+
+// storedState is a record read back with the file it came from.
+type storedState struct {
+	state
+	file string
+}
+
+// readOtherStates reads every start record in dir but self's, the legacy
+// shared record included.
+func readOtherStates(dir, self string) []storedState {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []storedState
+	for _, e := range entries {
+		name := e.Name()
+		if !e.Type().IsRegular() || !strings.HasPrefix(name, StatePrefix) || !strings.HasSuffix(name, StateSuffix) || name == StateFileName(self) {
+			continue
+		}
+		st, ok := readStateFile(filepath.Join(dir, name))
+		if !ok {
+			// Unreadable or garbage: no use to anyone.
+			_ = os.Remove(filepath.Join(dir, name))
+			continue
+		}
+		if st.Start == self {
+			continue
+		}
+		out = append(out, storedState{state: st, file: name})
+	}
+	return out
+}
+
+// isLive reports whether a record's run is still running at now: not the
+// legacy shared record, not closed, and its heartbeat fresh.
+func isLive(s storedState, now time.Time) bool {
+	return s.file != LegacyStateFilename && s.Ended == "" && fresh(s.LastSeenAlive, now)
+}
+
+// startedAt is a record's start time, the zero time when unreadable.
+func startedAt(s storedState) time.Time {
+	at, _ := time.Parse(time.RFC3339Nano, s.StartedAt)
+	return at
+}
+
+// previousRun picks the run this start judges as its previous one: the
+// newest run still alive, which this start overlaps and later settles, or,
+// with none alive, the newest record. A short-lived start that began after
+// the serving run and died must not hide that run (hivecommons/hive#24355).
+func previousRun(states []storedState, now time.Time) (storedState, bool) {
+	var live []storedState
+	for _, s := range states {
+		if isLive(s, now) {
+			live = append(live, s)
+		}
+	}
+	if best, ok := newest(live); ok {
+		return best, true
+	}
+	return newest(states)
+}
+
+// newest is the record with the latest start time.
+func newest(states []storedState) (storedState, bool) {
+	var best storedState
+	var bestAt time.Time
+	found := false
+	for _, s := range states {
+		at, err := time.Parse(time.RFC3339Nano, s.StartedAt)
+		if err != nil {
+			continue
+		}
+		if !found || at.After(bestAt) {
+			best, bestAt, found = s, at, true
+		}
+	}
+	return best, found
+}
+
+// pruneStates removes the records Begin no longer needs: every other
+// start's record that has closed or gone stale has been judged (or was
+// superseded by a newer start), so only records of runs still alive and the
+// pending overlapping run's are kept. The legacy shared record goes unless it
+// is the pending one.
+func pruneStates(dir string, others []storedState, pending string, now time.Time) {
+	for _, s := range others {
+		if isLive(s, now) || s.file == pending {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, s.file))
+	}
+}
+
+func readStateFile(path string) (state, bool) {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return state{}, false
 	}
@@ -410,12 +623,17 @@ func readState(dir string) (state, bool) {
 	return st, true
 }
 
+// readState reads the record of the start with identifier id.
+func readState(dir, id string) (state, bool) {
+	return readStateFile(filepath.Join(dir, StateFileName(id)))
+}
+
 func writeState(dir string, st state) error {
 	data, err := json.Marshal(st)
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(dir, StateFilename), append(data, '\n'))
+	return writeFileAtomic(filepath.Join(dir, StateFileName(st.Start)), append(data, '\n'))
 }
 
 // writeFileAtomic replaces path with data through a 0600 temporary file in

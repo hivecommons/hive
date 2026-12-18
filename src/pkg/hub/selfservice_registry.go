@@ -37,6 +37,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	spokesig "github.com/hivecommons/hive/pkg/spoke"
 )
 
 // selfServiceStorePath is the DEFAULT on-disk self-service registry. A var so
@@ -75,6 +77,41 @@ var (
 	// errSelfServiceStale is returned by update when the caller's ETag no
 	// longer names the stored record (#18642): someone else changed it first.
 	errSelfServiceStale = errors.New("self-service hive changed since it was read")
+)
+
+// PendingOwnerAction tracks an owner-queued management action for a self-service
+// hive. It is stored in the self-service registry and delivered at most once
+// via the heartbeat response.
+type PendingOwnerAction struct {
+	ID           string                        `json:"id"`
+	Kind         OwnerActionKind               `json:"kind"`
+	Args         map[string]string             `json:"args,omitempty"`
+	RequestedBy  string                        `json:"requested_by"`
+	RequestedAt  string                        `json:"requested_at"`
+	Acknowledged bool                          `json:"acknowledged"`
+	Approval     *spokesig.OwnerActionApproval `json:"approval,omitempty"`
+	// Result and CompletedAt are the spoke's report from its next heartbeat.
+	Result      string `json:"result,omitempty"`
+	CompletedAt string `json:"completed_at,omitempty"`
+}
+
+// OwnerActionRequest is the request body for queuing an owner action.
+type OwnerActionRequest struct {
+	ID       string                        `json:"id,omitempty"`
+	Kind     OwnerActionKind               `json:"kind"`
+	Args     map[string]string             `json:"args,omitempty"`
+	Approval *spokesig.OwnerActionApproval `json:"approval,omitempty"`
+}
+
+// OwnerActionKind is the type of management action an owner can queue.
+type OwnerActionKind string
+
+const (
+	OwnerActionUpgrade            OwnerActionKind = "upgrade"
+	OwnerActionSwitchChannel      OwnerActionKind = "switch_channel"
+	OwnerActionRestart            OwnerActionKind = "restart"
+	OwnerActionBreaker            OwnerActionKind = "breaker"
+	OwnerActionResetAgentRestarts OwnerActionKind = "reset_agent_restarts"
 )
 
 // SelfServiceHive is one owner-registered hive. Only hashes of its keys are
@@ -123,6 +160,9 @@ type SelfServiceHive struct {
 	// written before the field existed load as 0, which is still a valid
 	// revision.
 	Revision int64 `json:"revision,omitempty"`
+	// PendingOwnerActions tracks management actions queued by the owner.
+	// Keyed by action ID. Delivered at most once via heartbeat response.
+	PendingOwnerActions map[string]*PendingOwnerAction `json:"pending_owner_actions,omitempty"`
 }
 
 // selfServiceProofTimes returns the per-repo proof map for repos: repos in

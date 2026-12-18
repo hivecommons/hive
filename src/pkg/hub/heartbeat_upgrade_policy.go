@@ -57,7 +57,13 @@ func (s *HubServer) heartbeatUpgradePolicy(payload *HeartbeatPayload, saasHive *
 		// NextWindowAt is always the hive's own window regardless of channel —
 		// NextUpdateAt on the stable channel is the promotion ETA instead, which
 		// is what made "overdue since" read as a mystery time (#14856).
-		policy.NextWindowAt = nextScheduledAutoUpgradeAt(schedule, lastFired, time.Now())
+		now := time.Now()
+		policy.NextWindowAt = nextScheduledAutoUpgradeAt(schedule, lastFired, now)
+		if hubManaged {
+			if _, moved := hiveUpgradeSchedule(saasHive, reach.Channel, now); moved != nil {
+				policy.NextWindowAt = moved.At.UTC().Format(time.RFC3339)
+			}
+		}
 		if policy.NextUpdateAt == "" && reach.Channel != ReleaseChannelStable {
 			policy.NextUpdateAt = policy.NextWindowAt
 		}
@@ -68,7 +74,8 @@ func (s *HubServer) heartbeatUpgradePolicy(payload *HeartbeatPayload, saasHive *
 	if schedule == AutoUpgradeModeWeekly {
 		policy.ScheduleWeekday = autoUpgradeWeeklyDay.String()
 	}
-	if hubManaged && (schedule == AutoUpgradeModeDaily || schedule == AutoUpgradeModeWeekly) && saasHive.AutoUpgradeHoldReason != "" {
+	if hubManaged && (schedule == AutoUpgradeModeDaily || schedule == AutoUpgradeModeWeekly) && saasHive.AutoUpgradeHoldReason != "" &&
+		(saasHive.AutoUpgradeReschedule == nil || saasHive.AutoUpgradeReschedule.today(time.Now())) {
 		policy.ScheduledHoldReason = saasHive.AutoUpgradeHoldReason
 		if !saasHive.AutoUpgradeHoldAt.IsZero() {
 			policy.ScheduledHoldAt = saasHive.AutoUpgradeHoldAt.UTC().Format(time.RFC3339)

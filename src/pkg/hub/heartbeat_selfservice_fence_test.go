@@ -127,7 +127,7 @@ func fillNonZero(t *testing.T, name string, fv reflect.Value) {
 
 func TestFenceSelfServiceHeartbeatResponseZeroesFencedFields(t *testing.T) {
 	resp := filledHeartbeatResponse(t)
-	withheld := fenceSelfServiceHeartbeatResponse(resp, "byo-alice-lab")
+	withheld := fenceSelfServiceHeartbeatResponse(resp, "byo-alice-lab", nil)
 
 	withheldSet := map[string]bool{}
 	for _, name := range withheld {
@@ -159,14 +159,14 @@ func TestFenceSelfServiceHeartbeatResponseLeavesOtherHivesAlone(t *testing.T) {
 	for _, id := range []string{"hosted-acme", "kelly-headwaters", ""} {
 		resp := filledHeartbeatResponse(t)
 		want := *resp
-		if withheld := fenceSelfServiceHeartbeatResponse(resp, id); withheld != nil {
+		if withheld := fenceSelfServiceHeartbeatResponse(resp, id, nil); withheld != nil {
 			t.Errorf("hive %q: withheld %v, want nothing", id, withheld)
 		}
 		if !reflect.DeepEqual(*resp, want) {
 			t.Errorf("hive %q: response changed by the fence", id)
 		}
 	}
-	if fenceSelfServiceHeartbeatResponse(nil, "byo-x") != nil {
+	if fenceSelfServiceHeartbeatResponse(nil, "byo-x", nil) != nil {
 		t.Error("nil response must be a no-op")
 	}
 }

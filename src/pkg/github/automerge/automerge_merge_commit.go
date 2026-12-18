@@ -33,8 +33,16 @@ import (
 //     landed (a write the write-back gate suppressed refuses the election
 //     on the next pass instead), and does not route
 //     the PR to 071/072 or 085 on hive-signoff-attribution;
+//   - the same election covers a person's own self-signed fixes on someone
+//     else's PR (hivecommons/hive#24908): a maintainer who pushed a review
+//     fix authored and signed off as themselves leaves the contributor
+//     nothing they could re-sign, and the label is what lets the
+//     attribution check pass the head (mergerCommitElection — the trust
+//     anchor is the role or a trusted human approval of exactly this head,
+//     never the commit's author login, which is contributor-controlled);
 //   - the attribution check (.github/workflows/dco-squash-attribution.yml)
-//     reads the label and accepts a bot's self-signed commit under it;
+//     reads the label and accepts a self-signed commit under it, bot or
+//     human;
 //   - the merge sweeps honour the label with merge_method=merge and record
 //     the reason in the merge ledger.
 // Where the election is refused and the hive caused the shape (its own
@@ -63,6 +71,11 @@ const (
 	// hive's labels off the PR, so `merge-method/merge` cannot land
 	// (hivecommons/hive#15710).
 	mergeCommitRefusedLabelsSuppressed = "labels-suppressed"
+	// mergeCommitRefusedMismatched: the head carries a sign-off naming
+	// neither the PR author nor the commit's own author, which no merge
+	// method repairs, so electing one would promise a green check the label
+	// cannot deliver.
+	mergeCommitRefusedMismatched = "mismatched-signoff"
 )
 
 type mergeCommitDecision struct {
@@ -97,6 +110,36 @@ func mergeCommitElection(stats dcoStats, role stagelabels.Role, approvedHead boo
 	return mergeCommitDecision{Elected: true}
 }
 
+// mergerCommitElection decides whether a head whose squash-unsafe commits
+// are a person's own self-signed fixes on someone else's PR
+// (hivecommons/hive#24908 — a maintainer reviewed the PR, pushed a fix
+// commit authored and signed off as themselves, and no squash can land it
+// without misattributing it) is merged with a merge commit instead of being
+// left to fail the attribution gate. Requires every commit on the head to be
+// signed by its own author or the PR author (a sign-off naming anyone else
+// is not repaired by any merge method), and the head to be one the lane may
+// merge at all: role/trusted, or a trusted human's approval of exactly this
+// head (approvedHead) — the same anchors mergeCommitElection uses for the
+// hive's own commits. The trust question is sharper than "who authored the
+// commit": git authorship is contributor-controlled, so the commit's author
+// login alone never elects the label; the approval does.
+func mergerCommitElection(stats dcoStats, role stagelabels.Role, approvedHead bool, policy StageLabelPolicy, repo string) mergeCommitDecision {
+	if stats.squashUnsafeOther <= 0 {
+		return mergeCommitDecision{}
+	}
+	switch {
+	case stats.mismatchedSignoff > 0:
+		return mergeCommitDecision{Refused: mergeCommitRefusedMismatched}
+	case stats.unsigned > 0:
+		return mergeCommitDecision{Refused: mergeCommitRefusedUnsigned}
+	case policy.SquashOnly != nil && policy.SquashOnly(repo):
+		return mergeCommitDecision{Refused: mergeCommitRefusedSquashOnly}
+	case role != stagelabels.RoleTrusted && !approvedHead:
+		return mergeCommitDecision{Refused: mergeCommitRefusedRole}
+	}
+	return mergeCommitDecision{Elected: true}
+}
+
 // signoffHiveCaused reports whether the hive, not the PR author, put the
 // squash-unsafe commits on the head: the contributor's own commits sit next
 // to the App-signed ones (mixed authorship), or the hive recorded pushing
@@ -113,14 +156,25 @@ func signoffHiveCaused(stats dcoStats, rec stagelabels.Record, hadPrev bool, hea
 }
 
 // MergeCommitComment is the one note left when the lane elects a merge
-// commit for a head.
+// commit for a head: for the hive's own fix commits beside the
+// contributor's, or for a person's self-signed fixes on someone else's PR
+// (hivecommons/hive#24908).
 func MergeCommitComment(obs stageObservation, stats dcoStats) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s head=%s -->\n", MergeCommitMarkerPrefix, obs.HeadSHA)
-	fmt.Fprintf(&b, "%d of %d commits on `%s` are the hive's, signed off as the hive App, and the rest are @%s's with their own sign-off. ", stats.squashUnsafeHive, stats.total, shortSHA(obs.HeadSHA), nonEmpty(obs.Author, "the contributor"))
-	b.WriteString("A squash would land the hive's commits under @")
-	b.WriteString(nonEmpty(obs.Author, "the contributor"))
-	b.WriteString("'s name with the App's sign-off, so this PR merges with a **merge commit** instead (`")
+	if stats.squashUnsafeHive > 0 {
+		fmt.Fprintf(&b, "%d of %d commits on `%s` are the hive's, signed off as the hive App, and the rest are @%s's with their own sign-off. ", stats.squashUnsafeHive, stats.total, shortSHA(obs.HeadSHA), nonEmpty(obs.Author, "the contributor"))
+		b.WriteString("A squash would land the hive's commits under @")
+		b.WriteString(nonEmpty(obs.Author, "the contributor"))
+		b.WriteString("'s name with the App's sign-off, so this PR merges with a **merge commit** instead (`")
+	} else {
+		fmt.Fprintf(&b, "%d of %d commits on `%s` are another author's own fixes, signed off by that author rather than by @%s. ", stats.squashUnsafeOther, stats.total, shortSHA(obs.HeadSHA), nonEmpty(obs.Author, "the contributor"))
+		b.WriteString("A squash would land them under @")
+		b.WriteString(nonEmpty(obs.Author, "the contributor"))
+		b.WriteString("'s name with someone else's sign-off (the `Sign-off survives the squash` check's foreign-signoff), and @")
+		b.WriteString(nonEmpty(obs.Author, "the contributor"))
+		b.WriteString(" did not make those commits and cannot re-sign them, so this PR merges with a **merge commit** instead (`")
+	}
 	b.WriteString(stagelabels.MergeCommitLabel)
 	b.WriteString("`): every commit lands as it is, each with its own author's sign-off. Nothing is rewritten and nobody needs to re-sign anything. ")
 	b.WriteString("Maintainers merging by hand: use `gh pr merge --merge`, not squash.")
@@ -141,7 +195,7 @@ func (c *Engine) noteMergeCommit(ctx context.Context, store *stagelabels.Store, 
 		store.MarkMergeCommitNoted(key, obs.HeadSHA)
 		return 0, nil
 	}
-	c.info("stage labels: merge commit elected for mixed authorship", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "author", obs.Author, "hive_commits", stats.squashUnsafeHive, "total", stats.total)
+	c.info("stage labels: merge commit elected for mixed authorship", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "author", obs.Author, "hive_commits", stats.squashUnsafeHive, "other_commits", stats.squashUnsafeOther, "total", stats.total)
 	if _, _, err := c.gh.Issues.CreateComment(ctx, obs.Owner, obs.Repo, obs.Number, &gh.IssueComment{Body: gh.Ptr(MergeCommitComment(obs, stats))}); err != nil {
 		c.warn("stage labels: merge-commit note failed", "repo", obs.Display, "pr", obs.Number, "error", err)
 		return 0, err

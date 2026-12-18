@@ -491,6 +491,7 @@ func TestContributeOperationsEffectiveModelsRendersAttributionValues(t *testing.
 		"function effectiveSetupPct(x){",
 		"function effectiveBreadthCell(x){",
 		"function effectiveDifficultyCell(x){",
+		"function effectiveIssueQualityCell(x){",
 		"function effectiveScoreCell(x){",
 		"function effectiveCoverageText(c){",
 		"function effectiveFixed(v){",
@@ -606,6 +607,7 @@ func TestContributeOperationsEffectiveVerdictsDistinguishConfigurations(t *testi
 	var src strings.Builder
 	for _, decl := range []string{
 		"function effectiveVerdictValue(r,c){",
+		"function effectiveVerdictBreakdown(r){",
 		"function renderEffectiveVerdicts(d){",
 	} {
 		src.WriteString(extractJSFunc(t, page, decl))

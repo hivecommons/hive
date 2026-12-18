@@ -23,10 +23,12 @@ type fakeRegistrar struct {
 	result       hubRegistration
 	err          error
 	errorsByBase map[string]error
+	clients      []hivectl.RegistrationClient
 }
 
-func (f *fakeRegistrar) Register(_ context.Context, base, user string) (hubRegistration, error) {
+func (f *fakeRegistrar) Register(_ context.Context, base, user string, client hivectl.RegistrationClient) (hubRegistration, error) {
 	f.calls = append(f.calls, base+" "+user)
+	f.clients = append(f.clients, client)
 	if err := f.errorsByBase[base]; err != nil {
 		return hubRegistration{}, err
 	}
@@ -501,7 +503,8 @@ func TestHivesAddRegistersAndAppends(t *testing.T) {
 	h := newHivesHarness(t)
 	h.seed(t, twoHives())
 
-	if err := h.run(t, "", "hives", "add", "third", "--hub", "wss://third.example/contribute"); err != nil {
+	if err := h.run(t, "", "hives", "add", "third", "--hub", "wss://third.example/contribute",
+		"--quota-reserve", "10", "--quota-reserve-weekly", "25"); err != nil {
 		t.Fatalf("hives add: %v", err)
 	}
 	if len(h.reg.calls) != 1 || h.reg.calls[0] != "https://third.example octocat" {
@@ -515,6 +518,9 @@ func TestHivesAddRegistersAndAppends(t *testing.T) {
 	if added == nil || added.RegistrationToken != "new-token" || added.ContributorID != "contrib_new" {
 		t.Fatalf("added profile = %+v", added)
 	}
+	if added.QuotaReserve != (hivectl.QuotaReserve{MinRemainingPct: "10", WeeklyMinRemainingPct: "25"}) {
+		t.Errorf("profile quota reserve = %+v", added.QuotaReserve)
+	}
 	// Adding does not steal the active slot from a hive already in use.
 	if set.Active != "acme" {
 		t.Errorf("active = %q, want the previously active hive", set.Active)
@@ -526,6 +532,26 @@ func TestHivesAddRegistersAndAppends(t *testing.T) {
 		if !strings.Contains(env, want) {
 			t.Errorf("projection lost %q:\n%s", want, env)
 		}
+	}
+}
+
+// `hives add` names its client to the hub (#24544): hivectl by default, the
+// flags when an outside tool drives it.
+func TestHivesAddSendsRegistrationClient(t *testing.T) {
+	t.Setenv(hivectl.ClientNameEnv, "")
+	t.Setenv(hivectl.ClientVersionEnv, "")
+	h := newHivesHarness(t)
+	h.seed(t, twoHives())
+	if err := h.run(t, "", "hives", "add", "third", "--hub", "wss://third.example/contribute"); err != nil {
+		t.Fatalf("hives add: %v", err)
+	}
+	if err := h.run(t, "", "hives", "add", "fourth", "--hub", "wss://fourth.example/contribute",
+		"--client-name", "forager", "--client-version", "0.1.0"); err != nil {
+		t.Fatalf("hives add with client flags: %v", err)
+	}
+	want := []hivectl.RegistrationClient{{Name: "hivectl"}, {Name: "forager", Version: "0.1.0"}}
+	if len(h.reg.clients) != 2 || h.reg.clients[0] != want[0] || h.reg.clients[1] != want[1] {
+		t.Fatalf("clients = %+v, want %+v", h.reg.clients, want)
 	}
 }
 
@@ -608,6 +634,8 @@ func TestHivesAddValidation(t *testing.T) {
 		args  []string
 		want  string
 	}{
+		{name: "quota reserve outside range", args: []string{"hives", "add", "x", "--hub", "wss://x.example/contribute", "--quota-reserve", "101"}, want: "0 to 100"},
+		{name: "fractional relay reserve", args: []string{"hives", "add", "x", "--relay", "x-codex", "--quota-reserve-short", "10.5"}, want: "0 to 100"},
 		{name: "hub required", args: []string{"hives", "add", "x"}, want: "--hub is required"},
 		{name: "hub scheme", args: []string{"hives", "add", "x", "--hub", "ftp://x.example"}, want: "must use ws://"},
 		{name: "hub with a comma", args: []string{"hives", "add", "x", "--hub", "wss://a.example/contribute,wss://b.example/contribute"}, want: "comma"},
@@ -1297,7 +1325,7 @@ func TestHTTPRegistrarSendsNoCredential(t *testing.T) {
 	}))
 	defer server.Close()
 
-	reg, err := httpRegistrar{timeout: 5 * time.Second}.Register(context.Background(), server.URL, "octocat")
+	reg, err := httpRegistrar{timeout: 5 * time.Second}.Register(context.Background(), server.URL, "octocat", hivectl.RegistrationClient{})
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -1319,7 +1347,7 @@ func TestHTTPRegistrarReportsHTTPErrors(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := httpRegistrar{timeout: 5 * time.Second}.Register(context.Background(), server.URL, "octocat")
+	_, err := httpRegistrar{timeout: 5 * time.Second}.Register(context.Background(), server.URL, "octocat", hivectl.RegistrationClient{})
 	if err == nil || !strings.Contains(err.Error(), "503") || !strings.Contains(err.Error(), "hub is down") {
 		t.Fatalf("error = %v, want one naming the status and body", err)
 	}
@@ -1331,7 +1359,7 @@ func TestHTTPRegistrarRejectsNonJSON(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, err := httpRegistrar{timeout: 5 * time.Second}.Register(context.Background(), server.URL, "octocat")
+	_, err := httpRegistrar{timeout: 5 * time.Second}.Register(context.Background(), server.URL, "octocat", hivectl.RegistrationClient{})
 	if err == nil || !strings.Contains(err.Error(), "non-JSON") {
 		t.Fatalf("error = %v, want a non-JSON complaint", err)
 	}
@@ -1477,5 +1505,31 @@ func TestHivesListShowsUnsupportedRepositoryScope(t *testing.T) {
 	}
 	if !strings.Contains(h.out.String(), "acme (scope: unsupported)") {
 		t.Fatalf("unsupported scope not visible: %s", h.out.String())
+	}
+}
+
+// hivecommons/hive#24315: a second instance of the SAME hive carries its own
+// backend, model and effort, so two models can run side by side under one
+// contributor identity.
+func TestHivesSessionOverridesSelectionForSameHive(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHives())
+	if err := h.run(t, "", "hives", "session", "acme", "--label", "opus-high",
+		"--model", "opus", "--effort", "high", "--backend", "claude"); err != nil {
+		t.Fatalf("hives session with overrides: %v", err)
+	}
+	set := h.profiles(t)
+	got, _ := set.Find("acme-opus-high")
+	if got == nil {
+		t.Fatalf("session profile missing: %+v", set.Profiles)
+	}
+	if got.Hub != "wss://acme.example/contribute" {
+		t.Fatalf("session profile hub = %q, want the same hive", got.Hub)
+	}
+	if got.Model != "opus" || got.Effort != "high" || got.Backend != "claude" {
+		t.Fatalf("session selection = backend %q model %q effort %q, want claude/opus/high", got.Backend, got.Model, got.Effort)
+	}
+	if got.RegistrationToken != "tok-acme" {
+		t.Fatalf("session profile did not keep the source credential")
 	}
 }

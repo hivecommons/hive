@@ -292,7 +292,7 @@ task's `repo` and issue/PR `target`.
 | Action | Written when | `detail` keys |
 | --- | --- | --- |
 | `relay_connected` | The socket authenticated (`auth_ok` sent) | `backend`, `model`, `tier`, `relay_version` |
-| `relay_rejected` | A recognised contributor was refused at auth | `reason` (`revoked`, `model_not_accepted`, `effort_below_floor`, `role_claim_rejected`) |
+| `relay_rejected` | A recognised contributor was refused at auth | `reason` (`revoked`, `model_not_accepted`, `model_not_reported`, `effort_below_floor`, `role_claim_rejected`). Model and effort refusals also carry `model`, `backend`, `session`, `effort` (effort refusals only), and `count` with `window_seconds`: repeats from one contributor, session, model and backend are folded into one row per minute |
 | `relay_disconnected` | The socket closed | `reason` (`client`, `heartbeat_timeout`, `server_shutdown`, `revoked`), `uptime_s`, `tasks` |
 | `relay_task_assigned` | A `task_assign` frame was sent | `task`, `generation`, `kind`, `mcp` |
 | `relay_task_accepted` | The relay's first `task_accepted` for the task it holds | `task` |

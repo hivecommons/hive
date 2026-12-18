@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/auditchain"
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
@@ -62,6 +63,12 @@ func auditSpillPath(logPath, id string) string {
 	ext := filepath.Ext(logPath)
 	prefix := strings.TrimSuffix(filepath.Base(logPath), ext)
 	return filepath.Join(filepath.Dir(logPath), prefix+auditSpillInfix+id+ext)
+}
+
+func isAuditSpillFile(logPath, candidate string) bool {
+	ext := filepath.Ext(logPath)
+	prefix := strings.TrimSuffix(filepath.Base(logPath), ext)
+	return strings.HasPrefix(filepath.Base(candidate), prefix+auditSpillInfix)
 }
 
 // auditWriterID identifies this process: the pod name (hostname) plus the
@@ -128,6 +135,7 @@ func (a *AuditLog) initWriterLease(logPath, id string) {
 	if a.tryAcquireLeaseLocked() {
 		a.owner = true
 		a.writer = newAuditLumberjack(logPath, true)
+		a.reloadChainHeadLocked()
 		a.mergeSpillsLocked()
 		return
 	}
@@ -195,10 +203,11 @@ func (a *AuditLog) touchOwnSpillLocked() {
 	}
 }
 
-// mergeSpillsLocked appends spill files into the canonical log and removes
-// them: this process's own spill unconditionally, other pods' only once they
-// have not been written for auditLeaseTTL. Callers must hold a.mu and own the
-// lease.
+// mergeSpillsLocked seals spilled rows onto the canonical hash chain, appends
+// them into the canonical log, and removes the spill files: this process's own
+// spill unconditionally, other pods' only once they have not been written for
+// auditLeaseTTL. Callers must hold a.mu, own the lease, and have loaded
+// a.chain from disk.
 func (a *AuditLog) mergeSpillsLocked() {
 	matches, err := filepath.Glob(auditSpillGlob(a.logPath))
 	if err != nil {
@@ -227,10 +236,17 @@ func (a *AuditLog) mergeSpillsLocked() {
 			if _, ok := parseAuditLine(line); !ok {
 				continue
 			}
-			if _, err := a.writer.Write(append(line, '\n')); err != nil {
+			row, next, err := auditchain.Seal(line, a.chain)
+			if err != nil {
+				slog.Error("audit spill seal failed; writing unchained", "path", p, "error", err)
+				row = line
+				next = a.chain
+			}
+			if _, err := a.writer.Write(append(row, '\n')); err != nil {
 				slog.Error("audit spill merge failed", "path", p, "error", err)
 				return
 			}
+			a.chain = next
 		}
 		if err := os.Remove(p); err != nil {
 			slog.Warn("audit spill remove failed", "path", p, "error", err)
@@ -251,8 +267,29 @@ func (a *AuditLog) leaseTick() {
 		if cur, ok := readAuditLease(path); ok && cur.Holder != a.writerID && time.Now().Sub(cur.Renewed) < auditLeaseTTL {
 			slog.Warn("audit writer lease taken over by another pod; spilling", "holder", cur.Holder)
 			a.owner = false
+			a.chain = auditchain.Link{}
+			a.spilling = false
 			a.switchWriterLocked(auditSpillPath(a.logPath, a.writerID), false)
 			return
+		}
+		if a.spilling {
+			// Attempt to switch back to the canonical log.
+			a.switchWriterLocked(a.logPath, true)
+			// Test write to verify space is available.
+			if _, err := a.writer.Write([]byte{}); err != nil {
+				if isDiskPressureError(err) {
+					// Still no space; revert to spill and retry next tick.
+					a.switchWriterLocked(auditSpillPath(a.logPath, a.writerID), false)
+					slog.Warn("audit log still full; continuing to spill", "error", err)
+					return
+				}
+				// Other error; log but keep canonical writer.
+				slog.Error("audit log test write failed", "error", err)
+			}
+			// Space recovered; merge spills and clear spilling flag.
+			a.spilling = false
+			a.mergeSpillsLocked()
+			slog.Info("audit log disk pressure recovered; merged spilled entries", "path", a.logPath)
 		}
 		if err := writeAuditLease(path, a.writerID, time.Now()); err != nil {
 			slog.Warn("audit writer lease renew failed", "path", path, "error", err)
@@ -262,7 +299,9 @@ func (a *AuditLog) leaseTick() {
 	}
 	if a.tryAcquireLeaseLocked() {
 		a.owner = true
+		a.spilling = false
 		a.switchWriterLocked(a.logPath, true)
+		a.reloadChainHeadLocked()
 		a.mergeSpillsLocked()
 		slog.Info("audit writer lease acquired; merged spilled entries into the audit log", "path", a.logPath)
 		return
@@ -301,11 +340,14 @@ func (a *AuditLog) ReleaseWriterLease() {
 		return
 	}
 	a.owner = false
+	a.chain = auditchain.Link{}
+	// Close the canonical audit log before removing the lease so buffered
+	// writes are flushed before the replacement pod reads the chain head.
+	a.switchWriterLocked(auditSpillPath(a.logPath, a.writerID), false)
 	path := auditLeasePath(a.logPath)
 	if cur, ok := readAuditLease(path); ok && cur.Holder == a.writerID {
 		if err := os.Remove(path); err != nil {
 			slog.Warn("audit writer lease release failed", "path", path, "error", err)
 		}
 	}
-	a.switchWriterLocked(auditSpillPath(a.logPath, a.writerID), false)
 }

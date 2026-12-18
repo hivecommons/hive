@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	"github.com/hivecommons/hive/pkg/hooks"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -53,6 +54,8 @@ const (
 type repoItemPRFacts struct {
 	Author, HeadSHA, Title, URL string
 	OpenedAt                    time.Time
+	// Labels are the PR's current labels, as the one read reports them.
+	Labels []string
 }
 
 func (s *Server) repoItemPRFacts(ctx context.Context, repoFull string, number int) (repoItemPRFacts, error) {
@@ -64,21 +67,34 @@ func (s *Server) repoItemPRFacts(ctx context.Context, repoFull string, number in
 	if st := pr.GetState(); st != "" && !strings.EqualFold(st, "open") {
 		return repoItemPRFacts{}, fmt.Errorf("%s#%d is not open", repoFull, number)
 	}
+	labels := make([]string, 0, len(pr.Labels))
+	for _, l := range pr.Labels {
+		labels = append(labels, l.GetName())
+	}
 	return repoItemPRFacts{
 		Author: strings.TrimSpace(pr.GetUser().GetLogin()), HeadSHA: pr.GetHead().GetSHA(),
-		Title: pr.GetTitle(), URL: pr.GetHTMLURL(), OpenedAt: pr.GetCreatedAt().Time,
+		Title: pr.GetTitle(), URL: pr.GetHTMLURL(), OpenedAt: pr.GetCreatedAt().Time, Labels: labels,
 	}, nil
 }
 
 // ensureStageRecord returns the PR's stage record, observing it at 072 when
 // the sweep has not recorded it yet (the mark must have a record to live on).
 func ensureStageRecord(store *stagelabels.Store, key string) stagelabels.Record {
-	if rec, ok := store.Get(key); ok {
-		return rec
-	}
-	store.Observe(key, stagelabels.ReturnedToContributor, "operator-action")
-	rec, _ := store.Get(key)
+	rec, _ := observeStageRecord(store, key)
 	return rec
+}
+
+// observeStageRecord is ensureStageRecord with the store's transition, so an
+// operator action that actually moved the record can report it. A record the
+// sweep already wrote reports no change: the action confirms the stage rather
+// than moving it.
+func observeStageRecord(store *stagelabels.Store, key string) (stagelabels.Record, stagelabels.Transition) {
+	if rec, ok := store.Get(key); ok {
+		return rec, stagelabels.Transition{}
+	}
+	tr := store.Observe(key, stagelabels.ReturnedToContributor, "operator-action")
+	rec, _ := store.Get(key)
+	return rec, tr
 }
 
 // handleRepoItemAdoptNow is {"decision":"adopt","force":true}.
@@ -237,7 +253,22 @@ func (s *Server) rerouteRepoItem(ctx context.Context, repoFull string, number in
 	}
 	store := s.stageStoreOrShared()
 	key := stagelabels.Key(repoFull, number)
-	rec := ensureStageRecord(store, key)
+	rec, tr := observeStageRecord(store, key)
+	if tr.Changed && !tr.Suppressed {
+		// An operator's reroute moved the record: report it to the hooks,
+		// before the reroute note below and independently of any GitHub
+		// label write, which no path here performs.
+		hooks.EmitStageChange(hooks.StageChange{
+			Repo:       repoFull,
+			Number:     number,
+			Title:      facts.Title,
+			URL:        facts.URL,
+			Author:     facts.Author,
+			From:       tr.Prev.Slug(),
+			To:         tr.Next.Slug(),
+			ObservedAt: time.Now(),
+		})
+	}
 	reason, check := rerouteReason(rec, comment)
 	out, err := s.contributeHub.Reroute(RerouteRequest{
 		Repo: repoFull, Number: number, HeadSHA: facts.HeadSHA, Title: facts.Title, URL: facts.URL, OpenedAt: facts.OpenedAt,

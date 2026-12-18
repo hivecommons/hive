@@ -282,12 +282,11 @@ func (c *plaudConnector) fetchPage(ctx context.Context, client mcpClient, f plau
 		audioURL = content.AudioURL
 	}
 	title := plaudPageTitle(f)
+	recorded := plaudFileRecordedAt(f)
 	var md strings.Builder
 	fmt.Fprintf(&md, "# %s\n\n", title)
-	if !f.StartAt.IsZero() {
-		fmt.Fprintf(&md, "- **Recorded:** %s\n", f.StartAt.UTC().Format(time.RFC3339))
-	} else if !f.CreatedAt.IsZero() {
-		fmt.Fprintf(&md, "- **Recorded:** %s\n", f.CreatedAt.UTC().Format(time.RFC3339))
+	if !recorded.IsZero() {
+		fmt.Fprintf(&md, "- **Recorded:** %s\n", recorded.Format(time.RFC3339))
 	}
 	if f.DurationMS > 0 {
 		fmt.Fprintf(&md, "- **Duration:** %s\n", (time.Duration(f.DurationMS) * time.Millisecond).Round(time.Second))
@@ -321,8 +320,13 @@ func (c *plaudConnector) fetchPage(ctx context.Context, client mcpClient, f plau
 	if f.DurationMS > 0 {
 		attrs["duration_ms"] = strconv.FormatInt(f.DurationMS, 10)
 	}
-	if !f.StartAt.IsZero() {
-		attrs["recorded_at"] = f.StartAt.UTC().Format(time.RFC3339)
+	// recorded_at carries whatever real time the file has (start, created,
+	// modified, or the timestamp in the name), so the fact-backed Inbox item
+	// is dated even when Plaud reports no start time for a note. Without it
+	// the item falls back to the fact's synthesized time, which for a
+	// time-less file is the sync time - fabricated freshness.
+	if !recorded.IsZero() {
+		attrs["recorded_at"] = recorded.Format(time.RFC3339)
 	}
 	if tags := c.cfg.ScopeValue("tags"); tags != "" {
 		attrs["tags"] = tags
@@ -334,6 +338,9 @@ func (c *plaudConnector) fetchPage(ctx context.Context, client mcpClient, f plau
 	if f.StartAt.After(updated) {
 		updated = f.StartAt
 	}
+	if updated.IsZero() {
+		updated = recorded
+	}
 	return Page{
 		ID:        f.ID,
 		Title:     title,
@@ -342,6 +349,41 @@ func (c *plaudConnector) fetchPage(ctx context.Context, client mcpClient, f plau
 		Path:      []string{"Plaud"},
 		Attrs:     attrs,
 	}, nil
+}
+
+// plaudNameTime parses a recording's display name as a timestamp. Plaud
+// names a note the moment it was recorded ("2026-12-02 12:02:14") when the
+// MCP payload carries no time fields for it, so the name is the only real
+// signal left; it is used as the last resort, never in place of a field.
+func plaudNameTime(name string) time.Time {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return time.Time{}
+	}
+	for _, layout := range []string{"2006-01-02 15:04:05", time.RFC3339, "2006-01-02T15:04:05", "2006-01-02"} {
+		if t, err := time.Parse(layout, name); err == nil {
+			return t.UTC()
+		}
+	}
+	return time.Time{}
+}
+
+// plaudFileRecordedAt is a file's real recorded time: its start time, then
+// the file's created time, then its modified time, then (last resort, for a
+// note whose payload carries none of them) the timestamp Plaud put in the
+// name. Never the sync time: a file with no real timestamp anywhere stays
+// zero and the Inbox lists it as undated.
+func plaudFileRecordedAt(f plaudFile) time.Time {
+	switch {
+	case !f.StartAt.IsZero():
+		return f.StartAt.UTC()
+	case !f.CreatedAt.IsZero():
+		return f.CreatedAt.UTC()
+	case !f.ModifiedAt.IsZero():
+		return f.ModifiedAt.UTC()
+	default:
+		return plaudNameTime(f.Name)
+	}
 }
 
 // plaudPageTitle is the fact title for one recording: its name, or a
@@ -369,10 +411,14 @@ func plaudAuthError(err error) error {
 
 // Attrs returned by the MCP server for one recording.
 type plaudFile struct {
-	ID         string
-	Name       string
-	CreatedAt  time.Time
-	StartAt    time.Time
+	ID        string
+	Name      string
+	CreatedAt time.Time
+	StartAt   time.Time
+	// ModifiedAt is the file's last change time, when the MCP reports one;
+	// it is the last resort for sorting a recording whose start and created
+	// times are both absent (a just-recorded note).
+	ModifiedAt time.Time
 	DurationMS int64
 	Serial     string
 }
@@ -452,11 +498,12 @@ func decodePlaudFiles(text string) ([]plaudFile, error) {
 			continue
 		}
 		f := plaudFile{
-			ID:        plaudString(m, "id", "file_id"),
-			Name:      plaudString(m, "name", "title", "filename"),
-			Serial:    plaudString(m, "serial_number"),
-			CreatedAt: plaudTime(m, "created_at", "create_time"),
-			StartAt:   plaudTime(m, "start_at", "start_time"),
+			ID:         plaudString(m, "id", "file_id"),
+			Name:       plaudString(m, "name", "title", "filename"),
+			Serial:     plaudString(m, "serial_number"),
+			CreatedAt:  plaudTime(m, "created_at", "create_time"),
+			StartAt:    plaudTime(m, "start_at", "start_time"),
+			ModifiedAt: plaudTime(m, "modified_at", "update_time", "updated_at", "mtime"),
 		}
 		if d, ok := m["duration"].(float64); ok {
 			f.DurationMS = int64(d)

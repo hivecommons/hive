@@ -13,9 +13,11 @@ import (
 // clanker (hivecommons/hive#15038): a 072 / 071 clanker PR carries
 // `takeover` — whether Adopt now and Reroute are offered (and why not), the
 // online clankers a reroute can target, a pending reroute ("rerouted →
-// @X") and a pending forced adoption. The SPA builds the ⋯ menu items, the
-// consequence lines and the pills from it; the needs-human popover lists
-// the same two options when the blocker is waiting on the contributor.
+// @X") and a pending forced adoption. The unclaimed-queue release
+// (hivecommons/hive#25040) rides the same gate. The SPA builds the ⋯ menu
+// items, the consequence lines and the pills from it; the needs-human
+// popover lists the same options when the blocker is waiting on the
+// contributor.
 
 // StageTrackerTakeover is the `takeover` field of a 072 / 071 clanker PR row.
 type StageTrackerTakeover struct {
@@ -32,8 +34,14 @@ type StageTrackerTakeover struct {
 	AdoptNowReason string `json:"adopt_now_reason,omitempty"`
 	// Reroute is true when at least one other clanker is online and can
 	// take fix-pr work; RerouteReason is the disabled reason otherwise.
-	Reroute       bool               `json:"reroute"`
-	RerouteReason string             `json:"reroute_reason,omitempty"`
+	Reroute       bool   `json:"reroute"`
+	RerouteReason string `json:"reroute_reason,omitempty"`
+	// Release is true when "Release to the fix queue" is offered: the
+	// operator's alternative to either takeover (hivecommons/hive#25040),
+	// which puts the PR in the unclaimed fix queue any relay, hive lane or
+	// person may pick up. ReleaseReason is the disabled reason otherwise.
+	Release       bool               `json:"release"`
+	ReleaseReason string             `json:"release_reason,omitempty"`
 	Clankers      []RerouteCandidate `json:"clankers,omitempty"`
 	// Rerouted is the live reroute, when one is pending.
 	Rerouted *StageTrackerRerouted `json:"rerouted,omitempty"`
@@ -89,6 +97,10 @@ const takeoverAdoptNowQueued = "adoption already queued"
 // person wrote: there is no Contributor Relay whose work could move.
 const takeoverRerouteDisabledPerson = "the author is a person, not a Contributor Relay, so there is no relay to reroute from"
 
+// takeoverReleaseDisabledNoQueue is the Release disabled reason when the
+// hive runs no contribute hub, so there is no fix queue to release to.
+const takeoverReleaseDisabledNoQueue = "the fix queue is not available on this hive"
+
 // stageTrackerRerouteCandidates returns the lookup for the online clankers a
 // reroute may target, excluding the PR's author. Tests inject
 // rerouteCandidates.
@@ -118,7 +130,7 @@ func stageTrackerTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		return nil
 	}
 	if it.AuthorKind == authorKindHuman {
-		return stageTrackerPersonTakeover(it, rec, hasRec, clock)
+		return stageTrackerPersonTakeover(it, rec, hasRec, clock, candidates != nil)
 	}
 	out := &StageTrackerTakeover{Author: it.Author}
 	if presence != nil && it.Author != "" {
@@ -127,7 +139,9 @@ func stageTrackerTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		}
 	}
 	held := stageTrackerTakeoverAdoptNow(out, it, rec, hasRec, clock)
+	offerHeld := stageTrackerAdoptOfferHeld(it)
 	forkRefused := hasRec && stageTrackerForkRehomeRefused(it, rec)
+	stageTrackerTakeoverRelease(out, held, offerHeld, candidates != nil)
 	var cands []RerouteCandidate
 	if candidates != nil {
 		cands = candidates(it.Author)
@@ -138,6 +152,10 @@ func stageTrackerTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		out.RerouteReason = RerouteNoneOnlineReason
 	case held:
 		out.RerouteReason = takeoverAdoptNowDisabledHold
+	case offerHeld != "":
+		// While CI runs on the pushed head nothing may be taken over, by the
+		// hive or by another clanker (stageTrackerAdoptOfferHeld).
+		out.RerouteReason = offerHeld
 	default:
 		out.Reroute = true
 	}
@@ -185,31 +203,45 @@ func stageTrackerTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 			// The author-replied park waits on a person: no automatic
 			// adoption is coming, so no countdown and no elapsed grace;
 			// Adopt now stays on offer.
+			// The fallback to the nudge head mirrors stageTrackerAdoption:
+			// without it a tracker payload carrying no head would miss a
+			// block recorded on the nudged head and promise a countdown the
+			// engine will not run.
+			head := it.Head
+			if head == "" {
+				head = rec.NudgeHead
+			}
+			adoptionBlocked := rec.AdoptionBlocked(head) != ""
 			v := stageTrackerAutoAdoption(it, rec, hasRec, presence, clock, now)
-			if v.Running && !forkRefused {
-				// No countdown on a declined fork head: the clock firing
-				// adopts nothing there.
+			if v.Running && !forkRefused && !adoptionBlocked {
+				// No countdown on a declined fork head or blocked adoption:
+				// the clock firing adopts nothing there.
 				at := v.At
 				out.AutoAdoptAt = &at
 			}
-			out.GraceElapsed = rec.AdoptionBlocked(it.Head) != "" || (it.Adoption != nil && it.Adoption.Due) || v.Due
+			out.GraceElapsed = adoptionBlocked || (it.Adoption != nil && it.Adoption.Due) || v.Due
 		}
 	}
 	return out
 }
 
 // stageTrackerTakeoverAdoptNow sets AdoptNow / AdoptNowReason on out from
-// the hold, a queued Adopt now and the adoption switch; it reports whether
-// the row is held.
+// the hold, the offering gate, a queued Adopt now and the adoption switch;
+// it reports whether the row is held.
 func stageTrackerTakeoverAdoptNow(out *StageTrackerTakeover, it StageTrackerItem, rec stagelabels.Record, hasRec bool, clock stageTrackerAdoptionClock) bool {
 	held := slices.Contains(it.Modifiers, modHold)
 	forkRefused := hasRec && stageTrackerForkRehomeRefused(it, rec)
 	_, forcedPending := rec.AdoptionForced()
 	forcedPending = forcedPending && hasRec && !forkRefused
+	offerHeld := stageTrackerAdoptOfferHeld(it)
 	switch {
 	case held:
 		// The engine stops at a hold without consuming a queued Adopt now.
 		out.AdoptNowReason = takeoverAdoptNowDisabledHold
+	case offerHeld != "":
+		// The hive's own PR, or a pushed head whose CI still runs: the row
+		// shows its owner and state instead of an offering.
+		out.AdoptNowReason = offerHeld
 	case forkRefused:
 		out.AdoptNowReason = takeoverAdoptNowDisabledFork
 	case forcedPending:
@@ -222,15 +254,40 @@ func stageTrackerTakeoverAdoptNow(out *StageTrackerTakeover, it StageTrackerItem
 	return held
 }
 
+// stageTrackerTakeoverRelease sets Release / ReleaseReason on out from the
+// same offering gate Adopt now and Reroute share (stageTrackerAdoptOfferHeld,
+// hivecommons/hive#24943): the release is the operator's alternative to
+// either takeover, so it is held exactly when they are. hasQueue is false
+// when the hive runs no contribute hub, so there is no fix queue to release
+// to. Unlike Reroute it needs nobody online: a released item waits in the
+// queue for the next free relay.
+func stageTrackerTakeoverRelease(out *StageTrackerTakeover, held bool, offerHeld string, hasQueue bool) {
+	switch {
+	case held:
+		out.ReleaseReason = takeoverAdoptNowDisabledHold
+	case offerHeld != "":
+		// The hive's own PR, an unsettled run, a rework its lane holds or a
+		// moot PR: nothing to take over, so nothing to release either.
+		out.ReleaseReason = offerHeld
+	case !hasQueue:
+		out.ReleaseReason = takeoverReleaseDisabledNoQueue
+	default:
+		out.Release = true
+	}
+}
+
 // stageTrackerPersonTakeover is the takeover of a PR a person wrote that
 // waits on its author (hivecommons/hive#19645): Adopt now is offered as an
 // explicit, audited operator action (handleRepoItemAdoptNow; the engine's
 // operator-forced path), Reroute is off since there is no relay, and no
 // auto-adoption clock or grace is reported because the engine never adopts
-// a person's PR on its own.
-func stageTrackerPersonTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bool, clock stageTrackerAdoptionClock) *StageTrackerTakeover {
+// a person's PR on its own. The unclaimed-queue release is offered next to
+// Adopt now: it is the takeover-free way to hand a person's PR to whoever
+// is free (hivecommons/hive#25040).
+func stageTrackerPersonTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bool, clock stageTrackerAdoptionClock, hasQueue bool) *StageTrackerTakeover {
 	out := &StageTrackerTakeover{Author: it.Author, Person: true, RerouteReason: takeoverRerouteDisabledPerson}
-	stageTrackerTakeoverAdoptNow(out, it, rec, hasRec, clock)
+	held := stageTrackerTakeoverAdoptNow(out, it, rec, hasRec, clock)
+	stageTrackerTakeoverRelease(out, held, stageTrackerAdoptOfferHeld(it), hasQueue)
 	if hasRec {
 		if by, ok := rec.AdoptionForced(); ok {
 			out.ForcedBy = by
@@ -254,7 +311,8 @@ func stageTrackerAuthorRepliedPark(it StageTrackerItem) bool {
 }
 
 // takeoverDecisionOptions are the popover options the takeover adds to a
-// waiting-on-contributor decision: Adopt now (lead) and Reroute.
+// waiting-on-contributor decision: Adopt now (lead), Reroute, and the
+// unclaimed-queue release.
 func takeoverDecisionOptions(t *StageTrackerTakeover, held bool) []StageTrackerDecisionOption {
 	if t == nil {
 		return nil
@@ -267,11 +325,20 @@ func takeoverDecisionOptions(t *StageTrackerTakeover, held bool) []StageTrackerD
 	if held && rerouteWhy == "" {
 		rerouteWhy = "Release the hold first"
 	}
+	releaseWhy := t.ReleaseReason
+	if held && releaseWhy == "" {
+		releaseWhy = "Release the hold first"
+	}
 	out := []StageTrackerDecisionOption{}
 	if t.ForcedBy == "" {
 		// Spent once pressed: the row says "Adopting… (queued)" instead.
 		out = append(out, decisionOption(decisionActionAdoptNow, "Adopt now — hive takes it over", t.AdoptNow && !held, adoptWhy))
 	}
+	// The release stays on offer with a queued Adopt now or a pending
+	// reroute: taking it clears both and hands the PR to the queue instead.
+	release := decisionOption(decisionActionReleaseQueue, "Release to the fix queue", t.Release && !held, releaseWhy)
+	release.Consequence = "puts the PR in the unclaimed fix queue: any relay, hive lane or person may pick it up; the author keeps the PR and their commits"
+	out = append(out, release)
 	if t.Person {
 		// No relay to reroute from on a person's PR.
 		return out

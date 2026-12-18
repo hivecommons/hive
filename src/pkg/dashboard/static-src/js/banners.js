@@ -482,6 +482,49 @@
       banner.style.cssText = 'display:flex !important';
     }
 
+    /* Clanker-requested policy (#23935): a warning per close repository the
+       policy cannot act on, naming the cause, and the informational
+       backstop-only note on a hive that receives no event delivery. */
+    function clankerRequestedWarningLines(data) {
+      var block = data && data.clankerRequested;
+      var lines = [];
+      ((block && block.repos) || []).forEach(function(r) {
+        (r.warnings || []).forEach(function(w) {
+          lines.push({ repo: r.repo, cause: w.cause, message: w.message || '' });
+        });
+      });
+      return lines;
+    }
+    function renderClankerRequestedBanner(data) {
+      var banner = document.getElementById('clanker-requested-banner');
+      var note = document.getElementById('clanker-requested-note');
+      var lines = clankerRequestedWarningLines(data);
+      if (banner) {
+        var list = document.getElementById('clanker-requested-banner-list');
+        if (lines.length && list) {
+          list.innerHTML = lines.map(function(l) {
+            return '<div><strong>' + escapeHtml(l.repo) + '</strong> (' + escapeHtml(l.cause) + '): ' + escapeHtml(l.message) + '</div>';
+          }).join('');
+          banner.removeAttribute('hidden');
+          banner.style.cssText = 'display:flex !important';
+        } else {
+          banner.setAttribute('hidden', '');
+          banner.style.display = 'none';
+          if (list) list.innerHTML = '';
+        }
+      }
+      if (note) {
+        var block = data && data.clankerRequested;
+        if (block && block.backstopOnly) {
+          note.removeAttribute('hidden');
+          note.style.cssText = 'display:flex !important';
+        } else {
+          note.setAttribute('hidden', '');
+          note.style.display = 'none';
+        }
+      }
+    }
+
     // #9972: watched repos with has_issues=false. Agents cannot file issues
     // there, so warn up front; each repo can be dismissed (persisted in
     // localStorage) for operators who keep Issues off on purpose.

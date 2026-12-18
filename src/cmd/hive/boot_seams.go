@@ -58,11 +58,8 @@ type hubTarget struct {
 // hosted spoke is pointed at its hub by environment, never by hive.yaml.
 // HIVE_CLUSTER_ID only overrides the cluster id when set.
 func resolveHubTarget(hub config.HubConfig, envHubURL, envClusterID string) hubTarget {
-	t := hubTarget{url: hub.URL, enabled: hub.Enabled, clusterID: hub.ClusterID}
-	if envHubURL != "" {
-		t.url = envHubURL
-		t.enabled = true
-	}
+	eff := hub.WithEnv(envHubURL)
+	t := hubTarget{url: eff.URL, enabled: eff.Enabled, clusterID: hub.ClusterID}
 	if envClusterID != "" {
 		t.clusterID = envClusterID
 	}
@@ -72,7 +69,7 @@ func resolveHubTarget(hub config.HubConfig, envHubURL, envClusterID string) hubT
 // heartbeatsToHub reports whether main() should start the hub heartbeat: the
 // hub must be enabled AND reachable by URL.
 func (t hubTarget) heartbeatsToHub() bool {
-	return t.enabled && t.url != ""
+	return config.HubConfig{Enabled: t.enabled, URL: t.url}.HeartbeatsToHub()
 }
 
 func shouldCollectHeartbeatClusterHealth(clusterID string) bool {
@@ -88,6 +85,25 @@ func adoptHubDeliveredClusterID(hub *config.HubConfig, delivered string) bool {
 		return false
 	}
 	hub.ClusterID = delivered
+	return true
+}
+
+// adoptHubDeliveredDescription fills an empty project.description with the
+// description the hub delivered with a claim (the owner's answer in the
+// Request-a-Hive wizard, #24810) and reports whether it did. A description the
+// spoke already has is never overwritten: after the claim the dashboard's
+// Settings field owns it. A delivered value that fails
+// config.ValidateHiveDescription is ignored, because config validation would
+// otherwise refuse to load the saved file.
+func adoptHubDeliveredDescription(project *config.ProjectConfig, delivered string) bool {
+	delivered = strings.TrimSpace(delivered)
+	if project == nil || delivered == "" || strings.TrimSpace(project.Description) != "" {
+		return false
+	}
+	if config.ValidateHiveDescription(delivered) != nil {
+		return false
+	}
+	project.Description = delivered
 	return true
 }
 

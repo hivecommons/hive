@@ -22,7 +22,7 @@ const (
 // handleGovernorGeneralAdvancedGet returns the general-tab advanced settings
 // (governor eval interval and loop pacing, the hive-wide default explain
 // mode, the attribution-trailer toggle, the plain-text agent footer toggle,
-// issues.write_for_floor_tier and the issue-writing agents) so the Governor dialog's General tab can prefill
+// project.description, issues.write_for_floor_tier and the issue-writing agents) so the Governor dialog's General tab can prefill
 // its controls. OWNER-ONLY, matching the rest of the governor-config surface.
 func (s *Server) handleGovernorGeneralAdvancedGet(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
@@ -93,6 +93,15 @@ func (s *Server) handleGovernorGeneralAdvancedPut(w http.ResponseWriter, r *http
 		}
 	}
 
+	// project.description is shown on a hub's public listing: refuse markup,
+	// links, extra lines and overlong values with the validator's reason.
+	if body.Description != nil {
+		if err := config.ValidateHiveDescription(*body.Description); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+
 	// --- apply ---
 	cfg := s.deps.Config
 	if body.EvalIntervalS != nil {
@@ -114,6 +123,11 @@ func (s *Server) handleGovernorGeneralAdvancedPut(w http.ResponseWriter, r *http
 	// Read when an agent session launches: new sessions pick it up.
 	if body.PlainTextAgentFooter != nil {
 		cfg.Project.PlainTextAgentFooter = *body.PlainTextAgentFooter
+	}
+	// Served on GET /api/contribute/status, which the hub's listing reads on
+	// the next heartbeat. Empty clears it.
+	if body.Description != nil {
+		cfg.Project.Description = strings.TrimSpace(*body.Description)
 	}
 	// Empty is a real value here — it CLEARS the hive default and hands the
 	// question back to HIVE_EXPLAIN_MODE — so this writes whatever was sent
@@ -139,6 +153,8 @@ func (s *Server) generalAdvancedSectionResponse(cfg *config.Config) map[string]i
 		"attribution_trailer": cfg.Governor.AttributionTrailerEnabled(),
 		// project.plain_text_agent_footer: footers without the emoji.
 		"plain_text_agent_footer": cfg.Project.PlainTextAgentFooter,
+		// project.description: the hive's one-line summary on a hub's listing.
+		"description": cfg.Project.Description,
 		// issues.write_for_floor_tier: how the hive's agents write the work
 		// items they file for contributors. It never changes who may take one.
 		"write_for_floor_tier": cfg.Issues.WriteForFloorTierEnabled(),

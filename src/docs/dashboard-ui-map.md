@@ -56,6 +56,7 @@ terminal, sign in that agent's CLI (for example Copilot or Claude); see
 | Add a repository | Settings, **Repos** tab: type `org/repo` or a GitHub URL, click **+ Add**, then **Save & close**. See [Repos](settings.md#repos). |
 | Pause or resume one agent | Sidebar, **Agents**, **Control panel**: on the agent's card click **⏸ pause**, and **▶ resume** to lift it. Owner only. See [Resuming a paused agent](dashboard.md#resuming-a-paused-agent). |
 | Pause every agent at once | The fleet breaker chip in the top bar. Releasing it restores only the agents the breaker paused. |
+| Upgrade, restart, pause or resume a self-hosted hive you registered | Hub site, **My Hives**, **Self-hosted hives**: the entry's owner-only buttons ask for an approval signed with `hivectl owner-action sign`; the hive runs it on its next heartbeat and the badge shows `done`, `failed` or `rejected`. See [Upgrade, restart or pause a self-hosted hive from the hub](hosted-hub.md#5-upgrade-restart-or-pause-a-self-hosted-hive-from-the-hub). |
 | See when the GitHub API budget runs out | The ⏳ **GitHub API** chip in the top bar: calls left, the reset and the burn, amber or red when the pace reaches conserve or critical before the reset. In the Advanced view, click it for Debug → GitHub API budget. See [Burn rate and projected run-out](operator-reference/runtime-and-quota.md#burn-rate-and-projected-run-out). |
 | Configure one agent | The ⚙ button on the agent's card opens its settings tabs (listed below). |
 | Add an agent | Sidebar, **Agents** group: **＋ Add agent**. |

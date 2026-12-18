@@ -115,12 +115,39 @@ The window is *sliding and half-open*: the guarantee is "at most `limit` firings
 | `upgrade_pause` | the #3836 upgrade kill switch flips (`to` is `on`/`off`) | `to`, `actor`, `reason` |
 | `review_rejected` | an owner denies a queued agent action on the approval desk (`POST /api/approvals/resolve` or `/bulk` with `approved: false`), sending that agent's output back | `agent`, `repo`, `actor`, `reason`, `model`, `backend`, `pin`, `acmm_level`, `attrs.pr`, `attrs.model_knob_url` |
 | `stage_completed` | a run lease stage advances, retries, or is reset by an owner to an earlier stage after the lease registry persists; a reset carries `reason` and `attrs.reset = "true"` so `when: t.attrs.reset == "true"` can single it out, and a retry (`stage_from == stage_to`) carries `attrs.retry = "true"` | `run`, `stage_from`, `stage_to`, `gen`, `repo` |
+| `pr_stage_changed` | the stage pass observes a pull request's stage change or stalled-flag flip, or an operator reroutes it. Fires on every observed move: the transition is **raw and unsettled** (see below). The stage store's own record is observed before, and independently of, the gated GitHub label write, so the transition fires with stage write-back off; with `governor.labels.stage` off the pass does not run and none fires | `repo`, `attrs.number`, `attrs.title`, `attrs.url`, `attrs.author`, `attrs.author_kind`, `attrs.from_stage`, `attrs.to_stage`, `attrs.observed_at`, `attrs.entered_at` |
+| `pr_merged` | a pull request merged and the merge was durably recorded. `attrs.merged_by` names who merged it and `attrs.merge_path` how it landed | `repo`, `attrs.number`, `attrs.title`, `attrs.url`, `attrs.author`, `attrs.author_kind`, `attrs.observed_at`, `attrs.merged_by`, `attrs.merge_path` |
+| `pr_closed` | a pull request was closed without merging, after the close was durably recorded | `repo`, `attrs.number`, `attrs.title`, `attrs.url`, `attrs.author`, `attrs.author_kind`, `attrs.observed_at`, `attrs.closed_by` |
 
 The `stage_completed` transition is also what the [Spektacular (Spek) stage runner](spektacular.md) fires when an artifact reaches `document_status: final`, since it advances the lease through the same registry path.
 
 For `agent_paused`/`agent_resumed`, `trigger` carries the `paused_trigger` provenance, so you can tell an operator pause from a governor pause from the login-detector's.
 
 A hook-driven pause records both halves of the #4055 provenance: `paused_trigger` is `hook:<hook-name>`, and `paused_by` is the same machine identity rather than empty or a fabricated user. A hook pause is therefore never anonymous in the fleet view — "paused, actor unknown" is precisely the state that proved indistinguishable from a malfunction — while still being unmistakably not a person.
+
+### PR attributes
+
+The three PR transitions share one identity set. The repository is the typed `repo` field (`t.repo`); the rest are attrs, read with `attr(t.attrs, "key")`:
+
+| Attribute | Meaning |
+| --- | --- |
+| `number` | the PR number, without a `#` |
+| `title` | the PR title |
+| `url` | the PR's `html_url` |
+| `author` | the PR author's login |
+| `author_kind` | `human`, `clanker` or `hive` — the stage tracker's vocabulary, `""` when unknown |
+| `observed_at` | when the change was observed, RFC 3339 in UTC |
+| `entered_at` | `pr_stage_changed` only: when the stage store recorded the new stage, RFC 3339 in UTC, `""` when the store had no record |
+
+Each transition adds its own keys:
+
+| Transition | Extra attributes |
+| --- | --- |
+| `pr_stage_changed` | `from_stage`, `to_stage` — stage slugs such as `needs-author` or `returned-to-contributor`, and `stalled` on a stalled flip; `entered_at` — when the store recorded the new stage |
+| `pr_merged` | `merged_by` — the merger's login; `merge_path` — `sweep`, `queue`, `relay`, `forge`, `dashboard` or `external` |
+| `pr_closed` | `closed_by` — the login that closed it |
+
+**`pr_stage_changed` is raw (unsettled).** The stage pass fires it once for every observed change, before any settle decision, so a PR that moves away from `needs-decision` and back within a few minutes produces two firings. Hooks that hand the transition to the operator-notice route — `action: notify` with `params: route: operators`, added by [#25215](https://github.com/hivecommons/hive/issues/25215) — get the settle window applied by the PR-notice engine, which parks stage notices and drops those whose PR has left the stage. Merge and close notices are delivered immediately. A plain `notify` hook without that route fires on every move; write `when:` to exclude the flap you do not care about, or accept both moves.
 
 ### Adding a transition
 
@@ -307,6 +334,34 @@ hooks:
     params:
       agent: quality
       reason: implement stage is ready
+```
+
+### Notify on a PR sent back for author fixes
+
+```yaml
+hooks:
+  - name: pr-needs-author
+    on: pr_stage_changed
+    action: notify
+    when: attr(t.attrs, "to_stage") == "needs-author" && attr(t.attrs, "from_stage") != "needs-author"
+    params:
+      priority: default
+      title: PR sent back for author fixes
+```
+
+The `from_stage` check keeps a repeat observation of the same stage from notifying; it does not settle a flap, which is what the operator-notice route is for.
+
+### Notify when a clanker-authored PR merges
+
+```yaml
+hooks:
+  - name: pr-merged-clanker
+    on: pr_merged
+    action: notify
+    when: t.repo == "hivecommons/hive" && attr(t.attrs, "author_kind") == "clanker"
+    params:
+      priority: low
+      title: Clanker PR merged
 ```
 
 ## Operational notes

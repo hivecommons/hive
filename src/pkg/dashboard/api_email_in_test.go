@@ -76,13 +76,16 @@ func TestEmailInAddressRoleMatrix(t *testing.T) {
 	if v := decodeEmailIn(t, doGetRole(s, "/api/meetings/schedule", "read-write", false).Body.Bytes()); v == nil || v.Address == "" {
 		t.Fatalf("read-write calendar email_in = %+v", v)
 	}
+	// The whole listing is gated to owner, merger and read-write now, so
+	// read-only and anonymous callers never reach it (and so never see the
+	// address, the items or anything else the payload carries).
 	for _, c := range []struct {
 		role     string
 		verified bool
 	}{{"read", false}, {"", false}, {"owner", false}} {
 		rec := doGetRole(s, "/api/inbox", c.role, c.verified)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("role %q inbox = %d", c.role, rec.Code)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("role %q inbox = %d, want 403", c.role, rec.Code)
 		}
 		if v := decodeEmailIn(t, rec.Body.Bytes()); v != nil {
 			t.Fatalf("role %q (verified=%v) must not get the address: %+v", c.role, c.verified, v)

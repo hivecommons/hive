@@ -54,6 +54,18 @@ const (
 	gateWaitMergeQueue    = "merge-queue"
 )
 
+// The CI states a row's decision verbs depend on (human_gate.ci). A red or
+// inconclusive head offers no approval and no merge: the one thing a person
+// can usefully ask for there is a fix. The SPA's
+// STAGE_TRACKER_CI_* mirror them, and the widget reads the same state off
+// its row's `ci` field.
+const (
+	gateCIGreen        = "green"
+	gateCIRed          = "red"
+	gateCIInconclusive = "inconclusive"
+	gateCIRunning      = "running"
+)
+
 // How an answered sign-off ask was answered (human_gate.answered_via). The
 // SPA's STAGE_TRACKER_ANSWERED_VIA_* mirror them: only a GitHub Approve
 // review reads "signed off"; a dashboard approval names its login; the
@@ -112,6 +124,14 @@ type StageTrackerHumanGate struct {
 	Answered    bool   `json:"answered,omitempty"`
 	AnsweredBy  string `json:"answered_by,omitempty"`
 	AnsweredVia string `json:"answered_via,omitempty"`
+	// CI is the state of the head's checks the row's verbs depend on:
+	// "green", "red", "inconclusive" (the checks reported no verdict),
+	// "running", or "" when there is no evidence (no PR, or an older
+	// payload). Red and inconclusive heads offer no approval or merge. Only
+	// a red head (a check actually failing) turns the row's delegate verb
+	// into the author nudge ("Ask author to fix CI"); an inconclusive head
+	// and a sentinel hold keep "Let hive decide" (hivecommons/hive#24344).
+	CI string `json:"ci,omitempty"`
 	// WaitingOn names what the item actually waits on when no decision is
 	// pending.
 	WaitingOn *StageTrackerHumanGateWait `json:"waiting_on,omitempty"`
@@ -201,6 +221,94 @@ func stageTrackerHumanGateOnHead(a *StageTrackerActivity, head string) bool {
 	return a != nil && (a.Head == "" || head == "" || strings.EqualFold(a.Head, head))
 }
 
+// stageTrackerCIGateState classifies a row's CI activity into the four
+// states a decision depends on; "" when there is no evidence.
+func stageTrackerCIGateState(a *StageTrackerActivity) string {
+	if a == nil {
+		return ""
+	}
+	switch a.State {
+	case "passing":
+		return gateCIGreen
+	case "failing":
+		return gateCIRed
+	case "missing", "unknown":
+		return gateCIInconclusive
+	case "running", "queued":
+		return gateCIRunning
+	}
+	return ""
+}
+
+// stageTrackerHumanGateCIActivity is the CI the row's verbs depend on: its
+// own on the current head for a PR, or the one parked nested PR an issue
+// row decides (the verbs act on that PR).
+func stageTrackerHumanGateCIActivity(it StageTrackerItem) *StageTrackerActivity {
+	if it.Kind == "pr" {
+		if stageTrackerHumanGateOnHead(it.CIActivity, it.Head) {
+			return it.CIActivity
+		}
+		return nil
+	}
+	for i := range it.LinkedPRs {
+		lp := &it.LinkedPRs[i]
+		if stageTrackerHumanGateOpenLinkedPR(*lp) && stageTrackerHumanGatePRParked(lp.Stage, lp.Modifiers, false, lp.ManualMerge, lp.HumanMergeReason) {
+			return lp.CIActivity
+		}
+	}
+	return nil
+}
+
+// stageTrackerHumanGateCIState is the human_gate.ci value of one row.
+func stageTrackerHumanGateCIState(it StageTrackerItem) string {
+	return stageTrackerCIGateState(stageTrackerHumanGateCIActivity(it))
+}
+
+// stageTrackerCIBlocksHead reports a head whose CI is red or produced no
+// verdict: no approval and no merge is offered on it.
+func stageTrackerCIBlocksHead(it StageTrackerItem) bool {
+	s := stageTrackerHumanGateCIState(it)
+	return s == gateCIRed || s == gateCIInconclusive
+}
+
+// stageTrackerCIFailingChecks names the head's failing checks, in the row's
+// order, so the author nudge says what to fix.
+func stageTrackerCIFailingChecks(it StageTrackerItem) []string {
+	a := stageTrackerHumanGateCIActivity(it)
+	if a == nil {
+		return nil
+	}
+	out := make([]string, 0, len(a.ChecksFailing))
+	for _, name := range a.ChecksFailing {
+		if n := strings.TrimSpace(name); n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// stageTrackerSentinelHeld reports whether the row is held by a blocking
+// sentinel alert — an alert the trusted-author notice has not downgraded to
+// informational. The one definition for every surface that asks: the
+// decision lanes, the human gate's reasons, the widget rows and the
+// requires-human candidates.
+func stageTrackerSentinelHeld(it StageTrackerItem) bool {
+	return it.SentinelAlert && !it.SentinelNotice
+}
+
+// stageTrackerCIGateBlocksVerb reports a verb a red or inconclusive head
+// must not offer: an approval, or a merge.
+func stageTrackerCIGateBlocksVerb(it StageTrackerItem, verb string) bool {
+	if !stageTrackerCIBlocksHead(it) {
+		return false
+	}
+	switch verb {
+	case decisionActionApprove, decisionActionMergeNow, decisionActionQueueMerge:
+		return true
+	}
+	return false
+}
+
 // stageTrackerHumanGateReasons derives the reasons a person is owed on the row.
 func stageTrackerHumanGateReasons(it StageTrackerItem) []string {
 	if stageTrackerHumanGateInert(it) {
@@ -225,7 +333,7 @@ func stageTrackerHumanGateReasons(it StageTrackerItem) []string {
 	if (labelled || bare) && strings.TrimSpace(it.UnauthorizedStep) == "" && !blocked && !review {
 		out = append(out, gateReasonDecision)
 	}
-	if it.SentinelAlert && !it.SentinelNotice {
+	if stageTrackerSentinelHeld(it) {
 		out = append(out, gateReasonSentinel)
 	}
 	if it.Hold != nil || slices.Contains(it.Modifiers, modHold) {
@@ -246,6 +354,12 @@ func stageTrackerHumanGateActions(it StageTrackerItem, reasons []string) []strin
 			if slices.Contains(out, verb) || (it.Kind != "pr" && slices.Contains(stageTrackerHumanGatePROnly, verb)) || !stageTrackerHumanGateAccepts(it, verb) {
 				continue
 			}
+			// A red or inconclusive head offers no approval or merge: the
+			// person's usable verb there is the delegate nudge, never a
+			// merge decision.
+			if stageTrackerCIGateBlocksVerb(it, verb) {
+				continue
+			}
 			out = append(out, verb)
 		}
 	}
@@ -259,7 +373,7 @@ func stageTrackerHumanGateFor(it StageTrackerItem, now time.Time) *StageTrackerH
 		return nil
 	}
 	reasons := stageTrackerHumanGateReasons(it)
-	g := &StageTrackerHumanGate{Reasons: append([]string{}, reasons...), Actions: stageTrackerHumanGateActions(it, reasons)}
+	g := &StageTrackerHumanGate{Reasons: append([]string{}, reasons...), Actions: stageTrackerHumanGateActions(it, reasons), CI: stageTrackerHumanGateCIState(it)}
 	if it.Kind != "pr" {
 		return g
 	}

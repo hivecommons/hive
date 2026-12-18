@@ -19,7 +19,22 @@
     /* Item: title, one meta line (source, time, length, id, Knowledge
        state, fact link), a clamped preview, then one row of icon buttons. */
     .inbox-title { margin-bottom: 0; }
+    /* The title and its ✏ share one line: the pencil reads as part of the
+       title, not as one more action button at the right of the row. The
+       title keeps its intrinsic width so the pencil sits right after the
+       text, and the inline rename field takes the whole line when open. */
+    .inbox-title-line { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+    .inbox-title-line .inbox-title { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+    .inbox-title-line .inbox-rename { flex: none; }
+    .inbox-title-line .inbox-rename-edit { flex: 1 1 auto; min-width: 0; }
     .inbox-meta { overflow-wrap: anywhere; }
+    /* Inline rename: the field replaces the row's title, with Save, Cancel
+       and the source's own title beside it for provenance. */
+    .inbox-rename-edit { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-1); }
+    .inbox-rename-input { flex: 1 1 14rem; min-width: 0; margin: var(--sp-0); min-height: var(--tap-target); }
+    .inbox-rename-hint { opacity: .8; }
+    .inbox-rename-original { font-style: italic; overflow-wrap: anywhere; }
+    .inbox-meta-original { font-style: italic; }
     .inbox-meta-id { font-family: var(--font-mono); font-size: var(--fs-2xs, var(--fs-xs)); color: var(--text-faint); }
     .inbox-meta-state { font-weight: var(--fw-semibold); color: var(--text-muted); }
     .inbox-meta-state[data-status="ok"] { color: var(--green); }
@@ -133,9 +148,148 @@
       .inbox-tx-provider { grid-template-columns: minmax(0, 1fr) auto; }
       .inbox-tx-provider-desc, .inbox-tx-provider-detail { grid-column: 1 / -1; }
       .inbox-tx-provider-status { grid-row: 1; grid-column: 2; }
+      .inbox-mail { position: relative; display: block; }
+      .inbox-folders-toggle { display: inline-flex; }
+      .inbox-folders-rail { position: absolute; top: var(--sp-0); left: var(--sp-0); z-index: 3; display: none; width: min(78vw, 280px); max-height: 70vh; overflow: auto; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow-raised); }
+      .inbox-mail.drawer-open .inbox-folders-rail { display: flex; }
+      .inbox-folder-select, .inbox-folder-edit { min-height: var(--tap-target-touch); min-width: var(--tap-target-touch); }
+      .inbox-mail-main { min-width: 0; }
+      /* An open item takes over the single pane; Esc or ✕ returns to the
+         list. Every control in it keeps the 44px minimum. */
+      .inbox-mail.has-reading .inbox-mail-main { display: none; }
+      /* The reading pane takes the single pane in full width, rather than a
+         squeezed grid column beside the hidden list. The id qualifier wins
+         over the two-row mail grid declared below. */
+      #inbox-section .inbox-mail.has-reading .inbox-reading { grid-column: 1 / -1; grid-row: 1; }
+      .inbox-reading-close { min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
+      .inbox-reading { border-top: 3px solid var(--accent); }
     }
     /* Share history pills: status links, not buttons. */
     a.inbox-share-pill { text-decoration: none; color: inherit; cursor: pointer; }
     a.inbox-share-pill:hover, a.inbox-share-pill:focus-visible { text-decoration: underline; }
     .inbox-share-more { text-decoration: none; color: var(--text-faint); }
     .inbox-share-more:hover, .inbox-share-more:focus-visible { text-decoration: underline; }
+    /* ── Folders, sorting and drag-and-drop (inbox-folders.js) ──
+       Apple Mail's information architecture with the hive's own tokens:
+       a mailboxes rail (collapsible group, per-row unread/total count,
+       selected state, drop target), a dense message list with date groups,
+       and the sort control on top of it. */
+    /* The list column and the reading column share the grid's second row, so
+       the reading pane's top edge is the first item card's top edge. Row 1
+       holds the list's header (the sort/search controls plus the first date
+       group heading, inboxListHtml); it spans only the list column and grows
+       with wrapping or with a date heading of any height. The list column
+       carries those two rows through subgrid, so no offset constant is
+       involved and an absent date heading simply shrinks the header. */
+    .inbox-mail { display: grid; grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: var(--sp-5); row-gap: 0; align-items: start; }
+    /* Three panes: rail, message list, reading pane (rail drops without a
+       folder payload; the reading pane appears for the opened item). */
+    .inbox-mail.no-rail { grid-template-columns: minmax(0, 1fr); }
+    .inbox-mail.has-reading { grid-template-columns: 200px minmax(0, 1.1fr) minmax(0, 1fr); }
+    .inbox-mail.no-rail.has-reading { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+    .inbox-folders-rail { grid-column: 1; grid-row: 1 / span 2; }
+    .inbox-mail-main { display: grid; grid-template-rows: subgrid; grid-column: 2; grid-row: 1 / span 2; min-width: 0; }
+    .inbox-mail.no-rail .inbox-mail-main { grid-column: 1; }
+    /* Header: the controls row plus the first date group heading, one block
+       above the item list in the list column only. */
+    .inbox-list-header { min-width: 0; }
+    .inbox-list-header .inbox-date-group { margin-bottom: var(--sp-3); }
+    .inbox-list-header.has-lead + .inbox-list > .kb-fact-item:first-child { border-top: 0; }
+    /* The reading pane starts where the first item does: the list column's
+       second row, not the controls row. */
+    .inbox-mail.has-reading .inbox-reading { grid-column: 3; grid-row: 2; }
+    .inbox-mail.no-rail.has-reading .inbox-reading { grid-column: 2; }
+    .inbox-reading { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); }
+    .inbox-reading-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+    .inbox-reading-title-label { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+    .inbox-reading-item { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+    .inbox-reading-empty { align-self: center; margin: var(--sp-8) var(--sp-0); }
+    .inbox-reading-section { margin-top: var(--sp-2); }
+    .inbox-reading-text { white-space: pre-wrap; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+    .inbox-reading-pre { font-family: inherit; font-size: var(--fs-sm); max-height: 40em; overflow: auto; margin: var(--sp-1) 0 0; padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--r); background: var(--bg); }
+    .inbox-item.is-reading { box-shadow: inset 2px 0 0 var(--accent); }
+    .inbox-title[role="button"] { cursor: pointer; }
+    .inbox-title[role="button"]:hover, .inbox-title[role="button"]:focus-visible { color: var(--accent); }
+    .inbox-folders-rail { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+    .inbox-folders-head-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+    .inbox-folders-head { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--tap-target); padding: var(--sp-0) var(--sp-1); border: 0; background: none; color: var(--text-muted); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; cursor: pointer; }
+    .inbox-folders-head:hover, .inbox-folders-head:focus-visible { color: var(--text); }
+    .inbox-folder-chevron { width: 1em; text-align: center; }
+    /* The New folder control keeps the 44px minimum target everywhere (it
+       is the only way to create the first folder, so it must be easy to
+       hit and to find). */
+    .inbox-folder-new { flex: none; min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
+    .inbox-folders-list { display: flex; flex-direction: column; gap: var(--sp-1); }
+    .inbox-folder-row { display: flex; align-items: center; gap: var(--sp-1); border-radius: var(--r); }
+    .inbox-folder-row.is-selected { background: var(--bg-soft); box-shadow: inset 2px 0 0 var(--accent); }
+    .inbox-folder-select { display: flex; align-items: center; gap: var(--sp-2); flex: 1 1 auto; min-width: 0; min-height: var(--tap-target-touch); padding: var(--sp-1) var(--sp-2); border: 0; border-radius: var(--r); background: none; color: var(--text); font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+    .inbox-folder-select:hover, .inbox-folder-select:focus-visible { background: var(--bg-soft); }
+    .inbox-folder-row.is-selected .inbox-folder-select { font-weight: 600; color: var(--accent); }
+    .inbox-folder-icon { flex: none; }
+    .inbox-folder-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .inbox-folder-count { flex: none; margin-right: var(--sp-2); color: var(--text-faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+    .inbox-folder-count strong { color: var(--text); font-weight: 700; }
+    .inbox-folder-edit { flex: none; width: var(--tap-target-touch); height: var(--tap-target-touch); border: 0; border-radius: var(--r); background: none; color: var(--text-muted); cursor: pointer; }
+    .inbox-folder-edit:hover, .inbox-folder-edit:focus-visible { background: var(--bg-soft); color: var(--text); }
+    /* Drop target state while an item is dragged over a folder row. */
+    .inbox-folder-row.is-drop-target { outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .inbox-folder-row.is-drop-target .inbox-folder-select { background: none; }
+    /* Message list head: the sort control and the item count. */
+    .inbox-list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+    .inbox-sort { display: inline-flex; align-items: center; gap: var(--sp-2); }
+    .inbox-sort .kb-search-box { margin: var(--sp-0); min-height: var(--tap-target); }
+    .inbox-list-count { flex: none; }
+    /* Date group headers between items (Today, Yesterday, then the date). */
+    .inbox-date-group { padding: var(--sp-3) var(--sp-0) var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1px solid var(--line-subtle); }
+    .inbox-date-group + .kb-fact-item { border-top: 0; }
+    /* Draggable items and the drag ghost, which carries the item title. */
+    .inbox-item-draggable { cursor: grab; }
+    .inbox-drag-ghost { position: fixed; z-index: 1000; max-width: 320px; padding: var(--sp-1) var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface); color: var(--text); font-size: var(--fs-sm); box-shadow: var(--shadow-raised); pointer-events: none; transform: translate(-50%, -150%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    body.inbox-pointer-dragging { user-select: none; -webkit-user-select: none; }
+    body.inbox-pointer-dragging .inbox-item-draggable { cursor: grabbing; }
+    .inbox-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .inbox-folder-pill { cursor: default; }
+    /* Access control: the Inbox section and its nav item are hidden for
+       roles below read-write through a role attribute - never the user's
+       hide preference (dashboard-section-hidden), so a viewer cannot
+       unhide it. A deep link still reveals the section, holding only the
+       explicit refusal panel. */
+    #inbox-section[data-role-hidden="true"] { display: none !important; }
+    .oc-nav-item[data-section="inbox-section"][data-role-hidden="true"] { display: none !important; }
+    .inbox-role-refused { padding: var(--sp-4) var(--sp-0); }
+    /* ── Mail actions (inbox-mail.js): unread, flags, archive/trash, search
+       and the keyboard cursor. */
+    .inbox-title.is-unread { font-weight: 700; }
+    .inbox-unread-dot { display: inline-block; width: 0.5em; height: 0.5em; margin-right: var(--sp-2); border-radius: var(--r-pill); background: var(--accent); vertical-align: middle; }
+    .inbox-item.is-cursor { outline: 1px solid var(--accent); outline-offset: -1px; }
+    .inbox-flag-mark { display: block; text-align: center; color: var(--amber); font-size: var(--fs-2xs, var(--fs-xs)); }
+    /* A flagged item highlights the whole card, not just the ★ at its left:
+       a tint of the brand accent over the card surface plus an accent
+       border, built from the shared tokens so both themes and every skin
+       keep their own palette. */
+    .inbox-item.is-flagged { background: color-mix(in srgb, var(--amber) var(--component-tint-strong), var(--surface)); border-color: color-mix(in srgb, var(--amber) var(--component-border), var(--border)); }
+    .inbox-thread { display: grid; gap: var(--sp-2); padding: var(--sp-2); border: 1px solid var(--line-subtle); border-radius: var(--r); }
+    .inbox-thread-head { font-size: var(--fs-xs); }
+    .inbox-search-box { flex: 1 1 12rem; min-width: 0; margin: var(--sp-0); min-height: var(--tap-target); }
+    .inbox-search-head { justify-content: space-between; }
+    .inbox-shortcuts-table { width: 100%; border-collapse: collapse; }
+    .inbox-shortcuts-table td { padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-0); font-size: var(--fs-sm); }
+    .inbox-shortcuts-table kbd { font-family: var(--font-mono); font-size: var(--fs-xs); padding: var(--sp-0) var(--sp-2); border: 1px solid var(--border); border-radius: var(--r); background: var(--bg); }
+    .inbox-folders-group-title { margin-top: var(--sp-4); padding-top: var(--sp-3); border-top: 1px solid var(--line-subtle); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+    /* Phone: the rail becomes a drawer behind the Folders toolbar button;
+       the list stays single-pane, tap targets keep the 44px minimum and
+       nothing overflows horizontally at 360px. */
+    .inbox-folders-toggle { display: none; }
+
+
+    /* Inbox privacy selector: a native checkbox per person, a labelled
+       fieldset so a screen reader announces the group, and a visible lock
+       control on every folder row. */
+    .inbox-folder-privacy { border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 0 var(--sp-1); min-height: var(--tap-target); }
+    .inbox-folder-privacy:hover, .inbox-folder-privacy:focus-visible { color: var(--accent); }
+    .inbox-privacy-toggle { display: flex; gap: var(--sp-2); align-items: center; margin: var(--sp-3) 0; font-size: var(--fs-sm); }
+    .inbox-privacy-people { border: 1px solid var(--line-subtle); border-radius: var(--r); padding: var(--sp-2) var(--sp-3); margin: 0 0 var(--sp-2); max-height: 40vh; overflow: auto; }
+    .inbox-privacy-person { display: flex; gap: var(--sp-2); align-items: center; min-height: var(--tap-target); font-size: var(--fs-sm); }
+    .inbox-privacy-person-role { margin-left: auto; text-transform: uppercase; letter-spacing: 0.03em; }
+    .inbox-private-pill { color: var(--amber); }
+    .inbox-empty-shared { padding: var(--sp-5); text-align: center; }

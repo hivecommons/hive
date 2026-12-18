@@ -10,7 +10,9 @@
 // the key travels only in the X-Hive-Widget-Token header.
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Effects
 import org.kde.plasma.plasmoid
+import org.kde.plasma.core as PlasmaCore
 import org.kde.kirigami as Kirigami
 import "../code/hive-widget-core.js" as Core
 import "../code/config.js" as Cfg
@@ -22,17 +24,37 @@ PlasmoidItem {
     property var results: ({})
     property var skinSpec: null
     property real skinFetchedAt: 0
+    // The digest the last data response reported (X-Hive-Skin-Digest): a
+    // change means the owner picked another skin, so the palette is re-read
+    // on this poll instead of after the TTL.
+    property string liveSkinDigest: ""
     // Plasma's colour scheme decides light or dark: a dark window background
     // picks the skin's dark palette.
     readonly property bool preferDark: Kirigami.Theme.backgroundColor.hslLightness < 0.5
-    readonly property var card: core.card(Cfg.WIDGET_ID, results, skinSpec, preferDark, "qml", Cfg.HIVE_LABEL)
+    // Card opacity in percent: the widget's own setting (Appearance page),
+    // else the default written by the export. The core snaps it to a step and
+    // keeps it above the readability floor (#23879).
+    readonly property int cardOpacity: Plasmoid.configuration.cardOpacity > 0
+        ? Plasmoid.configuration.cardOpacity
+        : (typeof Cfg.OPACITY === "number" ? Cfg.OPACITY : 100)
+    readonly property var card: core.card(Cfg.WIDGET_ID, results, skinSpec, preferDark, "qml", Cfg.HIVE_LABEL, cardOpacity)
     readonly property var pal: card.palette
 
     Plasmoid.title: card.heading
+    // The desktop's own frame can be switched off from the widget's
+    // toolbar, which is what makes a translucent card see-through.
+    Plasmoid.backgroundHints: PlasmaCore.Types.DefaultBackground | PlasmaCore.Types.ConfigurableBackground
     toolTipMainText: "Hive · " + card.heading
     toolTipSubText: card.compact.text
-    switchWidth: Kirigami.Units.gridUnit * 10
-    switchHeight: Kirigami.Units.gridUnit * 8
+    // On the desktop always show the full card; only a panel gets the compact
+    // line with its popup. Plasma's default size for a new desktop applet can
+    // fall below the size switch, which left the desktop widget showing only
+    // its compact line (#23878).
+    preferredRepresentation: Plasmoid.formFactor === PlasmaCore.Types.Planar ? fullRepresentation : compactRepresentation
+    // The full card's real minimum (Layout.minimumWidth/Height below), so a
+    // small desktop widget is not forced back to compact.
+    switchWidth: 220
+    switchHeight: 80
 
     // request GETs one read-only widget path and hands back the HTTP status
     // (0 when the hive could not be reached) and the decoded body.
@@ -49,6 +71,10 @@ PlasmoidItem {
                 } catch (e) {
                     body = null;
                 }
+            }
+            var digest = xhr.getResponseHeader("X-Hive-Skin-Digest");
+            if (digest) {
+                root.liveSkinDigest = digest;
             }
             done(xhr.status, body);
         };
@@ -71,7 +97,7 @@ PlasmoidItem {
             });
         });
         var now = Date.now();
-        if (now - skinFetchedAt >= core.SKIN_REFRESH_MS) {
+        if (core.skinDue(now, skinFetchedAt, liveSkinDigest, core.skinDigest(skinSpec), Cfg.SKIN_MODE)) {
             skinFetchedAt = now;
             request(core.skinPath(Cfg.TARGET, Cfg.SKIN_MODE), function (code, body) {
                 // A refused or failed skin read drops back to the plain palette.
@@ -125,6 +151,15 @@ PlasmoidItem {
             anchors.fill: parent
             anchors.margins: 14
             spacing: 3
+            // A translucent card gets a soft shadow so text stays readable.
+            layer.enabled: root.pal.textShadow
+            layer.effect: MultiEffect {
+                shadowEnabled: true
+                shadowColor: "#99000000"
+                shadowBlur: 0.4
+                shadowHorizontalOffset: 0
+                shadowVerticalOffset: 1
+            }
 
             RowLayout {
                 Layout.fillWidth: true
@@ -269,6 +304,11 @@ PlasmoidItem {
                                 required property var modelData
                                 Layout.fillWidth: true
                                 spacing: 1
+                                // The stat's population qualifier (what and
+                                // who the number counts) travels as an
+                                // accessible name: no layout, screen readers
+                                // only.
+                                Accessible.name: modelData.title || ""
                                 Text {
                                     text: modelData.label
                                     color: modelData.labelColor || blockItem.b.labelColor || root.pal.muted
@@ -345,6 +385,9 @@ PlasmoidItem {
                         visible: blockItem.b.type === "spark"
                         Layout.fillWidth: true
                         implicitHeight: visible ? 28 : 0
+                        // The series and window the line draws (the core's
+                        // title field), as an accessible name.
+                        Accessible.name: blockItem.b.type === "spark" ? (blockItem.b.title || "") : ""
                         property var pts: blockItem.b.type === "spark" ? blockItem.b.points : []
                         onPtsChanged: requestPaint()
                         onWidthChanged: requestPaint()

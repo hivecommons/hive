@@ -37,10 +37,34 @@ func authorizedUsersForHiveID(hiveID string) []string {
 // entry with no known human name is simply absent, and the spoke's own
 // rendering falls back to the raw key exactly as it does today for a key with
 // no map entry at all.
+//
+// An INCOMPLETE user-store scan also returns nil, nil — but only for a
+// bounded number of consecutive scans: a list short one login reads as that
+// login's revocation on the spoke, and one short list was enough for a hive
+// to adopt an owner's PR (hivecommons/hive#25018). Sending nothing leaves
+// every spoke with the list it already has while the hub retries. The hold is
+// bounded (hivecommons/hive#25035) because an unbounded one froze real
+// revocations behind any single unreadable record: once the hold has lasted
+// HIVE_HUB_ACCESS_HOLD_FOR (default 30m; time, not scans, because every hive's
+// heartbeat scans) the list built from the readable records IS delivered, an
+// admin alert names the unreadable files (see access_list_hold.go), and the
+// spoke's 30-minute owner grace covers the shorter list on its side. An
+// unreadable user-store DIRECTORY never ends the hold: no record was read, so
+// that list would revoke every member. The alert and the hold clear on the
+// next complete scan.
 func authorizedUsersAndNamesForHiveID(hiveID string) ([]string, map[string]string) {
 	h := loadSaaSHive(hiveID)
 	if h == nil {
 		return nil, nil
+	}
+	scan := scanSaaSUserStore()
+	if !scan.Complete {
+		if !hubAccessListHold.noteIncomplete(scan, accessHoldNow()) {
+			return nil, nil
+		}
+		// Hold expired: fall through and deliver the readable records' list.
+	} else {
+		hubAccessListHold.noteComplete()
 	}
 	out := make([]string, 0, 4)
 	names := make(map[string]string, 4)
@@ -55,7 +79,7 @@ func authorizedUsersAndNamesForHiveID(hiveID string) ([]string, map[string]strin
 		seen[strings.ToLower(h.Owner)] = true
 		addName(h.Owner, loadSaaSUser(h.Owner))
 	}
-	for _, u := range listAllSaaSUsers() {
+	for _, u := range scan.Users {
 		role, ok := u.Hives[hiveID]
 		if !ok || u.GitHubUsername == "" {
 			continue
@@ -109,6 +133,13 @@ type HiveAccessEntry struct {
 	// for a non-GitHub user; empty for a GitHub user, who keeps the derived
 	// github.com/<login>.png the UI already builds from Username.
 	AvatarURL string `json:"avatar_url,omitempty"`
+	// Country is the member's optional ISO 3166-1 alpha-2 country, copied from
+	// the stored user record so the Beginner hive row can draw the flag beside
+	// each face (the same glyph the viewer already sees for themselves in the
+	// navbar). It rides the same gate as FullName/SlackID: identity metadata a
+	// co-owner of the hive may see. omitempty - no country means no flag, never
+	// a placeholder.
+	Country string `json:"country,omitempty"`
 	// Engagement stats copied from the user's record so a co-member's My-Hives
 	// avatar hover can show the same logins / time-in-hive the admin Users card
 	// shows. Like Notes these are stats ABOUT a person, so they ride ONLY for a
@@ -180,6 +211,7 @@ func accessForHive(hiveID string, users []SaaSUser, includeAdminOnly bool) []Hiv
 				DisplayLabel: label,
 				Provider:     grantableUserProvider(&uu),
 				AvatarURL:    u.AvatarURL,
+				Country:      u.Country,
 				// Coarse last-active rides for every viewer of the row (see the
 				// field doc) — only the granular stats below stay admin-only.
 				LastActive: latestUserActivity(&u),

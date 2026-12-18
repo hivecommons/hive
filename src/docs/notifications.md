@@ -143,6 +143,75 @@ Current v1 event coverage:
 | PR | merged | Includes the target branch (`merged into v6`) and merge/head SHA dedupe. |
 | PR | closed unmerged | Open → closed without merge. |
 
+### PR events
+
+`notifications.pr_events` turns on operator notices about pull request progress
+(hivecommons/hive#25209). It is **off by default**, so upgrading a hive sends
+nothing until an owner enables it and an operator opts into an event. Notices
+reuse the existing hook, transition, notification and escalation plumbing: the
+managed hooks hand `pr_stage_changed`, `pr_merged` and `pr_closed` to the
+operator-notice engine (`pkg/prnotice`), which decides who hears about what and
+records every send and suppression.
+
+```yaml
+notifications:
+  pr_events:
+    enabled: true
+    # a stage must hold this long before its notice goes out (default 5m)
+    settle_window: 5m
+    # one channel may receive this many notices per burst period before
+    # the rest are summarised (default 5; negative disables coalescing)
+    burst_threshold: 5
+    # coalescing window (default 2m)
+    burst_period: 2m
+    # empty allows every configured channel; otherwise an operator may
+    # only choose from this list
+    allowed_channels: [ntfy, slack, discord]
+```
+
+Events covered are PR merged, PR closed without merging, PR sent back
+(`needs-author`, `returned-to-contributor`), PR stalled, PR parked for a
+person's decision, and PR ready for a person to merge. Merge and close notices
+are sent immediately. The stage and stalled events are **settled**: the notice
+is parked, and goes out only after the settle window closes with the PR still
+in that stage (or still stalled). A PR that leaves and returns inside the
+window produces no notice for the flap.
+
+Each operator chooses, per event, the channels and the repo, stage and author
+filters in Settings. A PR the operator watches always notifies them for the
+events they enabled; an unwatched PR notifies them only when it matches their
+filters, and with no filters at all only watched PRs notify. Notices go over
+ntfy, Slack and Discord (the targeted `Notifier.SendTo` path), escalation push
+sinks and the email digest. The email digest queues items in the notice store
+and clears them only after the digest is sent, so they survive a restart.
+
+When `enabled` is true, saving Settings → Notifications regenerates the managed
+hooks `dashboard-notify-pr-stage-changed`, `dashboard-notify-pr-merged` and
+`dashboard-notify-pr-closed`, each with `route: operators`. Turning the switch
+off removes them; hooks the operator wrote by hand are left untouched. A
+`notify` hook with `route: operators` uses the same engine; an optional
+`channels: "ntfy,slack"` (a comma-separated string, since hook `params` are
+strings; a YAML list does not load) restricts delivery to those channel kinds,
+and each operator channel outside the list is suppressed and audited as
+`channel_disabled`. A `notify` hook without the parameters keeps the original
+fan-out behaviour exactly.
+
+Staleness is checked against the stage store by a fixed 30 second flush job
+(`pr-notice-flush`). After a restart the flusher waits for a fresh stage pass
+before settling anything that was already pending, and drops a pending notice
+if the PR has left the stage in the meantime. Every send and every suppression
+is audited as `notify_pr_sent` or `notify_pr_suppressed` with one of the
+reasons `settle`, `dedupe`, `rate_limit`, `scope`, `channel_disabled`,
+`delivery_unknown` or `send_failed`, so an operator can see why a notice did or
+did not arrive. The hooks' own per-minute rate limit still applies and is
+consumed before the engine sees the transition, so it is the ceiling on how
+many transitions per minute can reach the coalescer. The managed hooks are
+regenerated on every Settings save with the default limit (12 per minute), so
+a merge burst above that is capped at the hook layer before the coalescer
+summarises it; an operator who expects bigger bursts writes a `route:
+operators` hook by hand with a higher `rate_limit_per_minute`. A notice the
+hook limit held back also gets a `rate_limit` row in the notice audit.
+
 ### Per-recipient attention budget (opt-in, off by default)
 
 Per-condition reminder limits do not add up to an attention budget: ten
@@ -234,7 +303,7 @@ The Hive Go process sends notifications for these events:
 | A probe kick succeeds after a spending-limit clip and agent kicks resume (`Provider spending limit lifted`). | default | provider-budget recovery path in `runEvalCycle`, `src/cmd/hive/main_eval_cycle.go` |
 | A PR stays red after exhausting its automated fix-attempt budget and is escalated to a human (`Fix loop escalated`). | high | `runEscalationSweep` in `src/cmd/hive/main_sweeps.go` |
 | An open PR has sat behind a hold label (`escalation.stale_hold_labels`, default `hold` and `do-not-merge/hold`) with every check green for longer than `escalation.stale_hold_after` (default 2h, `HIVE_STALE_HOLD_AFTER` overrides, `off` disables); sent once per held head, and recorded as a blocked lifecycle stage (`PR held with all checks green`). A hold whose PR also carries the opt-in `escalation.release_when_green_label` (default `hold/until-green`) is instead released once every check is green; a plain hold is never removed, and no approval or lgtm label is added. | high | `runStaleHoldSweep` in `src/cmd/hive/stale_hold_sweep.go` |
-| The planning stall-replan lane re-kicks the architect on a stalled plan (`Plan replan`) or hits the replan cap (`Plan replan-cap`). | high | `src/pkg/planning/replan.go` via `src/pkg/dashboard/replan_sink.go` |
+| The planning stall-replan lane re-kicks the architect on a stalled plan (`Plan replan`), finds the replan produced no new plan (`Plan replan-no-progress`), or hits the replan cap (`Plan replan-cap`). Sent once per action change per plan, not once per scan. | high | `src/pkg/planning/replan.go` via `src/pkg/dashboard/replan_sink.go` |
 | The convergence rollout mode changes at runtime (settings PUT, YAML reload, or env override); sent once per transition, not per cycle (`Convergence mode changed`). | default | `applyConvergenceKickAdmission` in `src/cmd/hive/convergence_kick.go` |
 
 The dashboard **Settings → Notifications** tab can set ntfy, Discord, and Slack webhooks and choose which hook transitions should notify. The selected event set is persisted as `notifications.events`; the dashboard also manages matching `notify` hooks for `sweep_completed`, `escalation_red`, `stage_completed`, `issue_claimed`, and `issue_released` so those transitions use the same fanout.
@@ -582,6 +651,7 @@ without a class. Review submissions and review requests are always counted as
 | `dashboard.(*Server).handleRepoItemAdoptNow` | `status` |  |
 | `dashboard.(*Server).handleRepoItemBlockerClosePartial` | `status` |  |
 | `dashboard.(*Server).handleRepoItemDecision` | `status` |  |
+| `dashboard.(*Server).handleRepoItemReleaseQueue` | `status` |  |
 | `dashboard.(*Server).handleRepoItemSentinelConfirm` | `status` |  |
 | `dashboard.(*Server).handleRepoItemSHAWaiver` | `status` |  |
 | `dashboard.(*Server).handleReviewQueueSupersededClose` | `status` |  |
@@ -589,6 +659,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).CloseIssueForConfiguredLinePR` | `status` |  |
 | `github.codeScanningForge.CloseIssue` | `status` | closing note on a code scanning issue whose alerts are all fixed or dismissed ([code-scanning.md](code-scanning.md)) |
 | `github.(*Client).ApproveIssueRelease` | `status` | solicited authenticated release approval response |
+| `github.(*Client).ReleaseFiledForHelpByOperator` | `status` | solicited maintainer release of a filed-for-help issue |
 | `github.(*Client).DropAlreadyDoneForFailingCheck` | `status` | explains why `hive/already-done` was dropped or withheld after a later run of the issue's check still failed |
 | `github.(*Client).CreateIssueCommentBudgeted` | `status` | passthrough wrapper; attributed to its caller |
 | `github.(*Client).PostFleetReportCleared` | `status` |  |
@@ -617,6 +688,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).markInProgressStarted` | `status` |  |
 | `github.(*Client).postUnblockedNote` | `status` |  |
 | `github.(*Client).releaseFiledForHelp` | `status` |  |
+| `github.(*Client).PostTransientRetestComment` | `status` | the one `/retest` for a transient-triaged head whose every red is external CI (#24307) |
 | `github.(*Client).priorArtGateClose` | `status` |  |
 | `github.(*Client).reconcileBlockedTargets` | `status` |  |
 | `github.(*Client).recordReviewEvidenceMerge` | `status` |  |
@@ -648,10 +720,11 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).NudgeTrackingIssueClosingRefs` | `attention` |  |
 | `github.(*Client).appendFoldedFinding` | `attention` |  |
 | `github.(*Client).commentOnHumanFiledTwin` | `attention` |  |
-| `github.(*Client).createIssue` | `attention` |  |
+| `github.(*Client).planOrCreateIssue` | `attention` |  |
 | `github.(*Client).handleOneIssueRequestFrom` | `attention` |  |
 | `github.(*Client).noteDuplicateGuardOnIssues` | `attention` | tells the blocked agent's issue that its branch was not opened as a PR because another hive agent's open PR edits an overlapping set of files; write-back gate consulted first |
-| `github.(*Client).parkClankerRequestedPR` | `attention` |  |
+| `github.(*Client).parkClankerPR` | `attention` |  |
+| `github.(*Client).closeClankerPR` | `attention` |  |
 | `github.(*Client).parkUnansweredNoPRIssue` | `attention` | the park note on a stalled 010 issue the hive answered without a PR |
 | `github.(*Client).redirectToExistingPR` | `attention` |  |
 | `github.(*Client).relayNotAgentWorkNote` | `attention` | scanner not-agent-work verdict: posted once with its marker and parks the issue on `needs-human`; an identical repeat records a suppressed comment (#18675) |
@@ -689,6 +762,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).RequestReviewers` | `required_review` | passthrough wrapper; attributed to its caller |
 | `github.(*Client).rerequestReview` | `required_review` | re-requests a reviewer whose change request the hive addressed ([#19538](https://github.com/hivecommons/hive/issues/19538)) or whose approval a later push left stale ([#22901](https://github.com/hivecommons/hive/issues/22901)) |
 | `github.(*Client).handleOneReviewRequest` | `required_review` |  |
+| `github.(*Client).postCommentOnlyReview` | `required_review` | comment-only review posting an external reviewer's verdict submitted through the contribute route |
 | `main.reviewFeedbackSweep.rerequestAddressedReviews` | `required_review` | the note listing what changed, posted with the re-request ([#19538](https://github.com/hivecommons/hive/issues/19538)) |
 | `main.reviewFeedbackSweep.rerequestStaleApprovals` | `required_review` | the note saying an approval predates the head, posted with the re-request ([#22901](https://github.com/hivecommons/hive/issues/22901)) |
 | `dashboard.postClaimComment` | `protocol_command` |  |

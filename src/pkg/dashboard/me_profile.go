@@ -491,12 +491,12 @@ func registrationPosition(username string) int {
 }
 
 // avatarForUsername prefers the profile's stored avatar, else the canonical
-// github.com avatar (matching buildLeaderboard).
+// avatar CDN URL (matching buildLeaderboard; see githubAvatarURL).
 func avatarForUsername(p *ContributorProfile) string {
 	if p.AvatarURL != "" {
 		return p.AvatarURL
 	}
-	return "https://github.com/" + p.GitHubUsername + ".png"
+	return githubAvatarURL(p.GitHubUsername)
 }
 
 // handleContributorProfile serves GET /api/leaderboard/contributor/{username}.

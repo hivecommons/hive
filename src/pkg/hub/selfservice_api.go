@@ -32,9 +32,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -143,7 +145,14 @@ func selfServiceMaxRepos() int {
 // selfServiceRequestBodyLimit bounds a registration body so the largest legal
 // body at the configured repo cap still fits.
 func selfServiceRequestBodyLimit() int64 {
-	return max(int64(selfServiceMaxRequestBody), int64(selfServiceMaxRepos())*selfServiceRequestBodyPerRepo+selfServiceMaxRequestBody)
+	floor := int64(selfServiceMaxRequestBody)
+	perRepo := int64(selfServiceRequestBodyPerRepo)
+	maxRepos := int64(selfServiceMaxRepos())
+	limit := maxRepos*perRepo + floor
+	if limit < floor {
+		limit = floor
+	}
+	return limit
 }
 
 // selfServiceOwnershipChecker asks GitHub whether a token's user administers
@@ -279,6 +288,31 @@ type selfServiceHiveView struct {
 	// Online mirrors the registry entry the hive's heartbeats create; false
 	// until the first accepted heartbeat.
 	Online bool `json:"online"`
+	// PendingActions summarizes the owner-queued management actions (#24791)
+	// so My Hives can show what is waiting for the next heartbeat and what
+	// has already been delivered. Oldest first.
+	PendingActions []selfServiceOwnerActionView `json:"pending_actions,omitempty"`
+	// Build is what the hive's latest heartbeat says about the build it runs
+	// and its upgrade state (#24914); nil until the first heartbeat.
+	Build *selfServiceBuildView `json:"build,omitempty"`
+}
+
+// selfServiceOwnerActionView is what the API shows about one owner-queued
+// management action. Built by hand like the rest of the view, so a future
+// field on the stored record can never leak by default.
+type selfServiceOwnerActionView struct {
+	ID          string          `json:"id"`
+	Kind        OwnerActionKind `json:"kind"`
+	RequestedBy string          `json:"requested_by"`
+	RequestedAt string          `json:"requested_at"`
+	// Acknowledged flips when the spoke's heartbeat has taken the action
+	// (delivery is at most once); it stays false while the action is queued
+	// and waiting.
+	Acknowledged bool `json:"acknowledged"`
+	// Result is the spoke's reported outcome: "ok", "rejected" or
+	// "failed: <reason>"; empty until the spoke reports.
+	Result      string `json:"result,omitempty"`
+	CompletedAt string `json:"completed_at,omitempty"`
 }
 
 // selfServiceKeySnippets are copy-paste deployment stubs for a self-hosted
@@ -324,7 +358,30 @@ func selfServiceView(h SelfServiceHive, online bool) selfServiceHiveView {
 		ID: h.ID, Owner: h.Owner, Org: h.Org, Repos: h.Repos, DashboardURL: h.DashboardURL, IsPublic: h.IsPublic,
 		CreatedAt: h.CreatedAt, OwnershipCheckedAt: h.OwnershipCheckedAt,
 		LastAcceptedHeartbeatAt: h.LastAcceptedHeartbeatAt, Online: online,
+		PendingActions: selfServiceOwnerActionViews(h.PendingOwnerActions),
 	}
+}
+
+// selfServiceOwnerActionViews projects the stored action map into the API
+// view, oldest first, so the UI can name the action the next heartbeat will
+// deliver. RequestedAt is RFC3339 UTC, which sorts chronologically as text;
+// a malformed stamp sorts last rather than blocking the projection.
+func selfServiceOwnerActionViews(m map[string]*PendingOwnerAction) []selfServiceOwnerActionView {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make([]selfServiceOwnerActionView, 0, len(m))
+	for _, a := range m {
+		if a == nil {
+			continue
+		}
+		out = append(out, selfServiceOwnerActionView{
+			ID: a.ID, Kind: a.Kind, RequestedBy: a.RequestedBy, RequestedAt: a.RequestedAt, Acknowledged: a.Acknowledged,
+			Result: a.Result, CompletedAt: a.CompletedAt,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].RequestedAt < out[j].RequestedAt })
+	return out
 }
 
 // selfServiceOwns reports whether login is the owner of h. Both sides are
@@ -454,7 +511,9 @@ func (s *HubServer) handleSelfServiceList(w http.ResponseWriter, r *http.Request
 	views := make([]selfServiceHiveView, 0)
 	for _, h := range s.selfService.list() {
 		if selfServiceOwns(h, login) {
-			views = append(views, selfServiceView(h, s.selfServiceOnline(h.ID)))
+			v := selfServiceView(h, s.selfServiceOnline(h.ID))
+			v.Build = s.selfServiceBuild(h.ID)
+			views = append(views, v)
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -680,6 +739,7 @@ func (s *HubServer) selfServiceRegisterCore(w http.ResponseWriter, r *http.Reque
 // with the user's OWN stored GitHub token. When that token cannot see the role
 // (private or org-restricted repo), the account it belongs to is checked
 // through a hub GitHub App installed on the repo (selfservice_app_proof.go).
+// If GitHub rejects the token itself, the user must sign in again.
 // Every call is a read and nothing else. It writes the refusal and returns
 // false when any repo fails; true means every repo passed.
 func (s *HubServer) selfServiceProveOwnership(w http.ResponseWriter, r *http.Request, login, id string, user *SaaSUser, repos []string) bool {
@@ -711,7 +771,7 @@ func (s *HubServer) selfServiceProveOwnership(w http.ResponseWriter, r *http.Req
 		if res.admin {
 			continue
 		}
-		if !appProofTried {
+		if res.status != http.StatusUnauthorized && !appProofTried {
 			appProof, appProofTried = s.newSelfServiceAppProof(checker, token), true
 		}
 		// Installing the App only helps when this hub holds an App key to check
@@ -739,13 +799,19 @@ func (s *HubServer) selfServiceProveOwnership(w http.ResponseWriter, r *http.Req
 			}
 		}
 		auditReason := selfServiceRefusedNotAdmin
-		if reason == selfServiceReasonUnverifiable {
+		switch reason {
+		case selfServiceReasonUnverifiable:
 			auditReason = selfServiceRefusedUnverifiable
+		case selfServiceReasonSignInRejected:
+			auditReason = selfServiceReasonSignInRejected
 		}
 		s.auditSelfServiceRefused(login, id, auditReason, "repo", repo, "github_status", res.status)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
-		body := map[string]string{"error": msg, "repo": repo, "reason": reason}
+		body := map[string]string{"error": msg, "reason": reason}
+		if reason != selfServiceReasonSignInRejected {
+			body["repo"] = repo
+		}
 		if installURL != "" {
 			body["install_url"] = installURL
 		}
@@ -756,18 +822,10 @@ func (s *HubServer) selfServiceProveOwnership(w http.ResponseWriter, r *http.Req
 }
 
 const (
-	selfServiceReasonNotAdmin     = "not_admin"
-	selfServiceReasonUnverifiable = "admin_unverifiable"
+	selfServiceReasonNotAdmin       = "not_admin"
+	selfServiceReasonUnverifiable   = "admin_unverifiable"
+	selfServiceReasonSignInRejected = "github_sign_in_rejected"
 )
-
-// selfServiceStoredTokenRefusal separates "GitHub says you are not an admin"
-// from "GitHub would not show us your role". The sign-in token carries no
-// scopes, so for a private or org-restricted repo GitHub answers 404 or omits
-// permissions; that proves nothing about the user's role and must not read as
-// a verdict.
-func selfServiceStoredTokenRefusal(repo string, res selfServiceRepoAdminResult) (reason, msg string) {
-	return selfServiceStoredTokenRefusalFor(repo, res, "", true)
-}
 
 // selfServiceAppInstallURL is the install page of the hub's own github.com App:
 // the slug of the first App key the hub holds, else the public default.
@@ -781,11 +839,13 @@ func (s *HubServer) selfServiceAppInstallURL(keys []fleetAppKey) string {
 	return config.DefaultGitHubBaseURL + "/apps/" + url.PathEscape(slug) + "/installations/new"
 }
 
-// selfServiceStoredTokenRefusalFor is selfServiceStoredTokenRefusal with the
-// App advice made honest: installURL (when set) is spelled out so a user need
-// not search GitHub for the App, and appCheck=false (the hub holds no App key)
-// drops the advice to install an App that could not change the outcome.
+// selfServiceStoredTokenRefusalFor distinguishes a rejected sign-in, a
+// negative admin verdict, and a role GitHub won't show. It only suggests
+// installing the App when the hub can use it to check the role.
 func selfServiceStoredTokenRefusalFor(repo string, res selfServiceRepoAdminResult, installURL string, appCheck bool) (reason, msg string) {
+	if res.status == http.StatusUnauthorized {
+		return selfServiceReasonSignInRejected, "Your GitHub sign-in on this hub has expired or was revoked. Sign out and sign in again, then retry."
+	}
 	if res.status == http.StatusOK && res.permissionsReported {
 		return selfServiceReasonNotAdmin, fmt.Sprintf("your GitHub account is not an admin of %s", repo)
 	}
@@ -882,4 +942,187 @@ func (s *HubServer) handleSelfServiceDelete(w http.ResponseWriter, r *http.Reque
 	s.logger.Info("audit: selfservice_hive_revoked", "user", login, "hive", h.ID, "owner", h.Owner, "by_admin", !selfServiceOwns(h, login))
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"removed": removed, "id": h.ID})
+}
+
+var errOwnerActionIDExists = errors.New("owner action ID already exists")
+
+// handleSelfServiceOwnerAction is POST /api/hub/selfservice/hives/{id}/action.
+// It queues a management action for a self-service hive the caller owns.
+func (s *HubServer) handleSelfServiceOwnerAction(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSelfServiceEnabled(w) {
+		return
+	}
+	login := s.getAuthUser(r)
+	h, ok := s.selfServiceOwnedHive(w, r, login, false)
+	if !ok {
+		return
+	}
+	var body OwnerActionRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	if err := dec.Decode(&body); err != nil || dec.Decode(new(json.RawMessage)) != io.EOF {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	// Validate kind
+	validKinds := map[OwnerActionKind]bool{
+		OwnerActionUpgrade:            true,
+		OwnerActionSwitchChannel:      true,
+		OwnerActionRestart:            true,
+		OwnerActionBreaker:            true,
+		OwnerActionResetAgentRestarts: true,
+	}
+	if !validKinds[body.Kind] {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid action kind: %s", body.Kind))
+		return
+	}
+	// Validate args based on kind
+	switch body.Kind {
+	case OwnerActionUpgrade:
+		// Args: "target" (SHA) or "channel" (channel name)
+		if body.Args == nil || (body.Args["target"] == "" && body.Args["channel"] == "") {
+			writeJSONError(w, http.StatusBadRequest, "upgrade action requires 'target' or 'channel' arg")
+			return
+		}
+	case OwnerActionSwitchChannel:
+		// Args: "channel" (channel name: stable, candidate, edge)
+		if body.Args == nil || body.Args["channel"] == "" {
+			writeJSONError(w, http.StatusBadRequest, "switch_channel action requires 'channel' arg")
+			return
+		}
+		if body.Args["channel"] != "stable" && body.Args["channel"] != "candidate" && body.Args["channel"] != "edge" {
+			writeJSONError(w, http.StatusBadRequest, "channel must be one of: stable, candidate, edge")
+			return
+		}
+	case OwnerActionBreaker:
+		// Args: "state" (engage/release)
+		if body.Args == nil || body.Args["state"] == "" {
+			writeJSONError(w, http.StatusBadRequest, "breaker action requires 'state' arg (engage/release)")
+			return
+		}
+		if body.Args["state"] != "engage" && body.Args["state"] != "release" {
+			writeJSONError(w, http.StatusBadRequest, "breaker state must be 'engage' or 'release'")
+			return
+		}
+	case OwnerActionRestart:
+		// No args required
+	case OwnerActionResetAgentRestarts:
+		// Args: "agents" (comma-separated list) or empty for all
+	}
+	now := time.Now()
+	actionID := body.ID
+	if body.Approval != nil {
+		if strings.TrimSpace(actionID) == "" || len(actionID) > 128 || !body.Approval.ValidAt(now) {
+			writeJSONError(w, http.StatusBadRequest, "owner approval requires a unique action ID and a valid signature and expiry envelope")
+			return
+		}
+	} else if actionID != "" {
+		writeJSONError(w, http.StatusBadRequest, "a caller-supplied action ID requires an owner approval")
+		return
+	} else {
+		actionID = fmt.Sprintf("oa-%d", now.UnixNano())
+	}
+	// Store the pending action on the self-service hive record
+	if _, err := s.selfService.update(h.ID, "", func(n *SelfServiceHive) error {
+		if _, exists := n.PendingOwnerActions[actionID]; exists {
+			return errOwnerActionIDExists
+		}
+		n.PendingOwnerActions = maps.Clone(n.PendingOwnerActions)
+		if n.PendingOwnerActions == nil {
+			n.PendingOwnerActions = make(map[string]*PendingOwnerAction)
+		}
+		n.PendingOwnerActions[actionID] = &PendingOwnerAction{
+			ID:          actionID,
+			Kind:        body.Kind,
+			Args:        body.Args,
+			RequestedBy: h.Owner,
+			RequestedAt: now.UTC().Format(time.RFC3339),
+			Approval:    body.Approval,
+		}
+		return nil
+	}); err != nil {
+		if errors.Is(err, errOwnerActionIDExists) {
+			writeJSONError(w, http.StatusConflict, err.Error())
+			return
+		}
+		s.logger.Error("self-service owner action: store write failed", "user", login, "hive", h.ID, "error", err)
+		writeJSONError(w, http.StatusInternalServerError, "could not persist the action")
+		return
+	}
+	s.logger.Info("audit: selfservice_owner_action_queued", "user", login, "hive", h.ID, "action_id", actionID, "kind", body.Kind)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "action_id": actionID, "status": "queued"})
+}
+
+// pendingOwnerActionForHeartbeat returns the oldest pending owner action for
+// this hive and marks it acknowledged, so it is delivered at most once.
+// Returns nil if no pending action exists or the hive is not a self-service hive.
+func (s *HubServer) pendingOwnerActionForHeartbeat(hiveID string) *OwnerAction {
+	if s.selfService == nil {
+		return nil
+	}
+	h, ok := s.selfService.get(hiveID)
+	if !ok || h.PendingOwnerActions == nil {
+		return nil
+	}
+	// Find the oldest unacknowledged action
+	var oldest *PendingOwnerAction
+	for _, a := range h.PendingOwnerActions {
+		if !a.Acknowledged {
+			if oldest == nil || a.RequestedAt < oldest.RequestedAt {
+				oldest = a
+			}
+		}
+	}
+	if oldest == nil {
+		return nil
+	}
+	// Mark as acknowledged
+	oldest.Acknowledged = true
+	if _, err := s.selfService.update(hiveID, "", func(n *SelfServiceHive) error {
+		n.PendingOwnerActions[oldest.ID] = oldest
+		return nil
+	}); err != nil {
+		s.logger.Warn("owner action: failed to mark acknowledged; not delivering", "hive_id", hiveID, "action_id", oldest.ID, "error", err)
+		return nil
+	}
+	s.logger.Info("heartbeat: delivering owner action", "hive_id", hiveID, "action_id", oldest.ID, "kind", oldest.Kind, "requested_by", oldest.RequestedBy)
+	return &OwnerAction{
+		ID:          oldest.ID,
+		Kind:        string(oldest.Kind),
+		Args:        oldest.Args,
+		RequestedBy: oldest.RequestedBy,
+		RequestedAt: oldest.RequestedAt,
+		Approval:    oldest.Approval,
+	}
+}
+
+// recordOwnerActionResult stores the first result for a delivered owner action,
+// so a later acknowledgment cannot hide its original outcome in My Hives.
+func (s *HubServer) recordOwnerActionResult(hiveID, actionID, result string) {
+	if s.selfService == nil {
+		return
+	}
+	if len(result) > 200 {
+		result = result[:200]
+	}
+	result = strings.ToValidUTF8(result, "")
+	if result == "" {
+		result = "acknowledged"
+	}
+	if _, err := s.selfService.update(hiveID, "", func(n *SelfServiceHive) error {
+		action, ok := n.PendingOwnerActions[actionID]
+		if !ok || action == nil || !action.Acknowledged || action.Result != "" {
+			return nil
+		}
+		// Copy so the stored map value is never mutated in place.
+		updated := *action
+		updated.Result = result
+		updated.CompletedAt = time.Now().UTC().Format(time.RFC3339)
+		n.PendingOwnerActions = maps.Clone(n.PendingOwnerActions)
+		n.PendingOwnerActions[actionID] = &updated
+		s.logger.Info("audit: owner action reported by spoke", "hive_id", hiveID, "action_id", actionID, "kind", action.Kind, "requested_by", action.RequestedBy, "result", result)
+		return nil
+	}); err != nil {
+		s.logger.Warn("owner action: failed to process acknowledgment", "hive_id", hiveID, "action_id", actionID, "error", err)
+	}
 }

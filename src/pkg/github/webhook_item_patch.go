@@ -12,8 +12,8 @@ import (
 // WebhookItemBucket is where a re-read item belongs in the actionable
 // snapshot, decided from the same label gates the full enumeration applies
 // (fetchIssues / fetchPRsWithDetails). The list-wide passes that need the
-// whole repository in view (split-parent inheritance, "blocked by" edges,
-// reporter-trust parking, clanker parking, claim annotation) are not
+// whole repository in view (split-parent inheritance, mutual "blocked by"
+// cycles, reporter-trust parking, clanker parking, claim annotation) are not
 // repeated here: the next reconcile pass is authoritative for those.
 type WebhookItemBucket string
 
@@ -116,9 +116,9 @@ func (c *Client) classifyWebhookIssue(repo string, issue *gh.Issue, blockedBy in
 	if !issueFilter.Admits(labels) {
 		return sidelined("filtered", issueFilterReason)
 	}
-	// Parent acknowledgement needs the list-wide pass. Defer placement, but
-	// provide a display row for a newly observed proposal.
-	if c.isKnownNonHumanAuthor(issue.GetUser()) && !c.issueHasCheapHumanAcknowledgement(issue) {
+	// Parent acknowledgement needs the list-wide pass (hold on only, #25240).
+	// Defer placement, but provide a display row for a newly observed proposal.
+	if c.isKnownNonHumanAuthor(issue.GetUser()) && !c.issueHasCheapHumanAcknowledgement(issue) && c.selfAuthorizationHoldActive(repo) {
 		if gate, ok := issueFilter.(AgentProposalGate); ok && gate.IsAgentProposal(labels, issue.GetTitle()) {
 			row := c.workIssue(repo, issue, labels, "filtered", agentProposalFilterReason)
 			return WebhookItemPatch{Bucket: WebhookBucketUnknown, WorkIssue: &row}
@@ -131,6 +131,7 @@ func (c *Client) classifyWebhookIssue(repo string, issue *gh.Issue, blockedBy in
 		Body:              issue.GetBody(),
 		Author:            author,
 		AuthorIsHuman:     authorIsHuman,
+		EndUser:           authorIsHuman && EndUserAuthor(author),
 		AuthorTrusted:     c.issueAuthorTrusted(issue),
 		AuthorAssociation: strings.TrimSpace(issue.GetAuthorAssociation()),
 		HumanAcknowledged: c.issueHasCheapHumanAcknowledgement(issue),

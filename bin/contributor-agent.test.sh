@@ -860,12 +860,15 @@ echo "contributor-agent OMP knowledge and preflight tests passed"
 # the container (a derived image's host-side reuse, k8s pods built from
 # another base) the plain message stays. The container predicate is stubbed
 # through the same HIVE_PRE_AGENT_HOOK seam the codex sandbox probe uses.
+mkdir -p "${WORK_DIR}/node-bin"
+ln -s "$(command -v node)" "${WORK_DIR}/node-bin/node"
 run_missing_cli_startup() {
   # $1: stub for codex_inside_contributor_container's return
   local in_container="$1"
   env -i \
-    PATH="${CORE_PATH}" \
+    PATH="${WORK_DIR}/node-bin:${CORE_PATH}" \
     HOME="$HOME_DIR" \
+    HIVE_HUB="ws://127.0.0.1:0/contribute" \
     HIVE_REGISTRATION_TOKEN="test-token" \
     HIVE_ENTRYPOINT_HOOK_DIR="${WORK_DIR}/empty-entrypoint.d" \
     HIVE_PRE_AGENT_HOOK="codex_inside_contributor_container(){ return ${in_container}; }" \
@@ -1645,7 +1648,7 @@ rm -rf "${seed_home}/.claude"
 #    `tmux new-session`, and tmux is told to pass RGB through.
 agent_src="$(dirname "$0")/contributor-agent.sh"
 colorterm_line="$(grep -n 'export COLORTERM="\${COLORTERM:-truecolor}"' "$agent_src" | cut -d: -f1 | head -1)"
-new_session_line="$(grep -n 'tmux new-session -d -s "\$TMUX_SESSION"' "$agent_src" | cut -d: -f1 | head -1)"
+new_session_line="$(grep -n 'contributor_agent_tmux_new_session -d -s "\$TMUX_SESSION"' "$agent_src" | cut -d: -f1 | head -1)"
 if [[ -z "$colorterm_line" || -z "$new_session_line" || "$colorterm_line" -ge "$new_session_line" ]]; then
   echo "#7866: COLORTERM must be exported (defaulting to truecolor) BEFORE tmux new-session; got colorterm=${colorterm_line:-none} new-session=${new_session_line:-none}" >&2
   exit 1
@@ -1654,6 +1657,71 @@ if ! grep -q "tmux set-option -s -a terminal-overrides ',\*:Tc'" "$agent_src"; t
   echo "#7866: tmux must be told to pass RGB through (terminal-overrides ,*:Tc)" >&2
   exit 1
 fi
+
+# Exercise the same launcher wrapper used by local and container mode without
+# starting a tmux server. Values already held by a server are also removed
+# from its global environment.
+(
+  source "$(dirname "$agent_src")/lib/contributor-agent-env.sh"
+  export HIVE_REGISTRATION_TOKEN=registration-test-token HIVE_LITELLM_API_KEY=model-info-test-key
+  export ANTHROPIC_API_KEY=inference-test-key
+  tmux_version=3.1c
+  tmux() {
+    if [[ "$*" == "-V" ]]; then
+      printf 'tmux %s\n' "$tmux_version"
+      return
+    fi
+    if [[ "$1" == set-environment ]]; then
+      [[ "$2" == -gu && " ${contributor_relay_only_env[*]} " == *" $3 "* && ! -v HIVE_REGISTRATION_TOKEN ]] || return 1
+      printf "%s\n" "$3" >> "$seed_home/tmux-cleared-env"
+      return
+    fi
+    [[ ! -v HIVE_REGISTRATION_TOKEN && ! -v HIVE_LITELLM_API_KEY &&
+      "$ANTHROPIC_API_KEY" == inference-test-key &&
+      "$*" == "new-session -d -s test "* &&
+      " $* " == *" -e HIVE_REGISTRATION_TOKEN= "* &&
+      " $* " == *" -e HIVE_LITELLM_API_KEY= "* ]]
+  }
+  if contributor_agent_require_tmux 2>/dev/null; then
+    echo "tmux 3.1 accepted for a masked session" >&2
+    exit 1
+  fi
+  tmux_version=3.2a
+  contributor_agent_require_tmux
+  contributor_agent_tmux_new_session -d -s test
+  for name in "${contributor_relay_only_env[@]}"; do
+    grep -Fxq "$name" "$seed_home/tmux-cleared-env"
+  done
+  # The CLI is exec'd through env, so the check is a real command. The
+  # VAR=value prefix also proves env carries local mode's leading assignments.
+  pane_check='[[ . -ef "$HIVE_TEST_EXPECT_CWD" && ! -v HIVE_REGISTRATION_TOKEN && ! -v HIVE_LITELLM_API_KEY && $ANTHROPIC_API_KEY == "inference-test-key" ]]'
+  launch=$(contributor_agent_pane_command "$seed_home" "HIVE_TEST_EXPECT_CWD=$(printf %q "$seed_home") bash -c $(printf %q "$pane_check")")
+  if [[ "$launch" != *'&& exec env HIVE_TEST_EXPECT_CWD='* ]]; then
+    echo "#25110: the pane launch must exec the CLI through env; got: $launch" >&2
+    exit 1
+  fi
+  bash -c "$launch"
+  [[ "$HIVE_REGISTRATION_TOKEN" == registration-test-token && "$HIVE_LITELLM_API_KEY" == model-info-test-key ]]
+)
+
+# hivecommons/hive#25110: an operator who set only the relay's LiteLLM key is
+# warned that Claude no longer receives it for inference.
+(
+  source "$(dirname "$agent_src")/lib/contributor-agent-env.sh"
+  export HIVE_LITELLM_API_KEY=model-info-test-key
+  unset ANTHROPIC_API_KEY
+  warning=$(contributor_agent_warn_litellm_key 2>&1)
+  if [[ "$warning" != *"ANTHROPIC_API_KEY is not set"* ]]; then
+    echo "#25110: expected a warning when only HIVE_LITELLM_API_KEY is set; got: ${warning:-nothing}" >&2
+    exit 1
+  fi
+  export ANTHROPIC_API_KEY=inference-test-key
+  warning=$(contributor_agent_warn_litellm_key 2>&1)
+  if [[ -n "$warning" ]]; then
+    echo "#25110: no warning expected when ANTHROPIC_API_KEY is set; got: $warning" >&2
+    exit 1
+  fi
+)
 
 # 6. Retired hosted-hive domain: a contributor.env written before the
 #    *.hive.kubestellar.io -> *.hive.hivecommons.dev move must dial the live
@@ -1719,5 +1787,92 @@ if [[ "$got" != "HIVE_CONTRIBUTOR_QUOTA_POOL_DIR=/host/side/quota-pool" ]]; then
   exit 1
 fi
 printf '%s\n' "$pool_env_saved" > "$pool_env"
+
+# hivecommons/hive#23982: the container launch line takes its model and effort
+# flags from backend_selection_flags_shell, so agy gets --effort like local mode
+# and the relay builder do.
+if ! grep -q '"\$CMD \$PERM_FLAG \$SELECTION_FLAGS")" Enter' "$agent_src" \
+  || ! grep -q 'SELECTION_FLAGS=$(backend_selection_flags_shell "$AGENT_BACKEND"' "$agent_src"; then
+  echo "#23982: the interactive launch line must use backend_selection_flags_shell's flags" >&2
+  exit 1
+fi
+agy_flags() {
+  bash -c 'source "$1"; backend_selection_flags_shell agy "$2" "$3"' _ "${ROOT_DIR}/config/backends.conf" "$1" "$2" 2>/dev/null
+}
+for agy_case in \
+  "gemini-4-hydrogen|high|--model gemini-4-hydrogen --effort high" \
+  "gemini-4-hydrogen|bogus|--model gemini-4-hydrogen --effort low" \
+  "gemini-4-hydrogen-high|low|--model gemini-4-hydrogen-high" \
+  "gemini-pro-orchestrator|high|--model gemini-pro-orchestrator"; do
+  IFS='|' read -r m e want <<<"$agy_case"
+  got="$(agy_flags "$m" "$e")"
+  if [[ "$got" != "$want" ]]; then
+    echo "#23982: agy model=${m} effort=${e}: want '${want}', got '${got}'" >&2
+    exit 1
+  fi
+done
+# hivecommons/hive#25243: an isolated container's own Claude login is marked
+# launcher-owned only on the explicit opt-in, and never through a symlink.
+cred_home="${WORK_DIR}/cred-home"
+cred="${cred_home}/.claude/.credentials.json"
+run_cred_env() {
+  env -i PATH="${WORK_DIR}/stub-bin:${CORE_PATH}" HOME="$cred_home" \
+    HIVE_REGISTRATION_TOKEN=test-token \
+    HIVE_ENTRYPOINT_HOOK_DIR="${WORK_DIR}/empty-entrypoint.d" \
+    HIVE_CONTRIBUTOR_AGENT_TEST_RESOLVE_BACKEND=1 \
+    "$@" bash "${ROOT_DIR}/bin/contributor-agent.sh" >/dev/null 2>&1
+}
+mkdir -p "${cred_home}/.claude"
+printf '{"claudeAiOauth":{}}' > "$cred"
+: > "${cred}.hive-launcher"
+run_cred_env
+if [[ -e "${cred}.hive-launcher" ]]; then
+  echo "#25243: without the opt-in a stale launcher marker must be removed" >&2
+  exit 1
+fi
+run_cred_env HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=true
+if [[ ! -f "${cred}.hive-launcher" ]]; then
+  echo "#25243: the opt-in must mark the container's own credentials launcher-owned" >&2
+  exit 1
+fi
+mv "$cred" "${cred_home}/personal-credentials.json"
+ln -s "${cred_home}/personal-credentials.json" "$cred"
+run_cred_env HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=true
+if [[ -e "${cred}.hive-launcher" ]]; then
+  echo "#25243: a symlinked credentials file must never be marked launcher-owned" >&2
+  exit 1
+fi
+rm -f "$cred" "${cred_home}/personal-credentials.json"
+# Every truthy spelling is_truthy accepts opts in, not only "true" and "1".
+printf '{"claudeAiOauth":{}}' > "$cred"
+run_cred_env HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=yes
+if [[ ! -f "${cred}.hive-launcher" ]]; then
+  echo "#25243: HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=yes must opt in like true" >&2
+  exit 1
+fi
+# A symlinked ~/.claude directory is refused even when the file inside it is
+# a regular file owned by this user.
+mv "${cred_home}/.claude" "${cred_home}/host-claude"
+ln -s "${cred_home}/host-claude" "${cred_home}/.claude"
+rm -f "${cred_home}/host-claude/.credentials.json.hive-launcher"
+run_cred_env HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=true
+if [[ -e "${cred_home}/host-claude/.credentials.json.hive-launcher" ]]; then
+  echo "#25243: a symlinked ~/.claude must never be marked launcher-owned" >&2
+  exit 1
+fi
+# With no Claude login in this HOME (a Codex-only setup) the opt-in stays quiet.
+rm -rf "${cred_home}/.claude" "${cred_home}/host-claude"
+mkdir -p "${cred_home}/.claude"
+if env -i PATH="${WORK_DIR}/stub-bin:${CORE_PATH}" HOME="$cred_home" \
+    HIVE_REGISTRATION_TOKEN=test-token \
+    HIVE_ENTRYPOINT_HOOK_DIR="${WORK_DIR}/empty-entrypoint.d" \
+    HIVE_CONTRIBUTOR_AGENT_TEST_RESOLVE_BACKEND=1 \
+    HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=true \
+    bash "${ROOT_DIR}/bin/contributor-agent.sh" 2>&1 >/dev/null \
+    | grep -q "HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED"; then
+  echo "#25243: an absent Claude login must not warn on every start" >&2
+  exit 1
+fi
+rm -rf "$cred_home"
 
 echo "contributor-agent codex + claude contract tests passed"

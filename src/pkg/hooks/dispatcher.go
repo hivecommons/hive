@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/prnotice"
 )
 
 // AuditSink records every hook firing durably. It mirrors agent.AuditSink's
@@ -86,6 +88,10 @@ type Dispatcher struct {
 	annotator Annotator
 	approvals ApprovalQueue
 	kicker    Kicker
+	// prNotifier is the operator-notice route (route: operators). Optional,
+	// like every sink: a nil one makes the route a reported error rather than
+	// a silent no-op.
+	prNotifier PRNotifier
 
 	audit  AuditSink
 	logger *slog.Logger
@@ -117,6 +123,10 @@ func WithApprovalQueue(q ApprovalQueue) Option { return func(d *Dispatcher) { d.
 
 // WithKicker wires the audited agent wake-up path for the kick action.
 func WithKicker(k Kicker) Option { return func(d *Dispatcher) { d.kicker = k } }
+
+// WithPRNotifier wires the operator-notice route for `route: operators`
+// notify hooks (#25215).
+func WithPRNotifier(p PRNotifier) Option { return func(d *Dispatcher) { d.prNotifier = p } }
 
 // WithAuditSink wires durable audit recording of every firing.
 func WithAuditSink(s AuditSink) Option { return func(d *Dispatcher) { d.audit = s } }
@@ -157,6 +167,27 @@ func (d *Dispatcher) SetRegistry(reg *Registry) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.registry = reg
+}
+
+// SetPRNotifier swaps the operator-notice engine the `route: operators`
+// notify action hands transitions to. Config reloads rebuild the engine from
+// the new pr_events settings, so the live dispatcher is updated in place to
+// keep using it; a nil engine disarms the route.
+func (d *Dispatcher) SetPRNotifier(p PRNotifier) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.prNotifier = p
+}
+
+// prNotifierSink reads the operator-notice engine under the dispatcher lock,
+// so a reload's SetPRNotifier cannot race an in-flight action.
+func (d *Dispatcher) prNotifierSink() PRNotifier {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.prNotifier
 }
 
 // Len reports the number of registered hooks. Nil-safe.
@@ -267,6 +298,16 @@ func (d *Dispatcher) Fire(ctx context.Context, p Payload) {
 			"transition": string(p.Transition),
 			"limit":      h.effectiveRateLimit(),
 		})
+		// A rate-limited operator notice must say so in the notice audit too
+		// (#25215): "why did I not hear about this PR?" is answered by the
+		// notify_pr_* rows, and a hook_rate_limited row alone is invisible to
+		// that surface.
+		if notifyRoute(h) == NotifyRouteOperators {
+			if engine := d.prNotifierSink(); engine != nil {
+				engine.AuditRateLimited(prnotice.Transition(p.Transition), prNoticeAttrs(p),
+					"hook rate limit reached before the notice could be resolved")
+			}
+		}
 	}
 
 	if len(runnable) == 0 {

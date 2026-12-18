@@ -108,7 +108,17 @@ func (s *Server) handleBackends(w http.ResponseWriter, r *http.Request) {
 		cliBackendEntry("gemini", "Gemini", geminiCLI),
 		cliBackendEntry("goose", "Goose", gooseCLI),
 		cliBackendEntry("codex", "OpenAI Codex", codexCLI),
-		cliBackendEntry("cline", "Cline (provider/model)", cliModelResult{fallback: true, discoveryErr: "Cline has no CLI model-catalog command; enter an authenticated provider/model explicitly"}),
+		// Cline has no CLI model-catalog command, so its list is necessarily
+		// manual. That is a property of the backend, not a probe failure of
+		// this hive: carrying it as a discovery error made the dashboard log
+		// "Cline has no CLI model-catalog command" as a console warning on
+		// every load. As an EXPECTED notice the dropdown still labels the
+		// list unverified, and the console logs it once at info.
+		cliBackendEntry("cline", "Cline (provider/model)", cliModelResult{fallback: true, notice: &cliModelNotice{
+			Class: "nocatalog", Label: "no CLI catalog",
+			Detail:   "Cline has no CLI model-catalog command; enter an authenticated provider/model explicitly",
+			Expected: true,
+		}}),
 		cliBackendEntry(agyBackendID, "Google Antigravity (agy)", agyCLI),
 		cliBackendEntry(ompBackendID, "Oh My Pi (omp)", ompCLI),
 		cliBackendEntry(opencodeBackendID, "OpenCode", opencodeCLI),
@@ -116,6 +126,15 @@ func (s *Server) handleBackends(w http.ResponseWriter, r *http.Request) {
 		{"id": "llm-d", "name": "llm-d (self-hosted)", "models": llmdModels, "inference": true},
 		litellmEntry,
 	})
+}
+
+// knownInferenceBackendName reports whether backend names a built-in inference
+// backend id or model-gateway kind the dashboard may legitimately probe before
+// any gateway is configured (the SPA probes all of them on load). Unknown
+// names stay 404.
+func knownInferenceBackendName(backend string) bool {
+	b := strings.ToLower(strings.TrimSpace(backend))
+	return config.IsInferenceBackend(b) || validGatewayKinds[b]
 }
 
 func (s *Server) handleInferenceModels(w http.ResponseWriter, r *http.Request) {
@@ -126,6 +145,22 @@ func (s *Server) handleInferenceModels(w http.ResponseWriter, r *http.Request) {
 	}
 	endpoints, ok := s.getInferenceEndpoints(backend)
 	if !ok {
+		// A KNOWN inference backend with no registered endpoint is the normal
+		// unconfigured case, not an error: the dashboard probes every built-in
+		// backend on load, and on a hive with no gateway configured a 404 here
+		// was logged by the browser as a console error on every load. Answer
+		// 200 with configured:false so the probe is quiet; the SPA reads that
+		// exactly like the old 404 (not a discovery result, #2778 guard
+		// preserved). A name that is neither a backend id nor a gateway kind
+		// is still a 404: nothing legitimate probes it.
+		if knownInferenceBackendName(backend) {
+			jsonResponse(w, map[string]interface{}{
+				"backend":    backend,
+				"models":     []string{},
+				"configured": false,
+			})
+			return
+		}
 		jsonError(w, "unknown inference backend: "+backend, http.StatusNotFound)
 		return
 	}

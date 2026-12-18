@@ -96,8 +96,9 @@ pinned:
   # Self-test for the hive-action-smoke dispatch workflow (#12964). Its push
   # trigger names v5 only: the smoke workflow is registered on v5 and does not
   # exist on the feature-frozen v4 line, so there is nothing there to test.
-  # v6 carries its own action unit gate (hive-action-tests.yml, v6 only).
-  hive-action-smoke-tests.yml: [ -v6]
+  # v6 carries its own action unit gate (hive-action-tests.yml, v6 only); v7
+  # forked from v6 and carries the same in-repo action, so it is excluded too.
+  hive-action-smoke-tests.yml: [ -v6, -v7]
   go-security-analysis.yml: []
   # Unit gate for the reusable hive action's app-handle helper (#9707). The
   # action and its smoke wiring live only on the v6 line, so the push filter
@@ -154,13 +155,30 @@ pinned:
   # Native queue admission is available on the active feature lines only.
   # This is CI coverage, not an opt-in or a queue rule for either branch.
   native-queue-policy.yml: []
+  # Fails closed when v6 or v7 loses branch protection
+  # (GHSA-cjrc-j8qw-hv72). Both its push and pull_request filters name the
+  # release lines and nothing else: the guard asserts repository state, so
+  # a run on any release line is as good as a run on any other, and the
+  # daily schedule covers the branches nothing pushes to.
+  branch-protection-guard.yml: []
   # Hive's tested Semgrep rules, the custom CodeQL query and zizmor (#19443).
   # They ratchet what a PR adds, so they cover the lines that take feature
   # PRs; v4 is feature-frozen and does not carry the rules.
   static-security.yml: []
   testutil-guard.yml: []
-  v2-ci.yml: []
-  v2-tests.yml: []
+  # The merge queue validates each batch on a disposable buzzsaw/queue/** branch, so both also push-trigger there.
+  v2-ci.yml: ['buzzsaw/queue/**']
+  v2-tests.yml: ['buzzsaw/queue/**']
+  # Automated v4 -> v5 forward-merge cadence (#7297). Its only branch filter is
+  # the `workflow_run` trigger, which names the line whose RELEASES it reacts
+  # to — v4, the source of every top-up. v2 is sunset and cuts no releases to
+  # carry forward, and v5 is the merge TARGET rather than a trigger, so it is
+  # not a branch this workflow watches (v5 and v6 are release lines too, so
+  # they must be excluded explicitly for the same reason — v6 reaches v4's
+  # releases through v5).
+  # Post-freeze intake gate for v4 (#7693, runbook §2). It watches PRs into
+  # the ONE line the accepted freeze policy (#6346) applies to; v2 is sunset
+  # and takes no PRs, and v5/v6 are exactly where non-critical work is sent.
   # Automated v5 -> v6 forward-merge cadence (#7563, Track 7). Its only branch
   # filter is the `push` trigger naming the line whose MOVEMENT it reacts to —
   # v5, the source of every v6 top-up. v4 is excluded for the same reason as
@@ -179,6 +197,13 @@ pinned:
   # Tests the Crux conflict resolver v7-sync.yml runs; it carries on both the
   # source line (v6) and the sync target (v7), never v5.
   v7-sync-resolve-tests.yml: [ -v5]
+  # crux-sync.yml is RETIRED: it no longer carries a push/pull_request branch
+  # filter (hivecommons/crux is the source of truth), so it is not listed here.
+  # PR-level advisory reminder (#24037): v6 src/crux changes must be ported to
+  # the external hivecommons/crux module at land time or v7-sync goes red.
+  # v6 only: that is the one line still developing src/crux in-tree — v7
+  # deleted it for the external module, and v5 reaches v7 through v6.
+  crux-port-reminder.yml: [-v5, -v7]
   # Nightly + path-filtered Forgejo smoke (#14116). Its push/pull_request
   # filters name v5 only: it exercises the forge.Merger against a live Forgejo
   # and one line's coverage is enough for a shared package — v6 inherits the

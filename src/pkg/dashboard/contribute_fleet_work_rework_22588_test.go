@@ -52,6 +52,9 @@ func TestFleetWorkListsSpawnedFixWithoutPrimaryTask(t *testing.T) {
 	if w.Status != "in-progress" || w.Kind != taskKindFixPR || w.WorkKind != FleetWorkKindRework || w.GitHubUsername != "bob" || w.Mode == "" || w.TaskID == "" {
 		t.Fatalf("spawned fix row: %+v", w)
 	}
+	if w.PrimaryRef != "" {
+		t.Fatalf("repair without a primary task has primary_ref %q", w.PrimaryRef)
+	}
 	if len(snap.Work) != 1 {
 		t.Fatalf("only the repair is in flight: %+v", snap.Work)
 	}
@@ -82,6 +85,9 @@ func TestFleetWorkListsPrimaryAndSpawnedFix(t *testing.T) {
 	}
 	if len(fix) != 1 || fix[0].WorkKind != FleetWorkKindRework || fix[0].Status != "in-progress" {
 		t.Fatalf("fix row: %+v", fix)
+	}
+	if fix[0].PrimaryRef != "org/r#100" || primary[0].PrimaryRef != "" {
+		t.Fatalf("want primary_ref only on the repair row, got repair %q, primary %q", fix[0].PrimaryRef, primary[0].PrimaryRef)
 	}
 }
 

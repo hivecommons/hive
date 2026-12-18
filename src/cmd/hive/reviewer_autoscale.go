@@ -20,7 +20,11 @@ import (
 // draining reviewer withheld from the cadence kick.
 const reviewerAutoscaleSkipReason = "reviewer-autoscale draining"
 
-// unknownProviderHeadroom tells the controller no headroom reading exists.
+// unknownProviderHeadroom tells the controller no usable headroom reading
+// exists for the provider it asked about: no provider at all when the lane's
+// provider is unknown, or the lane's own provider when it is known but not
+// probed or has no reading. Either way the provider floor does not fire, since
+// an unmeasured quota is never treated as exhausted.
 const unknownProviderHeadroom = -1
 
 // reviewerAutoscaler is the process-wide reviewer-lane autoscaler
@@ -139,7 +143,7 @@ func (r *reviewerAutoscaleRuntime) Run(ctx context.Context, cfg *config.Config, 
 		Resources:           r.prober.Probe(now),
 		ProviderHeadroomPct: unknownProviderHeadroom,
 	}
-	obs.ProviderBudgetExceeded, obs.ProviderHeadroomPct = r.providerGuardInputsLocked()
+	obs.ProviderBudgetExceeded, obs.ProviderHeadroomPct = r.providerGuardInputsLocked(laneProvider(cfg, agent))
 	lane := make(map[string]bool, len(names))
 	for _, name := range names {
 		lane[name] = true
@@ -273,20 +277,10 @@ func (r *reviewerAutoscaleRuntime) reconcile(ctx context.Context, cfg *config.Co
 // measure", never "exhausted", so it must not trip the provider floor. A
 // stale last-good reading kept through a rate limit still counts.
 func lowestProviderHeadroom(resp rotation.HeadroomResponse) float64 {
-	lowest := float64(unknownProviderHeadroom)
-	for _, h := range resp.Providers {
-		if h.CapturedAt.IsZero() && !h.Available {
-			continue
-		}
-		if h.ProbeErr != nil && !h.Stale {
-			continue
-		}
-		pct := float64(h.PctRemaining)
-		if lowest < 0 || pct < lowest {
-			lowest = pct
-		}
+	if pct, ok := resp.LowestPctRemaining(); ok {
+		return pct
 	}
-	return lowest
+	return unknownProviderHeadroom
 }
 
 // excludedAttrs adds the #21427 PR-covered count to a decision log only when

@@ -37,7 +37,7 @@ import (
 // POST <hub>/api/contribute/register with a GitHub username. Injected so tests
 // never reach the network.
 type hubRegistrar interface {
-	Register(ctx context.Context, hubHTTPBase, githubUser string) (hubRegistration, error)
+	Register(ctx context.Context, hubHTTPBase, githubUser string, client hivectl.RegistrationClient) (hubRegistration, error)
 }
 
 // hubReissuer performs the authenticated token rotation path:
@@ -60,6 +60,14 @@ type hivesDeps struct {
 	githubToken func(ctx context.Context) (string, error)
 	signalRelay func(ctx context.Context, store *hivectl.ProfileStore) (hivectl.RelaySwitchResult, error)
 	now         func() time.Time
+	// admission previews a hive's model rules for `hives add --relay`; nil
+	// skips the preview (the relay still checks at launch).
+	admission func(ctx context.Context, hub, token, backend, model, effort string) (hivectl.AdmissionCheck, error)
+	// waiting fetches a hub's waiting list; nil uses hivectl.FetchWaiting.
+	waiting func(ctx context.Context, hub, token string) (string, []hivectl.WaitingItem, error)
+	// relayRunning reports whether a relay's instance is running; nil means
+	// "not running" (tests without a relay).
+	relayRunning func(ctx context.Context, instance *hivectl.ProfileStore) (bool, error)
 }
 
 func newHivesCommand(env *commandEnv) *cobra.Command {
@@ -88,31 +96,36 @@ func newHivesCommand(env *commandEnv) *cobra.Command {
   hivectl hives activity
   hivectl hives set acme --audit-level commands
   hivectl hives audit --since 24h
+  hivectl hives stats acme
+  hivectl hives waiting
   hivectl hives rename acme acme-prod
   hivectl hives remove acme`,
 	}
 	cmd.AddCommand(newHivesListCommand(env))
-	cmd.AddCommand(newHivesReposCommand(env))
+	cmd.AddCommand(newHivesRelayCommand(env))
+	cmd.AddCommand(reportsResultWhen(env, newHivesReposCommand(env), changesRepoSelection))
 	cmd.AddCommand(newHivesActivityCommand(env))
 	cmd.AddCommand(newHivesAuditCommand(env))
+	cmd.AddCommand(newHivesStatsCommand(env))
+	cmd.AddCommand(newHivesWaitingCommand(env))
 	cmd.AddCommand(newHivesTreeCommand(env))
 	cmd.AddCommand(newHivesPresetCommand(env))
 	cmd.AddCommand(newHivesHubCommand(env))
-	cmd.AddCommand(newHivesAddCommand(env))
-	cmd.AddCommand(newHivesReissueCommand(env))
-	cmd.AddCommand(newHivesUseCommand(env))
+	cmd.AddCommand(reportsResult(env, newHivesAddCommand(env)))
+	cmd.AddCommand(reportsResult(env, newHivesReissueCommand(env)))
+	cmd.AddCommand(reportsResult(env, newHivesUseCommand(env)))
 	cmd.AddCommand(newHivesInstanceCommand(env))
 	cmd.AddCommand(newHivesExportCommand(env))
 	cmd.AddCommand(newHivesImportCommand(env))
 	cmd.AddCommand(newHivesSessionCommand(env))
-	cmd.AddCommand(newHivesMoveCommand(env))
-	cmd.AddCommand(newHivesStrategyCommand(env))
-	cmd.AddCommand(newHivesSetCommand(env))
-	cmd.AddCommand(newHivesEnabledCommand(env, false))
-	cmd.AddCommand(newHivesEnabledCommand(env, true))
+	cmd.AddCommand(reportsResult(env, newHivesMoveCommand(env)))
+	cmd.AddCommand(reportsResult(env, newHivesStrategyCommand(env)))
+	cmd.AddCommand(reportsResult(env, newHivesSetCommand(env)))
+	cmd.AddCommand(reportsResult(env, newHivesEnabledCommand(env, false)))
+	cmd.AddCommand(reportsResult(env, newHivesEnabledCommand(env, true)))
 	cmd.AddCommand(newHivesWebCommand(env))
-	cmd.AddCommand(newHivesRenameCommand(env))
-	cmd.AddCommand(newHivesRemoveCommand(env))
+	cmd.AddCommand(reportsResult(env, newHivesRenameCommand(env)))
+	cmd.AddCommand(reportsResult(env, newHivesRemoveCommand(env)))
 	return cmd
 }
 
@@ -130,7 +143,18 @@ func defaultHivesDeps(timeout time.Duration) (*hivesDeps, error) {
 		githubToken: hivectl.GitHubToken,
 		signalRelay: hivectl.SignalRunningRelay,
 		now:         time.Now,
+		admission: func(ctx context.Context, hub, token, backend, model, effort string) (hivectl.AdmissionCheck, error) {
+			return hivectl.CheckAdmission(ctx, hub, token, backend, model, effort, timeout)
+		},
+		relayRunning: relayInstanceRunning,
 	}, nil
+}
+
+// relayInstanceRunning reads a relay's PID record, as contribute-status and
+// the watch view do.
+func relayInstanceRunning(ctx context.Context, instance *hivectl.ProfileStore) (bool, error) {
+	r, err := hivectl.RunningContributor(ctx, instance)
+	return r != nil, err
 }
 
 // hivesDepsFor lets tests substitute the whole dependency set for one command
@@ -197,6 +221,20 @@ type hivesListRow struct {
 	AddedAt       string `json:"added_at,omitempty" yaml:"added_at,omitempty"`
 	LastSeen      string `json:"last_seen,omitempty" yaml:"last_seen,omitempty"`
 	Reachable     *bool  `json:"reachable,omitempty" yaml:"reachable,omitempty"`
+	// Relays are the hive's extra named relays (#24315); the table prints
+	// them below the hive rows.
+	Relays []hivesListRelay `json:"relays" yaml:"relays"`
+}
+
+type hivesListRelay struct {
+	Name    string `json:"name" yaml:"name"`
+	Backend string `json:"backend" yaml:"backend"`
+	Model   string `json:"model" yaml:"model"`
+	Effort  string `json:"effort" yaml:"effort"`
+	// ModelServer and Budget report a relay's local model server (URL and
+	// whether a key variable is named) and budget kind (#25051 H19, H20).
+	ModelServer *hivesRelayEditModelServer `json:"model_server,omitempty" yaml:"model_server,omitempty"`
+	Budget      *hivesRelayEditBudget      `json:"budget,omitempty" yaml:"budget,omitempty"`
 }
 
 func newHivesListCommand(env *commandEnv) *cobra.Command {
@@ -245,6 +283,17 @@ func (e *commandEnv) runHivesList(cmd *cobra.Command, check bool) error {
 			ContributorID: p.ContributorID,
 			Session:       p.Session,
 			Active:        active != nil && strings.EqualFold(active.Name, p.Name),
+			Relays:        make([]hivesListRelay, 0, len(p.Relays)),
+		}
+		for _, r := range p.Relays {
+			listed := hivesListRelay{Name: r.Name, Backend: r.Backend, Model: r.Model, Effort: r.Effort}
+			if !r.ModelServer.IsZero() {
+				listed.ModelServer = &hivesRelayEditModelServer{URL: r.ModelServer.URL, KeyEnv: r.ModelServer.KeyEnv != ""}
+			}
+			if budget := r.Budget.WithModelServer(r.ModelServer); !budget.IsZero() {
+				listed.Budget = &hivesRelayEditBudget{Kind: budget.EffectiveKind(), MonthlyCapUSD: budget.MonthlyCapUSD}
+			}
+			row.Relays = append(row.Relays, listed)
 		}
 		if !p.AddedAt.IsZero() {
 			row.AddedAt = p.AddedAt.UTC().Format(time.RFC3339)
@@ -263,8 +312,23 @@ func (e *commandEnv) runHivesList(cmd *cobra.Command, check bool) error {
 		return e.print(cmd, rows)
 	}
 	printHivesTable(cmd.OutOrStdout(), rows, check)
+	printHivesRelays(cmd.OutOrStdout(), set)
 	printCommonsStrategy(cmd.OutOrStdout(), set)
 	return nil
+}
+
+// printHivesRelays lists each hive's extra relays (#24315), only when any exist.
+func printHivesRelays(out io.Writer, set *hivectl.ProfileSet) {
+	listed := false
+	for _, p := range set.Ordered() {
+		for _, r := range p.Relays {
+			if !listed {
+				_, _ = fmt.Fprintln(out, "\nRelays (start one with: just contribute-hive-instance <relay>):")
+				listed = true
+			}
+			_, _ = fmt.Fprintf(out, "  %s on %s: %s, %s, effort %s\n", r.Name, p.Name, r.Backend, r.Model, dashIfEmpty(r.Effort))
+		}
+	}
 }
 
 func printHivesTable(out io.Writer, rows []hivesListRow, check bool) {
@@ -335,9 +399,21 @@ type hivesAddOptions struct {
 	session       string
 	backend       string
 	model         string
+	effort        string
+	quotaReserve  hivectl.QuotaReserve
 	contributorID string
 	tokenStdin    bool
 	activate      bool
+	relay         string
+	clientName    string
+	clientVersion string
+}
+
+// addRegistrationClientFlags registers --client-name / --client-version on a
+// command that registers with a hub (hivecommons/hive#24544).
+func addRegistrationClientFlags(cmd *cobra.Command, name, version *string) {
+	cmd.Flags().StringVar(name, "client-name", "", "client this registration is made through, recorded by the hub (default: $"+hivectl.ClientNameEnv+", else hivectl)")
+	cmd.Flags().StringVar(version, "client-version", "", "version of that client (default: $"+hivectl.ClientVersionEnv+")")
 }
 
 func newHivesAddCommand(env *commandEnv) *cobra.Command {
@@ -356,7 +432,8 @@ func newHivesAddCommand(env *commandEnv) *cobra.Command {
 			"Pass --token-stdin --contributor-id <id> only when you already have the credential in hand.",
 		Example: `  hivectl hives add acme --hub wss://acme.hive.hivecommons.dev/contribute
   hivectl hives add acme-2 --hub wss://acme.hive.hivecommons.dev/contribute --session review
-  printf '%s' "$TOKEN" | hivectl hives add acme --hub wss://acme.example/contribute --token-stdin --contributor-id contrib_123`,
+  printf '%s' "$TOKEN" | hivectl hives add acme --hub wss://acme.example/contribute --token-stdin --contributor-id contrib_123
+  hivectl hives add acme --relay acme-opus --backend claude --model claude-opus-4-6 --effort high`,
 		Args: argsExact(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return env.runHivesAdd(cmd, args[0], opts)
@@ -367,13 +444,25 @@ func newHivesAddCommand(env *commandEnv) *cobra.Command {
 	cmd.Flags().StringVar(&opts.session, "session", "", "session label, so two profiles for one hive run as two sessions")
 	cmd.Flags().StringVar(&opts.backend, "backend", "", "backend default recorded on the profile")
 	cmd.Flags().StringVar(&opts.model, "model", "", "model default recorded on the profile")
+	cmd.Flags().StringVar(&opts.effort, "effort", "", "reasoning-effort default recorded on the profile, or on the --relay (AGENT_REASONING_EFFORT; default: the backend's own)")
+	cmd.Flags().StringVar(&opts.quotaReserve.MinRemainingPct, "quota-reserve", "", "minimum remaining quota percent (0–100) for this profile or relay")
+	cmd.Flags().StringVar(&opts.quotaReserve.ShortMinRemainingPct, "quota-reserve-short", "", "minimum remaining quota percent for the short window")
+	cmd.Flags().StringVar(&opts.quotaReserve.WeeklyMinRemainingPct, "quota-reserve-weekly", "", "minimum remaining quota percent for the weekly window")
 	cmd.Flags().StringVar(&opts.contributorID, "contributor-id", "", "existing contributor id, with --token-stdin")
 	cmd.Flags().BoolVar(&opts.tokenStdin, "token-stdin", false, "read an existing registration token from stdin instead of registering")
 	cmd.Flags().BoolVar(&opts.activate, "activate", false, "make the new hive the active one")
+	cmd.Flags().StringVar(&opts.relay, "relay", "", "add a named relay to the existing hive <name> instead of a new hive (needs --backend and --model)")
+	addRegistrationClientFlags(cmd, &opts.clientName, &opts.clientVersion)
 	return cmd
 }
 
 func (e *commandEnv) runHivesAdd(cmd *cobra.Command, name string, opts *hivesAddOptions) error {
+	if err := opts.quotaReserve.Validate(); err != nil {
+		return &usageError{message: err.Error()}
+	}
+	if opts.relay != "" {
+		return e.runHivesAddRelay(cmd, name, opts)
+	}
 	if err := validateHiveRegistration(name, opts); err != nil {
 		return &usageError{message: err.Error()}
 	}
@@ -445,6 +534,8 @@ func (e *commandEnv) registerHive(cmd *cobra.Command, deps *hivesDeps, name stri
 		Session:       strings.TrimSpace(opts.session),
 		Backend:       strings.TrimSpace(opts.backend),
 		Model:         strings.TrimSpace(opts.model),
+		Effort:        strings.TrimSpace(opts.effort),
+		QuotaReserve:  opts.quotaReserve,
 		ContributorID: strings.TrimSpace(opts.contributorID),
 		AddedAt:       deps.now().UTC().Truncate(time.Second),
 	}
@@ -470,7 +561,8 @@ func (e *commandEnv) registerHive(cmd *cobra.Command, deps *hivesDeps, name stri
 	if err != nil {
 		return hivectl.Profile{}, &usageError{message: err.Error()}
 	}
-	reg, err := deps.registrar.Register(cmd.Context(), base, user)
+	client := hivectl.ResolveRegistrationClient(opts.clientName, opts.clientVersion, hivectl.ClientHivectl)
+	reg, err := deps.registrar.Register(cmd.Context(), base, user, client)
 	if err != nil {
 		return hivectl.Profile{}, err
 	}
@@ -652,11 +744,10 @@ func (e *commandEnv) runHivesReissue(cmd *cobra.Command, name string, opts *hive
 	if active := set.ActiveProfile(); active != nil &&
 		active.RegistrationToken != "" && active.RegistrationToken != newToken &&
 		(contributorID == "" || active.ContributorID == "") && reissueHiveKey(active.Hub) == hiveKey {
-		stderr := cmd.ErrOrStderr()
-		_, _ = fmt.Fprintf(stderr, "warning: cannot verify whether the active profile %q shares the rotated credential. "+
-			"To switch to the refreshed profile, run 'hivectl hives use -- %s' while the relay is stopped.\n", active.Name, profile.Name)
+		e.warn(cmd, "warning: cannot verify whether the active profile %q shares the rotated credential. "+
+			"To switch to the refreshed profile, run 'hivectl hives use -- %s' while the relay is stopped.", active.Name, profile.Name)
 		if profile.Disabled {
-			_, _ = fmt.Fprintf(stderr, "The refreshed profile is disabled. To let it accept work, run 'hivectl hives enable -- %s'.\n", profile.Name)
+			e.warn(cmd, "The refreshed profile is disabled. To let it accept work, run 'hivectl hives enable -- %s'.", profile.Name)
 		}
 	}
 	_, _ = fmt.Fprintln(out, "  restart the relay ('just contribute-stop' then 'just contribute-hive') to load the active profile's credential and session settings")
@@ -755,6 +846,7 @@ func (e *commandEnv) runHivesUse(cmd *cobra.Command, name string) error {
 	if err != nil {
 		return err
 	}
+	e.noteChanged(!already)
 	out := cmd.OutOrStdout()
 	if already {
 		_, _ = fmt.Fprintf(out, "✓ %q was already active (%s)\n", target.Name, target.Hub)
@@ -770,15 +862,64 @@ func (e *commandEnv) runHivesUse(cmd *cobra.Command, name string) error {
 	return nil
 }
 
+// runHivesAddRelay adds a relay to an already registered hive (#24315). It
+// reuses the hive's registration, so it never calls the hub's register.
+func (e *commandEnv) runHivesAddRelay(cmd *cobra.Command, hive string, opts *hivesAddOptions) error {
+	if opts.hub != "" || opts.tokenStdin || opts.contributorID != "" || opts.session != "" || opts.githubUser != "" || opts.activate {
+		return &usageError{message: "--relay adds a relay to an existing hive: --hub, --token-stdin, --contributor-id, --session, --github-user and --activate do not apply"}
+	}
+	relay := hivectl.Relay{
+		Name:         opts.relay,
+		Backend:      strings.TrimSpace(opts.backend),
+		Model:        strings.TrimSpace(opts.model),
+		Effort:       strings.TrimSpace(opts.effort),
+		QuotaReserve: opts.quotaReserve,
+	}
+	if err := hivectl.ValidateRelay(relay); err != nil {
+		return &usageError{message: err.Error()}
+	}
+	deps, err := e.hivesDeps()
+	if err != nil {
+		return err
+	}
+	if err := hivectl.RequireCheckedBackend(deps.store.CheckedBackends, relay.Backend); err != nil {
+		return err
+	}
+	set, err := loadProfiles(cmd, deps, false)
+	if err != nil {
+		return err
+	}
+	profile, _ := set.Find(hive)
+	if profile == nil {
+		return unknownHiveError(hive, set)
+	}
+	note, err := hivectl.CheckRelayAdmission(cmd.Context(), profile, relay, deps.admission)
+	if err != nil {
+		return err
+	}
+	if note != "" {
+		e.warn(cmd, "Note: %s", note)
+	}
+	if err := set.AddRelay(profile.Name, relay); err != nil {
+		return &usageError{message: err.Error()}
+	}
+	if err := commit(deps, set); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✓ Added relay %q to hive %q (%s, %s, effort %s)\n  start it: just contribute-hive-instance %s\n",
+		relay.Name, profile.Name, relay.Backend, relay.Model, dashIfEmpty(relay.Effort), relay.Name)
+	return nil
+}
+
 // ── instance ────────────────────────────────────────────────────────────────
 
 func newHivesInstanceCommand(env *commandEnv) *cobra.Command {
 	return &cobra.Command{
 		Use:   "instance <name>",
-		Short: "Project one hive profile into an isolated relay config",
-		Long: "Create or refresh ~/.config/hive/instances/<name, lowercased> with only that profile's " +
-			"credentials, backend and model. Use it with 'just contribute-hive-instance <name>' " +
-			"to run a concurrent relay without sharing Hive selection or relay state.",
+		Short: "Project a hive profile or named relay into an isolated config",
+		Long: "Create or refresh ~/.config/hive/instances/<name, lowercased> with the hive's " +
+			"credentials and the selected profile's or relay's model settings. " +
+			"Run 'just contribute-hive-instance <name>' to project and launch the instance.",
 		Args: argsExact(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			deps, err := env.hivesDeps()
@@ -926,6 +1067,9 @@ func (e *commandEnv) runHivesImport(cmd *cobra.Command, bundleFile string, opts 
 type hivesSessionOptions struct {
 	label    string
 	name     string
+	backend  string
+	model    string
+	effort   string
 	activate bool
 }
 
@@ -943,6 +1087,9 @@ func newHivesSessionCommand(env *commandEnv) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&opts.label, "label", "", "session label to project as HIVE_SESSION (required)")
 	cmd.Flags().StringVar(&opts.name, "name", "", "name for the copied profile (default: <name>-<label>)")
+	cmd.Flags().StringVar(&opts.backend, "backend", "", "override the copied profile's backend (default: the source profile's)")
+	cmd.Flags().StringVar(&opts.model, "model", "", "override the copied profile's model (default: the source profile's)")
+	cmd.Flags().StringVar(&opts.effort, "effort", "", "override the copied profile's reasoning effort (default: the source profile's)")
 	cmd.Flags().BoolVar(&opts.activate, "activate", false, "make the session profile active")
 	return cmd
 }
@@ -975,8 +1122,18 @@ func (e *commandEnv) runHivesSession(cmd *cobra.Command, sourceName string, opts
 		return &usageError{message: fmt.Sprintf("a hive profile named %q already exists (%s)", existing.Name, existing.Hub)}
 	}
 	copy := *source
+	copy.Relays = nil
 	copy.Name = name
 	copy.Session = label
+	if v := strings.TrimSpace(opts.backend); v != "" {
+		copy.Backend = v
+	}
+	if v := strings.TrimSpace(opts.model); v != "" {
+		copy.Model = v
+	}
+	if v := strings.TrimSpace(opts.effort); v != "" {
+		copy.Effort = v
+	}
 	copy.AddedAt = deps.now().UTC().Truncate(time.Second)
 	if err := set.Add(copy, opts.activate); err != nil {
 		if errors.Is(err, hivectl.ErrProfileExists) {
@@ -1036,6 +1193,7 @@ func (e *commandEnv) runHivesMove(cmd *cobra.Command, name, direction string) er
 		return err
 	}
 	if !moved {
+		e.noteChanged(false)
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✓ %q is already at that edge of The Commons rank (%s)\n", profile.Name, profile.Hub)
 		return nil
 	}
@@ -1050,9 +1208,9 @@ func (e *commandEnv) runHivesMove(cmd *cobra.Command, name, direction string) er
 
 func newHivesStrategyCommand(env *commandEnv) *cobra.Command {
 	return &cobra.Command{
-		Use:   "strategy [ranked|spread|neediest]",
+		Use:   "strategy [ranked|spread|neediest|shares]",
 		Short: "Show or set The Commons routing strategy",
-		Long:  "Controls how the long-running contributor relay chooses the next hive between tasks: ranked (strict rank with fall-through), spread (weighted rotation), or neediest (prefer the hive reporting the most offerable work).",
+		Long:  "Controls how the long-running contributor relay chooses the next hive between tasks: ranked (strict rank with fall-through), spread (rotation weighted by rank), neediest (prefer the hive reporting the most offerable work), or shares (rotation weighted by each hive's share number, see `hivectl hives set --shares`).",
 		Args:  argsMax(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			strategy := ""
@@ -1074,6 +1232,8 @@ func (e *commandEnv) runHivesStrategy(cmd *cobra.Command, strategy string) error
 		return err
 	}
 	if strings.TrimSpace(strategy) == "" {
+		e.noteChanged(false)
+		e.noteData(map[string]string{"strategy": set.EffectiveCommonsStrategy()})
 		printCommonsStrategy(cmd.OutOrStdout(), set)
 		return nil
 	}
@@ -1087,6 +1247,7 @@ func (e *commandEnv) runHivesStrategy(cmd *cobra.Command, strategy string) error
 	if err != nil {
 		return err
 	}
+	e.noteData(map[string]string{"strategy": set.EffectiveCommonsStrategy()})
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✓ The Commons strategy is now %s\n", set.EffectiveCommonsStrategy())
 	if switchResult.Running {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  running relay signaled (%s); in-flight work finishes on its original hive\n", switchResult.Target)
@@ -1209,6 +1370,9 @@ func (e *commandEnv) runHivesRemove(cmd *cobra.Command, name string, yes bool) e
 	}
 	target, _ := set.Find(name)
 	if target == nil {
+		if _, relay := set.FindRelay(name); relay != nil {
+			return e.runHivesRemoveRelay(cmd, deps, set, relay.Name, yes)
+		}
 		return unknownHiveError(name, set)
 	}
 	resolved := target.Name
@@ -1221,6 +1385,7 @@ func (e *commandEnv) runHivesRemove(cmd *cobra.Command, name string, yes bool) e
 			return err
 		}
 		if !confirmed {
+			e.noteChanged(false)
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Left %q in place.\n", resolved)
 			return nil
 		}
@@ -1242,6 +1407,44 @@ func (e *commandEnv) runHivesRemove(cmd *cobra.Command, name string, yes bool) e
 		_, _ = fmt.Fprintf(out, "  active hive is now %q\n", set.Active)
 	}
 	return reloadHivesAfterEdit(cmd, deps)
+}
+
+// runHivesRemoveRelay forgets a stopped relay and the credential copies in
+// its instance directory. Its hive and registration are untouched.
+func (e *commandEnv) runHivesRemoveRelay(cmd *cobra.Command, deps *hivesDeps, set *hivectl.ProfileSet, name string, yes bool) error {
+	if deps.relayRunning != nil {
+		running, err := deps.relayRunning(cmd.Context(), deps.store.InstanceStore(name))
+		if err != nil {
+			return err
+		}
+		if running {
+			return fmt.Errorf("relay %q is running; stop it first with 'just contribute-stop %s'", name, name)
+		}
+	}
+	if !yes {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Remove relay %q?\nType the relay name to confirm: ", name)
+		line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return fmt.Errorf("read confirmation: %w", err)
+		}
+		if !strings.EqualFold(strings.TrimSpace(line), name) {
+			e.noteChanged(false)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Left %q in place.\n", name)
+			return nil
+		}
+	}
+	removed, hive, err := set.RemoveRelay(name)
+	if err != nil {
+		return err
+	}
+	if err := commit(deps, set); err != nil {
+		return err
+	}
+	if err := deps.store.ForgetInstanceCredentials(removed.Name); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✓ Removed relay %q from hive %q; logs stay in %s\n", removed.Name, hive, deps.store.InstanceDir(removed.Name))
+	return nil
 }
 
 func confirmRemoval(cmd *cobra.Command, name, hub string) (bool, error) {
@@ -1274,8 +1477,8 @@ type httpRegistrar struct {
 	timeout time.Duration
 }
 
-func (r httpRegistrar) Register(ctx context.Context, base, githubUser string) (hubRegistration, error) {
-	return hivectl.Register(ctx, base, githubUser, r.timeout)
+func (r httpRegistrar) Register(ctx context.Context, base, githubUser string, client hivectl.RegistrationClient) (hubRegistration, error) {
+	return hivectl.Register(ctx, base, githubUser, client, r.timeout)
 }
 
 // httpReissuer is the production hubReissuer: the timeout this command run

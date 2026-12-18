@@ -115,7 +115,8 @@ func ClassifyCIReason(reason string) CIReasonKind {
 		// the check's name ends in ("e2e-pending" read as pending).
 		return CIReasonNone
 	case cistatus.ReasonIsPending(reason), reason == "ci-unverified", reason == "check-pending",
-		strings.HasPrefix(reason, "required-check-pending:"), CiReasonInconclusive(reason):
+		strings.HasPrefix(reason, "required-check-pending:"), CiReasonInconclusive(reason),
+		prstage.CIAwarenessReasonPending(reason):
 		return CIReasonPending
 	case strings.HasPrefix(reason, "required-check-failing:"), strings.HasPrefix(reason, "check-failing:"),
 		strings.HasPrefix(reason, "status-"), strings.HasPrefix(reason, "check-"), reason == "check-runs",
@@ -401,7 +402,7 @@ func MergeQueueReason(reason string) bool {
 
 // stageFixingReasons are reasons an agent (or the author) must fix the head.
 var stageFixingReasons = map[string]bool{
-	"changes-requested": true, autoMergeReasonHumanChangesRequested: true, StageReasonDecisionAnswered: true, contributorLaneReasonChangesRequested: true, "conflicting": true, "not-mergeable": true,
+	"changes-requested": true, autoMergeReasonHumanChangesRequested: true, StageReasonDecisionAnswered: true, contributorLaneReasonChangesRequested: true, stagelabels.LaneReasonChangesRequested: true, "conflicting": true, "not-mergeable": true,
 	"label:needs-rebase": true, autoMergeReasonForkNotEditable: true,
 	prstage.ContributorLaneReasonNoDCO: true,
 }
@@ -772,7 +773,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 	_, reReview := prstage.ParseReReviewRequested(reason)
 	_, checkRefused := prstage.ParseMergeRefusedRequiredCheck(reason)
 	if _, _, _, linked := prstage.ParseLinkedIssueReason(reason); linked || reReview || checkRefused ||
-		strings.HasPrefix(reason, "excluded-label:") || stageNeedsHumanReasons[reason] {
+		strings.HasPrefix(reason, "excluded-label:") || strings.HasPrefix(reason, prstage.MergeHoldReasonPrefix) || stageNeedsHumanReasons[reason] {
 		if HasLabelFold(o.Labels, "needs-rebase") {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned}
 		}
@@ -837,14 +838,6 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		// red optional one in the recorded reason.
 		return stageVerdict{Stage: fixing, Rank: stageRankOwned}
 	}
-	if name := authorRedCheck(o); name != "" {
-		// The lane gates on required checks only, so it soaks (and merges)
-		// past a red optional check and its reason reads as queued or
-		// pending. A red check on a person's or contributor's head is red
-		// CI to its author: the repair stage, with the check named, never
-		// 080 or 100. The hive's own PR is exempt (authorRedCheck).
-		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
-	}
 	if strings.HasPrefix(reason, contributorLaneReasonSoaking) {
 		// The lane admitted the head and is sitting out the soak window:
 		// 095, not 100 — the merge has not been attempted yet.
@@ -852,6 +845,11 @@ func ClassifyStage(o stageObservation) stageVerdict {
 	}
 	if MergeQueueReason(reason) {
 		return WithHumanApprovalReason(stageVerdict{Stage: stagelabels.MergeQueue, Rank: stageRankOwned}, humanApprovalReason)
+	}
+	// Check for optional red only after soak and queue: once the lane
+	// admits the head, the same head should not be sent back for rework.
+	if name := authorRedCheck(o); name != "" {
+		return stageVerdict{Stage: fixing, Rank: stageRankOwned, Reason: stageReasonOptionalCheckFailing + name}
 	}
 	if reason == contributorLaneReasonNoVerdict {
 		v := stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}

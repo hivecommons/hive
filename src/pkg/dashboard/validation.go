@@ -72,7 +72,13 @@ var knownRoles = map[string]bool{
 	"outreach":      true,
 	"brainstorm":    true,
 	"redteam":       true,
+	"reviewer":      true,
 	"worker":        true,
+	// hive-doctor is a first-class role (hivecommons/hive#24939): a
+	// contributor's ClankeR can claim it to diagnose this hive on the
+	// contributor's behalf. It is registered here so an operator can create or
+	// edit an agent carrying the role from the dashboard's role field.
+	"hive-doctor": true,
 }
 
 // validBeadRoles is the set of valid bead roles.
@@ -133,10 +139,14 @@ func validateAgentGeneralInput(body map[string]interface{}) error {
 	}
 	if v, ok := body["role"]; ok {
 		if s, ok := v.(string); ok {
-			if s == "" {
+			// One spelling means one thing: the stored role is normalized, so
+			// validation reads the same form the lane, the swarm and the token
+			// tier compare against.
+			role := config.NormalizeRole(s)
+			if role == "" {
 				return fmt.Errorf("role must not be empty")
 			}
-			if !knownRoles[s] {
+			if !knownRoles[role] {
 				return fmt.Errorf("role must be one of: %s", knownRolesList())
 			}
 		}

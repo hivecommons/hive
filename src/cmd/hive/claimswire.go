@@ -15,6 +15,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/convergence/mutation"
 	"github.com/hivecommons/hive/pkg/dashboard"
+	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/issueclaim"
 	"github.com/hivecommons/hive/pkg/scheduler"
@@ -38,8 +39,16 @@ import (
 var claimsLedgerPath = "/data/issue-claims.json"
 
 // claimsGitHubTimeout bounds each attempt of a best-effort GitHub side
-// effect.
+// effect. A multi-step effect (stageWithClaimLabel) budgets each of its
+// GitHub steps with it separately, so the budget scales with the number of
+// writes the unit makes instead of being shared across them.
 const claimsGitHubTimeout = 15 * time.Second
+
+// claimEffectStep budgets one GitHub step of a side effect. The parent's own
+// deadline, when it has one, still bounds the step.
+func claimEffectStep(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, claimsGitHubTimeout)
+}
 
 // Retry policy for the label and stage side effects (hivecommons/hive#14766).
 // One 15s attempt was the whole budget: on the hosted hive a startup burst
@@ -242,6 +251,24 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		// agent's own dispatch and its PR-backed start both refuse an
 		// issue that agent filed for outside help.
 		prev, held := ledger.Lookup(req.Repo, req.Issue)
+		if held {
+			// A hive owner's `/unclaim` comment releases the claim whoever
+			// holds it, as an owner override with the commenter as the actor
+			// (hivecommons/hive#24823). The holder's own renewal and the
+			// release tick's recheck are refused with that reason; another
+			// claimant goes on as if the issue were free. A lookup failure
+			// keeps the claim.
+			if owner, oerr := gh.IssueOwnerUnclaimedSince(ctx, req.Repo, req.Issue, prev.ClaimedAt, hiveOwnerCheck(cfg)); oerr == nil && owner != "" && !strings.EqualFold(owner, prev.Holder) {
+				reason := claims.OwnerUnclaimReason(owner)
+				if ledger.ForceReleaseClaim(prev, owner, reason) {
+					slog.Info("[claims] owner /unclaim comment released the claim", "repo", req.Repo, "issue", req.Issue, "holder", prev.Holder, "kind", prev.Kind, "by", owner)
+				}
+				if strings.EqualFold(req.Holder, prev.Holder) && req.Kind == prev.Kind {
+					return reason, nil
+				}
+				prev, held = ledger.Lookup(req.Repo, req.Issue)
+			}
+		}
 		if held && req.Kind == claims.KindAgent && prev.Kind == claims.KindHuman && !strings.EqualFold(prev.Holder, req.Holder) {
 			// The person withdrew their claim with `/unclaim` after the
 			// ledger recorded it: release it now rather than refusing
@@ -303,6 +330,9 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 			if _, ok := claims.ParseHumanClaimReason(human.Reason); !ok {
 				return "", nil
 			}
+			if ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) {
+				return "", nil
+			}
 			recordForgeHumanClaim(ledger, req.Repo, req.Issue, human)
 			return human.Reason, nil
 		}
@@ -318,6 +348,9 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		if herr != nil {
 			return "", nil
 		}
+		if ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) {
+			return "", nil
+		}
 		if !held {
 			// A refused fresh claim releases nothing, so no release hook
 			// records the person's claim: record it here. A held issue's
@@ -327,6 +360,51 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		}
 		return human.Reason, nil
 	})
+}
+
+// hiveOwnerCheck reports whether a GitHub login is one of this hive's owners
+// (dashboard.authorized_users entries with the owner role), read from the
+// live config on every call so an edit applies without a restart. nil when
+// the hive names no owner, so no comments are read for an owner `/unclaim`.
+func hiveOwnerCheck(cfg *config.Config) func(string) bool {
+	if cfg == nil {
+		return nil
+	}
+	owners := fleetreport.NormalizeLogins(cfg.Dashboard.OwnerLogins())
+	if len(owners) == 0 {
+		return nil
+	}
+	return func(login string) bool {
+		login = fleetreport.NormalizeLogin(login)
+		for _, o := range owners {
+			if login != "" && o == login {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// ownerUnclaimedForgeClaim reports whether a hive owner's standing `/unclaim`
+// comment, posted after the person made the forge claim human (an assignment,
+// a `/claim` comment, a hand-applied hive/claimed-by-human), ended that claim
+// (hivecommons/hive#24823). Only the claimant's own `/unclaim` withdraws a
+// `/claim` comment in IssueHumanClaim, and an assignment stands until it is
+// removed, so without this the owner's `/unclaim` released the person's
+// ledger claim and the same gate read the forge signal again, re-recorded it
+// dated before the owner's comment and refused the agent: every later attempt
+// released and re-recorded it once more. A claim read from the ledger, an
+// undated signal and a lookup failure all keep the claim.
+func ownerUnclaimedForgeClaim(ctx context.Context, gh *github.Client, cfg *config.Config, repo string, issue int, human github.HumanClaim) bool {
+	if !human.Forge || human.At.IsZero() {
+		return false
+	}
+	owner, err := gh.IssueOwnerUnclaimedSince(ctx, repo, issue, human.At, hiveOwnerCheck(cfg))
+	if err != nil || owner == "" {
+		return false
+	}
+	slog.Debug("[claims] owner /unclaim comment ended a forge claim", "repo", repo, "issue", issue, "reason", human.Reason, "by", owner)
+	return true
 }
 
 // recordForgeHumanClaim registers a person's forge claim signal the claim gate
@@ -396,6 +474,19 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 			logger.Warn("issue-claims: GitHub side effect failed", "what", what, "issue", c.Key(), "attempts", 1, "error", err)
 		}
 	}
+	// runSteps is run for an effect that budgets its own GitHub steps
+	// (stageWithClaimLabel): fn gets the hub context, not one attempt's
+	// 15s budget, so its label write and its stage write each get a full
+	// claimsGitHubTimeout. Sharing one budget across both starved the stage
+	// write under paced GitHub traffic and every retry timed out the same
+	// way (hivecommons/hive#25226).
+	runSteps := func(what string, c claims.Claim, fn func(ctx context.Context, gh *github.Client) error) {
+		gh := client()
+		if gh == nil {
+			return
+		}
+		retryClaimEffect(ctx, logger, what, c.Key(), func() error { return fn(ctx, gh) })
+	}
 	// ledger edits the issue's claim ledger comment for event, posting the
 	// one notifying comment a human owed one gets. The edit is retried: a
 	// PATCH that lands twice is the same body, unlike a POST.
@@ -449,21 +540,17 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 					}
 				}
 				if label {
-					// The stage is a fact for the engine (ADR-0025): a live
-					// claim derives to stage/020-claimed, or stage/030 when
-					// it carries PR evidence. The engine re-reads the issue
-					// and replaces whatever stage it carries, so a claim
-					// landing seconds after the reconciler staged it 010
-					// replaces that label rather than joining it (#12512).
-					run("claimed stage", c, func(ctx context.Context, gh *github.Client) error {
-						return gh.StageFacts().Claimed(ctx, gh.IssueStageRef(c.Repo, c.Issue), claimFactFor(c))
-					})
-					// The "who" modifier: generic `human` for a human principal,
-					// agent name for a hive-agent claim, never a login or a
-					// backend name (claims.ClaimedByPrefix).
-					run("claimed-by label", c, func(ctx context.Context, gh *github.Client) error {
-						_, _, err := gh.ApplyClaimedByLabel(ctx, c.Repo, c.Issue, c)
-						return err
+					// The claim's stage and its "who" label are ONE write
+					// (hivecommons/hive#24247): stage/010-actionable must never
+					// sit next to a live claim, so the label is applied first
+					// and removed again if the stage write fails, rather than
+					// leaving the issue mislabelled. The stage is a fact for
+					// the engine (ADR-0025): a live claim derives to
+					// stage/020-claimed, or stage/030 when it carries PR
+					// evidence, replacing whatever stage the issue wears
+					// (#12512).
+					runSteps("claimed stage and label", c, func(ctx context.Context, gh *github.Client) error {
+						return stageWithClaimLabel(ctx, gh, c, nil, logger)
 					})
 				}
 			})
@@ -487,18 +574,14 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 					}
 				}
 				if label {
-					run("claimed stage", now, func(ctx context.Context, gh *github.Client) error {
-						return gh.StageFacts().Claimed(ctx, gh.IssueStageRef(now.Repo, now.Issue), claimFactFor(now))
-					})
 					run("preempted label", now, func(ctx context.Context, gh *github.Client) error {
 						return gh.AddLabels(ctx, now.Repo, now.Issue, []string{claims.PreemptedLabel(previous.Holder)})
 					})
-					run("claimed-by label", now, func(ctx context.Context, gh *github.Client) error {
-						if err := gh.RemoveClaimedByLabel(ctx, previous.Repo, previous.Issue, previous); err != nil {
-							return err
-						}
-						_, _, err := gh.ApplyClaimedByLabel(ctx, now.Repo, now.Issue, now)
-						return err
+					// As on a fresh claim, the stage and the claimed-by label
+					// move together; the displaced holder's label comes off in
+					// the same unit (hivecommons/hive#24247).
+					runSteps("takeover stage and label", now, func(ctx context.Context, gh *github.Client) error {
+						return stageWithClaimLabel(ctx, gh, now, &previous, logger)
 					})
 				}
 			})
@@ -508,6 +591,11 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 				return
 			}
 			queue.run(c.Key(), func() {
+				expiredContributor := reason == claims.ReasonExpired && c.Kind == claims.KindContributor
+				if expiredContributor && client().ContributorTaskActive(c.Repo, c.Issue, time.Now()) {
+					return
+				}
+				labelsRemoved := !label
 				if label {
 					// One fresh read, then only the "who" labels still present
 					// come off, journaled against that read: the plain remove
@@ -526,9 +614,12 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 							remove = append(remove, claims.PreemptedLabel(c.TakenFrom))
 						}
 						if len(remove) == 0 {
+							labelsRemoved = true
 							return nil
 						}
-						return gh.RemoveLabelsFresh(ctx, c.Repo, c.Issue, remove...)
+						err := gh.RemoveLabelsFresh(ctx, c.Repo, c.Issue, remove...)
+						labelsRemoved = err == nil
+						return err
 					})
 					run("released stage", c, func(ctx context.Context, gh *github.Client) error {
 						return gh.StageFacts().ClaimReleased(ctx, gh.IssueStageRef(c.Repo, c.Issue), c.Holder)
@@ -540,12 +631,28 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 				// the hold as live until until=. This includes relay disconnect,
 				// revoke and lease-expiry releases: omitting them starved
 				// hive agents while relays flapped (hivecommons/hive#13579).
-				// TTL expiry needs no marker: until= has already lapsed.
+				// An expired contributor's ledger comment is edited in place so
+				// the visible hold ends along with its claimed-by label (#24803).
 				// Relay task completions also revoke leases, so share the
 				// claim comment budget instead of posting without a cap
 				// (hivecommons/hive#13766). If a marker is suppressed,
 				// SetIssueClaimLedgerHive still prevents this hive from
 				// believing its own stale hold.
+				if comment && ledgerMode && expiredContributor && labelsRemoved {
+					run("expire contributor ledger", c, func(ctx context.Context, gh *github.Client) error {
+						_, err := gh.EditIssueMarkerComment(ctx, c.Repo, c.Issue, claims.LedgerMarker, func(previous string) string {
+							marker, ok := issueclaim.ParseMarker(previous)
+							if !ok || marker.Kind != string(c.Kind) || marker.Identity != c.Holder ||
+								(!marker.StartedAt.IsZero() && !marker.StartedAt.Equal(c.ClaimedAt.Truncate(time.Second))) ||
+								(marker.Hive != "" && marker.Hive != c.Hive) ||
+								!marker.ExpiresAt.After(c.ClaimedAt) || marker.ExpiresAt.After(c.ExpiresAt) {
+								return ""
+							}
+							return claims.LedgerComment(previous, claims.LedgerEvent{Claim: c, Released: true, Reason: reason, At: c.ExpiresAt})
+						})
+						return err
+					})
+				}
 				if comment && reason != claims.ReasonExpired {
 					if ledgerMode {
 						ledger("release ledger", claims.LedgerEvent{Claim: c, Released: true, Reason: reason, At: time.Now()}, nil)
@@ -569,6 +676,66 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 // the label, is what claim detection reads.
 func claimFactFor(c claims.Claim) stageengine.ClaimFact {
 	return stageengine.ClaimFact{Holder: c.Holder, Kind: c.Kind, Until: c.ExpiresAt, PRStarted: c.PRStarted}
+}
+
+// stageWithClaimLabel writes a claim's claimed-by label and its stage as one
+// unit (hivecommons/hive#24247). The label goes on first; if the stage write
+// then fails the label is taken off again, so the issue can never wear a live
+// claim's label at stage/010-actionable. previous, on a takeover, has its own
+// claimed-by label removed in the same unit. Every call is best-effort from the
+// caller's point of view: the ledger stays authoritative either way, and
+// Activity Detail now renders a live claim from the ledger even when the label
+// write failed.
+//
+// Each GitHub step (the label writes, the stage write, the rollback) gets a
+// claimsGitHubTimeout of its own. One budget shared across the label and
+// stage writes left the stage write only what the label writes had not
+// spent: under paced GitHub traffic it ran out on every one of the four
+// attempts, the label was rolled back each time, and the claimed issue stayed
+// stage/010-actionable (hivecommons/hive#25226, after the same coupling bit
+// the rollback in #24534). ctx is the caller's unbudgeted context; a deadline
+// it carries still bounds every step.
+func stageWithClaimLabel(ctx context.Context, gh *github.Client, c claims.Claim, previous *claims.Claim, logger *slog.Logger) error {
+	if gh == nil {
+		return nil
+	}
+	labelErr := func() error {
+		lctx, cancel := claimEffectStep(ctx)
+		defer cancel()
+		if previous != nil && previous.Holder != "" {
+			if err := gh.RemoveClaimedByLabel(lctx, previous.Repo, previous.Issue, *previous); err != nil {
+				return err
+			}
+		}
+		_, _, err := gh.ApplyClaimedByLabel(lctx, c.Repo, c.Issue, c)
+		return err
+	}()
+	// The stage is written even when the label write failed: the claim record
+	// is what Activity Detail renders, and a stage without its modifier is
+	// the safe half of the pair (hivecommons/hive#24247).
+	sctx, cancelStage := claimEffectStep(ctx)
+	stageErr := gh.StageFacts().Claimed(sctx, gh.IssueStageRef(c.Repo, c.Issue), claimFactFor(c))
+	cancelStage()
+	if stageErr != nil {
+		// The stage could not be written, so the claim's label must not stay:
+		// that is exactly stage/010-actionable sitting next to a live claim.
+		// The rollback gets a budget of its own (hivecommons/hive#24534): a
+		// stage write that failed by timing out, or a caller whose own
+		// deadline has passed, would otherwise hand the rollback an
+		// already-expired context, and it failed every time with "context
+		// deadline exceeded".
+		if labels := gh.ClaimedByLabels(c); len(labels) > 0 {
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), claimsGitHubTimeout)
+			rerr := gh.RemoveLabelsFresh(rctx, c.Repo, c.Issue, labels...) // writeback:solicited rollback of the label this claim hook just wrote
+			cancel()
+			if rerr != nil && logger != nil {
+				logger.Warn("issue-claims: claim label rollback after stage write failure failed",
+					"issue", c.Key(), "labels", labels, "error", rerr)
+			}
+		}
+		return stageErr
+	}
+	return labelErr
 }
 
 // claimsInflightLookup makes the ledger a scheduler in-flight source: an
@@ -666,7 +833,7 @@ func composeInflight(lookups ...scheduler.InflightLookup) scheduler.InflightLook
 // Kick refs carry github.Issue.Repo, which is the bare project.repos entry on
 // a default config; the relay keys claims on owner/repo, so the repo is
 // qualified with org here or the two sides would never see each other.
-func recordAgentKickListings(dashSrv *dashboard.Server, org, agentName string, issueRefs []string, logger *slog.Logger) {
+func recordAgentKickListings(dashSrv *dashboard.Server, org, agentName string, issueRefs []string, deliveredAt time.Time, logger *slog.Logger) {
 	ledger := dashSrv.IssueClaims()
 	if ledger == nil || agentName == "" {
 		return
@@ -676,7 +843,7 @@ func recordAgentKickListings(dashSrv *dashboard.Server, org, agentName string, i
 		if !ok || !ref.IsGitHubIssue() {
 			continue
 		}
-		if _, listed := ledger.MarkListed(qualifyClaimRepo(org, ref.Repo), ref.Number, agentName); !listed && logger != nil {
+		if _, listed := ledger.MarkKickListed(qualifyClaimRepo(org, ref.Repo), ref.Number, agentName, deliveredAt); !listed && logger != nil {
 			logger.Debug("issue-claims: kick named an issue someone else holds; not listed", "agent", agentName, "issue", raw)
 		}
 	}

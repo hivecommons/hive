@@ -129,6 +129,19 @@ func (c *Config) applyCoinBudgetDefaults() {
 }
 
 func (c *Config) applyDefaults() {
+	// notifications.pr_events (#25215): off by default (Enabled stays false,
+	// so an upgrade sends nothing), with the spec's settle and coalescing
+	// windows. Explicit zero is treated as unset; a negative value is how an
+	// operator disables one of the waits.
+	if c.Notifications.PREvents.SettleWindow == 0 {
+		c.Notifications.PREvents.SettleWindow = DefaultPREventsSettleWindow
+	}
+	if c.Notifications.PREvents.BurstThreshold == 0 {
+		c.Notifications.PREvents.BurstThreshold = DefaultPREventsBurstThreshold
+	}
+	if c.Notifications.PREvents.BurstPeriod == 0 {
+		c.Notifications.PREvents.BurstPeriod = DefaultPREventsBurstPeriod
+	}
 	if c.AgentsGitHubAPIHourlyCap == 0 && !c.AgentsGitHubAPIHourlyCapSet {
 		c.AgentsGitHubAPIHourlyCap = DefaultAgentsGitHubAPIHourlyCap
 	}

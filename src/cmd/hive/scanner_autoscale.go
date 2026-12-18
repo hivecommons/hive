@@ -108,7 +108,7 @@ func (r *scannerAutoscaleRuntime) RunScanner(ctx context.Context, cfg *config.Co
 		Resources:           r.prober.Probe(now),
 		ProviderHeadroomPct: unknownProviderHeadroom,
 	}
-	obs.ProviderBudgetExceeded, obs.ProviderHeadroomPct = r.providerGuardInputs()
+	obs.ProviderBudgetExceeded, obs.ProviderHeadroomPct = r.providerGuardInputs(laneProvider(cfg, agent))
 	for _, name := range names {
 		rv := autoscale.Reviewer{Name: name, Index: cfg.Agents[name].ReplicaIndex}
 		if agentMgr != nil {

@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -34,6 +35,13 @@ func TestDashboardSelfServiceUXSymbols(t *testing.T) {
 		"renderSelfServiceList",
 		"rotateSelfServiceHive",
 		"removeSelfServiceHive",
+		"selfServiceActionBadges",
+		"queueSelfServiceOwnerAction",
+		"upgradeSelfServiceHive",
+		"restartSelfServiceHive",
+		"breakerSelfServiceHive",
+		"selfServiceBuild",
+		"selfServiceBuildLine",
 	} {
 		if !strings.Contains(html, "function "+fn+"(") &&
 			!strings.Contains(html, "async function "+fn+"(") {
@@ -86,6 +94,9 @@ func TestDashboardSelfServiceUXAPIWiring(t *testing.T) {
 		`method: 'POST'`,
 		`/rotate', { method: 'POST' }`,
 		`{ method: 'DELETE' }`,
+		/* The owner-action buttons (#24791) POST to the action route the
+		   selfservice_api.go registers. */
+		`'/action', {`,
 		`loadSelfServiceStatus();`,
 	} {
 		if !strings.Contains(html, want) {
@@ -210,4 +221,92 @@ func TestDashboardSelfServiceUXEscaping(t *testing.T) {
 			t.Errorf("dashboardHTML is missing escaped render %q", want)
 		}
 	}
+}
+
+// TestDashboardSelfServiceUXOwnerActions pins the owner-action buttons
+// (#24791): the four buttons exist per row and call their handlers, the
+// pending/delivered badges render from the API's pending_actions, every
+// server-provided action field is escaped, and the upgrade prompt accepts
+// only a channel name or a commit SHA. Each action carries the owner's
+// hivectl-signed approval, and the spoke's reported result renders as a badge.
+func TestDashboardSelfServiceUXOwnerActions(t *testing.T) {
+	html := dashScript(t)
+	for _, want := range []string{
+		`onclick="upgradeSelfServiceHive('`,
+		`onclick="restartSelfServiceHive('`,
+		`onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'engage\')"`,
+		`onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'release\')"`,
+		`pending_actions`,
+		`ss-badge pending`,
+		`acknowledged: !!a.acknowledged`,
+		`kind: kind, args: args, approval: signed.approval`,
+		`result: String(a.result || '')`,
+		`hivectl owner-action sign --key-file`,
+		`parseSelfServiceOwnerApproval(v, kind, args)`,
+		`{ target: value } : { channel: value }`,
+		`queueSelfServiceOwnerAction(id, 'breaker', { state: state })`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("dashboardHTML is missing %q", want)
+		}
+	}
+	// Every action field rendered into innerHTML goes through esc().
+	for _, want := range []string{
+		`esc(a.kind)`,
+		`esc(selfServiceAgo(a.requestedAt))`,
+		`esc(acts[i].kind)`,
+		`escAttr(tip)`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("dashboardHTML is missing escaped action render %q", want)
+		}
+	}
+	// The upgrade prompt must reject anything that is neither a channel name
+	// nor a 7-40 hex SHA, so a typo cannot queue an upgrade to nothing.
+	if !strings.Contains(html, "/^[0-9a-f]{7,40}$/.test(value)") {
+		t.Error("the upgrade prompt does not validate a commit SHA")
+	}
+}
+
+// TestDashboardSelfServiceUXBuildLine pins the self-hosted build line
+// (#24914): the list maps the API's build object, the row renders it, and
+// every reported string goes through esc()/escAttr().
+func TestDashboardSelfServiceUXBuildLine(t *testing.T) {
+	html := dashScript(t)
+	for _, want := range []string{
+		`build: selfServiceBuild(v.build)`,
+		`commitsBehind: (typeof b.commits_behind === 'number')`,
+		`upgradeFailed: !!b.upgrade_failed`,
+		`selfServiceBuildLine(h) +`,
+		`esc(b.gitHash)`,
+		`esc(b.version)`,
+		`esc(b.channel)`,
+		`esc(b.imageTag)`,
+		`escAttr(b.upgradeError)`,
+		`esc(b.upgradeError)`,
+		`up to date`,
+		`' behind</span>'`,
+		`upgrade failed`,
+		`ss-badge fail`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("dashboardHTML is missing %q", want)
+		}
+	}
+}
+
+func TestSelfServiceOwnerSignCommandQuotesArguments(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not on PATH; owner-action signing command was not exercised")
+	}
+	script := npsHubJSFunc(t, dashScript(t), "selfServiceOwnerSignCommand") + `
+const assert = require('node:assert/strict');
+const _selfServiceHives = [{id: "byo-alice--lab west", owner: "Alice's account"}];
+assert.equal(
+  selfServiceOwnerSignCommand("byo-alice--lab west", "switch channel", {channel: "owner's choice"}),
+  "hivectl owner-action sign --key-file '<owner-key>' --hive 'byo-alice--lab west' --owner 'Alice'\\''s account' --kind 'switch channel' --arg 'channel=owner'\\''s choice'"
+);
+`
+	runDashboardJS(t, node, script)
 }

@@ -61,7 +61,7 @@ func readRec(t *testing.T, rec, name string) string {
 }
 
 func completeCLI(c *CLIChatClient, text string) (string, error) {
-	return c.Complete(context.Background(), buildClassifierPrompt(text, ""), classifierMaxTokens)
+	return c.Complete(context.Background(), buildClassifierPrompt(text, "", ""), classifierMaxTokens)
 }
 
 func TestSupportsToolless(t *testing.T) {

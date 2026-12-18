@@ -46,6 +46,11 @@ github.com/hivecommons/crux/taskmcp
 github.com/hivecommons/crux/toolapprove
 github.com/hivecommons/crux/watchdog
 github.com/hivecommons/hive/pkg/acmmadvisor
+# actortrail: the actor-trail pipeline (decomposer, consolidator, worker stages) the
+# tracker row and the pipeline stage view render from the claim ledger; a leaf that
+# turns the ledger trail plus role-credit markers into the ordered stage list
+# (hivecommons/hive#23935).
+github.com/hivecommons/hive/pkg/actortrail
 github.com/hivecommons/hive/pkg/adminmcp
 github.com/hivecommons/hive/pkg/advisor
 github.com/hivecommons/hive/pkg/advisory

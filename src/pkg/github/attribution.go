@@ -81,9 +81,24 @@ const (
 	// issue for a parent whose earlier breakdown still has open children
 	// (hivecommons/hive#21062).
 	AuditActionAgentIssueRepeatBreakdownRefused = "agent_issue_repeat_breakdown_refused"
+	// AuditActionAgentIssueFolded: the issue-request watcher folded an agent
+	// finding into an open twin as a <!-- hive-finding-folded --> comment
+	// instead of filing it (hivecommons/hive#24287). Target is the twin;
+	// detail carries folded_title (quoted) and reason (subject, file_set or
+	// component:<path>). Recorded alongside agent_issue_created
+	// consolidated=true, and only when this request wrote the fold: a
+	// re-file that a marked human-filed twin absorbs silently records nothing.
+	AuditActionAgentIssueFolded = "agent_issue_folded"
 	// AuditActionHiveIssueCreated is the audit action recorded when the hive
 	// itself creates an issue (advisory issue, ACMM-gap issue).
 	AuditActionHiveIssueCreated = "hive_issue_created"
+	// AuditActionHiveIssueReused is the audit action recorded when the hive's
+	// ACMM-gap filing reuses a matching open issue instead of creating one —
+	// a GitHub consolidate-open match or a Linear FindOpenIssue match
+	// (hivecommons/hive#25074). It is deliberately NOT
+	// AuditActionHiveIssueCreated: the hive did not create the issue, and the
+	// issue-created throughput counts must not count a reuse.
+	AuditActionHiveIssueReused = "hive_issue_reused"
 	// AuditActionPRMerged is the audit action recorded when the hive merges a
 	// PR as the App bot over REST (MergePR). It closes the create→merge loop on
 	// the dashboard audit log: issue created → PR created → PR merged. Detail
@@ -137,6 +152,22 @@ const (
 	// downgrades a Hive-authored non-risk engineering decision request from
 	// stage/085 parking to the ordinary actionable path.
 	AuditActionAgentIssueDecisionResolved = "agent_issue_decision_resolved"
+	// AuditActionGateProposalStaleNoted is recorded when the stale
+	// gate-proposal sweep posts or refreshes its note on a gate proposal
+	// parked past decisions.gate_proposal.stale_after with no owner-only
+	// rationale and no implementing pull request (hivecommons/hive#24267).
+	// The detail carries outcome (created/updated) and parked_since; nothing
+	// is recorded when the note was skipped, unchanged or held by the
+	// write-back gate.
+	AuditActionGateProposalStaleNoted = "gate_proposal_stale_noted"
+	// AuditActionFiledForHelpCloseReleased is recorded when the
+	// filed-for-help close-release sweep strips a `hive:filed-for-help`
+	// marker from an issue that has closed (hivecommons/hive#24307), so the
+	// gates that read the marker live stop parking the PRs it held at
+	// stage/085. The detail carries the filer the marker named; nothing is
+	// recorded when the marker was absent, the issue was open again, or the
+	// write-back gate held the release.
+	AuditActionFiledForHelpCloseReleased = "filed_for_help_close_released"
 	// AuditActionAgentReviewRequested is recorded when the issue-request
 	// watcher asks users and/or teams to review a PR on an agent's behalf
 	// (kind "request_review", #9587). The detail carries who was asked.
@@ -213,7 +244,7 @@ const (
 	// counted as relay merges.
 	PRAuditPathForge = "forge"
 	// PRAuditPathDashboard marks a merge an operator asked for from the
-	// dashboard's activity monitor ("Merge now as maintainer" on a
+	// dashboard's activity monitor ("Merge PR…" on a
 	// Ready-for-human-merge row, hivecommons/hive#15078): the hive's App
 	// performs it, the audit line names the person.
 	PRAuditPathDashboard = "dashboard"
@@ -236,6 +267,7 @@ const (
 const (
 	backendBob     = "bob"      // IBM bobshell CLI; the binary is `bob`
 	backendLiteLLM = "litellm"  // Claude Code pointed at a LiteLLM proxy
+	backendCopilot = "copilot"  // GitHub Copilot CLI
 	toolBobshell   = "bobshell" // display name for the bob binary's version
 	binaryClaude   = "claude"
 	// bobAutoModel mirrors the dashboard's cli_models.go bobAutoModel: bob
@@ -244,7 +276,57 @@ const (
 	// model actually served the session) is a known follow-up, deliberately
 	// out of scope here.
 	bobAutoModel = "auto"
+	// copilotAutoModel mirrors the dashboard's cli_models.go copilotAutoModel:
+	// `copilot --model auto` is Copilot Fusion (Auto), where the CLI picks the
+	// concrete model per task. The trailer renders it as "auto(cli)" so a
+	// reader can tell the CLI resolved the model rather than the value being a
+	// placeholder (#23915).
+	copilotAutoModel = "auto"
+	// copilotCLIResolvedSuffix marks a model the CLI resolves itself, e.g.
+	// "auto(cli)".
+	copilotCLIResolvedSuffix = "(cli)"
+	// fusionTierUnknown is the recorded value for a Copilot Fusion run whose
+	// tier the relay could not read, so a missing tier never reads as
+	// "standard" (#23915).
+	fusionTierUnknown = "unknown"
 )
+
+// renderRequestedModel renders the model descriptor for the trailer. Copilot
+// Fusion (Auto) is the one case where a bare "auto" reads like a defect: the
+// CLI chose the concrete model, so the trailer says so explicitly (#23915).
+// Every other value passes through unchanged.
+func renderRequestedModel(backend, model string) string {
+	m := strings.TrimSpace(model)
+	if backend == backendCopilot && strings.EqualFold(m, copilotAutoModel) {
+		return copilotAutoModel + copilotCLIResolvedSuffix
+	}
+	return m
+}
+
+// isCopilotFusionRun reports whether the invocation is Copilot Fusion (Auto),
+// where the model identity includes the Fusion tier (#23915). A model already
+// rendered with the CLI-resolved suffix is still Fusion.
+func isCopilotFusionRun(backend, model string) bool {
+	if backend != backendCopilot {
+		return false
+	}
+	m := strings.ToLower(strings.TrimSpace(model))
+	m = strings.TrimSuffix(m, copilotCLIResolvedSuffix)
+	return m == copilotAutoModel
+}
+
+// fusionTierFor renders the fusion_tier value: the tier a relay reported, or
+// an explicit "unknown" for a Fusion run whose tier it could not read. Empty
+// for a non-Fusion run, which omits the key entirely.
+func fusionTierFor(backend, model, tier string) string {
+	if t := strings.TrimSpace(tier); t != "" {
+		return t
+	}
+	if isCopilotFusionRun(backend, model) {
+		return fusionTierUnknown
+	}
+	return ""
+}
 
 // InvocationMeta is the launch-time metadata the hive knows about what it
 // invoked. Fields left empty are OMITTED from the trailer and audit detail —
@@ -266,8 +348,10 @@ type InvocationMeta struct {
 	// FusionTier is the effective Copilot Fusion tier (e.g. "high", "max")
 	// a relay reported for a Fusion (model=auto) run (hivecommons/hive#23915),
 	// rendered as "fusion_tier=<v>". Fusion has no reasoning effort, so the
-	// tier is never written into Effort. Omitted when empty (additive key), so
-	// existing signatures are unchanged.
+	// tier is never written into Effort. A Fusion run whose relay reported no
+	// tier renders "fusion_tier=unknown" rather than omitting the key, so an
+	// unread tier never looks like a standard run. Non-Fusion runs omit the
+	// key (additive), leaving their signatures unchanged.
 	FusionTier string
 	// AdvisorModel is the SECOND model that reviewed the work — omp's
 	// --advisor today (hivecommons/hive#7760) — rendered as "advisor=<model>".
@@ -337,8 +421,8 @@ func (m InvocationMeta) pairs() []string {
 	}
 	add("agent", m.Agent)
 	add("backend", m.Backend)
-	add("model", m.Model)
-	add("fusion_tier", m.FusionTier)
+	add("model", renderRequestedModel(m.Backend, m.Model))
+	add("fusion_tier", fusionTierFor(m.Backend, m.Model, m.FusionTier))
 	add("effort", m.Effort)
 	add("advisor", m.AdvisorModel)
 	add("advisor_effort", m.AdvisorEffort)
@@ -766,11 +850,27 @@ func ParseAttributionTrailer(body string) (InvocationMeta, bool) {
 			// model names: keep the raw field value.
 			_, raw, _ := strings.Cut(field, "=")
 			meta.HiveVersion = strings.TrimSpace(raw)
+		case "session", "requested_by", "standby_lane", "standby_tier":
+			// Known non-tool metadata keys; leave Tool/ToolVersion untouched.
+		default:
+			// Harness / tool version pair rendered as "<tool>=<version>"
+			// (e.g. "claude=2.1.337", "codex=0.5.2", "tool=2.1.0").
+			_, raw, _ := strings.Cut(field, "=")
+			raw = strings.TrimSpace(raw)
+			if toolVersionPattern.MatchString(raw) {
+				meta.Tool = strings.ToLower(strings.TrimSpace(key))
+				meta.ToolVersion = raw
+			}
 		}
 	}
 	meta.Agent = NormalizeAttributionValue(meta.Agent)
 	meta.Backend = NormalizeAttributionValue(meta.Backend)
 	meta.Model = NormalizeAttributionModel(meta.Model)
+	// A Copilot Fusion trailer says "auto(cli)" so the CLI-resolved provenance
+	// is explicit (#23915); the requested model it records is still "auto".
+	if meta.Backend == backendCopilot && meta.Model == copilotAutoModel+copilotCLIResolvedSuffix {
+		meta.Model = copilotAutoModel
+	}
 	if meta.Agent == "unknown" {
 		meta.Agent = ""
 	}

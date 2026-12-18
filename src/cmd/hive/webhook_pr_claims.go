@@ -180,3 +180,26 @@ func (b *boot) preemptCoveredIssueTasks(d github.PRClaimDelivery) {
 		}
 	}
 }
+
+// clearReopenedIssueCooldown is the github.SetIssueReopenCooldownHook
+// callback: when ClaimLedger.MarkIssueReopened voids a merged PR claim on
+// either the webhook or polling path, clear the contributor hub's independent
+// completion cooldown for that issue so it becomes immediately offerable
+// again (hivecommons/hive#24084).
+func (b *boot) clearReopenedIssueCooldown(c github.IssueClaim, at time.Time) {
+	if b == nil || b.dashSrv == nil {
+		return
+	}
+	hub := b.dashSrv.ContributeHub()
+	if hub == nil {
+		return
+	}
+	repo := c.Repo
+	if b.cfg != nil {
+		repo = fullRepoName(repo, b.cfg.Project.Org)
+	}
+	if hub.ClearReopenedIssueCooldown(repo, c.Issue, at) && b.logger != nil {
+		b.logger.Info("reopened issue: cleared contributor completion cooldown",
+			"repo", repo, "issue", c.Issue, "reopened_at", at)
+	}
+}

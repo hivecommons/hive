@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -23,6 +24,8 @@ import (
 //	widget=<name>      exactly one widget by name (linuxwidget.WidgetIDs())
 //	widgets=a,b|all    which of the seven widgets (default all)
 //	skin=<ref>|follow  pin one skin (default follow the hive's current look)
+//	opacity=<percent>  KDE card opacity default, 40..100 in steps of 10 (default 100;
+//	                   the GNOME target ignores it)
 //	name=<label>       key name prefix (default the desktop's name)
 //	label=<text>       hive label shown on every card (default the hive's name)
 //	format=zip         one widget only: the installable archive itself
@@ -158,6 +161,15 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 			return
 		}
 	}
+	opacity := linuxwidget.OpacityMax
+	if raw := strings.TrimSpace(q.Get("opacity")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || !linuxwidget.ValidOpacity(n) {
+			jsonError(w, linuxwidget.OpacityHint(), http.StatusBadRequest)
+			return
+		}
+		opacity = n
+	}
 	format := strings.TrimSpace(q.Get("format"))
 	switch format {
 	case "", "json":
@@ -195,6 +207,13 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 		hiveLabel = shortHiveLabel(s.publicHiveName())
 	}
 	hiveURL := widgetHiveURL(r, "")
+	hiveOrigin := hiveURL
+	if s.deps != nil && s.deps.Config != nil {
+		cfg := s.deps.Config
+		if canonical := cmp.Or(strings.TrimSpace(cfg.Dashboard.PublicURL), strings.TrimSpace(cfg.Hub.DashboardURL)); canonical != "" {
+			hiveOrigin = widgetHiveURL(r, canonical)
+		}
+	}
 
 	// 2. Create one named key per widget, all or nothing.
 	specs := make([]widgetKeySpec, 0, len(selected))
@@ -226,12 +245,14 @@ func (s *Server) handleLinuxWidgetExport(w http.ResponseWriter, r *http.Request,
 	var zipBytes []byte
 	for _, c := range created {
 		pkg, err := linuxwidget.Render(linuxwidget.Config{
-			Target:    target,
-			Widget:    c.Record.Widget,
-			HiveURL:   hiveURL,
-			Key:       c.Token,
-			SkinMode:  skinMode,
-			HiveLabel: hiveLabel,
+			Target:     target,
+			Widget:     c.Record.Widget,
+			HiveURL:    hiveURL,
+			Key:        c.Token,
+			SkinMode:   skinMode,
+			HiveOrigin: hiveOrigin,
+			HiveLabel:  hiveLabel,
+			Opacity:    opacity,
 		})
 		if err != nil {
 			rollback()

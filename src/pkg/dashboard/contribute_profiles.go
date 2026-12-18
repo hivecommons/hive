@@ -7,8 +7,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -124,6 +127,326 @@ func getContributorsDir() string {
 	return defaultContributorsDir
 }
 
+// ── Bot / app / test login exclusion ───────────────────────────────────────
+//
+// The contributor store is keyed by a SELF-ASSERTED GitHub login: the
+// registration endpoint is unauthenticated (ownership is proved later, via
+// /api/contribute/reissue-token, which sets GitHubVerifiedAt), so nothing
+// upstream stops a request from naming a GitHub App, a bot, or a synthetic
+// test/probe account. Those are never newcomers — a bot cannot earn trust or
+// complete a task as a person — and they inflate the contributors count and the
+// public Contributors widget. A live hive accumulated such a record
+// ("kubestellar-bot-zz1": self-registered 2026-12-11, zero tasks) because the
+// only username check was syntactic.
+//
+// isBotOrTestLogin is the single guard. It is applied two ways: registration
+// REJECTS a matching login, and boot QUARANTINES any profile that slipped in
+// before the guard existed.
+
+// loginSegmentSeparators split a login into the whole segments the bot/test
+// heuristic matches. Matching whole segments (not substrings) keeps a real
+// person such as "talbot" or "attested" out of the net.
+const loginSegmentSeparators = "-_."
+
+// botLoginSegment is a whole separator-delimited segment that marks a login as
+// a bot/app identity. GitHub appends "[bot]" to every App installation's login,
+// and a renamed/cloned bot (e.g. a test copy of a real bot such as
+// "kubestellar-bot-zz1", or "renovate-bot") carries the same "bot" segment.
+const botLoginSegment = "bot"
+
+// testLoginSegments are unambiguous synthetic-account tokens. Only whole
+// segments match, so a real login that merely contains them is unaffected.
+var testLoginSegments = map[string]bool{
+	"zzz": true, "probe": true, "seed": true, "dummy": true, "fake": true,
+}
+
+// contributorLoginAllowlistEnv lets an operator un-block a real login whose
+// name happens to trip the heuristic, without a code change. Comma-separated,
+// case-insensitive.
+const contributorLoginAllowlistEnv = "HIVE_CONTRIBUTOR_LOGIN_ALLOWLIST"
+
+func contributorLoginAllowedByOverride(login string) bool {
+	raw := strings.TrimSpace(os.Getenv(contributorLoginAllowlistEnv))
+	if raw == "" {
+		return false
+	}
+	for _, entry := range strings.Split(raw, ",") {
+		if strings.EqualFold(strings.TrimSpace(entry), login) {
+			return true
+		}
+	}
+	return false
+}
+
+// isBotOrTestLogin reports whether login is a GitHub App/bot identity or an
+// obviously synthetic test/probe account by NAME alone. An empty login is
+// treated as excluded. A login whose only match is a bare "bot" segment
+// (loginHasBareBotSegment) is a name heuristic, not proof: a real person may
+// run their agent under a dedicated GitHub user such as "alice-bot"
+// (hivecommons/hive#24354). Registration therefore asks GitHub before
+// refusing such a login (contributorLoginRefused), and the boot pass never
+// quarantines a profile that has verified ownership or completed work.
+func isBotOrTestLogin(login string) bool {
+	l := strings.ToLower(strings.TrimSpace(login))
+	if l == "" {
+		return true
+	}
+	if contributorLoginAllowedByOverride(l) {
+		return false
+	}
+	return isAppOrTestLogin(l) || loginHasBareBotSegment(l)
+}
+
+// loginSegments splits a lower-cased login into its whole segments.
+func loginSegments(l string) []string {
+	return strings.FieldsFunc(l, func(r rune) bool {
+		return strings.ContainsRune(loginSegmentSeparators, r)
+	})
+}
+
+// isAppOrTestLogin is the part of the heuristic that no GitHub account type
+// can clear: a GitHub App identity ("[bot]" suffix) or a synthetic test/probe
+// token. l must already be lower-cased and trimmed.
+func isAppOrTestLogin(l string) bool {
+	if l == "" || strings.HasSuffix(l, "[bot]") {
+		return true
+	}
+	for _, seg := range loginSegments(l) {
+		if testLoginSegments[seg] {
+			return true
+		}
+	}
+	return false
+}
+
+// loginHasBareBotSegment reports whether l carries a whole "bot" segment
+// (e.g. "renovate-bot", "alice_bot"). l must already be lower-cased and trimmed.
+func loginHasBareBotSegment(l string) bool {
+	for _, seg := range loginSegments(l) {
+		if seg == botLoginSegment {
+			return true
+		}
+	}
+	return false
+}
+
+// githubAccountTypeUser is the "type" GitHub reports for a person's (or a
+// machine user's) account, as opposed to "Bot" or "Organization".
+const githubAccountTypeUser = "User"
+
+// errGitHubAccountNotFound means GitHub has no account with that login.
+var errGitHubAccountNotFound = errors.New("github account not found")
+
+const githubAccountTypeFetchTimeout = 5 * time.Second
+
+// lookupGitHubAccountType returns the account "type" GitHub reports for a
+// login (GET /users/{login}). It is a var so tests stub it.
+var lookupGitHubAccountType = fetchGitHubAccountType
+
+func fetchGitHubAccountType(login string) (string, error) {
+	req, err := http.NewRequest(http.MethodGet, githubUserAPIBase+"/users/"+url.PathEscape(login), nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "hive-dashboard-contribute")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	client := &http.Client{Timeout: githubAccountTypeFetchTimeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer closeHTTPBody(resp.Body)
+	if resp.StatusCode == http.StatusNotFound {
+		return "", errGitHubAccountNotFound
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("github returned %d", resp.StatusCode)
+	}
+	var payload struct {
+		Login string `json:"login"`
+		Type  string `json:"type"`
+	}
+	const maxUserPayloadBytes = 1 << 20
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxUserPayloadBytes)).Decode(&payload); err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(payload.Login, login) {
+		return "", errGitHubAccountNotFound
+	}
+	return payload.Type, nil
+}
+
+// contributorLoginRefused is the registration guard. It refuses an App
+// identity or a synthetic test login outright. A login whose only match is a
+// bare "bot" segment is refused only when GitHub does not confirm a "User"
+// account: an agent run under its own GitHub user ("alice-bot") is a real
+// contributor setup (hivecommons/hive#24354). lookupErr is non-nil when the
+// account type could not be checked at all (not a 404), so the caller can
+// tell the person to retry instead of calling them a bot.
+func contributorLoginRefused(login string) (refused bool, lookupErr error) {
+	refused, _, lookupErr = contributorLoginCheck(login)
+	return refused, lookupErr
+}
+
+// contributorLoginCheck is contributorLoginRefused that also returns the
+// account type GitHub confirmed ("" when no lookup was needed or it failed),
+// so registration can record it on the profile (hivecommons/hive#24401).
+func contributorLoginCheck(login string) (refused bool, accountType string, lookupErr error) {
+	l := strings.ToLower(strings.TrimSpace(login))
+	if !isBotOrTestLogin(l) {
+		return false, "", nil
+	}
+	if l == "" || isAppOrTestLogin(l) {
+		return true, "", nil
+	}
+	accountType, err := lookupGitHubAccountType(strings.TrimSpace(login))
+	if err != nil {
+		if errors.Is(err, errGitHubAccountNotFound) {
+			return true, "", nil
+		}
+		return true, "", err
+	}
+	return accountType != githubAccountTypeUser, accountType, nil
+}
+
+// contributorProfileHasStanding reports whether a profile proves a real,
+// working contributor: verified ownership of the login, a GitHub-confirmed
+// "User" account type recorded at registration (hivecommons/hive#24401), or
+// completed work. A
+// profile with standing is never quarantined for its name alone, and one
+// already quarantined is restored (hivecommons/hive#24354).
+func contributorProfileHasStanding(p *ContributorProfile) bool {
+	if p == nil {
+		return false
+	}
+	return strings.TrimSpace(p.GitHubVerifiedAt) != "" ||
+		p.GitHubAccountType == githubAccountTypeUser ||
+		p.TasksCompleted > 0 || p.TasksWithPR > 0
+}
+
+// readContributorProfileFile parses one profile file; nil when unreadable.
+func readContributorProfileFile(path string) *ContributorProfile {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var p ContributorProfile
+	if json.Unmarshal(data, &p) != nil {
+		return nil
+	}
+	return &p
+}
+
+// contributorQuarantineDir is where bot/test profiles already on disk are
+// moved. It sits INSIDE the contributors dir but is a directory, and
+// listContributorProfiles reads only top-level *.json files, so a quarantined
+// profile is never listed again.
+const contributorQuarantineDir = "quarantine"
+
+// quarantineBotContributorProfiles moves every existing contributor profile
+// whose login is a bot/app/test identity out of the live store and into
+// <contributors>/quarantine/, preserving the original bytes for an operator to
+// inspect or reinstate (a second record for a login already quarantined is
+// kept beside it with a ".dup-<nanos>" suffix). A profile with standing (verified ownership or
+// completed work) is never moved on its name alone. It RENAMES, never
+// deletes, and is idempotent: a second run finds nothing left to move.
+// Returns the logins moved this run.
+func quarantineBotContributorProfiles() ([]string, error) {
+	dir := getContributorsDir()
+	ensureDir(dir)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var moved []string
+	var firstErr error
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		login := strings.TrimSuffix(e.Name(), ".json")
+		if !isBotOrTestLogin(login) {
+			continue
+		}
+		if contributorProfileHasStanding(readContributorProfileFile(filepath.Join(dir, e.Name()))) {
+			continue
+		}
+		qdir := filepath.Join(dir, contributorQuarantineDir)
+		if err := os.MkdirAll(qdir, 0o700); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		// Never overwrite a record already quarantined under this login (it
+		// may be an older profile with standing awaiting restore); a
+		// duplicate gets a suffix restoreQuarantinedContributorProfiles
+		// ignores, kept for the operator.
+		dest := filepath.Join(qdir, e.Name())
+		if _, statErr := os.Stat(dest); statErr == nil {
+			dest += fmt.Sprintf(".dup-%d", time.Now().UTC().UnixNano())
+		}
+		if err := os.Rename(filepath.Join(dir, e.Name()), dest); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		moved = append(moved, login)
+	}
+	return moved, firstErr
+}
+
+// restoreQuarantinedContributorProfiles moves a quarantined profile back into
+// the live store, bytes unchanged (tier, history and token hash included),
+// when it should never have been quarantined: its login no longer matches the
+// guard (for example the operator allowlisted it via
+// HIVE_CONTRIBUTOR_LOGIN_ALLOWLIST), or the profile has standing (verified
+// ownership or completed work). A login that already has a live profile is
+// left in quarantine and reported in skipped, so a restore never overwrites
+// a newer registration (hivecommons/hive#24354).
+func restoreQuarantinedContributorProfiles() (restored, skipped []string, err error) {
+	dir := getContributorsDir()
+	qdir := filepath.Join(dir, contributorQuarantineDir)
+	entries, readErr := os.ReadDir(qdir)
+	if readErr != nil {
+		if os.IsNotExist(readErr) {
+			return nil, nil, nil
+		}
+		return nil, nil, readErr
+	}
+	live := map[string]bool{}
+	if liveEntries, listErr := os.ReadDir(dir); listErr == nil {
+		for _, e := range liveEntries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+				live[strings.ToLower(strings.TrimSuffix(e.Name(), ".json"))] = true
+			}
+		}
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		login := strings.TrimSuffix(e.Name(), ".json")
+		if isBotOrTestLogin(login) && !contributorProfileHasStanding(readContributorProfileFile(filepath.Join(qdir, e.Name()))) {
+			continue
+		}
+		if live[strings.ToLower(login)] {
+			skipped = append(skipped, login)
+			continue
+		}
+		if renameErr := os.Rename(filepath.Join(qdir, e.Name()), filepath.Join(dir, e.Name())); renameErr != nil {
+			if err == nil {
+				err = renameErr
+			}
+			continue
+		}
+		live[strings.ToLower(login)] = true
+		restored = append(restored, login)
+	}
+	return restored, skipped, err
+}
+
 type ContributorOperatorMessage struct {
 	ID             string `json:"id"`
 	Text           string `json:"text"`
@@ -143,7 +466,12 @@ type ContributorProfile struct {
 	TokenLastUsedAt   time.Time `json:"token_last_used_at"`
 	TokenRotationDue  bool      `json:"token_rotation_due,omitempty"`
 	TokenPlain        string    `json:"registration_token_plain,omitempty"`
-	TrustTier         string    `json:"trust_tier"`
+	// GitHubAccountType is the account type GitHub confirmed at registration
+	// for a bot-named login (e.g. "User" for "alice-bot"). It is not proof of
+	// ownership, so it never sets GitHubVerifiedAt; it only keeps the boot
+	// quarantine from moving the profile before its first task (#24401).
+	GitHubAccountType string `json:"github_account_type,omitempty"`
+	TrustTier         string `json:"trust_tier"`
 	// TierHistory is the append-only provenance of TrustTier: one entry per
 	// real change (registration, operator set/revoke, auto-promotion) naming
 	// who moved the tier, when, from what and why. It is what answers "who
@@ -161,10 +489,11 @@ type ContributorProfile struct {
 	ReasoningEffortSource string `json:"reasoning_effort_source,omitempty"`
 	// ModelSource / ResolvedModel: provenance of the last-reported model and a
 	// router alias's upstream model (hivecommons/hive#23359). Display only.
-	ModelSource     string `json:"model_source,omitempty"`
-	ResolvedModel   string `json:"resolved_model,omitempty"`
-	KnowledgeLoaded *bool  `json:"knowledge_loaded,omitempty"`
-	KnowledgeError  string `json:"knowledge_error,omitempty"`
+	ModelSource         string `json:"model_source,omitempty"`
+	ResolvedModel       string `json:"resolved_model,omitempty"`
+	ResolvedModelSource string `json:"resolved_model_source,omitempty"`
+	KnowledgeLoaded     *bool  `json:"knowledge_loaded,omitempty"`
+	KnowledgeError      string `json:"knowledge_error,omitempty"`
 	// AdvisorModel / AdvisorEffort: the last-reported second model that
 	// reviewed this contributor's work (hivecommons/hive#7760). Display only.
 	AdvisorModel  string `json:"advisor_model,omitempty"`
@@ -180,6 +509,12 @@ type ContributorProfile struct {
 	// pure attribution: it never affects TrustTier (an invitee always joins as
 	// "newcomer"). Empty for self-registered contributors.
 	InvitedBy string `json:"invited_by,omitempty"`
+	// RegisteredVia is the client the first registration named
+	// (hivecommons/hive#24544): self-reported, set once at registration and
+	// never overwritten. A measurement only — no trust, tier or admission
+	// decision reads it — and served to the owner only as a count per client
+	// (handleContributorRegistrationClients), never per person.
+	RegisteredVia *ContributorRegistrationClient `json:"registered_via,omitempty"`
 	// GitHubVerifiedAt is when the contributor last proved they own
 	// GitHubUsername by presenting a GitHub token for that login
 	// (POST /api/contribute/reissue-token). Registration alone is
@@ -204,6 +539,11 @@ type ContributorProfile struct {
 	// across saves (hivecommons/hive#15782).
 	Abandoned    int                        `json:"abandoned"`
 	AbandonedPRs []ContributorAbandonRecord `json:"abandoned_prs,omitempty"`
+
+	// LeaderboardOptOut keeps the contributor off the public leaderboard and
+	// makes the stats endpoint answer leaderboard: null (#25051). No setter
+	// ships yet; the registry file carries it.
+	LeaderboardOptOut bool `json:"leaderboard_opt_out,omitempty"`
 	// LabelInterests is the contributor's OPT-IN list of GitHub issue labels they
 	// want to help with (issue #2637) — e.g. a contributor with an NVIDIA machine
 	// subscribes to "nvidia" so nvidia-labelled work surfaces first for them. It is
@@ -226,6 +566,9 @@ type ContributorProfile struct {
 	// no owner override (the relay's optional HIVE_AGENT_ROLE claim may apply);
 	// "none" is an explicit owner override to general contribute work.
 	AssignedAgentRole string `json:"assigned_agent_role,omitempty"`
+	// ModelException is an owner-granted, time-limited exception to the hive's
+	// Model Filter and effort floor for this one contributor (#24114).
+	ModelException *ContributorModelException `json:"model_exception,omitempty"`
 	// ── Contributor dossier (self-service, ALL optional — see dossier.go) ──
 	// Free-choice identity fields the contributor sets themselves via
 	// POST /api/contribute/dossier. They gate nothing, decay never, and are
@@ -257,11 +600,22 @@ type ContributorProfile struct {
 	// (contribute_repo_push_hold.go); filled on the list response only,
 	// never persisted.
 	RepoPushHolds []ContributorRepoPushHoldView `json:"repo_push_holds,omitempty"`
+	// CanUpdateWorkflows is what the live relay sessions declared about the
+	// workflow scope of their GitHub token (#23930); filled on the list
+	// response only, never persisted.
+	CanUpdateWorkflows *bool `json:"can_update_workflows,omitempty"`
 	// QuotaHolds lists the holds that keep this contributor from being
 	// offered any task right now because their provider account is out of
 	// quota (contribute_quota_hold.go), one per relay session; filled on the
 	// list response only, never persisted.
 	QuotaHolds []ContributorQuotaHoldView `json:"quota_holds,omitempty"`
+	// CredentialProblem is the latest blocked verdict this contributor's
+	// agent reported whose reason was their own tooling or GitHub credential
+	// (token rejected, PAT refused by an org): the hub kept the issue queued
+	// for others and shows the failure here so the contributor can fix it
+	// (contribute_credential_problem.go, hivecommons/hive#24385). Filled on
+	// the list response only, never persisted.
+	CredentialProblem *ContributorCredentialProblemView `json:"credential_problem,omitempty"`
 	// Version is the profile's optimistic-concurrency token (hivecommons/hive H2,
 	// CWE-613/639). It is bumped on every persisted change. A caller that loaded the
 	// profile at version N may only persist its edit if the on-disk version is still
@@ -361,7 +715,44 @@ func saveContributorProfileTokenCAS(p *ContributorProfile, adminOverride, tokenU
 	}
 	contributorSaveMu.Lock()
 	defer contributorSaveMu.Unlock()
+	return saveContributorProfileLocked(p, adminOverride, tokenUpdate, false)
+}
 
+// updateContributorProfile applies mutate to the current on-disk profile and
+// writes it, all under contributorSaveMu, so the read-modify-write cannot lose
+// a race to another writer (hivecommons/hive#24150). It suits updates that
+// overwrite fields from fresh input and so have no stale base to protect.
+// mutate returns false to skip the write; the loaded profile is then returned
+// unchanged. A missing profile yields (nil, nil).
+func updateContributorProfile(username string, mutate func(*ContributorProfile) bool) (*ContributorProfile, error) {
+	return updateContributorProfileOpts(username, false, mutate)
+}
+
+// updateContributorProfileOpts is updateContributorProfile; removesAbandons
+// says mutate may drop abandon records, so the save keeps the mutated list
+// instead of merging the disk copy back in.
+func updateContributorProfileOpts(username string, removesAbandons bool, mutate func(*ContributorProfile) bool) (*ContributorProfile, error) {
+	if strings.Contains(username, "..") || strings.Contains(username, "/") || strings.Contains(username, "\\") {
+		return nil, fmt.Errorf("invalid username for save")
+	}
+	contributorSaveMu.Lock()
+	defer contributorSaveMu.Unlock()
+	p, err := loadContributorProfile(username)
+	if err != nil || p == nil {
+		return p, err
+	}
+	if !mutate(p) {
+		return p, nil
+	}
+	if err := saveContributorProfileLocked(p, false, false, removesAbandons); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// saveContributorProfileLocked is the body of saveContributorProfileTokenCAS;
+// the caller holds contributorSaveMu.
+func saveContributorProfileLocked(p *ContributorProfile, adminOverride, tokenUpdate, removesAbandons bool) error {
 	// Reload the authoritative on-disk copy (bypasses any in-memory staleness).
 	if cur, err := loadContributorProfile(p.GitHubUsername); err == nil && cur != nil {
 		// Revocation is server-authoritative and terminal for non-admin writers:
@@ -384,8 +775,12 @@ func saveContributorProfileTokenCAS(p *ContributorProfile, adminOverride, tokenU
 		}
 		p.Version = cur.Version
 		// Abandon records are append-only: a writer holding an older copy
-		// must not drop one recorded since it loaded.
-		p.AbandonedPRs = mergeContributorAbandons(cur.AbandonedPRs, p.AbandonedPRs)
+		// must not drop one recorded since it loaded. A writer that loaded
+		// under this lock and removed one on purpose (removesAbandons) is
+		// the only exception.
+		if !removesAbandons {
+			p.AbandonedPRs = mergeContributorAbandons(cur.AbandonedPRs, p.AbandonedPRs)
+		}
 	}
 	p.Abandoned = len(p.AbandonedPRs)
 	p.Version++
@@ -505,6 +900,28 @@ func ContributorTrustTierByLogin(login string) (tier string, ok bool) {
 	}
 	return p.TrustTier, true
 }
+
+// ContributorTierAndVerifiedByLogin returns the contributor registry's tier
+// for a GitHub login and whether the profile has proven it owns that login
+// (GitHubVerifiedAt set), or ok=false when the login has no profile. It is
+// the registry read behind the clanker-requested policy's tier approval
+// source (hivecommons/hive#23935): a tier approves only a verified login,
+// and a revoked profile never approves (the caller checks the tier).
+func ContributorTierAndVerifiedByLogin(login string) (tier string, verified bool, ok bool) {
+	login = strings.TrimSpace(strings.TrimPrefix(login, "@"))
+	if login == "" {
+		return "", false, false
+	}
+	p := findContributor(login)
+	if p == nil || !strings.EqualFold(p.GitHubUsername, login) {
+		return "", false, false
+	}
+	return p.TrustTier, strings.TrimSpace(p.GitHubVerifiedAt) != "", true
+}
+
+// ContributorTierRevoked is the terminal tier a revoked contributor profile
+// carries; it never approves anything.
+const ContributorTierRevoked = "revoked"
 
 func registrationTokenFromAuthorization(r *http.Request) string {
 	authz := r.Header.Get("Authorization")

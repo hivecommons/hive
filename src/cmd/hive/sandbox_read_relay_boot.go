@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"net"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/hivecommons/crux/agentmode"
@@ -25,6 +25,22 @@ var systemRootBundles = []string{
 	"/etc/ssl/cert.pem",
 }
 
+// sandboxReadKeyStoreEnv overrides the data directory that holds the relay's
+// persisted kick key digests; default /data (the hive volume).
+const (
+	sandboxReadKeyStoreEnv     = "HIVE_DATA_DIR"
+	sandboxReadKeyStoreDefault = "/data"
+	sandboxReadKeyStoreFile    = "sandbox-read-relay-keys.json"
+)
+
+func sandboxReadKeyStorePath() string {
+	dir := os.Getenv(sandboxReadKeyStoreEnv)
+	if dir == "" {
+		dir = sandboxReadKeyStoreDefault
+	}
+	return filepath.Join(dir, sandboxReadKeyStoreFile)
+}
+
 func readSystemRootsPEM() []byte {
 	for _, p := range systemRootBundles {
 		if data, err := os.ReadFile(p); err == nil && len(data) > 0 {
@@ -35,12 +51,14 @@ func readSystemRootsPEM() []byte {
 }
 
 // wireSandboxGitHubReadRelay starts the sandbox GitHub read relay when
-// agent_sandbox.job.github_read_proxy.enabled is true (#18865). Default off.
+// agent_sandbox.job.github_read_proxy is configured and not opted out with
+// enabled: false (#18865, #24715). When no relay is configured Jobs are told
+// so by their prompt and stay anonymous.
 // Any failure here is logged and leaves Jobs on their existing network path;
 // it never stops boot.
 func (b *boot) wireSandboxGitHubReadRelay() {
 	cfg := b.cfg.AgentSandbox.Job
-	if b.githubProxy == nil || cfg == nil || cfg.GitHubReadProxy == nil || !cfg.GitHubReadProxy.Enabled {
+	if b.githubProxy == nil || cfg == nil || cfg.GitHubReadProxy == nil || !cfg.GitHubReadProxy.IsEnabled() {
 		return
 	}
 	rp := cfg.GitHubReadProxy
@@ -53,9 +71,11 @@ func (b *boot) wireSandboxGitHubReadRelay() {
 		return
 	}
 	relay, err := proxy.NewSandboxReadRelay(b.githubProxy, proxy.SandboxReadRelayOptions{
-		Endpoint: rp.Endpoint,
-		Token:    b.sandboxReadToken,
-		RootsPEM: readSystemRootsPEM(),
+		Endpoint:        rp.Endpoint,
+		Token:           b.sandboxReadToken,
+		RootsPEM:        readSystemRootsPEM(),
+		RequestsPerHour: rp.RequestsPerHour,
+		KeyStorePath:    sandboxReadKeyStorePath(),
 	})
 	if err != nil {
 		b.logger.Error("sandbox GitHub read relay not started", "error", err.Error())
@@ -66,10 +86,10 @@ func (b *boot) wireSandboxGitHubReadRelay() {
 		b.logger.Error("sandbox GitHub read relay not started: cannot listen", "addr", rp.Listen(), "error", err.Error())
 		return
 	}
-	// TLS only: the per-kick key is carried in Proxy-Authorization, so a
-	// plain-HTTP connection is never served. The certificate comes from the
+	// TLS for curl, git, gh, node and requests; plain-HTTP CONNECT for Python
+	// urllib, which cannot do TLS to a proxy. The certificate comes from the
 	// hive proxy CA for the endpoint's host.
-	tlsLn := tls.NewListener(ln, relay.TLSConfig())
+	tlsLn := relay.ServingListener(ln)
 	go func() {
 		// Serve only returns when the listener fails, always with an error.
 		b.logger.Error("sandbox GitHub read relay stopped", "error", relay.Serve(tlsLn).Error())

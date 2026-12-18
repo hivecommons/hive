@@ -3,6 +3,7 @@ package dashboard
 import (
 	"slices"
 	"sort"
+	"strconv"
 	"time"
 
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
@@ -37,8 +38,11 @@ const (
 	// waitKindApproveNeeded: needs-human or unauthorized — the hive's App
 	// lacks the permission or a lane rule wants a human approval.
 	waitKindApproveNeeded = "approve-needed"
-	// waitKindOther: any other stage only a person can advance (015
-	// triage-needed).
+	// waitKindTriage: 015, waiting for a maintainer's triage. It has its
+	// own kind so the "Your turn" list can offer a Triage sub-filter
+	// (hivecommons/hive#24141 P0-3).
+	waitKindTriage = "triage"
+	// waitKindOther: any other stage only a person can advance.
 	waitKindOther = "other-human-wait"
 	// waitKindReReview: 085 because every change request standing on the
 	// PR is on an older commit the author pushed past; Who is the first
@@ -94,7 +98,16 @@ var stageTrackerReturnedStages = []int{stagelabels.NeedsAuthor.Number(), stagela
 // projected 090 row waits on a person's merge.
 func stageTrackerWaitKind(it StageTrackerItem) (kind, who string) {
 	decided := it.Decided != nil && it.Decided.Effect != decidedEffectTimedOut && !it.Decided.HumanMerges
-	if stageTrackerOnHold(it) || it.Advisory != nil || decided || stageTrackerWaitStandingMeta(it) {
+	// An adoption queued or already recorded is the hive's work now, not a
+	// person's wait: the item leaves the "waiting on you" count at once
+	// (hivecommons/hive#24247).
+	adopting := it.AdoptionQueued || it.Adopted || (it.Adoption != nil && it.Adoption.QueuedBy != "")
+	if stageTrackerOnHold(it) || it.Advisory != nil || decided || adopting || stageTrackerWaitStandingMeta(it) {
+		return "", ""
+	}
+	// An issue riding its covering PR waits on that PR, whose own row names
+	// the decision: listing the issue here too reported one blocker twice.
+	if stageTrackerIssueWaitingOnCoveringPR(it) {
 		return "", ""
 	}
 	switch {
@@ -122,7 +135,7 @@ func stageTrackerWaitKind(it StageTrackerItem) (kind, who string) {
 		}
 		return waitKindReturnedOffline, who
 	case it.Stage == stagelabels.TriageNeeded.Number():
-		return waitKindOther, waitWhoOperator
+		return waitKindTriage, waitWhoOperator
 	}
 	return "", ""
 }
@@ -218,16 +231,19 @@ func stageTrackerWaitSince(it StageTrackerItem) *time.Time {
 
 // stageTrackerWaitingOnHuman flags every item parked on the operator
 // (WaitingOnYou / WaitKind) and returns the header block, longest wait
-// first. Nested rows (an issue's covering PR drawn under it) are skipped
-// so one decision is counted once.
+// first. A nested row (an issue's covering PR drawn under it) keeps its own
+// flag but is left out of the block when the issue it is drawn under is
+// counted itself: the list shows the pair as one entry, so the count does
+// too. A waiting PR under an issue that is not waiting still counts
+// (hivecommons/hive#24928). NestedUnder is set by
+// stageTrackerResolveLinkedPRs, so the build path calls this after it.
 func stageTrackerWaitingOnHuman(items []StageTrackerItem) StageTrackerWaitingOnHuman {
 	out := StageTrackerWaitingOnHuman{Items: []StageTrackerWaitingItem{}}
+	whos := make([]string, len(items))
+	waitingIssues := map[string]bool{}
 	for i := range items {
 		it := &items[i]
 		it.WaitingOnYou, it.WaitKind = false, ""
-		if it.NestedUnder != 0 {
-			continue
-		}
 		kind, who := stageTrackerWaitKind(*it)
 		if kind == "" && stageTrackerFallbackWait(*it) {
 			kind, who = waitKindOther, waitWhoOperator
@@ -235,8 +251,17 @@ func stageTrackerWaitingOnHuman(items []StageTrackerItem) StageTrackerWaitingOnH
 		if kind == "" {
 			continue
 		}
-		it.WaitingOnYou, it.WaitKind = true, kind
-		out.Items = append(out.Items, StageTrackerWaitingItem{Repo: it.Repo, Number: it.Number, Type: it.Kind, Kind: kind, Since: stageTrackerWaitSince(*it), Who: who})
+		it.WaitingOnYou, it.WaitKind, whos[i] = true, kind, who
+		if it.Kind == "issue" {
+			waitingIssues[it.Repo+"#"+strconv.Itoa(it.Number)] = true
+		}
+	}
+	for i := range items {
+		it := &items[i]
+		if !it.WaitingOnYou || (it.NestedUnder != 0 && waitingIssues[it.Repo+"#"+strconv.Itoa(it.NestedUnder)]) {
+			continue
+		}
+		out.Items = append(out.Items, StageTrackerWaitingItem{Repo: it.Repo, Number: it.Number, Type: it.Kind, Kind: it.WaitKind, Since: stageTrackerWaitSince(*it), Who: whos[i]})
 	}
 	sort.SliceStable(out.Items, func(a, b int) bool {
 		sa, sb := out.Items[a].Since, out.Items[b].Since

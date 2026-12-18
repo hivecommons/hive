@@ -337,6 +337,20 @@ func (a *AppAuth) ScopedToken(ctx context.Context, tier agentmode.TokenTier) (st
 	return a.ScopedTokenForRepos(ctx, tier, nil)
 }
 
+// RevokeToken revokes one installation token this App minted
+// (hivecommons/hive#25022). A 401 means the token is already dead and counts
+// as success.
+func (a *AppAuth) RevokeToken(ctx context.Context, token string) error {
+	if token == "" {
+		return nil
+	}
+	resp, err := newTokenClient(token, a.apiURL).Apps.RevokeInstallationToken(ctx)
+	if err != nil && resp != nil && resp.Response != nil && resp.StatusCode == http.StatusUnauthorized {
+		return nil
+	}
+	return err
+}
+
 // ScopedTokenForRepos creates a short-lived installation token with permissions
 // scoped to a contributor's trust tier AND, when repos is non-empty, restricted to
 // those repositories within the installation (hivecommons/hive C4). Restricting the

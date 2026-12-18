@@ -51,6 +51,11 @@ type Scheduler struct {
 	// for the GitHub fallback in remoteAgentsRepoRoot (#17090).
 	remoteAgents   map[string]remoteAgentsMd
 	remoteAgentsMu sync.Mutex
+	// remoteAgentsHeld is cache key -> the hash of the last fetched AGENTS.md
+	// that was held back because it differed from the accepted copy, so the
+	// change is logged and audited once per distinct hash, not per TTL
+	// (#24005). Guarded by remoteAgentsMu.
+	remoteAgentsHeld map[string]string
 	// remoteSkills is "owner/repo/<skill>" -> when skills/<skill>.md was last
 	// fetched for the same fallback (#20009); guarded by remoteAgentsMu.
 	remoteSkills map[string]time.Time

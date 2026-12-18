@@ -115,7 +115,10 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceProxyUIDClaimRefused(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
+	if classifierBudgetExhausted(r) {
+		return
+	}
+	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -139,8 +142,8 @@ func (h *Handler) feed(r slog.Record) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"stage labels github dns", r.Message, diagnostics(r, h.attrs))
 		return
 	}
-	if unparkListingGitHubDNSFailure(r, h.attrs) {
-		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+"unpark listing github dns", r.Message, diagnostics(r, h.attrs))
+	if key := unparkListingGitHubFailureKey(r, h.attrs); key != "" {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+key, r.Message, diagnostics(r, h.attrs))
 		return
 	}
 	if contributorFetchTimeout(r) {
@@ -153,6 +156,14 @@ func (h *Handler) feed(r slog.Record) {
 	}
 	if prMergeabilityFetchTimeout(r) {
 		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+prMergeabilityFetchTimeoutKey, r.Message, diagnostics(r, h.attrs))
+		return
+	}
+	if advisoryLookupTimeout(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+advisoryLookupTimeoutKey, r.Message, diagnostics(r, h.attrs))
+		return
+	}
+	if prBatchGraphQLTransportDrop(r) {
+		h.observe(fleetreport.ClassGitHubFetchTransient, fleetreport.LogFedKeyPrefix+prBatchGraphQLTransportDropKey, r.Message, diagnostics(r, h.attrs))
 		return
 	}
 	if sentinelListingTransportDrop(r) {
@@ -427,6 +438,26 @@ func unidentifiedWriterDeploymentShape(r slog.Record) bool {
 	return shape
 }
 
+// classifierBudgetExhaustedMessage is the scheduler's once-per-pass WARN when
+// the ioscan classifier per-pass call limit is spent and untrusted text is
+// withheld for the rest of that pass (src/pkg/scheduler/ioscan_enforce.go).
+// Keep the string in sync.
+const classifierBudgetExhaustedMessage = "ioscan classifier per-pass call limit reached; untrusted text withheld for the rest of this pass"
+
+// classifierBudgetExhausted reports whether r is the per-pass call-limit
+// WARN. A spent limit is the configured defense working as designed: every
+// string past the limit already gets a budget_exhausted audit skip and the
+// first one in a pass warns so operators can raise
+// ioscan.classifier.endpoint_calls_per_eval or
+// ioscan.classifier.cli_budget_per_eval. A hive running several passes in ten
+// minutes crossed the repeat threshold with that one-per-pass line and filed
+// unclassified_error_repeated for the cap (hivecommons/hive#24236). The WARN
+// stays in local logs; an ERROR with the same text and classifier failures
+// stay reportable.
+func classifierBudgetExhausted(r slog.Record) bool {
+	return r.Level == slog.LevelWarn && strings.TrimSpace(r.Message) == classifierBudgetExhaustedMessage
+}
+
 // taskMCPLeaseScopeRefusalMessage is the WARN the dashboard's task MCP
 // provider logs when a lease-authenticated agent asks for a task or repository
 // its lease does not cover (src/pkg/dashboard/task_mcp.go). Keep the strings
@@ -443,26 +474,39 @@ func taskMCPLeaseScopeRefusal(r slog.Record) bool {
 	return r.Level == slog.LevelWarn && strings.TrimSpace(r.Message) == taskMCPLeaseScopeRefusalMessage
 }
 
-// inferenceProxyUIDClaimRefused is the inference translator refusing a caller
-// at the shared proxy UID that asserts the name of an agent owning its own UID
-// (reason=proxy_uid_claims_isolated_agent). The refusal is the designed
-// defence against borrowing that agent's inference route (#18115) and the
-// caller is a misconfigured or hostile process, not a gateway defect, so
-// filing it upstream was noise (hivecommons/hive#21335). The WARN stays in
-// local logs. Other identification failures stay reportable.
-func inferenceProxyUIDClaimRefused(r slog.Record) bool {
+// inferenceRefusalNotReportable is the inference translator refusing a caller
+// for a reason no code change can address:
+//
+//   - proxy_uid_claims_isolated_agent: a caller at the shared proxy UID
+//     asserting the name of an agent owning its own UID. The refusal is the
+//     designed defence against borrowing that agent's inference route (#18115)
+//     and the caller is a misconfigured or hostile process, not a gateway
+//     defect (hivecommons/hive#21335).
+//   - no_uid_map: no uid-map.json was loaded at proxy start, so without
+//     HIVE_PROXY_ADVISORY_OK every translator caller is refused. That is the
+//     same deployment shape unidentifiedWriterDeploymentShape covers for the
+//     GitHub write path (hivecommons/hive#20496): the startup log already tells
+//     the operator to restart with agents configured or set
+//     HIVE_PROXY_ADVISORY_OK, and filing it upstream was noise
+//     (hivecommons/hive#24122).
+//
+// The WARN stays in local logs. Other identification failures stay reportable.
+func inferenceRefusalNotReportable(r slog.Record) bool {
 	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != "inference request from unidentified caller refused" {
 		return false
 	}
-	claim := false
+	skip := false
 	r.Attrs(func(a slog.Attr) bool {
 		if a.Key != "reason" {
 			return true
 		}
-		claim = a.Value.String() == "proxy_uid_claims_isolated_agent"
+		switch a.Value.String() {
+		case "proxy_uid_claims_isolated_agent", "no_uid_map":
+			skip = true
+		}
 		return false
 	})
-	return claim
+	return skip
 }
 
 // privateTunnelRefused is the proxy's destination guard refusing a CONNECT or
@@ -869,6 +913,64 @@ func prMergeabilityFetchTimeout(r slog.Record) bool {
 	return isTimeoutText(err)
 }
 
+const advisoryLookupTimeoutKey = "advisory lookup timeout"
+
+// advisoryLookupTimeout reports whether r is the advisory digest's per-ref
+// GitHub read (a cited issue's state, or a cited path's existence at the
+// pinned commit) failing because the request timed out. The digest treats
+// the read as inconclusive (the finding stays open, the path counts as
+// existing) and re-reads it next cycle, so the stall is a transient fetch
+// failure, not an unclassified runtime error (hivecommons/hive#24560). HTTP
+// status failures stay unclassified.
+func advisoryLookupTimeout(r slog.Record) bool {
+	switch strings.TrimSpace(r.Message) {
+	case "advisory: issue state lookup failed", "advisory: path existence check failed":
+	default:
+		return false
+	}
+	err := ""
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "error" {
+			err = a.Value.String()
+			return false
+		}
+		return true
+	})
+	return isTimeoutText(err)
+}
+
+const prBatchGraphQLTransportDropKey = "pr batch graphql transport drop"
+
+// prBatchGraphQLTransportDrop reports whether r is the GitHub client's open-PR
+// GraphQL batch prefetch failing because the connection to GitHub dropped
+// mid-response (unexpected EOF, EOF, connection reset) or the request timed
+// out. The client already falls back to per-PR REST enrichment and batches
+// again on its next pass, so the blip is a transient GitHub fetch, not an
+// unclassified runtime error (hivecommons/hive#24652). HTTP status and
+// GraphQL errors stay unclassified.
+func prBatchGraphQLTransportDrop(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != "github GraphQL PR batch failed; falling back to REST enrichment" {
+		return false
+	}
+	err := ""
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "error" {
+			err = strings.TrimSpace(a.Value.String())
+			return false
+		}
+		return true
+	})
+	if isTimeoutText(err) {
+		return true
+	}
+	for _, tail := range []string{"unexpected EOF", "EOF", "connection reset by peer"} {
+		if err == tail || strings.HasSuffix(err, ": "+tail) {
+			return true
+		}
+	}
+	return false
+}
+
 // automergeMergeGuardSkip reports whether r is an automerge sweep lane
 // (queued, self-authored, trusted-author or contributor) declining to refresh
 // a PR's base while a merge to that destination is already in flight (reason
@@ -1133,30 +1235,40 @@ func stageLabelGitHubDNSFailure(r slog.Record, bound []slog.Attr) bool {
 	return githubDNSServerMisbehaving(r, bound)
 }
 
-// unparkListingGitHubDNSFailure classifies resolver SERVFAIL while the un-park
-// sweep lists one repository's open issues. The sweep continues with the next
-// repository and retries this one next pass, so a DNS blip is a transient
-// GitHub fetch, not an unclassified runtime error (hivecommons/hive#22042).
-// Any other listing failure stays reportable.
-func unparkListingGitHubDNSFailure(r slog.Record, bound []slog.Attr) bool {
+// The unpark sweep retries failed listings on its next pass. Resolver SERVFAIL
+// and TLS handshake timeouts are transient GitHub fetches (#22042, #24833).
+func unparkListingGitHubFailureKey(r slog.Record, bound []slog.Attr) string {
 	if strings.TrimSpace(r.Message) != "unpark sweep: listing open issues failed, continuing with the next repository" {
-		return false
+		return ""
 	}
-	return githubDNSServerMisbehaving(r, bound)
+	if githubDNSServerMisbehaving(r, bound) {
+		return "unpark listing github dns"
+	}
+	if githubRepoGETErrorMatches(r, bound, func(e string) bool {
+		return strings.HasSuffix(e, `": net/http: TLS handshake timeout`)
+	}) {
+		return "unpark listing github tls timeout"
+	}
+	return ""
 }
 
 // githubDNSServerMisbehaving reports whether the record's error attribute is a
 // GitHub REST GET that failed because the resolver answered SERVFAIL for
 // api.github.com ("server misbehaving"). Other DNS failures do not match.
 func githubDNSServerMisbehaving(r slog.Record, bound []slog.Attr) bool {
+	return githubRepoGETErrorMatches(r, bound, func(e string) bool {
+		return strings.Contains(e, "lookup api.github.com on ") &&
+			strings.HasSuffix(e, ": server misbehaving")
+	})
+}
+
+func githubRepoGETErrorMatches(r slog.Record, bound []slog.Attr, matches func(string) bool) bool {
 	check := func(a slog.Attr) bool {
 		if a.Key != "error" {
 			return false
 		}
 		e := a.Value.String()
-		return strings.Contains(e, `Get "https://api.github.com/repos/`) &&
-			strings.Contains(e, "lookup api.github.com on ") &&
-			strings.HasSuffix(e, ": server misbehaving")
+		return strings.Contains(e, `Get "https://api.github.com/repos/`) && matches(e)
 	}
 	for _, a := range bound {
 		if check(a) {

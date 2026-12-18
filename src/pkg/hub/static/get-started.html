@@ -212,11 +212,11 @@
        go down - so a new field ships as token-valued classes, not inline
        styling. Mirrors the Project URL label/select shapes beside it. */
     .forge-field { margin-bottom: var(--sp-6); }
-    .forge-field-label {
+    .wizard-field-label {
       display: block; font-size: var(--fs-base); color: var(--muted);
       margin-bottom: var(--sp-3);
     }
-    .forge-select {
+    .wizard-field-control {
       width: 100%; padding: var(--sp-4) var(--sp-5); background: var(--bg-soft);
       border: 1px solid var(--line); border-radius: var(--r);
       color: var(--text); font-size: var(--fs-base);
@@ -226,6 +226,14 @@
       display: none; font-size: var(--fs-sm);
       margin-top: var(--sp-4); margin-bottom: var(--sp-0);
     }
+
+    .description-field { margin-top: var(--sp-8); }
+    .description-optional { font-weight: 400; }
+    .description-error, .wizard-panel .description-help {
+      font-size: var(--fs-base); margin-top: var(--sp-3);
+    }
+    .description-error { color: var(--red); }
+    .wizard-panel .description-help { margin-bottom: var(--sp-0); }
 
     /* ── Alt sections (self-host / contribute) ── */
     .alt-section { scroll-margin-top: 5.5rem; }
@@ -333,14 +341,14 @@
         <h2>Your project</h2>
         <p>Paste the URL of the project or source repository the hive should manage. You can add more later from your dashboard.</p>
         <div class="forge-field">
-          <label for="forge-kind" class="forge-field-label">
+          <label for="forge-kind" class="wizard-field-label">
             Forge
           </label>
           <!-- The selector is additive (#22076): GitHub is the default and an
                untouched form submits forge:"" exactly as before. Forgejo names
                a Forgejo instance, self-hosted or Codeberg; the repository URL
                then must carry that instance's host. -->
-          <select id="forge-kind" onchange="onForgeKindChange()" class="forge-select">
+          <select id="forge-kind" onchange="onForgeKindChange()" class="wizard-field-control">
             <option value="">GitHub - github.com or GitHub Enterprise</option>
             <option value="forgejo">Forgejo - self-hosted or Codeberg</option>
           </select>
@@ -396,6 +404,27 @@
         <h2>Choose autonomy level</h2>
         <p>How much should the agents do on their own? Start low and increase as you build confidence. This only controls the mundane work &mdash; security patches, dependency updates, issue triage, test fixes &mdash; so your team can focus on what matters: innovation, outreach, and strategy.</p>
         <div class="acmm-options" id="acmm-options"></div>
+        <!-- What this hive works on (#24810). Contributors choose a hive from
+             the public list and /api/registry; without this line they see only
+             a project name. Stored on the request and applied to the hive's
+             project.description when it is provisioned. Prefilled from the
+             repository's GitHub description (prefillDescription). The server
+             checks it with config.ValidateHiveDescription; checkDescription
+             mirrors those rules so a bad value is reported here. -->
+        <div class="description-field">
+          <label for="req-description" class="wizard-field-label">
+            What this hive works on <span class="description-optional">(recommended)</span>
+          </label>
+          <input type="text" id="req-description" class="wizard-field-control" maxlength="200"
+            placeholder="Bug fixes and docs for the Bluefin images"
+            oninput="clearDescriptionError();updateSummary()" onblur="checkDescription()">
+          <div id="description-err" class="description-error" role="alert" hidden></div>
+          <p class="description-help">
+            One line for contributors deciding whether to help: what the project is and what kind of work
+            the hive does. It is listed next to your hive's name. Plain text, at most 200 characters, no links.
+            You can change it later in your hive's Settings.
+          </p>
+        </div>
 
         <!-- Who is asking. These live on step 3 rather than step 2 because
              step 2 is "Your project" — it asks about the project, and its
@@ -456,6 +485,7 @@
           <div class="text-muted">Project: <span class="text-default" id="summary-repos">none added</span></div>
           <div class="text-muted"><span id="summary-forge-label">GitHub</span>: <span class="text-default" id="summary-forge">github.com</span></div>
           <div class="text-muted">ACMM Level: <span class="text-default" id="summary-acmm"></span></div>
+          <div class="text-muted">Works on: <span class="text-default" id="summary-description">&mdash;</span></div>
           <div class="text-muted">Name: <span class="text-default" id="summary-name">&mdash;</span></div>
           <div class="text-muted">Slack ID: <span class="text-default" id="summary-slack">&mdash;</span></div>
           <div class="text-muted">Country: <span class="text-default" id="summary-country">&mdash;</span></div>
@@ -688,6 +718,8 @@ just contribute-hive              # start taking tasks</code></pre>
       var nm = contactValue('req-full-name', CONTACT_MAX_NAME);
       var sl = contactValue('req-slack-id', CONTACT_MAX_SLACK);
       document.getElementById('summary-name').textContent = nm || em;
+      var descEl = document.getElementById('summary-description');
+      if (descEl) descEl.textContent = descriptionValue() || em;
       document.getElementById('summary-slack').textContent = sl || em;
       /* Country reads back as "flag Name", or the em-dash when nothing was
          picked — the same "no evidence renders as nothing" rule the hub uses. */
@@ -889,6 +921,77 @@ just contribute-hive              # start taking tasks</code></pre>
       return ((el && el.value) || '').trim().slice(0, cap);
     }
 
+    /* ---- Hive description (#24810) --------------------------------------
+       DESCRIPTION_MAX and DESCRIPTION_FORBIDDEN mirror HiveDescriptionMaxRunes
+       and hiveDescriptionForbidden in pkg/config/project_description.go. The
+       server is the enforcement; this only reports a bad value before the
+       round trip. */
+    var DESCRIPTION_MAX = 200;
+    var DESCRIPTION_FORBIDDEN = ['<', '>', '`', '](', '://', 'www.'];
+
+    function descriptionValue() {
+      var el = document.getElementById('req-description');
+      return ((el && el.value) || '').trim();
+    }
+
+    /* descriptionProblem returns why s is not a usable description, or ''. */
+    function descriptionProblem(s) {
+      if (!s) return '';
+      if (Array.from(s).length > DESCRIPTION_MAX) {
+        return 'Keep the description to ' + DESCRIPTION_MAX + ' characters or fewer.';
+      }
+      if (/[\u0000-\u001f\u007f-\u009f]/.test(s)) {
+        return 'Use a single line of plain text.';
+      }
+      var lower = s.toLowerCase();
+      for (var i = 0; i < DESCRIPTION_FORBIDDEN.length; i++) {
+        if (lower.indexOf(DESCRIPTION_FORBIDDEN[i]) !== -1) {
+          return 'Use plain text without links or markup (found "' + DESCRIPTION_FORBIDDEN[i] + '").';
+        }
+      }
+      return '';
+    }
+
+    function clearDescriptionError() {
+      var err = document.getElementById('description-err');
+      if (err) err.hidden = true;
+    }
+
+    /* checkDescription shows the problem with the typed description, if any,
+       and reports whether it is usable. */
+    function checkDescription() {
+      var problem = descriptionProblem(descriptionValue());
+      var err = document.getElementById('description-err');
+      if (err) {
+        err.textContent = problem;
+        err.hidden = !problem;
+      }
+      return !problem;
+    }
+
+    /* prefillDescription fills an EMPTY description field with the primary
+       repository's GitHub description, as a starting point the requester can
+       edit. Best effort and public github.com only: the call is anonymous
+       (this flow holds no GitHub token), a GitHub Enterprise or Forgejo
+       repository is skipped, and a description that would not pass the
+       server's rules is not offered. Any failure leaves the field as it was. */
+    function prefillDescription(repo) {
+      var el = document.getElementById('req-description');
+      if (!el || el.value.trim() || !repo || selectedForgeKind() === 'forgejo') return;
+      if (repo.github_host && repo.github_host !== 'github.com') return;
+      var full = repo.full_name || '';
+      if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(full)) return;
+      fetch('https://api.github.com/repos/' + full, { credentials: 'omit' })
+        .then(function(r) { return r.ok ? r.json() : null; })
+        .then(function(d) {
+          var desc = d && typeof d.description === 'string' ? d.description.trim() : '';
+          if (!desc || descriptionProblem(desc) || el.value.trim()) return;
+          el.value = desc;
+          updateSummary();
+        })
+        .catch(function() {});
+    }
+
     /* ---- Country (optional, self-declared) ------------------------------
        The list is ISO 3166-1 alpha-2 code + English name. It is deliberately
        DATA, not markup: 200-odd hand-written <option> tags would be unreadable
@@ -1056,6 +1159,7 @@ just contribute-hive              # start taking tasks</code></pre>
       var repo = validateManualRepo(true);
       if (!repo) return;
       _selectedRepos = [repo];
+      prefillDescription(repo);
       goToStep(WIZARD_STEP_LEVEL);
     }
 
@@ -1100,6 +1204,11 @@ just contribute-hive              # start taking tasks</code></pre>
         showContactError(NAME_REQUIRED_MSG);
         var nameEl = document.getElementById('req-full-name');
         if (nameEl) nameEl.focus();
+        return;
+      }
+      if (!checkDescription()) {
+        var descInput = document.getElementById('req-description');
+        if (descInput) descInput.focus();
         return;
       }
       btn.disabled = true;
@@ -1147,7 +1256,9 @@ just contribute-hive              # start taking tasks</code></pre>
             // Optional, and sent in the JSON BODY — never as a query parameter.
             // Country is personal data and a URL is the one place it would end
             // up in access logs, Referer headers and browser history.
-            country: selectedCountry()
+            country: selectedCountry(),
+            // Optional (#24810): becomes the hive's project.description.
+            description: descriptionValue()
           })
         });
         var data = await resp.json();

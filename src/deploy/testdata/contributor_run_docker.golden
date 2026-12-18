@@ -10,9 +10,13 @@ hive-contributor-codex-<id>
 -v
 <WORK>/home/.config/hive:/home/dev/.config/hive
 -v
+<WORK>/tmp/hive-env-stage.<tmp>/contributor.env:/home/dev/.config/hive/contributor.env
+-v
+<WORK>/tmp/hive-env-stage.<tmp>/gh-auth.env:/home/dev/.config/hive/gh-auth.env
+-v
 <WORK>/home/.config/gh:/home/dev/.config/gh:ro
 -e
-HIVE_HUB=wss://hive.hivecommons.dev/contribute
+HIVE_HUB=wss://hive.example.test/contribute
 -e
 AGENT_BACKEND=codex
 -e
@@ -25,4 +29,4 @@ HIVE_CONTAINER_NAME=hive-contributor-codex-<id>
 HIVE_CONTAINER_RUNTIME=docker
 -e
 HIVE_CONTRIBUTOR_ENV=/home/dev/.config/hive/contributor.env
-ghcr.io/hivecommons/hive-contributor:edge
+ghcr.io/hivecommons/hive-contributor:candidate

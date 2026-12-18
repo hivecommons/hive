@@ -52,7 +52,25 @@ func (w *stageWriter) Apply(ctx context.Context, ref stageengine.Ref, hint []str
 	mu := m.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
+	// A PR sweep reconciles a whole batch before inspecting individual
+	// errors. Memoise here so one archived PR stops writes to the rest of
+	// that repository in the same batch. A non-GitHub labeler has its own
+	// repository state and must not consult the GitHub memo.
+	sl, native := l.(*stageLabeler)
+	var githubRepo string
+	if native && ref.Kind == stagelabels.PRItem {
+		githubRepo = ref.Owner + "/" + ref.Repo
+		if sl.c.ArchivedWrite(githubRepo, nil) {
+			return stagelabels.Outcome{
+				Stage: stagelabels.Current(hint), Wanted: want.Stage,
+				Suppressed: true, SuppressedReason: "repository is archived and read-only",
+			}, nil
+		}
+	}
 	out, err := stagelabels.Enforce(ctx, l, ref.Kind, ref.Owner, ref.Repo, ref.Number, hint, want)
+	if githubRepo != "" && err != nil {
+		sl.c.ArchivedWrite(githubRepo, err)
+	}
 	if s, ok := l.(suppressedLabeler); ok && s.Suppressed() {
 		// The write-back gate kept the labels off a contributor PR: the
 		// stage is tracked internally (the reconciler's Store recorded it

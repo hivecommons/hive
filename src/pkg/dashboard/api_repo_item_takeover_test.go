@@ -247,7 +247,7 @@ func TestRepoItemReroutePickupLapseFallsBackToAdoptNow(t *testing.T) {
 	c.mu.Unlock()
 	hub.fixQueue().Enqueue("bee2", fixqueue.Item{Repo: "org/other", Number: 1, HeadSHA: "x"})
 	hub.rememberFixOwner("bee2", fixqueue.Key("org/other", 1))
-	hub.dispatchFixes("bee2", []*ContributorConnection{c}, false)
+	hub.dispatchFixes([]*ContributorConnection{c}, false)
 	var fallback func()
 	srv.rerouteAfterFunc = func(_ time.Duration, f func()) { fallback = f }
 	var nudged []int
@@ -341,9 +341,9 @@ func TestStageTrackerTakeoverOffersAdoptNowAndReroute(t *testing.T) {
 		t.Fatalf("26h past the nudge is past the offline grace: %+v", tk)
 	}
 	// Grace elapsed under never: the popover asks a person (Adopt now /
-	// Reroute lead; Hold closes).
+	// Release to queue / Reroute lead; Hold closes).
 	d := it.DecisionNeeded
-	if d == nil || len(d.Options) != 3 || d.Options[0].Action != decisionActionAdoptNow || !d.Options[0].Enabled || d.Options[1].Action != decisionActionReroute || !d.Options[1].Enabled {
+	if d == nil || len(d.Options) != 4 || d.Options[0].Action != decisionActionAdoptNow || !d.Options[0].Enabled || d.Options[1].Action != decisionActionReleaseQueue || !d.Options[1].Enabled || d.Options[2].Action != decisionActionReroute || !d.Options[2].Enabled {
 		t.Fatalf("decision_needed = %+v", d)
 	}
 	if !strings.Contains(d.Question, "@hanthor has been offline for 26h") || !strings.Contains(d.Question, "reroute") {
@@ -429,8 +429,12 @@ func TestStageTrackerTakeoverDisabledReasons(t *testing.T) {
 	if tk := it.Takeover; tk == nil || !tk.AdoptNow || tk.Reroute || tk.RerouteReason != RerouteNoneOnlineReason {
 		t.Fatalf("no clankers: %+v", it.Takeover)
 	}
-	if d := it.DecisionNeeded; d == nil || d.Options[1].Enabled || d.Options[1].ReasonIfDisabled != RerouteNoneOnlineReason {
+	if d := it.DecisionNeeded; d == nil || d.Options[2].Enabled || d.Options[2].ReasonIfDisabled != RerouteNoneOnlineReason {
 		t.Fatalf("reroute option = %+v", d)
+	}
+	// The release needs nobody online: it stays offered with no clankers.
+	if o := it.DecisionNeeded.Options[1]; o.Action != decisionActionReleaseQueue || !o.Enabled {
+		t.Fatalf("release option with no clankers online = %+v", o)
 	}
 
 	// A hold disables both with "release the hold first".

@@ -47,10 +47,53 @@ func TestCanonicalFoldsSpellings(t *testing.T) {
 		"mistral-medium":                "mistral-medium",
 		"qwen4-max":                     "qwen4-max",
 		"gpt-5.1-codex-max":             "gpt-5.1-codex-max",
+		// Trailing punctuation and quantization suffixes are hand-typed
+		// deployment spellings of one model (#24041): the four ornith
+		// rows merge except the one missing its a3b segment, which no
+		// fold may invent (see ProbableDuplicateOf).
+		"gpt-6.2-sol.":                   "gpt-6.2-sol",
+		"ornith-1.5-35b-a3b-gguf-q6-k":   "ornith-1.5-35b-a3b",
+		"ornith-1.5-35b-a3b-gguf":        "ornith-1.5-35b-a3b",
+		"ornith-1.5-35b-a3b-g6-k":        "ornith-1.5-35b-a3b",
+		"ornith-1.5-35b-a3b-gguf-q4_k_m": "ornith-1.5-35b-a3b",
+		"ornith-1.5-35b-gguf-q6-k":       "ornith-1.5-35b",
+		"qwen2.5-0.5b-instruct-gguf":     "qwen2.5-0.5b-instruct",
+		"llama-3.2-3b-instruct-q8_0":     "llama-3.2-3b-instruct",
+		"some-model-m":                   "some-model-m",
+		"qwen4-35b-a3b":                  "qwen4-35b-a3b",
 	}
 	for in, want := range cases {
 		if got := Canonical(in); got != want {
 			t.Errorf("Canonical(%q)=%q want %q", in, got, want)
+		}
+	}
+}
+
+func TestProbableDuplicateOf(t *testing.T) {
+	cases := []struct {
+		child, parent string
+		want          bool
+	}{
+		// The ornith spelling missing its architecture segment (#24041).
+		{"ornith-1.5-35b-gguf-q6-k", "ornith-1.5-35b-a3b-gguf-q6-k", true},
+		{"ornith-1.5-35b", "ornith-1.5-35b-a3b", true},
+		// Same canonical id, reversed roles, other families and short ids
+		// are not duplicates.
+		{"ornith-1.5-35b-a3b", "ornith-1.5-35b-a3b-gguf", false},
+		{"ornith-1.5-35b-a3b", "ornith-1.5-35b", false},
+		// Only a parameter-count segment may be the one dropped: a missing
+		// "-pro" or "-max" is a different model, ranked on its own.
+		{"gpt-6.2-sol", "gpt-6.2-sol-pro", false},
+		{"gpt-5.1-codex", "gpt-5.1-codex-max", false},
+		{"qwen4-coder-30b", "qwen4-coder-30b-a3b-instruct", false},
+		{"qwen4-coder-instruct", "qwen4-coder-1.5b-instruct", true},
+		{"gpt-6.2-sol", "gpt-6.3-sol", false},
+		{"claude-opus-5.5", "claude-sonnet-5.5", false},
+		{"", "ornith-1.5-35b-a3b", false},
+	}
+	for _, c := range cases {
+		if got := ProbableDuplicateOf(c.child, c.parent); got != c.want {
+			t.Errorf("ProbableDuplicateOf(%q, %q)=%v want %v", c.child, c.parent, got, c.want)
 		}
 	}
 }
@@ -133,7 +176,8 @@ func TestResolveFoldsRuntimeSpellings(t *testing.T) {
 		{"aws/claude-haiku-4-5", "aws", Resolved{Canonical: "claude-haiku-4.5", Vendor: "anthropic"}},
 		{"github-copilot/gemini-3.8-flash", "github-copilot", Resolved{Canonical: "gemini-3.8-flash", Vendor: "google"}},
 		{"rits/zai-org/glm-5-3", "rits", Resolved{Canonical: "glm-5.3", Vendor: "z-ai"}},
-		{"lemonade/ornith-1.5-35b-a3b-gguf-q6_k", "lemonade", Resolved{Canonical: "ornith-1.5-35b-a3b-gguf-q6-k", Vendor: "lemonade"}},
+		// The quantization suffix is a deployment spelling, folded away (#24041).
+		{"lemonade/ornith-1.5-35b-a3b-gguf-q6_k", "lemonade", Resolved{Canonical: "ornith-1.5-35b-a3b", Vendor: "lemonade"}},
 		{"pi-claude-code-provider/sonnet", "pi-claude-code-provider", Resolved{Canonical: "claude-sonnet", Vendor: "anthropic"}},
 		{"GPT-5.6 Terra", "openai", Resolved{Canonical: "gpt-5.6-terra", Vendor: "openai"}},
 		{"claude-sonnet-4-5-20250929", "", Resolved{Canonical: "claude-sonnet-4.5", Vendor: "anthropic"}},

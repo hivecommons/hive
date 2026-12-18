@@ -283,41 +283,46 @@ func TestRequeueFailedDispatchBacksOff(t *testing.T) {
 	c := newClock()
 	s := newSched(c)
 	s.Enqueue("ida", red(1, time.Hour, c))
-	d := s.Dispatch("ida", Capacity{Max: 1})
+	d := s.Dispatch("", Capacity{Max: 1})
 	if d == nil || d.Mode != ModePreempt {
 		t.Fatalf("dispatch = %+v", d)
 	}
-	if s.Requeue("ida", "nope", time.Minute) != nil || s.Requeue("zed", d.ID, time.Minute) != nil {
-		t.Fatal("unknown dispatch requeued")
+	// Unknown dispatch ID returns nil.
+	if s.Requeue("", "nope", time.Minute) != nil {
+		t.Fatal("unknown dispatch ID requeued non-nil")
 	}
-	got := s.Requeue("ida", d.ID, time.Minute)
+	// Known dispatch ID returns items (user parameter is ignored in global queue).
+	got := s.Requeue("", d.ID, time.Minute)
+	if got == nil {
+		t.Fatal("known dispatch requeued nil")
+	}
 	if len(got) != 1 || got[0].Attempts != 1 || !got[0].NotBefore.Equal(c.at.Add(time.Minute)) {
 		t.Fatalf("requeued = %+v", got)
 	}
-	if st := s.Status("ida", Capacity{Max: 1}); st.Queued != 1 || st.InFlight != 0 || st.FocusUntil != nil {
+	if st := s.Status("", Capacity{Max: 1}); st.Queued != 1 || st.InFlight != 0 || st.FocusUntil != nil {
 		t.Fatalf("status after requeue = %+v", st)
 	}
-	if s.Dispatch("ida", Capacity{Max: 1}) != nil {
+	if s.Dispatch("", Capacity{Max: 1}) != nil {
 		t.Fatal("interrupt re-dispatched inside the backoff")
 	}
-	if !s.BackingOff("ida") || s.BackingOff("zed") {
-		t.Fatal("BackingOff must report the queue head's backoff, and only for its owner")
+	if !s.BackingOff("") {
+		t.Fatal("BackingOff must report the queue head's backoff")
 	}
 	// A refreshed nudge keeps the attempt count and the backoff.
 	s.Enqueue("ida", red(1, time.Hour, c))
-	if q := s.Queued("ida"); len(q) != 1 || q[0].Attempts != 1 || q[0].NotBefore.IsZero() {
+	if q := s.Queued(""); len(q) != 1 || q[0].Attempts != 1 || q[0].NotBefore.IsZero() {
 		t.Fatalf("refresh lost the retry state: %+v", q)
 	}
 	c.advance(time.Minute)
-	if s.BackingOff("ida") {
+	if s.BackingOff("") {
 		t.Fatal("BackingOff still true once the backoff ended")
 	}
-	d2 := s.Dispatch("ida", Capacity{Max: 1})
+	d2 := s.Dispatch("", Capacity{Max: 1})
 	if d2 == nil || d2.ID == d.ID || d2.Items[0].Attempts != 1 {
 		t.Fatalf("retry after backoff = %+v", d2)
 	}
-	s.Requeue("ida", d2.ID, time.Hour)
-	if b := s.DispatchAtBoundary("ida", Capacity{Max: 1}); b == nil || b.Items[0].Attempts != 2 {
+	s.Requeue("", d2.ID, time.Hour)
+	if b := s.DispatchAtBoundary("", Capacity{Max: 1}); b == nil || b.Items[0].Attempts != 2 {
 		t.Fatalf("boundary should serve a backing-off fix: %+v", b)
 	}
 }
@@ -330,27 +335,32 @@ func TestReturnKeepsAttempts(t *testing.T) {
 	c := newClock()
 	s := newSched(c)
 	s.Enqueue("ida", red(1, time.Hour, c))
-	d := s.Dispatch("ida", Capacity{Max: 1})
+	d := s.Dispatch("", Capacity{Max: 1})
 	if d == nil {
 		t.Fatal("no dispatch")
 	}
-	if s.Return("ida", "nope", time.Minute) != nil || s.Return("zed", d.ID, time.Minute) != nil {
-		t.Fatal("unknown dispatch returned")
+	// Unknown dispatch ID returns nil.
+	if s.Return("", "nope", time.Minute) != nil {
+		t.Fatal("unknown dispatch ID returned non-nil")
 	}
-	got := s.Return("ida", d.ID, time.Minute)
+	// Known dispatch ID returns items (user parameter is ignored in global queue).
+	got := s.Return("", d.ID, time.Minute)
+	if got == nil {
+		t.Fatal("known dispatch returned nil")
+	}
 	if len(got) != 1 || got[0].Attempts != 0 || !got[0].NotBefore.Equal(c.at.Add(time.Minute)) {
 		t.Fatalf("returned = %+v, want Attempts 0 and the backoff", got)
 	}
-	if st := s.Status("ida", Capacity{Max: 1}); st.Queued != 1 || st.InFlight != 0 {
+	if st := s.Status("", Capacity{Max: 1}); st.Queued != 1 || st.InFlight != 0 {
 		t.Fatalf("status after return = %+v", st)
 	}
 	// A real failure after the refusal is still counted from zero.
 	c.advance(time.Minute)
-	d2 := s.Dispatch("ida", Capacity{Max: 1})
+	d2 := s.Dispatch("", Capacity{Max: 1})
 	if d2 == nil {
 		t.Fatal("no retry after the backoff")
 	}
-	if got := s.Requeue("ida", d2.ID, time.Minute); len(got) != 1 || got[0].Attempts != 1 {
+	if got := s.Requeue("", d2.ID, time.Minute); len(got) != 1 || got[0].Attempts != 1 {
 		t.Fatalf("requeue after a return = %+v, want Attempts 1", got)
 	}
 }
@@ -364,21 +374,21 @@ func TestCompleteDispatchAndPartialRemove(t *testing.T) {
 		it.Cause = cause
 		s.Enqueue("hal", it)
 	}
-	d := s.DispatchAtBoundary("hal", Capacity{})
+	d := s.DispatchAtBoundary("", Capacity{})
 	if len(d.Items) != 2 {
 		t.Fatalf("items=%d", len(d.Items))
 	}
 	// One PR of the group goes green: the group stays in flight.
-	if s.Remove("hal", "acme/widget", 1) {
+	if s.Remove("", "acme/widget", 1) {
 		t.Fatal("partial remove freed the slot")
 	}
-	if !s.CompleteDispatch("hal", d.ID) {
+	if !s.CompleteDispatch("", d.ID) {
 		t.Fatal("complete by id failed")
 	}
-	if s.CompleteDispatch("hal", d.ID) || s.CompleteDispatch("zed", d.ID) {
+	if s.CompleteDispatch("", d.ID) {
 		t.Fatal("double complete by id")
 	}
-	if len(s.InFlight("hal")) != 0 || s.InFlight("zed") != nil || s.Queued("zed") != nil {
+	if len(s.InFlight("")) != 0 || s.Queued("") != nil {
 		t.Fatal("stale state")
 	}
 }
@@ -535,21 +545,26 @@ func TestReleaseReturnsDispatchWithoutAttempt(t *testing.T) {
 	c := newClock()
 	s := newSched(c)
 	s.Enqueue("ida", red(1, time.Hour, c))
-	d := s.Dispatch("ida", Capacity{Max: 1})
+	d := s.Dispatch("", Capacity{Max: 1})
 	if d == nil {
 		t.Fatal("dispatch expected")
 	}
-	if s.Release("ida", "nope") != nil || s.Release("zed", d.ID) != nil {
-		t.Fatal("unknown dispatch released")
+	// Unknown dispatch ID returns nil.
+	if s.Release("", "nope") != nil {
+		t.Fatal("unknown dispatch ID released non-nil")
 	}
-	got := s.Release("ida", d.ID)
+	// Known dispatch ID returns items (user parameter is ignored in global queue).
+	got := s.Release("", d.ID)
+	if got == nil {
+		t.Fatal("known dispatch released nil")
+	}
 	if len(got) != 1 || got[0].Attempts != 0 || !got[0].NotBefore.IsZero() {
 		t.Fatalf("released = %+v", got)
 	}
-	if st := s.Status("ida", Capacity{Max: 1}); st.Queued != 1 || st.InFlight != 0 || st.FocusUntil != nil {
+	if st := s.Status("", Capacity{Max: 1}); st.Queued != 1 || st.InFlight != 0 || st.FocusUntil != nil {
 		t.Fatalf("status after release = %+v", st)
 	}
-	if s.Dispatch("ida", Capacity{Max: 1}) == nil {
+	if s.Dispatch("", Capacity{Max: 1}) == nil {
 		t.Fatal("released item must be dispatchable at once")
 	}
 }
@@ -595,9 +610,350 @@ func TestDispatchIDsSurviveSchedulerRecreation(t *testing.T) {
 	pinned := New(Options{Now: c.now, Epoch: " e1 "})
 	pinned.Enqueue("dana", red(1, time.Hour, c))
 	pinned.Enqueue("dana", red(2, time.Minute, c))
-	a := pinned.Dispatch("dana", Capacity{Parallel: true, Max: 3})
-	b := pinned.Dispatch("dana", Capacity{Parallel: true, Max: 3})
-	if a == nil || b == nil || a.ID != "fix-dana-e1-1" || b.ID != "fix-dana-e1-2" {
+	a := pinned.Dispatch("", Capacity{Parallel: true, Max: 3})
+	b := pinned.Dispatch("", Capacity{Parallel: true, Max: 3})
+	if a == nil || b == nil || a.ID != "fix-e1-1" || b.ID != "fix-e1-2" {
 		t.Fatalf("pinned-epoch IDs = %+v / %+v", a, b)
+	}
+}
+
+// Global queue: items from different users are in one queue.
+func TestGlobalQueue(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	// Enqueue from different "users" - they all go to the same queue.
+	s.Enqueue("alice", red(1, 3*time.Hour, c))
+	s.Enqueue("bob", red(2, 2*time.Hour, c))
+	s.Enqueue("carol", red(3, time.Hour, c))
+
+	// Dispatch serves oldest first regardless of user. Use DispatchAtBoundary
+	// which uses BoundarySlots (3 for Max=3).
+	d := s.DispatchAtBoundary("any", Capacity{Parallel: true, Max: 3})
+	if d == nil || d.Items[0].Number != 1 {
+		t.Fatalf("first dispatch=%+v", d)
+	}
+	d = s.DispatchAtBoundary("any", Capacity{Parallel: true, Max: 3})
+	if d == nil || d.Items[0].Number != 2 {
+		t.Fatalf("second dispatch=%+v", d)
+	}
+	d = s.DispatchAtBoundary("any", Capacity{Parallel: true, Max: 3})
+	if d == nil || d.Items[0].Number != 3 {
+		t.Fatalf("third dispatch=%+v", d)
+	}
+	if s.DispatchAtBoundary("any", Capacity{Parallel: true, Max: 3}) != nil {
+		t.Fatal("queue should be empty")
+	}
+}
+
+// Lease is set on dispatch and includes owner, relay ID, and expiry.
+func TestLeaseSetOnDispatch(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	s.Enqueue("alice", red(1, time.Hour, c))
+	d := s.Dispatch("any", Capacity{Max: 1})
+	if d == nil {
+		t.Fatal("no dispatch")
+	}
+	// Set the lease as the hub would do.
+	ok := s.SetLease("", d.ID, "alice", "relay-1", DefaultLeaseTTL)
+	if !ok {
+		t.Fatal("SetLease failed")
+	}
+	inFlight := s.InFlight("")
+	if len(inFlight) != 1 || inFlight[0].Lease == nil {
+		t.Fatalf("lease not set: %+v", inFlight)
+	}
+	lease := inFlight[0].Lease
+	if lease.Owner != "alice" || lease.RelayID != "relay-1" {
+		t.Fatalf("lease owner/relay mismatch: %+v", lease)
+	}
+	if lease.ExpiresAt.IsZero() || lease.ExpiresAt.Before(c.at) {
+		t.Fatalf("lease expiry not set: %+v", lease)
+	}
+	if lease.Reason != "" || !lease.ReleasedAt.IsZero() {
+		t.Fatalf("lease should be active: %+v", lease)
+	}
+}
+
+// Lease TTL is clamped to [LeaseTTLMin, LeaseTTLMax].
+func TestLeaseTTLClamped(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	s.Enqueue("bob", red(1, time.Hour, c))
+	d := s.Dispatch("any", Capacity{Max: 1})
+	if d == nil {
+		t.Fatal("no dispatch")
+	}
+	// Too short TTL should be clamped to LeaseTTLMin.
+	s.SetLease("", d.ID, "bob", "relay-1", time.Second)
+	lease := s.InFlight("")[0].Lease
+	expectedMin := c.at.Add(LeaseTTLMin)
+	if !lease.ExpiresAt.Equal(expectedMin) {
+		t.Fatalf("too-short TTL not clamped: got %v, want %v", lease.ExpiresAt, expectedMin)
+	}
+
+	// Too long TTL should be clamped to LeaseTTLMax.
+	s.SetLease("", d.ID, "bob", "relay-1", 2*time.Hour)
+	lease = s.InFlight("")[0].Lease
+	expectedMax := c.at.Add(LeaseTTLMax)
+	if !lease.ExpiresAt.Equal(expectedMax) {
+		t.Fatalf("too-long TTL not clamped: got %v, want %v", lease.ExpiresAt, expectedMax)
+	}
+}
+
+// Lease can be renewed by the owner while active.
+func TestLeaseRenew(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	s.Enqueue("carol", red(1, time.Hour, c))
+	d := s.Dispatch("any", Capacity{Max: 1})
+	s.SetLease("", d.ID, "carol", "relay-1", DefaultLeaseTTL)
+	originalExpiry := s.InFlight("")[0].Lease.ExpiresAt
+
+	c.advance(5 * time.Minute)
+	ok := s.RenewLease("", d.ID, DefaultLeaseTTL)
+	if !ok {
+		t.Fatal("RenewLease failed")
+	}
+	renewedExpiry := s.InFlight("")[0].Lease.ExpiresAt
+	expected := c.at.Add(DefaultLeaseTTL)
+	if !renewedExpiry.Equal(expected) {
+		t.Fatalf("lease not renewed: got %v, want %v", renewedExpiry, expected)
+	}
+	if renewedExpiry.Before(originalExpiry) {
+		t.Fatal("renewed expiry should be after original")
+	}
+}
+
+// RenewLease fails for expired or released lease.
+func TestLeaseRenewFailsForExpired(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	s.Enqueue("dave", red(1, time.Hour, c))
+	d := s.Dispatch("any", Capacity{Max: 1})
+	s.SetLease("", d.ID, "dave", "relay-1", DefaultLeaseTTL)
+
+	// Advance past lease expiry.
+	c.advance(DefaultLeaseTTL + time.Minute)
+	ok := s.RenewLease("", d.ID, DefaultLeaseTTL)
+	if ok {
+		t.Fatal("RenewLease should fail for expired lease")
+	}
+
+	// Release the lease and try to renew.
+	s.ReleaseLease("", d.ID, "test", "tester")
+	ok = s.RenewLease("", d.ID, DefaultLeaseTTL)
+	if ok {
+		t.Fatal("RenewLease should fail for released lease")
+	}
+}
+
+// ExpiredLeases returns expired leases.
+func TestExpiredLeases(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	s.Enqueue("eve", red(1, time.Hour, c))
+	s.Enqueue("eve", red(2, time.Hour, c))
+	d1 := s.DispatchAtBoundary("any", Capacity{Parallel: true, Max: 3})
+	d2 := s.DispatchAtBoundary("any", Capacity{Parallel: true, Max: 3})
+	if d1 == nil || d2 == nil {
+		t.Fatal("dispatches should not be nil")
+	}
+	s.SetLease("", d1.ID, "eve", "relay-1", DefaultLeaseTTL)
+	s.SetLease("", d2.ID, "eve", "relay-2", DefaultLeaseTTL)
+
+	// No expired leases yet.
+	expired := s.ExpiredLeases("")
+	if len(expired) != 0 {
+		t.Fatalf("no leases should be expired yet: %v", expired)
+	}
+
+	// Advance past lease expiry.
+	c.advance(DefaultLeaseTTL + time.Minute)
+
+	expired = s.ExpiredLeases("")
+	if len(expired) != 2 {
+		t.Fatalf("both leases should be expired: got %d", len(expired))
+	}
+	for _, d := range expired {
+		if d.Lease == nil || !d.Lease.IsExpired(c.at) {
+			t.Fatalf("dispatch should have expired lease: %+v", d)
+		}
+	}
+}
+
+// ReleaseExpiredLeases releases expired leases and requeues items.
+func TestReleaseExpiredLeases(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	s.Enqueue("fay", red(1, time.Hour, c))
+	s.Enqueue("fay", red(2, time.Hour, c))
+	d1 := s.DispatchAtBoundary("any", Capacity{Parallel: true, Max: 3})
+	d2 := s.DispatchAtBoundary("any", Capacity{Parallel: true, Max: 3})
+	if d1 == nil || d2 == nil {
+		t.Fatal("dispatches should not be nil")
+	}
+	s.SetLease("", d1.ID, "fay", "relay-1", DefaultLeaseTTL)
+	s.SetLease("", d2.ID, "fay", "relay-2", DefaultLeaseTTL)
+
+	// Advance past lease expiry.
+	c.advance(DefaultLeaseTTL + time.Minute)
+
+	released := s.ReleaseExpiredLeases("")
+	if len(released) != 2 {
+		t.Fatalf("both leases should be released: got %d", len(released))
+	}
+	for _, lease := range released {
+		if lease.Reason != "lease-expired" || lease.ReleasedBy != "scheduler" {
+			t.Fatalf("release reason/by not set: %+v", lease)
+		}
+	}
+	// Items should be requeued with incremented attempts and backoff.
+	queued := s.Queued("")
+	if len(queued) != 2 {
+		t.Fatalf("items should be requeued: got %d", len(queued))
+	}
+	for _, it := range queued {
+		if it.Attempts != 1 {
+			t.Fatalf("attempts should be incremented: got %d", it.Attempts)
+		}
+		if it.NotBefore.Before(c.at) {
+			t.Fatalf("NotBefore should be set to now+backoff: %v", it.NotBefore)
+		}
+	}
+	// In-flight should be empty.
+	if len(s.InFlight("")) != 0 {
+		t.Fatal("in-flight should be empty after release")
+	}
+}
+
+// Completed fix does not have its lease stolen.
+func TestCompletedFixLeaseNotStolen(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	s.Enqueue("heidi", red(1, time.Hour, c))
+	d := s.Dispatch("any", Capacity{Max: 1})
+	s.SetLease("", d.ID, "heidi", "relay-1", DefaultLeaseTTL)
+
+	// Complete the fix.
+	s.Complete("", "acme/widget", 1)
+
+	// Advance past what would have been the lease expiry.
+	c.advance(DefaultLeaseTTL + time.Minute)
+
+	// ExpiredLeases should not return the completed dispatch.
+	expired := s.ExpiredLeases("")
+	if len(expired) != 0 {
+		t.Fatalf("completed dispatch should not appear in expired leases: %v", expired)
+	}
+	// ReleaseExpiredLeases should not release it.
+	released := s.ReleaseExpiredLeases("")
+	if len(released) != 0 {
+		t.Fatalf("completed dispatch should not be released: %v", released)
+	}
+}
+
+// Declined fix (Drop) releases lease but does not requeue items (out of scope).
+func TestDeclinedFixLeaseReleased(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	s.Enqueue("ivan", red(1, time.Hour, c))
+	d := s.DispatchAtBoundary("any", Capacity{Parallel: true, Max: 3})
+	if d == nil {
+		t.Fatal("no dispatch")
+	}
+	s.SetLease("", d.ID, "ivan", "relay-1", DefaultLeaseTTL)
+
+	// Drop the fix (decline) - items are NOT requeued for Drop.
+	dropped := s.Drop("", d.ID)
+	if len(dropped) != 1 {
+		t.Fatalf("drop should return the items: %v", dropped)
+	}
+
+	// The lease should be released.
+	inFlight := s.InFlight("")
+	if len(inFlight) != 0 {
+		t.Fatal("in-flight should be empty after drop")
+	}
+	// Items should NOT be requeued for Drop (out of scope).
+	queued := s.Queued("")
+	if len(queued) != 0 {
+		t.Fatalf("items should NOT be requeued for Drop: %v", queued)
+	}
+}
+
+// hivecommons/hive#24841: a dispatch held by one contributor does not count against
+// another contributor's slots.
+func TestBoundarySlotsAreCountedPerContributor(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	s.Enqueue("", red(1, time.Hour, c))
+	s.Enqueue("", red(2, time.Hour, c))
+	a, b := Capacity{Max: 1, Holder: "alice"}, Capacity{Max: 1, Holder: "bob"}
+	if d := s.DispatchAtBoundary("", a); d == nil || d.Items[0].Number != 1 {
+		t.Fatalf("contributor A dispatch = %+v", d)
+	}
+	if s.DispatchAtBoundary("", a) != nil {
+		t.Fatal("contributor A exceeded its own slot")
+	}
+	if d := s.DispatchAtBoundary("", b); d == nil || d.Items[0].Number != 2 {
+		t.Fatalf("contributor B should not be blocked by contributor A's fix: %+v", d)
+	}
+	if s.HeldBy("alice") != 1 || s.HeldBy("bob") != 1 {
+		t.Fatalf("held = %d/%d, want 1/1", s.HeldBy("alice"), s.HeldBy("bob"))
+	}
+}
+
+// hivecommons/hive#24852: RenewLease records progress on the dispatch even
+// when the lease can no longer be extended, and LeaseProgressSinceArm flips
+// only for progress reported after the last arm — the two facts the hub's
+// expiry sweep gates its re-arm on.
+func TestLeaseProgressSinceArm(t *testing.T) {
+	c := newClock()
+	s := newSched(c)
+	s.Enqueue("lena", red(1, time.Hour, c))
+	d := s.DispatchAtBoundary("any", Capacity{Parallel: true, Max: 3})
+	if d == nil {
+		t.Fatal("no dispatch")
+	}
+	s.SetLease("", d.ID, "lena", "relay-1", DefaultLeaseTTL)
+
+	// No progress since the arm.
+	if s.LeaseProgressSinceArm("", d.ID) {
+		t.Fatal("no task_progress since the arm must read as no progress")
+	}
+
+	// Progress inside the window renews the lease and reads as progress.
+	c.advance(5 * time.Minute)
+	if !s.RenewLease("", d.ID, DefaultLeaseTTL) {
+		t.Fatal("RenewLease failed on an active lease")
+	}
+	if !s.LeaseProgressSinceArm("", d.ID) {
+		t.Fatal("task_progress since the arm must read as progress")
+	}
+
+	// A re-arm resets the baseline: progress from before it no longer
+	// counts, so a relay that goes quiet is not re-armed forever.
+	c.advance(DefaultLeaseTTL + time.Minute) // past the renewed expiry
+	if !s.SetLease("", d.ID, "lena", "relay-1", DefaultLeaseTTL) {
+		t.Fatal("re-arm failed")
+	}
+	if s.LeaseProgressSinceArm("", d.ID) {
+		t.Fatal("progress older than the re-arm must not count")
+	}
+
+	// Progress that raced the expiry cannot extend the lease but is still
+	// recorded, so the sweep re-arms a relay that is demonstrably alive.
+	c.advance(DefaultLeaseTTL + time.Minute)
+	if s.RenewLease("", d.ID, DefaultLeaseTTL) {
+		t.Fatal("RenewLease should fail on an expired lease")
+	}
+	if !s.LeaseProgressSinceArm("", d.ID) {
+		t.Fatal("progress reported after the expiry must still be recorded")
+	}
+
+	// An unknown dispatch reads as no progress.
+	if s.LeaseProgressSinceArm("", "fix-none") {
+		t.Fatal("unknown dispatch must read as no progress")
 	}
 }

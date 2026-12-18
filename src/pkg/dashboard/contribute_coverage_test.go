@@ -177,6 +177,38 @@ func TestRoleCoverage_QuotaHeldRelayDoesNotCover(t *testing.T) {
 	}
 }
 
+// An expired login holds `ready` the same way (hivecommons/hive#24538): the
+// hub stops counting the relay as cover until it reports the hold released.
+func TestRoleCoverage_LoginHeldRelayDoesNotCover(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	now := time.Now()
+	relay := coverageConn("Danathar", "scanner", now)
+	hub.mu.Lock()
+	hub.connections["relay"] = relay
+	hub.mu.Unlock()
+	session := &wsSession{h: hub, contributor: relay}
+
+	want := map[string]governor.ContributorCoverage{"scanner": {Contributors: []string{"Danathar"}}}
+	session.handleLoginHold(WSMessage{Type: "login_hold", State: "held", Login: "ai_tool"})
+	if got := hub.RoleCoverage(now); got != nil {
+		t.Fatalf("login-held relay counted as cover: RoleCoverage = %+v, want nil", got)
+	}
+	if relay.loginHeldLogin != "ai_tool" {
+		t.Fatalf("loginHeldLogin = %q, want ai_tool", relay.loginHeldLogin)
+	}
+
+	session.handleLoginHold(WSMessage{Type: "login_hold", State: "released"})
+	if got := hub.RoleCoverage(now); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the hold was released: RoleCoverage = %+v, want %+v", got, want)
+	}
+}
+
+func TestServerCapabilities_AdvertisesLoginHold(t *testing.T) {
+	if !testContainsString(serverCapabilities(), capLoginHoldV1) {
+		t.Fatalf("serverCapabilities() = %v, missing %q", serverCapabilities(), capLoginHoldV1)
+	}
+}
+
 // The relay sends quota_hold only to a hub that advertises the token, so the
 // hub must advertise it or the fix never reaches the wire.
 func TestServerCapabilities_AdvertisesQuotaHold(t *testing.T) {
@@ -475,6 +507,16 @@ func idleSince(relay *ContributorConnection) time.Time {
 
 var scannerAlice = map[string]governor.ContributorCoverage{"scanner": {Contributors: []string{"alice"}}}
 
+func oneScannerActionableIssue(s *Server) {
+	setStatusIssues(s, map[string]any{
+		"number": float64(101),
+		"title":  "Actionable issue",
+		"url":    "https://github.com/myorg/repo1/issues/101",
+		"author": "someone-else",
+		"lane":   "scanner",
+	})
+}
+
 // One empty answer is what a relay gets between two tasks when the queue is
 // momentarily dry. It must not drop the relay's cover.
 func TestRoleCoverage_OneNoMatchingWorkAnswerStillCovers(t *testing.T) {
@@ -520,7 +562,7 @@ func TestRoleCoverage_NoMatchingWorkForWindowDoesNotCover(t *testing.T) {
 	}
 
 	// Work arrives: the next ready is handed a task.
-	oneActionableIssue(s)
+	oneScannerActionableIssue(s)
 	if f := sendReady(t, sess, read); f["type"] != "task_assign" {
 		t.Fatalf("setup: expected task_assign once work exists, got %v", f)
 	}
@@ -547,7 +589,7 @@ func TestRoleCoverage_RepoUnmintableBehavesLikeNoMatchingWork(t *testing.T) {
 	sendReady(t, sess, read) // queue_empty: the queue is empty
 	since := idleSince(relay)
 
-	oneActionableIssue(s)
+	oneScannerActionableIssue(s)
 	hub.markRepoUnmintable("myorg/repo1", time.Now())
 	for i := 0; i < 2; i++ {
 		if f := sendReady(t, sess, read); f["type"] != "task_unavailable" || f["reason"] != taskUnavailableRepoUnmintable {
@@ -603,7 +645,7 @@ func TestRoleCoverage_FixTaskDispatchEndsNoWorkRun(t *testing.T) {
 	relay.mu.Lock()
 	relay.ws = nil // sendFixTask pushes only to a live socket; the frame is not under test
 	relay.mu.Unlock()
-	hub.sendFixTask(relay, "alice", &fixqueue.Dispatch{ID: "fix-1", Mode: fixqueue.ModeBoundary, Items: []fixqueue.Item{
+	hub.sendFixTask(relay, &fixqueue.Dispatch{ID: "fix-1", Mode: fixqueue.ModeBoundary, Items: []fixqueue.Item{
 		{Repo: "myorg/repo1", Number: 7, URL: "https://github.com/myorg/repo1/pull/7", Title: "red PR"},
 	}}, true)
 	if got := coverageAt(hub, relay, later); !reflect.DeepEqual(got, scannerAlice) {

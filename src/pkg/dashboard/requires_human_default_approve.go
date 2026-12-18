@@ -51,7 +51,10 @@ func requiresHumanCandidates(items []StageTrackerItem, qualify func(string) stri
 		if stagelabels.ReasonClass(strings.ToLower(strings.TrimSpace(base))) != stageengine.StageReasonVerdictRequiresHuman {
 			continue
 		}
-		if it.Hold != nil || it.OnHold || it.ciRed || it.ciChecking {
+		// The hold pill itself, not only OnHold: a held row the ownership
+		// decision puts on the operator (a level-gate, outreach or policy
+		// hold) is NeedsHuman with OnHold false, and must never be picked.
+		if it.Hold != nil || it.OnHold || stageTrackerOnHold(it) || it.ciRed || it.ciChecking {
 			continue
 		}
 		repo := it.Repo
@@ -63,7 +66,7 @@ func requiresHumanCandidates(items []StageTrackerItem, qualify func(string) stri
 		}
 		c := requiresHumanCandidate{
 			Repo: repo, Number: it.Number, Head: it.Head, Reason: it.Reason, Caption: it.Caption,
-			Labels: it.Labels, SentinelAlert: it.SentinelAlert && !it.SentinelNotice,
+			Labels: it.Labels, SentinelAlert: stageTrackerSentinelHeld(it),
 		}
 		if it.StageSince != nil {
 			c.StageSince = *it.StageSince

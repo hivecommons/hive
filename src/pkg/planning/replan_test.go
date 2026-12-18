@@ -2,6 +2,7 @@ package planning
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -255,7 +256,7 @@ func TestReplanLane_SuppressesInactiveIssueSourceAndClearsAlert(t *testing.T) {
 	s := &fakeSink{}
 	lane := NewReplanLane(map[string]*beads.Store{"m": store}, &fakeKicker{}, &fakeRecorder{}, s,
 		ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}}, nil)
-	lane.SetActiveIssueRefs(map[string]struct{}{"gh-acme/widgets#8": {}}, map[string]struct{}{"acme/widgets": {}})
+	lane.SetActiveIssueRefs(map[string]struct{}{"gh-acme/widgets#8": {}}, map[string]struct{}{"acme/widgets": {}}, "acme")
 
 	time.Sleep(2 * time.Millisecond)
 	if n := lane.Run(context.Background()); n != 0 {
@@ -280,12 +281,77 @@ func TestReplanLane_FailsOpenWhenSourceRepoNotCovered(t *testing.T) {
 	s := &fakeSink{}
 	lane := NewReplanLane(map[string]*beads.Store{"m": store}, &fakeKicker{}, &fakeRecorder{}, s,
 		ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}}, nil)
-	lane.SetActiveIssueRefs(map[string]struct{}{}, map[string]struct{}{"other/repo": {}})
+	lane.SetActiveIssueRefs(map[string]struct{}{}, map[string]struct{}{"other/repo": {}}, "acme")
 
 	time.Sleep(2 * time.Millisecond)
 	lane.Run(context.Background())
 	if len(s.alerts) != 1 {
 		t.Fatalf("repo with incomplete issue coverage should fail open and keep alert, got %+v", s.alerts)
+	}
+}
+
+// A hive that configures bare repo names enumerates "hive" while a plan made
+// from the dashboard carries "gh-hivecommons/hive#N" (or the reverse). The
+// lane must match the two spellings, or a closed source issue's stall alert
+// is reasserted forever (#24629).
+func TestReplanLane_SourceIssueMatchesAcrossRepoSpellings(t *testing.T) {
+	cases := []struct {
+		name       string
+		planRef    string
+		refs       map[string]struct{}
+		covered    map[string]struct{}
+		wantAlerts int
+	}{
+		{
+			name:       "qualified plan ref, bare enumeration, issue closed",
+			planRef:    "gh-hivecommons/hive#24287",
+			refs:       map[string]struct{}{"gh-hive#24288": {}},
+			covered:    map[string]struct{}{"hive": {}},
+			wantAlerts: 0,
+		},
+		{
+			name:       "bare plan ref, qualified enumeration, issue closed",
+			planRef:    "gh-hive#24287",
+			refs:       map[string]struct{}{"gh-hivecommons/hive#24288": {}},
+			covered:    map[string]struct{}{"hivecommons/hive": {}},
+			wantAlerts: 0,
+		},
+		{
+			name:       "qualified plan ref, bare enumeration, issue still open",
+			planRef:    "gh-HiveCommons/Hive#24287",
+			refs:       map[string]struct{}{"gh-hive#24287": {}},
+			covered:    map[string]struct{}{"hive": {}},
+			wantAlerts: 1,
+		},
+		{
+			name:       "same bare name in another org is not covered",
+			planRef:    "gh-other/hive#24287",
+			refs:       map[string]struct{}{},
+			covered:    map[string]struct{}{"hive": {}},
+			wantAlerts: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newStore(t)
+			epicID := setupStalledPlan(t, store, "3")
+			if err := store.Update(epicID, func(b *beads.Bead) {
+				b.ExternalRef = tc.planRef
+			}); err != nil {
+				t.Fatal(err)
+			}
+			s := &fakeSink{}
+			lane := NewReplanLane(map[string]*beads.Store{"m": store}, &fakeKicker{}, &fakeRecorder{}, s,
+				ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}}, nil)
+			lane.SetActiveIssueRefs(tc.refs, tc.covered, "hivecommons")
+
+			// A nanosecond threshold makes the just-created child stalled
+			// without a sleep, as in TestReplanLane_ClosedIssueClearsAlert.
+			lane.Run(context.Background())
+			if len(s.alerts) != tc.wantAlerts {
+				t.Fatalf("alerts = %+v, want %d", s.alerts, tc.wantAlerts)
+			}
+		})
 	}
 }
 
@@ -374,5 +440,404 @@ func TestRoundDur(t *testing.T) {
 	}
 	if got := roundDur(45 * time.Second); got != 45*time.Second {
 		t.Errorf("sub-minute should round to seconds, got %v", got)
+	}
+}
+
+// stalledChild returns the epic's (single) child bead, so a test can move it.
+func stalledChild(t *testing.T, store *beads.Store, epicID string) *beads.Bead {
+	t.Helper()
+	for _, b := range store.List(beads.ListFilter{}) {
+		if b.Meta(MetaParentEpic) == epicID {
+			return b
+		}
+	}
+	t.Fatalf("no child for epic %s", epicID)
+	return nil
+}
+
+// TestReplanLane_SamePlanReplan_EscalatesImmediately is the core invariant: once
+// a replan has run and the plan is bit-for-bit the same, the lane escalates with
+// a concrete reason instead of spending the rest of the cap on identical kicks.
+func TestReplanLane_SamePlanReplan_EscalatesImmediately(t *testing.T) {
+	store := newStore(t)
+	epicID := setupStalledPlan(t, store, "0")
+	k, s := &fakeKicker{}, &fakeSink{}
+	lane := newTestLane(store, k, &fakeRecorder{}, s)
+	now := farFuture()
+
+	first := DetectStalledPlans(SnapshotFromStore(store), now, lane.stallCfg)
+	if len(first) != 1 || first[0].NoNewState {
+		t.Fatalf("first detection = %+v, want one stalled plan with no recorded fingerprint", first)
+	}
+	if !lane.handleStall(store, "main", first[0], now) {
+		t.Fatal("the first stalled cycle must replan")
+	}
+	if got := mustGet(t, store, epicID).Meta(MetaReplanFingerprint); got == "" {
+		t.Fatal("a replan must record the plan fingerprint")
+	}
+
+	// Same children, same states: the architect produced nothing new.
+	later := now.Add(time.Hour)
+	second := DetectStalledPlans(SnapshotFromStore(store), later, lane.stallCfg)
+	if len(second) != 1 {
+		t.Fatalf("expected 1 stalled plan, got %d", len(second))
+	}
+	if second[0].CapReached {
+		t.Fatal("this must escalate on no progress, not on the cap")
+	}
+	if !second[0].NoNewState {
+		t.Fatal("an unchanged plan must be detected as NoNewState")
+	}
+	if lane.handleStall(store, "main", second[0], later) {
+		t.Fatal("an identical plan must not be replanned again")
+	}
+
+	if len(k.kicks) != 1 {
+		t.Errorf("expected exactly 1 architect kick, got %d", len(k.kicks))
+	}
+	if got := mustGet(t, store, epicID).Meta(MetaReplanCount); got != "1" {
+		t.Errorf("replan_count = %q, want 1 (an escalation is not a replan)", got)
+	}
+	last := s.alerts[len(s.alerts)-1]
+	if last.sev != "error" {
+		t.Errorf("no-progress escalation severity = %q, want error", last.sev)
+	}
+	for _, want := range []string{"no new plan", "needs human review", "unchanged"} {
+		if !strings.Contains(last.msg, want) {
+			t.Errorf("escalation message %q missing %q", last.msg, want)
+		}
+	}
+}
+
+// TestReplanLane_ProgressingReplan_DoesNotEscalate is the other half: a replan
+// that did move child state must be allowed to replan again, under the cap.
+func TestReplanLane_ProgressingReplan_DoesNotEscalate(t *testing.T) {
+	store := newStore(t)
+	epicID := setupStalledPlan(t, store, "0")
+	k, s := &fakeKicker{}, &fakeSink{}
+	lane := newTestLane(store, k, &fakeRecorder{}, s)
+	now := farFuture()
+
+	first := DetectStalledPlans(SnapshotFromStore(store), now, lane.stallCfg)
+	if !lane.handleStall(store, "main", first[0], now) {
+		t.Fatal("the first stalled cycle must replan")
+	}
+
+	// A child moves: that is real progress, so this is a different plan.
+	child := stalledChild(t, store, epicID)
+	if err := store.Update(child.ID, func(b *beads.Bead) { b.Status = beads.StatusInProgress }); err != nil {
+		t.Fatal(err)
+	}
+
+	later := now.Add(time.Hour)
+	second := DetectStalledPlans(SnapshotFromStore(store), later, lane.stallCfg)
+	if len(second) != 1 {
+		t.Fatalf("expected 1 stalled plan, got %d", len(second))
+	}
+	if second[0].NoNewState {
+		t.Fatal("a child state change must not be treated as no progress")
+	}
+	if !lane.handleStall(store, "main", second[0], later) {
+		t.Fatal("a plan that changed should be replanned again")
+	}
+	if len(k.kicks) != 2 {
+		t.Errorf("expected 2 architect kicks, got %d", len(k.kicks))
+	}
+	if got := mustGet(t, store, epicID).Meta(MetaReplanCount); got != "2" {
+		t.Errorf("replan_count = %q, want 2", got)
+	}
+	if last := s.alerts[len(s.alerts)-1]; last.sev != "warning" {
+		t.Errorf("a progressing replan severity = %q, want warning", last.sev)
+	}
+}
+
+// TestReplanLane_EscalationNotifiesOncePerTransition keeps the new early
+// escalation from becoming a page every interval, and re-arms it after the plan
+// stops being stalled.
+func TestReplanLane_EscalationNotifiesOncePerTransition(t *testing.T) {
+	store := newStore(t)
+	epicID := setupStalledPlan(t, store, "3") // == the test lane's MaxReplans
+	s := &fakeSink{}
+	lane := newTestLane(store, &fakeKicker{}, &fakeRecorder{}, s)
+	now := farFuture()
+
+	sp := DetectStalledPlans(SnapshotFromStore(store), now, lane.stallCfg)[0]
+	lane.handleStall(store, "main", sp, now)
+	lane.handleStall(store, "main", sp, now.Add(30*time.Minute))
+	if len(s.alerts) != 2 {
+		t.Errorf("the dashboard alert should be reasserted every cycle, got %d", len(s.alerts))
+	}
+	if s.notifys != 1 {
+		t.Errorf("the operator must be paged once per transition, got %d", s.notifys)
+	}
+
+	// Run with a fresh child (inside the threshold) clears the alert, which must
+	// also forget the notification state so a later stall pages again.
+	if n := lane.Run(context.Background()); n != 0 {
+		t.Fatalf("a fresh plan should not replan, got %d", n)
+	}
+	if _, kept := lane.notified["plan-stall-"+epicID]; kept {
+		t.Error("notification state must be dropped once the plan stops being stalled")
+	}
+}
+
+// TestReplanLane_AlertStallDurationFrozen verifies that the alert message's
+// stall duration freezes at the first emission of an action, and does not grow
+// on subsequent re-assertions of the same action. This prevents the "15h6m"
+// age from growing hours after the plan actually stopped stalling.
+func TestReplanLane_AlertStallDurationFrozen(t *testing.T) {
+	store := newStore(t)
+	setupStalledPlan(t, store, "3") // at cap -> escalation
+	s := &fakeSink{}
+	lane := newTestLane(store, &fakeKicker{}, &fakeRecorder{}, s)
+
+	// First detection: plan stalled for 48h
+	now := farFuture()
+	sp := DetectStalledPlans(SnapshotFromStore(store), now, lane.stallCfg)[0]
+	lane.handleStall(store, "main", sp, now)
+
+	// Verify first alert message contains the initial stall duration
+	if len(s.alerts) != 1 {
+		t.Fatalf("expected 1 alert, got %d", len(s.alerts))
+	}
+	firstMsg := s.alerts[0].msg
+	if !strings.Contains(firstMsg, "stalled for 48h") {
+		t.Errorf("first alert should contain initial stall duration, got %q", firstMsg)
+	}
+
+	// Second detection: 30 min later, plan still stalled (now 48h30m)
+	// The alert should be reasserted but with the FROZEN duration (48h)
+	later := now.Add(30 * time.Minute)
+	sp2 := DetectStalledPlans(SnapshotFromStore(store), later, lane.stallCfg)[0]
+	lane.handleStall(store, "main", sp2, later)
+
+	if len(s.alerts) != 2 {
+		t.Fatalf("expected 2 alerts (reasserted), got %d", len(s.alerts))
+	}
+	secondMsg := s.alerts[1].msg
+	if !strings.Contains(secondMsg, "stalled for 48h") {
+		t.Errorf("second alert should contain FROZEN stall duration (48h), got %q", secondMsg)
+	}
+	if strings.Contains(secondMsg, "48h30m") {
+		t.Errorf("second alert must NOT contain the grown duration, got %q", secondMsg)
+	}
+}
+
+// TestReplanLane_ClosedIssueClearsAlert verifies that when a plan's source
+// issue closes, the plan-stall alert is cleared (via issueSourceInactive).
+func TestReplanLane_ClosedIssueClearsAlert(t *testing.T) {
+	store := newStore(t)
+	epicID := setupStalledPlan(t, store, "3") // at cap -> escalation
+	if err := store.Update(epicID, func(b *beads.Bead) {
+		b.ExternalRef = "gh-acme/widgets#123"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := &fakeSink{}
+	// Use nanosecond threshold so the just-created child is immediately stalled
+	lane := NewReplanLane(
+		map[string]*beads.Store{"main": store},
+		&fakeKicker{}, &fakeRecorder{}, s,
+		ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}},
+		nil,
+	)
+
+	// First run: issue is active (in refs), alert is raised
+	lane.SetActiveIssueRefs(map[string]struct{}{"gh-acme/widgets#123": {}}, map[string]struct{}{"acme/widgets": {}}, "acme")
+	if n := lane.Run(context.Background()); n != 0 {
+		t.Fatalf("expected 0 replans at cap, got %d", n)
+	}
+	if len(s.alerts) != 1 {
+		t.Fatalf("expected 1 alert with active issue, got %d", len(s.alerts))
+	}
+
+	// Second run: issue is NO LONGER in active refs (closed), alert must be cleared
+	s2 := &fakeSink{}
+	lane2 := NewReplanLane(
+		map[string]*beads.Store{"main": store},
+		&fakeKicker{}, &fakeRecorder{}, s2,
+		ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}},
+		nil,
+	)
+	lane2.SetActiveIssueRefs(map[string]struct{}{"gh-acme/widgets#124": {}}, map[string]struct{}{"acme/widgets": {}}, "acme")
+	if n := lane2.Run(context.Background()); n != 0 {
+		t.Fatalf("expected 0 replans for closed issue, got %d", n)
+	}
+	if len(s2.alerts) != 0 {
+		t.Errorf("closed issue should NOT reassert alert, got %d alerts: %+v", len(s2.alerts), s2.alerts)
+	}
+	if _, kept := s2.kept["plan-stall-"+epicID]; kept {
+		t.Errorf("closed issue alert must be cleared, not kept: %+v", s2.kept)
+	}
+}
+
+// TestReplanLane_UnstuckPlanClearsAlert verifies that when a plan's children
+// all complete (plan is no longer stalled), the alert is cleared.
+func TestReplanLane_UnstuckPlanClearsAlert(t *testing.T) {
+	store := newStore(t)
+	epicID := setupStalledPlan(t, store, "0")
+
+	s := &fakeSink{}
+	// Use nanosecond threshold so the just-created child is immediately stalled
+	lane := NewReplanLane(
+		map[string]*beads.Store{"main": store},
+		&fakeKicker{}, &fakeRecorder{}, s,
+		ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}},
+		nil,
+	)
+
+	// First: plan is stalled (child is open)
+	if n := lane.Run(context.Background()); n != 1 {
+		t.Fatalf("expected 1 replan for stalled plan, got %d", n)
+	}
+	if len(s.alerts) != 1 {
+		t.Fatalf("expected 1 alert for stalled plan, got %d", len(s.alerts))
+	}
+
+	// Now close the child so the plan has no active children
+	child := stalledChild(t, store, epicID)
+	if err := store.Update(child.ID, func(b *beads.Bead) { b.Status = beads.StatusDone }); err != nil {
+		t.Fatal(err)
+	}
+
+	// Second: child is now done, plan is no longer stalled
+	s2 := &fakeSink{}
+	lane2 := NewReplanLane(
+		map[string]*beads.Store{"main": store},
+		&fakeKicker{}, &fakeRecorder{}, s2,
+		ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}},
+		nil,
+	)
+	if n := lane2.Run(context.Background()); n != 0 {
+		t.Fatalf("expected 0 replans for unstuck plan, got %d", n)
+	}
+	if len(s2.alerts) != 0 {
+		t.Errorf("unstuck plan should NOT reassert alert, got %d alerts: %+v", len(s2.alerts), s2.alerts)
+	}
+	if _, kept := s2.kept["plan-stall-"+epicID]; kept {
+		t.Errorf("unstuck plan alert must be cleared, not kept: %+v", s2.kept)
+	}
+}
+
+// TestReplanLane_ReStallEmitsFreshAlert verifies that a plan which was
+// stalled, recovered, and then stalls again emits a fresh alert (not the
+// resurrected old one with frozen duration).
+func TestReplanLane_ReStallEmitsFreshAlert(t *testing.T) {
+	store := newStore(t)
+	epicID := setupStalledPlan(t, store, "0")
+	s := &fakeSink{}
+	// Use nanosecond threshold so the just-created child is immediately stalled
+	lane := NewReplanLane(
+		map[string]*beads.Store{"main": store},
+		&fakeKicker{}, &fakeRecorder{}, s,
+		ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}},
+		nil,
+	)
+
+	// First stall period
+	if n := lane.Run(context.Background()); n != 1 {
+		t.Fatalf("first stall: expected 1 replan, got %d", n)
+	}
+	if len(s.alerts) != 1 {
+		t.Fatalf("first stall: expected 1 alert, got %d", len(s.alerts))
+	}
+	firstMsg := s.alerts[0].msg
+	if !strings.Contains(firstMsg, "stalled for") {
+		t.Errorf("first alert should have initial duration, got %q", firstMsg)
+	}
+
+	// Plan recovers: child completes
+	child := stalledChild(t, store, epicID)
+	if err := store.Update(child.ID, func(b *beads.Bead) { b.Status = beads.StatusDone }); err != nil {
+		t.Fatal(err)
+	}
+
+	// Run while recovered - alert should clear
+	s2 := &fakeSink{}
+	lane2 := NewReplanLane(
+		map[string]*beads.Store{"main": store},
+		&fakeKicker{}, &fakeRecorder{}, s2,
+		ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}},
+		nil,
+	)
+	if n := lane2.Run(context.Background()); n != 0 {
+		t.Fatalf("recovered: expected 0 replans, got %d", n)
+	}
+	if len(s2.alerts) != 0 {
+		t.Errorf("recovered: expected 0 alerts, got %d", len(s2.alerts))
+	}
+
+	// Plan stalls again: re-open the child (simulate new work)
+	// We can't easily backdate UpdatedAt in the store, so we use a fresh store
+	// for the second stall period, but the key invariant is that the notification
+	// state was cleared and a fresh alert will be emitted.
+	// This is tested by verifying the notification state was dropped.
+	if _, kept := lane2.notified["plan-stall-"+epicID]; kept {
+		t.Error("notification state must be dropped once the plan stops being stalled")
+	}
+}
+
+// TestReplanLane_ReplanKickAlertStallDurationFrozen covers the under-cap
+// "re-kicked architect" message, whose duration is followed by "with N
+// unfinished task(s)" rather than " and"; it must freeze like the others.
+func TestReplanLane_ReplanKickAlertStallDurationFrozen(t *testing.T) {
+	store := newStore(t)
+	setupStalledPlan(t, store, "0") // under cap -> re-kick
+	s := &fakeSink{}
+	lane := newTestLane(store, &fakeKicker{}, &fakeRecorder{}, s)
+
+	now := farFuture()
+	sp := DetectStalledPlans(SnapshotFromStore(store), now, lane.stallCfg)[0]
+	lane.handleStall(store, "main", sp, now)
+	if len(s.alerts) != 1 || !strings.Contains(s.alerts[0].msg, "re-kicked architect") {
+		t.Fatalf("expected one re-kick alert, got %+v", s.alerts)
+	}
+	if !strings.Contains(s.alerts[0].msg, "stalled for 48h") {
+		t.Fatalf("first alert should carry initial duration, got %q", s.alerts[0].msg)
+	}
+
+	// Re-assert the same action later with a grown duration.
+	sp2 := sp
+	sp2.StalledFor = sp.StalledFor + 30*time.Minute
+	lane.emit("plan-stall-"+sp.EpicID, "warning", replanActionReplan,
+		fmt.Sprintf("plan %q stalled for %s with 1 unfinished task(s) - re-kicked architect to revise (replan 2/3)",
+			sp2.EpicTitle, roundDur(sp2.StalledFor)), sp.EpicID)
+	last := s.alerts[len(s.alerts)-1].msg
+	if strings.Contains(last, "48h30m") || !strings.Contains(last, "stalled for 48h") {
+		t.Errorf("re-asserted re-kick alert must keep frozen duration, got %q", last)
+	}
+}
+
+func TestExtractStallDuration_Forms(t *testing.T) {
+	for msg, want := range map[string]time.Duration{
+		`plan "x" stalled for 48h0m0s and hit the cap`:                48 * time.Hour,
+		`plan "x" stalled for 1h30m0s with 3 unfinished task(s) - re`: 90 * time.Minute,
+		`plan "x" stalled for 45s - needs review`:                     45 * time.Second,
+		`plan "x" stalled for garbage with 3 unfinished task(s)`:      0,
+		`no marker here`: 0,
+	} {
+		if got := extractStallDuration(msg); got != want {
+			t.Errorf("extractStallDuration(%q) = %v, want %v", msg, got, want)
+		}
+	}
+}
+
+// TestReplanLane_PrunesFrozenDurationsForInactiveAlerts verifies alertStalledAt
+// entries are dropped alongside l.notified once the plan stops being stalled.
+func TestReplanLane_PrunesFrozenDurationsForInactiveAlerts(t *testing.T) {
+	store := newStore(t)
+	lane := NewReplanLane(
+		map[string]*beads.Store{"main": store},
+		&fakeKicker{}, &fakeRecorder{}, &fakeSink{},
+		ReplanLaneConfig{IntervalS: 1, Stall: StallConfig{StallThreshold: time.Nanosecond, MaxReplans: 3}},
+		nil,
+	)
+	lane.notified = map[string]string{"plan-stall-gone": replanActionReplan}
+	lane.alertStalledAt = map[string]time.Duration{
+		"plan-stall-gone|" + replanActionReplan: time.Hour,
+	}
+	lane.Run(context.Background())
+	if len(lane.notified) != 0 || len(lane.alertStalledAt) != 0 {
+		t.Errorf("state must be pruned for inactive alerts: notified=%v frozen=%v", lane.notified, lane.alertStalledAt)
 	}
 }

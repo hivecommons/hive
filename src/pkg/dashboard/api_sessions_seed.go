@@ -138,8 +138,18 @@ func (s *Server) prepareSessionSeed(w http.ResponseWriter, r *http.Request, user
 	ctx, cancel := context.WithTimeout(r.Context(), sessionSeedReadTimeout)
 	defer cancel()
 	items, listErr := svc.Items(ctx)
+	viewer := s.inboxViewer(r)
+	fs := svc.Folders()
+	if fs != nil {
+		fs.ApplyTo(items, user)
+		fs.ApplyMailState(items, user)
+		items = fs.VisibleItems(viewer, items)
+	}
 	byKey := make(map[string]inbox.Item, len(items))
 	for _, it := range items {
+		if fs == nil && !viewer.HasReadWrite() {
+			continue
+		}
 		byKey[it.Key()] = it
 	}
 	seed := &sessionSeed{user: user}

@@ -208,6 +208,26 @@ func onlineContributorIDs(profiles []ContributorProfile, lastSeen map[string]tim
 }
 
 func (s *Server) registerContributeRoutes() {
+	// First put back any profile quarantined by mistake: an allowlisted login,
+	// or one with verified ownership or completed work (#24354). Then
+	// quarantine any bot/app/test contributor profiles that predate the
+	// registration guard (isBotOrTestLogin). Both rename, never delete, and
+	// are idempotent, so this is a safe boot-time migration.
+	if restored, skipped, err := restoreQuarantinedContributorProfiles(); err != nil {
+		s.logger.Error("contributor quarantine restore failed", "error", err, "restored", restored)
+	} else {
+		if len(restored) > 0 {
+			s.logger.Warn("restored quarantined contributor profiles", "logins", restored)
+		}
+		if len(skipped) > 0 {
+			s.logger.Warn("quarantined contributor profiles not restored: a live profile exists for the login", "logins", skipped)
+		}
+	}
+	if moved, err := quarantineBotContributorProfiles(); err != nil {
+		s.logger.Error("contributor bot-record quarantine failed", "error", err)
+	} else if len(moved) > 0 {
+		s.logger.Warn("quarantined bot/test contributor profiles; allowlist a real login via "+contributorLoginAllowlistEnv+" and restart to restore it", "logins", moved)
+	}
 	// Persist legacy token timestamps at migration, not their original signup.
 	for _, p := range listContributorProfiles() {
 		if err := s.contributorTokenPolicy().migrate(&p, time.Now().UTC()); err != nil {
@@ -284,6 +304,9 @@ func (s *Server) registerContributeRoutes() {
 	// aggregate model/CLI counts only, no contributor usernames, tokens, reasons,
 	// or per-contributor rows.
 	s.mux.HandleFunc("GET /api/contribute/effective-models", s.handleContributeEffectiveModels)
+	// Per-contributor PR outcomes with 14-day revert rate and outside-the-queue
+	// share over the same PR history and window (#24054).
+	s.mux.HandleFunc("GET /api/contribute/contributor-outcomes", s.handleContributeContributorOutcomes)
 	// Eval family (hivecommons/hive#22316, children #22336/#22351/#22354/
 	// #22357/#22358/#22359): the scored results, the Bradley-Terry
 	// head-to-head, and the (off-by-default) blinded judge. The operator's
@@ -299,6 +322,7 @@ func (s *Server) registerContributeRoutes() {
 	// username parameter, so this endpoint can only ever answer for its caller
 	// (an anonymous caller gets 401, not someone else's numbers). GET only.
 	s.mux.HandleFunc("GET /api/contribute/me", s.handleContributeMe)
+	s.mux.HandleFunc("GET /api/contribute/contributor", s.handleContributeContributor)
 	// Read-only streamable-HTTP MCP endpoint for hub-launched contributor
 	// agents. It stays under /api/contribute/ so it inherits the same gateway
 	// identity path as the rest of the contributor API.
@@ -326,8 +350,8 @@ func (s *Server) registerContributeRoutes() {
 	// after page load so a slow GitHub PR-link lookup never delays the page render.
 	s.mux.HandleFunc("GET /api/contribute/triage", s.handleContributeTriage)
 	// Read-only REWORK queue (hivecommons/hive#23601): every open PR at a
-	// rework stage (070 / 071 / 072 / 074), grouped Waiting on author /
-	// Reworking / Hive fixing, projected from the memoised stage tracker plus
+	// rework stage (070 / 071 / 072 / 074), grouped Waiting on operator / Waiting
+	// on author / Reworking / Hive fixing, projected from the memoised stage tracker plus
 	// the fleet snapshot. Public like /triage, but a caller without a
 	// dashboard role sees only the hive's public repositories.
 	s.mux.HandleFunc("GET /api/contribute/rework", s.handleContributeRework)
@@ -370,17 +394,22 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("POST /api/contributors/tokens/revoke-all", s.handleContributorTokenRevoke)
 	s.mux.HandleFunc("POST /api/contributors/{id}/token/revoke", s.handleContributorTokenRevoke)
 	s.mux.HandleFunc("GET /api/contributors", s.handleContributorsList)
+	s.mux.HandleFunc("GET /api/contributors/registration-clients", s.handleContributorRegistrationClients)
 	s.mux.HandleFunc("GET /api/contributors/{id}", s.handleContributorGet)
 	s.mux.HandleFunc("POST /api/contributors/{id}/wall-mute", s.handleContributorWallMute)
 	s.mux.HandleFunc("PUT /api/contributors/{id}/trust", s.handleContributorTrust)
 	s.mux.HandleFunc("PUT /api/contributors/{id}/agent-role", s.handleContributorAgentRole)
 	s.mux.HandleFunc("PUT /api/contributors/{id}/agent-role-grants", s.handleContributorAgentRoleGrants)
+	s.mux.HandleFunc("PUT /api/contributors/{id}/model-exception", s.handleContributorModelExceptionPut)
+	s.mux.HandleFunc("DELETE /api/contributors/{id}/model-exception", s.handleContributorModelExceptionDelete)
 	s.mux.HandleFunc("POST /api/contributors/{id}/revoke", s.handleContributorRevoke)
 	s.mux.HandleFunc("POST /api/contributors/{id}/requeue", s.handleContributorRequeue)
 	s.mux.HandleFunc("DELETE /api/contributors/{id}", s.handleContributorDelete)
 
 	s.mux.HandleFunc("GET /api/v1/", s.handleAPIv1)
 	s.mux.HandleFunc("POST /api/v1/", s.handleAPIv1)
+	s.mux.HandleFunc("GET /api/v1/contributor/me/waiting", s.handleContributorWaiting)
+	s.mux.HandleFunc("GET /api/v1/contributor/me/stats", s.handleContributorStats)
 	s.mux.HandleFunc("GET /api/docs", s.handleAPIDocs)
 
 	s.mux.HandleFunc("GET /leaderboard", s.handleLeaderboardPage)
@@ -436,6 +465,23 @@ func (s *Server) registerContributeRoutes() {
 	// visitor is sent to the hub login first. Tail-registered for the same
 	// file:line reason.
 	s.mux.HandleFunc("GET /auth/return", s.handleAuthReturn)
+	// Register the admission preview at the tail to preserve API reference citations.
+	s.mux.HandleFunc("GET /api/contribute/check", s.handleContributeCheck)
+	s.mux.HandleFunc("GET /api/contributors/{id}/model-exception", s.handleContributorModelExceptionGet)
+	// Local Clanker gate and gated review queue. Tail-registered for the same
+	// file:line reason as the routes above. Both resolve identity server-side
+	// and enforce the explicit Clanker role grant; being on the public
+	// /api/contribute prefix only skips the dashboard login page, not this gate.
+	s.mux.HandleFunc("GET /api/contribute/role-trust", s.handleContributeRoleTrust)
+	s.mux.HandleFunc("GET /api/contribute/review-queue", s.handleContributeReviewQueue)
+	// The generic role-work surface (hivecommons/hive#25060): one lane per
+	// role, one claim record shape, the same pre-existing Clanker gate. The
+	// reviewer queue above is the reviewer lane's existing consumer; these
+	// routes add the claim lifecycle and the other roles' lanes.
+	s.mux.HandleFunc("GET /api/contribute/role-work", s.handleClankerRoleWork)
+	s.mux.HandleFunc("POST /api/contribute/role-work/claim", s.handleClankerRoleWorkClaim)
+	s.mux.HandleFunc("POST /api/contribute/role-work/renew", s.handleClankerRoleWorkRenew)
+	s.mux.HandleFunc("POST /api/contribute/role-work/release", s.handleClankerRoleWorkRelease)
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin
@@ -507,6 +553,10 @@ func (s *Server) handleContributeRegister(w http.ResponseWriter, r *http.Request
 		// and valid, the new profile records who invited them (InvitedBy). It
 		// NEVER changes the tier — an invitee always joins as "newcomer".
 		Invite string `json:"invite,omitempty"`
+		// Client optionally names the tool the registration came through
+		// (#24544). Kept raw so a malformed value is stored as "unknown"
+		// instead of failing the decode — registration never fails on it.
+		Client json.RawMessage `json:"client,omitempty"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -516,6 +566,21 @@ func (s *Server) handleContributeRegister(w http.ResponseWriter, r *http.Request
 	username := strings.TrimSpace(req.GitHubUsername)
 	if username == "" || !isValidUsername(username) {
 		jsonError(w, "Invalid github_username", http.StatusBadRequest)
+		return
+	}
+	// A GitHub App, bot, or synthetic test/probe login is never a newcomer
+	// contributor. Reject it here so it never becomes a profile record; the
+	// boot-time quarantine cleans up any that predate this guard. A login
+	// with a bare "bot" segment is accepted when GitHub reports a User
+	// account: an agent run under its own GitHub user (#24354).
+	refused, confirmedAccountType, lookupErr := contributorLoginCheck(username)
+	if refused {
+		if lookupErr != nil {
+			s.logger.Warn("contributor registration: GitHub account type check failed", "username", username, "error", lookupErr)
+			jsonError(w, "could not confirm the GitHub account type for github_username — retry shortly", http.StatusServiceUnavailable)
+			return
+		}
+		jsonError(w, "github_username may not be a bot, app, or test account", http.StatusBadRequest)
 		return
 	}
 
@@ -546,6 +611,8 @@ func (s *Server) handleContributeRegister(w http.ResponseWriter, r *http.Request
 	}
 
 	profile, token := createContributorProfile(username, s.contributorTokenPolicy())
+	profile.GitHubAccountType = confirmedAccountType
+	profile.RegisteredVia = parseRegistrationClient(req.Client)
 
 	// Attribution (issue #2598): if a valid trusted invite token accompanies the
 	// registration, record who invited them. This is attribution ONLY — the tier
@@ -646,6 +713,254 @@ func (s *Server) resolveContributeCaller(r *http.Request) string {
 		return ""
 	}
 	return validateGitHubToken(token, s.deps.Config.GitHub.OAuthAPIURL())
+}
+
+// resolveVerifiedContributorIdentity resolves the caller's GitHub login from a
+// source the auth middleware already validated: the X-Hive-User it sets after
+// checking the session against the live allowlist or verifying the hub's proxy
+// proof, or a GitHub token validated against the API.
+//
+// It deliberately does NOT read the session cookie itself. These routes are on
+// the public /api/contribute prefix, where the middleware (server.go, the
+// public-path branch of authenticate) is what applies liveSessionRole and
+// clears X-Hive-User for a user removed from a direct-route spoke's
+// authorized_users. Re-reading the cookie here would let a revoked user coast
+// on a stale session for the rest of its 30-day TTL and still receive
+// allowed:true and the queue. The middleware also deletes any inbound
+// X-Hive-User before re-setting it only behind a verified proxy proof, so the
+// header is trustworthy by the time a handler sees it.
+func (s *Server) resolveVerifiedContributorIdentity(r *http.Request) string {
+	if user := strings.TrimSpace(r.Header.Get("X-Hive-User")); user != "" {
+		return user
+	}
+	token := registrationTokenFromAuthorization(r)
+	if token == "" {
+		return ""
+	}
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return ""
+	}
+	return validateGitHubToken(token, s.deps.Config.GitHub.OAuthAPIURL())
+}
+
+// findContributorByVerifiedLogin resolves a contributor profile ONLY by the
+// GitHub login the caller proved they own. findContributor also matches
+// ContributorID, which is a public opaque id on contribute payloads; an account
+// whose login happens to equal another contributor's id would otherwise inherit
+// that profile's trust tier and Clanker grant. The same guard is applied by
+// handleContributeContributor (contribute_person.go), and the hazard is noted
+// in github_link.go next to contributorIDLikeRE.
+func findContributorByVerifiedLogin(login string) *ContributorProfile {
+	login = strings.TrimSpace(login)
+	if login == "" {
+		return nil
+	}
+	profile := findContributor(login)
+	if profile == nil {
+		return nil
+	}
+	if !strings.EqualFold(profile.GitHubUsername, login) {
+		return nil
+	}
+	return profile
+}
+
+// auditActionClankerRoleRefused records an HTTP local-Clanker gate refusal so a
+// denial can be explained later, the same way the relay path logs and audits a
+// rejected role claim.
+const auditActionClankerRoleRefused = "clanker-role-refused"
+
+// clankerRefusalGate bounds the log and audit volume these public routes see
+// from probing: one row per user, role and reason per minute for an identified
+// caller, and one row per minute for ALL anonymous callers together. Anonymous
+// callers are audited under "anonymous" rather than skipped, because a refusal
+// with no identity is still a refusal an operator may need to explain; their
+// key carries nothing the caller controls, so varying the query cannot mint
+// fresh keys (or reset the gate's bounded key map) to flood the audit log.
+var clankerRefusalGate = &warnGate{interval: time.Minute}
+
+// clankerInvalidRole is logged and audited in place of a caller-supplied role
+// that is not a configured agent name. The role-trust query is public, so the
+// raw value is unbounded caller input: logging it verbatim would let a caller
+// push the rotated audit history out with huge values or forge extra
+// key=value pairs into the comma-separated audit detail.
+const clankerInvalidRole = "invalid"
+
+var clankerRoleNameRE = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+
+// sanitizeClankerRole returns role when it is a short, plain agent name that is
+// configured in cfg.Agents, and clankerInvalidRole otherwise (including when
+// the hive config is unavailable).
+func (s *Server) sanitizeClankerRole(role string) string {
+	if !clankerRoleNameRE.MatchString(role) {
+		return clankerInvalidRole
+	}
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return clankerInvalidRole
+	}
+	if _, ok := s.deps.Config.Agents[role]; !ok {
+		return clankerInvalidRole
+	}
+	return role
+}
+
+// clankerConfigUnavailableReason is the one refusal that reports a hive fault
+// rather than the gate deciding, so it is the one refusal logged at Warn.
+const clankerConfigUnavailableReason = "hive configuration unavailable: trust state unknown"
+
+func (s *Server) recordClankerGateRefusal(username, role, reason string) {
+	if s == nil {
+		return
+	}
+	// Backstop for every caller: whatever reaches the log is a plain name.
+	if !clankerRoleNameRE.MatchString(role) {
+		role = clankerInvalidRole
+	}
+	auditUser := username
+	gateKey := auditUser + "|" + role + "|" + reason
+	if auditUser == "" {
+		auditUser = "anonymous"
+		gateKey = auditUser
+	}
+	if _, ok := clankerRefusalGate.allow(gateKey, time.Now()); !ok {
+		return
+	}
+	if s.logger != nil {
+		// Info, not Warn (hivecommons/hive#25104): a refusal is the gate
+		// working as designed (an anonymous probe, no profile, no grant),
+		// and the audit row below is its durable record. At Warn the slog
+		// feed filed anonymous probes of these public routes fleet-wide as
+		// unclassified_error_repeated (7 in 10m on one hive). Only a missing
+		// hive config, which is a hub fault, stays at Warn.
+		level := slog.LevelInfo
+		if reason == clankerConfigUnavailableReason {
+			level = slog.LevelWarn
+		}
+		s.logger.Log(context.Background(), level, "[contribute] local Clanker role trust refused",
+			"username", auditUser, "role", role, "reason", reason)
+	}
+	if s.audit != nil {
+		s.AuditLog(auditUser, auditActionClankerRoleRefused,
+			auditDetail("role", role, "reason", reason), "")
+	}
+}
+
+// localClankerGate resolves the caller's permission to run a hive agent role in
+// a local Clanker from the persisted contributor profile and the live hive
+// config on every call. It delegates to the same role admission the contributor
+// relay uses, with the stricter Clanker flag set: the role must be permitted in
+// hub.clanker_agent_roles and the identity must hold an explicit grant in
+// hub.clanker_agent_grants. An unknown profile or config fails closed. Reading
+// the profile from disk on each call is what makes a grant removed in the
+// dashboard take effect on the next resolution without a hive restart. The
+// resolved profile is returned so a caller can answer without reading it again.
+func (s *Server) localClankerGate(username, role string) (bool, string, *ContributorProfile) {
+	if strings.TrimSpace(username) == "" {
+		reason := "caller identity unknown: refusing"
+		s.recordClankerGateRefusal("", role, reason)
+		return false, reason, nil
+	}
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		reason := clankerConfigUnavailableReason
+		s.recordClankerGateRefusal(username, role, reason)
+		return false, reason, nil
+	}
+	profile := findContributorByVerifiedLogin(username)
+	if profile == nil {
+		reason := fmt.Sprintf("no contributor profile for %q: trust state unknown", username)
+		s.recordClankerGateRefusal(username, role, reason)
+		return false, reason, nil
+	}
+	// A hub value is only a carrier for the server's config here; the
+	// constructor is deliberately not used, so no background goroutines or
+	// contributor ledgers are created per request.
+	h := &ContributeWSHub{server: s, logger: s.logger}
+	allowed, reason := h.roleClaimAllowedForRunner(&ContributorConnection{profile: profile}, role, true)
+	if !allowed {
+		s.recordClankerGateRefusal(username, role, reason)
+	}
+	return allowed, reason, profile
+}
+
+// handleContributeRoleTrust serves GET /api/contribute/role-trust?role=<role>: a
+// preflight a local Clanker runner makes BEFORE starting any worker. It answers
+// the stricter Clanker question (hub.clanker_agent_roles plus an explicit
+// hub.clanker_agent_grants entry, at or above the role's trust tier) from the
+// live contributor store. It is a status read, so it returns 200 with
+// allowed=false plus a reason rather than a 403 that a hosted ingress
+// custom-error page could swallow; the runner must treat anything but
+// allowed=true as a refusal.
+func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Request) {
+	rawRole := normalizeAgentRole(r.URL.Query().Get("role"))
+	// Only a configured agent name is ever echoed, logged, audited or passed
+	// to the gate (whose refusal reasons quote the role). An empty role is
+	// left empty so the gate can give its own "must name a role" reason.
+	role := rawRole
+	if role != "" {
+		role = s.sanitizeClankerRole(rawRole)
+	}
+	resp := map[string]any{
+		"role":    role,
+		"allowed": false,
+		// is_owner is always present and a boolean so a runner can read it
+		// without a missing-key case; only a resolved caller can make it
+		// true.
+		"is_owner": false,
+	}
+	username := s.resolveVerifiedContributorIdentity(r)
+	if username == "" {
+		reason := "caller identity unknown: sign in or present a GitHub token; refusing"
+		s.recordClankerGateRefusal("", role, reason)
+		resp["reason"] = reason
+		jsonResponse(w, resp)
+		return
+	}
+	resp["github_username"] = username
+	// is_owner lets a runner tell that the caller is the hive owner, which
+	// is the one exemption from "a reviewer may not review its own work".
+	// It is the explicit owner check, not the trust tier: a merger who is
+	// not an owner answers false here and is still refused as
+	// author_self_review if the worker authors the PR.
+	resp["is_owner"] = s.isOwnerLogin(username)
+	if role != rawRole {
+		// Not a configured agent name. Refuse without consulting the gate,
+		// so junk can never be evaluated as an agent literally named
+		// "invalid".
+		reason := "unknown agent role: refusing"
+		s.recordClankerGateRefusal(username, role, reason)
+		resp["reason"] = reason
+		jsonResponse(w, resp)
+		return
+	}
+	allowed, reason, profile := s.localClankerGate(username, role)
+	if profile != nil {
+		resp["trust_tier"] = profile.TrustTier
+	}
+	resp["allowed"] = allowed
+	if !allowed {
+		resp["reason"] = reason
+	}
+	jsonResponse(w, resp)
+}
+
+// handleContributeReviewQueue serves GET /api/contribute/review-queue: the same
+// ranked review queue as GET /api/review/queue, but reachable by a local
+// Clanker runner that authenticates with a GitHub token instead of a dashboard
+// session. The hive refuses the queue to any identity without an explicit
+// Clanker grant for the reviewer role, so an untrusted runner cannot obtain
+// work even though the /api/contribute prefix is public at the middleware.
+func (s *Server) handleContributeReviewQueue(w http.ResponseWriter, r *http.Request) {
+	username := s.resolveVerifiedContributorIdentity(r)
+	if username == "" {
+		s.recordClankerGateRefusal("", "reviewer", "GitHub identity required to read the reviewer queue")
+		jsonError(w, "GitHub identity required to read the reviewer queue", http.StatusUnauthorized)
+		return
+	}
+	if allowed, reason, _ := s.localClankerGate(username, "reviewer"); !allowed {
+		jsonError(w, "reviewer role not permitted: "+reason, http.StatusForbidden)
+		return
+	}
+	s.handleReviewQueue(w, r)
 }
 
 // handleContributeInvite mints a trusted, attributed invite link (issue #2598).
@@ -805,6 +1120,9 @@ func (s *Server) handleContributeStatus(w http.ResponseWriter, r *http.Request) 
 		// #13458: the relay audit level this hive asks contributors to share,
 		// shown on /contribute before setup. "" requests nothing.
 		"audit_share_requested": s.contributeAuditShareRequest(),
+		// #24543: the owner's project.description, "" when unset. A hive sends
+		// it with actionable_items to its hub's register/heartbeat.
+		"description": s.hiveDescription(),
 	})
 }
 
@@ -1091,26 +1409,35 @@ func (s *Server) handleContributeActivity(w http.ResponseWriter, r *http.Request
 // It is surfaced to the Management & Operations tab so an operator can read what
 // is configured; it adds no controls and changes nothing.
 type ContributeAdmissionPolicy struct {
-	Suspended            bool                                   `json:"suspended"`
-	TitlesMode           string                                 `json:"titles_mode,omitempty"`
-	AuthorsMode          string                                 `json:"authors_mode,omitempty"`
-	LabelsMode           string                                 `json:"labels_mode,omitempty"`
-	DenyTitles           []string                               `json:"deny_titles,omitempty"`
-	DenyAuthors          []string                               `json:"deny_authors,omitempty"`
-	DenyLabels           []string                               `json:"deny_labels,omitempty"`
-	AllowLabels          []string                               `json:"allow_labels,omitempty"`
-	AllowModels          []string                               `json:"allow_models,omitempty"`
-	RepoFilters          map[string]config.ContributeRepoFilter `json:"repo_filters,omitempty"`
-	RejectUnknownModels  bool                                   `json:"reject_unknown_models"`
-	MinReasoningEffort   string                                 `json:"min_reasoning_effort,omitempty"`
-	RejectUnknownEffort  bool                                   `json:"reject_unknown_effort"`
-	SkipAssignedToOthers bool                                   `json:"skip_assigned_to_others"`
-	DisabledTiers        []string                               `json:"disabled_tiers,omitempty"`
-	DisabledRepos        []string                               `json:"disabled_repos,omitempty"`
-	AgentRoleGrantable   []string                               `json:"agent_role_grantable_roles,omitempty"`
-	AgentRoleAssignable  []string                               `json:"agent_role_assignable_roles,omitempty"`
-	AutoPromoteAt        int                                    `json:"auto_promote_at"`
-	TrustedAt            int                                    `json:"trusted_at"`
+	Suspended           bool                                   `json:"suspended"`
+	TitlesMode          string                                 `json:"titles_mode,omitempty"`
+	AuthorsMode         string                                 `json:"authors_mode,omitempty"`
+	LabelsMode          string                                 `json:"labels_mode,omitempty"`
+	DenyTitles          []string                               `json:"deny_titles,omitempty"`
+	DenyAuthors         []string                               `json:"deny_authors,omitempty"`
+	DenyLabels          []string                               `json:"deny_labels,omitempty"`
+	AllowLabels         []string                               `json:"allow_labels,omitempty"`
+	AllowModels         []string                               `json:"allow_models,omitempty"`
+	RepoFilters         map[string]config.ContributeRepoFilter `json:"repo_filters,omitempty"`
+	RejectUnknownModels bool                                   `json:"reject_unknown_models"`
+	MinReasoningEffort  string                                 `json:"min_reasoning_effort,omitempty"`
+	RejectUnknownEffort bool                                   `json:"reject_unknown_effort"`
+	// ModelNotice is the accepted-models notice contributors see
+	// (hivecommons/hive#24110): readable names, effort floor, request link.
+	ModelNotice config.ContributeModelNotice `json:"model_notice"`
+	// ModelNamesWarning and the /regex/ entries of AllowModels are sent only to a
+	// viewer who can edit the hub settings (revealModelAllowlist).
+	ModelNamesWarning string `json:"model_names_warning,omitempty"`
+	// AllowModelNames is the readable form of the allowlist while it is stored
+	// but not enforced, sent only with the full AllowModels (#24637).
+	AllowModelNames      []string `json:"allow_model_names,omitempty"`
+	SkipAssignedToOthers bool     `json:"skip_assigned_to_others"`
+	DisabledTiers        []string `json:"disabled_tiers,omitempty"`
+	DisabledRepos        []string `json:"disabled_repos,omitempty"`
+	AgentRoleGrantable   []string `json:"agent_role_grantable_roles,omitempty"`
+	AgentRoleAssignable  []string `json:"agent_role_assignable_roles,omitempty"`
+	AutoPromoteAt        int      `json:"auto_promote_at"`
+	TrustedAt            int      `json:"trusted_at"`
 }
 
 // buildContributeAdmissionPolicy reads the configured contributor admission
@@ -1133,17 +1460,32 @@ func (s *Server) buildContributeAdmissionPolicy() ContributeAdmissionPolicy {
 	p.DenyAuthors = h.ContributeDenyAuthors
 	p.DenyLabels = h.ContributeDenyLabels
 	p.AllowLabels = h.ContributeAllowLabels
-	p.AllowModels = h.ContributeAllowModels
+	p.AllowModels = h.ContributeDisplayModelPatterns()
 	p.RepoFilters = h.ContributeRepoFilters
 	p.RejectUnknownModels = h.ContributeRejectUnknownModels
 	p.MinReasoningEffort = h.ContributeMinReasoningEffort
 	p.RejectUnknownEffort = h.ContributeRejectUnknownEffort
+	p.ModelNotice = s.contributeModelNotice()
 	p.SkipAssignedToOthers = h.ContributeSkipAssignedToOthers
 	p.DisabledTiers = h.DisabledTiers
 	p.DisabledRepos = h.DisabledRepos
 	p.AgentRoleGrantable = contributorAgentRoleGrantableRoles(s.deps.Config)
 	p.AgentRoleAssignable = contributorAgentRoleAssignableRoles(s.deps.Config)
 	return p
+}
+
+// revealModelAllowlist adds what only a viewer who can edit the hub settings may
+// see: the stored allowlist, /regex/ entries included, and the warning that
+// contributors cannot see all of it (hivecommons/hive#24561).
+func (s *Server) revealModelAllowlist(p *ContributeAdmissionPolicy) {
+	if s.deps == nil || s.deps.Config == nil {
+		return
+	}
+	p.AllowModels = s.deps.Config.Hub.ContributeAllowModels
+	p.ModelNamesWarning = s.deps.Config.Hub.ContributeModelNamesWarning()
+	if !s.deps.Config.Hub.ContributeModelsEnforced() {
+		p.AllowModelNames = s.deps.Config.Hub.ContributeAllowlistNames()
+	}
 }
 
 func contributorAgentRoleAssignableRoles(cfg *config.Config) []string {
@@ -1242,10 +1584,14 @@ func (s *Server) handleContributeFleet(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	policy := s.buildContributeAdmissionPolicy()
+	if paneVisible { // owner or read-write: the viewers who can edit the hub settings
+		s.revealModelAllowlist(&policy)
+	}
 	jsonResponse(w, map[string]any{
 		"clankers":          snap.Clankers,
 		"work":              snap.Work,
-		"policy":            s.buildContributeAdmissionPolicy(),
+		"policy":            policy,
 		"cooldown_count":    cooldownCount,
 		"in_flight_count":   inFlightCount,
 		"held_count":        heldCount,
@@ -1392,6 +1738,15 @@ func (s *Server) handleContributeMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	jsonResponse(w, s.contributorSummary(profile, username))
+}
+
+// contributorSummary builds the contribution figures for one registered
+// contributor: what GET /api/contribute/me serves its owner and, for any login,
+// GET /api/contribute/contributor serves the person panel (#24414). One builder
+// serves both so the two can never disagree about the same person. username is
+// the caller's spelling, used only when the profile stores none.
+func (s *Server) contributorSummary(profile *ContributorProfile, username string) map[string]any {
 	// The metrics rings are keyed on the profile's STORED github_username, which
 	// is the case GitHub first registered. A session can hand us a different case
 	// (see findContributor), so key the lookup off the profile, never the caller
@@ -1461,7 +1816,13 @@ func (s *Server) handleContributeMe(w http.ResponseWriter, r *http.Request) {
 		}(),
 		"pr_history_available": prKnown,
 	}
-	jsonResponse(w, resp)
+	// #24414: the PR-less tile reads the verdict split, never the bare
+	// "N shipped no PR" figure that counted runs which found nothing to do, or
+	// asked a person, as failures (#24302).
+	if split, ok := readNoPRVerdictSplit(s.taskRunLogPathOrDefault(), seriesKey); ok {
+		resp["no_pr_split"] = split
+	}
+	return resp
 }
 
 func (s *Server) handleContributeInterests(w http.ResponseWriter, r *http.Request) {
@@ -2270,7 +2631,7 @@ a{color:var(--cc-accent)}
 <div class="endpoint">
 <span class="method">POST</span><span class="path">/api/contribute/register</span>
 <div class="desc">Register as a contributor (returns your token once). To rotate a lost token, use the reissue-token endpoint below with your GitHub token — registration cannot reissue.</div>
-<pre>curl -X POST -d '{"github_username":"you"}' %s/api/contribute/register</pre>
+<pre>curl -X POST -d '{"github_username":"you","client":{"name":"curl"}}' %s/api/contribute/register</pre>
 </div>
 
 </body></html>`, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL, baseURL)

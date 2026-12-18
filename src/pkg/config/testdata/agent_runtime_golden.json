@@ -15,6 +15,7 @@
     },
     "CheckoutsDir": "",
     "AgentsMdMaxBytes": 0,
+    "AgentsMdPin": "",
     "Style": "",
     "StyleFile": "",
     "StyleMaxBytes": 0,
@@ -395,7 +396,8 @@
           "usd_per_coin": 0.5,
           "label": "BC"
         }
-      }
+      },
+      "pace_offload_policy": {}
     },
     "Logging": {
       "Dir": "/data/logs",
@@ -502,7 +504,12 @@
     "Telegram": null,
     "MSTeams": null,
     "Discord": null,
-    "GitHubActivity": null
+    "GitHubActivity": null,
+    "pr_events": {
+      "settle_window": 300000000000,
+      "burst_threshold": 5,
+      "burst_period": 120000000000
+    }
   },
   "Dashboard": {
     "Port": 8080,
@@ -682,8 +689,13 @@
     ],
     "ContributeAllowModels": null,
     "ContributeRejectUnknownModels": false,
+    "ContributeAcceptedModelNames": null,
+    "ContributeModelRequestURL": "",
     "ContributeMinReasoningEffort": "",
+    "ContributeMinRelayVersion": "",
     "ContributeRejectUnknownEffort": false,
+    "ContributeFixLentPush": "",
+    "ContributeFixLentPushMinTier": "",
     "contribute_umbrella": {},
     "ContributeSkipAssignedToOthers": false,
     "ContributeCooldownEnabled": null,
@@ -768,6 +780,7 @@
     "upstream_proxy": {},
     "tunnel_egress": {}
   },
+  "rossoctl": {},
   "Mint": {
     "Enabled": false,
     "KeyPath": "",
@@ -863,6 +876,7 @@
     "trusted_authors": {},
     "contributor_lane": {},
     "contributor_tier": {},
+    "ci_awareness": {},
     "fork_prs": {
       "ok_to_test": {},
       "rehome": {}
@@ -874,7 +888,11 @@
     "pr_gate": {}
   },
   "decisions": {
-    "delegate": {}
+    "delegate": {},
+    "gate_proposal": {},
+    "filed_for_help": {},
+    "infra_retest": {},
+    "fix_loop": {}
   },
   "writeback": {
     "unsolicited": {}
@@ -898,6 +916,9 @@
   "ask": {
     "kapa": {},
     "limits": {},
+    "discord": {}
+  },
+  "intake": {
     "discord": {}
   },
   "duplicate_sweep": {},

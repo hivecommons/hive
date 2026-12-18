@@ -94,12 +94,18 @@
     const STAGE_TRACKER_HEADER_TOOLS_HTML = '<button type="button" class="config-info section-settings-gear ham-header-tool ham-popout-btn" id="activity-monitor-popout" data-action="openStageTrackerPopout" data-stop="1" title="Pop out — open the activity monitor in its own window, for another monitor" aria-label="Pop out the Hive activity monitor into its own window">⧉</button>'
       + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-fullscreen-btn" id="activity-monitor-fullscreen" data-action="toggleStageTrackerFullscreen" data-stop="1" aria-pressed="false" title="Full screen — fill the screen with the activity monitor (f, Esc exits)" aria-label="Full screen — fill the screen with the activity monitor (f, Esc exits)">⛶</button>'
       + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-display-btn" id="activity-monitor-display" data-action="toggleStageTrackerDisplay" data-stop="1" aria-pressed="false" title="Display — show the activity monitor as a wall view with no row actions (d; Esc or d leaves)" aria-label="Display — show the activity monitor as a wall view with no row actions (d; Esc or d leaves)">📺</button>'
-      + '<button type="button" class="ham-popout-return" id="activity-monitor-return" data-action="stageTrackerReturnToDashboard" data-stop="1" title="Focus the main dashboard window and close this pop-out">⤶ Return to dashboard</button>';
+      + '<button type="button" class="ham-popout-return" id="activity-monitor-return" data-action="stageTrackerReturnToDashboard" data-stop="1" title="Focus the main dashboard window and close this pop-out">⤶ Return to dashboard</button>'
+      // One overflow control replaces the five tools in the phone tier. It is
+      // in the header at every width but paints only where tracker.css shows
+      // it, so desktop markup and measurements do not move.
+      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-header-more" id="activity-monitor-header-more" data-action="openStageTrackerHeaderTools" data-ux-tier="beginner" data-stop="1" aria-haspopup="dialog" aria-expanded="false" title="More activity monitor tools — help, settings, pop out, full screen, display" aria-label="More activity monitor tools">⋯</button>';
     // The monitor's own item count (hivecommons/hive#16243): the sidebar
     // badge's twin, written by the same navCountBind call in
     // renderStageTracker so kiosk, pop-out, display and full screen — which
     // hide the sidebar — still show the count and its ↑/↓ cue.
-    const STAGE_TRACKER_HEADER_COUNT_HTML = '<span id="activity-monitor-header-badge" class="badge-count ham-header-count" data-zero title="Open items in the hive activity monitor" aria-label="0 items">0</span>';
+    // A cold load has no count yet: the pill starts as a skeleton (no "0"),
+    // and navCountBind clears data-ham-skeleton on the first real payload.
+    const STAGE_TRACKER_HEADER_COUNT_HTML = '<span id="activity-monitor-header-badge" class="badge-count ham-header-count" data-zero data-ham-skeleton="1" title="Open items in the hive activity monitor" aria-label="Loading open items"></span>';
     // Display controls (hivecommons/hive#15929): the overlay
     // stageTrackerDisplayControlsInit() appends to the body in display mode
     // only. Full screen and Keep awake are explicit clicks; their disabled /
@@ -1062,9 +1068,12 @@
         `last kick: ${agentCollapsedTimestampDetail(Number.isFinite(lastMs) ? lastMs : null, a && a.lastKick)}`,
       ].join('\n');
     }
-    function agentCollapsedStateLabel(disabled, isDown, auth) {
+    function agentCollapsedStateLabel(disabled, isDown, auth, isStarting) {
       if (disabled) return 'disabled';
       if (auth && auth.needsLogin) return auth.label;
+      // A launch in flight is not a stopped session (agent-cards.js renders the
+      // same "starting" window); the tile must not read "stopped" there.
+      if (isStarting) return 'starting';
       if (isDown) return 'stopped';
       if (auth && auth.quota) return auth.label;
       return '';
@@ -1119,16 +1128,24 @@
       const key = (a && a.name) || name;
       const replica = agentTileReplicaInfo(a);
       const disabled = agentIsDisabled(a);
-      const isDown = a && a.state !== 'running';
-      const active = tileState.running === true || agentTileIsRunning(a);
+      // Same derivation as the agent card (agent-cards.js): a launch in flight
+      // (a.starting) is a "starting" tile, never a down-red one. The boot
+      // stagger sets it for every queued agent, so this is what keeps a
+      // normal restart from painting the fleet stopped.
+      const isOnDemand = a && a.onDemand === true;
+      const isPaused = a && a.paused === true && !isOnDemand;
+      const isOff = a && agentHeldByMode(a) && !isPaused && !isOnDemand;
+      const isStarting = !!(a && a.starting) && a.state !== 'running' && !isPaused && !isOff;
+      const isDown = a && a.state !== 'running' && !isStarting;
+      const active = !isStarting && (tileState.running === true || agentTileIsRunning(a));
       const auth = agentCollapsedAuthInfo(a || {}, isDown);
-      const power = disabled ? 'disabled' : (isDown ? 'stopped' : 'running');
+      const power = disabled ? 'disabled' : (isStarting ? 'starting' : (isDown ? 'stopped' : 'running'));
       const nextMs = Number.isFinite(tileState.nextMs) ? tileState.nextMs : agentCollapsedNextKickMs(a, nowMs);
       const countdown = tileState.countdown || (active ? agentTileRunningLabel(a, nowMs) : agentTileCadenceLabel(a, nowMs));
-      const state = agentCollapsedStateLabel(disabled, isDown, auth);
+      const state = agentCollapsedStateLabel(disabled, isDown, auth, isStarting);
       const sortKey = tileState.sortKey || agentCollapsedSortKey(a, 0, nowMs);
       const label = tileState.label || null;
-      const classes = ['agent-collapsed-tile', active ? 'active' : '', label === 'running' ? 'running-now' : '', disabled ? 'disabled' : '', isDown && !disabled ? 'stopped' : '', auth.needsLogin ? 'needs-login' : '', auth.quota ? 'out-of-quota' : '', label === 'next' ? 'up-next' : ''].filter(Boolean).join(' ');
+      const classes = ['agent-collapsed-tile', active ? 'active' : '', label === 'running' ? 'running-now' : '', disabled ? 'disabled' : '', isStarting && !disabled ? 'starting' : '', isDown && !disabled ? 'stopped' : '', auth.needsLogin ? 'needs-login' : '', auth.quota ? 'out-of-quota' : '', label === 'next' ? 'up-next' : ''].filter(Boolean).join(' ');
       const title = agentCollapsedTileTitle(a || {}, agentTileTitleName(name, replica), power, auth, nextMs);
       const labelHtml = agentTileLabelHtml(label);
       const stateHtml = state ? `<span class="agent-tile-state"> · ${esc(state)}</span>` : '<span class="agent-tile-state"></span>';
@@ -1187,13 +1204,19 @@
       const name = (a && (a.displayName || a.name)) || 'agent';
       const key = (a && a.name) || name;
       const disabled = agentIsDisabled(a);
-      const isDown = a && a.state !== 'running';
-      const active = tileState.running === true || agentTileIsRunning(a);
+      // Starting is not stopped here either; the navbar tile follows the same
+      // rule as the card and the collapsed tile.
+      const isOnDemand = a && a.onDemand === true;
+      const isPaused = a && a.paused === true && !isOnDemand;
+      const isOff = a && agentHeldByMode(a) && !isPaused && !isOnDemand;
+      const isStarting = !!(a && a.starting) && a.state !== 'running' && !isPaused && !isOff;
+      const isDown = a && a.state !== 'running' && !isStarting;
+      const active = !isStarting && (tileState.running === true || agentTileIsRunning(a));
       const auth = agentCollapsedAuthInfo(a || {}, isDown);
       const nextMs = Number.isFinite(tileState.nextMs) ? tileState.nextMs : agentCollapsedNextKickMs(a, nowMs);
       const countdown = tileState.countdown || (active ? agentTileRunningLabel(a, nowMs) : agentTileCadenceLabel(a, nowMs));
       const label = tileState.label || null;
-      const classes = ['agent-navbar-tile', active ? 'active' : '', label === 'running' ? 'running-now' : '', isDown && !disabled ? 'stopped' : '', auth.needsLogin ? 'needs-login' : '', auth.quota ? 'out-of-quota' : '', label === 'next' ? 'up-next' : ''].filter(Boolean).join(' ');
+      const classes = ['agent-navbar-tile', active ? 'active' : '', label === 'running' ? 'running-now' : '', disabled ? 'disabled' : '', isStarting && !disabled ? 'starting' : '', isDown && !disabled ? 'stopped' : '', auth.needsLogin ? 'needs-login' : '', auth.quota ? 'out-of-quota' : '', label === 'next' ? 'up-next' : ''].filter(Boolean).join(' ');
       const replica = agentTileReplicaInfo(a);
       const title = `${agentTileTitleName(name, replica)}${auth.quota ? '\nprovider: out of quota' : ''}
 next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextKick))}`;

@@ -441,20 +441,53 @@
     function hiveWireDialog(overlay, resolve, cancelValue, okSelector, cancelSelector, submit, submitOnEnter = true) {
       let done = false;
       const focusableSelector = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+      // Remember the control that opened the dialog so Escape or Cancel puts
+      // the keyboard user back where they were instead of at the top of the
+      // page. A destructive action re-renders its list on confirm, so the
+      // trigger may be detached by then; focus only moves when it still is.
+      const trigger = typeof document !== 'undefined' ? document.activeElement : null;
+      const okButton = okSelector ? overlay.querySelector(okSelector) : null;
+      const cancelButton = cancelSelector ? overlay.querySelector(cancelSelector) : null;
+      // Reads a class whether classList is a DOMTokenList (the browser) or the
+      // plain array the node dialog harness builds.
+      const hasClass = (el, name) => {
+        if (!el) return false;
+        if (el.classList && typeof el.classList.contains === 'function') return el.classList.contains(name);
+        return String(el.className || '').split(/\s+/).indexOf(name) >= 0;
+      };
+      const danger = hasClass(okButton, 'btn-danger');
       const close = (val) => {
         if (done) return;
         done = true;
         document.removeEventListener('keydown', onKey, true);
         for (const el of overlay.querySelectorAll('.modal-scroll')) el.hiveModalScrollCleanup?.();
         overlay.remove();
+        if (trigger && trigger !== document.body && typeof trigger.focus === 'function' &&
+            (typeof document.contains !== 'function' || document.contains(trigger))) {
+          try { trigger.focus(); } catch (e) { /* focus is a courtesy, never a failure */ }
+        }
         resolve(val);
       };
       overlay.hiveDialogClose = () => close(cancelValue);
       const onKey = (e) => {
-        if (e.key === 'Escape') { e.preventDefault(); close(cancelValue); return; }
+        if (e.key === 'Escape') {
+          // The dialog owns Escape while it is open: keep the same guard the
+          // inline rename editor uses so the reading pane (or another overlay)
+          // behind this one does not also close (#18694 follow-up).
+          e.preventDefault();
+          e.stopPropagation();
+          close(cancelValue);
+          return;
+        }
         if (e.key === 'Enter' && submitOnEnter) {
           const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
-          if (tag !== 'textarea') { e.preventDefault(); submit(close); }
+          if (tag === 'textarea') return;
+          // Never let Enter confirm a destructive action unless the danger
+          // button itself holds focus. Enter on Cancel cancels; Enter on the
+          // dialog body does nothing, so a stray key press cannot delete.
+          if (danger && document.activeElement !== okButton) return;
+          e.preventDefault();
+          submit(close);
           return;
         }
         if (e.key !== 'Tab') return;
@@ -466,13 +499,13 @@
         else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       };
       overlay.addEventListener('click', (e) => { if (e.target === overlay) close(cancelValue); });
-      const ok = overlay.querySelector(okSelector);
-      const cancel = cancelSelector ? overlay.querySelector(cancelSelector) : null;
-      if (ok) ok.addEventListener('click', () => submit(close));
-      if (cancel) cancel.addEventListener('click', () => close(cancelValue));
+      if (okButton) okButton.addEventListener('click', () => submit(close));
+      if (cancelButton) cancelButton.addEventListener('click', () => close(cancelValue));
       document.addEventListener('keydown', onKey, true);
       if (typeof hiveModalSheetDecorate === 'function') hiveModalSheetDecorate(overlay, () => close(cancelValue));
-      const initial = overlay.querySelector('[data-initial-focus]') || ok || cancel;
+      // A destructive dialog starts on Cancel, not on the red button, so a
+      // stray Enter immediately after it opens cancels instead of deleting.
+      const initial = overlay.querySelector('[data-initial-focus]') || (danger ? cancelButton : okButton) || okButton || cancelButton;
       if (initial) setTimeout(() => { initial.focus(); if (initial.select) initial.select(); }, 0);
       return close;
     }
@@ -529,7 +562,7 @@
         } else if (choices.length > 1) {
           choiceHtml = '<select id="' + id + '" class="hive-dialog-select campaigns-input" aria-describedby="' + errId + '" data-initial-focus>' + choices.map(c => '<option value="' + hiveDialogEscape(c.value) + '">' + hiveDialogEscape(c.label || c.value) + '</option>').join('') + '</select>';
         }
-        overlay.innerHTML = `<div class="hive-dialog" role="dialog" aria-modal="true" aria-labelledby="${id}-title">
+        overlay.innerHTML = `<div class="hive-dialog${cfg.wide ? ' hive-dialog-wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="${id}-title">
           <div id="${id}-title" class="hive-dialog-title">${hiveDialogEscape(cfg.title || 'Input')}</div>
           <label for="${id}" class="hive-dialog-label">${hiveDialogEscape(cfg.label || cfg.message || cfg.title || '')}</label>
           ${choiceHtml || `<input id="${id}" class="hive-dialog-input" type="text" value="${hiveDialogEscape(cfg.defaultValue || '')}" placeholder="${hiveDialogEscape(cfg.placeholder || '')}" autocomplete="off"${Array.isArray(cfg.options) && cfg.options.length ? ' list="' + id + '-list"' : ''} aria-describedby="${errId}" data-initial-focus>`}
@@ -924,6 +957,23 @@
         action.textContent = opts.actionLabel;
         action.addEventListener('click', (e) => { e.stopPropagation(); opts.onAction(); dismissToast(el, null, null, true); });
         el.appendChild(action);
+      }
+      if (opts.dismissible) {
+        // × on a timed toast: dismisses early without making it sticky, so
+        // the countdown bar and hover-pause stay as on every other toast.
+        el.classList.add('closable');
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'toast-close';
+        close.textContent = '×';
+        close.setAttribute('aria-label', 'Dismiss');
+        close.setAttribute('data-ux-tier', 'beginner');
+        close.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (typeof opts.onDismiss === 'function') opts.onDismiss();
+          dismissToast(el, null, null, true);
+        });
+        el.appendChild(close);
       }
       container.appendChild(el);
       if (persistent) {

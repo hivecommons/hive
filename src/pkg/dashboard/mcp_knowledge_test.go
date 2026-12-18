@@ -487,3 +487,29 @@ func TestPublicKnowledgeMCPSearchTypeFilterAppliesToVaultResults(t *testing.T) {
 		t.Fatalf("gotcha search missing result: %s", text)
 	}
 }
+
+// TestWithFullBodyRereadsTheListedCopy pins the re-read contract directly:
+// the store listing carries a snippet, so withFullBody must return the full
+// text. A mutant that returns the listing copy unchanged (on a read error, a
+// nil read, a slug mismatch, or a public-filter short circuit) fails on the
+// END-MARKER that only the stored page body carries.
+func TestWithFullBodyRereadsTheListedCopy(t *testing.T) {
+	s := publicKnowledgeServer(t)
+	all, _ := s.publicListing(nil)
+	var listed knowledge.Fact
+	for _, f := range all {
+		if f.Slug == "pattern-long-body" {
+			listed = f
+		}
+	}
+	if listed.Slug == "" {
+		t.Fatal("fixture listing has no pattern-long-body fact")
+	}
+	if strings.Contains(listed.Body, "END-MARKER") {
+		t.Fatalf("precondition: the listing already carries the full body, so it cannot prove a re-read: %q", listed.Body)
+	}
+	full := s.withFullBody(listed, nil)
+	if full.Body == listed.Body || !strings.Contains(full.Body, "END-MARKER") {
+		t.Fatalf("withFullBody returned the listing snippet, not the re-read body: %q", full.Body)
+	}
+}

@@ -33,6 +33,9 @@ type rootOptions struct {
 type commandEnv struct {
 	options *rootOptions
 	in      io.Reader
+	// result is set while a state-changing command runs with a structured
+	// --output; see reportsResult.
+	result *resultRecorder
 }
 
 type usageError struct {
@@ -67,6 +70,7 @@ func NewRootCommand(in io.Reader, out, errOut io.Writer) *cobra.Command {
 	root.PersistentFlags().DurationVar(&options.timeout, "timeout", 30*time.Second, "request or stream timeout")
 	root.PersistentFlags().StringVarP(&options.output, "output", "o", "table", "output format: table, json, yaml, or jsonl")
 
+	root.AddCommand(newVersionCommand(env))
 	root.AddCommand(newSystemCommand(env))
 	root.AddCommand(newAgentCommand(env))
 	root.AddCommand(newKnowledgeCommand(env))
@@ -75,21 +79,28 @@ func NewRootCommand(in io.Reader, out, errOut io.Writer) *cobra.Command {
 	root.AddCommand(newObserveCommand(env))
 	root.AddCommand(newEnrollCommand(env))
 	root.AddCommand(newHivesCommand(env))
+	root.AddCommand(newRelayCommand(env))
 	root.AddCommand(newContributeCommand(env))
 	root.AddCommand(newOkToTestTemplateCommand(env))
 	root.AddCommand(newClaimCommand(env))
 	root.AddCommand(newUnclaimCommand(env))
 	root.AddCommand(newClaimsCommand(env))
+	root.AddCommand(newDecideCommand(env))
 	root.AddCommand(newReviewCommand(env))
 	root.AddCommand(newEvidenceCommand(env))
 	root.AddCommand(newSearchCommand(env))
 	root.AddCommand(newRepoCommand(env))
 	root.AddCommand(newBenchmarksCommand(env))
+	root.AddCommand(newSelfReportCommand(env))
 	root.AddCommand(newTUICommand(env))
 	root.AddCommand(newGitHubCommand(env))
 	root.AddCommand(newLoginCommand(env))
 	root.AddCommand(newLogoutCommand(env))
 	root.AddCommand(newSkinsCommand(env))
+	root.AddCommand(newAILoginCommand(env))
+	root.AddCommand(newBackendsCommand(env))
+	root.AddCommand(newCapabilitiesCommand(env))
+	root.AddCommand(newOwnerActionCommand())
 	return root
 }
 
@@ -168,6 +179,12 @@ func argsExact(n int) cobra.PositionalArgs { return wrapArgs(cobra.ExactArgs(n))
 func argsMax(n int) cobra.PositionalArgs   { return wrapArgs(cobra.MaximumNArgs(n)) }
 
 func (e *commandEnv) print(cmd *cobra.Command, value any) error {
+	if e.result != nil {
+		// A state-changing command's own payload travels inside its result
+		// object, which stays the only thing on stdout.
+		e.result.data = value
+		return nil
+	}
 	return printer{format: e.options.output, out: cmd.OutOrStdout()}.print(value)
 }
 
@@ -210,6 +227,12 @@ func ExitCode(err error) int {
 			return ExitAuth
 		}
 		return ExitAPI
+	}
+	// A GitHub sign-in GitHub refused, or one without the scopes the
+	// contributor flow needs (#24539), is an authentication failure.
+	var missingScopes *hivectl.MissingGitHubScopesError
+	if errors.Is(err, hivectl.ErrGitHubSignInRejected) || errors.As(err, &missingScopes) {
+		return ExitAuth
 	}
 	var connectionErr *hivectl.ConnectionError
 	if errors.As(err, &connectionErr) || errors.Is(err, context.DeadlineExceeded) {

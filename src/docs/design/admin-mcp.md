@@ -133,6 +133,8 @@ Phase 6 adds `tools_repo_ops.go`, registering repository, spend, contributor and
 - `contributor.trust`, `contributor.agent_role`, `contributor.agent_role_grants`, `contributor.revoke`, `contributor.requeue`, and `contributor.delete` use the existing contributor administration endpoints and disclose whether they widen, narrow, or move contributor authority/work.
 - `backup.create` uses `POST /api/backup`, but the admin MCP result reports only metadata (content type, byte count and backup summary headers where available) and never exposes the encrypted archive bytes to the model.
 - `circuit_breaker.engage` and `circuit_breaker.release` use the existing fleet breaker endpoints; release discloses that it can resume multiple agents.
+- `repository.clanker_requested` (added later, in `tools_clanker_repo_ops.go`) sets or clears one repository's clanker-requested overrides through `PUT /api/config/governor/repos` (`repoClankerRequested`, the whole entry per repository, `null` clears). It merges the named field changes onto the values read at preview, resolves added logins through `POST /api/clanker-requested/accounts/resolve` (a lookup that writes nothing), fingerprints the repository's overrides with the hive-wide values for `ConfirmGuard`, and discloses widening when the effective action moves down `close`, `park`, `report`/`off`, a tier or account is added, or a removed override lets a looser hive-wide value apply.
+- `repository.clanker_requested_backlog` (added later, in `tools_clanker_backlog_ops.go`) wraps the backlog close. The preview lists the backlog through `POST /api/clanker-requested/backlog/preview`, which changes nothing; `ConfirmGuard` lists it again and refuses a changed list; the confirm posts the list's fingerprint to `POST /api/clanker-requested/backlog/confirm`, which refuses a changed list as well. Both POST lookups go through the caller's write transport, the only one that can POST.
 
 ## What it inherits for free, and what it does not
 
@@ -250,7 +252,7 @@ one, which is why the advisor is in scope.
 Redaction on the dashboard is **per-handler**, not response middleware:
 `redactTokensInLine`, `redactTokens` (applied to run titles), `redactPromptSecrets`,
 `redactLiteLLMKeyMaterial`, `redactSecret`. `pkg/logscrub` holds the canonical closed
-category set — `hive-canary`, `github-token`, `jwt`, `api-key`, `slack-webhook-url`,
+category set — `hive-canary`, `github-token`, `hive-mcp-lease` (a task MCP launch token), `jwt`, `api-key`, `slack-webhook-url`,
 `discord-webhook-url`, `slack-token`, `slack-app-token`, `aws-access-key`, `bearer-token`,
 `private-key`, `encrypted-private-key`, `pgp-private-key` — with `TokenPattern` exported as
 the single source of truth and reused by `pkg/ioscan`. The canonical list is defined in
@@ -548,7 +550,7 @@ start-up script, its process launch, PIDs, signal handling and exit codes are un
 | repository pause / resume | `POST /api/repos/pause`, `/api/repos/resume` | `requireRepoPausePermission` → `canToggleRepoHold` |
 | repository auto-merge switch | `POST /api/repos/auto-merge` | on: `requireOwnerRole`; off: `requireRepoPausePermission`; the preview's read of `GET /api/config/auto-merge` (`repo_auto_merge`) is `requireOwnerRole`, so the op is owner only; refused for a repository not in `project.repos`, and switching on refused below L6 |
 | item hold | `POST /api/repos/{owner}/{repo}/items/{number}/hold` | `canToggleRepoHold` |
-| re-evaluate now | `POST /api/repos/rescan` | none beyond write access |
+| refresh from GitHub | `POST /api/repos/rescan` | none beyond write access |
 | accept triage | `POST /api/repos/{owner}/{repo}/items/{number}/accept-triage` | `canToggleRepoHold` |
 | mark needs-human | `POST /api/review/pipeline/{owner}/{repo}/{number}/send-to-human` | `requireMergerOrOwnerRole`; needs a user |
 | blocker re-check / hand-off / partial close | `POST /api/repos/{owner}/{repo}/items/{number}/blocker/{recheck,handoff,close-partial}` | `canToggleRepoHold`; needs a user |
@@ -765,7 +767,7 @@ The Activity monitor's row actions are registered as the `repository.rescan` and
 `repository.item_*` operations, each sending the request the dashboard's button sends
 (`stageTrackerActionRequest` in `tracker-actions.js`):
 
-- `repository.rescan` ("Re-evaluate now"), `repository.item_accept_triage`,
+- `repository.rescan` ("Refresh from GitHub"), `repository.item_accept_triage`,
   `repository.item_needs_human` (a reason is required),
   `repository.item_blocker_recheck`, `repository.item_blocker_handoff` and
   `repository.item_blocker_close_partial`. Item hold is the existing
@@ -875,10 +877,22 @@ change. The start-up script's process launch, PIDs, signals and exit codes are u
 
 - **Start records (`pkg/startrec`).** `cmd/hive` calls `startrec.Begin` right after it takes
   the singleton lock (`boot.beginStartRecord`). A duplicate process refused by the lock has
-  therefore written nothing. `Begin` reads the previous run's `start-current.json`. That run
-  is `clean` or `self-upgrade-failed` if it closed its record, `not-closed` if it did not, and
-  `unknown` if there is no record. `Begin` then appends one slog-shaped line to `starts.log`
-  (kept to the newest 200) and writes the new run's `start-current.json`. A heartbeat refreshes
+  therefore written nothing. Each start keeps its own record, `start-<id>.json`, so two
+  processes that share the directory during a rolling upgrade never overwrite each other's
+  record (#24215). `Begin` judges the newest other start whose run is still alive, or, with
+  none alive, the newest other start's record, so a short-lived start that died cannot hide the
+  run still serving (#24355). That run is `clean` or
+  `self-upgrade-failed` if it closed its record. It is `overlapping` if it did not close and its
+  `last_seen_alive` is within `StaleAfter` (two heartbeats plus 10 seconds) and it left no crash
+  trace. Otherwise it is `not-closed`, and `unknown` if there is no record. An `overlapping` run
+  is settled by the new start's heartbeat or close, which appends a second line once that run
+  closes or goes stale. Any other record that closed or went stale without a verdict (the start
+  that would have judged it died first) gets a line of its own after the new start's line.
+  `Begin` removes records of other runs that have closed or gone stale,
+  and the pre-#24215 shared `start-current.json` after reading it. `Begin` then appends one
+  slog-shaped line for itself, plus one per unjudged earlier run, to `starts.log` (kept to the
+  newest 200 lines) and writes the new run's
+  record. A heartbeat refreshes
   `last_seen_alive` and the memory reading every 30 seconds. The record is closed `clean` from
   the cleanup stack, pushed just after the lock. Because the stack runs last in, first out, the
   close runs after `runLoop` has persisted state and the later cleanups have run. The
@@ -974,7 +988,7 @@ explicitly not to.
   request, merged, now". Worth revisiting if a preview can be made to show the diff and the
   checks being merged.
 - **POST /api/repos/{owner}/{repo}/items/{number}/decision with merge-now or queue-merge.**
-  The Activity monitor's "Merge now as maintainer" and "Approve and let hive merge" answers are
+  The Activity monitor's "Merge PR…" and "Approve and let hive merge" answers are
   the queue-automerge exclusion in another form: one merges at once, the other queues the
   merge. repository.item_decision refuses both, and repository.item_delegate sends no_merge so
   a delegated approval never queues one either.

@@ -334,8 +334,8 @@ func isPlaceholderSlot(h *SaaSHive) bool {
 	return h != nil && h.Status == statusAvailable
 }
 
-// autoUpgradeHoldNow is the clock the hold recording reads; a var so tests can
-// open a daily window deterministically.
+// autoUpgradeHoldNow timestamps holds and evaluates the Eastern schedule.
+// Tests can open a daily or weekly window deterministically.
 var autoUpgradeHoldNow = time.Now
 
 // scheduledUpgradeWindowOpen reports whether a daily/weekly hive's window is

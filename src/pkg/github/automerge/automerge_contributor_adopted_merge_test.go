@@ -222,7 +222,7 @@ func TestContributorLaneAdoptionAdmitHelpers(t *testing.T) {
 	if got := contributorLaneAdmitPath(contributorClaimMatch{}); got != "claim" {
 		t.Fatalf("admit path = %q, want claim", got)
 	}
-	comment := contributorLaneMergeComment("@bob", contributorClaimMatch{AdoptedHead: "0123456789abcdef"}, 2*time.Hour, ContributorLaneVerdict{Configured: true, Approved: true})
+	comment := contributorLaneMergeComment("@bob", contributorClaimMatch{AdoptedHead: "0123456789abcdef"}, contributorLaneSoak{Soak: 2 * time.Hour}, ContributorLaneVerdict{Configured: true, Approved: true})
 	for _, want := range []string{"≥120m", "reviewer verdict approve", "`0123456789ab`", "@bob", stagelabels.AdoptedByHive.Label()} {
 		if !strings.Contains(comment, want) {
 			t.Fatalf("comment = %q, missing %q", comment, want)

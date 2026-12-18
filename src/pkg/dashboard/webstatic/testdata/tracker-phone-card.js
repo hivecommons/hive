@@ -33,10 +33,9 @@
   };
   const phone = matchMedia('(max-width: 640px), ((pointer: coarse) and (max-width: 820px))').matches;
   if (!phone) return { viewport: innerWidth, phone: false, skipped: 'strip tier: rows keep the desktop lane layout, see tracker-header-geometry', failures };
-  // The approved stacked row is the <=480px phone layout. Wider phone and
-  // tablet tiers keep the existing card reflow, which the ergonomics, pill
-  // and text-floor probes still cover.
-  if (innerWidth > 480) return { viewport: innerWidth, phone: true, stacked: false, approved: true, skipped: 'stacked row is the <=480px tier; wider phone tiers keep the legacy card reflow', failures };
+  // The 26px paint and 44px hit-area benchmark is the compact portrait
+  // layout. Wider tiers remain covered by the other geometry probes.
+  if (innerWidth > 480) return { viewport: innerWidth, phone: true, stacked: false, approved: true, skipped: 'compact portrait benchmark is the <=480px tier', failures };
   const panel = document.getElementById('activity-monitor-panel');
   const host = document.getElementById('activity-density-layout-fixture') || panel;
   const rows = [...host.querySelectorAll('.ham-row-phone')].filter(visible);
@@ -55,9 +54,12 @@
       assert(buttons.length > 0 || !!actions.querySelector('.ham-kebab'), 'row ' + index + ' action row offers a verb or the kebab');
       for (const button of buttons) {
         const box = rect(button);
-        actionHeights.push(box.height);
+        const label = button.querySelector('.ham-act-label');
+        assert(visible(label), 'row ' + index + ' action has a visible inner label');
+        const paintHeight = label ? rect(label).height : box.height;
+        actionHeights.push(paintHeight);
         actionHits.push(hitRect(button).height);
-        assert(box.height <= ACTION_PAINT_PX + tolerance, 'row ' + index + ' action paints at ' + ACTION_PAINT_PX + 'px: ' + Math.round(box.height));
+        assert(Math.abs(paintHeight - ACTION_PAINT_PX) <= tolerance, 'row ' + index + ' action paints at ' + ACTION_PAINT_PX + 'px: ' + Math.round(paintHeight));
         assert(hitRect(button).height >= HIT_MIN_PX - tolerance, 'row ' + index + ' action hit area is at least ' + HIT_MIN_PX + 'px: ' + Math.round(hitRect(button).height));
         assert(box.left >= ab.left - tolerance && box.right <= ab.right + tolerance, 'row ' + index + ' action stays inside the action row');
       }
@@ -81,7 +83,7 @@
         assert(hitRect(badge).height >= HIT_MIN_PX - tolerance, 'row ' + index + ' stage badge hit area is at least ' + HIT_MIN_PX + 'px: ' + Math.round(hitRect(badge).height));
       }
       const claim = state.querySelector('.ham-phone-claim');
-      if (claim) {
+      if (visible(claim)) {
         const cb = rect(claim);
         assert(cb.left >= bounds.left - tolerance && cb.right <= bounds.right + tolerance, 'row ' + index + ' claim chip stays inside the row');
       }

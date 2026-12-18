@@ -64,6 +64,12 @@ type ChatPoll struct {
 
 type Dependencies struct {
 	Config *config.Config
+	// OwnerLogin reports whether a login is one of this hive's owners for the
+	// delegated-decision PR context (Input.OwnerAuthor). The composition root
+	// wires the same grace-aware check the stage-label policy uses, so a login
+	// the hub's list dropped moments ago still counts as an owner
+	// (hivecommons/hive#25018). Nil falls back to dashboard.authorized_users.
+	OwnerLogin func(login string) bool
 	// WorkflowStore serves the workflow-model library (hivecommons/hive#17620).
 	// Nil disables the /api/workflows endpoints.
 	WorkflowStore *wfstore.Store
@@ -363,6 +369,20 @@ type Dependencies struct {
 	// repo is tried in the same spelling the ledger keys on (the config repo
 	// form); a nil func means "no claim data" and disables the check.
 	IssueClaimed func(repo string, number int) (ghpkg.IssueClaim, bool)
+	// IssueStateLabels reads one issue's CURRENT labels and whether it is
+	// still open, for the release rule that must not act on a stale
+	// enumeration (hivecommons/hive#24247). A PR-held claim is released only
+	// when the issue closed or every covering PR merged and the issue is not
+	// hive/partially-addressed, so the sweep needs the labels as they are
+	// now. ok=false means the read failed or no client is wired: unknown is
+	// not a verdict, and the claim is kept. Nil disables the release sweep
+	// (claims then run to their own TTL).
+	IssueStateLabels func(repo string, number int) (labels []string, open, ok bool)
+	// IssueReopenedAt reports the post-merge reopen instant that voided the
+	// merged PR claim on (repo, number), if any (hivecommons/hive#24084).
+	// Used as a restart/crash-window backstop so a persisted completion
+	// cooldown from before the reopen cannot survive across a hub restart.
+	IssueReopenedAt func(repo string, number int) (time.Time, bool)
 	// OpenPRLinkingIssue is the live companion to IssueClaimed
 	// (hivecommons/hive#14799): it asks the forge — one cached open-PR
 	// listing per repo per sweep — whether an OPEN pull request already
@@ -513,6 +533,13 @@ type Dependencies struct {
 	// repo is the configured slug. It must not block the webhook response.
 	// Nil leaves PRs to the sentinel's reconcile cadence.
 	SentinelPREvent func(repo string, number int)
+	// ClankerPREvent evaluates one PR with the clanker-requested policy after
+	// a verified `pull_request` opened/reopened delivery named it
+	// (hivecommons/hive#23935); repo is the repository slug and sender the
+	// delivery actor. It must not block the webhook response and reports
+	// whether the PR was queued (false: already pending or queue full). Nil
+	// leaves PRs to the governor poll's backstop.
+	ClankerPREvent func(repo string, number int, event, sender string) bool
 	// CIFailureKick reacts to one webhook CI-failure signal on a
 	// hive-authored PR: attributes it to the owning agent and, when the
 	// agent is enabled, unpaused, governor-eligible and outside the per-head

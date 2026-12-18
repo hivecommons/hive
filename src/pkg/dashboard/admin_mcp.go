@@ -107,6 +107,12 @@ func (p dashboardAdminMCPProvider) Read(_ context.Context, tool string, args map
 			p.server.RecordStdioBuild(build, time.Now().UTC())
 		}
 	}
+	if path, matched, err := adminmcp.ACMMReadPath(tool, args); matched {
+		if err != nil {
+			return nil, err
+		}
+		return p.getVerified(tool, path, p.ownerVerified)
+	}
 	if tool == adminmcp.ToolReviewQueue {
 		return adminmcp.ReadReviewQueue(func(path string) (any, error) { return p.get(tool, path) }, args)
 	}
@@ -121,6 +127,13 @@ func (p dashboardAdminMCPProvider) Read(_ context.Context, tool string, args map
 	}
 	if adminmcp.DiagTool(tool) {
 		return p.readDiag(tool, args)
+	}
+	if tool == adminmcp.ContributorModelExceptionStateRead || tool == adminmcp.ContributorModelExceptionRunsRead {
+		path, err := adminmcp.ContributorModelExceptionReadPath(tool, args)
+		if err != nil {
+			return nil, err
+		}
+		return p.getVerified(tool, path, p.ownerVerified)
 	}
 	if tool == adminmcp.ToolContributorQueue || tool == adminmcp.ContributorQueueStateRead {
 		// The Operations card's own GET, as the caller: its controls view
@@ -181,6 +194,13 @@ func (p dashboardAdminMCPProvider) Read(_ context.Context, tool string, args map
 		}
 		return adminmcp.GitHubAPIUsageResult(data, args)
 	}
+	if tool == adminmcp.EffectiveModelsImpactRead {
+		path, err := adminmcp.EffectiveModelsImpactReadPath(args)
+		if err != nil {
+			return nil, err
+		}
+		return p.getVerified(tool, path, p.ownerVerified)
+	}
 	if adminmcp.ModelEffectivenessTool(tool) {
 		// The endpoint the dashboard reads, as the caller. window or days is
 		// checked first: the endpoint answers an unknown one with its default.
@@ -231,6 +251,18 @@ func (p dashboardAdminMCPProvider) Read(_ context.Context, tool string, args map
 			return nil, err
 		}
 		return p.get(tool, path)
+	}
+	if tool == adminmcp.ToolClaimsList {
+		// One issue's claim with owner, repo and number; the list without.
+		path, err := adminmcp.ClaimsListReadPath(args)
+		if err != nil {
+			return nil, err
+		}
+		data, err := p.get(tool, path)
+		if err != nil {
+			return nil, err
+		}
+		return adminmcp.CapResult(data, adminmcp.LimitFromArgs(args)), nil
 	}
 	if tool == adminmcp.ToolSkinsList {
 		// The public catalogue, as the caller: built-in and installed skins
@@ -383,7 +415,7 @@ func decodeAdminMCPJSON(data []byte) (any, error) {
 	return out, nil
 }
 
-func (p dashboardAdminMCPProvider) ExecuteWrite(_ context.Context, req adminmcp.WriteRequest) (any, error) {
+func (p dashboardAdminMCPProvider) ExecuteWrite(ctx context.Context, req adminmcp.WriteRequest) (any, error) {
 	if p.server == nil {
 		return nil, fmt.Errorf("%w: dashboard server unavailable", adminmcp.ErrForbidden)
 	}
@@ -400,8 +432,14 @@ func (p dashboardAdminMCPProvider) ExecuteWrite(_ context.Context, req adminmcp.
 		body = bytes.NewReader(data)
 	}
 	httpReq := httptest.NewRequest(req.Method, req.Path, body)
+	if req.Path == adminmcp.ACMMIssuesPath {
+		httpReq = httpReq.WithContext(ctx)
+	}
 	if req.Body != nil {
 		httpReq.Header.Set("Content-Type", "application/json")
+	}
+	if req.IfMatch != "" {
+		httpReq.Header.Set("If-Match", req.IfMatch)
 	}
 	p.adminMCPWriteRequest(httpReq).ServeHTTP(rec, httpReq)
 	status := rec.statusCode()

@@ -424,6 +424,151 @@ assert.strictEqual(hiveWidgetActionLetter('decide:direction'), null);
 	}
 }
 
+// TestActivityDetailWidgetWorkingIndicator pins the working glyph: a row held
+// by a live claim draws one subtle, monochrome status glyph at the end of the
+// row — the hive hexagon by default, a distinct person or ClankeR (capital R,
+// user-facing) glyph when the holder is not the hive — after the hold chip and
+// the action letters, inside the one line, as an SVG stroke in the inherited
+// muted colour with no filled background or chip frame. The kinds differ by
+// glyph shape, never by colour alone, and the tooltip and aria-label name the
+// state in plain words. An unheld row draws nothing; an empty or unknown
+// claimant kind falls back to the hive default (CLAIMANT_KIND_DEFAULT, one
+// named constant); the row still measures one line.
+func TestActivityDetailWidgetWorkingIndicator(t *testing.T) {
+	source := activityDetailWidgetSource(t)
+
+	// The pure claimant block, lifted by its markers, and the named kinds and
+	// fallback. ClankeR keeps its capital R in user-facing words while the
+	// kind identifiers and JSON stay lowercase.
+	for _, want := range []string{
+		"// hive-widget-claimant:start",
+		"// hive-widget-claimant:end",
+		`const CLAIMANT_KIND_HIVE = "hive";`,
+		`const CLAIMANT_KIND_HUMAN = "human";`,
+		`const CLAIMANT_KIND_CLANKER = "clanker";`,
+		"const CLAIMANT_KIND_DEFAULT = CLAIMANT_KIND_HIVE;",
+		`[CLAIMANT_KIND_CLANKER]: "ClankeR"`,
+		"function hiveWidgetClaimantSpec",
+		"function hiveWidgetClaimantIcon",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail working indicator is missing %q", want)
+		}
+	}
+
+	// The glyph is a fixed square at the end of the row: drawn from the
+	// payload's claimant facts, sized by a named constant to fit ROW_LINE_H,
+	// never flexed to grow, a monochrome SVG stroke in the inherited muted
+	// colour (no filled background, no chip frame), and rendered after the
+	// hold chip and the action cluster so it reads as quiet state, not as
+	// another chip competing with h / NH.
+	for _, want := range []string{
+		"const claimant = hiveWidgetClaimantSpec(it);",
+		"{claimant && (",
+		"style={claimantGlyph}",
+		"title={claimant.tooltip}",
+		"aria-label={claimant.tooltip}",
+		`role="img"`,
+		"data-hive-claimant={claimant.kind}",
+		"data-hive-claimant-working",
+		"{hiveWidgetClaimantIcon(claimant.kind)}",
+		"const CLAIMANT_ICON_SIZE = 12;",
+		"height: ROW_LINE_H - 6",
+		`whiteSpace: "nowrap"`,
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail working glyph is missing %q", want)
+		}
+	}
+	claimantGlyph := strings.Index(source, "data-hive-claimant-working")
+	hold := strings.Index(source, "data-hive-hold-indicator")
+	cluster := strings.Index(source, "data-hive-row-actions")
+	if claimantGlyph < 0 || hold < 0 || cluster < 0 {
+		t.Fatal("activity-detail row lost the working glyph, hold indicator or action cluster")
+	}
+	if claimantGlyph < hold || claimantGlyph < cluster {
+		t.Error("the working glyph must render after the hold chip and the action cluster")
+	}
+
+	// One-line regression: the row keeps its fixed height and cannot wrap, and
+	// the glyph is a non-growing fixed item inside it, so the indicator adds no
+	// second line and pushes neither the title nor the lane.
+	for _, want := range []string{
+		`const ROW_LINE_H = 18;`,
+		"height: ROW_LINE_H",
+		`flexWrap: "nowrap"`,
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail one-line row lost %q", want)
+		}
+	}
+	if !strings.Contains(source, `flex: "0 0 auto", display: "inline-flex", alignItems: "center", justifyContent: "center"`) {
+		t.Error("the working glyph must be a fixed, non-growing inline-flex item")
+	}
+}
+
+// TestActivityDetailWidgetClaimantSpec runs the widget's pure claimant mapper
+// under node: a hive-held row renders the default hive treatment, a human row
+// the person glyph (never the clanker one), a clanker row the ClankeR glyph,
+// an unheld row nothing at all (never inferred from lane or age), and an
+// unknown or empty claimant kind falls back to the hive default — the
+// assumption pinned explicitly.
+func TestActivityDetailWidgetClaimantSpec(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not on PATH — activity-detail claimant spec was NOT executed by this run")
+	}
+	source := activityDetailWidgetSource(t)
+	block := activityDetailMarkerBlock(t, source, "// hive-widget-claimant:start", "// hive-widget-claimant:end")
+	script := "const assert = require('assert');\n" + `
+const AGE_MIN_UNIT = 60;
+const AGE_HOUR_UNIT = 3600;
+const AGE_DAY_UNIT = 86400;
+const ageWord = (sec) => {
+  const s = Number(sec) || 0;
+  if (s < AGE_MIN_UNIT) return Math.max(0, Math.round(s)) + 's';
+  if (s < AGE_HOUR_UNIT) return Math.floor(s / AGE_MIN_UNIT) + 'm';
+  if (s < AGE_DAY_UNIT) return Math.floor(s / AGE_HOUR_UNIT) + 'h';
+  return Math.floor(s / AGE_DAY_UNIT) + 'd';
+};
+` + block + `
+// A hive-held row: the default treatment, named in plain words.
+const hive = hiveWidgetClaimantSpec({ claimantKind: 'hive', claimantName: 'quality', claimantAgeSeconds: 720 });
+assert.strictEqual(hive.kind, 'hive');
+assert.strictEqual(hive.tooltip, 'Hive working · quality · claimed 12m ago');
+// A human-held row: the person glyph, never the clanker one.
+const human = hiveWidgetClaimantSpec({ claimantKind: 'human', claimantName: 'alice', claimantAgeSeconds: 720 });
+assert.strictEqual(human.kind, 'human');
+assert.strictEqual(human.tooltip, 'Human working · alice · claimed 12m ago');
+// A clanker-held row: ClankeR with the capital R.
+const clanker = hiveWidgetClaimantSpec({ claimantKind: 'clanker', claimantName: 'honeycomb', claimantAgeSeconds: 720 });
+assert.strictEqual(clanker.kind, 'clanker');
+assert.strictEqual(clanker.tooltip, 'ClankeR working · honeycomb · claimed 12m ago');
+// An unheld row draws nothing, whatever its lane or age say.
+assert.strictEqual(hiveWidgetClaimantSpec({}), null);
+assert.strictEqual(hiveWidgetClaimantSpec(null), null);
+assert.strictEqual(hiveWidgetClaimantSpec({ lane: 2, ageSeconds: 900 }), null);
+assert.strictEqual(hiveWidgetClaimantSpec({ claimantKind: '', claimantName: '' }), null);
+// An unknown or empty claimant kind falls back to the hive default — the
+// assumption, pinned: one named constant, and it is hive.
+const unknown = hiveWidgetClaimantSpec({ claimantKind: 'visitor', claimantName: 'who' });
+assert.strictEqual(unknown.kind, CLAIMANT_KIND_DEFAULT);
+assert.strictEqual(CLAIMANT_KIND_DEFAULT, 'hive');
+const unnamedKind = hiveWidgetClaimantSpec({ claimantName: 'who' });
+assert.strictEqual(unnamedKind.kind, CLAIMANT_KIND_DEFAULT);
+// The glyph table covers exactly the three kinds; the fallback picks hive.
+assert.ok(CLAIMANT_ICON_PATHS.hive && CLAIMANT_ICON_PATHS.human && CLAIMANT_ICON_PATHS.clanker);
+assert.strictEqual(Object.keys(CLAIMANT_ICON_PATHS).length, 3);
+// Name and age are optional; the tooltip still names the state.
+assert.strictEqual(hiveWidgetClaimantSpec({ claimantKind: 'hive' }).tooltip, 'Hive working');
+assert.strictEqual(hiveWidgetClaimantSpec({ claimantKind: 'human', claimantName: 'bob' }).tooltip, 'Human working · bob');
+`
+	cmd := exec.Command(node, "-e", script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("node activity-detail claimant fixture failed: %v\n%s", err, out)
+	}
+}
+
 // TestActivityDetailWidgetMergeToastAndCounter pins the merge celebration the
 // desktop card shares with the Activity Monitor: a compact all-time merged
 // counter in the header (rendered only when the payload carries the durable
@@ -442,10 +587,14 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 	// spells out, and a presence guard so an older hive (no merged block) hides
 	// the counter instead of drawing 0.
 	for _, want := range []string{
-		"data-hive-merged-count",
-		"{mergedShown != null && (",
+		"data-hive-merged-counters",
+		"data-hive-merged-counter={spec.key}",
+		"{counterSpecs.length > 0 && (",
+		"hiveWidgetCounterSpecs",
+		"hiveWidgetMergedPeriods",
 		"\"Merged all time: \"",
-		"M {mergedShown.toLocaleString()}",
+		"\"Merged today: \"",
+		"\"Merged in the last 7 days: \"",
 		"hiveWidgetMergedNext",
 		"hiveWidgetMergedSummary",
 		"hiveWidgetMergedRoll",
@@ -456,6 +605,45 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 	}
 	if strings.Contains(source, "mergedShown || 0") {
 		t.Error("activity-detail counter must not fall back to a fake zero")
+	}
+
+	// Odometer: per-digit wheels with a named roll/stagger, a real transform
+	// keyframe, and a value-only fallback under reduced motion.
+	for _, want := range []string{
+		"const MERGE_ODOMETER_ROLL_MS = 260;",
+		"const MERGE_ODOMETER_STAGGER_MS = 40;",
+		"hiveWidgetOdometerPlan",
+		"data-hive-odometer-strip",
+		"translateY(",
+		"scheduleOdometerRoll",
+		"fill: \"forwards\"",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail odometer is missing %q", want)
+		}
+	}
+
+	// Bee flight: the dashboard's choreography ported to the card — a glyph
+	// rises from the row (or the toast's check) along an arc to the counter
+	// cluster, and the roll is deferred to the landing. The ordering is a pure
+	// plan (celebration.roll == "landing"), the origin falls back, and reduced
+	// motion values-only.
+	for _, want := range []string{
+		"const MERGE_FLIGHT_MS = 2000;",
+		"const MERGE_FLIGHT_MAX = 3;",
+		"const MERGE_FLIGHT_GLYPH = \"🐝\";",
+		"hiveWidgetCelebrationPlan",
+		"hiveWidgetOriginOf",
+		"hiveWidgetFlightDelta",
+		"data-hive-merge-toast-check",
+		"launchMergeFlight",
+		"popMergedCounters",
+		"celebration.roll === \"landing\"",
+		"scheduleOdometerRoll(counterSpecs",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail bee flight is missing %q", want)
+		}
 	}
 
 	// Toast: a transient, absolutely-positioned node with its own marker, a
@@ -470,7 +658,7 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 		"\"✓ merged · \"",
 		`toast.style.position = "absolute"`,
 		"anim.onfinish = () => { toast.remove(); };",
-		"scheduleMergedCounterRoll",
+		"scheduleOdometerRoll",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("activity-detail merge toast is missing %q", want)
@@ -481,8 +669,10 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 	// the merge, so the counter rises while no flash or toast plays.
 	for _, want := range []string{
 		"const merges = [];",
-		"return { next, fresh, merges };",
+		"return { next, fresh, merges, nextRecentKeys: Array.from(recentKeys) };",
 		"mergePlan.merges",
+		"mergedRecent: merged ? merged.recent : null",
+		"prevRecentKeys: mergeRecentKeys",
 		"hiveWidgetMergePlan(mergePrev, items, lanes",
 	} {
 		if !strings.Contains(source, want) {
@@ -544,6 +734,40 @@ func TestActivityDetailWidgetMergeToastAndCounter(t *testing.T) {
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("activity-detail widget is missing the source contract %q", want)
+		}
+	}
+}
+
+// TestActivityDetailWidgetBodyScrollbarIsHidden pins the widget body's
+// scrollbar contract: it is hidden, not merely transparent. On macOS
+// Übersicht the native overlay scrollbar ignored the former
+// transparent-thin styling (and scrollbar-color appears to request that
+// native bar), painting an opaque white bar over the row text. The body
+// still scrolls by wheel, trackpad and keyboard; only the painted indicator
+// is gone.
+func TestActivityDetailWidgetBodyScrollbarIsHidden(t *testing.T) {
+	source := activityDetailWidgetSource(t)
+	for _, want := range []string{
+		"function hiveWidgetScrollbarCss",
+		"[data-hive-widget-body]{scrollbar-width:none;-ms-overflow-style:none;}",
+		"[data-hive-widget-body]::-webkit-scrollbar{display:none;width:0;height:0;}",
+		"dangerouslySetInnerHTML={{ __html: hiveWidgetScrollbarCss() }}",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("activity-detail scrollbar styling is missing %q", want)
+		}
+	}
+	// No painted bar of any kind: scrollbar-color forces the native overlay
+	// bar on macOS, and a visible thumb/background repaints it.
+	for _, bad := range []string{
+		"scrollbar-color",
+		"::-webkit-scrollbar-thumb{background",
+		"::-webkit-scrollbar{background",
+		"scrollbar-width:thin",
+		"function hiveWidgetAlpha",
+	} {
+		if strings.Contains(source, bad) {
+			t.Errorf("activity-detail scrollbar must be hidden, not styled: found %q", bad)
 		}
 	}
 }

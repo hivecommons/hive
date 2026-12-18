@@ -79,31 +79,21 @@ func (v Vars) AgentPrompt() string {
 // DefaultTemplate is the welcome comment. It is a text/template over Vars;
 // operators override it with good_first_issue.comment_template. The first
 // line must stay the marker so the sweep can find and later supersede it.
+// It is deliberately short: people read it, so it says what the issue is
+// open for and how to take it, and leaves the rest to the linked docs
+// (hivecommons/hive#24285).
 const DefaultTemplate = `{{ .Marker }}
-### 🌱 Good first issue — bring your own coding agent
+🌱 **Good first issue** for contributors working with their own coding agent{{ if .TopReasons }} — {{ range $i, $r := .TopReasons }}{{ if $i }}; {{ end }}{{ $r }}{{ end }}{{ end }}.
 
-Hi! This repository is maintained with [hive]({{ .Docs }}/README.md) and welcomes contributions made **with your own AI coding agent** (Claude Code, Codex, Copilot CLI, Bob, …). {{ .Hive }} picked this issue as a good place to start because:
-{{ range .TopReasons }}
-- {{ . }}{{ end }}
-
-**How to land it{{ if .AutoMerge }} (no waiting on a human){{ end }}:**
-
-1. **Claim it through the relay:** open {{ .ClaimURL }} and sign in with GitHub. Claiming stamps the issue so hive leaves it to you.
-2. **Fork or branch**, make the change with your agent, and sign each commit with DCO (` + "`git commit -s`" + `).
-3. **Open a PR whose description says ` + "`Fixes #{{ .Number }}`" + `** — that closing keyword is how hive's contributor lane links the PR to your claim.
-4. {{ if .AutoMerge }}Hive runs CI and **merges green PRs from claimed contributors automatically**.{{ else }}Hive runs CI and reviews the PR; **a maintainer of this repository merges it**.{{ end }}
+To take it, [claim it]({{ .ClaimURL }}) so hive leaves it to you, then open a PR that says ` + "`Fixes #{{ .Number }}`" + ` with DCO-signed commits (` + "`git commit -s`" + `). {{ if .AutoMerge }}Green PRs from claimed contributors merge automatically.{{ else }}A maintainer of this repository merges it.{{ end }} [How it works]({{ .Docs }}/contributor-relay.md){{ if .AgentsMDURL }} · [AGENTS.md]({{ .AgentsMDURL }}){{ end }}
 
 <details>
-<summary>Paste this to your agent</summary>
+<summary>Prompt for your agent</summary>
 
 ` + "```text" + `
 {{ .AgentPrompt }}
 ` + "```" + `
 </details>
-
-Prefer not to drive the loop by hand? Run your own hive (we call them clankers) — a relay on your machine that claims, opens the PR and handles review fixes for you, and earns you a contributor profile and a leaderboard place: see {{ .RelayURL }}.
-
-If nobody claims it, hive may pick it up itself — claiming first prevents that. Docs: [contributor relay]({{ .Docs }}/contributor-relay.md) · [contributor lane{{ if .AutoMerge }} auto-merge{{ end }}]({{ .Docs }}/hive-merge.md#contributor-lane-auto-merge) · [trust tiers]({{ .Docs }}/contributor-trust-and-roles.md){{ if .AgentsMDURL }} · [AGENTS.md]({{ .AgentsMDURL }}){{ end }}.
 `
 
 // ParseTemplate parses an operator override, or DefaultTemplate when text is

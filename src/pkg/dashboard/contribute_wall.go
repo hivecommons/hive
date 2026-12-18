@@ -752,6 +752,11 @@ func aggregateWallStatsBy(recs []TaskRunRecord, key func(TaskRunRecord) (string,
 		if strings.TrimSpace(rec.Model) == "" {
 			continue
 		}
+		if rec.Outcome == outcomeBlocked {
+			// GitHub refused the relay's push: not the model's run, as in
+			// readTaskRunStats (hivecommons/hive#24966).
+			continue
+		}
 		k, name := key(rec)
 		if k == "" {
 			continue

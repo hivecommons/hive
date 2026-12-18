@@ -20,18 +20,64 @@ import (
 // audit_chain_seq going backwards.
 const AuditActionChainGenesis = "audit_chain_genesis"
 
+// shouldChainLocked reports whether this AuditLog owns the canonical log file
+// and should hash-chain rows as it writes them. When the writer lease is
+// enabled (logPath != ""), only the lease holder chains; a spilling pod writes
+// unchained rows that the holder seals when folding the spill into audit.jsonl.
+// Bare struct literals in tests (logPath == "") have no lease and chain
+// whenever writer != nil. Callers must hold a.mu.
+func (a *AuditLog) shouldChainLocked() bool {
+	return a.writer != nil && (a.logPath == "" || (a.owner && !a.spilling))
+}
+
 // startChain loads the chain head from the newest chained row in the audit
 // files at path, or writes a genesis row when there is none. Called once from
-// newAuditLog, before any other writer can run.
+// newAuditLog, before any other writer can run. When the writer lease is
+// enabled and another pod holds it, startChain is a no-op: this pod spills
+// unchained rows and loads the live chain head from disk when it acquires the
+// lease.
 func (a *AuditLog) startChain(path string) {
+	a.mu.Lock()
+	if !a.shouldChainLocked() {
+		a.mu.Unlock()
+		return
+	}
 	if head, ok := auditChainHeadFromFiles(path); ok {
-		a.mu.Lock()
 		a.chain = head
 		a.mu.Unlock()
 		return
 	}
+	a.mu.Unlock()
 	a.logRecordAt(time.Now().UTC().Format(time.RFC3339), "system", AuditActionChainGenesis,
 		"reason=no_chained_rows_on_disk", "", "", 0)
+}
+
+// reloadChainHeadLocked refreshes a.chain from the canonical audit files on
+// disk. Called when this process acquires the writer lease so it continues
+// from the previous holder's last row rather than a stale boot snapshot.
+// Callers must hold a.mu.
+func (a *AuditLog) reloadChainHeadLocked() {
+	if head, ok := auditChainHeadFromFiles(a.logPath); ok {
+		a.chain = head
+		return
+	}
+	a.chain = auditchain.Link{}
+}
+
+// auditChainFiles returns the canonical audit log and its rotated backups,
+// oldest first, excluding per-pod spill files (audit-spill-*.jsonl). Spill
+// rows stay unchained until the lease holder folds them into audit.jsonl, so
+// chain head recovery and verification must read only canonical files.
+func auditChainFiles(path string) []string {
+	all := auditLogFiles(path)
+	out := make([]string, 0, len(all))
+	for _, f := range all {
+		if isAuditSpillFile(path, f) {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
 }
 
 // auditChainHeadFromFiles returns the seq and row_hash of the newest row that
@@ -39,7 +85,7 @@ func (a *AuditLog) startChain(path string) {
 // backup, newest first. A torn or hand-edited final line is skipped: the
 // chain continues from the last good row and audit-verify reports the rest.
 func auditChainHeadFromFiles(path string) (auditchain.Link, bool) {
-	files := auditLogFiles(path)
+	files := auditChainFiles(path)
 	for i := len(files) - 1; i >= 0; i-- {
 		data, err := readAuditLogFile(files[i])
 		if err != nil {
@@ -86,10 +132,14 @@ func (a *AuditLog) chainEntryLocked(entry *AuditEntry) []byte {
 }
 
 // ChainHead returns the head of the on-disk hash chain: the seq and row_hash
-// of the newest row written. Zero when nothing has been chained (no /data).
+// of the newest row written. Zero when nothing has been chained (no /data) or
+// while another pod holds the writer lease.
 func (a *AuditLog) ChainHead() auditchain.Link {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if !a.shouldChainLocked() {
+		return auditchain.Link{}
+	}
 	return a.chain
 }
 
@@ -109,7 +159,7 @@ func VerifyAuditLog(path string) (auditchain.Report, error) {
 	if path == "" {
 		path = auditLogPath
 	}
-	files := auditLogFiles(path)
+	files := auditChainFiles(path)
 	if len(files) == 0 {
 		return auditchain.Report{}, ErrNoAuditLog
 	}

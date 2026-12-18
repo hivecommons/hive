@@ -97,6 +97,58 @@ func TestSignedCommitOwnershipSkipStaysInLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#24236: the scheduler logs one WARN per pass when the
+// ioscan classifier per-pass call limit is spent and untrusted text is
+// withheld for the rest of that pass. A busy hive runs several passes in ten
+// minutes, so that one-per-pass line crossed the repeat threshold and filed
+// unclassified_error_repeated for the configured cap. The WARN stays in
+// local logs; an ERROR with the same text and classifier failures remain
+// reportable.
+func TestClassifierBudgetExhaustedWarningStaysInLogs(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const msg = "ioscan classifier per-pass call limit reached; untrusted text withheld for the rest of this pass"
+	for range 5 {
+		logger.Warn(msg, "limit", 8, "fail_mode", "open", "fix", "raise ioscan.classifier.endpoint_calls_per_eval (model endpoint) or ioscan.classifier.cli_budget_per_eval (CLI backend)")
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("per-pass call limit warnings produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), msg); n != 5 || !strings.Contains(out.String(), `"limit":8`) {
+		t.Fatalf("local logs lost the warning or its context: %s", out.String())
+	}
+	logger.Error(msg, "limit", 8)
+	logger.Warn("ioscan classifier failed closed; text withheld", "error", "connection refused")
+	if len(*seen) != 2 || (*seen)[0].class != fleetreport.ClassUnclassifiedRepeated || (*seen)[1].class != fleetreport.ClassIOScanClassifierUnavail {
+		t.Fatalf("an ERROR and a classifier outage must remain reportable: %+v", *seen)
+	}
+}
+
+// hivecommons/hive#24331: the pr-request watcher refuses a request whose
+// file set another hive agent's open PR already edits, leaving the agent's
+// branch on the remote. The refusal is the duplicate guard coordinating
+// agents, and the outcome is already told to the blocking PR, the blocked
+// issues and the agent's result file. A surge-mode hive had several
+// requests land on one open PR inside ten minutes, so the WARN crossed the
+// repeat threshold and filed unclassified_error_repeated. It stays in local
+// logs; other pr-request watcher failures remain reportable.
+func TestPRRequestOverlappingFilesRefusalStaysInLogs(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const msg = "pr-request watcher: no PR opened - another hive agent's open PR edits an overlapping set of files; the branch stays on the remote"
+	for i := range 5 {
+		logger.Warn(msg, "repo", "o/r", "head", fmt.Sprintf("ci-gate%d/verify-action-suite", i), "agent", "ci-maintainer", "blocking_pr", 1443, "issues", []int{})
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("overlapping-files refusals produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), msg); n != 5 || !strings.Contains(out.String(), `"blocking_pr":1443`) {
+		t.Fatalf("local logs lost the warning or its context: %s", out.String())
+	}
+	logger.Warn("pr-request watcher: PR opened but failed to apply hold label (hold-gated level)", "repo", "o/r", "number", 1450, "error", "boom")
+	if len(*seen) != 1 || (*seen)[0].class != fleetreport.ClassUnclassifiedRepeated {
+		t.Fatalf("a real watcher failure must remain reportable: %+v", *seen)
+	}
+}
+
 // hivecommons/hive#18230: the proxy warns once per distinct (agent, method,
 // path) it refuses, so one agent probing several forbidden endpoints crossed
 // the repeat threshold. The refusals stay in local logs; proxy transport
@@ -1395,6 +1447,61 @@ func TestPRMergeabilityFetchTimeoutFeedClass(t *testing.T) {
 	}
 }
 
+// #24560: an advisory digest ref read (issue state, path existence) that times
+// out is inconclusive and re-read next cycle, so it is a transient GitHub
+// fetch; HTTP status failures stay unclassified.
+func TestAdvisoryLookupTimeoutFeedClass(t *testing.T) {
+	for _, tc := range []struct {
+		msg   string
+		err   string
+		class string
+	}{
+		{"advisory: issue state lookup failed", `reading o/r#2022: Get "https://api.github.com/repos/o/r/issues/2022": context deadline exceeded`, fleetreport.ClassGitHubFetchTransient},
+		{"advisory: issue state lookup failed", `reading o/r#2022: Get "https://api.github.com/repos/o/r/issues/2022": net/http: request canceled (Client.Timeout exceeded while awaiting headers)`, fleetreport.ClassGitHubFetchTransient},
+		{"advisory: path existence check failed", `checking o/r/a.sh@abc: Get "https://api.github.com/repos/o/r/contents/a.sh?ref=abc": context deadline exceeded`, fleetreport.ClassGitHubFetchTransient},
+		{"advisory: issue state lookup failed", "reading o/r#2022: GET https://api.github.com/repos/o/r/issues/2022: 404 Not Found []", fleetreport.ClassUnclassifiedRepeated},
+	} {
+		logger, seen, out := newFeed(t)
+		logger.Warn(tc.msg, "ref", "o/r#2022", "error", tc.err)
+		if len(*seen) != 1 || (*seen)[0].class != tc.class {
+			t.Errorf("%q error=%q: observations=%+v, want %s", tc.msg, tc.err, *seen, tc.class)
+		}
+		if !strings.Contains(out.String(), tc.msg) {
+			t.Errorf("local log lost warning: %s", out.String())
+		}
+	}
+}
+
+// #24652: the open-PR GraphQL batch losing its connection or timing out
+// already falls back to REST enrichment and retries next pass, so it is a
+// transient GitHub fetch; HTTP status and GraphQL errors stay unclassified.
+func TestPRBatchGraphQLTransportDropFeedClass(t *testing.T) {
+	const msg = "github GraphQL PR batch failed; falling back to REST enrichment"
+	const post = `Post "https://api.github.com/graphql"`
+	for _, tc := range []struct {
+		err   string
+		class string
+	}{
+		{"unexpected EOF", fleetreport.ClassGitHubFetchTransient},
+		{post + ": unexpected EOF", fleetreport.ClassGitHubFetchTransient},
+		{post + ": EOF", fleetreport.ClassGitHubFetchTransient},
+		{post + ": read tcp 10.0.0.1:4242->140.82.112.6:443: read: connection reset by peer", fleetreport.ClassGitHubFetchTransient},
+		{post + ": context deadline exceeded", fleetreport.ClassGitHubFetchTransient},
+		{post + ": net/http: request canceled (Client.Timeout exceeded while awaiting headers)", fleetreport.ClassGitHubFetchTransient},
+		{"POST https://api.github.com/graphql: 404 Not Found []", fleetreport.ClassUnclassifiedRepeated},
+		{"decoding graphql data: json: cannot unmarshal string into Go value of type int", fleetreport.ClassUnclassifiedRepeated},
+	} {
+		logger, seen, out := newFeed(t)
+		logger.Warn(msg, "repo", "o/r", "error", tc.err)
+		if len(*seen) != 1 || (*seen)[0].class != tc.class {
+			t.Errorf("error=%q: observations=%+v, want %s", tc.err, *seen, tc.class)
+		}
+		if !strings.Contains(out.String(), msg) {
+			t.Errorf("local log lost warning: %s", out.String())
+		}
+	}
+}
+
 // #15785, #15786, #16778: fail-closed gates hitting a GitHub 500 on the status read
 // are expected and retried, so they are not reported as unclassified.
 func TestFailClosedStatus500LogsWithoutFleetReport(t *testing.T) {
@@ -1832,6 +1939,33 @@ func TestInferenceProxyUIDClaimRefusalNotReported(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#24122: a translator refusal because no UID map was loaded is
+// a deployment shape (as for the GitHub write path, #20496) and must not file a
+// gateway issue, while per-request reasons keep reporting.
+func TestInferenceNoUIDMapRefusalNotReported(t *testing.T) {
+	now := time.Date(2026, 12, 15, 15, 12, 0, 0, time.UTC)
+	tr := fleetreport.NewRuntimeTracker(func() time.Time { return now })
+	var out bytes.Buffer
+	logger := slog.New(NewWithObserver(slog.NewJSONHandler(&out, nil), tr.Observe))
+	const msg = "inference request from unidentified caller refused"
+	for i := 0; i < 10; i++ {
+		logger.Warn(msg, "remote", "127.0.0.1:53712", "method", "POST", "path", "/v1/messages", "reason", "no_uid_map", "has_api_key", true)
+		now = now.Add(time.Second)
+	}
+	if ev := tr.Evidence(); len(ev) != 0 {
+		t.Fatalf("no_uid_map refusal produced evidence: %+v", ev)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 10 {
+		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	for i := 0; i < 5; i++ {
+		logger.Warn(msg, "remote", "127.0.0.1:53712", "method", "POST", "path", "/v1/messages", "reason", "socket_owner_unresolved", "error", "port not found", "has_api_key", true)
+	}
+	if ev := tr.Evidence(); len(ev) != 1 || ev[0].Class != fleetreport.ClassInferenceCallerUnknown || ev[0].Count != 5 {
+		t.Fatalf("socket_owner_unresolved refusals = %+v", ev)
+	}
+}
+
 // hivecommons/hive#21308: the destination guard refusing a tunnel to a private
 // address is designed policy and must not file a fleet issue, while refusals of
 // other address classes keep reporting.
@@ -2058,17 +2192,21 @@ func TestStageLabelGitHubDNSFailureFeedClass(t *testing.T) {
 	}
 }
 
-// #22042: a DNS SERVFAIL while the un-park sweep lists one repository's open
-// issues is a transient GitHub fetch; any other listing failure still reports.
-func TestUnparkListingGitHubDNSFailureFeedClass(t *testing.T) {
+func TestUnparkListingGitHubFailureFeedClass(t *testing.T) {
 	const msg = "unpark sweep: listing open issues failed, continuing with the next repository"
 	const dns = `listing open issues for hanthor/tuna-installer-xfce: Get "https://api.github.com/repos/hanthor/tuna-installer-xfce/issues?per_page=100&state=open": dial tcp: lookup api.github.com on 10.89.0.1:53: server misbehaving`
+	const tlsTimeout = `listing open issues for o/r: Get "https://api.github.com/repos/o/r/issues?per_page=100&state=open": net/http: TLS handshake timeout`
 	for _, tc := range []struct {
 		name, msg, err, class string
 		bound                 bool
 	}{
 		{"dns servfail", msg, dns, fleetreport.ClassGitHubFetchTransient, false},
 		{"bound error", msg, dns, fleetreport.ClassGitHubFetchTransient, true},
+		{"tls handshake timeout", msg, tlsTimeout, fleetreport.ClassGitHubFetchTransient, false},
+		{"bound tls handshake timeout", msg, tlsTimeout, fleetreport.ClassGitHubFetchTransient, true},
+		{"tls timeout on other host", msg, strings.Replace(tlsTimeout, "api.github.com", "example.com", 1), fleetreport.ClassUnclassifiedRepeated, false},
+		{"tls timeout in other warning", "other failure", tlsTimeout, fleetreport.ClassUnclassifiedRepeated, false},
+		{"tls certificate error", msg, strings.Replace(tlsTimeout, "net/http: TLS handshake timeout", "tls: failed to verify certificate: x509: certificate signed by unknown authority", 1), fleetreport.ClassUnclassifiedRepeated, false},
 		{"other message", "other failure", dns, fleetreport.ClassUnclassifiedRepeated, false},
 		{"other host", msg, strings.ReplaceAll(dns, "api.github.com", "example.com"), fleetreport.ClassUnclassifiedRepeated, false},
 		{"other dns failure", msg, strings.Replace(dns, "server misbehaving", "no such host", 1), fleetreport.ClassUnclassifiedRepeated, false},

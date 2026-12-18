@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/hivecommons/hive/pkg/hivectl"
 	"github.com/hivecommons/hive/pkg/tui/theme"
 )
 
@@ -88,6 +89,20 @@ type HivesOverlay struct {
 
 	// tree is the contribution tree's state; see hives_tree.go.
 	tree hivesTreeState
+
+	// lines is what the cursor walks: each hive followed by its relays
+	// (#24315). selected indexes lines; see hives_relays.go.
+	lines []hivesLine
+	// backends are the backends this machine passed contribute-check for,
+	// the only ones the relay form accepts.
+	backends []string
+	// starting holds relays launched from this overlay that have not been
+	// seen running yet, by instance name.
+	starting map[string]bool
+	// relay is the add/edit relay form, and relayTarget the relay a form or
+	// confirmation acts on.
+	relay       relayForm
+	relayTarget RelayRow
 }
 
 // HiveRow is one hive as the overlay draws it.
@@ -104,6 +119,8 @@ type HiveRow struct {
 	ContributorID string
 	Session       string
 	Active        bool
+	// Relays are this hive's named relays, drawn indented under it.
+	Relays []RelayRow
 
 	// Reachable is the probe's answer, or nil while it is still outstanding.
 	// A pointer rather than two bools because "not asked yet" and "asked and
@@ -128,6 +145,11 @@ const (
 	// hivesModeTree is the staged contribution tree (#13291). Its keys are
 	// bindings, not text, except while its search field is open.
 	hivesModeTree
+	// hivesModeRelayAdd and hivesModeRelayEdit are the relay form (#24315);
+	// hivesModeRelayRemove is its typed removal confirmation.
+	hivesModeRelayAdd
+	hivesModeRelayEdit
+	hivesModeRelayRemove
 )
 
 // HivesActionKind names the mutation the app should perform.
@@ -149,6 +171,13 @@ const (
 	HivesActionEnable
 	HivesActionDisable
 	HivesActionToggleRepo
+	// The relay actions (#24315). Name is the hive for AddRelay and the relay
+	// for the others.
+	HivesActionAddRelay
+	HivesActionEditRelay
+	HivesActionRemoveRelay
+	HivesActionStartRelay
+	HivesActionStopRelay
 )
 
 // HivesAction is the mutation Submit accepted, addressed by NAME rather than by
@@ -162,6 +191,12 @@ type HivesAction struct {
 	NewName    string
 	Strategy   string
 	Repository string
+	// These settings describe a relay action.
+	Relay        string
+	Backend      string
+	Model        string
+	Effort       string
+	QuotaReserve hivectl.QuotaReserve
 }
 
 // NewHivesOverlay returns the overlay in its loading state.
@@ -207,10 +242,11 @@ func (o HivesOverlay) Selected() (HiveRow, bool) {
 	if o.loading || !o.loaded {
 		return HiveRow{}, false
 	}
-	if o.selected < 0 || o.selected >= len(o.rows) {
+	if o.selected < 0 || o.selected >= len(o.lines) || o.lines[o.selected].relay >= 0 {
+		// A relay line is not a hive: hive actions on it are no-ops.
 		return HiveRow{}, false
 	}
-	return o.rows[o.selected], true
+	return o.rows[o.lines[o.selected].row], true
 }
 
 // SetHives records a successful profile read.
@@ -221,24 +257,23 @@ func (o HivesOverlay) Selected() (HiveRow, bool) {
 // hive happened to slide into that position — usually not the one the operator
 // was looking at.
 func (o HivesOverlay) SetHives(rows []HiveRow, path, envPath, strategy string) HivesOverlay {
-	var under string
-	if current, ok := o.Selected(); ok {
-		under = current.Name
-	}
+	under := o.lineKey()
 	o.loading = false
 	o.loaded = true
 	o.listErr = ""
 	o.rows = append([]HiveRow(nil), rows...)
+	o.lines = hivesLines(o.rows)
 	o.strategy = strategy
 	o.path = path
 	o.envPath = envPath
 	o.selected = 0
-	for i, row := range o.rows {
-		if strings.EqualFold(row.Name, under) {
+	for i := range o.lines {
+		if o.keyOf(i) == under {
 			o.selected = i
 			break
 		}
 	}
+	o = o.clearStartedRelays()
 	return o
 }
 
@@ -293,6 +328,7 @@ func (o HivesOverlay) SetListError(err error) HivesOverlay {
 	o.loading = false
 	o.loaded = false
 	o.rows = nil
+	o.lines = nil
 	o.selected = 0
 	o.listErr = fmt.Sprintf("%v", err)
 	return o
@@ -336,7 +372,7 @@ func (o HivesOverlay) Move(delta int) HivesOverlay {
 	if o.mode != hivesModeList || o.pending {
 		return o
 	}
-	if len(o.rows) == 0 {
+	if len(o.lines) == 0 {
 		o.selected = 0
 		return o
 	}
@@ -344,8 +380,8 @@ func (o HivesOverlay) Move(delta int) HivesOverlay {
 	if next < 0 {
 		next = 0
 	}
-	if next >= len(o.rows) {
-		next = len(o.rows) - 1
+	if next >= len(o.lines) {
+		next = len(o.lines) - 1
 	}
 	o.selected = next
 	return o
@@ -440,6 +476,8 @@ func (o HivesOverlay) Cancel() HivesOverlay {
 	o.typed = ""
 	o.field = 0
 	o.target = HiveRow{}
+	o.relay = relayForm{}
+	o.relayTarget = RelayRow{}
 	o.actionErr = ""
 	return o
 }
@@ -447,10 +485,23 @@ func (o HivesOverlay) Cancel() HivesOverlay {
 // NextField moves between the add form's two fields. It is a no-op in the
 // single-field forms, so `tab` cannot type a tab character into a hive name.
 func (o HivesOverlay) NextField(delta int) HivesOverlay {
-	if o.mode != hivesModeAdd || o.pending {
+	if o.pending {
 		return o
 	}
-	o.field = (o.field + delta + 2) % 2
+	n := 0
+	switch o.mode {
+	case hivesModeAdd:
+		n = 2
+	case hivesModeRelayAdd, hivesModeRelayEdit:
+		n = relayFieldCount
+	default:
+		return o
+	}
+	o.field = (o.field + delta + n) % n
+	if o.mode == hivesModeRelayEdit && o.field == relayFieldName {
+		// The name is the instance directory; editing keeps it.
+		o.field = (o.field + delta + n) % n
+	}
 	return o
 }
 
@@ -460,6 +511,9 @@ func (o HivesOverlay) Type(runes string) HivesOverlay {
 		return o
 	}
 	switch {
+	case o.mode == hivesModeRelayAdd || o.mode == hivesModeRelayEdit:
+		field := o.relay.field(o.field)
+		*field += runes
 	case o.mode == hivesModeAdd && o.field == 0:
 		o.name += runes
 	case o.mode == hivesModeAdd:
@@ -487,6 +541,9 @@ func (o HivesOverlay) Backspace() HivesOverlay {
 		return string(runes[:len(runes)-1])
 	}
 	switch {
+	case o.mode == hivesModeRelayAdd || o.mode == hivesModeRelayEdit:
+		field := o.relay.field(o.field)
+		*field = trim(*field)
 	case o.mode == hivesModeAdd && o.field == 0:
 		o.name = trim(o.name)
 	case o.mode == hivesModeAdd:
@@ -546,6 +603,8 @@ func (o HivesOverlay) Submit() (HivesOverlay, HivesAction, bool) {
 			return o, HivesAction{}, false
 		}
 		return o.start("Renaming " + o.target.Name), HivesAction{Kind: HivesActionRename, Name: o.target.Name, NewName: newName}, true
+	case hivesModeRelayAdd, hivesModeRelayEdit, hivesModeRelayRemove:
+		return o.submitRelay()
 	}
 	return o, HivesAction{}, false
 }
@@ -577,6 +636,8 @@ func (o HivesOverlay) SetActionResult(note string) HivesOverlay {
 	o.typed = ""
 	o.field = 0
 	o.target = HiveRow{}
+	o.relay = relayForm{}
+	o.relayTarget = RelayRow{}
 	return o
 }
 
@@ -697,6 +758,10 @@ func (o HivesOverlay) bodyText(contentWidth int) string {
 		return body
 	case o.mode == hivesModeRename:
 		return o.renameBody()
+	case o.mode == hivesModeRelayAdd || o.mode == hivesModeRelayEdit:
+		return o.relayFormBody()
+	case o.mode == hivesModeRelayRemove:
+		return o.relayRemoveBody()
 	default:
 		return o.listBody(contentWidth)
 	}
@@ -726,7 +791,12 @@ func (o HivesOverlay) listBody(contentWidth int) string {
 	out.WriteString("\n")
 	start, end := o.window()
 	for i := start; i < end; i++ {
-		out.WriteString(o.hiveRow(i, cols, contentWidth))
+		line := o.lines[i]
+		if line.relay >= 0 {
+			out.WriteString(o.relayLine(i, cols, contentWidth))
+		} else {
+			out.WriteString(o.hiveRow(i, cols, contentWidth))
+		}
 		out.WriteString("\n")
 	}
 	allDisabled, allIdle := true, true
@@ -768,6 +838,10 @@ func (o HivesOverlay) hiveColumns(contentWidth int) hiveColumns {
 	for _, row := range o.rows {
 		nameNeed = max(nameNeed, lipgloss.Width(hiveDisplayName(row)))
 		hubNeed = max(hubNeed, lipgloss.Width(row.Hub))
+		for _, relay := range row.Relays {
+			nameNeed = max(nameNeed, lipgloss.Width(relayDisplayName(relay)))
+			hubNeed = max(hubNeed, lipgloss.Width(relayDescription(relay)))
+		}
 	}
 	remaining := max(0, contentWidth-hiveRowChromeWidth-hiveContribWidth-hiveSessionWidth-hiveReachableWidth)
 	nameReserve := min(nameNeed, min(hiveMinNameWidth, remaining))
@@ -793,7 +867,7 @@ func hivesHeader(cols hiveColumns) string {
 }
 
 func (o HivesOverlay) hiveRow(i int, cols hiveColumns, contentWidth int) string {
-	row := o.rows[i]
+	row := o.rows[o.lines[i].row]
 	selected := i == o.selected
 	cursor := "  "
 	cursorStyle := hivesCellStyle(lipgloss.NewStyle(), selected)
@@ -931,7 +1005,7 @@ func reachableLabel(reachable *bool) string {
 // window returns the slice of row indices to draw, scrolled to keep the cursor
 // visible.
 func (o HivesOverlay) window() (int, int) {
-	n := len(o.rows)
+	n := len(o.lines)
 	if n <= hivesVisibleRows {
 		return 0, n
 	}
@@ -1027,6 +1101,12 @@ func (o HivesOverlay) footer() string {
 		keys = "type repository  enter toggle exclusion  esc cancel"
 	case o.mode == hivesModeRename:
 		keys = "type to edit  backspace edit  enter rename  esc cancel"
+	case o.mode == hivesModeRelayAdd:
+		keys = "type to edit  tab next field  enter add relay  esc cancel"
+	case o.mode == hivesModeRelayEdit:
+		keys = "type to edit  tab next field  enter save relay  esc cancel"
+	case o.mode == hivesModeRelayRemove:
+		keys = "type the relay name  backspace edit  enter remove  esc cancel"
 	case o.loading:
 		keys = closeHint
 	case o.loaded && len(o.rows) > 0:
@@ -1035,7 +1115,7 @@ func (o HivesOverlay) footer() string {
 		keys = "a add  " + closeHint
 	}
 	if o.loaded && len(o.rows) > 0 && o.mode == hivesModeList {
-		return fmt.Sprintf("%d of %d   %s\n%s", o.selected+1, len(o.rows), hivesActiveLegend, keys)
+		return fmt.Sprintf("%d of %d   %s\n%s\n%s", o.selected+1, len(o.lines), hivesActiveLegend, keys, hivesRelayKeys)
 	}
 	return keys
 }

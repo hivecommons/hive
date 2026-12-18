@@ -244,20 +244,18 @@ rewritten; their failures are resolved by maintainer disposition, not by you.
   `git rebase --signoff`.
 - **DCO squash attribution** (`.github/workflows/dco-squash-attribution.yml`,
   the "Sign-off survives the squash" check) — runs on every pull request.
-  Requires at least one `Signed-off-by:` on each branch commit to name **you,
-  the PR author** — your commit email or your own GitHub noreply address. A
-  sign-off naming anyone else fails, whether that identity is a bot
-  ([#6798](https://github.com/hivecommons/hive/issues/6798)) or a *different
-  human's* noreply address
-  ([#6971](https://github.com/hivecommons/hive/issues/6971)). GitHub's squash
-  merge writes the landing commit with the *PR author* as author while keeping
-  the branch commit's message — and therefore its `Signed-off-by:` — so a
-  trailer naming someone other than you lands as a permanently mismatched
-  sign-off on history that can no longer be fixed. A sign-off that is valid on
-  each branch commit can still fail here. Fix: re-sign the branch commits with
-  your own identity (`git rebase --signoff` after setting your `user.email`).
-  The check is skipped when the PR author is itself a bot, because a
-  bot-authored squash commit creates no mismatch.
+  Requires every branch commit's `Signed-off-by:` to name a **human** who is
+  represented in the squash commit: the PR author, the author of any commit in
+  the PR (GitHub's squash adds a `Co-authored-by:` trailer for each), or a
+  human named in a `Co-authored-by:` trailer. A bot's sign-off
+  ([#6798](https://github.com/hivecommons/hive/issues/6798)) or a sign-off for
+  a human tied to nobody in the PR
+  ([#6971](https://github.com/hivecommons/hive/issues/6971)) fails. Several
+  humans and hive agents may push to one PR; see
+  [Multi-author and agent PRs](#multi-author-and-agent-prs). Fix: re-sign the
+  commit as the person who is contributing it, or credit its author with a
+  `Co-authored-by:` trailer. The check is skipped when the PR author is itself
+  a bot, because a bot-authored squash commit creates no mismatch.
 - **DCO push-delta gate** (`.github/workflows/dco-push-delta.yml`) — runs on
   direct pushes to `v4`/`v5` and checks exactly the commits that push
   introduced ([#6756](https://github.com/hivecommons/hive/issues/6756)). This
@@ -309,6 +307,25 @@ different-human sign-off sailed through to protected history
 ([#6971](https://github.com/hivecommons/hive/issues/6971)). With a single
 source of truth they cannot disagree about what a valid sign-off looks like.
 
+### Multi-author and agent PRs
+
+More than one person (and more than one hive agent) can push to the same PR.
+Each commit keeps its own author and its own sign-off, and the squash lands
+under the PR author with a `Co-authored-by:` trailer for every other commit
+author, so every human is attributed. See
+[`src/docs/dco-multi-author-signoff.md`](src/docs/dco-multi-author-signoff.md)
+for the full rules. In short:
+
+- Sign your own commits (`git commit -s`). A second human's commit on your PR
+  stays signed by them; do not re-sign it as yourself.
+- A commit authored by an agent needs the Signed-off-by of the human who owns
+  or dispatched it (the PR author or a listed co-author). An `Assisted-by:` or
+  `Co-authored-by:` agent trailer is welcome and is never read as a sign-off.
+- Never add a bot's `Signed-off-by:` in place of a human's, and never sign off
+  for someone else. A sign-off for an account that is not the PR author, a
+  commit author or a `Co-authored-by:` human in the PR fails the
+  "Sign-off survives the squash" check.
+
 ## Crediting issue authors
 
 When your PR resolves an issue somebody else filed, credit them on the commit with a `Co-authored-by:` trailer ([#6588](https://github.com/hivecommons/hive/issues/6588)). This is what turns "thanks, closing" into a contribution that GitHub actually records: a co-authored commit puts the filer in the repository's contributor list and on their own contribution graph.
@@ -346,7 +363,7 @@ When a fix PR merges with `Closes #N`, `Fixes #N`, or `Resolves #N`, the issue c
 ## Pull requests
 
 - Target the base branch from the table above (the default branch, `v6`, unless a maintainer says otherwise). `v4` is retired from CI and no longer takes PRs.
-- Start PR titles with the repository's emoji convention: `✨ feature: ...`, `🐛 fix: ...`, `📖 docs: ...`, `📖 proposal: ...`, `⚠️` for a breaking change, `🌱` for chores and everything else. The required `PR Type` check accepts only `⚠ ✨ 🐛 📖 🚀 🌱`, so `📝` fails it; the hive rewrites a leading `📝` on `proposal:`/`rfc:` to `📖`.
+- Start PR titles with the repository's emoji convention: `✨ feature: ...`, `🐛 fix: ...`, `📖 docs: ...`, `📖 proposal: ...`, `⚠️` for a breaking change, `🔒` for a security change (accepted as a `⚠` breaking change), `🌱` for chores and everything else. The required `PR Type` check accepts only `⚠ ✨ 🐛 📖 🚀 🌱 🏃 🔒` (each also in shortcode form such as `:lock:`), so `📝` fails it; the hive rewrites a leading `📝` on `proposal:`/`rfc:` to `📖`.
 - Include `Fixes #<issue>` lines for issues the PR closes.
 - Credit the issue's author with a `Co-authored-by:` trailer on the commit when the PR resolves somebody else's issue — see [Crediting issue authors](#crediting-issue-authors).
 - Describe what changed, why, and how you tested it.

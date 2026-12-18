@@ -37,8 +37,8 @@ answers `refresh_only=true` only when **all** of these hold:
      `CHANGELOG.md`, under `changelog.d/`, `docs/` or `src/docs/`, or any
      `*.md` file. Any other file, a `Makefile` or a `.go` file included,
      means the images build.
-   - **`deny` (FOSSA and Mutation, the default).** No file in the delta is a
-     dependency manifest or lock file anywhere in the tree (`go.mod`,
+   - **`deny` (FOSSA, Mutation, Warning-budget ratchet and Go Security, the default).**
+     No file in the delta is a dependency manifest or lock file anywhere in the tree (`go.mod`,
      `go.sum`, `go.work`, `package*.json`, `npm-shrinkwrap.json`,
      `yarn.lock`, `pnpm-lock.yaml`, `requirements*`, `pyproject.toml`,
      `poetry.lock`, `Cargo.*`), `.fossa.yml`, a Dockerfile or
@@ -65,6 +65,8 @@ summary: either `skipped: refresh-only head.` with the evidence, or
 | `docker.yml` (`docs-only`) | `gate` runs and reports success (it is a required context). The `build`, `build-contributor`, `build-hub` and `build-mx` multi-arch jobs are skipped. |
 | `fossa.yml` (`deny`) | The `FOSSA license scan` job runs and reports success; its scan, baseline and policy-test steps are skipped. |
 | `mutation-advisory.yml` (`deny`) | The job runs and reports success; setup, the mutation run and the comment upsert are skipped, so the previous head's comment stays (it describes the same diff). |
+| `warning-budget-ratchet.yml` (`deny`) | The job runs and reports success; the ratchet test, Go setup, staticcheck install and comparison are skipped. |
+| `go-security-analysis.yml` (`deny`) | `required context scope` runs; it reports `run-go-security=false`, so govulncheck, gosec, golangci-lint, action-pins and notice-drift skip and report success like an out-of-scope diff. |
 | everything else | Unchanged. `build-and-test`, the test shards and `coverage` always run, as do every other required context. |
 
 **Post-merge backstop.** The skip only ever applies to `pull_request` runs.

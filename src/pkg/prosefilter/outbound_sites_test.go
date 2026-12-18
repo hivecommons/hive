@@ -117,6 +117,7 @@ var outboundSites = map[string]outboundSite{
 	// Hive-rendered text under the emit ratchet.
 	"hub.postHubGitHubIssueComment":      template("pkg/fleetreport", reasonFleetReport),
 	"hub.patchHubGitHubJSON":             template("pkg/fleetreport", reasonFleetReport),
+	"forge.(*queueREST).do":              template("pkg/forge", "merge queue ref, scratch PR and comment writes; comment text is a hive template"),
 	"forge.(*gitLabForge).doWrite":       template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).doWrite":        template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).doWriteJSON":    template("pkg/forge", reasonForgeWrite),
@@ -126,6 +127,7 @@ var outboundSites = map[string]outboundSite{
 
 	// No human-read text.
 	"agent.(*sharedSessionPoolClient).request":           machine(reasonInternalAPI),
+	"rossoctl.(*mocaClient).request":                     machine(reasonModelPrompt),
 	"api.(*Client).request":                              machine(reasonInternalAPI),
 	"askai.(*KapaClient).Chat":                           machine(reasonModelPrompt),
 	"askai.(*RelayAsker).ask":                            machine(reasonSpokeToHub),
@@ -163,6 +165,7 @@ var outboundSites = map[string]outboundSite{
 	"hivectl.Register":                                   machine(reasonInternalAPI),
 	"hivectl.Reissue":                                    machine(reasonInternalAPI),
 	"hub.(*HubServer).exchangeGitHubLogin":               machine(reasonAuth),
+	"hub.(*HubServer).handleAskTunnel":                   machine(reasonSpokeToHub),
 	"hub.(*HubServer).hubMCPWrite":                       machine(reasonSpokeToHub),
 	"hub.(*HubServer).pushGitHubConfigToSpoke":           machine(reasonSpokeToHub),
 	"hub.(*HubServer).pushVisibilityToSpoke":             machine(reasonSpokeToHub),
@@ -332,9 +335,9 @@ func cruxModuleRoot(t *testing.T) string {
 }
 
 // scanFuncs parses every non-test Go file under src/pkg, src/cmd and the
-// external Crux module and records, per function, whether it sends a body over
-// HTTP and whether it calls the shared filter. Crux files keep the "crux/"
-// prefix in their relative path, so requiredCalls stays readable.
+// external Crux module and records, per function, whether it sends a body
+// over HTTP and whether it calls the shared filter. Crux files keep the
+// "crux/" prefix in their relative path, so requiredCalls stays readable.
 func scanFuncs(t *testing.T, srcRoot string) map[string]*scannedFunc {
 	t.Helper()
 	funcs := map[string]*scannedFunc{}

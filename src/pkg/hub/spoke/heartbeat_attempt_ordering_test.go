@@ -36,7 +36,7 @@ func TestSendHeartbeat_StampsAttemptBeforeCollect(t *testing.T) {
 	before := time.Now().Truncate(time.Second)
 	// Unreachable hub URL is irrelevant here: nil payload short-circuits before
 	// the POST. The point is the attempt stamp precedes collect entirely.
-	sendHeartbeat(context.Background(), "http://127.0.0.1:1", collect, nil2Logger())
+	sendHeartbeat(context.Background(), "http://127.0.0.1:1", collect, nil2Logger(), nil)
 
 	if !hadAttemptAtCollect {
 		t.Fatal("attempt clock was NOT set when collect() ran: recordHeartbeatAttempt must precede collect so a slow/failing collect cannot freeze liveness")
@@ -68,7 +68,7 @@ func TestSendHeartbeat_UnreachableHubStillAdvancesAttempt(t *testing.T) {
 
 	before := time.Now().Truncate(time.Second)
 	// Port 1 is unreachable; the POST fails, success is never recorded.
-	resp := sendHeartbeat(context.Background(), "http://127.0.0.1:1", collect, nil2Logger())
+	resp := sendHeartbeat(context.Background(), "http://127.0.0.1:1", collect, nil2Logger(), nil)
 	if resp != nil {
 		t.Fatalf("expected nil response from an unreachable hub, got %+v", resp)
 	}

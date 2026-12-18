@@ -9,7 +9,7 @@ const {
   PendingEvidence, membersForGroup, assertEligible, evidenceForHead, closedNoop, evaluate,
   isTransientAPIError, isCosmeticLabelFlip, replayLastVerdict,
   HOLD_LABEL, HELD_VERDICT_PREFIX, holdLabels, isHeldVerdict,
-  ProviderUnavailable, ProviderVerdict, PROVIDER_VERDICT_NOTE, FORWARD_MERGE, FORWARD_MERGE_HEAD, PROW,
+  ProviderUnavailable, ProviderVerdict, PROVIDER_VERDICT_NOTE, SIGNOFF_RULE_HINT, FORWARD_MERGE, FORWARD_MERGE_HEAD, PROW,
   DCO_ENUMERATION_SUMMARY_PREFIX,
   DCO_ENUMERATION_SUMMARY_FALLBACK,
   DCO_PROVIDER_UNAVAILABLE_TEXT,
@@ -348,13 +348,13 @@ test('another head branch, base, fork or author keeps requiring probot DCO', asy
   ]) {
     const f = forwardMergeFixture();
     change(f.state.prs[0]);
-    await assert.rejects(evaluate(f), error => error.message === `DCO: action_required on ${sha(11)} (${PROVIDER_VERDICT_NOTE})`);
+    await assert.rejects(evaluate(f), error => error.message === `DCO: action_required on ${sha(11)} (${PROVIDER_VERDICT_NOTE}); ${SIGNOFF_RULE_HINT}`);
     assert.equal(f.state.seen.length, 0);
   }
   const v5 = forwardMergeFixture();
   v5.state.prs[0].base.ref = 'v5';
   v5.context.payload.pull_request.base.ref = 'v5';
-  await assert.rejects(evaluate(v5), error => error.message === `DCO: action_required on ${sha(11)} (${PROVIDER_VERDICT_NOTE})`);
+  await assert.rejects(evaluate(v5), error => error.message === `DCO: action_required on ${sha(11)} (${PROVIDER_VERDICT_NOTE}); ${SIGNOFF_RULE_HINT}`);
 });
 
 test('forward-merge path fails without a successful prow-created dco status', async () => {
@@ -1276,4 +1276,13 @@ test('forward-merge fixture runs under the plain pull_request event too', async 
   const f = forwardMergeFixture();
   f.context.eventName = 'pull_request';
   assert.match(await evaluate(f), /prow dco/);
+});
+
+test('a red sign-off provider names the multi-author rule; other providers do not', () => {
+  for (const name of ['DCO', 'Sign-off survives the squash']) {
+    assert.ok(new ProviderVerdict(name, 'failure', sha(11)).message.includes(SIGNOFF_RULE_HINT), name);
+  }
+  assert.ok(!new ProviderVerdict('changelog-fragment-guard', 'failure', sha(11)).message.includes(SIGNOFF_RULE_HINT));
+  // The verdict stays a hard failure: a legitimate multi-author PR is only blocked by a genuinely red provider.
+  assert.equal(new ProviderVerdict('DCO', 'action_required', sha(11)).conclusion, 'action_required');
 });

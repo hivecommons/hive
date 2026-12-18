@@ -93,7 +93,7 @@ func TestContributePage_LoadoutFormattingPresence(t *testing.T) {
 	if !strings.Contains(body, "const cliModel=feedLoadout(e,'feed-cli');") {
 		t.Error("onboarding activity feed does not use the shared loadout formatter")
 	}
-	if !strings.Contains(body, "<b>'+feedEsc(e.username)+'</b>") {
+	if !strings.Contains(body, "<b class=\"person-link\" role=\"button\" tabindex=\"0\" data-person=\"'+feedEsc(e.username)+'\">'+feedEsc(e.username)+'</b>") {
 		t.Error("onboarding activity feed does not escape username")
 	}
 	if !strings.Contains(body, "feedEsc(e.task)") || !strings.Contains(body, "feedEsc(e.role)") {

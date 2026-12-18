@@ -438,6 +438,13 @@ func classifyStackedPRs(cands []stackCandidate, pol config.StackedPRsPolicy, con
 	for _, k := range sorted {
 		authorOf[k.Number] = k.Author
 	}
+	// mayCarry is the trust rule of both carry signals. A carry sidelines
+	// the constituent, so it counts only from a trusted stack PR, or for a
+	// PR by the same author (GHSA-8qxh-j7vr-6cm7): anyone who can open a PR
+	// can make its commits include another PR's head.
+	mayCarry := func(s stackCandidate, n int) bool {
+		return s.BodyTrusted || (s.Author != "" && strings.EqualFold(s.Author, authorOf[n]))
+	}
 	if pol.BodyConvention {
 		for _, s := range sorted {
 			if s.Draft {
@@ -446,7 +453,7 @@ func classifyStackedPRs(cands []stackCandidate, pol config.StackedPRsPolicy, con
 			for _, n := range ParseStackCarries(s.Body) {
 				// A declaration sidelines another PR, so it counts only from
 				// a trusted stack PR, or for a PR by the same author.
-				if !s.BodyTrusted && !(s.Author != "" && strings.EqualFold(s.Author, authorOf[n])) {
+				if !mayCarry(s, n) {
 					continue
 				}
 				if declared[s.Number] == nil {
@@ -489,7 +496,7 @@ func classifyStackedPRs(cands []stackCandidate, pol config.StackedPRsPolicy, con
 				// author said they carry #N, and a "built on top of #N"
 				// sentence elsewhere in the body does not take that back.
 				carriers[k.Number] = append(carriers[k.Number], edge{s.Number, StackSignalBody})
-			case pol.HeadContainment && !landsAfter[s.Number][k.Number] && k.HeadSHA != "" && s.HeadSHA != "" && contains != nil && contains(s, k):
+			case pol.HeadContainment && !landsAfter[s.Number][k.Number] && k.HeadSHA != "" && s.HeadSHA != "" && mayCarry(s, k.Number) && contains != nil && contains(s, k):
 				carriers[k.Number] = append(carriers[k.Number], edge{s.Number, StackSignalHead})
 			}
 		}
@@ -644,8 +651,11 @@ func (c *Client) detectStackedPRs(ctx context.Context, owner, name string, prs [
 			}
 			cand.Supersedes[n] = true
 		}
-		// Only a PR that declares a stack needs its trust worked out.
-		if pol.BodyConvention && len(ParseStackCarries(cand.Body)) > 0 {
+		// A stack PR sidelines the PRs it carries through either signal
+		// (a Carries line or head containment), so every PR that can be a
+		// stack needs its trust worked out: one that declares a stack, and
+		// with head containment on, any non-draft PR (GHSA-8qxh-j7vr-6cm7).
+		if (pol.BodyConvention && len(ParseStackCarries(cand.Body)) > 0) || (pol.Enabled && pol.HeadContainment && !cand.Draft) {
 			cand.BodyTrusted = c.stackPRTrusted(pr)
 		}
 		cands = append(cands, cand)

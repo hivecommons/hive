@@ -46,7 +46,8 @@ type PlanSummary struct {
 	IssueNumber string `json:"issueNumber,omitempty"`
 	IssueURL    string `json:"issueUrl,omitempty"`
 	// ChildrenTotal / ChildrenOpen count the plan's child beads and how many of
-	// them are still open or in progress.
+	// them are still open or in progress. Counts aggregate across stores: a
+	// child routed into a claimant's store counts once toward its origin epic.
 	ChildrenTotal int `json:"childrenTotal"`
 	// ChildrenOpen counts children with status open or in_progress.
 	ChildrenOpen int `json:"childrenOpen"`
@@ -128,56 +129,127 @@ func listOrder(p PlanSummary) int {
 	}
 }
 
+// planOrigin is one origin (non-routed) child bead's contribution to the plan
+// counts, copied out of its store under the read lock.
+type planOrigin struct {
+	epicID string
+	beadID string
+	status beads.Status
+}
+
+// planCopy is one routed copy's contribution, keyed back to its origin child.
+type planCopy struct {
+	epicID   string
+	originID string
+	status   beads.Status
+}
+
+// activeStatus reports whether a status means the step still needs work.
+func activeStatus(s beads.Status) bool {
+	return s == beads.StatusOpen || s == beads.StatusInProgress
+}
+
 // ListPlans enumerates every plan across the given bead stores: each epic bead
 // that carries a plan_status (set at decompose time, and at mint time for
 // issue-sourced epics). The result is ordered drafts-first (see listOrder),
 // ties broken by title then ID so the listing is stable across refreshes.
+//
+// Child counts aggregate ACROSS stores. A plan's children are created in the
+// architect's store, but an approved agent-suitable child is routed into its
+// claimant's store (MetaOriginBead links the copy to the origin; a routed copy
+// carries parent_epic but never counts as its own child). Each origin child is
+// counted once, and its EFFECTIVE open state is taken from the routed copy
+// when one exists, so a copy that is claimed or closed moves the plan's
+// progress without double-counting. An orphaned copy (its origin was culled)
+// is counted under its parent_epic so work is never silently lost.
 func ListPlans(stores map[string]*beads.Store) []PlanSummary {
 	var out []PlanSummary
+	var origins []planOrigin
+	var copies []planCopy
+
 	for name, store := range stores {
 		if store == nil {
 			continue
 		}
 		// Read under the store lock: List hands out live *Bead pointers that
 		// a concurrent ApprovePlan/SetMetadata mutates in place.
-		total := make(map[string]int)
-		open := make(map[string]int)
 		store.ReadEach(beads.ListFilter{}, func(b *beads.Bead) {
+			if b.Type == beads.TypeEpic && b.Meta(MetaPlanStatus) != "" {
+				out = append(out, PlanSummary{
+					EpicID:            b.ID,
+					EpicTitle:         b.Title,
+					Agent:             name,
+					PlanStatus:        b.Meta(MetaPlanStatus),
+					PendingDecompose:  DecomposePending(b),
+					DecomposeFailed:   DecomposeStuck(b),
+					DecomposeAttempts: DecomposeAttempts(b),
+					DesignStatus:      DesignStatus(b),
+					DesignRevision:    DesignRevision(b),
+					DesignVia:         b.Meta(MetaDesignVia),
+					RunKey:            b.Meta(MetaRunKey),
+					IssueRepo:         b.Meta(MetaIssueRepo),
+					IssueNumber:       b.Meta(MetaIssueNumber),
+					IssueURL:          b.Meta(MetaIssueURL),
+				})
+			}
 			epicID := b.Meta(MetaParentEpic)
 			if epicID == "" {
 				return
 			}
-			total[epicID]++
-			if b.Status == beads.StatusOpen || b.Status == beads.StatusInProgress {
-				open[epicID]++
-			}
-		})
-
-		store.ReadEach(beads.ListFilter{}, func(b *beads.Bead) {
-			if b.Type != beads.TypeEpic || b.Meta(MetaPlanStatus) == "" {
+			if originID := b.Meta(MetaOriginBead); originID != "" {
+				copies = append(copies, planCopy{epicID: epicID, originID: originID, status: b.Status})
 				return
 			}
-			p := PlanSummary{
-				EpicID:            b.ID,
-				EpicTitle:         b.Title,
-				Agent:             name,
-				PlanStatus:        b.Meta(MetaPlanStatus),
-				PendingDecompose:  DecomposePending(b),
-				DecomposeFailed:   DecomposeStuck(b),
-				DecomposeAttempts: DecomposeAttempts(b),
-				DesignStatus:      DesignStatus(b),
-				DesignRevision:    DesignRevision(b),
-				DesignVia:         b.Meta(MetaDesignVia),
-				RunKey:            b.Meta(MetaRunKey),
-				IssueRepo:         b.Meta(MetaIssueRepo),
-				IssueNumber:       b.Meta(MetaIssueNumber),
-				IssueURL:          b.Meta(MetaIssueURL),
-				ChildrenTotal:     total[b.ID],
-				ChildrenOpen:      open[b.ID],
-			}
-			p.State = PlanStateOf(p)
-			out = append(out, p)
+			origins = append(origins, planOrigin{epicID: epicID, beadID: b.ID, status: b.Status})
 		})
+	}
+
+	// routedOpen tracks, per (epic, origin child), whether a routed copy is
+	// still active. The origin child's own status stays "open" after routing,
+	// so counting the origin alone would freeze the plan at 0/N forever.
+	routedSeen := make(map[string]bool, len(copies))
+	routedOpen := make(map[string]bool, len(copies))
+	for _, c := range copies {
+		key := c.epicID + "\x00" + c.originID
+		routedSeen[key] = true
+		if activeStatus(c.status) {
+			routedOpen[key] = true
+		}
+	}
+
+	total := make(map[string]int)
+	open := make(map[string]int)
+	originSeen := make(map[string]bool, len(origins))
+	for _, o := range origins {
+		originSeen[o.epicID+"\x00"+o.beadID] = true
+		total[o.epicID]++
+		key := o.epicID + "\x00" + o.beadID
+		if routedSeen[key] {
+			if routedOpen[key] {
+				open[o.epicID]++
+			}
+			continue
+		}
+		if activeStatus(o.status) {
+			open[o.epicID]++
+		}
+	}
+	// Orphan copies: their origin child no longer exists in any store, so they
+	// are the only surviving record of that step. Count them once.
+	for _, c := range copies {
+		if originSeen[c.epicID+"\x00"+c.originID] {
+			continue
+		}
+		total[c.epicID]++
+		if activeStatus(c.status) {
+			open[c.epicID]++
+		}
+	}
+
+	for i := range out {
+		out[i].ChildrenTotal = total[out[i].EpicID]
+		out[i].ChildrenOpen = open[out[i].EpicID]
+		out[i].State = PlanStateOf(out[i])
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if a, b := listOrder(out[i]), listOrder(out[j]); a != b {

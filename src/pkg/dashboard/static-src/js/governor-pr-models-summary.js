@@ -1,5 +1,5 @@
     // PRs by model verdict summary (#22628): the card's default view. Each
-    // model and setup is Good, Mixed, Poor or Not enough data against this
+    // model (one row per canonical model, #24297) is Good, Mixed, Poor or Not enough data against this
     // hive's baseline, with a one-line reason and at most five numbers. The
     // server computes it (GET /api/governor/pr-models?view=summary, which
     // depends on the window only), so this view, Operations → Most effective
@@ -16,11 +16,26 @@
       ['not_enough_data', 'Not enough data', 'Below the minimum sample: never judged Good or Poor'],
     ];
     const GOV_PR_MODEL_SUMMARY_COLUMNS = {
-      merged_prs: 'Merged PRs',
-      merge_rate: 'Merge rate',
-      first_pass_rate: 'First pass',
-      time_to_merge: 'Time to merge',
-      cost_per_merged_pr: 'Cost / merged PR',
+      merged_prs: {
+        label: 'Merged PRs',
+        help: 'Of this model’s PRs in the selected window, how many merged. This is the sample size. Below the minimum in Settings → Dashboard → Model effectiveness rank, the row is unranked. Give small samples less weight.',
+      },
+      merge_rate: {
+        label: 'Merge rate',
+        help: 'Merged PRs divided by all decided PRs (merged or closed without merging). This shows how often the model’s work is accepted. Higher is better. Give small gaps less weight, especially with few decided PRs.',
+      },
+      first_pass_rate: {
+        label: 'First pass',
+        help: 'Share of merged PRs that needed no fix attempts, review rework or follow-up commits. This shows how much follow-up the model’s accepted work needs. Higher is better.',
+      },
+      time_to_merge: {
+        label: 'Time to merge',
+        help: 'Median time from opening a PR to merging it. This reflects both rework and review waits. Lower is better. Compare within the same repos to account for differences in review practices.',
+      },
+      cost_per_merged_pr: {
+        label: 'Cost / merged PR',
+        help: 'Estimated cost from reported token usage divided by merged PRs. This measures the cost of getting work merged. A dash means no estimate is available. Lower is better at similar first-pass and merge rates.',
+      },
     };
 
     async function loadGovernorPRModelsSummary(force, windowName = govPRModelsWindow) {
@@ -63,21 +78,66 @@
     }
     window.openGovernorPRModelDetail = openGovernorPRModelDetail;
 
+    function governorPRModelSummaryPercent(rate) {
+      return Math.round((Number(rate) || 0) * 100);
+    }
+
     function governorPRModelSummaryValue(row, col) {
-      const pct = v => `${Math.round((Number(v) || 0) * 100)}%`;
       switch (col) {
         case 'merged_prs': return String(row.merged_prs || 0);
-        case 'merge_rate': return row.merge_rate == null ? '—' : pct(row.merge_rate);
-        case 'first_pass_rate': return row.first_pass_rate == null ? '—' : pct(row.first_pass_rate);
+        case 'merge_rate': return row.merge_rate == null ? '—' : `${governorPRModelSummaryPercent(row.merge_rate)}%`;
+        case 'first_pass_rate': return row.first_pass_rate == null ? '—' : `${governorPRModelSummaryPercent(row.first_pass_rate)}%`;
         case 'time_to_merge': return row.median_time_to_merge_minutes == null ? '—' : formatFixTime(row.median_time_to_merge_minutes);
         case 'cost_per_merged_pr': return row.cost_per_merged_pr_usd == null ? '—' : `$${Number(row.cost_per_merged_pr_usd).toFixed(2)}`;
       }
       return '—';
     }
 
+    function governorPRModelFirstPassDirection(row) {
+      const bounds = row.baseline_first_pass_interval;
+      if (row.first_pass_rate == null || !Array.isArray(bounds) || bounds.length !== 2) return '';
+      if (row.first_pass_rate > bounds[1]) return 'above';
+      if (row.first_pass_rate < bounds[0]) return 'below';
+      return 'within';
+    }
+
+    function governorPRModelSummaryCell(row, col, sampleNote) {
+      const { label, help } = GOV_PR_MODEL_SUMMARY_COLUMNS[col];
+      const secondary = col === 'merge_rate' || col === 'time_to_merge';
+      const firstPass = col === 'first_pass_rate';
+      const lowSample = sampleNote && (firstPass || secondary);
+      const classes = [secondary ? 'gov-pr-verdict-secondary' : '', lowSample ? 'gov-pr-verdict-low-sample' : ''].filter(Boolean);
+      const direction = firstPass ? governorPRModelFirstPassDirection(row) : '';
+      const value = governorPRModelSummaryValue(row, col);
+      const comparison = direction
+        ? `This row’s repos: ${row.baseline_first_pass_interval.map(governorPRModelSummaryPercent).join('–')}%, so ${direction} the first-pass baseline.`
+        : '';
+      const title = [lowSample ? sampleNote : '', comparison ? `${value} first pass. ${comparison}` : '', help].filter(Boolean).join(' ');
+      const arrow = direction === 'above' ? '↑' : direction === 'below' ? '↓' : '';
+      const marker = arrow ? ` <span class="gov-pr-verdict-marker" aria-hidden="true">${arrow}</span>` : '';
+      const accessibleComparison = comparison ? `<span class="gov-pr-verdict-sr-only"> ${escapeHtml(comparison)}</span>` : '';
+      return `<div data-label="${escapeHtml(label)}"${classes.length ? ` class="${classes.join(' ')}"` : ''} title="${escapeHtml(title)}">${escapeHtml(value)}${marker}${accessibleComparison}</div>`;
+    }
+
+    // The server's verdict_why (#24950): its plain sentence, then the
+    // numbers behind it on a second line.
+    function governorPRModelVerdictWhyText(r) {
+      const w = r && r.verdict_why;
+      if (!w || !w.text) return '';
+      return w.data ? `${w.text}\n${w.data}` : w.text;
+    }
+
     function governorPRModelsSummaryCurrent() {
       const d = govPRModelsSummaryData;
       return d && d.window === govPRModelsWindow ? d : null;
+    }
+
+    function governorPRModelsSummaryBaselineHtml(d) {
+      const perRepo = d.baseline_scope === 'repo' ? ' (comparisons per repo)' : '';
+      const baseline = d.baseline_unavailable || !(d.baseline_interval?.[0] > 0)
+        ? 'unavailable'
+        : `first pass ${governorPRModelSummaryPercent(d.baseline_first_pass)}% · effectiveness ${Number(d.baseline).toFixed(3)}${perRepo}`;
+      return `<span class="gov-pr-models-subtitle" title="${escapeHtml(d.rule || '')}">Baseline: ${baseline}</span>`;
     }
 
     function governorPRModelsSummaryHtml() {
@@ -86,8 +146,16 @@
       const rows = Array.isArray(d.rows) ? d.rows : [];
       if (!rows.length) return '<div class="gov-pr-models-empty">No agent-authored PRs in window.</div>';
       // Only the columns some row has data for (the server lists them).
-      const cols = (Array.isArray(d.columns) && d.columns.length ? d.columns : ['merged_prs']).filter(c => GOV_PR_MODEL_SUMMARY_COLUMNS[c]);
-      const head = `<div class="gov-pr-verdict-row gov-pr-verdict-colhead" aria-hidden="true"><div>Model · setup</div><div class="gov-pr-verdict-nums">${cols.map(c => `<div>${escapeHtml(GOV_PR_MODEL_SUMMARY_COLUMNS[c])}</div>`).join('')}</div></div>`;
+      const columns = Array.isArray(d.columns) && d.columns.length ? d.columns : ['merged_prs'];
+      const cols = columns.filter(key => Object.hasOwn(GOV_PR_MODEL_SUMMARY_COLUMNS, key) && key !== 'first_pass_rate');
+      if (columns.includes('first_pass_rate')) cols.unshift('first_pass_rate');
+      const minMerged = Number(d.min_merged_prs) || 5;
+      const helpHeaders = cols.map(key => {
+        const { label, help } = GOV_PR_MODEL_SUMMARY_COLUMNS[key];
+        const name = escapeHtml(label);
+        return `<div role="group" aria-label="${name}" tabindex="0" title="${escapeHtml(help)}">${name}</div>`;
+      }).join('');
+      const head = `<div class="gov-pr-verdict-row gov-pr-verdict-colhead"><div>Model</div><div class="gov-pr-verdict-nums">${helpHeaders}</div></div>`;
       const groups = GOV_PR_MODEL_VERDICTS.map(([verdict, label, help]) => {
         const inGroup = rows.filter(r => r.verdict === verdict);
         if (!inGroup.length) return '';
@@ -99,21 +167,52 @@
           const heading = r.heading || `${model} (${r.effort_label || r.effort || 'unknown'})`;
           const seen = Array.isArray(r.model_spellings) && r.model_spellings.length > 1 ? `\nseen as: ${r.model_spellings.join(', ')}` : '';
           const interval = Array.isArray(r.score_interval) && r.score_interval.length === 2 ? ` · score interval ${(Number(r.score_interval[0]) || 0).toFixed(3)}–${(Number(r.score_interval[1]) || 0).toFixed(3)}` : '';
-          const tip = `${heading} · ${r.setup || 'unknown'}\n${r.configuration || ''}${seen}\n${label}: ${r.reason || ''}${interval}\n\nClick for the detailed analysis of this model.`;
+          // #24950: why the row got its verdict, a plain sentence then the
+          // numbers that decided it, before the summary of its numbers.
+          const why = governorPRModelVerdictWhyText(r);
+          const tip = `${heading} · ${r.setup || 'unknown'}\n${r.configuration || ''}${seen}\n${why ? `${why}\n` : ''}${label}: ${r.reason || ''}${interval}\n\nClick for the detailed analysis of this model.`;
+          const merged = Number(r.merged_prs) || 0;
+          const sampleNote = merged < minMerged ? `Only ${merged} merged ${merged === 1 ? 'PR' : 'PRs'}. These numbers move a lot until ${minMerged}.` : '';
           return `<button type="button" class="gov-pr-verdict-row verdict-${verdict}" data-action="openGovernorPRModelDetail" data-arg0="${escapeHtml(model)}" title="${escapeHtml(tip)}">
-            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div><div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div><div class="gov-pr-model-sub gov-pr-verdict-reason">${escapeHtml(r.reason || '')}</div></div>
-            <div class="gov-pr-verdict-nums">${cols.map(c => `<div data-label="${escapeHtml(GOV_PR_MODEL_SUMMARY_COLUMNS[c])}">${escapeHtml(governorPRModelSummaryValue(r, c))}</div>`).join('')}</div>
-          </button>`;
+            <div><div class="gov-pr-model-name"><b>${escapeHtml(heading)}</b><span class="gov-pr-model-effort">${escapeHtml(r.setup || 'unknown')}</span></div><div class="gov-pr-model-sub gov-pr-verdict-config">${escapeHtml(r.configuration || 'configuration unknown')}</div><div class="gov-pr-model-sub gov-pr-verdict-reason">${why ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(why.replace('\n', ' '))} </span>` : ''}${escapeHtml(r.reason || '')}</div></div>
+            <div class="gov-pr-verdict-nums">${cols.map(c => governorPRModelSummaryCell(r, c, sampleNote)).join('')}</div>
+            ${sampleNote ? `<span class="gov-pr-verdict-sr-only">${escapeHtml(sampleNote)}</span>` : ''}
+          </button>${governorPRModelSummaryBreakdownHtml(r)}`;
         }).join('');
         return `<div class="gov-pr-verdict-group verdict-${verdict}"><div class="gov-pr-verdict-head" title="${escapeHtml(help)}">${escapeHtml(label)} · ${inGroup.length}</div>${items}</div>`;
       }).join('');
-      const baseline = `Baseline: this hive's pooled effectiveness ${(Number(d.baseline) || 0).toFixed(3)} (first pass alone ${Math.round((Number(d.baseline_first_pass) || 0) * 100)}%). A setup is judged once it has ${d.min_merged_prs || 5} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}.`;
-      return `<div class="gov-pr-verdicts">${head}${groups}
-        <div class="gov-pr-model-sub gov-pr-model-sub-spaced" title="${escapeHtml(d.rule || '')}">${escapeHtml(baseline)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
+      const sampleRule = `Each model is one row, whatever harness, effort or setup ran it; a model is judged once it has ${minMerged} merged PRs${d.min_runs ? ` and ${d.min_runs} runs` : ''}; one that rests on a single contributor is never listed as Good.`;
+      return `<div class="gov-pr-verdicts">${head}${groups}${governorPRModelsContributorComparisonHtml(d)}
+        <div class="gov-pr-model-sub gov-pr-model-sub-spaced">${escapeHtml(sampleRule)} Click a row for its detailed analysis. <a href="https://github.com/hivecommons/hive/blob/v6/docs/model-rankings.md#verdicts-good-mixed-poor-not-enough-data" target="_blank" rel="noopener">How verdicts work</a></div>
       </div>`;
     }
 
-    // The collapsed-header line in summary mode: how many setups got each
+    // One row per model (#24297): the harnesses, efforts and setups behind
+    // it are listed, unranked and without a verdict, under the row, so a
+    // broken setup stays visible without splitting the ranking.
+    function governorPRModelSummaryBreakdownHtml(r) {
+      const parts = Array.isArray(r.breakdown) ? r.breakdown : [];
+      if (parts.length < 2) return '';
+      const pct = v => v == null ? '—' : `${Math.round((Number(v) || 0) * 100)}%`;
+      const lines = parts.map(b => `<div class="gov-pr-model-sub" title="${escapeHtml(b.configuration || '')}">${escapeHtml(b.heading || 'unknown')} · ${escapeHtml(b.setup || 'unknown')} — ${Number(b.prs) || 0} PRs, merged ${Number(b.merged_prs) || 0} of ${Number(b.decided_prs) || 0} (${pct(b.merge_rate)})</div>`).join('');
+      return `<details class="gov-pr-verdict-breakdown"><summary title="Each harness, effort and setup behind this model, unranked: they share the model's verdict.">Setups · ${parts.length}</summary>${lines}</details>`;
+    }
+
+    // Same contributor, different models (#24043): the only comparison that
+    // holds the person fixed. Contributors are numbered by the server, never
+    // named; each line lists that contributor's models best first.
+    function governorPRModelsContributorComparisonHtml(d) {
+      const cmp = Array.isArray(d.contributor_comparison) ? d.contributor_comparison : [];
+      if (!cmp.length) return '';
+      const pct = v => v == null ? '—' : `${Math.round((Number(v) || 0) * 100)}%`;
+      const lines = cmp.map(c => {
+        const models = (Array.isArray(c.models) ? c.models : []).map(m => `${escapeHtml(m.model || 'unknown')}: ${pct(m.first_pass_rate)} first pass, merged ${Number(m.merged_prs) || 0} of ${Number(m.decided_prs) || 0}`).join(' · ');
+        return `<div class="gov-pr-model-sub"><b>${escapeHtml(c.contributor || 'contributor')}</b> (${Number(c.prs) || 0} PRs) — ${models}</div>`;
+      }).join('');
+      return `<details class="gov-pr-model-sub-spaced"><summary title="Each contributor who used more than one model, with their models side by side. This holds the person fixed, which the verdicts above cannot.">Same contributor, different models · ${cmp.length}</summary>${lines}</details>`;
+    }
+
+    // The collapsed-header line in summary mode: how many models got each
     // verdict, best first.
     function governorPRModelsSummaryCounts() {
       const d = governorPRModelsSummaryCurrent();

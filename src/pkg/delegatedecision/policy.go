@@ -319,9 +319,11 @@ type Input struct {
 	WorkflowsPushable bool
 	// BlockedOnPRClosed: a review-backlog item whose PR closed unmerged.
 	BlockedOnPRClosed bool
-	// SupersededBy names the merged PR that already delivered this PR's
-	// work (its issue is closed by that merge, or that PR declares
-	// `Supersedes #N`); nil when none is known (hivecommons/hive#15289).
+	// SupersededBy names the merged PR that closed this PR's closing claim
+	// (or that declares `Supersedes #N`); nil when none is known
+	// (hivecommons/hive#15289). ReferenceOnly is set when the PR only
+	// references the closed issue, and the ladder then does not treat it as
+	// already fixed (hivecommons/hive#24338).
 	SupersededBy *MergedCloser
 	// DiffEmpty: the PR's diff against its base is empty (+0/−0, no
 	// changed files) — with SupersededBy that is the already-landed case

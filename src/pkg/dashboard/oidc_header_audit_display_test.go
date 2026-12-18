@@ -133,7 +133,7 @@ func TestHeaderChipAndAuditRowsRenderResolvedNames(t *testing.T) {
 	for _, snippet := range []string{
 		// checkGHAuth: no github.com/<key>.png for OIDC keys, and the resolved
 		// name rides along to showGHAuthState.
-		"showGHAuthState(true, roleData.user, ghAvatar, roleData.role, roleData.display_name);",
+		"showGHAuthState(true, roleData.user, ghAvatar, roleData.role, roleData.display_name, roleData.github_login);",
 		"var ghAvatar = roleData.user.indexOf(':') === -1",
 		// showGHAuthState: display name in the menu, initials avatar fallback,
 		// profile entry hidden for provider keys.

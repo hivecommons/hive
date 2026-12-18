@@ -419,7 +419,7 @@ func TestHivesHubRefreshEnrollmentFailuresAndJSON(t *testing.T) {
 	}
 }
 
-func TestHivesHubEnrollAmbiguousProfilesAndNoopFollow(t *testing.T) {
+func TestHivesHubEnrollPerHiveInstancesAndNoopFollow(t *testing.T) {
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -441,19 +441,24 @@ func TestHivesHubEnrollAmbiguousProfilesAndNoopFollow(t *testing.T) {
 		Hubs: []hivectl.HubEntry{{Name: "commons", URL: server.URL, Follow: hivectl.HubFollowCurrent}},
 	})
 
+	// Two profiles on one Hive are two INSTANCES of it (#24315), not an error:
+	// discovery reuses the preferred (first by name) one and registers nothing.
 	err := h.run(t, "", "hives", "hub", "adopt", "commons", "--yes")
-	if err == nil || !strings.Contains(err.Error(), "multiple contributor profiles") || len(h.reg.calls) != 0 {
-		t.Fatalf("ambiguous adopt err = %v, calls = %v", err, h.reg.calls)
+	if err != nil {
+		t.Fatalf("adopt with two per-hive instances: %v", err)
+	}
+	if len(h.reg.calls) != 0 {
+		t.Fatalf("adopt re-registered an already-configured Hive; calls = %v", h.reg.calls)
+	}
+	if !strings.Contains(h.out.String(), "dup-a") {
+		t.Fatalf("adopt should reuse the first instance; output = %q", h.out.String())
 	}
 	err = h.run(t, "", "-o", "json", "hives", "hub", "refresh", "commons")
-	if err == nil || !strings.Contains(err.Error(), "multiple contributor profiles") {
-		t.Fatalf("ambiguous refresh err = %v", err)
+	if err != nil {
+		t.Fatalf("refresh with two per-hive instances: %v", err)
 	}
-	if !strings.Contains(h.out.String(), "unavailable") {
+	if strings.Contains(h.out.String(), "unavailable") {
 		t.Fatalf("refresh output = %q", h.out.String())
-	}
-	if got := h.profiles(t).Hubs[0].Reviewed; len(got) != 0 {
-		t.Fatalf("ambiguous Hive was recorded as reviewed: %v", got)
 	}
 
 	if err := h.run(t, "", "hives", "hub", "follow", "commons", "--mode", hivectl.HubFollowCurrent); err != nil {

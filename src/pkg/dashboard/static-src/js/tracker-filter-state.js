@@ -4,7 +4,7 @@
     // `?filter=waiting-on-you`; it is never an `am.*` key.
     // tracker url view helpers begin
     const STAGE_TRACKER_URL_PREFIX = 'am.';
-    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'acted', 'sort', 'col', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
+    const STAGE_TRACKER_URL_KEYS = ['kind', 'repo', 'q', 'age', 'author', 'filedBy', 'acted', 'sort', 'col', 'dir', 'labels', 'needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_BOOLS = ['needsHuman', 'onHold', 'attention'];
     const STAGE_TRACKER_URL_CREDENTIAL_PARAMS = ['token', 'access_token'];
     // Pure: the { filter, group } an `am.*` URL describes, or null when it
@@ -218,14 +218,40 @@
       renderStageTracker();
     }
 
+    // Paging keeps the monitor where the reader is. The pager they clicked is
+    // rebuilt with the rows (both ham-meta bars rewrite their innerHTML) and a
+    // shorter page pulls everything after it up: anchored to the document, the
+    // reader lands below the section and the monitor appears to jump off
+    // screen. Capture the clicked pager's viewport offset before the render
+    // and put it back after, so only the contents page.
+    const STAGE_TRACKER_PAGER_ANCHOR_MIN_PX = 1;
+    function stageTrackerPagerAnchor(btn) {
+      const host = btn && btn.closest ? btn.closest('.ham-meta') : null;
+      const pager = host ? host.querySelector('.ham-pager') : null;
+      if (!pager || typeof pager.getBoundingClientRect !== 'function') return null;
+      return { host, top: pager.getBoundingClientRect().top };
+    }
+    function stageTrackerPagerRestore(anchor) {
+      if (!anchor || !anchor.host) return;
+      const pager = anchor.host.querySelector('.ham-pager');
+      if (!pager) return;
+      const delta = pager.getBoundingClientRect().top - anchor.top;
+      if (Math.abs(delta) >= STAGE_TRACKER_PAGER_ANCHOR_MIN_PX) window.scrollBy(0, delta);
+    }
+
     function hamFilter(key, value) {
       const f = _stageTrackerFilter;
+      // Only a page change re-draws the same list under the reader; a filter
+      // change rebuilds a different list (and resets to page 1), so it keeps
+      // its plain render.
+      const pagerAnchor = key === 'page' ? stageTrackerPagerAnchor(this) : null;
       switch (key) {
         case 'kind': f.kind = value || 'all'; break;
         case 'repo': f.repo = value || ''; break;
         case 'q': f.q = value || ''; break;
         case 'age': f.age = value || 'any'; break;
         case 'author': f.author = value || 'any'; break;
+        case 'filedBy': f.filedBy = value || ''; break;
         case 'attention': f.attention = value === 'toggle' ? !f.attention : !!value; break;
         case 'acted': f.acted = value || 'any'; break;
         case 'sort': {
@@ -246,10 +272,16 @@
         case 'dir': f.dir = value === 'toggle' ? (f.dir === 'asc' ? 'desc' : 'asc') : value; break;
         case 'size': f.size = Number(value) || STAGE_TRACKER_DEFAULT_PAGE_SIZE; break;
         case 'label': { const l = String(value || '').toLowerCase(); const i = f.labels.indexOf(l); if (i >= 0) f.labels.splice(i, 1); else if (l) f.labels.push(l); break; }
+        // Legacy 🙋 needs-human callers: the value set here never survives
+        // stageTrackerNormalizeFilter, which migrates it to the Your turn
+        // filter (the chip is retired, hivecommons/hive#24141 P0-3).
         case 'needsHuman': f.needsHuman = value === 'toggle' ? !f.needsHuman : !!value; break;
         case 'onHold': f.onHold = value === 'toggle' ? !f.onHold : !!value; break;
-        case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; break;
-        case 'labelsClear': f.labels = []; f.needsHuman = false; f.onHold = false; break;
+        case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; if (!f.waitingOnYou) f.yourTurnKind = 'all'; break;
+        // The dialog's Clear button counts the Your turn and On hold chips
+        // in what it clears (stageTrackerLabelDialogData selected), so the
+        // reset covers both, not just the labels.
+        case 'labelsClear': f.labels = []; f.onHold = false; f.waitingOnYou = false; f.yourTurnKind = 'all'; break;
         case 'page': f.page = value === 'prev' ? f.page - 1 : value === 'next' ? f.page + 1 : Number(value) || 1; break;
         case 'reset': { const keep = { sort: f.sort, col: f.col, dir: f.dir, size: f.size }; _stageTrackerFilter = Object.assign(stageTrackerDefaultFilter(), keep); break; }
       }
@@ -257,6 +289,35 @@
       _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       stageTrackerSaveFilter();
       renderStageTracker();
+      if (pagerAnchor) stageTrackerPagerRestore(pagerAnchor);
+    }
+
+    // One sub-filter of the Your turn list (All, Decisions, Triage,
+    // Review & merge, Release to agent). It implies the Your turn filter,
+    // so a click from any surface lands on the same list.
+    function hamYourTurnFilter(which) {
+      const valid = typeof STAGE_TRACKER_YOUR_TURN_FILTERS !== 'undefined' && STAGE_TRACKER_YOUR_TURN_FILTERS.some(f => f.id === which);
+      _stageTrackerFilter.waitingOnYou = true;
+      _stageTrackerFilter.yourTurn = true;
+      _stageTrackerFilter.yourTurnKind = valid ? which : 'all';
+      _stageTrackerFilter.page = 1;
+      _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
+      stageTrackerSaveFilter();
+      renderStageTracker();
+    }
+
+    function stageTrackerFiledByOptions(items, selected, viewerLogin) {
+      const logins = new Map();
+      for (const item of items) {
+        if (!item.author || stageTrackerIsStandingMeta(item)) continue;
+        const key = item.author.toLowerCase();
+        if (!logins.has(key)) logins.set(key, item.author);
+      }
+      // Keep an explicit selection visible if its last row leaves the tracker.
+      if (selected && selected !== '@me' && !logins.has(selected)) logins.set(selected, selected);
+      const option = (value, label) => `<option value="${esc(value)}"${selected === value ? ' selected' : ''}>${esc(label)}</option>`;
+      return option('', 'Anyone') + (viewerLogin ? option('@me', 'Me') : '')
+        + Array.from(logins.keys()).sort().map(key => option(key, logins.get(key))).join('');
     }
 
     // Push the filter state into the toolbar controls (they may have been
@@ -361,6 +422,19 @@
         body.appendChild(node);
         return { node, home };
       });
+      // Row density and a manual refresh live here on a phone: the meta line
+      // carries only the 13px age (the sticky bar is at its 100px budget), so
+      // the 44px controls would cost the fold if they stayed in the chrome.
+      const density = typeof stageTrackerDensity === 'function' ? stageTrackerDensity() : 'compact';
+      const extra = document.createElement('div');
+      extra.className = 'ham-filter-sheet-extra';
+      extra.innerHTML = '<div class="ham-filter-sheet-title">Row density</div>'
+        + '<div class="ham-chips" role="group" aria-label="Row density">'
+        + '<button type="button" class="ham-chip" data-ux-tier="intermediate" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" data-ham-density-opt="compact" aria-pressed="' + (density === 'compact' ? 'true' : 'false') + '">Compact</button>'
+        + '<button type="button" class="ham-chip" data-ux-tier="intermediate" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" data-ham-density-opt="comfortable" aria-pressed="' + (density === 'comfortable' ? 'true' : 'false') + '">Comfortable</button>'
+        + '</div>'
+        + '<button type="button" class="ham-chip" data-ux-tier="intermediate" data-action="hamFreshRefresh">Refresh now</button>';
+      body.appendChild(extra);
       document.body.appendChild(overlay);
       const more = document.getElementById('activity-monitor-filters');
       if (more) more.setAttribute('aria-expanded', 'true');
@@ -376,10 +450,18 @@
     function stageTrackerLabelChipHtml(c) {
       return `<button type="button" class="ham-chip ham-label-chip" data-action="hamFilter" data-arg0="label" data-arg1="${esc(c.label)}" aria-pressed="${c.on ? 'true' : 'false'}" title="${esc((c.on ? 'Remove label filter ' : 'Filter by label ') + c.label)}">${esc(c.label)}<span class="ham-chip-n">${c.count}</span></button>`;
     }
-    function stageTrackerNeedsHumanChipHtml(nh) {
-      if (!nh) return '';
-      const tip = (nh.on ? 'Remove the Needs human filter. ' : '') + STAGE_TRACKER_NEEDS_HUMAN_TIP;
-      return `<button type="button" class="ham-chip ham-needs-human-chip" data-action="hamFilter" data-arg0="needsHuman" data-arg1="toggle" aria-pressed="${nh.on ? 'true' : 'false'}" title="${esc(tip)}">🙋 Needs human<span class="ham-chip-n">${nh.count}</span></button>`;
+    function stageTrackerYourTurnChipHtml(y) {
+      if (!y) return '';
+      const tip = (y.on ? 'Remove the Your turn filter. ' : '') + 'Only items the hive is waiting on you for: the same set as the topbar pill, the sidebar badge and the Overview tile.';
+      return `<button type="button" class="ham-chip ham-your-turn-chip" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="${y.on ? 'true' : 'false'}" title="${esc(tip)}">${typeof STAGE_TRACKER_YOUR_TURN_WORD === 'string' ? STAGE_TRACKER_YOUR_TURN_WORD : 'Your turn'}<span class="ham-chip-n">${y.count}</span></button>`;
+    }
+    // The sub-filters under the Your turn chip, the same vocabulary on every
+    // surface that opens the set (hivecommons/hive#24141 P0-3).
+    function stageTrackerYourTurnFiltersHtml(f) {
+      if (!f || !f.waitingOnYou) return '';
+      const kind = f.yourTurnKind || 'all';
+      if (typeof STAGE_TRACKER_YOUR_TURN_FILTERS === 'undefined') return '';
+      return `<div class="ham-yourturn-filters" role="group" aria-label="Your turn by kind">${STAGE_TRACKER_YOUR_TURN_FILTERS.map(x => `<button type="button" class="ham-chip ham-yourturn-filter" data-ux-tier="beginner" data-action="hamYourTurnFilter" data-arg0="${esc(x.id)}" aria-pressed="${kind === x.id ? 'true' : 'false'}">${esc(x.label)}</button>`).join('')}</div>`;
     }
     function stageTrackerOnHoldChipHtml(oh) {
       if (!oh) return '';
@@ -387,8 +469,13 @@
       return `<button type="button" class="ham-chip ham-on-hold-chip" data-action="hamFilter" data-arg0="onHold" data-arg1="toggle" aria-pressed="${oh.on ? 'true' : 'false'}" title="${esc(tip)}">⏸ On hold<span class="ham-chip-n">${oh.count}</span></button>`;
     }
     function stageTrackerLabelsHtml(facets) {
-      if (!facets.chips.length && !facets.needsHuman && !facets.onHold) return '';
-      return stageTrackerNeedsHumanChipHtml(facets.needsHuman)
+      // The Your turn and On hold facets are standing controls (objects
+      // even at zero, like the needsHuman facet before them), so this row
+      // always renders — the chips exist at zero by design; only a payload
+      // with no facet objects at all could hide it.
+      if (!facets.chips.length && !facets.yourTurn && !facets.onHold) return '';
+      return stageTrackerYourTurnChipHtml(facets.yourTurn)
+        + stageTrackerYourTurnFiltersHtml(facets.filter)
         + stageTrackerOnHoldChipHtml(facets.onHold)
         + facets.chips.map(stageTrackerLabelChipHtml).join('')
         + (facets.hidden ? `<button type="button" class="ham-chip ham-labels-more" data-action="openStageTrackerLabelDialog" aria-haspopup="dialog" title="Show all ${facets.all.length} labels with counts; pick any to filter">+${facets.hidden} more</button>` : '');
@@ -399,7 +486,7 @@
     // In-app modal (config-overlay recipe), never a native prompt.
     function stageTrackerLabelDialogHtml(data) {
       return `<div class="ham-label-dialog-tools"><input type="search" class="ham-input" id="activity-monitor-labels-q" placeholder="Type to filter labels…" autocomplete="off" spellcheck="false" aria-label="Filter the label list" value="${esc(data.query)}" data-input-action="stageTrackerLabelDialogQuery" data-arg-types="w"><span class="ham-count">${esc(stageTrackerLabelDialogCountText(data))}</span><button type="button" class="hv-btn btn-secondary btn-sm" data-action="hamFilter" data-arg0="labelsClear"${data.selected ? '' : ' disabled'} title="Clear every label filter">Clear</button></div>`
-        + (data.needsHuman || data.onHold ? `<div class="ham-labels ham-label-dialog-needs-human">${stageTrackerNeedsHumanChipHtml(data.needsHuman)}${stageTrackerOnHoldChipHtml(data.onHold)}</div>` : '')
+        + (data.yourTurn || data.onHold ? `<div class="ham-labels ham-label-dialog-facets">${stageTrackerYourTurnChipHtml(data.yourTurn)}${stageTrackerOnHoldChipHtml(data.onHold)}</div>` : '')
         + `<div class="ham-labels ham-label-dialog-list" role="group" aria-label="All labels">${stageTrackerLabelDialogListHtml(data)}</div>`;
     }
     function stageTrackerLabelDialogListHtml(data) {
@@ -409,12 +496,12 @@
       return (data.rows.length === data.total ? data.total + ' labels' : data.rows.length + ' of ' + data.total + ' labels') + ' · ' + data.selected + ' selected';
     }
     // Redraw the open dialog. While the filter box has focus only the list,
-    // the count, the Clear button and the Needs human chip are patched so a
-    // poll-driven render never steals the caret.
+    // the count, the Clear button and the Your turn / On hold chips are
+    // patched so a poll-driven render never steals the caret.
     function stageTrackerRenderLabelDialog() {
       const body = document.getElementById('activity-monitor-labels-body');
       if (!body || !_stageTracker || !Array.isArray(_stageTracker.items)) return;
-      const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter);
+      const facets = stageTrackerLabelFacets(_stageTracker.items, _stageTrackerFilter, stageTrackerYourTurn(_stageTracker).count);
       const data = stageTrackerLabelDialogData(facets, _stageTrackerLabelQuery);
       const q = document.getElementById('activity-monitor-labels-q');
       if (!q || document.activeElement !== q) { setIfChanged(body, stageTrackerLabelDialogHtml(data)); return; }
@@ -424,8 +511,8 @@
       if (count && count.textContent !== stageTrackerLabelDialogCountText(data)) count.textContent = stageTrackerLabelDialogCountText(data);
       const clear = body.querySelector('.ham-label-dialog-tools .hv-btn');
       if (clear) clear.disabled = !data.selected;
-      const nh = body.querySelector('.ham-label-dialog-needs-human');
-      if (nh) setIfChanged(nh, stageTrackerNeedsHumanChipHtml(data.needsHuman) + stageTrackerOnHoldChipHtml(data.onHold));
+      const nh = body.querySelector('.ham-label-dialog-facets');
+      if (nh) setIfChanged(nh, stageTrackerYourTurnChipHtml(data.yourTurn) + stageTrackerOnHoldChipHtml(data.onHold));
     }
     var _stageTrackerLabelDialogReturnFocus = null;
     function openStageTrackerLabelDialog() {

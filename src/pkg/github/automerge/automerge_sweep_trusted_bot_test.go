@@ -149,6 +149,54 @@ func TestTrustedAuthorSweepEvaluatesTrustedBotWhenSelfAuthoredLaneInactive(t *te
 	}
 }
 
+// A dependency bot cannot sign the DCO: Renovate/mergeraptor commits carry
+// no Signed-off-by, and the stage reconciler labels their PRs no-dco. That
+// label, and the unsigned commits themselves, must not refuse the trusted-bot
+// lane (hivecommons/hive#23951). The person's unsigned-PR refusal stays
+// covered by TestContributorLaneRefusesNoDCO.
+func TestTrustedBotLaneMergesUnsignedDependencyPR(t *testing.T) {
+	const bot = "mergeraptor[bot]"
+	for _, tc := range []struct {
+		name     string
+		labels   []string
+		messages []string
+	}{
+		{
+			name:   "no-dco label written by the stage reconciler",
+			labels: []string{"no-dco"},
+		},
+		{
+			name:     "unsigned dependency commits",
+			messages: []string{"chore(deps): update actions/checkout to v6"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			merges := 0
+			api := newSelfSweepGuardAPI(t, selfSweepFixture{
+				author:            bot,
+				labels:            tc.labels,
+				mergeApplied:      true,
+				mergeCalls:        &merges,
+				commitMessages:    tc.messages,
+				commitAuthorLogin: bot,
+				commitAuthorEmail: "mergeraptor[bot]@users.noreply.github.com",
+				commitHeadSHA:     "sha7",
+			})
+			defer api.Close()
+			c := newAutoMergeSweepClient(api.URL)
+			c.trustedBotAuthors = func() map[string]bool { return map[string]bool{bot: true} }
+
+			event, reason, err := c.trySweepSelfAuthoredPR(context.Background(), "widget", "acme", "widget", 7, true)
+			if err != nil {
+				t.Fatalf("trySweepSelfAuthoredPR: %v", err)
+			}
+			if reason != "" || merges != 1 || event.MergeSHA != "merge7" {
+				t.Fatalf("reason=%q merges=%d event=%+v; want the trusted-bot dependency PR merged", reason, merges, event)
+			}
+		})
+	}
+}
+
 func TestTrustedAuthorSweepHandsAppAuthoredToSelfLaneWithOwnReason(t *testing.T) {
 	// The self-authored lane owns the App's own PRs, so the trusted-author
 	// tier must hand off under its own reason — not a contradictory

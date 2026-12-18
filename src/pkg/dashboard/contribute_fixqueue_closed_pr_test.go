@@ -103,7 +103,7 @@ func TestFixQueueBoundaryDropsPRThatMergedWhileQueued(t *testing.T) {
 		t.Fatalf("status = %+v, want the merged PR out of the queue", st)
 	}
 	hub.fixQueueMu.Lock()
-	owned := len(hub.fixOwners["alice"])
+	owned := len(hub.fixOwners[""])
 	hub.fixQueueMu.Unlock()
 	if owned != 0 {
 		t.Fatalf("owner index still holds %d key(s)", owned)
@@ -363,5 +363,38 @@ func TestFixQueueBoundaryChecksBareRepoKeyAsOwnerName(t *testing.T) {
 	}
 	if len(*got) != 0 {
 		t.Fatalf("dispatched %+v for a merged PR", *got)
+	}
+}
+
+// #24549: a fix-only ready from a relay still holding its primary task asks
+// for rework without releasing that task.
+func TestFixOnlyReadyKeepsHeldTask(t *testing.T) {
+	hub, s := covK2Hub(t)
+	s.statusMu.Lock()
+	s.status = &StatusPayload{}
+	s.statusMu.Unlock()
+	if err := saveContributorProfile(&ContributorProfile{GitHubUsername: "alice", TrustTier: "contributor"}); err != nil {
+		t.Fatal(err)
+	}
+	hub.Nudge(context.Background(), bareNudge(17385))
+
+	server, _ := wsPipe(t)
+	relay := coverageConn("alice", "scanner", time.Now())
+	relay.capabilities = fixCaps(capFixPRInterrupt, capParallelSessions)
+	relay.ws = server
+	held := &WSTaskAssign{TaskID: "primary-1", Repo: "hivecommons/hive", Number: 1}
+	relay.currentTask = held
+	hub.mu.Lock()
+	hub.connections["alice"] = relay
+	hub.mu.Unlock()
+	sess := &wsSession{h: hub, conn: server, contributor: relay}
+	if stop := sess.handleReady(WSMessage{Type: "ready", FixOnly: true}); stop {
+		t.Fatal("ready must not stop the session")
+	}
+	relay.mu.Lock()
+	got := relay.currentTask
+	relay.mu.Unlock()
+	if got != held {
+		t.Fatalf("fix-only ready released the held task: %+v", got)
 	}
 }

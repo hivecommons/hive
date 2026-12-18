@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hivecommons/hive/pkg/inbox"
 	"github.com/hivecommons/hive/pkg/knowledge"
 )
 
@@ -281,6 +282,14 @@ func toPublicFact(f knowledge.Fact, publicSlugs map[string]struct{}) publicFact 
 // public" used by every tool.
 func (s *Server) publicListing(tags []string) ([]knowledge.Fact, map[string]struct{}) {
 	all := publicKnowledgeFilter(s.deps.Knowledge.SearchAllWithVaults(s.deps.Ctx, "", "", 0), tags)
+	// The public projection has no dashboard identity, so every Inbox-backed
+	// fact is invisible to it: an Inbox item is never public knowledge.
+	if len(all) > 0 && s.deps.Inbox != nil {
+		// Fail closed: an inbox read error withholds every fact from the
+		// public projection rather than guessing which ones are inbox-backed.
+		hidden, resolved := s.inboxHiddenFactSlugsForViewer(inbox.Viewer{}, "", s.deps.Ctx)
+		all = factsAfterInboxHidden(all, hidden, resolved)
+	}
 	slugs := make(map[string]struct{}, len(all))
 	for _, f := range all {
 		slugs[f.Slug] = struct{}{}
@@ -289,14 +298,24 @@ func (s *Server) publicListing(tags []string) ([]knowledge.Fact, map[string]stru
 }
 
 // withFullBody re-reads f by slug so callers get the complete body rather
-// than the ~200-rune snippet store listings carry. Falls back to f unchanged
-// when the read fails or the stored page is no longer public.
-func (s *Server) withFullBody(f knowledge.Fact) knowledge.Fact {
-	full, err := s.deps.Knowledge.ReadFact(s.deps.Ctx, f.Slug)
+// than the ~200-rune snippet store listings carry. Slugs are unique only
+// inside one store, so the read can return ANOTHER store's copy of the slug:
+// what came back must pass the same publicKnowledgeFilter as the listing, and
+// be the copy that was listed, before any of it is served. Falls back to f
+// unchanged otherwise, or when the read fails.
+func (s *Server) withFullBody(f knowledge.Fact, tags []string) knowledge.Fact {
+	full, err := s.deps.Knowledge.ReadEntry(s.deps.Ctx, f.Slug)
 	if err != nil || full == nil || full.Slug != f.Slug {
 		return f
 	}
-	if _, ok := publicKnowledgeTypes[string(full.Type)]; !ok {
+	if len(publicKnowledgeFilter([]knowledge.Fact{*full}, tags)) == 0 {
+		return f
+	}
+	// A public copy from another store is still not this entry's text. File
+	// stores stamp listings and reads alike with the page's size and
+	// modification time, so a copy that differs in either is not the one the
+	// listing carried. Wiki layers stamp neither, so this is a no-op there.
+	if full.BodySize != f.BodySize || !full.Updated.Equal(f.Updated) {
 		return f
 	}
 	out := *full
@@ -633,7 +652,7 @@ func (s *Server) callPublicKnowledgeTool(r *http.Request, raw json.RawMessage) (
 			if _, ok := publicSlugs[f.Slug]; !ok {
 				continue
 			}
-			out = append(out, toPublicFact(s.withFullBody(f), publicSlugs))
+			out = append(out, toPublicFact(s.withFullBody(f, tags), publicSlugs))
 		}
 		return toolJSON(map[string]interface{}{"query": args.Query, "count": len(out), "results": out})
 
@@ -686,7 +705,7 @@ func (s *Server) callPublicKnowledgeTool(r *http.Request, raw json.RawMessage) (
 		all, publicSlugs := s.publicListing(tags)
 		for _, f := range all {
 			if f.Slug == args.Slug {
-				return toolJSON(toPublicFact(s.withFullBody(f), publicSlugs))
+				return toolJSON(toPublicFact(s.withFullBody(f, tags), publicSlugs))
 			}
 		}
 		return toolError("fact not found: " + args.Slug), nil
@@ -694,7 +713,7 @@ func (s *Server) callPublicKnowledgeTool(r *http.Request, raw json.RawMessage) (
 	case "knowledge_export":
 		all, _ := s.publicListing(tags)
 		for i := range all {
-			all[i] = s.withFullBody(all[i])
+			all[i] = s.withFullBody(all[i], tags)
 		}
 		md := renderPublicKnowledgeMarkdown(all)
 		sum := sha256.Sum256([]byte(md))

@@ -2,12 +2,11 @@ package hub
 
 // Self-service ownership through the hub's GitHub App (#21468).
 //
-// The hub signs users in with no GitHub scope, so for a private or
-// org-restricted repo GitHub hides the user's role from the stored sign-in
-// token (selfServiceStoredTokenRefusal) and an org owner could not register a
-// hive for their own private repo. When that happens and a GitHub App whose key
-// this hub holds is installed on the repo, the hub asks GitHub for the
-// signed-in account's permission on the repo through that installation:
+// The hub signs users in with no GitHub scope. For a private or org-restricted
+// repo, GitHub hides the user's role from the stored sign-in token, preventing
+// even repo admins from registering a hive with that token alone. If a GitHub
+// App whose key this hub holds is installed on the repo, the hub asks GitHub
+// for the signed-in account's permission through that installation:
 //
 //	GET  /user                                          stored sign-in token: whose account this is
 //	GET  /repos/{owner}/{repo}/installation             App JWT

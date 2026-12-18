@@ -39,7 +39,11 @@
     function stageTrackerWithPersonCard(svgHtml, login, data) {
       const card = stageTrackerPersonCardText(login, stageTrackerPerson(login, data));
       if (!card || !svgHtml) return svgHtml || '';
-      return String(svgHtml).replace(/^(<svg\b[^>]*>)/, (m) => m + '<title>' + esc(card) + '</title>');
+      const html = String(svgHtml);
+      // A clanker face (clankerFace) is an <img>, which cannot hold an SVG
+      // <title>: the card replaces the face's own title attribute instead.
+      if (/^<img\b/.test(html)) return html.replace(/^(<img\b[^>]*?\s)title="[^"]*"/, (m, head) => head + 'title="' + esc(card) + '"');
+      return html.replace(/^(<svg\b[^>]*>)/, (m) => m + '<title>' + esc(card) + '</title>');
     }
 
     // Whose row it is for Group → Contributor: a PR's author; an issue's

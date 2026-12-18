@@ -106,6 +106,72 @@
     }
   ],
   "paths": {
+    "/api/selfreport/outbox": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Self-reports queued locally",
+        "description": "Lists self-reports this hive could not deliver upstream (fail-open outbox). Bodies are scrubbed. Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "Queued reports",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "count": {
+                      "type": "integer"
+                    },
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "fingerprint": {
+                            "type": "string"
+                          },
+                          "class": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "body": {
+                            "type": "string"
+                          },
+                          "labels": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "queued_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "last_attempt_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "attempts": {
+                            "type": "integer"
+                          },
+                          "last_error": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/task-workflows/settings": {
       "get": {
         "tags": [
@@ -278,7 +344,7 @@
           "Task workflows"
         ],
         "summary": "Start a run",
-        "description": "Starts a run with {params}; answers 202 with run_id, 409 while the workflow already has an active run, 429 past workflow.tasks.max_active_runs. Owner; a merger may start a run with no params (the workflow's defaults). Audited.",
+        "description": "Starts a run with {params}; a param outside its enum or pattern is refused with 400 naming the param. Answers 202 with run_id, 409 while the workflow already has an active run, 429 past workflow.tasks.max_active_runs. Owner; a merger may start a run with no params (the workflow's defaults). Audited.",
         "responses": {
           "200": {
             "description": "OK"
@@ -301,7 +367,7 @@
           "Task workflows"
         ],
         "summary": "Get a run",
-        "description": "The run with its spec snapshot, params, steps and attempts.",
+        "description": "The run with its spec snapshot, params, steps and attempts. A running attempt carries its latest hive-step-progress report as progress (message, percent, log_url, at).",
         "responses": {
           "200": {
             "description": "OK"
@@ -348,6 +414,29 @@
           },
           "403": {
             "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/{name}/runs/{run}/resume": {
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Resume a failed run",
+        "description": "Continues a failed or cancelled run as a new run (resumed_from), reusing the steps that succeeded and their results. Refused with 409 if the run is active or succeeded, or the workflow changed since. Merger or owner; audited.",
+        "responses": {
+          "202": {
+            "description": "Resumed run started"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "409": {
+            "description": "The run cannot be resumed, or the active-run limit is reached"
+          },
+          "403": {
+            "description": "Merger or owner access required"
           }
         }
       }
@@ -521,6 +610,29 @@
           },
           "404": {
             "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          }
+        }
+      }
+    },
+    "/api/task-workflows/hooks/{name}/runs/{run}/steps/{step}/complete": {
+      "post": {
+        "tags": [
+          "Task workflows"
+        ],
+        "summary": "Complete a callback step with a run-trigger token",
+        "description": "Completes a wait: callback step with status succeeded or failed and a result. The first call wins; a repeat with the same status answers 200 with replayed true.",
+        "responses": {
+          "200": {
+            "description": "Step completed, or the same completion was repeated"
+          },
+          "401": {
+            "description": "Run-trigger token missing or refused"
+          },
+          "404": {
+            "description": "Task workflows are off (workflow.tasks.enabled), or the workflow or run does not exist"
+          },
+          "409": {
+            "description": "The step is not a callback step waiting to complete, or already ended with another status"
           }
         }
       }
@@ -8414,6 +8526,86 @@
         }
       }
     },
+    "/api/security-advisories": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Security advisory counts",
+        "description": "Number of repository security advisories per state (open = triage + draft, published, closed) for every managed repository, read from GitHub at most every 15 minutes. Counts only: advisory summaries, descriptions, GHSA ids, credits and severities are never returned. known is false, with a reason, when the hive cannot see every advisory (a token without repository admin, a GitHub App without repository_advisories: read, or a failed read); the totals are then zero and must be shown as unknown, not as 0.",
+        "responses": {
+          "200": {
+            "description": "Advisory counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "known": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "open": {
+                      "type": "integer"
+                    },
+                    "triage": {
+                      "type": "integer"
+                    },
+                    "draft": {
+                      "type": "integer"
+                    },
+                    "published": {
+                      "type": "integer"
+                    },
+                    "closed": {
+                      "type": "integer"
+                    },
+                    "checked_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "repos": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "repo": {
+                            "type": "string"
+                          },
+                          "known": {
+                            "type": "boolean"
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "open": {
+                            "type": "integer"
+                          },
+                          "triage": {
+                            "type": "integer"
+                          },
+                          "draft": {
+                            "type": "integer"
+                          },
+                          "published": {
+                            "type": "integer"
+                          },
+                          "closed": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/gh-rate-limits": {
       "get": {
         "tags": [
@@ -16120,6 +16312,16 @@
                   "nps_relay_pull_secret": {
                     "type": "string",
                     "description": "Write-only hub.nps_relay_pull_secret. A masked echo is ignored; empty clears it."
+                  },
+                  "contribute_fix_lent_push": {
+                    "type": "string",
+                    "enum": ["", "off", "fallback", "always"],
+                    "description": "Lend a short-lived push key so a relay above newcomer can fix a PR it cannot push to: off (default), fallback or always. Empty restores the default."
+                  },
+                  "contribute_fix_lent_push_min_tier": {
+                    "type": "string",
+                    "enum": ["", "contributor", "trusted", "merger"],
+                    "description": "Lowest trust tier lent a push key: contributor, trusted (default) or merger. Empty restores the default."
                   }
                 }
               }
@@ -17643,6 +17845,195 @@
         }
       }
     },
+    "/api/clanker-requested/accounts/resolve": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Resolve a GitHub login to its account ID",
+        "description": "Looks up the numeric GitHub account ID for a login, for the clanker-requested approved-account list (project.issue_filter.reporter_trust.clanker_requested_approved_users). Matching on the ID keeps an approved account approved after it is renamed. An unknown login is refused with 404. Requires owner role.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "login": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "login"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Resolved account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "login": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires owner role"
+          },
+          "404": {
+            "description": "Unknown GitHub login"
+          }
+        }
+      }
+    },
+    "/api/clanker-requested/notice/preview": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Preview a clanker-requested notice",
+        "description": "Renders the close or park notice exactly as it would be posted, with an example linked issue, the relay setup link and the addendum, and posts nothing to GitHub. Requires owner role.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "close",
+                      "park"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "addendum": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rendered notice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rendered": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown kind or a notice over the 4000-byte limit"
+          },
+          "403": {
+            "description": "Requires owner role"
+          }
+        }
+      }
+    },
+    "/api/clanker-requested/backlog/preview": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Preview the parked backlog a close would close",
+        "description": "Lists the open PRs carrying the clanker-requested policy label that a backlog close would close for a park or close repository, with a fingerprint. Released, relay, automation and now-approved PRs are excluded. Changes nothing. Requires owner role.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "repo"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Eligible PRs and their fingerprint"
+          },
+          "400": {
+            "description": "Missing repo, or the backlog action is not offered for it"
+          },
+          "403": {
+            "description": "Requires owner role"
+          }
+        }
+      }
+    },
+    "/api/clanker-requested/backlog/confirm": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Confirm and queue a backlog close",
+        "description": "Queues the previewed PRs for the poll to close in batches of ten. The confirmation is refused with 409 when the eligible list changed since the preview; nothing is closed in that case. The run is recorded as the operator's action and does not count against the hourly limit. Requires owner role.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  },
+                  "fingerprint": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "repo",
+                  "fingerprint"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Queued"
+          },
+          "403": {
+            "description": "Requires owner role"
+          },
+          "409": {
+            "description": "The list changed since the preview"
+          }
+        }
+      }
+    },
     "/api/config/governor/repos": {
       "put": {
         "tags": [
@@ -17665,6 +18056,16 @@
                   },
                   "primaryRepo": {
                     "type": "string"
+                  },
+                  "repoClankerRequested": {
+                    "type": "object",
+                    "description": "Per-repository clanker-requested overrides (hivecommons/hive#23935). A null value clears every override for that repository; within an object a null field inherits, an empty approvedTiers list means no tier approves there, and approvedUsers adds to the hive-wide list.",
+                    "additionalProperties": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    }
                   }
                 }
               }
@@ -17688,7 +18089,7 @@
             }
           },
           "400": {
-            "description": "Empty repo list, invalid repo name, cross-host repo, or no default repo set"
+            "description": "Empty repo list, invalid repo name, cross-host repo, no default repo set, or invalid clanker-requested override"
           },
           "403": {
             "description": "Requires owner role"
@@ -23722,6 +24123,41 @@
         }
       }
     },
+    "/api/contribute/check": {
+      "get": {
+        "tags": ["Contribute"],
+        "summary": "Check contributor model and reasoning effort",
+        "description": "Evaluates the current model and effort policy before launching a contributor. No login is needed. A registered relay may send its registration token as a bearer token so that its own model exception applies; an invalid token gets the hive-wide answer. The relay handshake still enforces admission.",
+        "security": [],
+        "parameters": [
+          { "name": "backend", "in": "query", "schema": { "type": "string" } },
+          { "name": "model", "in": "query", "schema": { "type": "string" } },
+          { "name": "effort", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Model and effort policy decision; a refusal includes guidance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["allowed"],
+                  "properties": {
+                    "allowed": { "type": "boolean" },
+                    "reason": { "type": "string" },
+                    "accepted_models": { "type": "array", "items": { "type": "string" } },
+                    "min_reasoning_effort": { "type": "string" },
+                    "note": { "type": "string" },
+                    "accepted_models_are_patterns": { "type": "boolean" },
+                    "model_request_url": { "type": "string", "format": "uri" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/contribute/fleet": {
       "get": {
         "tags": [
@@ -24167,6 +24603,107 @@
         }
       }
     },
+    "/api/contribute/contributor-outcomes": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Per-contributor PR outcomes",
+        "description": "Per-contributor PR totals, merge/close outcomes, 14-day revert rate, and outside-the-queue share over the same PR history and window as Most effective models.",
+        "parameters": [
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "7d",
+                "30d",
+                "all"
+              ],
+              "default": "7d"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-contributor PR outcome rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "window": {
+                      "type": "string"
+                    },
+                    "total_prs": {
+                      "type": "integer"
+                    },
+                    "outside_queue_prs": {
+                      "type": "integer"
+                    },
+                    "outside_queue_share": {
+                      "type": "number"
+                    },
+                    "contributors": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "contributor": {
+                            "type": "string"
+                          },
+                          "prs": {
+                            "type": "integer"
+                          },
+                          "merged": {
+                            "type": "integer"
+                          },
+                          "closed_unmerged": {
+                            "type": "integer"
+                          },
+                          "open": {
+                            "type": "integer"
+                          },
+                          "outside_queue_prs": {
+                            "type": "integer"
+                          },
+                          "outside_queue_share": {
+                            "type": "number"
+                          },
+                          "setups": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "revert_eligible_14d": {
+                            "type": "integer"
+                          },
+                          "reverted_14d": {
+                            "type": "integer"
+                          },
+                          "revert_rate_14d": {
+                            "type": "number"
+                          }
+                        }
+                      }
+                    },
+                    "coverage": {
+                      "type": "object"
+                    },
+                    "earliest_pr_created_at": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/contribute/effective-models": {
       "get": {
         "tags": [
@@ -24264,6 +24801,41 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/contribute/contributor": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Get one contributor's public contribution summary",
+        "description": "Returns the same contribution figures as /api/contribute/me for any GitHub login, which the dashboard's contributor panel shows when a name is clicked. Only a GitHub login names a person here; a contributor ID does not resolve. A login with no profile on this hive answers 200 with has_profile false. Read-only.",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "query",
+            "required": true,
+            "description": "GitHub login, with or without a leading @",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The contributor's contribution summary, or has_profile false",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "username is missing"
           }
         }
       }
@@ -24815,6 +25387,160 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/contribute/role-trust": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Check local Clanker agent role trust",
+        "description": "Resolves the caller using a dashboard session or a validated GitHub token. Allowed is true only if the role is configured and enabled, listed in hub.clanker_agent_roles, explicitly granted to the caller in hub.clanker_agent_grants, and the caller meets the role's trust floor. Unknown identities and denied roles return 200 with allowed false. The runner must refuse to start unless allowed is true.",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Hive agent role to check, for example reviewer or scanner."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Role admission decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "role",
+                    "allowed"
+                  ],
+                  "properties": {
+                    "role": {
+                      "type": "string"
+                    },
+                    "allowed": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Reason for refusing the role when allowed is false."
+                    },
+                    "github_username": {
+                      "type": "string",
+                      "description": "Present when the caller's GitHub identity is verified."
+                    },
+                    "trust_tier": {
+                      "type": "string",
+                      "description": "Present when a contributor profile is resolved."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/contribute/review-queue": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Ranked PR review queue for a local Clanker reviewer",
+        "description": "Returns the same ranked, paged queue as GET /api/review/queue. Requires a verified GitHub identity from a dashboard session or a validated GitHub token. Re-checks the configured reviewer role, explicit Clanker reviewer grant and trust floor on every request.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "description": "Page size."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            },
+            "description": "Number of ranked entries to skip."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the review queue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "snapshot_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "type": "integer"
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    },
+                    "capacity": {
+                      "$ref": "#/components/schemas/ReviewCapacity"
+                    },
+                    "items": {
+                      "type": "array",
+                      "description": "Each item also carries required_reviews_satisfied (every required review recorded for head_sha) and restack_bound (head is about to be superseded).",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "required_reviews_satisfied": {
+                            "type": "boolean"
+                          },
+                          "restack_bound": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid limit or offset"
+          },
+          "401": {
+            "description": "Verified GitHub identity required"
+          },
+          "403": {
+            "description": "Clanker reviewer role refused"
+          },
+          "500": {
+            "description": "Review verdicts or dispatch state unreadable"
           }
         }
       }
@@ -25999,6 +26725,231 @@
         }
       }
     },
+    "/api/contribute/review-verdict": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Record an external reviewer's verdict",
+        "description": "Admits one perspective verdict, or an array of verdicts one per perspective, from a reviewer running outside the hive (a ClankeR on an operator's laptop, including one that fanned out to read-only sub-agents) and records every perspective through the same path the resident review relay uses, so the Activity Monitor's perspective counter advances. The caller authenticates with a dashboard session that carries a proven GitHub login link, or a GitHub token validated against the API, and must hold the reviewer role for this repository in review.external_verdicts.grants, which names the repositories it covers. One verdict per pull request, head and perspective; a repeat, a stale head, a duplicate perspective in the array and a self-review are refused. An array must judge one PR and one head, is posted as ONE comment-only review, and records every new perspective it carries. A perspective already recorded for that head is skipped rather than refusing the whole array: the response's perspectives list names what was recorded and its skipped list names what a prior verdict already covered. An array whose perspectives are all already recorded is refused as duplicate. The verdict report's own head_sha must equal the live PR head, and a request-level head_sha can only confirm it. The review is posted as a COMMENT under the hive's App identity with a footer naming the contributor, never as an approval. Slash commands, the dashboard approval shape and hive markers in the body, summary, decision question and findings are neutralised first.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string",
+                    "description": "owner/name"
+                  },
+                  "number": {
+                    "type": "integer"
+                  },
+                  "head_sha": {
+                    "type": "string",
+                    "description": "Optional confirmation of the report's head_sha; it cannot rebind the verdict to another commit"
+                  },
+                  "body": {
+                    "type": "string",
+                    "description": "Review comment text; neutralised before posting"
+                  },
+                  "report": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "description": "One structured review verdict for one perspective"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "object"
+                        },
+                        "description": "One verdict object per perspective, for a reviewer that fanned out to read-only sub-agents"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "repo",
+                  "number",
+                  "report"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Verdict recorded and the comment-only review posted; a mixed array reports the perspectives it recorded and, in skipped, those a prior verdict already covered"
+          },
+          "401": {
+            "description": "No server-verified GitHub identity"
+          },
+          "403": {
+            "description": "No reviewer grant, or the caller authored the PR"
+          },
+          "409": {
+            "description": "A verdict for this PR, head and perspective is already recorded, or every perspective in the submitted array is"
+          },
+          "422": {
+            "description": "Malformed verdict, stale head or invalid request"
+          },
+          "429": {
+            "description": "Per-reviewer or per-PR rate limit reached"
+          },
+          "502": {
+            "description": "The review post or the verdict recording failed"
+          }
+        }
+      }
+    },
+    "/api/contribute/role-work": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "List work for a local Clanker role",
+        "description": "Returns the role's ranked review queue or matching actionable issues, with active claim holders and expiration times. Requires a verified GitHub identity, an explicit grant for the requested Clanker role, and the applicable trust tier.",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Configured agent name."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Role work page with generated_at, role, lane, source, limit, total and items."
+          },
+          "400": {
+            "description": "Invalid limit."
+          },
+          "401": {
+            "description": "No verified GitHub identity."
+          },
+          "403": {
+            "description": "Role is unknown or not permitted for this caller."
+          },
+          "409": {
+            "description": "Role work page with lane set to none and a reason explaining why."
+          },
+          "500": {
+            "description": "Could not read the review queue."
+          }
+        }
+      }
+    },
+    "/api/contribute/role-work/claim": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Claim an item in a local Clanker role's lane",
+        "description": "Acquires a 30-minute claim or extends the caller's existing claim. Uses the same identity and role grant as GET /api/contribute/role-work.",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/ClankerRoleClaim"
+        },
+        "responses": {
+          "200": {
+            "description": "Status is claimed or renewed; includes the claim and its expiration."
+          },
+          "400": {
+            "description": "Invalid claim request."
+          },
+          "401": {
+            "description": "No verified GitHub identity."
+          },
+          "403": {
+            "description": "Role is unknown or not permitted for this caller."
+          },
+          "409": {
+            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane."
+          },
+          "503": {
+            "description": "Claim store unavailable."
+          }
+        }
+      }
+    },
+    "/api/contribute/role-work/renew": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Renew the caller's active Clanker role-work claim",
+        "description": "Extends the caller's claim by 30 minutes from renewal. Uses the same identity and role grant as GET /api/contribute/role-work.",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/ClankerRoleClaim"
+        },
+        "responses": {
+          "200": {
+            "description": "Status is renewed, with the updated claim, or not_held if the claim is missing or expired."
+          },
+          "400": {
+            "description": "Invalid claim request."
+          },
+          "401": {
+            "description": "No verified GitHub identity."
+          },
+          "403": {
+            "description": "Role is unknown or not permitted for this caller."
+          },
+          "409": {
+            "description": "Another worker holds the claim or the role has no work lane."
+          },
+          "503": {
+            "description": "Claim store unavailable."
+          }
+        }
+      }
+    },
+    "/api/contribute/role-work/release": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Release the caller's Clanker role-work claim",
+        "description": "Frees the claim without recording the work result, which belongs on the forge or in the review-verdict endpoint. Uses the same identity and role grant as GET /api/contribute/role-work.",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/ClankerRoleClaim"
+        },
+        "responses": {
+          "200": {
+            "description": "Status is released or not_held; includes the echoed outcome and the result path."
+          },
+          "400": {
+            "description": "Invalid claim request."
+          },
+          "401": {
+            "description": "No verified GitHub identity."
+          },
+          "403": {
+            "description": "Role is unknown or not permitted for this caller."
+          },
+          "409": {
+            "description": "Another worker holds the claim or the role has no work lane."
+          },
+          "503": {
+            "description": "Claim store unavailable."
+          }
+        }
+      }
+    },
     "/api/contribute/reissue-token": {
       "post": {
         "tags": [
@@ -26074,6 +27025,407 @@
           },
           "401": {
             "description": "Missing, invalid, expired or revoked registration token"
+          }
+        }
+      }
+    },
+    "/api/v1/contributor/me/stats": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Get the caller's own contributor stats",
+        "description": "Authenticated by the contributor registration token (`Authorization: Bearer <token>`); the token identifies the contributor and there is no contributor parameter, so it only answers for its caller. Schema `hive.contributor.stats/v1`. Cached for 60 seconds per contributor. `leaderboard` is null when the contributor opted out of the leaderboard.",
+        "responses": {
+          "200": {
+            "description": "Contributor stats",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "schema": {
+                      "type": "string",
+                      "example": "hive.contributor.stats/v1"
+                    },
+                    "contributor": {
+                      "type": "string"
+                    },
+                    "window": {
+                      "type": "string",
+                      "example": "all_time"
+                    },
+                    "tasks_completed": {
+                      "type": "integer"
+                    },
+                    "prs_opened": {
+                      "type": "integer"
+                    },
+                    "prs_merged": {
+                      "type": "integer"
+                    },
+                    "tier": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "allows": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "next": {
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "requires": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "progress": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "integer"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "leaderboard": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "rank": {
+                          "type": "integer"
+                        },
+                        "of": {
+                          "type": "integer"
+                        },
+                        "opted_in": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked registration token"
+          }
+        }
+      }
+    },
+    "/api/v1/contributor/me/waiting": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "List what is waiting on the calling contributor",
+        "description": "Authenticates the contributor registration token sent as `Authorization: Bearer <token>` and returns only that contributor's wait records, schema `hive.contributor.waiting/v1`. Open items (`answered_at` null) by default, oldest start first so the newest wait is last. `include_answered=1` adds answered records, and `since` (RFC 3339) keeps only those answered at or after it. A record carries a stable `id` (a UUID minted when the wait began), the `kind` (`question` or `review`), the GitHub link, repository, number, a fixed summary phrase (never issue or PR text), `started_at` and `answered_at`. Answered records are kept 90 days (`HIVE_CONTRIBUTOR_WAITING_RETENTION_DAYS`).",
+        "parameters": [
+          {
+            "name": "include_answered",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Also return answered records"
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "With include_answered, only records answered at or after this RFC 3339 time"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's waiting list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "schema": {
+                      "type": "string",
+                      "enum": [
+                        "hive.contributor.waiting/v1"
+                      ]
+                    },
+                    "hive": {
+                      "type": "string"
+                    },
+                    "contributor": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "question",
+                              "review"
+                            ]
+                          },
+                          "contributor": {
+                            "type": "string"
+                          },
+                          "hive": {
+                            "type": "string"
+                          },
+                          "repo": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "integer"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "started_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "answered_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "include_answered or since is malformed"
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked registration token"
+          }
+        }
+      }
+    },
+    "/api/contributors/{id}/model-exception": {
+      "get": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "Read a contributor's model exception",
+        "description": "Requires dashboard authentication and the owner role. Returns the stored exception and the revision to use as If-Match on an update or removal.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Contributor ID or GitHub username"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Contributor model exception settings",
+            "headers": {
+              "ETag": {
+                "description": "Current model exception revision",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "github_username",
+                    "trust_tier",
+                    "model_exception",
+                    "revision"
+                  ],
+                  "properties": {
+                    "github_username": {
+                      "type": "string"
+                    },
+                    "trust_tier": {
+                      "type": "string"
+                    },
+                    "model_exception": {
+                      "type": "object",
+                      "nullable": true,
+                      "description": "Stored exception, or null when none is set"
+                    },
+                    "revision": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "Contributor not found"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "Grant or replace a contributor's model exception",
+        "description": "Owner action: lets one contributor use models (glob patterns) outside the hub allowlist and/or a different minimum reasoning effort. Replaces any existing exception. Requires the HIVE_DASHBOARD_TOKEN dashboard auth AND the owner role (requireOwnerRole); any other role gets 403. Expires after `expires_in_days` (default 30, 1-365) unless `no_expiry` is true. The grant is recorded in the audit log.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Contributor ID or GitHub username"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "models": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Model glob patterns; a pattern matching every model is rejected"
+                  },
+                  "min_reasoning_effort": {
+                    "type": "string",
+                    "description": "Effort floor for this contributor, or the no-floor value; omit for the hub default"
+                  },
+                  "expires_in_days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 365
+                  },
+                  "no_expiry": {
+                    "type": "boolean"
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Exception saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "model_exception": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, bad effort value, bad expiry, or an exception with no models and no effort floor"
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "Contributor not found"
+          },
+          "500": {
+            "description": "Failed to save the contributor profile"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "Remove a contributor's model exception",
+        "description": "Owner action: clears the contributor's model exception so the hub defaults apply again. Idempotent: succeeds when no exception is set. Requires the HIVE_DASHBOARD_TOKEN dashboard auth AND the owner role (requireOwnerRole); any other role gets 403. Recorded in the audit log.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Contributor ID or GitHub username"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exception removed (or none was set)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "Contributor not found"
+          },
+          "500": {
+            "description": "Failed to save the contributor profile"
           }
         }
       }
@@ -26286,6 +27638,76 @@
           },
           "409": {
             "description": "Revocation stopped part-way; the message carries the completed count. Retry."
+          }
+        }
+      }
+    },
+    "/api/contributors/registration-clients": {
+      "get": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "Count new contributors per registration client",
+        "description": "Owner only. Counts contributors registered in the last `days` days by the client they registered through (the `client` field of the registration request), largest first. Registrations that named no client count as `unknown`.",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "description": "Window in days, 0 to 3650 (default 30). 0 counts every registration on record.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3650,
+              "default": 30
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-client counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "days": {
+                      "type": "integer",
+                      "description": "Window applied, in days (0 = all time)"
+                    },
+                    "since": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Start of the window; omitted when days is 0"
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Contributors counted across all clients"
+                    },
+                    "clients": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "days is not an integer from 0 to 3650"
+          },
+          "403": {
+            "description": "Owner access required"
           }
         }
       }
@@ -31763,6 +33185,88 @@
         }
       }
     },
+    "/api/acmm/issues": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Preview ACMM gap issues",
+        "description": "Previews gap issues on the configured tracker without filing them. Requires owner role.",
+        "parameters": [
+          {
+            "name": "selection",
+            "in": "query",
+            "required": true,
+            "description": "JSON-encoded selection. Choose exactly one of a nonempty criterion_ids list or all_recommended=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["repo"],
+                  "properties": {
+                    "repo": {"type": "string", "description": "Managed repository name or owner/name."},
+                    "criterion_ids": {"type": "array", "items": {"type": "string"}},
+                    "all_recommended": {"type": "boolean"},
+                    "levels": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 6}}
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preview with an owner-bound, expiring preview_id",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ACMMIssueBatch"}
+              }
+            }
+          },
+          "400": {"description": "Invalid selection or repository"},
+          "403": {"description": "Owner access required"},
+          "404": {"description": "Repository not in the evaluation"},
+          "500": {"description": "Preview could not be saved or issue tracker is unavailable"},
+          "503": {"description": "Evaluation unavailable or stale"}
+        }
+      },
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "File previewed ACMM gap issues",
+        "description": "Requires owner role. Files approved gap issues on the previewed tracker using a single-use, unexpired preview issued to the same owner.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["preview_id"],
+                "properties": {
+                  "preview_id": {"type": "string", "minLength": 1}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Batch with per-criterion filing outcomes",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ACMMIssueBatch"}
+              }
+            }
+          },
+          "400": {"description": "Invalid request or repository no longer managed"},
+          "403": {"description": "Owner access required"},
+          "409": {"description": "Preview cannot be used by this owner or the issue tracker changed; preview the batch again"},
+          "500": {"description": "Preview store or issue tracker unavailable"}
+        }
+      }
+    },
     "/api/backup/status": {
       "get": {
         "tags": [
@@ -34547,10 +36051,69 @@
                     "has_more": {
                       "type": "boolean"
                     },
+                    "capacity": {
+                      "$ref": "#/components/schemas/ReviewCapacity"
+                    },
                     "items": {
                       "type": "array",
+                      "description": "Each item also carries required_reviews_satisfied (every required review recorded for head_sha), restack_bound (head is about to be superseded), and the per-head review timing fields review_requested_at, perspectives and throttled_intervals (hivecommons/hive#24919).",
                       "items": {
-                        "type": "object"
+                        "type": "object",
+                        "properties": {
+                          "required_reviews_satisfied": {
+                            "type": "boolean"
+                          },
+                          "restack_bound": {
+                            "type": "boolean"
+                          },
+                          "review_requested_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "When the current head's first perspective dispatch went out; absent when the dispatch state knows no dispatch for the head (hivecommons/hive#24919)."
+                          },
+                          "perspectives": {
+                            "type": "array",
+                            "description": "Each perspective run on the current head with its timing; done_at is absent while the perspective is in flight (hivecommons/hive#24919).",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "started_at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "done_at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              },
+                              "required": ["name", "started_at"]
+                            }
+                          },
+                          "throttled_intervals": {
+                            "type": "array",
+                            "description": "Intervals during which review of this head was withheld for provider headroom (provider-headroom or provider-budget); end is absent while the hold is on (hivecommons/hive#24919).",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "reason": {
+                                  "type": "string"
+                                },
+                                "start": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "end": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              },
+                              "required": ["reason", "start"]
+                            }
+                          }
+                        }
                       }
                     }
                   }
@@ -34563,6 +36126,30 @@
           },
           "500": {
             "description": "Review verdicts unreadable"
+          }
+        }
+      }
+    },
+    "/api/review/capacity": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Reviewer headroom and throttle state",
+        "description": "Read-only, aggregates only. The lowest provider headroom against the 10% dispatch floor, whether new reviews are throttled and why, and the free reviewer slots. The same object is served as capacity on GET /api/review/queue. Never calls GitHub or a provider.",
+        "responses": {
+          "200": {
+            "description": "Reviewer capacity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewCapacity"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Review dispatch state unreadable"
           }
         }
       }
@@ -37485,6 +39072,62 @@
         }
       }
     },
+    "/api/buzzsaw/panel": {
+      "get": {
+        "tags": [
+          "History"
+        ],
+        "summary": "Get the Buzzsaw CI panel",
+        "description": "Opt-in, read-only proxy over Buzzsaw's serve API (GET /v1/panel). With HIVE_BUZZSAW_URL unset it answers state disabled and makes no outbound call. Otherwise it returns the cached Buzzsaw panel document (merges per hour against the 250k pace line, minutes and heads per merged PR, queue p50 and p90, top minute sinks, recommendation cards) and starts at most one background refresh per refresh interval (HIVE_BUZZSAW_REFRESH, default 10 minutes). state is disabled, loading, ready or unreachable; stale is true when the last refresh failed and the last good reading is shown. Always HTTP 200: a missing or unreachable Buzzsaw is a state, not an error.",
+        "responses": {
+          "200": {
+            "description": "Buzzsaw panel state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "disabled",
+                        "loading",
+                        "ready",
+                        "unreachable"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "stale": {
+                      "type": "boolean"
+                    },
+                    "fetched_at": {
+                      "type": "string"
+                    },
+                    "refresh_seconds": {
+                      "type": "integer"
+                    },
+                    "panel": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "state",
+                    "message",
+                    "stale"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ci-cost": {
       "get": {
         "tags": [
@@ -39206,6 +40849,46 @@
                       "type": "object",
                       "additionalProperties": {
                         "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/doctors/identity": {
+      "get": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Identity rows for the Hive Doctors panel",
+        "description": "Returns this hive's self-report identity table (hive, hive name, spoke link, anonymous instance, owner(s), version, commit and the like), built by the same function that renders the identity block of the hive's own filed reports, so the panel and the report cannot drift in fields or labels (#24939). Owners are omitted when the fleet report is configured not to include them. Fetched on demand when a doctor row is opened in the left menu rather than carried in the agent-status payload. Any authenticated dashboard viewer. Read-only.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The identity rows, in report order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "description": "Row label, as the self-report shows it."
+                          },
+                          "value": {
+                            "type": "string",
+                            "description": "Row value, as the self-report shows it."
+                          }
+                        }
                       }
                     }
                   }
@@ -42627,7 +44310,7 @@
           "Status"
         ],
         "summary": "Get the resolved widget skin palette",
-        "description": "The resolved palette, fonts, feel metrics and panel list a desktop widget (the Übersicht hive-status widget) renders from, instead of hard-coded colours. With no skin parameter the response resolves the hive current look, so a widget that follows the dashboard tracks the owner choice; a pinned <owner>/<slug>[@version] freezes one look. Besides the normal dashboard credentials, accepts the hive's read-only widget token in the X-Hive-Widget-Token header; that token authenticates this and the widget summary operation only.",
+        "description": "The resolved palette, fonts, feel metrics and panel list a desktop widget (the Übersicht hive-status widget) renders from, instead of hard-coded colours. With no skin parameter the response resolves the caller's effective selection in the dashboard's own order: person (dashboard.skins.by_user, where the theme menu's quick picker writes), then device (by_device.desktop), then hive (dashboard.skins.selection), then the hive default (dashboard.skin, else the dashboard.theme mapping). A widget token or Linux widget key is a credential, not a person, so the viewer is the record's creator - the owner who minted it - and a widget that follows the dashboard shows the same look the owner sees after a quick skin pick. A pinned <owner>/<slug>[@version] freezes one look. Besides the normal dashboard credentials, accepts the hive's read-only widget token in the X-Hive-Widget-Token header; that token authenticates this and the read-only widget operations only. Every widget read response (this one, the summary and the focused panels) also carries the followed look's digest in the X-Hive-Skin-Digest header, so a widget can refresh its cached palette as soon as the selection changes instead of waiting out its cache TTL.",
         "parameters": [
           {
             "name": "target",
@@ -42661,6 +44344,14 @@
         "responses": {
           "200": {
             "description": "Widget skin",
+            "headers": {
+              "X-Hive-Skin-Digest": {
+                "description": "Digest of the look a following widget renders. The widget caches the palette and re-reads it when this digest changes, with a 60-second staleness bound.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -46048,6 +47739,96 @@
         }
       }
     },
+    "/api/config/dashboard/effective-models/preview": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Preview model ranking settings",
+        "description": "Owner-only preview of ranking verdict changes across the 7-day, 30-day, and all-time windows. Omitted parameters keep their saved values. The preview does not save changes.",
+        "parameters": [
+          {
+            "name": "min_merged_prs",
+            "in": "query",
+            "description": "Minimum merged PRs for ranking. Zero uses the environment or default.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "min_runs",
+            "in": "query",
+            "description": "Minimum contributor runs for ranking. Zero uses the environment or default.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "half_life_days",
+            "in": "query",
+            "description": "Recency half-life in days. Zero disables recency weighting.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 365
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved ranking settings and effects of the proposed changes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "effective_models",
+                    "effects"
+                  ],
+                  "properties": {
+                    "effective_models": {
+                      "type": "object",
+                      "required": [
+                        "min_merged_prs",
+                        "min_runs",
+                        "half_life_days"
+                      ],
+                      "properties": {
+                        "min_merged_prs": {
+                          "type": "integer"
+                        },
+                        "min_runs": {
+                          "type": "integer"
+                        },
+                        "half_life_days": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "effects": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown, repeated, or invalid preview parameter"
+          },
+          "403": {
+            "description": "Owner access required"
+          }
+        }
+      }
+    },
     "/api/config/dashboard/skin": {
       "get": {
         "tags": [
@@ -46611,6 +48392,185 @@
           },
           "403": {
             "description": "Owner access required"
+          }
+        }
+      }
+    },
+    "/api/governor/budget-pace": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Budget pace and pace offload recommendation",
+        "description": "Read-only. The governor's live pace of spend against the budget window (actual versus expected spend, projected exhaustion) and the step the pace offload policy (governor.budget.pace_offload) recommends: offload the most expensive hive agent role to an eligible contributor, hand one back, or nothing. Nothing is assigned yet; acting is false in every mode.",
+        "responses": {
+          "200": {
+            "description": "Budget pace status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "recommend",
+                        "on"
+                      ]
+                    },
+                    "policy": {
+                      "type": "object",
+                      "properties": {
+                        "upper_ratio": {
+                          "type": "number"
+                        },
+                        "lower_ratio": {
+                          "type": "number"
+                        },
+                        "max_roles": {
+                          "type": "integer"
+                        },
+                        "min_step_minutes": {
+                          "type": "integer"
+                        },
+                        "never_offload": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "stopped": {
+                          "type": "boolean"
+                        },
+                        "min_elapsed_pct": {
+                          "type": "integer"
+                        },
+                        "role_cooldown_steps": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "pace_ok": {
+                      "type": "boolean"
+                    },
+                    "pace": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "tokens",
+                            "usage_gauge"
+                          ]
+                        },
+                        "elapsed_fraction": {
+                          "type": "number"
+                        },
+                        "used_fraction": {
+                          "type": "number"
+                        },
+                        "ratio": {
+                          "type": "number",
+                          "description": "Actual ÷ expected spend; 1 is exactly on pace."
+                        },
+                        "projected_exhaustion": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "exhausts_before_reset": {
+                          "type": "boolean"
+                        },
+                        "period_days": {
+                          "type": "number"
+                        },
+                        "days_to_exhaustion": {
+                          "type": "number"
+                        }
+                      }
+                    },
+                    "no_pace_reason": {
+                      "type": "string"
+                    },
+                    "recommendation": {
+                      "type": "object",
+                      "properties": {
+                        "action": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "offload",
+                            "hand_back"
+                          ]
+                        },
+                        "role": {
+                          "type": "string"
+                        },
+                        "contributor": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "description": "One-line reason, e.g. \"on track to run out on day 2.1 of 7 (pace 1.31×); offloaded reviewer to alice\"."
+                        },
+                        "apply": {
+                          "type": "boolean",
+                          "description": "Always false while the governor only shows the recommendation."
+                        },
+                        "manual": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "offloaded": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "role": {
+                            "type": "string"
+                          },
+                          "contributor": {
+                            "type": "string"
+                          },
+                          "since": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "role_spend": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer",
+                        "format": "int64"
+                      }
+                    },
+                    "contributors": {
+                      "type": "integer"
+                    },
+                    "eligible_contributors": {
+                      "type": "integer"
+                    },
+                    "acting": {
+                      "type": "boolean",
+                      "description": "Whether the governor carries the recommendation out. False for now in every mode."
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Governor unavailable"
           }
         }
       }
@@ -52425,7 +54385,7 @@
           "Inbox"
         ],
         "summary": "Download a mailed-in file",
-        "description": "The stored attachment with its sniffed type (Markdown as text/plain), inline for images and as a download otherwise, X-Content-Type-Options nosniff and a sandbox Content-Security-Policy. Owner or read-write.",
+        "description": "The stored attachment with its sniffed type (Markdown as text/plain), inline for images and as a download otherwise, X-Content-Type-Options nosniff and a sandbox Content-Security-Policy. Owner or read-write; hidden items return the same 404 as unknown items.",
         "parameters": [
           {
             "name": "id",
@@ -52730,6 +54690,742 @@
           },
           "503": {
             "description": "Inbox not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/folders": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Create an inbox folder",
+        "description": "Owner or read-write. Creates a folder for the requesting identity; a stable id is assigned and the display name can be renamed later. Deleting a folder returns its items to the Inbox and never deletes items.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Folder created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "folder": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "created_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid name or too many folders",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or read-write access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/folders/{id}/rename": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Rename an inbox folder",
+        "description": "Owner or read-write. Changes the folder's display name; the id and every membership stay stable.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Folder renamed"
+          },
+          "404": {
+            "description": "No such folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or read-write access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/folders/{id}/delete": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Delete an inbox folder",
+        "description": "Owner or read-write. Removes the folder and returns its items to the Inbox; nothing is deleted. The response says how many items went back.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Folder deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "returned": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or read-write access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/folders/move": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Move inbox items into a folder",
+        "description": "Owner or read-write. Files items in a folder (or back in the Inbox with an empty folder_id). Each item is in at most one folder. Per-identity sidecar state; the upstream facts are never touched.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "items"
+                ],
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "source",
+                        "item_id"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string"
+                        },
+                        "item_id": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "folder_id": {
+                    "type": "string",
+                    "description": "Target folder id; empty returns the items to the Inbox"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Items moved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "moved": {
+                      "type": "integer"
+                    },
+                    "folder_id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "items[] is required or too many items",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or read-write access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/mail/state": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Set inbox mail state (read, flag, mailbox)",
+        "description": "Owner or read-write. Sets per-identity mailbox state on items: read/unread, flags, and moves between the Inbox, Archive and Trash. Moving to Archive or Trash requires visibility of that mailbox (403 otherwise). Trash is a holding place; the permanent delete is the delete API.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "items"
+                ],
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "source",
+                        "item_id"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string"
+                        },
+                        "item_id": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "read": {
+                    "type": "boolean"
+                  },
+                  "flagged": {
+                    "type": "boolean"
+                  },
+                  "mailbox": {
+                    "type": "string",
+                    "description": "\"\" (Inbox), archive or trash"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "State updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "changed": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field to set is required, or an unknown mailbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or read-write access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/privacy/item": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Set one inbox item's privacy",
+        "description": "Owner or read-write. Marks one Inbox item private to an access list, or clears it. A private item is hidden from every other identity on the list, item, content, audio, search, counts and Knowledge surfaces. An unknown item and one the caller cannot see both answer 404. Audited as inbox_item_privacy.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "source",
+                  "item_id"
+                ],
+                "properties": {
+                  "source": {
+                    "type": "string"
+                  },
+                  "item_id": {
+                    "type": "string"
+                  },
+                  "private": {
+                    "type": "boolean"
+                  },
+                  "access": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Identities allowed to see it when private, chosen from the hive's owner and read-write access list. Intersected with live hive access; an owner is included only when listed."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Privacy saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "source": {
+                      "type": "string"
+                    },
+                    "item_id": {
+                      "type": "string"
+                    },
+                    "private": {
+                      "type": "boolean"
+                    },
+                    "access": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "source and item_id are required, or the body is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or read-write access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown inbox item, or one the caller cannot see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The privacy store could not be saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/privacy/folder": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Set one inbox folder's privacy",
+        "description": "Owner or read-write. Marks a folder private to an access list, or clears it: a custom folder id, or inbox (the root; an empty id means the same), archive or trash. A private folder's list replaces its kind default (Inbox and custom folders: owner and read-write; Archive and Trash: owner only) and hides the items filed in it. An unknown folder and one the caller cannot see both answer 404. Audited as inbox_folder_privacy.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "folder_id": {
+                    "type": "string",
+                    "description": "A generated folder id, or inbox, archive or trash"
+                  },
+                  "private": {
+                    "type": "boolean"
+                  },
+                  "access": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Identities allowed to see it when private, chosen from the hive's owner and read-write access list. Intersected with live hive access; an owner is included only when listed."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Privacy saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "folder_id": {
+                      "type": "string"
+                    },
+                    "private": {
+                      "type": "boolean"
+                    },
+                    "access": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or read-write access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown folder, or one the caller cannot see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The privacy store could not be saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/search": {
+      "get": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Search the inbox",
+        "description": "Owner, merger or read-write. Runs the query on the hive so it spans every folder, not just the loaded page. Operators: from:, subject:, has:attachment, is:unread, in:<folder>, before:/after:, plus plain and quoted terms. Trash is not searched.",
+        "responses": {
+          "200": {
+            "description": "Search results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "q is required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or read-write access required",
             "content": {
               "application/json": {
                 "schema": {
@@ -54525,7 +57221,7 @@
           "Knowledge"
         ],
         "summary": "Delete a hive recording",
-        "description": "An owner, or the read-write member who recorded it. Deletes a finished recording for good: its stored audio and chunks, the Inbox item and its state, and its Knowledge fact with the machine transcript. What was already shared from it (RFC, issues, DIBS ideas, spek seeds) is not touched. Audited as `inbox_recording_delete`.",
+        "description": "An owner, or the read-write member who recorded it. Hidden recordings return the same 404 as unknown recordings. Deletes a finished recording for good: its stored audio and chunks, the Inbox item and its state, and its Knowledge fact with the machine transcript. What was already shared from it (RFC, issues, DIBS ideas, spek seeds) is not touched. Audited as `inbox_recording_delete`.",
         "parameters": [
           {
             "name": "id",
@@ -54701,7 +57397,7 @@
           "Knowledge"
         ],
         "summary": "Play a finished recording",
-        "description": "Owner or read-write. Serves the recording from this hive's disk on the dashboard origin with Range support, `Cache-Control: no-store` and `Cross-Origin-Resource-Policy: same-origin`. Opening a playback is audited as `inbox_recording_audio`; seeks are not. The audio is deleted after inbox.recording.retention_days (default 5); the transcript and the Knowledge fact stay.",
+        "description": "Owner or read-write. Hidden recordings return the same 404 as unknown recordings. Serves the recording from this hive's disk on the dashboard origin with Range support, `Cache-Control: no-store` and `Cross-Origin-Resource-Policy: same-origin`. Opening a playback is audited as `inbox_recording_audio`; seeks are not. The audio is deleted after inbox.recording.retention_days (default 5); the transcript and the Knowledge fact stay.",
         "parameters": [
           {
             "name": "id",
@@ -58215,6 +60911,147 @@
         }
       }
     },
+"/api/inbox/rename": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Rename an inbox item of any kind",
+        "description": "Owner or read-write. Sets the display name of one item, whatever its source: a Plaud recording listed as its timestamp, a meeting, a dropped file, a mailed-in attachment or a hive recording. The name is hive-wide display state stored with the item, so it survives a reload and every viewer of the hive sees it. The source's own title is never replaced (it stays on the item as `title`), and the item keeps its key, routes, shares and Knowledge fact. The name is trimmed; an empty name, one over 200 characters and one carrying control characters are refused. Audited as inbox_item_rename.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "source",
+                  "item_id",
+                  "name"
+                ],
+                "properties": {
+                  "source": {
+                    "type": "string"
+                  },
+                  "item_id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "The new display name: trimmed, 1 to 200 characters, no control characters"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The name was stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rename": {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string"
+                        },
+                        "item_id": {
+                          "type": "string"
+                        },
+                        "display_name": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string",
+                          "description": "The source's own title, kept for provenance"
+                        },
+                        "renamed_by": {
+                          "type": "string"
+                        },
+                        "renamed_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, missing source/item_id, or an invalid name (empty, too long, control characters)"
+          },
+          "403": {
+            "description": "Read role or anonymous caller"
+          },
+          "404": {
+            "description": "Unknown or deleted item"
+          }
+        }
+      }
+    },
+    "/api/inbox/rename/reset": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Drop an inbox item's custom name",
+        "description": "Owner or read-write. Removes the display name a person gave one item, so it is listed under its source's own title again. Audited as inbox_item_rename_reset when a name was set.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "source",
+                  "item_id"
+                ],
+                "properties": {
+                  "source": {
+                    "type": "string"
+                  },
+                  "item_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The custom name was dropped (reset is false when there was none)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reset": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or missing source/item_id"
+          },
+          "403": {
+            "description": "Read role or anonymous caller"
+          },
+          "404": {
+            "description": "Unknown or deleted item"
+          }
+        }
+      }
+    },
     "/api/customers/enrichment/settings": {
       "get": {
         "tags": [
@@ -59694,6 +62531,233 @@
         }
       }
     },
+    "/api/knowledge/resolutions": {
+      "get": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "List failure-resolution records",
+        "description": "Every recorded failure fix with its status (pending or approved). Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "Resolution records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "resolutions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "signature": {
+                            "type": "string"
+                          },
+                          "fix": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "approved"
+                            ]
+                          },
+                          "recorder": {
+                            "type": "string"
+                          },
+                          "approver": {
+                            "type": "string"
+                          },
+                          "recordedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "approvedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "workflow": {
+                            "type": "string"
+                          },
+                          "step": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Record a fix for a failure",
+        "description": "Stores a pending fix keyed by the normalized failure text. It is never surfaced to a prompt until a human approves it. Recording the same failure again replaces the fix and returns it to pending. Requires owner role.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "failure",
+                  "fix"
+                ],
+                "properties": {
+                  "failure": {
+                    "type": "string"
+                  },
+                  "fix": {
+                    "type": "string"
+                  },
+                  "workflow": {
+                    "type": "string"
+                  },
+                  "step": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The pending record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "signature": {
+                      "type": "string"
+                    },
+                    "fix": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "approved"
+                      ]
+                    },
+                    "recorder": {
+                      "type": "string"
+                    },
+                    "approver": {
+                      "type": "string"
+                    },
+                    "recordedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "approvedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "workflow": {
+                      "type": "string"
+                    },
+                    "step": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Failure text too short, or fix empty or too long"
+          }
+        }
+      }
+    },
+    "/api/knowledge/resolutions/{id}/approve": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Approve a recorded fix",
+        "description": "Marks the record approved by the calling user, after which a prompt carrying the same failure signature receives the fix. Requires owner role.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The approved record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "signature": {
+                      "type": "string"
+                    },
+                    "fix": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "approved"
+                      ]
+                    },
+                    "recorder": {
+                      "type": "string"
+                    },
+                    "approver": {
+                      "type": "string"
+                    },
+                    "recordedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "approvedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "workflow": {
+                      "type": "string"
+                    },
+                    "step": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such record"
+          }
+        }
+      }
+    },
     "/api/config/skills/{name}": {
       "get": {
         "tags": [
@@ -59918,7 +62982,136 @@
     }
   },
   "components": {
+    "requestBodies": {
+      "ClankerRoleClaim": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "role",
+                "repo",
+                "number"
+              ],
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "description": "Configured agent name."
+                },
+                "repo": {
+                  "type": "string",
+                  "description": "Repository in owner/name form."
+                },
+                "number": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Issue or pull request number."
+                },
+                "outcome": {
+                  "type": "string",
+                  "description": "Advisory release outcome, e.g. completed, failed or abandoned. Ignored for claim and renew."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "schemas": {
+      "ReviewCapacity": {
+        "type": "object",
+        "description": "Reviewer headroom and throttle state (hivecommons/hive#24895). Aggregates only: no provider account, token or per-user data.",
+        "properties": {
+          "headroom_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Lowest remaining provider quota with a reading; null when no provider has one."
+          },
+          "headroom_floor_pct": {
+            "type": "number",
+            "description": "autoscale.MinProviderHeadroomPct (10): below it no new reviews are dispatched."
+          },
+          "throttled": {
+            "type": "boolean"
+          },
+          "throttle_reason": {
+            "type": "string",
+            "description": "provider-headroom or provider-budget while throttled, else empty."
+          },
+          "total_reviewer_slots": {
+            "type": "integer",
+            "description": "review.max_parallel_reviews (default 5)."
+          },
+          "free_reviewer_slots": {
+            "type": "integer",
+            "description": "total_reviewer_slots minus in_flight_reviews, never negative."
+          },
+          "in_flight_reviews": {
+            "type": "integer",
+            "description": "PR heads with a review dispatched and not yet settled."
+          },
+          "perspectives_per_head": {
+            "type": "integer",
+            "description": "Perspectives a head needs (default 5)."
+          },
+          "reviewer_autoscale": {
+            "type": "object",
+            "description": "Reviewer lane replica band; absent when the autoscaler is off.",
+            "properties": {
+              "min": {
+                "type": "integer"
+              },
+              "max": {
+                "type": "integer"
+              },
+              "current": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "required": [
+          "headroom_pct",
+          "headroom_floor_pct",
+          "throttled",
+          "throttle_reason",
+          "total_reviewer_slots",
+          "free_reviewer_slots",
+          "in_flight_reviews",
+          "perspectives_per_head"
+        ]
+      },
+      "ACMMIssueBatch": {
+        "type": "object",
+        "required": ["repo", "tracker", "items"],
+        "properties": {
+          "repo": {"type": "string"},
+          "tracker": {"type": "string", "enum": ["github", "linear"]},
+          "team": {"type": "string"},
+          "preview_id": {"type": "string", "description": "Returned only by the preview operation."},
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["criterion_id", "level", "action"],
+              "properties": {
+                "criterion_id": {"type": "string"},
+                "level": {"type": "integer"},
+                "action": {"type": "string"},
+                "title": {"type": "string"},
+                "reason": {"type": "string"},
+                "issue_number": {"type": "integer"},
+                "issue_url": {"type": "string"},
+                "identifier": {"type": "string"},
+                "error": {"type": "string"}
+              }
+            }
+          }
+        }
+      },
       "WidgetPalette": {
         "type": "object",
         "description": "Flat colour slots for one mode, resolved from a skin's theme tokens (RFC #22969 S-51). Values are literal CSS colours, never token references, so a widget outside the browser can inline them.",

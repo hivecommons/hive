@@ -12,6 +12,18 @@ func MatchesAny(text string, patterns []string) bool {
 	return false
 }
 
+// MatchesModel reports whether a relay-reported model name matches any
+// pattern, trying the full (possibly provider-prefixed) name first and then
+// the bare name after the last "/", so "claude-opus*" or "/^qwen4/" admit
+// "anthropic/claude-opus-5-5" and "lemonade/Qwen4-35B" (#24108).
+func MatchesModel(model string, patterns []string) bool {
+	if MatchesAny(model, patterns) {
+		return true
+	}
+	i := strings.LastIndexByte(model, '/')
+	return i >= 0 && MatchesAny(model[i+1:], patterns)
+}
+
 // RepoMatchesAny reports whether a repository, given as its full owner/name
 // and its bare name, matches any hub.disabled_repos style pattern. Unlike
 // MatchesAny, a plain entry (no "*", not wrapped in /…/) must equal one of

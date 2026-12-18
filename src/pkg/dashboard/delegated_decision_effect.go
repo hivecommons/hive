@@ -45,8 +45,12 @@ const decisionActionDelegateRerun = "decide:delegate:rerun"
 // one rule: when it last recorded the decision, the decision text it
 // posted, and whether the stalled follow-up is already there.
 type delegatedPriorState struct {
-	At      time.Time
-	Text    string
+	At   time.Time
+	Text string
+	// Head is the branch head the decision was recorded against, when it can
+	// be read (the let-hive-decide ledger entry); a different current head is
+	// a new commit since the ask.
+	Head    string
 	Stalled bool
 	Found   bool
 }
@@ -149,6 +153,16 @@ func (s *Server) delegatedEffectTimeout() time.Duration {
 	return s.deps.Config.Decisions.Delegate.EffectTimeoutDuration()
 }
 
+// delegatedAuthorSilenceTimeout is decisions.delegate.author_silence_timeout
+// (default 6h): how long an "ask the author to fix CI" direction waits with no
+// new commit before the row offers adoption.
+func (s *Server) delegatedAuthorSilenceTimeout() time.Duration {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return config.DefaultDelegateDecisionAuthorSilenceTimeout
+	}
+	return s.deps.Config.Decisions.Delegate.AuthorSilenceTimeoutDuration()
+}
+
 // delegatedHumanMerges reports a PR on a repo the hive does not merge:
 // config.RepoAutoMergeEnabled is false (the repo's auto-merge setting, or
 // the hive below ACMM L6). It is the switch the governor's merge sweep
@@ -195,6 +209,18 @@ func (s *Server) delegatedStuckWhy(in delegatedecision.Input, d delegatedecision
 			return delegatedecision.GlossaryAdoptionOff
 		}
 	}
+	if d.Verdict == delegatedecision.VerdictDirection {
+		// A direction is carried by a lane, not by the merge queue: name the
+		// lane's own state instead of letting red CI restate the symptom the
+		// ask was meant to fix (hivecommons/hive#24094 / #24152).
+		switch {
+		case in.Conflicting || has("conflict"):
+			return delegatedecision.GlossaryConflicting
+		case in.DCOMissing || has("dco"):
+			return delegatedecision.GlossaryDCO
+		}
+		return delegatedDirectionStuckWhy(in, req, prior)
+	}
 	switch {
 	case has("changes-requested", "changes_requested", "changes requested"):
 		// The hive's own non-approve `/hive decision` read as a reviewer's
@@ -228,6 +254,78 @@ func (s *Server) delegatedStuckWhy(in delegatedecision.Input, d delegatedecision
 	default:
 		return delegatedecision.GlossaryNotMergedYet
 	}
+}
+
+// delegatedDirectionLaneReached reports whether a recorded direction has an
+// agent to carry it: a person's or owner's PR has none.
+func delegatedDirectionLaneReached(in delegatedecision.Input) bool {
+	return !(in.HumanAuthor || in.OwnerAuthor)
+}
+
+// delegatedDirectionLaneFailed reports a lane reason that says the last run
+// errored or refused rather than waiting.
+func delegatedDirectionLaneFailed(reason string) bool {
+	r := strings.ToLower(reason)
+	return strings.Contains(r, "failed") || strings.Contains(r, "error") || strings.Contains(r, "refused")
+}
+
+// delegatedDirectionStuckWhy names the lane's own state for a recorded
+// direction: no carrier, a new commit since the ask, a failed run, or a plain
+// wait. It never falls back to "CI is red", which is the symptom.
+func delegatedDirectionStuckWhy(in delegatedecision.Input, req delegatedDecisionRequest, prior delegatedPriorState) string {
+	if !delegatedDirectionLaneReached(in) {
+		return delegatedecision.GlossaryAuthorLaneMissing
+	}
+	if prior.Head != "" && in.HeadSHA != "" && !strings.EqualFold(prior.Head, in.HeadSHA) {
+		return delegatedecision.GlossaryAuthorLaneNewCommit
+	}
+	if delegatedDirectionLaneFailed(req.Reason + " " + req.Caption) {
+		return delegatedecision.GlossaryAuthorLaneFailed
+	}
+	return delegatedecision.GlossaryAuthorLaneWaiting
+}
+
+// delegatedDirectionLane names who carries a direction on in, and whether any
+// agent does at all.
+func delegatedDirectionLane(in delegatedecision.Input) (lane string, reached bool) {
+	if !delegatedDirectionLaneReached(in) {
+		return "", false
+	}
+	if in.HiveAuthored {
+		return "the hive's author agent", true
+	}
+	for _, l := range in.Labels {
+		if strings.EqualFold(strings.TrimSpace(l), "author/clanker") {
+			if a := strings.TrimSpace(in.Author); a != "" {
+				return "@" + a + "'s clanker", true
+			}
+			return "the author's clanker", true
+		}
+	}
+	if a := strings.TrimSpace(in.Author); a != "" {
+		return "@" + a, true
+	}
+	return "the author lane", true
+}
+
+// delegatedDirectionStallFacts is the concrete cause of a direction stall:
+// who was told, that lane's last status, and whether the branch moved.
+func delegatedDirectionStallFacts(in delegatedecision.Input, req delegatedDecisionRequest, prior delegatedPriorState) delegatedecision.StallFacts {
+	lane, reached := delegatedDirectionLane(in)
+	f := delegatedecision.StallFacts{Known: true, Lane: lane, LaneReached: reached, Head: in.HeadSHA}
+	if prior.Head != "" && in.HeadSHA != "" && !strings.EqualFold(prior.Head, in.HeadSHA) {
+		f.NewCommit = true
+	}
+	status := strings.TrimSpace(req.Reason)
+	if status == "" {
+		status = strings.TrimSpace(req.Caption)
+	}
+	if status != "" {
+		f.LaneStatus = "`" + status + "`"
+	} else {
+		f.LaneStatus = "no status reported since the ask"
+	}
+	return f
 }
 
 // issueParkLabelStuck reports an approved issue that still carries both
@@ -275,7 +373,7 @@ func delegatedStuckOptions(in delegatedecision.Input, d delegatedecision.Decisio
 	if why == delegatedecision.GlossaryParkLabelStuck {
 		opts = append(opts,
 			StageTrackerDecisionOption{Action: decisionActionApprove, Label: "Lift the park (remove " + stagelabels.IssueNeedsDecision.Label() + ")", Enabled: true},
-			StageTrackerDecisionOption{Action: decisionActionRetry, Label: "Re-evaluate now", Enabled: true})
+			StageTrackerDecisionOption{Action: decisionActionRetry, Label: "Refresh from GitHub", Enabled: true})
 	}
 	if in.Kind == delegatedecision.KindPR && d.Verdict != delegatedecision.VerdictCloseDuplicate && d.Verdict != delegatedecision.VerdictCloseSuperseded {
 		o := decisionOption(decisionActionMergeNow, decisionMergeNowLabel, mergerRole, decisionWhyMergerRole)
@@ -350,12 +448,16 @@ func delegatedDecisionEffectResult(target RowActionTarget, in delegatedecision.I
 // postDelegatedStalledComment posts the one plain-words follow-up for a
 // decision past its deadline. Posting failures are reported in the notes,
 // never fatal: the toast already carries the explanation.
-func (s *Server) postDelegatedStalledComment(ctx context.Context, in delegatedecision.Input, d delegatedecision.Decision, prior delegatedPriorState, why string, options []StageTrackerDecisionOption) string {
+func (s *Server) postDelegatedStalledComment(ctx context.Context, in delegatedecision.Input, d delegatedecision.Decision, req delegatedDecisionRequest, prior delegatedPriorState, why string, options []StageTrackerDecisionOption) string {
 	if prior.Stalled {
 		return "stalled follow-up already posted"
 	}
 	owner, repoName, _ := strings.Cut(in.Repo, "/")
-	body := delegatedecision.StalledCommentBody(d, in.Kind, prior.At, why, optionLabels(options), s.delegateHiveID())
+	facts := delegatedecision.StallFacts{}
+	if d.Verdict == delegatedecision.VerdictDirection {
+		facts = delegatedDirectionStallFacts(in, req, prior)
+	}
+	body := delegatedecision.StalledCommentBodyWith(d, in.Kind, prior.At, why, optionLabels(options), s.delegateHiveID(), facts)
 	if _, _, err := s.deps.GHClient.GoGitHub().Issues.CreateComment(ctx, owner, repoName, in.Number, &gh.IssueComment{Body: gh.Ptr(body)}); err != nil {
 		return "stalled follow-up not posted: " + err.Error()
 	}

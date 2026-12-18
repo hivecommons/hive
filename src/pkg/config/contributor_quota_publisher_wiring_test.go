@@ -76,3 +76,45 @@ func TestContributorDocsDescribeStandalonePublisher(t *testing.T) {
 		}
 	}
 }
+
+// hivecommons/hive#23985: v7 owns the :edge channel and lags v6 between syncs,
+// so a v6 checkout defaulting to :edge ran a stale relay. The v6 Justfile must
+// default to :candidate while keeping the HIVE_CONTRIBUTOR_IMAGE override.
+func TestV6JustfileDefaultsContributorImageToCandidate(t *testing.T) {
+	justfile := readRepoFile(t, "Justfile")
+	want := `hive_image := env("HIVE_CONTRIBUTOR_IMAGE", "ghcr.io/hivecommons/hive-contributor:candidate")`
+	if !strings.Contains(justfile, want) {
+		t.Fatalf("Justfile must default hive_image to the :candidate channel v6 publishes, keeping the HIVE_CONTRIBUTOR_IMAGE override; want line %q (hivecommons/hive#23985)", want)
+	}
+}
+
+func TestContributorShipsDoctorFiler(t *testing.T) {
+	for file, want := range map[string][]string{
+		"src/Dockerfile.contributor": {
+			"go build -o /hive-doctor-file ./cmd/hive-doctor-file",
+			"COPY --from=quota-publisher-builder /hive-doctor-file /usr/local/bin/hive-doctor-file",
+			"RUN test -x /usr/local/bin/hive-doctor-file",
+		},
+		"Justfile": {
+			"go build -o \"$DOCTOR_BIN_DIR/hive-doctor-file\" ./cmd/hive-doctor-file",
+			`export PATH="$DOCTOR_BIN_DIR:$PATH"`,
+			`BUILD_CACHE_ENV="$BUILD_CACHE_ENV PATH=$(printf %q "$PATH")"`,
+		},
+	} {
+		body := readRepoFile(t, file)
+		for _, clause := range want {
+			if !strings.Contains(body, clause) {
+				t.Errorf("%s does not ship the doctor filer: missing %q", file, clause)
+			}
+		}
+	}
+	// PATH reaches the pane on the launch line, never through
+	// `tmux new-session -e`, which tmux before 3.2 rejects (and the recipe
+	// runs under set -e, so every native launch would abort).
+	for _, line := range strings.Split(readRepoFile(t, "Justfile"), "\n") {
+		code := strings.TrimSpace(line)
+		if !strings.HasPrefix(code, "#") && strings.Contains(code, "tmux new-session") && strings.Contains(code, " -e ") {
+			t.Errorf("Justfile passes environment with tmux new-session -e (tmux 3.2+ only): %s", code)
+		}
+	}
+}

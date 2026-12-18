@@ -168,6 +168,27 @@ func cloneEffortMap(in map[string][]string) map[string][]string {
 	return out
 }
 
+// validateSpekReasoningEffort checks a Spektacular reasoning effort (hub
+// executor or meetings attendee) against the same catalog the agents use:
+// backends with a live catalog are checked against it, gateway and
+// inference backends against the canonical ladder.
+func (s *Server) validateSpekReasoningEffort(backend, model, effort string) error {
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if effort == "" {
+		return nil
+	}
+	backend = strings.ToLower(strings.TrimSpace(backend))
+	switch backend {
+	case config.ClaudeBackend, config.CopilotBackend, ompBackendID, "litellm", "codex", "agy", "cline":
+		return s.validateAgentReasoningEffort(backend, model, effort)
+	default:
+		if config.ReasoningEffortRank(effort) < 0 {
+			return fmt.Errorf("invalid reasoning effort %q (accepted: %s)", effort, strings.Join(config.ReasoningEffortLadder, ", "))
+		}
+		return nil
+	}
+}
+
 func (s *Server) validateAgentReasoningEffort(backend, model, effort string) error {
 	if effort == "" {
 		return nil

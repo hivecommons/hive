@@ -95,6 +95,11 @@ export MOCK_BASE_RUNS="$TMP_ROOT/base.json"
 export MOCK_PRS="$TMP_ROOT/prs.json"
 export MOCK_PR_VIEW="$TMP_ROOT/pr.json"
 export MOCK_COMPARE='{}'
+# No global HIVE_BASELINE_MERGE_BASE_MIN_BEHIND override: the shipped default
+# (10) is what runs, and cases whose small behind-by fixtures intend "far
+# behind" set the knob on their own command line. A global override hid the
+# regression where a bot branch under the shipped default became FIX_DIFF
+# (#24958).
 # Pin "now" to 2026-08-30T12:00:00Z so the fixtures' timestamps have a stable
 # age: a base run at 01:00 the same day is 11h old (fresh under the 24h
 # default); one on 2026-08-25 is days old (stale).
@@ -265,11 +270,19 @@ MOCK_COMPARE='{"ddd":3}' run_helper acme/widgets pytest 40
 check_output 'you cannot push to it' "human output warns not to push to a fork"
 
 printf '%s\n' '{"number":41,"headRefOid":"eee","isCrossRepository":false}' >"$MOCK_PR_VIEW"
-MOCK_COMPARE='{"eee":4}' run_helper acme/widgets pytest 41 --json
+HIVE_BASELINE_MERGE_BASE_MIN_BEHIND=4 MOCK_COMPARE='{"eee":4}' run_helper acme/widgets pytest 41 --json
 check_status 1 "behind PR is PR-local"
 check_output '"action":"MERGE_BASE"' "behind PR must merge base first"
 check_output '"reason":"stale-branch"' "behind PR reason names the drift"
 check_output '"pr_behind_by":4' "JSON carries behind_by"
+
+HIVE_BASELINE_MERGE_BASE_MIN_BEHIND=10 MOCK_COMPARE='{"eee":4}' run_helper acme/widgets pytest 41 --json
+check_output '"action":"FIX_DIFF"' "a PR only a few commits behind keeps its red as its own"
+HIVE_BASELINE_MERGE_BASE_MIN_BEHIND=10 MOCK_COMPARE='{"eee":12}' run_helper acme/widgets pytest 41 --json
+check_output '"action":"MERGE_BASE"' "a PR far behind still merges base first"
+HIVE_BASELINE_MERGE_BASE_MIN_BEHIND=10 MOCK_COMPARE='{"eee":4}' run_helper acme/widgets pytest 41
+check_output 'ISOLATED (FIX_DIFF)' "a PR under the threshold still says fix the diff"
+check_output 'PR #41 is 4 commit(s) behind "trunk"' "the FIX_DIFF text says how far behind the PR is"
 
 MOCK_COMPARE='{"eee":0}' run_helper acme/widgets pytest 41 --json
 check_status 1 "current PR is PR-local"
@@ -277,20 +290,40 @@ check_output '"action":"FIX_DIFF"' "current same-repo PR is a real diff to fix"
 
 # A dependency bot's branch is never merged into: the bot rebases it itself
 # and stops for good once anyone else commits to it (projectbluefin/utah#1471).
-# Behind, it is BOT_REBASE, never MERGE_BASE, whether the bot is named by its
-# author (gh's app/<slug> or the REST <slug>[bot]) or by a renovate/ head ref.
+# Behind, it is BOT_REBASE, never MERGE_BASE and never FIX_DIFF, whether the
+# bot is named by its author (gh's app/<slug> or the REST <slug>[bot]) or by
+# a renovate/ head ref, and whatever its drift.
 printf '%s\n' '{"number":42,"headRefOid":"fff","isCrossRepository":false,"headRefName":"renovate/actions","author":{"login":"app/renovate","is_bot":true}}' >"$MOCK_PR_VIEW"
+# 4 commits behind under the shipped default (10): the drift threshold says
+# FIX_DIFF for an ordinary branch, but bot ownership outranks it (#24958).
 MOCK_COMPARE='{"fff":4}' run_helper acme/widgets pytest 42 --json
 check_status 1 "behind dependency-bot PR is PR-local"
 check_output '"action":"BOT_REBASE"' "behind dependency-bot PR is left to the bot"
 check_output '"pr_dependency_bot":true' "JSON flags the dependency-bot branch"
 MOCK_COMPARE='{"fff":4}' run_helper acme/widgets pytest 42
 check_output 'ISOLATED (BOT_REBASE)' "human output carries the bot action"
+check_output 'PR #42 is 4 commit(s) behind "trunk"' "human output says how far behind the bot branch is"
 check_output 'do not merge "trunk" into it or push to it' "human output says not to merge base"
 if [[ "$OUTPUT" == *'Merge "trunk" first.'* ]]; then
   echo "  FAIL: human output never tells the agent to merge base into a bot branch (output: $OUTPUT)"; FAIL=$((FAIL + 1))
 else
   echo "  PASS: human output never tells the agent to merge base into a bot branch"; PASS=$((PASS + 1))
+fi
+
+# The same bot branch at or above the shipped default's threshold, with the
+# default pinned explicitly: it qualifies for the merge-base treatment, so the
+# only correct verdict is still BOT_REBASE (#24958).
+HIVE_BASELINE_MERGE_BASE_MIN_BEHIND=10 MOCK_COMPARE='{"fff":12}' run_helper acme/widgets pytest 42 --json
+check_status 1 "a bot PR far enough behind for merge-base stays PR-local"
+check_output '"action":"BOT_REBASE"' "the merge-base threshold never wins over bot ownership"
+check_output '"reason":"stale-branch"' "the bot verdict still names the drift"
+check_output '"pr_behind_by":12' "JSON carries the bot branch's drift"
+HIVE_BASELINE_MERGE_BASE_MIN_BEHIND=10 MOCK_COMPARE='{"fff":12}' run_helper acme/widgets pytest 42
+check_output 'ISOLATED (BOT_REBASE)' "human output carries the bot action at the default threshold"
+if [[ "$OUTPUT" == *'Merge "trunk" first.'* ]]; then
+  echo "  FAIL: human output never tells the agent to merge base into a far-behind bot branch (output: $OUTPUT)"; FAIL=$((FAIL + 1))
+else
+  echo "  PASS: human output never tells the agent to merge base into a far-behind bot branch"; PASS=$((PASS + 1))
 fi
 
 printf '%s\n' '{"number":43,"headRefOid":"ggg","isCrossRepository":false,"headRefName":"renovate/go-deps","author":{"login":"ci-runner","is_bot":false}}' >"$MOCK_PR_VIEW"
@@ -308,14 +341,14 @@ MOCK_COMPARE='{"iii":2}' run_helper acme/widgets pytest 45 --json
 check_output '"action":"NOT_REACHABLE_FORK"' "a fork head stays NOT_REACHABLE_FORK"
 
 printf '%s\n' '{"number":46,"headRefOid":"jjj","isCrossRepository":false,"headRefName":"fix/thing","author":{"login":"alice","is_bot":false}}' >"$MOCK_PR_VIEW"
-MOCK_COMPARE='{"jjj":4}' run_helper acme/widgets pytest 46 --json
+HIVE_BASELINE_MERGE_BASE_MIN_BEHIND=4 MOCK_COMPARE='{"jjj":4}' run_helper acme/widgets pytest 46 --json
 check_output '"action":"MERGE_BASE"' "an ordinary behind PR still merges base"
 check_output '"pr_dependency_bot":false' "JSON does not flag an ordinary branch"
 
 # A plain user login that only shares a bot's name is not a dependency bot,
 # matching the hive's IsDependencyBotAuthor (it needs app/<slug> or <slug>[bot]).
 printf '%s\n' '{"number":47,"headRefOid":"kkk","isCrossRepository":false,"headRefName":"bump","author":{"login":"renovate","is_bot":false}}' >"$MOCK_PR_VIEW"
-MOCK_COMPARE='{"kkk":4}' run_helper acme/widgets pytest 47 --json
+HIVE_BASELINE_MERGE_BASE_MIN_BEHIND=4 MOCK_COMPARE='{"kkk":4}' run_helper acme/widgets pytest 47 --json
 check_output '"action":"MERGE_BASE"' "a user named like a bot on an ordinary branch still merges base"
 check_output '"pr_dependency_bot":false' "a user named like a bot is not flagged"
 
@@ -329,6 +362,13 @@ run_helper acme/widgets pytest 40 41
 check_status 2 "a second positional is rejected"
 run_helper acme/widgets pytest --max-baseline-age-hours x
 check_status 2 "a non-numeric max age is rejected"
+# A garbage merge-base threshold is an input error like its sibling knobs, not
+# a silent fall back to 10.
+HIVE_BASELINE_MERGE_BASE_MIN_BEHIND=x run_helper acme/widgets pytest --json
+check_status 2 "a non-numeric merge-base threshold is rejected"
+check_output 'HIVE_BASELINE_MERGE_BASE_MIN_BEHIND must be a non-negative integer' "the rejected knob is named"
+HIVE_BASELINE_MERGE_BASE_MIN_BEHIND=-1 run_helper acme/widgets pytest --json
+check_status 2 "a negative merge-base threshold is rejected"
 
 # #19191 case d: a sibling whose failure annotation calls it a per-PR verdict
 # is not evidence of a shared incident.
@@ -498,7 +538,7 @@ else
 fi
 
 # A branch behind base gets the same transient marker with its MERGE_BASE verdict.
-MOCK_COMPARE="{\"$TR_HEAD\":4}" run_helper acme/widgets "Check ogc-lts (44)" 77 --json
+HIVE_BASELINE_MERGE_BASE_MIN_BEHIND=4 MOCK_COMPARE="{\"$TR_HEAD\":4}" run_helper acme/widgets "Check ogc-lts (44)" 77 --json
 check_output '"action":"MERGE_BASE"' "a behind PR must merge base first"
 check_output "\"transient_marker\":\"<!-- hive-ci-transient head=$TR_HEAD check=Check%20ogc-lts%20%2844%29 run=5501 -->\"" \
   "MERGE_BASE also prints the transient marker"

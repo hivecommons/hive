@@ -29,8 +29,10 @@ func DefaultWriteOps() []WriteOp {
 		agentModelOp{}, agentBackendOp{}, agentEffortOp{}, agentInteractionTierOp{},
 	}
 	ops := append(agentOps, repoOpsWriteOps()...)
+	ops = append(ops, acmmFileIssuesOp{})
 	ops = append(ops, fleetWriteOps()...)
 	ops = append(ops, stageTrackerWriteOps()...)
+	ops = append(ops, claimReleaseWriteOps()...)
 	ops = append(ops, githubCapWriteOps()...)
 	ops = append(ops, githubSettingsWriteOps()...)
 	ops = append(ops, configSurfaceWriteOps()...)
@@ -41,7 +43,11 @@ func DefaultWriteOps() []WriteOp {
 	ops = append(ops, reviewSettingsWriteOps()...)
 	ops = append(ops, scannerSettingsWriteOps()...)
 	ops = append(ops, sessionsPublishWriteOps()...)
+	ops = append(ops, effectiveModelsOp{})
 	ops = append(ops, contributorQueueWriteOps()...)
+	ops = append(ops, clankerWriteOps()...)
+	ops = append(ops, contributeAdmissionWriteOps()...)
+	ops = append(ops, contributorModelExceptionOp{}, contributorModelExceptionOp{clear: true})
 	ops = append(ops, advisorWriteOps()...)
 	ops = append(ops, agentSettingsWriteOps()...)
 	ops = append(ops, skinsWriteOps()...)

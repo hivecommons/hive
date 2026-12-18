@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -71,7 +72,10 @@ func TestNewSearchIndexerEnabled(t *testing.T) {
 }
 
 // With search on, the dashboard health endpoint is served from the indexer
-// (#14638): 503 before wiring, 404 for a repo with no evidence after.
+// (#14638). "search is not enabled" answers 404, never 503 (the hosted Ingress
+// swaps 503 bodies for its generic "hive unavailable" page), so both the
+// unwired source and a repo with no indexed evidence answer 404; only the
+// body distinguishes "no source" from "source wired, nothing indexed yet".
 func TestStartSearchIndexerWiresRepoHealth(t *testing.T) {
 	withSearchIndexDir(t)
 	on := true
@@ -79,20 +83,20 @@ func TestStartSearchIndexerWiresRepoHealth(t *testing.T) {
 	cfg.Search = config.SearchConfig{Enabled: &on}
 	srv := dashboard.NewServer(0, slog.Default())
 	srv.RegisterAPI(&dashboard.Dependencies{Config: &config.Config{}})
-	get := func() int {
+	get := func() (int, string) {
 		rec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/repos/o/a/health", nil))
-		return rec.Code
+		return rec.Code, rec.Body.String()
 	}
-	if code := get(); code != http.StatusServiceUnavailable {
-		t.Fatalf("before wiring: code %d, want 503", code)
+	if code, body := get(); code != http.StatusNotFound || !strings.Contains(body, "search is not enabled") {
+		t.Fatalf("before wiring: code %d body %q, want 404 search-not-enabled", code, body)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	b := &boot{cfg: cfg, logger: slog.Default(), ctx: ctx, dashSrv: srv}
 	b.startSearchIndexer()
-	if code := get(); code != http.StatusNotFound {
-		t.Fatalf("after wiring: code %d, want 404", code)
+	if code, body := get(); code != http.StatusNotFound || !strings.Contains(body, "no health computed") {
+		t.Fatalf("after wiring: code %d body %q, want 404 no-health-computed (source wired)", code, body)
 	}
 }
 

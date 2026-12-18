@@ -1,7 +1,9 @@
 package dashboard
 
 import (
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/crux"
 	"github.com/hivecommons/hive/pkg/claims"
@@ -16,9 +18,19 @@ import (
 // pick up while project.filed_for_help_release_after leaves it bound.
 const needsHumanSourceFiledForHelp = "filed-for-help"
 
+// stageTrackerFiledForHelpSetting names project.filed_for_help_release_after
+// the way Settings → Labels shows it.
+const stageTrackerFiledForHelpSetting = "Release filed-for-help issues after (Settings → Labels)"
+
 // stageTrackerFiledForHelpHumanReason is the short chevron ask when a
-// filed-for-help issue cannot be claimed by anyone in the hive.
-const stageTrackerFiledForHelpHumanReason = "remove filed-for-help marker"
+// filed-for-help issue cannot be claimed by anyone in the hive: hand it back
+// to its filer when the filer could take it, else a person picks it up.
+func stageTrackerFiledForHelpHumanReason(it StageTrackerItem) string {
+	if it.filedForHelpFilerCanClaim {
+		return "let " + strings.TrimSpace(it.FiledForHelp) + " work on it?"
+	}
+	return "no agent here takes it"
+}
 
 // stageTrackerFiledForHelpStuckReason returns the reason line when an
 // actionable issue is stuck on its filed-for-help marker, or "" otherwise.
@@ -30,51 +42,140 @@ func stageTrackerFiledForHelpStuckReason(it StageTrackerItem) string {
 	return it.filedForHelpStuckReason
 }
 
-// stageTrackerApplyFiledForHelpStuck marks an actionable issue whose
-// filed-for-help marker refuses its filer when no release setting, contributor
-// lane, or other eligible hive agent can claim it.
-func stageTrackerApplyFiledForHelpStuck(it *StageTrackerItem, issue github.Issue, cfg *config.Config, status *StatusPayload, qualifyRepo func(string) string) {
-	if it == nil {
+// stageTrackerApplyFiledForHelp reads an issue's filed-for-help marker against
+// the hive: when project.filed_for_help_release_after hands the issue back on
+// its own, the row says when; when no release setting, contributor lane, or
+// other eligible hive agent can claim it, the row is marked stuck on a person,
+// with whether the filer itself could take it (hivecommons/hive#24141: only
+// then does "Let <filer> work on this" help).
+func stageTrackerApplyFiledForHelp(it *StageTrackerItem, issue github.Issue, cfg *config.Config, status *StatusPayload, qualifyRepo func(string) string) {
+	if it == nil || strings.TrimSpace(it.FiledForHelp) == "" {
 		return
-	}
-	reason := stageTrackerFiledForHelpStuck(*it, issue, cfg, status, qualifyRepo)
-	if reason == "" {
-		return
-	}
-	it.filedForHelpStuckReason = reason
-	it.Caption = "Filed by " + strings.TrimSpace(it.FiledForHelp) + " without --claim (refused to its filer; nobody else in this hive claims it) — remove the filed-for-help marker or set project.filed_for_help_release_after"
-	it.Actor = "maintainer"
-}
-
-func stageTrackerFiledForHelpStuck(it StageTrackerItem, issue github.Issue, cfg *config.Config, status *StatusPayload, qualifyRepo func(string) string) string {
-	filedBy := strings.TrimSpace(it.FiledForHelp)
-	if filedBy == "" || it.Kind != "issue" || it.Stage != stagelabels.Actionable.Number() {
-		return ""
-	}
-	if it.Mirrored || it.OpenChildren > 0 || it.LinkedPR > 0 || len(it.LinkedPRs) > 0 || stageTrackerOnHold(it) || it.Advisory != nil || it.Decided != nil {
-		return ""
 	}
 	if cfg != nil {
 		off, after := cfg.Project.EffectiveFiledForHelpRelease()
-		if off || after > 0 {
-			return ""
+		it.filedForHelpReleaseOff = off
+		if after > 0 {
+			it.filedForHelpReleaseAfter = strings.TrimSpace(cfg.Project.FiledForHelpReleaseAfter)
+			if !issue.CreatedAt.IsZero() {
+				it.filedForHelpReleaseAt = issue.CreatedAt.Add(after)
+			}
 		}
+	}
+	reason, filerCanClaim := stageTrackerFiledForHelpStuck(*it, issue, cfg, status, qualifyRepo)
+	if reason == "" {
+		return
+	}
+	filer := strings.TrimSpace(it.FiledForHelp)
+	it.filedForHelpStuckReason = reason
+	it.filedForHelpFilerCanClaim = filerCanClaim
+	if filerCanClaim {
+		it.Caption = "Filed by " + filer + " without --claim, so " + filer + " may not work on it, and no other agent in this hive takes issues like this — let " + filer + " work on it from this row, or set " + stageTrackerFiledForHelpSetting + " for every such issue"
+	} else {
+		it.Caption = "Filed by " + filer + " without --claim, and no agent in this hive takes issues like this, " + filer + " included — a person works on it or closes it"
+	}
+	it.Actor = "maintainer"
+}
+
+// stageTrackerFiledForHelpStuck returns the stuck reason ("" when another
+// claimer exists or a release setting applies) and whether the filer's own
+// lane could claim the issue once the marker is gone.
+func stageTrackerFiledForHelpStuck(it StageTrackerItem, issue github.Issue, cfg *config.Config, status *StatusPayload, qualifyRepo func(string) string) (string, bool) {
+	filedBy := strings.TrimSpace(it.FiledForHelp)
+	if filedBy == "" || it.Kind != "issue" || it.Stage != stagelabels.Actionable.Number() {
+		return "", false
+	}
+	if it.Mirrored || it.OpenChildren > 0 || it.LinkedPR > 0 || len(it.LinkedPRs) > 0 || stageTrackerOnHold(it) || it.Advisory != nil || it.Decided != nil {
+		return "", false
+	}
+	if it.filedForHelpReleaseOff || it.filedForHelpReleaseAfter != "" || stageTrackerFiledForHelpReleaseSet(cfg) {
+		return "", false
 	}
 	fullRepo := it.Repo
 	if qualifyRepo != nil {
 		fullRepo = qualifyRepo(it.Repo)
 	}
 	if stageTrackerHasContributorClaimer(cfg, status, fullRepo) {
-		return ""
+		return "", false
 	}
 	if (cfg == nil || len(cfg.Agents) == 0) && (status == nil || len(status.Agents) == 0) {
-		return ""
+		return "", false
 	}
 	issueLane := stageTrackerEffectiveIssueLane(issue)
-	if stageTrackerHasOtherAgentClaimer(cfg, status, fullRepo, issueLane, filedBy) {
-		return ""
+	if stageTrackerHasAgentClaimer(cfg, status, fullRepo, issueLane, filedBy, false) {
+		return "", false
 	}
-	return "filed by " + filedBy + " without --claim; refused to its filer and nobody else in this hive claims it — remove the filed-for-help marker or set project.filed_for_help_release_after"
+	if stageTrackerHasAgentClaimer(cfg, status, fullRepo, issueLane, filedBy, true) {
+		return "filed by " + filedBy + " without --claim, so " + filedBy + " may not work on it, and no other agent in this hive takes issues like this — let " + filedBy + " work on it, or set " + stageTrackerFiledForHelpSetting, true
+	}
+	return "filed by " + filedBy + " without --claim, and no agent in this hive takes issues like this, " + filedBy + " included — a person works on it or closes it", false
+}
+
+// stageTrackerFiledForHelpReleaseSet reports whether any release setting
+// applies: "off", or a positive wait.
+func stageTrackerFiledForHelpReleaseSet(cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	off, after := cfg.Project.EffectiveFiledForHelpRelease()
+	return off || after > 0
+}
+
+// stageTrackerFiledForHelpWaitWhy is the Actionable tooltip of an issue whose
+// marker binds only its filer: other agents may claim it, and when a release
+// setting applies, when the filer may too. It used to say the filer "will not
+// be handed it back", which a release wait makes false once it ends
+// (hivecommons/hive#24141).
+func stageTrackerFiledForHelpWaitWhy(it StageTrackerItem, now time.Time) string {
+	filer := strings.TrimSpace(it.FiledForHelp)
+	switch {
+	case it.filedForHelpReleaseOff:
+		return "filed by " + filer + "; the release setting is off, so " + filer + " may claim it as well as other agents"
+	case !it.filedForHelpReleaseAt.IsZero() && !now.Before(it.filedForHelpReleaseAt):
+		return "filed by " + filer + "; its release wait (" + it.filedForHelpReleaseAfter + ") has passed, so " + filer + " may claim it as well as other agents"
+	case !it.filedForHelpReleaseAt.IsZero():
+		return "filed by " + filer + "; other agents may claim it, and " + filer + " may too from " + it.filedForHelpReleaseAt.UTC().Format("2006-01-02 15:04 UTC") + " (" + stageTrackerFiledForHelpSetting + ": " + it.filedForHelpReleaseAfter + ")"
+	case it.filedForHelpReleaseAfter != "":
+		return "filed by " + filer + "; other agents may claim it, and " + filer + " may too once it is " + it.filedForHelpReleaseAfter + " old (" + stageTrackerFiledForHelpSetting + ")"
+	}
+	return "filed by " + filer + ", which will not be handed it back; other agents may claim it"
+}
+
+// stageTrackerApplyFiledForHelpPR reads a PR parked at 085 because its agent
+// filed the issue it works on for outside help (filed-for-help:<repo>#<n>:<filer>,
+// automerge_linked_issue.go): FiledForHelp and FiledForHelpIssue name the
+// filer and the issue, so the row can release the issue in place. An issue
+// in another repository is left to that issue's own row. released reports a
+// release a maintainer made from the dashboard since the PR's park was read.
+func stageTrackerApplyFiledForHelpPR(it *StageTrackerItem, fullRepo string, released func(repo string, issue int) bool) {
+	if it == nil || it.Kind != "pr" {
+		return
+	}
+	repo, issue, filer, ok := stageTrackerFiledForHelpPRPark(it.Reason)
+	if !ok || !strings.EqualFold(repo, fullRepo) {
+		return
+	}
+	it.FiledForHelp, it.FiledForHelpIssue = filer, issue
+	it.filedForHelpReleased = released != nil && released(fullRepo, issue)
+}
+
+// stageTrackerFiledForHelpPRPark parses a filed-for-help park reason.
+func stageTrackerFiledForHelpPRPark(reason string) (repo string, issue int, filer string, ok bool) {
+	base, _ := stagelabels.HumanApprovedReason(reason)
+	rest, found := strings.CutPrefix(strings.TrimSpace(base), stagelabels.LaneReasonFiledForHelpPrefix)
+	if !found {
+		return "", 0, "", false
+	}
+	target, filer, found := strings.Cut(rest, ":")
+	if !found || strings.TrimSpace(filer) == "" {
+		return "", 0, "", false
+	}
+	repo, num, found := strings.Cut(target, "#")
+	n, err := strconv.Atoi(num)
+	if !found || err != nil || n <= 0 || !strings.Contains(repo, "/") {
+		return "", 0, "", false
+	}
+	return repo, n, strings.TrimSpace(filer), true
 }
 
 func stageTrackerHasContributorClaimer(cfg *config.Config, status *StatusPayload, fullRepo string) bool {
@@ -106,8 +207,12 @@ func stageTrackerEffectiveIssueLane(issue github.Issue) string {
 	return classify.KeywordLane(issue)
 }
 
-func stageTrackerHasOtherAgentClaimer(cfg *config.Config, status *StatusPayload, fullRepo, issueLane, filedBy string) bool {
+// stageTrackerHasAgentClaimer reports whether an enabled hive agent that can
+// push claims issues in issueLane on fullRepo: only the filer's replicas when
+// filer is true, every other agent when it is false.
+func stageTrackerHasAgentClaimer(cfg *config.Config, status *StatusPayload, fullRepo, issueLane, filedBy string, filer bool) bool {
 	filerBase := claims.ReplicaBase(filedBy)
+	skip := func(name string) bool { return strings.EqualFold(claims.ReplicaBase(name), filerBase) != filer }
 	if cfg != nil && len(cfg.Agents) > 0 {
 		statusModes := map[string]string{}
 		if status != nil {
@@ -121,7 +226,7 @@ func stageTrackerHasOtherAgentClaimer(cfg *config.Config, status *StatusPayload,
 			if !ac.Enabled || ac.OnDemand || !agentScheduledInAnyMode(cfg, name) {
 				continue
 			}
-			if strings.EqualFold(claims.ReplicaBase(name), filerBase) {
+			if skip(name) {
 				continue
 			}
 			if fullRepo != "" && !cfg.AgentServesRepo(name, fullRepo) {
@@ -155,7 +260,7 @@ func stageTrackerHasOtherAgentClaimer(cfg *config.Config, status *StatusPayload,
 		if name == "" || a.OnDemand || a.OffByCadence || a.NoCadence {
 			continue
 		}
-		if strings.EqualFold(claims.ReplicaBase(name), filerBase) {
+		if skip(name) {
 			continue
 		}
 		if modeStr := nonEmpty(a.Mode, a.DefaultMode); modeStr != "" {

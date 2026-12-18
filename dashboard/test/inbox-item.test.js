@@ -41,9 +41,22 @@ function makeContext(role) {
     _inboxContent: {},
     _inboxTranscribing: new Set(),
     INBOX_TX_STATUS_LABELS: { queued: 'Transcription queued', running: 'Transcribing', done: 'Machine transcript', failed: 'Transcription failed', skipped: 'Not transcribed' },
+    // The mail layer (inbox-folders.js / inbox-mail.js) is not under test
+    // here; the page's gates resolve to "no folders" in this sandbox.
+    inboxFoldersEnabled: () => false,
+    inboxFoldersCanFile: () => false,
+    inboxMailViewSel: () => '',
+    inboxMailIsUnread: () => false,
+    inboxMailRowButtonsHtml: () => '',
+    inboxMoveButtonHtml: () => '',
+    _inboxReadingKey: '',
+    _inboxMailCursor: '',
     formatDashboardDateTime: (s) => String(s),
     escapeHtml: (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
     viewerIsOwner: () => role === 'owner',
+    // The page's role ranking (governor-view.js), faked for the sandbox:
+    // the page's own gates (inboxCanShare, inboxViewerCanPlay) defer to it.
+    dashboardRoleAtLeast: (r, tier) => (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[r] || 0) >= (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[tier] || 0),
     relativeTimeShort: () => '2h ago',
     Number,
     Math,
@@ -124,7 +137,9 @@ test('a trailing recording id leaves the title for the meta line, the full title
   assert.deepEqual(parts('Meeting notes: google meet meeting 2026-11-17 (mtg-078395cc1f76)'), { title: 'Meeting notes: google meet meeting 2026-11-17', id: 'mtg-078395cc1f76', full: 'Meeting notes: google meet meeting 2026-11-17 (mtg-078395cc1f76)' });
   assert.deepEqual(parts('Standup (notes)'), { title: 'Standup (notes)', id: '', full: 'Standup (notes)' });
   const html = vm.runInContext('inboxItemHtml(' + JSON.stringify(Object.assign({}, readyItem, { source: 'hive-recording', title: 'Meeting notes: teams meeting 2026-11-17 (mtg-814d078a559b)', recorded_at: '2026-11-17T08:00:00Z' })) + ')', ctx);
-  assert.match(html, /<div class="kb-fact-title inbox-title" title="Meeting notes: teams meeting 2026-11-17 \(mtg-814d078a559b\)">Meeting notes: teams meeting 2026-11-17<\/div>/);
+  // The title also opens the reading pane now, so it carries those
+  // attributes after the tooltip.
+  assert.match(html, /<div class="kb-fact-title inbox-title" title="Meeting notes: teams meeting 2026-11-17 \(mtg-814d078a559b\)"[^>]*>Meeting notes: teams meeting 2026-11-17<\/div>/);
   assert.match(html, /hive-recording · recorded 2h ago · 2m 5s · <span class="inbox-meta-id" title="Recording id">mtg-814d078a559b<\/span>/);
   assert.match(html, /aria-label="Select Meeting notes: teams meeting 2026-11-17"/);
 });
@@ -174,14 +189,26 @@ test('transcript disclosure loads on demand and escapes the text', () => {
   assert.match(html, /aria-expanded="true"/);
 });
 
-test('play control follows the role: owner and read-write only', () => {
-  for (const [role, want] of [['owner', true], ['read-write', true], ['read-only', false], [undefined, false]]) {
+test('play control follows the role: owner, merger and read-write, never read', () => {
+  for (const [role, want] of [['owner', true], ['merger', true], ['read-write', true], ['read-only', false], [undefined, false]]) {
     const ctx = makeContext(role);
     const html = vm.runInContext('inboxItemHtml(' + JSON.stringify(readyItem) + ')', ctx);
     assert.equal(/inboxPlay/.test(html), want, 'role ' + role);
   }
   const ctx = makeContext('owner');
   assert.equal(vm.runInContext('inboxApiPath("plaud", "a/b c", "audio")', ctx), '/api/inbox/plaud/a%2Fb%20c/audio');
+});
+
+test('an item whose source never provided a timestamp says "no date", never an empty space', () => {
+  const ctx = makeContext('owner');
+  const undated = vm.runInContext('inboxItemHtml(' + JSON.stringify({ source: 'plaud', id: 'f_3', title: 'Untitled note', duration_ms: 307100 }) + ')', ctx);
+  assert.match(undated, /<span class="inbox-no-date"[^>]*>no date<\/span>/);
+  assert.match(undated, /plaud · <span class="inbox-no-date"/, 'the marker sits where the date belongs');
+  assert.doesNotMatch(undated, /recorded /);
+  // A dated item keeps its relative age instead.
+  const dated = vm.runInContext('inboxItemHtml(' + JSON.stringify(pendingItem) + ')', ctx);
+  assert.match(dated, /recorded 2h ago/);
+  assert.doesNotMatch(dated, /inbox-no-date/);
 });
 
 test('File RFC route state: a failed hand-off shows its error inline, delegated names the agent', () => {

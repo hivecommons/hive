@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/crux/agentsmd"
+	"github.com/hivecommons/crux/confighash"
 	"github.com/hivecommons/crux/skillreg"
 	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/claims"
@@ -163,8 +164,18 @@ func (s *Scheduler) primeAgentsMd(repo, repoRoot string) string {
 	// that applied so the operator can act on it (#17318).
 	effectiveCap := agentsmd.EffectiveMaxBytes(capBytes)
 	source, _ := os.ReadFile(filepath.Join(repoRoot, agentsmd.AgentsFileName))
-	if qualified := s.agentsMdStatusRepo(repo); qualified != "" {
+	qualified := s.agentsMdStatusRepo(repo)
+	// Hash the bytes as consumed and make a change visible (#24005). The hash
+	// is recorded on the dashboard's existing AGENTS.md status surface and, on
+	// a change, in the audit log.
+	hashName := qualified
+	if hashName == "" {
+		hashName = repoRoot
+	}
+	sourceHash := confighash.Observe("agentsmd", hashName, source)
+	if qualified != "" {
 		agentsmd.RecordStatus(qualified, agentsmd.InjectionStatus{
+			SourceSHA256:    sourceHash,
 			SourceBytes:     len(source),
 			RenderedBytes:   len(section),
 			CapBytes:        effectiveCap,
@@ -336,6 +347,14 @@ func (s *Scheduler) primeSkillsForRepo(agentName, repo, repoRoot string) string 
 		return ""
 	}
 	section := skillreg.InjectionText(kept)
+	// Hash the skill text as consumed so a change to the registry or a repo's
+	// skills is visible in the audit log (#24005). Keyed per agent and repo:
+	// two agents can declare different skill sets over the same registry.
+	hashName := agentName
+	if key := s.agentsMdStatusRepo(repo); key != "" {
+		hashName = agentName + "@" + key
+	}
+	confighash.Observe("skills", hashName, []byte(section))
 	s.logger.Info("skillreg: injecting skills into kick",
 		"agent", agentName,
 		"dir", skillsRegistryDir,
@@ -418,6 +437,34 @@ func (s *Scheduler) PrimeWorkflowDispatch(msg KickMessage, d github.WorkflowDisp
 	model, _, _ := strings.Cut(d.Model, "@")
 	issues := []github.Issue{{Repo: d.Repo, Number: d.Number, Title: d.Title + " " + model, Labels: d.Labels}}
 	inj := s.primeKnowledgeStatsForWorkflow(msg.Agent, issues, model)
+	s.logKnowledgeInjection(msg.Agent, inj, 0, 0)
+	if inj.Section != "" {
+		msg.Message = inj.Section + "\n\n" + msg.Message
+	}
+	return msg
+}
+
+// PrimeReviewKick adds "# Relevant Knowledge" to a review swarm kick for
+// repo#number, matched on the files the PR changes (hivecommons/hive#24804):
+// an entry scoped to one of those paths is carried whatever its search
+// score, under the agent's knowledge.agent_scopes and the usual byte cap.
+// changedFiles is called only when a primer is set, so a hive without
+// knowledge never reads the PR's files. Like a contributor's task render it
+// records nothing for the resident kick. Without a primer or without known
+// paths the message is returned unchanged.
+func (s *Scheduler) PrimeReviewKick(msg KickMessage, repo string, number int, changedFiles func() ([]string, bool)) KickMessage {
+	s.mu.RLock()
+	primer := s.primer
+	cfg := s.cfg
+	s.mu.RUnlock()
+	if primer == nil || changedFiles == nil {
+		return msg
+	}
+	paths, known := changedFiles()
+	if !known || len(paths) == 0 {
+		return msg
+	}
+	inj, _ := s.renderKnowledgeAt(primer, cfg, msg.Agent, []github.Issue{{Repo: repo, Number: number}}, "", paths)
 	s.logKnowledgeInjection(msg.Agent, inj, 0, 0)
 	if inj.Section != "" {
 		msg.Message = inj.Section + "\n\n" + msg.Message
@@ -524,6 +571,13 @@ func (s *Scheduler) logTaskKnowledgeSource(agentName string, task github.Issue, 
 // rendered for a caller that records them. It writes no scheduler state other
 // than the cap-log dedupe key, which only picks the log level.
 func (s *Scheduler) renderKnowledge(primer *knowledge.Primer, cfg *config.Config, agentName string, issues []github.Issue, workflow string) (knowledgeInjection, []string) {
+	return s.renderKnowledgeAt(primer, cfg, agentName, issues, workflow, nil)
+}
+
+// renderKnowledgeAt is renderKnowledge for a caller that knows which files
+// the work touches: paths join the kick context, so path-scoped entries are
+// admitted, and feed the search query.
+func (s *Scheduler) renderKnowledgeAt(primer *knowledge.Primer, cfg *config.Config, agentName string, issues []github.Issue, workflow string, paths []string) (knowledgeInjection, []string) {
 	// Without issues or keywords there is nothing to rank, but pinned entries
 	// (reviewer-stated rules, #19094) load on scope alone, so the primer still
 	// runs when it has any; PrimeForKick then returns only those.
@@ -531,7 +585,7 @@ func (s *Scheduler) renderKnowledge(primer *knowledge.Primer, cfg *config.Config
 	if len(issues) > 0 {
 		keywords = extractKeywordsFor(cfg, issues)
 	}
-	if len(keywords) == 0 {
+	if len(keywords) == 0 && len(paths) == 0 {
 		if !primer.HasPinned() {
 			if len(issues) > 0 {
 				s.logger.Debug("knowledge primer: no keywords extracted from issues", "issue_count", len(issues))
@@ -552,6 +606,7 @@ func (s *Scheduler) renderKnowledge(primer *knowledge.Primer, cfg *config.Config
 	}
 	kc := kickContextFor(cfg, agentName, issues)
 	kc.Workflow = workflow
+	kc.Paths = paths
 	primed := primer.PrimeForKick(context.Background(), scope, kc, keywords)
 	// The issue's own terms matched nothing: search again with the terms
 	// earlier releases used, so leaving the hive's routing words out never
@@ -722,8 +777,8 @@ func (s *Scheduler) KickSummary(agentName string) (KickSummary, bool) {
 // kickContextFor is the kick context a scoped knowledge entry is matched
 // against (#17045): the base lane name (a replica resolves to the agent it
 // replicates) and the union of the primed issues' labels. File paths are not
-// known on the kick path, so entries scoped by paths alone wait for a caller
-// that has them.
+// known on the resident kick path; a caller that has them (PrimeReviewKick,
+// #24804) adds them through renderKnowledgeAt.
 func kickContextFor(cfg *config.Config, agentName string, issues []github.Issue) knowledge.KickContext {
 	kc := knowledge.KickContext{Lane: cfg.BaseAgentName(agentName)}
 	seen := make(map[string]bool)

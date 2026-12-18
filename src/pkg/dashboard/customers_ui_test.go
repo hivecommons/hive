@@ -38,8 +38,17 @@ func TestCustomersSectionWiring(t *testing.T) {
 		`dashboardSetInterval('customers', fetchCustomers, CUSTOMERS_POLL_MS)`,
 		`setSectionSummary('customers-section'`,
 		`refreshSectionCardShell('customers-section')`,
-		// A viewer's own profile is always written as "me": the one path
-		// a read-only user may post to.
+		// Role gate: below read-write the section is hidden by its own
+		// class (never the hide-preference's dashboard-section-hidden), a
+		// deep link gets the explicit panel, and no request is fired.
+		`const CUSTOMERS_ROLE_DENIED_CLASS = 'customers-role-denied';`,
+		`const CUSTOMERS_ROLE_DENIED_TEXT = 'Customers are not available for your role.';`,
+		`el.classList.toggle(CUSTOMERS_ROLE_DENIED_CLASS, denied);`,
+		`if (_customersPollStarted || !customersViewerAllowed()) return;`,
+		`if (customersRoleKnown() && !customersViewerAllowed()) { customersApplyVisibility(); return; }`,
+		`#customers-section.customers-role-denied:not(.customers-role-denied-open) { display: none; }`,
+		// A viewer's own profile is always written as "me", the id the
+		// edit route expects for it.
 		`const id = _customersOpen.me ? 'me' : _customersOpen.id;`,
 		`'/api/customers/' + encodeURIComponent(id) + '/edit'`,
 		`customersRequest('DELETE', '/api/customers/' + encodeURIComponent(p.id))`,
@@ -96,7 +105,7 @@ func TestCustomersViewGates(t *testing.T) {
 		"customersSuggestionGroupHtml", "customersAttachHtml", "customersSuggestionOrder", "customersNeighbour",
 		"customersFocusSuggestion", "customersAfterSuggestion", "customersAccept", "customersDismiss", "customersShowMore",
 		"customersPickerOpen", "customersProfilePickerOpen", "customersPickerClose", "customersAttach", "customersHintAnswer",
-		"customersAvatarsOn", "customersGithubLogin", "customersAvatarHtml", "customersMorePill", "customersSourcePills",
+		"customersAvatarsOn", "customersGithubLogin", "customersAvatarHtml", "customersMorePill", "customersSourcePills", "ghAvatarURL",
 		"rowChevronHtml", "customersOriginPill", "customersTagPill", "customersTagPills", "customersIsOpenTarget", "customersOrgPill", "customersProfileValue", "customersDetailsHtml", "customersPublicContributionsHtml",
 		"customersFieldSourceLabel", "customersFieldProvenance",
 		"customersFlagEmoji", "customersCountryName", "customersCountryPill", "customersAffiliationHtml",
@@ -191,7 +200,9 @@ must(!prof.includes('customersForget') && !prof.includes('customersExport'), 're
 must(prof.includes('data-action="customersMerge"') && prof.includes('data-action="customersSplit"'), 'read-write profile lacks merge or split');
 must(prof.includes('data-action="customersSatisfactionSet"'), 'read-write profile lacks satisfaction');
 
-// Read-only: own profile only; no suggestions, add, satisfaction, notes, activity, forget or confirm.
+// Read-only render helpers: the server no longer serves a non-full payload
+// to anyone (the role gate refuses below read-write), but the helpers still
+// render one defensively, without the maintainers' working material.
 const mine = { id: 'p_me', name: 'Reed', me: true, origin: 'hive_user', identities: [{ kind: 'hive_user', value: 'reed' }, { kind: 'email', value: 'r@example.com', claimed: true }], tags: [], goals: [{ id: 'g_9', text: 'Wants an API', state: 'suggested', source: 'auto' }], satisfaction: {} };
 _customersData = { enabled: true, full: false, owner: false, me: mine, people: [], suggestions: [], default_tags: base.default_tags, levels: base.levels };
 list = customersListHtml(_customersData);
@@ -357,11 +368,11 @@ must(customersGoalsHtml({ goals: [] }).includes('No goal yet.'), 'the profile do
 // requested; the hive can switch them off.
 const ghPerson = { id: 'p_gh', name: 'Grace <Hopper>', origin: 'accepted', identities: [{ kind: 'email', value: 'grace@example.com' }, { kind: 'github', value: 'ghopper' }], tags: [] };
 let ghRow = customersRowHtml(ghPerson, false);
-must(ghRow.includes('<img class="customers-avatar-img" src="https://github.com/ghopper.png?size=' + CUSTOMERS_AVATAR_FETCH_PX + '"'), 'no GitHub avatar: ' + ghRow);
+must(ghRow.includes('<img class="customers-avatar-img" src="https://avatars.githubusercontent.com/ghopper?s=' + CUSTOMERS_AVATAR_FETCH_PX + '"'), 'no GitHub avatar: ' + ghRow);
 must(ghRow.includes('loading="lazy"') && ghRow.includes('referrerpolicy="no-referrer"') && ghRow.includes('width="' + CUSTOMERS_AVATAR_PX + '" height="' + CUSTOMERS_AVATAR_PX + '"') && ghRow.includes('alt="Grace &lt;Hopper&gt;"') && ghRow.includes('data-error-action="gh19"'), 'avatar attributes: ' + ghRow);
 must(ghRow.includes('<span class="customers-initial" aria-hidden="true">G</span>'), 'the initial must stay under the picture');
 const hosts = (ghRow.match(/(?:src|href)="https?:\/\/[^"\/]+/g) || []);
-must(hosts.every(h => h.endsWith('://github.com')), 'a row asks a host other than github.com: ' + hosts);
+must(hosts.every(h => h.endsWith('://github.com') || h.endsWith('://avatars.githubusercontent.com')), 'a row asks a host other than github.com or its avatar CDN: ' + hosts);
 const emailOnly = customersRowHtml({ id: 'p_e', name: 'Eve', identities: [{ kind: 'email', value: 'eve@example.com' }, { kind: 'slack', value: 'U1' }, { kind: 'github', value: 'not a login', }, { kind: 'github', value: 'mallory', claimed: true }] }, false);
 must(!emailOnly.includes('<img') && !/gravatar|libravatar|md5|sha256/i.test(emailOnly), 'an email-only or unconfirmed person must not get a picture: ' + emailOnly);
 must(customersGithubLogin({ identities: [{ kind: 'github', value: 'a/../b' }] }) === '' && customersGithubLogin({ identities: [{ kind: 'github', value: 'x'.repeat(40) }] }) === '', 'a malformed login reached a URL');
@@ -371,7 +382,7 @@ _customersData = Object.assign({}, base, { full: true, owner: true });
 delete _customersData.avatars;
 must(!customersRowHtml(ghPerson, false).includes('<img'), 'avatars must be off unless the hive says on');
 _customersData = Object.assign({}, base, { full: true, owner: true });
-must(customersSuggestionRowHtml({ id: 's_g', kind: 'github', value: 'octocat', evidence: [] }).includes('src="https://github.com/octocat.png?size='), 'a suggested GitHub person has no picture');
+must(customersSuggestionRowHtml({ id: 's_g', kind: 'github', value: 'octocat', evidence: [] }).includes('src="https://avatars.githubusercontent.com/octocat?s='), 'a suggested GitHub person has no picture');
 must(!customersSuggestionRowHtml({ id: 's_m', kind: 'email', value: 'a@example.com', evidence: [] }).includes('<img'), 'a suggested email got a picture');
 must(customersSuggestionRowHtml({ id: 's_s', kind: 'slack', value: 'U1', evidence: [] }).includes('💬'), 'a slack suggestion lost its icon');
 

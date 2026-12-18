@@ -14,7 +14,8 @@ import (
 )
 
 const contributeDashboardAssetLinksHTML = `<link rel="stylesheet" href="/tokens.css">
-  <link rel="stylesheet" href="/components.css">`
+  <link rel="stylesheet" href="/components.css">
+  <link rel="manifest" href="/manifest.webmanifest">`
 
 // contributeDefaultThemeID is the contributor theme a viewer with no stored
 // preference ends on; it MUST stay equal to ME_LEGACY_THEME_IDS[0] in the page
@@ -257,7 +258,15 @@ func (s *Server) handleContributeLanding(w http.ResponseWriter, r *http.Request)
 	if s.hubProxied() {
 		hubProxiedJS = "true"
 	}
-	fmt.Fprintf(&page, strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(`<!DOCTYPE html>
+	// {{ACCEPTED_MODELS_ONBOARDING}} / {{ACCEPTED_MODELS_OPERATIONS}}
+	// (hivecommons/hive#24110): the accepted-models notice, rendered from the
+	// live settings on each request. Its values are HTML-escaped by
+	// contributeModelNoticeHTML and %-escaped by fmtLiteral, since it lands in
+	// the format string.
+	modelNotice := s.contributeModelNotice()
+	onboardingModelNoticeHTML := fmtLiteral(contributeModelNoticeHTML(modelNotice, "onboarding-accepted-models"))
+	opsModelNoticeHTML := fmtLiteral(contributeModelNoticeHTML(modelNotice, "ops-accepted-models"))
+	fmt.Fprintf(&page, strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(`<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Contribute to %s</title>
 <!-- #4549 theme FOUC guard. Runs BEFORE the stylesheet below is parsed, so a
      visitor who pinned a theme never sees a frame of the other one. Kept to the
@@ -464,15 +473,52 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .clanker-fail b{color:var(--text);font-weight:600}
 /* #12502: capacity / in-flight / awaiting-rework lines on a clanker row. */
 .clanker-capacity{color:var(--text-muted)}
-.clanker-inflight{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2)}
-.clanker-inflight .work-title{color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:28ch}
-.clanker-inflight .work-stage{color:var(--status-attention)}
+/* #24203: the card leads with current work. The "Now" block is in the body
+   font at body size; setup, relay details and old problems sit below it in
+   quieter type. Separators live inside the element they precede (.cc-dots),
+   so a wrap never strands a lone middot. */
+.clanker-now{margin-top:var(--sp-2);font-size:var(--fs-base);color:var(--text);line-height:1.4;overflow-wrap:anywhere}
+.clanker-work+.clanker-work{margin-top:var(--sp-3)}
+.clanker-work .work-head .work-kind{margin-right:var(--sp-2)}
+.clanker-work .work-title{color:var(--text);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.clanker-work .work-meta,.clanker-idle,.clanker-alert-why{font-size:var(--fs-sm);color:var(--text-muted)}
+/* #24839: inside the rework alert, the reason sits a small gap under the
+   wrapped PR links so "Not dispatched: …" never reads as one more item in
+   the list. */
+.clanker-alert-why{margin-top:var(--sp-1)}
+.cc-dots>*+*:not(.clanker-alert-more)::before{content:" \00B7\00A0";color:var(--text-faint)}
+.clanker-setup{margin-top:var(--sp-2)}
+/* #24839: every block of the card body (current work or the rework alert,
+   the loadout line, the relay details / run history row) sits in its own
+   section, and every section after the first carries the divider, so at the
+   card's small font sizes the blocks never run together. A card missing a
+   block renders no empty section and no divider before its first block. The
+   first child of a divided section drops its own top margin: the section's
+   margin and padding already set the gap. */
+.clanker-section-div{margin-top:var(--sp-2);padding-top:var(--sp-2);border-top:1px solid var(--line-subtle)}
+.clanker-section-div>:first-child{margin-top:0}
+.clanker-alert{margin-top:var(--sp-2);font-size:var(--fs-sm);color:var(--status-attention);overflow-wrap:anywhere}
+.clanker-alert>summary{cursor:pointer;list-style:none}
+.clanker-alert>summary::-webkit-details-marker{display:none}
+.clanker-alert .clanker-fail-why{margin-top:var(--sp-1);color:var(--text-muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--fs-xs)}
+.clanker-alert-more{color:var(--text-faint);text-decoration:underline;text-underline-offset:2px}
+.clanker-alert[open] .clanker-alert-more{display:none}
+.clanker-more{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:var(--sp-5);row-gap:var(--sp-2);margin-top:var(--sp-3)}
+.clanker-relay{font-size:var(--fs-xs)}
+.clanker-relay[open]{flex-basis:100%%;order:2}
+.clanker-relay>summary{cursor:pointer;color:var(--text-faint);user-select:none;list-style:none}
+.clanker-relay>summary::before{content:"\25B8";display:inline-block;width:1em;color:var(--text-muted)}
+.clanker-relay[open]>summary::before{content:"\25BE"}
+.clanker-relay>summary::-webkit-details-marker{display:none}
+.clanker-relay-body{margin-top:var(--sp-2);padding-left:1em;display:grid;row-gap:var(--sp-1)}
+.clanker-menu{position:relative;display:inline-block}
+.clanker-menu>summary{list-style:none;cursor:pointer}
+.clanker-menu>summary::-webkit-details-marker{display:none}
+.clanker-menu-items{position:absolute;right:0;z-index:5;margin-top:var(--sp-1);display:flex;flex-direction:column;gap:var(--sp-2);padding:var(--sp-3);background:var(--surface-1,var(--surface-0));border:1px solid var(--line-strong);border-radius:var(--r);box-shadow:var(--shadow-popover)}
 .work-kind{font-size:var(--fs-xs);font-weight:700;letter-spacing:.04em;padding:var(--sp-0) var(--sp-3);border-radius:var(--r-pill);border:1px solid transparent;font-family:inherit}
 .work-kind.new{background:color-mix(in srgb,var(--status-info) var(--component-tint),transparent);color:var(--status-info);border-color:color-mix(in srgb,var(--status-info) var(--component-border),transparent)}
 .work-kind.rework{background:color-mix(in srgb,var(--status-attention) var(--component-tint),transparent);color:var(--status-attention);border-color:color-mix(in srgb,var(--status-attention) var(--component-border),transparent)}
-.clanker-rework-pending{color:var(--status-error);font-weight:600}
-.clanker-rework-pending .cc-issue-link{color:var(--status-error)}
-.clanker-rework-pending .clanker-rework-why{font-weight:400;color:var(--text-muted)}
+.clanker-rework-pending{font-weight:500}
 .clanker-rework-more{display:inline;font-weight:400}
 .clanker-rework-more>summary{display:inline;cursor:pointer;color:var(--text-faint);user-select:none;list-style:none}
 .clanker-rework-more>summary::-webkit-details-marker{display:none}
@@ -498,9 +544,15 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .run-outcome.completed{color:var(--cc-green);border-color:var(--cc-green)}
 .run-outcome.failed{color:var(--cc-red);border-color:var(--cc-red)}
 .run-outcome.abandoned{color:var(--cc-amber);border-color:var(--cc-amber)}
+.run-outcome.noresult{color:var(--cc-amber);border-color:var(--cc-amber)}
 .run-task{color:var(--text);font-weight:600;overflow-wrap:anywhere}
 .run-task a{color:inherit;text-decoration:none}
 .run-task a:hover{text-decoration:underline}
+/* #24967: whose PR a rework run was for, after the PR link — muted, so it
+   reads as context for the link and not a second subject. */
+.run-pr-author{color:var(--text-muted);font-weight:400;font-size:var(--fs-xs)}
+.run-pr-author a{color:inherit;text-decoration:none}
+.run-pr-author a:hover{text-decoration:underline}
 .run-meta{margin-left:auto;color:var(--text-muted);font-size:.72rem;overflow-wrap:anywhere;max-width:100%%}
 .run-reason{margin-top:var(--sp-2);font-size:.74rem;color:var(--text);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
 .run-pane-note{padding:10px 20px;font-size:.74rem;color:var(--text-faint);border-bottom:1px solid var(--line-subtle)}
@@ -1076,6 +1128,15 @@ select.admin-act{min-width:0;max-width:100%%}
    auto-promotion counts. Same sober ops register as the panels around it; no
    new colour tokens. */
 .cc-mine{display:grid;grid-template-columns:repeat(auto-fit,minmax(94px,1fr));gap:10px;padding:14px 20px}
+.person-link{cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px}
+.person-link:hover,.person-link:focus-visible{color:var(--cc-accent)}
+.person-panel{position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);z-index:60;background:var(--surface-2);border-left:1px solid var(--line-subtle);overflow-y:auto;padding:var(--sp-4)}
+.person-panel[hidden]{display:none}
+.person-panel__head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.person-panel__head h3{margin:0;flex:1;word-break:break-all}
+.person-panel .cc-mine{padding:0}
+.person-panel__links{display:flex;gap:12px;flex-wrap:wrap;margin:8px 0}
+.person-panel h4{margin:16px 0 6px}
 .cc-mine-tile{background:var(--surface-2);border:1px solid var(--line-subtle);border-radius:8px;padding:9px 11px}
 .cc-mine-val{font-size:1.35rem;font-weight:700;line-height:1.15;color:var(--text)}
 .cc-mine-tile.is-pr .cc-mine-val{color:var(--cc-green)}
@@ -1085,6 +1146,8 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-audit-share{margin-bottom:var(--sp-5);background:var(--surface-2);border:1px solid var(--line-strong);border-left:3px solid var(--cc-accent);border-radius:var(--r);padding:var(--sp-5) var(--sp-6);font-size:var(--fs-base);color:var(--text);line-height:1.5}
 .cc-audit-share strong{color:var(--text)}
 .cc-audit-share a{color:var(--cc-accent)}
+.cc-model-notice p{margin:0}
+.cc-model-notice p+p{margin-top:var(--sp-2)}
 /* Your assignments (#13454): the caller's own relay_* audit rows, read-only. */
 .cc-assign-card{margin-bottom:var(--sp-7)}
 .cc-assign-card[hidden]{display:none}
@@ -1302,6 +1365,8 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-log-body .ref{color:var(--text-muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.78rem}
 .cc-log-body a.ref.cc-issue-link{color:var(--cc-accent)}
 .cc-log-body a.ref.cc-issue-link:hover,.cc-log-body a.ref.cc-issue-link:focus-visible{color:var(--cc-accent)}
+.cc-log-body .cc-log-pr{display:block;color:var(--cc-green);font-weight:600}
+.cc-log-body .cc-log-pr a.ref.cc-issue-link,.cc-log-body .cc-log-pr a.ref.cc-issue-link:hover,.cc-log-body .cc-log-pr a.ref.cc-issue-link:focus-visible{color:var(--cc-green)}
 .cc-log-time{flex-shrink:0;color:var(--text-faint);font-size:.72rem;white-space:nowrap;padding-top:1px}
 /* Achievement pops — tasteful badge toast, top-right, debounced */
 .cc-ach-wrap{position:fixed;top:16px;right:16px;z-index:1150;display:flex;flex-direction:column;gap:var(--sp-4);pointer-events:none}
@@ -1449,6 +1514,7 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-tg.lv-closed .cc-tg-dot{background:var(--cc-green)}
 /* Rework queue (#23601): same group/row shapes as the lifecycle card; a facts
    line under the title, and the same reason pill on the right. */
+.cc-tg.lv-rw-operator .cc-tg-dot{background:var(--cc-red)}
 .cc-tg.lv-rw-waiting .cc-tg-dot{background:var(--cc-amber)}
 .cc-tg.lv-rw-reworking .cc-tg-dot{background:var(--cc-accent-fg)}
 .cc-tg.lv-rw-hive .cc-tg-dot{background:var(--cc-accent)}
@@ -1456,6 +1522,7 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-rw-meta b{color:var(--text);font-weight:600}
 .cc-rw-none{color:var(--text-faint);font-style:italic}
 .cc-rw-due{color:var(--cc-red);font-weight:600}
+.cc-rw-blocked{color:var(--cc-amber);font-weight:600}
 .cc-rw-act{align-self:center;flex-shrink:0}
 .cc-tg-count{margin-left:auto;color:var(--text-faint);font-weight:600;font-variant-numeric:tabular-nums}
 .cc-tg-item{display:flex;align-items:flex-start;gap:10px;padding:10px 20px;border-top:1px solid var(--line-subtle)}
@@ -1655,6 +1722,7 @@ select.admin-act{min-width:0;max-width:100%%}
 <div class="stat"><div class="stat-num" style="color:var(--cc-accent)">%d</div><div class="stat-label">Total</div></div>
 %s
 </div>
+{{ACCEPTED_MODELS_ONBOARDING}}
 <div class="steps">
 <h3>How it works</h3>
 <!-- #2548 Branded client entry points: a find-by-SIGHT tile grid. Rendered by
@@ -1692,12 +1760,12 @@ select.admin-act{min-width:0;max-width:100%%}
 <option value="mlx" data-install="" data-host-install="npm install -g @earendil-works/pi-coding-agent@1.4.0" data-model-flag="--model" data-default-model="">Apple MLX (Pi + local MLX-LM, Apple Silicon)</option>
 <option value="omp" data-install="curl -fsSL https://omp.sh/install.sh | sh" data-host-install="curl -fsSL https://omp.sh/install.sh | sh\nomp   # run once, finish provider setup with /login, then quit" data-model-flag="--model" data-default-model="">Oh My Pi</option>
 <option value="goose" data-install="" data-host-install="# Install Goose: https://github.com/block/goose/releases\n# Install Ollama: https://ollama.com/download\nollama pull llama3.2:3b\nexport GOOSE_PROVIDER=ollama GOOSE_MODEL=llama3.2:3b" data-model-flag="" data-default-model="">Goose</option>
-<option value="litellm" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# Your own LiteLLM proxy — exported locally, never sent to the hive\nexport HIVE_LITELLM_ENDPOINT=https://your-litellm-host:4000\nexport HIVE_LITELLM_API_KEY=sk-your-litellm-key  # only if your proxy needs one">LiteLLM (Claude Code + your proxy)</option>
-<option value="openrouter" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# OpenRouter — Claude Code routed through OpenRouter (litellm backend)\nexport HIVE_LITELLM_ENDPOINT=https://openrouter.ai/api/v1\nexport HIVE_LITELLM_API_KEY=sk-or-...  # your OpenRouter key\n# Pick a model with the Model field above — any OpenRouter model ID works,\n# e.g. anthropic/claude-sonnet-4 (exported as AGENT_MODEL)">OpenRouter (Claude Code + your key)</option>
-<option value="vllm" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# vLLM — self-hosted OpenAI-compatible server\nexport HIVE_LITELLM_ENDPOINT=http://your-vllm-host:8000/v1\nexport HIVE_LITELLM_API_KEY=sk-your-vllm-key  # only if your server needs one">vLLM (self-hosted)</option>
-<option value="llm-d" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# llm-d — self-hosted OpenAI-compatible endpoint\nexport HIVE_LITELLM_ENDPOINT=http://your-llm-d-host:8000/v1\nexport HIVE_LITELLM_API_KEY=sk-your-llm-d-key  # only if your endpoint needs one">llm-d (self-hosted)</option>
+<option value="litellm" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# Your own LiteLLM proxy — exported locally, never sent to the hive\nexport HIVE_LITELLM_ENDPOINT=https://your-litellm-host:4000\nexport ANTHROPIC_API_KEY=sk-your-inference-key  # if your proxy requires inference authentication\n# Optionally set a separate HIVE_LITELLM_API_KEY for the relay's /model/info lookup.">LiteLLM (Claude Code + your proxy)</option>
+<option value="openrouter" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# OpenRouter — Claude Code routed through OpenRouter (litellm backend)\nexport HIVE_LITELLM_ENDPOINT=https://openrouter.ai/api/v1\nexport ANTHROPIC_API_KEY=sk-or-...  # your OpenRouter inference key\n# Pick a model with the Model field above — any OpenRouter model ID works,\n# e.g. anthropic/claude-sonnet-4 (exported as AGENT_MODEL)">OpenRouter (Claude Code + your key)</option>
+<option value="vllm" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# vLLM — self-hosted OpenAI-compatible server\nexport HIVE_LITELLM_ENDPOINT=http://your-vllm-host:8000/v1\nexport ANTHROPIC_API_KEY=sk-your-vllm-key  # only if your server needs one">vLLM (self-hosted)</option>
+<option value="llm-d" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# llm-d — self-hosted OpenAI-compatible endpoint\nexport HIVE_LITELLM_ENDPOINT=http://your-llm-d-host:8000/v1\nexport ANTHROPIC_API_KEY=sk-your-llm-d-key  # only if your endpoint needs one">llm-d (self-hosted)</option>
 <option value="bob" data-install="" data-host-install="curl -fsSL https://bob.ibm.com/download/bobshell.sh | bash" data-model-flag="" data-default-model="" data-env="# Bob (IBM bobshell) — get a key at https://bob.ibm.com (Scope: Inference).\n# Exported locally, never sent to the hive.\nexport BOBSHELL_API_KEY=your-bob-api-key">Bob</option>
-<option value="watsonx" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# IBM watsonx.ai — OpenAI-compatible gateway, bring your own project + key.\n# watsonx auth is an IAM-minted JWT, not a raw bearer key — your local\n# Claude-Code setup or a small local proxy handles the token exchange.\n# Exported locally, never sent to the hive.\nexport HIVE_LITELLM_ENDPOINT=https://us-south.ml.cloud.ibm.com/ml/gateway/v1\nexport HIVE_LITELLM_API_KEY=your-ibm-cloud-api-key\nexport WATSONX_PROJECT_ID=your-watsonx-project-id">watsonx.ai (IBM Granite + your key)</option>
+<option value="watsonx" data-install="" data-host-install="npm i -g @anthropic-ai/claude-code" data-model-flag="--model" data-default-model="" data-env="# IBM watsonx.ai — OpenAI-compatible gateway, bring your own project + key.\n# watsonx auth is an IAM-minted JWT, not a raw bearer key — your local\n# Claude-Code setup or a small local proxy handles the token exchange.\n# Exported locally, never sent to the hive.\nexport HIVE_LITELLM_ENDPOINT=https://us-south.ml.cloud.ibm.com/ml/gateway/v1\nexport ANTHROPIC_API_KEY=your-ibm-cloud-api-key\nexport WATSONX_PROJECT_ID=your-watsonx-project-id">watsonx.ai (IBM Granite + your key)</option>
 <option value="agy" data-install="" data-host-install="# Antigravity CLI (Google): https://antigravity.google/product/antigravity-cli\nbrew install --cask antigravity-cli\nagy   # sign in once with your Google account, interactively, then exit" data-model-flag="--model" data-default-model="" data-env="# Optional: agy effort — REQUIRED alongside a model, or agy ignores the model.\n# export AGENT_REASONING_EFFORT=low   # low|medium|high\n# agy has no OS-level sandbox (see the confinement note below): local mode\n# refuses to launch unless you set the escape hatch below, and container mode\n# is the boundary that actually applies.\n# export HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1   # local mode only; opts OUT of the container boundary">Antigravity (agy)</option>
 <option value="openhands" data-install="" data-host-install="uv tool install openhands --python 3.12\n# Optional: run openhands once interactively to persist credentials under ~/.openhands/settings.json" data-model-flag="--model" data-default-model="" data-env="# OpenHands CLI — new/experimental, headless-only.\n# API-key path (preferred for headless):\nexport LLM_API_KEY=your-provider-key\n# Optional OpenAI-compatible base URL:\n# export LLM_BASE_URL=https://your-gateway.example.com/v1\n# Pick any LiteLLM-style model id with the Model field above; Hive maps AGENT_MODEL to LLM_MODEL.\n# OpenHands has no Hive-wired sandbox on this path and the stock contributor image does not ship it.\n# Host mode refuses unless you intentionally opt in:\n# export HIVE_OPENHANDS_DANGEROUSLY_RUN_UNCONFINED=1">OpenHands (new experimental)</option>
 <option value="other" data-install="" data-host-install="# Install your CLI tool" data-model-flag="" data-default-model="">Other (host only)</option>
@@ -1750,7 +1818,7 @@ select.admin-act{min-width:0;max-width:100%%}
      regardless of the selected mode, so the constraint is visible before a
      contributor picks Local and hits the refusal. -->
 <div id="agy-confinement-note" style="display:none;margin-bottom:var(--sp-5);background:var(--surface-2);border:1px solid var(--line-strong);border-left:3px solid #d29922;border-radius:var(--r);padding:var(--sp-5) 14px;font-size:.85rem;color:var(--text);line-height:1.5">
-<strong style="color:var(--text)">Antigravity (agy) has no OS-level sandbox of its own.</strong> <strong>Container</strong> mode (the default) is the only mode with any host boundary &mdash; it runs agy inside the contributor container, which now ships the <code>agy</code> binary. agy signs in through an interactive Google OAuth flow with no API-key mode: run <code>agy</code> once inside the container (or on the host first &mdash; <code>just contribute-hive agy</code> stages a signed-in <code>~/.gemini</code> into the container, though whether a staged credential re-authenticates an unattended agy has not been confirmed end-to-end). <strong>Local</strong> mode refuses to launch agy at all unless you explicitly set <code>HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1</code>, which drops the container boundary and leaves agy running directly against your host filesystem &mdash; not recommended.
+<strong style="color:var(--text)">Antigravity (agy) has no OS-level sandbox of its own.</strong> <strong>Container</strong> mode (the default) is the only mode with any host boundary &mdash; it runs agy inside the contributor container, which now ships the <code>agy</code> binary. agy signs in through an interactive Google OAuth flow with no API-key mode: run <code>agy</code> once inside the container. The host&rsquo;s agy sign-in is never read or staged; a host login backed by the OS keyring (no credential file; agy logs &ldquo;authenticated via keyring&rdquo;) could not carry into the container anyway, and the host keyring is deliberately never mounted (#23921). Set <code>HIVE_AGY_PERSIST_AUTH=1</code> to save the in-container sign-in to a container-only store and reuse it across bounded runs; without it, an in-container sign-in lasts only for that container run. <strong>Local</strong> mode refuses to launch agy at all unless you explicitly set <code>HIVE_AGY_DANGEROUSLY_RUN_UNCONFINED=1</code>, which drops the container boundary and leaves agy running directly against your host filesystem &mdash; not recommended.
 </div>
 <div id="omp-confinement-note" style="display:none;margin-bottom:var(--sp-5);background:var(--surface-2);border:1px solid var(--line-strong);border-left:3px solid #d29922;border-radius:var(--r);padding:var(--sp-5) 14px;font-size:.85rem;color:var(--text);line-height:1.5">
 <strong style="color:var(--text)">Oh My Pi (omp) has no verified local sandbox.</strong> <strong>Container</strong> mode (the default) is the supported boundary and runs the pinned <code>omp</code> binary from the contributor image. <strong>Host</strong> mode launches the CLI directly on your machine and refuses to run unless you intentionally opt out with <code>HIVE_OMP_DANGEROUSLY_RUN_UNCONFINED=1</code>; use it only if you understand that trade-off.
@@ -1840,15 +1908,15 @@ var K8S_HEADLESS_BACKENDS={claude:1,litellm:1,copilot:1,codex:1,watsonx:1,goose:
 // agy USED TO be in this list too, on the claim that the contributor image
 // did not ship the binary and that its Google sign-in could not be inherited
 // by a container. #5048 found the first half simply wrong (the binary was
-// never added; src/Dockerfile.contributor now installs it) and the second
-// half an overclaim: agy does persist OAuth state under ~/.gemini, including
-// a refresh_token, and the earlier "verified on 1.1.13" conclusion was
-// observing an incomplete staging mount (see the Justfile's agy staging
-// case), not an absence of any inheritable credential. agy is therefore no
-// longer forced to Host — see #agy-confinement-note for the constraint that
-// actually still applies to it: agy has no OS sandbox of its own, so
-// Container is its only mode with any host boundary at all, a narrower and
-// more accurate statement than "must run on the host."
+// never added; src/Dockerfile.contributor now installs it). agy is therefore
+// no longer forced to Host. #23818 then settled the credential half: the
+// host's agy state is never staged into a container, and with
+// HIVE_AGY_PERSIST_AUTH=1 a sign-in minted inside the container is saved to a
+// container-only store and reused across bounded runs (see the Justfile's agy
+// staging case). See #agy-confinement-note for the constraint that actually
+// still applies to it: agy has no OS sandbox of its own, so Container is its
+// only mode with any host boundary at all, a narrower and more accurate
+// statement than "must run on the host."
 //
 // agy IS headless-capable on a host (agy -p, see HEADLESS_BACKENDS in
 // bin/contributor-relay.js); it stays out of K8S_HEADLESS_BACKENDS
@@ -2344,6 +2412,7 @@ update();  // initial paint: copy block + branded UI in sync from first load
 <span class="pipe-node">approved</span><span class="pipe-arrow">&rarr;</span>
 <span class="pipe-node">merged</span>
 </div>
+{{ACCEPTED_MODELS_OPERATIONS}}
 <div id="policy-body"><div class="ops-empty">Loading policy&hellip;</div></div>
 <!-- Owner-facing Label interests roster (#2637). The contributor editor (#cc-interests)
      and the per-clanker "prefers:" mirror only surface interests to the contributor
@@ -2478,6 +2547,21 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 <div class="section-body collapsed" id="eval-head-to-head-body">
 <div id="eval-head-to-head-rows"><div class="ops-empty">Loading head-to-head evaluation results&hellip;</div></div>
 <p class="ops-note ops-note-inset">EVALUATION results, kept separate from production: sandboxed runs of the same issue by different configurations, compared pairwise (tests first, then similarity to the known fix) and rated with Bradley-Terry, ties as half wins, 95%% bootstrap intervals over 200 resamples. Rows with fewer than 5 compared pairs are listed but unrated. The <b>judge score</b> column is a separate, optional blinded LLM comparison and never enters the rating.</p>
+</div>
+</div>
+<!-- Contributor PR outcomes (#24054): per-contributor PR totals, 14-day
+     revert rate, and outside-the-queue share over the same PR history and
+     window as Most effective models. Collapsed by default; fetched on expand. -->
+<div class="ops-card mb-7" id="contributor-outcomes-card" data-ops-card="contributor-outcomes">
+<div class="ops-card-head"><button type="button" class="ops-grip" data-ops-grip aria-label="Move Contributor PR outcomes card" aria-pressed="false">⠿</button><span class="feed-dot"></span><button type="button" class="ops-card-collapse-toggle section-header-toggle" id="contributor-outcomes-toggle" aria-expanded="false" aria-controls="contributor-outcomes-body" data-ops-section="contributor-outcomes-card" data-ops-default-collapsed title="Expand panel"><span class="section-chevron collapsed" aria-hidden="true">▼</span><span class="ops-card-title">Contributor PR outcomes</span></button><span class="ops-card-count" id="contributor-outcomes-count"></span></div>
+<div class="section-body collapsed" id="contributor-outcomes-body">
+<div class="effective-controls" role="group" aria-label="Contributor outcome window">
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip active" data-contrib-out-window="7d">7d</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-contrib-out-window="30d">30d</button>
+  <button type="button" class="hv-btn btn-secondary btn-sm effective-chip" data-contrib-out-window="all">All</button>
+</div>
+<div id="contributor-outcomes-rows"><div class="ops-empty">Loading contributor PR outcomes&hellip;</div></div>
+<p class="ops-note ops-note-inset">Counts every PR in the attributed history per contributor, including PRs registered contributors opened <b>outside the queue</b> (no claim, no run, no model attribution). <b>Reverted 14d</b> uses the same 14-day window and revert detection as Most effective models: merged PRs younger than 14 days stay out of the denominator. <span id="contributor-outcomes-coverage"></span></p>
 </div>
 </div>
 <!-- Fleet work (#6945): this panel was titled "My work" while rendering the work
@@ -2623,10 +2707,10 @@ It clears automatically when the period elapses. An operator can shorten or disa
 </div>
 <!-- Rework queue (#23601): every open PR sent back for a fix (stage 071
      needs-author / 072 returned-to-contributor) or being fixed by the hive
-     (070 fixing / 074 adopted-by-hive), grouped Waiting on author / Reworking /
-     Hive fixing, with who owes the fix, who is running it now, why it came
-     back, the wait, nudges and the hive's take-over time. Fed by
-     /api/contribute/rework, a projection of the stage tracker plus the fleet
+     (070 fixing / 074 adopted-by-hive), grouped Waiting on operator / Waiting on
+     author / Reworking / Hive fixing, with who owes the fix, who is running it
+     now, why it came back, the wait, nudges and the hive's take-over time. Fed
+     by /api/contribute/rework, a projection of the stage tracker plus the fleet
      snapshot. Its All/Mine chips are the same scope as Fleet work's: the
      .ops-scope handler keeps every chip set on the chosen scope. Read-only
      except the owner/read-write Adopt now the tracker already offers. -->
@@ -2637,7 +2721,7 @@ It clears automatically when the period elapses. An operator can shorten or disa
 <button class="ops-scope" data-scope="mine" title="Only your own PRs that need fixing">Mine</button>
 </div>
 <div class="cc-triage-groups" id="cc-rework-groups"><div class="ops-empty">Loading rework queue&hellip;</div></div>
-<p class="ops-note ops-note-inset">Open pull requests sent back for a fix (CI failed, conflicts, a rebase, requested changes) or being fixed by the hive. Waiting on author lists PRs nobody has picked up yet; Reworking, PRs with a new commit since the return or a fix session running; Hive fixing, hive PRs and PRs the hive adopted. Read from the stage tracker and the fleet; read-only.</p>
+<p class="ops-note ops-note-inset">Open pull requests sent back for a fix (CI failed, conflicts, a rebase, requested changes) or being fixed by the hive. Waiting on operator lists PRs where automatic adoption is blocked and the tracker is waiting on an operator decision (for example the author is a person, a maintainer-policy ask, or the hive cannot push to a fork); Waiting on author lists PRs nobody has picked up yet; Reworking, PRs with a new commit since the return or a fix session running; Hive fixing, hive PRs and PRs the hive adopted. Read from the stage tracker and the fleet; read-only.</p>
 </div>
 <!-- Opportunistic Work (#2592): a small, CALM discovery panel of admissible
      issues NOT already at the top of the queue, ranked by a light recency heat
@@ -3055,6 +3139,7 @@ function activateTab(t,push){
     // viewer who never expands it does not pay for the request on every load.
     try{loadEffectiveModelsIfOpen();}catch(e){console.error('loadEffectiveModels failed',e);}
     try{loadEvalHeadToHeadIfOpen();}catch(e){console.error('loadEvalHeadToHead failed',e);}
+    try{loadContributorOutcomesIfOpen();}catch(e){console.error('loadContributorOutcomes failed',e);}
   }
   // Leaderboard hydrates client-side on first open — read-only, no role gate.
   // The standings and the standing strip are independent: a throw in one must
@@ -3323,6 +3408,10 @@ function effectiveDifficultyCell(x){
   var m=x.difficulty_mix;if(!m)return '—';
   return Number(m.easy||0)+' / '+Number(m.medium||0)+' / '+Number(m.hard||0)+'<div class="effective-sub">'+Number(m.unknown||0)+' unknown</div>';
 }
+function effectiveIssueQualityCell(x){
+  var m=x.issue_quality_mix;if(!m)return '—';
+  return Number(m.specified||0)+' / '+Number(m.partial||0)+' / '+Number(m.bare||0)+'<div class="effective-sub">'+Number(m.unknown||0)+' unknown</div>';
+}
 function effectiveScoreCell(x){
   var adj=effectiveModelsSort==='adjusted';
   var v=Number((adj?x.adjusted_score:x.score)||0).toFixed(3);
@@ -3503,7 +3592,7 @@ function effectiveUsageCost(split){
 }
 function effectiveCloseReasons(x){
   var r=x.closed_unmerged_reasons||{};
-  return Number(x.closed_unmerged||0)+' closed: '+Number(r.superseded||0)+' superseded · '+Number(r.duplicate||0)+' duplicate · '+Number(r.other||0)+' other';
+  return Number(x.closed_unmerged||0)+' closed: '+Number(r.superseded||0)+' superseded · '+Number(r.duplicate||0)+' duplicate · '+Number(r.other||0)+' other'+(Number(r.moved||0)>0?' · '+Number(r.moved)+' moved into a replacement PR':'');
 }
 function loadEffectiveModelsIfOpen(){
   if(effectiveModelsRequested||ccOpsSectionRead('effective-models-card'))return;
@@ -3525,6 +3614,14 @@ function effectiveVerdictValue(r,c){
   if(c==='cost_per_merged_pr')return r.cost_per_merged_pr_usd==null?'—':'$'+Number(r.cost_per_merged_pr_usd).toFixed(2);
   return '—';
 }
+// One row per model (#24297): its harnesses, efforts and setups are listed
+// under it, unranked and without a verdict of their own.
+function effectiveVerdictBreakdown(r){
+  var parts=(r&&r.breakdown)||[];
+  if(parts.length<2)return '';
+  var pct=function(v){return v==null?'—':Math.round(Number(v)*100)+'%%';};
+  return '<details class="effective-sub"><summary>Setups &middot; '+parts.length+'</summary>'+parts.map(function(b){return '<div title="'+esc(b.configuration||'')+'">'+esc(b.heading||'unknown')+' &middot; '+esc(b.setup||'unknown')+' &mdash; '+Number(b.prs||0)+' PRs, merged '+Number(b.merged_prs||0)+' of '+Number(b.decided_prs||0)+' ('+pct(b.merge_rate)+')</div>';}).join('')+'</details>';
+}
 function renderEffectiveVerdicts(d){
   var mount=document.getElementById('effective-models-verdicts');if(!mount)return;
   var rows=(d&&d.rows)||[];
@@ -3541,10 +3638,10 @@ function renderEffectiveVerdicts(d){
       var heading=r.heading||((r.model||'unknown')+' ('+(r.effort_label||r.effort||'unknown')+')');
       var seen=(r.model_spellings&&r.model_spellings.length>1)?('seen as: '+r.model_spellings.join(', ')):'';
       var tip=(r.configuration||'configuration unknown')+(seen?'\n'+seen:'');
-      return '<div class="effective-verdict-row" title="'+esc(tip)+'"><div><b>'+esc(heading)+'</b> <span class="effective-sub">'+esc(r.setup||'unknown')+'</span><div class="effective-sub effective-verdict-config">'+esc(r.configuration||'configuration unknown')+'</div><div class="effective-sub">'+esc(r.reason||'')+'</div></div><div class="effective-verdict-nums">'+cols.map(function(c){return '<span>'+esc(effectiveVerdictValue(r,c))+' '+esc(effectiveVerdictColumns[c])+'</span>';}).join('')+'</div></div>';
+      return '<div class="effective-verdict-row" title="'+esc(tip)+'"><div><b>'+esc(heading)+'</b> <span class="effective-sub">'+esc(r.setup||'unknown')+'</span><div class="effective-sub effective-verdict-config">'+esc(r.configuration||'configuration unknown')+'</div><div class="effective-sub">'+esc(r.reason||'')+'</div>'+effectiveVerdictBreakdown(r)+'</div><div class="effective-verdict-nums">'+cols.map(function(c){return '<span>'+esc(effectiveVerdictValue(r,c))+' '+esc(effectiveVerdictColumns[c])+'</span>';}).join('')+'</div></div>';
     }).join('')+'</div>';
   });
-  mount.innerHTML='<p class="ops-note effective-verdicts-note">Verdicts against this hive&rsquo;s baseline, the same as Governor &rsaquo; PRs by model: <b>Good</b> and <b>Poor</b> are clearly above or below it, <b>Mixed</b> is not clearly different, and a setup under '+Number(d.min_merged_prs||5)+' merged PRs is <b>Not enough data</b>. The table below keeps every column and control.</p>'+html;
+  mount.innerHTML='<p class="ops-note effective-verdicts-note">Verdicts against this hive&rsquo;s baseline, the same as Governor &rsaquo; PRs by model: <b>Good</b> and <b>Poor</b> are clearly above or below it, <b>Mixed</b> is not clearly different, and a model under '+Number(d.min_merged_prs||5)+' merged PRs is <b>Not enough data</b>. The table below keeps every column and control.</p>'+html;
 }
 var effectiveVerdictSeq=0;
 function loadEffectiveVerdicts(){
@@ -3580,6 +3677,7 @@ function renderEffectiveModels(data){
     {key:'score',type:'number',value:function(x){return effectiveModelsSort==='adjusted'?x.adjusted_score:x.score;}},
     {key:'evidence',type:'number',value:function(x){return x.distinct_contributors;}},
     {key:'difficulty',type:'number',value:function(x){var m=x.difficulty_mix||{};return Number(m.hard||0);}},
+    {key:'issue_quality',type:'number',value:function(x){var m=x.issue_quality_mix||{};return Number(m.specified||0);}},
     {key:'merged_prs',type:'number',value:function(x){return x.merged_prs;}},
     {key:'first_pass_merge_rate',type:'percent',value:function(x){return x.first_pass_merge_rate;}},
     {key:'avg_review_rounds',type:'number',value:function(x){return x.avg_review_rounds;}},
@@ -3593,7 +3691,9 @@ function renderEffectiveModels(data){
     {key:'nothing_to_ship_rate',type:'percent',value:function(x){return x.nothing_to_ship_rate;}},
     {key:'first_push_ci_pass_rate',type:'percent',value:function(x){return effectiveSampledValue(x.first_push_ci_pass_rate,x.first_push_ci_samples);}},
     {key:'maintainer_edit_rate',type:'percent',value:function(x){return effectiveSampledValue(x.maintainer_edit_rate,x.maintainer_edit_samples);}},
+    {key:'hive_fixer_share',type:'percent',value:function(x){return effectiveSampledValue(x.hive_fixer_share,x.hive_fixer_samples);}},
     {key:'revert_rate_14d',type:'percent',value:function(x){return effectiveSampledValue(x.revert_rate_14d,x.revert_eligible_14d);}},
+    {key:'outside_queue_share',type:'percent',value:function(x){return effectiveSampledValue(x.outside_queue_share,x.prs);}},
     {key:'closed_unmerged_rate',type:'percent',value:function(x){return effectiveSampledValue(x.closed_unmerged_rate,Number(x.merged_prs||0)+Number(x.closed_unmerged||0));}},
     {key:'median_claim_to_pr_minutes',type:'number',value:function(x){return effectiveSampledValue(x.median_claim_to_pr_minutes,x.claim_to_pr_samples);}},
     {key:'median_pr_to_merge_minutes',type:'number',value:function(x){return effectiveSampledValue(x.median_pr_to_merge_minutes,x.pr_to_merge_samples);}},
@@ -3613,6 +3713,7 @@ function renderEffectiveModels(data){
       '<th aria-sort="'+sortable.ariaSort('score')+'">'+sortable.header('score',effectiveModelsSort==='adjusted'?'Adjusted score':'Score')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('evidence')+'">'+sortable.header('evidence','Evidence')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('difficulty')+'">'+sortable.header('difficulty','Easy / med / hard')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('issue_quality')+'">'+sortable.header('issue_quality','Spec / part / bare')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('merged_prs')+'">'+sortable.header('merged_prs','Merged PRs')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('first_pass_merge_rate')+'">'+sortable.header('first_pass_merge_rate','First-pass')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('avg_review_rounds')+'">'+sortable.header('avg_review_rounds','Review rounds')+'</th>'+
@@ -3626,7 +3727,9 @@ function renderEffectiveModels(data){
       '<th aria-sort="'+sortable.ariaSort('nothing_to_ship_rate')+'">'+sortable.header('nothing_to_ship_rate','Nothing to ship')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('first_push_ci_pass_rate')+'">'+sortable.header('first_push_ci_pass_rate','CI 1st push')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('maintainer_edit_rate')+'">'+sortable.header('maintainer_edit_rate','Maintainer edit')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('hive_fixer_share')+'">'+sortable.header('hive_fixer_share','Hive fixer')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('revert_rate_14d')+'">'+sortable.header('revert_rate_14d','Reverted 14d')+'</th>'+
+      '<th aria-sort="'+sortable.ariaSort('outside_queue_share')+'">'+sortable.header('outside_queue_share','Outside queue')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('closed_unmerged_rate')+'">'+sortable.header('closed_unmerged_rate','Closed unmerged')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('median_claim_to_pr_minutes')+'">'+sortable.header('median_claim_to_pr_minutes','Claim→PR')+'</th>'+
       '<th aria-sort="'+sortable.ariaSort('median_pr_to_merge_minutes')+'">'+sortable.header('median_pr_to_merge_minutes','PR→merge')+'</th>'+
@@ -3641,7 +3744,8 @@ function renderEffectiveModels(data){
         }).join('<br>');
         var splitLabel=x.configuration?(' · '+esc(x.configuration)):(x.effort?(' · effort '+esc(x.effort)):'');
         var seenSpellings=(x.model_spellings&&x.model_spellings.length>1)?(' · seen as '+esc(x.model_spellings.join(', '))):'';
-        var heading=x.heading||((x.model||'unknown')+(x.config_id||x.effort?' ('+(x.effort_label||x.effort||'unknown')+')':''));
+        var modelLabel=x.model==='router-alias-unresolved'?'router alias (model not resolved)':(x.model||'unknown');
+        var heading=x.heading||(modelLabel+(x.config_id||x.effort?' ('+(x.effort_label||x.effort||'unknown')+')':''));
         var versionLabel=(x.model_versions&&x.model_versions.length)?(' · v '+esc(x.model_versions.join(', '))):'';
         var tierRow='';
         if(showTiers&&x.tier&&x.tier!==lastTier){lastTier=x.tier;tierRow='<tr class="effective-tier-row"><td colspan="13">Tier '+Number(x.tier)+' · differences within a tier are not significant</td></tr>';}
@@ -3649,6 +3753,7 @@ function renderEffectiveModels(data){
           '<td>'+effectiveScoreCell(x)+'</td>'+
           '<td>'+effectiveBreadthCell(x)+'</td>'+
           '<td>'+effectiveDifficultyCell(x)+'</td>'+
+          '<td>'+effectiveIssueQualityCell(x)+'</td>'+
           '<td>'+Number(x.merged_prs||0)+'<div class="effective-sub">'+Number(x.prs||0)+' PRs</div></td>'+
           '<td>'+effectiveRateCI(x,'first_pass_merge_rate',effectivePct(x.first_pass_merge_rate))+'</td>'+
           '<td>'+effectiveFixed(x.avg_review_rounds)+'</td>'+
@@ -3662,7 +3767,9 @@ function renderEffectiveModels(data){
           '<td>'+effectiveRateCI(x,'nothing_to_ship_rate',effectiveRunPct(x,x.nothing_to_ship_rate))+'</td>'+
           '<td>'+effectiveSampledPct(x.first_push_ci_pass_rate,x.first_push_ci_samples)+'<div class="effective-sub">'+Number(x.first_push_ci_samples||0)+' measured</div></td>'+
           '<td>'+effectiveSampledPct(x.maintainer_edit_rate,x.maintainer_edit_samples)+'<div class="effective-sub">'+Number(x.maintainer_edit_samples||0)+' measured</div></td>'+
+          '<td>'+effectiveSampledPct(x.hive_fixer_share,x.hive_fixer_samples)+'<div class="effective-sub">'+Number(x.hive_fixer_samples||0)+' measured</div></td>'+
           '<td>'+effectiveSampledPct(x.revert_rate_14d,x.revert_eligible_14d)+'<div class="effective-sub">'+Number(x.reverted_14d||0)+' of '+Number(x.revert_eligible_14d||0)+' old enough</div></td>'+
+          '<td>'+effectiveSampledPct(x.outside_queue_share,x.prs)+'<div class="effective-sub">'+Number(x.outside_queue_prs||0)+' of '+Number(x.prs||0)+' PRs</div></td>'+
           '<td title="'+esc(effectiveCloseReasons(x))+'">'+effectiveSampledPct(x.closed_unmerged_rate,Number(x.merged_prs||0)+Number(x.closed_unmerged||0))+'<div class="effective-sub">'+Number(x.closed_unmerged||0)+' closed</div></td>'+
           '<td>'+effectiveSampledMinutes(x.median_claim_to_pr_minutes,x.claim_to_pr_samples)+'<div class="effective-sub">'+Number(x.claim_to_pr_samples||0)+' runs</div></td>'+
           '<td>'+effectiveSampledMinutes(x.median_pr_to_merge_minutes,x.pr_to_merge_samples)+'<div class="effective-sub">'+Number(x.pr_to_merge_samples||0)+' PRs</div></td>'+
@@ -3832,6 +3939,55 @@ function renderEvalHeadToHead(data){
         '</tr>';
     }).join('')+'</tbody></table>';
 }
+// Contributor PR outcomes (#24054): per-contributor PR totals, 14-day revert
+// rate and outside-the-queue share over the same PR history and window as Most
+// effective models.
+var contributorOutcomesRequested=false,contributorOutcomesWindow='7d',contributorOutcomesSeq=0;
+function loadContributorOutcomesIfOpen(){
+  if(contributorOutcomesRequested||ccOpsSectionRead('contributor-outcomes-card'))return;
+  loadContributorOutcomes();
+}
+function loadContributorOutcomes(){
+  contributorOutcomesRequested=true;
+  var mount=document.getElementById('contributor-outcomes-rows');if(!mount)return;
+  var seq=++contributorOutcomesSeq;
+  mount.innerHTML='<div class="ops-empty">Loading contributor PR outcomes&hellip;</div>';
+  fetch('/api/contribute/contributor-outcomes?window='+encodeURIComponent(contributorOutcomesWindow)).then(function(r){return r.json();}).then(function(d){
+    if(seq!==contributorOutcomesSeq)return;
+    renderContributorOutcomes(d||{});
+  }).catch(function(){
+    if(seq!==contributorOutcomesSeq)return;
+    mount.innerHTML='<div class="ops-empty">Could not load contributor PR outcomes.</div>';
+  });
+}
+function renderContributorOutcomes(data){
+  var mount=document.getElementById('contributor-outcomes-rows');if(!mount)return;
+  var rows=data.contributors||[];
+  var count=document.getElementById('contributor-outcomes-count');
+  if(count)count.textContent=rows.length+' contributor'+(rows.length===1?'':'s')+(Number(data.outside_queue_prs||0)>0?' · '+effectivePct(data.outside_queue_share)+' outside the queue':'');
+  var cov=document.getElementById('contributor-outcomes-coverage');
+  if(cov)cov.textContent=effectiveCoverageText(data.coverage);
+  if(!rows.length){mount.innerHTML='<div class="ops-empty">No contributor PRs in this window.</div>';return;}
+  mount.innerHTML='<table class="effective-table"><thead><tr><th>Contributor</th><th>Setup</th><th>PRs</th><th>Merged</th><th>Closed unmerged</th><th>Outside queue</th><th>Reverted 14d</th></tr></thead><tbody>'+
+    rows.map(function(x){
+      var setups=(x.setups&&x.setups.length)?x.setups.join(', '):'in queue';
+      return '<tr><td><div class="effective-model"><b>'+esc(x.contributor||'unknown')+'</b></div></td>'+
+        '<td>'+esc(setups)+'</td>'+
+        '<td>'+Number(x.prs||0)+'</td>'+
+        '<td>'+Number(x.merged||0)+'</td>'+
+        '<td>'+Number(x.closed_unmerged||0)+'</td>'+
+        '<td>'+effectiveSampledPct(x.outside_queue_share,x.prs)+'<div class="effective-sub">'+Number(x.outside_queue_prs||0)+' of '+Number(x.prs||0)+' PRs</div></td>'+
+        '<td>'+effectiveSampledPct(x.revert_rate_14d,x.revert_eligible_14d)+'<div class="effective-sub">'+Number(x.reverted_14d||0)+' of '+Number(x.revert_eligible_14d||0)+' old enough</div></td>'+
+        '</tr>';
+    }).join('')+'</tbody></table>';
+}
+document.querySelectorAll('[data-contrib-out-window]').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    contributorOutcomesWindow=btn.getAttribute('data-contrib-out-window')||'7d';
+    document.querySelectorAll('[data-contrib-out-window]').forEach(function(b){b.classList.toggle('active',b===btn);});
+    loadContributorOutcomes();
+  });
+});
 // tierBadge renders a small tier medallion / rank badge from a REAL trust tier.
 // The five known tiers each get a muted metal-ish accent class; an unknown/blank
 // tier is treated as newcomer (neutral). extraCls lets callers request the compact
@@ -3995,7 +4151,7 @@ function lbRow(e,rank){
   // Human contributors link to their public dossier — the standings become a way
   // INTO the records. Agents have no dossier, so they stay plain text.
   var nameCell=(!e.is_agent&&uname)
-    ?('<a class="lb-name__link" href="/contribute/dossier/'+encodeURIComponent(uname)+'">'+name+'</a>')
+    ?('<a class="lb-name__link" data-person="'+esc(uname)+'" href="/contribute/dossier/'+encodeURIComponent(uname)+'">'+name+'</a>')
     :name;
   nameCell+=a2line;
   if(!e.is_agent&&uname)nameCell+=socialShareControls('/share/player/'+encodeURIComponent(uname),'Hive contributor '+uname);
@@ -4420,7 +4576,7 @@ function meCollaborators(p){
     var how=ME_COLLAB_HOW[c.how]||'worked together';
     var occ=(c.occasions>1)?(' · '+c.occasions+' occasions'):'';
     out+='<a class="dz-collab" href="/contribute/dossier/'+encodeURIComponent(c.username)+'">'
-      +'<img class="dz-collab__av" src="https://github.com/'+encodeURIComponent(c.username)+'.png" alt="" '
+      +'<img class="dz-collab__av" src="https://avatars.githubusercontent.com/'+encodeURIComponent(c.username)+'" alt="" '
         +'data-hide-on-error="1">'
       +'<span class="dz-collab__body"><span class="dz-collab__name">'+esc(c.username)+'</span>'
       +'<span class="dz-collab__how">'+esc(how)+esc(occ)+'</span></span></a>';
@@ -4574,7 +4730,7 @@ function meLoadFieldLog(username){
 
 function renderMeCard(mount,p){
   var tier=p.trust_tier||'newcomer';
-  var avatar=p.avatar_url||('https://github.com/'+encodeURIComponent(p.github_username)+'.png');
+  var avatar=p.avatar_url||('https://avatars.githubusercontent.com/'+encodeURIComponent(p.github_username));
   var themeID=meThemeID();
   var rankMeta=ME_RANK_META[tier]||ME_RANK_META.newcomer;
   var em=meEmblemProps(p.emblem_seed||p.github_username||'');
@@ -5809,6 +5965,9 @@ onEl('clanker-list','click',function(e){
   }
   if(role==='message'){ccToggleMessageForm(b.getAttribute('data-cid'),b.getAttribute('data-user')||'this contributor',b);return;}
   if(role!=='revoke'&&role!=='remove'&&role!=='requeue')return;
+  // #24203: these live in the card's "⋯" menu; close it once one is chosen.
+  var menu=b.closest?b.closest('details.clanker-menu'):null;
+  if(menu)menu.open=false;
   var cid=b.getAttribute('data-cid'),user=b.getAttribute('data-user')||'this contributor';
   if(role==='requeue'){
     // Reassign (kubestellar/hive#2568 + follow-up): take the clanker off its in-flight
@@ -5940,6 +6099,7 @@ function capabilityLine(caps){
   if(caps.pi_configuration)parts.push('config:'+esc(caps.pi_configuration));
   if(caps.pi_authentication)parts.push('auth:'+esc(caps.pi_authentication));
   if(caps.pi_invocation)parts.push('invoke:'+esc(caps.pi_invocation));
+  if(caps.can_update_workflows===false)parts.push('workflow scope: missing');
   if(!parts.length)return '';
   return '<div class="clanker-sub clanker-declares" title="Self-declared by the client. Advisory only — the hub records and shows it but never routes, gates, or trusts work on it.">declares: '+parts.join(' &middot; ')+'</div>';
 }
@@ -6105,138 +6265,212 @@ function renderClankers(list){
   ccDeferredClankers=null;
   if(!list.length){el.innerHTML='<div class="ops-empty">No contributor agents connected right now.</div>';return;}
   var paneScrolls=ccPaneScrollsRead(el);
-  el.innerHTML=list.map(function(c){
-    var user=c.github_username||c.contributor_id||'contributor agent';
-    // Row key: the data-clanker attribute and the pane's open-state key. Declared
-    // first because the pane block below reads it; a later var left it undefined
-    // there, so an open pane closed on every 4-second poll.
-    var key=(c.github_username||c.contributor_id||'').toLowerCase();
-    var av=c.github_username?'<img class="clanker-av" src="https://github.com/'+esc(c.github_username)+'.png" alt="">':'<span class="clanker-av"></span>';
-    // Trust tier is now surfaced as a compact medallion beside the identity (below),
-    // so drop it from the middot sub-line to avoid duplicating the same string.
-    // #21934: with prewalk, the running model (and its phase) and the whole
-    // planner/executor pair are shown side by side: the handoff moves the
-    // former and never hides the planner.
-    var pwLabel=ccPrewalkLabel(c);
-    // #22390: the model line carries the effort WITH its provenance
-    // ("high · observed", or default-legacy for a pre-provenance relay).
-    var modelBit=pwLabel?'':(c.model?(ccModelWithSource(c)+(ccEffortWithSource(c)?(' (<span title="'+'observed, explicit_override and inferred_default here describe where the reasoning effort came from, not the identity of the model'+'">'+ccEffortWithSource(c)+'</span>)'):'')):'');
-    var sub=[c.cli_backend?esc(c.cli_backend):'',modelBit].filter(Boolean).concat(pwLabel?[ccPrewalkActiveLabel(c),pwLabel].filter(Boolean):[]).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
-    // Small tier badge from this clanker's REAL trust_tier (defaults to newcomer).
-    var tierPill=tierBadge(c.trust_tier,'tier-inline');
-    var trustedBadge=c.eligible_for_trusted?'<span class="clanker-status reviewing" title="20+ PR tasks; use the tier dropdown to grant trusted">eligible for trusted</span>':'';
-    // #12502: capacity, every in-flight item tagged NEW/REWORK, and the
-    // contributor's returned PRs that have not been dispatched to them. The
-    // in-flight list supersedes the single "on repo#N" line; the idle line
-    // is suppressed while rework is waiting (the pending-rework line right
-    // after it carries the count); otherwise it reads "idle: ..." as before.
-    var task=clankerCapacityLine(c)+clankerInFlightLines(c)+clankerIdleLine(c)+clankerPendingReworkLine(c);
-    // #2547 (DECLARE half): the client-declared runtime posture, surfaced READ-ONLY
-    // exactly like cli_backend/model/role above. It is a self-report and is NEVER
-    // used to route or gate work — see capabilityLine() for the "self-declared" note
-    // that keeps that visible at the point of use (per the issue's risk section).
-    var capsLine=capabilityLine(c.capabilities);
-    // #2547 (peer-compatibility): the declared protocol version above is only
-    // meaningful next to the hub's own. Renders nothing when they agree or when
-    // the client declared none, so this is silent for a healthy fleet.
-    var protoLine=protocolLine(c.protocol);
-    var knowLine=knowledgeLine(c);
-    // #2677: this contributor's own label interests, read-only, so the operator
-    // gets a fleet-wide view of who prefers what without cross-referencing each
-    // profile separately (the data already travels in this same fleet snapshot).
-    var interestsLine=clankerInterestsLine(c.label_interests);
-    // #7317 item 3: the most recent failure this connection reported, in the
-    // operator's terms (kind, reason, when, which task) — it has travelled on
-    // this snapshot since #2547 and was never drawn. Plus a link that fills the
-    // run-history lookup below with this login, which is where the record of
-    // EVERY run (not just the last failure) lives.
-    var failLine=clankerFailureLine(c.last_failure);
-    var histLink=c.github_username?('<div class="clanker-sub"><button type="button" class="clanker-link" data-role="runs" data-user="'+esc(c.github_username)+'">run history &rarr;</button></div>'):'';
-    // #22612: console history stays reachable after a handoff, revocation or
-    // reconnect; the read itself is read-write/owner gated server-side.
-    var consLink=(adminEnabled&&c.github_username)?('<div class="clanker-sub">'+ccConsoleLinks(c.github_username,'')+'</div>'):'';
-    // The agent's terminal, as the relay last reported it, while a task is in
-    // flight. Server-gated: the field is absent for a viewer the hub does not
-    // admit, and then nothing renders — no "sign in" nag on every row.
-    var paneBlock=clankerPaneBlock(c.pane_tail,key);
-    // #2534: owner/read-write get per-contributor admin actions wired to the
-    // EXISTING endpoints — set trust tier / promote (PUT /api/contributors/{id}/trust),
-    // revoke (POST .../revoke), remove (DELETE .../{id}). Hidden for read viewers.
-    // The contributor id (not the username) keys those endpoints.
-    var actions='';
-    if(adminEnabled&&c.contributor_id){
-      var cid=esc(c.contributor_id);
-      var tier=c.trust_tier||'newcomer';
-      var opts=['newcomer','contributor','trusted','merger','advisor'].map(function(t){
-        return '<option value="'+t+'"'+(t===tier?' selected':'')+'>'+t+'</option>';
-      }).join('');
-      // Reassign (kubestellar/hive#2568 + follow-up) is only meaningful while the clanker
-      // is HOLDING a task — an operator moves work they can see is wedged. Hidden when
-      // idle. It reuses the existing requeue endpoint/role; its handler now releases the
-      // task AND immediately reassigns this clanker its next-priority item. An ⓘ marker
-      // (same info-btn affordance as the cooldown explainer) states the outcome on hover,
-      // so the operator understands it WITHOUT opening the confirm dialog.
-      var reassignInfo='Reassign takes this contributor agent off its current task and immediately hands it the next-priority item, so it keeps working. The released task goes back to the ready queue for another contributor, and isn&rsquo;t re-offered to this agent for a short window.';
-      var requeueBtn=c.current_task
-        ?('<span class="info-affordance"><button type="button" class="hv-btn btn-secondary btn-sm admin-act" title="'+reassignInfo+'" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="requeue">Reassign</button>'+
-          '<button type="button" class="hv-btn btn-icon btn-sm info-btn" tabindex="-1" aria-label="What does Reassign do?" title="'+reassignInfo+'">&#9432;</button></span>')
-        :'';
-      actions='<div class="admin-actions" data-role-grants-cid="'+cid+'">'+
-        '<select class="hv-btn btn-secondary btn-sm admin-act" title="Set trust tier (maintainer voucher)" data-cid="'+cid+'" data-role="tier">'+opts+'</select>'+
-        '<label class="clanker-act-as">Acting as '+clankerActingAsControl(c,cid)+'</label>'+
-        requeueBtn+
-        ccOperatorMessageStatus(c)+
-        '<button type="button" class="hv-btn btn-secondary btn-sm admin-act" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="message">Message</button>'+        '<button type="button" class="hv-btn btn-danger btn-sm admin-act danger" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="revoke">Revoke</button>'+
-        '<button type="button" class="hv-btn btn-danger btn-sm admin-act danger" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="remove">Remove</button>'+
-        clankerAgentRoleGrantControl(c,cid)+
-        '</div>';
-    }
-    // #command-center: at-a-glance status pill (working / reviewing / idle) and a
-    // stable data-clanker key so the travel animation can target this row. "review"
-    // is inferred when the in-flight task carries a review-ish signal; otherwise a
-    // task in flight is "working" and no task is "idle".
-    var busy=c.current_task||(c.in_flight&&c.in_flight.length);
-    var st=busy?'working':'idle';
-    if(c.current_task&&/review|lgtm|approve/i.test((c.current_task.kind||'')+' '+(c.current_task.title||'')))st='reviewing';
-    var statusText=st;
-    if(busy&&c.role)statusText=st+' &middot; as '+esc(c.role);
-    var statusPill='<span class="clanker-status '+st+'">'+statusText+'</span>';
-    // Enter pop-in for a clanker we haven't seen in the previous render (army framing).
-    var isNew=key&&!ccKnownClankers[key];
-    var rowCls='clanker-row'+(isNew?' cc-enter':'');
-    var rowTitle=c.role_mismatch?(' title="'+esc(c.role_mismatch)+'"'):'';
-    return '<div class="'+rowCls+'" data-clanker="'+esc(key)+'"'+rowTitle+'><span class="clanker-dot'+(c.stale?' stale':'')+'"></span>'+av+
-      '<div class="clanker-main"><div class="clanker-user">'+esc(user)+statusPill+tierPill+trustedBadge+'</div>'+
-      '<div class="clanker-sub">'+(sub||'&mdash;')+'</div>'+task+knowLine+failLine+capsLine+protoLine+interestsLine+paneBlock+histLink+consLink+'</div>'+
-      (actions||('<span class="feed-time">'+esc(rel(c.connected_at))+'</span>'))+'</div>';
-  }).join('');
+  el.innerHTML=list.map(function(c){return clankerCardHTML(c);}).join('');
   ccPaneScrollsRestore(el,paneScrolls);
+}
+// #24839: the card body's blocks (current work or the rework alert, the
+// loadout line, the relay details / run history row) each sit in their own
+// section, and every section after the first carries the divider class so
+// the reader can tell where one block ends and the next begins. Blocks that
+// render nothing ('') are skipped, so a card missing a block gets no empty
+// section and no divider before its first block.
+function clankerBodySections(blocks){
+  var out='',seen=0;
+  for(var i=0;i<(blocks||[]).length;i++){
+    var b=blocks[i];
+    if(!b)continue;
+    out+='<div class="clanker-section'+(seen>0?' clanker-section-div':'')+'">'+b+'</div>';
+    seen++;
+  }
+  return out;
+}
+// One fleet card (a row of the clanker-list), extracted from renderClankers
+// so the node render tests exercise the exact markup the fleet poll draws
+// (#24839). Reads the page globals adminEnabled, ccKnownClankers and
+// ccOpenPanes exactly as the inline code did.
+function clankerCardHTML(c){
+  var user=c.github_username||c.contributor_id||'contributor agent';
+  // Row key: the data-clanker attribute and the pane's open-state key. Declared
+  // first because the pane block below reads it; a later var left it undefined
+  // there, so an open pane closed on every 4-second poll.
+  var key=(c.github_username||c.contributor_id||'').toLowerCase();
+  var av=c.github_username?'<img class="clanker-av" src="https://avatars.githubusercontent.com/'+esc(c.github_username)+'" alt="">':'<span class="clanker-av"></span>';
+  // Trust tier is now surfaced as a compact medallion beside the identity (below),
+  // so drop it from the middot sub-line to avoid duplicating the same string.
+  // #21934: with prewalk, the running model (and its phase) and the whole
+  // planner/executor pair are shown side by side: the handoff moves the
+  // former and never hides the planner.
+  var pwLabel=ccPrewalkLabel(c);
+  // #22390: the model line carries the effort WITH its provenance
+  // ("high · observed", or default-legacy for a pre-provenance relay).
+  // #24203: the card shows the effort value; its provenance label
+  // (observed, default-legacy, ...) moves into the tooltip.
+  var modelBit='';
+  if(!pwLabel&&c.model){
+    var efSrc=ccEffortWithSource(c),efVal=String(c.reasoning_effort||'').trim();
+    modelBit=ccModelWithSource(c)+(efSrc?(' (<span title="'+'reasoning effort: '+efSrc+'. observed, explicit_override and inferred_default describe where the reasoning effort came from, not the identity of the model'+'">'+(efVal?esc(efVal):efSrc)+'</span>)'):'');
+  }
+  var sub=[c.cli_backend&&!(modelBit&&c.resolved_model_source==='proxy_config')?esc(c.cli_backend):'',modelBit].filter(Boolean).concat(pwLabel?[ccPrewalkActiveLabel(c),pwLabel].filter(Boolean):[]).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
+  // Small tier badge from this clanker's REAL trust_tier (defaults to newcomer).
+  var tierPill=tierBadge(c.trust_tier,'tier-inline');
+  var trustedBadge=c.eligible_for_trusted?'<span class="clanker-status reviewing" title="20+ PR tasks; use the tier dropdown to grant trusted">eligible for trusted</span>':'';
+  // #12502: capacity, every in-flight item tagged NEW/REWORK, and the
+  // contributor's returned PRs that have not been dispatched to them. The
+  // in-flight list supersedes the single "on repo#N" line; the idle line
+  // is suppressed while rework is waiting (the pending-rework line right
+  // after it carries the count); otherwise it reads "idle: ..." as before.
+  // #24203: these make up the card's "Now" block, in the body font; the
+  // capacity moves onto the one setup line below.
+  var task=clankerInFlightLines(c)+clankerIdleLine(c)+clankerPendingReworkLine(c);
+  var nowBlock=task?('<div class="clanker-now">'+task+'</div>'):'';
+  var capBit=clankerCapacityLine(c);
+  var setup=[sub,capBit].filter(Boolean).join(' &middot; ');
+  // #2547 (DECLARE half): the client-declared runtime posture, surfaced READ-ONLY
+  // exactly like cli_backend/model/role above. It is a self-report and is NEVER
+  // used to route or gate work — see capabilityLine() for the "self-declared" note
+  // that keeps that visible at the point of use (per the issue's risk section).
+  var capsLine=capabilityLine(c.capabilities);
+  // #2547 (peer-compatibility): the declared protocol version above is only
+  // meaningful next to the hub's own. Renders nothing when they agree or when
+  // the client declared none, so this is silent for a healthy fleet.
+  var protoLine=protocolLine(c.protocol);
+  var knowLine=knowledgeLine(c);
+  // #2677: this contributor's own label interests, read-only, so the operator
+  // gets a fleet-wide view of who prefers what without cross-referencing each
+  // profile separately (the data already travels in this same fleet snapshot).
+  var interestsLine=clankerInterestsLine(c.label_interests);
+  // #7317 item 3: the most recent failure this connection reported, in the
+  // operator's terms (kind, reason, when, which task) — it has travelled on
+  // this snapshot since #2547 and was never drawn. Plus a link that fills the
+  // run-history lookup below with this login, which is where the record of
+  // EVERY run (not just the last failure) lives.
+  var failLine=clankerFailureLine(c.last_failure,key);
+  var histLink=c.github_username?('<button type="button" class="clanker-link" data-role="runs" data-ux-tier="beginner" data-user="'+esc(c.github_username)+'">run history &rarr;</button>'):'';
+  // #22612: console history stays reachable after a handoff, revocation or
+  // reconnect; the read itself is read-write/owner gated server-side.
+  var consLink=(adminEnabled&&c.github_username)?('<div class="clanker-sub">'+ccConsoleLinks(c.github_username,'')+'</div>'):'';
+  // #24203: support details that are rarely needed sit in a collapsed
+  // "Relay details" disclosure, whose open state survives the fleet poll
+  // through ccOpenPanes like the agent pane. Run history stays visible.
+  var relayBody=clankerReworkDetailLine(c)+capsLine+knowLine+interestsLine+consLink;
+  var relayKey=key+':relay';
+  var relayBlock=relayBody?('<details class="clanker-relay" data-pane="'+esc(relayKey)+'"'+(ccOpenPanes[relayKey]?' open':'')+'><summary data-ux-tier="advanced">Relay details</summary><div class="clanker-relay-body">'+relayBody+'</div></details>'):'';
+  var moreRow=(relayBlock||histLink)?('<div class="clanker-more">'+relayBlock+histLink+'</div>'):'';
+  // The agent's terminal, as the relay last reported it, while a task is in
+  // flight. Server-gated: the field is absent for a viewer the hub does not
+  // admit, and then nothing renders — no "sign in" nag on every row.
+  var paneBlock=clankerPaneBlock(c.pane_tail,key);
+  // #2534: owner/read-write get per-contributor admin actions wired to the
+  // EXISTING endpoints — set trust tier / promote (PUT /api/contributors/{id}/trust),
+  // revoke (POST .../revoke), remove (DELETE .../{id}). Hidden for read viewers.
+  // The contributor id (not the username) keys those endpoints.
+  var actions='';
+  if(adminEnabled&&c.contributor_id){
+    var cid=esc(c.contributor_id);
+    var tier=c.trust_tier||'newcomer';
+    var opts=['newcomer','contributor','trusted','merger','advisor'].map(function(t){
+      return '<option value="'+t+'"'+(t===tier?' selected':'')+'>'+t+'</option>';
+    }).join('');
+    // Reassign (kubestellar/hive#2568 + follow-up) is only meaningful while the clanker
+    // is HOLDING a task — an operator moves work they can see is wedged. Hidden when
+    // idle. It reuses the existing requeue endpoint/role; its handler now releases the
+    // task AND immediately reassigns this clanker its next-priority item. An ⓘ marker
+    // (same info-btn affordance as the cooldown explainer) states the outcome on hover,
+    // so the operator understands it WITHOUT opening the confirm dialog.
+    var reassignInfo='Reassign takes this contributor agent off its current task and immediately hands it the next-priority item, so it keeps working. The released task goes back to the ready queue for another contributor, and isn&rsquo;t re-offered to this agent for a short window.';
+    var requeueBtn=c.current_task
+      ?('<span class="info-affordance"><button type="button" class="hv-btn btn-secondary btn-sm admin-act" title="'+reassignInfo+'" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="requeue">Reassign</button>'+
+        '<button type="button" class="hv-btn btn-icon btn-sm info-btn" tabindex="-1" aria-label="What does Reassign do?" title="'+reassignInfo+'">&#9432;</button></span>')
+      :'';
+    // #24203: Message plus compact Tier / Acting as dropdowns; the rarer
+    // Reassign, Revoke and Remove sit behind a "⋯" menu (same buttons, same
+    // confirm dialogs), whose open state survives the poll.
+    var menuKey=key+':menu';
+    var menu='<details class="clanker-menu" data-pane="'+esc(menuKey)+'"'+(ccOpenPanes[menuKey]?' open':'')+'>'+
+      '<summary class="hv-btn btn-secondary btn-sm admin-act" data-ux-tier="advanced" aria-label="More actions for '+esc(user)+'" title="More actions">&#8943;</summary>'+
+      '<div class="clanker-menu-items">'+requeueBtn+
+      '<button type="button" class="hv-btn btn-danger btn-sm admin-act danger" data-ux-tier="advanced" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="revoke">Revoke</button>'+
+      '<button type="button" class="hv-btn btn-danger btn-sm admin-act danger" data-ux-tier="advanced" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="remove">Remove</button>'+
+      '</div></details>';
+    actions='<div class="admin-actions" data-role-grants-cid="'+cid+'">'+
+      ccOperatorMessageStatus(c)+
+      '<button type="button" class="hv-btn btn-secondary btn-sm admin-act" data-cid="'+cid+'" data-user="'+esc(user)+'" data-role="message">Message</button>'+
+      '<label class="clanker-act-as">Tier <select class="hv-btn btn-secondary btn-sm admin-act" title="Set trust tier (maintainer voucher)" data-ux-tier="advanced" data-cid="'+cid+'" data-role="tier">'+opts+'</select></label>'+
+      '<label class="clanker-act-as">Acting as '+clankerActingAsControl(c,cid)+'</label>'+
+      menu+
+      clankerAgentRoleGrantControl(c,cid)+
+      '</div>';
+  }
+  // #command-center: at-a-glance status pill (working / reviewing / idle) and a
+  // stable data-clanker key so the travel animation can target this row. "review"
+  // is inferred when the in-flight task carries a review-ish signal; otherwise a
+  // task in flight is "working" and no task is "idle".
+  var busy=c.current_task||(c.in_flight&&c.in_flight.length);
+  var st=busy?'working':'idle';
+  if(c.current_task&&/review|lgtm|approve/i.test((c.current_task.kind||'')+' '+(c.current_task.title||'')))st='reviewing';
+  var statusText=st;
+  if(busy&&c.role)statusText=st+' &middot; as '+esc(c.role);
+  var statusPill='<span class="clanker-status '+st+'">'+statusText+'</span>';
+  // Enter pop-in for a clanker we haven't seen in the previous render (army framing).
+  var isNew=key&&!ccKnownClankers[key];
+  var rowCls='clanker-row'+(isNew?' cc-enter':'');
+  var rowTitle=c.role_mismatch?(' title="'+esc(c.role_mismatch)+'"'):'';
+  return '<div class="'+rowCls+'" data-clanker="'+esc(key)+'"'+rowTitle+'><span class="clanker-dot'+(c.stale?' stale':'')+'"></span>'+av+
+    '<div class="clanker-main"><div class="clanker-user">'+(c.github_username?ccPersonName(user):esc(user))+statusPill+tierPill+trustedBadge+'</div>'+
+    clankerBodySections([nowBlock,'<div class="clanker-sub clanker-setup">'+(setup||'&mdash;')+'</div>'+failLine+protoLine+paneBlock,moreRow])+'</div>'+
+    (actions||('<span class="feed-time">'+esc(rel(c.connected_at))+'</span>'))+'</div>';
 }
 // #12502 helpers: capacity / in-flight / idle / awaiting-rework lines. Each
 // returns '' when there is nothing to show.
 function clankerCapacityLine(c){
   var n=c.parallel_capacity|0;
-  var txt=n>0?('max parallel '+n+(c.fix_mode?(' &middot; '+esc(c.fix_mode)):'')):'max parallel: not advertised';
-  var tip=n>0?('The contributor\'s relay advertised parallel_sessions: up to '+n+' sessions (primary + '+(n-1)+' fix sub-session'+(n===2?'':'s')+'), clamped by contribute.max_parallel_fixes.'):'The relay did not advertise parallel_sessions; a returned PR preempts its primary task (max parallel 1).';
-  return '<div class="clanker-sub clanker-capacity" title="'+tip+'">'+txt+'</div>';
+  var txt=n>0?('max parallel '+n):'max parallel: not advertised';
+  var tip=n>0?('The contributor\'s relay advertised parallel_sessions: up to '+n+' sessions (primary + '+(n-1)+' fix sub-session'+(n===2?'':'s')+'), clamped by contribute.max_parallel_fixes.'):'The relay did not advertise parallel_sessions. A returned PR pauses its primary task (max parallel 1).';
+  return '<span class="clanker-capacity" title="'+tip+'">'+txt+'</span>';
 }
 function clankerWorkRef(it){
   return ccIssueLinkHTML(it,(it.repo||'')+'#'+(it.number||''),'work-ref');
+}
+function workRepairLabel(it){
+  var label='fixing PR';
+  var tip='';
+  if(it.mode==='boundary')tip='The relay was free, so this fix is its main task.';
+  if(it.mode==='spawn'||it.mode==='preempt'){
+    var ref=/^([\w.-]+\/[\w.-]+)#([1-9]\d*)$/.exec(it.primary_ref||'');
+    var number=ref?'#'+ref[2]:'';
+    var link=ref?ccIssueLinkHTML({repo:ref[1],number:ref[2],url:it.primary_url},number):'';
+    if(it.mode==='spawn'){
+      label+=link?' alongside '+link:' (second session)';
+      tip='Running in a second session. Its main task'+(number?' ('+number+')':'')+' keeps going.';
+    }else{
+      label+=link?', '+link+' paused':' (main task paused)';
+      tip='The relay paused '+(number||'its main task')+' to run this fix and resumes it afterwards.';
+    }
+  }
+  return '<span'+(tip?' title="'+esc(tip)+'"':'')+'>'+label+'</span>';
 }
 function clankerInFlightLines(c){
   var items=c.in_flight||[];
   if(!items.length){
     // Older hubs: fall back to the single current_task line.
-    return c.current_task?('<div class="clanker-sub">on '+esc(c.current_task.repo)+'#'+esc(c.current_task.number)+'</div>'):'';
+    return c.current_task?('<div class="clanker-work">on '+esc(c.current_task.repo)+'#'+esc(c.current_task.number)+'</div>'):'';
   }
+  // #24203: one block per item. The head is the badge, the link and the full
+  // title (clamped to two lines). The meta line shows the stage, repair
+  // activity and start time. The .cc-dots separators stay with their text.
   return items.map(function(it){
     var rework=it.kind==='rework';
     var badge='<span class="work-kind '+(rework?'rework':'new')+'" title="'+(rework?'Repair of this contributor&rsquo;s own PR (fix-pr task or PR in a repair stage)':'Fresh work: a new issue claim or other non-repair task')+'">'+(rework?'REWORK':'NEW')+'</span>';
-    var stage=it.stage?(' &middot; <span class="work-stage">'+esc(it.stage)+'</span>'):'';
-    var mode=it.mode?(' &middot; '+esc(it.mode)):'';
     var title=it.title?(' <span class="work-title" title="'+esc(it.title)+'">'+esc(it.title)+'</span>'):'';
-    var since=it.started_at?(' &middot; '+esc(rel(it.started_at))):'';
-    return '<div class="clanker-sub clanker-inflight">'+badge+' '+clankerWorkRef(it)+title+stage+mode+since+'</div>';
+    var meta=[];
+    if(it.stage){
+      var words=String(it.stage).replace(/^stage\//,'').replace(/^\d+-/,'').replace(/-/g,' ');
+      meta.push('<span class="work-stage" title="'+esc(it.stage)+'">'+esc(words)+'</span>');
+    }
+    if(rework)meta.push(workRepairLabel(it));
+    if(it.started_at)meta.push('<span>started '+esc(rel(it.started_at))+'</span>');
+    return '<div class="clanker-work"><div class="work-head">'+badge+clankerWorkRef(it)+title+'</div>'+
+      (meta.length?('<div class="work-meta cc-dots">'+meta.join('')+'</div>'):'')+'</div>';
   }).join('');
 }
 function clankerIdleLine(c){
@@ -6247,7 +6481,7 @@ function clankerIdleLine(c){
   // the count here put "N PRs awaiting rework" on the card twice; the
   // status pill already reads "idle", so this line adds nothing.
   if(pend>0)return '';
-  return c.idle_reason?('<div class="clanker-sub">idle: '+esc(idleReasonLabel(c.idle_reason))+'</div>'):'';
+  return c.idle_reason?('<div class="clanker-idle">idle: '+esc(idleReasonLabel(c.idle_reason))+'</div>'):'';
 }
 // At most this many pending PRs are linked inline; the rest sit behind a
 // "show N more" disclosure (the card is a status line, not a backlog).
@@ -6265,22 +6499,57 @@ function clankerPendingReworkLine(c){
     var open=ccOpenPanes[key]?' open':'';
     links+=', <details class="clanker-rework-more" data-pane="'+esc(key)+'"'+open+'><summary>show '+rest.length+' more</summary>'+rest.join(', ')+'</details>';
   }
-  var depth=c.fix_queue_depth|0;
-  var q=depth>0?(' &middot; fix queue '+depth):'';
-  // The server's own account of why the dispatcher is holding the fix
-  // (offline, no fix-pr capability, orphaned dispatch, backoff, focus
-  // window, waiting for the relay's next ready); older hubs send none.
-  var why=c.pending_rework_blocked?('not dispatched: <span class="clanker-rework-why">'+esc(c.pending_rework_blocked)+'</span>'):'not yet dispatched';
-  return '<div class="clanker-sub clanker-rework-pending" title="'+esc(prs)+'">'+pend+' PR'+(pend===1?'':'s')+' awaiting rework ('+why+')'+q+(links?(': '+links):'')+'</div>';
+  // #24203: a short headline, then the reason on one muted line.
+  // #24840: that line only when someone can act on the reason, in the
+  // hub's plain words; the dispatcher's own reason and the fix queue depth
+  // sit under Relay details (clankerReworkDetailLine).
+  var notice=clankerReworkNotice(c);
+  var why=notice?('<div class="clanker-alert-why cc-dots"><span class="clanker-rework-why">Not dispatched: '+esc(notice)+'</span></div>'):'';
+  return '<div class="clanker-alert clanker-rework-pending" title="'+esc(prs)+'">&#9888; '+pend+' PR'+(pend===1?'':'s')+' waiting for rework'+(links?(': '+links):'')+why+'</div>';
+}
+// clankerReworkNotice is the plain-language reason pending rework is held,
+// only when the contributor or an operator can act on it (#24840); its
+// "{at}" becomes pending_rework_notice_at in the viewer's time zone.
+function clankerReworkNotice(c){
+  if(!c||!c.pending_rework_blocked_actionable||!c.pending_rework_notice)return '';
+  var n=String(c.pending_rework_notice);
+  if(n.indexOf('{at}')<0)return n;
+  var d=c.pending_rework_notice_at?new Date(c.pending_rework_notice_at):null;
+  var at=(d&&!isNaN(d.getTime()))?d.toLocaleString():(c.pending_rework_notice_at||'an unknown time');
+  return n.split('{at}').join(at);
+}
+// clankerReworkDetailLine shows the dispatcher's reasons, queue depth and
+// internal dispatch modes under Relay details.
+function clankerReworkDetailLine(c){
+  var bits=[];
+  if((c.pending_rework|0)>0){
+    if(c.pending_rework_blocked)bits.push('<span class="clanker-rework-blocked">Dispatch: '+esc(c.pending_rework_blocked)+'</span>');
+    var depth=c.fix_queue_depth|0;
+    if(depth>0)bits.push('<span>fix queue '+depth+'</span>');
+  }
+  if((c.parallel_capacity|0)>0&&c.fix_mode)bits.push('<span>Fix capacity mode: '+esc(c.fix_mode)+'</span>');
+  (c.in_flight||[]).forEach(function(it){
+    if(it.mode)bits.push('<span>'+clankerWorkRef(it)+' dispatch mode: '+esc(it.mode)+'</span>');
+  });
+  return bits.length?('<div class="clanker-sub clanker-rework-detail cc-dots">'+bits.join('')+'</div>'):'';
 }
 // #7317 item 3 helpers. Both return '' when there is nothing to show so a
 // healthy row is byte-for-byte what it was before.
-function clankerFailureLine(f){
+// #24203: the last failure is a one-line headline ("Last failure ·
+// environment · #24147 · 1h ago"); the full reason sits behind a disclosure
+// keyed by clanker, whose open state survives the fleet poll.
+function clankerFailureLine(f,key){
   if(!f||!f.reason)return '';
   var where=f.repo?(esc(f.repo)+(f.number?'#'+esc(f.number):'')):'';
-  var kind=(f.kind&&f.kind!=='unspecified')?('<b>'+esc(f.kind)+'</b> '):'';
-  var when=f.at?(' &middot; '+esc(rel(f.at))):'';
-  return '<div class="clanker-sub clanker-fail" title="'+esc(f.reason)+'">last failure: '+kind+esc(f.reason)+(where?(' &middot; '+where):'')+when+(f.permanent?' &middot; permanent':'')+'</div>';
+  var bits=['<span>&#9888; Last failure</span>'];
+  if(f.kind&&f.kind!=='unspecified')bits.push('<span>'+esc(f.kind)+'</span>');
+  if(f.number)bits.push('<span title="'+where+'">#'+esc(f.number)+'</span>');
+  else if(where)bits.push('<span>'+where+'</span>');
+  if(f.at)bits.push('<span>'+esc(rel(f.at))+'</span>');
+  if(f.permanent)bits.push('<span>permanent</span>');
+  var k=(key||'')+':fail';
+  return '<details class="clanker-alert clanker-fail" data-pane="'+esc(k)+'"'+(key&&ccOpenPanes[k]?' open':'')+'><summary class="cc-dots" data-ux-tier="beginner" title="'+esc(f.reason)+'">'+bits.join('')+' <span class="clanker-alert-more">details</span></summary>'+
+    '<div class="clanker-fail-why">'+esc(f.reason)+'</div></details>';
 }
 // Open/closed state of each row's pane <details>, keyed by clanker, so the
 // 4-second fleet re-render does not slam a pane shut while the operator is
@@ -6292,7 +6561,7 @@ function clankerPaneBlock(lines,key){
   return '<details class="clanker-pane" data-pane="'+esc(key)+'"'+open+'><summary>agent pane &middot; '+lines.length+' line'+(lines.length===1?'':'s')+'</summary><pre>'+esc(lines.join('\n'))+'</pre></details>';
 }
 onEl('clanker-list','toggle',function(e){
-  var d=e.target;if(!d||!d.classList||!(d.classList.contains('clanker-pane')||d.classList.contains('clanker-rework-more')))return;
+  var d=e.target;if(!d||!d.classList||!['clanker-pane','clanker-rework-more','clanker-relay','clanker-fail','clanker-menu'].some(function(c){return d.classList.contains(c);}))return;
   var k=d.getAttribute('data-pane');if(!k)return;
   if(d.open)ccOpenPanes[k]=true;else delete ccOpenPanes[k];
 },true);
@@ -6451,7 +6720,7 @@ function statusPill(s){
 // the item, the activity, started_at and backend/model. There is no prompt
 // preview, log or pane output to show, and none is ever sent.
 function workHiveRowHTML(w){
-  var words={fixing:'fixing',reviewing:'reviewing',rework:'reworking PR',ci_repair:'CI repair'};
+  var words={fixing:'fixing',reviewing:'reviewing',rework:'fixing PR',ci_repair:'CI repair'};
   var repoLabel=(w.repo||'')+(w.number?('#'+w.number):'');
   var act=(words.hasOwnProperty(w.activity)&&words[w.activity])||w.activity||'working';
   var name=w.agent_name||'hive agent';
@@ -6522,9 +6791,9 @@ function renderWork(list){
   for(var p=0;p<priorDetails.length;p++){var pk=priorDetails[p].getAttribute('data-wkey');if(pk)openKeys[pk]=true;}
   el.innerHTML=shown.map(function(w){
     if(w.who==='hive')return workHiveRowHTML(w);
-    var who=w.github_username?('<span class="pill pill-idle">Contributor</span><span class="feed-role">'+esc(w.github_username)+'</span>'):'';
+    var who=w.github_username?('<span class="pill pill-idle">Contributor</span><span class="feed-role">'+ccPersonName(w.github_username)+'</span>'):'';
     var cli=w.cli_backend?(' &middot; '+esc(w.cli_backend)):'';
-    var rework=workIsRework(w)?(' &middot; <span class="feed-role">reworking PR'+(w.mode?(' ('+esc(w.mode)+')'):'')+'</span>'):'';
+    var rework=workIsRework(w)?(' &middot; <span class="feed-role">'+workRepairLabel(w)+'</span>'):'';
     // #2539: read-only prompt preview. Show the exact prompt the agent runs plus
     // task metadata (repo/number/title). The server never puts the github_token in
     // prompt_preview, so this can never leak the credential.
@@ -6541,6 +6810,41 @@ function renderWork(list){
       '<div class="work-title">'+esc(w.title||'(untitled task)')+'</div>'+
       '<div class="work-meta">'+statusPill(w.status)+who+cli+rework+'</div>'+preview+'</div>';
   }).join('');
+}
+// ccModelAllowlistCell renders the "Model allowlist" row of the policy card.
+// #24110 added the owner's readable names; #24279: once those are set, a
+// contributor sees only the names (a raw /regex/ is unreadable and fills a
+// phone screen), and the stored patterns sit behind a collapsed "Show patterns"
+// for a viewer who can edit the hub settings (canEdit = adminEnabled, i.e.
+// /api/role reported owner or read-write). With no readable names the row lists
+// the names the server read out of the patterns (#24561). The server sends a
+// /regex/ and model_names_warning only to a viewer who can edit the settings.
+// #24637: a stored allowlist that is not enforced (Reject Unknown Models off)
+// says so; an editor sees its readable names (allow_model_names) with the
+// patterns behind the same collapsed toggle, never a raw /regex/ inline.
+function ccModelAllowlistCell(p,canEdit){
+  function list(a){return (a&&a.length)?a.map(esc).join(', '):'&mdash;';}
+  var strict=p.reject_unknown_models?'strict &middot; ':'';
+  var n=p.model_notice;
+  var stored=(canEdit&&p.allow_models&&p.allow_models.length)
+    ?' <details class="ops-model-patterns"><summary class="ops-note">Show patterns</summary><span class="ops-note">'+list(p.allow_models)+'</span></details>'
+    :'';
+  var warning=(canEdit&&p.model_names_warning)
+    ?'<div class="ops-note">'+esc(p.model_names_warning)+' <a href="/#settings/hub.contribute_accepted_model_names[]">Open this setting</a></div>'
+    :'';
+  if(n&&n.models_enforced&&n.model_guidance){
+    var examples=n.models&&n.models.length?' Examples of accepted model patterns: '+list(n.models):'';
+    return strict+esc(n.model_guidance)+examples+stored+warning;
+  }
+  if(n&&n.models_enforced&&n.models&&n.models.length){
+    return strict+list(n.models)+(list(n.models)===list(p.allow_models)?'':stored)+warning;
+  }
+  if(p.allow_models&&p.allow_models.length&&!(n&&n.models_enforced)){
+    var off='not enforced (Reject Unknown Models is off)';
+    if(!canEdit)return off+': '+list(p.allow_models);
+    return off+(p.allow_model_names&&p.allow_model_names.length?': '+list(p.allow_model_names):'')+stored;
+  }
+  return strict+list(p.allow_models);
 }
 function renderPolicy(p){
   var el=document.getElementById('policy-body');
@@ -6572,7 +6876,7 @@ function renderPolicy(p){
        allow_labels in allow-mode showed an empty list even when a real allow-list
        was configured (the source of the "Allow: (nothing)" + empty-queue confusion). */
     ['Label filter',esc(p.labels_mode||'deny')+': '+list(p.deny_labels)],
-    ['Model allowlist',(p.reject_unknown_models?'strict &middot; ':'')+list(p.allow_models)],
+    ['Model allowlist',ccModelAllowlistCell(p,adminEnabled)],
     ['Reasoning-effort floor',p.min_reasoning_effort?(p.reject_unknown_effort?'strict &middot; ':'')+'&ge; '+esc(p.min_reasoning_effort):'none'],
     ['Skip assigned-to-others',p.skip_assigned_to_others?'yes':'no'],
     ['Repo filter overrides',repoFilterList(p.repo_filters)],
@@ -6613,7 +6917,7 @@ function ccFmtDuration(sec){
 function ccScenarioLabel(sc){
   var map={verdict_complete:'completed on its own verdict',idle_complete:'completed via idle fallback',headless_complete:'completed (headless)',
     env_failure:'environment failure',task_failure:'failed on the work',unspecified_failure:'failed (unspecified)',
-    abandoned_handback:'handed back (relay asked for new work)',abandoned_disconnect:'handed back (connection lost)',abandoned_other:'handed back'};
+    abandoned_handback:'handed back (relay asked for new work)',abandoned_disconnect:'handed back (connection lost)',abandoned_release:'released by the contributor (no failure)',abandoned_other:'handed back'};
   return map[sc]||(sc||'').replace(/_/g,' ');
 }
 // ccModelEvidenceFailTip (#18721) is the tooltip on a wall post's "failed"
@@ -6623,7 +6927,7 @@ function ccScenarioLabel(sc){
 // title attribute; empty when the server sent no split (an older hub).
 function ccModelEvidenceFailTip(me){
   var sc=(me&&me.scenarios)||{},lines=[];
-  var order=['verdict_complete','idle_complete','headless_complete','env_failure','task_failure','unspecified_failure','abandoned_handback','abandoned_disconnect','abandoned_other'];
+  var order=['verdict_complete','idle_complete','headless_complete','env_failure','task_failure','unspecified_failure','abandoned_handback','abandoned_disconnect','abandoned_release','abandoned_other'];
   Object.keys(sc).filter(function(k){return order.indexOf(k)<0;}).sort().forEach(function(k){order.push(k);});
   order.forEach(function(k){if(sc[k])lines.push(ccScenarioLabel(k)+': '+sc[k]);});
   var fk=me&&me.failure_kinds;
@@ -6632,25 +6936,75 @@ function ccModelEvidenceFailTip(me){
   }
   return lines.join('\n');
 }
-function ccRenderRuns(user,data){
-  var el=document.getElementById('runs-list'),cnt=document.getElementById('runs-count');
+// ccAuthorLink (#24967) is a login's GitHub profile link, as the rework row's
+// author note shows it.
+function ccAuthorLink(login){
+  return '<a href="https://github.com/'+esc(login)+'" target="_blank" rel="noopener noreferrer">@'+esc(login)+'</a>';
+}
+// ccPRAuthorNote (#24967) is the muted note after a rework row's PR link:
+// whose PR the run reworked. A rerouted fix says where it came from; the
+// history's own contributor gets "(own PR)"; another author is linked; a
+// record with no author for that PR (written before the field existed, or a
+// PR whose author the hive never learned) shows nothing extra.
+function ccPRAuthorNote(r,idx,user){
+  var from=(r.pr_rerouted_from||[])[idx];
+  if(from)return ' <span class="run-pr-author">&middot; rerouted from '+ccAuthorLink(from)+'</span>';
+  var a=(r.pr_authors||[])[idx];
+  if(!a)return '';
+  if(user&&a.toLowerCase()===user.toLowerCase())return ' <span class="run-pr-author">(own PR)</span>';
+  return ' <span class="run-pr-author">&middot; PR by '+ccAuthorLink(a)+'</span>';
+}
+function ccRenderRuns(user,data,target){
+  // target: the person panel (#24414) renders the same rows into its own list.
+  var el=target||document.getElementById('runs-list'),cnt=target?null:document.getElementById('runs-count');
   if(!el)return;
   var runs=(data&&data.runs)||[];
-  if(cnt)cnt.textContent=runs.length?(runs.length+' run'+(runs.length===1?'':'s')+' \u00b7 '+(data.window_days||7)+'d'):'';
-  if(!runs.length){el.innerHTML='<div class="ops-empty">No runs recorded for <b>'+esc(user)+'</b> in the last '+esc(data&&data.window_days||7)+' days.</div>';return;}
-  var html='';
+  var days=data&&typeof data.window_days==='number'?data.window_days:7;
+  var reworkRows=runs.filter(function(r){return r.kind==='fix-pr';});
+  var reworkCount=reworkRows.length;
+  // #24967: split the rework count by whose PRs the runs reworked. A run is
+  // own only when every PR with a known author is the history's own
+  // contributor; runs whose records predate the field count in neither
+  // bucket, and the split is left off when no run has a known author.
+  var ownCount=0,otherCount=0;
+  reworkRows.forEach(function(r){
+    var known=(r.pr_authors||[]).filter(function(a){return a;});
+    if(!known.length)return;
+    var own=true;
+    for(var i=0;i<known.length;i++){if(known[i].toLowerCase()!==(user||'').toLowerCase()){own=false;break;}}
+    if(own)ownCount++;else otherCount++;
+  });
+  var reworkLabel=reworkCount+' rework';
+  if(ownCount||otherCount)reworkLabel+=' ('+ownCount+' own PR'+(ownCount===1?'':'s')+', '+otherCount+' for others)';
+  if(cnt)cnt.textContent=runs.length+' run'+(runs.length===1?'':'s')+' \u00b7 '+(days?days+'d':'all available')+
+    ' ('+(runs.length-reworkCount)+' issue, '+reworkLabel+')';
+  var html='<div class="run-pane-note">Rework from before this hive started recording it is not included.</div>';
+  if(!runs.length){el.innerHTML=html+'<div class="ops-empty">No runs recorded for <b>'+esc(user)+'</b>'+(days?' in the last '+esc(days)+' days':'')+'.</div>';return;}
   // Only say the pane is withheld when there is something it would have shown
   // — a list of clean completions has no pane to miss.
-  var diagnosable=runs.some(function(r){return r.outcome==='failed'||r.outcome==='abandoned';});
+  var diagnosable=runs.some(function(r){return r.outcome==='failed'||r.outcome==='abandoned'||r.no_result;});
   if(diagnosable&&data&&data.pane_tail_visible===false){
     html+='<div class="run-pane-note">Terminal output at the moment each run stopped is shown to this hive&rsquo;s owner and read-write viewers only.</div>';
   }
   html+=runs.map(function(r,i){
     var oc=r.outcome||'';
-    var taskTxt=r.repo?(esc(r.repo)+(r.number?'#'+esc(r.number):'')):esc(r.task_id||'');
-    var taskURL=ccIssueURL(r);
-    var taskHtml=taskURL?('<a href="'+esc(taskURL)+'" target="_blank" rel="noopener noreferrer">'+taskTxt+'</a>'):taskTxt;
+    // #24003: a completion with nothing behind it (no PR, no verdict) is not
+    // shown as a green COMPLETED; the outcome on the wire stays "completed".
+    var ocLabel=oc,ocClass=oc;
+    if(r.no_result){ocLabel='no result';ocClass='noresult';}
+    var rework=r.kind==='fix-pr',taskHtml;
+    if(rework){
+      taskHtml=(r.fix_prs||[]).map(function(ref,idx){
+        var m=/^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$/.exec(ref);
+        return (m?('<a href="https://github.com/'+esc(m[1])+'/pull/'+esc(m[2])+'" target="_blank" rel="noopener noreferrer">'+esc(ref)+'</a>'):esc(ref))+ccPRAuthorNote(r,idx,user);
+      }).join(', ')||esc(r.task_id||'');
+    }else{
+      var taskTxt=r.repo?(esc(r.repo)+(r.number?'#'+esc(r.number):'')):esc(r.task_id||'');
+      var taskURL=ccIssueURL(r);
+      taskHtml=taskURL?('<a href="'+esc(taskURL)+'" target="_blank" rel="noopener noreferrer">'+taskTxt+'</a>'):taskTxt;
+    }
     var bits=[];
+    if(rework)bits.push(r.fix_push==='pushed'?'pushed':r.fix_push==='not_pushed'?'not pushed':r.fix_push==='refused'?'push refused':'push unknown');
     if(r.duration_s)bits.push(ccFmtDuration(r.duration_s));
     var rc=r.run_config;
     if(rc&&!rc.legacy&&rc.summary){
@@ -6675,11 +7029,84 @@ function ccRenderRuns(user,data){
     var pr=r.pr_url?('<div class="run-reason"><a href="'+esc(r.pr_url)+'" target="_blank" rel="noopener noreferrer">'+esc(r.pr_url)+'</a></div>'):'';
     var cons=(data&&data.pane_tail_visible===true)?('<div class="run-reason">'+ccConsoleLinks(user,r.task_id)+'</div>'):'';
     var pane=(r.pane_tail&&r.pane_tail.length)?('<details class="clanker-pane"><summary>terminal when it stopped &middot; '+r.pane_tail.length+' line'+(r.pane_tail.length===1?'':'s')+'</summary><pre>'+esc(r.pane_tail.join('\n'))+'</pre></details>'):'';
-    return '<div class="run-item"><div class="run-head"><span class="run-outcome '+esc(oc)+'">'+esc(oc)+'</span><span class="run-task">'+taskHtml+'</span><span class="run-meta">'+bits.join(' &middot; ')+'</span></div>'+
+    var reworkBadge=rework?'<span class="run-outcome">rework</span>':'';
+    return '<div class="run-item"><div class="run-head">'+reworkBadge+'<span class="run-outcome '+esc(ocClass)+'">'+esc(ocLabel)+'</span><span class="run-task">'+taskHtml+'</span><span class="run-meta">'+bits.join(' &middot; ')+'</span></div>'+
       '<div class="run-reason" title="'+esc(ccScenarioLabel(r.scenario))+'">'+kind+(reason?esc(reason):esc(ccScenarioLabel(r.scenario)))+'</div>'+pr+pane+cons+'</div>';
   }).join('');
   el.innerHTML=html;
 }
+// ── Person panel (#24414) ───────────────────────────────────────────────────
+// Clicking a contributor's name (Fleet, Fleet work, Live Activity, rankings)
+// opens a drawer with that login's contribution tiles, the same ones "Your
+// contribution" shows, and their recent runs. It reads only what is already
+// public per login: GET /api/contribute/contributor (the /me builder) and
+// GET /api/contribute/runs, which keeps pane output owner/read-write only. The
+// Message action is the existing owner one. The run-history Look up is untouched.
+var ccPersonUser='';
+function ccPersonName(user){
+  return '<span class="person-link" role="button" tabindex="0" data-person="'+esc(user)+'" title="Show '+esc(user)+'&rsquo;s contribution summary">'+esc(user)+'</span>';
+}
+function ccPersonPanel(){
+  var el=document.getElementById('person-panel');
+  if(el)return el;
+  el=document.createElement('aside');
+  el.id='person-panel';el.className='person-panel';el.hidden=true;
+  el.setAttribute('role','dialog');el.setAttribute('aria-label','Contributor summary');
+  document.body.appendChild(el);
+  return el;
+}
+function ccClosePersonPanel(){
+  var el=document.getElementById('person-panel');
+  if(el)el.hidden=true;
+  ccPersonUser='';
+}
+function ccOpenPersonPanel(user){
+  user=(user||'').trim().replace(/^@/,'');
+  if(!user)return;
+  var el=ccPersonPanel();
+  ccPersonUser=user;
+  var q=encodeURIComponent(user);
+  el.hidden=false;
+  el.innerHTML='<div class="person-panel__head"><h3>'+esc(user)+'</h3><button type="button" class="hv-btn btn-secondary btn-sm" data-person-close="1" aria-label="Close">&times;</button></div>'
+    +'<div class="person-panel__links"><a href="https://github.com/'+q+'" target="_blank" rel="noopener noreferrer">GitHub profile</a>'
+    +'<a href="/contribute/dossier/'+q+'">Dossier</a></div>'
+    +(adminEnabled?'<div class="admin-actions"><button type="button" class="hv-btn btn-secondary btn-sm admin-act" data-person-message="'+esc(user)+'">Message '+esc(user)+'</button></div>':'')
+    +'<div id="person-summary"><div class="ops-empty">Loading summary&hellip;</div></div>'
+    +'<h4>Recent runs</h4><div id="person-runs"><div class="ops-empty">Loading runs for '+esc(user)+'&hellip;</div></div>';
+  fetch('/api/contribute/contributor?username='+q)
+    .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
+    .then(function(d){
+      if(ccPersonUser!==user)return;
+      var box=document.getElementById('person-summary');if(!box)return;
+      if(!d||d.has_profile===false){box.innerHTML='<div class="ops-empty"><b>'+esc(user)+'</b> has no contributor tasks on this hive yet.</div>';return;}
+      var tier=d.trust_tier?('<div class="ops-note">'+esc(ccTierLabel(d.trust_tier))+'</div>'):'';
+      box.innerHTML=tier+'<div class="cc-mine">'+ccMineTilesHTML(d)+'</div><span class="spark spark-inline" id="spark-person" title="Completions per hour, last 7 days"></span>';
+      var pud=ccMetrics&&ccMetrics.per_user_done,series=null;
+      if(pud){for(var k in pud){if(Object.prototype.hasOwnProperty.call(pud,k)&&k.toLowerCase()===user.toLowerCase()){series=pud[k];break;}}}
+      if(series)setSpark('spark-person',series,SPARK_W,SPARK_H,getComputedStyle(document.documentElement).getPropertyValue('--status-ok').trim()||'currentColor');
+    })
+    .catch(function(err){var box=document.getElementById('person-summary');if(box&&ccPersonUser===user)box.innerHTML='<div class="ops-empty">Could not load the summary for '+esc(user)+' ('+esc(err.message)+').</div>';});
+  fetch('/api/contribute/runs?username='+q+'&days=7&limit=50')
+    .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
+    .then(function(d){var box=document.getElementById('person-runs');if(box&&ccPersonUser===user)ccRenderRuns(user,d,box);})
+    .catch(function(err){var box=document.getElementById('person-runs');if(box&&ccPersonUser===user)box.innerHTML='<div class="ops-empty">Could not load runs for '+esc(user)+' ('+esc(err.message)+').</div>';});
+}
+document.addEventListener('click',function(e){
+  var t=e.target;if(!t||!t.closest)return;
+  if(t.closest('[data-person-close]')){ccClosePersonPanel();return;}
+  var msg=t.closest('[data-person-message]');
+  if(msg){if(adminEnabled){var u=msg.getAttribute('data-person-message');ccToggleMessageForm(u,u,msg);}return;}
+  var p=t.closest('[data-person]');
+  if(!p||e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
+  e.preventDefault();
+  ccOpenPersonPanel(p.getAttribute('data-person'));
+});
+document.addEventListener('keydown',function(e){
+  if(e.key==='Escape'&&ccPersonUser){ccClosePersonPanel();return;}
+  if((e.key==='Enter'||e.key===' ')&&e.target&&e.target.getAttribute&&e.target.getAttribute('role')==='button'&&e.target.hasAttribute('data-person')){
+    e.preventDefault();ccOpenPersonPanel(e.target.getAttribute('data-person'));
+  }
+});
 function ccLookupRuns(user){
   user=(user||'').trim().replace(/^@/,'');
   var input=document.getElementById('runs-user');
@@ -6749,7 +7176,8 @@ function ccDecisionLabel(ev){
     abandoned:'a held task ended with no terminal report',
     resume_rejected:'a resume was refused \u2014 no matching server-issued lease',
     lease_expired:'the hub auto-released the task after its lease went unrenewed',
-    refused:'the hub declined to hand out work'};
+    refused:'the hub declined to hand out work',
+    handed_back:'the task was handed back (or its pause hold ran out) \u2014 no failure booked'};
   return map[ev]||(ev||'').replace(/_/g,' ');
 }
 function ccRenderDecisions(user,data){
@@ -7422,7 +7850,7 @@ function ccRenderTriage(snap){
 // tracker projected server-side, plus who is running a fix from the fleet). The
 // groups and their order mirror reworkGroupOrder/reworkGroupLabel on the server.
 // Scope is Fleet work's currentScope: Mine keeps the viewer's own PRs only.
-var CC_REWORK_GROUPS=[['waiting','Waiting on author'],['reworking','Reworking'],['hive','Hive fixing']];
+var CC_REWORK_GROUPS=[['operator','Waiting on operator'],['waiting','Waiting on author'],['reworking','Reworking'],['hive','Hive fixing']];
 var CC_REWORK_POLL_MS=30000;
 var ccReworkSnap=null;
 var ccReworkTimer=null;
@@ -7489,8 +7917,18 @@ function ccReworkRowHTML(row,now){
   var since=ccReworkWhen(row.since,now);
   if(since)facts.push('Waiting '+esc(since.replace(/ ago$/,''))+(row.nudges?(' &middot; '+row.nudges+(row.nudges===1?' nudge':' nudges')):''));
   else if(row.nudges)facts.push(row.nudges+(row.nudges===1?' nudge':' nudges'));
-  if(row.takeover_at||row.takeover_due){
-    var presence=row.presence&&row.presence!=='unknown'?' (author '+esc(row.presence)+')':'';
+  var presence=row.presence&&row.presence!=='unknown'?' (author '+esc(row.presence)+')':'';
+  if(row.adoption_blocked){
+    var whyBlocked=row.adoption_blocked_text||String(row.adoption_blocked).replace(/-/g,' ');
+    var opts=(row.decision_options||[]).filter(Boolean);
+    // Only an adoption block the tracker still asks a person about (a
+    // pending decision_question) reads "so decide". A block that is already
+    // settled elsewhere (operator admission, a human claim, a covering PR)
+    // only states why the hive will not take over.
+    var msg="Hive won't take over: "+whyBlocked+((opts.length&&row.decision_question)?', so decide: '+opts.join(' / '):'');
+    var tip=row.decision_question?' title="'+esc(row.decision_question)+'"':'';
+    facts.push('<span class="cc-rw-blocked"'+tip+'>'+esc(msg)+'</span>'+presence);
+  }else if(row.takeover_at||row.takeover_due){
     facts.push(row.takeover_due?'<span class="cc-rw-due">Hive takes over on its next pass</span>'+presence
       :'Hive takes over '+esc(ccReworkWhen(row.takeover_at,now))+presence);
   }else if(row.presence&&row.presence!=='unknown'){
@@ -7959,6 +8397,7 @@ function ccToggleOpsSection(sectionId){
   ccApplySectionCollapse(sectionId);
   if(!collapsed&&sectionId==='effective-models-card')loadEffectiveModelsIfOpen();
   if(!collapsed&&sectionId==='eval-head-to-head-card')loadEvalHeadToHeadIfOpen();
+  if(!collapsed&&sectionId==='contributor-outcomes-card')loadContributorOutcomesIfOpen();
 }
 function initOpsCollapsiblePanels(){
   if(opsCollapsiblePanelsInit)return;
@@ -8100,6 +8539,15 @@ function ccModelWithSource(o,model){
   if(src&&src!=='observed'&&src!=='configured'&&src!=='router_alias')return esc(m)+' &middot; model source unknown';
   if(src!=='router_alias')return esc(m);
   var rm=String(o.resolved_model||'').trim();
+  if(rm&&o.resolved_model_source==='proxy_config'){
+    // Dashed version numbers read as dotted (claude-opus-4-5 -> 4.5); only a
+    // 1-2 digit pair joins, and a date stamp (2024-08-06, 20250929) is
+    // matched first and kept whole. The configured alias and the backend the
+    // card and feed line no longer print stay in the tooltip.
+    var upstream=rm.split('/').pop().replace(/\d{4}-\d{2}-\d{2}|\d{8}|(^|\D)(\d{1,2})-(?=\d{1,2}(?!\d))/g,function(s,pre,ver){return ver===undefined?s:pre+ver+'.';});
+    var be=String(o.cli_backend||o.cli||o.backend||'').trim();
+    return '<span title="LiteLLM alias '+esc(m)+', resolved to '+esc(rm)+' from the proxy configuration'+(be?' (backend '+esc(be)+')':'')+'">'+esc(upstream)+' via LiteLLM</span>';
+  }
   if(rm)return esc(m)+' &rarr; '+esc(rm);
   return esc(m)+' &middot; router alias (upstream unknown)';
 }
@@ -8117,7 +8565,7 @@ function ccFormatLoadout(e,cls){
   var pw=ccPrewalkLabel(e);
   if(pw)text+=' with '+pw;
   else{
-    if(m)text+=' with '+m;
+    if(m)text=e.resolved_model_source==='proxy_config'?m:text+' with '+m;
     if(ef)text+=' ('+ef+')';
   }
   // #7760: the reviewing model, when the CLI ran one, after the primary.
@@ -8128,10 +8576,21 @@ function ccFormatLoadout(e,cls){
 window.ccFormatLoadout=ccFormatLoadout;
 window.esc=esc;
 
+// ccPRLine renders the "opened PR owner/repo#N" line of a "completed" entry
+// (hivecommons/hive#24397). The hub sets pr_url/pr_ref only from the PR it
+// verified itself; an entry without them (no PR, or retained from an older
+// hub) renders no line, and a URL that is not an https pull-request link is
+// never turned into an href.
+function ccPRLine(e){
+  if(!e||!e.pr_url||!e.pr_ref)return '';
+  if(!/^https:\/\/[^\/\s"'<>]+\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(String(e.pr_url)))return '';
+  return '<span class="cc-log-pr">opened PR '+ccIssueLinkHTML({url:e.pr_url},e.pr_ref,'ref')+'</span>';
+}
+
 function ccNarrate(e){
   var icons={joined:'🟢',left:'⚪',"picked up":'🔧',completed:'✅',failed:'❌',promoted:'🎖️','switched model':'🔀'};
   var ic=icons[e.action]||'⚡';
-  var who='<span class="who">'+esc(e.username||'someone')+'</span>';
+  var who='<span class="who">'+(e.username?ccPersonName(e.username):'someone')+'</span>';
   var ref=e.task?' <span class="ref">'+esc(e.task)+'</span>':'';
   var pickedRef=e.task?' '+ccTaskRefLink(e.task):'';
   var loadout=ccFormatLoadout(e,'ref');
@@ -8140,7 +8599,7 @@ function ccNarrate(e){
     case 'joined': body=who+' entered the hive'; break;
     case 'left': body=who+' left the hive'; break;
     case 'picked up': body=who+' grabbed'+pickedRef; break;
-    case 'completed': body=who+' completed'+(e.task?' '+ccTaskRefLink(e.task):''); break;
+    case 'completed': body=who+' completed'+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e); break;
     case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?' <span class="ref">('+esc(e.reason)+')</span>':''); break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
     // #21253: a mid-session change of primary model names the new model.
@@ -8751,6 +9210,25 @@ function ccMineRecent(available,value,covered,winH){
     sub:!available?'no hourly history yet':(c<winH?(c+'h of history so far'):'')
   };
 }
+// ccNoPRNote is the sub-line of the PRs-produced tile (#24414). The server splits
+// the runs that shipped no PR by verdict, so a run that found nothing to do or
+// asked a person is not read as a failure (#24302); only a bare remainder, with
+// no split on the wire (an older hub), falls back to the single figure.
+function ccNoPRNote(split,remainder){
+  var n=function(x){return (typeof x==='number'&&isFinite(x)&&x>0)?x:0;};
+  if(split){
+    var parts=[];
+    if(n(split.no_work_needed))parts.push(n(split.no_work_needed)+' found nothing to do');
+    if(n(split.asked_person))parts.push(n(split.asked_person)+' asked a person');
+    if(n(split.gave_up))parts.push(n(split.gave_up)+' gave up');
+    // The split reads the retained run log; the remainder is a lifetime
+    // counter. Say so when older runs fall outside the split.
+    var rest=n(remainder)-n(split.no_work_needed)-n(split.asked_person)-n(split.gave_up);
+    if(rest>0)parts.push(rest+' earlier unclassified');
+    if(parts.length)return parts.join(' \u00b7 ');
+  }
+  return remainder?(remainder+' shipped no PR'):'';
+}
 // ccRenderMine paints the five tiles and reveals the card. Idempotent, and it
 // undoes the message layout: a viewer who signs in mid-session gets the grid
 // back rather than tiles stacked in one 94px column.
@@ -8760,6 +9238,17 @@ function ccRenderMine(){
   if(!card||!body||!ccMineData)return;
   body.classList.remove('is-message');
   var d=ccMineData;
+  var tier=document.getElementById('cc-mine-tier');
+  if(tier)tier.textContent=d.trust_tier?ccTierLabel(d.trust_tier):'';
+  var trustedEligible=d.eligible_for_trusted?'<div class="cc-mine-eligible">eligible for trusted — awaiting maintainer grant</div>':'';
+  body.innerHTML=trustedEligible+ccMineTilesHTML(d);
+  var note=document.getElementById('cc-mine-note');
+  if(note)note.innerHTML='<b>PRs produced</b> counts only completions that reported a pull request the hub could verify against GitHub &mdash; it is what auto-promotion reads, not the bare completion count. Both 24h figures are summed from the same hourly rollup that feeds the sparklines.';
+  card.style.display='';
+}
+// ccMineTilesHTML is the tile grid shared by Your contribution and the person
+// panel (#24414), so a person's panel shows the figures they see themselves.
+function ccMineTilesHTML(d){
   var num=function(x){return (typeof x==='number'&&isFinite(x))?x:0;};
   var winH=num(d.window_hours)||24;
   var recent=ccMineRecent(d.history_available,d.tasks_completed_24h,d.window_hours_covered,winH);
@@ -8771,19 +9260,11 @@ function ccRenderMine(){
   var done=num(d.total_tasks_completed);
   var prs=num(d.total_tasks_completed_with_pr);
   var noPR=Math.max(0,done-prs);
-  var tier=document.getElementById('cc-mine-tier');
-  if(tier)tier.textContent=d.trust_tier?ccTierLabel(d.trust_tier):'';
-  var trustedEligible=d.eligible_for_trusted?'<div class="cc-mine-eligible">eligible for trusted — awaiting maintainer grant</div>':'';
-  body.innerHTML=
-    trustedEligible+
-    ccMineTile(recent.val,'Issues worked (24h)',recent.sub)+
+  return ccMineTile(recent.val,'Issues worked (24h)',recent.sub)+
     ccMineTile(String(done),'Issues worked (total)')+
     ccMineTile(recentPR.val,'PRs produced (24h)',recentPR.sub,'is-pr')+
-    ccMineTile(String(prs),'PRs produced (total)',noPR?(noPR+' shipped no PR'):'','is-pr')+
+    ccMineTile(String(prs),'PRs produced (total)',ccNoPRNote(d.no_pr_split,noPR),'is-pr')+
     ccMineTile(String(num(d.total_tasks_failed)),'Failed');
-  var note=document.getElementById('cc-mine-note');
-  if(note)note.innerHTML='<b>PRs produced</b> counts only completions that reported a pull request the hub could verify against GitHub &mdash; it is what auto-promotion reads, not the bare completion count. Both 24h figures are summed from the same hourly rollup that feeds the sparklines.';
-  card.style.display='';
 }
 // ccUserSeries resolves the viewer's OWN per-hour completion ring from the cached
 // metrics. A GitHub login is stable per account but not across the surfaces that
@@ -8884,7 +9365,7 @@ const taskInfo=e.task?' <span class="feed-cli">'+feedEsc(e.task)+'</span>':'';
 const role=e.role?' as <span class="feed-role">'+feedEsc(e.role)+'</span>':'';
 const cliModel=feedLoadout(e,'feed-cli');
 return '<div class="feed-entry"'+(i===0&&isNew?' style="background:color-mix(in srgb,var(--cc-green) 8%%,transparent)"':'')+'>'+
-'<div class="feed-text">'+icon+' <b>'+feedEsc(e.username)+'</b> '+verb+taskInfo+role+cliModel+'</div>'+
+'<div class="feed-text">'+icon+' <b class="person-link" role="button" tabindex="0" data-person="'+feedEsc(e.username)+'">'+feedEsc(e.username)+'</b> '+verb+taskInfo+role+cliModel+'</div>'+
 '<span class="feed-time">'+t+' '+tz+'</span></div>'
 }).join('');
 if(f.innerHTML!==html){f.innerHTML=html;if(isNew)f.scrollTop=0;}
@@ -8945,7 +9426,7 @@ function ccLoadVersion(){
 }
 ccLoadVersion();
 </script>
-</body></html>`, "{{HIVE_BRANCH}}", upstreamBranch()), "{{HIVE_HUB_PROXIED}}", hubProxiedJS), "{{KNOWLEDGE_STATE_PROTOCOL_VERSION}}", knowledgeStateProtocolVersionJS), "{{DASHBOARD_ASSET_LINKS}}", contributeDashboardAssetLinksHTML), "{{CONTRIBUTOR_THEME_LINK}}", themeHeadHTML), projectName, webstatic.MichromaFontFaceCSS, "", customStyleHeadHTML, projectName, len(profiles), tierBoxes.String(), hubURL, hubURLJS, projectNameJS, tierTableRows, customStyleNoticeHTML)
+</body></html>`, "{{HIVE_BRANCH}}", upstreamBranch()), "{{HIVE_HUB_PROXIED}}", hubProxiedJS), "{{KNOWLEDGE_STATE_PROTOCOL_VERSION}}", knowledgeStateProtocolVersionJS), "{{DASHBOARD_ASSET_LINKS}}", contributeDashboardAssetLinksHTML), "{{CONTRIBUTOR_THEME_LINK}}", themeHeadHTML), "{{ACCEPTED_MODELS_ONBOARDING}}", onboardingModelNoticeHTML), "{{ACCEPTED_MODELS_OPERATIONS}}", opsModelNoticeHTML), projectName, webstatic.MichromaFontFaceCSS, "", customStyleHeadHTML, projectName, len(profiles), tierBoxes.String(), hubURL, hubURLJS, projectNameJS, tierTableRows, customStyleNoticeHTML)
 	webstatic.ApplyDocumentScriptSrcElem(w, page.Bytes())
 	_, _ = w.Write(page.Bytes())
 }

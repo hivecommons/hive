@@ -88,7 +88,7 @@ spec:
         order: [overview-section, agents-section, runs-section, pr-throughput-section, review-queue-section, repos-section, inbox-section, advisory-section, hive-advice-section, activity-monitor-section, customers-section]
         spans:
           overview-section: full
-          agents-section: half
+          agents-section: full
           runs-section: half
           pr-throughput-section: half
         widgets:
@@ -103,13 +103,13 @@ spec:
           aside: [advisory-section, hive-advice-section]
         spans:
           overview-section: full
-          agents-section: half
+          agents-section: full
           runs-section: half
       tv:
         order: [overview-section, agents-section, runs-section]
         spans:
           overview-section: full
-          agents-section: half
+          agents-section: full
           runs-section: half
   charts:
     defaults:

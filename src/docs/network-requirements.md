@@ -94,7 +94,11 @@ network:
 or via environment (`HIVE_UPSTREAM_PROXY_URL`, comma-separated
 `HIVE_UPSTREAM_PROXY_HOSTS`, `HIVE_NO_PROXY`), which overrides the file block.
 When neither is set, standard `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` apply to
-every host. `hosts` patterns: exact host, `*.domain` (subdomains only),
+every host. If the proxy re-signs traffic with its own CA (a TLS-bridging
+proxy such as rossoctl's cortex), set `ca_file` (or
+`HIVE_UPSTREAM_PROXY_CA_FILE`) to a PEM bundle; the MITM proxy then trusts it,
+in addition to the system roots, on chained TLS legs. An unreadable bundle is
+logged at boot and the whole block is ignored. `hosts` patterns: exact host, `*.domain` (subdomains only),
 `.domain` (domain and subdomains), IP literal, CIDR, or `*`; empty means every
 host not listed in `no_proxy`. Hosts outside the rules keep the direct path.
 Limitation: for `git`, only exact-host patterns can be expressed as per-URL

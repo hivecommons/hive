@@ -116,15 +116,38 @@ func (h *ContributeWSHub) isTaskInCooldownKey(key string) bool {
 		return false
 	}
 	h.completedMu.Lock()
-	defer h.completedMu.Unlock()
 	t, ok := h.completedTasks[key]
 	if !ok {
+		h.completedMu.Unlock()
 		return false
 	}
 	if time.Since(t) > h.cooldownForLocked(key) {
 		delete(h.completedTasks, key)
 		delete(h.completedTaskCooldown, key)
 		delete(h.completedTaskPRURL, key)
+		h.completedMu.Unlock()
+		return false
+	}
+	h.completedMu.Unlock()
+	// A post-merge reopen (#24084) or a merged partial `Refs #N` PR
+	// (#24716) ends the work this completion guarded.
+	if h.issueReopenedAfter(key, t) || h.partialPRMergedAfter(key, t) {
+		h.completedMu.Lock()
+		cur, stillOK := h.completedTasks[key]
+		if !stillOK {
+			h.completedMu.Unlock()
+			return false
+		}
+		if !cur.Equal(t) {
+			inCooldown := time.Since(cur) <= h.cooldownForLocked(key)
+			h.completedMu.Unlock()
+			return inCooldown
+		}
+		delete(h.completedTasks, key)
+		delete(h.completedTaskCooldown, key)
+		delete(h.completedTaskPRURL, key)
+		h.completedMu.Unlock()
+		h.saveCompletedTasks()
 		return false
 	}
 	return true

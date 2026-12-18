@@ -187,10 +187,10 @@ func (s Stall) Since() time.Time {
 // A kick lists up to governor.kick_limits.max_issues issues, and the agent
 // starts on at most a few of them, so a listing is not a claim: it posts no
 // GitHub comment and is not an Attempt. It holds the issue back from other
-// agents and relay contributors for DefaultListedTTL, and lets the agent's
-// first start signal on the issue (a comment, a label or claim request, a
-// pull-request request) turn into a real claim for as long as the agent's
-// claim TTL after the kick.
+// agents and relay contributors until the kick ends or DefaultListedTTL
+// elapses. The agent's first start signal on the issue (a comment, a label
+// or claim request, a pull-request request) can become a real claim within
+// the agent claim TTL after the kick.
 type Listing struct {
 	Repo   string `json:"repo"`
 	Issue  int    `json:"issue"`
@@ -207,8 +207,7 @@ func (li Listing) Key() string { return Key(li.Repo, li.Issue) }
 // Expired reports whether the listing's hold has lapsed at now.
 func (li Listing) Expired(now time.Time) bool { return !now.Before(li.ExpiresAt) }
 
-// DefaultListedTTL is how long a kick listing holds an issue back from other
-// workers. Short on purpose: it covers the kick being live, not the work.
+// DefaultListedTTL caps the hold when no turn-end signal arrives.
 const DefaultListedTTL = 30 * time.Minute
 
 // Request is one attempt to claim an issue.
@@ -290,6 +289,12 @@ type Hooks struct {
 	OnTakenOver func(now, previous Claim)
 	// OnReleased fires when a claim is released explicitly or by expiry.
 	OnReleased func(Claim, string)
+	// OnOwnerOverride fires after OnReleased when ForceReleaseClaim drops a
+	// claim on a hive owner's behalf, with the owner as actor. The actor is
+	// passed by the caller that verified it, never parsed out of the
+	// free-text reason, so a release reason cannot attribute an override to
+	// someone who did not make it (hivecommons/hive#24823).
+	OnOwnerOverride func(c Claim, actor, reason string)
 }
 
 // Policy sets TTLs.
@@ -388,7 +393,12 @@ type Ledger struct {
 	// on it, so one run is escalated once however often it is observed.
 	escalated map[string]time.Time
 	// listed holds the kick listings (#10527) by issue key.
-	listed      map[string]Listing
+	listed map[string]Listing
+	// endedKicks covers delivery notifications that arrive after the turn end.
+	endedKicks map[string][]kickTurn
+	// trail holds the actor trail per issue key (trail.go): the middle
+	// pipeline stages the claim gate's record makes visible.
+	trail       map[string][]TrailEntry
 	path        string
 	policy      Policy
 	hooks       Hooks
@@ -409,14 +419,16 @@ func New(path string, policy Policy, hooks Hooks) (*Ledger, error) {
 		policy = DefaultPolicy()
 	}
 	l := &Ledger{
-		claims:    map[string]Claim{},
-		attempts:  map[string][]Attempt{},
-		escalated: map[string]time.Time{},
-		listed:    map[string]Listing{},
-		path:      path,
-		policy:    policy,
-		hooks:     hooks,
-		now:       time.Now,
+		claims:     map[string]Claim{},
+		attempts:   map[string][]Attempt{},
+		escalated:  map[string]time.Time{},
+		listed:     map[string]Listing{},
+		endedKicks: map[string][]kickTurn{},
+		trail:      map[string][]TrailEntry{},
+		path:       path,
+		policy:     policy,
+		hooks:      hooks,
+		now:        time.Now,
 	}
 	err := l.load()
 	return l, err
@@ -492,6 +504,10 @@ func (l *Ledger) SetNow(fn func() time.Time) {
 // Claim applies a Request under the precedence rules. Hooks run after the
 // state change is persisted.
 func (l *Ledger) Claim(req Request) (Result, error) {
+	return l.claim(req, false)
+}
+
+func (l *Ledger) claim(req Request, onStart bool) (Result, error) {
 	req.Repo = strings.TrimSpace(req.Repo)
 	req.Holder = strings.TrimSpace(req.Holder)
 	if l == nil || req.Repo == "" || req.Issue <= 0 || req.Holder == "" || !req.Kind.Valid() {
@@ -511,8 +527,14 @@ func (l *Ledger) Claim(req Request) (Result, error) {
 	}
 	l.mu.Lock()
 	now := l.now()
-	expired := l.expireLocked(now)
 	key := Key(req.Repo, req.Issue)
+	// Admission can take time. A listing may have ended and another worker
+	// may have claimed the issue while the agent's start was being checked.
+	if onStart && !l.canClaimOnStartLocked(key, req.Holder, now) {
+		l.mu.Unlock()
+		return Result{}, nil
+	}
+	expired := l.expireLocked(now)
 	ttl := l.policy.ttlFor(req.Kind, req.TTL)
 	claimedAt := now
 	if req.Kind == KindHuman && !req.ClaimedAt.IsZero() && req.ClaimedAt.Before(now) {
@@ -548,6 +570,7 @@ func (l *Ledger) Claim(req Request) (Result, error) {
 		l.claims[key] = next
 		res = Result{Outcome: OutcomeClaimed, Claim: next}
 		l.recordAttemptLocked(next)
+		l.recordTrailLocked(key, TrailEntry{Stage: TrailStageClaimed, Role: TrailRoleClaim, Actor: next.Holder, At: claimedAt})
 	case sameHolder(prev, req):
 		prev.ExpiresAt = now.Add(ttl)
 		prev.PRStarted = prev.PRStarted || req.PRStarted
@@ -561,6 +584,7 @@ func (l *Ledger) Claim(req Request) (Result, error) {
 		res = Result{Outcome: OutcomeTakenOver, Claim: next, Previous: &p}
 		l.endAttemptLocked(prev, "taken over by "+req.Holder, now)
 		l.recordAttemptLocked(next)
+		l.recordTrailLocked(key, TrailEntry{Stage: TrailStageClaimed, Role: TrailRoleClaim, Actor: next.Holder, At: claimedAt})
 	case req.Kind.rank() == prev.Kind.rank():
 		p := prev
 		res = Result{Outcome: OutcomeHeld, Claim: prev, Previous: &p}
@@ -705,6 +729,37 @@ func (l *Ledger) ForceRelease(repo string, issue int, reason string) (Claim, boo
 	return c, ok
 }
 
+// ForceReleaseClaim drops c only while it is still the claim the ledger
+// holds for its issue, whoever holds it: an owner override decided against
+// that exact claim (an owner's `/unclaim` comment read after it was taken,
+// hivecommons/hive#24823) never releases a renewal's successor or a takeover
+// that landed meanwhile. actor is the verified owner making the override; when
+// non-empty, OnOwnerOverride fires with it after OnReleased. It reports
+// whether c was released.
+func (l *Ledger) ForceReleaseClaim(c Claim, actor, reason string) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	current, ok := l.claims[c.Key()]
+	if !ok || current != c {
+		l.mu.Unlock()
+		return false
+	}
+	delete(l.claims, c.Key())
+	l.endAttemptLocked(c, reason, l.now())
+	_ = l.saveLocked()
+	hooks := l.hooks
+	l.mu.Unlock()
+	if hooks.OnReleased != nil {
+		hooks.OnReleased(c, reason)
+	}
+	if actor = strings.TrimSpace(actor); actor != "" && hooks.OnOwnerOverride != nil {
+		hooks.OnOwnerOverride(c, actor, reason)
+	}
+	return true
+}
+
 // ReleaseBlocked rechecks non-human claims against the admission gate. Failed
 // lookups preserve claims. A concurrent renewal or takeover also preserves the
 // new claim: only the exact snapshot checked outside the lock may be removed.
@@ -821,6 +876,11 @@ func (l *Ledger) HoldForPR(holderID, key, prRepo string, prNumber int) (Claim, b
 // ReasonCoveringPRDone is the release reason for a PR-held claim (HoldForPR)
 // whose covering pull request merged, closed, or stopped covering the issue.
 const ReasonCoveringPRDone = "covering PR merged or closed"
+
+// ReasonPRAdopted is the release reason for a PR-held contributor claim whose
+// PR the hive adopted and closed in favour of its own copy
+// (hivecommons/hive#24824): the work moved to a PR the holder does not hold.
+const ReasonPRAdopted = "pr_adopted"
 
 // ReasonHolderRelaunched is the release reason recorded when a hive agent's
 // CLI was relaunched (hive boot, operator or self-heal restart): the context
@@ -951,32 +1011,51 @@ func (l *Ledger) LookupKey(key string) (Claim, bool) {
 	return c, true
 }
 
-// HeldKeys returns the keys of every live claim NOT held by exceptHolderID
-// (empty matches nothing). Consumers merge it into their exclusion sets.
-func (l *Ledger) HeldKeys(exceptHolderID string) map[string]bool {
+// Hold identifies a live claim or kick listing. A listing has an expiry and
+// an agent name in Holder, with an empty claim Kind.
+type Hold struct {
+	Kind             Kind
+	Holder           string
+	ListingExpiresAt time.Time
+}
+
+// Holds returns a snapshot of the claims and listings that exclude other
+// workers. An empty exceptHolderID excludes no holder.
+func (l *Ledger) Holds(exceptHolderID string) map[string]Hold {
 	if l == nil {
 		return nil
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	out := make(map[string]bool, len(l.claims))
+	out := make(map[string]Hold, len(l.claims))
 	for k, c := range l.claims {
-		if c.Expired(now) {
+		if c.Expired(now) || (exceptHolderID != "" && c.HolderID == exceptHolderID) {
 			continue
 		}
-		if exceptHolderID != "" && c.HolderID == exceptHolderID {
-			continue
-		}
-		out[k] = true
+		out[k] = Hold{Kind: c.Kind, Holder: c.Holder}
 	}
 	for k, li := range l.listed {
 		if li.Expired(now) || (exceptHolderID != "" && li.Holder == exceptHolderID) {
 			continue
 		}
-		out[k] = true
+		out[k] = Hold{Holder: li.Holder, ListingExpiresAt: li.ExpiresAt}
 	}
 	return out
+}
+
+// HeldKeys returns the keys of every live claim or listing held by someone
+// other than exceptHolderID (empty matches nothing).
+func (l *Ledger) HeldKeys(exceptHolderID string) map[string]bool {
+	holds := l.Holds(exceptHolderID)
+	if holds == nil {
+		return nil
+	}
+	keys := make(map[string]bool, len(holds))
+	for key := range holds {
+		keys[key] = true
+	}
+	return keys
 }
 
 // List returns every live claim, sorted by key.
@@ -1120,6 +1199,12 @@ func (l *Ledger) listingWindow() time.Duration {
 // holder. It posts nothing and counts as no claim. An issue under a live claim
 // or a live listing for another agent is left alone and reports false.
 func (l *Ledger) MarkListed(repo string, issue int, holder string) (Listing, bool) {
+	return l.MarkKickListed(repo, issue, holder, time.Time{})
+}
+
+// MarkKickListed uses the delivery time rather than the time dispatch applies
+// its side effects. Zero uses the ledger clock for non-dispatch callers.
+func (l *Ledger) MarkKickListed(repo string, issue int, holder string, deliveredAt time.Time) (Listing, bool) {
 	repo, holder = strings.TrimSpace(repo), strings.TrimSpace(holder)
 	if l == nil || repo == "" || issue <= 0 || holder == "" {
 		return Listing{}, false
@@ -1131,9 +1216,17 @@ func (l *Ledger) MarkListed(repo string, issue int, holder string) (Listing, boo
 	_, held := l.claims[key]
 	prev, listed := l.listed[key]
 	var li Listing
-	ok := !held && (!listed || prev.Expired(now) || prev.Holder == holder)
+	if deliveredAt.IsZero() {
+		deliveredAt = now
+	}
+	ok := !held && (!listed || (!prev.ListedAt.After(deliveredAt) && (prev.Expired(now) || prev.Holder == holder)))
 	if ok {
-		li = Listing{Repo: repo, Issue: issue, Holder: holder, ListedAt: now, ExpiresAt: now.Add(DefaultListedTTL)}
+		li = Listing{Repo: repo, Issue: issue, Holder: holder, ListedAt: deliveredAt, ExpiresAt: deliveredAt.Add(DefaultListedTTL)}
+		for _, turn := range l.endedKicks[holder] {
+			if turn.contains(deliveredAt) && turn.endedAt.Before(li.ExpiresAt) {
+				li.ExpiresAt = turn.endedAt
+			}
+		}
 		l.listed[key] = li
 	}
 	if ok || len(expired) > 0 {
@@ -1143,6 +1236,53 @@ func (l *Ledger) MarkListed(repo string, issue int, holder string) (Listing, boo
 	l.mu.Unlock()
 	fireExpired(hooks, expired)
 	return li, ok
+}
+
+// The dispatcher's delivery timestamp is taken just after the runtime's
+// kick timestamp. Both describe the same turn when the delivery falls
+// between the runtime's kick and end timestamps.
+type kickTurn struct {
+	kickAt, endedAt time.Time
+}
+
+func (turn kickTurn) contains(deliveredAt time.Time) bool {
+	return !deliveredAt.Before(turn.kickAt) && !deliveredAt.After(turn.endedAt)
+}
+
+// EndKick releases the listing holds for this turn while keeping the delivery
+// timestamps for late starts. Real claims are left in the ledger.
+func (l *Ledger) EndKick(holder string, kickAt, endedAt time.Time) error {
+	if l == nil || holder == "" || kickAt.IsZero() || endedAt.Before(kickAt) {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	turn := kickTurn{kickAt: kickAt, endedAt: endedAt}
+	cutoff := l.now().Add(-DefaultListedTTL)
+	recent := l.endedKicks[holder]
+	keep := recent[:0]
+	for _, previous := range recent {
+		if previous != turn && previous.endedAt.After(cutoff) {
+			keep = append(keep, previous)
+		}
+	}
+	if endedAt.After(cutoff) {
+		keep = append(keep, turn)
+	}
+	l.endedKicks[holder] = keep
+
+	changed := false
+	for key, li := range l.listed {
+		if li.Holder == holder && turn.contains(li.ListedAt) && endedAt.Before(li.ExpiresAt) {
+			li.ExpiresAt = endedAt
+			l.listed[key] = li
+			changed = true
+		}
+	}
+	if changed {
+		return l.saveLocked()
+	}
+	return nil
 }
 
 // Unlist drops a kick listing this holder owns, so an issue a claim attempt
@@ -1199,18 +1339,21 @@ func (l *Ledger) ClaimOnStart(repo string, issue int, agent string, prStarted bo
 		return Result{}, false, nil
 	}
 	l.mu.Lock()
-	now := l.now()
-	key := Key(repo, issue)
-	c, held := l.claims[key]
-	li, listed := l.listed[key]
-	ok := (held && !c.Expired(now) && c.Kind == KindAgent && c.Holder == agent) ||
-		(listed && li.Holder == agent && now.Before(li.ListedAt.Add(l.listingWindow())))
+	ok := l.canClaimOnStartLocked(Key(repo, issue), agent, l.now())
 	l.mu.Unlock()
 	if !ok {
 		return Result{}, false, nil
 	}
-	res, err := l.Claim(Request{Repo: repo, Issue: issue, Holder: agent, HolderID: agent, Kind: KindAgent, PRStarted: prStarted})
-	return res, true, err
+	res, err := l.claim(Request{Repo: repo, Issue: issue, Holder: agent, HolderID: agent, Kind: KindAgent, PRStarted: prStarted}, true)
+	return res, res.Outcome != "" || err != nil, err
+}
+
+func (l *Ledger) canClaimOnStartLocked(key, agent string, now time.Time) bool {
+	if c, held := l.claims[key]; held && !c.Expired(now) {
+		return c.Kind == KindAgent && c.Holder == agent
+	}
+	li, listed := l.listed[key]
+	return listed && li.Holder == agent && now.Before(li.ListedAt.Add(l.listingWindow()))
 }
 
 // ClaimOnStartOrList is ClaimOnStart for a producer whose claim request can
@@ -1232,19 +1375,13 @@ func (l *Ledger) ClaimOnStartOrList(repo string, issue int, agent string, prStar
 		c := Claim{Repo: strings.TrimSpace(repo), Issue: issue, Holder: holder, Kind: KindAgent}
 		return Result{Outcome: OutcomeHeld, Claim: c, Previous: &c}, false, nil
 	}
-	if c, held := l.Lookup(repo, issue); held {
-		return holderResult(c.Holder)
-	}
-	if li, listed := l.Listed(repo, issue); listed {
-		return holderResult(li.Holder)
+	if holder, ok := l.liveHolder(repo, issue); ok {
+		return holderResult(holder)
 	}
 	if _, ok := l.MarkListed(repo, issue, agent); !ok {
 		// The winner may already have claimed, which deletes its listing.
-		if c, held := l.Lookup(repo, issue); held {
-			return holderResult(c.Holder)
-		}
-		if li, listed := l.Listed(repo, issue); listed {
-			return holderResult(li.Holder)
+		if holder, ok := l.liveHolder(repo, issue); ok {
+			return holderResult(holder)
 		}
 		return Result{}, false, nil
 	}
@@ -1257,6 +1394,26 @@ func (l *Ledger) ClaimOnStartOrList(repo string, issue int, agent string, prStar
 		return res, false, nil
 	}
 	return res, true, nil
+}
+
+// liveHolder names the holder of the live claim, or else the live listing, on
+// an issue. Both are read under one lock: a claim replaces its listing
+// atomically, so separate Lookup and Listed calls can miss both.
+func (l *Ledger) liveHolder(repo string, issue int) (string, bool) {
+	if l == nil {
+		return "", false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	key := Key(strings.TrimSpace(repo), issue)
+	if c, ok := l.claims[key]; ok && !c.Expired(now) {
+		return c.Holder, true
+	}
+	if li, ok := l.listed[key]; ok && !li.Expired(now) {
+		return li.Holder, true
+	}
+	return "", false
 }
 
 // LastAttempt returns the most recent agent claim recorded on the issue, by
@@ -1351,6 +1508,8 @@ type persisted struct {
 	Escalated map[string]time.Time `json:"escalated,omitempty"`
 	// Listed carries the kick listings (#10527).
 	Listed []Listing `json:"listed,omitempty"`
+	// Trail carries the per-issue actor trail (trail.go).
+	Trail map[string][]TrailEntry `json:"trail,omitempty"`
 }
 
 const persistVersion = 1
@@ -1391,6 +1550,16 @@ func (l *Ledger) load() error {
 			l.listed[li.Key()] = li
 		}
 	}
+	for k, list := range p.Trail {
+		if k == "" {
+			continue
+		}
+		for _, e := range list {
+			if e.Stage != "" {
+				l.trail[k] = append(l.trail[k], e)
+			}
+		}
+	}
 	return nil
 }
 
@@ -1416,6 +1585,9 @@ func (l *Ledger) saveLocked() error {
 		p.Listed = append(p.Listed, li)
 	}
 	sort.Slice(p.Listed, func(i, j int) bool { return p.Listed[i].Key() < p.Listed[j].Key() })
+	if len(l.trail) > 0 {
+		p.Trail = l.trail
+	}
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
 		return err

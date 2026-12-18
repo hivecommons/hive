@@ -353,6 +353,10 @@ func (c *Client) AddBlockedBy(ctx context.Context, repo string, issueNumber int,
 	if err != nil {
 		return fmt.Errorf("linking %s/%s#%d as blocked by issue id %d: %w", owner, repoName, issueNumber, blockerID, err)
 	}
+	// The row may have been read between the issue's creation and this link,
+	// so have it read again rather than offered as ready work until the next
+	// enumeration (hivecommons/hive#24527).
+	notifyItemRefresh(c.configuredRepoSpelling(repo), issueNumber, false)
 	return nil
 }
 

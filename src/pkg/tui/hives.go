@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -71,6 +72,16 @@ type hivesEnv struct {
 	// discovery snapshots. nil means saved state only, which the tree shows as
 	// membership incomplete rather than empty.
 	discoverTree hivesTreeDiscoverer
+
+	// The relay controls (#24315); see hives_relays.go. A nil function makes
+	// its control report "unavailable" (or, for the two checks, skips it).
+	checkedBackends func() ([]string, error)
+	relayRunning    func(ctx context.Context, name string) (bool, error)
+	checkAdmission  func(ctx context.Context, hub, token, backend, model, effort string) (hivectl.AdmissionCheck, error)
+	forgetInstance  func(name string) error
+	startRelay      func(name string) (relayLaunch, error)
+	stopRelay       func(ctx context.Context, name string) error
+	watchRelay      func(name string) (*exec.Cmd, error)
 }
 
 // defaultHivesEnv wires the production implementations.
@@ -87,7 +98,7 @@ func defaultHivesEnv() hivesEnv {
 		},
 		login: hivectl.GitHubLogin,
 		register: func(ctx context.Context, base, user string) (hivectl.Registration, error) {
-			return hivectl.Register(ctx, base, user, 0)
+			return hivectl.Register(ctx, base, user, hivectl.RegistrationClient{Name: hivectl.ClientTerminalUI}, 0)
 		},
 		discoverTree: defaultHivesTreeDiscovery,
 	}
@@ -96,6 +107,7 @@ func defaultHivesEnv() hivesEnv {
 		env.signalRelay = func(ctx context.Context) (hivectl.RelaySwitchResult, error) {
 			return hivectl.SignalRunningRelay(ctx, store)
 		}
+		defaultRelayEnv(&env, store)
 	}
 	return env
 }
@@ -117,7 +129,9 @@ type (
 		strategy  string
 		path      string
 		envPath   string
-		err       error
+		// backends passed contribute-check on this machine (#24315).
+		backends []string
+		err      error
 	}
 
 	// hivesProbeMsg is one hub's reachability answer. It names the HUB rather
@@ -216,14 +230,18 @@ func (m model) updateHives(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		next := m.hives.Move(-1)
 		m.hives = &next
 		return m, nil
-	case "a":
-		next, _ := m.hives.BeginAdd()
+	case "n", "m", "o", "w", "d":
+		if next, cmd, handled := m.updateHivesRelayKey(msg.String()); handled {
+			return next, cmd
+		}
+		if msg.String() != "d" {
+			return m, nil
+		}
+		next, _ := m.hives.BeginRemove()
 		m.hives = &next
 		return m, nil
-	case "d":
-		// Opening the confirmation is ALL `d` does. The removal itself needs
-		// the hive's name typed and a second enter; see HivesOverlay.Submit.
-		next, _ := m.hives.BeginRemove()
+	case "a":
+		next, _ := m.hives.BeginAdd()
 		m.hives = &next
 		return m, nil
 	case "x":
@@ -344,12 +362,19 @@ func (m model) loadHives(overlayID uint64) tea.Cmd {
 		if err != nil {
 			return hivesLoadedMsg{overlayID: overlayID, err: err, path: env.store.Path(), envPath: env.store.EnvPath()}
 		}
+		var backends []string
+		if env.checkedBackends != nil {
+			// An unreadable list offers nothing: the form then names
+			// contribute-check, which is the fix either way.
+			backends, _ = env.checkedBackends()
+		}
 		return hivesLoadedMsg{
 			overlayID: overlayID,
 			rows:      hiveRows(set),
 			strategy:  hiveStrategy(set),
 			path:      env.store.Path(),
 			envPath:   env.store.EnvPath(),
+			backends:  backends,
 		}
 	}
 }
@@ -373,6 +398,7 @@ func hiveRows(set *hivectl.ProfileSet) []panes.HiveRow {
 			ContributorID: p.ContributorID,
 			Session:       p.Session,
 			Active:        active != nil && strings.EqualFold(active.Name, p.Name),
+			Relays:        relayRows(p),
 		})
 	}
 	return rows
@@ -449,6 +475,11 @@ func (m model) runHivesAction(overlayID uint64, action panes.HivesAction) tea.Cm
 			}
 			return hivesActionMsg{overlayID: overlayID, err: err}
 		}
+		if action.Kind == panes.HivesActionRemoveRelay && env.forgetInstance != nil {
+			if err := env.forgetInstance(action.Name); err != nil {
+				return hivesActionMsg{overlayID: overlayID, err: fmt.Errorf("relay removed, but its credential copies remain: %w", err)}
+			}
+		}
 		if hivesActionSignalsRelay(action.Kind) && env.signalRelay != nil {
 			result, err := env.signalRelay(context.Background())
 			if err != nil {
@@ -487,6 +518,9 @@ func hivesSwitchNote(note, name string, kind panes.HivesActionKind, result hivec
 // ProfileStore.Commit rather than something each of the four actions has to
 // remember.
 func applyHivesAction(env hivesEnv, set *hivectl.ProfileSet, action panes.HivesAction) (string, error) {
+	if isRelayAction(action.Kind) {
+		return applyRelayAction(env, set, action)
+	}
 	switch action.Kind {
 	case panes.HivesActionToggleRepo:
 		id, err := hivectl.RepositoryInput(action.Repository, "github", "github.com")
@@ -639,11 +673,11 @@ func (m model) handleHivesLoaded(msg hivesLoadedMsg) (tea.Model, tea.Cmd) {
 		m.hives = &next
 		return m, nil
 	}
-	next := m.hives.SetHives(msg.rows, msg.path, msg.envPath, msg.strategy)
+	next := m.hives.SetHives(msg.rows, msg.path, msg.envPath, msg.strategy).SetCheckedBackends(msg.backends)
 	m.hives = &next
 	// Probing starts only once there is a list to probe, and the list is
 	// already on screen by then. Nothing below waits for it.
-	return m, m.probeHives(msg.overlayID, msg.rows)
+	return m, tea.Batch(m.probeHives(msg.overlayID, msg.rows), m.readRelayStatuses(msg.overlayID, msg.rows))
 }
 
 func (m model) handleHivesProbe(msg hivesProbeMsg) (tea.Model, tea.Cmd) {

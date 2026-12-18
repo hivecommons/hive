@@ -236,10 +236,31 @@ normal path is:
    countdown, the agents whose turns are holding it, and a persisted
    `upgradeHistory` of the last 14 attempts and held windows — see
    [operator-reference.md](operator-reference.md#scheduled-upgrade-progress-and-history).
+   The drain also waits for Inception (spek) sessions whose agent is
+   **mid-turn**: thinking or working, or stopped at a question form or
+   permission dialog. A session idle at its prompt never holds it, however
+   long it has been open. A turn that just ended holds for 60 more seconds,
+   and one turn holds for at most 60 minutes, after which the drain proceeds
+   with a warning. These sessions are reported to the hub as numbered entries
+   (`inception-session-1`, …) with their turn's age, never by name
+   ([#24513](https://github.com/hivecommons/hive/issues/24513)).
 5. **Need it now?** Once `stable` itself points at the desired build,
    **Upgrade now** skips the automatic-upgrade wait for that hive and arms the
    rollout immediately. It does not promote `stable`; it only follows the channel
-   value that already exists.
+   value that already exists. During an open daily or weekly window,
+   **Upgrade now** and bulk **Upgrade** count as that window's upgrade:
+   the schedule won't restart the hive again if the channel advances.
+   Upgrading before the window opens, or selecting a hive already at the
+   channel target, leaves the window available.
+
+   Owners and hub admins can use **Start now** on a delayed scheduled
+   upgrade to skip its staggered wait. The upgrade still uses the normal
+   wave, health, and spoke drain gates. **Move today’s upgrade** picks a
+   time later today in Eastern time, before or after the normal slot. The
+   one-off time replaces the staggered slot without waiting for a quiet
+   branch; it doesn't change the recurring schedule. **Cancel move**
+   restores today's normal slot. Re-saving the same schedule does not
+   reopen a used window.
 
 With passing promotion gates and an unpaused instant upgrade policy, a rough
 timing budget after a fix merges is: **24 hours of soak + up

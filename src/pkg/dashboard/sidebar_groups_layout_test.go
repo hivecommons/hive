@@ -184,7 +184,7 @@ func TestSidebarAgentPagesOutsideCollapsibleTree(t *testing.T) {
 	if !strings.Contains(body, `All agents <span id="oc-agent-tree-count" class="oc-tree-count">(0)</span>`) {
 		t.Error(`the toggle must read "All agents (n)" with a live count span`)
 	}
-	if !strings.Contains(jsFunc(t, page, "ocUpdateSidebarAgents"), `count.textContent = '(' + agents.length + ')';`) {
+	if !strings.Contains(jsFunc(t, page, "ocUpdateSidebarAgents"), `count.textContent = '(' + (agents.length + clankerAgents.length) + ')';`) {
 		t.Error("ocUpdateSidebarAgents must keep the All agents count in step with the rendered agents")
 	}
 	if !strings.Contains(page, `localStorage.setItem('hive-agent-tree-collapsed'`) {

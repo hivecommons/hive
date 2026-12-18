@@ -177,6 +177,9 @@ type contributeEffectiveModelsResponse struct {
 	// is the share above which a row is flagged as one setup (#22314).
 	Sort                   string  `json:"sort,omitempty"`
 	ConcentrationThreshold float64 `json:"concentration_threshold,omitempty"`
+	// Applied dimension filters and segmentation breakdowns (#24046).
+	effectiveModelsQueryFilter
+	Segments *effectiveModelsSegments `json:"segments,omitempty"`
 }
 
 // contributeEffectiveModelsCoverage reports how much history fed the table.
@@ -220,30 +223,43 @@ type contributeEffectiveModelRow struct {
 	// rollup. CLI and ModelSpellings explain it: the backend that ran the
 	// configuration and the raw model spellings folded into one row
 	// (hivecommons/hive#23154).
-	Heading            string                       `json:"heading,omitempty"`
-	CLI                string                       `json:"cli,omitempty"`
-	ModelSpellings     []string                     `json:"model_spellings,omitempty"`
-	Backend            string                       `json:"backend"`
-	Backends           []string                     `json:"backends,omitempty"`
-	Sources            []governorPRModelSource      `json:"sources,omitempty"`
-	Runtime            string                       `json:"runtime"`
-	EffectivenessRank  int                          `json:"effectiveness_rank,omitempty"`
-	Unattributed       bool                         `json:"unattributed,omitempty"`
-	Score              float64                      `json:"score"`
-	PRs                int                          `json:"prs"`
-	MergedPRs          int                          `json:"merged_prs"`
-	FirstPassMerged    int                          `json:"first_pass_merged"`
-	FirstPassMergeRate float64                      `json:"first_pass_merge_rate"`
-	AvgReviewRounds    float64                      `json:"avg_review_rounds"`
-	AvgFixAttempts     float64                      `json:"avg_fix_attempts"`
-	RunCount           int                          `json:"runs"`
-	VerifiedPRRuns     int                          `json:"verified_pr_runs"`
-	VerifiedPRRunRate  float64                      `json:"verified_pr_run_rate"`
-	FailedRuns         int                          `json:"failed_runs"`
-	FailureRate        float64                      `json:"failure_rate"`
-	NothingToShipRuns  int                          `json:"nothing_to_ship_runs"`
-	NothingToShipRate  float64                      `json:"nothing_to_ship_rate"`
-	MostReworked       []governorPRMostReworkedItem `json:"most_reworked,omitempty"`
+	Heading        string   `json:"heading,omitempty"`
+	CLI            string   `json:"cli,omitempty"`
+	ModelSpellings []string `json:"model_spellings,omitempty"`
+	// ProbableDuplicateOf names the stronger model row this row's id reads
+	// as a dropped-segment spelling of ("ornith-1.5-35b" for
+	// "ornith-1.5-35b-a3b", #24041). Set rows are never ranked separately;
+	// their counts are not merged into the parent's on a guess.
+	ProbableDuplicateOf string                       `json:"probable_duplicate_of,omitempty"`
+	Backend             string                       `json:"backend"`
+	Backends            []string                     `json:"backends,omitempty"`
+	Sources             []governorPRModelSource      `json:"sources,omitempty"`
+	Runtime             string                       `json:"runtime"`
+	EffectivenessRank   int                          `json:"effectiveness_rank,omitempty"`
+	Unattributed        bool                         `json:"unattributed,omitempty"`
+	Score               float64                      `json:"score"`
+	PRs                 int                          `json:"prs"`
+	MergedPRs           int                          `json:"merged_prs"`
+	OutsideQueuePRs     int                          `json:"outside_queue_prs"`
+	OutsideQueueShare   float64                      `json:"outside_queue_share"`
+	FirstPassMerged     int                          `json:"first_pass_merged"`
+	FirstPassMergeRate  float64                      `json:"first_pass_merge_rate"`
+	AvgReviewRounds     float64                      `json:"avg_review_rounds"`
+	AvgFixAttempts      float64                      `json:"avg_fix_attempts"`
+	RunCount            int                          `json:"runs"`
+	VerifiedPRRuns      int                          `json:"verified_pr_runs"`
+	VerifiedPRRunRate   float64                      `json:"verified_pr_run_rate"`
+	FailedRuns          int                          `json:"failed_runs"`
+	FailureRate         float64                      `json:"failure_rate"`
+	NothingToShipRuns   int                          `json:"nothing_to_ship_runs"`
+	NothingToShipRate   float64                      `json:"nothing_to_ship_rate"`
+	MostReworked        []governorPRMostReworkedItem `json:"most_reworked,omitempty"`
+	// NothingToShipRuns above are the completed runs that ended with no
+	// verified PR and no conclusion: the agent gave up (verdict idle, none,
+	// or a PR that did not verify). Since #24302 a run that found the issue
+	// already done, asked a person or was blocked is no longer one: those
+	// are counted in effectiveRunOutcomeSplit and never charged.
+	effectiveRunOutcomeSplit
 	// EnvironmentFailedRuns are runs the contributor's own runtime or AI
 	// account refused (quota, login). They are kept out of RunCount, the
 	// rates and Score: the model never got to work (#21751).
@@ -301,6 +317,19 @@ type contributeEffectiveModelRow struct {
 	AdjustedScore    float64 `json:"adjusted_score,omitempty"`
 	DifficultyFactor float64 `json:"difficulty_factor,omitempty"`
 	AdjustedFallback bool    `json:"adjusted_fallback,omitempty"`
+	// IssueQualityMix, IssueQualityAdjustedScore, IssueQualityFactor,
+	// IssueQualityAdjustedFallback mirror DifficultyMix for the
+	// issue-specification grade (#24046).
+	IssueQualityMix              *effectiveIssueQualityMix `json:"issue_quality_mix,omitempty"`
+	IssueQualityAdjustedScore    float64                   `json:"issue_quality_adjusted_score,omitempty"`
+	IssueQualityFactor           float64                   `json:"issue_quality_factor,omitempty"`
+	IssueQualityAdjustedFallback bool                      `json:"issue_quality_adjusted_fallback,omitempty"`
+	// HarnessVersions, ReviewerModels, and HiveVersions annotate which
+	// harness versions, reviewer models, and hive builds produced this row's
+	// evidence (#24046).
+	HarnessVersions []string `json:"harness_versions,omitempty"`
+	ReviewerModels  []string `json:"reviewer_models,omitempty"`
+	HiveVersions    []string `json:"hive_versions,omitempty"`
 	// Tier groups ranked rows whose ScoreInterval overlaps the tier leader's
 	// (assignEffectiveModelTiers); unranked rows have neither.
 	Tier          int       `json:"tier,omitempty"`
@@ -337,10 +366,11 @@ type contributeEffectiveModelRow struct {
 	rankBy          string
 	recencyWeighted bool
 	// wMergedPRs / wFirstPassMerged / wRuns / wFailedRuns / wTaskFailedRuns /
-	// wUnspecifiedFailedRuns / wNothingToShipRuns are the half-life weighted
-	// counts behind the score (#22346): each PR and run contributes
-	// 0.5^(age/half_life), and the Wilson bounds read the weighted sums, so
-	// weighting cannot inflate confidence.
+	// wUnspecifiedFailedRuns / wNothingToShipRuns (and wReworkRuns, the rework
+	// runs whose push is known, and wReworkNoPushRuns, #24302) are the
+	// half-life weighted counts behind the score (#22346): each PR and run
+	// contributes 0.5^(age/half_life), and the Wilson bounds read the
+	// weighted sums, so weighting cannot inflate confidence.
 	wMergedPRs             float64
 	wFirstPassMerged       float64
 	wRuns                  float64
@@ -348,6 +378,8 @@ type contributeEffectiveModelRow struct {
 	wTaskFailedRuns        float64
 	wUnspecifiedFailedRuns float64
 	wNothingToShipRuns     float64
+	wReworkRuns            float64
+	wReworkNoPushRuns      float64
 	// Detailed per-role token usage and derived cost (#22331 family:
 	// #22334, #22353): median tokens per run and cost per merged PR, each
 	// split by executor, prewalk and advisor, plus how many runs reported
@@ -366,6 +398,7 @@ type effectiveRunStats struct {
 	UnspecifiedFailedRuns int
 	NothingToShipRuns     int
 	EnvironmentFailedRuns int
+	effectiveRunOutcomeSplit
 	// claimToPRMinutes are the verified-PR runs' claim-to-PR times, filled
 	// by addEffectiveClaimToPR (#22347).
 	claimToPRMinutes []int
@@ -386,6 +419,8 @@ type effectiveRunStats struct {
 	wTaskFailedRuns        float64
 	wUnspecifiedFailedRuns float64
 	wNothingToShipRuns     float64
+	wReworkRuns            float64
+	wReworkNoPushRuns      float64
 	// usage aggregates the detailed per-role token usage the row's runs
 	// reported (#22331 family); runs without usage lower its coverage only.
 	usage    runUsageAccum
@@ -411,17 +446,26 @@ func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.
 	actionable := s.lastActionableForPRModels()
 	prs, history := s.prModelsAttributedPRs(actionable)
 	windowDur := governorPRModelsWindowDuration(window)
-	runs, rotated, _ := readEffectiveModelRuns(s.effectiveModelTaskRunLogPath(), windowDur)
+	// Rework (fix-pr) records join the scored runs (#24302); coverage
+	// describes the primary run history only.
+	runs, rotated, _ := readEffectiveModelRunsWithRework(s.effectiveModelTaskRunLogPath(), windowDur)
 	now := time.Now()
 	opts.Now = now
 	// #22324: the PR-history window clamp must run BEFORE aggregation, so no
 	// row is scored on runs older than its PR history. Coverage is therefore
 	// computed first and carried into the response below.
-	cov := effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), runs, rotated, now)
+	cov := effectiveModelsCoverage(windowDur, ghpkg.AttributedClosedPRLookback(), primaryTaskRuns(runs), rotated, now)
 	applyAttributedPRHistoryCoverage(&cov, history, prs, windowDur, now)
 	runs = clampRunsToPRHistory(runs, &cov, now)
 	prs, runs = s.modelStatsEfforts(prs, runs)
+	artifact, pauses := s.loadEffectiveModelsEnrichmentInputs()
+	prs = enrichEffectiveModelPRs(prs, runs, artifact, pauses, now)
+	// A superseded PR and its replacement count as one PR (#24969).
+	prs, _ = foldGovernorPRModelSupersededChains(prs, actionable.PRs.Items)
+	qf := parseEffectiveModelsQueryFilter(r.URL.Query())
+	prs, runs = filterEffectiveModelPRsAndRuns(prs, runs, qf)
 	resp := aggregateContributeEffectiveModelsSuperseded(prs, runs, window, filter, sample, order, governorPRModelsSupersededKeys(prs, actionable.PRs.Items), now, attribution, opts)
+	resp.effectiveModelsQueryFilter = qf
 	resp.Coverage = cov
 	annotateEffectiveModelRateIntervals(&resp)
 	w.Header().Set("Content-Type", "application/json")
@@ -622,7 +666,7 @@ func aggregateContributeEffectiveModelsSuperseded(prs []ghpkg.PullRequest, runs 
 	filtered := make([]ghpkg.PullRequest, 0, len(prs))
 	for _, pr := range prs {
 		key := effectivePRKey(effectivePRRepo(pr), pr.Number)
-		isContributor := contributorPRs[key]
+		isContributor := contributorPRs[key] || pr.OutsideQueue
 		if filter == effectiveModelsFilterContributor && !isContributor {
 			continue
 		}
@@ -635,6 +679,7 @@ func aggregateContributeEffectiveModelsSuperseded(prs []ghpkg.PullRequest, runs 
 	applyGovernorPRModelCloseReasons(&prAgg, filtered, superseded, now)
 	resp, sample := rankEffectiveModels(prAgg, filtered, runs, filter, sample, attribution, opts)
 	applyEffectiveModelsEvidence(&resp, collectEffectiveModelEvidence(filtered, runs, window, filter, now), order)
+	resp.Segments = buildEffectiveModelsSegments(filtered, runs, window, filter, now)
 	resp.ModelRollup = runStatsModelRollup
 	resp.Configurations = aggregateEffectiveConfigurations(filtered, runs, window, filter, sample, now, attribution)
 	resp.ExecutorComparison = effectiveModelsConfigCompare(resp.Configurations, sample)
@@ -709,6 +754,16 @@ func aggregateEffectiveRunStatsKeyed(runs []TaskRunRecord, filter string, key fu
 		if v := strings.TrimSpace(rec.ModelVersion); v != "" {
 			st.modelVersions[v] = true
 		}
+		// A rework (fix-pr) record (#24302) is counted as rework only: it
+		// never joins the primary run counts, rates or usage. One the
+		// contributor's own environment refused is left out, like a primary
+		// environment failure.
+		if isFixTaskRun(rec) {
+			if !taskRunEnvironmentFailure(rec) {
+				st.addRework(rec)
+			}
+			continue
+		}
 		if taskRunEnvironmentFailure(rec) {
 			st.EnvironmentFailedRuns++
 			continue
@@ -742,7 +797,19 @@ func aggregateEffectiveRunStatsKeyed(runs []TaskRunRecord, filter string, key fu
 			}
 		}
 		if rec.Outcome == outcomeCompleted && !rec.PRVerified {
-			st.NothingToShipRuns++
+			switch effectiveNoPRRunClass(rec) {
+			case noPRRunNoWorkNeeded:
+				st.NoWorkNeededRuns++
+			case noPRRunNeedsDecision:
+				st.NeedsDecisionRuns++
+			case noPRRunBlocked:
+				st.BlockedRuns++
+			case noPRRunWrongBase:
+				// Its own label, not charged: the prompt asks for it.
+				st.WrongBaseRuns++
+			default:
+				st.NothingToShipRuns++
+			}
 		}
 	}
 	return runStats
@@ -761,6 +828,8 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 		row.Sources = append([]governorPRModelSource(nil), b.Sources...)
 		row.PRs = b.PRs
 		row.MergedPRs = b.Merged
+		row.OutsideQueuePRs = b.OutsideQueuePRs
+		row.OutsideQueueShare = b.OutsideQueueShare
 		row.FirstPassMerged = b.Rework.FirstPassMerged
 		row.FirstPassMergeRate = b.Rework.FirstPassMergeRate
 		row.AvgReviewRounds = b.Rework.AvgReviewRounds
@@ -790,17 +859,21 @@ func aggregateEffectiveModelsFromPRAggregationSample(prAgg governorPRModelsRespo
 	}
 
 	resp := contributeEffectiveModelsResponse{Window: prAgg.Window, Filter: filter, MinMergedPRs: sample.MinMergedPRs, MinRuns: sample.MinRuns, FailureAttribution: attribution}
+	probableDuplicates := annotateProbableDuplicatesByModel(rows)
 	hidden := 0
 	for _, row := range rows {
 		row.Runtime = effectiveModelRuntimeForSources(row.Model, row.Backend, row.Sources)
 		row.Unattributed = unattributedStatsModel(row.Model)
+		if row.Model == modelStatsUnresolvedAlias && row.Heading == "" {
+			row.Heading = modelStatsUnresolvedAliasLabel
+		}
 		row.failureAttribution = attribution
 		row.rankBy = opts.RankBy
 		row.Score = effectiveModelScore(*row)
 		// rank_by=cost ranks only rows with a known token cost (#22335):
 		// a row whose usage is unknown stays in the insufficient list for
 		// that mode rather than reading as free.
-		ranks := sample.ranks(*row)
+		ranks := sample.ranks(*row) && !probableDuplicates[row]
 		if opts.RankBy == effectiveModelsRankByCost && row.TokensPerMergedPR == nil {
 			ranks = false
 		}
@@ -849,6 +922,7 @@ func (row *contributeEffectiveModelRow) setRunStats(st *effectiveRunStats) {
 	row.EnvironmentFailedRuns = st.EnvironmentFailedRuns
 	row.SetupFailedRuns = st.EnvironmentFailedRuns + st.UnspecifiedFailedRuns
 	row.NothingToShipRuns = st.NothingToShipRuns
+	row.effectiveRunOutcomeSplit = st.effectiveRunOutcomeSplit
 	// Attempted runs: every terminal run record. Runs already holds the
 	// completed runs and the task and unspecified failures; only the
 	// environment failures were skipped, so they are added back. Setup
@@ -885,6 +959,8 @@ func (row *contributeEffectiveModelRow) setRunStats(st *effectiveRunStats) {
 	row.wTaskFailedRuns = st.wTaskFailedRuns
 	row.wUnspecifiedFailedRuns = st.wUnspecifiedFailedRuns
 	row.wNothingToShipRuns = st.wNothingToShipRuns
+	row.wReworkRuns = st.wReworkRuns
+	row.wReworkNoPushRuns = st.wReworkNoPushRuns
 	// Detailed per-role usage columns (#22331 family): median tokens per
 	// run, cost per merged PR and coverage, off the detailed usage report.
 	// MergedPRs is already on the row at every call site: the PR buckets
@@ -971,7 +1047,10 @@ func wilsonCI(successes, n int) []float64 {
 // rate) x (1 - upper Wilson bound of the nothing-to-ship rate). The run
 // factors are scored pessimistically like first pass, so 0 failures in 3 runs
 // is not worth a full 1.0 (#21606). A row with no runs keeps the first-pass
-// bound alone: hive-agent PRs never have contributor runs.
+// bound alone: hive-agent PRs never have contributor runs. The rework factor
+// is the exception (#25017): it is left out below
+// prModelSummaryMinRateDenominator known rework runs and then charges the
+// Wilson lower bound of the no-push share, not the upper bound.
 //
 // Failure attribution (#22323, part of #22313): in the default "model" mode
 // the failure factor charges only TaskFailedRuns, over the
@@ -980,7 +1059,11 @@ func wilsonCI(successes, n int) []float64 {
 // environment failures were already excluded (#21751) and unspecified ones
 // are left out the same way rather than charged, because the relay cannot
 // prove they are the model's fault. Nothing-to-ship stays charged: the agent
-// ran and shipped nothing. "all" restores the previous behavior.
+// ran, reached no conclusion and gave up. "all" restores the previous
+// behavior. A run that found the issue already done, asked a person or was
+// blocked is not nothing-to-ship (#24302); a rework run that pushed nothing
+// is charged by its own factor over the rework runs whose push GitHub
+// confirmed, and only from ten of them (#25017).
 //
 // Recency weighting (#22346): when the row carries half-life weighted counts
 // the bounds read those instead of the raw counts, with the weighted sum as
@@ -1015,6 +1098,25 @@ func effectiveModelScore(row contributeEffectiveModelRow) float64 {
 	if runs > 0 {
 		score *= math.Max(0, 1-wilsonUpperBoundF(failed, runs))
 		score *= math.Max(0, 1-wilsonUpperBoundF(nothingToShip, runs))
+	}
+	// Rework runs that pushed nothing (#24302) are charged over the rework
+	// runs whose push GitHub confirmed (#25017), as their own factor: a
+	// rework run is not a primary run, so it never joins the primary
+	// denominator. Unlike the run factors above, this one is not scored
+	// pessimistically: below prModelSummaryMinRateDenominator known runs it
+	// is left out entirely (the same rule PRs by model set, #24701 — one
+	// rework run must not move a rank), and from there it charges the lower
+	// bound, because a rework run that pushes nothing is not always a miss
+	// (the PR may already be fixed, or need a person). The minimum reads the
+	// raw count, not the recency-weighted one: a weighted sum is always
+	// smaller, and the rule is about how many runs there are.
+	reworkKnownRaw := row.ReworkPushedRuns + row.ReworkNoPushRuns
+	reworkKnown, reworkNoPush := float64(reworkKnownRaw), float64(row.ReworkNoPushRuns)
+	if row.recencyWeighted {
+		reworkKnown, reworkNoPush = row.wReworkRuns, row.wReworkNoPushRuns
+	}
+	if reworkKnownRaw >= prModelSummaryMinRateDenominator && reworkKnown > 0 {
+		score *= math.Max(0, 1-wilsonLowerBoundF(reworkNoPush, reworkKnown))
 	}
 	switch normalizeEffectiveModelsRankBy(row.rankBy) {
 	case effectiveModelsRankByQuality:

@@ -249,6 +249,15 @@ type Options struct {
 	// ContributorLanePolicy returns the live contributor-lane tier policy
 	// (auto_merge.contributor_lane.*). nil means the tier is off.
 	ContributorLanePolicy func() ContributorLanePolicy
+	// CIAwareness returns the live auto_merge.ci_awareness policy
+	// (automerge_ci_awareness.go): every lane's merge step waits for, or is
+	// held by, every workflow run on the head, not only the required checks.
+	// nil means off; cmd/hive installs the config-derived policy, which is on
+	// by default.
+	CIAwareness func() CIAwarenessPolicy
+	// CIAwarenessCache overrides the process-wide cache of head run
+	// listings and CI run-time statistics. nil shares it (tests set one).
+	CIAwarenessCache *CIAwarenessCache
 	// ForkPRAutomation returns the live fork-PR automation policy
 	// (auto_merge.fork_prs.*). nil means both actions are off.
 	ForkPRAutomation func() ForkPRAutomationPolicy
@@ -525,6 +534,8 @@ type Engine struct {
 	trustedAuthorPolicy               func() TrustedAuthorPolicy
 	trustedAuthorizer                 TrustedAuthorizer
 	contributorLanePolicy             func() ContributorLanePolicy
+	ciAwarenessPolicy                 func() CIAwarenessPolicy
+	ciAwarenessCache                  *CIAwarenessCache
 	contributorRegistryTier           ContributorRegistryTierFunc
 	contributorLaneVerdict            ContributorLaneVerdictFunc
 	contributorSoak                   *ContributorSoakTracker
@@ -536,9 +547,14 @@ type Engine struct {
 	now                               func() time.Time
 	evaluatedHeadsMu                  sync.Mutex
 	evaluatedHeads                    map[string]string
-	requiredChecksFallbackWarnedMu    sync.Mutex
-	requiredChecksFallbackWarned      map[string]bool
-	requiredCheckNeverReportedWarned  map[string]time.Time
+	// dcoGateHeads keeps, per PR, whether the last CI walk of a head saw a
+	// DCO context (contributorDCOGate reads it; the stage tracker's copy is
+	// drained every pass).
+	dcoGateHeadsMu                   sync.Mutex
+	dcoGateHeads                     map[string]dcoGateSeen
+	requiredChecksFallbackWarnedMu   sync.Mutex
+	requiredChecksFallbackWarned     map[string]bool
+	requiredCheckNeverReportedWarned map[string]time.Time
 	// heldRunApprovals is the shared per-PR-head map for bot takeovers and
 	// autofix-pushed Dependabot heads (historic name; not workflow approvals).
 	heldRunApprovalsMu sync.Mutex
@@ -601,10 +617,19 @@ type Engine struct {
 	contributorMergedReposMu    sync.Mutex
 	contributorMergedReposCache map[string]contributorMergedReposEntry
 
-	stageLabelPolicy  func() StageLabelPolicy
-	stageTracker      *StageTracker
-	stageStore        *stagelabels.Store
-	stageEngine       *stageengine.Options
+	stageLabelPolicy func() StageLabelPolicy
+	stageTracker     *StageTracker
+	stageStore       *stagelabels.Store
+	stageEngine      *stageengine.Options
+	// stageChangeEmitter reports observed PR stage moves to the hook
+	// dispatcher (automerge_stage_notify.go). nil falls back to the
+	// process-wide hooks emitter, which is what production uses; tests set
+	// it to a fake so they see the events without a dispatcher.
+	stageChangeEmitter StageChangeEmitter
+	// stallSeen remembers the stalled flag each PR last reported. nil shares
+	// the process-wide tracker, since every sweep builds a fresh Engine and
+	// the map must survive across passes to report a flip.
+	stallSeen         *stageStallSeen
 	contributorNudge  ContributorNudgeSink
 	checkSummary      CheckSummarizer
 	rateLimitCautious func() bool
@@ -696,6 +721,8 @@ func New(transport Transport, opts Options) *Engine {
 		trustedAuthorPolicy:               opts.TrustedAuthorPolicy,
 		trustedAuthorizer:                 opts.TrustedAuthorizer,
 		contributorLanePolicy:             opts.ContributorLanePolicy,
+		ciAwarenessPolicy:                 opts.CIAwareness,
+		ciAwarenessCache:                  opts.CIAwarenessCache,
 		contributorLaneVerdict:            opts.ContributorLaneVerdict,
 		forkPRAutomation:                  opts.ForkPRAutomation,
 		forkOKToTestApplied:               make(map[string]string),
@@ -1283,7 +1310,7 @@ func (c *Engine) currentTrustedAuthorPolicy() TrustedAuthorPolicy {
 		p.RequireRole = "merger"
 	}
 	if p.ExcludeLabels == nil {
-		p.ExcludeLabels = map[string]bool{"hold": true, "do-not-merge": true, "needs-human": true}
+		p.ExcludeLabels = map[string]bool{"hold": true, "do-not-merge": true, "needs-human": true, "needs-e2e": true}
 	}
 	return p
 }

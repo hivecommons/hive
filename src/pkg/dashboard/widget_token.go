@@ -231,6 +231,7 @@ type widgetSummaryAgent struct {
 // read-only call: the eval history the sparklines are drawn from and a
 // minimal agent list (name + state) for the running/total footer.
 func (s *Server) handleWidgetSummary(w http.ResponseWriter, r *http.Request) {
+	s.setWidgetSkinDigest(w, r)
 	hiveID := ""
 	if s.deps != nil && s.deps.Config != nil {
 		hiveID = s.deps.Config.HiveID
@@ -390,4 +391,16 @@ func widgetSetupURL(hiveURL, token string) string {
 func widgetTokenIdentity(r *http.Request) {
 	r.Header.Set("X-Hive-User", widgetTokenActor)
 	r.Header.Set("X-Hive-Role", config.RoleRead)
+}
+
+// isWidgetIdentity reports whether the request was authenticated by a read-only
+// widget identity (the desktop widget token or a Linux widget key). Both set
+// X-Hive-Role to config.RoleRead, but the user header distinguishes them from
+// a regular read-role session: widget-token for the token, widget-key:<id> for
+// a Linux key. The customers widget panel uses this to admit the derived
+// aggregate while keeping every interactive customers route gated to
+// owner/merger/read-write.
+func isWidgetIdentity(r *http.Request) bool {
+	user := r.Header.Get("X-Hive-User")
+	return user == widgetTokenActor || strings.HasPrefix(user, widgetKeyActorPrefix)
 }

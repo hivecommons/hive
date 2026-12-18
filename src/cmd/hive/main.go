@@ -20,6 +20,7 @@ import (
 	"time"
 
 	cruxconfig "github.com/hivecommons/crux/config"
+	"github.com/hivecommons/crux/confighash"
 	"github.com/hivecommons/crux/posture"
 	cruxruntime "github.com/hivecommons/crux/runtime"
 
@@ -865,6 +866,9 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	for _, warning := range config.WriteSurfaceWarnings(b.cfg) {
 		b.logger.Warn("write surface allowlist", "issue", warning)
 	}
+	for _, warning := range fixerConfigWarnings(b.cfg) {
+		b.logger.Warn("review fixer config", "issue", warning)
+	}
 	for _, warning := range config.ReviewHeadsWarnings(b.cfg) {
 		b.logger.Warn("review heads config", "issue", warning)
 	}
@@ -889,7 +893,11 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	}
 
 	b.ctx, cancel = context.WithCancel(context.Background())
-	b.cleanup.push(func() { cancel() })
+	var evalCancel context.CancelFunc
+	b.evalCtx, evalCancel = context.WithCancel(b.ctx)
+	// One cleanup for both: evalCtx is b.ctx's child, so they share a
+	// lifetime and the cleanup stack keeps its lock/cancel/tracing shape.
+	b.cleanup.push(func() { evalCancel(); cancel() })
 
 	// Runtime observability (#14681): GOMEMLIMIT from the cgroup limit, the
 	// loopback pprof listener and the 60 s `mem:` line. Before tracing so the
@@ -959,6 +967,10 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	go func() {
 		sig := <-sigCh
 		b.logger.Info("received signal, shutting down", "signal", sig)
+		// Stop the eval cycle first: the hooks below can take most of the
+		// termination grace, and a cycle still evaluating PRs when the
+		// process is killed leaves no close record (hivecommons/hive#24638).
+		evalCancel()
 		b.preShutdownHooks.run()
 		cancel()
 	}()
@@ -974,6 +986,7 @@ func (b *boot) wireBootClosures() {
 	b.installReviewEvents()
 	b.installWebhookWake()
 	b.installSentinelEvents()
+	b.installClankerEvents()
 	b.heartbeatFleetStats = func() (*int, *int, *int, string) {
 		var prsMerged, prsRejected, cvesClosed *int
 		collectedAt := ""
@@ -1018,7 +1031,15 @@ func (b *boot) wireBootClosures() {
 	}
 
 	b.heartbeatAgents = func(govState governor.State, currentMode string, includeBlockingChecks bool) []spoke.AgentSummary {
-		statuses := b.agentMgr.AllStatuses()
+		// Its own timed section, so a collect-timeout report tells a
+		// Manager.mu wait apart from slow per-agent probes (#23999).
+		statuses := spoke.TimedSection("agent_statuses", b.agentMgr.AllStatuses)
+		var probed map[string]spoke.AgentActivity
+		if includeBlockingChecks {
+			// All agents at once, so the collect budget pays for the slowest
+			// agent's tmux and lock waits, not their sum (#23939).
+			probed = spoke.AgentActivitiesFor(b.agentMgr, b.cfg, govState, currentMode, statuses, b.onDemandFromPack)
+		}
 		agents := make([]spoke.AgentSummary, 0, len(statuses))
 		for name, proc := range statuses {
 			mode := ""
@@ -1030,7 +1051,7 @@ func (b *boot) wireBootClosures() {
 				laneQueued = b.sched.ReviewerLaneQueuedWork(name)
 			}
 			if includeBlockingChecks {
-				full := spoke.AgentActivityFor(b.agentMgr, b.cfg, govState, currentMode, name, proc, b.onDemandFromPack)
+				full := probed[name]
 				full.LaneQueuedWork = laneQueued
 				agents = append(agents, spoke.NewAgentSummary(name, string(proc.State), mode, full))
 				continue
@@ -1150,7 +1171,10 @@ func (b *boot) wireBootClosures() {
 			auditJournal = boundary.Executor.Journal
 		}
 		return &dashboard.Dependencies{
-			Config:            b.cfg,
+			Config: b.cfg,
+			// The delegated-decision PR context asks the same grace-aware
+			// owner question as the stage-label policy (hivecommons/hive#25018).
+			OwnerLogin:        dashboardOwnerLogin(b.cfg),
 			WorkflowStore:     wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
 			SkinLibrary:       skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
 			WorkflowRepoFiles: workflowRepoFiles(func() *github.Client { return b.ghClient }),
@@ -1218,6 +1242,7 @@ func (b *boot) wireBootClosures() {
 			WebhookDelivery:         b.webhookDeliveryFunc(),
 			EvalLoop:                b.evalLoopStatusFunc(),
 			SentinelPREvent:         b.sentinelPREventFunc(),
+			ClankerPREvent:          b.clankerPREventFunc(),
 			CIFailureKick:           b.ciFailureKickFunc(),
 			ProjectsV2ItemEvent:     b.projectsV2ItemEventFunc(),
 			GHAppAuth:               b.appAuth,
@@ -1268,6 +1293,31 @@ func (b *boot) wireBootClosures() {
 			// eval-cycle guard.
 			IssueClaimed: func(repo string, number int) (github.IssueClaim, bool) {
 				return getClaimLedger(b.logger).Lookup(repo, number)
+			},
+			IssueReopenedAt: func(repo string, number int) (time.Time, bool) {
+				return getClaimLedger(b.logger).ReopenedAt(repo, number)
+			},
+			// #24247: the PR-held claim sweep releases only when the work
+			// ended, so it reads the issue's labels and state live rather
+			// than trusting a page of enumeration. An unreadable issue keeps
+			// the claim: unknown is not a verdict.
+			IssueStateLabels: func(repo string, number int) ([]string, bool, bool) {
+				client := b.currentGitHubClient()
+				if client == nil || number <= 0 {
+					return nil, false, false
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), openPRLinkGuardTimeout)
+				defer cancel()
+				labels, err := client.IssueLabels(ctx, repo, number)
+				if err != nil {
+					return nil, false, false
+				}
+				ref := client.IssueStageRef(repo, number)
+				_, state, isPR, err := client.IssueTitleState(ctx, ref.Owner, ref.Repo, number)
+				if err != nil || isPR {
+					return nil, false, false
+				}
+				return labels, strings.EqualFold(strings.TrimSpace(state), "open"), true
 			},
 			// hivecommons/hive#18898: an issue an owner, maintainer or this hive
 			// filed inside the contributor grace window is not offered yet.
@@ -1447,7 +1497,7 @@ func (b *boot) wireBootClosures() {
 				configureEscalationDispatcher(b.ctx, b.cfg, b.notifier, b.dashSrv.AgentAuditSink(), b.logger)
 			},
 			EnumerateFunc: func() {
-				runEvalCycle(b.ctx, b.cfg, b.ghClient, b.gov, b.sched, b.agentMgr, b.dashSrv, b.notifier, b.beadStores, b.tokenCollector, b.metricsCollector, b.nousState, &b.lastActionable, &b.lastMergeVerdicts, b.advisoryStore, b.advisoryIssues, nil, b.approvalDesk, evalSourceEnumerate, b.logger)
+				runEvalCycle(b.evalContext(), b.cfg, b.ghClient, b.gov, b.sched, b.agentMgr, b.dashSrv, b.notifier, b.beadStores, b.tokenCollector, b.metricsCollector, b.nousState, &b.lastActionable, &b.lastMergeVerdicts, b.advisoryStore, b.advisoryIssues, nil, b.approvalDesk, evalSourceEnumerate, b.logger)
 			},
 			// The REPOSITORIES "Rescan" button. Unlike EnumerateFunc above — which
 			// runs the WHOLE eval cycle, kicks included — this only refreshes what
@@ -1956,6 +2006,11 @@ func (b *boot) bootAdvisoryWith(deps bootAdvisoryDeps) bool {
 		SparseCheckoutPatterns: func(agent, repo string) []string {
 			return b.cfg.RepoSparseCheckoutPatterns(repo, agent)
 		},
+		// PR-file field scanning for sandboxed reviewers
+		// (GHSA-p6f6-3vf2-p93w): the same input policy the kick path
+		// applies, judged per field before the PR file is written into the
+		// reviewer's workspace. Nil (ioscan off) is a passthrough.
+		ReviewInputScan:      b.reviewInputScan,
 		PolicyDir:            b.policyDirPath,
 		SharedUIDReadToken:   b.cfg.GitHub.SharedUIDReadToken,
 		AppAuthoredPRs:       b.cfg.GitHub.AppAuthoredPRsEnabled(),
@@ -2144,6 +2199,18 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		b.logger.Warn("cleared invalid inference launch_cmd; inference and gateway backends launch through claude", "agent", name)
 	}
 	rtCfg := cruxconfig.RuntimeConfigFromEnv()
+	rossoDecision, err := decideRossoctl(b.cfg.Rossoctl, rtCfg.Backend, os.Getenv)
+	if err != nil {
+		b.logger.Error("rossoctl backend is enabled but cannot be configured", "error", err)
+		deps.exit(1)
+		return
+	}
+	if rossoDecision.Register() {
+		rtCfg.Backend = rossoDecision.Backend
+		if deps.registerRossoctl != nil {
+			deps.registerRossoctl(rossoDecision.Endpoints)
+		}
+	}
 	runtimeOptions := []cruxruntime.Option{
 		cruxruntime.WithDefinitions(b.cfg.EnabledAgents()),
 		cruxruntime.WithLogger(b.logger),
@@ -2204,12 +2271,19 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	b.preShutdownHooks.add("archive-kick-logs", archiveOnShutdown)
 	b.agentMgr.SetSandboxConfig(b.cfg.AgentSandbox)
 	syncForgeCredentialEnv(b.cfg)
+	syncGatewayCredentialEnv(b.cfg)
+	// Issue claims (hivecommons/hive#8380): who is working what, ranked so a
+	// human or hub agent can take an issue over from a relay contributor.
+	b.issueClaims = buildClaimsLedger(b.cfg, b.logger)
 	// #7421: the governor records a kick when it is dispatched; the manager
 	// tells it afterwards how the turn ENDED, so a kick that produced a
 	// clarifying question or a policy stand-down is not counted like one that
 	// produced work (and a question earns an early re-kick).
 	koStore := kickOutcomesFor(b.cfg, b.logger)
 	b.agentMgr.SetKickOutcomeObserver(func(agentName string, outcome crux.KickOutcome) {
+		if err := b.issueClaims.EndKick(agentName, outcome.KickAt, outcome.At); err != nil {
+			b.logger.Warn("issue-claims: could not persist released kick listings", "agent", agentName, "error", err)
+		}
 		b.gov.RecordKickOutcome(agentName, outcome.Kind, outcome.Reason, outcome.KickAt, outcome.At)
 		kickOutcomeTurnEnded(koStore, b.agentMgr.GetStatus, agentName, outcome)
 	})
@@ -2353,9 +2427,6 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// auto-merge sweep is started below, because the sweep is the one producer
 	// wired in this slice. Also handed to the dashboard for the Approvals panel.
 	b.approvalDesk, b.approvalInbox = buildApprovalDesk(b.cfg, b.logger)
-	// Issue claims (hivecommons/hive#8380): who is working what, ranked so a
-	// human or hub agent can take an issue over from a relay contributor.
-	b.issueClaims = buildClaimsLedger(b.cfg, b.logger)
 	// Create the agent-facing request queues REGARDLESS of App state. The
 	// watchers below stay gated (no App, no bot to author as), but the queues
 	// must exist either way or the "requests simply accumulate" behavior above
@@ -2795,6 +2866,7 @@ func (b *boot) bootStateWith(deps bootStateDeps) {
 			b.ghClient.SetRepos(b.cfg.Project.Repos)
 			b.observeWritebackRepos()
 			b.ghClient.SetHoldLabels(b.githubHoldLabels())
+			b.reconcileClankerModeEntries()
 			b.ghClient.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
 			b.ghClient.SetContributorGrace(b.cfg.Governor.Claims.EffectiveContributorGrace())
 			b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
@@ -2856,6 +2928,11 @@ func (b *boot) bootDashboard() { b.bootDashboardWith(defaultBootDashboardDeps())
 // persistence enables injected; see bootDashboardDeps.
 func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	b.dashSrv = deps.newServer(b.cfg.Dashboard.Port, b.cfg.Dashboard.AuthToken, b.logger)
+	// The dashboard server now exists, so the clanker-requested policy's
+	// mode-entry state and safety-limit seed can be reconciled for a client
+	// configured earlier in boot (#23935).
+	b.reconcileClankerModeEntries()
+	b.seedClankerSafetyLimit(b.ghClient)
 	// Channel for activity-driven agent-status broadcasts (hivecommons/hive#22386).
 	b.agentActivityCh = make(chan struct{}, 16)
 	b.dashSrv.SetIntegrationExecutionEvaluators(b.integrationPreparationEligibility, b.integrationEligibility)
@@ -2884,7 +2961,13 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// whereas the kick-log archive does PVC I/O on NFS and nobody is waiting on
 	// it. The hub is resolved lazily inside the closure because the contributor
 	// hub is not constructed until registerContributeRoutes runs, below.
+	//
+	// The drain also stops this pod taking relays back (#24088): the hub
+	// refuses new upgrades from then on, and readiness closes first so the
+	// endpoint a fast reconnect could be routed to is withdrawn as early as
+	// possible.
 	b.preShutdownHooks.addUrgent("drain-contributor-websockets", func() {
+		b.dashSrv.MarkShuttingDown()
 		b.dashSrv.DrainContributorsForShutdown()
 	})
 	// Tell the dashboard the pod is going down BEFORE the stream drops
@@ -2923,6 +3006,13 @@ func (b *boot) bootDashboardWith(deps bootDashboardDeps) {
 	// audit-trail UI with no new sink. The closure keeps pkg/scheduler decoupled
 	// from pkg/dashboard — the scheduler only knows a func(action, detail, agent).
 	b.sched.SetAuditFunc(func(action, detail, agent string) {
+		b.dashSrv.AuditLog(agent, action, detail, agent)
+	})
+	// Hash the config artifacts every kick and launch consumes (AGENTS.md,
+	// skills, MCP tool list) and surface a change on the same audit trail
+	// (#24005). Observe never blocks or rewrites; it records a baseline on
+	// first sight and a warn plus audit entry on a change.
+	confighash.Configure(b.logger, func(agent, action, detail string) {
 		b.dashSrv.AuditLog(agent, action, detail, agent)
 	})
 	// Through the client provider, not a captured b.ghClient (#9621).
@@ -3628,6 +3718,8 @@ func (b *boot) bootKnowledgeWith(deps bootKnowledgeDeps) {
 	b.startAgentStatusRequests()
 	// Task workflows (#20642): off unless workflow.tasks.enabled.
 	b.taskEngine.Store(b.startTaskWorkflows())
+	// Skill bundle sources (#24446): off unless skills.sources is set.
+	b.startSkillSources()
 
 	// Generated repository code maps (#11106); opt-in, connects its vault
 	// before stores are registered with the primer below.
@@ -4394,6 +4486,17 @@ func syncForgeCredentialEnv(cfg *config.Config) {
 	)...)
 }
 
+// syncGatewayCredentialEnv registers the api_key_env names of the configured
+// model gateways and the legacy litellm block, so the tmux env strip hides
+// them from every agent pane.
+func syncGatewayCredentialEnv(cfg *config.Config) {
+	names := []string{cfg.Governor.LiteLLM.APIKeyEnv}
+	for _, gw := range cfg.Governor.Gateways {
+		names = append(names, gw.APIKeyEnv)
+	}
+	cruxconfig.AddExtraCredentialEnvVars(names...)
+}
+
 // bootWatchersWith is bootWatchers with its long-lived effects injected; see
 // bootWatchersDeps.
 func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
@@ -4493,6 +4596,7 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 		}
 		b.syncMentionRuntime()
 		syncForgeCredentialEnv(b.cfg)
+		syncGatewayCredentialEnv(b.cfg)
 		// Re-run the posture check on reload, not only at boot: flipping the
 		// Security tab's sandbox toggle writes the config and lands here, which
 		// is the exact moment an operator forms the belief that they are now
@@ -4639,7 +4743,17 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 			b.logger.Warn("failed to persist agent pause state", "agent", name, "paused", paused, "error", err)
 		}
 		_ = changed
+		if configured, available := contributorLaneReviewerAvailability(b.cfg); configured {
+			if recErr := github.RecordReviewerAvailability("", available, "", time.Now()); recErr != nil {
+				b.logger.Warn("failed to record reviewer availability transition", "available", available, "error", recErr)
+			}
+		}
 	})
+	if configured, available := contributorLaneReviewerAvailability(b.cfg); configured {
+		if recErr := github.RecordReviewerAvailability("", available, "", time.Now()); recErr != nil {
+			b.logger.Warn("failed to record initial reviewer availability", "available", available, "error", recErr)
+		}
+	}
 
 	// Persist the fully-expanded prompt text of every kick so owners can review
 	// what their agents were actually told, over a day/week window, in the
@@ -4703,9 +4817,14 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 	// the observer reads the dispatcher through hookDispatcher() on each
 	// firing, so a later config reload that arms or disarms hooks is picked up
 	// without re-registering.
+	// The PR stage-change emitter is independent of the observers above and
+	// below; installed here to keep it clear of the sibling terminal-PR
+	// emitter's insertion point.
+	installPRStageChangeEmitter()
 	installGovernorModeChangeEmitter(b.gov)
 	b.installLaneParticipant()
 	installAgentPauseEmitter(b.agentMgr)
+	installPRTransitionEmitter(b.dashSrv)
 
 	// Register custom GHE hostnames with the proxy allowlist so mode
 	// enforcement applies to GitHub Enterprise API and web requests.
@@ -4794,6 +4913,11 @@ func (b *boot) bootProxyWith(deps bootProxyDeps) {
 			})
 		}
 		b.githubProxy.SetCanaryScanner(b.cfg.Ioscan.IsEnabled() && b.cfg.Ioscan.CanariesEnabled(), b.cfg.Ioscan.FailClosedAtLevel(b.cfg.ACMMLevelOrZero()), ioscan.DefaultCanaries, canaryLeakHandler)
+		// Session taint source S2 (#24004): observe the body of an untrusted
+		// GitHub read after it is relayed and label the consuming session. The
+		// observer is nil unless session_taint.enabled, so an unconfigured
+		// hive relays every byte exactly as before.
+		b.githubProxy.SetResponseBodyTaint(b.taintProxyResponseBody)
 		// REST accounting and the shared core-bucket snapshot the agent
 		// GitHub budget reads live in pkg/github; the proxy takes them through
 		// a seam (#13536).
@@ -5437,6 +5561,7 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 	}
 
 	b.startAskDiscord()
+	b.startIssueIntake()
 	b.onDemandFromPack = deps.onDemandFromPack()
 	if len(b.onDemandFromPack) > 0 {
 		b.logger.Info("on-demand agents from pack definitions", "agents", b.onDemandFromPack)
@@ -5486,6 +5611,16 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 		startupAgents = startupLaunchNames(enabledAgents, b.onDemandFromPack)
 	}
 	b.agentMgr.MarkStartupLaunchQueued(startupAgents)
+	// Rebuild the published status AS SOON AS the stagger queue is known. The
+	// snapshot /api/status is serving was built earlier in boot (bootCollectors,
+	// #24102 follow-up), before this mark, so it reports every queued agent as
+	// "stopped" with no starting flag. Until the first eval cycle finishes —
+	// minutes into a 15s-per-agent stagger — that stale snapshot paints the
+	// whole fleet down-red even though the launches are healthy. refreshDashboard
+	// is defined by bootCollectors, which runs before this phase.
+	if b.refreshDashboard != nil {
+		deps.spawn("startup-status-refresh", b.refreshDashboard)
+	}
 	deps.spawn("agent-launch", func() {
 		agentIndex := 0
 		for _, name := range startupAgents {
@@ -5546,6 +5681,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 	b.cfg.Hub.Enabled, b.cfg.Hub.URL, b.cfg.Hub.ClusterID = hubTgt.enabled, hubTgt.url, hubTgt.clusterID
 	spoke.SetHeartbeatOmit(b.cfg.Hub.HeartbeatOmit)
 	if hubTgt.heartbeatsToHub() {
+		b.startHubTunnel()
 		// Publish the collect-independent identity BEFORE the loop starts, so
 		// this spoke can report liveness even if its very first collects time
 		// out. collect() below reaches api.github.com (owner-token validation,
@@ -5691,6 +5827,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				HiveID:            b.cfg.HiveID,
 				Org:               b.cfg.Project.Org,
 				ProjectName:       b.cfg.Project.Name,
+				Description:       new(b.cfg.Project.Description),
 				AIAuthor:          b.cfg.Project.AIAuthor,
 				AIAuthorEffective: b.cfg.EffectiveAIAuthor(),
 				StartedAt:         b.processStartedAt.UTC().Format(time.RFC3339),
@@ -5701,6 +5838,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				OpenFDs:     spoke.TimedSection("open_fds", spoke.OpenFDCount),
 				FDSoftLimit: spoke.FDSoftLimit(),
 				DataVolume:  b.dataVolumeForHeartbeat(),
+				// Outbound-tunnel state (#24407): the hub cannot reach a
+				// tailnet-only hive except over the tunnel, so a down tunnel
+				// must be visible next to the heartbeat that still arrives.
+				HubTunnel: b.hubTunnelHeartbeat(),
 				// Reporter names THIS process (the pod) so the hub can tell two
 				// instances reporting as one hive apart — the pod name is the
 				// hostname inside the container.
@@ -5855,9 +5996,15 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				GitHubAppErrorClass:      ghAppErrorClass,
 				GitHubAppHTTPStatus:      ghAppHTTPStatus,
 				PendingGitHubAppInstall:  b.dashSrv.IsPendingGitHubAppInstall(),
-				AutoUpgrade:              b.cfg.Hub.AutoUpgrade,
-				UpgradeDrainUntil:        upgradeDrainUntilForHeartbeat(selfUpgradeDrainNow()),
-				UpgradeDrain:             selfUpgradeDrain.Report(selfUpgradeDrainNow()),
+				SelfServiceUpgrade: func() *spoke.SelfServiceUpgradeReport {
+					if !hub.IsSelfServiceHiveID(b.cfg.HiveID) {
+						return nil
+					}
+					return dashboard.SelfServiceUpgradeHeartbeat(b.cfg)
+				}(),
+				AutoUpgrade:       b.cfg.Hub.AutoUpgrade,
+				UpgradeDrainUntil: upgradeDrainUntilForHeartbeat(selfUpgradeDrainNow()),
+				UpgradeDrain:      selfUpgradeDrain.Report(selfUpgradeDrainNow()),
 				ClusterHealth: spoke.TimedSection("cluster_health", func() *spoke.HeartbeatClusterHealthReport {
 					if !shouldCollectHeartbeatClusterHealth(b.cfg.Hub.ClusterID) {
 						return nil
@@ -5916,6 +6063,8 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 			}
 
 		}, heartbeatSendInterval, b.logger,
+			spoke.NewOwnerActionPolicy(b.cfg.HiveID, b.cfg.Hub, b.cfg.Dashboard),
+			spoke.OwnerActionCallback(b.runOwnerAction),
 			spoke.RestartSpokeCallback(func() {
 				if up := time.Since(b.processStartedAt); up < spokeRestartMinUptime {
 					b.logger.Info("hub requested a spoke restart; ignoring — this process just started",
@@ -6062,6 +6211,25 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						)
 					}
 					ignoredWedged := wedgedKickAgents(wedged)
+					kickTimes := agentKickTimes(statuses, inFlight)
+					// Inception (spek) sessions whose agent is mid-turn hold the
+					// drain like a kicked turn: the restart replaces the pod and
+					// ends every session, losing the turn in progress (#24513).
+					// A session idle at its prompt is not counted, however long
+					// it has been open.
+					var overdueSessionTurns int
+					if b.dashSrv != nil {
+						now := selfUpgradeDrainNow()
+						names, since, overdue := sessionTurnsInFlight(b.dashSrv.SessionTurnsInFlight(now), now, sessionTurnMaxHold)
+						overdueSessionTurns = overdue
+						inFlight = append(inFlight, names...)
+						for name, at := range since {
+							if kickTimes == nil {
+								kickTimes = make(map[string]time.Time)
+							}
+							kickTimes[name] = at
+						}
+					}
 					drainTimeout := b.cfg.Hub.EffectiveUpgradeDrainTimeout()
 					if spoke.UpgradeInterruptRequested() && drainTimeout > 0 && len(inFlight) > 0 {
 						// The owner chose "Upgrade now (interrupt turns)" on the
@@ -6071,10 +6239,17 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						drainTimeout = 0
 					}
 					dec := selfUpgradeDrain.decide(targetSHA, inFlight, drainTimeout, selfUpgradeDrainNow())
-					selfUpgradeDrain.setKickTimes(agentKickTimes(statuses, inFlight))
+					selfUpgradeDrain.setKickTimes(kickTimes)
+					if dec.Proceed && overdueSessionTurns > 0 {
+						b.logger.Warn("self-upgrade drain: proceeding past Inception sessions mid-turn longer than the hold limit",
+							"target", targetSHA,
+							"sessions", overdueSessionTurns,
+							"max_hold", sessionTurnMaxHold,
+						)
+					}
 					switch {
 					case !dec.Proceed:
-						b.logger.Info("self-upgrade deferred: draining in-flight agent kicks",
+						b.logger.Info("self-upgrade deferred: draining in-flight agent kicks and mid-turn sessions",
 							"target", targetSHA,
 							"current", gitShort,
 							"in_flight", dec.InFlight,
@@ -6156,9 +6331,15 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						// public-directory row (no repo link) and rendering the
 						// hive name as "org/". Both values are plain config reads,
 						// exactly as cheap as Org above.
-						Repos:                   b.cfg.Project.Repos,
-						PrimaryRepo:             b.cfg.Project.PrimaryRepo,
-						ProjectName:             b.cfg.Project.Name,
+						Repos:       b.cfg.Project.Repos,
+						PrimaryRepo: b.cfg.Project.PrimaryRepo,
+						ProjectName: b.cfg.Project.Name,
+						Description: new(b.cfg.Project.Description),
+						// Same verbatim-rebuild rule as the identity fields
+						// above: the tunnel state is two cheap reads, so even
+						// this minimal beat carries it rather than blanking it
+						// (#24407).
+						HubTunnel:               b.hubTunnelHeartbeat(),
 						ACMMLevel:               acmmLvl,
 						Agents:                  agents,
 						GitHash:                 gitShort,
@@ -6635,8 +6816,16 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// dashboard chat has its own running authorization map. Update both so
 				// grants and revocations take effect without a restart.
 				if !sameStringSlice(b.cfg.Dashboard.AuthorizedUsers, users) {
+					added, removed := authorizedUsersDelta(b.cfg.Dashboard.AuthorizedUsers, users)
 					b.logger.Info("authorized users updated from hub heartbeat",
-						"was", len(b.cfg.Dashboard.AuthorizedUsers), "now", len(users))
+						"was", len(b.cfg.Dashboard.AuthorizedUsers), "now", len(users),
+						"added", added, "removed", removed)
+					// Remember who left BEFORE the list is replaced, so the owner
+					// check's grace window keeps protecting their PRs across a list
+					// that came back short (hivecommons/hive#25018).
+					hiveOwnerGrace.noteChange(
+						authorizedUserLogins(b.cfg.Dashboard.AuthorizedUsers),
+						authorizedUserLogins(users), time.Now())
 					b.cfg.Dashboard.AuthorizedUsers = users
 				}
 				if b.dashChat != nil {
@@ -6721,6 +6910,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				forgeMatched := pc.Forge == "" ||
 					(b.cfg.Project.ForgeKind() == pc.Forge &&
 						(pc.ForgejoURL == "" || b.cfg.Forgejo.URL == pc.ForgejoURL))
+				// Description (#24810): only a blank local description is
+				// filled, so a delivered one counts as matched once we have any.
+				descriptionMatched := strings.TrimSpace(pc.Description) == "" ||
+					strings.TrimSpace(b.cfg.Project.Description) != ""
 				if b.cfg.Project.Org == pc.Org &&
 					sameStringSlice(b.cfg.Project.Repos, pc.Repos) &&
 					b.cfg.Project.PrimaryRepo == pc.PrimaryRepo &&
@@ -6729,6 +6922,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					apiURLMatched &&
 					issueFilterMatched &&
 					forgeMatched &&
+					descriptionMatched &&
 					vanityMatched {
 					return // already reconciled
 				}
@@ -6760,6 +6954,12 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					b.logger.Info("adopting issue filter from hub heartbeat",
 						"require_labels", pc.IssueFilter.RequireLabels)
 					b.cfg.Project.IssueFilter = *pc.IssueFilter
+				}
+				// Adopt the owner's description from the Request-a-Hive wizard
+				// (#24810) into a blank project.description. A description the
+				// owner already set in Settings is never replaced.
+				if adoptHubDeliveredDescription(&b.cfg.Project, pc.Description) {
+					b.logger.Info("adopting project description from hub heartbeat")
 				}
 				// Adopt a Forgejo forge delivered with the claim (#22076): a
 				// hub-provisioned Forgejo hive gets its project.forge and
@@ -6818,6 +7018,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					b.metricsCollector.SetProjectScope(b.cfg.Project.Org, metricsPrimaryRepo(b.cfg.Project), b.cfg.Project.Repos, b.cfg.EffectiveAIAuthor())
 				}
 				b.ghClient.SetHoldLabels(b.githubHoldLabels())
+				b.reconcileClankerModeEntries()
 				b.ghClient.SetNeverClaimLabels(b.cfg.Governor.Claims.EffectiveNeverClaimLabels())
 				b.ghClient.SetContributorGrace(b.cfg.Governor.Claims.EffectiveContributorGrace())
 				b.ghClient.SetFiledForHelpRelease(b.cfg.Project.EffectiveFiledForHelpRelease())
@@ -6879,11 +7080,16 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					outputFreshnessHeartbeatFields(acmmLvl, govState, agents)
 				openIssues, openPRs := b.gov.LatestRepoTotals()
 				return &spoke.HeartbeatPayload{
-					HiveID:                  b.cfg.HiveID,
-					Org:                     b.cfg.Project.Org,
-					Repos:                   b.cfg.Project.Repos,
-					PrimaryRepo:             b.cfg.Project.PrimaryRepo,
-					ProjectName:             b.cfg.Project.Name,
+					HiveID:      b.cfg.HiveID,
+					Org:         b.cfg.Project.Org,
+					Repos:       b.cfg.Project.Repos,
+					PrimaryRepo: b.cfg.Project.PrimaryRepo,
+					ProjectName: b.cfg.Project.Name,
+					Description: new(b.cfg.Project.Description),
+					// The hub rebuilds the registry entry from each payload
+					// verbatim, so the fresh overlay carries the tunnel state
+					// too rather than blanking it (#24407).
+					HubTunnel:               b.hubTunnelHeartbeat(),
 					ACMMLevel:               acmmLvl,
 					Agents:                  agents,
 					Governor:                spoke.GovernorSummary{Mode: string(govState.Mode), Issues: govState.QueueIssues, PRs: govState.QueuePRs, OpenIssues: openIssues, OpenPRs: openPRs},
@@ -7340,7 +7546,7 @@ func (b *boot) runLoopWith(deps runLoopDeps) {
 		// out-of-band SendKick path as the eval cycle above.
 		if b.replanLane != nil && b.replanLane.Due(time.Now()) {
 			refs, coveredRepos := activeIssueRefsFromLastActionable(b.lastActionable.Load())
-			b.replanLane.SetActiveIssueRefs(refs, coveredRepos)
+			b.replanLane.SetActiveIssueRefs(refs, coveredRepos, b.cfg.Project.Org)
 			if n := b.replanLane.Run(b.ctx); n > 0 {
 				b.logger.Info("stall-replan lane re-kicked stalled plans", "replans", n)
 			}
@@ -8481,6 +8687,8 @@ func dispatchSubcommand(args []string, stdout, stderr io.Writer) (bool, int) {
 		return true, 0
 	case "validate", "--config-check":
 		return true, runConfigCheck(args[1:], stdout, stderr)
+	case "doctor":
+		return true, runDoctor(args[1:], stdout, stderr)
 	case "agy-turn":
 		// Run from inside a headless agy agent's pane, one per kick; see
 		// pkg/agent/agy_turn.go.

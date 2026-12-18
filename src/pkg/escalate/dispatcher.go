@@ -29,6 +29,30 @@ const maxRetryAfter = 30 * time.Second
 
 type AuditFunc func(action, detail, sink string)
 
+// Outcome reports how one addressed escalation ended (#25214). Delivered is
+// true only when the sink accepted the event; Err then explains why not.
+type Outcome struct {
+	Sink      string
+	Delivered bool
+	Err       error
+}
+
+var (
+	// ErrSinkNotRegistered means DispatchTo named a sink this dispatcher
+	// does not have, so nothing was queued.
+	ErrSinkNotRegistered = errors.New("escalate: no sink registered under that name")
+	// ErrDispatcherStopped means the dispatcher was stopping and could not
+	// take the event.
+	ErrDispatcherStopped = errors.New("escalate: dispatcher stopped before delivery")
+	// ErrDispatcherUnavailable means no dispatcher exists yet, as on a hive
+	// with no escalation sink configured.
+	ErrDispatcherUnavailable = errors.New("escalate: no dispatcher available")
+	// ErrQueueFull means the addressed sink's queue was full.
+	ErrQueueFull = errors.New("escalate: sink queue full")
+	// ErrInvalidEvent means the event had no valid severity.
+	ErrInvalidEvent = errors.New("escalate: invalid event")
+)
+
 type Dispatcher struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -49,7 +73,21 @@ type Dispatcher struct {
 type worker struct {
 	sink Sink
 	min  Severity
-	ch   chan Event
+	ch   chan queued
+}
+
+// queued is one event waiting on a sink's worker. A fan-out Dispatch leaves
+// done nil; a targeted DispatchTo sets it to report the send's outcome.
+type queued struct {
+	ev   Event
+	done func(Outcome)
+}
+
+// finish reports this queued event's outcome, if its sender asked for one.
+func (q queued) finish(sink string, err error) {
+	if q.done != nil {
+		q.done(Outcome{Sink: sink, Delivered: err == nil, Err: err})
+	}
 }
 
 func NewDispatcher(ctx context.Context, logger *slog.Logger, audit AuditFunc) *Dispatcher {
@@ -70,7 +108,7 @@ func (d *Dispatcher) Register(sink Sink, min Severity, queueSize int) {
 	if queueSize <= 0 {
 		queueSize = defaultQueueSize
 	}
-	w := &worker{sink: sink, min: min, ch: make(chan Event, queueSize)}
+	w := &worker{sink: sink, min: min, ch: make(chan queued, queueSize)}
 	d.mu.Lock()
 	if d.closed {
 		d.mu.Unlock()
@@ -167,20 +205,78 @@ func (d *Dispatcher) Dispatch(ev Event) {
 			continue
 		}
 		select {
-		case w.ch <- ev:
+		case w.ch <- queued{ev: ev}:
 		default:
 			select {
 			case dropped := <-w.ch:
-				d.record("escalation_drop_oldest", fmt.Sprintf("severity=%s title=%q", dropped.Severity, dropped.Title), w.sink.Name())
+				d.record("escalation_drop_oldest", fmt.Sprintf("severity=%s title=%q", dropped.ev.Severity, dropped.ev.Title), w.sink.Name())
+				dropped.finish(w.sink.Name(), ErrQueueFull)
 			default:
 			}
 			select {
-			case w.ch <- ev:
+			case w.ch <- queued{ev: ev}:
 			default:
 				d.record("escalation_drop_newest", fmt.Sprintf("severity=%s title=%q", ev.Severity, ev.Title), w.sink.Name())
 			}
 		}
 	}
+}
+
+// DispatchTo queues ev for the one sink registered under sinkName, bypassing
+// severity routing, and reports the outcome through done when the worker has
+// finished the send or the event was dropped (#25214). done may be nil. It
+// runs on the worker goroutine for an accepted event and on the caller's
+// goroutine when nothing could be queued.
+func (d *Dispatcher) DispatchTo(sinkName string, ev Event, done func(Outcome)) {
+	fail := func(err error) {
+		if done != nil {
+			done(Outcome{Sink: sinkName, Err: err})
+		}
+	}
+	if d == nil {
+		fail(ErrDispatcherUnavailable)
+		return
+	}
+	if !ev.valid() {
+		fail(ErrInvalidEvent)
+		return
+	}
+	// Scrub on the way in, as Dispatch does, so an addressed event reaches
+	// its sink already filtered.
+	ev = scrubEvent(ev)
+	d.mu.RLock()
+	w := d.sinkLocked(sinkName)
+	if w == nil {
+		d.mu.RUnlock()
+		fail(ErrSinkNotRegistered)
+		return
+	}
+	if d.closed {
+		d.mu.RUnlock()
+		d.record("escalation_dropped_on_stop", fmt.Sprintf("severity=%s title=%q", ev.Severity, ev.Title), sinkName)
+		fail(ErrDispatcherStopped)
+		return
+	}
+	// Do not evict another event to make room: a targeted send is not
+	// entitled to drop a fan-out escalation queued ahead of it.
+	select {
+	case w.ch <- queued{ev: ev, done: done}:
+		d.mu.RUnlock()
+	default:
+		d.mu.RUnlock()
+		d.record("escalation_drop_newest", fmt.Sprintf("severity=%s title=%q", ev.Severity, ev.Title), sinkName)
+		fail(ErrQueueFull)
+	}
+}
+
+// sinkLocked returns the worker registered under name; d.mu must be held.
+func (d *Dispatcher) sinkLocked(name string) *worker {
+	for _, w := range d.sinks {
+		if w.sink.Name() == name {
+			return w
+		}
+	}
+	return nil
 }
 
 func (d *Dispatcher) run(w *worker) {
@@ -193,12 +289,12 @@ func (d *Dispatcher) run(w *worker) {
 		case <-d.stopping:
 			d.drain(w)
 			return
-		case ev := <-w.ch:
+		case q := <-w.ch:
 			if d.ctx.Err() != nil {
-				d.recordDropped(w, ev)
+				d.recordDropped(w, q)
 				continue
 			}
-			d.deliver(w, ev)
+			d.deliver(w, q)
 		}
 	}
 }
@@ -212,8 +308,8 @@ func (d *Dispatcher) drain(w *worker) {
 			return
 		}
 		select {
-		case ev := <-w.ch:
-			d.deliver(w, ev)
+		case q := <-w.ch:
+			d.deliver(w, q)
 		default:
 			return
 		}
@@ -225,28 +321,31 @@ func (d *Dispatcher) drain(w *worker) {
 func (d *Dispatcher) dropQueued(w *worker) {
 	for {
 		select {
-		case ev := <-w.ch:
-			d.recordDropped(w, ev)
+		case q := <-w.ch:
+			d.recordDropped(w, q)
 		default:
 			return
 		}
 	}
 }
 
-func (d *Dispatcher) recordDropped(w *worker, ev Event) {
-	d.record("escalation_dropped_on_stop", fmt.Sprintf("severity=%s title=%q", ev.Severity, ev.Title), w.sink.Name())
+func (d *Dispatcher) recordDropped(w *worker, q queued) {
+	d.record("escalation_dropped_on_stop", fmt.Sprintf("severity=%s title=%q", q.ev.Severity, q.ev.Title), w.sink.Name())
+	q.finish(w.sink.Name(), ErrDispatcherStopped)
 }
 
 // deliver attempts ev on w's sink, re-attempting a retryable failure after
 // each backoff step, and records the event as failed once attempts run out,
 // the failure is permanent, or the dispatcher stops. A wait cut short by the
 // drain deadline makes the next attempt the last.
-func (d *Dispatcher) deliver(w *worker, ev Event) {
+func (d *Dispatcher) deliver(w *worker, q queued) {
+	ev := q.ev
 	var err error
 	last := false
 	for attempt := 0; ; attempt++ {
 		if err = w.sink.Deliver(d.ctx, ev); err == nil {
 			d.delivered(w, ev, attempt)
+			q.finish(w.sink.Name(), nil)
 			return
 		}
 		if last || attempt >= len(d.backoff) || !retryable(err) || d.ctx.Err() != nil {
@@ -259,6 +358,7 @@ func (d *Dispatcher) deliver(w *worker, ev Event) {
 	}
 	d.logger.Warn("escalation sink delivery failed", "sink", w.sink.Name(), "severity", ev.Severity, "error", err)
 	d.record("escalation_delivery_failed", fmt.Sprintf("severity=%s title=%q error=%v", ev.Severity, ev.Title, err), w.sink.Name())
+	q.finish(w.sink.Name(), err)
 }
 
 // retryPause waits out one retry backoff and reports whether it ran in full.

@@ -322,6 +322,7 @@ function clankerCapacityLine() { return ''; }
 function clankerInFlightLines() { return ''; }
 function clankerIdleLine() { return ''; }
 function clankerPendingReworkLine() { return ''; }
+function clankerReworkDetailLine() { return ''; }
 function ccPaneSelectionActive() { return false; }
 function ccPaneScrollsRead() { return {}; }
 function ccPaneScrollsRestore() {}
@@ -333,7 +334,11 @@ function ccTaskRefLink(t) { return t; }
 		jsFunc(t, body, "ccPrewalkLabel") + "\n" +
 		jsFunc(t, body, "ccPrewalkActiveLabel") + "\n" +
 		jsFunc(t, body, "ccFormatLoadout") + "\n" +
+		jsFunc(t, body, "ccPersonName") + "\n" +
 		jsFunc(t, body, "ccNarrate") + "\n" +
+		jsFunc(t, body, "ccPersonName") + "\n" +
+		jsFunc(t, body, "clankerBodySections") + "\n" +
+		jsFunc(t, body, "clankerCardHTML") + "\n" +
 		jsFunc(t, body, "renderClankers") + `
 const luna = 'openai-codex/gpt-6-luna', qwen = 'ollama/qwen4-35b-a3b-q3kxl:128k';
 const base = {github_username: 'knuckle', cli_backend: 'omp', prewalk_planner_model: luna, prewalk_planner_effort: 'max',
@@ -365,9 +370,9 @@ assert.ok(!html.includes('advisor off') && !html.includes('advisor ' + luna), 'u
 const line = ccNarrate({action: 'switched model', username: 'knuckle', cli: 'omp', model: qwen, effort: 'high',
   prewalk_planner_model: luna, prewalk_planner_effort: 'max', prewalk_executor_model: qwen, prewalk_executor_effort: 'high',
   prewalk_phase: 'executing', advisor_state: 'disabled', timestamp: 'now'});
-assert.equal(line.body, '<span class="who">knuckle</span> handed off from prewalk planner <span class="ref">' + luna + ' (max)</span> to executor <span class="ref">' + qwen + ' (high &middot; unknown)</span> <span class="ref">+ advisor off</span>');
+assert.equal(line.body, '<span class="who">' + ccPersonName('knuckle') + '</span> handed off from prewalk planner <span class="ref">' + luna + ' (max)</span> to executor <span class="ref">' + qwen + ' (high &middot; unknown)</span> <span class="ref">+ advisor off</span>');
 const plain = ccNarrate({action: 'switched model', username: 'x', cli: 'claude', model: 'claude-opus-5', timestamp: 'now'});
-assert.equal(plain.body, '<span class="who">x</span> switched to <span class="ref">claude-opus-5</span>', 'a plain switch reads as before');
+assert.equal(plain.body, '<span class="who">' + ccPersonName('x') + '</span> switched to <span class="ref">claude-opus-5</span>', 'a plain switch reads as before');
 `
 	out, err := exec.Command("node", "-e", script).CombinedOutput()
 	if err != nil {

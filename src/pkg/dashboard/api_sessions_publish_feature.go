@@ -251,7 +251,7 @@ func (s *Server) reuseSessionFeatureParent(ctx context.Context, gh sessionPublis
 		return sessionPublishedIssue{}, false, fmt.Errorf("%w: RFC #%d for this spec is still open; approve or close it before publishing the spec as a feature", errSessionPublishIdentityConflict, existing.Number)
 	}
 	existingPlan, hasPlan, parseErr := spekmarker.ParsePlan(existing.Body)
-	if parseErr != nil || !hasPlan || !spekmarker.PlansEqual(existingPlan, plan.Tasks) {
+	if parseErr != nil || !hasPlan || !sessionPlansEqual(existingPlan, plan.Tasks, repo) {
 		if existing.HasFiledChildren {
 			return sessionPublishedIssue{}, false, fmt.Errorf("%w: feature issue #%d already has filed children and the plan has changed; change the plan on #%d or publish the revision as a new spec", errSessionPublishPlanLocked, existing.Number, existing.Number)
 		}

@@ -825,6 +825,11 @@ func runEvalCycle(
 	reviewTargets := make([]review.PullRequest, 0, len(actionable.PRs.Items)+len(actionable.PRs.Held))
 	for _, items := range [][]github.PullRequest{actionable.PRs.Items, actionable.PRs.Held} {
 		for _, pr := range items {
+			// The clanker-requested close policy is still deciding on this PR
+			// (hivecommons/hive#23935): refresh no verdict until it lands.
+			if reviewClankerBlocked(fullRepoName(pr.Repo, cfg.Project.Org), pr.Number, pr.Labels) {
+				continue
+			}
 			// The login author and App authorship scope the fix cycle
 			// cap to PRs the hive did not open (reviewFixAttemptsFor).
 			reviewTargets = append(reviewTargets, review.PullRequest{Repo: fullRepoName(pr.Repo, cfg.Project.Org), Number: pr.Number, Author: pr.Author, AppAuthored: pr.AppAuthored})
@@ -850,7 +855,14 @@ func runEvalCycle(
 	// The per-PR verdicts come back so the dashboard's PR pills can be
 	// painted from the sweep's own classification rather than a looser
 	// reading of GitHub's mergeable flag (hivecommons/hive#7478).
-	mergeVerdicts := writeMergeEligible(actionable, actionable.Hold, cfg.Project.Org, escalatedPRs, cfg.Intent.Enforce, intentVerdicts, cfg.Review.RequireApproval, requiredCheckSet, holdDriftPRs, cfg, logger)
+	mergeVerdicts := writeMergeEligible(ctx, actionable, actionable.Hold, cfg.Project.Org, escalatedPRs, cfg.Intent.Enforce, intentVerdicts, cfg.Review.RequireApproval, requiredCheckSet, holdDriftPRs, cfg, logger)
+	if ctx.Err() != nil {
+		// Shutdown began mid-pass (hivecommons/hive#24638): the verdicts are
+		// partial and the rest of the cycle would only make more GitHub calls
+		// for a process that is exiting. Leave the last complete set in place.
+		logger.Info("eval cycle abandoned after merge-eligible pass: context done", "error", ctx.Err())
+		return
+	}
 	// Kept for the snapshots refreshDashboard rebuilds between eval cycles
 	// (config reload, dashboard mutations, rescan), so a hand-merge PR's
 	// your-turn marker does not vanish until the next cycle (#12378).
@@ -984,6 +996,29 @@ func runEvalCycle(
 		enforceSHAHoldForCycle(ctx, cfg, ghClient, logger)
 		runHardSuppressReconcile(github.WithRESTCaller(ctx, "hive:hard_suppress_reconcile"), cfg, ghClient, logger)
 		runParkRecheck(github.WithRESTCaller(ctx, "hive:park_recheck"), cfg, ghClient, logger)
+		// Stale gate-proposal surfacing (hivecommons/hive#24267, RFC #24265
+		// item 2), opt-in via decisions.gate_proposal.stale_after (default
+		// off): past the configured age a gate proposal parked with no
+		// owner-only rationale and no implementing PR gets one note naming
+		// the implement-or-decide choice. Never un-parks, labels or closes.
+		runGateProposalStaleSweep(github.WithRESTCaller(ctx, "hive:gate_proposal_stale"), cfg, ghClient, logger)
+		// Filed-for-help close release (hivecommons/hive#24307, RFC #24265),
+		// opt-in via decisions.filed_for_help.release_on_close (default
+		// off): a closed issue's filed-for-help marker is moot, so the sweep
+		// strips it and posts one note; the PRs it held at stage/085 un-park
+		// on their own next pass. Never un-parks a PR, labels or closes.
+		runFiledForHelpCloseReleaseSweep(github.WithRESTCaller(ctx, "hive:filed_for_help_close_release"), cfg, ghClient, logger)
+	}
+	// Fix-loop stall detector (hivecommons/hive#24842), opt-in via
+	// decisions.fix_loop.stall_after (default off): a red hive PR whose head
+	// has not moved past the window gets a dashboard alert and one audit
+	// event. Reads the snapshot only; no GitHub calls, so it runs every cycle.
+	if dashSrv != nil {
+		var stallKicker fixLoopStallKicker
+		if agentMgr != nil {
+			stallKicker = agentKicker{mgr: agentMgr}
+		}
+		runFixLoopStallDetectorWith(cfg, actionable, dashSrv, fixLoopStalls, stallKicker, time.Now(), logger)
 	}
 
 	// Refresh budget spend from lifetime token totals before Evaluate so
@@ -1020,6 +1055,11 @@ func runEvalCycle(
 	// now, so it withholds those agents' kicks and the hive's own budget is
 	// not spent on work a contributor is already doing.
 	gov.SetContributorCoverage(contributorRoleCoverage(dashSrv, time.Now()))
+
+	// Budget pace offload (#24945): report who could take a hive agent role
+	// and log the pace recommendation when it changes. Show-only for now.
+	gov.SetPaceOffloadRoster(paceOffloadRoster(dashSrv, time.Now()))
+	gov.ObservePaceOffload()
 
 	agentsDue := gov.EvaluateWithRepoDepths(
 		actionable.Issues.Count,
@@ -1269,6 +1309,7 @@ func runEvalCycle(
 
 	reconcilePlannedFixQueue(gov, cfg.Project.Org, actionable, reviewPlan.FixKicks)
 	reviewKickByMessage := map[string]review.DispatchKick{}
+	reviewKickFiles := reviewFixChangedFiles(ctx, reviewPlannerReadsFor(cfg, ghClient, logger))
 	for _, k := range append(reviewPlan.ReviewKicks, reviewPlan.FixKicks...) {
 		if !gov.AgentEligibleForCELKick(k.Agent) || agentMgr.IsPaused(k.Agent) {
 			logger.Info("review swarm kick suppressed by governor gate", "agent", k.Agent, "pr", k.PRRef)
@@ -1277,6 +1318,15 @@ func runEvalCycle(
 		// Advisory complexity delta for the head (hivecommons/hive#21516):
 		// both the reviewer and the author kick show it. Never blocks a kick.
 		k.Message = scheduler.PrimeComplexityDelta(k.Message, ghClient.ReviewComplexityDelta(k.Repo, k.Number, k.HeadSHA))
+		// Knowledge scoped to the files the PR changes (hivecommons/hive#24804),
+		// e.g. a repository's rule for checking calls against a real CLI.
+		// The changed files are read only when knowledge priming is on.
+		if reviewKickFiles != nil {
+			pr := review.PullRequest{Repo: k.Repo, Number: k.Number, HeadSHA: k.HeadSHA}
+			k.Message = sched.PrimeReviewKick(scheduler.KickMessage{Agent: k.Agent, Message: k.Message}, k.Repo, k.Number, func() ([]string, bool) {
+				return reviewKickFiles(pr)
+			}).Message
+		}
 		messages = append(messages, scheduler.KickMessage{Agent: k.Agent, Message: k.Message, IssueRefs: []string{k.PRRef}, HeadSHA: k.HeadSHA})
 		reviewKickByMessage[k.Agent+"\x00"+k.Message] = k
 	}
@@ -1521,6 +1571,13 @@ func runEvalCycle(
 		approvalDeskAllowsLegacyOperation(ctx, approvalDesk, cfg, toolapprove.KindPlanFromLabel, "plan-from-label", planning.ArchitectAgentName, logger) {
 		planFromLabeledIssues(actionable, beadStores, agentMgr, gov, dashSrv, logger, cfg, acmmLvl)
 	}
+
+	// Plan-child governor sweep (hivecommons/hive#24362): route approved,
+	// agent-suitable plan children out of the architect's store into an eligible
+	// worker's store so that worker's `bd ready` can claim them, and re-gate
+	// copies whose origin plan left "approved". Runs after the label trigger so
+	// a plan auto-approved this cycle can route in the same tick.
+	runPlanChildRoutingSweep(cfg, beadStores, agentMgr, dashSrv, logger, time.Now().UTC())
 
 	// Advisory digest: build from beads (the source of truth) before status broadcast.
 	primaryRepo := primaryAdvisoryRepo(cfg)
@@ -1938,7 +1995,7 @@ func runEvalCycle(
 					// contributors and other agents back off while the kick is
 					// live; the claim itself is recorded on the agent's first
 					// start signal (recordAgentStart), not here.
-					recordAgentKickListings(dashSrv, cfg.Project.Org, msg.Agent, msg.IssueRefs, logger)
+					recordAgentKickListings(dashSrv, cfg.Project.Org, msg.Agent, msg.IssueRefs, deliveredAt, logger)
 				}
 
 				// #12128: record which issue/PR/head SHA this kick was launched

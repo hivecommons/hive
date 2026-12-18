@@ -50,7 +50,7 @@ func newHivesPresetCommand(env *commandEnv) *cobra.Command {
 }
 
 func newHivesPresetAdoptCommand(env *commandEnv) *cobra.Command {
-	var hive, githubUser string
+	var hive, githubUser, clientName, clientVersion string
 	var yes, follow, onboard bool
 	cmd := &cobra.Command{
 		Use: "adopt <url-or-file>",
@@ -72,7 +72,8 @@ func newHivesPresetAdoptCommand(env *commandEnv) *cobra.Command {
 				if yes {
 					return errors.New("--onboard requires confirmation; omit --yes and review the destinations interactively")
 				}
-				return env.runPresetOnboard(cmd, args[0], hive, githubUser, follow)
+				client := hivectl.ResolveRegistrationClient(clientName, clientVersion, hivectl.ClientHivectl)
+				return env.runPresetOnboard(cmd, args[0], hive, githubUser, client, follow)
 			}
 			if githubUser != "" {
 				return errors.New("--github-user requires --onboard")
@@ -179,6 +180,7 @@ func newHivesPresetAdoptCommand(env *commandEnv) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&onboard, "onboard", false, "review and enroll missing Hives, including preset hub snapshots (requires confirmation; cannot use --yes)")
 	cmd.Flags().StringVar(&githubUser, "github-user", "", "GitHub login for --onboard (default: the account gh is signed in as)")
+	addRegistrationClientFlags(cmd, &clientName, &clientVersion)
 	cmd.Flags().StringVar(&hive, "hive", "", "only review the preset's recommendation for this hive profile")
 	cmd.Flags().BoolVar(&yes, "yes", false, "adopt the reviewed additions without prompting")
 	cmd.Flags().BoolVar(&follow, "follow-new-repos", false, "also include future additions at the adopted hives on refresh (off by default; exclusions still win)")

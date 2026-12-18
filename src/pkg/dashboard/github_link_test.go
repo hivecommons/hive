@@ -71,6 +71,26 @@ func TestGitHubLinkSSO_ProvenLinkSetsContributorIdentityOnly(t *testing.T) {
 	if got := s.resolveContributeCaller(r); got != linkGitHub {
 		t.Fatalf("resolveContributeCaller = %q, want %q", got, linkGitHub)
 	}
+	for _, tc := range []struct {
+		name   string
+		signed bool
+	}{
+		{"linked viewer", true},
+		{"anonymous viewer", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/role", nil)
+			if tc.signed {
+				req.AddCookie(sessionCookie(w))
+			}
+			rec := httptest.NewRecorder()
+			s.handleRole(rec, req)
+			hasLogin := strings.Contains(rec.Body.String(), `"github_login":"`+linkGitHub+`"`)
+			if hasLogin != tc.signed || (tc.signed && rec.Header().Get("Cache-Control") != "private, no-store") {
+				t.Fatalf("role response = %s, cache policy = %q", rec.Body.String(), rec.Header().Get("Cache-Control"))
+			}
+		})
+	}
 	if !strings.Contains(readAuditTail(t, s), auditGitHubLinkSession) {
 		t.Fatal("link session not audited")
 	}

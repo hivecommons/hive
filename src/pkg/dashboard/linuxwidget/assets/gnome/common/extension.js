@@ -44,6 +44,23 @@ function px(n) {
     return `${Math.round(n)}px`;
 }
 
+// setName gives an actor an accessible name: the population qualifier a stats
+// cell or sparkline carries (what and who the number counts). Accessibility
+// is best-effort: a host without ATK support, or a name that is absent,
+// simply leaves the actor as it was.
+function setName(actor, name) {
+    if (!name)
+        return;
+    try {
+        const acc = actor.get_accessible();
+        if (acc && typeof acc.set_name === 'function')
+            acc.set_name(String(name));
+    } catch (e) {
+        // no accessible object on this host: the visible label still carries
+        // the window suffix
+    }
+}
+
 function label(text, color, size, extra) {
     return new St.Label({
         text: String(text ?? ''),
@@ -166,6 +183,7 @@ function renderBlock(b, C) {
             const small = b.type === 'summary';
             cell.add_child(label(it.label, it.labelColor || b.labelColor, small ? 9 : 8, font));
             cell.add_child(label(it.value, it.color, small ? 11 : 18, ` font-weight: bold; ${font}`));
+            setName(cell, it.title);
             box.add_child(cell);
         }
         return box;
@@ -184,8 +202,11 @@ function renderBlock(b, C) {
         col.add_child(labels);
         return col;
     }
-    case 'spark':
-        return sparkArea(b.points || [], b.color);
+    case 'spark': {
+        const area = sparkArea(b.points || [], b.color);
+        setName(area, b.title);
+        return area;
+    }
     case 'gauges': {
         const box = row([], 'margin-top: 6px;');
         for (const g of b.items)
@@ -211,6 +232,15 @@ function renderBlock(b, C) {
             parts.push(label(b.chip, b.chipColor, 8, ` font-weight: bold; background-color: ${b.chipBackground}; border-radius: 6px; padding: 0 4px;`));
         if (b.right)
             parts.push(label(b.right, b.rightColor, 8, font));
+        // claimant: subtle glyph at end of row (after right meta). Shape
+        // distinguishes kind (hive/human/clanker), never colour. Tooltip
+        // carries holder and claim age.
+        if (b.claimant) {
+            const glyph = b.claimant.kind === "human" ? "👤" : b.claimant.kind === "clanker" ? "🤖" : "⬢";
+            const cl = label(glyph, b.rightColor || C.muted, 9, font);
+            cl.set_tooltip_text(b.claimant.tooltip);
+            parts.push(cl);
+        }
         col.add_child(row(parts, 'spacing: 6px;'));
         if (b.barPct !== undefined)
             col.add_child(barArea(b.barPct, b.barColor, b.barTrack, 3));
@@ -226,6 +256,10 @@ export default class HiveWidgetExtension extends Extension {
         this._results = {};
         this._skinSpec = null;
         this._skinFetchedAt = 0;
+        // The digest the last data response reported (X-Hive-Skin-Digest):
+        // a change means the owner picked another skin, so the palette is
+        // re-read on this poll instead of after the TTL.
+        this._liveSkinDigest = '';
         this._session = new Soup.Session({timeout: 20});
         this._interface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
         this._schemeId = this._interface.connect('changed::color-scheme', () => this._render());
@@ -308,6 +342,9 @@ export default class HiveWidgetExtension extends Extension {
             } catch (e) {
                 body = null;
             }
+            const digest = msg.response_headers.get_one('x-hive-skin-digest');
+            if (digest)
+                this._liveSkinDigest = digest;
             done(code, body);
         });
     }
@@ -327,7 +364,7 @@ export default class HiveWidgetExtension extends Extension {
             });
         }
         const now = Date.now();
-        if (now - this._skinFetchedAt >= HiveWidgetCore.SKIN_REFRESH_MS) {
+        if (HiveWidgetCore.skinDue(now, this._skinFetchedAt, this._liveSkinDigest, HiveWidgetCore.skinDigest(this._skinSpec), Cfg.SKIN_MODE)) {
             this._skinFetchedAt = now;
             this._request(HiveWidgetCore.skinPath(Cfg.TARGET, Cfg.SKIN_MODE), (code, body) => {
                 // A refused or failed skin read drops back to the plain palette.

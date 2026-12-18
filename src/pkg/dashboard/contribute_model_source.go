@@ -2,6 +2,8 @@ package dashboard
 
 import "strings"
 
+const resolvedModelSourceProxyConfig = "proxy_config"
+
 // Model identity provenance (hivecommons/hive#23356, hub child #23359): where
 // a relay's reported model came from, and for a router alias the upstream
 // model the CLI recorded as having answered. The relay sends the optional
@@ -51,6 +53,14 @@ func sanitizeResolvedModel(source, resolved string) string {
 		return ""
 	}
 	return sanitizeCapabilityField(resolved)
+}
+
+// A resolution source has meaning only alongside a resolved upstream model.
+func sanitizeResolvedModelSource(resolved, source string) string {
+	if resolved != "" && source == resolvedModelSourceProxyConfig {
+		return resolvedModelSourceProxyConfig
+	}
+	return ""
 }
 
 // modelSourceLabel renders a model name with its identity provenance for the

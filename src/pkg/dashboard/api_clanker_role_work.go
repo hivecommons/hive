@@ -1,0 +1,664 @@
+package dashboard
+
+import (
+	"encoding/json"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/worksource"
+)
+
+// The generic Clanker role-work surface (hivecommons/hive#25060).
+//
+// Before this, only the reviewer had a queue a Clanker could reach
+// (GET /api/contribute/review-queue), and it was a bespoke route: a scanner
+// Clanker had no work source at all (and the scanner role matched every issue
+// in the websocket selector, so it took ordinary issues instead), and the
+// remaining roles had none.
+//
+// This file is ONE surface, parameterised by role, over ONE claim record shape:
+//
+//   GET  /api/contribute/role-work?role=NAME&limit=N
+//        the items the role's lane currently offers, each with its claim state.
+//        A role with no lane is refused (409) with the table's reason.
+//   POST /api/contribute/role-work/claim   {role, repo, number}
+//   POST /api/contribute/role-work/renew   {role, repo, number}
+//   POST /api/contribute/role-work/release {role, repo, number, outcome}
+//
+// Grants are unchanged: every call resolves the caller with
+// resolveVerifiedContributorIdentity and passes localClankerGate, which is the
+// pre-existing hub.clanker_agent_roles + hub.clanker_agent_grants + trust-tier
+// gate. This surface decides WHAT WORK EXISTS, never who may take it.
+//
+// Completion is not a second result store. For the reviewer lane the result
+// path is POST /api/contribute/review-verdict, which records into the hive's
+// existing review verdict artifact; release reports that. For an issue lane the
+// hive already records the result where it records every contributor result:
+// on the forge, through the contributor identity's PR and the issue's own
+// state. The claim lifecycle here (claimed / renewed / released) is claim
+// bookkeeping, not a result store. It is in-memory, like the reviewer farm's
+// claim files, so a restart forgets live claims; an item is then re-offered,
+// which is the same recovery the reviewer lane already has.
+
+const (
+	// clankerLaneClaimTTL is how long a claim is held without renewal. It
+	// matches the reviewer farm's default CLAIM_TTL, so a claim behaves the
+	// same wherever a Clanker takes work.
+	clankerLaneClaimTTL = 30 * time.Minute
+	// clankerLaneWorkDefaultLimit / MaxLimit bound one page, like the review
+	// queue's own limits.
+	clankerLaneWorkDefaultLimit = 50
+	clankerLaneWorkMaxLimit     = 200
+	// clankerLaneMaxClaims bounds the in-memory claim map so a misbehaving
+	// caller cannot grow it without limit. Least-recently renewed claims are
+	// dropped first.
+	clankerLaneMaxClaims = 4096
+)
+
+// clankerLaneClaim is the ONE claim record shape every role's lane uses.
+type clankerLaneClaim struct {
+	Role      string    `json:"role"`
+	Repo      string    `json:"repo"`
+	Number    int       `json:"number"`
+	Source    string    `json:"source"`
+	ClaimKey  string    `json:"claim_key"`
+	Holder    string    `json:"holder"`
+	ClaimedAt time.Time `json:"claimed_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+	RenewedAt time.Time `json:"renewed_at,omitempty"`
+}
+
+// clankerRoleWorkItem is one offerable item on a role's lane, carrying the
+// claim record when it is held.
+type clankerRoleWorkItem struct {
+	Source   string `json:"source"`
+	Role     string `json:"role"`
+	Repo     string `json:"repo"`
+	Number   int    `json:"number"`
+	HeadSHA  string `json:"head_sha,omitempty"`
+	Title    string `json:"title,omitempty"`
+	URL      string `json:"url,omitempty"`
+	Lane     string `json:"lane,omitempty"`
+	ClaimKey string `json:"claim_key"`
+	// ClaimedBy / ClaimExpiresAt are set only while another worker holds a
+	// live claim; the item is then not offered to this caller.
+	ClaimedBy      string    `json:"claimed_by,omitempty"`
+	ClaimExpiresAt time.Time `json:"claim_expires_at,omitzero"`
+}
+
+// clankerRoleWorkResponse is the lane page.
+type clankerRoleWorkResponse struct {
+	GeneratedAt time.Time             `json:"generated_at"`
+	Role        string                `json:"role"`
+	Lane        clankerLaneKind       `json:"lane"`
+	Source      string                `json:"source,omitempty"`
+	Reason      string                `json:"reason,omitempty"`
+	Limit       int                   `json:"limit"`
+	Total       int                   `json:"total"`
+	Items       []clankerRoleWorkItem `json:"items"`
+}
+
+// clankerRoleClaimRequest is the body shared by claim / renew / release.
+type clankerRoleClaimRequest struct {
+	Role    string `json:"role"`
+	Repo    string `json:"repo"`
+	Number  int    `json:"number"`
+	Outcome string `json:"outcome,omitempty"`
+}
+
+// clankerLaneClaimStore is the per-server in-memory claim registry. One item
+// goes to one worker: Claim refuses an item held by a different live holder and
+// names them; Renew moves only the caller's own expiry; Release frees it.
+type clankerLaneClaimStore struct {
+	mu     sync.Mutex
+	claims map[string]clankerLaneClaim
+	now    func() time.Time
+}
+
+func newClankerLaneClaimStore() *clankerLaneClaimStore {
+	return &clankerLaneClaimStore{claims: map[string]clankerLaneClaim{}, now: time.Now}
+}
+
+// normalizeClankerLaneRepo canonicalizes an owner/name for claim keys: trimmed,
+// lower case, no leading or trailing slash, and no repeated internal slashes.
+// Two spellings of the same repository therefore share ONE claim, so the same
+// item cannot be held twice under different spellings.
+func normalizeClankerLaneRepo(repo string) string {
+	repo = strings.ToLower(strings.TrimSpace(repo))
+	repo = strings.Trim(repo, "/")
+	for strings.Contains(repo, "//") {
+		repo = strings.ReplaceAll(repo, "//", "/")
+	}
+	return repo
+}
+
+func clankerLaneClaimKey(role, repo string, number int) string {
+	return normalizeAgentRole(role) + "\x00" + normalizeClankerLaneRepo(repo) + "#" + strconv.Itoa(number)
+}
+
+// pruneLocked drops expired claims and, if still over the cap, the
+// least-recently-active ones.
+func (st *clankerLaneClaimStore) pruneLocked(now time.Time) {
+	for key, claim := range st.claims {
+		if !now.Before(claim.ExpiresAt) {
+			delete(st.claims, key)
+		}
+	}
+	if len(st.claims) <= clankerLaneMaxClaims {
+		return
+	}
+	keys := make([]string, 0, len(st.claims))
+	for key := range st.claims {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		ci, cj := st.claims[keys[i]], st.claims[keys[j]]
+		return lastActivity(ci).Before(lastActivity(cj))
+	})
+	for _, key := range keys[:len(keys)-clankerLaneMaxClaims] {
+		delete(st.claims, key)
+	}
+}
+
+func lastActivity(c clankerLaneClaim) time.Time {
+	if !c.RenewedAt.IsZero() {
+		return c.RenewedAt
+	}
+	return c.ClaimedAt
+}
+
+// Claim takes or renews the item for holder. It returns the record and the
+// outcome ("claimed", "renewed" or "held") plus the blocking claim when the
+// item belongs to someone else.
+func (st *clankerLaneClaimStore) Claim(role, repo string, number int, source, holder string) (clankerLaneClaim, string, *clankerLaneClaim) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	now := st.now()
+	st.pruneLocked(now)
+	key := clankerLaneClaimKey(role, repo, number)
+	if existing, ok := st.claims[key]; ok {
+		if !strings.EqualFold(existing.Holder, holder) {
+			blocked := existing
+			return clankerLaneClaim{}, "held", &blocked
+		}
+		existing.ExpiresAt = now.Add(clankerLaneClaimTTL)
+		existing.RenewedAt = now
+		st.claims[key] = existing
+		return existing, "renewed", nil
+	}
+	claim := clankerLaneClaim{
+		Role:      normalizeAgentRole(role),
+		Repo:      normalizeClankerLaneRepo(repo),
+		Number:    number,
+		Source:    source,
+		ClaimKey:  key,
+		Holder:    holder,
+		ClaimedAt: now,
+		ExpiresAt: now.Add(clankerLaneClaimTTL),
+	}
+	st.claims[key] = claim
+	return claim, "claimed", nil
+}
+
+// Renew moves only the caller's own claim's expiry; a claim held by someone
+// else, or an expired one, is not renewed.
+func (st *clankerLaneClaimStore) Renew(role, repo string, number int, holder string) (clankerLaneClaim, string, *clankerLaneClaim) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	now := st.now()
+	st.pruneLocked(now)
+	key := clankerLaneClaimKey(role, repo, number)
+	existing, ok := st.claims[key]
+	if !ok {
+		return clankerLaneClaim{}, "not_held", nil
+	}
+	if !strings.EqualFold(existing.Holder, holder) {
+		blocked := existing
+		return clankerLaneClaim{}, "held", &blocked
+	}
+	existing.ExpiresAt = now.Add(clankerLaneClaimTTL)
+	existing.RenewedAt = now
+	st.claims[key] = existing
+	return existing, "renewed", nil
+}
+
+// Release frees the caller's claim. "not_held" means there was nothing to
+// release; "held" names the other holder.
+func (st *clankerLaneClaimStore) Release(role, repo string, number int, holder string) (string, *clankerLaneClaim) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.pruneLocked(st.now())
+	key := clankerLaneClaimKey(role, repo, number)
+	existing, ok := st.claims[key]
+	if !ok {
+		return "not_held", nil
+	}
+	if !strings.EqualFold(existing.Holder, holder) {
+		blocked := existing
+		return "held", &blocked
+	}
+	delete(st.claims, key)
+	return "released", nil
+}
+
+// liveClaim returns the claim for the item when a live one exists, and clears
+// an expired one.
+func (st *clankerLaneClaimStore) liveClaim(role, repo string, number int) (clankerLaneClaim, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	now := st.now()
+	st.pruneLocked(now)
+	claim, ok := st.claims[clankerLaneClaimKey(role, repo, number)]
+	return claim, ok
+}
+
+// clankerLaneClaims returns the server's lane claim store, building it on
+// first use.
+func (s *Server) clankerLaneClaims() *clankerLaneClaimStore {
+	if s == nil {
+		return nil
+	}
+	s.clankerLaneOnce.Do(func() {
+		s.clankerLaneStore = newClankerLaneClaimStore()
+	})
+	return s.clankerLaneStore
+}
+
+// gateRoleWorkCaller applies the PRE-EXISTING gate: a server-verified identity
+// plus localClankerGate (clanker_agent_roles, clanker_agent_grants and the
+// role's trust floor). Nothing here widens it, and nothing here decides who may
+// take work: it only reuses the gate the reviewer route already uses.
+func (s *Server) gateRoleWorkCaller(w http.ResponseWriter, r *http.Request, role string) (string, string, bool) {
+	username := s.resolveVerifiedContributorIdentity(r)
+	if username == "" {
+		s.recordClankerGateRefusal("", clankerInvalidRole, "GitHub identity required to read a role's work lane")
+		jsonError(w, "GitHub identity required to read a role's work lane", http.StatusUnauthorized)
+		return "", "", false
+	}
+	// Sanitize BEFORE the role reaches the audit, the log or the lane
+	// resolution: the same plain-name contract the role-trust route applies.
+	// A name that is not a configured agent becomes clankerInvalidRole, never
+	// caller-supplied text.
+	role = normalizeAgentRole(role)
+	safeRole := s.sanitizeClankerRole(role)
+	if role == "" || role == config.ClankerRoleSupervisor || safeRole != role {
+		s.recordClankerGateRefusal(username, safeRole, "unknown agent role: refusing")
+		jsonError(w, "unknown agent role: refusing", http.StatusForbidden)
+		return "", "", false
+	}
+	if allowed, reason, _ := s.localClankerGate(username, safeRole); !allowed {
+		jsonError(w, "role not permitted: "+reason, http.StatusForbidden)
+		return "", "", false
+	}
+	return username, safeRole, true
+}
+
+// laneConfig is the live config, or nil.
+func (s *Server) laneConfig() *config.Config {
+	if s == nil || s.deps == nil {
+		return nil
+	}
+	return s.deps.Config
+}
+
+// handleClankerRoleWork serves GET /api/contribute/role-work.
+func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
+	role := normalizeAgentRole(r.URL.Query().Get("role"))
+	_, safeRole, ok := s.gateRoleWorkCaller(w, r, role)
+	if !ok {
+		return
+	}
+	role = safeRole
+	limit := clankerLaneWorkDefaultLimit
+	if v := strings.TrimSpace(r.URL.Query().Get("limit")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 || n > clankerLaneWorkMaxLimit {
+			jsonError(w, "invalid limit: must be an integer between 1 and "+strconv.Itoa(clankerLaneWorkMaxLimit), http.StatusBadRequest)
+			return
+		}
+		limit = n
+	}
+	lane := resolveClankerLane(s.laneConfig(), role)
+	resp := clankerRoleWorkResponse{
+		GeneratedAt: time.Now().UTC(),
+		Role:        role,
+		Lane:        lane.Kind,
+		Source:      lane.Source,
+		Reason:      lane.Reason,
+		Limit:       limit,
+		Items:       []clankerRoleWorkItem{},
+	}
+	if lane.Kind == clankerLaneNone {
+		// Refused with the reason that says so, rather than an empty 200 that
+		// reads as "nothing right now". A role with no lane has nothing ever.
+		resp.Reason = "agent role " + role + " has no work lane: " + lane.Reason
+		writeJSONStatus(w, http.StatusConflict, resp)
+		return
+	}
+	switch lane.Kind {
+	case clankerLaneReviewQueue:
+		snapshot, err := s.reviewQueueSnapshot(time.Now())
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		queue := snapshot.Queue
+		resp.Total = len(queue)
+		for _, entry := range queue {
+			if len(resp.Items) >= limit {
+				break
+			}
+			item := clankerRoleWorkItem{
+				Source:   string(clankerLaneReviewQueue),
+				Role:     role,
+				Repo:     entry.Repo,
+				Number:   entry.Number,
+				HeadSHA:  entry.HeadSHA,
+				Title:    entry.Title,
+				URL:      entry.URL,
+				ClaimKey: clankerLaneClaimKey(role, entry.Repo, entry.Number),
+			}
+			if claims := s.clankerLaneClaims(); claims != nil {
+				if claim, held := claims.liveClaim(role, entry.Repo, entry.Number); held {
+					item.ClaimedBy = claim.Holder
+					item.ClaimExpiresAt = claim.ExpiresAt
+				}
+			}
+			resp.Items = append(resp.Items, item)
+		}
+	case clankerLaneIssues:
+		resp.Items = s.clankerIssueLaneItems(role, limit)
+		resp.Total = len(resp.Items)
+	}
+	jsonResponse(w, resp)
+}
+
+// clankerIssueLaneItems lists the actionable issues in role's lane that no
+// other live claim holds. It reads the same status snapshot the websocket
+// selector reads and applies the same lane matcher, so the HTTP surface and
+// the relay surface offer the same work.
+func (s *Server) clankerIssueLaneItems(role string, limit int) []clankerRoleWorkItem {
+	items := []clankerRoleWorkItem{}
+	if s == nil {
+		return items
+	}
+	s.statusMu.RLock()
+	status := s.status
+	s.statusMu.RUnlock()
+	if status == nil {
+		return items
+	}
+	hub := &ContributeWSHub{server: s}
+	claims := s.clankerLaneClaims()
+	seen := map[string]bool{}
+	for _, repo := range status.Repos {
+		if len(repo.ActionableIssues) == 0 {
+			continue
+		}
+		forEachActionableIssue(nil, "", repo.Full, repo.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
+			if len(items) >= limit {
+				return
+			}
+			title, _ := issue["title"].(string)
+			lane, _ := issue["lane"].(string)
+			labels := stringSliceFromAny(issue["labels"])
+			if !hub.issueMatchesAgentRole(role, title, labels, lane) {
+				return
+			}
+			url, _ := issue["url"].(string)
+			item := clankerRoleWorkItem{
+				Source:   string(clankerLaneIssues),
+				Role:     role,
+				Repo:     repo.Full,
+				Number:   ref.Number,
+				Title:    title,
+				URL:      url,
+				Lane:     lane,
+				ClaimKey: clankerLaneClaimKey(role, repo.Full, ref.Number),
+			}
+			if claims != nil {
+				if claim, held := claims.liveClaim(role, repo.Full, ref.Number); held {
+					// Kept in the page, marked with its holder, so a worker
+					// can see a live claim instead of a silent gap. The claim
+					// endpoint is what refuses the second worker by name.
+					item.ClaimedBy = claim.Holder
+					item.ClaimExpiresAt = claim.ExpiresAt
+				}
+			}
+			key := item.ClaimKey
+			if seen[key] {
+				return
+			}
+			seen[key] = true
+			items = append(items, item)
+		})
+	}
+	return items
+}
+
+func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clankerRoleClaimRequest, bool) {
+	var req clankerRoleClaimRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid claim request JSON: "+err.Error(), http.StatusBadRequest)
+		return req, false
+	}
+	req.Role = normalizeAgentRole(req.Role)
+	req.Repo = strings.TrimSpace(req.Repo)
+	if req.Role == "" || req.Repo == "" || req.Number <= 0 {
+		jsonError(w, "claim requests need role, repo and a positive number", http.StatusBadRequest)
+		return req, false
+	}
+	return req, true
+}
+
+// writeClaimResult writes the shared claim answer and the HTTP status that goes
+// with it. Every refusal names why.
+func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneClaim, blocked *clankerLaneClaim, extra map[string]any) {
+	out := map[string]any{
+		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane",
+		"status": status,
+	}
+	if claim.ClaimKey != "" {
+		out["claim"] = claim
+	}
+	code := http.StatusOK
+	switch status {
+	case "held":
+		code = http.StatusConflict
+		if blocked != nil {
+			out["reason"] = "already claimed by " + blocked.Holder + " until " + blocked.ExpiresAt.UTC().Format(time.RFC3339)
+			out["held_by"] = blocked.Holder
+			out["expires_at"] = blocked.ExpiresAt
+		}
+	case "not_held":
+		out["reason"] = "no claim to renew or release for this item"
+	case "not_in_lane":
+		code = http.StatusConflict
+	case "no_lane":
+		code = http.StatusConflict
+	}
+	for k, v := range extra {
+		out[k] = v
+	}
+	writeJSONStatus(w, code, out)
+}
+
+// gateClaimRole resolves the caller and the role for a claim action, refusing a
+// role with no lane with the table's reason. It returns the SANITIZED role the
+// handlers must use for every downstream key.
+func (s *Server) gateClaimRole(w http.ResponseWriter, r *http.Request, role string) (string, bool) {
+	_, safeRole, ok := s.gateRoleWorkCaller(w, r, role)
+	if !ok {
+		return "", false
+	}
+	if lane := resolveClankerLane(s.laneConfig(), safeRole); lane.Kind == clankerLaneNone {
+		writeClaimResult(w, "no_lane", clankerLaneClaim{}, nil, map[string]any{"role": safeRole, "reason": lane.Reason})
+		return "", false
+	}
+	return safeRole, true
+}
+
+// claimInLane reports whether the item is currently in the role's lane, and
+// returns the item's CANONICAL repository spelling (the review queue entry's
+// repo, or the status snapshot's repo Full). Callers key every claim on that
+// value, so a short name and a qualified name for one repository share one
+// claim and one item cannot be held twice.
+func (s *Server) claimInLane(role, repo string, number int) (string, bool) {
+	if s == nil {
+		return "", false
+	}
+	lane := resolveClankerLane(s.laneConfig(), role)
+	if lane.Kind == clankerLaneReviewQueue {
+		snapshot, err := s.reviewQueueSnapshot(time.Now())
+		if err != nil {
+			return "", false
+		}
+		want := normalizeClankerLaneRepo(repo)
+		for _, entry := range snapshot.Queue {
+			have := normalizeClankerLaneRepo(entry.Repo)
+			if entry.Number == number && (have == want || strings.HasSuffix(have, "/"+want)) {
+				return entry.Repo, true
+			}
+		}
+		return "", false
+	}
+	s.statusMu.RLock()
+	status := s.status
+	s.statusMu.RUnlock()
+	if status == nil {
+		return "", false
+	}
+	hub := &ContributeWSHub{server: s}
+	want := normalizeClankerLaneRepo(repo)
+	for _, r := range status.Repos {
+		if normalizeClankerLaneRepo(r.Full) != want && normalizeClankerLaneRepo(r.Name) != want {
+			continue
+		}
+		found := false
+		forEachActionableIssue(nil, "", r.Full, r.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
+			if ref.Number != number {
+				return
+			}
+			title, _ := issue["title"].(string)
+			lane, _ := issue["lane"].(string)
+			if hub.issueMatchesAgentRole(role, title, stringSliceFromAny(issue["labels"]), lane) {
+				found = true
+			}
+		})
+		if found {
+			return r.Full, true
+		}
+	}
+	return "", false
+}
+
+// canonicalLaneRepo resolves a caller's repo spelling to the status snapshot's
+// canonical owner/name when it names a known repository, and otherwise returns
+// the normalized input. Renew and release have no item to match against, so
+// they canonicalize through the snapshot the same way a claim does.
+func (s *Server) canonicalLaneRepo(repo string) string {
+	if s == nil {
+		return repo
+	}
+	want := normalizeClankerLaneRepo(repo)
+	s.statusMu.RLock()
+	status := s.status
+	s.statusMu.RUnlock()
+	if status != nil {
+		for _, r := range status.Repos {
+			if normalizeClankerLaneRepo(r.Full) == want || normalizeClankerLaneRepo(r.Name) == want {
+				return r.Full
+			}
+		}
+	}
+	return repo
+}
+
+// handleClankerRoleWorkClaim serves POST /api/contribute/role-work/claim.
+func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Request) {
+	req, ok := decodeClankerRoleClaimRequest(w, r)
+	if !ok {
+		return
+	}
+	role, ok := s.gateClaimRole(w, r, req.Role)
+	if !ok {
+		return
+	}
+	username := s.resolveVerifiedContributorIdentity(r)
+	lane := resolveClankerLane(s.laneConfig(), role)
+	canonicalRepo, inLane := s.claimInLane(role, req.Repo, req.Number)
+	if !inLane {
+		writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
+			"role": role, "repo": req.Repo, "number": req.Number,
+			"reason": "item is not in the " + role + " lane",
+		})
+		return
+	}
+	claims := s.clankerLaneClaims()
+	if claims == nil {
+		jsonError(w, "claim store unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	claim, status, blocked := claims.Claim(role, canonicalRepo, req.Number, string(lane.Kind), username)
+	writeClaimResult(w, status, claim, blocked, map[string]any{"role": role, "repo": canonicalRepo, "number": req.Number})
+}
+
+// handleClankerRoleWorkRenew serves POST /api/contribute/role-work/renew.
+func (s *Server) handleClankerRoleWorkRenew(w http.ResponseWriter, r *http.Request) {
+	req, ok := decodeClankerRoleClaimRequest(w, r)
+	if !ok {
+		return
+	}
+	role, ok := s.gateClaimRole(w, r, req.Role)
+	if !ok {
+		return
+	}
+	username := s.resolveVerifiedContributorIdentity(r)
+	claims := s.clankerLaneClaims()
+	if claims == nil {
+		jsonError(w, "claim store unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	repo := s.canonicalLaneRepo(req.Repo)
+	claim, status, blocked := claims.Renew(role, repo, req.Number, username)
+	writeClaimResult(w, status, claim, blocked, map[string]any{"role": role, "repo": repo, "number": req.Number})
+}
+
+// handleClankerRoleWorkRelease serves POST /api/contribute/role-work/release.
+// Outcome is advisory ("completed", "failed", "abandoned"); the result itself
+// is recorded where the hive already records it for the role: the review
+// verdict artifact for the reviewer lane, the forge for an issue lane.
+func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Request) {
+	req, ok := decodeClankerRoleClaimRequest(w, r)
+	if !ok {
+		return
+	}
+	role, ok := s.gateClaimRole(w, r, req.Role)
+	if !ok {
+		return
+	}
+	username := s.resolveVerifiedContributorIdentity(r)
+	claims := s.clankerLaneClaims()
+	if claims == nil {
+		jsonError(w, "claim store unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	repo := s.canonicalLaneRepo(req.Repo)
+	status, blocked := claims.Release(role, repo, req.Number, username)
+	extra := map[string]any{
+		"role": role, "repo": repo, "number": req.Number,
+		"outcome": strings.TrimSpace(req.Outcome),
+	}
+	if lane := resolveClankerLane(s.laneConfig(), role); lane.Kind == clankerLaneReviewQueue {
+		extra["result_path"] = "/api/contribute/review-verdict"
+	} else {
+		extra["result_path"] = "forge"
+	}
+	writeClaimResult(w, status, clankerLaneClaim{}, blocked, extra)
+}

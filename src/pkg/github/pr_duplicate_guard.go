@@ -605,8 +605,13 @@ func duplicateGuardComment(f *duplicateFinding, head string) string {
 	default:
 		why = "this PR edits an overlapping set of files"
 	}
-	return fmt.Sprintf("%s\nAnother agent tried to open a PR from `%s`, but %s. No second PR was opened; "+
+	msg := fmt.Sprintf("%s\nAnother agent tried to open a PR from `%s`, but %s. No second PR was opened; "+
 		"please continue here, or rebase the new work onto this branch.", duplicateGuardMarker, head, why)
+	if f.reason == DuplicateReasonMergedFix {
+		return msg
+	}
+	return msg + fmt.Sprintf("\n\nThe branch is still on the remote as a ready-to-apply draft. To take it onto this PR's branch: "+
+		"`git fetch origin %s && git merge --no-edit FETCH_HEAD`, then push. A push-capable agent can do the same.", head)
 }
 
 // redirectToExistingPR posts the redirect comment on the existing PR, once.
@@ -618,6 +623,7 @@ func (c *Client) redirectToExistingPR(ctx context.Context, owner, repo, head str
 	if f.reason == DuplicateReasonMergedFix {
 		return
 	}
+	RecordDraftFix(owner+"/"+repo, f.pr.GetNumber(), head)
 	if c.notificationsQuiet() {
 		if _, err := c.UpsertPRStatusSection(ctx, owner+"/"+repo, f.pr.GetNumber(), prstatus.KeyDuplicateGuard, duplicateGuardComment(f, head)); err != nil {
 			c.logger.Warn("duplicate guard: could not record the redirect in the status comment",

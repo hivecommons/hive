@@ -83,7 +83,14 @@ func mailEnvInt64(key string, def int64) int64 {
 
 // mailChunkBytes is the piece size of a chunked relay.
 func mailChunkBytes() int64 {
-	return min(max(mailEnvInt64(envHubMailChunkBytes, wire.RelayChunkBytes), mailMinChunkBytes), wire.MaxRelayChunkBytes)
+	v := mailEnvInt64(envHubMailChunkBytes, int64(wire.RelayChunkBytes))
+	if v < int64(mailMinChunkBytes) {
+		v = int64(mailMinChunkBytes)
+	}
+	if v > int64(wire.MaxRelayChunkBytes) {
+		v = int64(wire.MaxRelayChunkBytes)
+	}
+	return v
 }
 
 // mailDeliveryIDRE is the shape of a hive-mx delivery id (16 random bytes).

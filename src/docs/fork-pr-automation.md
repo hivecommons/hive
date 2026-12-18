@@ -22,6 +22,7 @@ applies the `ok-to-test` label when all of these hold:
 | It is open | `not-open` |
 | The head SHA is known | `head-unknown` |
 | The author is not a bot (GitHub `Bot` type, `[bot]` suffix, or this hive's App) | `bot-author` |
+| The App's own fork PR is admitted only when `app_own` is on | `bot-author` |
 | No `hold`, `needs-human`, `wip`, or `do-not-merge/*` label | `held:<label>` |
 | No `WIP`, `[WIP]`, or `DRAFT:` title prefix | `wip-title` |
 | It does not already wear `ok-to-test` | `already-labelled` |
@@ -52,9 +53,18 @@ auto_merge:
       enabled: true          # default on
       min_age_minutes: 5     # default 5
       repos: []              # empty means every watched repository
+      app_own: false         # default off: also label the App's own fork PRs
     rehome:                  # accepted, no effect in v6
       enabled: true
 ```
+
+`app_own` (hivecommons/hive#24266) is the opt-in for the one bot author the
+label can stand for: the hive App itself. When the App opens a pull request
+from its fork of a repository, Prow's trigger gate holds the presubmits for
+an `ok-to-test` a person had to add by hand; with `app_own: true` the sweep
+releases them under the same rules as anyone else's fork PR — non-draft, not
+held, once per head, after the soak, through the write-back gate. Other bots
+are never labelled.
 
 `HIVE_FORK_PR_AUTOMATION=0` (also `false`, `off`, `no`, `disabled`) is the
 process-wide kill switch.

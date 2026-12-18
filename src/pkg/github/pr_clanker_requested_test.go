@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/config"
@@ -25,6 +26,12 @@ type clankerTestPR struct {
 	userType    string
 	association string
 	labels      []string
+	// userID is the author's GitHub account ID (0 leaves it unset).
+	userID int64
+	// createdHoursAgo backs the PR's created_at (default 1).
+	createdHoursAgo float64
+	// body is the PR body (for closing-issue references).
+	body string
 }
 
 type clankerTestComment struct {
@@ -36,6 +43,8 @@ type clankerTestEvent struct {
 	event string
 	label string
 	actor string
+	// at is the event's created_at; empty means half an hour ago.
+	at string
 }
 
 // clankerPRHarness is a stateful fake of the endpoints the clanker-requested
@@ -47,6 +56,7 @@ type clankerPRHarness struct {
 	labels   map[int]map[string]bool
 	comments map[int][]clankerTestComment
 	events   map[int][]clankerTestEvent
+	closed   map[int]bool
 	fail     map[string]bool
 	calls    []string
 }
@@ -59,6 +69,7 @@ func newClankerPRHarness(t *testing.T, prs ...clankerTestPR) *clankerPRHarness {
 		labels:   map[int]map[string]bool{},
 		comments: map[int][]clankerTestComment{},
 		events:   map[int][]clankerTestEvent{},
+		closed:   map[int]bool{},
 		fail:     map[string]bool{},
 	}
 	for _, pr := range prs {
@@ -95,6 +106,32 @@ func (h *clankerPRHarness) hasLabel(number int, label string) bool {
 	return h.labels[number][label]
 }
 
+// labelsOf returns the PR's current label names.
+func (h *clankerPRHarness) labelsOf(number int) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []string
+	for l := range h.labels[number] {
+		out = append(out, l)
+	}
+	return out
+}
+
+// isClosed reports whether the PR is in the closed state.
+func (h *clankerPRHarness) isClosed(number int) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.closed[number]
+}
+
+// reopen simulates the PR being reopened by actor.
+func (h *clankerPRHarness) reopen(number int, actor string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closed[number] = false
+	h.events[number] = append(h.events[number], clankerTestEvent{event: "reopened", actor: actor})
+}
+
 func (h *clankerPRHarness) commentCount(number int) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -129,8 +166,59 @@ func (h *clankerPRHarness) number(r *http.Request) int {
 
 func (h *clankerPRHarness) server() *httptest.Server {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /repos/o/r/issues", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSONStatus(w, http.StatusOK, []any{})
+	mux.HandleFunc("GET /repos/o/r/issues", func(w http.ResponseWriter, r *http.Request) {
+		// The backlog close lists open PRs carrying the policy label; other
+		// callers that pass no label filter get the empty list they expect.
+		wantLabel := r.URL.Query().Get("labels")
+		if wantLabel == "" {
+			writeJSONStatus(w, http.StatusOK, []any{})
+			return
+		}
+		h.mu.Lock()
+		out := []map[string]any{}
+		for _, pr := range h.prs {
+			if h.closed[pr.number] || !h.labels[pr.number][wantLabel] {
+				continue
+			}
+			labels := []map[string]string{}
+			for l := range h.labels[pr.number] {
+				labels = append(labels, map[string]string{"name": l})
+			}
+			out = append(out, map[string]any{
+				"number": pr.number, "title": "change " + strconv.Itoa(pr.number), "state": "open",
+				"user": map[string]any{"login": pr.login, "type": pr.userType, "id": pr.userID},
+				"body": pr.body, "labels": labels,
+				"pull_request": map[string]string{"html_url": "https://example.test/o/r/pull/" + strconv.Itoa(pr.number)},
+			})
+		}
+		h.mu.Unlock()
+		writeJSONStatus(w, http.StatusOK, out)
+	})
+	mux.HandleFunc("GET /repos/o/r/pulls/{n}", func(w http.ResponseWriter, r *http.Request) {
+		n := h.number(r)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, pr := range h.prs {
+			if pr.number != n {
+				continue
+			}
+			labels := []map[string]string{}
+			for l := range h.labels[n] {
+				labels = append(labels, map[string]string{"name": l})
+			}
+			createdHours := pr.createdHoursAgo
+			if createdHours == 0 {
+				createdHours = 1
+			}
+			writeJSONStatus(w, http.StatusOK, map[string]any{
+				"number": pr.number, "title": "change " + strconv.Itoa(pr.number), "state": "open",
+				"user":               map[string]any{"login": pr.login, "type": pr.userType, "id": pr.userID},
+				"author_association": pr.association, "labels": labels, "created_at": hoursAgo(createdHours),
+				"body": pr.body,
+			})
+			return
+		}
+		writeJSONStatus(w, http.StatusNotFound, map[string]string{"message": "no such PR"})
 	})
 	mux.HandleFunc("GET /repos/o/r/pulls", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("state") == "closed" {
@@ -140,14 +228,22 @@ func (h *clankerPRHarness) server() *httptest.Server {
 		h.mu.Lock()
 		out := make([]map[string]any, 0, len(h.prs))
 		for _, pr := range h.prs {
+			if h.closed[pr.number] {
+				continue
+			}
+			createdHours := pr.createdHoursAgo
+			if createdHours == 0 {
+				createdHours = 1
+			}
 			labels := []map[string]string{}
 			for l := range h.labels[pr.number] {
 				labels = append(labels, map[string]string{"name": l})
 			}
 			out = append(out, map[string]any{
 				"number": pr.number, "title": "change " + strconv.Itoa(pr.number), "state": "open",
-				"user":               map[string]string{"login": pr.login, "type": pr.userType},
-				"author_association": pr.association, "labels": labels, "created_at": hoursAgo(1),
+				"user":               map[string]any{"login": pr.login, "type": pr.userType, "id": pr.userID},
+				"author_association": pr.association, "labels": labels, "created_at": hoursAgo(createdHours),
+				"body": pr.body,
 			})
 		}
 		h.mu.Unlock()
@@ -195,7 +291,7 @@ func (h *clankerPRHarness) server() *httptest.Server {
 		for _, e := range h.events[n] {
 			out = append(out, map[string]any{
 				"event": e.event, "label": map[string]string{"name": e.label},
-				"actor": map[string]string{"login": e.actor}, "created_at": hoursAgo(0.5),
+				"actor": map[string]string{"login": e.actor}, "created_at": clankerEventAt(e),
 			})
 		}
 		h.mu.Unlock()
@@ -231,6 +327,23 @@ func (h *clankerPRHarness) server() *httptest.Server {
 		h.events[n] = append(h.events[n], clankerTestEvent{event: "unlabeled", label: label, actor: clankerTestAppBot})
 		h.mu.Unlock()
 		writeJSONStatus(w, http.StatusOK, []any{})
+	})
+	mux.HandleFunc("PATCH /repos/o/r/issues/{n}", func(w http.ResponseWriter, r *http.Request) {
+		if h.record("edit-issue") {
+			failJSON(w)
+			return
+		}
+		var req struct {
+			State string `json:"state"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			h.t.Errorf("decode issue edit: %v", err)
+		}
+		n := h.number(r)
+		h.mu.Lock()
+		h.closed[n] = req.State == "closed"
+		h.mu.Unlock()
+		writeJSONStatus(w, http.StatusOK, map[string]any{"number": n, "state": req.State})
 	})
 	mux.HandleFunc("GET /repos/o/r/labels/{label}", func(w http.ResponseWriter, r *http.Request) {
 		if h.record("get-label") {
@@ -269,11 +382,29 @@ func strangerPR(number int) clankerTestPR {
 }
 
 func ghPR(p clankerTestPR) *gh.PullRequest {
+	createdHours := p.createdHoursAgo
+	if createdHours == 0 {
+		createdHours = 1
+	}
+	user := &gh.User{Login: gh.Ptr(p.login), Type: gh.Ptr(p.userType)}
+	if p.userID != 0 {
+		user.ID = gh.Ptr(p.userID)
+	}
 	return &gh.PullRequest{
 		Number:            gh.Ptr(p.number),
-		User:              &gh.User{Login: gh.Ptr(p.login), Type: gh.Ptr(p.userType)},
+		User:              user,
 		AuthorAssociation: gh.Ptr(p.association),
+		Body:              gh.Ptr(p.body),
+		CreatedAt:         &gh.Timestamp{Time: time.Now().Add(-time.Duration(createdHours * float64(time.Hour)))},
 	}
+}
+
+// clankerEventAt is an issue event's created_at in the harness.
+func clankerEventAt(e clankerTestEvent) string {
+	if e.at == "" {
+		return hoursAgo(0.5)
+	}
+	return e.at
 }
 
 // TestFetchPRs_ClankerRequestedParksUntrustedDirectPROnce is the acceptance
@@ -367,7 +498,7 @@ func TestParkClankerRequestedPR_Untouched(t *testing.T) {
 			c, _ := clankerTestClient(t, h, tt.filter)
 			c.SetRelayContributor(tt.relay)
 			in := append([]string{}, tt.pr.labels...)
-			got := c.parkClankerRequestedPR(t.Context(), "r", ghPR(tt.pr), in, nil)
+			got := c.evaluateClankerRequestedPR(t.Context(), "r", ghPR(tt.pr), in, nil)
 			if len(got) != len(tt.pr.labels) {
 				t.Errorf("labels = %v, want unchanged %v", got, tt.pr.labels)
 			}
@@ -415,7 +546,7 @@ func TestParkClankerRequestedPR_RemovalHistoryWithoutNotice(t *testing.T) {
 		{event: "unlabeled", label: "Clanker-Requested", actor: "maintainer"},
 	}
 	c, _ := clankerTestClient(t, h, clankerFilter(true))
-	got := c.parkClankerRequestedPR(t.Context(), "r", ghPR(h.prs[0]), nil, nil)
+	got := c.evaluateClankerRequestedPR(t.Context(), "r", ghPR(h.prs[0]), nil, nil)
 	if len(got) != 0 || h.called("add-label") != 0 || h.called("post-comment") != 0 {
 		t.Fatalf("removed label re-applied: labels=%v calls=%v", got, h.calls)
 	}
@@ -426,7 +557,7 @@ func TestParkClankerRequestedPR_AppRemovalIsNotRelease(t *testing.T) {
 	h := newClankerPRHarness(t, strangerPR(11))
 	h.events[11] = []clankerTestEvent{{event: "unlabeled", label: "clanker-requested", actor: clankerTestAppBot}}
 	c, _ := clankerTestClient(t, h, clankerFilter(true))
-	got := c.parkClankerRequestedPR(t.Context(), "r", ghPR(h.prs[0]), nil, nil)
+	got := c.evaluateClankerRequestedPR(t.Context(), "r", ghPR(h.prs[0]), nil, nil)
 	if len(got) != 1 || got[0] != "clanker-requested" {
 		t.Fatalf("labels = %v, want parked", got)
 	}
@@ -439,7 +570,7 @@ func TestParkClankerRequestedPR_ExistingNoticeSkips(t *testing.T) {
 		{login: clankerTestAppBot, body: clankerRequestedNotice("clanker-requested", clankerFilter(true))},
 	}
 	c, _ := clankerTestClient(t, h, clankerFilter(true))
-	got := c.parkClankerRequestedPR(t.Context(), "r", ghPR(h.prs[0]), nil, nil)
+	got := c.evaluateClankerRequestedPR(t.Context(), "r", ghPR(h.prs[0]), nil, nil)
 	if len(got) != 0 || h.called("list-events") != 0 || h.called("add-label") != 0 {
 		t.Fatalf("existing notice must release: labels=%v calls=%v", got, h.calls)
 	}
@@ -472,7 +603,7 @@ func TestParkClankerRequestedPR_Failures(t *testing.T) {
 			h := newClankerPRHarness(t, strangerPR(13))
 			h.fail[tt.fail] = true
 			c, buf := clankerTestClient(t, h, clankerFilter(true))
-			got := c.parkClankerRequestedPR(t.Context(), "r", ghPR(h.prs[0]), nil, nil)
+			got := c.evaluateClankerRequestedPR(t.Context(), "r", ghPR(h.prs[0]), nil, nil)
 			if len(got) != 0 {
 				t.Errorf("labels = %v, want unparked", got)
 			}
@@ -493,7 +624,7 @@ func TestParkClankerRequestedPR_Failures(t *testing.T) {
 		h.fail["post-comment"] = true
 		h.fail["remove-label"] = true
 		c, buf := clankerTestClient(t, h, clankerFilter(true))
-		c.parkClankerRequestedPR(t.Context(), "r", ghPR(h.prs[0]), nil, nil)
+		c.evaluateClankerRequestedPR(t.Context(), "r", ghPR(h.prs[0]), nil, nil)
 		if !strings.Contains(buf.String(), "clanker-requested label cleanup failed") {
 			t.Errorf("log %q missing cleanup failure", buf.String())
 		}
@@ -530,14 +661,14 @@ func TestClankerRequestedNilAndHelpers(t *testing.T) {
 	if nilClient.isRelayContributor("x") {
 		t.Error("nil client knows no relay contributors")
 	}
-	if got := nilClient.parkClankerRequestedPR(t.Context(), "r", ghPR(strangerPR(1)), []string{"a"}, nil); len(got) != 1 {
+	if got := nilClient.evaluateClankerRequestedPR(t.Context(), "r", ghPR(strangerPR(1)), []string{"a"}, nil); len(got) != 1 {
 		t.Errorf("nil client must return labels unchanged, got %v", got)
 	}
 	c := &Client{}
 	if c.isRelayContributor("x") {
 		t.Error("unset predicate knows no relay contributors")
 	}
-	if got := c.parkClankerRequestedPR(t.Context(), "r", nil, nil, nil); got != nil {
+	if got := c.evaluateClankerRequestedPR(t.Context(), "r", nil, nil, nil); got != nil {
 		t.Errorf("nil PR = %v", got)
 	}
 	c.SetRelayContributor(func(login string) bool { return login == "x" })

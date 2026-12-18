@@ -110,6 +110,12 @@ const (
 	// taskUnavailableRoleNotPermitted: the relay requested a spoke agent role, but
 	// the hive config/tier/grant policy does not allow this contributor to claim it.
 	taskUnavailableRoleNotPermitted = "agent_role_not_permitted"
+	// taskUnavailableRoleNoLane: the role claim was admitted (the identity is
+	// listed and granted) but the role has no work lane a Clanker can be handed,
+	// so there is nothing to assign. Distinct from no_matching_work: the answer
+	// is about the ROLE, not the current queue, and the Message names the
+	// reason (clanker_role_lanes.go). hivecommons/hive#25060.
+	taskUnavailableRoleNoLane = "agent_role_no_work_lane"
 	// taskUnavailableFailureStreak (kubestellar/hive#6450): this identity's last
 	// contributorFailureStreakThreshold assignments each failed within
 	// contributorFastFailureMax of assignment — the signature of an agent runtime
@@ -532,6 +538,11 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 	if reason := repoScopeGateReason(c); reason != "" {
 		return h.taskUnavailable(reason)
 	}
+	// #24113: a relay admitted without a model takes no work until it
+	// reports one the hive accepts.
+	if msg := h.modelPendingGate(c); msg != nil {
+		return msg
+	}
 	// hivecommons/hive#12436: "contributors should clean up their mess before
 	// taking on new stuff" — a contributor's queued red-PR fixes are served
 	// before any new issue at every task boundary.
@@ -619,7 +630,7 @@ func (h *ContributeWSHub) offerEvalTask(c *ContributorConnection, now time.Time)
 	if c.capabilities != nil {
 		decl = c.capabilities.Eval
 	}
-	idle := c.currentTask == nil && c.role == "" && !c.standbyDeclared && !c.quotaHeld && !c.busyElsewhere
+	idle := c.currentTask == nil && c.role == "" && !c.standbyDeclared && !c.quotaHeld && !c.loginHeld && !c.busyElsewhere
 	c.mu.Unlock()
 	dailyCap := decl.dailyCap()
 	if dailyCap <= 0 || !idle {
@@ -709,13 +720,39 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	if c != nil {
 		requestedRole = normalizeAgentRole(c.role)
 	}
+	// The gate that admitted the claim is the gate that must keep admitting its
+	// WORK. A Clanker-run agent is checked against hub.clanker_agent_roles and
+	// hub.clanker_agent_grants here, not against the ordinary delegatable list,
+	// so a granted privileged role actually receives that lane's tasks and a
+	// revoked grant refuses the next request.
+	clankerAgent := c != nil && c.clankerAgent
 	if requestedRole != "" {
-		if ok, reason := h.roleClaimAllowed(c, requestedRole); !ok {
+		if ok, reason := h.roleClaimAllowedForRunner(c, requestedRole, clankerAgent); !ok {
 			h.logger.Warn("[contribute-ws] refusing task: agent role not permitted",
 				"username", identityOf(c), "role", requestedRole, "reason", reason)
 			h.recordDecision(decisionUsername(c), decisionRefused, "", "", 0,
 				"agent role "+requestedRole+" not permitted: "+reason)
 			return h.taskUnavailable(taskUnavailableRoleNotPermitted)
+		}
+		// A Clanker may hold a role only if that role has work it can be
+		// handed. The role/grant gate above says WHO may run it; this says
+		// WHETHER there is anything to offer. A role the table marks "none"
+		// (or a disabled lane) is refused with its reason instead of sitting
+		// idle and being reported as running.
+		if clankerAgent {
+			var cfg *config.Config
+			if h.server.deps != nil {
+				cfg = h.server.deps.Config
+			}
+			if lane := resolveClankerLane(cfg, requestedRole); lane.Kind == clankerLaneNone {
+				h.logger.Warn("[contribute-ws] refusing task: agent role has no work lane",
+					"username", identityOf(c), "role", requestedRole, "reason", lane.Reason)
+				h.recordDecision(decisionUsername(c), decisionRefused, "", "", 0,
+					"agent role "+requestedRole+" has no work lane: "+lane.Reason)
+				msg := h.taskUnavailable(taskUnavailableRoleNoLane)
+				msg.Message = "agent role " + requestedRole + " has no work lane: " + lane.Reason
+				return msg
+			}
 		}
 	}
 	if h.server.deps != nil && h.server.deps.Config != nil && h.server.deps.Config.Hub.ContributeSuspended {
@@ -978,7 +1015,11 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		stage          string
 		labels         []string
 		lane           string
-		isOwn          bool
+		// endUser marks an issue an end-user customer filed. It leads the
+		// offer order below the operator's own queue ordering, so the case
+		// the hive exists for reaches a relay before ordinary work.
+		endUser bool
+		isOwn   bool
 		// interestMatch is true when the issue carries a label the contributor has
 		// opted into (#2637). It is a SOFT priority tier below own-work: matching
 		// work is offered first, but a contributor with no match still gets other
@@ -1106,6 +1147,14 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		if h.ciPressureRelayPaused(repo.Full) {
 			issuesSeen += len(repo.ActionableIssues)
 			filtered[filterCIPressure] += len(repo.ActionableIssues)
+			continue
+		}
+		if h.repoArchived(repo.Full) {
+			// hivecommons/hive#24291: an archived repository is read-only;
+			// no contributor can open a PR there.
+			issuesSeen += len(repo.ActionableIssues)
+			filtered[filterArchivedRepo] += len(repo.ActionableIssues)
+			h.logArchivedSkipOnce(repo.Full, "items", len(repo.ActionableIssues))
 			continue
 		}
 		if h.repoUnmintable(repo.Full, time.Now()) {
@@ -1522,8 +1571,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				// The issue's own labels travel with the candidate so the chosen
 				// task_assign can populate the Labels envelope field (kubestellar/
 				// hive#2393 item 8). They're already computed for filtering above.
-				labels: labels,
-				lane:   lane,
+				labels:  labels,
+				lane:    lane,
+				endUser: issueEndUserFromMap(issue),
 				// "Own work" is the only #2390 signal available today: the
 				// candidate was authored by the connected contributor. When the
 				// username is unknown (empty), nothing is own → we keep today's
@@ -1737,13 +1787,19 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// (easy to reason about and to test — no randomness):
 	//   0. operator priority override first (#queue-reorder) — pinned issues in the
 	//      operator's dragged order; a no-op when no override is set;
-	//   1. own-work first (#2390 — preserved unchanged);
-	//   2. then fewer recent failures first (#2435 remedy 3 backstop) — an issue
+	//   1. an end-user customer's issue next: it outranks own-work, interests
+	//      and everything below, because the person it came from has no other
+	//      route into the project. The operator override still wins, and a
+	//      hold, an in-flight claim or any admission refusal still withholds
+	//      the issue above this ordering;
+	//   2. own-work first (#2390, preserved unchanged);
+	//   3. label interests (#2637);
+	//   4. then fewer recent failures first (#2435 remedy 3 backstop): an issue
 	//      whose short failure cooldown has just elapsed but which still carries
 	//      failure history is deprioritised behind never-failed peers, so a
 	//      flaky issue can no longer monopolise the head of the queue even if the
 	//      ledger is imperfect;
-	//   3. otherwise the established per-repo / creation scan order is kept.
+	//   5. otherwise the established per-repo / creation scan order is kept.
 	// When the contributor has no own work AND nothing has failed AND no override is
 	// set, this is a no-op and behaviour is identical to the previous first-eligible pick.
 	ownFirst := make([]candidate, len(candidates))
@@ -1756,6 +1812,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	sort.SliceStable(ownFirst, func(i, j int) bool {
 		if ri, rj := orderRank(ownFirst[i]), orderRank(ownFirst[j]); ri != rj {
 			return ri < rj // operator-pinned (lower rank) sorts ahead
+		}
+		if ownFirst[i].endUser != ownFirst[j].endUser {
+			return ownFirst[i].endUser // an end-user customer's issue next
 		}
 		if ownFirst[i].isOwn != ownFirst[j].isOwn {
 			return ownFirst[i].isOwn // own work sorts ahead of non-own
@@ -1855,21 +1914,22 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// either the mint or the send then fails, rollbackAssignment undoes exactly
 	// this claim.
 	assignment := &WSTaskAssign{
-		TaskID:     taskID,
-		Kind:       "issue",
-		Stage:      chosen.stage,
-		Role:       requestedRole,
-		Repo:       chosen.repoFull,
-		Number:     chosen.number,
-		Title:      chosen.title,
-		Key:        chosen.ref.Key(),
-		SourceType: chosen.ref.SourceType,
-		ExternalID: chosen.ref.ExternalID,
-		URL:        chosen.url,
-		Forge:      chosen.forge,
-		Host:       chosen.host,
-		ForgeURL:   chosen.forgeURL,
-		Complexity: taskComplexityFromLabels(chosen.labels),
+		TaskID:       taskID,
+		Kind:         "issue",
+		Stage:        chosen.stage,
+		Role:         requestedRole,
+		Repo:         chosen.repoFull,
+		Number:       chosen.number,
+		Title:        chosen.title,
+		Key:          chosen.ref.Key(),
+		SourceType:   chosen.ref.SourceType,
+		ExternalID:   chosen.ref.ExternalID,
+		URL:          chosen.url,
+		Forge:        chosen.forge,
+		Host:         chosen.host,
+		ForgeURL:     chosen.forgeURL,
+		Complexity:   taskComplexityFromLabels(chosen.labels),
+		IssueQuality: ghpkg.GradeIssueSpecification(chosen.body),
 		Requirements: func() *ContributorTaskRequirements {
 			if chosen.requirements.IsZero() {
 				return nil
@@ -2263,6 +2323,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		Host:       chosen.host,
 		ForgeURL:   chosen.forgeURL,
 		ForgeLogin: forgejoContributorLogin(h, chosen.forge, chosen.repoFull, ownUsername),
+		// #23930: a contributor without push access works from a fork whose
+		// base branch the relay brings up to date before the agent starts.
+		BaseBranch: taskBaseBranchForIssue(chosen.title, chosen.body, chosen.targetBranch, chosen.repoFull, upstreamBranch()),
+		PushToFork: chosen.forge == config.ForgeGitHub && !canPush,
 		// Source-aware identity (kubestellar/hive#4245). Additive: a GitHub
 		// assignment carries exactly the fields it always did, and these tell a
 		// relay working a Linear or Jira item what the item actually IS instead

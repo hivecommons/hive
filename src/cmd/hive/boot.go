@@ -164,12 +164,19 @@ type boot struct {
 	startTime time.Time
 	// startID ties hive log lines to this start; startRecord is the start
 	// record (#11945), nil when none could be written.
-	startID          string
-	startRecord      *startrec.Recorder
-	configPath       string
-	logger           *slog.Logger
-	cfg              *config.Config
-	ctx              context.Context
+	startID     string
+	startRecord *startrec.Recorder
+	configPath  string
+	logger      *slog.Logger
+	cfg         *config.Config
+	ctx         context.Context
+	// evalCtx is the context eval cycles run with. It is b.ctx's child and
+	// the signal handler cancels it BEFORE preShutdownHooks run, whereas
+	// b.ctx is canceled only after them, so an in-flight cycle stops making
+	// GitHub calls and writing merge-eligible.json as soon as SIGTERM lands
+	// (hivecommons/hive#24638). Use evalContext(), which falls back to
+	// b.ctx for a boot that never went through bootConfig.
+	evalCtx          context.Context
 	preShutdownHooks shutdownHooks
 	ghAuth           githubAuth
 	ghClient         *github.Client
@@ -195,7 +202,7 @@ type boot struct {
 	// agentActivityCh receives activity-driven agent-status broadcast requests
 	// (hivecommons/hive#22386). Buffered to avoid blocking the GitHub relay.
 	agentActivityCh chan struct{}
-	dataJanitor             *datajanitor.Janitor // set by wireDataJanitor; nil until bootCollectors
+	dataJanitor     *datajanitor.Janitor // set by wireDataJanitor; nil until bootCollectors
 	// taskEngine is nil unless workflow.tasks.enabled; it is published to the sandbox relay after the runner starts.
 	taskEngine                    atomic.Pointer[taskworkflow.Engine]
 	writeback                     *writeback.Gate
@@ -375,6 +382,9 @@ type boot struct {
 	// sentinelEvents serializes the per-PR sentinel evaluations that
 	// `pull_request` webhooks request (#13379).
 	sentinelEvents *sentinelEventQueue
+	// clankerEvents serializes the clanker-requested policy evaluations that
+	// `pull_request` opened/reopened webhooks request (#23935).
+	clankerEvents *clankerEventQueue
 	// forgeView is the owner/name view over forgeState the automerge lanes
 	// read and sweepTrigger their webhook trigger over it (#13377).
 	forgeView    *github.ForgeStateView
@@ -433,4 +443,14 @@ func (d *deferStack) run() {
 	for i := len(d.fns) - 1; i >= 0; i-- {
 		d.fns[i]()
 	}
+}
+
+// evalContext is the context an eval cycle runs with: b.evalCtx, which the
+// signal handler cancels before the shutdown hooks run, or b.ctx when the
+// boot was assembled without bootConfig (tests).
+func (b *boot) evalContext() context.Context {
+	if b.evalCtx != nil {
+		return b.evalCtx
+	}
+	return b.ctx
 }

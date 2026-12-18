@@ -38,11 +38,14 @@ const (
 	operatorActionWontFix         = "wontfix"
 	operatorActionCloseRead       = "close-read"
 	operatorActionCloseIssue      = "close-issue"
-	operatorActionLetHiveDecide   = "let-hive-decide"
-	operatorActionHold            = "hold"
-	operatorActionRelease         = "release"
-	operatorActionAcceptTriage    = "accept-triage"
-	operatorActionMarkNeedsHuman  = "mark-needs-human"
+	// operatorActionReleaseFiledForHelp is "Let <filer> work on this": the
+	// filed-for-help marker dropped from the issue (hivecommons/hive#24141).
+	operatorActionReleaseFiledForHelp = "release-filed-for-help"
+	operatorActionLetHiveDecide       = "let-hive-decide"
+	operatorActionHold                = "hold"
+	operatorActionRelease             = "release"
+	operatorActionAcceptTriage        = "accept-triage"
+	operatorActionMarkNeedsHuman      = "mark-needs-human"
 	// operatorActionConfirmSentinel is the human-gate pill's "Confirm safe"
 	// on a sentinel alert: the confirmation comment and the label removal.
 	operatorActionConfirmSentinel = "confirm-sentinel"
@@ -59,6 +62,9 @@ const (
 	operatorActionAdopt    = "adopt"
 	operatorActionAdoptNow = "adopt-now"
 	operatorActionReroute  = "reroute"
+	// operatorActionReleaseQueue is the takeover-free alternative
+	// (hivecommons/hive#25040): the item joins the unclaimed fix queue.
+	operatorActionReleaseQueue = "release-queue"
 
 	// Stored outcomes: what the endpoint answered when the action was
 	// submitted. `pending` is a delegated decision still running; the job's
@@ -124,9 +130,14 @@ var operatorActionsPath = "/data/operator-actions.json"
 
 // OperatorAction is one recorded row action.
 type OperatorAction struct {
-	Action string    `json:"action"`
-	Actor  string    `json:"actor"`
-	At     time.Time `json:"at"`
+	Action string `json:"action"`
+	Actor  string `json:"actor"`
+	// ActorKind is the producer label for this record: actorKindHuman, because
+	// only the dashboard wrapper around an authenticated person's request
+	// writes the ledger. A record persisted before this field existed loads
+	// with "" (unknown) and is not retroactively called human (actor_kind.go).
+	ActorKind string    `json:"actor_kind,omitempty"`
+	At        time.Time `json:"at"`
 	// Note is the comment / direction / reason the operator typed
 	// (truncated); Target names what the action pointed at (the superseding
 	// PR of a close-superseded).
@@ -380,6 +391,7 @@ func operatorActionFromBody(endpoint string, body []byte) (operatorActionRequest
 		Head         string `json:"head"`
 		Force        bool   `json:"force"`
 		To           string `json:"to"`
+		Issue        int    `json:"issue"`
 		// Chosen is the preview button the operator pressed ("Let hive do
 		// that · previewed adopt-supersede"), hivecommons/hive#15126.
 		Chosen string `json:"chosen"`
@@ -404,6 +416,11 @@ func operatorActionFromBody(endpoint string, body []byte) (operatorActionRequest
 			out.Action = operatorActionCloseRead
 		case repoItemDecisionCloseIssue:
 			out.Action = operatorActionCloseIssue
+		case repoItemDecisionReleaseFiledForHelp:
+			out.Action = operatorActionReleaseFiledForHelp
+			if raw.Issue > 0 {
+				out.Target = "#" + strconv.Itoa(raw.Issue)
+			}
 		case repoItemDecisionMergeNow:
 			out.Action = operatorActionMergeNow
 		case repoItemDecisionQueueMerge:
@@ -418,6 +435,8 @@ func operatorActionFromBody(endpoint string, body []byte) (operatorActionRequest
 		case repoItemDecisionReroute:
 			out.Action = operatorActionReroute
 			out.Target = strings.TrimPrefix(strings.TrimSpace(raw.To), "@")
+		case repoItemDecisionReleaseQueue:
+			out.Action = operatorActionReleaseQueue
 		default:
 			return out, false
 		}
@@ -618,7 +637,7 @@ func (s *Server) recordOperatorAction(h http.HandlerFunc) http.HandlerFunc {
 			head = req.Head
 		}
 		a := OperatorAction{
-			Action: req.Action, Actor: requestUser(r), At: time.Now().UTC(),
+			Action: req.Action, Actor: requestUser(r), ActorKind: actorKindHuman, At: time.Now().UTC(),
 			Note: req.Note, Target: req.Target, Outcome: outcome, Detail: detail, HeadSHA: head,
 		}
 		if req.Action == operatorActionLetHiveDecide && (cw.status == http.StatusAccepted || cw.status == http.StatusOK) {
@@ -750,14 +769,18 @@ func operatorActionNoopDetail(verdict string, res *RowActionResult) string {
 // StageTrackerOperatorAction is the row-payload view of the newest recorded
 // action: the record plus what the tracker can say about it now.
 type StageTrackerOperatorAction struct {
-	Action  string    `json:"action"`
-	Actor   string    `json:"actor"`
-	At      time.Time `json:"at"`
-	Note    string    `json:"note,omitempty"`
-	Target  string    `json:"target,omitempty"`
-	Outcome string    `json:"outcome"`
-	Detail  string    `json:"detail,omitempty"`
-	HeadSHA string    `json:"head_sha,omitempty"`
+	Action string `json:"action"`
+	Actor  string `json:"actor"`
+	// ActorKind is who produced the action: human for a dashboard action
+	// recorded with the field, unknown ("") for a record written before it
+	// existed (actor_kind.go).
+	ActorKind string    `json:"actor_kind,omitempty"`
+	At        time.Time `json:"at"`
+	Note      string    `json:"note,omitempty"`
+	Target    string    `json:"target,omitempty"`
+	Outcome   string    `json:"outcome"`
+	Detail    string    `json:"detail,omitempty"`
+	HeadSHA   string    `json:"head_sha,omitempty"`
 	// StageAt is the stage the item was on when the action was recorded.
 	StageAt int `json:"stage_at,omitempty"`
 	// Verdict / Rule are the delegate's structured answer on a settled
@@ -922,7 +945,7 @@ func stageTrackerOperatorActionExec(actions []OperatorAction, stage int, modifie
 	}
 	a := actions[len(actions)-1]
 	out := &StageTrackerOperatorAction{
-		Action: a.Action, Actor: a.Actor, At: a.At, Note: a.Note, Target: a.Target, Outcome: a.Outcome, Detail: a.Detail,
+		Action: a.Action, Actor: a.Actor, ActorKind: a.ActorKind, At: a.At, Note: a.Note, Target: a.Target, Outcome: a.Outcome, Detail: a.Detail,
 		HeadSHA: a.HeadSHA, StageAt: a.Stage, StuckAfterSeconds: int64(stuckAfter / time.Second),
 		Verdict: a.Verdict, Rule: a.Rule,
 		Followed: operatorActionFollowed(a, history),
