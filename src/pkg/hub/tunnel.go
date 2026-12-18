@@ -3,6 +3,7 @@ package hub
 import (
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -15,6 +16,8 @@ const tunnelContributePrefix = "api/contribute"
 // /h/<hive-id>/... over it. HIVE_HUB_TUNNEL_DISABLED=1 turns it all off.
 func (s *HubServer) registerTunnelRoutes() {
 	s.tunnels.Disabled = os.Getenv("HIVE_HUB_TUNNEL_DISABLED") == "1"
+	s.tunnels.BytesPerSecond = tunnelLimitEnv("HIVE_HUB_TUNNEL_MAX_BYTES_PER_SEC")
+	s.tunnels.MaxStreams = tunnelLimitEnv("HIVE_HUB_TUNNEL_MAX_STREAMS")
 	s.tunnels.OnEvent = func(hiveID, event, detail string) {
 		s.logger.Info("audit: hub tunnel", "hive", hiveID, "event", event, "detail", detail)
 	}
@@ -58,4 +61,14 @@ func (s *HubServer) authorizeTunnelRequest(r *http.Request, hiveID string) int {
 		return http.StatusForbidden
 	}
 	return 0
+}
+
+// tunnelLimitEnv reads a hub tunnel limit from the environment. Unset or invalid
+// returns 0 (the hubtunnel default); a negative bytes value means unlimited.
+func tunnelLimitEnv(name string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(name)))
+	if err != nil {
+		return 0
+	}
+	return n
 }

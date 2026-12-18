@@ -2,12 +2,14 @@ package hubtunnel
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -16,18 +18,66 @@ import (
 // DefaultMaxStreams caps concurrent tunnelled requests per hive.
 const DefaultMaxStreams = 64
 
+// DefaultBytesPerSecond caps tunnel data per hive (both directions combined).
+const DefaultBytesPerSecond = 8 << 20
+
+// minBytesPerSecond is the floor for a configured limit, so a typo cannot
+// stall a tunnel for minutes per frame.
+const minBytesPerSecond = 4 << 10
+
+const limitLogEvery = 10 * time.Second
+
 // Registry holds the open tunnel sessions, keyed by hive ID, on the hub.
 type Registry struct {
 	// Disabled is the hub-operator switch: when true no tunnel is accepted.
 	Disabled bool
 	// MaxStreams caps concurrent streams per hive (DefaultMaxStreams if 0).
 	MaxStreams int
+	// BytesPerSecond caps tunnel data per hive, both directions combined
+	// (DefaultBytesPerSecond if 0, unlimited if negative). A hive over its
+	// limit is slowed; other hives are unaffected.
+	BytesPerSecond int
 	// OnEvent, if set, is called for every tunnel open/close and every
 	// forwarded request, for the hub audit log.
 	OnEvent func(hiveID, event, detail string)
 
 	mu       sync.Mutex
 	sessions map[string]*session
+	limited  map[string]int64
+}
+
+// Limited returns how many times hiveID's tunnel traffic was slowed or a
+// stream was refused because the hive was over its limits.
+func (r *Registry) Limited(hiveID string) int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.limited[hiveID]
+}
+
+// noteLimited bumps the per-hive counter and logs at most once per
+// limitLogEvery so a saturated hive cannot flood the audit log.
+func (r *Registry) noteLimited(hiveID, detail string, last *atomic.Int64) {
+	r.mu.Lock()
+	if r.limited == nil {
+		r.limited = map[string]int64{}
+	}
+	r.limited[hiveID]++
+	r.mu.Unlock()
+	now := time.Now().UnixNano()
+	prev := last.Load()
+	if now-prev >= int64(limitLogEvery) && last.CompareAndSwap(prev, now) {
+		r.event(hiveID, "tunnel_limited", detail)
+	}
+}
+
+func (r *Registry) bytesPerSecond() int {
+	switch {
+	case r.BytesPerSecond < 0:
+		return 0
+	case r.BytesPerSecond == 0:
+		return DefaultBytesPerSecond
+	}
+	return max(r.BytesPerSecond, minBytesPerSecond)
 }
 
 func (r *Registry) event(id, ev, detail string) {
@@ -60,7 +110,11 @@ func (r *Registry) Dial(_ context.Context, hiveID string) (net.Conn, error) {
 	if s == nil {
 		return nil, ErrTunnelClosed
 	}
-	return s.open()
+	c, err := s.open()
+	if errors.Is(err, ErrTooManyStreams) {
+		r.noteLimited(hiveID, "concurrent stream limit reached", &s.lastLimitLog)
+	}
+	return c, err
 }
 
 var upgrader = websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
@@ -88,6 +142,13 @@ func (r *Registry) AcceptHandler(authenticate func(*http.Request) (string, bool)
 			max = DefaultMaxStreams
 		}
 		s := newSession(ws, 1, max, false)
+		if bps := r.bytesPerSecond(); bps > 0 {
+			s.lim = newLimiter(bps)
+			var last atomic.Int64
+			s.onThrottle = func() {
+				r.noteLimited(hiveID, "bandwidth limit reached, slowing hive traffic", &last)
+			}
+		}
 		r.mu.Lock()
 		if r.sessions == nil {
 			r.sessions = map[string]*session{}

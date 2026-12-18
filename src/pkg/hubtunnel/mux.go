@@ -64,6 +64,12 @@ type session struct {
 	accept     chan *stream // nil on the dialing (hub) side
 	done       chan struct{}
 	closeOnce  sync.Once
+	// lim, if set, caps data bytes per second in both directions (hub side
+	// only). onThrottle is called when the limiter delays a frame.
+	lim        *limiter
+	onThrottle func()
+	// lastLimitLog rate-limits the stream-refusal log line.
+	lastLimitLog atomic.Int64
 }
 
 func newSession(ws *websocket.Conn, firstID uint32, maxStreams int, accept bool) *session {
@@ -74,7 +80,31 @@ func newSession(ws *websocket.Conn, firstID uint32, maxStreams int, accept bool)
 	return s
 }
 
+// throttle charges n data bytes against the session limiter and sleeps for
+// any debt, slowing this hive's traffic only. A nil limiter is a no-op.
+func (s *session) throttle(n int) {
+	if s.lim == nil {
+		return
+	}
+	d := s.lim.reserve(n)
+	if d <= 0 {
+		return
+	}
+	if s.onThrottle != nil {
+		s.onThrottle()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-s.done:
+	}
+}
+
 func (s *session) send(op byte, id uint32, p []byte) error {
+	if op == opData {
+		s.throttle(len(p))
+	}
 	buf := make([]byte, 5+len(p))
 	buf[0] = op
 	binary.BigEndian.PutUint32(buf[1:5], id)
@@ -157,6 +187,7 @@ func (s *session) run() {
 			s.mu.Lock()
 			st := s.streams[id]
 			s.mu.Unlock()
+			s.throttle(len(payload))
 			if st != nil && !st.push(payload) {
 				st.Close()
 			}
