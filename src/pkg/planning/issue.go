@@ -591,6 +591,12 @@ func PlanIssuesFromLabelsWithConfig(store *beads.Store, kicker DecomposeKicker, 
 		case DecomposeFailedState:
 			res.Failed++
 			if sink != nil {
+				// markDecomposeFailed wrote the reason via copy-on-write, so the
+				// epic we hold is the pre-update snapshot; hand the sink the
+				// stored bead so it can log the recorded reason.
+				if fresh, err := store.Get(epic.ID); err == nil && fresh != nil {
+					epic = fresh
+				}
 				sink.FailedPlan(epic)
 			}
 		case DecomposeQueuedPaused:
