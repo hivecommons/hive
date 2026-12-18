@@ -138,18 +138,11 @@ func revokeContributorAbandon(a automerge.ContributorAbandon) error {
 	if login == "" || repo == "" || a.PR <= 0 {
 		return nil
 	}
-	var err error
-	for attempt := 0; attempt < 3; attempt++ {
-		p := findContributor(login)
-		if p == nil || !strings.EqualFold(p.GitHubUsername, login) || !removeContributorAbandon(p, repo, a.PR) {
-			return nil
-		}
-		err = saveContributorProfile(p)
-		if errors.Is(err, errProfileConflict) {
-			continue
-		}
-		return err
-	}
+	// Load, remove and save under the save lock, and save without merging the
+	// disk copy back in: the merge is append-only and would restore the record.
+	_, err := updateContributorProfileOpts(login, true, func(p *ContributorProfile) bool {
+		return strings.EqualFold(p.GitHubUsername, login) && removeContributorAbandon(p, repo, a.PR)
+	})
 	return err
 }
 

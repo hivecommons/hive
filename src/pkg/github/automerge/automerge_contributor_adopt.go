@@ -2782,19 +2782,44 @@ func AdoptionGivenBackComment(obs stageObservation) string {
 		AdoptionGivenBackMarker, obs.HeadSHA, obs.Author, stagelabels.AdoptedByHive.Label())
 }
 
-// giveBackAdoption undoes a mistaken in-place adoption: the adoption record
-// is cleared so the lane derives the stage the PR came from, the abandon
-// report is taken back, and the PR gets one note. Returns the comments posted.
+// AdoptionGivenBackPosted reports whether comments already carry the
+// given-back note for head, so a repeat of the same mistake does not post it
+// twice.
+func AdoptionGivenBackPosted(comments []*gh.IssueComment, head string) bool {
+	prefix := AdoptionGivenBackMarker + " head=" + head + " "
+	for _, c := range comments {
+		if c != nil && strings.HasPrefix(strings.TrimSpace(c.GetBody()), prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// giveBackAdoption undoes a mistaken in-place adoption: the PR gets one note
+// (unless an earlier give-back at this head already left it), then the
+// adoption record is cleared so the lane derives the stage the PR came from,
+// and the abandon report is taken back. The note comes first: a failed
+// comment returns the error with the adoption intact, so the next pass
+// recognises the mistake again and retries rather than handing the PR back
+// without telling its author. Returns the comments posted.
 func (c *Engine) giveBackAdoption(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, prev stagelabels.Record, now time.Time) (int, error) {
 	c.info("stage labels: giving back an adoption of a person's PR", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "reason", prev.AdoptReason)
-	store.ClearAdoption(key)
-	c.revokeContributorAbandon(ctx, obs, prev.AdoptReason, now)
-	// The note opens with AdoptionGivenBackMarker, so a repeat is recognisable.
-	if _, _, err := c.gh.Issues.CreateComment(ctx, obs.Owner, obs.Repo, obs.Number, &gh.IssueComment{Body: gh.Ptr(AdoptionGivenBackComment(obs))}); err != nil {
-		c.warn("stage labels: adoption given-back note failed", "repo", obs.Display, "pr", obs.Number, "error", err)
+	existing, err := c.listIssueComments(ctx, obs.Owner, obs.Repo, obs.Number)
+	if err != nil {
+		c.warn("stage labels: adoption given-back note check failed", "repo", obs.Display, "pr", obs.Number, "error", err)
 		return 0, err
 	}
-	return 1, nil
+	posted := 0
+	if !AdoptionGivenBackPosted(existing, obs.HeadSHA) {
+		if _, _, err := c.gh.Issues.CreateComment(ctx, obs.Owner, obs.Repo, obs.Number, &gh.IssueComment{Body: gh.Ptr(AdoptionGivenBackComment(obs))}); err != nil {
+			c.warn("stage labels: adoption given-back note failed", "repo", obs.Display, "pr", obs.Number, "error", err)
+			return 0, err
+		}
+		posted = 1
+	}
+	store.ClearAdoption(key)
+	c.revokeContributorAbandon(ctx, obs, prev.AdoptReason, now)
+	return posted, nil
 }
 
 // adoptionTakeoverPusher returns the GitHub login that pushed an adopted
