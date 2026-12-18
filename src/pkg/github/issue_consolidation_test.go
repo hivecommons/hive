@@ -1208,20 +1208,6 @@ func TestIssueRequestWatcher_AdditionalBotLoginsAndEmptyIdentity(t *testing.T) {
 	})
 }
 
-// readIssueResult parses the result file the watcher wrote beside reqPath.
-func readIssueResult(t *testing.T, reqPath string) IssueResponse {
-	t.Helper()
-	var res IssueResponse
-	b, err := os.ReadFile(strings.TrimSuffix(reqPath, ".json") + ".result.json")
-	if err != nil {
-		t.Fatalf("result file missing: %v", err)
-	}
-	if err := json.Unmarshal(b, &res); err != nil {
-		t.Fatal(err)
-	}
-	return res
-}
-
 // The #25187 failure: a twin and its fold request written seconds apart land
 // in one watcher pass. The first creates; the second's open-issue listing
 // does not show that issue yet (the mock listing never does, the way GitHub's
