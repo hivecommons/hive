@@ -405,7 +405,10 @@
         enabled: ev.enabled === true,
         grants: grants.filter(g => g && typeof g === 'object').map(g => ({
           login: String(g.login || '').trim(),
-          role: 'reviewer',
+          // The stored role is preserved, never forced to reviewer: the
+          // server refuses anything it will not accept, so the editor must
+          // not rewrite a stored value behind the operator's back.
+          role: String(g.role == null ? '' : g.role).trim(),
           repos: (Array.isArray(g.repos) ? g.repos : []).map(r => String(r == null ? '' : r).trim()).filter(Boolean)
         }))
       };
@@ -458,7 +461,7 @@
       const sw = document.getElementById('rv-external-verdicts-switch');
       const grants = Array.from(document.querySelectorAll('#rv-external-verdicts .ev-grant-row')).map(row => ({
         login: (row.querySelector('.ev-grant-login') || {}).value || '',
-        role: 'reviewer',
+        role: (() => { const el = row.querySelector('.ev-grant-role'); return el ? (el.dataset.role || '') : 'reviewer'; })(),
         repos: Array.from(row.querySelectorAll('.ev-repo-chip')).map(chip => chip.dataset.repo || '')
       }));
       return externalVerdictsNormalized({ enabled: !!(sw && sw.classList.contains('on')), grants });
@@ -493,7 +496,7 @@
                   <input type="text" id="ev-grant-repo-${esc(String(index))}" class="ev-grant-repo-input" data-ux-tier="advanced" placeholder="owner/name" spellcheck="false" autocomplete="off" aria-label="Add a repository to this grant, as owner/name" data-keydown-action="gh111" data-keys="Enter" data-prevent="1" data-arg0="${esc(String(index))}" data-arg-types="s">
                   <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-ux-tier="advanced" data-action="gh111" data-arg0="${esc(String(index))}" data-arg-types="s">add repo</button>
                 </div></td>
-              <td><code>reviewer</code></td>
+              <td class="ev-grant-role" data-role="${esc(g.role || '')}"><code>${esc(g.role || '(none)')}</code></td>
               <td><button type="button" class="hv-btn btn-secondary btn-sm btn-small btn-primary" data-ux-tier="advanced" data-action="gh108" data-arg0="${esc(String(index))}" data-arg-types="s" aria-label="Remove the grant for ${esc(g.login || 'this row')}">remove</button></td>
             </tr>`;
     }

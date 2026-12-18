@@ -851,11 +851,20 @@ func normalizeExternalVerdictsBody(in config.ExternalVerdictsConfig) (config.Ext
 	if len(in.Grants) == 0 {
 		return out, fmt.Errorf("review.external_verdicts.enabled is on but no grants are listed; an empty grant list admits nobody, so add a grant or turn the switch off")
 	}
+	seenLogin := map[string]int{}
 	for i, grant := range in.Grants {
 		login := strings.ToLower(strings.TrimSpace(grant.Login))
 		if login == "" {
 			return out, fmt.Errorf("review.external_verdicts.grants[%d].login is required", i)
 		}
+		// Allowed stops at the first grant for a login and refuses when the
+		// repository is not on it, so a second grant for the same login is
+		// dead at runtime. Refuse it by name instead of saving a grant the
+		// route will ignore; the operator merges the repositories onto one.
+		if first, dup := seenLogin[login]; dup {
+			return out, fmt.Errorf("review.external_verdicts.grants[%d].login %q duplicates grants[%d]; a login may have only one grant, so put every repository on that grant", i, login, first)
+		}
+		seenLogin[login] = i
 		role := strings.ToLower(strings.TrimSpace(grant.Role))
 		if role != config.ExternalVerdictRoleReviewer {
 			return out, fmt.Errorf("review.external_verdicts.grants[%d].role %q must be %q", i, grant.Role, config.ExternalVerdictRoleReviewer)

@@ -74,6 +74,14 @@ for (const line of [
   assert(html.includes(line), line);
 }
 
+// A stored role the loader accepted is shown as stored and preserved through
+// an edit; the editor never rewrites it to reviewer behind the operator's back.
+const oddRole = renderExternalVerdictsSection({ external_verdicts: { enabled: true, grants: [{ login: 'x', role: 'scanner', repos: ['o/r'] }] } }, true);
+assert(oddRole.includes('<code>scanner</code>') && oddRole.includes('data-role="scanner"'), oddRole);
+assert.equal(externalVerdictsNormalized({ grants: [{ login: 'x', role: 'scanner', repos: ['o/r'] }] }).grants[0].role, 'scanner');
+const noRole = renderExternalVerdictsSection({ external_verdicts: { enabled: true, grants: [{ login: 'x', repos: ['o/r'] }] } }, true);
+assert(noRole.includes('<code>(none)</code>') && noRole.includes('data-role=""'), noRole);
+
 // Every rendered value is escaped, including a value that tries to close the
 // attribute.
 const hostile = renderExternalVerdictsSection({ external_verdicts: { enabled: true, grants: [{ login: '<img src=x onerror=alert(1)>', role: 'reviewer', repos: ['acme/"><b>bold</b>'] }] } }, true);

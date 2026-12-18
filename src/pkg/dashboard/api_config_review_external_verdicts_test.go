@@ -175,6 +175,17 @@ func TestReviewExternalVerdictsPutRefusesBadGrants(t *testing.T) {
 			body: externalVerdictsPutBody("octocat", config.ExternalVerdictRoleReviewer, []string{"acme/widgets/extra"}),
 			want: "acme/widgets/extra",
 		},
+		{
+			name: "duplicate login grants",
+			body: map[string]any{"external_verdicts": map[string]any{
+				"enabled": true,
+				"grants": []any{
+					map[string]any{"login": "octocat", "role": "reviewer", "repos": []string{"acme/widgets"}},
+					map[string]any{"login": "OctoCat", "role": "reviewer", "repos": []string{"acme/gadgets"}},
+				},
+			}},
+			want: `"octocat" duplicates grants[0]`,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -194,9 +205,12 @@ func TestReviewExternalVerdictsPutRefusesBadGrants(t *testing.T) {
 
 func TestReviewExternalVerdictsPutRefusesNonOwner(t *testing.T) {
 	s := covApiServer(t)
-	raw := `{"external_verdicts":{"enabled":true,"grants":[{"login":"octocat","role":"reviewer","repos":["acme/widgets"]}]}}`
-	if rec := doPutNoRole(s, "/api/config/review", raw); rec.Code != http.StatusForbidden {
-		t.Fatalf("non-owner PUT = %d, want 403: %s", rec.Code, rec.Body.String())
+	// An authenticated, verified role that is not owner: headers are present,
+	// so this detects a gate that admits an authenticated non-owner rather
+	// than only one that refuses a request with no role at all.
+	body := externalVerdictsPutBody("octocat", config.ExternalVerdictRoleReviewer, []string{"acme/widgets"})
+	if rec := doPutAsRole(s, "/api/config/review", config.RoleReadWrite, body); rec.Code != http.StatusForbidden {
+		t.Fatalf("authenticated non-owner PUT = %d, want 403: %s", rec.Code, rec.Body.String())
 	}
 	if s.deps.Config.Review.ExternalVerdicts.Enabled {
 		t.Fatal("a refused non-owner PUT enabled external verdicts")
