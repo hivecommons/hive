@@ -212,7 +212,16 @@ func (s *Server) handleInboxFolderMove(w http.ResponseWriter, r *http.Request) {
 	}
 	user := requestUser(r)
 	folderID := strings.TrimSpace(req.FolderID)
+	owner := isOwnerRole(r.Header.Get("X-Hive-Role"))
 	if folderID != "" {
+		// Filing into a private folder is owner-only and, like folder
+		// lifecycle, answers 403 to every non-owner before the visibility
+		// gate, so an unlisted read-writer is refused as an owner problem
+		// rather than told the folder is missing.
+		if f, ok := fs.Folder("", folderID); ok && f.Private && !owner {
+			jsonError(w, "owner access required", http.StatusForbidden)
+			return
+		}
 		// A folder the caller cannot see is not a selectable destination and
 		// answers the same 404 as an unknown one.
 		if _, visible := s.inboxFolderVisibleToRequest(r, fs, folderID); !visible {
@@ -240,14 +249,10 @@ func (s *Server) handleInboxFolderMove(w http.ResponseWriter, r *http.Request) {
 			visible[it.Key()] = true
 		}
 	}
-	// Moving items into or out of a private folder is owner-only. A listed
+	// Moving items into or out of a private folder is owner-only (the
+	// destination side runs above, before the visibility gate). A listed
 	// non-owner must not be able to dissolve a private folder into the public
 	// root, or hide a public item by filing it into a private folder.
-	owner := isOwnerRole(r.Header.Get("X-Hive-Role"))
-	privateTarget := false
-	if f, ok := fs.Folder("", folderID); ok {
-		privateTarget = f.Private
-	}
 	if !owner {
 		for _, it := range req.Items {
 			if it.Source == "" || it.ItemID == "" {
@@ -258,10 +263,6 @@ func (s *Server) handleInboxFolderMove(w http.ResponseWriter, r *http.Request) {
 				jsonError(w, "owner access required", http.StatusForbidden)
 				return
 			}
-		}
-		if privateTarget {
-			jsonError(w, "owner access required", http.StatusForbidden)
-			return
 		}
 	}
 	moved := 0
