@@ -1,0 +1,1 @@
+- Governor wakes retry stale repository enumerations and can dispatch last-good work after a hive-wide enumeration failure, with a dashboard alert for repeated freshness blackouts. Manual repository rescans now return immediately and report completion asynchronously ([#25195](https://github.com/hivecommons/hive/issues/25195)).

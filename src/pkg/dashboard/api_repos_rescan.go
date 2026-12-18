@@ -23,16 +23,18 @@ const repoRescanTimeout = 90 * time.Second
 
 // ReposRescanResult is the response body of POST /api/repos/rescan.
 //
-// Status distinguishes the three outcomes the caller must render differently:
+// Status distinguishes the outcomes the caller must render differently:
 //
 //	rescanned   — GitHub was queried; the counts below are from this scan.
 //	debounced   — a scan finished less than repoRescanDebounce ago; the counts
 //	              are that scan's, and RetryAfterS says when a new one is
 //	              allowed. NOT an error: the data really is that fresh.
-//	in-progress — another rescan is running right now; the counts are the
-//	              previous scan's.
+//	in-progress — a rescan is running; the counts are the previous scan's.
+//	failed      — the latest attempt failed (Error contains the reason).
+//	idle        — no scan has been requested yet.
 type ReposRescanResult struct {
 	Status      string `json:"status"`
+	Error       string `json:"error,omitempty"`
 	Issues      int    `json:"issues"`
 	PRs         int    `json:"prs"`
 	Hold        int    `json:"hold"`
@@ -52,7 +54,7 @@ func reposRescanRowResult(r ReposRescanResult) *RowActionResult {
 		return &RowActionResult{Action: rowActionRescanned, Outcome: "Rescanned " + strconv.Itoa(r.Repos) + " repositories: " + strconv.Itoa(r.Issues) + " open issues, " + strconv.Itoa(r.PRs) + " open PRs.",
 			Next: "The tracker re-reads every row from this scan; stages move on the next refresh."}
 	case "in-progress":
-		res := rowActionNoopResult(RowActionTarget{}, "a rescan is already running", time.Time{}, "")
+		res := rowActionNoopResult(RowActionTarget{}, "a rescan is running", time.Time{}, "")
 		res.Next = "Its results land on the next refresh."
 		return &res
 	case "debounced":
@@ -93,8 +95,11 @@ func (s *Server) handleReposRescan(w http.ResponseWriter, r *http.Request) {
 		last := s.repoRescanLast
 		s.repoRescanMu.Unlock()
 		last.Status = "in-progress"
+		last.Error = ""
 		last.RetryAfterS = 0
 		last.Result = reposRescanRowResult(last)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
 		jsonResponse(w, last)
 		return
 	}
@@ -110,14 +115,35 @@ func (s *Server) handleReposRescan(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.repoRescanInFlight = true
+	last := s.repoRescanLast
 	s.repoRescanMu.Unlock()
 
-	defer func() {
-		s.repoRescanMu.Lock()
-		s.repoRescanInFlight = false
-		s.repoRescanMu.Unlock()
-	}()
+	last.Status = "in-progress"
+	last.Error = ""
+	last.RetryAfterS = 0
+	last.Result = reposRescanRowResult(last)
+	go s.runReposRescan(requestUser(r))
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	jsonResponse(w, last)
+}
 
+// handleReposRescanStatus reports the latest attempt without starting a scan.
+func (s *Server) handleReposRescanStatus(w http.ResponseWriter, r *http.Request) {
+	s.repoRescanMu.Lock()
+	last := s.repoRescanLast
+	if s.repoRescanInFlight {
+		last.Status = "in-progress"
+		last.Error = ""
+		last.Result = reposRescanRowResult(last)
+	} else if last.Status == "" {
+		last.Status = "idle"
+	}
+	s.repoRescanMu.Unlock()
+	jsonResponse(w, last)
+}
+
+func (s *Server) runReposRescan(user string) {
 	// Bounded, and deliberately NOT derived from r.Context(): a browser tab
 	// closed mid-scan would otherwise cancel the enumeration after the API
 	// calls had already been spent, leaving the cards stale and the budget
@@ -134,7 +160,12 @@ func (s *Server) handleReposRescan(w http.ResponseWriter, r *http.Request) {
 		if s.logger != nil {
 			s.logger.Warn("manual repository rescan failed", "error", err)
 		}
-		jsonError(w, "repository rescan failed: "+err.Error(), http.StatusBadGateway)
+		s.repoRescanMu.Lock()
+		s.repoRescanLast.Status = "failed"
+		s.repoRescanLast.Error = err.Error()
+		s.repoRescanLast.Result = nil
+		s.repoRescanInFlight = false
+		s.repoRescanMu.Unlock()
 		return
 	}
 
@@ -150,16 +181,15 @@ func (s *Server) handleReposRescan(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result.Result = reposRescanRowResult(result)
-	s.repoRescanMu.Lock()
-	s.repoRescanAt = time.Now()
-	s.repoRescanLast = result
-	s.repoRescanMu.Unlock()
-
-	s.auditFromRequest(r, "repos_rescan", auditDetail(
+	s.AuditLog(user, "repos_rescan", auditDetail(
 		"issues", strconv.Itoa(result.Issues),
 		"prs", strconv.Itoa(result.PRs),
 		"repos", strconv.Itoa(result.Repos),
 	), "")
 
-	jsonResponse(w, result)
+	s.repoRescanMu.Lock()
+	s.repoRescanAt = time.Now()
+	s.repoRescanLast = result
+	s.repoRescanInFlight = false
+	s.repoRescanMu.Unlock()
 }

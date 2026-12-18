@@ -392,6 +392,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// every watched repo's open issues/PRs now instead of waiting out the
 	// governor's eval interval. Read-only — see handleReposRescan.
 	s.mux.HandleFunc("POST /api/repos/rescan", s.handleReposRescan)
+	s.mux.HandleFunc("GET /api/repos/rescan", s.handleReposRescanStatus)
 
 	// Per-repo agent pause (#6203): quiet one repo without stopping the hive.
 	// The repo travels in the request body, not the path, because a repos entry
