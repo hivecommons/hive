@@ -11,6 +11,54 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.288.0)
+
+### Added
+
+- Hive owners can release a claim someone else holds: a **Release claim…** action on the Activity monitor row (asks for a reason), the admin MCP write operation `repository.item_claim_release` (its preview names the holder, kind, since and expiry), and a hive owner's `/unclaim` comment on the issue, which now releases the claim whoever holds it as an owner override instead of being ignored; a forced release from a non-owner is refused with 403, and every release is audited with the caller, the previous holder and the reason ([#24823](https://github.com/hivecommons/hive/issues/24823)).
+- `hivectl relay task pause|resume|hand-back <name> <task-id>` pauses, resumes or hands back one task of a running relay by id, its primary task or a parallel fix session, without touching its other tasks or its asking for work; the relay reports the outcome as `task_control` in its status and `hivectl capabilities` lists `relay.task_control` (#24846 H13).
+- `hive doctor` (text or `--json`) now checks the review fixer configuration: whether `review.fixer_agent` and `review.fixer_fallback_agents` name enabled, unpaused, push-capable agents, why any is refused, and the YAML to fix it, sharing its classifier with the startup `review fixer config` warning and the escalation comment (Refs hivecommons/hive#24923).
+
+## 2026-12-18 (v6.287.0)
+
+### Added
+
+- Published the fake hub and a fake AI tool as a versioned test fixture, so a client that drives the contributor relay can prove its load-bearing guarantees (no task started past a limit, no task left held after pause or quit) against the **real** relay with no live hive, no credential and no AI quota: image `ghcr.io/hivecommons/hive-fakehub` tagged with each hive release, scripted by a mounted fixture file (tasks, faults, capability set — the "older hive" path is a switched-off token, not an older image), inspectable via `GET /_fake/state` (leases by contributor and task, every frame, every task outcome), with the fake backend selected by name (`AGENT_BACKEND=fakeclaude`) instead of shadowing the real CLI. The image binds to loopback by default; opt in to off-container access only for trusted test clients ([#24541](https://github.com/hivecommons/hive/issues/24541)).
+- `hivectl relay status -o json` lists every task the relay holds under `tasks` (id, role, hive, repo, state, pause times), including parallel fix sessions; the relay keeps its paused tasks in a table keyed by task id. Detect it with the `relay.status_tasks` feature (#24846 H13).
+- My Hives shows software upgrade history, drain delays, and schedule availability for self-hosted hives. Controls explain when upgrades and scheduling must be managed on the hive or its deployment host ([#24914](https://github.com/hivecommons/hive/issues/24914)).
+
+### Fixed
+
+- PRs by model and the effective-model rankings now count a superseded PR and its `Supersedes #N` replacement as one PR, credited to the original PR's model and contributor with the replacement's outcome (never first pass), instead of a closed loss for the original and a full first-pass win for the replacement; the card lists such PRs as "moved". ([#24969](https://github.com/hivecommons/hive/issues/24969))
+- A user record the hub cannot read no longer shortens a hive's access list (the hub now sends no list, each hive keeps the one it has, and a WARN names the unreadable record), the hive's "authorized users updated" line names the logins added and removed, and a login that leaves the list still protects its PRs from adoption for 30 minutes — so one short heartbeat can no longer make a hive adopt an owner's PR ([#25018](https://github.com/hivecommons/hive/issues/25018)).
+
+### Security
+
+- The hive now exposes a server-side preflight and a gated review queue for local Clanker workers: `GET /api/contribute/role-trust` answers whether the caller may run a named agent role, and `GET /api/contribute/review-queue` serves the ranked review queue only with an explicit `hub.clanker_agent_grants` entry for the reviewer role. Both resolve identity from the middleware-validated `X-Hive-User` or a verified GitHub token, so a user removed from a direct-route spoke's allowlist cannot coast on a stale session, and both read the persisted contributor profile and the live hive config on every call, so a grant removed in the dashboard stops new work on the next resolution without a hive restart. Unknown identity, missing profile, missing config and empty or revoked tiers fail closed, and refusals are logged and audited.
+
+## 2026-12-18 (v6.286.0)
+
+### Added
+
+- A reviewer running outside the hive (a ClankeR on an operator's laptop, such as a local reviewer farm worker) can now deliver its structured verdict to `POST /api/contribute/review-verdict`, authenticated with a proven GitHub identity that holds the reviewer role for that repository in the new empty-by-default, repo-scoped `review.external_verdicts` grant. The hive refuses a report whose own head_sha is not the live PR head, records through the same path a resident verdict uses so the Activity Monitor's perspective counter advances, and posts a COMMENT-only review under the hive's App identity with the body, summary, decision question and findings neutralised; `bin/hive-review-verdict.sh` is the client.
+
+## 2026-12-18 (v6.285.0)
+
+### Added
+
+- `hivectl relay intake --stop|--resume [--hive <hive>]` stops a running relay taking new tasks, rework included, for every hive or named hives, without a restart or a change to profiles.yml (#24846 H9).
+- Operators can start several background reviewer workers on their own machine with `bin/reviewer-farm.sh`, which authenticates as the operator, refuses to start unless the hive explicitly grants that identity the reviewer role in its contributor settings, pulls the gated review queue, and claims each PR atomically so no two workers review the same PR. Workers run in detached tmux sessions with per-worker logs, use COMMENT-only reviews, and never merge, push to PR branches or change labels.
+
+### Changed
+
+- The review planner no longer queues a head that is already settled for merge, and a push no longer costs a full five-perspective re-review when the change provably touches nothing the code perspectives judge. A head that carries its head-bound merge approval (the configured `governor.labels.automerge`, `lgtm` by default, or `reviewer-passed` with the escalation ledger's matching SHA) is left out of the review queue unless a held head, a sentinel alert, a maintainer's open change request or a non-approve hive verdict says otherwise; `approved` alone no longer settles a head, because it survives a push and is the shape the stale-approval detector reports. A docs-only delta under a merge-eligible approve reviews only the two perspectives a docs change moves and records the three code perspectives it carries, excluding policy, repository-configuration, injected-knowledge, agent-instruction (`AGENTS.md`, `CLAUDE.md` and peers) and governance (`SECURITY.md`, `GOVERNANCE.md`, owners and maintainers) markdown and treating a rename as a change to both paths, and the activity monitor stops rendering a queued head as `0/5` when the aggregate already recorded part of its set ([#24989](https://github.com/hivecommons/hive/pull/24989)).
+
+## 2026-12-18 (v6.284.0)
+
+### Added
+
+- Admin MCP can read per-repository ACMM evaluations and lets verified hive owners preview and confirm gap issues on the configured tracker, with duplicate reuse and per-criterion results.
+
 ## 2026-12-18 (v6.283.0)
 
 ### Added

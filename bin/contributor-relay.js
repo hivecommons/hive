@@ -349,6 +349,10 @@ const relayStartedAt = new Date().toISOString();
 const RELAY_CONTROL_FILE = process.env.HIVE_RELAY_CONTROL_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-control.json');
 const RELAY_CONTROL_SCHEMA = 'hive.relay.control/v1';
 const RELAY_CONTROL_POLL_MS = 2000;
+// `hivectl relay task` (#24846 H13) writes one per-task request here, beside
+// the control file.
+const RELAY_TASK_CONTROL_FILE = process.env.HIVE_RELAY_TASK_CONTROL_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-task-control.json');
+const RELAY_TASK_CONTROL_SCHEMA = 'hive.relay.task_control/v1';
 // `hivectl relay permit` (#24846 H21) writes this file beside the control
 // file: a one-task permit that lifts HIVE_MAX_NEW_TASKS once for a running relay.
 const RELAY_PERMIT_FILE = process.env.HIVE_RELAY_PERMIT_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-permit.json');
@@ -2750,10 +2754,20 @@ let cliNotReadyReason = null;
 const RELAY_CONTROL_HOLDING = new Set(['drain', 'pause', 'hand_back']);
 let relayDrained = false;
 let relayControlDirective = null;
-// pausedTask is the task this relay froze: { task_id, task_gen, paused_at,
-// paused_at_ms, hold_deadline, pids, lease_armed }. It counts only while it
-// names currentTask.
-let pausedTask = null;
+// pausedTasks holds each task this relay froze, keyed by task id: { task_id,
+// task_gen, paused_at, paused_at_ms, hold_deadline, pids, lease_armed }. A
+// pause counts only while it names currentTask, so today it holds at most one
+// entry; heldPause() is that entry (#24846 H13).
+const pausedTasks = new Map();
+function heldPause() {
+  for (const held of pausedTasks.values()) if (!held.parallel) return held;
+  return null;
+}
+// relayTaskControl is the last per-task request and how it ended (#24846 H13):
+// { id, task_id, action, state }; state is applied, sent, released,
+// task_not_found, unsupported, agent_not_found or relay_pause_holds.
+let relayTaskControl = null;
+let relayTaskControlHandledId = null;
 // pauseError says why the last pause request could not freeze the agent:
 // agent_not_found, or unsupported (the task's hub does not take task_paused).
 // pauseFailedRequest is that request's requested_at: a failed request is not
@@ -2871,6 +2885,21 @@ function agentProcessTree() {
   return order;
 }
 
+// processTreeOf lists root and its descendants, leaves first.
+function processTreeOf(root) {
+  if (!root || root === process.pid) return [];
+  const seen = new Set([process.pid]);
+  const order = [];
+  const walk = (pid, depth) => {
+    if (seen.has(pid) || depth > 32) return;
+    seen.add(pid);
+    for (const child of childPids(pid)) walk(child, depth + 1);
+    order.push(pid);
+  };
+  walk(root, 0);
+  return order;
+}
+
 let signalAgentProcess = (pid, signal) => { process.kill(pid, signal); };
 
 function signalAgentProcesses(pids, signal) {
@@ -2886,8 +2915,9 @@ function hubAdvertises(hub, capability) {
 }
 
 function pausedTaskIsCurrent() {
-  return !!(pausedTask && currentTask && pausedTask.task_id === currentTask.task_id &&
-    pausedTask.task_gen === currentTask.task_gen);
+  const held = heldPause();
+  return !!(held && currentTask && held.task_id === currentTask.task_id &&
+    held.task_gen === currentTask.task_gen);
 }
 
 // sendTaskPaused tells the task's hub the task is frozen, when it takes the frame.
@@ -2895,8 +2925,8 @@ function sendTaskPaused(hub) {
   if (!pausedTaskIsCurrent() || isLocalOnlyTask(currentTask) || !hubAdvertises(hub, 'task_pause_v1')) return;
   sendTo(hub, { type: 'task_paused', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen });
   if (Number.isSafeInteger(hub.taskPauseMaxHoldS) && hub.taskPauseMaxHoldS > 0) {
-    const deadline = new Date(Date.parse(pausedTask.paused_at) + hub.taskPauseMaxHoldS * 1000);
-    pausedTask.hold_deadline = Number.isFinite(deadline.getTime()) ? deadline.toISOString() : null;
+    const deadline = new Date(Date.parse(heldPause().paused_at) + hub.taskPauseMaxHoldS * 1000);
+    heldPause().hold_deadline = Number.isFinite(deadline.getTime()) ? deadline.toISOString() : null;
   }
 }
 
@@ -2917,17 +2947,18 @@ function pauseCurrentTask() {
   }
   pauseError = null;
   const now = Date.now();
-  pausedTask = {
+  pausedTasks.delete(currentTask.task_id);
+  pausedTasks.set(currentTask.task_id, {
     task_id: currentTask.task_id, task_gen: currentTask.task_gen,
     paused_at: new Date(now).toISOString(), paused_at_ms: now, hold_deadline: null, pids,
     // Re-armed on resume only when it ran before: the headless path has none.
     lease_armed: !!taskTimeoutHandle,
-  };
+  });
   if (taskTimeoutHandle) { clearTimeout(taskTimeoutHandle); taskTimeoutHandle = null; }
   for (const timer of headlessTaskTimers) timer.pause();
   sendTaskPaused(currentTaskHub());
   console.log(`Paused ${taskKey(currentTask)}: agent frozen; taking no new work until \`hivectl relay resume\`.` +
-    (pausedTask.hold_deadline ? ` The hive releases it at ${pausedTask.hold_deadline}.` : ''));
+    (heldPause().hold_deadline ? ` The hive releases it at ${heldPause().hold_deadline}.` : ''));
   return true;
 }
 
@@ -2935,6 +2966,7 @@ function pauseCurrentTask() {
 // since gained, books the time it spent frozen to its task and restarts the
 // headless child's budgets. It reports whether a pause was in force.
 function thawAgent() {
+  const pausedTask = heldPause();
   if (!pausedTask) return false;
   const pids = new Set([...pausedTask.pids, ...agentProcessTree()]);
   signalAgentProcesses([...pids].reverse(), 'SIGCONT');
@@ -2942,7 +2974,7 @@ function thawAgent() {
   const prior = taskPausedTime && taskPausedTime.task_id === task_id && taskPausedTime.task_gen === task_gen ? taskPausedTime.ms : 0;
   taskPausedTime = { task_id, task_gen, ms: prior + Math.max(0, Date.now() - pausedTask.paused_at_ms) };
   for (const timer of headlessTaskTimers) timer.resume();
-  pausedTask = null;
+  pausedTasks.delete(pausedTask.task_id);
   return true;
 }
 
@@ -2950,7 +2982,7 @@ function thawAgent() {
 // restart the relay's own clocks from now.
 function resumePausedTask() {
   const current = pausedTaskIsCurrent();
-  const leaseArmed = !!(pausedTask && pausedTask.lease_armed);
+  const leaseArmed = !!(heldPause() && heldPause().lease_armed);
   thawAgent();
   if (!current) return;
   const hub = currentTaskHub();
@@ -2995,10 +3027,17 @@ function handBackCurrentTask(requestedAt) {
 
 // noteTaskReleased records the hub's acknowledgement of a hand-back.
 function noteTaskReleased(taskID) {
-  if (!relayHandBack || relayHandBack.task_id !== taskID || relayHandBack.state !== 'sent') return;
-  relayHandBack.state = 'released';
-  relayHandBack.released_at = new Date().toISOString();
-  writeRelayStatus();
+  let changed = false;
+  if (relayTaskControl && relayTaskControl.task_id === taskID && relayTaskControl.action === 'hand_back' && relayTaskControl.state === 'sent') {
+    relayTaskControl.state = 'released';
+    changed = true;
+  }
+  if (relayHandBack && relayHandBack.task_id === taskID && relayHandBack.state === 'sent') {
+    relayHandBack.state = 'released';
+    relayHandBack.released_at = new Date().toISOString();
+    changed = true;
+  }
+  if (changed) writeRelayStatus();
 }
 
 // checkRelayPermit takes a one-task permit the operator wrote for this run
@@ -3036,6 +3075,113 @@ function checkRelayIntake() {
   return true;
 }
 
+// Per-task control (#24846 H13). A request names one task: the primary task,
+// or a parallel fix session. It never touches the relay-wide drain, pause or
+// intake, so the other tasks and the relay's own asking for work are left alone.
+function freezeParallelFix(entry) {
+  const hub = entry.hub;
+  const id = entry.task.task_id;
+  if (pausedTasks.has(id)) return 'applied';
+  if (!hubAdvertises(hub, 'task_pause_v1')) return 'unsupported';
+  const pids = entry.child && entry.child.pid ? processTreeOf(entry.child.pid) : [];
+  if (pids.length === 0 || signalAgentProcesses(pids, 'SIGSTOP') === 0) return 'agent_not_found';
+  const now = Date.now();
+  const held = { task_id: id, task_gen: entry.task.task_gen, paused_at: new Date(now).toISOString(), paused_at_ms: now, hold_deadline: null, pids, parallel: true };
+  if (entry.timer) entry.timer.pause();
+  pausedTasks.set(id, held);
+  sendTo(hub, { type: 'task_paused', seq: nextSeq(), task_id: id, task_gen: entry.task.task_gen });
+  if (Number.isSafeInteger(hub.taskPauseMaxHoldS) && hub.taskPauseMaxHoldS > 0) {
+    const deadline = new Date(now + hub.taskPauseMaxHoldS * 1000);
+    held.hold_deadline = Number.isFinite(deadline.getTime()) ? deadline.toISOString() : null;
+  }
+  console.log(`Paused ${taskKey(entry.task)} (parallel session): agent frozen.`);
+  return 'applied';
+}
+
+function thawParallelFix(entry) {
+  const id = entry.task.task_id;
+  const held = pausedTasks.get(id);
+  if (!held) return false;
+  const pids = new Set([...held.pids, ...(entry.child && entry.child.pid ? processTreeOf(entry.child.pid) : [])]);
+  signalAgentProcesses([...pids].reverse(), 'SIGCONT');
+  pausedTasks.delete(id);
+  if (entry.timer) entry.timer.resume();
+  return true;
+}
+
+function resumeParallelFix(entry) {
+  if (!thawParallelFix(entry)) return 'applied';
+  if (hubAdvertises(entry.hub, 'task_pause_v1')) {
+    sendTo(entry.hub, { type: 'task_resumed', seq: nextSeq(), task_id: entry.task.task_id, task_gen: entry.task.task_gen });
+  }
+  console.log(`Resumed ${taskKey(entry.task)} (parallel session).`);
+  return 'applied';
+}
+
+function handBackParallelFix(entry) {
+  const hub = entry.hub;
+  if (!hubAdvertises(hub, 'task_release_v1') || !hub.ws || hub.ws.readyState !== 1) return 'unsupported';
+  thawParallelFix(entry);
+  entry.released = true;
+  if (entry.timer) entry.timer.clear();
+  parallelFixes.delete(entry.task.task_id);
+  sendTo(hub, { type: 'task_release', seq: nextSeq(), task_id: entry.task.task_id, task_gen: entry.task.task_gen, reason: 'contributor_hand_back' });
+  if (entry.child && !entry.child.killed) entry.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+  console.log(`Handed ${taskKey(entry.task)} (parallel session) back to the hive.`);
+  if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
+  return 'sent';
+}
+
+function applyPrimaryTaskControl(request) {
+  if (request.action === 'pause') {
+    if (pausedTaskIsCurrent()) return 'applied';
+    if (pauseCurrentTask()) {
+      heldPause().scoped = true;
+      return 'applied';
+    }
+    const reason = pauseError;
+    pauseError = null;
+    return reason || 'agent_not_found';
+  }
+  if (request.action === 'resume') {
+    if (!pausedTaskIsCurrent()) return 'applied';
+    if (!heldPause().scoped) return 'relay_pause_holds';
+    resumePausedTask();
+    return 'applied';
+  }
+  handBackCurrentTask(request.id);
+  const state = relayHandBack ? relayHandBack.state : 'task_not_found';
+  if (state !== 'sent') relayHandBack = null;
+  else relayHandBack.scoped = true;
+  return state === 'sent' ? 'sent' : state === 'no_task' ? 'task_not_found' : state;
+}
+
+function checkRelayTaskControl() {
+  let req;
+  try { req = JSON.parse(fs.readFileSync(RELAY_TASK_CONTROL_FILE, 'utf8')); } catch (_) { return false; }
+  if (!req || req.schema !== RELAY_TASK_CONTROL_SCHEMA) return false;
+  if (req.pid !== process.pid || req.started_at !== relayStartedAt) return false;
+  if (typeof req.id !== 'string' || !req.id || req.id === relayTaskControlHandledId) return false;
+  if (typeof req.task_id !== 'string' || !req.task_id || !['pause', 'resume', 'hand_back'].includes(req.action)) return false;
+  relayTaskControlHandledId = req.id;
+  const request = { id: req.id, task_id: req.task_id, action: req.action };
+  if (relayHandBack && relayHandBack.scoped) relayHandBack = null;
+  const parallel = parallelFixes.get(request.task_id);
+  const primary = currentTask && !currentTask.synthetic && currentTask.task_id === request.task_id;
+  let state;
+  if (parallel) {
+    state = request.action === 'pause' ? freezeParallelFix(parallel)
+      : request.action === 'resume' ? resumeParallelFix(parallel) : handBackParallelFix(parallel);
+  } else if (primary) {
+    state = applyPrimaryTaskControl(request);
+  } else {
+    state = 'task_not_found';
+  }
+  relayTaskControl = { ...request, state };
+  console.log(`Task control: ${request.action} ${request.task_id}: ${state}.`);
+  return true;
+}
+
 function checkRelayPermit() {
   let permit;
   try { permit = JSON.parse(fs.readFileSync(RELAY_PERMIT_FILE, 'utf8')); } catch (_) { return false; }
@@ -3056,8 +3202,9 @@ function checkRelayControl() {
   const directive = request && RELAY_CONTROL_HOLDING.has(request.directive) ? request.directive : null;
   let changed = checkRelayPermit();
   if (checkRelayIntake()) changed = true;
+  if (checkRelayTaskControl()) changed = true;
   // A pause outlives nothing: a task that ended or changed takes it along.
-  if (pausedTask && !pausedTaskIsCurrent()) { thawAgent(); changed = true; }
+  if (heldPause() && !pausedTaskIsCurrent()) { thawAgent(); changed = true; }
   const drained = directive !== null;
   if (drained !== relayDrained) {
     relayDrained = drained;
@@ -3076,7 +3223,8 @@ function checkRelayControl() {
     if (directive !== 'pause') { pauseError = null; pauseFailedRequest = null; }
   }
   if (directive === 'pause') {
-    if (currentTask && !pausedTask && pauseFailedRequest !== request.requested_at) {
+    if (heldPause() && heldPause().scoped) heldPause().scoped = false;
+    if (currentTask && !heldPause() && pauseFailedRequest !== request.requested_at) {
       if (pauseCurrentTask()) {
         pauseFailedRequest = null;
       } else {
@@ -3084,7 +3232,7 @@ function checkRelayControl() {
       }
       changed = true;
     }
-  } else if (pausedTask && directive !== 'hand_back') {
+  } else if (heldPause() && !heldPause().scoped && directive !== 'hand_back') {
     // A hand-back thaws the agent itself; it must not report a resume first.
     resumePausedTask();
     changed = true;
@@ -3093,7 +3241,7 @@ function checkRelayControl() {
     handBackCurrentTask(request.requested_at);
     changed = true;
   }
-  if (directive !== 'hand_back' && relayHandBack) { relayHandBack = null; changed = true; }
+  if (directive !== 'hand_back' && relayHandBack && !relayHandBack.scoped) { relayHandBack = null; changed = true; }
   if (!changed) return;
   writeRelayStatus();
   if (!drained && !currentTask && !cliReadyFailed && !shuttingDown && hubs.length > 0) {
@@ -3131,6 +3279,36 @@ function relayQuotaStatus() {
   } catch (_) { /* a status write must never fail on the reading */ }
   relayQuotaStatusCache = { at: now, value };
   return value;
+}
+
+// relayTaskTable lists every task this relay holds, keyed by task id (#24846
+// H13): the primary task and each parallel fix session, with whether it runs
+// or is frozen. current_task stays in the status file for older readers.
+function statusTaskID(task) {
+  return task && typeof task.task_id === 'string' && task.task_id.length <= 256 && !/\s/.test(task.task_id) ? task.task_id : null;
+}
+
+function relayTaskTable() {
+  const rows = [];
+  const row = (task, hub, role, startedAt, held) => ({
+    task_id: statusTaskID(task),
+    role,
+    hive: hub ? canonicalHiveID(hub.sourceURL) : null,
+    repository: currentTaskRepository(task),
+    issue: Number.isSafeInteger(task.number) ? task.number : null,
+    started_at: startedAt,
+    state: held ? 'paused' : 'running',
+    paused_at: held ? held.paused_at : null,
+    hold_deadline: held ? held.hold_deadline : null,
+  });
+  if (currentTask && !currentTask.synthetic) {
+    rows.push(row(currentTask, currentTask._hub, 'primary', currentTaskStartedAt || new Date().toISOString(),
+      pausedTaskIsCurrent() ? heldPause() : null));
+  }
+  for (const entry of parallelFixes.values()) {
+    rows.push(row(entry.task, entry.hub, 'parallel_fix', new Date(entry.startedAt).toISOString(), pausedTasks.get(entry.task.task_id)));
+  }
+  return rows.filter(r => r.task_id);
 }
 
 function writeRelayStatus() {
@@ -3178,9 +3356,10 @@ function writeRelayStatus() {
         started_at: currentTaskStartedAt || now, draining,
         // hivecommons/hive#24535: set while `hivectl relay pause` holds the
         // agent frozen; hold_deadline when the hive told us its maximum hold.
-        paused_at: pausedTaskIsCurrent() ? pausedTask.paused_at : null,
-        hold_deadline: pausedTaskIsCurrent() ? pausedTask.hold_deadline : null,
+        paused_at: pausedTaskIsCurrent() ? heldPause().paused_at : null,
+        hold_deadline: pausedTaskIsCurrent() ? heldPause().hold_deadline : null,
       } : null,
+      tasks: relayTaskTable(),
       idle_reason: relayIdleReason(),
       quota_hold_reason: relayQuotaHeld() ? relayQuotaHoldReason() : null,
       login_hold: loginHoldActive() ? {
@@ -3190,7 +3369,8 @@ function writeRelayStatus() {
       drain: relayDrained,
       control: relayControlDirective,
       pause_error: pauseError,
-      hand_back: relayHandBack ? { ...relayHandBack } : null,
+      hand_back: relayHandBack ? { ...relayHandBack, scoped: undefined } : null,
+      task_control: relayTaskControl ? { ...relayTaskControl } : null,
       intake: relayIntakeId ? { id: relayIntakeId, all: relayIntakeAll, hives: [...relayIntakeHives] } : null,
       batch: batch.enabled() ? {
         max_new_tasks: BATCH_CONFIG.maxNewTasks,
@@ -8944,6 +9124,11 @@ const HEADLESS_BACKENDS = {
   // litellm is the claude binary pointed at a LiteLLM proxy, so the same
   // print-mode invocation applies.
   litellm: { flag: '-p' },
+  // fakeclaude is the fake-hub fixture's stand-in CLI (bin/fakehub/fake-claude,
+  // #24541): claude-shaped `-p <prompt>` one-shot, no credential, no quota.
+  // Selected with the backend setting like any real CLI so a client test
+  // drives THIS relay and a real container, only swapping the AI for a script.
+  fakeclaude: { flag: '-p' },
   // copilot -p "<prompt>" — non-interactive programmatic mode.
   copilot: { flag: '-p' },
   // codex exec "<prompt>" — Codex's non-interactive execution sub-command.
@@ -9553,8 +9738,10 @@ function spawnParallelFix(msg, hub) {
   const finish = (ok, reason, failOpts) => {
     if (settled) return;
     settled = true;
-    if (timeout) clearTimeout(timeout);
+    if (timeout) timeout.clear();
     parallelFixes.delete(msg.task_id);
+    pausedTasks.delete(msg.task_id);
+    if (entry.released) return;
     const outTail = output.text().split('\n').slice(-TMUX_TAIL_LINES);
     if (ok) {
       sendTo(hub, { type: 'task_complete', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, result: 'completed', summary: `fix-pr ${fixPRLabel(msg)}: parallel fix session exited 0`, tmux_output: outTail });
@@ -9571,11 +9758,12 @@ function spawnParallelFix(msg, hub) {
     console.log(`fix-pr ${fixPRLabel(msg)}: parallel fix session ${ok ? 'completed' : 'failed: ' + reason}`);
     if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
   };
-  timeout = setTimeout(() => {
+  // pausable, so a per-task pause leaves the frozen session's budget alone (#24846 H13).
+  timeout = pausableTimer(() => {
     if (entry.child && !entry.child.killed) entry.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
     finish(false, `fix session exceeded ${formatDuration(FIX_PR_CHILD_TIMEOUT_MS)}`, { kind: 'environment', failureReason: 'idle_timeout' });
   }, FIX_PR_CHILD_TIMEOUT_MS);
-  if (timeout.unref) timeout.unref();
+  entry.timer = timeout;
   let child;
   try {
     child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: fs.existsSync(dir) ? dir : TASK_WORKSPACE_DIR, env: headlessChildEnv(msg) });
@@ -17700,7 +17888,11 @@ if (CHECK_ADMISSION) {
     hubIntakeStopped,
     RELAY_INTAKE_FILE,
     getRelayStartedAt: () => relayStartedAt,
-    getPausedTask: () => pausedTask,
+    getPausedTask: () => heldPause(),
+    parallelFixes,
+    RELAY_TASK_CONTROL_FILE,
+    RELAY_TASK_CONTROL_SCHEMA,
+    relayTaskTable,
     getRelayHandBack: () => relayHandBack,
     setAgentProcessSeams: (root, signal) => { agentRootPid = root; signalAgentProcess = signal; },
     setContributorQuotaStayPaused: (v) => { contributorQuotaStayPaused = !!v; },

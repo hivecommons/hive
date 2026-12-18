@@ -1171,7 +1171,10 @@ func (b *boot) wireBootClosures() {
 			auditJournal = boundary.Executor.Journal
 		}
 		return &dashboard.Dependencies{
-			Config:            b.cfg,
+			Config: b.cfg,
+			// The delegated-decision PR context asks the same grace-aware
+			// owner question as the stage-label policy (hivecommons/hive#25018).
+			OwnerLogin:        dashboardOwnerLogin(b.cfg),
 			WorkflowStore:     wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
 			SkinLibrary:       skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
 			WorkflowRepoFiles: workflowRepoFiles(func() *github.Client { return b.ghClient }),
@@ -5987,9 +5990,15 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				GitHubAppErrorClass:      ghAppErrorClass,
 				GitHubAppHTTPStatus:      ghAppHTTPStatus,
 				PendingGitHubAppInstall:  b.dashSrv.IsPendingGitHubAppInstall(),
-				AutoUpgrade:              b.cfg.Hub.AutoUpgrade,
-				UpgradeDrainUntil:        upgradeDrainUntilForHeartbeat(selfUpgradeDrainNow()),
-				UpgradeDrain:             selfUpgradeDrain.Report(selfUpgradeDrainNow()),
+				SelfServiceUpgrade: func() *spoke.SelfServiceUpgradeReport {
+					if !hub.IsSelfServiceHiveID(b.cfg.HiveID) {
+						return nil
+					}
+					return dashboard.SelfServiceUpgradeHeartbeat(b.cfg)
+				}(),
+				AutoUpgrade:       b.cfg.Hub.AutoUpgrade,
+				UpgradeDrainUntil: upgradeDrainUntilForHeartbeat(selfUpgradeDrainNow()),
+				UpgradeDrain:      selfUpgradeDrain.Report(selfUpgradeDrainNow()),
 				ClusterHealth: spoke.TimedSection("cluster_health", func() *spoke.HeartbeatClusterHealthReport {
 					if !shouldCollectHeartbeatClusterHealth(b.cfg.Hub.ClusterID) {
 						return nil
@@ -6799,8 +6808,16 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// dashboard chat has its own running authorization map. Update both so
 				// grants and revocations take effect without a restart.
 				if !sameStringSlice(b.cfg.Dashboard.AuthorizedUsers, users) {
+					added, removed := authorizedUsersDelta(b.cfg.Dashboard.AuthorizedUsers, users)
 					b.logger.Info("authorized users updated from hub heartbeat",
-						"was", len(b.cfg.Dashboard.AuthorizedUsers), "now", len(users))
+						"was", len(b.cfg.Dashboard.AuthorizedUsers), "now", len(users),
+						"added", added, "removed", removed)
+					// Remember who left BEFORE the list is replaced, so the owner
+					// check's grace window keeps protecting their PRs across a list
+					// that came back short (hivecommons/hive#25018).
+					hiveOwnerGrace.noteChange(
+						authorizedUserLogins(b.cfg.Dashboard.AuthorizedUsers),
+						authorizedUserLogins(users), time.Now())
 					b.cfg.Dashboard.AuthorizedUsers = users
 				}
 				if b.dashChat != nil {
@@ -8662,6 +8679,8 @@ func dispatchSubcommand(args []string, stdout, stderr io.Writer) (bool, int) {
 		return true, 0
 	case "validate", "--config-check":
 		return true, runConfigCheck(args[1:], stdout, stderr)
+	case "doctor":
+		return true, runDoctor(args[1:], stdout, stderr)
 	case "agy-turn":
 		// Run from inside a headless agy agent's pane, one per kick; see
 		// pkg/agent/agy_turn.go.

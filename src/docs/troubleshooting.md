@@ -137,6 +137,10 @@ kubectl exec deploy/hive -- hive validate       # Kubernetes
 podman exec hive hive validate                  # Podman
 ```
 
+### Report configuration risks: `hive doctor`
+
+`hive doctor [-config path] [-json]` loads the config the way `hive validate` does and reports findings without gating on them (exit 1 only when the config does not load). The `review_fixer` check reports whether `review.fixer_agent` names an enabled, unpaused, push-capable agent, whether each `review.fixer_fallback_agents` entry is usable, which push-capable agents exist, why any configured fixer would be refused, and the YAML to fix it. Severity is `warn` when a red PR could go unrepaired (the same condition as the startup `review fixer config` warning), `info` when only fallbacks resolve, and `ok` otherwise. It uses the same classifier as the no-push-capable-fixer escalation comment ([hivecommons/hive#24923](https://github.com/hivecommons/hive/issues/24923)).
+
 ## GitHub credentials are missing or invalid
 
 When no token or App credentials are usable, Hive starts the dashboard but disables write-capable GitHub work. The code logs these exact messages from `src/cmd/hive/main_github_app.go` depending on the state:

@@ -505,6 +505,24 @@ contribute-check-backend backend="claude":
           exit 1
         fi
         ;;
+      fakeclaude)
+        # The fake-hub fixture CLI (#24541): not a real vendor CLI and never
+        # installed system-wide. A checkout has it at bin/fakehub/fake-claude;
+        # the hive-fakehub image ships it at /usr/local/bin. The probe accepts
+        # either so `just contribute-check fakeclaude` works from both.
+        if command -v fake-claude &>/dev/null; then
+          echo "fake-claude fixture CLI detected ($(command -v fake-claude))."
+          echo "  No credential needed: it is the fake AI tool of the fake-hub fixture."
+          echo "  Point the relay at a fake hub (see src/docs/fakehub-fixture.md), never at a real hive."
+        elif [[ -x "{{justfile_directory()}}/bin/fakehub/fake-claude" ]]; then
+          echo "fake-claude fixture CLI found in this checkout (bin/fakehub/fake-claude)."
+          echo "  Put bin/fakehub on PATH to run the relay with AGENT_BACKEND=fakeclaude."
+          echo "  No credential needed: it is the fake AI tool of the fake-hub fixture."
+        else
+          echo "ERROR: fake-claude not found (expected bin/fakehub/fake-claude in a checkout, or /usr/local/bin/fake-claude in the hive-fakehub image)."
+          exit 1
+        fi
+        ;;
       *)
         echo "ERROR: Unknown backend '{{backend}}'. Supported: ${KNOWN_BACKENDS// /, }"
         exit 1
@@ -3364,6 +3382,29 @@ contribute-hive-instance profile backend="" mode="docker":
       chmod 600 "${INSTANCE_DIR}/gh/hosts.yml"
     else
       rm -f -- "${INSTANCE_DIR}/gh/hosts.yml"
+    fi
+    # #24866: `hivectl relay start --quota-reserve N` sets this run's reserve.
+    # The projection above is rewritten on every launch, so the override lasts
+    # for this run only and the relay's saved reserve is left as it is.
+    if [[ -n "${HIVE_RELAY_QUOTA_RESERVE_PCT:-}" ]]; then
+      _reserve="${HIVE_RELAY_QUOTA_RESERVE_PCT}"
+      if [[ ! "$_reserve" =~ ^[0-9]+$ ]] || (( 10#$_reserve > 100 )); then
+        echo "ERROR: HIVE_RELAY_QUOTA_RESERVE_PCT must be a whole percentage from 0 to 100, got '${_reserve}'." >&2
+        exit 1
+      fi
+      _env_tmp="$(mktemp "${INSTANCE_DIR}/contributor.env.XXXXXX")"
+      chmod 600 "$_env_tmp"
+      # grep exits 1 when no line is left (nothing to keep); 2 is a read error,
+      # which must not install a contributor.env holding only the reserve.
+      _grep_rc=0
+      grep -v '^HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT=' "${INSTANCE_DIR}/contributor.env" > "$_env_tmp" || _grep_rc=$?
+      if (( _grep_rc > 1 )); then
+        rm -f -- "$_env_tmp"
+        echo "ERROR: could not read ${INSTANCE_DIR}/contributor.env to apply HIVE_RELAY_QUOTA_RESERVE_PCT." >&2
+        exit 1
+      fi
+      printf 'HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT=%s\n' "$((10#$_reserve))" >> "$_env_tmp"
+      mv -- "$_env_tmp" "${INSTANCE_DIR}/contributor.env"
     fi
     # contribute-hive lets the environment override contributor.env; a relay's
     # own model and effort must not be replaced by whatever this shell exports.

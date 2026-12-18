@@ -231,7 +231,9 @@ func stageLabelPolicyFunc(cfg *config.Config) func() automerge.StageLabelPolicy 
 
 // dashboardOwnerLogin answers StageLabelPolicy.OwnerAuthor from
 // dashboard.authorized_users: an owner's PR is a person's, never adopted
-// (hivecommons/hive#15202).
+// (hivecommons/hive#15202). A login the hub's list dropped within
+// ownerGraceWindow still counts (hivecommons/hive#25018), so one short
+// heartbeat cannot hand a person's PR to the hive.
 func dashboardOwnerLogin(cfg *config.Config) func(login string) bool {
 	return func(login string) bool {
 		login = strings.TrimSpace(strings.TrimPrefix(login, "@"))
@@ -243,7 +245,7 @@ func dashboardOwnerLogin(cfg *config.Config) func(login string) bool {
 				return true
 			}
 		}
-		return false
+		return hiveOwnerGrace.recent(login, ownerGraceClock())
 	}
 }
 

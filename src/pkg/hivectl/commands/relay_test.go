@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -257,6 +258,39 @@ func TestRelayPauseAndHandBackAreIdempotentResults(t *testing.T) {
 	}
 }
 
+func TestRelayTaskVerbsPassTheTaskIDAndAction(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	withRelaySeams(t, hivectl.RelayStateIdle)
+	prev := relayInstanceTask
+	t.Cleanup(func() { relayInstanceTask = prev })
+	var got []string
+	relayInstanceTask = func(_ context.Context, _ *hivectl.ProfileStore, taskID, action string) (bool, error) {
+		got = append(got, taskID+" "+action)
+		return true, nil
+	}
+	for _, verb := range []string{"pause", "resume", "hand-back"} {
+		if err := h.run(t, "", "relay", "task", verb, "acme-opus", "t-9", "-o", "json"); err != nil {
+			t.Fatalf("relay task %s: %v", verb, err)
+		}
+		res := decodeOneResult(t, h.out.String())
+		if !res.OK || !res.Changed || res.Command != "relay task "+verb {
+			t.Fatalf("relay task %s result = %+v", verb, res)
+		}
+		h.out.Reset()
+	}
+	if want := "t-9 pause,t-9 resume,t-9 hand_back"; strings.Join(got, ",") != want {
+		t.Fatalf("calls = %v, want %s", got, want)
+	}
+
+	relayInstanceTask = func(context.Context, *hivectl.ProfileStore, string, string) (bool, error) {
+		return false, hivectl.ErrRelayTaskNotFound
+	}
+	if err := h.run(t, "", "relay", "task", "pause", "acme-opus", "nope"); err == nil || ExitCode(err) != ExitFailure {
+		t.Fatalf("an unknown task = %v (exit %d), want a failure", err, ExitCode(err))
+	}
+}
+
 func TestRelayDrainOfAStoppedRelayFails(t *testing.T) {
 	h := newHivesHarness(t)
 	h.seed(t, twoHivesWithRelay())
@@ -364,5 +398,210 @@ func TestRelayStopUnknownNameIsAUsageError(t *testing.T) {
 	}
 	if len(s.stopDirs) != 0 {
 		t.Fatalf("stopped %v for an unknown name", s.stopDirs)
+	}
+}
+
+// withRelayStart fakes the start seams and a hive checkout's Justfile, and
+// records what start was asked to launch.
+func withRelayStart(t *testing.T, started bool, err error) *hivectl.RelayStartOptions {
+	t.Helper()
+	justfile := filepath.Join(t.TempDir(), "Justfile")
+	if werr := os.WriteFile(justfile, []byte("x:\n\ncontribute-hive-instance profile:\n    true\n"), 0o600); werr != nil {
+		t.Fatal(werr)
+	}
+	t.Setenv(hivectl.RelayLauncherEnv, justfile)
+	got := &hivectl.RelayStartOptions{}
+	prevStart, prevExe, prevLook := relayInstanceStart, relayExecutable, relayLookPath
+	relayInstanceStart = func(_ context.Context, opts hivectl.RelayStartOptions) (hivectl.RelayStatusV1, bool, error) {
+		*got = opts
+		id, _ := hivectl.NormalizeHiveID(opts.Hive)
+		return hivectl.RelayStatusV1{Schema: hivectl.RelayStatusSchemaV1, Name: opts.Name, Hive: id, State: hivectl.RelayStateIdle}, started, err
+	}
+	relayExecutable = func() (string, error) { return "/usr/local/bin/hivectl", nil }
+	relayLookPath = func(string) (string, error) { return "/usr/bin/just", nil }
+	t.Cleanup(func() { relayInstanceStart, relayExecutable, relayLookPath = prevStart, prevExe, prevLook })
+	return got
+}
+
+func TestRelayStartReportsTheFirstStatus(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	got := withRelayStart(t, true, nil)
+
+	if err := h.run(t, "", "relay", "start", "acme-opus", "--quota-reserve", "25", "-o", "json"); err != nil {
+		t.Fatalf("relay start: %v", err)
+	}
+	if got.Name != "acme-opus" || got.QuotaReserve != "25" || got.Executable != "/usr/local/bin/hivectl" ||
+		got.Instance == nil || filepath.Dir(got.Instance.Path()) != filepath.Join(h.dir, "instances", "acme-opus") {
+		t.Fatalf("started %+v", got)
+	}
+	res := decodeOneResult(t, h.out.String())
+	if !res.OK || !res.Changed || res.Command != "relay start" || res.Target != "acme-opus" {
+		t.Fatalf("start result = %+v", res)
+	}
+	if data, _ := res.Data.(map[string]any); data["schema"] != hivectl.RelayStatusSchemaV1 || data["state"] != hivectl.RelayStateIdle {
+		t.Fatalf("start result data = %v, want the relay status", res.Data)
+	}
+}
+
+func TestRelayStartOfARunningRelayReportsNoChange(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	withRelayStart(t, false, nil)
+
+	if err := h.run(t, "", "relay", "start", "acme-opus", "-o", "json"); err != nil {
+		t.Fatalf("relay start: %v", err)
+	}
+	if res := decodeOneResult(t, h.out.String()); !res.OK || res.Changed {
+		t.Fatalf("start result = %+v, want ok and unchanged", res)
+	}
+}
+
+func TestRelayStartRejectsAnInvalidQuotaReserve(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	got := withRelayStart(t, true, nil)
+
+	err := h.run(t, "", "relay", "start", "acme-opus", "--quota-reserve", "101", "-o", "json")
+	if err == nil || ExitCode(err) != ExitUsage {
+		t.Fatalf("err = %v (exit %d), want a usage error", err, ExitCode(err))
+	}
+	if res := decodeOneResult(t, h.out.String()); res.OK || res.Error == nil || res.Error.Code != "usage" {
+		t.Fatalf("start result = %+v", res)
+	}
+	if got.Name != "" {
+		t.Fatalf("started %+v despite the invalid reserve", got)
+	}
+}
+
+func TestRelayStartFailureCarriesTheLaunchLog(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	withRelayStart(t, true, &hivectl.RelayStartError{Reason: "the relay supervisor exited", Log: "/x/relay-launch.log", Tail: "Not set up yet"})
+
+	err := h.run(t, "", "relay", "start", "acme-opus", "-o", "json")
+	if err == nil || ExitCode(err) != ExitFailure {
+		t.Fatalf("err = %v (exit %d), want a failure", err, ExitCode(err))
+	}
+	res := decodeOneResult(t, h.out.String())
+	if res.OK || res.Error == nil || !strings.Contains(res.Error.Message, "relay-launch.log") || !strings.Contains(res.Error.Message, "Not set up yet") {
+		t.Fatalf("start result = %+v", res)
+	}
+}
+
+func TestRelayStartPreflightFailures(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		relay string
+		setup func(*testing.T)
+		want  string
+	}{
+		{
+			name:  "unknown relay",
+			relay: "missing",
+			setup: func(*testing.T) {},
+			want:  `no saved hive or relay named "missing"`,
+		},
+		{
+			name:  "missing executable",
+			relay: "acme-opus",
+			setup: func(*testing.T) {
+				relayExecutable = func() (string, error) { return "", os.ErrNotExist }
+			},
+			want: "locate hivectl",
+		},
+		{
+			name:  "missing Justfile",
+			relay: "acme-opus",
+			setup: func(t *testing.T) {
+				t.Setenv(hivectl.RelayLauncherEnv, filepath.Join(t.TempDir(), "missing"))
+			},
+			want: "no relay launcher found",
+		},
+		{
+			name:  "missing just",
+			relay: "acme-opus",
+			setup: func(*testing.T) {
+				relayLookPath = func(string) (string, error) { return "", os.ErrNotExist }
+			},
+			want: "the relay launcher needs just on PATH",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHivesHarness(t)
+			h.seed(t, twoHivesWithRelay())
+			got := withRelayStart(t, false, nil)
+			tt.setup(t)
+
+			err := h.run(t, "", "relay", "start", tt.relay, "-o", "json")
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("start error = %v, want %q", err, tt.want)
+			}
+			if got.Name != "" {
+				t.Fatalf("started %+v despite preflight failure", got)
+			}
+		})
+	}
+}
+
+func TestRelaySuperviseRunsTheSavedRelaysLauncher(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+
+	bin := t.TempDir()
+	justfile := filepath.Join(t.TempDir(), "Justfile")
+	if err := os.WriteFile(justfile, []byte("\ncontribute-hive-instance profile:\n    true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(hivectl.RelayLauncherEnv, justfile)
+	t.Setenv("PATH", bin)
+	t.Setenv("HIVECTL_RELAY_SUPERVISOR_LOCK_FD", "")
+
+	instance := h.store.InstanceStore("acme-opus")
+	for _, tt := range []struct {
+		name string
+		exit string
+	}{
+		{name: "launcher succeeds", exit: "0"},
+		{name: "launcher fails", exit: "7"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			script := "#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit " + tt.exit + "\n"
+			if err := os.WriteFile(filepath.Join(bin, "just"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+
+			err := h.run(t, "", "relay", "supervise", "ACME-OPUS")
+			if tt.exit == "0" {
+				if err != nil {
+					t.Fatalf("relay supervise: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "relay acme-opus: exit status "+tt.exit) {
+				t.Fatalf("supervise error = %v, want launcher exit status %s", err, tt.exit)
+			}
+			want := strings.Join([]string{"--justfile", justfile, "--working-directory", filepath.Dir(justfile), "contribute-hive-instance", "acme-opus", ""}, "\n")
+			if got := h.out.String(); got != want {
+				t.Fatalf("launcher arguments = %q, want %q", got, want)
+			}
+			if _, err := os.Stat(instance.RelaySupervisorPath()); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("supervisor record still present or unreadable after exit: %v", err)
+			}
+		})
+	}
+}
+
+func TestRelaySuperviseRejectsInvalidTargetsAndLaunchers(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	t.Setenv(hivectl.RelayLauncherEnv, filepath.Join(t.TempDir(), "missing"))
+
+	err := h.run(t, "", "relay", "supervise", "missing")
+	if err == nil || ExitCode(err) != ExitUsage {
+		t.Fatalf("supervise unknown relay error = %v, want a usage error", err)
+	}
+
+	err = h.run(t, "", "relay", "supervise", "acme-opus")
+	if !errors.Is(err, hivectl.ErrRelayLauncherMissing) {
+		t.Fatalf("supervise error = %v, want %v", err, hivectl.ErrRelayLauncherMissing)
 	}
 }

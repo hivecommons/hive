@@ -723,6 +723,10 @@ review.bot_authors[] # TODO #14625
 review.delta_max_age # TODO #14621
 review.delta_rereview # TODO #14621
 review.delta_trivial_lines # TODO #14621
+review.external_verdicts.enabled # external reviewer grant switch (#24977); edited in hive.yaml, Settings control pending
+review.external_verdicts.grants[].login # operator-managed reviewer grant list (#24977); hive.yaml only
+review.external_verdicts.grants[].repos[] # operator-managed reviewer grant list (#24977); hive.yaml only
+review.external_verdicts.grants[].role # operator-managed reviewer grant list (#24977); hive.yaml only
 review.final_review.effort # final_review model pin (#21582); yaml-only, the Settings toggle covers enabled
 review.final_review.model # final_review model pin (#21582); yaml-only, the Settings toggle covers enabled
 review.preflight.block_severity # TODO #19069 (review preflight; Settings control pending)
