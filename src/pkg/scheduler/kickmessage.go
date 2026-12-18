@@ -702,6 +702,12 @@ func (s *Scheduler) buildAgentMessageFor(agentName, repo string, includeRepos bo
 	if strings.EqualFold(strings.TrimSpace(s.agentRole(agentName)), RoleReviewer) {
 		return s.buildReviewerLaneMessage(agentName, actionable)
 	}
+	// The hive-doctor role is routed the same way (hivecommons/hive#24939): a
+	// contributor-run doctor, or an operator-added agent carrying the role,
+	// reaches the doctor contract regardless of its name.
+	if s.routesToHiveDoctor(agentName) {
+		return s.buildHiveDoctorMessage(agentName), ""
+	}
 	switch baseName {
 	case "scanner":
 		return s.buildScannerMessage(issues, actionable, elideStuffed), ""
