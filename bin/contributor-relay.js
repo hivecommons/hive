@@ -125,6 +125,7 @@ const {
 // Cross-process quota-pool store + scoped override channel (hivecommons/hive#6953).
 const quotaPoolStore = require('./lib/quota-pool-store.js');
 const relayBudget = require('./lib/relay-budget.js');
+const relayReexec = require('./lib/contributor-relay-reexec.js');
 const { parseModelRotation, createModelRotation } = require('./lib/model-rotation.js');
 
 const rawHub = process.env.HIVE_HUB || 'wss://hive.hivecommons.dev/contribute';
@@ -11780,117 +11781,55 @@ function performUpdate(repoRoot, branch, fromSha, toSha) {
   }
 }
 
-// ── Re-exec takeover contract ─────────────────────────────────────────────
+// Re-exec the relay on the new build, replacing it in place as far as the
+// launcher can tell (#25042). The launcher `wait`s on this pid in the
+// foreground and signals it; Node has no execve binding, so the first re-exec
+// turns this pid into a forwarding parent (bin/lib/contributor-relay-reexec.js)
+// that spawns the new build, forwards signals to it and exits with its status.
+// A relay already running under that parent does not spawn a grandchild: it
+// tears down and exits with RELAY_REEXEC_EXIT_CODE, and the parent starts the
+// next build, so there is never more than one forwarding parent per launcher.
 //
-// A re-exec must REPLACE this process in place, from the launcher's point of
-// view. The launcher (`just contribute-hive <backend> local`, or any wrapper
-// that exec'd it) started THIS pid in the foreground and `wait`s on it: the
-// terminal tab owns exactly this process, and Ctrl-C or `just contribute-stop`
-// signal exactly this pid. A handoff that spawns a successor and then exits
-// leaves that successor parentless (PPID 1) and returns the launcher's `wait`,
-// so the tab drops to a dead prompt while the relay keeps running detached -
-// the defect this contract exists to prevent.
-//
-// Node has no execve binding, so a same-pid exec is impossible from
-// JavaScript. "Replace in place" is therefore implemented by reexecRelay() as
-// a forwarding parent: this process stops doing relay work, spawns the new
-// build as its child, forwards the launcher's signals to it, and exits with
-// its status. The launcher's `wait` keeps referring to a live child - THIS
-// pid - for as long as the relay runs, so the tab keeps its relay and stop
-// still reaches it.
-const REEXEC_REASON_AUTO_UPDATE = 'auto-update';
-const REEXEC_MODE_REPLACE_IN_PLACE = 'replace-in-place';
-const REEXEC_MODE_SPAWN_DETACHED = 'spawn-detached';
-
-// planReexec decides how a re-exec of the given reason takes over from the
-// running relay. The auto-update path is launcher-owned - the update happens
-// to a relay an operator started in a tab - so it must replace the process in
-// place. 'spawn-detached' (an orphaned successor) is the explicit non-default,
-// kept so the mapping is legible and pinnable by tests; no current reason
-// selects it, and a future one that wants it must say so here, in the open.
-function planReexec(reason) {
-  return {
-    reason,
-    mode: reason === REEXEC_REASON_AUTO_UPDATE ? REEXEC_MODE_REPLACE_IN_PLACE : REEXEC_MODE_SPAWN_DETACHED,
-  };
-}
-
-// Re-exec the current process with the same arguments, replacing it in place
-// (see the takeover contract above). Sets a marker env var so the new process
-// knows it was re-execed. Returns true when the handoff happened: this
-// process is then only the forwarding parent for the new build, and callers
-// must not continue relay work. Returns false when the new build could not be
-// started, leaving the current build running exactly as it was.
+// Returns true when the handoff happened (callers must not continue relay
+// work), false when the new build could not be started, leaving the current
+// build running exactly as it was.
 let reexecForwarding = false;
+function stopRelayForReexec() {
+  // All synchronous, so a signal arriving mid-handoff is delivered only after
+  // the new handlers are in place.
+  // Stop accepting work: nothing new may start against a process that is
+  // about to stop being the relay.
+  shuttingDown = true;
+  // The new build opens (and truncates) the same watch log; stop writing it.
+  if (relayLogMirror) { relayLogMirror.stop(); relayLogMirror = null; }
+  // Drop the hub connections; the new build reconnects on its own.
+  hubs.forEach(hub => stopHub(hub, 'auto-update re-exec'));
+  // Release everything the new build re-claims at startup - the instance pid
+  // record above all, or its claim would refuse against this process.
+  cleanup();
+}
 function reexecRelay() {
-  const plan = planReexec(REEXEC_REASON_AUTO_UPDATE);
-  if (plan.mode !== REEXEC_MODE_REPLACE_IN_PLACE) {
-    // Unreachable today - auto-update is the only re-exec reason - but a
-    // future reason must not be able to silently reintroduce the detached
-    // relay, so the takeover mode is refused rather than assumed.
-    console.error(`Auto-update: refusing to re-exec as ${plan.mode}; continuing on current build`);
-    return false;
-  }
   autoUpdateReexecing = true;
   reexecForwarding = true;
+  if (relayReexec.hasForwardingParent()) {
+    console.log(`Auto-update: relay (pid ${process.pid}) exiting so its forwarding parent (pid ${process.ppid}) starts the new build`);
+    stopRelayForReexec();
+    exitProcess(relayReexec.RELAY_REEXEC_EXIT_CODE);
+    return true;
+  }
   // process.argv.slice(1) is [script, ...args]: the child's argv must match
   // the parent's exactly, or a positional such as --check-admission shifts.
   const args = process.argv.slice(1);
-  const env = { ...process.env, HIVE_RELAY_AUTO_UPDATE_REEXEC: '1' };
   console.log(`Auto-update: re-execing relay in place (pid ${process.pid} becomes the forwarding parent for the new build) with args: ${args.join(' ')}`);
-  let child;
   try {
-    child = spawn(process.execPath, args, {
-      stdio: 'inherit',
-      env,
-      cwd: process.cwd(),
-    });
+    relayReexec.becomeForwardingParent({ args, exit: exitProcess });
   } catch (e) {
     console.error(`Auto-update: re-exec spawn failed: ${e.message}`);
     autoUpdateReexecing = false;
     reexecForwarding = false;
     return false;
   }
-  // In-place handoff. Everything below is synchronous, so a signal that
-  // arrives mid-handoff is delivered only after the new handlers are in
-  // place; there is no window where the old shutdown handler could exit this
-  // process and orphan the child.
-  // 1. Stop accepting work: nothing new may start against a process that is
-  //    about to stop being the relay.
-  shuttingDown = true;
-  // 2. Stop mirroring output to the watch log: the new build opens (and
-  //    truncates) the same file, and this parent must not keep writing its
-  //    own fd into the truncated file.
-  if (relayLogMirror) { relayLogMirror.stop(); relayLogMirror = null; }
-  // 3. Drop the hub connections; the new build reconnects on its own.
-  hubs.forEach(hub => stopHub(hub, 'auto-update re-exec'));
-  // 4. Release everything the new build re-claims at startup - the instance
-  //    pid record above all: its claim would otherwise see this still-live
-  //    process holding the record and refuse to start.
-  cleanup();
-  // 5. Forward the launcher's signals to the new build and exit with its
-  //    status, so the launcher's `wait` tracks the relay for its whole life.
-  //    The old shutdown handlers are replaced: their cleanup-and-exit would
-  //    kill the forwarding parent (and detach the child) on the first Ctrl-C.
-  process.removeAllListeners('SIGTERM');
-  process.removeAllListeners('SIGINT');
-  const forwardSignal = (signal) => { try { child.kill(signal); } catch (_) {} };
-  process.on('SIGTERM', () => forwardSignal('SIGTERM'));
-  process.on('SIGINT', () => forwardSignal('SIGINT'));
-  child.on('error', (err) => {
-    console.error(`Auto-update: re-exec child failed: ${err.message}`);
-    exitProcess(1);
-  });
-  child.on('exit', (code, signal) => {
-    if (signal) {
-      // Die by the same signal, so the launcher sees a signal death rather
-      // than a clean exit it would misread as the relay stopping on purpose.
-      process.removeAllListeners('SIGTERM');
-      process.removeAllListeners('SIGINT');
-      process.kill(process.pid, signal);
-    }
-    exitProcess(code ?? 0);
-  });
+  stopRelayForReexec();
   return true;
 }
 
@@ -18519,12 +18458,7 @@ if (CHECK_ADMISSION) {
     checkAndApplyUpdate,
     armAutoUpdatePeriodicCheck,
     disarmAutoUpdatePeriodicCheck,
-    // Re-exec takeover contract: the decision is unit-testable without
-    // spawning anything (the handoff itself cannot be, in-process).
-    planReexec,
-    REEXEC_REASON_AUTO_UPDATE,
-    REEXEC_MODE_REPLACE_IN_PLACE,
-    REEXEC_MODE_SPAWN_DETACHED,
+    reexecRelay,
     __setAutoUpdateLastAppliedSha: (sha) => { autoUpdateLastAppliedSha = sha; },
     __getAutoUpdateLastAppliedSha: () => autoUpdateLastAppliedSha,
     __setAutoUpdateReexecing: (v) => { autoUpdateReexecing = v; },

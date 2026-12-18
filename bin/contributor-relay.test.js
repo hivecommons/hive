@@ -20452,24 +20452,36 @@ test('auto-update: same-sha loop guard stops a second re-exec', () => {
   teardown(relay);
 });
 
-// Test: the re-exec decision replaces the process in place. The launcher
-// (`just contribute-hive <backend> local`, or a wrapper that exec'd it) owns
-// THIS pid: it `wait`s on it in the foreground, so the terminal tab keeps its
-// relay only if the update hands over to a successor that this process
-// forwards for. A detached successor (the old spawn-then-exit handoff) turns
-// up under PPID 1 and the tab drops to a dead prompt while the relay keeps
-// running - exactly what the takeover contract forbids for a launcher-owned
-// re-exec. The handoff itself spawns a real node process, so the test pins the
-// decision the handoff is built on.
-test('auto-update: the re-exec takeover decision replaces the process in place', () => {
+// Test: a relay already running under a forwarding parent does not stack a
+// second one on its next update (#25042): it tears down and exits with the
+// respawn code, and spawns nothing. The forwarding parent's side of that
+// protocol is covered with real processes in bin/lib/contributor-relay-reexec.test.js.
+test('auto-update: a re-exec under a forwarding parent hands back instead of stacking another', () => {
   const relay = loadRelay({ backend: 'claude' });
-  const plan = relay.planReexec(relay.REEXEC_REASON_AUTO_UPDATE);
-  assert.strictEqual(plan.mode, relay.REEXEC_MODE_REPLACE_IN_PLACE,
-    'the auto-update re-exec must replace the process in place, not spawn a detached successor');
-  assert.strictEqual(plan.reason, relay.REEXEC_REASON_AUTO_UPDATE);
-  assert.notStrictEqual(relay.REEXEC_MODE_REPLACE_IN_PLACE, relay.REEXEC_MODE_SPAWN_DETACHED,
-    'replace-in-place and spawn-detached must stay distinct modes');
-  teardown(relay);
+  const { RELAY_REEXEC_EXIT_CODE, RELAY_REEXEC_PARENT_ENV } = require('./lib/contributor-relay-reexec.js');
+  const exits = [];
+  relay.__setExitProcess(code => { exits.push(code); });
+  const prev = process.env[RELAY_REEXEC_PARENT_ENV];
+  const log = console.log;
+  const childProcess = require('node:child_process');
+  const realSpawn = childProcess.spawn;
+  const spawned = [];
+  childProcess.spawn = (...a) => { spawned.push(a); throw new Error('unexpected spawn'); };
+  process.env[RELAY_REEXEC_PARENT_ENV] = String(process.ppid);
+  console.log = () => {};
+  try {
+    assert.strictEqual(relay.reexecRelay(), true);
+    assert.deepStrictEqual(exits, [RELAY_REEXEC_EXIT_CODE]);
+    assert.deepStrictEqual(spawned, [], 'the relay must not spawn its own successor');
+    exits.length = 0;
+    assert.strictEqual(relay.checkAndApplyUpdate({ isPeriodic: true }), false, 'a handed-off relay must not update again');
+    assert.deepStrictEqual(exits, []);
+  } finally {
+    console.log = log;
+    childProcess.spawn = realSpawn;
+    if (prev === undefined) delete process.env[RELAY_REEXEC_PARENT_ENV]; else process.env[RELAY_REEXEC_PARENT_ENV] = prev;
+    teardown(relay);
+  }
 });
 
 (async () => {
