@@ -1,0 +1,1 @@
+- Claude Code agents can repair a missing Caveman registration at local scope again: the installer restores its per-agent temp directory after switching users instead of aborting before it registers the plugin ([#25021](https://github.com/hivecommons/hive/issues/25021)).
