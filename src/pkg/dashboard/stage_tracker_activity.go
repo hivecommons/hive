@@ -672,11 +672,18 @@ func stageTrackerCountPerspectives(out *StageTrackerActivity, pr github.PullRequ
 			out.PerspectivesDone++
 		}
 	}
-	// A swarm that is requested or queued has not started this round: no
-	// perspective of it is done, whatever an earlier round left behind.
-	// "Review 5/5 · swarm requested" contradicts itself (hivecommons/hive#16540).
+	// A head that is queued has not started this round, but what an earlier
+	// round recorded for THIS head is not zero: a wait record on a head whose
+	// perspectives were partly delivered (a scoped delta carry, or reports
+	// that landed before the wait) rendered "0/5 · queued", which claimed
+	// nothing had been done when most of the set had. Show what was recorded.
+	// The one count that must not stand while a reviewer is queued is the
+	// whole set: "Review 5/5 · swarm requested" contradicts itself
+	// (hivecommons/hive#16540), so that case keeps the deliberate reset.
 	if out.State == "unassigned" {
-		out.PerspectivesDone = 0
+		if out.PerspectivesDone >= out.PerspectivesTotal {
+			out.PerspectivesDone = 0
+		}
 		if out.PerspectivesTotal == 0 {
 			out.PerspectivesTotal = len(expected)
 		}
@@ -704,9 +711,11 @@ func stageTrackerReviewPendingState(out *StageTrackerActivity, stage int, stageS
 	if !reviewerLane && !bundleSeen {
 		return
 	}
-	if !bundleSeen {
-		out.PerspectivesDone = 0
-	}
+	// No zeroing here: stageTrackerCountPerspectives counts done only for
+	// this head's verified bundle or aggregate, so a head with no evidence
+	// is already 0. Forcing it to 0 with no bundle erased perspectives an
+	// aggregate had recorded (a scoped delta carry publishes no bundle) and
+	// rendered "0/5" for a head whose set was partly answered.
 	total := out.PerspectivesTotal
 	done := out.PerspectivesDone
 	if total > 0 && done >= total && bundleSeen {
@@ -809,10 +818,23 @@ func trackerLatestBundleVerdicts(bundle *evidence.Bundle) []evidence.Verdict {
 	return out
 }
 
+// trackerBundleApproves reports whether the verified bundle establishes the
+// aggregate's approve. A perspective the aggregate records as carried from the
+// previous head by a scoped delta carry (Delta.CarriedPerspectives) needs no
+// verdict for THIS head: the delta provably touched nothing it judges, and the
+// carried record is what stands in for a report. Without this the row read
+// "aggregate approves · evidence not verified" for a head the hive had
+// deliberately settled that way.
 func trackerBundleApproves(bundle *evidence.Bundle, agg *review.Aggregate) bool {
 	latest := trackerLatestBundleVerdicts(bundle)
-	if len(latest) == 0 || len(agg.Perspectives) == 0 {
+	if len(agg.Perspectives) == 0 {
 		return false
+	}
+	carried := map[string]bool{}
+	if agg.Delta != nil {
+		for _, p := range agg.Delta.CarriedPerspectives {
+			carried[string(p)] = true
+		}
 	}
 	perspectives := map[string]bool{}
 	for _, verdict := range latest {
@@ -822,11 +844,17 @@ func trackerBundleApproves(bundle *evidence.Bundle, agg *review.Aggregate) bool 
 		perspectives[verdict.Perspective] = true
 	}
 	for perspective, verdict := range agg.Perspectives {
-		if verdict != review.Verdict("approve") || !perspectives[string(perspective)] {
+		if verdict != review.Verdict("approve") {
+			return false
+		}
+		if carried[string(perspective)] {
+			continue
+		}
+		if !perspectives[string(perspective)] {
 			return false
 		}
 	}
-	return true
+	return len(perspectives) > 0 || len(carried) > 0
 }
 
 // The normal worker map has one seat per PR. Tracks instead inspect each agent,

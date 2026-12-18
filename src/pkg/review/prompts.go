@@ -117,6 +117,16 @@ type PullRequest struct {
 	// PR has a prior verdict at another head. nil means not fetched: the
 	// reviewer still gets the delta instruction, but no trivial skip.
 	DeltaDiff *DeltaDiff
+	// Held is true when the PR came from the enumeration's hold class
+	// (actionable.PRs.Held): the hive is holding it for a reason, so its head
+	// is never settled for merge by a label alone (SettledForMerge).
+	Held bool
+	// ReviewerPassedHead is the escalation ledger's ReviewerPassedSHA for this
+	// PR: the head the reviewer lane left its pass on, or "" when the lane has
+	// never passed on it. SettledForMerge reads the `reviewer-passed` label as
+	// an approval only when this equals HeadSHA, because the label alone is
+	// not bound to a commit.
+	ReviewerPassedHead string
 	// MergeReady is true when the verdict is the only thing between this PR
 	// and a merge: CI green, mergeable, not a draft. CIPending is true while
 	// CI has not settled on HeadSHA. The planner spends reviewer slots on
