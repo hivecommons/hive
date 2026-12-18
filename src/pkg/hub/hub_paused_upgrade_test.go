@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -78,6 +79,7 @@ func TestRolloutHubToSHASingleWatcher(t *testing.T) {
 	t.Cleanup(func() { hubImageExists = old })
 
 	s := bulkTestHub(t)
+	watchers := stubHubRolloutWatch(t, s)
 	if err := s.rolloutHubToSHA("abc1234"); err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +92,55 @@ func TestRolloutHubToSHASingleWatcher(t *testing.T) {
 	if !running {
 		t.Fatal("first trigger should have started a watcher")
 	}
-	// The watcher's first probe happens after hubRolloutPollInterval (15s), so
-	// no rollout-status call can have happened yet; the flag is the guard.
+	// Wait for the goroutine to enter the watcher, then make sure the second
+	// trigger did not start another one.
+	deadline := time.Now().Add(5 * time.Second)
+	for watchers() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if n := watchers(); n != 1 {
+		t.Fatalf("watchers started = %d, want 1", n)
+	}
+}
+
+// stubHubRolloutWatch replaces the rollout watcher for one test so it cannot
+// outlive the test (#25121). Each started watcher blocks until the test ends;
+// cleanup then releases it and waits for hubWatcherRunning to drop, so no
+// goroutine from this test touches package state after it returns. The
+// returned func reports how many watchers were started.
+func stubHubRolloutWatch(t *testing.T, s *HubServer) func() int {
+	t.Helper()
+	release := make(chan struct{})
+	var mu sync.Mutex
+	started := 0
+	old := hubRolloutWatch
+	hubRolloutWatch = func(*HubServer, string, string) {
+		mu.Lock()
+		started++
+		mu.Unlock()
+		<-release
+	}
+	t.Cleanup(func() {
+		close(release)
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			s.hubUpgradeMu.Lock()
+			running := s.hubWatcherRunning
+			s.hubUpgradeMu.Unlock()
+			if !running {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Error("rollout watcher still running after the test ended")
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		hubRolloutWatch = old
+	})
+	return func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return started
+	}
 }
