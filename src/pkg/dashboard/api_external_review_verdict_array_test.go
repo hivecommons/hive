@@ -164,6 +164,73 @@ func TestExternalReviewVerdictAcceptsArrayAndPostsOneReview(t *testing.T) {
 	}
 }
 
+// The normal fan-out case on a hive whose single-perspective turns have
+// already run: the array carries one perspective already recorded and one new
+// one. The route records and posts the new one, skips the recorded one, and
+// names both sets in the response.
+func TestExternalReviewVerdictMixedArrayReportsRecordedAndSkipped(t *testing.T) {
+	posted := 0
+	srv := newExternalVerdictRouteServer(t, &posted)
+	seed := externalVerdictRouteBody(t, "o/r", 54, externalVerdictRouteReport("o/r", 54, "correctness"))
+	if w := postExternalVerdictAsReviewer(srv, seed); w.Code != http.StatusOK {
+		t.Fatalf("seed status = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
+	}
+
+	body := externalVerdictRouteBody(t, "o/r", 54, []any{
+		externalVerdictRouteReport("o/r", 54, "correctness"),
+		externalVerdictRouteReport("o/r", 54, "security"),
+	})
+	w := postExternalVerdictAsReviewer(srv, body)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("mixed array status = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
+	}
+	resp := decodeExternalVerdictResponse(t, w)
+	if resp["ok"] != true || resp["recorded"] != true || resp["comment_posted"] != true {
+		t.Fatalf("mixed array response = %v, want ok, recorded and a comment", resp)
+	}
+	perspectives, ok := resp["perspectives"].([]any)
+	if !ok || len(perspectives) != 1 || perspectives[0] != "security" {
+		t.Fatalf("perspectives = %v, want [security]", resp["perspectives"])
+	}
+	skipped, ok := resp["skipped"].([]any)
+	if !ok || len(skipped) != 1 || skipped[0] != "correctness" {
+		t.Fatalf("skipped = %v, want [correctness]", resp["skipped"])
+	}
+	if posted != 2 {
+		t.Fatalf("posted %d reviews, want 2 (the seed and the new perspective only)", posted)
+	}
+}
+
+// An array whose perspectives are all recorded is still a duplicate refusal:
+// nothing is posted and nothing is recorded.
+func TestExternalReviewVerdictAllRecordedArrayRefused(t *testing.T) {
+	posted := 0
+	srv := newExternalVerdictRouteServer(t, &posted)
+	for _, perspective := range []string{"correctness", "security"} {
+		seed := externalVerdictRouteBody(t, "o/r", 55, externalVerdictRouteReport("o/r", 55, perspective))
+		if w := postExternalVerdictAsReviewer(srv, seed); w.Code != http.StatusOK {
+			t.Fatalf("seed %s status = %d, want %d; body=%s", perspective, w.Code, http.StatusOK, w.Body.String())
+		}
+	}
+	body := externalVerdictRouteBody(t, "o/r", 55, []any{
+		externalVerdictRouteReport("o/r", 55, "correctness"),
+		externalVerdictRouteReport("o/r", 55, "security"),
+	})
+	w := postExternalVerdictAsReviewer(srv, body)
+
+	if w.Code != http.StatusConflict {
+		t.Fatalf("all-recorded array status = %d, want %d; body=%s", w.Code, http.StatusConflict, w.Body.String())
+	}
+	resp := decodeExternalVerdictResponse(t, w)
+	if resp["status"] != "duplicate" || resp["recorded"] != false || resp["comment_posted"] != false {
+		t.Fatalf("all-recorded array response = %v, want duplicate with nothing posted", resp)
+	}
+	if posted != 2 {
+		t.Fatalf("posted %d reviews, want the two seeding submissions only", posted)
+	}
+}
+
 // Mixed validity refuses the array: nothing is posted and nothing recorded.
 func TestExternalReviewVerdictArrayRefusesMixedValidity(t *testing.T) {
 	posted := 0

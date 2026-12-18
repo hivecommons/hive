@@ -113,7 +113,17 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	}
 	opts.SelfSatisfyPolicy = func() automerge.SelfSatisfyPolicy {
 		enabled, soak, maxPerPass := cfg.MergeGateSelfSatisfy()
-		return automerge.SelfSatisfyPolicy{Enabled: enabled, Soak: soak, MaxPerPass: maxPerPass, Stage050: cfg.MergeGateSelfSatisfyStage050()}
+		return automerge.SelfSatisfyPolicy{
+			Enabled:    enabled,
+			Soak:       soak,
+			MaxPerPass: maxPerPass,
+			Stage050:   cfg.MergeGateSelfSatisfyStage050(),
+			// The recorded review aggregate is the pass's approval evidence,
+			// so an approving aggregate the swarm wrote (resident or
+			// external) yields Prow's lgtm/approved without needing the
+			// stage/050 opt-in or a person's hand.
+			Verdict: selfSatisfyVerdictFunc(),
+		}
 	}
 	// auto_merge.ci_awareness: every lane's merge step waits for every
 	// workflow run on the head, read on every call so a reload applies.
@@ -231,6 +241,25 @@ func selfSatisfyAuditFunc(server func() *dashboard.Server) func(automerge.SelfSa
 			e.Repo, e.Number, e.HeadSHA, e.Author, strings.Join(e.Labels, ","), e.Soak)
 		if e.Stage != "" {
 			detail += ", stage=" + e.Stage
+		}
+		// The evidence names which verdict caused the label write: the
+		// aggregate's verdict and head and the perspectives that approved,
+		// or the stage label the pass fell back to.
+		detail += ", evidence=" + e.Evidence
+		if e.Verdict != "" {
+			detail += ", verdict=" + e.Verdict
+		}
+		if e.VerdictHead != "" {
+			detail += ", verdict_head=" + e.VerdictHead
+		}
+		if !e.VerdictRecordedAt.IsZero() {
+			// Two aggregates can exist for one head (a body edit
+			// re-dispatches a review without a push); the recording time
+			// tells which one authorised the write.
+			detail += ", verdict_recorded_at=" + e.VerdictRecordedAt.UTC().Format(time.RFC3339)
+		}
+		if len(e.Perspectives) > 0 {
+			detail += ", perspectives=" + strings.Join(e.Perspectives, ",")
 		}
 		srv.AuditLogRecord("system", "merge-gate-self-satisfied", detail, "", e.Repo, e.Number)
 	}
