@@ -347,15 +347,23 @@ func listAllSaaSUsers() []SaaSUser {
 // the user was deleted between the directory read and the file read — that is
 // a removal, not an unreadable record.
 func listAllSaaSUsersComplete() (users []SaaSUser, complete bool) {
+	users, unreadable := listAllSaaSUsersScan()
+	return users, len(unreadable) == 0
+}
+
+// listAllSaaSUsersScan is the scan behind listAllSaaSUsersComplete. It also
+// names every record file that could not be read, so a bounded hold can alert
+// on them (hivecommons/hive#25035). A directory that cannot be read at all is
+// reported as the store directory itself.
+func listAllSaaSUsersScan() (users []SaaSUser, unreadable []string) {
 	// Best-effort: a failed mkdir surfaces via the ReadDir error below.
 	_ = os.MkdirAll(saasUsersDir, 0o755)
 	entries, err := os.ReadDir(saasUsersDir)
 	if err != nil {
 		slog.Warn("saas user store unreadable; access lists held", "dir", saasUsersDir, "error", err)
-		return nil, false
+		return nil, []string{saasUsersDir}
 	}
 	users = make([]SaaSUser, 0, len(entries))
-	complete = true
 	for _, e := range entries {
 		if !strings.HasSuffix(e.Name(), ".json") {
 			continue
@@ -383,14 +391,14 @@ func listAllSaaSUsersComplete() (users []SaaSUser, complete bool) {
 				// read: a removal, not an unreadable record.
 				continue
 			}
-			slog.Warn("saas user record unreadable; access lists held until it is repaired",
+			slog.Warn("saas user record unreadable; access lists held until it is repaired or the hold limit passes",
 				"record", key, "file", e.Name(), "error", err)
-			complete = false
+			unreadable = append(unreadable, e.Name())
 			continue
 		}
 		users = append(users, *u)
 	}
-	return users, complete
+	return users, unreadable
 }
 
 func (s *HubServer) requireAdmin(next http.HandlerFunc) http.HandlerFunc {

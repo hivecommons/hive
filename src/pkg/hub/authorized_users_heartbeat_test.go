@@ -275,3 +275,63 @@ func TestListAllSaaSUsersComplete_PermissionDeniedLegacyRecordIsIncomplete(t *te
 		t.Errorf("readSaaSUserFile(carol) error = %v, want the legacy file's permission error", err)
 	}
 }
+
+func resetUserStoreHold(t *testing.T) {
+	t.Helper()
+	userStoreHold = &userStoreHoldState{incomplete: map[string]int{}}
+	t.Cleanup(func() { userStoreHold = &userStoreHoldState{incomplete: map[string]int{}} })
+}
+
+// TestAccessListHoldIsBounded: with one record unreadable the list is held for
+// scans 1 to N-1, sent from the readable records on scan N with an alert naming
+// the file, and the alert clears on the first complete scan
+// (hivecommons/hive#25035). A revoked login is therefore dropped by scan N even
+// though an unrelated record is unreadable.
+func TestAccessListHoldIsBounded(t *testing.T) {
+	cleanup := helperSetupTempDirs(t)
+	defer cleanup()
+	resetUserStoreHold(t)
+	t.Setenv(userStoreHoldLimitEnv, "3")
+
+	const id = "hosted-bounded-hold"
+	if err := saveSaaSHive(&SaaSHive{ID: id, Owner: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	u := ensureSaaSUser("bob")
+	u.GitHubUsername = "bob"
+	u.Hives = map[string]string{} // bob was revoked
+	if err := saveSaaSUser(u); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(saasUsersDir, "carol.json")
+	if err := os.Mkdir(bad, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for scan := 1; scan <= 2; scan++ {
+		if users := authorizedUsersForHiveID(id); users != nil {
+			t.Fatalf("scan %d: list = %v, want held", scan, users)
+		}
+		if userStoreHold.current() != nil {
+			t.Fatalf("scan %d: alert raised before the limit", scan)
+		}
+	}
+	users := authorizedUsersForHiveID(id)
+	if len(users) != 1 || users[0] != "alice:owner" {
+		t.Fatalf("scan 3: list = %v, want [alice:owner]", users)
+	}
+	a := userStoreHold.current()
+	if a == nil || len(a.Files) != 1 || a.Files[0] != "carol.json" {
+		t.Fatalf("alert = %+v, want it to name carol.json", a)
+	}
+
+	if err := os.Remove(bad); err != nil {
+		t.Fatal(err)
+	}
+	if users := authorizedUsersForHiveID(id); users == nil {
+		t.Fatal("repaired store: list must be sent")
+	}
+	if userStoreHold.current() != nil {
+		t.Error("alert must clear once a scan completes")
+	}
+}

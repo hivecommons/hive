@@ -475,6 +475,7 @@ func (s *HubServer) registerSaaSRoutes() {
 	s.mux.HandleFunc("GET /api/saas/latest-sha", s.handleLatestSHA)
 	s.mux.HandleFunc("GET /api/saas/release-notes", s.handleReleaseNotes)
 	s.mux.HandleFunc("GET /api/hub/release/stable-promotion", s.handleGetStablePromotion)
+	s.mux.HandleFunc("GET /api/saas/hub/user-store-alert", s.requireAdmin(s.handleUserStoreAlert))
 	s.mux.HandleFunc("POST /api/saas/hub/upgrade", s.requireAdmin(s.handleHubSelfUpgrade))
 	s.mux.HandleFunc("PUT /api/saas/hub/auto-upgrade", s.requireAdmin(s.handleHubAutoUpgrade))
 	s.mux.HandleFunc("PUT /api/hub/release/stable-promotion", s.requireAdmin(s.handleSetStablePromotion))

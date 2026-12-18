@@ -42,14 +42,17 @@ func authorizedUsersForHiveID(hiveID string) []string {
 // reads as that login's revocation on the spoke, and one short list was
 // enough for a hive to adopt an owner's PR (hivecommons/hive#25018). Sending
 // nothing leaves every spoke with the list it already has; the hub retries on
-// the next heartbeat.
+// the next heartbeat. The hold is bounded (userStoreHoldLimit consecutive
+// incomplete scans per hive): after that the list built from the readable
+// records goes out and an admin-visible alert names the unreadable files, so a
+// revocation is not stalled hub-wide by one bad file (hivecommons/hive#25035).
 func authorizedUsersAndNamesForHiveID(hiveID string) ([]string, map[string]string) {
 	h := loadSaaSHive(hiveID)
 	if h == nil {
 		return nil, nil
 	}
-	users, complete := listAllSaaSUsersComplete()
-	if !complete {
+	users, unreadable := listAllSaaSUsersScan()
+	if !userStoreHold.observe(hiveID, unreadable) {
 		return nil, nil
 	}
 	out := make([]string, 0, 4)
