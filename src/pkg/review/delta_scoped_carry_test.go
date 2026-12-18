@@ -147,6 +147,29 @@ func TestScopedDeltaCarryFallsBackWhenUnmappable(t *testing.T) {
 			},
 		},
 		{
+			// Root agent instructions are injected into every kick and
+			// override hive defaults: the security perspective must re-judge.
+			name: "root agent-instruction markdown is not docs",
+			mutate: func(pr *PullRequest, opts *DispatchOptions) Artifact {
+				pr.DeltaDiff = knownDelta("old", DeltaFile{Path: "AGENTS.md", Additions: 40})
+				return Artifact{Items: []Aggregate{priorAggregate("old", VerdictApprove, deltaNow.Add(-time.Hour))}}
+			},
+		},
+		{
+			name: "governance markdown is not docs",
+			mutate: func(pr *PullRequest, opts *DispatchOptions) Artifact {
+				pr.DeltaDiff = knownDelta("old", DeltaFile{Path: "SECURITY.md", Additions: 40})
+				return Artifact{Items: []Aggregate{priorAggregate("old", VerdictApprove, deltaNow.Add(-time.Hour))}}
+			},
+		},
+		{
+			name: "injected knowledge markdown is not docs",
+			mutate: func(pr *PullRequest, opts *DispatchOptions) Artifact {
+				pr.DeltaDiff = knownDelta("old", DeltaFile{Path: "src/docs/knowledge/ci-is-the-verdict.md", Additions: 40})
+				return Artifact{Items: []Aggregate{priorAggregate("old", VerdictApprove, deltaNow.Add(-time.Hour))}}
+			},
+		},
+		{
 			name: "a program living in a docs tree",
 			mutate: func(pr *PullRequest, opts *DispatchOptions) Artifact {
 				pr.DeltaDiff = knownDelta("old", DeltaFile{Path: "docs/readme/render-charts.mjs", Additions: 40})

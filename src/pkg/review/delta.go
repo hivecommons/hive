@@ -318,8 +318,9 @@ func scopedCarryAggregate(prior Aggregate, pr PullRequest, ctx DeltaContext, car
 }
 
 // Path signals for a docs-only delta: a documentation extension, wherever the
-// file sits, and not in a directory whose markdown is instruction text or
-// repository configuration.
+// file sits, and neither in a directory whose markdown is instruction text or
+// repository configuration nor named as an agent-instruction or governance
+// file.
 var (
 	deltaDocsExtensions = []string{".md", ".mdx", ".rst", ".adoc"}
 	// deltaNonDocDirs are directories whose .md files are not documentation
@@ -329,7 +330,25 @@ var (
 	// docs-only. .github is repository configuration: issue and PR templates,
 	// CODEOWNERS, workflow-adjacent instructions. A change to either has to be
 	// reviewed by the code perspectives.
-	deltaNonDocDirs = []string{"policies", ".github"}
+	//
+	// knowledge, .knowledge and .claude hold text the hive injects into agent
+	// kicks (docs/knowledge and src/docs/knowledge by scope, .knowledge as
+	// the bead-synth store) or that an agent CLI loads as its own settings
+	// and instructions, so they are instruction text too.
+	deltaNonDocDirs = []string{"policies", ".github", "knowledge", ".knowledge", ".claude"}
+	// deltaNonDocNames are file names, matched at any depth and in any case,
+	// that carry a documentation extension but are agent instructions or
+	// governance rather than documentation. AGENTS.md, CLAUDE.md and their
+	// peers are injected into every agent kick and override hive defaults
+	// for the directory they sit in; SECURITY.md, GOVERNANCE.md, OWNERS.md,
+	// MAINTAINERS.md and CODEOWNERS.md are trust surfaces the reviewer policy
+	// routes to a human (src/policies/reviewer-queue.md, "Always route, never
+	// approve"). A change to any of them must be re-judged by the security
+	// perspective, never carried past it.
+	deltaNonDocNames = []string{
+		"agents.md", "claude.md", "claude.local.md", "gemini.md", "copilot-instructions.md",
+		"security.md", "governance.md", "owners.md", "maintainers.md", "codeowners.md",
+	}
 )
 
 // deltaDocsOnly reports a non-empty file list in which every path is
@@ -371,6 +390,11 @@ func deltaDocsPath(path string) bool {
 	// docs tree, not documentation. Requiring it means a docs directory adds
 	// nothing by itself, which is the safe direction.
 	base := segments[len(segments)-1]
+	for _, name := range deltaNonDocNames {
+		if base == name {
+			return false
+		}
+	}
 	for _, ext := range deltaDocsExtensions {
 		if strings.HasSuffix(base, ext) {
 			return true
