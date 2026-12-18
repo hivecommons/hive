@@ -26,6 +26,7 @@ type clankerReviewOffer struct {
 	Repo       string
 	Number     int
 	HeadSHA    string
+	Title      string
 	Login      string
 	OfferedAt  time.Time
 	Submitting bool
@@ -73,6 +74,25 @@ func (h *ContributeWSHub) offerClankerReviewTask(c *ContributorConnection, now t
 		return h.taskUnavailable(taskUnavailableHubNotReady)
 	}
 	return h.claimClankerReview(c, snapshot.Queue, now)
+}
+
+// activeClankerReviewTasks projects the login-owned offers into task summaries
+// for dispatch and the fleet. Reviews survive socket reconnects without issue
+// leases, so the offer remains the source of truth until it finishes or expires.
+func (h *ContributeWSHub) activeClankerReviewTasks(now time.Time) map[string]*WSTaskAssign {
+	h.clankerReviewMu.Lock()
+	defer h.clankerReviewMu.Unlock()
+	tasks := make(map[string]*WSTaskAssign, len(h.clankerReviewOffers))
+	for _, offer := range h.clankerReviewOffers {
+		if offer.Submitting || now.Sub(offer.OfferedAt) < clankerReviewOfferTTL {
+			tasks[strings.ToLower(offer.Login)] = &WSTaskAssign{
+				TaskID: offer.TaskID, Kind: "clanker-review", Role: clankerReviewRole,
+				Repo: offer.Repo, Number: offer.Number, Title: offer.Title,
+				URL: fmt.Sprintf("https://github.com/%s/pull/%d", offer.Repo, offer.Number),
+			}
+		}
+	}
+	return tasks
 }
 
 func clankerReviewSkipKey(login, repo string, number int, head string) string {
@@ -137,7 +157,7 @@ func (h *ContributeWSHub) claimClankerReview(c *ContributorConnection, queue []g
 			continue
 		}
 		taskID := clankerReviewTaskIDPrefix + randomHex(8)
-		h.clankerReviewOffers[taskID] = clankerReviewOffer{TaskID: taskID, Repo: entry.Repo, Number: entry.Number, HeadSHA: entry.HeadSHA, Login: login, OfferedAt: now}
+		h.clankerReviewOffers[taskID] = clankerReviewOffer{TaskID: taskID, Repo: entry.Repo, Number: entry.Number, HeadSHA: entry.HeadSHA, Title: entry.Title, Login: login, OfferedAt: now}
 		h.logger.Info("[contribute-ws] clanker review offered", "username", login, "task", taskID, "repo", entry.Repo, "number", entry.Number, "head", entry.HeadSHA)
 		return &WSMessage{Type: clankerReviewAssignType, Seq: h.nextSeq(), Kind: "clanker-review", TaskID: taskID, Repo: entry.Repo, Number: entry.Number, HeadSHA: entry.HeadSHA, BaseBranch: entry.BaseRef, Title: entry.Title, Prompt: clankerReviewPrompt(entry)}
 	}
@@ -196,6 +216,12 @@ func (s *wsSession) handleClankerReviewResult(msg WSMessage) {
 		h.finishClankerReviewLocked(offer, true)
 		h.clankerReviewMu.Unlock()
 		h.logger.Info("[contribute-ws] clanker review failed", "task", msg.TaskID, "reason", msg.Reason)
+		return
+	}
+	if !strings.EqualFold(report.Repo, offer.Repo) || report.Number != offer.Number || !strings.EqualFold(report.HeadSHA, offer.HeadSHA) {
+		h.finishClankerReviewLocked(offer, false)
+		h.clankerReviewMu.Unlock()
+		h.recordDecision(login, decisionRefused, msg.TaskID, offer.Repo, offer.Number, "clanker review report target does not match offer; eligible to retry")
 		return
 	}
 	offer.Submitting = true

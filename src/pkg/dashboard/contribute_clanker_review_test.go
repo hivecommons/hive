@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -189,7 +190,7 @@ func reviewResultFixture(t *testing.T) (*ContributeWSHub, *wsSession, WSMessage)
 	reviewerGrantConfig(s.deps.Config)
 	c := reviewRelay()
 	offer := h.claimClankerReview(c, []ghpkg.ReviewQueueEntry{reviewEntry(1)}, time.Now())
-	return h, &wsSession{h: h, contributor: c}, WSMessage{TaskID: offer.TaskID, Repo: offer.Repo, Number: offer.Number, HeadSHA: offer.HeadSHA, Result: "completed", ReviewReport: `{"perspective":"correctness"}`, ReviewBody: "review text"}
+	return h, &wsSession{h: h, contributor: c}, WSMessage{TaskID: offer.TaskID, Repo: offer.Repo, Number: offer.Number, HeadSHA: offer.HeadSHA, Result: "completed", ReviewReport: fmt.Sprintf(`{"perspective":"correctness","repo":%q,"number":%d,"head_sha":%q}`, offer.Repo, offer.Number, offer.HeadSHA), ReviewBody: "review text"}
 }
 
 func TestClankerReviewResultSubmitsAsConnectionLogin(t *testing.T) {
@@ -249,5 +250,41 @@ func TestClankerReviewAbandonedOfferExpiresWithClaim(t *testing.T) {
 	next := h.claimClankerReview(c, []ghpkg.ReviewQueueEntry{reviewEntry(2)}, later)
 	if next.Type != clankerReviewAssignType || next.Number != 2 {
 		t.Fatalf("login still fenced by an abandoned offer: %+v", next)
+	}
+}
+
+func TestClankerReviewVisibleUntilReleased(t *testing.T) {
+	h, session, msg := reviewResultFixture(t)
+	c := session.contributor
+	c.lastPong = time.Now()
+	c.lastIdleReason = taskUnavailableNoMatchingWork
+	h.connections["alice"] = c
+	state := h.LiveStates()[c.profile.ContributorID]
+	if state.CurrentTask == nil || state.CurrentTask.TaskID != msg.TaskID || len(state.Tasks) != 1 {
+		t.Fatalf("review missing from live state: %+v", state)
+	}
+	fleet := h.FleetSnapshot()
+	if len(fleet.Clankers) != 1 || fleet.Clankers[0].CurrentTask == nil || fleet.Clankers[0].CurrentTask.TaskID != msg.TaskID || fleet.Clankers[0].IdleReason != "" {
+		t.Fatalf("review missing from fleet: %+v", fleet.Clankers)
+	}
+	if next := h.selectTaskOrEval(c); next.Type != "task_unavailable" {
+		t.Fatalf("assigned work while reviewing: %+v", next)
+	}
+	h.releaseClankerReviewOffer(msg.TaskID, decisionUsername(c))
+	if state := h.LiveStates()[c.profile.ContributorID]; state.CurrentTask != nil {
+		t.Fatalf("released review still visible: %+v", state)
+	}
+}
+
+func TestClankerReviewMismatchedReportCanRetry(t *testing.T) {
+	h, session, msg := reviewResultFixture(t)
+	msg.ReviewReport = fmt.Sprintf(`{"perspective":"correctness","repo":%q,"number":%d,"head_sha":%q}`, msg.Repo, msg.Number+1, msg.HeadSHA)
+	h.clankerReviewSubmit = func(context.Context, ghpkg.ExternalVerdictRequest) (ghpkg.ExternalVerdictResult, error) {
+		t.Error("mismatched report reached submission")
+		return ghpkg.ExternalVerdictResult{}, nil
+	}
+	session.handleClankerReviewResult(msg)
+	if next := h.claimClankerReview(session.contributor, []ghpkg.ReviewQueueEntry{reviewEntry(1)}, time.Now()); next.Type != clankerReviewAssignType {
+		t.Fatalf("mismatched report prevented retry: %+v", next)
 	}
 }
