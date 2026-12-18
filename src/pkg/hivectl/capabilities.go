@@ -52,6 +52,12 @@ const (
 	// FeatureHivesRelayBackend means `hives relay edit --backend`.
 	FeatureHivesRelayBackend = "hives.relay_backend"
 
+	// FeatureRelayBudgetDeclaration means `hives relay edit --budget-kind
+	// --monthly-cap` stores a relay's budget, a local or pay_per_use relay is
+	// not held by quota_unmeasurable, a reached cap holds new tasks as
+	// "budget_hold", and `relay status` reports a budget block (#25051 H20).
+	FeatureRelayBudgetDeclaration = "relay.budget_declaration"
+
 	// FeatureGitHubSignInStdin means this hivectl has
 	// `hivectl contribute github-sign-in --stdin` (#24539): a GitHub sign-in
 	// handed over on stdin and stored 0600, with `github-sign-out` to clear it.
@@ -165,7 +171,7 @@ func Features() []string {
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
 		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable, FeatureRelayStart,
 		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost,
-		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds, FeatureRelayIntake, FeatureRelayStatusTasks, FeatureRelayTaskControl,
+		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds, FeatureRelayIntake, FeatureRelayStatusTasks, FeatureRelayTaskControl, FeatureRelayBudgetDeclaration,
 	}
 	sort.Strings(features)
 	return features
