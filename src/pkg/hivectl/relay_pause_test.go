@@ -202,3 +202,19 @@ func TestRelayStatusAdvertisesEachHivesPauseHold(t *testing.T) {
 		t.Fatalf("hives = %+v, want %+v (a relay that does not report the field is left out, not shown as 0)", got.Hives, want)
 	}
 }
+
+func TestRelayStatusListsEveryHeldTask(t *testing.T) {
+	_, instance := liveRelayDir(t, `{"pid":4242,"started_at":"2026-12-16T10:00:00Z","tasks":[`+
+		`{"task_id":"t1","role":"primary","hive":"https://a.example","repository":"github/github.com/o/r","issue":7,"started_at":"2026-12-16T10:00:00Z","state":"paused","paused_at":"2026-12-16T10:05:00Z","hold_deadline":null},`+
+		`{"task_id":"t2","role":"parallel_fix","hive":null,"repository":null,"issue":null,"started_at":"2026-12-16T10:01:00Z","state":"running","paused_at":null,"hold_deadline":null}]}`)
+	got := InstanceRelayStatus(context.Background(), "acme", "", instance)
+	if len(got.Tasks) != 2 || got.Tasks[0].ID != "t1" || got.Tasks[0].State != "paused" || got.Tasks[0].PausedAt == "" ||
+		got.Tasks[0].Hive != "https://a.example" || got.Tasks[0].Repo == "" || got.Tasks[0].Number == nil ||
+		got.Tasks[1].Role != "parallel_fix" || got.Tasks[1].State != "running" {
+		t.Fatalf("tasks = %+v", got.Tasks)
+	}
+	_, old := liveRelayDir(t, `{"pid":4242,"started_at":"2026-12-16T10:00:00Z"}`)
+	if got := InstanceRelayStatus(context.Background(), "acme", "", old); got.Tasks != nil {
+		t.Fatalf("a relay that does not report tasks must show none, got %+v", got.Tasks)
+	}
+}

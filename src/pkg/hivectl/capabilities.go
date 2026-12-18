@@ -41,6 +41,10 @@ const (
 	// checkout-free backend check that records the backend for relays.
 	FeatureBackendsCheck = "backends.check"
 
+	// FeatureRelayStatusTasks means `relay status -o json` lists every task
+	// the relay holds under `tasks` (#24846 H13).
+	FeatureRelayStatusTasks = "relay.status_tasks"
+
 	// FeatureHivesRelayBackend means `hives relay edit --backend`.
 	FeatureHivesRelayBackend = "hives.relay_backend"
 
@@ -153,7 +157,7 @@ func Features() []string {
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
 		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable,
 		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost,
-		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds, FeatureRelayIntake,
+		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds, FeatureRelayIntake, FeatureRelayStatusTasks,
 	}
 	sort.Strings(features)
 	return features
