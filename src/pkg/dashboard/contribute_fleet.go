@@ -701,7 +701,9 @@ func (h *ContributeWSHub) HeldCount() int {
 // now: the primary task plus every fix task in flight across their live relay
 // connections, keyed by lowercase GitHub login. Only work actually in hand is
 // counted, so a connection that is merely open contributes nothing and the
-// number reads as load rather than presence. It is what the left menu's
+// number reads as load rather than presence. A connection whose last pong is
+// older than wsHeartbeatTimeout is skipped, matching LiveStates, so a stalled
+// relay does not keep its tasks on the board. It is what the left menu's
 // contributor hover shows beside "completed".
 func (h *ContributeWSHub) WorkingByContributor() map[string]int {
 	if h == nil {
@@ -719,12 +721,13 @@ func (h *ContributeWSHub) WorkingByContributor() map[string]int {
 		if c.profile != nil {
 			login = strings.ToLower(strings.TrimSpace(c.profile.GitHubUsername))
 		}
+		stale := time.Since(c.lastPong) > wsHeartbeatTimeout
 		working := len(c.fixTasks)
 		if c.currentTask != nil {
 			working++
 		}
 		c.mu.Unlock()
-		if login == "" || working == 0 {
+		if login == "" || working == 0 || stale {
 			continue
 		}
 		out[login] += working

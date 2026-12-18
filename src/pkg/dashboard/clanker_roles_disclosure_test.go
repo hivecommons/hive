@@ -26,6 +26,16 @@ func TestHiveDoctorsEmptySectionHasNoPlaceholder(t *testing.T) {
 	}
 }
 
+// TestContributorClankerRolesBodyHiddenRule: the body sets display: flex, which
+// overrides the UA's [hidden] { display: none }. Without a companion rule the
+// hidden attribute toggled by toggleContributorClankerRoles does nothing and
+// the disclosure never collapses.
+func TestContributorClankerRolesBodyHiddenRule(t *testing.T) {
+	if !strings.Contains(indexHTML(t), ".contrib-clanker-body[hidden] { display: none; }") {
+		t.Error("config-dialog.css lost the .contrib-clanker-body[hidden] { display: none; } rule; the roles disclosure cannot collapse")
+	}
+}
+
 // TestContributorClankerRolesDisclosureJS executes the role list: collapsed on
 // first render with the counts in the summary, open after a toggle and staying
 // open across the re-render, and carrying the per-role guidance when open.
