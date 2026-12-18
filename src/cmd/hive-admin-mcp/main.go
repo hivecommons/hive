@@ -536,6 +536,11 @@ func (p readProvider) Read(ctx context.Context, tool string, args map[string]any
 			return nil, err
 		}
 	}
+	if tool == adminmcp.ToolClaimsList {
+		if _, err := adminmcp.ClaimsListReadPath(args); err != nil {
+			return nil, err
+		}
+	}
 	path, ok := readPath(tool, args)
 	if !ok {
 		return nil, &unsupportedToolError{tool: tool}
@@ -760,6 +765,10 @@ func readPath(tool string, args map[string]any) (string, bool) {
 	}
 	if tool == adminmcp.ToolDelegatedDecisionStatus {
 		path, err := adminmcp.DelegatedDecisionStatusPath(args)
+		return path, err == nil
+	}
+	if tool == adminmcp.ToolClaimsList {
+		path, err := adminmcp.ClaimsListReadPath(args)
 		return path, err == nil
 	}
 	return adminmcp.ReadPath(tool, adminmcp.LimitFromArgs(args))
