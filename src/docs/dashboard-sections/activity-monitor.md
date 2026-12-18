@@ -128,7 +128,7 @@ The **Your turn** count is not the Overview card's **Needs a person** group. The
 
 Filters run on the cached browser payload and persist across reloads, except the page number:
 
-- Kind, **Repo**, **Author** kind and search (`#number`, number or title substring, including covering PRs).
+- Kind, **Repo**, **Author** kind and search (`#number`, number or title substring, including covering PRs). Each **Repo** option shows the rows it would draw under the other filters in force — `hivecommons/forager (12)`, `All repos (37)` — so a project's figure moves with the kind tabs, search, Since, Author, Decisions and the label / On hold / Your turn chips, and holds still when the Repo filter itself is what changed; a repository with nothing matching still lists, at `(0)`.
 - **Since**: any, over one hour/day/week on the current step, or past that stage's configured dwell. Stalled items always qualify.
 - **Needs attention**: drawn health modifiers or a human-gated stage. Deferred merge-gate pills do not qualify; a handled regression alone does not qualify.
 - **Your turn**: only rows the server flagged `waiting_on_you` (see *How you'll know it is your turn* above), optionally narrowed by the sub-filters the chip shows: **All · Decisions · Triage · Review & merge · Release to agent**.

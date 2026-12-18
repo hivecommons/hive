@@ -129,6 +129,40 @@ HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-reviewed.json" "$FARM" worker 3 --once
 if [[ ! -s "$INVOCATIONS" ]]; then ok "a PR with a current verdict is skipped"; else bad "reviewed PR was claimed and reviewed"; fi
 if grep -q 'found no reviewable PRs' "$tmp/w3.log"; then ok "worker reports an empty reviewable set"; else bad "worker did not report an empty reviewable set"; fi
 
+# ── 4b. self-authored rows: skipped for a non-owner, kept for the owner ────
+# The hive's role-trust answer now carries is_owner. A worker that is not the
+# owner still skips the PRs its own login authored (the verdict would be
+# refused as author_self_review); the owner keeps them, because the owner's
+# review comes from a different session and agent run than the authoring work.
+cat >"$tmp/queue-self.json" <<'JSON'
+{"items":[
+  {"position":1,"repo":"acme/widget","number":21,"head_sha":"aaa222","reviewed":false,"author":"alice"},
+  {"position":2,"repo":"acme/widget","number":22,"head_sha":"bbb333","reviewed":false,"author":"bob"}
+]}
+JSON
+
+self_worker() { # $1=gate json body, $2=worker id, $3=out file
+  printf '%s\n' "$1" >"$tmp/gate-self.json"
+  : >"$INVOCATIONS"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  HIVE_REVIEWER_FARM_GATE_FILE="$tmp/gate-self.json" \
+    HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-self.json" \
+    "$FARM" worker "$2" --once >"$3" 2>&1
+}
+
+# A non-owner's own row is skipped, so the other author's row is the one taken.
+self_worker '{"allowed":true,"role":"reviewer","github_username":"alice","is_owner":false}' 10 "$tmp/w10.log"
+if "$CLAIM" list | grep -q 'acme_widget_21'; then bad "non-owner worker claimed its own authored PR"; else ok "non-owner worker skips its own authored PR"; fi
+if "$CLAIM" list | grep -q 'acme_widget_22'; then ok "non-owner worker takes the other author's PR"; else bad "non-owner worker did not take the other author's PR"; fi
+
+# is_owner absent (an older hive) keeps today's skip behaviour.
+self_worker '{"allowed":true,"role":"reviewer","github_username":"alice"}' 11 "$tmp/w11.log"
+if "$CLAIM" list | grep -q 'acme_widget_21'; then bad "absent is_owner admitted an authored PR"; else ok "absent is_owner keeps the self-authored skip"; fi
+
+# The owner keeps its own row, and it is the first one taken.
+self_worker '{"allowed":true,"role":"reviewer","github_username":"alice","is_owner":true}' 12 "$tmp/w12.log"
+if "$CLAIM" list | grep -q 'acme_widget_21'; then ok "the owner's self-authored PR is kept"; else bad "the owner's self-authored PR was skipped"; fi
+
 # ── 5. a PR with a pending swarm dispatch is skipped ───────────────────────
 : >"$INVOCATIONS"
 rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"

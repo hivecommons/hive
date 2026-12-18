@@ -30717,6 +30717,24 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       });
     }
 
+    // Row counts for the Repo filter's options. Each option is counted with
+    // every filter applied EXCEPT the Repo filter itself, so a number answers
+    // "how many rows would I see if I picked this?" — it moves with the kind
+    // tabs, search, chips, author, age and decisions, and holds still while
+    // the Repo filter is the thing that changed. The All repos option is the
+    // same rule with no repo, so it is what the view draws once the Repo
+    // filter is cleared. Counted over stageTrackerVisible, the same row rule
+    // as the monitor, so a PR drawn on its issue's row counts once. A repo
+    // whose rows are all filtered out still lists, at 0.
+    function stageTrackerRepoCounts(items, filter, ctx) {
+      const f = stageTrackerNormalizeFilter(filter || _stageTrackerFilter);
+      const repos = Array.from(new Set((items || []).map(it => it && it.repo).filter(Boolean))).sort();
+      const byRepo = {};
+      for (const repo of repos) byRepo[repo] = stageTrackerVisible(items, Object.assign({}, f, { repo }), ctx).length;
+      const all = stageTrackerVisible(items, Object.assign({}, f, { repo: '' }), ctx).length;
+      return { repos, all, byRepo };
+    }
+
     // Pure: an issue the tracker folds as a review note (see stageTrackerVisible).
     function stageTrackerIsReviewNote(it) {
       return !!(it && it.kind === 'issue' && Number(it.review_note_of) > 0);
@@ -32426,6 +32444,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<nav class="ham-pager" aria-label="Tracker pages"><button type="button" class="ham-chip" data-action="hamFilter" data-arg0="page" data-arg1="prev"${page.page <= 1 ? ' disabled' : ''} aria-label="Previous page">‹ Prev</button><span>page ${page.page} of ${page.pages}</span><button type="button" class="ham-chip" data-action="hamFilter" data-arg0="page" data-arg1="next"${page.page >= page.pages ? ' disabled' : ''} aria-label="Next page">Next ›</button></nav>`;
     }
 
+    // The Repo filter's options: `owner/repo (12)`, each number the rows that
+    // option would draw under the other filters in force (never the Repo
+    // filter itself). A project with nothing matching still lists, at (0), so
+    // an idle repository stays visible rather than vanishing from the menu.
+    function stageTrackerRepoOptionsHtml(counts, active) {
+      const repo = r => `<option value="${esc(r)}"${r === active ? ' selected' : ''}>${esc(r)} (${Number(counts.byRepo[r]) || 0})</option>`;
+      const all = `<option value=""${active ? '' : ' selected'}>All repos (${Number(counts.all) || 0})</option>`;
+      return all + counts.repos.map(repo).join('');
+    }
+
     // "updated 12s ago · cache" — re-stamped every STAGE_TRACKER_CLOCK_MS
     // without a fetch; amber once the payload is older than two TTLs or
     // once the poll itself is failing (pollError = short reason, '' = ok).
@@ -32505,11 +32533,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof stageTrackerTerminalEvents === 'function') stageTrackerTerminalEvents(nowMs);
       const stages = d.stages || [];
       const repos = Array.from(new Set(d.items.map(it => it.repo).filter(Boolean))).sort();
-      const sel = document.getElementById('activity-monitor-repo');
-      if (sel) {
-        const want = '<option value="">All repos</option>' + repos.map(r => `<option value="${esc(r)}"${r === f.repo ? ' selected' : ''}>${esc(r)}</option>`).join('');
-        if (sel.innerHTML !== want) sel.innerHTML = want;
-      }
       const viewerLogin = window._hiveGitHubLogin || '';
       const filer = document.getElementById('activity-monitor-filed-by');
       if (filer) {
@@ -32531,6 +32554,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ctx.noteTuck = stageTrackerNoteTuckSetting();
       ctx.sharedPRs = stageTrackerSharedPRs(d.items);
       ctx.items = d.items;
+      // The Repo filter's own options, each carrying the row count it would
+      // draw under every other filter in force (#HAM repo counts). Populated
+      // here, not above, because the count needs the finished ctx.
+      const sel = document.getElementById('activity-monitor-repo');
+      if (sel) {
+        const want = stageTrackerRepoOptionsHtml(stageTrackerRepoCounts(d.items, f, ctx), f.repo);
+        if (sel.innerHTML !== want) sel.innerHTML = want;
+      }
       // Repo chips ride the setting against how many repos the payload spans.
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
       const visible = stageTrackerVisible(d.items, f, ctx);
