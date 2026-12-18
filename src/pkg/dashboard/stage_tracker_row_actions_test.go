@@ -108,6 +108,12 @@ func stageTrackerRowActionsPreamble(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerBlockerActions"),
 		jsFunc(t, html, "stageTrackerReviewUrl"),
 		jsFunc(t, html, "stageTrackerClaimReleaseAction"),
+		// The viewer's own PR watches (hivecommons/hive#25219): the Set is
+		// this tab's stand-in for GET /api/pr-follow.
+		"var _stageTrackerWatches = null; var _stageTrackerWatchesLoading = false; var _stageTrackerWatchesTried = false; var _stageTrackerWatchesSeq = -1;",
+		jsFunc(t, html, "stageTrackerWatchKey"),
+		jsFunc(t, html, "stageTrackerWatched"),
+		jsFunc(t, html, "stageTrackerWatchAction"),
 		jsFunc(t, html, "stageTrackerRowActions"),
 		jsFunc(t, html, "stageTrackerLeadAction"),
 		jsFunc(t, html, "stageTrackerFallbackLead"),
