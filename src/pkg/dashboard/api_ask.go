@@ -392,7 +392,7 @@ func featuresAskResponse(cfg *config.Config) map[string]interface{} {
 	// askHubVouches: the hub can ask as the owner's hub login over this hive's
 	// tunnel (#25116) whenever Ask is on here, in hub or direct mode:
 	// TunnelAskHandler gates only on Ask being on. Settings shows a warning
-	// (#25134) when this self-hosted hive runs hub.tunnel and Ask is on, or is
+	// (#25134) when this self-hosted hive runs the hub tunnel and Ask is on, or is
 	// saved on with a mode other than off (being set up).
 	askInUse := (saved && mode != config.AskModeOff) || (st.Enabled && problem == "")
 	out["askHubVouches"] = cfg != nil && cfg.Hub.Tunnel && askInUse && !config.IsHostedHiveType(cfg.Hub.HiveType)
