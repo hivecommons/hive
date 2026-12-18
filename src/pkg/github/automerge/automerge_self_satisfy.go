@@ -140,10 +140,13 @@ type SelfSatisfyVerdict struct {
 }
 
 // SelfSatisfyVerdictFunc resolves the recorded aggregate for repo#number at
-// head. ok is false when the artifact holds no verdict for the PR at all, in
+// head. bodyDigest is review.PullRequestBodyDigest of the PR's current title
+// and body: the artifact can hold several aggregates for one head (one per
+// body digest), and the one for the current body is the one that counts.
+// ok is false when the artifact holds no verdict for the PR at all, in
 // which case the pass keeps its historical stage-label rule. A read failure
 // is reported the same way: refusing to label is always the safe direction.
-type SelfSatisfyVerdictFunc func(repo string, number int, head string) (SelfSatisfyVerdict, bool)
+type SelfSatisfyVerdictFunc func(repo string, number int, head, bodyDigest string) (SelfSatisfyVerdict, bool)
 
 // NewSelfSatisfyVerdict turns a recorded aggregate into the pass's view of
 // it. Approved is deliberately strict and independent of MergeEligible alone:
@@ -719,7 +722,7 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			// an App PR parked at review-pending is skipped before the fresh
 			// read can consult its approving verdict.
 			if policy.Verdict != nil {
-				if v, ok := policy.Verdict(displayRepo, number, pre.HeadSHA); ok {
+				if v, ok := policy.Verdict(displayRepo, number, pre.HeadSHA, review.PullRequestBodyDigest(listed.GetTitle(), listed.GetBody())); ok {
 					pre.Verdict, pre.VerdictResolved = v, true
 				}
 			}
@@ -759,7 +762,7 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				AllowReviewPending: policy.Stage050,
 			}
 			if policy.Verdict != nil {
-				if v, ok := policy.Verdict(displayRepo, number, head); ok {
+				if v, ok := policy.Verdict(displayRepo, number, head, review.PullRequestBodyDigest(pr.GetTitle(), pr.GetBody())); ok {
 					facts.Verdict, facts.VerdictResolved = v, true
 				}
 			}
