@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.290.0)
+
+### Added
+
+- The hub accepts `task_park` and `task_unpark` (capability `task_park_v1`, advertised with `task_pause_v1`): a relay can park a paused task, free its slot for new work, and unpark it later; the parked task keeps its lease and claim to the pause hold and is released with no failure when it runs out (#24846 H14).
+- Added `GET /api/v1/contributor/me/stats`, a self-scoped endpoint a contributor reads with their registration token to see their own tasks completed, PRs opened and merged, trust tier with what it allows and what the next tier needs, and leaderboard rank (`null` when opted out), cached for 60 seconds, so a desktop client no longer needs a browser session to show standing ([#25051](https://github.com/hivecommons/hive/issues/25051)).
+- `hivectl hives relay edit <name> --budget-kind subscription|pay_per_use|local [--monthly-cap <usd>]` lets a relay declare its budget, so a local or pay-per-use relay is no longer held by `quota_unmeasurable` without the process-wide `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit`, and a monthly cap holds new tasks as `budget_hold`; detect it with the `relay.budget_declaration` feature (#25051 H20).
+
+### Changed
+
+- The `Mutation (advisory)` workflow now cancels the run for a superseded PR head instead of queueing one per head, saving about 8 runner-minutes per merged PR; this is safe because the `mutation` and `Mutation (advisory)` contexts are optional in Tide (kubestellar/infra#165) (#24960).
+
 ## 2026-12-18 (v6.289.0)
 
 ### Added
