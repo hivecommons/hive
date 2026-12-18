@@ -22,9 +22,10 @@ import (
 // sleep is only acceptable for a deliberate "nothing happens during this
 // window" negative wait, and that still needs a comment saying so.
 // v5→v6 union adds existing test sleeps from the merged trees (#10738).
-// 140 after Crux moved to the external module github.com/hivecommons/crux:
-// its agent tests held the other 63 and are no longer in this checkout.
-const sleepBaseline = 140
+// 141 after Crux moved to the external module github.com/hivecommons/crux
+// (its agent tests held the other 63 and are no longer in this checkout)
+// and the 2026-12-18 v6 top-up added one non-Crux sleep.
+const sleepBaseline = 141
 
 // sleepCall is the literal the ratchet counts. Kept as a constant so the
 // message and the count cannot drift apart.
