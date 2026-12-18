@@ -2,6 +2,7 @@ package governor
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,7 +49,7 @@ func TestComputeBudgetPaceHandComputed(t *testing.T) {
 
 func TestComputeBudgetPaceUsesGaugeWithoutTokenLimit(t *testing.T) {
 	p, ok := ComputeBudgetPace(BudgetPaceInput{
-		WindowStart: paceT0, WindowEnd: paceT0.Add(6 * 24 * time.Hour),
+		GaugeWindowStart: paceT0, GaugeWindowEnd: paceT0.Add(6 * 24 * time.Hour),
 		Now: paceT0.Add(3 * 24 * time.Hour), GaugePct: 60, GaugeOK: true,
 	})
 	if !ok || p.Source != PaceSourceUsageGauge || !near(p.Ratio, 1.2) || !near(p.UsedFraction, 0.6) {
@@ -345,5 +346,95 @@ func TestPaceOffloadRoleCooldownAfterHandBack(t *testing.T) {
 	in2.Now = paceT0.Add(PaceRoleCooldown(in2.Policy) + time.Second)
 	if d := DecidePaceOffload(in2); d.Role != "reviewer" {
 		t.Fatalf("after the role cool-down = %+v, want reviewer", d)
+	}
+}
+
+// The gauge measures a provider limit that resets on its own clock, so it is
+// paced against that window, never the governor's budget window (#24947
+// review, finding 1).
+func TestComputeBudgetPaceGaugeUsesProviderWindow(t *testing.T) {
+	// Provider week half spent and half elapsed: on pace, even though the
+	// governor's 7-day budget window is only 6% elapsed.
+	in := BudgetPaceInput{
+		WindowStart: paceT0, WindowEnd: paceT0.Add(7 * 24 * time.Hour),
+		GaugeWindowStart: paceT0.Add(-3*24*time.Hour - 12*time.Hour), GaugeWindowEnd: paceT0.Add(3*24*time.Hour + 12*time.Hour),
+		Now: paceT0.Add(10 * time.Hour), GaugePct: 50, GaugeOK: true,
+	}
+	p, ok := ComputeBudgetPace(in)
+	if !ok || p.Source != PaceSourceUsageGauge {
+		t.Fatalf("ok=%v pace=%+v", ok, p)
+	}
+	if !near(p.ElapsedFraction, (3.5*24+10)/(7*24)) || p.Ratio > 1 || p.ExhaustsBeforeReset {
+		t.Fatalf("gauge pace = %+v, want the provider window's elapsed fraction and no overrun", p)
+	}
+	// Five-hour window, 80% used 2.5h in: run out at 3.125h, before the reset.
+	in = BudgetPaceInput{
+		GaugeWindowStart: paceT0, GaugeWindowEnd: paceT0.Add(5 * time.Hour),
+		Now: paceT0.Add(150 * time.Minute), GaugePct: 80, GaugeOK: true,
+	}
+	if p, ok = ComputeBudgetPace(in); !ok || !near(p.Ratio, 1.6) || !p.ExhaustsBeforeReset || !near(p.PeriodDays, 5.0/24) {
+		t.Fatalf("five-hour gauge pace = %+v", p)
+	}
+	// Without its own window the gauge gives no pace, not one measured
+	// against the budget window.
+	in = BudgetPaceInput{
+		WindowStart: paceT0, WindowEnd: paceT0.Add(7 * 24 * time.Hour),
+		Now: paceT0.Add(24 * time.Hour), GaugePct: 50, GaugeOK: true,
+	}
+	if p, ok := ComputeBudgetPace(in); ok {
+		t.Fatalf("gauge without a provider window = %+v, want no pace", p)
+	}
+}
+
+// A window overdue for its roll is fully elapsed: the days are counted on
+// the clamped elapsed time, not the raw time since the start (finding 3).
+func TestComputeBudgetPaceOverdueWindowClampsDays(t *testing.T) {
+	p, ok := ComputeBudgetPace(BudgetPaceInput{
+		Limit: 1_000_000, Spend: 500_000,
+		WindowStart: paceT0, WindowEnd: paceT0.Add(30 * 24 * time.Hour),
+		Now: paceT0.Add(70 * 24 * time.Hour),
+	})
+	if !ok || p.DaysToExhaustion > 2*p.PeriodDays || !near(p.ElapsedFraction, 1) {
+		t.Fatalf("overdue window = %+v, want days within the period", p)
+	}
+}
+
+func TestComputeBudgetPaceMinElapsedConfigurable(t *testing.T) {
+	in := BudgetPaceInput{
+		Limit: 1_000_000, Spend: 100_000,
+		WindowStart: paceT0, WindowEnd: paceT0.Add(100 * time.Hour),
+		Now: paceT0.Add(3 * time.Hour),
+	}
+	if _, ok := ComputeBudgetPace(in); ok {
+		t.Fatal("3% elapsed is under the default 5% floor")
+	}
+	in.MinElapsedFraction = config.PaceOffloadPolicy{MinElapsedPct: 2}.MinElapsedFraction()
+	if _, ok := ComputeBudgetPace(in); !ok {
+		t.Fatal("3% elapsed is past a 2% floor")
+	}
+}
+
+// An offloaded contributor missing from the roster is handed back, with a
+// reason that does not claim they went offline (finding 4).
+func TestPaceOffloadAbsentContributorReadsDistinctly(t *testing.T) {
+	o := &PaceOffloader{}
+	in := paceInput(config.PaceOffloadOn, 1.5)
+	if d, _ := o.Step(in); d.Contributor != "merger" {
+		t.Fatalf("first step = %+v", d)
+	}
+	in.Now = paceT0.Add(time.Minute)
+	in.Contributors = append(in.Contributors[:4:4], in.Contributors[5:]...)
+	d, _ := o.Step(in)
+	if d.Action != PaceActionHandBack || d.Contributor != "merger" || strings.Contains(d.Reason, "offline") || !strings.Contains(d.Reason, "roster") {
+		t.Fatalf("absent contributor = %+v, want a roster hand-back", d)
+	}
+}
+
+func TestPaceRoleCooldownConfigurable(t *testing.T) {
+	if got := PaceRoleCooldown(config.PaceOffloadPolicy{}); got != 4*config.DefaultPaceOffloadMinStep {
+		t.Fatalf("default role cool-down = %v", got)
+	}
+	if got := PaceRoleCooldown(config.PaceOffloadPolicy{RoleCooldownSteps: 2, MinStepMinutes: 10}); got != 20*time.Minute {
+		t.Fatalf("configured role cool-down = %v, want 20m", got)
 	}
 }

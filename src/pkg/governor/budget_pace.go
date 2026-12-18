@@ -23,23 +23,41 @@ const (
 	PaceSourceUsageGauge = "usage_gauge"
 )
 
+// Pace offload actions.
+const (
+	PaceActionNone     = "none"
+	PaceActionOffload  = "offload"
+	PaceActionHandBack = "hand_back"
+)
+
 // BudgetPaceInput is everything ComputeBudgetPace reads.
 type BudgetPaceInput struct {
 	// Limit and Spend are governor.budget.total_tokens and the spend inside
 	// the current window.
 	Limit int64
 	Spend int64
-	// WindowStart and WindowEnd bound the current budget window.
+	// WindowStart and WindowEnd bound the current budget window
+	// (governor.budget.period_days). Only used with a token limit.
 	WindowStart time.Time
 	WindowEnd   time.Time
 	Now         time.Time
 	// RecentBurnPerHour is the recent token burn rate. Zero falls back to
 	// the window's average rate. Only used with a token limit.
 	RecentBurnPerHour float64
+	// MinElapsedFraction is how much of the window must pass before there is
+	// a pace (PaceOffloadPolicy.MinElapsedFraction). Zero means the default.
+	MinElapsedFraction float64
 	// GaugePct is the subscription usage gauge (0-100). It is the budget
 	// when Limit is 0, as it is for the boost gate.
 	GaugePct float64
 	GaugeOK  bool
+	// GaugeWindowStart and GaugeWindowEnd bound the provider limit the gauge
+	// measures (for example a five-hour or weekly window, ending at its
+	// ResetAt). That limit resets on its own clock, not the governor's
+	// budget window, so the gauge is paced only against its own window:
+	// without one the gauge gives no pace.
+	GaugeWindowStart time.Time
+	GaugeWindowEnd   time.Time
 }
 
 // BudgetPace is the pace of spend against the budget window.
@@ -54,36 +72,49 @@ type BudgetPace struct {
 	// ProjectedExhaustion is when the budget runs out at the current burn
 	// rate; zero when nothing is burning. It is capped at one window period
 	// past now, so a tiny burn rate cannot overflow time.Duration.
-	ProjectedExhaustion time.Time `json:"projected_exhaustion,omitempty"`
+	ProjectedExhaustion time.Time `json:"projected_exhaustion"`
 	// ExhaustsBeforeReset is true when ProjectedExhaustion falls before the
 	// window ends.
 	ExhaustsBeforeReset bool `json:"exhausts_before_reset"`
-	// PeriodDays and DaysToExhaustion (counted from the window start)
-	// describe the same numbers in days, for the one-line reason ("run out
-	// on day 2.1 of 7").
+	// PeriodDays and DaysToExhaustion (counted from the start of the window
+	// the pace was measured against) describe the same numbers in days, for
+	// the one-line reason ("run out on day 2.1 of 7").
 	PeriodDays       float64 `json:"period_days"`
 	DaysToExhaustion float64 `json:"days_to_exhaustion,omitempty"`
 }
 
-// paceMinElapsedFraction is how much of the budget window must pass before
-// the pace means anything. Before it, the ratio divides by a tiny elapsed
-// fraction and the burn-rate fallback extrapolates the first minutes of
-// spend, so a small early spend reads as a large ratio.
-const paceMinElapsedFraction = 0.05
-
 // ComputeBudgetPace returns the pace of spend, or ok=false when there is no
-// budget to pace against (no limit and no gauge), the window has not
-// started, or less than paceMinElapsedFraction of it has passed.
+// budget to pace against (no limit, and no gauge with its own window), the
+// window has not started, or less than the minimum elapsed fraction of it
+// has passed.
 //
 //	expected = limit × elapsed ÷ period
 //	ratio    = actual ÷ expected
 //	exhaust  = now + remaining ÷ burn rate
+//
+// A token limit is paced against the governor's budget window; the usage
+// gauge against the provider window it measures.
 func ComputeBudgetPace(in BudgetPaceInput) (BudgetPace, bool) {
-	period := in.WindowEnd.Sub(in.WindowStart)
-	elapsed := in.Now.Sub(in.WindowStart)
-	if period <= 0 || elapsed <= 0 {
+	var pace BudgetPace
+	var start, end time.Time
+	switch {
+	case in.Limit > 0:
+		pace.Source = PaceSourceTokens
+		pace.UsedFraction = float64(in.Spend) / float64(in.Limit)
+		start, end = in.WindowStart, in.WindowEnd
+	case in.GaugeOK:
+		pace.Source = PaceSourceUsageGauge
+		pace.UsedFraction = in.GaugePct / 100
+		start, end = in.GaugeWindowStart, in.GaugeWindowEnd
+	default:
 		return BudgetPace{}, false
 	}
+	period := end.Sub(start)
+	elapsed := in.Now.Sub(start)
+	if start.IsZero() || period <= 0 || elapsed <= 0 {
+		return BudgetPace{}, false
+	}
+	// A window overdue for its roll counts as fully elapsed.
 	if elapsed > period {
 		elapsed = period
 	}
@@ -91,30 +122,22 @@ func ComputeBudgetPace(in BudgetPaceInput) (BudgetPace, bool) {
 	// a tiny elapsed fraction reads as a ratio far above the upper
 	// threshold, which in on mode would offload a role right after every
 	// rollover. No pace until part of the window has passed.
-	if float64(elapsed) < paceMinElapsedFraction*float64(period) {
+	minElapsed := in.MinElapsedFraction
+	if minElapsed <= 0 {
+		minElapsed = config.DefaultPaceOffloadMinElapsedFraction
+	}
+	if float64(elapsed) < minElapsed*float64(period) {
 		return BudgetPace{}, false
 	}
-	pace := BudgetPace{
-		ElapsedFraction: elapsed.Hours() / period.Hours(),
-		PeriodDays:      period.Hours() / hoursPerDay,
+	pace.ElapsedFraction = elapsed.Hours() / period.Hours()
+	pace.PeriodDays = period.Hours() / hoursPerDay
+	if pace.UsedFraction < 0 {
+		pace.UsedFraction = 0
 	}
 	// burnPerHour is in budget fractions per hour.
 	var burnPerHour float64
-	switch {
-	case in.Limit > 0:
-		pace.Source = PaceSourceTokens
-		pace.UsedFraction = float64(in.Spend) / float64(in.Limit)
-		if in.RecentBurnPerHour > 0 {
-			burnPerHour = in.RecentBurnPerHour / float64(in.Limit)
-		}
-	case in.GaugeOK:
-		pace.Source = PaceSourceUsageGauge
-		pace.UsedFraction = in.GaugePct / 100
-	default:
-		return BudgetPace{}, false
-	}
-	if pace.UsedFraction < 0 {
-		pace.UsedFraction = 0
+	if pace.Source == PaceSourceTokens && in.RecentBurnPerHour > 0 {
+		burnPerHour = in.RecentBurnPerHour / float64(in.Limit)
 	}
 	if burnPerHour <= 0 {
 		burnPerHour = pace.UsedFraction / elapsed.Hours()
@@ -126,23 +149,16 @@ func ComputeBudgetPace(in BudgetPaceInput) (BudgetPace, bool) {
 		// A very slow burn projects centuries out, past what time.Duration
 		// holds; the conversion would wrap negative and read as already
 		// exhausted. Anything past now + period is after the window end
-		// anyway (now > WindowStart), so the cap does not change the answer.
+		// anyway (now > start), so the cap does not change the answer.
 		if maxHours := period.Hours(); hours > maxHours || math.IsInf(hours, 0) || math.IsNaN(hours) {
 			hours = maxHours
 		}
 		pace.ProjectedExhaustion = in.Now.Add(time.Duration(hours * float64(time.Hour)))
-		pace.ExhaustsBeforeReset = pace.ProjectedExhaustion.Before(in.WindowEnd)
-		pace.DaysToExhaustion = (in.Now.Sub(in.WindowStart).Hours() + hours) / hoursPerDay
+		pace.ExhaustsBeforeReset = pace.ProjectedExhaustion.Before(end)
+		pace.DaysToExhaustion = (elapsed.Hours() + hours) / hoursPerDay
 	}
 	return pace, true
 }
-
-// Pace offload actions.
-const (
-	PaceActionNone     = "none"
-	PaceActionOffload  = "offload"
-	PaceActionHandBack = "hand_back"
-)
 
 // PaceOffloadedRole is a hive agent role currently handed to a contributor.
 type PaceOffloadedRole struct {
@@ -169,8 +185,11 @@ type PaceOffloadInput struct {
 	PaceOK bool
 	// RoleSpend is each hive agent role's spend this window; the most
 	// expensive role is offloaded first.
-	RoleSpend    map[string]int64
-	Offloaded    []PaceOffloadedRole
+	RoleSpend map[string]int64
+	Offloaded []PaceOffloadedRole
+	// Contributors is the full contributor roster, offline ones included,
+	// not a pre-filtered eligible set: an offloaded role whose contributor
+	// is missing from it is handed back as no longer on the roster.
 	Contributors []PaceContributor
 	LastStep     time.Time
 	Now          time.Time
@@ -201,48 +220,26 @@ type PaceOffloadDecision struct {
 // eligible role, hand one back, or nothing.
 func DecidePaceOffload(in PaceOffloadInput) PaceOffloadDecision {
 	policy := in.Policy.Effective()
-	mode := config.BudgetConfig{PaceOffload: in.Mode}.EffectivePaceOffloadMode()
-	none := func(reason string) PaceOffloadDecision {
-		return PaceOffloadDecision{Action: PaceActionNone, Reason: reason}
-	}
+	mode := config.NormalizePaceOffloadMode(in.Mode)
 	manual := in.Force == PaceActionOffload || in.Force == PaceActionHandBack
-	apply := mode == PaceOffloadModeOn || manual
+	apply := mode == config.PaceOffloadOn || manual
 
 	// A role whose contributor went offline comes back first, whatever the
 	// pace: nobody is working it. The kill switch stops this like every
 	// other automatic step; the owner can still return the role with
 	// "Hand back now".
 	if !manual && mode != config.PaceOffloadOff && !policy.Stopped {
-		online := map[string]bool{}
-		for _, c := range in.Contributors {
-			online[c.ID] = c.Online
-		}
-		for _, o := range in.Offloaded {
-			if !online[o.Contributor] {
-				return PaceOffloadDecision{Action: PaceActionHandBack, Role: o.Role, Contributor: o.Contributor,
-					Reason: fmt.Sprintf("%s went offline; handed %s back", o.Contributor, o.Role), Apply: apply}
-			}
+		if d, ok := paceUnstaffedHandBack(in.Offloaded, in.Contributors); ok {
+			d.Apply = apply
+			return d
 		}
 	}
-
 	if in.Force == PaceActionHandBack {
-		if len(in.Offloaded) == 0 {
-			return none("Hand back now: no role is offloaded")
-		}
-		o := newestOffload(in.Offloaded)
-		return PaceOffloadDecision{Action: PaceActionHandBack, Role: o.Role, Contributor: o.Contributor,
-			Reason: fmt.Sprintf("Hand back now: handed %s back from %s", o.Role, o.Contributor), Apply: true, Manual: true}
+		return paceManualHandBack(in.Offloaded)
 	}
 	if !manual {
-		switch {
-		case mode == config.PaceOffloadOff:
-			return none("pace offload is off")
-		case policy.Stopped:
-			return none("pace offload is stopped")
-		case !in.PaceOK:
-			return none("no budget pace yet")
-		case !in.LastStep.IsZero() && in.Now.Sub(in.LastStep) < policy.MinStep():
-			return none("waiting for the step cool-down")
+		if reason := paceAutomaticGate(in, mode, policy); reason != "" {
+			return paceNone(reason)
 		}
 	}
 
@@ -252,24 +249,80 @@ func DecidePaceOffload(in PaceOffloadInput) PaceOffloadDecision {
 
 	if !manual && under {
 		if len(in.Offloaded) == 0 {
-			return none(paceText + "; on pace")
+			return paceNone(paceText + "; on pace")
 		}
 		o := newestOffload(in.Offloaded)
 		return PaceOffloadDecision{Action: PaceActionHandBack, Role: o.Role, Contributor: o.Contributor,
 			Reason: fmt.Sprintf("%s; handed %s back from %s", paceText, o.Role, o.Contributor), Apply: apply}
 	}
 	if !manual && !over {
-		return none(paceText + "; within thresholds")
+		return paceNone(paceText + "; within thresholds")
 	}
+	return paceOffloadStep(in, policy, paceText, manual, apply)
+}
+
+func paceNone(reason string) PaceOffloadDecision {
+	return PaceOffloadDecision{Action: PaceActionNone, Reason: reason}
+}
+
+// paceUnstaffedHandBack finds an offloaded role nobody is working: its
+// contributor is on the roster but offline, or no longer on it at all. The
+// two read differently in the reason line.
+func paceUnstaffedHandBack(offloaded []PaceOffloadedRole, roster []PaceContributor) (PaceOffloadDecision, bool) {
+	online := make(map[string]bool, len(roster))
+	for _, c := range roster {
+		online[c.ID] = c.Online
+	}
+	for _, o := range offloaded {
+		isOnline, present := online[o.Contributor]
+		if isOnline {
+			continue
+		}
+		reason := fmt.Sprintf("%s went offline; handed %s back", o.Contributor, o.Role)
+		if !present {
+			reason = fmt.Sprintf("%s is no longer on the contributor roster; handed %s back", o.Contributor, o.Role)
+		}
+		return PaceOffloadDecision{Action: PaceActionHandBack, Role: o.Role, Contributor: o.Contributor, Reason: reason}, true
+	}
+	return PaceOffloadDecision{}, false
+}
+
+// paceManualHandBack is "Hand back now": the newest offloaded role.
+func paceManualHandBack(offloaded []PaceOffloadedRole) PaceOffloadDecision {
+	if len(offloaded) == 0 {
+		return paceNone("Hand back now: no role is offloaded")
+	}
+	o := newestOffload(offloaded)
+	return PaceOffloadDecision{Action: PaceActionHandBack, Role: o.Role, Contributor: o.Contributor,
+		Reason: fmt.Sprintf("Hand back now: handed %s back from %s", o.Role, o.Contributor), Apply: true, Manual: true}
+}
+
+// paceAutomaticGate returns why no automatic step may run now, or "".
+func paceAutomaticGate(in PaceOffloadInput, mode string, policy config.PaceOffloadPolicy) string {
+	switch {
+	case mode == config.PaceOffloadOff:
+		return "pace offload is off"
+	case policy.Stopped:
+		return "pace offload is stopped"
+	case !in.PaceOK:
+		return "no budget pace yet"
+	case !in.LastStep.IsZero() && in.Now.Sub(in.LastStep) < policy.MinStep():
+		return "waiting for the step cool-down"
+	}
+	return ""
+}
+
+// paceOffloadStep offloads the next role, within the cap.
+func paceOffloadStep(in PaceOffloadInput, policy config.PaceOffloadPolicy, paceText string, manual, apply bool) PaceOffloadDecision {
 	if len(in.Offloaded) >= policy.MaxRoles {
-		return none(fmt.Sprintf("%s; already at the cap of %d offloaded roles", paceText, policy.MaxRoles))
+		return paceNone(fmt.Sprintf("%s; already at the cap of %d offloaded roles", paceText, policy.MaxRoles))
 	}
 	role, contributor := nextPaceOffload(in, policy)
 	if role == "" {
-		return none(paceText + "; no role left to offload")
+		return paceNone(paceText + "; no role left to offload")
 	}
 	if contributor == "" {
-		return none(fmt.Sprintf("%s; no eligible contributor for %s", paceText, role))
+		return paceNone(fmt.Sprintf("%s; no eligible contributor for %s", paceText, role))
 	}
 	reason := fmt.Sprintf("%s; offloaded %s to %s", paceText, role, contributor)
 	if manual {
@@ -280,17 +333,13 @@ func DecidePaceOffload(in PaceOffloadInput) PaceOffloadDecision {
 }
 
 // PaceRoleCooldown is how long a handed-back role stays ineligible for an
-// automatic re-offload: a few step cool-downs, so one flap of the pace ratio
-// across the band cannot hand the same role out again on the next step.
+// automatic re-offload: role_cooldown_steps step cool-downs, so one flap of
+// the pace ratio across the band cannot hand the same role out again on the
+// next step.
 func PaceRoleCooldown(policy config.PaceOffloadPolicy) time.Duration {
-	return paceRoleCooldownSteps * policy.Effective().MinStep()
+	p := policy.Effective()
+	return time.Duration(p.RoleCooldownSteps) * p.MinStep()
 }
-
-const paceRoleCooldownSteps = 4
-
-// PaceOffloadModeOn is config.PaceOffloadOn, named here for readers of the
-// governor package.
-const PaceOffloadModeOn = config.PaceOffloadOn
 
 func paceReason(p BudgetPace, ok bool) string {
 	if !ok {
@@ -402,8 +451,9 @@ func (o *PaceOffloader) Offloaded() []PaceOffloadedRole {
 }
 
 // Step decides one step from in (Offloaded, LastStep and HandedBack are
-// filled from the offloader's own state), and carries it out and audits it when the decision
-// says to apply it. A recommend-mode step is only returned, for display.
+// filled from the offloader's own state), and carries it out and audits it
+// when the decision says to apply it. A recommend-mode step is only
+// returned, for display.
 func (o *PaceOffloader) Step(in PaceOffloadInput) (PaceOffloadDecision, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
