@@ -1,0 +1,1 @@
+- PR claim sweeps now defer remaining issue-to-PR link attempts after a deadline or cancellation, avoiding repeated warning self-reports while retrying the links on the next sweep ([#25192](https://github.com/hivecommons/hive/issues/25192)).

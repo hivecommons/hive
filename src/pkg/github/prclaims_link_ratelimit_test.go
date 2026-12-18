@@ -17,30 +17,32 @@ import (
 
 func TestPRClaimLinkErrorLogLevel(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		err     error
-		limited bool
+		name     string
+		err      error
+		deferred bool
 	}{
 		{"primary", &gh.RateLimitError{Response: &http.Response{StatusCode: 403}}, true},
 		{"secondary", &gh.AbuseRateLimitError{Response: &http.Response{StatusCode: 403}}, true},
 		{"wrapped secondary refusal", fmt.Errorf("lookup: %w", &gh.AbuseRateLimitError{Response: &http.Response{StatusCode: 403}}), true},
+		{"wrapped deadline", fmt.Errorf("lookup: %w", context.DeadlineExceeded), true},
+		{"wrapped cancellation", fmt.Errorf("lookup: %w", context.Canceled), true},
 		{"permission failure", errors.New("Resource not accessible by integration"), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
 			logger := slog.New(slog.NewTextHandler(&logs, nil))
-			if got := logPRClaimLinkError(logger, "link failed", "org/repo", 7, 1, tc.err); got != tc.limited {
-				t.Fatalf("rate limited = %v, want %v", got, tc.limited)
+			if got := logPRClaimLinkError(logger, "link failed", "org/repo", 7, 1, tc.err); got != tc.deferred {
+				t.Fatalf("deferred = %v, want %v", got, tc.deferred)
 			}
 			level := "level=WARN"
-			if tc.limited {
+			if tc.deferred {
 				level = "level=INFO"
 			}
 			if !strings.Contains(logs.String(), level) {
 				t.Fatalf("log = %s, want %s", logs.String(), level)
 			}
-			if got := logPRClaimLinkError(nil, "link failed", "org/repo", 7, 1, tc.err); got != tc.limited {
-				t.Fatalf("nil logger changed rate-limit handling: %v", got)
+			if got := logPRClaimLinkError(nil, "link failed", "org/repo", 7, 1, tc.err); got != tc.deferred {
+				t.Fatalf("nil logger changed deferral handling: %v", got)
 			}
 		})
 	}
