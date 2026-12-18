@@ -1,2 +1,1 @@
 - A restarting reviewer-farm worker now releases the claims left under its worker ID before reading the queue, so an old claim no longer prevents it from taking the only available PR.
-- `reviewer-farm.sh start --workers N` now stops sessions above N instead of only adding missing ones, so scaling the fleet down actually takes effect.

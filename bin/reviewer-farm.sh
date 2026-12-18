@@ -380,19 +380,6 @@ start_farm() {
     tmux new-session -d -s "$sess" "exec '$SELF' worker '$i' >>'$log_file' 2>&1"
     echo "reviewer-farm: started worker $i (session $sess, log $log_file)"
   done
-  # Scaling down: `start --workers N` with more sessions already running must
-  # stop the extras, not just start the missing ones. Without this a scale-down
-  # silently no-ops and the fleet keeps the old worker count.
-  local existing
-  while IFS= read -r existing; do
-    [[ -n "$existing" ]] || continue
-    local idx="${existing##*-}"
-    [[ "$idx" =~ ^[0-9]+$ ]] || continue
-    (( idx > WORKERS )) || continue
-    tmux kill-session -t "$existing" 2>/dev/null && echo "reviewer-farm: stopped worker $idx (session $existing)"
-    rm -f "$PID_DIR/worker-$idx.pid" 2>/dev/null || true
-  done < <(tmux list-sessions -F '#{session_name}' 2>/dev/null | grep -E '^reviewer-farm-[0-9]+$' || true)
-
   # Clear the durable stop only after the token and gate validated AND the
   # workers started. A failed `start --force` must not resume the farm on the
   # LaunchAgent's next plain start.
