@@ -268,6 +268,12 @@ You are the only process that publishes:
   for the whole array, and records every perspective. Never submit the reports
   one at a time: that posts one comment per perspective and spends the PR's
   verdict slots.
+- A head that already carries one or more recorded perspectives is NOT a reason
+  to skip the review. Judge every configured perspective anyway and submit the
+  whole array in ONE call: the hive records the perspectives that are new and
+  reports the ones it already had as skipped. Stopping because one perspective
+  exists leaves the rest of the set permanently unrecorded, which is exactly the
+  state that pins a PR at one of five forever.
 
 Hard rules for you, unchanged:
 - The review event is COMMENT. Never APPROVE, never REQUEST_CHANGES, never
