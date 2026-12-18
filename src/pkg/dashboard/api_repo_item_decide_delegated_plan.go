@@ -20,6 +20,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 )
 
 // The "Let hive decide" preview (hivecommons/hive#15126). The owner pressed
@@ -90,6 +91,13 @@ type delegatedDecisionPlan struct {
 	// Unchecked names what the plan did not read before it proposed an
 	// approval or a merge, so "as it is" is not read as a clean bill.
 	Unchecked string `json:"unchecked,omitempty"`
+	// Clankers is every contributor the hive can prove touched this item,
+	// newest first and one entry per contributor, so the dialog can show whose
+	// relays have already been on it (2026-12). It is computed per request and
+	// deliberately NOT part of the cached plan: the faces must not go stale for
+	// the cache TTL, and a contributor who just reviewed should appear on the
+	// next open. See delegated_actors.go for the four records it reads.
+	Clankers []delegatedActor `json:"clankers,omitempty"`
 }
 
 // delegatedPlanAlternativeLabel is the preview's merge button: the
@@ -157,6 +165,14 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 	if s.logger != nil {
 		s.logger.Debug("decide-delegated plan", "repo", repoFull, "number", number, "type", itemType, "cache", cache, "prefetch", r.Header.Get(delegatedPlanPrefetchHeader) == "1", "duration_ms", dur.Milliseconds())
 	}
+	// Who has already been on this item rides the answer but not the cached
+	// plan: it is cheap (an artifact read, one bounded log scan and the
+	// in-memory ledger), and it must reflect a review that landed seconds ago.
+	art, err := review.LoadArtifact("")
+	if err != nil {
+		art = review.Artifact{}
+	}
+	plan.Clankers = s.delegatedActorsFor(repoFull, number, art)
 	jsonResponse(w, plan)
 }
 
