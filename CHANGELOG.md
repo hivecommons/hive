@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.315.0)
+
+### Added
+
+- The admin MCP can now read and change the operator PR notification settings: `settings_read` section `pr_notifications` returns the hive-wide switch, your own per-event preferences and your watched PRs (a part your role cannot read is omitted with a note), and the new preview/confirm operations `pr_events_set` (owner only), `pr_prefs_set` and `pr_follow_set` change them through the dashboard's own endpoints, so a confirmed change matches the panel's and a stale preview is refused. `audit_log` with `action: "notify_pr_*"` lists the notices sent and suppressed with their reasons (#25217, part of #25209).
+
 ## 2026-12-18 (v6.314.0)
 
 ### Added
