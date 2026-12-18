@@ -1,1 +1,0 @@
-- The hub now limits each self-hosted hive's spoke tunnel traffic (8 MiB/s by default, `HIVE_HUB_TUNNEL_MAX_BYTES_PER_SEC`; stream cap via `HIVE_HUB_TUNNEL_MAX_STREAMS`), slowing only the hive over its limit and logging and counting each throttle so one busy hive cannot starve the others ([#25115](https://github.com/hivecommons/hive/issues/25115)).
