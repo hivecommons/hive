@@ -1,0 +1,1 @@
+- Contributor agent launches no longer inherit the relay's hub registration token or router lookup credentials. If your LiteLLM proxy requires inference authentication, give Claude Code a separate inference key in `ANTHROPIC_API_KEY`; `HIVE_LITELLM_API_KEY` now stays with the relay for model discovery ([#25110](https://github.com/hivecommons/hive/issues/25110)).

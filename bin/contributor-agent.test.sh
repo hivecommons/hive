@@ -1648,7 +1648,7 @@ rm -rf "${seed_home}/.claude"
 #    `tmux new-session`, and tmux is told to pass RGB through.
 agent_src="$(dirname "$0")/contributor-agent.sh"
 colorterm_line="$(grep -n 'export COLORTERM="\${COLORTERM:-truecolor}"' "$agent_src" | cut -d: -f1 | head -1)"
-new_session_line="$(grep -n 'tmux new-session -d -s "\$TMUX_SESSION"' "$agent_src" | cut -d: -f1 | head -1)"
+new_session_line="$(grep -n 'contributor_agent_tmux_new_session -d -s "\$TMUX_SESSION"' "$agent_src" | cut -d: -f1 | head -1)"
 if [[ -z "$colorterm_line" || -z "$new_session_line" || "$colorterm_line" -ge "$new_session_line" ]]; then
   echo "#7866: COLORTERM must be exported (defaulting to truecolor) BEFORE tmux new-session; got colorterm=${colorterm_line:-none} new-session=${new_session_line:-none}" >&2
   exit 1
@@ -1657,6 +1657,23 @@ if ! grep -q "tmux set-option -s -a terminal-overrides ',\*:Tc'" "$agent_src"; t
   echo "#7866: tmux must be told to pass RGB through (terminal-overrides ,*:Tc)" >&2
   exit 1
 fi
+
+# Exercise the same launcher wrapper used by local and container mode without
+# starting a tmux server. Values already held by a server are masked per session.
+(
+  source "$(dirname "$agent_src")/lib/contributor-agent-env.sh"
+  export HIVE_REGISTRATION_TOKEN=registration-test-token HIVE_LITELLM_API_KEY=model-info-test-key
+  export ANTHROPIC_API_KEY=inference-test-key
+  tmux() {
+    [[ ! -v HIVE_REGISTRATION_TOKEN && ! -v HIVE_LITELLM_API_KEY &&
+      "$ANTHROPIC_API_KEY" == inference-test-key &&
+      "$*" == "new-session -d -s test "* &&
+      " $* " == *" -e HIVE_REGISTRATION_TOKEN= "* &&
+      " $* " == *" -e HIVE_LITELLM_API_KEY= "* ]]
+  }
+  contributor_agent_tmux_new_session -d -s test
+  [[ "$HIVE_REGISTRATION_TOKEN" == registration-test-token && "$HIVE_LITELLM_API_KEY" == model-info-test-key ]]
+)
 
 # 6. Retired hosted-hive domain: a contributor.env written before the
 #    *.hive.kubestellar.io -> *.hive.hivecommons.dev move must dial the live

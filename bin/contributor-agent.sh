@@ -21,6 +21,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "${SCRIPT_DIR}/lib/contributor-agent-env.sh"
 CONFIG_DIR="${HOME}/.config/hive"
 CONFIG_FILE="${CONFIG_DIR}/contributor.env"
 TMUX_SESSION="contributor"
@@ -152,9 +153,7 @@ if [[ -n "${HIVE_PRE_AGENT_HOOK:-}" ]]; then
 fi
 
 # LiteLLM backend: Claude Code pointed at the contributor's own LiteLLM proxy.
-# The endpoint comes from HIVE_LITELLM_ENDPOINT (persisted in contributor.env);
-# the API key is env-only (HIVE_LITELLM_API_KEY) and is never written to disk
-# by setup. Exported here so the tmux session and CLI inherit them.
+# Claude uses ANTHROPIC_API_KEY for inference, not the relay's model-info key.
 if [[ "$AGENT_BACKEND" == "litellm" ]]; then
   if [[ -z "${HIVE_LITELLM_ENDPOINT:-}" ]]; then
     echo "ERROR: AGENT_BACKEND=litellm but HIVE_LITELLM_ENDPOINT is not set."
@@ -162,9 +161,6 @@ if [[ "$AGENT_BACKEND" == "litellm" ]]; then
     exit 1
   fi
   export ANTHROPIC_BASE_URL="$HIVE_LITELLM_ENDPOINT"
-  if [[ -n "${HIVE_LITELLM_API_KEY:-}" ]]; then
-    export ANTHROPIC_API_KEY="$HIVE_LITELLM_API_KEY"
-  fi
 fi
 
 # Local model server (#25051 H19): the launcher passes one endpoint, already
@@ -626,7 +622,7 @@ detect_cli() {
 }
 
 if [[ "${HIVE_CONTRIBUTOR_AGENT_TEST_DETECT_CLI:-}" == "1" ]]; then
-  detect_cli "$AGENT_BACKEND"
+  contributor_agent_exec detect_cli "$AGENT_BACKEND"
   exit 0
 fi
 
@@ -776,7 +772,7 @@ if [[ "$AGENT_BACKEND" == "cline" ]]; then
   fi
   "${HIVE_CLINE_RUNNER:-crux}" cline-turn --model "${AGENT_MODEL:-}" --check || exit 1
 fi
-STATUS=$(detect_cli "$AGENT_BACKEND")
+STATUS=$(contributor_agent_exec detect_cli "$AGENT_BACKEND")
 case "$STATUS" in
   NOT_INSTALLED)
     echo "ERROR: $AGENT_BACKEND CLI not found."
@@ -938,7 +934,7 @@ if [[ "$CONTRIBUTOR_MODE" == "interactive" ]]; then
   # `capture-pane -p` output is colour-free, so the relay's pane reads are
   # unaffected. Honour an operator's own value if one is already set.
   export COLORTERM="${COLORTERM:-truecolor}"
-  tmux new-session -d -s "$TMUX_SESSION" -c "$HIVE_WORKSPACE_DIR" -x 200 -y 50
+  contributor_agent_tmux_new_session -d -s "$TMUX_SESSION" -c "$HIVE_WORKSPACE_DIR" -x 200 -y 50
   tmux set-option -s -a terminal-overrides ',*:Tc' 2>/dev/null || true
 fi
 
@@ -1034,7 +1030,7 @@ if [[ "$CONTRIBUTOR_MODE" == "interactive" ]]; then
   # still forks the pane into the dead directory. The `cd` in the literal
   # launch line is what actually carries the fix; -c is defense-in-depth for a
   # healthy server.
-  tmux send-keys -t "$TMUX_SESSION" "cd $(printf %q "$HIVE_AGENT_CWD") && $CMD $PERM_FLAG $SELECTION_FLAGS" Enter
+  tmux send-keys -t "$TMUX_SESSION" "cd $(printf %q "$HIVE_AGENT_CWD") && unset ${contributor_relay_only_env[*]} && $CMD $PERM_FLAG $SELECTION_FLAGS" Enter
 
   # Auto-dismiss startup prompts (workspace trust, theme picker, etc.)
   AUTO_DISMISS_ATTEMPTS=10

@@ -38,6 +38,7 @@ const RELAY_PATH = path.join(__dirname, 'contributor-relay.js');
 
 function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, newSessionFails = false, gitStatus = '', ghIssueEditFailures = 0, subIssuesSummary = null, mlxPreflightError = null, forgejoResponse = null } = {}) {
   const commands = [];
+  const tmuxNewSessions = [];
   // #7924: how many `gh issue edit` calls fail before one succeeds — models a
   // label the repository does not define (the first add fails, the relay
   // creates it, the retry lands) or a gh that is down for good.
@@ -81,6 +82,7 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
       return '';
     }
     if (/\btmux new-session\b/.test(cmd)) {
+      tmuxNewSessions.push({ cmd, env: { ...(opts?.env || process.env) } });
       if (newSessionFails) throw new Error('tmux: cannot create session');
       sessionGone = false;
       return '';
@@ -454,6 +456,7 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   const ws = new stubs.ws();
   relay.setWs(ws);
   relay.__commands = commands;
+  relay.__tmuxNewSessions = tmuxNewSessions;
   relay.__failNextNudge = () => { failNextLiteralSend = true; };
   relay.__sent = sent;
   relay.__wsInstances = wsInstances;
@@ -974,7 +977,7 @@ test('a relaunch cds somewhere resolvable before starting the CLI', () => {
   const relay = loadRelay({ backend: 'agy' });
   try {
     const launched = relay.launchCommandWithCwd('agy --dangerously-skip-permissions');
-    assert.match(launched, /^cd .+ && agy --dangerously-skip-permissions$/,
+    assert.match(launched, /^cd .+ && unset .+ && agy --dangerously-skip-permissions$/,
       `relaunch must pin the cwd, got: ${launched}`);
     // With no HIVE_AGENT_CWD exported (an older entrypoint), the relay's own
     // cwd remains the fallback, so this keeps its previous behaviour.
@@ -1014,7 +1017,7 @@ test('a relaunch prefers HIVE_AGENT_CWD over the relay cwd', () => {
   const relay = loadRelay({ backend: 'agy', env: { HIVE_AGENT_CWD: '/home/agent' } });
   try {
     const launched = relay.launchCommandWithCwd('agy --dangerously-skip-permissions');
-    assert.match(launched, /^cd '?\/home\/agent'? && agy --dangerously-skip-permissions$/,
+    assert.match(launched, /^cd '?\/home\/agent'? && unset .+ && agy --dangerously-skip-permissions$/,
       `relaunch must cd into HIVE_AGENT_CWD, got: ${launched}`);
     assert.ok(!launched.includes(`cd ${process.cwd()} `),
       `relaunch must not land back in the relay's own checkout: ${launched}`);
@@ -2275,7 +2278,7 @@ test('openhands headless env leaves an explicit LLM_MODEL alone and is a no-op f
   }
   const other = loadRelay({ backend: 'muse', mode: 'headless', model: 'some-model' });
   try {
-    assert.strictEqual(other.headlessChildEnv(), process.env, 'non-openhands backends must not get a copied env');
+    assert.strictEqual(other.headlessChildEnv().LLM_MODEL, process.env.LLM_MODEL, 'non-openhands backends must not inject a model');
   } finally { teardown(other); }
 });
 
@@ -6165,7 +6168,8 @@ test('#13456 commands level prefixes the shim PATH onto the CLI launch only, and
   const relay = quietly(() => loadRelay({ backend: 'agy', env: { HIVE_AGENT_CWD: '/home/agent', HIVE_RELAY_AUDIT_LEVEL: 'commands' } }));
   try {
     const launched = relay.launchCommandWithCwd('agy --x');
-    assert.ok(launched.startsWith(`cd '/home/agent' && PATH='${relay.RELAY_AUDIT_SHIM_DIR}':"$PATH" agy --x`), launched);
+    assert.match(launched, /^cd '\/home\/agent' && unset .+ && PATH=/);
+    assert.ok(launched.endsWith(`PATH='${relay.RELAY_AUDIT_SHIM_DIR}':"$PATH" agy --x`), launched);
     for (const op of ['gh', 'git']) {
       const file = path.join(relay.RELAY_AUDIT_SHIM_DIR, op);
       const body = fs.readFileSync(file, 'utf8');
@@ -24658,19 +24662,35 @@ test('eval: the gh shim refuses outward writes and passes reads through (#22338)
   } finally { teardown(relay); }
 });
 
-test('eval: the agent environment carries no GitHub token and puts the shim first on PATH (#22338)', () => {
-  const relay = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1', GH_TOKEN: 'ghp_secret', GITHUB_TOKEN: 'github_secret', GH_ENTERPRISE_TOKEN: 'ent_secret' } });
+test('agent environments omit relay secrets, and eval additionally removes GitHub credentials (#25110)', () => {
+  const relay = loadRelay({ backend: 'litellm', env: { HIVE_EVAL_OPT_IN: '1' } });
+  const previous = process.env;
+  const relaySecrets = { HIVE_LITELLM_API_KEY: 'model-info-test-key', HIVE_REGISTRATION_TOKEN: 'registration-test-token',
+    AGENT_ROUTER_USAGE_KEY: 'router-test-key' };
+  const githubEnv = { GH_TOKEN: 'gh-test', GITHUB_TOKEN: 'github-test', GH_ENTERPRISE_TOKEN: 'ent-test',
+    GITHUB_PAT: 'pat-test', GIT_ASKPASS: 'askpass-test', GIT_TERMINAL_PROMPT: '0' };
+  process.env = { ...previous, ...relaySecrets, ...githubEnv, ANTHROPIC_API_KEY: 'inference-test-key' };
   try {
     const shimDir = path.join(relay.__tmpDir, 'shim');
-    const env = relay.evalChildEnv(shimDir);
-    assert.strictEqual(env.GH_TOKEN, undefined, 'GH_TOKEN leaked into the eval environment');
-    assert.strictEqual(env.GITHUB_TOKEN, undefined, 'GITHUB_TOKEN leaked into the eval environment');
-    assert.strictEqual(env.GH_ENTERPRISE_TOKEN, undefined, 'GH_ENTERPRISE_TOKEN leaked into the eval environment');
-    assert.ok(env.PATH.startsWith(shimDir + ':'), 'the gh shim is not first on PATH');
-    // The NORMAL headless environment keeps the token: the block is scoped
-    // to eval tasks only.
-    assert.ok(relay.evalChildEnv(shimDir) !== process.env, 'sanity');
-  } finally { teardown(relay); }
+    const evalEnv = relay.evalChildEnv(shimDir);
+    const headlessEnv = relay.headlessChildEnv();
+    assert.ok(relay.recreateTmuxSession());
+    const session = relay.__tmuxNewSessions.at(-1);
+    const launch = relay.launchCommandWithCwd('claude');
+    for (const [name, value] of Object.entries(relaySecrets)) {
+      for (const env of [evalEnv, headlessEnv, session.env]) assert.ok(!Object.hasOwn(env, name), name);
+      assert.match(session.cmd, new RegExp(`-e ${name}=(?: |$)`));
+      assert.ok(launch.split(' && ').some(part => part.startsWith('unset ') && part.split(' ').includes(name)));
+      assert.strictEqual(process.env[name], value, `${name} must remain available to the relay`);
+    }
+    for (const name of Object.keys(githubEnv)) assert.ok(!Object.hasOwn(evalEnv, name), name);
+    assert.strictEqual(headlessEnv.GH_TOKEN, githubEnv.GH_TOKEN);
+    assert.strictEqual(headlessEnv.ANTHROPIC_API_KEY, 'inference-test-key');
+    assert.ok(evalEnv.PATH.startsWith(shimDir + ':'), 'the gh shim is not first on PATH');
+  } finally {
+    process.env = previous;
+    teardown(relay);
+  }
 });
 
 test('eval: the worktree gets an invalid push URL and a failing pre-push hook (#22338)', () => {

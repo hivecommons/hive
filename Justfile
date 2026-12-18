@@ -257,11 +257,11 @@ contribute-check-backend backend="claude":
         if [[ -z "${HIVE_LITELLM_ENDPOINT:-}" ]]; then
           echo "ERROR: HIVE_LITELLM_ENDPOINT not set."
           echo "  export HIVE_LITELLM_ENDPOINT=https://your-litellm-host:4000"
-          echo "  export HIVE_LITELLM_API_KEY=sk-...   # only if your proxy requires a key"
+          echo "  export ANTHROPIC_API_KEY=sk-...   # inference key, if required"
           exit 1
         fi
-        if [[ -z "${HIVE_LITELLM_API_KEY:-}" ]]; then
-          echo "NOTE: HIVE_LITELLM_API_KEY not set — assuming your proxy accepts unauthenticated requests."
+        if [[ -z "${ANTHROPIC_API_KEY:-}" ]]; then
+          echo "NOTE: ANTHROPIC_API_KEY not set — assuming your proxy accepts unauthenticated inference."
         fi
         echo "LiteLLM endpoint: ${HIVE_LITELLM_ENDPOINT}"
         echo "  Claude Code will run with ANTHROPIC_BASE_URL=${HIVE_LITELLM_ENDPOINT}"
@@ -1619,6 +1619,7 @@ contribute-hive backend="" mode="docker": check-version
         echo "ERROR: Run from the hive repo root (need bin/contributor-relay.js)"
         exit 1
       fi
+      source "${SCRIPT_DIR}/lib/contributor-agent-env.sh"
 
       # The hub's assignment prompt tells the agent to clone into
       # "$HIVE_WORKSPACE_DIR/<owner>/<repo>" (buildTaskPrompt in
@@ -1774,22 +1775,23 @@ contribute-hive backend="" mode="docker": check-version
         # user-namespace restriction lets the sandbox start and then fails
         # every command it runs, so run one sandboxed no-op now, before the
         # relay connects and advertises readiness.
-        if ! hive_local_sandbox_preflight "$BACKEND"; then
+        if ! contributor_agent_exec hive_local_sandbox_preflight "$BACKEND"; then
           exit 1
         fi
       fi
 
       # LiteLLM: point Claude Code at the contributor's own proxy.
-      # Endpoint comes from contributor.env; the key stays env-only.
+      # Claude consumes the inference key, never the relay's model-info key.
       LITELLM_ENV=""
       if [[ "$BACKEND" == "litellm" ]]; then
         if [[ -z "${HIVE_LITELLM_ENDPOINT:-}" ]]; then
           echo "ERROR: HIVE_LITELLM_ENDPOINT not set. Run: just contribute-setup litellm"
           exit 1
         fi
-        LITELLM_ENV="ANTHROPIC_BASE_URL=${HIVE_LITELLM_ENDPOINT}"
-        if [[ -n "${HIVE_LITELLM_API_KEY:-}" ]]; then
-          LITELLM_ENV="${LITELLM_ENV} ANTHROPIC_API_KEY=${HIVE_LITELLM_API_KEY}"
+        export ANTHROPIC_BASE_URL="$HIVE_LITELLM_ENDPOINT"
+        LITELLM_ENV="ANTHROPIC_BASE_URL=$(printf %q "$ANTHROPIC_BASE_URL")"
+        if [[ -n "${ANTHROPIC_API_KEY:-}" ]]; then
+          LITELLM_ENV="${LITELLM_ENV} ANTHROPIC_API_KEY=$(printf %q "$ANTHROPIC_API_KEY")"
         fi
         if [[ -n "${AGENT_MODEL:-}" ]]; then
           PERM_FLAG="${PERM_FLAG} --model ${AGENT_MODEL}"
@@ -1954,8 +1956,8 @@ contribute-hive backend="" mode="docker": check-version
       # "=name" targets match exactly ("=name:" for pane commands). A bare name
       # falls back to a prefix match, so hive-acme could hit hive-acme-2.
       tmux kill-session -t "=$TMUX_SESSION" 2>/dev/null || true
-      tmux new-session -d -s "$TMUX_SESSION" -x 200 -y 50 -c "$HIVE_WORKSPACE_DIR"
-      tmux send-keys -t "=${TMUX_SESSION}:" "cd $(printf %q "$HIVE_AGENT_CWD") && $AGENT_LAUNCH_CMD" Enter
+      contributor_agent_tmux_new_session -d -s "$TMUX_SESSION" -x 200 -y 50 -c "$HIVE_WORKSPACE_DIR"
+      tmux send-keys -t "=${TMUX_SESSION}:" "cd $(printf %q "$HIVE_AGENT_CWD") && unset ${contributor_relay_only_env[*]} && $AGENT_LAUNCH_CMD" Enter
 
       # Surface a poisoned tmux server rather than letting the backend die a
       # silent, unexplained death 30 seconds into its first task.
@@ -3857,15 +3859,14 @@ contribute-k8s namespace="hive-contributor" outfile="" image_tag="v4":
           fi
           ;;
         litellm)
-          # The entrypoint maps these to ANTHROPIC_BASE_URL/ANTHROPIC_API_KEY
-          # for the claude CLI (bin/contributor-agent.sh) — same wiring the
-          # laptop container path uses. The endpoint is persisted by setup; the
-          # key is env-only by design and must be present when generating.
-          if [[ -n "${HIVE_LITELLM_ENDPOINT:-}" && -n "${HIVE_LITELLM_API_KEY:-}" ]]; then
+          if [[ -n "${HIVE_LITELLM_ENDPOINT:-}" && -n "${ANTHROPIC_API_KEY:-}" ]]; then
             add_cred "HIVE_LITELLM_ENDPOINT" "$(b64 "${HIVE_LITELLM_ENDPOINT}")"
-            add_cred "HIVE_LITELLM_API_KEY" "$(b64 "${HIVE_LITELLM_API_KEY}")"
+            add_cred "ANTHROPIC_API_KEY" "$(b64 "${ANTHROPIC_API_KEY}")"
+            if [[ -n "${HIVE_LITELLM_API_KEY:-}" ]]; then
+              add_cred "HIVE_LITELLM_API_KEY" "$(b64 "${HIVE_LITELLM_API_KEY}")"
+            fi
           else
-            CRED_MISSING="litellm needs HIVE_LITELLM_ENDPOINT and HIVE_LITELLM_API_KEY set in this shell when generating."
+            CRED_MISSING="litellm needs HIVE_LITELLM_ENDPOINT and an ANTHROPIC_API_KEY for inference set in this shell when generating."
           fi
           ;;
         goose)
