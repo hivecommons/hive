@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.292.0)
+
+### Added
+
+- `review.trusted_approval_satisfies` can now be turned on by the hive's owner from Settings → Review Gate and the admin MCP's `review.settings` write, not only by editing `hive.yaml` (#25031), so the owner of a hosted hive — who has no access to the config file — can use the setting it was added for: reviewers short of inference while a maintainer reviews pull requests by hand (#24888). `config_effective_read` shows its value.
+- `hivectl hives relay edit <name> --model-server <url> [--model-server-key-env NAME]` points a relay at a model server on loopback or a private address (a public host is refused), the launcher hands the container one endpoint mapped to `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL` through the host alias, budget kind `local` is implied, and its audit rows are priced `local`; detect it with the `hives.model_server` feature (#25051 H19).
+
+### Fixed
+
+- The desktop and phone widget panels (governor, cost, activity, contributors, customers, activity-detail, summary, skin) stopped failing with a bare 500 HTML page whenever the hub was mid-rollout: every hosted hive's Ingress delegates authentication to the hub's auth-check, and because the hub Deployment restarts its single replica before starting the new one (its database has a single writer), each rollout window made the auth-check answer 503, which nginx turned into a client-facing 500 before the request ever reached the hive. The widget read paths now ride their own ungated Ingress - the hive itself still refuses them without a valid widget token, so nothing opens up - and the hub backfills that Ingress on existing hosted hives within 15 minutes of upgrading.
+
 ## 2026-12-18 (v6.291.0)
 
 ### Added
