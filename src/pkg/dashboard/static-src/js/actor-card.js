@@ -149,8 +149,8 @@
     function actorCardForLogin(login, over) {
       const a = Object.assign({}, over || {});
       if (!a.login) a.login = login;
-      const key = typeof stageTrackerPeopleKey === 'function'
-        ? stageTrackerPeopleKey(login)
+      const key = typeof stageTrackerPersonKey === 'function'
+        ? stageTrackerPersonKey(login)
         : String(login || '').trim().replace(/^@/, '').toLowerCase();
       const people = typeof _stageTracker !== 'undefined' && _stageTracker && _stageTracker.people;
       const person = key && people && typeof people === 'object' ? people[key] : null;
