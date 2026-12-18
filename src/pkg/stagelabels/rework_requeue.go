@@ -13,6 +13,11 @@ type ReworkRequeue struct {
 	Head  string    `json:"head,omitempty"`
 	Count int       `json:"count,omitempty"`
 	At    time.Time `json:"at,omitzero"`
+	// PushChecked says Count was booked only for relays that could push to
+	// the PR (hivecommons/hive#25016). A count without it comes from before
+	// that check — it was spent on relays that could never have pushed — so
+	// it does not hold the PR back: the next take starts the count over.
+	PushChecked bool `json:"push_checked,omitempty"`
 }
 
 // SetReworkRequeue stores key's rework requeue budget; the zero value clears
@@ -25,7 +30,7 @@ func (s *Store) SetReworkRequeue(key string, rq ReworkRequeue) bool {
 	if !ok {
 		return false
 	}
-	if cur := r.ReworkRequeue; cur.Head == rq.Head && cur.Count == rq.Count && cur.At.Equal(rq.At) {
+	if cur := r.ReworkRequeue; cur.Head == rq.Head && cur.Count == rq.Count && cur.At.Equal(rq.At) && cur.PushChecked == rq.PushChecked {
 		return true
 	}
 	r.ReworkRequeue = rq

@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -41,9 +42,11 @@ const (
 
 // takeFixRecovery books one requeue of key for head when the budget allows
 // it: never within fixRecoverInterval of the last one, and at most
-// fixRecoverMaxRequeues per head. A PR with no stage record has no budget
-// to book and is refused. fixQueueMu serialises the read-modify-write
-// against the hub's other budget updates.
+// fixRecoverMaxRequeues per head. A count booked before the push-access
+// check (no PushChecked flag) was spent on relays that could not push, so it
+// is forgiven once: the count starts over (hivecommons/hive#25016). A PR
+// with no stage record has no budget to book and is refused. fixQueueMu
+// serialises the read-modify-write against the hub's other budget updates.
 func (h *ContributeWSHub) takeFixRecovery(key, head string, now time.Time) bool {
 	h.fixQueueMu.Lock()
 	defer h.fixQueueMu.Unlock()
@@ -56,8 +59,8 @@ func (h *ContributeWSHub) takeFixRecovery(key, head string, now time.Time) bool 
 	if !st.At.IsZero() && now.Sub(st.At) < fixRecoverInterval {
 		return false
 	}
-	if st.Head != head {
-		st = stagelabels.ReworkRequeue{Head: head}
+	if st.Head != head || !st.PushChecked {
+		st = stagelabels.ReworkRequeue{Head: head, PushChecked: true}
 	}
 	if st.Count >= fixRecoverMaxRequeues {
 		return false
@@ -72,7 +75,7 @@ func (h *ContributeWSHub) takeFixRecovery(key, head string, now time.Time) bool 
 func (h *ContributeWSHub) exhaustFixRecovery(key, head string, now time.Time) {
 	h.fixQueueMu.Lock()
 	defer h.fixQueueMu.Unlock()
-	h.stageStoreOrShared().SetReworkRequeue(key, stagelabels.ReworkRequeue{Head: head, Count: fixRecoverMaxRequeues, At: now})
+	h.stageStoreOrShared().SetReworkRequeue(key, stagelabels.ReworkRequeue{Head: head, Count: fixRecoverMaxRequeues, At: now, PushChecked: true})
 }
 
 // holdFixRecovery restarts key's requeue interval: its fix just finished,
@@ -96,9 +99,11 @@ func (h *ContributeWSHub) forgetFixRecoveryLocked(key string) {
 	h.stageStoreOrShared().SetReworkRequeue(key, stagelabels.ReworkRequeue{})
 }
 
-// fixRecoveryExhausted reports whether rq has no requeue left for head.
+// fixRecoveryExhausted reports whether rq has no requeue left for head. A
+// count booked before the push-access check (no PushChecked flag) does not
+// hold the PR back (hivecommons/hive#25016).
 func fixRecoveryExhausted(rq stagelabels.ReworkRequeue, head string) bool {
-	return rq.Head == head && rq.Count >= fixRecoverMaxRequeues
+	return rq.PushChecked && rq.Head == head && rq.Count >= fixRecoverMaxRequeues
 }
 
 // contributorRenudgeInterval is the stage engine's contributor re-nudge
@@ -119,8 +124,12 @@ func (h *ContributeWSHub) contributorRenudgeInterval() time.Duration {
 // the stage store holds in 072 that is neither queued nor in flight, within
 // the requeue budget. A PR that merged or closed is never requeued, and the
 // dispatch check (dropClosedFixes) reads the PR again before any relay gets
-// it. It returns how many PRs were requeued.
-func (h *ContributeWSHub) requeueLostRework(sched *fixqueue.Scheduler) int {
+// it. login is the relay asking (selectFixTask): its requeue spends the
+// budget only on PRs that login's contributor can push to, so a relay that
+// cannot push a PR costs it nothing, however often it asks and however often
+// the hive restarts (hivecommons/hive#25016). An empty login skips that
+// check. It returns how many PRs were requeued.
+func (h *ContributeWSHub) requeueLostRework(login string, sched *fixqueue.Scheduler) int {
 	store := h.stageStoreOrShared()
 	if store == nil || sched == nil {
 		return 0
@@ -141,6 +150,10 @@ func (h *ContributeWSHub) requeueLostRework(sched *fixqueue.Scheduler) int {
 	}
 	open := h.openPRIndex()
 	h.warmReworkPRStatesForUsers(nil, open)
+	// One deadline for the whole pass: a PR not read in time counts as
+	// unknown and is skipped, with nothing booked.
+	ctx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
+	defer cancel()
 	now := time.Now()
 	n := 0
 	for _, ai := range owed {
@@ -161,6 +174,12 @@ func (h *ContributeWSHub) requeueLostRework(sched *fixqueue.Scheduler) int {
 			// An archived repository is read-only: no relay can push the
 			// rework (hivecommons/hive#24291).
 			h.logArchivedSkipOnce(repo, "pr", ai.Key)
+			continue
+		}
+		if login != "" && !h.fixOfferable(ctx, login, h.canonicalRepoKey(repo), number, ai.Record.Author) {
+			// This relay's contributor cannot push the PR's branch: asking
+			// again must not spend its hand-outs. A relay that can push
+			// requeues it when it asks.
 			continue
 		}
 		// In the global queue model, push-held checks are done at dispatch time.

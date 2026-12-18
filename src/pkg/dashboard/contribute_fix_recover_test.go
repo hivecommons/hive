@@ -110,7 +110,10 @@ func TestFixRecoverDoesNotRedispatchHeadFixedWhileDisconnected(t *testing.T) {
 			head = newHead
 			readsAfterRestart.Add(1)
 		}
-		fmt.Fprintf(w, `{"state":"open","head":{"sha":%q}}`, head)
+		// The PR is alice's, from her own fork, so the push-access check
+		// (hivecommons/hive#25016) offers it to alice's relay without a
+		// permission read.
+		fmt.Fprintf(w, `{"state":"open","user":{"login":"alice"},"head":{"sha":%q,"repo":{"full_name":"alice/r","owner":{"login":"alice"}}}}`, head)
 	}))
 	defer api.Close()
 	setup := func(store *stagelabels.Store) (*ContributeWSHub, *ContributorConnection) {

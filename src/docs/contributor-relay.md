@@ -1799,6 +1799,17 @@ The PRs are grouped four ways:
 | **Reworking** | 071 and 072 PRs with a commit pushed since the return, or a fix-pr or rework session running on the PR |
 | **Hive fixing** | 070 (a hive PR the hive is fixing) and 074 (a contributor PR the hive adopted) |
 
+Before the hive hands a PR's rework to a relay as a `fix-pr` task, it checks that the relay's contributor can push to the PR's head branch — a run that ends in GitHub refusing the push is wasted and used to consume one of the PR's few hand-outs. Where the head branch lives decides who can push:
+
+| The PR's head branch is in | Who can push to it |
+| --- | --- |
+| The PR's own repository (not a fork) | Anyone with `write` or `admin` on that repository, the author included |
+| A fork | The PR's author and the fork's owner |
+| A fork with "Allow edits by maintainers" on | Also anyone with `write` or `admin` on the PR's own repository |
+| A fork that was deleted | Nobody |
+
+A relay whose contributor cannot push is skipped, and it is offered the rework it *can* push even when a PR it cannot is first in the queue. A hand-out is spent only on a relay that can push, and one contributor's refused push no longer takes the repository's fixes away from every other relay. A PR nobody connected can push to keeps its hand-outs and waits for someone who can. A PR an operator rerouted to a relay is offered to that relay regardless. When GitHub cannot be read, only the PR's author is offered it.
+
 Each row shows:
 
 - the PR and the issues it closes;
