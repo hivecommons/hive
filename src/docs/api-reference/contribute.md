@@ -12,6 +12,7 @@ Part of the [Dashboard REST API reference](../api-reference.md); see that page f
 | `POST` | `/api/contribute/invite` | Public | Contribute Invite | `pkg/dashboard/api_contribute.go:269` |
 | `POST` | `/api/contribute/reissue-token` | Public | Contribute Reissue Token | `pkg/dashboard/api_contribute.go:270` |
 | `GET` | `/api/contribute/status` | Public | Contribute Status | `pkg/dashboard/api_contribute.go:272` |
+| `GET` | `/api/v1/contributor/me/waiting` | Contributor registration token | Items waiting on the calling contributor (`hive.contributor.waiting/v1`); see [api-reference.md](../api-reference.md) ([#25003](https://github.com/hivecommons/hive/issues/25003)) | `pkg/dashboard/contribute_waiting.go` |
 | `GET` | `/api/contribute/repositories` | Public | Contribution-eligible repositories for a contributor `repo_scope`: `{repositories:[{id,forge,host,full_name}],refused:[{forge,host,full_name,reason}],generated_at}`, the monitored repos minus `hub.disabled_repos`; `id` is `{forge}/{host}/{owner}/{name}` lower-cased ([#12805](https://github.com/hivecommons/hive/issues/12805)). `refused` lists each monitored repo that is not offered, with the reason `unsupported_forge` or `disabled_repo` ([#20417](https://github.com/hivecommons/hive/issues/20417)) | `pkg/dashboard/api_contribute.go:275` |
 | `GET` | `/api/contribute/activity` | Public | Contribute Activity | `pkg/dashboard/api_contribute.go:279` |
 | `GET` | `/api/contribute/fleet` | Public | Contribute Fleet | `pkg/dashboard/api_contribute.go:280` |

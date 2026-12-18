@@ -702,6 +702,10 @@ type Server struct {
 	hubPushedDashboardURL string
 
 	contributeHub *ContributeWSHub
+	// contributorWaitsStore is the contributor waiting list (#25003), created
+	// on first use by contributorWaits.
+	contributorWaitsMu    sync.Mutex
+	contributorWaitsStore *contributorWaitStore
 	// stageRunner is the Spektacular stage runner (hivecommons/hive#8303),
 	// installed at boot and rewired on config change (#9172); nil when
 	// runs.spektacular.enabled is off.

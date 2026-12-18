@@ -528,6 +528,7 @@ always resolved server-side from the validated token.
 | `GET`/`POST` | `/api/v1/contributors` | GitHub token + allowlist | Contributor list | `pkg/dashboard/api_contribute.go:1532` |
 | `GET`/`POST` | `/api/v1/knowledge` | GitHub token + allowlist | Knowledge export | `pkg/dashboard/api_contribute.go:1534` |
 | `GET`/`POST` | `/api/v1/me` | GitHub token (self-scoped, no allowlist) | Current contributor profile | `pkg/dashboard/api_contribute.go:1536` |
+| `GET` | `/api/v1/contributor/me/waiting` | Contributor registration token (not a GitHub token) | What is waiting on the calling contributor, schema `hive.contributor.waiting/v1`. Open items by default, oldest start first; `?include_answered=1&since=<RFC 3339>` adds answered history. Scoped to the token's contributor; the summary is a fixed phrase, never issue text. Answered records are kept 90 days (`HIVE_CONTRIBUTOR_WAITING_RETENTION_DAYS`) ([#25003](https://github.com/hivecommons/hive/issues/25003)) | `pkg/dashboard/contribute_waiting.go` |
 | `POST` | `/api/v1/prs/{owner}/{repo}/{number}/queue-automerge` | GitHub token + merger/owner role (POST only; GET returns 405) | Queue PR auto-merge using the validated actor and current PR head | `pkg/dashboard/api_contribute.go` |
 ## Nous / Experiment Lab
 

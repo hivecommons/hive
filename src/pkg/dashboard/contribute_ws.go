@@ -6379,6 +6379,10 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			// agent left none (contribute_needs_decision_park.go).
 			if verdict == completionVerdictNeedsDecision && completedTask != nil && !wrongBaseParked {
 				taskCopy := *completedTask
+				if taskCopy.Kind == "issue" && taskCopy.ExternalID == "" {
+					h.server.openContributorWait(contribWaitKindQuestion, s.contributor.profile.GitHubUsername,
+						taskCopy.Repo, taskCopy.Number, taskCopy.URL, time.Now())
+				}
 				go h.postNeedsDecisionPark(&taskCopy, msg.TaskID, s.contributor.profile.GitHubUsername, verdictReason, taskAssignedAt)
 			}
 			if completedTask != nil {
