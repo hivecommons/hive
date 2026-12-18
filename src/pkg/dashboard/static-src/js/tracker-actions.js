@@ -2121,8 +2121,9 @@
       // faces open the same hover as every other avatar. Guarded: this branch
       // and the card PR land independently, and the sentence below is the
       // correct fallback until both are in.
-      if (typeof actorCardText === 'function') {
-        const card = actorCardText({
+      const cardFn = typeof window !== 'undefined' ? window.actorCardText : null;
+      if (typeof cardFn === 'function') {
+        const card = cardFn({
           kind: 'clanker',
           login: a.login,
           id: a.contributorId,
