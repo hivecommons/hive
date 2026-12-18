@@ -23,13 +23,13 @@ import (
 // preferences or follows.
 
 const (
-	// prEventsMaxSettleSeconds bounds notifications.pr_events.settle_window.
+	// prEventsMaxSettleSeconds bounds the PR events settle window.
 	// The value is display-and-policy only; a day is far past useful and
 	// keeps a typo (a year in seconds) from silencing notices forever.
 	prEventsMaxSettleSeconds = 24 * 60 * 60
-	// prEventsMaxBurstPeriodSeconds bounds notifications.pr_events.burst_period.
+	// prEventsMaxBurstPeriodSeconds bounds the PR events coalescing window.
 	prEventsMaxBurstPeriodSeconds = 24 * 60 * 60
-	// prEventsMaxBurstThreshold bounds notifications.pr_events.burst_threshold.
+	// prEventsMaxBurstThreshold bounds the PR events coalescing threshold.
 	prEventsMaxBurstThreshold = 1000
 	// prEventsMinDisabled marks the "-1 disables it" convention shared by
 	// the settle window, the burst threshold and the burst period.
@@ -397,7 +397,7 @@ func (s *PRNotificationService) normalizeChannels(in []prChannelBody) ([]prnotic
 			return nil, fmt.Errorf("unknown channel %q (valid: %s)", raw.Kind, strings.Join(prKnownChannels, ", "))
 		}
 		if !allowed[kind] {
-			return nil, fmt.Errorf("channel %q is not allowed by this hive's notifications.pr_events.allowed_channels", raw.Kind)
+			return nil, fmt.Errorf("channel %q is not allowed by this hive's PR events channel allowlist", raw.Kind)
 		}
 		ref := prnotice.ChannelRef{Kind: kind, Name: strings.TrimSpace(raw.Name)}
 		if seen[ref.Key()] {
