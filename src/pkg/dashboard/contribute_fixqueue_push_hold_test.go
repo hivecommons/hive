@@ -219,6 +219,24 @@ func TestFixPushHold_ForkHeadDenialBlocksThePR(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#24966: fix tasks coalesce on check and signature, not
+// repository, so one task can carry PRs from two repositories. A write
+// denial that names no repository cannot be pinned to either, so it books no
+// hold (TestFixPushHold_CoalescedWriteDenial covers the one-repository task).
+func TestFixPushHold_UnnamedDenialNeedsOneRepository(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	mixed := []WSFixPR{{Repo: "org/r", Number: 1}, {Repo: "org/other", Number: 7}}
+	if hub.recordFixPRPushDenials(alice, "fix-mixed", mixed, "remote: Write access to repository not granted.") {
+		t.Fatal("an unnamed denial on a cross-repository task must not block the run")
+	}
+	for _, pr := range mixed {
+		if _, held := hub.contributorPushHeldLogin("alice", hub.canonicalRepoKey(pr.Repo), pr.Number, time.Now()); held {
+			t.Errorf("unnamed denial held %s#%d on a cross-repository task", pr.Repo, pr.Number)
+		}
+	}
+}
+
 // hivecommons/hive#24966: a blocked rework run is GitHub refusing the relay's
 // push, not the model's work. The wall rollups leave it out, as
 // readTaskRunStats does, and no empty scenario bucket appears.

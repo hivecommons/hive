@@ -175,6 +175,13 @@ func (h *ContributeWSHub) recordFixPRPushDenials(c *ContributorConnection, taskI
 			return false
 		}
 	}
+	// A denial that names no repository can only be attributed when the
+	// task's PRs all live in one. Fix tasks coalesce on check and signature,
+	// not repository, so one task may carry PRs from two repositories; a
+	// denial printed for one of them says nothing about the other.
+	if len(repos) == 0 && !fixPRsShareOneRepo(h, prs) {
+		return false
+	}
 	blocked := false
 	for _, pr := range prs {
 		repo := h.canonicalRepoKey(pr.Repo)
@@ -203,6 +210,24 @@ func (h *ContributeWSHub) recordFixPRPushDenials(c *ContributorConnection, taskI
 		blocked = blocked || outcome == repoPushHoldBooked || outcome == repoPushHoldBookedOnSecond || outcome == repoPushInsideHold
 	}
 	return blocked
+}
+
+// fixPRsShareOneRepo reports whether every PR with a usable repository and
+// number lives in the same canonical repository.
+func fixPRsShareOneRepo(h *ContributeWSHub, prs []WSFixPR) bool {
+	shared := ""
+	for _, pr := range prs {
+		repo := h.canonicalRepoKey(pr.Repo)
+		if repo == "" || pr.Number <= 0 {
+			continue
+		}
+		if shared == "" {
+			shared = repo
+		} else if !strings.EqualFold(shared, repo) {
+			return false
+		}
+	}
+	return true
 }
 
 // forkPushEvidence is how strongly a reason says the contributor could not
