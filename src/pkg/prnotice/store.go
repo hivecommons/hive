@@ -804,6 +804,29 @@ func (s *Store) AddDigest(user string, item DigestItem) error {
 	return s.saveLocked()
 }
 
+// DigestOperators returns, sorted, the operators whose email digest is on:
+// at least one enabled event preference asks for the digest. The email
+// sender asks only these operators for items, so an operator who turned the
+// digest off is not mailed what is still queued for them (#25214).
+func (s *Store) DigestOperators() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var users []string
+	for user, prefs := range s.doc.Users {
+		if prefs == nil {
+			continue
+		}
+		for _, pref := range prefs.Events {
+			if pref != nil && pref.Enabled && pref.Digest {
+				users = append(users, user)
+				break
+			}
+		}
+	}
+	sort.Strings(users)
+	return users
+}
+
 // DigestItems returns an operator's digest items, oldest first.
 func (s *Store) DigestItems(user string) []DigestItem {
 	s.mu.Lock()
