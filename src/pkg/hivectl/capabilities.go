@@ -45,6 +45,10 @@ const (
 	// the relay holds under `tasks` (#24846 H13).
 	FeatureRelayStatusTasks = "relay.status_tasks"
 
+	// FeatureRelayTaskControl means `hivectl relay task pause|resume|hand-back`
+	// (#24846 H13): control of one task by id.
+	FeatureRelayTaskControl = "relay.task_control"
+
 	// FeatureHivesRelayBackend means `hives relay edit --backend`.
 	FeatureHivesRelayBackend = "hives.relay_backend"
 
@@ -63,6 +67,10 @@ const (
 	FeatureRelayStop   = "relay.stop"
 	FeatureRelayDrain  = "relay.drain"
 	FeatureRelayResume = "relay.resume"
+	// FeatureRelayStart means `relay start` launches a relay under a detached
+	// `relay supervise` process, and `relay status` reports that supervisor
+	// (#24866).
+	FeatureRelayStart = "relay.start"
 	// FeatureRelayStatusQuota means `relay status` carries the quota reading
 	// (quota.source, left_percent, reserve_percent) (#24846 H6).
 	FeatureRelayStatusQuota = "relay.status_quota"
@@ -155,9 +163,9 @@ func Features() []string {
 	features := []string{
 		FeatureProfilesPreserveUnknown, FeatureAILoginClaude, FeatureGitHubSignInStdin, FeatureResult,
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
-		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable,
+		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable, FeatureRelayStart,
 		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost,
-		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds, FeatureRelayIntake, FeatureRelayStatusTasks,
+		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds, FeatureRelayIntake, FeatureRelayStatusTasks, FeatureRelayTaskControl,
 	}
 	sort.Strings(features)
 	return features

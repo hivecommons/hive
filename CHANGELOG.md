@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.287.0)
+
+### Added
+
+- Published the fake hub and a fake AI tool as a versioned test fixture, so a client that drives the contributor relay can prove its load-bearing guarantees (no task started past a limit, no task left held after pause or quit) against the **real** relay with no live hive, no credential and no AI quota: image `ghcr.io/hivecommons/hive-fakehub` tagged with each hive release, scripted by a mounted fixture file (tasks, faults, capability set — the "older hive" path is a switched-off token, not an older image), inspectable via `GET /_fake/state` (leases by contributor and task, every frame, every task outcome), with the fake backend selected by name (`AGENT_BACKEND=fakeclaude`) instead of shadowing the real CLI. The image binds to loopback by default; opt in to off-container access only for trusted test clients ([#24541](https://github.com/hivecommons/hive/issues/24541)).
+- `hivectl relay status -o json` lists every task the relay holds under `tasks` (id, role, hive, repo, state, pause times), including parallel fix sessions; the relay keeps its paused tasks in a table keyed by task id. Detect it with the `relay.status_tasks` feature (#24846 H13).
+- My Hives shows software upgrade history, drain delays, and schedule availability for self-hosted hives. Controls explain when upgrades and scheduling must be managed on the hive or its deployment host ([#24914](https://github.com/hivecommons/hive/issues/24914)).
+
+### Fixed
+
+- PRs by model and the effective-model rankings now count a superseded PR and its `Supersedes #N` replacement as one PR, credited to the original PR's model and contributor with the replacement's outcome (never first pass), instead of a closed loss for the original and a full first-pass win for the replacement; the card lists such PRs as "moved". ([#24969](https://github.com/hivecommons/hive/issues/24969))
+- A user record the hub cannot read no longer shortens a hive's access list (the hub now sends no list, each hive keeps the one it has, and a WARN names the unreadable record), the hive's "authorized users updated" line names the logins added and removed, and a login that leaves the list still protects its PRs from adoption for 30 minutes — so one short heartbeat can no longer make a hive adopt an owner's PR ([#25018](https://github.com/hivecommons/hive/issues/25018)).
+
+### Security
+
+- The hive now exposes a server-side preflight and a gated review queue for local Clanker workers: `GET /api/contribute/role-trust` answers whether the caller may run a named agent role, and `GET /api/contribute/review-queue` serves the ranked review queue only with an explicit `hub.clanker_agent_grants` entry for the reviewer role. Both resolve identity from the middleware-validated `X-Hive-User` or a verified GitHub token, so a user removed from a direct-route spoke's allowlist cannot coast on a stale session, and both read the persisted contributor profile and the live hive config on every call, so a grant removed in the dashboard stops new work on the next resolution without a hive restart. Unknown identity, missing profile, missing config and empty or revoked tiers fail closed, and refusals are logged and audited.
+
 ## 2026-12-18 (v6.286.0)
 
 ### Added
