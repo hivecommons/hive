@@ -64,11 +64,11 @@ func discordIntakeHandler(svc *intake.Service) discord.IntakeHandler {
 	}
 }
 
-// startIssueIntake wires the Discord issue intake watcher when at least one
+// startNotificationsIssueIntake wires the Discord issue intake watcher when at least one
 // channel is bound and a bot token is configured. It runs its own bot
 // instance: the chat bot is bound to a single channel and intake channels
 // are separate by design, so neither loop sees the other's messages.
-func (b *boot) startIssueIntake(deps bootLaunchDeps) {
+func (b *boot) startNotificationsIssueIntake(deps bootLaunchDeps) {
 	dc := b.cfg.Notifications.Discord
 	if dc == nil || len(dc.IssueIntake) == 0 {
 		return
