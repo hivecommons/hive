@@ -698,6 +698,14 @@ COPY bin/lib/ /usr/local/bin/lib/
 COPY bin/pi-backend.js /usr/local/bin/
 COPY bin/mlx-backend.js /usr/local/bin/
 COPY bin/mlx-pi-extension.js /usr/local/bin/
+# #24866: the checkout-free launcher (`hivectl relay launch`) runs the
+# omp and agy staging helpers from this image, as one-shot
+# `"$RUNTIME" run --rm <image> <helper>` invocations against the host
+# directories, so there is one implementation of each store's staging rule.
+# The Claude login is staged by the launcher itself, in Go: the host's
+# refresh token never enters an image (#22403).
+COPY bin/omp-backend.js /usr/local/bin/
+COPY bin/agy-backend.js /usr/local/bin/
 # #7925: the relay runs this against the task checkout's .hive/tools before
 # typing the prompt; it must sit beside contributor-relay.js.
 COPY bin/repo-toolchain.sh /usr/local/bin/
