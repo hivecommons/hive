@@ -2276,10 +2276,19 @@ var relayAdmissionEnvNames = []string{"HIVE_REGISTRATION_TOKEN", "AGENT_BACKEND"
 // file: the Justfile's node reads the selection from the sourced
 // environment, and this passes the same variables (relayAdmissionEnvNames)
 // and nothing else from the instance (no provider key, no gh credential).
+// The registration token travels by name only (-e=NAME, the value read from
+// the runtime's own environment, which relayRuntimeOutput sets from p.env),
+// the way containerEnvArgs passes GH_TOKEN: a -e=NAME=value would put the
+// token on the runtime's command line, readable in the host's process list.
 func (p *relayLaunchPlan) checkAdmission(ctx context.Context) error {
 	envArgs := []string{"HIVE_HUB=" + p.hub}
 	for _, name := range relayAdmissionEnvNames {
-		if v := p.env.value(name); v != "" {
+		v := p.env.value(name)
+		switch {
+		case v == "":
+		case name == "HIVE_REGISTRATION_TOKEN":
+			envArgs = append(envArgs, name)
+		default:
 			envArgs = append(envArgs, name+"="+v)
 		}
 	}

@@ -915,14 +915,15 @@ func TestLaunchRelayContainerRunsAndCleansUp(t *testing.T) {
 			t.Errorf("admission check argv lacks %q: %v", want, admission[0])
 		}
 	}
-	hasToken := false
-	for _, arg := range admission[0] {
-		if strings.HasPrefix(arg, "-e=HIVE_REGISTRATION_TOKEN=") {
-			hasToken = true
-		}
-	}
-	if !hasToken {
+	// The token travels by name only: its value comes from the runtime's
+	// environment, never the command line (the host's process list).
+	if !contains(admission[0], "-e=HIVE_REGISTRATION_TOKEN") {
 		t.Errorf("the admission check has no registration token to present: %v", admission[0])
+	}
+	for _, arg := range admission[0] {
+		if strings.HasPrefix(arg, "-e=HIVE_REGISTRATION_TOKEN=") || strings.HasSuffix(arg, "=reg") {
+			t.Errorf("the registration token's value is on the runtime's command line: %v", admission[0])
+		}
 	}
 	if contains(admission[0], "--network=none") {
 		t.Errorf("the admission check needs the network: %v", admission[0])
