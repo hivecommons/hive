@@ -697,7 +697,10 @@ type relayHelperSpec struct {
 	// capAdd lists the capabilities a helper keeps after --cap-drop=ALL;
 	// only the rootless-Docker chown helper needs any.
 	capAdd []string
-	args   []string
+	// network keeps the helper on the default network; only the hub
+	// admission preflight and the local-model hostname resolution need it.
+	network bool
+	args    []string
 }
 
 // relayHelperCapsChown is what `chown -R` from container root needs across a
@@ -719,15 +722,22 @@ var relayHelperCapsChown = []string{"CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH"}
 //     writes into the staging tree land host-owned and the contributor
 //     container can use them whatever the host's uid is.
 //
-// Every helper is a file-to-file transform over bind mounts that may carry
-// a host credential (the Claude access token, the omp auth table), so it
-// runs with no network, no new privileges and every capability dropped
-// (spec.capAdd re-adds the few the chown helper needs).
+// Most helpers are file-to-file transforms over bind mounts that may carry
+// a host credential (the Claude access token, the omp auth table), so they
+// run with no network, no new privileges and every capability dropped
+// (spec.capAdd re-adds the few the chown helper needs). The two helpers that
+// must reach out (the hub admission preflight fetches the hub's model rules;
+// the local-model helper resolves the server's hostname) set spec.network
+// and mount no credential.
 //
 // Mount labels follow the Justfile's convention: podman gets the private
 // label (:Z, :ro,Z), docker none.
 func relayHelperArgv(spec relayHelperSpec) []string {
-	argv := []string{spec.runtime, "run", "--rm", "--network=none", "--security-opt=no-new-privileges", "--cap-drop=ALL"}
+	argv := []string{spec.runtime, "run", "--rm"}
+	if !spec.network {
+		argv = append(argv, "--network=none")
+	}
+	argv = append(argv, "--security-opt=no-new-privileges", "--cap-drop=ALL")
 	for _, c := range spec.capAdd {
 		argv = append(argv, "--cap-add="+c)
 	}
@@ -763,6 +773,18 @@ func relayHelperArgv(spec relayHelperSpec) []string {
 // directories and returns its combined output.
 func (p *relayLaunchPlan) runImageHelper(ctx context.Context, entrypoint string, envArgs []string, mounts []relayHelperMount, args ...string) (string, error) {
 	return p.runImageHelperCaps(ctx, entrypoint, envArgs, mounts, nil, args...)
+}
+
+// runImageHelperNet is runImageHelper for the helpers that need the network
+// (checkAdmission, the local-model endpoint resolution); they mount no
+// host credential.
+func (p *relayLaunchPlan) runImageHelperNet(ctx context.Context, entrypoint string, envArgs []string, mounts []relayHelperMount, args ...string) (string, error) {
+	argv := relayHelperArgv(relayHelperSpec{
+		runtime: p.runtime, rootless: p.rootless, image: p.image,
+		uid: os.Getuid(), gid: os.Getgid(),
+		entrypoint: entrypoint, envArgs: envArgs, mounts: mounts, network: true, args: args,
+	})
+	return relayRuntimeOutput(ctx, p.env.environ(), argv...)
 }
 
 // runImageHelperCaps is runImageHelper for the one helper that keeps
@@ -1747,7 +1769,7 @@ func (p *relayLaunchPlan) containerEnvArgs(ctx context.Context, stage *relayBack
 		if p.runtime == "podman" {
 			alias = "host.containers.internal"
 		}
-		endpoint, err := p.runImageHelper(ctx, "node", nil, nil, "/usr/local/bin/lib/local-model-endpoint.js", url, alias)
+		endpoint, err := p.runImageHelperNet(ctx, "node", nil, nil, "/usr/local/bin/lib/local-model-endpoint.js", url, alias)
 		if err != nil {
 			return nil, fmt.Errorf("the relay's local model server URL %s is not usable: %s", url, strings.TrimSpace(endpoint))
 		}
@@ -2041,7 +2063,7 @@ func (p *relayLaunchPlan) checkAdmission(ctx context.Context) error {
 		"HIVE_CONTRIBUTOR_CONFIG_DIR=/cfg",
 		"HIVE_CONTRIBUTOR_ENV=/cfg/contributor.env",
 	}
-	out, err := p.runImageHelper(ctx, "node", envArgs, mounts, "/usr/local/bin/contributor-relay.js", "--check-admission")
+	out, err := p.runImageHelperNet(ctx, "node", envArgs, mounts, "/usr/local/bin/contributor-relay.js", "--check-admission")
 	if err != nil {
 		_, _ = fmt.Fprintln(p.stderr, out)
 		return fmt.Errorf("the hub refused this contributor's model selection (admission check): %w", err)

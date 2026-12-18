@@ -204,6 +204,20 @@ func TestRelayHelperArgv(t *testing.T) {
 	if contains(got, "--cap-add=SYS_ADMIN") {
 		t.Errorf("chown helper argv grants more than chown needs: %v", got)
 	}
+
+	// The admission preflight and the local-model resolver need the
+	// network (hub fetch, DNS lookup); everything else stays hardened.
+	spec.capAdd = nil
+	spec.network = true
+	got = relayHelperArgv(spec)
+	if contains(got, "--network=none") {
+		t.Errorf("network helper argv still has --network=none: %v", got)
+	}
+	for _, want := range []string{"--cap-drop=ALL", "--security-opt=no-new-privileges"} {
+		if !contains(got, want) {
+			t.Errorf("network helper argv lacks %q: %v", want, got)
+		}
+	}
 }
 
 func TestRelayRunArgv(t *testing.T) {
