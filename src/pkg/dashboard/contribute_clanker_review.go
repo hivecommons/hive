@@ -128,6 +128,7 @@ func (h *ContributeWSHub) claimClankerReview(c *ContributorConnection, queue []g
 			return h.taskUnavailable(taskUnavailableNoMatchingWork)
 		}
 	}
+	skippedForCooldown := false
 	for _, entry := range queue {
 		if entry.Reviewed || !entry.PendingSince.IsZero() || entry.Held || entry.HeadSHA == "" || entry.BaseRef == "" || strings.EqualFold(entry.Author, login) {
 			continue
@@ -139,6 +140,7 @@ func (h *ContributeWSHub) claimClankerReview(c *ContributorConnection, queue []g
 			continue
 		}
 		if now.Before(h.clankerReviewSkips[clankerReviewSkipKey(login, entry.Repo, entry.Number, entry.HeadSHA)]) {
+			skippedForCooldown = true
 			continue
 		}
 		// An outstanding offer also fences the PR if its shared claim
@@ -163,7 +165,10 @@ func (h *ContributeWSHub) claimClankerReview(c *ContributorConnection, queue []g
 		return &WSMessage{Type: clankerReviewAssignType, Seq: h.nextSeq(), Kind: "clanker-review", TaskID: taskID, Repo: entry.Repo, Number: entry.Number, HeadSHA: entry.HeadSHA, BaseBranch: entry.BaseRef, Title: entry.Title, Prompt: clankerReviewPrompt(entry)}
 	}
 	msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
-	msg.Message = "no review-queue pull request in a repository your external-verdict grant covers"
+	msg.Message = "no eligible review-queue pull request in a repository your external-verdict grant covers"
+	if skippedForCooldown {
+		msg.Message = "review work is unavailable; matching pull requests are temporarily on cooldown after a recent review attempt"
+	}
 	return msg
 }
 

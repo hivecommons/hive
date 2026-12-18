@@ -231,8 +231,12 @@ func TestClankerReviewFailedResultSkipsHead(t *testing.T) {
 	if _, ok := h.server.clankerLaneClaims().liveClaim("reviewer", msg.Repo, msg.Number); ok {
 		t.Fatal("claim retained")
 	}
-	if next := h.claimClankerReview(session.contributor, []ghpkg.ReviewQueueEntry{reviewEntry(1)}, time.Now()); next.Type != "task_unavailable" {
-		t.Fatalf("failed head offered again: %+v", next)
+	entries := []ghpkg.ReviewQueueEntry{reviewEntry(1)}
+	if next := h.claimClankerReview(session.contributor, entries, time.Now()); next.Type != "task_unavailable" || !strings.Contains(next.Message, "cooldown") {
+		t.Fatalf("expected cooldown diagnostic after failure: %+v", next)
+	}
+	if next := h.claimClankerReview(session.contributor, entries, time.Now().Add(clankerReviewSkipFor+time.Second)); next.Type != clankerReviewAssignType {
+		t.Fatalf("failed head not eligible after cooldown: %+v", next)
 	}
 }
 
