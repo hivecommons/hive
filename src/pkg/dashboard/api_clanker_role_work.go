@@ -544,11 +544,11 @@ func (s *Server) claimInLane(role, repo string, number int) (string, bool) {
 		return "", false
 	}
 	if lane.Kind == clankerLaneCIQueue {
-		// Re-read the lane from the live snapshot at CLAIM time. An item that
-		// went green between the listing and this claim is no longer a
-		// candidate, so the claim is refused rather than handed out: two
-		// workers cannot start on a PR whose work has already disappeared,
-		// and a worker cannot take a PR the listing showed before it healed.
+		// Re-read the lane at CLAIM time from the snapshot the last
+		// enumeration stored (not a live forge read). A PR whose newer
+		// enumeration shows it green is no longer a candidate, so the claim
+		// is refused rather than handed out; inside one enumeration cycle
+		// the PR is still claimable, which the role doc states.
 		want := normalizeClankerLaneRepo(repo)
 		for _, c := range s.clankerCIQueueCandidates() {
 			have := normalizeClankerLaneRepo(c.repo)
