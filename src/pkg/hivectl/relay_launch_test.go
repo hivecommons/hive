@@ -1076,6 +1076,28 @@ func TestLaunchRelayContainerStartupDeathCleansUp(t *testing.T) {
 	}
 }
 
+func TestLaunchRelayContainerNameConflictLeavesExistingContainer(t *testing.T) {
+	h := newRelayLaunchHarness(t, "codex")
+	run := relayRuntimeRunCommand
+	conflict := errors.New("container name already in use")
+	relayRuntimeRunCommand = func(ctx context.Context, env []string, stdout, stderr io.Writer, argv ...string) error {
+		if len(argv) > 2 && argv[1] == "run" && argv[2] == "-d" {
+			h.fake.record(argv)
+			return conflict
+		}
+		return run(ctx, env, stdout, stderr, argv...)
+	}
+	if err := h.launch(t); !errors.Is(err, conflict) {
+		t.Fatalf("launch error = %v, want the name conflict", err)
+	}
+	if calls := h.fake.find("rm"); len(calls) != 0 {
+		t.Fatalf("failed start attempted container removal: %v", calls)
+	}
+	if left := h.stageDirs(t); len(left) != 0 {
+		t.Errorf("failed start leaked staging dirs: %v", left)
+	}
+}
+
 func TestLaunchRelayContainerKeepsTheContainerWhenAsked(t *testing.T) {
 	h := newRelayLaunchHarness(t, "codex")
 	h.fake.runningPerRuntime["podman"] = []string{"false"}

@@ -1033,11 +1033,12 @@ func helperMountsFor(paths ...relayHelperMount) []relayHelperMount {
 
 // relayLaunchStaging is one attempt's ephemeral staging tree.
 type relayLaunchStaging struct {
-	root        string
-	cliStage    string
-	envStage    string
-	ghStage     string
-	configStage string
+	root             string
+	cliStage         string
+	envStage         string
+	ghStage          string
+	configStage      string
+	containerStarted bool
 	// rootlessStages are the trees the rootless-Docker chown handed to uid
 	// 1000; cleanup hands them back before removing them.
 	rootlessStages []string
@@ -1596,6 +1597,7 @@ func (p *relayLaunchPlan) attempt(ctx context.Context, signalled <-chan struct{}
 		cleanup("")
 		return fmt.Errorf("start the contributor container: %w", err)
 	}
+	st.containerStarted = true
 	fmt.Fprintf(p.stderr, "Container: %s\n", containerName)
 	fmt.Fprintf(p.stderr, "Limits:    %s memory, %s CPUs\n", p.containerMemory(), p.containerCPUs())
 	fmt.Fprintf(p.stderr, "Waiting for the relay's first status...\n")
@@ -1846,7 +1848,9 @@ func (p *relayLaunchPlan) startClaudeRestageTimer(st *relayLaunchStaging, interv
 // delete every staging dir (H6: whatever the container wrote dies with it).
 func (p *relayLaunchPlan) cleanup(st *relayLaunchStaging, finalExit string) {
 	bgCtx := context.Background()
-	_, _ = relayRuntimeOutput(bgCtx, p.env.environ(), p.runtime, "rm", "-f", "hive-contributor-"+InstanceName(p.cfg.Name))
+	if st.containerStarted {
+		_, _ = relayRuntimeOutput(bgCtx, p.env.environ(), p.runtime, "rm", "-f", "hive-contributor-"+InstanceName(p.cfg.Name))
+	}
 	// #7922: write the container's newer omp credential row back before the
 	// copy is destroyed — the host's row holds a revoked refresh token
 	// otherwise. Narrow by construction (only the selected provider's
