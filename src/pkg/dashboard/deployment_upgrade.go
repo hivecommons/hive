@@ -427,11 +427,15 @@ func (s *Server) runStandaloneUpgrade(r *http.Request, info deploymentInfo) erro
 	if err != nil {
 		return err
 	}
+	return s.runStandaloneUpgradeRef(targetRef, requestUser(r), info)
+}
+
+func (s *Server) runStandaloneUpgradeRef(targetRef, requester string, info deploymentInfo) error {
 	if info.Runtime == deploymentRuntimePodmanQuadlet {
 		if info.UpgradeAction != "podman-quadlet-request" {
 			return fmt.Errorf("Podman/Quadlet upgrades require the host request bridge")
 		}
-		return writeUpgradeRequest(upgradeRequestDir(s.deps.Config), targetRef, requestUser(r))
+		return writeUpgradeRequest(upgradeRequestDir(s.deps.Config), targetRef, requester)
 	}
 	helper := standaloneUpgradeHelper(s.deps.Config)
 	if helper == "" {

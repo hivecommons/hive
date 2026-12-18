@@ -403,10 +403,13 @@ type HubConfig struct {
 	// self-service (byo-) hive allows the hub to deliver via the heartbeat
 	// response. When empty (default), no owner actions are ever acted on.
 	// Valid values: "upgrade", "switch_channel", "restart", "breaker",
-	// "reset_agent_restarts". The spoke verifies the response signature,
-	// checks the kind is in this list, and confirms requested_by matches its
-	// registered owner in dashboard.authorized_users.
+	// "reset_agent_restarts". The spoke runs an action only with an approval
+	// signed by OwnerActionPublicKey's private key (hivectl owner-action sign).
 	OwnerActions []string `yaml:"owner_actions,omitempty" json:"owner_actions,omitempty"`
+	// OwnerActionPublicKey is the hex Ed25519 public key enrolled locally by
+	// the owner to approve actions (hivectl owner-action keygen prints it). It
+	// must not be a hub signing key. Unset means no owner action ever runs.
+	OwnerActionPublicKey string `yaml:"owner_action_public_key,omitempty" json:"owner_action_public_key,omitempty"`
 	// ContributeRequireExplicitAccept gates HOW a contributor's scoped GitHub
 	// credential is delivered relative to task acceptance (kubestellar/hive#2537).
 	// The credential is ALWAYS delivered only AFTER an acceptance decision — it no
