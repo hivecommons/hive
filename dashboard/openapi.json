@@ -16321,7 +16321,7 @@
                   "contribute_fix_lent_push_min_tier": {
                     "type": "string",
                     "enum": ["", "contributor", "trusted", "merger"],
-                    "description": "Lowest trust tier lent a push key: contributor (default), trusted or merger. Empty restores the default."
+                    "description": "Lowest trust tier lent a push key: contributor, trusted (default) or merger. Empty restores the default."
                   }
                 }
               }

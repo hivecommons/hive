@@ -34,6 +34,9 @@ func newLentPushHub(t *testing.T, mode string) *lentPushHub {
 	hub, srv, store := reworkHub(t)
 	lp := &lentPushHub{hub: hub, srv: srv, store: store}
 	srv.deps.Config.Hub.ContributeFixLentPush = mode
+	// The reader is a contributor-tier relay; the default minimum is trusted,
+	// so these tests lower it explicitly.
+	srv.deps.Config.Hub.ContributeFixLentPushMinTier = "contributor"
 	hub.fixPushAccessHook = fixAccessByLogin(map[string]fixAccess{"reader": fixAccessDenied}, fixAccessAllowed)
 	hub.fixPushMintHook = func(tier, repo string) (string, error) {
 		lp.mu.Lock()
@@ -209,6 +212,11 @@ func TestFixLentPushRefusalRules(t *testing.T) {
 		{"newcomer", config.FixLentPushAlways, func(lp *lentPushHub) { lp.reader.profile.TrustTier = "newcomer" }, "tier"},
 		{"advisor", config.FixLentPushAlways, func(lp *lentPushHub) { lp.reader.profile.TrustTier = "advisor" }, "tier"},
 		{"below min tier", config.FixLentPushAlways, func(lp *lentPushHub) { lp.srv.deps.Config.Hub.ContributeFixLentPushMinTier = "trusted" }, "tier"},
+		{"contributor below the default min tier", config.FixLentPushAlways, func(lp *lentPushHub) { lp.srv.deps.Config.Hub.ContributeFixLentPushMinTier = "" }, "tier"},
+		{"trusted at the default min tier", config.FixLentPushAlways, func(lp *lentPushHub) {
+			lp.srv.deps.Config.Hub.ContributeFixLentPushMinTier = ""
+			lp.reader.profile.TrustTier = "trusted"
+		}, ""},
 		{"merger above min", config.FixLentPushAlways, func(lp *lentPushHub) {
 			lp.srv.deps.Config.Hub.ContributeFixLentPushMinTier = "trusted"
 			lp.reader.profile.TrustTier = "merger"
@@ -334,7 +342,7 @@ func TestFixLentPushSweepEndsStaleKeys(t *testing.T) {
 func TestHubSettingsFixLentPush(t *testing.T) {
 	s, deps := apiServer(t)
 	settings, _ := hubSettingsFromGet(t, s)
-	if settings["contribute_fix_lent_push"] != "off" || settings["contribute_fix_lent_push_min_tier"] != "contributor" {
+	if settings["contribute_fix_lent_push"] != "off" || settings["contribute_fix_lent_push_min_tier"] != "trusted" {
 		t.Fatalf("defaults = %v / %v", settings["contribute_fix_lent_push"], settings["contribute_fix_lent_push_min_tier"])
 	}
 	if rec := doPut(s, governorHubPath, map[string]any{"contribute_fix_lent_push": " Fallback ", "contribute_fix_lent_push_min_tier": "trusted"}); rec.Code != http.StatusOK {

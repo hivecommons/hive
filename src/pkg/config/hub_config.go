@@ -569,8 +569,11 @@ const (
 	FixLentPushFallback = "fallback"
 	FixLentPushAlways   = "always"
 
-	DefaultFixLentPushMode    = FixLentPushOff
-	DefaultFixLentPushMinTier = "contributor"
+	DefaultFixLentPushMode = FixLentPushOff
+	// trusted by default: a lent installation key covers the whole repository
+	// (only the relay's push command keeps it to the PR's branch), so it goes
+	// only to tiers a maintainer grants unless an owner lowers this.
+	DefaultFixLentPushMinTier = "trusted"
 )
 
 // FixLentPushModes and FixLentPushMinTiers are the accepted values of
@@ -591,7 +594,7 @@ func (h HubConfig) FixLentPushMode() string {
 }
 
 // FixLentPushMinTier resolves hub.contribute_fix_lent_push_min_tier:
-// trimmed and lower-cased; empty or unknown is contributor.
+// trimmed and lower-cased; empty or unknown is trusted.
 func (h HubConfig) FixLentPushMinTier() string {
 	if v := strings.ToLower(strings.TrimSpace(h.ContributeFixLentPushMinTier)); slices.Contains(FixLentPushMinTiers, v) {
 		return v
