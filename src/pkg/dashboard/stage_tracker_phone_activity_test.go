@@ -140,6 +140,7 @@ func TestStageTrackerPhoneActivityRowJS(t *testing.T) {
 		jsFunc(t, html, "hamDensitySet"),
 		jsFunc(t, html, "hamDensityToggle"),
 		jsFunc(t, html, "stageTrackerPhoneActionsHtml"),
+		jsFunc(t, html, "stageTrackerPhoneActionLabels"),
 		jsFunc(t, html, "stageTrackerPhoneRowHtml"),
 		jsFunc(t, html, "stageTrackerPhoneMenuExtras"),
 		jsFunc(t, html, "hamTitleToggle"),
