@@ -410,6 +410,16 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// monitor's ✓ badge remembers them (operator_actions.go).
 	s.mux.HandleFunc("GET /api/repos/{owner}/{repo}/items/{number}", s.handleRepoItemDetail)
 	s.mux.HandleFunc("POST /api/repos/{owner}/{repo}/items/{number}/hold", s.recordOperatorAction(s.handleRepoItemHold))
+	// Operator PR notifications (#25216): the owner's hive-wide switch and
+	// tuning, each operator's own event preferences, and per-viewer follows.
+	// The follow write goes through recordOperatorAction so Watch / Unwatch
+	// land in the same activity ledger as the other row actions.
+	s.mux.HandleFunc("GET /api/notifications/pr-events", s.handlePRNotificationEventsGet)
+	s.mux.HandleFunc("PUT /api/notifications/pr-events", s.handlePRNotificationEventsPut)
+	s.mux.HandleFunc("GET /api/notifications/pr-prefs", s.handlePRNotificationPrefsGet)
+	s.mux.HandleFunc("PUT /api/notifications/pr-prefs", s.handlePRNotificationPrefsPut)
+	s.mux.HandleFunc("GET /api/pr-follow", s.handlePRFollowGet)
+	s.mux.HandleFunc("POST /api/pr-follow", s.recordOperatorAction(s.handlePRFollowPost))
 	s.mux.HandleFunc("POST /api/repos/{owner}/{repo}/items/{number}/sha-waiver", s.handleRepoItemSHAWaiver)
 	s.mux.HandleFunc("POST /api/repos/{owner}/{repo}/items/{number}/decision", s.recordOperatorAction(s.handleRepoItemDecision))
 	s.mux.HandleFunc("POST /api/repos/{owner}/{repo}/items/{number}/sentinel-confirm", s.recordOperatorAction(s.handleRepoItemSentinelConfirm))
