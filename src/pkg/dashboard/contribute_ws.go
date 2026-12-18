@@ -5160,7 +5160,7 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		"role", s.contributor.role,
 	)
 	var task *WSMessage
-	if h.isClankerReviewer(s.contributor) && msg.FixOnly {
+	if msg.FixOnly && (h.isClankerReviewer(s.contributor) || h.activeClankerReviewTasks(time.Now())[strings.ToLower(decisionUsername(s.contributor))] != nil) {
 		task = h.taskUnavailable(taskUnavailableNoMatchingWork)
 	} else if msg.FixOnly {
 		task = h.selectFixOnlyTask(s.contributor)
@@ -5234,6 +5234,8 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 			h.releaseClankerReviewOffer(task.TaskID, decisionUsername(s.contributor))
 			return true
 		}
+		// A review is visible through its login-owned offer (no issue lease).
+		h.addActivity(s.contributor.profile.GitHubUsername, "picked up", s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, assignDesc(task.Kind, worksource.Ref{Repo: task.Repo, Number: task.Number}.Key(), task.Title, task.TaskID), s.contributor.advisor())
 	case task.Type == "task_assign_external":
 		if err := s.contributor.send(*task); err != nil {
 			// ErrCloseSent is expected teardown, not a hub defect (#16496, #23916).

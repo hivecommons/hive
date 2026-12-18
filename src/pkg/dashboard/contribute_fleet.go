@@ -74,6 +74,7 @@ type ContributorLiveState struct {
 }
 
 func (h *ContributeWSHub) LiveStates() map[string]ContributorLiveState {
+	reviews := h.activeClankerReviewTasks(time.Now())
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	out := make(map[string]ContributorLiveState, len(h.connections))
@@ -93,6 +94,8 @@ func (h *ContributeWSHub) LiveStates() map[string]ContributorLiveState {
 		if c.currentTask != nil && !stale {
 			t := *c.currentTask
 			task = &t
+		} else if !stale {
+			task = reviews[strings.ToLower(decisionUsername(c))]
 		}
 		c.mu.Unlock()
 		if cid != "" && !stale {
@@ -375,6 +378,7 @@ type FleetSnapshot struct {
 // last pong is older than wsHeartbeatTimeout is reported with Stale=true and its
 // in-flight task is treated as no longer active (matching LiveStates()).
 func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
+	reviews := h.activeClankerReviewTasks(time.Now())
 	openPRs := h.openPRIndex()
 	h.warmReworkPRStates(openPRs)
 	h.mu.RLock()
@@ -504,6 +508,8 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 			// reported for THIS task (#7605): until its first progress frame the
 			// stored pane is still the previous task's final screen.
 			fc.PaneTail = c.paneTailFor(task.TaskID)
+		} else if !fc.Stale {
+			task = reviews[strings.ToLower(decisionUsername(c))]
 		}
 		// #2546: when the clanker is NOT actively working, expose why it is idle so
 		// the operator sees "idle: no_matching_work" etc. Suppressed while a task is
