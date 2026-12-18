@@ -6172,21 +6172,21 @@
     .inbox-share-more:hover, .inbox-share-more:focus-visible { text-decoration: underline; }
     .inbox-mail { display: grid; grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: var(--sp-5); row-gap: 0; align-items: start; }
     .inbox-mail.no-rail { grid-template-columns: minmax(0, 1fr); }
-    .inbox-mail.has-reading { grid-template-columns: 200px minmax(0, 1.1fr) minmax(0, 1fr); }
-    .inbox-mail.no-rail.has-reading { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+    .inbox-mail.has-reading, .inbox-mail.has-reading-pane { grid-template-columns: 200px minmax(0, 1.1fr) minmax(0, 1fr); }
+    .inbox-mail.no-rail.has-reading, .inbox-mail.no-rail.has-reading-pane { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
     .inbox-folders-rail { grid-column: 1; grid-row: 1 / span 2; }
     .inbox-mail-main { display: grid; grid-template-rows: subgrid; grid-column: 2; grid-row: 1 / span 2; min-width: 0; }
     .inbox-mail.no-rail .inbox-mail-main { grid-column: 1; }
     .inbox-list-header { min-width: 0; }
     .inbox-list-header .inbox-date-group { margin-bottom: var(--sp-3); }
     .inbox-list-header.has-lead + .inbox-list > .kb-fact-item:first-child { border-top: 0; }
-    .inbox-mail.has-reading .inbox-reading { grid-column: 3; grid-row: 2; }
-    .inbox-mail.no-rail.has-reading .inbox-reading { grid-column: 2; }
+    .inbox-mail.has-reading .inbox-reading, .inbox-mail.has-reading-pane .inbox-reading { grid-column: 3; grid-row: 2; }
+    .inbox-mail.no-rail.has-reading .inbox-reading, .inbox-mail.no-rail.has-reading-pane .inbox-reading { grid-column: 2; }
     .inbox-reading { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); }
     .inbox-reading-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
     .inbox-reading-title-label { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
     .inbox-reading-item { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
-    .inbox-reading-empty { align-self: center; margin: var(--sp-8) var(--sp-0); }
+    .inbox-reading-empty { align-self: center; margin: var(--sp-0); }
     .inbox-reading-section { margin-top: var(--sp-2); }
     .inbox-reading-text { white-space: pre-wrap; font-size: var(--fs-sm); overflow-wrap: anywhere; }
     .inbox-reading-pre { font-family: inherit; font-size: var(--fs-sm); max-height: 40em; overflow: auto; margin: var(--sp-1) 0 0; padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--r); background: var(--bg); }
@@ -62925,13 +62925,36 @@ function burnAreaChart() {
       renderInbox();
     }
 
+    // ── Item dates ── Every item has a date. The server resolves it
+    // (pkg/inbox/dates.go) and sets date_source to "ingest" when the item's
+    // own source never dated it, so the row shows the time this hive ingested
+    // the item and says so on hover instead of claiming a recording time.
+    const INBOX_INGEST_DATE_TITLE = 'The source gave no time for this item; this is when the hive ingested it';
+    function inboxItemDate(it) {
+      const raw = it && it.recorded_at;
+      if (!raw || String(raw).startsWith('0001')) return '';
+      return isNaN(Date.parse(raw)) ? '' : raw;
+    }
+    function inboxDateIsIngest(it) { return !!(it && it.date_source === 'ingest'); }
+    // The visible date fragment of a meta line: the ingest fallback carries a
+    // title saying so, so the viewer is never shown a wrong recording date.
+    function inboxDateHtml(it, text) {
+      const tip = inboxDateIsIngest(it) ? ' title="' + INBOX_INGEST_DATE_TITLE + '"' : '';
+      return '<span' + (tip ? ' class="inbox-date-ingest"' + tip : '') + '>' + escapeHtml(text) + '</span>';
+    }
+
     function inboxItemHtml(it) {
       const key = inboxItemKey(it);
       // Filing into folders needs the folder payload and a writable viewer
       // (inbox-folders.js); only then is the item draggable.
       const canFile = typeof inboxFoldersCanFile === 'function' && inboxFoldersCanFile();
       const checked = _inboxSelected.has(key) ? ' checked' : '';
-      const when = it.recorded_at && !String(it.recorded_at).startsWith('0001') ? relativeTimeShort(it.recorded_at) : '';
+      const dateAt = inboxItemDate(it);
+      const when = dateAt ? relativeTimeShort(dateAt) : '';
+      // An ingest-dated item says "ingested", never "recorded": the time is
+      // when the hive first saw it, not when it was recorded.
+      const whenHtml = when ? inboxDateHtml(it, when) : '';
+      const whenVerb = inboxDateIsIngest(it) ? 'ingested' : (it.source === 'upload' ? 'added' : it.source === 'email' ? 'received' : 'recorded');
       const dur = inboxFmtDuration(it.duration_ms);
       // The backing Knowledge fact is a plain link in the metadata line, not
       // an action: it only opens the fact.
@@ -62951,18 +62974,17 @@ function burnAreaChart() {
       const idMeta = tp.id ? '<span class="inbox-meta-id" title="Recording id">' + escapeHtml(tp.id) + '</span>' : '';
       const originalMeta = renamed ? '<span class="inbox-meta-original" title="The source\'s own title, kept so a renamed item still traces to its origin">original: ' + escapeHtml(inboxRenameOriginal(it)) + '</span>' : '';
       const state = inboxFactStateHtml(it);
-      // An item whose source never provided a timestamp says so in its row
-      // (an explicit "no date" marker in the meta line), never an empty
-      // space where the date belongs; the date groups close the list with
-      // the same label (inbox-folders.js).
-      const noDate = '<span class="inbox-no-date" title="This item\'s source never provided a timestamp, so it sorts last as undated">no date</span>';
+      // The date is resolved by the server (an item whose source never dated
+      // it carries the hive's ingest time, marked as such). A payload from an
+      // older hive that sends no timestamp renders without the date fragment, not
+      // as an undated marker.
       // Files and links someone added show where they came from and who
       // added them ("upload · notes.md · added 2h ago by ana").
       const meta = it.source === 'upload'
-        ? [escapeHtml(it.origin || 'upload'), when ? 'added ' + when : noDate, it.added_by ? 'by ' + escapeHtml(it.added_by) : '', dur, originalMeta, idMeta, state, factLink].filter(Boolean).join(' · ')
+        ? [escapeHtml(it.origin || 'upload'), when ? whenVerb + ' ' + whenHtml : '', it.added_by ? 'by ' + escapeHtml(it.added_by) : '', dur, originalMeta, idMeta, state, factLink].filter(Boolean).join(' · ')
         : it.source === 'email'
-          ? ['email', it.sender ? 'from ' + escapeHtml(it.sender) : '', when ? 'received ' + when : noDate, escapeHtml(it.upload_kind || ''), originalMeta, idMeta, state].filter(Boolean).join(' · ')
-          : [escapeHtml(it.source), when ? 'recorded ' + when : noDate, it.recorded_by ? 'by ' + escapeHtml(it.recorded_by) : '', dur, originalMeta, idMeta, state, factLink].filter(Boolean).join(' · ');
+          ? ['email', it.sender ? 'from ' + escapeHtml(it.sender) : '', when ? whenVerb + ' ' + whenHtml : '', escapeHtml(it.upload_kind || ''), originalMeta, idMeta, state].filter(Boolean).join(' · ')
+          : [escapeHtml(it.source), when ? whenVerb + ' ' + whenHtml : '', it.recorded_by ? 'by ' + escapeHtml(it.recorded_by) : '', dur, originalMeta, idMeta, state, factLink].filter(Boolean).join(' · ');
       const routes = it.routes || {};
       let pills = '';
       for (const d of Object.keys(routes)) pills += inboxStatePill(d, routes[d]) + ' ';
@@ -64471,13 +64493,20 @@ function burnAreaChart() {
     }
 
     // The mail layout, three panes: the rail (when the payload has
-    // folders), the message list, and the reading pane for the item opened
-    // last. On phone widths the rail becomes a drawer behind the Folders
-    // toolbar button and the reading pane replaces the list.
+    // folders), the message list, and the reading pane. On phone widths the
+    // rail becomes a drawer behind the Folders toolbar button and an opened
+    // item replaces the list.
+    //
+    // has-reading-pane marks that the reading pane is rendered at all, empty
+    // state included: its slot (the list column's second grid row, where the
+    // first item card starts) is reserved whether or not an item is open, so
+    // the empty state sits exactly where the item content will and nothing
+    // jumps on the first selection. has-reading is only the opened-item
+    // state, which on phone widths hides the list.
     function inboxMailShellHtml(inner) {
       const rail = inboxFoldersEnabled() ? inboxFoldersRailHtml() : '';
       const reading = typeof inboxReadingPaneHtml === 'function' ? inboxReadingPaneHtml() : '';
-      return '<div class="inbox-mail' + (rail ? '' : ' no-rail') + (_inboxReadingKey ? ' has-reading' : '') + (_inboxFolderDrawerOpen ? ' drawer-open' : '') + '">' + rail +
+      return '<div class="inbox-mail' + (rail ? '' : ' no-rail') + (_inboxReadingKey ? ' has-reading' : '') + (reading ? ' has-reading-pane' : '') + (_inboxFolderDrawerOpen ? ' drawer-open' : '') + '">' + rail +
         '<div class="inbox-mail-main">' + inner + '</div>' + reading + '</div>';
     }
 
@@ -64537,7 +64566,11 @@ function burnAreaChart() {
         ? { title: inboxRenameName(it), id: '', full: inboxRenameOriginal(it) }
         : inboxTitleParts(it.title || it.id);
       const originalMeta = renamed ? 'original: ' + escapeHtml(inboxRenameOriginal(it)) : '';
-      const when = it.recorded_at && !String(it.recorded_at).startsWith('0001') ? formatDashboardDateTime(it.recorded_at) : 'no date';
+      // The same resolved date the list row and its date group use. An item
+      // the source never dated carries the hive's ingest time and says so.
+      const dateAt = typeof inboxItemDate === 'function' ? inboxItemDate(it) : it.recorded_at;
+      const when = dateAt ? formatDashboardDateTime(dateAt) : '';
+      const whenMeta = when ? (typeof inboxDateHtml === 'function' ? inboxDateHtml(it, when) : escapeHtml(when)) : '';
       let body = '';
       if (c.error) body += '<div class="kc-error muted-xs" role="alert">' + escapeHtml(c.error) + '</div>';
       if (!c.error && !c.transcript && !c.summary && !c.markdown && !c.pending && !c.highlights) body += '<div class="muted-xs">Loading…</div>';
@@ -64549,7 +64582,7 @@ function burnAreaChart() {
       return '<aside class="inbox-reading" id="inbox-reading" aria-label="Reading pane">' + head +
         '<div class="inbox-reading-item">' +
         '<div class="kb-fact-title inbox-title">' + escapeHtml(tp.title) + '</div>' +
-        '<div class="muted-xs inbox-meta">' + [escapeHtml(it.source), when, it.sender ? 'from ' + escapeHtml(it.sender) : '', it.origin ? escapeHtml(it.origin) : '', originalMeta].filter(Boolean).join(' · ') + '</div>' +
+        '<div class="muted-xs inbox-meta">' + [escapeHtml(it.source), whenMeta, it.sender ? 'from ' + escapeHtml(it.sender) : '', it.origin ? escapeHtml(it.origin) : '', originalMeta].filter(Boolean).join(' · ') + '</div>' +
         (it.excerpt && !c.summary && !c.transcript ? '<div class="kb-fact-snippet">' + escapeHtml(it.excerpt) + '</div>' : '') +
         '<div class="inbox-media" data-inbox-reading-media="' + escapeHtml(key) + '"></div>' +
         (it.source === 'email' && it.upload_kind === 'image' && inboxViewerCanPlay() ? '<img class="inbox-email-image" loading="lazy" src="' + escapeHtml(inboxEmailFileUrl(it)) + '" alt="' + escapeHtml(it.title || 'mailed-in image') + '">' : '') +
@@ -64558,11 +64591,14 @@ function burnAreaChart() {
 
     // Date groups, Apple Mail style: Today, Yesterday, then the date. Only
     // the date orders group (a title or source order would interleave the
-    // groups); items the source never dated close the list as "No date".
+    // groups). The label is derived from the same resolved date every other
+    // view uses (inboxItemDate): items the server dated by ingest time group
+    // under that date, and no group is ever labelled as undated. A payload
+    // with no usable timestamp at all (an older hive) still gets a date
+    // somewhere in the list, never an undated heading.
     function inboxDateGroupLabel(ts) {
-      if (!ts || String(ts).startsWith('0001')) return 'No date';
-      const t = Date.parse(ts);
-      if (isNaN(t)) return 'No date';
+      const t = Date.parse(ts || '');
+      if (!ts || String(ts).startsWith('0001') || isNaN(t)) return 'Earlier';
       const day = new Date(t); day.setHours(0, 0, 0, 0);
       const today = new Date(); today.setHours(0, 0, 0, 0);
       const diff = Math.round((today - day) / INBOX_DAY_MS);
@@ -64601,7 +64637,7 @@ function burnAreaChart() {
       let lead = '', html = '', label = null, group = [];
       const flushGroup = () => { html += inboxThreadWrap(group); group = []; };
       for (const it of list) {
-        const l = inboxDateGroupLabel(it.recorded_at);
+        const l = inboxDateGroupLabel(typeof inboxItemDate === 'function' ? inboxItemDate(it) : it.recorded_at);
         if (l !== label) {
           flushGroup(); label = l;
           const heading = '<div class="inbox-date-group" role="heading" aria-level="3">' + escapeHtml(l) + '</div>';
