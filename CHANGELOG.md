@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.284.0)
+
+### Added
+
+- Admin MCP can read per-repository ACMM evaluations and lets verified hive owners preview and confirm gap issues on the configured tracker, with duplicate reuse and per-criterion results.
+
 ## 2026-12-18 (v6.283.0)
 
 ### Added
