@@ -283,6 +283,9 @@ func (h *ContributeWSHub) requeueDirectedWork(user string, sched *fixqueue.Sched
 			// dispatch filter offers it to the author's relay only
 			// (hivecommons/hive#24343).
 			Owner: user,
+			// The direction is for the PR's author, so the PR is theirs
+			// (hivecommons/hive#24967).
+			Author: user,
 		}
 		if !h.claimAuthorDirection(user, sched, ai.Key, head, item, now) {
 			continue
