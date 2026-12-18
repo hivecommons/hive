@@ -5,11 +5,14 @@ import (
 	"errors"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/hooks"
 	"github.com/hivecommons/hive/pkg/hub"
@@ -185,6 +188,40 @@ func installGovernorModeChangeEmitter(gov *governor.Governor) {
 	})
 }
 
+// installPRStageChangeEmitter wires the observed PR stage moves reported by
+// the stage pass (pkg/github/automerge) and the dashboard's operator reroute
+// to the configured hooks. Those sites report through hooks.EmitStageChange;
+// this emitter reads hookDispatcher() on every firing, so a config reload
+// that arms or disarms hooks is picked up without re-registering.
+func installPRStageChangeEmitter() {
+	hooks.SetStageChangeEmitter(func(change hooks.StageChange) {
+		observedAt := change.ObservedAt
+		if observedAt.IsZero() {
+			observedAt = time.Now()
+		}
+		enteredAt := ""
+		if !change.EnteredAt.IsZero() {
+			enteredAt = change.EnteredAt.UTC().Format(time.RFC3339)
+		}
+		// hookDispatcher() may be nil (no hooks configured); Fire is nil-safe.
+		hookDispatcher().Fire(context.Background(), hooks.Payload{
+			Transition: hooks.TransitionPRStageChanged,
+			Repo:       change.Repo,
+			Attrs: map[string]string{
+				"number":      strconv.Itoa(change.Number),
+				"title":       change.Title,
+				"url":         change.URL,
+				"author":      change.Author,
+				"author_kind": change.AuthorKind,
+				"from_stage":  change.From,
+				"to_stage":    change.To,
+				"observed_at": observedAt.UTC().Format(time.RFC3339),
+				"entered_at":  enteredAt,
+			},
+		})
+	})
+}
+
 func installAgentPauseEmitter(mgr crux.Host) {
 	if mgr == nil {
 		return
@@ -209,6 +246,44 @@ func installAgentPauseEmitter(mgr crux.Host) {
 			},
 		})
 	})
+}
+
+// installPRTransitionEmitter wires the pr_merged and pr_closed transitions to
+// the audit log's accepted terminal PR entries (#25212). The audit log drops
+// duplicate terminal records before the observers run, so one deduped merge
+// or close fires exactly one transition.
+func installPRTransitionEmitter(srv *dashboard.Server) {
+	if srv == nil {
+		return
+	}
+	srv.AddPRTransitionHooks(
+		func(e dashboard.AuditEntry) {
+			emitPRTransition(srv, hooks.TransitionPRMerged, e)
+		},
+		func(e dashboard.AuditEntry) {
+			emitPRTransition(srv, hooks.TransitionPRClosed, e)
+		},
+	)
+}
+
+// emitPRTransition translates one accepted terminal PR audit entry into the
+// hook vocabulary. The dashboard owns the enrichment (repository
+// qualification, tracker identity, merge path and operator); this only maps
+// the facts onto a Payload and fires.
+func emitPRTransition(srv *dashboard.Server, transition hooks.Transition, e dashboard.AuditEntry) {
+	facts, ok := srv.PRTransitionAttributes(e)
+	if !ok {
+		return
+	}
+	payload := hooks.Payload{
+		Transition: transition,
+		Repo:       facts.Repo,
+		Attrs:      facts.Attrs,
+	}
+	if at, err := time.Parse(time.RFC3339, e.Timestamp); err == nil {
+		payload.At = at.UnixMilli()
+	}
+	hookDispatcher().Fire(context.Background(), payload)
 }
 
 func installUpgradePauseEmitter(hubSrv *hub.HubServer) {

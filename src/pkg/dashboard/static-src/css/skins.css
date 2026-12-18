@@ -606,19 +606,6 @@
   html[data-skin-active] #activity-monitor-section .ham-phone-actions {
     min-height: var(--ham-phone-tap-target);
   }
-
-  html[data-skin-active] #activity-monitor-section .ham-phone-actions .ham-lead-act {
-    min-height: var(--ham-phone-action-h);
-  }
-
-  html[data-skin-active] #activity-monitor-section .ham-phone-actions .ham-lead-act::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2);
-    bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2);
-  }
 }
 
 @media (max-width: 768px) {

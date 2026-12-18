@@ -4817,9 +4817,14 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 	// the observer reads the dispatcher through hookDispatcher() on each
 	// firing, so a later config reload that arms or disarms hooks is picked up
 	// without re-registering.
+	// The PR stage-change emitter is independent of the observers above and
+	// below; installed here to keep it clear of the sibling terminal-PR
+	// emitter's insertion point.
+	installPRStageChangeEmitter()
 	installGovernorModeChangeEmitter(b.gov)
 	b.installLaneParticipant()
 	installAgentPauseEmitter(b.agentMgr)
+	installPRTransitionEmitter(b.dashSrv)
 
 	// Register custom GHE hostnames with the proxy allowlist so mode
 	// enforcement applies to GitHub Enterprise API and web requests.
@@ -5556,6 +5561,7 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 	}
 
 	b.startAskDiscord()
+	b.startIssueIntake()
 	b.onDemandFromPack = deps.onDemandFromPack()
 	if len(b.onDemandFromPack) > 0 {
 		b.logger.Info("on-demand agents from pack definitions", "agents", b.onDemandFromPack)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 func TestAuditLogLogDefaultsEmptyUserToSystem(t *testing.T) {
@@ -543,5 +544,79 @@ func TestAuditLogLogRecordTypedFields(t *testing.T) {
 	}
 	if _, ok := raw["target"]; ok {
 		t.Errorf("plain Log entry serialized a target field: %s", pb)
+	}
+}
+
+// TestAuditLogPRObserversAreSlices pins #25212's observer contract: Set keeps
+// the legacy slot-0 observer, Add appends alongside it, every observer sees
+// each deduped terminal entry once, and a panicking observer cannot stop the
+// ones after it.
+func TestAuditLogPRObserversAreSlices(t *testing.T) {
+	audit := &AuditLog{}
+	var legacy, firstAdded, secondAdded int
+	audit.SetPRMergedHook(func(AuditEntry) {
+		legacy++
+		panic("observer boom")
+	})
+	audit.AddPRMergedHook(func(AuditEntry) { firstAdded++ })
+	audit.AddPRMergedHook(func(AuditEntry) { secondAdded++ })
+
+	merge := func() {
+		audit.LogRecord("system", github.AuditActionPRMerged,
+			"repo=acme/widgets, number=7, path=sweep", "governor", "acme/widgets", 7)
+	}
+	merge()
+	merge() // the same PR's merge again is deduped before any observer runs
+
+	if legacy != 1 || firstAdded != 1 || secondAdded != 1 {
+		t.Fatalf("merge observer calls = legacy %d, added %d, second %d; want 1 each", legacy, firstAdded, secondAdded)
+	}
+
+	var closedLegacy, closedAdded int
+	audit.SetPRClosedHook(func(AuditEntry) {
+		closedLegacy++
+		panic("observer boom")
+	})
+	audit.AddPRClosedHook(func(AuditEntry) { closedAdded++ })
+
+	closePR := func() {
+		audit.LogRecord("system", github.AuditActionPRClosed,
+			"repo=acme/widgets, number=9, path=human, actor=alice", "governor", "acme/widgets", 9)
+	}
+	closePR()
+	closePR()
+
+	if closedLegacy != 1 || closedAdded != 1 {
+		t.Fatalf("close observer calls = legacy %d, added %d; want 1 each", closedLegacy, closedAdded)
+	}
+
+	// Set still replaces slot 0 without disturbing the appended observers.
+	var replacement int
+	audit.SetPRMergedHook(func(AuditEntry) { replacement++ })
+	audit.LogRecord("system", github.AuditActionPRMerged,
+		"repo=acme/widgets, number=8, path=queue", "governor", "acme/widgets", 8)
+	if replacement != 1 || firstAdded != 2 || secondAdded != 2 {
+		t.Fatalf("after Set replacement: replacement %d, added %d/%d; want 1 and 2/2",
+			replacement, firstAdded, secondAdded)
+	}
+}
+
+// TestMergedLedgerStillRecordsWithExtraObserver pins that adding the #25212
+// emitter alongside the merged ledger's slot-0 observer leaves the ledger's
+// own recording unchanged.
+func TestMergedLedgerStillRecordsWithExtraObserver(t *testing.T) {
+	srv := &Server{audit: &AuditLog{}}
+	srv.mergedLedger() // installs the ledger's slot-0 observers
+	srv.GetAudit().AddPRMergedHook(func(AuditEntry) {})
+
+	srv.GetAudit().LogRecord("system", github.AuditActionPRMerged,
+		"repo=acme/widgets, number=7, path=sweep", "governor", "acme/widgets", 7)
+
+	entry, ok := srv.mergedLedger().Entry("acme/widgets", 7)
+	if !ok {
+		t.Fatal("merged ledger did not record the pr_merged entry with an extra observer installed")
+	}
+	if entry.MergedBy != MergedByHive {
+		t.Fatalf("merged ledger MergedBy = %q, want %q", entry.MergedBy, MergedByHive)
 	}
 }

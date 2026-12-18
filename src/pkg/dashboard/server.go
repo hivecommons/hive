@@ -261,6 +261,12 @@ type Server struct {
 	// the status snapshot, served until its TTL lapses (stage_tracker_build.go).
 	stageTrackerCache   stageTrackerCache
 	stageTrackerCacheMu sync.Mutex
+	// prMergeOperators remembers who asked for a direct dashboard merge
+	// between the click and the pr_merged audit line (pr_transition_hook.go):
+	// the merge's own audit entry is written by the merge call, before the
+	// repo_item_decision_merge row that names the operator.
+	prMergeOperatorMu sync.Mutex
+	prMergeOperators  map[string]prMergeOperatorNote
 	// stageTrackerBuild is the one rebuild in flight, nil when none; it is
 	// guarded by stageTrackerCacheMu, which is never held across the build.
 	stageTrackerBuild *stageTrackerBuild
