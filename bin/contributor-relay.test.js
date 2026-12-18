@@ -18757,13 +18757,27 @@ test('#6967 a supported backend reads the published pool-keyed reading (healthy 
 test('#25129 copilot is a guard-supported backend', () => {
   const dir = poolDir6967();
   publishReading6967(dir, 'copilot', JSON.stringify({ state: 'available', limits: [{ id: 'monthly-premium-requests', kind: 'monthly', pct_remaining: 55 }] }));
-  const relay = loadRelay({ backend: 'copilot', env: { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: dir, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: '' } });
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: dir, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: '', HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE: '300' } });
   try {
     assert.strictEqual(relay.readContributorQuotaReading().state, 'available');
     assert.strictEqual(relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' }).admit, true);
   } finally {
     teardown(relay);
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('#25129 copilot without a valid allowance stays unprovisioned with an explicit pool dir', () => {
+  for (const raw of ['', '0', 'abc', '-1', '1.5', '9223372036854775808']) {
+    const dir = poolDir6967();
+    const relay = loadRelay({ backend: 'copilot', env: { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: dir, HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE: raw } });
+    try {
+      assert.strictEqual(relay.readContributorQuotaReading().state, 'unprovisioned', `allowance ${JSON.stringify(raw)}`);
+      assert.strictEqual(relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' }).admit, true);
+    } finally {
+      teardown(relay);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
 

@@ -1305,7 +1305,12 @@ function quotaPoolActive() { return quotaPool !== null; }
 // HOLD on, not the permanent `unprovisioned` admit an unsupported backend gets.
 // `gemini` fronts google and `copilot` fronts github in the default rotation set.
 const QUOTA_GUARD_SUPPORTED_BACKENDS = new Set(['claude', 'codex', 'agy', 'gemini', 'kiro', 'copilot']);
-const quotaBackendSupported = QUOTA_GUARD_SUPPORTED_BACKENDS.has(BACKEND);
+// The standalone publisher only writes Copilot readings with a positive
+// monthly allowance. Otherwise retain the unprovisioned budget/admit path.
+const copilotAllowance = (process.env.HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE || '').trim();
+const quotaBackendSupported = QUOTA_GUARD_SUPPORTED_BACKENDS.has(BACKEND)
+  && (BACKEND !== 'copilot' || (/^\+?\d+$/.test(copilotAllowance) && Number(copilotAllowance) > 0
+    && BigInt(copilotAllowance) <= 9223372036854775807n));
 
 // The pool-keyed reading file the Go publisher writes and this relay reads when
 // no reading env var is set. Same directory and key as the #6953 store, its own
