@@ -233,6 +233,9 @@ func TestAccessListHold_LimitConfigurable(t *testing.T) {
 		t.Fatal(err)
 	}
 	grantUser(t, "bob", id, "read-write")
+	// makeRecordUnreadable replaces an EXISTING record file, so carol's record
+	// must be written first.
+	grantUser(t, "carol", id, "read")
 	makeRecordUnreadable(t, "carol")
 
 	got := sortedList(authorizedUsersForHiveID(id))
