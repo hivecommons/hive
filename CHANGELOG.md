@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.308.1)
+
+### Fixed
+
+- A delivered work bundle is now visible where an operator looks for it: every render of a kick logs one `work bundle:` lane-log line per package, renewals of an already-held bundle included, naming the root, the children, the joined delta, the reason and whether the package was `delivered` in that kick or `withheld` as a ledger-only renewal; and prompt history keeps the head and the tail of an oversized prompt around the truncation marker instead of the head alone, so the actionable list and its WORK PACKAGE block at the end of a kick survive in the stored entry (hivecommons/hive#25196).
+- The Prow merge-gate self-satisfaction pass now takes the recorded review aggregate as its approval evidence, so an approving verdict written by the swarm applies `lgtm` and `approved` without waiting for a person to add them by hand (#25151, #25149, #25080). The pass previously read only the stage label and the author's trust tier, so a head the swarm had approved stayed unlabelled whenever the stage engine had not yet moved the PR to 080/095/100. A verdict that arrived through the external Clanker route reaches this decision exactly as a resident one does, because both record through the same `recordReviewVerdict` path and the same `review-verdicts.json` artifact. The labels are refused for a partial perspective set, any withholding perspective (`requires_human`, `changes_requested`, `reject`), an aggregate recorded for an older head or for a PR body that has since been edited, a stage that records a non-review refusal (060 gated, 070-074 sent back to an author, 085 parked on a decision, 090 a person's merge), and every existing human gate: `needs-human` and other hold labels, oversize changes, the author trust tier, a sentinel alert, and an open change request. Each write is audited with `evidence=aggregate`, the aggregate's verdict and head, and the perspectives that approved.
+
 ## 2026-12-18 (v6.308.0)
 
 ### Added
