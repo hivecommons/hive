@@ -433,7 +433,7 @@ func TestStageTrackerTakeoverDisabledReasons(t *testing.T) {
 		t.Fatalf("reroute option = %+v", d)
 	}
 	// The release needs nobody online: it stays offered with no clankers.
-	if o := d.Options[1]; o.Action != decisionActionReleaseQueue || !o.Enabled {
+	if o := it.DecisionNeeded.Options[1]; o.Action != decisionActionReleaseQueue || !o.Enabled {
 		t.Fatalf("release option with no clankers online = %+v", o)
 	}
 

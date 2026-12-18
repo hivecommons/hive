@@ -77,7 +77,7 @@ func (s *Server) handleRepoItemReleaseQueue(ctx context.Context, w http.Response
 	// the queue.
 	labelCleared := false
 	if slices.Contains(facts.Labels, delegatedecision.LabelAdoptSupersede) {
-		if err := gh.RemoveLabel(ctx, repoFull, number, delegatedecision.LabelAdoptSupersede); err != nil {
+		if err := gh.RemoveLabel(ctx, repoFull, number, delegatedecision.LabelAdoptSupersede); err != nil { // writeback:solicited operator pressed Release to the fix queue on this row
 			jsonError(w, "removing the adoption request label: "+err.Error(), http.StatusBadGateway)
 			return
 		}
@@ -97,7 +97,7 @@ func (s *Server) handleRepoItemReleaseQueue(ctx context.Context, w http.Response
 		rerouteCleared = true
 	}
 	reason, check := rerouteReason(rec, comment)
-	if err := gh.CreateIssueComment(ctx, repoFull, number, renderRepoItemReleaseQueueComment(facts.Author, user, comment)); err != nil {
+	if err := gh.CreateIssueComment(ctx, repoFull, number, renderRepoItemReleaseQueueComment(facts.Author, user, comment)); err != nil { // writeback:solicited operator pressed Release to the fix queue on this row
 		jsonError(w, "posting release note: "+err.Error(), http.StatusBadGateway)
 		return
 	}
