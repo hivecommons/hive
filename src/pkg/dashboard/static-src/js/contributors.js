@@ -66,6 +66,37 @@
       return avatarProfileLink(username, label, avatarImg(src, px, extraStyle));
     }
 
+    /* A tracker row's clanker face: the contributor whose relay is running the
+       agent, drawn in the slot the robot glyph used to occupy. The operator
+       asked to see WHO is acting without hovering (#22383 extended).
+
+       Deliberately NOT linked. The face sits inside the row's own link (the
+       #number chip) or inside the chevron, and a second anchor inside those
+       would nest one interactive element in another. The row's title already
+       names the person; this only has to show the face.
+
+       Only a login we actually HAVE is drawn. A contributor id (c-<hex>) is a
+       relay identity, not a GitHub account, and there is no avatar URL to
+       derive from it - so a row that knows only the id keeps the existing
+       glyph. On a load error the image is swapped back to that same glyph by
+       the hamFaceFallback handler (data-face-* carries what the fallback
+       needs), never left as a hole or a broken-image icon. */
+    const CLANKER_FACE_PX = 13;
+    function clankerFace(kind, login, cls, label, px) {
+      const name = String(login || '').trim().replace(/^@/, '');
+      const size = Number(px) || CLANKER_FACE_PX;
+      const face = String(kind) === 'clanker' && name && typeof ghAvatarURL === 'function';
+      if (!face) return typeof stageTrackerIcon === 'function' ? stageTrackerIcon(kind, cls, label) : '';
+      const title = String(label || '') || `@${name}'s clanker`;
+      // 2x requested: the rendered slot is 12-13px on a retina dashboard and a
+      // 1x face is visibly soft beside the 1.5px-stroke glyphs around it.
+      return `<img class="${esc(cls || '')} ham-face" src="${esc(ghAvatarURL(name, size * 2))}" ` +
+        `alt="" title="${esc(title)}" width="${size}" height="${size}" loading="lazy" decoding="async" ` +
+        `referrerpolicy="no-referrer" data-error-action="hamFaceFallback" ` +
+        `data-face-kind="${esc(String(kind))}" data-face-class="${esc(cls || '')}" ` +
+        `data-face-label="${esc(title)}" style="border-radius:50%;vertical-align:middle">`;
+    }
+
     /* identityKeyProvider classifies a raw identity key by its prefix —
        "google:…" → google, "ibmid:…" → ibmid, "microsoft:…"/"ms:…" →
        microsoft, anything with no "provider:" prefix (a plain GitHub login,

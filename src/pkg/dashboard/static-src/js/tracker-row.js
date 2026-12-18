@@ -185,7 +185,14 @@
       const ak = authorKind || 'hive';
       const who = ak + (author ? ' · @' + author : '');
       const titleSpan = showTitle !== false && title ? `<span class="ham-pr-title">${esc(title)}</span>` : '';
-      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who), author) : stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who)}<span class="ham-pr-num">#${Number(number) || 0}</span>${titleSpan}</a>`;
+      // A clanker's contributor face stands where the robot glyph was: the
+      // link names the item, the face names whose relay is on it (operator
+      // ask, 2026-12). No login -> the glyph, exactly as before.
+      const authorCls = 'ham-author-ico ham-author-' + esc(ak);
+      const authorIco = typeof clankerFace === 'function' ? clankerFace(ak, author, authorCls, who) : stageTrackerIcon(ak, authorCls, who);
+      // Only a glyph accepts the per-person <title>; a face keeps its own.
+      const ico = typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(authorIco, author) : authorIco;
+      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${ico}<span class="ham-pr-num">#${Number(number) || 0}</span>${titleSpan}</a>`;
     }
 
     // Author kind of whoever must move on the item's current stage ('' = none).
