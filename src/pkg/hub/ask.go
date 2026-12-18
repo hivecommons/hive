@@ -138,6 +138,12 @@ func (s *HubServer) registerAskRoutes() {
 	// Hub relay for hosted hives (#19183): per-hive heartbeat bearer, no
 	// session.
 	s.mux.HandleFunc("POST "+askai.RelayPath, s.handleAskRelay)
+	const tunnelHive = "/h/{hiveID}"
+	s.mux.HandleFunc("GET "+tunnelHive+"/ask", s.requireAskTunnel(s.handleAskTunnelPage))
+	for _, route := range []string{"GET " + tunnelHive + askStatusPath, "PUT " + tunnelHive + askConsentPath,
+		"DELETE " + tunnelHive + askConsentPath, "POST " + tunnelHive + askPath} {
+		s.mux.HandleFunc(route, s.requireAskTunnel(s.handleAskTunnel))
+	}
 }
 
 // askPanelTags are the only additions the panel makes to the dashboard

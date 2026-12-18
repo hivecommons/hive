@@ -188,6 +188,20 @@ type ReviewQueueEntry struct {
 	// were asked again; at review.max_redispatch the PR is held for a human.
 	PendingSince    time.Time `json:"pending_since,omitzero"`
 	RedispatchCount int       `json:"redispatch_count,omitempty"`
+	// ReviewRequestedAt is when review of the current head was first asked
+	// for (its earliest perspective dispatch), so a client need not estimate
+	// the start from review comments. Zero when the dispatch state knows no
+	// dispatch for the head (hivecommons/hive#24919).
+	ReviewRequestedAt time.Time `json:"review_requested_at,omitzero"`
+	// PerspectiveRuns lists each perspective run on the current head with
+	// its dispatch and completion times (done_at absent while in flight);
+	// Recent perspectives are kept for review.RecentDispatchTTL
+	// (hivecommons/hive#24919).
+	PerspectiveRuns []review.PerspectiveRun `json:"perspectives,omitempty"`
+	// ThrottledIntervals lists the intervals review of this head was
+	// withheld for provider headroom (end absent while the hold is on)
+	// (hivecommons/hive#24919).
+	ThrottledIntervals []review.ProviderHoldInterval `json:"throttled_intervals,omitempty"`
 	// Reasons explains the rank, in sort-key order (class, confidence, CI,
 	// age), then any context that did not move it. Like Confidence.Reasons,
 	// it is what a reader needs to reconstruct the order without the code.
@@ -465,6 +479,8 @@ func buildReviewQueueEntry(pr PullRequest, full, key string, opts ReviewQueueOpt
 	e.Priority = reviewPriorityFor(class)
 	e.Reasons = append(e.Reasons, reviewClassReason(e.Tier, class, source))
 
+	reviewQueueTimingFields(&e, pr, full, opts)
+
 	agg, reviewed := opts.Verdicts.AggregateFor(full, pr.Number, pr.HeadSHA)
 	if !reviewed && full != pr.Repo {
 		agg, reviewed = opts.Verdicts.AggregateFor(pr.Repo, pr.Number, pr.HeadSHA)
@@ -543,6 +559,29 @@ func reviewQueueAge(hours int) string {
 		return fmt.Sprintf("%dh", hours)
 	}
 	return fmt.Sprintf("%dd", hours/reviewQueueHoursPerDay)
+}
+
+// reviewQueueTimingFields fills the per-head review timing fields
+// (hivecommons/hive#24919): when review of the current head was first asked
+// for, each perspective's dispatch and completion times, and the intervals
+// review was withheld for provider headroom. All are best effort: absent
+// when the dispatch state knows nothing for the head, so a client falls back
+// to its own estimates.
+func reviewQueueTimingFields(e *ReviewQueueEntry, pr PullRequest, full string, opts ReviewQueueOptions) {
+	if strings.TrimSpace(pr.HeadSHA) == "" {
+		return
+	}
+	requested := opts.Dispatch.ReviewRequestedAtFor(full, pr.Number, pr.HeadSHA)
+	runs := opts.Dispatch.PerspectiveRunsFor(full, pr.Number, pr.HeadSHA)
+	holds := opts.Dispatch.ProviderHoldsFor(full, pr.Number, pr.HeadSHA)
+	if requested.IsZero() && len(runs) == 0 && len(holds) == 0 && full != pr.Repo {
+		requested = opts.Dispatch.ReviewRequestedAtFor(pr.Repo, pr.Number, pr.HeadSHA)
+		runs = opts.Dispatch.PerspectiveRunsFor(pr.Repo, pr.Number, pr.HeadSHA)
+		holds = opts.Dispatch.ProviderHoldsFor(pr.Repo, pr.Number, pr.HeadSHA)
+	}
+	e.ReviewRequestedAt = requested
+	e.PerspectiveRuns = runs
+	e.ThrottledIntervals = holds
 }
 
 // reviewQueueDispatchReason fills PendingSince and RedispatchCount from the

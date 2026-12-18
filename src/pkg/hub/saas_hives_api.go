@@ -26,10 +26,11 @@ type MyHiveEntry struct {
 	// self-registered spoke, whose heartbeat-reported owner shows as "owner"
 	// but holds no hub access rights (#19653). Always sent, so "" means no
 	// access rather than an older hub that never set it.
-	AccessRole  string `json:"accessRole"`
-	ProvError   string `json:"provError,omitempty"`
-	ProvStatus  string `json:"provStatus,omitempty"`
-	AutoUpgrade bool   `json:"autoUpgrade"`
+	AccessRole   string `json:"accessRole"`
+	AskViaTunnel bool   `json:"askViaTunnel,omitempty"`
+	ProvError    string `json:"provError,omitempty"`
+	ProvStatus   string `json:"provStatus,omitempty"`
+	AutoUpgrade  bool   `json:"autoUpgrade"`
 	// OwnerName is the resolved human display label for an opaque OIDC Owner
 	// identity ("ibmid:5500…" → "Jane Doe"), stamped at serve time from the
 	// stored user record. Empty when Owner is already the best label (GitHub
@@ -928,6 +929,8 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 	}
 	for i := range result {
 		result[i].AccessRole = hubAccessRole(username, user.Hives, result[i].ID, isAdmin, saasByID[result[i].ID], repaired)
+		result[i].AskViaTunnel = result[i].HubTunnel != nil && !user.Blocked && !s.tunnels.Disabled &&
+			s.askTunnelAllowed(result[i].ID, username)
 	}
 
 	// Read the user roster ONCE for the access hover rather than per row —

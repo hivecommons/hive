@@ -36045,7 +36045,7 @@
                     },
                     "items": {
                       "type": "array",
-                      "description": "Each item also carries required_reviews_satisfied (every required review recorded for head_sha) and restack_bound (head is about to be superseded).",
+                      "description": "Each item also carries required_reviews_satisfied (every required review recorded for head_sha), restack_bound (head is about to be superseded), and the per-head review timing fields review_requested_at, perspectives and throttled_intervals (hivecommons/hive#24919).",
                       "items": {
                         "type": "object",
                         "properties": {
@@ -36054,6 +36054,53 @@
                           },
                           "restack_bound": {
                             "type": "boolean"
+                          },
+                          "review_requested_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "When the current head's first perspective dispatch went out; absent when the dispatch state knows no dispatch for the head (hivecommons/hive#24919)."
+                          },
+                          "perspectives": {
+                            "type": "array",
+                            "description": "Each perspective run on the current head with its timing; done_at is absent while the perspective is in flight (hivecommons/hive#24919).",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "started_at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "done_at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              },
+                              "required": ["name", "started_at"]
+                            }
+                          },
+                          "throttled_intervals": {
+                            "type": "array",
+                            "description": "Intervals during which review of this head was withheld for provider headroom (provider-headroom or provider-budget); end is absent while the hold is on (hivecommons/hive#24919).",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "reason": {
+                                  "type": "string"
+                                },
+                                "start": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "end": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              },
+                              "required": ["reason", "start"]
+                            }
                           }
                         }
                       }

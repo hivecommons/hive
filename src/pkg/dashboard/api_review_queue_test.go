@@ -177,3 +177,94 @@ func TestReviewConfigPut_PriorityLabels(t *testing.T) {
 		t.Fatal("an absent key must leave priority_labels untouched")
 	}
 }
+
+// hivecommons/hive#24919: the queue response carries the per-head review
+// timing fields (review_requested_at, perspectives, throttled_intervals)
+// from the dispatch state, so a client such as Buzzsaw need not estimate
+// the start of review from review comments.
+func TestHandleReviewQueue_ReviewTiming(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "review-dispatch-state.json")
+	orig := review.ReviewDispatchStatePath
+	t.Cleanup(func() { review.ReviewDispatchStatePath = orig })
+	review.ReviewDispatchStatePath = statePath
+
+	now := time.Now().UTC()
+	firstDispatch := now.Add(-40 * time.Minute)
+	secondDispatch := now.Add(-20 * time.Minute)
+	confirmed := now.Add(-5 * time.Minute)
+	if err := review.WriteDispatchState(statePath, review.DispatchState{
+		GeneratedAt: now,
+		Pending: []review.PendingReview{
+			{Repo: "myorg/repo1", Number: 1, HeadSHA: "h1", Perspective: review.PerspectiveCorrectness, Dispatched: secondDispatch},
+		},
+		Recent: []review.RecentReview{
+			{Repo: "myorg/repo1", Number: 1, HeadSHA: "h1", Perspective: review.PerspectiveSecurity, Dispatched: firstDispatch, Confirmed: confirmed},
+		},
+		ProviderHolds: []review.ProviderHoldRecord{
+			{Repo: "myorg/repo1", Number: 1, HeadSHA: "h1", Reason: "provider-headroom", FirstAt: now.Add(-35 * time.Minute), LastAt: now.Add(-30 * time.Minute), EndedAt: now.Add(-10 * time.Minute)},
+		},
+	}); err != nil {
+		t.Fatalf("WriteDispatchState: %v", err)
+	}
+
+	s := reviewQueueTestServer(t, filepath.Join(t.TempDir(), "review-verdicts.json"))
+	resp := decodeReviewQueue(t, doOwnerGet(s, "/api/review/queue"))
+	var item *reviewQueueItem
+	for i := range resp.Items {
+		if resp.Items[i].Number == 1 && resp.Items[i].HeadSHA == "h1" {
+			item = &resp.Items[i]
+		}
+	}
+	if item == nil {
+		t.Fatalf("repo1#1@h1 not in queue: %+v", resp.Items)
+	}
+	if !item.ReviewRequestedAt.Equal(firstDispatch) {
+		t.Fatalf("review_requested_at = %v, want %v", item.ReviewRequestedAt, firstDispatch)
+	}
+	if len(item.PerspectiveRuns) != 2 || item.PerspectiveRuns[0].Perspective != review.PerspectiveSecurity ||
+		!item.PerspectiveRuns[0].Confirmed.Equal(confirmed) || !item.PerspectiveRuns[1].Confirmed.IsZero() {
+		t.Fatalf("perspectives = %+v, want the collected security run then the in-flight correctness run", item.PerspectiveRuns)
+	}
+	if len(item.ThrottledIntervals) != 1 || item.ThrottledIntervals[0].Reason != "provider-headroom" ||
+		!item.ThrottledIntervals[0].EndAt.Equal(now.Add(-10*time.Minute)) {
+		t.Fatalf("throttled_intervals = %+v, want the ended provider-headroom hold", item.ThrottledIntervals)
+	}
+
+	// The JSON a client sees carries the same fields under the documented
+	// names (#24919), not just the Go struct.
+	var raw struct {
+		Items []struct {
+			ReviewRequestedAt string `json:"review_requested_at"`
+			Perspectives      []struct {
+				Name      string  `json:"name"`
+				StartedAt string  `json:"started_at"`
+				DoneAt    *string `json:"done_at"`
+			} `json:"perspectives"`
+			ThrottledIntervals []struct {
+				Reason string  `json:"reason"`
+				Start  string  `json:"start"`
+				End    *string `json:"end"`
+			} `json:"throttled_intervals"`
+		} `json:"items"`
+	}
+	rec := doOwnerGet(s, "/api/review/queue")
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode raw: %v", err)
+	}
+	for _, it := range raw.Items {
+		if it.ReviewRequestedAt == "" || len(it.Perspectives) != 2 || len(it.ThrottledIntervals) != 1 {
+			continue
+		}
+		if it.Perspectives[0].Name != string(review.PerspectiveSecurity) || it.Perspectives[0].DoneAt == nil {
+			t.Fatalf("raw perspectives = %+v, want security with done_at", it.Perspectives)
+		}
+		if it.Perspectives[1].Name != string(review.PerspectiveCorrectness) || it.Perspectives[1].DoneAt != nil {
+			t.Fatalf("raw perspectives = %+v, want correctness without done_at", it.Perspectives)
+		}
+		if it.ThrottledIntervals[0].Reason != "provider-headroom" || it.ThrottledIntervals[0].End == nil {
+			t.Fatalf("raw throttled_intervals = %+v, want the ended provider-headroom hold", it.ThrottledIntervals)
+		}
+		return
+	}
+	t.Fatalf("no queue item carried the timing fields: %+v", raw.Items)
+}
