@@ -70,7 +70,10 @@ const (
 	// FeatureRelayStatusHolds means `relay status` lists each hive's
 	// advertised maximum pause hold (#24846 H12).
 	FeatureRelayStatusHolds = "relay.status_holds"
-	FeatureRelayHandBack    = "relay.hand_back"
+	// FeatureRelayIntake means `hivectl relay intake` (#24846 H9): runtime
+	// no-new-tasks, relay-wide or per hive, that also refuses rework.
+	FeatureRelayIntake   = "relay.intake"
+	FeatureRelayHandBack = "relay.hand_back"
 	// FeatureRelayPermit means `hivectl relay permit` lets a running relay
 	// take one more new task past HIVE_MAX_NEW_TASKS (#24846 H21), and `relay
 	// status` carries the cap as batch.
@@ -150,7 +153,7 @@ func Features() []string {
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
 		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable,
 		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost,
-		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds,
+		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds, FeatureRelayIntake,
 	}
 	sort.Strings(features)
 	return features
