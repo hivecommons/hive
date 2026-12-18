@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.289.0)
+
+### Added
+
+- `hivectl relay start <name>` launches a relay under a detached `hivectl relay supervise` process that owns the launch's staging, credential sync-back and cleanup, and returns at the relay's first status; `--quota-reserve` overrides the saved reserve for that run, `relay stop` waits for the supervisor's cleanup, and `relay status` reports a dead supervisor as `supervisor_dead`. For now it launches through a hive checkout's Justfile ([#24866](https://github.com/hivecommons/hive/issues/24866)).
+
+### Fixed
+
+- Relaunching a Bob agent whose settings file is owned by the agent UID now replaces the file when the hive can, and otherwise logs an Info only if the existing file still carries the deny rules and guard hook; if it does not, the "bob restrictions: write failed" warning stays (#24925).
+
 ## 2026-12-18 (v6.288.0)
 
 ### Added
