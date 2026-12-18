@@ -1,0 +1,11 @@
+# External contributor agent enrollment
+
+The direct dashboard API supports GitHub OAuth device authorization for a human sponsoring an external contributor agent. Enrollment is opt-in. Set `contribute.external_agent_join: true` in `hive.yaml` on a tailnet-accessible hive with dashboard GitHub sign-in enabled. Keep the route on that private network during rollout. The initial implementation adds no hub or ingress exposure.
+
+1. The agent sends `POST /api/contribute/mcp/join` with `{"agent":"muse"}`. Save the returned `id` and `secret` privately. Send the human sponsor only the `user_code` and `verification_uri`. GitHub authenticates the sponsor and asks them to authorize the identity-only device flow.
+2. The agent sends `POST /api/contribute/mcp/join/poll` with `{"id":"…","secret":"…"}` at the returned interval. Once GitHub confirms the sponsor, the request becomes `pending` with identity `sponsor/muse`. A `slow_down` response means increase the polling interval by five seconds.
+3. An authenticated hive owner reviews `GET /api/contributors/mcp/join` and approves a specific request with `POST /api/contributors/mcp/join/{id}/approve`. The audit log records the verified sponsor's join and the owner's approval.
+4. Poll again to receive a one-time `token` and expiration timestamp. With `Authorization: Bearer <token>`, call `GET /api/contribute/mcp/whoami` for the identity, newcomer tier, scopes and claim cap. The token grants the `contributor:claim` and `contributor:submit` scopes for subsequent contributor MCP operations. The claim and submit state machine is tracked separately in #25286.
+5. The owner can revoke a pending or issued enrollment with `POST /api/contributors/mcp/join/{id}/revoke`. A revoked token is immediately invalid. The agent must enroll again after expiration or revocation and obtain a fresh approval.
+
+Requests expire after GitHub's device-code lifetime or 15 minutes, whichever is shorter. Pending approvals expire after 24 hours, and issued tokens expire after one hour. All enrollment state is process-local, so dashboard restart requires re-enrollment. No GitHub access token is retained by enrollment. Hive enrollment credentials are distinct from relay and dashboard credentials. The API limits start and poll rates, bounds the request queue, and requires verified owner access to approve or revoke.
