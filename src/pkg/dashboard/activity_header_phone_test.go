@@ -12,7 +12,7 @@ import (
 func TestActivityMonitorHeaderFitsPhone(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
-		"#activity-monitor-section .dash-card-title { flex: 1 1 auto; flex-wrap: nowrap; align-items: center; row-gap: 0; min-width: 0; }",
+		"#activity-monitor-section .dash-card-title { flex: 1 1 0; flex-wrap: nowrap; align-items: center; row-gap: 0; min-width: 0; }",
 		"#activity-monitor-section .dash-card-title-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
 		"#activity-monitor-section .dash-card-header > :is(.dash-card-badges, .dash-card-actions):empty { display: none; }",
 		"#activity-monitor-section .ham-header-more { display: inline-flex; }",
@@ -21,7 +21,7 @@ func TestActivityMonitorHeaderFitsPhone(t *testing.T) {
 			t.Errorf("static/index.html is missing the phone header rule %q", want)
 		}
 	}
-	i := strings.Index(html, "#activity-monitor-section .dash-card-title { flex: 1 1 auto;")
+	i := strings.Index(html, "#activity-monitor-section .dash-card-title { flex: 1 1 0;")
 	if i < 0 || !strings.Contains(html[max(0, i-400):i], "@media (max-width: 640px), ((pointer: coarse) and (max-width: 820px))") {
 		t.Error("the activity monitor header rule must sit inside the phone/tablet tier query")
 	}

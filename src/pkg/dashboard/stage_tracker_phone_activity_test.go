@@ -90,7 +90,7 @@ func TestStageTrackerPhoneActivityCSS(t *testing.T) {
 	// below 480px (#22815), and the three view tools plus Add (drawer) remain
 	// in the page.
 	for _, want := range []string{
-		"#activity-monitor-section .dash-card-title { flex: 1 1 auto; flex-wrap: nowrap; align-items: center; row-gap: 0; min-width: 0; }",
+		"#activity-monitor-section .dash-card-title { flex: 1 1 0; flex-wrap: nowrap; align-items: center; row-gap: 0; min-width: 0; }",
 		`id="activity-monitor-popout"`,
 		`id="activity-monitor-fullscreen"`,
 		`id="activity-monitor-display"`,
