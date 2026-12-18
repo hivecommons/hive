@@ -26971,7 +26971,7 @@
                     },
                     "items": {
                       "type": "array",
-                      "description": "ci_state, failing_checks, failing_check_run_ids, checks_url, labels and stage are populated only on the ci_queue lane; claimed_by and claim_expires_at only while another worker holds the item.",
+                      "description": "ci_state, failing_checks, failing_check_run_ids, checks_url, labels, stage, held, fixer_queue_position and fixer_queue_ahead are populated only on the ci_queue lane; claimed_by and claim_expires_at only while another worker holds the item.",
                       "items": {
                         "type": "object",
                         "properties": {
@@ -27042,6 +27042,18 @@
                           "stage": {
                             "type": "string",
                             "description": "CI lane only: the PR's stage when the stage engine has seen it."
+                          },
+                          "held": {
+                            "type": "boolean",
+                            "description": "CI lane only: the PR is hold-gated; its red can be repaired but the hold must not be lifted."
+                          },
+                          "fixer_queue_position": {
+                            "type": "integer",
+                            "description": "CI lane only: one-based position of the hive's own queued (not yet kicked) fix for this PR; absent when the hive has none queued."
+                          },
+                          "fixer_queue_ahead": {
+                            "type": "integer",
+                            "description": "CI lane only: how many hive fixes are queued ahead of this PR's."
                           },
                           "claimed_by": {
                             "type": "string"

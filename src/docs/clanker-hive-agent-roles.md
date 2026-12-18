@@ -126,7 +126,7 @@ the grant check above still applies.
 | `reviewer` | review queue | the ranked review queue, the same list `GET /api/review/queue` serves |
 | `scanner` | issue lane | actionable issues matching the scanner lane label, `lane_keywords` or `detect_keywords` |
 | `quality` | issue lane | actionable issues in the quality lane |
-| `ci-maintainer` | CI queue | open pull requests whose checks are failing or unstable, newest first, from the same actionable snapshot the review queue reads |
+| `ci-maintainer` | CI queue | open pull requests, held ones included, whose checks are failing or unstable and whose red the hive has not triaged as unrepairable or already taken for its own fix, newest first, from the same actionable snapshot the review queue reads |
 | `architect` | issue lane | actionable issues in the architect lane |
 | `outreach` | issue lane | actionable issues in the outreach lane |
 | `guide` | issue lane | actionable issues in the documentation lane |
@@ -361,7 +361,13 @@ two Clankers cannot take the same PR: the second gets `409` and the holder's
 name. The lane is re-read at claim time, so a PR whose checks went green
 between listing and claim is refused instead of handed out. A fork PR the
 hive's token cannot push, and whose author did not allow maintainer edits, is
-not listed at all.
+not listed at all, and neither is a red the hive has already triaged as not
+fixable by a push (checks still running, external or transient failures, a
+`[shared-ci]` incident, or every failing check also red on the base branch)
+or a PR the hive's own fix dispatcher holds a pending fix on. An item the hive
+has queued but not yet kicked its own fix for is offered with
+`fixer_queue_position` / `fixer_queue_ahead`; a hold-gated PR is offered with
+`held: true`, since its red can be repaired but its hold must not be lifted.
 
 The lane offers pull requests, not issues. CI-related issues (`workflow-failure`,
 `ci-failure`, `nightly` and the like) stay on the hive's own `ci-maintainer`
