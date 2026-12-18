@@ -211,8 +211,14 @@ type ContributorConnection struct {
 	// field is derived from it, and a relay that did not clear the grant gate
 	// never sets it (see ClankerAgentRoles).
 	clankerAgent bool
-	connectedAt  time.Time
-	currentTask  *WSTaskAssign
+	// clankerAgentAdmitted records the same admission permanently. clankerAgent
+	// is cleared by RevalidateClankerAgents when a grant is revoked, so a
+	// reader that must re-check the live grant (RoleCoverage) needs a marker
+	// that survives the demotion and distinguishes this connection from an
+	// ordinary relay, for which the Clanker admission does not apply.
+	clankerAgentAdmitted bool
+	connectedAt          time.Time
+	currentTask          *WSTaskAssign
 	// fixTasks are the fix-pr tasks in flight on this connection, keyed by
 	// task id (hivecommons/hive#12436). They never replace currentTask: a
 	// spawned fix runs beside the primary task and a preempting one parks it.
@@ -4237,6 +4243,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		clientRole:            clientRole,
 		assignedRole:          assignedRole,
 		clankerAgent:          clankerAgent,
+		clankerAgentAdmitted:  clankerAgent,
 		connectedAt:           time.Now(),
 		lastPong:              time.Now(),
 		capabilities:          caps,
