@@ -319,7 +319,7 @@ func TestFixPushFromGitHub(t *testing.T) {
 		}
 		api := fixPushFake(t, untouched)
 		defer api.Close()
-		hub := fixPushHub(t, api)
+		hub = fixPushHub(t, api)
 		if got, checked := hub.fixPushFromGitHub(context.Background(), "", []WSFixPR{{Repo: "acme/widgets", Number: 7}}, handOut); got != "" || checked {
 			t.Fatalf("empty login: got (%q, %v), want unknown and unchecked", got, checked)
 		}
@@ -502,10 +502,6 @@ func TestUncheckedReworkRecordsNotCharged(t *testing.T) {
 	w := runStats["split-model"]
 	if w == nil {
 		t.Fatal("no weighted stats for split-model")
-	}
-	if w.wReworkRuns <= 0 || w.wReworkNoPushRuns >= w.wReworkRuns {
-		t.Fatalf("weighted rework = %.3f, no push %.3f; want only the checked no-push record weighted",
-			w.wReworkRuns, w.wReworkNoPushRuns)
 	}
 	// One checked record of three, fresh: its weight is exactly 1.
 	if w.wReworkRuns != 1 || w.wReworkNoPushRuns != 1 {
