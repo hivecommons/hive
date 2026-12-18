@@ -472,7 +472,7 @@
     function stageTrackerStarredChipHtml(st) {
       if (!st || (!st.count && !st.on)) return '';
       const tip = (st.on ? 'Remove the Starred filter. ' : '') + 'Only the rows you starred with ☆ at the left of a row.';
-      return `<button type="button" class="ham-chip ham-starred-chip" data-action="hamFilter" data-arg0="starred" data-arg1="toggle" aria-pressed="${st.on ? 'true' : 'false'}" title="${esc(tip)}">★ Starred<span class="ham-chip-n">${st.count}</span></button>`;
+      return `<button type="button" class="ham-chip ham-starred-chip" data-ux-tier="intermediate" data-action="hamFilter" data-arg0="starred" data-arg1="toggle" aria-pressed="${st.on ? 'true' : 'false'}" title="${esc(tip)}">★ Starred<span class="ham-chip-n">${st.count}</span></button>`;
     }
     function stageTrackerLabelsHtml(facets) {
       // The Your turn and On hold facets are standing controls (objects
