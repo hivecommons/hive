@@ -26582,6 +26582,35 @@ test('#24538 no quota reading holds by default as quota_unmeasurable, and the op
   } finally { console.warn = warn; console.log = log; teardown(admit); }
 });
 
+// #25126: copilot has no built-in quota reader, so the unprovisioned warning
+// must say so and name the three ways out instead of the generic message.
+test('#25126 copilot unprovisioned warning names the missing reader and the three options', () => {
+  const none = { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' };
+  const warn = console.warn;
+  const log = console.log; console.log = () => {};
+  let warned = [];
+  console.warn = (...a) => warned.push(a.join(' '));
+  const held = loadRelay({ backend: 'copilot', env: { ...none, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: '' } });
+  try {
+    const d = held.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
+    assert.deepStrictEqual([d.admit, d.reason], [false, 'quota_unmeasurable']);
+    const copilot = warned.filter(w => w.includes('copilot backend has no built-in quota reader'));
+    assert.strictEqual(copilot.length, 1, `want one copilot warning, got ${JSON.stringify(warned)}`);
+    for (const needle of ['--budget-kind pay_per_use', 'HIVE_CONTRIBUTOR_QUOTA_READING_FILE', 'HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit']) {
+      assert.ok(copilot[0].includes(needle), `warning must mention ${needle}: ${copilot[0]}`);
+    }
+  } finally { teardown(held); }
+  warned = [];
+  const admit = loadRelay({ backend: 'copilot', env: { ...none, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: 'admit' } });
+  try {
+    const d = admit.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
+    assert.deepStrictEqual([d.admit, d.reason], [true, 'unprovisioned']);
+    const copilot = warned.filter(w => w.includes('copilot backend has no built-in quota reader'));
+    assert.strictEqual(copilot.length, 1, `want one copilot warning, got ${JSON.stringify(warned)}`);
+    assert.ok(copilot[0].includes('may consume paid premium requests'), copilot[0]);
+  } finally { console.warn = warn; console.log = log; teardown(admit); }
+});
+
 // #25051 H20: a relay's declared budget kind replaces the process-wide
 // HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit for that relay, and a monthly cap
 // holds new tasks as budget_hold once hivectl's recorded spend reaches it.
