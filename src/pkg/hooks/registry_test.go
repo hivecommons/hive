@@ -250,6 +250,7 @@ func TestPRTransitionCatalogFields(t *testing.T) {
 		TransitionPRStageChanged: {
 			"repo", "attrs.number", "attrs.title", "attrs.url", "attrs.author",
 			"attrs.author_kind", "attrs.from_stage", "attrs.to_stage", "attrs.observed_at",
+			"attrs.entered_at",
 		},
 		TransitionPRMerged: {
 			"repo", "attrs.number", "attrs.title", "attrs.url", "attrs.author",
