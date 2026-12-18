@@ -31,6 +31,9 @@
 #   HIVE_REVIEWER_TOKEN_FILE        file holding that token (default ~/.config/hive/reviewer-token)
 #   HIVE_REVIEWER_FARM_WORKERS      number of workers (default 5)
 #   HIVE_REVIEWER_FARM_ROLE         reviewer (default) or scanner
+#   HIVE_REVIEWER_FARM_REPOS        optional comma-separated allowlist of repos
+#                                   (owner/name). Empty (default) means every
+#                                   repo in the queue.
 #   HIVE_REVIEWER_FARM_STATE        state directory
 #   HIVE_REVIEWER_FARM_POLL_SEC     idle poll interval seconds (default 60)
 #   HIVE_REVIEWER_FARM_CLAIM_TTL    claim expiry seconds (default 1800)
@@ -64,6 +67,9 @@ HIVE_URL="${HIVE_URL%/}"
 export HIVE_URL
 WORKERS="${HIVE_REVIEWER_FARM_WORKERS:-5}"
 ROLE="${HIVE_REVIEWER_FARM_ROLE:-reviewer}"
+# Optional comma-separated allowlist of owner/name repos. reviewable_rows reads
+# it through REPOS to skip queue rows the farm's grant does not cover.
+REPOS="${HIVE_REVIEWER_FARM_REPOS:-}"
 STATE="${HIVE_REVIEWER_FARM_STATE:-$HOME/.local/state/hive/reviewer-farm}"
 STOP_MARKER="$STATE/stopped"
 SESSIONS_FILE="$STATE/sessions"
