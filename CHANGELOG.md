@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.303.2)
+
+### Fixed
+
+- `hivectl` bootstrap no longer refuses a staged binary because of test-only changes under `src/pkg/hivectl`, falls back to `:candidate` (not v7's `:edge`) on a v6 checkout, and explains how to build `hivectl` from the checkout when no matching image is published.
+
 ## 2026-12-18 (v6.303.1)
 
 ### Fixed
