@@ -96,8 +96,12 @@ const (
 	decisionActionAcceptTriage    = "accept-triage"
 	decisionActionHold            = "hold"
 	decisionActionRelease         = "release"
-	decisionActionNeedsHuman      = "needs-human"
-	decisionActionRetry           = "retry"
+	// decisionActionReleaseQueue is the operator's alternative to a forced
+	// takeover (hivecommons/hive#25040): the item joins the unclaimed fix
+	// queue any relay, hive lane or person may pick up.
+	decisionActionReleaseQueue = "decide:release-queue"
+	decisionActionNeedsHuman   = "needs-human"
+	decisionActionRetry        = "retry"
 )
 
 // Who asked, in the plain words the popover prints (owner, 2026-10-28:

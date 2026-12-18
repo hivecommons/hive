@@ -42,6 +42,37 @@ func TestDecisionParkOffersAdoptWhenAdoptable(t *testing.T) {
 	}
 }
 
+// The unclaimed-queue release (hivecommons/hive#25040) rides the park's
+// adopt gate: offered wherever the adopt action is, never where it is not.
+func TestDecisionParkOffersReleaseWithAdopt(t *testing.T) {
+	base := StageTrackerItem{Kind: "pr", Repo: "hivecommons/hive", Number: 24094,
+		Stage: stagelabels.NeedsDecision.Number(), StageSlug: stagelabels.NeedsDecision.Slug(), Head: "abc123"}
+	hasRelease := func(d *StageTrackerDecision) bool {
+		if d == nil {
+			return false
+		}
+		for _, o := range d.Options {
+			if o.Action == decisionActionReleaseQueue && o.Enabled {
+				return true
+			}
+		}
+		return false
+	}
+	adoptable := base
+	adoptable.Adoptable = true
+	if d := decisionForPR(adoptable, nil, "sentinel", false); !hasRelease(d) {
+		t.Fatalf("an adoptable 085 PR must offer the release next to adopt: %+v", d)
+	}
+	if d := decisionForPR(base, nil, "sentinel", false); hasRelease(d) {
+		t.Fatalf("a non-adoptable 085 PR must not offer the release: %+v", d)
+	}
+	held := adoptable
+	held.Adoptable, held.Modifiers = true, []string{modHold}
+	if d := decisionForPR(held, nil, "sentinel", true); hasRelease(d) {
+		t.Fatalf("a held PR must not offer an enabled release: %+v", d)
+	}
+}
+
 // The adopt gate reuses the stage-074 rules: adoption on, maintainer policy
 // adopt, a head the hive can push (same-repo, or a fork the author allows
 // maintainer edits), not a person's PR.

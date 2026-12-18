@@ -90,6 +90,12 @@ type Item struct {
 	// when the enqueueing path did not know it; the dispatch then fills it
 	// from the stage record, whose Author field the lane maintains.
 	Author string
+	// ReleasedToQueue is set when the item entered the queue through an
+	// operator's release rather than a nudge or a targeted reroute: no lane
+	// is addressed, and any fix-capable relay may take it. The dispatch
+	// prompt then words the hand-off as unclaimed work instead of work
+	// addressed to the taking relay.
+	ReleasedToQueue bool
 	// Closeness is how close the PR is to merging; it orders and admits the
 	// item while its repo's CI is saturated (#22651).
 	Closeness cipressure.Closeness

@@ -30,6 +30,9 @@ const (
 	fixRemovePushHeld = "push-held"
 	// fixRemoveRerouteCancelled: an operator's reroute lapsed or moved on.
 	fixRemoveRerouteCancelled = "reroute-cancelled"
+	// fixRemoveReleasedToQueue: an operator released the PR to the unclaimed
+	// queue; the fresh holder-less copy replaces whatever was queued.
+	fixRemoveReleasedToQueue = "released-to-queue"
 	// fixRemoveFleetCardPrefix + a fleetReworkGone* check: the fleet card
 	// found the PR no longer open for the contributor.
 	fixRemoveFleetCardPrefix = "fleet-card-not-open:"
