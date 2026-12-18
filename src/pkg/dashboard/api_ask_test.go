@@ -525,4 +525,13 @@ func TestAskHubVouchesField(t *testing.T) {
 	if got := featuresAskResponse(s.deps.Config)["askHubVouches"]; got != true {
 		t.Errorf("env override: askHubVouches = %v, want true", got)
 	}
+	// An env override that turns Ask off wins over a saved hub mode: the
+	// tunnel Ask route 404s, so no warning.
+	for _, env := range []struct{ k, v string }{{config.EnvAskEnabled, "false"}, {config.EnvAskMode, "off"}} {
+		s, _ := askTestServer(t, hubMode, tunnel, "")
+		t.Setenv(env.k, env.v)
+		if got := featuresAskResponse(s.deps.Config)["askHubVouches"]; got != false {
+			t.Errorf("%s=%s: askHubVouches = %v, want false", env.k, env.v, got)
+		}
+	}
 }
