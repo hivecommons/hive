@@ -69,3 +69,93 @@ func TestExternalVerdictsValidate(t *testing.T) {
 		})
 	}
 }
+
+// An unconfigured hive keeps the historic limits: the fields are nil, the
+// effective values are 30 and 10, and nothing a config file did before this
+// knob existed changes.
+func TestExternalVerdictsLimitsDefaultUnchanged(t *testing.T) {
+	var cfg ExternalVerdictsConfig
+	if got := cfg.EffectiveReviewerLimitPerHour(); got != 30 {
+		t.Fatalf("default reviewer limit = %d, want 30", got)
+	}
+	if got := cfg.EffectivePRLimitPerHour(); got != 10 {
+		t.Fatalf("default PR limit = %d, want 10", got)
+	}
+	reviewer, pr := cfg.LimitsPerHour()
+	if reviewer != 30 || pr != 10 {
+		t.Fatalf("LimitsPerHour() = %d,%d, want 30,10", reviewer, pr)
+	}
+	for _, perspectives := range []int{0, 1, 5, 12} {
+		if err := cfg.ValidateLimits(perspectives); err != nil {
+			t.Fatalf("unset limits refused with %d perspectives: %v", perspectives, err)
+		}
+	}
+	if !cfg.IsZero() {
+		t.Fatal("a block with no limits and no grants should still be zero")
+	}
+}
+
+// An operator may raise a limit, and the effective value is what the route
+// uses.
+func TestExternalVerdictsLimitsAcceptRaisedValues(t *testing.T) {
+	cfg := ExternalVerdictsConfig{
+		Enabled:              true,
+		ReviewerLimitPerHour: intPtr(240),
+		PRLimitPerHour:       intPtr(60),
+		Grants:               []ExternalVerdictGrant{{Login: "alice", Role: "reviewer", Repos: []string{"o/r"}}},
+	}
+	if err := cfg.ValidateLimits(5); err != nil {
+		t.Fatalf("raised limits refused: %v", err)
+	}
+	reviewer, pr := cfg.LimitsPerHour()
+	if reviewer != 240 || pr != 60 {
+		t.Fatalf("LimitsPerHour() = %d,%d, want 240,60", reviewer, pr)
+	}
+	if cfg.IsZero() {
+		t.Fatal("a block with limits set is not zero, so it must serialise")
+	}
+}
+
+// An invalid value is refused by name, at load and at the dashboard's shared
+// validator, rather than silently falling back to the default: a silent
+// fallback is indistinguishable from the rate-limit failures the limits exist
+// to prevent.
+func TestExternalVerdictsLimitsRejectInvalidValues(t *testing.T) {
+	cases := []struct {
+		name             string
+		cfg              ExternalVerdictsConfig
+		perspectives     int
+		wantField        string
+		wantBelowPerspec bool
+	}{
+		{name: "reviewer zero", cfg: ExternalVerdictsConfig{ReviewerLimitPerHour: intPtr(0)}, perspectives: 5, wantField: "reviewer_limit_per_hour"},
+		{name: "reviewer negative", cfg: ExternalVerdictsConfig{ReviewerLimitPerHour: intPtr(-1)}, perspectives: 5, wantField: "reviewer_limit_per_hour"},
+		{name: "pr zero", cfg: ExternalVerdictsConfig{PRLimitPerHour: intPtr(0)}, perspectives: 5, wantField: "pr_limit_per_hour"},
+		{name: "pr negative", cfg: ExternalVerdictsConfig{PRLimitPerHour: intPtr(-3)}, perspectives: 5, wantField: "pr_limit_per_hour"},
+		{name: "reviewer below perspectives", cfg: ExternalVerdictsConfig{ReviewerLimitPerHour: intPtr(3)}, perspectives: 5, wantField: "reviewer_limit_per_hour", wantBelowPerspec: true},
+		{name: "pr below perspectives", cfg: ExternalVerdictsConfig{PRLimitPerHour: intPtr(4)}, perspectives: 5, wantField: "pr_limit_per_hour", wantBelowPerspec: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.cfg.ValidateLimits(tc.perspectives)
+			if err == nil {
+				t.Fatal("ValidateLimits accepted an invalid limit")
+			}
+			if !strings.Contains(err.Error(), "review.external_verdicts."+tc.wantField) {
+				t.Fatalf("error does not name the field: %v", err)
+			}
+			if tc.wantBelowPerspec && !strings.Contains(err.Error(), "review perspectives") {
+				t.Fatalf("error does not explain the perspective count: %v", err)
+			}
+		})
+	}
+}
+
+// A limit equal to the perspective count is the smallest value that can still
+// complete one PR, so it is accepted.
+func TestExternalVerdictsLimitsAcceptExactlyThePerspectiveCount(t *testing.T) {
+	cfg := ExternalVerdictsConfig{ReviewerLimitPerHour: intPtr(5), PRLimitPerHour: intPtr(5)}
+	if err := cfg.ValidateLimits(5); err != nil {
+		t.Fatalf("a limit equal to the perspective count was refused: %v", err)
+	}
+}

@@ -25,6 +25,17 @@ import (
 // name. A verdict is a reviewer artifact; no other role confers it.
 const ExternalVerdictRoleReviewer = "reviewer"
 
+// Default admission limits for the external verdict route. They match the
+// historic hardcoded constants, so an unconfigured hive keeps exactly the
+// behaviour it had. Each perspective verdict is one admission, so a
+// five-perspective hive consumes five of the reviewer limit to complete one
+// PR; raise review.external_verdicts.reviewer_limit_per_hour to let an
+// owner-run Clanker fleet go faster.
+const (
+	DefaultExternalVerdictReviewerLimitPerHour = 30
+	DefaultExternalVerdictPRLimitPerHour       = 10
+)
+
 // ExternalVerdictGrant grants one GitHub login the reviewer role for the
 // external verdict route in one or more repositories. Login is matched
 // case-insensitively; Role must be exactly reviewer; Repos is an explicit,
@@ -45,12 +56,54 @@ type ExternalVerdictsConfig struct {
 	// verdict. An empty list with Enabled true still admits nobody: the role
 	// must be granted, not merely switched on.
 	Grants []ExternalVerdictGrant `yaml:"grants,omitempty" json:"grants,omitempty"`
+	// ReviewerLimitPerHour is how many external verdicts one reviewer may
+	// submit in an hour, across every PR. This is a backstop against a
+	// runaway client, not a budget: it exists so a looping or
+	// misconfigured Clanker cannot flood the hive, and it should be raised
+	// to whatever an owner-run fleet needs. Nil keeps the default (30). Each
+	// perspective verdict costs one admission, so the value must be at least
+	// the number of configured perspectives or a PR could never be fully
+	// reviewed. An explicit zero or negative value is refused rather than
+	// silently replaced by the default.
+	ReviewerLimitPerHour *int `yaml:"reviewer_limit_per_hour,omitempty" json:"reviewer_limit_per_hour,omitzero"`
+	// PRLimitPerHour is how many external verdicts all external reviewers
+	// together may submit for one PR in an hour. Same backstop semantics as
+	// ReviewerLimitPerHour: it protects the forge and the PR thread from a
+	// runaway client, not a review budget. Nil keeps the default (10). An
+	// explicit zero or negative value is refused.
+	PRLimitPerHour *int `yaml:"pr_limit_per_hour,omitempty" json:"pr_limit_per_hour,omitzero"`
 }
 
 // IsZero lets yaml omitempty drop the block while it is disabled and empty,
 // so the zero value serialises exactly as it loads: off.
 func (c ExternalVerdictsConfig) IsZero() bool {
-	return !c.Enabled && len(c.Grants) == 0
+	return !c.Enabled && len(c.Grants) == 0 && c.ReviewerLimitPerHour == nil && c.PRLimitPerHour == nil
+}
+
+// EffectiveReviewerLimitPerHour returns the configured reviewer limit, or the
+// default when the field is unset. Validation has already refused an explicit
+// zero or negative value, so this never has to fall back silently for one.
+func (c ExternalVerdictsConfig) EffectiveReviewerLimitPerHour() int {
+	if c.ReviewerLimitPerHour != nil {
+		return *c.ReviewerLimitPerHour
+	}
+	return DefaultExternalVerdictReviewerLimitPerHour
+}
+
+// EffectivePRLimitPerHour returns the configured per-PR limit, or the default
+// when the field is unset.
+func (c ExternalVerdictsConfig) EffectivePRLimitPerHour() int {
+	if c.PRLimitPerHour != nil {
+		return *c.PRLimitPerHour
+	}
+	return DefaultExternalVerdictPRLimitPerHour
+}
+
+// LimitsPerHour returns the effective reviewer and per-PR admission limits.
+// The dashboard installs these on the GitHub client so a raised limit applies
+// without a restart.
+func (c ExternalVerdictsConfig) LimitsPerHour() (reviewer, pr int) {
+	return c.EffectiveReviewerLimitPerHour(), c.EffectivePRLimitPerHour()
 }
 
 func normalizeExternalVerdictLogin(login string) string {
@@ -108,6 +161,41 @@ func (c ExternalVerdictsConfig) Allowed(login, repo string) (bool, string) {
 		return true, ""
 	}
 	return false, fmt.Sprintf("contributor %q has no external review verdict grant; add review.external_verdicts.grants login=%q role=%q repos=[%q]", login, login, ExternalVerdictRoleReviewer, repo)
+}
+
+// ValidateLimits refuses an admission limit that is not a positive whole
+// number, and a reviewer limit below perspectiveCount. Every perspective
+// verdict is one admission (see externalVerdictLimiter.admit), so a reviewer
+// limit below the perspective count would make a fully reviewed PR
+// impossible and the hive would look broken for reasons the operator could
+// not see from the refusal text. An unset field is valid and means the
+// default; an explicit zero is refused because it reads as a configured
+// limit of zero and would refuse every verdict, which is exactly the kind of
+// silent failure this check exists to prevent.
+func (c ExternalVerdictsConfig) ValidateLimits(perspectiveCount int) error {
+	if c.ReviewerLimitPerHour != nil {
+		limit := *c.ReviewerLimitPerHour
+		if limit <= 0 {
+			return fmt.Errorf("review.external_verdicts.reviewer_limit_per_hour must be a positive whole number, got %d; omit it to use the default of %d",
+				limit, DefaultExternalVerdictReviewerLimitPerHour)
+		}
+		if perspectiveCount > 0 && limit < perspectiveCount {
+			return fmt.Errorf("review.external_verdicts.reviewer_limit_per_hour is %d, below the %d configured review perspectives; each perspective verdict is one admission, so the limit must be at least %d or a PR could never be fully reviewed",
+				limit, perspectiveCount, perspectiveCount)
+		}
+	}
+	if c.PRLimitPerHour != nil {
+		limit := *c.PRLimitPerHour
+		if limit <= 0 {
+			return fmt.Errorf("review.external_verdicts.pr_limit_per_hour must be a positive whole number, got %d; omit it to use the default of %d",
+				limit, DefaultExternalVerdictPRLimitPerHour)
+		}
+		if perspectiveCount > 0 && limit < perspectiveCount {
+			return fmt.Errorf("review.external_verdicts.pr_limit_per_hour is %d, below the %d configured review perspectives; each perspective verdict is one admission, so the limit must be at least %d or a PR could never be fully reviewed",
+				limit, perspectiveCount, perspectiveCount)
+		}
+	}
+	return nil
 }
 
 // Validate refuses a grant list that could never authorise anything, that

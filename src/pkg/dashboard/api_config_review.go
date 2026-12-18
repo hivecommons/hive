@@ -74,10 +74,15 @@ type reviewSection struct {
 }
 
 // externalVerdictsSection is the review.external_verdicts block as the
-// dashboard always sees it. Both keys are always present so "off" is explicit.
+// dashboard always sees it. Every key is always present so "off" is explicit.
+// The two limits carry their effective values (the default when unset), so the
+// settings form shows the number a verdict is actually held to rather than an
+// empty box.
 type externalVerdictsSection struct {
-	Enabled bool                          `json:"enabled"`
-	Grants  []config.ExternalVerdictGrant `json:"grants"`
+	Enabled              bool                          `json:"enabled"`
+	Grants               []config.ExternalVerdictGrant `json:"grants"`
+	ReviewerLimitPerHour int                           `json:"reviewer_limit_per_hour"`
+	PRLimitPerHour       int                           `json:"pr_limit_per_hour"`
 }
 
 // perspectivesSourceStatusUnresolved marks a set source with no resolved set.
@@ -137,7 +142,13 @@ func reviewSectionResponse(cfg *config.Config) reviewSection {
 	out := reviewSection{ReviewConfig: rc, BuiltinPerspectives: builtin, ReviewerCandidates: reviewerCandidates(cfg), ReviewerAutoscale: reviewerAutoscaleResolution(cfg)}
 	// The embedded block carries omitzero, so copy it to the always-rendered
 	// shadow field the Features dialog reads (see reviewSection.ExternalVerdicts).
-	out.ExternalVerdicts = externalVerdictsSection{Enabled: rc.ExternalVerdicts.Enabled, Grants: rc.ExternalVerdicts.Grants}
+	reviewerLimit, prLimit := rc.ExternalVerdicts.LimitsPerHour()
+	out.ExternalVerdicts = externalVerdictsSection{
+		Enabled:              rc.ExternalVerdicts.Enabled,
+		Grants:               rc.ExternalVerdicts.Grants,
+		ReviewerLimitPerHour: reviewerLimit,
+		PRLimitPerHour:       prLimit,
+	}
 	if out.ExternalVerdicts.Grants == nil {
 		out.ExternalVerdicts.Grants = []config.ExternalVerdictGrant{}
 	}
@@ -340,7 +351,7 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	// grant rejects the whole request rather than saving a partial block.
 	var externalVerdicts *config.ExternalVerdictsConfig
 	if body.ExternalVerdicts != nil {
-		normalized, err := normalizeExternalVerdictsBody(*body.ExternalVerdicts)
+		normalized, err := normalizeExternalVerdictsBody(*body.ExternalVerdicts, reviewPerspectiveCountForLimits(s.deps.Config, body.Perspectives))
 		if err != nil {
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
@@ -821,6 +832,27 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	okResponse(w, map[string]string{"status": "updated"})
 }
 
+// reviewPerspectiveCountForLimits returns how many review perspectives the
+// external verdict limits are checked against: the set this same PUT is
+// writing when it carries one, otherwise the hive's effective set. Zero is
+// valid and means no cross-check, which is what an unconfigured hive sees.
+func reviewPerspectiveCountForLimits(cfg *config.Config, incoming *[]string) int {
+	if incoming != nil {
+		count := 0
+		for _, name := range *incoming {
+			if strings.TrimSpace(name) != "" {
+				count++
+			}
+		}
+		return count
+	}
+	if cfg == nil {
+		return 0
+	}
+	names, _ := cfg.Review.EffectivePerspectives()
+	return len(names)
+}
+
 // normalizeExternalVerdictsBody validates a review.external_verdicts value
 // with the config package's own rules and returns the trimmed, normalized
 // copy to store. Login and role are lower-cased the way the loader and
@@ -829,8 +861,19 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 // rejecting the case instead would strand a hand-edited hive.yaml value behind
 // a 400. Enabled with no grants is refused outright: it would admit nobody
 // while looking like a grant.
-func normalizeExternalVerdictsBody(in config.ExternalVerdictsConfig) (config.ExternalVerdictsConfig, error) {
-	out := config.ExternalVerdictsConfig{Enabled: in.Enabled}
+func normalizeExternalVerdictsBody(in config.ExternalVerdictsConfig, perspectiveCount int) (config.ExternalVerdictsConfig, error) {
+	out := config.ExternalVerdictsConfig{
+		Enabled:              in.Enabled,
+		ReviewerLimitPerHour: in.ReviewerLimitPerHour,
+		PRLimitPerHour:       in.PRLimitPerHour,
+	}
+	// The limits are validated whatever the switch says, so a typo is
+	// reported when it is saved rather than when the route later refuses a
+	// verdict for a reason that looks like the rate-limit failures it is
+	// meant to prevent.
+	if err := out.ValidateLimits(perspectiveCount); err != nil {
+		return out, err
+	}
 	out.Grants = make([]config.ExternalVerdictGrant, 0, len(in.Grants))
 	// Turning the switch off must always be possible from the dashboard, even
 	// when the stored grants use shapes the stricter enabled-path checks below
