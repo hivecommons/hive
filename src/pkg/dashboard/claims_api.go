@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/claims"
+	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/hooks"
 	"github.com/hivecommons/hive/pkg/worksource"
@@ -634,6 +635,16 @@ func (s *Server) claimCaller(r *http.Request) (holder string, owner bool) {
 	return "", false
 }
 
+// claimCallerIsMerger reports whether the request carries a merger role (or
+// above). An owner role only counts when the server verified it.
+func claimCallerIsMerger(r *http.Request) bool {
+	role := r.Header.Get("X-Hive-Role")
+	if isOwnerRole(role) && r.Header.Get(ownerRoleVerifiedHeader) != "true" {
+		return false
+	}
+	return config.RoleAtLeast(role, config.RoleMerger)
+}
+
 func claimPathRef(r *http.Request) (repo string, number int, err error) {
 	owner, name := strings.TrimSpace(r.PathValue("owner")), strings.TrimSpace(r.PathValue("repo"))
 	number, convErr := strconv.Atoi(strings.TrimSpace(r.PathValue("number")))
@@ -738,6 +749,17 @@ func (s *Server) handleClaimRelease(w http.ResponseWriter, r *http.Request) {
 	if reason == "" {
 		reason = "released by " + holder
 	}
+	// A relay contributor's claim is another person's work in progress: only
+	// a merger or owner may release it for them (hivecommons/hive#25036). A
+	// hive agent's claim stays releasable by any signed-in caller.
+	override := false
+	if cur, held := l.Lookup(repo, number); held && cur.Kind == claims.KindContributor && !strings.EqualFold(cur.Holder, holder) {
+		if !owner && !claimCallerIsMerger(r) {
+			jsonError(w, "merger or owner access required to release a contributor's claim", http.StatusForbidden)
+			return
+		}
+		override = true
+	}
 	c, ok, rerr := l.Release(repo, number, holder, claims.KindHuman, reason)
 	if !ok && rerr != nil && owner && body.Force {
 		c, ok = l.ForceRelease(repo, number, reason+" (owner override)")
@@ -749,7 +771,11 @@ func (s *Server) handleClaimRelease(w http.ResponseWriter, r *http.Request) {
 	case !ok:
 		writeClaimsJSON(w, http.StatusOK, map[string]any{"released": false})
 	default:
-		s.AuditLog(holder, "claim_release", c.Key()+" from "+c.Holder, "")
+		detail := c.Key() + " from " + c.Holder
+		if override {
+			detail += " (override)"
+		}
+		s.AuditLog(holder, "claim_release", detail, "")
 		s.fireClaimHook(r, hooks.TransitionIssueReleased, c, holder)
 		writeClaimsJSON(w, http.StatusOK, map[string]any{"released": true, "claim": c})
 	}

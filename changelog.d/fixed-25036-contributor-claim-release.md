@@ -1,0 +1,1 @@
+- Releasing a relay contributor's claim from the dashboard with a plain `DELETE` now requires a merger or owner (403 otherwise) and is audited as an override, while hive agents' claims stay releasable by any signed-in user (#25036).

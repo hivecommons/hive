@@ -229,6 +229,59 @@ func TestClaims_APIRoutes(t *testing.T) {
 	}
 }
 
+// A plain DELETE on a relay contributor's claim needs a merger or owner; a
+// hive agent's claim stays releasable by any signed-in caller
+// (hivecommons/hive#25036).
+func TestClaims_ContributorClaimReleaseNeedsMergerOrOwner(t *testing.T) {
+	_, s, l := claimsHub(t)
+	do := func(path string, hdr map[string]string) (int, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodDelete, path, nil)
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, req)
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	claim := func(issue int, holder string, kind claims.Kind) {
+		t.Helper()
+		if _, err := l.Claim(claims.Request{Repo: "o/r", Issue: issue, Holder: holder, Kind: kind}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asWriter := map[string]string{"X-Hive-User": "alice", "X-Hive-Role": "read-write"}
+
+	claim(1, "worker", claims.KindContributor)
+	if code, _ := do("/api/claims/o/r/1", asWriter); code != http.StatusForbidden {
+		t.Fatalf("read-writer release of contributor claim code=%d want 403", code)
+	}
+	if _, ok := l.Lookup("o/r", 1); !ok {
+		t.Fatal("contributor claim was released by a read-writer")
+	}
+
+	claim(2, "scanner", claims.KindAgent)
+	if code, out := do("/api/claims/o/r/2", asWriter); code != http.StatusOK || out["released"] != true {
+		t.Fatalf("agent claim release code=%d out=%v", code, out)
+	}
+
+	asMerger := map[string]string{"X-Hive-User": "mia", "X-Hive-Role": "merger"}
+	if code, out := do("/api/claims/o/r/1", asMerger); code != http.StatusOK || out["released"] != true {
+		t.Fatalf("merger release code=%d out=%v", code, out)
+	}
+	if _, ok := l.Lookup("o/r", 1); ok {
+		t.Fatal("claim survived merger release")
+	}
+
+	claim(3, "worker", claims.KindContributor)
+	asOwner := map[string]string{"X-Hive-Role": "owner", ownerRoleVerifiedHeader: "true"}
+	if code, out := do("/api/claims/o/r/3", asOwner); code != http.StatusOK || out["released"] != true {
+		t.Fatalf("owner release code=%d out=%v", code, out)
+	}
+}
+
 // A relay whose socket is down has no connection to yank, but its lease would
 // otherwise let it RESUME the item it lost on reconnect (#4260 resumability).
 // Takeover must revoke that lease too.
