@@ -143,9 +143,10 @@ func (p PaceOffloadPolicy) MinElapsedFraction() float64 {
 	return float64(p.Effective().MinElapsedPct) / 100
 }
 
-// MinStep is MinStepMinutes as a duration.
+// MinStep is the effective MinStepMinutes as a duration, so an unset
+// value reads as the default, like MinElapsedFraction.
 func (p PaceOffloadPolicy) MinStep() time.Duration {
-	return time.Duration(p.MinStepMinutes) * time.Minute
+	return time.Duration(p.Effective().MinStepMinutes) * time.Minute
 }
 
 // IsNeverOffload reports whether the owner kept role on the hive.

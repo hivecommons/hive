@@ -484,7 +484,7 @@ func (o *PaceOffloader) Step(in PaceOffloadInput) (PaceOffloadDecision, error) {
 			}
 			kept := o.offloaded[:0]
 			for _, r := range o.offloaded {
-				if !(r.Role == d.Role && r.Contributor == d.Contributor) {
+				if !(strings.EqualFold(r.Role, d.Role) && r.Contributor == d.Contributor) {
 					kept = append(kept, r)
 				}
 			}
