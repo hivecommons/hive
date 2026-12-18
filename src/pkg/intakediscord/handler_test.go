@@ -3,6 +3,7 @@ package intakediscord
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -31,18 +32,28 @@ type posted struct {
 	thread, channel, replyTo, content string
 }
 
-// fakeDiscord records what the handler sends.
+// fakeDiscord records what the handler sends. The failure knobs let a
+// test take out one REST call at a time.
 type fakeDiscord struct {
 	mu      sync.Mutex
 	threads []struct{ channel, message, name string }
 	sent    []posted
 	replies []posted
 	self    string
+	// failThread makes StartThreadFromMessage fail, so the announcement
+	// falls back to a plain reply.
+	failThread bool
+	// sendErr and replyErr fail the two send calls.
+	sendErr  error
+	replyErr error
 }
 
 func (f *fakeDiscord) StartThreadFromMessage(channelID, messageID, name string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failThread {
+		return "", errors.New("discord thread: no permission")
+	}
 	f.threads = append(f.threads, struct{ channel, message, name string }{channelID, messageID, name})
 	return "900000000000000001", nil
 }
@@ -51,14 +62,14 @@ func (f *fakeDiscord) SendMessageTo(channelID, content string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sent = append(f.sent, posted{thread: channelID, content: content})
-	return nil
+	return f.sendErr
 }
 
 func (f *fakeDiscord) ReplyTo(channelID, messageID, content string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.replies = append(f.replies, posted{channel: channelID, replyTo: messageID, content: content})
-	return "900000000000000002", nil
+	return "900000000000000002", f.replyErr
 }
 
 // counts returns how many threads, thread messages and replies landed.
@@ -78,6 +89,12 @@ func (f *fakeDiscord) sentAt(i int) posted {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.sent[i]
+}
+
+func (f *fakeDiscord) plainRepliesAt(i int) posted {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.replies[i]
 }
 
 func (f *fakeDiscord) SelfID() (string, error) {
@@ -322,4 +339,123 @@ func waitFor(t *testing.T, cond func() bool) {
 func settle(t *testing.T, h *Handler) {
 	t.Helper()
 	testutil.Eventually(t, 2*time.Second, func() bool { return len(h.sem) == 0 }, "handler goroutines did not finish")
+}
+
+// A READY dispatch sets the bot's own id, and a message authored by that
+// id is then ignored even when it mentions the bot.
+func TestReadyEventSetsSelfAndSelfMessagesAreIgnored(t *testing.T) {
+	h, fd, filer := newHandler(t, false)
+	h.mu.Lock()
+	h.self = ""
+	h.mu.Unlock()
+	ready, err := json.Marshal(map[string]any{"user": map[string]string{"id": botID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.OnEvent(context.Background(), discord.GatewayEvent{Type: "READY", Data: ready})
+	self := ownerMsg("<@" + botID + "> Add a bulb mode")
+	self.Author.ID = botID
+	h.HandleMessage(context.Background(), self)
+	if filer.count() != 0 {
+		t.Fatalf("filed %d issues, want 0 from the bot's own message", filer.count())
+	}
+	if _, sent, replies := fd.counts(); sent+replies != 0 {
+		t.Errorf("the bot answered itself: sent=%d replies=%d", sent, replies)
+	}
+}
+
+// When starting a thread fails, the announcement falls back to a plain
+// reply in the channel.
+func TestThreadStartFailureFallsBackToReply(t *testing.T) {
+	h, fd, filer := newHandler(t, false)
+	fd.failThread = true
+	h.OnEvent(context.Background(), messageEvent(t, ownerMsg("<@"+botID+"> Add a bulb mode")))
+	waitFor(t, func() bool { _, _, replies := fd.counts(); return replies == 1 })
+	if filer.count() != 1 {
+		t.Fatalf("filed %d issues, want 1", filer.count())
+	}
+	if got := fd.plainRepliesAt(0).content; !strings.Contains(got, "https://github.com/example/hive/issues/42") {
+		t.Errorf("fallback reply does not carry the issue link: %q", got)
+	}
+}
+
+// A failed thread message is logged, not fatal: the issue exists either
+// way, so nothing else is sent.
+func TestThreadReplyFailureIsQuiet(t *testing.T) {
+	h, fd, filer := newHandler(t, false)
+	fd.sendErr = errors.New("discord send: rate limited")
+	h.OnEvent(context.Background(), messageEvent(t, ownerMsg("<@"+botID+"> Add a bulb mode")))
+	waitFor(t, func() bool { threads, _, _ := fd.counts(); return threads == 1 })
+	if filer.count() != 1 {
+		t.Fatalf("filed %d issues, want 1", filer.count())
+	}
+}
+
+// A failed plain reply (the last fallback) is logged, not fatal.
+func TestPlainReplyFailureIsQuiet(t *testing.T) {
+	h, fd, filer := newHandler(t, false)
+	fd.failThread = true
+	fd.replyErr = errors.New("discord reply: rate limited")
+	h.OnEvent(context.Background(), messageEvent(t, ownerMsg("<@"+botID+"> Add a bulb mode")))
+	waitFor(t, func() bool { return filer.count() == 1 })
+	if _, sent, replies := fd.counts(); sent+replies != 1 {
+		t.Errorf("sent=%d replies=%d, want one attempted reply", sent, replies)
+	}
+}
+
+// Without a guild id there is no permalink, so the provenance omits the
+// link line; a message id that is not a snowflake falls back to the
+// handler's clock for the timestamp.
+func TestProvenanceOmitsLinkWithoutGuildAndFallsBackOnBadSnowflake(t *testing.T) {
+	h, _, filer := newHandler(t, true)
+	m := ownerMsg("Add a bulb mode")
+	m.ID = "not-a-snowflake"
+	m.GuildID = ""
+	h.OnEvent(context.Background(), messageEvent(t, m))
+	waitFor(t, func() bool { return filer.count() == 1 })
+	body := filer.last().Body
+	if strings.Contains(body, "Link: ") {
+		t.Errorf("body has a link without a guild: %q", body)
+	}
+	if !strings.Contains(body, "Sent: 2026-12-18T09:30:00Z") {
+		t.Errorf("body missing the fallback timestamp: %q", body)
+	}
+}
+
+// A first line longer than Discord's thread-name cap is truncated.
+func TestThreadNameTruncates(t *testing.T) {
+	h, fd, filer := newHandler(t, false)
+	h.OnEvent(context.Background(), messageEvent(t, ownerMsg("<@"+botID+"> "+strings.Repeat("b", 300))))
+	waitFor(t, func() bool { threads, _, _ := fd.counts(); return threads == 1 })
+	if filer.count() != 1 {
+		t.Fatalf("filed %d issues, want 1", filer.count())
+	}
+	if got := fd.threadAt(0).name; len(got) != 100 {
+		t.Errorf("thread name length = %d, want 100", len(got))
+	}
+}
+
+// A dispatch whose payload does not decode is ignored.
+func TestOnEventIgnoresUndecodableMessage(t *testing.T) {
+	h, _, filer := newHandler(t, true)
+	h.OnEvent(context.Background(), discord.GatewayEvent{Type: "MESSAGE_CREATE", Data: []byte("{not json")})
+	if filer.count() != 0 {
+		t.Fatalf("filed %d issues from an undecodable message", filer.count())
+	}
+}
+
+// Past the in-flight bound the handler drops the message and logs,
+// rather than queueing without limit.
+func TestBusyMessagesAreDropped(t *testing.T) {
+	h, _, filer := newHandler(t, true)
+	for i := 0; i < maxInFlight; i++ {
+		h.sem <- struct{}{}
+	}
+	h.OnEvent(context.Background(), messageEvent(t, ownerMsg("Add a bulb mode")))
+	if filer.count() != 0 {
+		t.Fatalf("filed %d issues while busy, want 0", filer.count())
+	}
+	for i := 0; i < maxInFlight; i++ {
+		<-h.sem
+	}
 }

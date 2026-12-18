@@ -3,6 +3,7 @@ package intakediscord
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -214,5 +215,39 @@ func TestRunnerRunStopsWithContext(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Run did not stop with the context")
+	}
+}
+
+// A ledger that cannot be opened keeps the intake off, with the failure
+// in State().
+func TestRunnerStaysOffWhenLedgerUnopenable(t *testing.T) {
+	h, r := newRunnerHarness()
+	h.mu.Lock()
+	h.settings = intakeOn(false)
+	h.filer = runnerFiler{}
+	h.mu.Unlock()
+	ledgerErr := errors.New("intake ledger: parse: bad json")
+	r.opts.OpenLedger = func(string) (*issueintake.Ledger, error) { return nil, ledgerErr }
+	r.Reconcile(context.Background())
+	if c, _ := h.counts(); c != 0 {
+		t.Fatal("connected although the ledger was unopenable")
+	}
+	if state := r.State(); !strings.Contains(state, "intake ledger") {
+		t.Fatalf("state = %q, want the ledger failure", state)
+	}
+}
+
+// Reconciling twice on unchanged settings reconnects nothing.
+func TestRunnerReconcileIsIdempotentForSameSettings(t *testing.T) {
+	h, r := newRunnerHarness()
+	h.mu.Lock()
+	h.settings = intakeOn(false)
+	h.filer = runnerFiler{}
+	h.mu.Unlock()
+	r.Reconcile(context.Background())
+	<-h.connected
+	r.Reconcile(context.Background())
+	if c, _ := h.counts(); c != 1 {
+		t.Fatalf("connects = %d after a redundant reconcile, want 1", c)
 	}
 }

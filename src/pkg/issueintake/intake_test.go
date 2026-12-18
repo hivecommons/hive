@@ -26,6 +26,10 @@ type fakeFiler struct {
 	reqs []github.CreateIssueRequest
 	url  string
 	err  error
+	// alreadyExisted and labelsMissing shape the result the core reports
+	// back to the operator.
+	alreadyExisted bool
+	labelsMissing  []string
 }
 
 func (f *fakeFiler) CreateIssue(_ context.Context, req github.CreateIssueRequest) (github.CreateIssueResult, error) {
@@ -33,7 +37,7 @@ func (f *fakeFiler) CreateIssue(_ context.Context, req github.CreateIssueRequest
 	if f.err != nil {
 		return github.CreateIssueResult{}, f.err
 	}
-	return github.CreateIssueResult{Number: 42, URL: f.url}, nil
+	return github.CreateIssueResult{Number: 42, URL: f.url, AlreadyExisted: f.alreadyExisted, LabelsMissing: f.labelsMissing}, nil
 }
 
 func testService(t *testing.T, filer Filer) *Service {
@@ -325,5 +329,123 @@ func TestBuildTitleTruncates(t *testing.T) {
 	// The cap is on the whole title, prefix included.
 	if want := "✨ " + strings.Repeat("a", titleMaxRunes-2); got != want {
 		t.Errorf("title not truncated to %d runes: got %d", titleMaxRunes, utf8.RuneCountInString(got))
+	}
+}
+
+// An exact-title twin is reported as reused, and labels the repository
+// does not carry are named in the reply.
+func TestReusedTwinAndMissingLabelsAreReported(t *testing.T) {
+	filer := &fakeFiler{url: "https://github.com/example/hive/issues/7", alreadyExisted: true, labelsMissing: []string{"stage/010-actionable"}}
+	svc := testService(t, filer)
+	res := svc.File(context.Background(), ownerMessage("Add a bulb mode"))
+	if res.Outcome != OutcomeFiled {
+		t.Fatalf("outcome = %q", res.Outcome)
+	}
+	if !strings.Contains(res.Reply, "already existed") || !strings.Contains(res.Reply, "stage/010-actionable") {
+		t.Errorf("reply = %q, want the reuse and the skipped label", res.Reply)
+	}
+}
+
+// With no GitHub writer the operator is told filing failed and nothing is
+// recorded in the ledger, so a later retry can file.
+func TestNoFilerAvailable(t *testing.T) {
+	filer := &fakeFiler{url: "u"}
+	svc := testService(t, filer)
+	svc.opts.Filer = func() Filer { return nil }
+	res := svc.File(context.Background(), ownerMessage("Add a bulb mode"))
+	if res.Outcome != OutcomeFileError || res.Reply == "" {
+		t.Fatalf("outcome = %q reply = %q", res.Outcome, res.Reply)
+	}
+}
+
+// A ledger that cannot be written still files: the issue exists, the
+// failure is logged, and a replay then relies on the exact-title reuse
+// instead of the ledger.
+func TestUnwritableLedgerStillFiles(t *testing.T) {
+	ledger, err := OpenLedger("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Point the ledger at a path whose parent is a regular file, so the
+	// write-through fails on every record.
+	blocker := t.TempDir() + "/blocker"
+	if err := os.WriteFile(blocker, []byte("a file where a directory would be"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ledger.mu.Lock()
+	ledger.path = blocker + "/ledger.json"
+	ledger.mu.Unlock()
+	filer := &fakeFiler{url: "u"}
+	svc := NewService(Options{
+		Filer: func() Filer { return filer }, Operators: []string{opAlice},
+		Bindings:      map[string]Binding{chanBound: {Repo: "example/hive"}},
+		DefaultLabels: []string{"triage/accepted"},
+		Ledger:        ledger, Logger: slog.New(slog.DiscardHandler),
+	})
+	if res := svc.File(context.Background(), ownerMessage("Add a bulb mode")); res.Outcome != OutcomeFiled {
+		t.Fatalf("first outcome = %q, want filed despite the ledger", res.Outcome)
+	}
+	if res := svc.File(context.Background(), ownerMessage("Add a bulb mode")); res.Outcome != OutcomeFiled {
+		t.Fatalf("replay outcome = %q, want the exact-title fallback to file again", res.Outcome)
+	}
+	if len(filer.reqs) != 2 {
+		t.Fatalf("filed %d issues, want 2 (the ledger could not dedupe)", len(filer.reqs))
+	}
+}
+
+// The ledger drops entries past its retention window and past its size
+// bound, keeping the newest.
+func TestLedgerCompactDropsOldAndOverflow(t *testing.T) {
+	l, err := OpenLedger("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	l.mu.Lock()
+	l.keep = time.Hour
+	l.max = 2
+	l.entries = map[string]LedgerEntry{
+		"discord:old": {Key: "discord:old", Repo: "r", Number: 1, FiledAt: now.Add(-2 * time.Hour)},
+		"discord:a":   {Key: "discord:a", Repo: "r", Number: 2, FiledAt: now.Add(-time.Minute)},
+		"discord:b":   {Key: "discord:b", Repo: "r", Number: 3, FiledAt: now.Add(-2 * time.Minute)},
+		"discord:c":   {Key: "discord:c", Repo: "r", Number: 4, FiledAt: now.Add(-3 * time.Minute)},
+	}
+	l.order = []string{"discord:old", "discord:a", "discord:b", "discord:c"}
+	l.mu.Unlock()
+	if err := l.record(LedgerEntry{Key: "discord:d", Repo: "r", Number: 5, FiledAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := l.lookup("discord:old"); ok {
+		t.Error("an entry past the retention window was kept")
+	}
+	// The size bound keeps the NEWEST two: c and d, not a and b.
+	for _, dropped := range []string{"discord:a", "discord:b"} {
+		if _, ok := l.lookup(dropped); ok {
+			t.Errorf("%s was kept past the size bound", dropped)
+		}
+	}
+	for _, keep := range []string{"discord:c", "discord:d"} {
+		if _, ok := l.lookup(keep); !ok {
+			t.Errorf("the newer entry %s was dropped", keep)
+		}
+	}
+}
+
+// A corrupt or unreadable ledger file is refused, not silently reset:
+// losing it would mean losing the idempotency guarantees.
+func TestOpenLedgerRefusesBrokenFiles(t *testing.T) {
+	dir := t.TempDir()
+	corrupt := filepath.Join(dir, "corrupt.json")
+	if err := os.WriteFile(corrupt, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenLedger(corrupt); err == nil {
+		t.Error("a corrupt ledger file was accepted")
+	}
+	if _, err := OpenLedger(dir); err == nil {
+		t.Error("a directory was accepted as a ledger file")
+	}
+	if err := (&Ledger{}).record(LedgerEntry{}); err == nil {
+		t.Error("an empty key was accepted")
 	}
 }
