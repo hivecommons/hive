@@ -23,8 +23,10 @@ for counting semantics.
 `GET /api/contributors` also lists, in each profile's `repo_push_holds`, the
 repositories that contributor is not offered tasks from right now because
 their agent could not push to their fork (`repo`, `reason`, `count`, `held_at`,
-`until`). A hold belongs to the contributor account, so every relay session of
-that contributor shares it. The field is absent when there is no active hold.
+`until`, and `pr_number` when the hold covers one PR rather than the whole
+repository, [#24966](https://github.com/hivecommons/hive/issues/24966)). A hold
+belongs to the contributor account, so every relay session of that contributor
+shares it. The field is absent when there is no active hold.
 See
 [Held: that repository, for that contributor](../contributor-relay.md#a-blocked-verdict-is-held-for-the-full-cooldown-and-marked-on-the-issue).
 `quota_holds` on the same profiles lists the holds that keep a contributor from
