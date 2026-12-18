@@ -120,7 +120,7 @@ test('it starts collapsed, with the counts and the last pass on one line', () =>
   assert.match(out, /class="meetings-improve dash-card collapsed"/);
   assert.match(out, /role="button" tabindex="0" aria-expanded="false"/);
   assert.match(out, new RegExp('aria-controls="' + api.MEETINGS_IMPROVE_BODY_ID + '"'));
-  assert.match(out, /class="dash-card-header section-header-toggle"/);
+  assert.match(out, /class="dash-card-header section-header-toggle"[^>]*data-ux-tier="beginner"[^>]*data-action="meetingsImproveToggle"/);
   assert.match(out, /class="section-chevron collapsed"/);
   assert.match(out, /id="meetings-improve-summary"/);
   assert.match(out, /3 open · 12 signals · 1 filed · 1 measured · last pass Dec 18, 2:00 PM/);
@@ -155,7 +155,7 @@ test('the candidate list is bounded and grows a page at a time', () => {
 
   const first = api.meetingsImproveMarkup(listOf(12), '', true, page);
   assert.strictEqual(count(first), page);
-  assert.match(first, /data-action="meetingsImproveShowMore"/);
+  assert.match(first, /data-ux-tier="beginner" data-action="meetingsImproveShowMore"/);
   assert.match(first, /Show more \(7 more\)/);
   assert.doesNotMatch(first, /Candidate 6/);
 
@@ -185,6 +185,15 @@ test('no candidates, nothing filed and nothing measured is a compact line, not a
   assert.doesNotMatch(out, /dash-card/);
   assert.doesNotMatch(out, /<ul/);
   assert.doesNotMatch(out, /aria-expanded/);
+});
+
+test('a failed last pass stays visible and escaped in the compact empty state', () => {
+  const { api } = load();
+  const empty = { open_candidates: [], filed: [], measurements: [], last_error: 'github: <rate limited>' };
+  const out = api.meetingsImproveMarkup(empty, '', false, api.MEETINGS_IMPROVE_PAGE);
+  assert.match(out, /class="kc-error muted-xs" role="status">Betty improvement last pass failed: github: &lt;rate limited&gt;/);
+  assert.match(out, /class="muted-xs meetings-improve-empty"/);
+  assert.doesNotMatch(out, /dash-card|aria-expanded/);
 });
 
 test('a fetch error stays visible and is never inside the collapsible', () => {

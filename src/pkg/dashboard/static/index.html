@@ -67811,7 +67811,7 @@ function burnAreaChart() {
       const remaining = cands.length - limit;
       const more = remaining > 0
         ? '<button type="button" class="hv-btn btn-ghost btn-sm" id="' + MEETINGS_IMPROVE_MORE_ID +
-          '" data-ux-tier="advanced" data-action="meetingsImproveShowMore" title="Show the next ' + MEETINGS_IMPROVE_PAGE +
+          '" data-ux-tier="beginner" data-action="meetingsImproveShowMore" title="Show the next ' + MEETINGS_IMPROVE_PAGE +
           ' open candidates">Show more (' + remaining + ' more)</button>'
         : (cands.length > MEETINGS_IMPROVE_PAGE ? '<span class="muted-xs">Showing all ' + cands.length + '</span>' : '');
       return '<div class="meetings-improve-cols">' +
@@ -67821,21 +67821,23 @@ function burnAreaChart() {
         (filed.map(meetingsImproveFiledHtml).join('') || '<li class="muted-xs">Nothing filed yet.</li>') + '</ul></section></div>';
     }
 
+    // A failed pass stays visible even when the card is folded or empty.
+    function meetingsImproveLastErrorHtml(v) {
+      return v.last_error
+        ? '<p class="kc-error muted-xs" role="status">Betty improvement last pass failed: ' + escapeHtml(v.last_error) + '</p>'
+        : '';
+    }
+
     // meetingsImproveCardHtml renders the collapsible card at a given state, so
     // the markup ships in the state the section is in: no frame draws it
     // expanded and then folds it a moment later.
     function meetingsImproveCardHtml(v, open, shown) {
       const collapsed = !open;
       const bodyId = MEETINGS_IMPROVE_BODY_ID;
-      // A pass that failed stays visible even while the card is folded: a
-      // failure must not hide behind a collapsed section.
-      const lastError = v.last_error
-        ? '<p class="kc-error muted-xs" role="status">Betty improvement last pass failed: ' + escapeHtml(v.last_error) + '</p>'
-        : '';
-      return '<div class="meetings-improve dash-card' + (collapsed ? ' collapsed' : '') + '">' + lastError +
+      return '<div class="meetings-improve dash-card' + (collapsed ? ' collapsed' : '') + '">' + meetingsImproveLastErrorHtml(v) +
         '<div class="dash-card-header section-header-toggle" id="' + MEETINGS_IMPROVE_HEADER_ID + '"' +
         ' role="button" tabindex="0" aria-expanded="' + (collapsed ? 'false' : 'true') + '"' +
-        ' aria-controls="' + bodyId + '" data-ux-tier="advanced"' +
+        ' aria-controls="' + bodyId + '" data-ux-tier="beginner"' +
         ' data-action="meetingsImproveToggle" data-keydown-action="meetingsImproveSectionKey" data-keys="*"' +
         ' title="Collapse or expand the Betty improvement details">' +
         '<span class="section-chevron' + (collapsed ? ' collapsed' : '') + '" aria-hidden="true">▼</span>' +
@@ -67857,7 +67859,7 @@ function burnAreaChart() {
     // With no candidates, nothing filed and nothing measured there is nothing
     // to expand: a compact line replaces the card rather than an empty region.
     function meetingsImproveEmptyLineHtml(v) {
-      return '<p class="muted-xs meetings-improve-empty">🐝 Betty improvement: no candidate above the evidence threshold yet · ' +
+      return meetingsImproveLastErrorHtml(v) + '<p class="muted-xs meetings-improve-empty">🐝 Betty improvement: no candidate above the evidence threshold yet · ' +
         escapeHtml(meetingsImproveSummaryText(v)) + '</p>';
     }
 
