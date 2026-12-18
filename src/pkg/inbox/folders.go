@@ -166,8 +166,15 @@ func (s *FolderStore) migrateFolders() {
 				f.ID = fmt.Sprintf("%s-%d", oldID, suffix)
 			}
 			ids[oldID] = f.ID
-			// Old folder names were visible only to their creator.
-			f.Private, f.Access = true, []string{user}
+			// Migrated folders are shared, not private to their creator.
+			// Before folders were shared every read-writer saw every item,
+			// filed or not, and a private folder hides the items filed in
+			// it (ItemVisible): private-to-creator would hide another
+			// person's filings from the owner, and on a hive with no
+			// allowlist from everyone, creator included (ListedPrivate
+			// denies an empty live access map). An owner can make a folder
+			// private afterwards.
+			f.Private, f.Access = false, nil
 			shared.Folders = append(shared.Folders, f)
 		}
 		for key, id := range st.Items {

@@ -282,14 +282,31 @@ func TestFolderStoreMigratesLegacyFolders(t *testing.T) {
 	if err := os.WriteFile(fs.Path, []byte(legacy), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := fs.VisibleFolders(folderTestOwner); len(got) != 1 || got[0].ID != "fld-1" {
-		t.Fatalf("Ana's folders after upgrade: %+v", got)
+	if got := fs.VisibleFolders(folderTestOwner); len(got) != 2 || got[0].ID != "fld-1" || got[1].ID != "fld-2" {
+		t.Fatalf("migrated folders after upgrade: %+v", got)
 	}
 	if got := fs.FolderOf("ana", "plaud/one"); got != "fld-1" {
 		t.Fatalf("Ana's migrated membership: %q", got)
 	}
 	if got := fs.FolderOf("bole", "plaud/two"); got != "fld-2" {
 		t.Fatalf("Bole's migrated membership: %q", got)
+	}
+	// Migrated folders are shared: no legacy filing hides an item. The owner
+	// still sees the item a read-writer filed into their own legacy folder,
+	// and on a hive with no allowlist (an empty live access map) every
+	// migrated folder and its items stay visible, creator included.
+	noAllowlist := Viewer{Identity: "ana", Role: "owner"}
+	for _, v := range []Viewer{folderTestOwner, noAllowlist} {
+		if got := fs.VisibleFolders(v); len(got) != 2 {
+			t.Fatalf("%+v sees folders %+v, want both migrated folders", v, got)
+		}
+		for _, id := range []string{"one", "two"} {
+			items := []Item{{Source: "plaud", ID: id}}
+			fs.ApplyTo(items, v.Identity)
+			if items[0].FolderID == "" || !fs.ItemVisible(v, items[0]) {
+				t.Fatalf("%+v cannot see legacy-filed plaud/%s (folder %q)", v, id, items[0].FolderID)
+			}
+		}
 	}
 	if err := fs.Privacy.SetFolderPrivacy("fld-1", Privacy{}); err != nil {
 		t.Fatal(err)
