@@ -58,7 +58,8 @@ func TestWorkingByContributorCountsTasksInHand(t *testing.T) {
 // keyed by canonical lowercase login; a zero completion is absent rather than
 // carried, and a profile with no id is absent rather than mapped to "".
 func TestContributorPoolStatusReportsActivity(t *testing.T) {
-	hub, s := clankerTestHub(t)
+	_, s := clankerTestHub(t)
+	hub := s.contributeHub
 	now := time.Now()
 	hub.mu.Lock()
 	hub.connections["c-alice"] = &ContributorConnection{
