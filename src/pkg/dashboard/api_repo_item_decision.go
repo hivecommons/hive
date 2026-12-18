@@ -813,6 +813,10 @@ func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.Resp
 		jsonError(w, "posting merge note: "+err.Error(), http.StatusBadGateway)
 		return
 	}
+	// The pr_merged audit line (and the operator-notice hook reading it) is
+	// written inside the merge call, before the repo_item_decision_merge row
+	// below names the operator, so remember who asked now (#25212).
+	s.NoteDashboardMergeOperator(repoFull, number, user)
 	// The head the operator saw is the head that merges: a push in between
 	// makes GitHub refuse (409) rather than merge code nobody looked at.
 	res, err := gh.MergePRVia(ctx, repoFull, number, "", state.HeadSHA, ghpkg.PRAuditPathDashboard)

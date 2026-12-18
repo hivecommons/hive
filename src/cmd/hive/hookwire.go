@@ -12,6 +12,7 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/hooks"
 	"github.com/hivecommons/hive/pkg/hub"
@@ -245,6 +246,44 @@ func installAgentPauseEmitter(mgr crux.Host) {
 			},
 		})
 	})
+}
+
+// installPRTransitionEmitter wires the pr_merged and pr_closed transitions to
+// the audit log's accepted terminal PR entries (#25212). The audit log drops
+// duplicate terminal records before the observers run, so one deduped merge
+// or close fires exactly one transition.
+func installPRTransitionEmitter(srv *dashboard.Server) {
+	if srv == nil {
+		return
+	}
+	srv.AddPRTransitionHooks(
+		func(e dashboard.AuditEntry) {
+			emitPRTransition(srv, hooks.TransitionPRMerged, e)
+		},
+		func(e dashboard.AuditEntry) {
+			emitPRTransition(srv, hooks.TransitionPRClosed, e)
+		},
+	)
+}
+
+// emitPRTransition translates one accepted terminal PR audit entry into the
+// hook vocabulary. The dashboard owns the enrichment (repository
+// qualification, tracker identity, merge path and operator); this only maps
+// the facts onto a Payload and fires.
+func emitPRTransition(srv *dashboard.Server, transition hooks.Transition, e dashboard.AuditEntry) {
+	facts, ok := srv.PRTransitionAttributes(e)
+	if !ok {
+		return
+	}
+	payload := hooks.Payload{
+		Transition: transition,
+		Repo:       facts.Repo,
+		Attrs:      facts.Attrs,
+	}
+	if at, err := time.Parse(time.RFC3339, e.Timestamp); err == nil {
+		payload.At = at.UnixMilli()
+	}
+	hookDispatcher().Fire(context.Background(), payload)
 }
 
 func installUpgradePauseEmitter(hubSrv *hub.HubServer) {
