@@ -205,10 +205,44 @@ func TestNewSelfSatisfyVerdictRequiresUnanimity(t *testing.T) {
 		t.Fatalf("a non-merge-eligible aggregate authorised the labels: %+v", v)
 	}
 
+	// RequiresHuman is its own refusal even when every other field would
+	// approve: an aggregate can carry approve, MergeEligible and a unanimous
+	// perspective map while still requiring a person.
+	requiresHuman := base
+	requiresHuman.RequiresHuman = true
+	if v := NewSelfSatisfyVerdict(requiresHuman); v.Approved {
+		t.Fatalf("an aggregate with RequiresHuman authorised the labels: %+v", v)
+	}
+
 	empty := base
 	empty.Perspectives = nil
 	if v := NewSelfSatisfyVerdict(empty); v.Approved {
 		t.Fatalf("an aggregate with no perspectives authorised the labels: %+v", v)
+	}
+}
+
+// TestSelfSatisfySupersededApproveDoesNotLabel is the label-layer half of the
+// shadowing case: when the selected aggregate for the head is the newer
+// changes_requested or reject, the pass refuses even though an older approve
+// for the same head still exists in the artifact.
+func TestSelfSatisfySupersededApproveDoesNotLabel(t *testing.T) {
+	for _, newer := range []review.Verdict{review.VerdictChangesRequested, review.VerdictReject, review.VerdictIncomplete} {
+		f := selfSatisfyTestFacts()
+		f.Verdict = NewSelfSatisfyVerdict(review.Aggregate{
+			Repo:       "hivecommons/hive",
+			Number:     1,
+			HeadSHA:    selfSatisfyTestHead,
+			Verdict:    newer,
+			RecordedAt: time.Date(2026, 12, 18, 11, 0, 0, 0, time.UTC),
+			Perspectives: map[review.Perspective]review.Verdict{
+				review.PerspectiveCorrectness: review.VerdictApprove,
+				review.PerspectiveSecurity:    newer,
+			},
+		})
+		f.VerdictResolved = true
+		if reason := selfSatisfySkipReason(f); reason != "verdict:"+string(newer) {
+			t.Fatalf("%s on the head = %q, want a verdict refusal (the labels must stay off)", newer, reason)
+		}
 	}
 }
 

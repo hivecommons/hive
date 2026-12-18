@@ -66,25 +66,38 @@ func loadSelfSatisfyVerdictArtifact(now time.Time) (review.Artifact, error) {
 	return artifact, err
 }
 
-// selfSatisfyVerdictFor picks the aggregate for repo#number. An aggregate
-// recorded for head is preferred; when the artifact holds only aggregates for
-// other heads, the newest is returned so the pass refuses it as stale rather
-// than falling back to the stage label. ok is false when the artifact holds no
-// aggregate for the PR at all.
+// selfSatisfyVerdictFor picks the aggregate for repo#number. The artifact
+// keys an aggregate by repo#number@head plus body digest
+// (review.reviewKey), so one head can hold several aggregates: a body or
+// title edit without a push re-dispatches a review and mergeCollected appends
+// the new key after the old one. Selection therefore takes the greatest
+// RecordedAt among the aggregates recorded for head, never the first one
+// listed, so a superseded approve cannot shadow a newer same-head
+// changes_requested, reject or incomplete. When the artifact holds only
+// aggregates for other heads, the newest is returned so the pass refuses it
+// as stale rather than falling back to the stage label. ok is false when the
+// artifact holds no aggregate for the PR at all.
 func selfSatisfyVerdictFor(artifact review.Artifact, repo string, number int, head string) (automerge.SelfSatisfyVerdict, bool) {
 	var newest review.Aggregate
-	var found bool
+	var newestForHead review.Aggregate
+	var found, foundForHead bool
 	for _, item := range artifact.Items {
 		item = item.Normalize()
 		if item.Number != number || !sameVerdictRepo(item.Repo, repo) {
 			continue
 		}
 		if strings.TrimSpace(head) != "" && review.SameHeadSHA(item.HeadSHA, head) {
-			return automerge.NewSelfSatisfyVerdict(item), true
+			if !foundForHead || item.RecordedAt.After(newestForHead.RecordedAt) {
+				newestForHead, foundForHead = item, true
+			}
+			continue
 		}
 		if !found || item.RecordedAt.After(newest.RecordedAt) {
 			newest, found = item, true
 		}
+	}
+	if foundForHead {
+		return automerge.NewSelfSatisfyVerdict(newestForHead), true
 	}
 	if !found {
 		return automerge.SelfSatisfyVerdict{}, false

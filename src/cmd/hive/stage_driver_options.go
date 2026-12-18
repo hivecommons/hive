@@ -252,6 +252,12 @@ func selfSatisfyAuditFunc(server func() *dashboard.Server) func(automerge.SelfSa
 		if e.VerdictHead != "" {
 			detail += ", verdict_head=" + e.VerdictHead
 		}
+		if !e.VerdictRecordedAt.IsZero() {
+			// Two aggregates can exist for one head (a body edit
+			// re-dispatches a review without a push); the recording time
+			// tells which one authorised the write.
+			detail += ", verdict_recorded_at=" + e.VerdictRecordedAt.UTC().Format(time.RFC3339)
+		}
 		if len(e.Perspectives) > 0 {
 			detail += ", perspectives=" + strings.Join(e.Perspectives, ",")
 		}

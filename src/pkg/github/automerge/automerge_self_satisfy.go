@@ -211,12 +211,16 @@ type SelfSatisfyEvent struct {
 	// review aggregate approved the head, "stage" when the pass fell back to
 	// the stage label.
 	Evidence string
-	// Verdict, VerdictHead and Perspectives name the aggregate that caused
-	// the write, so the audit trail answers "which verdict labelled this PR,
-	// for which head, on which perspectives". Empty when Evidence is "stage".
-	Verdict      string
-	VerdictHead  string
-	Perspectives []string
+	// Verdict, VerdictHead, VerdictRecordedAt and Perspectives name the
+	// aggregate that caused the write, so the audit trail answers "which
+	// verdict labelled this PR, for which head, on which perspectives, when
+	// was it recorded". The recording time distinguishes two aggregates for
+	// one head (a body edit re-dispatches a review without a push). Empty
+	// when Evidence is "stage".
+	Verdict           string
+	VerdictHead       string
+	VerdictRecordedAt time.Time
+	Perspectives      []string
 }
 
 // SelfSatisfyResult summarises one pass.
@@ -829,11 +833,12 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				event.Evidence = "aggregate"
 				event.Verdict = facts.Verdict.Verdict
 				event.VerdictHead = facts.Verdict.HeadSHA
+				event.VerdictRecordedAt = facts.Verdict.RecordedAt
 				event.Perspectives = append([]string(nil), facts.Verdict.Perspectives...)
 			}
 			result.Applied++
 			result.AppliedPRs = append(result.AppliedPRs, event)
-			c.info("self-satisfy merge gate applied", "repo", displayRepo, "pr", number, "head", head, "author", item.Author, "labels", labels, "soak", policy.Soak, "stage", event.Stage, "evidence", event.Evidence, "verdict", event.Verdict, "perspectives", strings.Join(event.Perspectives, ","))
+			c.info("self-satisfy merge gate applied", "repo", displayRepo, "pr", number, "head", head, "author", item.Author, "labels", labels, "soak", policy.Soak, "stage", event.Stage, "evidence", event.Evidence, "verdict", event.Verdict, "verdict_recorded_at", event.VerdictRecordedAt.Format(time.RFC3339), "perspectives", strings.Join(event.Perspectives, ","))
 			if c.selfSatisfyAudit != nil {
 				c.selfSatisfyAudit(event)
 			}
