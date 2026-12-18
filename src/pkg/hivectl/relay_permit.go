@@ -76,7 +76,7 @@ func PermitRelayInstance(ctx context.Context, instance *ProfileStore) (bool, err
 		StartedAt:   snap.StartedAt,
 		RequestedAt: now,
 	}
-	if err := writeRelayPermit(filepath.Join(instance.dir, relayPermitFileName), permit); err != nil {
+	if err := writeRelayControlJSON(filepath.Join(instance.dir, relayPermitFileName), permit, "relay permit"); err != nil {
 		return false, err
 	}
 	err = waitRelaySnapshot(ctx, instance, relayPermitWait, func(s relayStatusSnapshot) (bool, error) {
@@ -87,32 +87,4 @@ func PermitRelayInstance(ctx context.Context, instance *ProfileStore) (bool, err
 			"the permit stands and is taken when the relay next reads it", relayPermitWait)
 	}
 	return err == nil, err
-}
-
-// writeRelayPermit replaces the permit file atomically, owner-only.
-func writeRelayPermit(path string, permit relayPermitFile) error {
-	data, err := json.Marshal(permit)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), relayPermitFileName+".*.tmp")
-	if err != nil {
-		return fmt.Errorf("write relay permit file: %w", err)
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write relay permit file: %w", err)
-	}
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write relay permit file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("write relay permit file: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("write relay permit file: %w", err)
-	}
-	return nil
 }

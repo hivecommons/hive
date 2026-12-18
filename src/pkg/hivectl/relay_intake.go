@@ -116,7 +116,7 @@ func IntakeRelayInstance(ctx context.Context, instance *ProfileStore, stop bool,
 		Schema: RelayIntakeSchemaV1, ID: now, PID: snap.PID, StartedAt: snap.StartedAt, RequestedAt: now,
 		All: next.All, Hives: append([]string{}, next.Hives...),
 	}
-	if err := writeRelayIntake(filepath.Join(instance.dir, relayIntakeFileName), req); err != nil {
+	if err := writeRelayControlJSON(filepath.Join(instance.dir, relayIntakeFileName), req, "relay intake"); err != nil {
 		return false, err
 	}
 	err = waitRelaySnapshot(ctx, instance, relayIntakeWait, func(s relayStatusSnapshot) (bool, error) {
@@ -161,32 +161,4 @@ func nextRelayIntake(snap relayStatusSnapshot, current RelayIntakeV1, stop bool,
 	}
 	sort.Strings(next.Hives)
 	return next, nil
-}
-
-// writeRelayIntake replaces the intake file atomically, owner-only.
-func writeRelayIntake(path string, req relayIntakeFile) error {
-	data, err := json.Marshal(req)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), relayIntakeFileName+".*.tmp")
-	if err != nil {
-		return fmt.Errorf("write relay intake file: %w", err)
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write relay intake file: %w", err)
-	}
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write relay intake file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("write relay intake file: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("write relay intake file: %w", err)
-	}
-	return nil
 }
