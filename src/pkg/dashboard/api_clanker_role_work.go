@@ -88,7 +88,20 @@ type clankerRoleWorkItem struct {
 	Title    string `json:"title,omitempty"`
 	URL      string `json:"url,omitempty"`
 	Lane     string `json:"lane,omitempty"`
+	Author   string `json:"author,omitempty"`
 	ClaimKey string `json:"claim_key"`
+	// CIState, FailingChecks, FailingCheckRunIDs, ChecksURL, Labels and Stage
+	// are populated only on the CI lane (clankerLaneCIQueue). They are the
+	// detail a CI worker needs to start: which checks are red on this exact
+	// head, the run id that pins one triage, a log link that survives a run
+	// id not being kept, and the stage/label state so a worker does not
+	// collide with a merge train or a held PR.
+	CIState            string   `json:"ci_state,omitempty"`
+	FailingChecks      []string `json:"failing_checks,omitempty"`
+	FailingCheckRunIDs []int64  `json:"failing_check_run_ids,omitempty"`
+	ChecksURL          string   `json:"checks_url,omitempty"`
+	Labels             []string `json:"labels,omitempty"`
+	Stage              string   `json:"stage,omitempty"`
 	// ClaimedBy / ClaimExpiresAt are set only while another worker holds a
 	// live claim; the item is then not offered to this caller.
 	ClaimedBy      string    `json:"claimed_by,omitempty"`
@@ -483,6 +496,8 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 			}
 			resp.Items = append(resp.Items, item)
 		}
+	case clankerLaneCIQueue:
+		resp.Items, resp.Total = s.clankerCIQueueItems(role, limit)
 	case clankerLaneIssues:
 		resp.Items = s.clankerIssueLaneItems(role, limit)
 		resp.Total = len(resp.Items)
@@ -644,6 +659,21 @@ func (s *Server) claimInLane(role, repo string, number int) (string, bool) {
 		}
 		return "", false
 	}
+	if lane.Kind == clankerLaneCIQueue {
+		// Re-read the lane from the live snapshot at CLAIM time. An item that
+		// went green between the listing and this claim is no longer a
+		// candidate, so the claim is refused rather than handed out: two
+		// workers cannot start on a PR whose work has already disappeared,
+		// and a worker cannot take a PR the listing showed before it healed.
+		want := normalizeClankerLaneRepo(repo)
+		for _, c := range s.clankerCIQueueCandidates() {
+			have := normalizeClankerLaneRepo(c.repo)
+			if c.pr.Number == number && (have == want || strings.HasSuffix(have, "/"+want)) {
+				return c.repo, true
+			}
+		}
+		return "", false
+	}
 	s.statusMu.RLock()
 	status := s.status
 	s.statusMu.RUnlock()
@@ -710,9 +740,16 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	lane := resolveClankerLane(s.laneConfig(), role)
 	canonicalRepo, inLane := s.claimInLane(role, req.Repo, req.Number)
 	if !inLane {
+		reason := "item is not in the " + role + " lane"
+		if lane.Kind == clankerLaneCIQueue {
+			// Name the most likely cause, so a worker that loses a
+			// red-to-green race knows to pick another item instead of
+			// retrying this one.
+			reason = "item is not currently in the CI queue: its checks may have gone green since it was listed"
+		}
 		writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
 			"role": role, "repo": req.Repo, "number": req.Number,
-			"reason": "item is not in the " + role + " lane",
+			"reason": reason,
 		})
 		return
 	}
@@ -782,9 +819,14 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		"role": role, "repo": repo, "number": req.Number,
 		"outcome": strings.TrimSpace(req.Outcome),
 	}
-	if lane := resolveClankerLane(s.laneConfig(), role); lane.Kind == clankerLaneReviewQueue {
+	switch lane := resolveClankerLane(s.laneConfig(), role); lane.Kind {
+	case clankerLaneReviewQueue:
 		extra["result_path"] = "/api/contribute/review-verdict"
-	} else {
+	case clankerLaneCIQueue:
+		// The CI result is the fix itself: a push whose failing checks go
+		// green on the forge. Release only frees the claim.
+		extra["result_path"] = "forge: a push that turns the failing checks green"
+	default:
 		extra["result_path"] = "forge"
 	}
 	writeClaimResult(w, status, clankerLaneClaim{}, blocked, extra)

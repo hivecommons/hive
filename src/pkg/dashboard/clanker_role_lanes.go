@@ -41,6 +41,11 @@ const (
 	// role's own lane filters (its lane label, lane_keywords or
 	// detect_keywords).
 	clankerLaneIssues clankerLaneKind = "issue_lane"
+	// clankerLaneCIQueue is the CI lane: open pull requests whose checks are
+	// failing or unstable, read from the same actionable snapshot the review
+	// queue ranks. CI work is per-PR (a failing check on a specific head),
+	// not per-issue, so it cannot be served by the issue lane.
+	clankerLaneCIQueue clankerLaneKind = "ci_queue"
 	// clankerLaneNone means the role has no separable work stream a Clanker
 	// can be handed. Items are never offered for it and the refusal names
 	// Reason.
@@ -75,8 +80,8 @@ var clankerRoleLaneTable = map[string]clankerLane{
 		Source: "actionable issues in the quality lane",
 	},
 	"ci-maintainer": {
-		Kind:   clankerLaneIssues,
-		Source: "actionable issues in the CI-maintainer lane",
+		Kind:   clankerLaneCIQueue,
+		Source: "open pull requests whose checks are failing or unstable, read from the same snapshot the review queue ranks",
 	},
 	"architect": {
 		Kind:   clankerLaneIssues,

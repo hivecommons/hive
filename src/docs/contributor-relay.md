@@ -472,6 +472,44 @@ Presence is **display only**. A presence record is never a relay connection and 
 
 `bin/reviewer-farm.sh` uses the endpoint for every worker: it announces the claimed PR when the review turn starts, refreshes every 30 seconds while the turn runs, and sends one final heartbeat with an empty item list when the turn finishes or the claim is released. A failed heartbeat is logged once and never stops the farm. Any other external runner (a CI Clanker, a quality Clanker) should call the same endpoint from the same choke point; `bin/hive-review-verdict.sh` also refreshes presence after a recorded verdict unless `HIVE_WORKER_PRESENCE=0` is set, and it omits `items` so that refresh does not clear the farm's claimed PR.
 
+#### Pointing a ClankeR at CI work
+
+CI work is per pull request (a failing check on a specific head), not per
+issue, so the `ci-maintainer` role has its own lane, `ci_queue`. To point a
+ClankeR at it:
+
+1. Enable the `ci-maintainer` agent on the hive, list it in
+   `hub.clanker_agent_roles`, and add one `hub.clanker_agent_grants` entry per
+   identity, exactly as for any other role. Nothing about the CI lane widens
+   the gate.
+2. Run the ClankeR with `role=ci-maintainer`. It reads the lane from
+   `GET /api/contribute/role-work?role=ci-maintainer` (the same surface every
+   other role uses, so there is no second queue to wire).
+
+Each item carries `repo`, `number`, `head_sha`, `author`, the failing
+`failing_checks` names, their `failing_check_run_ids`, a `checks_url` log link,
+`ci_state` (`red` or `unstable`), the PR's `labels`, its stage when the stage
+engine has seen it, and `claimed_by` / `claim_expires_at` when another worker
+holds it. Claim, renew and release are the same `POST /api/contribute/role-work/*`
+calls the reviewer lane uses, with the same atomic one-holder-per-item rule
+(repo, number) and a 30 minute claim TTL.
+
+The lane is rebuilt from the hive's live actionable snapshot on every read and
+again at claim time. A PR whose failing checks have gone green leaves the
+lane, and a claim on it is refused rather than handed out, so a ClankeR that
+loses that race is told to pick another item. A fork PR the hive's token cannot
+push, and whose author did not allow maintainer edits, is not listed at all.
+
+How many CI ClankeRs can run at once: the safe ceiling is **one ClankeR per
+distinct red or unstable PR**, never more. Two workers on one PR cannot both
+hold it (the second claim is refused by name), so parallelism comes only from
+how many separate PRs are red at the same time. Practically, start with two or
+three and watch the lane depth: each worker must call renew well inside the 30
+minute TTL or its claim expires and the PR is re-offered to someone else, and
+because claims live in the hive's memory, a hive restart forgets them and
+re-offers every item. A worker that finishes early should release explicitly so
+the item returns to the lane at once instead of waiting out the TTL.
+
 ## Optional local spend and egress view
 
 Because the relay runs outside any hive's proxy, a contributor who wants their own per-request spend and egress view on that machine can follow [Cortex alongside a ClankeR](integrations/clanker-cortex.md), a third-party tool Hive does not ship or require and that changes nothing about admission, task credentials or completion reporting.
