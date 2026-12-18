@@ -190,6 +190,7 @@ project:
 # Hive's contributor docs and issue tracker. URLs must be absolute http(s).
 # Prefer discord.gg invites over discord.com/channels URLs for new contributors.
 # contribute:
+#   external_agent_join: false # opt-in external agent enrollment on a tailnet hive
 #   # Registration tokens: mandatory lifetime; optional inactivity cutoff.
 #   # Env overrides: HIVE_CONTRIBUTE_TOKEN_MAX_AGE / HIVE_CONTRIBUTE_TOKEN_IDLE_MAX.
 #   token_max_age: 2160h # 90 days (Go durations do not accept days)

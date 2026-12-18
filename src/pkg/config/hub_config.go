@@ -63,6 +63,8 @@ type ContributeAnnouncement struct {
 // ContributeConfig groups operator-facing settings for contributor surfaces that
 // are not admission/queue controls.
 type ContributeConfig struct {
+	// ExternalAgentJoin enables sponsor-authenticated contributor MCP enrollment.
+	ExternalAgentJoin bool `yaml:"external_agent_join,omitempty" json:"external_agent_join,omitempty"`
 	// TokenMaxAge bounds registration tokens (Go duration; default 2160h / 90 days).
 	TokenMaxAge string `yaml:"token_max_age,omitempty" json:"token_max_age,omitempty"`
 	// TokenIdleMax optionally expires unused registration tokens (default off).
