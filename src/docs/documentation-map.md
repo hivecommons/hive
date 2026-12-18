@@ -189,6 +189,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Fake-hub test fixture](fakehub-fixture.md) — the published fake hub and `fake-claude` backend (`ghcr.io/hivecommons/hive-fakehub`, tagged with each hive release) for clients that need end-to-end relay tests without a live hive, credentials or AI quota: fixture schema, scripted faults, and the `/_fake/state` inspection endpoint.
 - [CLI pins and the automated pin bump](cli-pins.md) — **Maintainer:** update pinned CLI versions/digests through tested, labelled PRs.
 - [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md) — newcomer/contributor/trusted/merger/advisor semantics, **Acting as**, grants, and delegatable roles.
+- [Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md) — **v6:** role eligibility checks, role work lanes and claiming, the CI lane, the reviewer verdict path and hive doctor reporting, and how the hive records a contributor-run role.
 - [Credly badges](credly-badges.md) — planned integration design; currently a placeholder mapping only.
 - [Battle Log and Hive of the Week](hive-of-the-week.md) — the public showpiece feed for leaderboard pages: scrubbed activity feed, the featured project with embed snippets, and the Gource log.
 - [Contributor social cards](social-cards.md) — public cacheable 1200×630 SVG cards and share landing pages for players, achievements, and leaderboards.
