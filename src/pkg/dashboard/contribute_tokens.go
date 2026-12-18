@@ -630,20 +630,36 @@ func (h *ContributeWSHub) contributorCanPush(repoFull, username string) bool {
 // "could not read" (fixPushAccessFor) read the error instead of failing
 // closed on it.
 func (h *ContributeWSHub) contributorPushLevel(repoFull, username string) (bool, error) {
+	level, err := h.contributorPermissionLevel(repoFull, username)
+	if err != nil {
+		return false, err
+	}
+	return contributorLevelCanPush(level), nil
+}
+
+// contributorLevelCanPush reports whether a permission level can push.
+func contributorLevelCanPush(level string) bool {
+	return level == "admin" || level == "write"
+}
+
+// contributorPermissionLevel is username's permission on repoFull as GitHub
+// names it (admin, write, read, none), lower-cased; the repository owner is
+// admin without a read (hivecommons/hive#25022).
+func (h *ContributeWSHub) contributorPermissionLevel(repoFull, username string) (string, error) {
 	owner, repo, ok := strings.Cut(strings.TrimSpace(repoFull), "/")
 	username = strings.TrimSpace(username)
 	if !ok || owner == "" || repo == "" || username == "" {
-		return false, errors.New("malformed repository or username")
+		return "", errors.New("malformed repository or username")
 	}
 	if strings.EqualFold(owner, username) {
-		return true, nil
+		return "admin", nil
 	}
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
-		return false, errors.New("no GitHub client")
+		return "", errors.New("no GitHub client")
 	}
 	client := h.server.deps.GHClient.GoGitHub()
 	if client == nil {
-		return false, errors.New("no GitHub client")
+		return "", errors.New("no GitHub client")
 	}
 	ctx := h.server.deps.Ctx
 	if ctx == nil {
@@ -657,12 +673,7 @@ func (h *ContributeWSHub) contributorPushLevel(repoFull, username string) (bool,
 			h.logger.Debug("[contribute-ws] repository permission lookup failed; using fork workflow",
 				"repo", repoFull, "username", username, "error", err)
 		}
-		return false, err
+		return "", err
 	}
-	switch strings.ToLower(level.GetPermission()) {
-	case "admin", "write":
-		return true, nil
-	default:
-		return false, nil
-	}
+	return strings.ToLower(level.GetPermission()), nil
 }

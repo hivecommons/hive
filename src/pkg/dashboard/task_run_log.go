@@ -129,6 +129,9 @@ type TaskRunRecord struct {
 	FixPush        string   `json:"fix_push,omitempty"`
 	FixPushChecked bool     `json:"fix_push_checked,omitempty"`
 	FixPRs         []string `json:"fix_prs,omitempty"`
+	// FixLentPush marks a rework run the hive lent a push key
+	// (hivecommons/hive#25022).
+	FixLentPush bool `json:"fix_lent_push,omitempty"`
 	// FixPRAuthors is the author login of each PR in FixPRs, parallel by
 	// index (hivecommons/hive#24967): since the fix queue became a shared
 	// pool (#24702), a relay reworks other people's PRs as well as its own,

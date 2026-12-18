@@ -16312,6 +16312,16 @@
                   "nps_relay_pull_secret": {
                     "type": "string",
                     "description": "Write-only hub.nps_relay_pull_secret. A masked echo is ignored; empty clears it."
+                  },
+                  "contribute_fix_lent_push": {
+                    "type": "string",
+                    "enum": ["", "off", "fallback", "always"],
+                    "description": "Lend a short-lived push key so a relay above newcomer can fix a PR it cannot push to: off (default), fallback or always. Empty restores the default."
+                  },
+                  "contribute_fix_lent_push_min_tier": {
+                    "type": "string",
+                    "enum": ["", "contributor", "trusted", "merger"],
+                    "description": "Lowest trust tier lent a push key: contributor (default), trusted or merger. Empty restores the default."
                   }
                 }
               }

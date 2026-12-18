@@ -46,14 +46,21 @@ type fixPushFactsEntry struct {
 	headRepo            string
 	headOwner           string
 	maintainerCanModify bool
+	// headRef and headSHA are the PR's branch and its head commit, for a
+	// lent push (hivecommons/hive#25022).
+	headRef string
+	headSHA string
 	// gone: merged, closed or deleted; nothing is denied on it.
 	gone bool
 	at   time.Time
 }
 
-// fixPushLevelEntry is one successful repository-permission read.
+// fixPushLevelEntry is one successful repository-permission read. level is
+// GitHub's answer (admin, write, read, none); empty on an entry that only
+// knows canPush. The lent push rule reads it (hivecommons/hive#25022).
 type fixPushLevelEntry struct {
 	canPush bool
+	level   string
 	at      time.Time
 }
 
@@ -238,7 +245,8 @@ func (h *ContributeWSHub) fixPushPRFacts(ctx context.Context, client *gh.Client,
 		}
 		return fixPushFactsEntry{}, err
 	}
-	e := fixPushFactsEntry{at: time.Now(), author: pr.GetUser().GetLogin(), maintainerCanModify: pr.GetMaintainerCanModify()}
+	e := fixPushFactsEntry{at: time.Now(), author: pr.GetUser().GetLogin(), maintainerCanModify: pr.GetMaintainerCanModify(),
+		headRef: pr.GetHead().GetRef(), headSHA: pr.GetHead().GetSHA()}
 	if headRepo := pr.GetHead().GetRepo(); headRepo != nil {
 		e.headRepo = headRepo.GetFullName()
 		e.headOwner = headRepo.GetOwner().GetLogin()
@@ -275,7 +283,8 @@ func (h *ContributeWSHub) fixPushLevel(repo, login string) (canPush, known bool)
 		return e.canPush, true
 	}
 	h.fixPushLevelsMu.Unlock()
-	canPush, err := h.contributorPushLevel(repo, login)
+	level, err := h.contributorPermissionLevel(repo, login)
+	canPush = contributorLevelCanPush(level)
 	if err != nil {
 		if h.logger != nil {
 			h.logger.Debug("[contribute-ws] repository permission lookup failed; fix push access unknown",
@@ -288,7 +297,7 @@ func (h *ContributeWSHub) fixPushLevel(repo, login string) (canPush, known bool)
 	if h.fixPushLevels == nil {
 		h.fixPushLevels = map[string]fixPushLevelEntry{}
 	}
-	h.fixPushLevels[key] = fixPushLevelEntry{canPush: canPush, at: time.Now()}
+	h.fixPushLevels[key] = fixPushLevelEntry{canPush: canPush, level: level, at: time.Now()}
 	return canPush, true
 }
 
@@ -309,8 +318,8 @@ func (h *ContributeWSHub) fixOfferable(ctx context.Context, login, repo string, 
 	return true // allowed, or unchecked
 }
 
-// takeableFixes returns the keys of the queued PRs target's relay may take,
-// keyed by fixqueue.Item.Key(). The rules, in order:
+// takeableFixes returns how target's relay may take each queued PR, keyed by
+// fixqueue.Item.Key(); a PR it may not take is absent. The rules, in order:
 //
 //  1. a recorded author direction is offered only to its author's relay
 //     (hivecommons/hive#24343);
@@ -320,12 +329,13 @@ func (h *ContributeWSHub) fixOfferable(ctx context.Context, login, repo string, 
 //     prompt already says to open a replacement PR when the branch cannot
 //     be pushed;
 //  4. otherwise the relay's contributor must be able to push to the PR's
-//     head branch (fixOfferable).
+//     head branch (fixOfferable), or the hive must be willing to lend the
+//     relay a push key for it (fixTakeFor, hivecommons/hive#25022).
 //
 // One fixPRStateTimeout deadline bounds the whole pass: a PR not read in
 // time counts as unknown. The map is rebuilt on each dispatch turn; the
 // access caches make that cheap.
-func (h *ContributeWSHub) takeableFixes(target *ContributorConnection, items []fixqueue.Item) map[string]bool {
+func (h *ContributeWSHub) takeableFixes(target *ContributorConnection, items []fixqueue.Item) map[string]fixTake {
 	if target == nil || target.profile == nil || len(items) == 0 {
 		return nil
 	}
@@ -333,7 +343,13 @@ func (h *ContributeWSHub) takeableFixes(target *ContributorConnection, items []f
 	ctx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
 	defer cancel()
 	now := time.Now()
-	var takeable map[string]bool
+	var takeable map[string]fixTake
+	take := func(key string, t fixTake) {
+		if takeable == nil {
+			takeable = map[string]fixTake{}
+		}
+		takeable[key] = t
+	}
 	for _, it := range items {
 		repo := h.canonicalRepoKey(it.Repo)
 		if it.Cause.Signature == authorDirectionReason && !strings.EqualFold(it.Owner, login) {
@@ -347,21 +363,15 @@ func (h *ContributeWSHub) takeableFixes(target *ContributorConnection, items []f
 			continue
 		}
 		if it.Rerouted() {
-			if takeable == nil {
-				takeable = map[string]bool{}
-			}
-			takeable[it.Key()] = true
+			take(it.Key(), fixTakeOwn)
 			continue
 		}
 		author := ""
 		if rec, ok := h.stageStoreOrShared().Get(it.Key()); ok {
 			author = rec.Author
 		}
-		if h.fixOfferable(ctx, login, repo, it.Number, author) {
-			if takeable == nil {
-				takeable = map[string]bool{}
-			}
-			takeable[it.Key()] = true
+		if t := h.fixTakeFor(ctx, target, login, repo, it.Number, author); t != fixTakeNo {
+			take(it.Key(), t)
 		}
 	}
 	return takeable

@@ -130,6 +130,15 @@ func (h *ContributeWSHub) contributorRenudgeInterval() time.Duration {
 // the hive restarts (hivecommons/hive#25016). An empty login skips that
 // check. It returns how many PRs were requeued.
 func (h *ContributeWSHub) requeueLostRework(login string, sched *fixqueue.Scheduler) int {
+	return h.requeueLostReworkFor(nil, login, sched)
+}
+
+// requeueLostReworkFor is requeueLostRework for the asking relay's
+// connection: a PR its contributor cannot push to is also requeued when the
+// hive would lend the relay a push key for it (hivecommons/hive#25022). A
+// lent hand-out counts toward the requeue budget like any other. A nil c is
+// requeueLostRework.
+func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login string, sched *fixqueue.Scheduler) int {
 	store := h.stageStoreOrShared()
 	if store == nil || sched == nil {
 		return 0
@@ -176,7 +185,7 @@ func (h *ContributeWSHub) requeueLostRework(login string, sched *fixqueue.Schedu
 			h.logArchivedSkipOnce(repo, "pr", ai.Key)
 			continue
 		}
-		if login != "" && !h.fixOfferable(ctx, login, h.canonicalRepoKey(repo), number, ai.Record.Author) {
+		if login != "" && h.fixTakeFor(ctx, c, login, h.canonicalRepoKey(repo), number, ai.Record.Author) == fixTakeNo {
 			// This relay's contributor cannot push the PR's branch: asking
 			// again must not spend its hand-outs. A relay that can push
 			// requeues it when it asks.
