@@ -50,6 +50,9 @@ func (s *Server) handleACMMCreateIssue(w http.ResponseWriter, r *http.Request) {
 		resp["identifier"], resp["team"] = issue.identifier, target.team
 	} else {
 		resp["labels"] = issue.labels
+		if len(issue.labelsMissing) > 0 {
+			resp["labels_missing"] = issue.labelsMissing
+		}
 	}
 	jsonResponse(w, resp)
 }
@@ -132,7 +135,14 @@ type acmmFiledIssue struct {
 	number                   int
 	url, identifier, skipped string
 	labels                   []string
-	reused                   bool
+	// labelsMissing are the labels the issue was meant to carry but was
+	// filed without (#25113): the `acmm` label when it could not be
+	// created, and any label the create itself could not ensure. The
+	// dashboard and the admin MCP both show it, so a gap issue that lost
+	// ai-fix-requested, and so may never reach the work queue, is never
+	// reported as a plain "created".
+	labelsMissing []string
+	reused        bool
 }
 
 func (s *Server) fileACMMIssue(r *http.Request, target acmmFilingTarget, criterion *ACMMCriterion, approval acmmFilingApproval) (acmmFiledIssue, error) {
@@ -185,6 +195,7 @@ func (s *Server) fileACMMGitHubIssue(ctx context.Context, target acmmFilingTarge
 	if ghClient == nil {
 		return acmmFiledIssue{}, fmt.Errorf("GitHub client not initialized")
 	}
+	var missing []string
 	if expectedOpenIssue != 0 {
 		// No label writes are needed to reuse an open issue.
 		draft.Labels = nil
@@ -193,7 +204,13 @@ func (s *Server) fileACMMGitHubIssue(ctx context.Context, target acmmFilingTarge
 			Name: gh.Ptr(acmmIssueLabelName), Description: gh.Ptr(acmmIssueLabelDesc), Color: gh.Ptr(acmmIssueLabelColor),
 		})
 		if err != nil && !strings.Contains(err.Error(), "already_exists") {
-			draft.Labels = nil
+			// Only the label that could not be created is dropped; the
+			// routing label ai-fix-requested stays so the gap still reaches
+			// the work queue, and the drop is reported (#25113).
+			if s.logger != nil {
+				s.logger.Warn("ACMM gap issue: could not create label, filing without it", "repo", target.slug(), "label", acmmIssueLabelName, "error", err)
+			}
+			draft.Labels, missing = acmmDropLabel(draft.Labels, acmmIssueLabelName)
 		}
 	}
 	draft.RequireOpenLookup = strict
@@ -202,7 +219,27 @@ func (s *Server) fileACMMGitHubIssue(ctx context.Context, target acmmFilingTarge
 	if err != nil {
 		return acmmFiledIssue{}, err
 	}
-	return acmmGitHubIssueResult(issue, draft.Labels), nil
+	result := acmmGitHubIssueResult(issue, draft.Labels)
+	if !issue.AlreadyExisted && !issue.RejectedTwin {
+		result.labelsMissing = append(missing, issue.LabelsMissing...)
+		for _, l := range issue.LabelsMissing {
+			result.labels, _ = acmmDropLabel(result.labels, l)
+		}
+	}
+	return result, nil
+}
+
+// acmmDropLabel returns labels without name, and name alone when it was
+// present (nil otherwise), so a caller can report exactly what was dropped.
+func acmmDropLabel(labels []string, name string) (kept, dropped []string) {
+	for _, l := range labels {
+		if l == name {
+			dropped = []string{name}
+			continue
+		}
+		kept = append(kept, l)
+	}
+	return kept, dropped
 }
 
 func acmmGitHubIssueResult(issue github.CreateIssueResult, labels []string) acmmFiledIssue {

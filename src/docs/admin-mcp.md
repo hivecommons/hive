@@ -1538,6 +1538,10 @@ them immediately.
 `write_confirm` uses the dashboard’s configured tracker and audit trail.
 The result gives each issue’s number and URL or a per-criterion error. If a
 criterion fails, preview again to retry; issues that remain open can be reused.
+A created item that could not be given one of its labels (the `acmm` label
+when it cannot be created, or `ai-fix-requested`) names it in `labels_missing`
+rather than reporting a plain create: without `ai-fix-requested` the issue may
+never reach the work queue, so add the label by hand.
 
 ### The clanker-requested PR policy
 

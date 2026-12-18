@@ -225,6 +225,7 @@ func (s *Server) previewACMMFiling(ctx context.Context, target acmmFilingTarget,
 
 func acmmIssueOutcome(item adminmcp.ACMMIssueItem, issue acmmFiledIssue, defaultAction string) adminmcp.ACMMIssueItem {
 	item.Number, item.URL, item.Identifier = issue.number, issue.url, issue.identifier
+	item.LabelsMissing = issue.labelsMissing
 	switch {
 	case issue.skipped != "":
 		item.Action, item.Reason = "skip", issue.skipped
