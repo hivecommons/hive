@@ -1,0 +1,1 @@
+- coverage-hourly: measure v6, the default branch, not v5 (#25274)
