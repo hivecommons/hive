@@ -419,12 +419,17 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			"clanker_agent_roles":           normalizeClankerAgentRoles(cfg.Hub.ClankerAgentRoles),
 			"clanker_agent_grants":          normalizeClankerAgentGrants(cfg.Hub.ClankerAgentGrants),
 			"clanker_agent_roles_available": clankerAgentRoleChoices(cfg),
-			"contribute_announcement":       s.activeContributeAnnouncement(),
-			"contribute_help_links":         s.contributeHelpLinks(),
-			"disabled_repos":                s.normalizedHubDisabledRepos(),
-			"disabled_repos_raw":            cfg.Hub.DisabledRepos,
-			"disabled_tiers":                cfg.Hub.DisabledTiers,
-			"tier_limits":                   cfg.Hub.TierLimits,
+			// Which roles have a work lane a Clanker can actually be handed
+			// (review queue, issue lane) and which have none, with the reason
+			// (clanker_role_lanes.go, hivecommons/hive#25060). The dashboard
+			// uses it so an operator does not grant a role that would sit idle.
+			"clanker_agent_role_lanes": clankerAgentRoleLaneChoices(cfg),
+			"contribute_announcement":  s.activeContributeAnnouncement(),
+			"contribute_help_links":    s.contributeHelpLinks(),
+			"disabled_repos":           s.normalizedHubDisabledRepos(),
+			"disabled_repos_raw":       cfg.Hub.DisabledRepos,
+			"disabled_tiers":           cfg.Hub.DisabledTiers,
+			"tier_limits":              cfg.Hub.TierLimits,
 			// available_repos is the READ-ONLY list of repo full-names the hive knows
 			// about (from the live status snapshot), so the Management tab can render
 			// a per-repo enable toggle mirror of the Governor Hub "Repos for Contribute"
@@ -1910,6 +1915,25 @@ func clankerAgentRoleChoices(cfg *config.Config) []string {
 		out = append(out, name)
 	}
 	sort.Strings(out)
+	return out
+}
+
+// clankerAgentRoleLaneChoices resolves every configured (non-supervisor,
+// non-replica) agent to its work lane, so the dashboard can mark which roles a
+// Clanker could actually work and which have no lane. A role the table marks
+// none carries its reason; the UI shows it rather than offering the role as
+// supported.
+func clankerAgentRoleLaneChoices(cfg *config.Config) map[string]clankerLane {
+	if cfg == nil {
+		return nil
+	}
+	out := make(map[string]clankerLane, len(cfg.Agents))
+	for name, agent := range cfg.Agents {
+		if name == "" || name == config.ClankerRoleSupervisor || agent.ReplicaOf != "" {
+			continue
+		}
+		out[name] = resolveClankerLane(cfg, name)
+	}
 	return out
 }
 

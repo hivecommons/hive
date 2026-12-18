@@ -267,30 +267,6 @@ func wrapRoleTaskPrompt(base, role, agentPrompt string) string {
 	return fmt.Sprintf("[clanker-agent-role:%s]\n\nA contributor is temporarily taking on the hive spoke agent role %q. Attribution remains the contributor's GitHub identity, and permissions remain the contributor tier's permissions.\n\n%s\n\nROLE GUIDANCE (how the %s role works; the spoke agent's work lists are not included):\n%s\n\nASSIGNED CONTRIBUTOR TASK (this is your whole job for this session):\n%s", role, role, roleTaskScopeRule, role, agentPrompt, base)
 }
 
-func (h *ContributeWSHub) issueMatchesAgentRole(role, title string, labels []string, lane string) bool {
-	role = normalizeAgentRole(role)
-	if role == "" || role == "scanner" {
-		return true
-	}
-	if strings.EqualFold(strings.TrimSpace(lane), role) {
-		return true
-	}
-	var keywords []string
-	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
-		if agent, ok := h.server.deps.Config.Agents[role]; ok {
-			keywords = append(keywords, agent.LaneKeywords...)
-			keywords = append(keywords, agent.DetectKeywords...)
-		}
-	}
-	if len(keywords) == 0 {
-		keywords = append(keywords, role)
-	}
-	hay := strings.ToLower(title + " " + strings.Join(labels, " "))
-	for _, kw := range keywords {
-		kw = strings.ToLower(strings.TrimSpace(kw))
-		if kw != "" && strings.Contains(hay, kw) {
-			return true
-		}
-	}
-	return false
-}
+// issueMatchesAgentRole now lives in clanker_role_lanes.go, where the role to
+// lane table decides what work exists. Its old scanner wildcard (every issue
+// matched role "scanner" before any lane check) is gone.
