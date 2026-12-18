@@ -24667,18 +24667,20 @@ function evalAssign(relay, hub, over) {
   }, over || {})), hub);
 }
 
-test('clanker review: relay_capabilities declares clanker_review_v1', () => {
-  const relay = loadRelay();
-  try {
-    assert.ok(relay.RELAY_CAPABILITIES.includes('clanker_review_v1'));
-  } finally { teardown(relay); }
+test('clanker review: only one-shot backends advertise clanker_review_v1', () => {
+  for (const [backend, supported] of [['copilot', true], ['bob', false]]) {
+    const relay = loadRelay({ backend });
+    try {
+      assert.equal(relay.detectCapabilities().relay_capabilities.includes('clanker_review_v1'), supported);
+    } finally { teardown(relay); }
+  }
 });
 
 function reviewAssign(relay, hub) {
   relay.handleMessage(JSON.stringify({
     type: 'clanker_review_assign', task_id: 'crv-0123456789abcdef',
     kind: 'clanker-review', repo: 'foo/bar', number: 5,
-    head_sha: 'a'.repeat(40), prompt: 'Review the change.',
+    head_sha: 'a'.repeat(40), base_branch: 'release/v4', prompt: 'Review the change.',
   }), hub);
 }
 
@@ -24704,6 +24706,7 @@ test('clanker review: the review agent environment excludes GitHub and relay cre
     reviewAssign(relay, relay.getHubs()[0]);
     const run = relay.__execFileCalls.find(c => c.opts && c.opts.cwd && c.opts.cwd.endsWith('review-checkout'));
     assert.ok(run, 'review agent launched');
+    assert.ok(relay.__execFileSyncCalls.some(c => c.bin === 'git' && c.args.includes('refs/heads/release/v4:refs/hive/review-base')));
     for (const key of keys) {
       assert.ok(!(key in run.opts.env), key);
       assert.equal(process.env[key], 'dummy', 'relay still retains ' + key);

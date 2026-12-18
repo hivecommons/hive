@@ -119,7 +119,7 @@ func TestOwnerAssignedReviewerWithoutGrantFallsBackOnConnect(t *testing.T) {
 }
 
 func reviewEntry(n int) ghpkg.ReviewQueueEntry {
-	return ghpkg.ReviewQueueEntry{Repo: "myorg/repo1", Number: n, HeadSHA: strings.Repeat("a", 40), Author: "bob", Title: "fix"}
+	return ghpkg.ReviewQueueEntry{Repo: "myorg/repo1", Number: n, HeadSHA: strings.Repeat("a", 40), BaseRef: "release/v4", Author: "bob", Title: "fix"}
 }
 
 func TestClankerReviewerGetsReviewQueueOffer(t *testing.T) {
@@ -135,11 +135,11 @@ func TestClankerReviewerGetsReviewQueueOffer(t *testing.T) {
 	})
 	now := time.Now()
 	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{GeneratedAt: now, PRs: ghpkg.PRResult{Items: []ghpkg.PullRequest{
-		{Repo: "myorg/repo1", Number: 1, HeadSHA: reviewEntry(1).HeadSHA, Author: "bob", Title: "fix", CreatedAt: now.Add(-time.Hour)},
-		{Repo: "myorg/repo1", Number: 2, HeadSHA: reviewEntry(2).HeadSHA, Author: "bob", Title: "fix", CreatedAt: now},
+		{Repo: "myorg/repo1", Number: 1, HeadSHA: reviewEntry(1).HeadSHA, BaseRef: "release/v4", Author: "bob", Title: "fix", CreatedAt: now.Add(-time.Hour)},
+		{Repo: "myorg/repo1", Number: 2, HeadSHA: reviewEntry(2).HeadSHA, BaseRef: "release/v4", Author: "bob", Title: "fix", CreatedAt: now},
 	}}}}
 	msg := h.selectTaskOrEval(reviewRelay())
-	if msg.Type != clankerReviewAssignType || msg.Number != 1 || msg.HeadSHA != reviewEntry(1).HeadSHA || msg.Prompt == "" {
+	if msg.Type != clankerReviewAssignType || msg.Number != 1 || msg.HeadSHA != reviewEntry(1).HeadSHA || msg.BaseBranch != "release/v4" || !strings.Contains(msg.Prompt, "git diff refs/hive/review-base...HEAD") {
 		t.Fatalf("offer: %+v", msg)
 	}
 	if claim, ok := s.clankerLaneClaims().liveClaim("reviewer", msg.Repo, msg.Number); !ok || claim.Holder != "alice" {
