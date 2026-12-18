@@ -68,8 +68,8 @@ func clankerCIQueuePRState(pr ghpkg.PullRequest) string {
 
 // Why a red or unstable PR is kept OFF the CI lane even though a check is
 // failing. These are the hive's own "this red is not worth a repair session"
-// readings (overview_card_rules.go cardDependencyBotRedCI, cmd/hive
-// fixLoopStallSettledRed, PullRequest.AllFailuresBaseRed): a worker who took
+// readings (the dependency-bot red-CI rule, cmd/hive fixLoopStallSettledRed,
+// PullRequest.AllFailuresBaseRed): a worker who took
 // such a PR would spend the session and push nothing, the same waste the fork
 // exclusion prevents (hivecommons/hive#7386).
 const (
@@ -88,10 +88,6 @@ const (
 	// clankerCIExcludedBaseRed: every failing check is also red on the base
 	// branch; the red is the base branch's, not this PR's.
 	clankerCIExcludedBaseRed = "base_branch_red"
-	// clankerCIExcludedHiveFixer: the hive's own fix dispatcher holds a
-	// pending fix on this head. A Clanker and the hive fixer must not push
-	// competing fixes to one branch.
-	clankerCIExcludedHiveFixer = "hive_fixer_active"
 )
 
 // clankerCIQueueExclusion names why pr, although red or unstable, is not CI
