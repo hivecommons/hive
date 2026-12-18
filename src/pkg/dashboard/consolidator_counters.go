@@ -212,7 +212,8 @@ func (a *AuditLog) flushConsolidatorCounters() {
 }
 
 // persistConsolidatorCountersLocked writes the counters synchronously (first
-// boot seeding, shutdown). Callers must hold a.mu.
+// boot seeding, shutdown). Callers must hold a.mu; once flushes can be in
+// flight (shutdown) they must also hold consolidatorWriteMu, taken first.
 func (a *AuditLog) persistConsolidatorCountersLocked() {
 	a.consolidatorFlushPending = false
 	if a.consolidatorCountersPath == "" {

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
@@ -219,5 +220,38 @@ func TestConsolidatorCounters_PersistIsDebounced(t *testing.T) {
 	b := loadedConsolidatorLog(t, countersPath, filepath.Join(dir, "audit.jsonl"))
 	if got := b.ConsolidatorStatus(); got.IssuesFolded != 5 || !got.Durable {
 		t.Fatalf("after flush and reload = %+v, want 5 folds, durable", got)
+	}
+}
+
+// The shutdown write waits for an in-flight debounced flush, so that flush's
+// older snapshot can never be renamed over the newer shutdown counts.
+func TestConsolidatorCounters_ShutdownWriteWaitsForInFlightFlush(t *testing.T) {
+	dir := t.TempDir()
+	countersPath := filepath.Join(dir, "consolidator-counters.json")
+	a := loadedConsolidatorLog(t, countersPath, filepath.Join(dir, "audit.jsonl"))
+	a.Log("system", ghpkg.AuditActionAgentIssueFolded, "repo=o/r, number=1", "scanner")
+
+	// Stand in for a flush that has taken its snapshot and is still writing.
+	a.consolidatorWriteMu.Lock()
+	done := make(chan struct{})
+	go func() {
+		a.ReleaseWriterLease()
+		close(done)
+	}()
+	select {
+	case <-done:
+		a.consolidatorWriteMu.Unlock()
+		t.Fatal("shutdown persisted the counters while a flush was still writing")
+	case <-time.After(100 * time.Millisecond):
+	}
+	a.consolidatorWriteMu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown did not finish once the flush released consolidatorWriteMu")
+	}
+	b := loadedConsolidatorLog(t, countersPath, filepath.Join(dir, "audit.jsonl"))
+	if got := b.ConsolidatorStatus(); got.IssuesFolded != 1 {
+		t.Fatalf("after shutdown write and reload = %+v, want 1 fold", got)
 	}
 }
