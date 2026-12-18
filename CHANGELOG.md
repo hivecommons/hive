@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.303.0)
+
+### Added
+
+- Added the `hive-doctor` role for contributor relays to diagnose a hive using its existing health, status, version, provider-quota, relay, queue and CI signals and report findings with hive identity and version. The role requires an explicit per-contributor grant, appears in the existing Hive Doctors section when run by a ClankeR, and uses a filing helper shipped in the contributor image and available in native mode, with duplicate searches and local courtesy write limits ([#24939](https://github.com/hivecommons/hive/issues/24939)).
+
 ## 2026-12-18 (v6.302.0)
 
 ### Added
