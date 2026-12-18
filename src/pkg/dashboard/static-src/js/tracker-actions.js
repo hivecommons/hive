@@ -2116,8 +2116,22 @@
     // they took, so five perspectives from one person stay one face while still
     // naming what that face did.
     function stageTrackerPlanActorTitle(a) {
-      const who = a.login || a.initials;
       const facts = stageTrackerPlanActorFacts(a);
+      // The shared actor card (actor-card.js) when it is on the page, so these
+      // faces open the same hover as every other avatar. Guarded: this branch
+      // and the card PR land independently, and the sentence below is the
+      // correct fallback until both are in.
+      if (typeof actorCardText === 'function') {
+        const card = actorCardText({
+          kind: 'clanker',
+          login: a.login,
+          id: a.contributorId,
+          role: a.role,
+          extra: facts.filter(f => f !== a.role).join(' · '),
+        });
+        if (card) return card;
+      }
+      const who = a.login || a.initials;
       return who + (a.contributorId ? ' (' + a.contributorId + ')' : '') + (facts.length ? ' · ' + facts.join(' · ') : '');
     }
     // A face: the contributor's avatar only when the hive resolved BOTH a login
