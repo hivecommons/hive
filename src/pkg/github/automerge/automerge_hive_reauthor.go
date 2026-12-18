@@ -41,9 +41,11 @@ type reauthorTarget struct {
 	// set), 0 when this would be the first; -1 when only the label says
 	// so and the store has no record of which PR.
 	PriorPR int
-	// Blocked names why the fresh PR could not be opened now (another
-	// principal holds the issue's claim, or the claim lookup failed);
-	// "" when nothing stands in the way (hivecommons/hive#21806).
+	// Blocked names why the fresh PR could not be opened now: another
+	// principal holds the issue's claim, the claim lookup failed, or the
+	// closing issue is parked on a human decision (045-needs-decision,
+	// hivecommons/hive#25235); "" when nothing stands in the way
+	// (hivecommons/hive#21806).
 	Blocked string
 }
 
