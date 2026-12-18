@@ -12056,10 +12056,10 @@
        state ({hub:{paused,by,at}, spokes:{...}}); it rides the my-hives
        top-level payload. Checked = PAUSED. */
     var _upgradePause = {hub: {paused: false}, spokes: {paused: false}};
-    /* _userStoreAlert mirrors the server's expired access-list hold
-       (#25035): {reason, since, scans, records:[{file,key,error}]}, riding
-       the my-hives top-level payload for admins only. Null once a scan
-       completes. */
+    /* _userStoreAlert mirrors the server's access-list hold alert (#25035):
+       {reason, since, held_seconds, delivering, records:[{file,key,error}]},
+       riding the my-hives top-level payload for admins only once the hold
+       has passed its bound. Null once a scan completes. */
     var _userStoreAlert = null;
     function upgradePauseToggleHTML(target, label, title) {
       var sw = (_upgradePause && _upgradePause[target]) || {paused: false};
@@ -12249,12 +12249,13 @@
       container.parentNode.insertBefore(banner, container);
     }
 
-    /* renderUserStoreAlertBanner paints a banner above the hive list while the
-       hub's user store has unreadable records AND the bounded access-list hold
-       has expired (#25035): access lists are being delivered WITHOUT those
-       records, so any grant an unreadable record would carry is not reaching
-       hives. The server names the files to repair; the banner clears on the
-       first payload after a scan completes (the field leaves the payload and
+    /* renderUserStoreAlertBanner paints a banner above the hive list once the
+       hub's access-list hold has passed its time bound (#25035). Either the
+       lists are being delivered WITHOUT the unreadable records (delivering),
+       so any grant such a record carries is not reaching hives, or the user
+       store directory itself is unreadable and the lists are still held. The
+       server names what to repair; the banner clears on the first payload
+       after a scan completes (the field leaves the payload and
        _userStoreAlert resets to null). The field is admin-only server-side,
        so only an admin ever sees this. */
     function renderUserStoreAlertBanner() {
@@ -12272,7 +12273,9 @@
       banner.className = 'access-note access-note--warning';
       banner.innerHTML =
         '<span class="user-store-alert-icon" aria-hidden="true">&#x26A0;&#xFE0F;</span>' +
-        '<span><strong>Access lists are being sent without unreadable user records</strong> — ' +
+        '<span><strong>' + (_userStoreAlert.delivering
+          ? 'Access lists are being sent without unreadable user records'
+          : 'Access lists are held: the user store cannot be read') + '</strong> — ' +
         esc(_userStoreAlert.reason || 'user records could not be read') +
         (sinceTxt ? ' — since <time datetime="' + since.toISOString() + '">' + esc(sinceTxt) + '</time>' : '') +
         '</span>';

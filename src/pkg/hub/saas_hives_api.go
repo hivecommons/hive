@@ -1384,8 +1384,9 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 		// caller never receives provision_requests at all.
 		resp["provision_requests"] = enrichProvisionRequests(listProvisionRequests())
 		// #25035: an unreadable user record holds every hive's access list for
-		// a bounded number of scans; once that bound trips, this alert says so
-		// and names the file to repair. Absent once a scan completes, which is
+		// a bounded time; once that bound passes, this alert says so and names
+		// the file to repair (or says the lists are still held, when the whole
+		// user store directory is unreadable). Absent once a scan completes, which is
 		// also how the dashboard banner clears. Admin-only: only an operator
 		// can repair the user store.
 		if alert := hubAccessListHold.alertView(); alert != nil {

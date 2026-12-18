@@ -100,8 +100,8 @@ func captureDefaultLog(t *testing.T) *bytes.Buffer {
 // shortened the hive's access list, and one short list let a hive adopt an
 // owner's PR. Now the list is held (nil, so no authorized_users is delivered
 // and the spoke keeps what it has) and the hub log names the record. The hold
-// lasts a bounded number of consecutive incomplete scans (#25035); this test
-// performs a single scan, so the list is still held throughout.
+// lasts a bounded time (#25035, default 30m); this test performs a single
+// scan, so the list is still held throughout.
 func TestAuthorizedUsersForHiveID_UnreadableRecordHoldsList(t *testing.T) {
 	resetAccessListHold(t)
 	dir := t.TempDir()
@@ -175,9 +175,8 @@ func TestListAllSaaSUsersComplete_DeletedRecordStaysComplete(t *testing.T) {
 // TestHeartbeatOmitsAuthorizedUsersWhenRecordUnreadable: with an unreadable
 // user record the heartbeat reply carries no authorized_users at all, so the
 // spoke keeps the list it already has (hivecommons/hive#25018). With the store
-// whole, the list is delivered as before. Only the first beats hold — the
-// hold is bounded (#25035, see access_list_hold_test.go) — so this test stays
-// within the bound.
+// whole, the list is delivered as before. The hold is bounded in time (#25035,
+// see access_list_hold_test.go); this test's beats all fall inside the bound.
 func TestHeartbeatOmitsAuthorizedUsersWhenRecordUnreadable(t *testing.T) {
 	resetAccessListHold(t)
 	cleanup := helperSetupTempDirs(t)

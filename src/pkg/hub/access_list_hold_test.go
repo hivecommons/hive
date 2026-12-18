@@ -6,12 +6,13 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // resetAccessListHold clears the package-shared hold state around a test, so
 // one test's scans cannot trip (or arm) the hold for the next. The hold is
 // hub-process-wide by design (one user-store scan serves every hive), which
-// is exactly why the tests must not share its counter.
+// is exactly why the tests must not share it.
 func resetAccessListHold(t *testing.T) {
 	t.Helper()
 	hubAccessListHold.reset()
@@ -58,13 +59,31 @@ func sortedList(entries []string) []string {
 	return out
 }
 
-// TestAccessListHold_BoundedScansThenReadableListAndAlert pins the core
+// holdClock pins the hold's clock for a test and returns a function that
+// moves it forward.
+func holdClock(t *testing.T) func(time.Duration) {
+	t.Helper()
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	prev := accessHoldNow
+	accessHoldNow = func() time.Time { return now }
+	t.Cleanup(func() { accessHoldNow = prev })
+	return func(d time.Duration) { now = now.Add(d) }
+}
+
+func sameList(got, want []string) bool {
+	sort.Strings(want)
+	return strings.Join(sortedList(got), ",") == strings.Join(want, ",")
+}
+
+// TestAccessListHold_BoundedByTimeThenReadableListAndAlert pins the core
 // scenario of hivecommons/hive#25035: one unreadable record holds the list
-// for scans 1..N-1, scan N delivers the list built from the readable records
-// and raises an alert naming the unreadable file, and the first complete
-// scan after a repair clears the alert and restores the whole list.
-func TestAccessListHold_BoundedScansThenReadableListAndAlert(t *testing.T) {
+// until the hold has lasted HIVE_HUB_ACCESS_HOLD_FOR (default 30m); after that
+// the list built from the readable records goes out and an alert names the
+// unreadable file and how long the hold lasted; the first complete scan after
+// a repair clears the alert and restores the whole list.
+func TestAccessListHold_BoundedByTimeThenReadableListAndAlert(t *testing.T) {
 	resetAccessListHold(t)
+	advance := holdClock(t)
 	cleanup := helperSetupTempDirs(t)
 	defer cleanup()
 
@@ -76,29 +95,30 @@ func TestAccessListHold_BoundedScansThenReadableListAndAlert(t *testing.T) {
 	grantUser(t, "carol", id, "read")
 	makeRecordUnreadable(t, "carol")
 
-	// Scans 1..N-1 (default N=3): no list is sent.
-	for scan := 1; scan < defaultAccessHoldMaxScans; scan++ {
-		if got := authorizedUsersForHiveID(id); got != nil {
-			t.Fatalf("scan %d: list must be held (nil), got %v", scan, got)
-		}
-		if alert := hubAccessListHold.alertView(); alert != nil {
-			t.Fatalf("scan %d: no alert before the hold expires, got %q", scan, alert.Reason)
-		}
+	if got := authorizedUsersForHiveID(id); got != nil {
+		t.Fatalf("first incomplete scan: list must be held (nil), got %v", got)
+	}
+	advance(defaultAccessHoldFor - time.Second)
+	if got := authorizedUsersForHiveID(id); got != nil {
+		t.Fatalf("just inside the bound: list must be held (nil), got %v", got)
+	}
+	if alert := hubAccessListHold.alertView(); alert != nil {
+		t.Fatalf("no alert before the hold expires, got %q", alert.Reason)
 	}
 
-	// Scan N: the readable list is sent, and an alert names the file.
-	got := sortedList(authorizedUsersForHiveID(id))
-	want := []string{"alice:owner", "bob:read-write"}
-	sort.Strings(want)
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("scan %d: readable list = %v, want %v", defaultAccessHoldMaxScans, got, want)
+	advance(time.Second)
+	if got := authorizedUsersForHiveID(id); !sameList(got, []string{"alice:owner", "bob:read-write"}) {
+		t.Fatalf("at the bound: readable list = %v, want alice and bob", sortedList(got))
 	}
 	alert := hubAccessListHold.alertView()
 	if alert == nil {
-		t.Fatal("scan N: the expired hold must raise an admin alert")
+		t.Fatal("the expired hold must raise an admin alert")
 	}
-	if !strings.Contains(alert.Reason, "carol.json") {
-		t.Errorf("alert must name the unreadable file, got %q", alert.Reason)
+	if !strings.Contains(alert.Reason, "carol.json") || !strings.Contains(alert.Reason, "for 30m") {
+		t.Errorf("alert must name the unreadable file and how long the hold lasted, got %q", alert.Reason)
+	}
+	if !alert.Delivering || alert.HeldSeconds != int64(defaultAccessHoldFor/time.Second) {
+		t.Errorf("alert = delivering %v, held %ds; want delivering, %ds", alert.Delivering, alert.HeldSeconds, int64(defaultAccessHoldFor/time.Second))
 	}
 	if len(alert.Records) == 0 || alert.Records[0].File != "carol.json" {
 		t.Errorf("alert records must name carol.json, got %+v", alert.Records)
@@ -110,23 +130,67 @@ func TestAccessListHold_BoundedScansThenReadableListAndAlert(t *testing.T) {
 		t.Fatal(err)
 	}
 	grantUser(t, "carol", id, "read")
-	got = sortedList(authorizedUsersForHiveID(id))
-	want = []string{"alice:owner", "bob:read-write", "carol:read"}
-	sort.Strings(want)
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("after repair: list = %v, want %v", got, want)
+	if got := authorizedUsersForHiveID(id); !sameList(got, []string{"alice:owner", "bob:read-write", "carol:read"}) {
+		t.Fatalf("after repair: list = %v, want the whole list", sortedList(got))
 	}
 	if alert := hubAccessListHold.alertView(); alert != nil {
 		t.Fatalf("a complete scan must clear the alert, still live: %q", alert.Reason)
 	}
+
+	// A new incomplete run starts a new hold; it does not inherit the old one.
+	makeRecordUnreadable(t, "carol")
+	advance(time.Hour)
+	if got := authorizedUsersForHiveID(id); got != nil {
+		t.Fatalf("a new incomplete run must hold again from its own start, got %v", got)
+	}
 }
 
-// TestAccessListHold_RevocationReachesHiveByScanN: the reason the hold is
-// bounded — a revoked login must reach the hive by scan N even while an
-// UNRELATED record stays unreadable. Before #25035 the unreadable record
-// froze the revocation indefinitely.
-func TestAccessListHold_RevocationReachesHiveByScanN(t *testing.T) {
+// TestAccessListHold_ManyHivesBeatingDoNotEndTheHold: every hive's heartbeat
+// scans the user store, so a hold counted in scans ran out within one
+// heartbeat round on a hub with several hives (and one fast spoke ended it for
+// all). Measured in time, any number of beats inside the bound holds.
+func TestAccessListHold_ManyHivesBeatingDoNotEndTheHold(t *testing.T) {
 	resetAccessListHold(t)
+	advance := holdClock(t)
+	cleanup := helperSetupTempDirs(t)
+	defer cleanup()
+
+	var ids []string
+	for i := 0; i < 12; i++ {
+		id := "hosted-many-" + itoa(i)
+		ids = append(ids, id)
+		if err := saveSaaSHive(&SaaSHive{ID: id, Owner: "alice"}); err != nil {
+			t.Fatal(err)
+		}
+		grantUser(t, "bob", id, "read-write")
+	}
+	grantUser(t, "carol", "hosted-many-0", "read")
+	makeRecordUnreadable(t, "carol")
+
+	// Five heartbeat rounds a minute apart, every hive beating three times a
+	// round: 180 incomplete scans, all inside the bound.
+	for round := 0; round < 5; round++ {
+		for _, id := range ids {
+			for b := 0; b < 3; b++ {
+				if got := authorizedUsersForHiveID(id); got != nil {
+					t.Fatalf("round %d, %s: the hold ended after a burst of beats, got %v", round, id, got)
+				}
+			}
+		}
+		advance(time.Minute)
+	}
+	if alert := hubAccessListHold.alertView(); alert != nil {
+		t.Fatalf("no alert inside the bound, got %q", alert.Reason)
+	}
+}
+
+// TestAccessListHold_RevocationReachesHiveAfterTheBound: the reason the hold
+// is bounded — a revoked login must reach the hive once the bound passes even
+// while an UNRELATED record stays unreadable. Before #25035 the unreadable
+// record froze the revocation indefinitely.
+func TestAccessListHold_RevocationReachesHiveAfterTheBound(t *testing.T) {
+	resetAccessListHold(t)
+	advance := holdClock(t)
 	cleanup := helperSetupTempDirs(t)
 	defer cleanup()
 
@@ -145,29 +209,77 @@ func TestAccessListHold_RevocationReachesHiveByScanN(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for scan := 1; scan < defaultAccessHoldMaxScans; scan++ {
-		if got := authorizedUsersForHiveID(id); got != nil {
-			t.Fatalf("scan %d: list must be held (nil), got %v", scan, got)
-		}
+	if got := authorizedUsersForHiveID(id); got != nil {
+		t.Fatalf("inside the bound: list must be held (nil), got %v", got)
 	}
-	got := sortedList(authorizedUsersForHiveID(id))
-	want := []string{"alice:owner", "carol:read"}
-	sort.Strings(want)
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("scan N: revocation must reach the hive, list = %v, want %v (no bob)", got, want)
+	advance(defaultAccessHoldFor)
+	if got := authorizedUsersForHiveID(id); !sameList(got, []string{"alice:owner", "carol:read"}) {
+		t.Fatalf("after the bound: revocation must reach the hive, list = %v, want alice and carol (no bob)", sortedList(got))
 	}
 	if alert := hubAccessListHold.alertView(); alert == nil || !strings.Contains(alert.Reason, "zed.json") {
-		t.Fatalf("scan N: alert must name the unrelated unreadable file, got %+v", alert)
+		t.Fatalf("alert must name the unrelated unreadable file, got %+v", alert)
+	}
+}
+
+// TestAccessListHold_UnreadableDirectoryNeverEndsTheHold: when the user-store
+// directory itself cannot be read, no record was read, and the "readable"
+// list would be the owner alone — every other member revoked on every spoke.
+// The hold never ends for that; past the bound the admin alert goes up and
+// says the lists are still held, and it clears once the directory reads.
+func TestAccessListHold_UnreadableDirectoryNeverEndsTheHold(t *testing.T) {
+	resetAccessListHold(t)
+	t.Setenv(accessHoldForEnv, "0s") // even a zero bound must not end it
+	advance := holdClock(t)
+	cleanup := helperSetupTempDirs(t)
+	defer cleanup()
+
+	const id = "hosted-dir"
+	if err := saveSaaSHive(&SaaSHive{ID: id, Owner: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	grantUser(t, "bob", id, "read-write")
+
+	// Point the store at a regular file: MkdirAll and ReadDir both fail, the
+	// same failure for root as for anyone.
+	realDir := saasUsersDir
+	notADir := filepath.Join(t.TempDir(), "users-is-a-file")
+	if err := os.WriteFile(notADir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saasUsersDir = notADir
+	defer func() { saasUsersDir = realDir }()
+
+	for _, step := range []time.Duration{0, defaultAccessHoldFor, 3 * time.Hour} {
+		advance(step)
+		if got := authorizedUsersForHiveID(id); got != nil {
+			t.Fatalf("an unreadable user-store directory must hold the list, got %v", got)
+		}
+	}
+	alert := hubAccessListHold.alertView()
+	if alert == nil {
+		t.Fatal("past the bound the alert must be up while the directory is unreadable")
+	}
+	if alert.Delivering || !strings.Contains(alert.Reason, "directory") || !strings.Contains(alert.Reason, "held until it reads again") {
+		t.Errorf("alert must say the lists are still held, got delivering=%v %q", alert.Delivering, alert.Reason)
+	}
+
+	saasUsersDir = realDir
+	if got := authorizedUsersForHiveID(id); !sameList(got, []string{"alice:owner", "bob:read-write"}) {
+		t.Fatalf("once the directory reads, the whole list goes out, got %v", sortedList(got))
+	}
+	if alert := hubAccessListHold.alertView(); alert != nil {
+		t.Fatalf("a complete scan must clear the alert, still live: %q", alert.Reason)
 	}
 }
 
 // TestHeartbeatDeliversReadableListAfterHoldExpires walks the same bounded
 // hold through the heartbeat handler, the path that actually delivers
-// authorized_users to spokes: N-1 beats carry no list, beat N carries the
-// readable list, and the first complete beat after a repair carries the whole
-// list again.
+// authorized_users to spokes: beats inside the bound carry no list, a beat
+// after it carries the readable list, and the first complete beat after a
+// repair carries the whole list again.
 func TestHeartbeatDeliversReadableListAfterHoldExpires(t *testing.T) {
 	resetAccessListHold(t)
+	advance := holdClock(t)
 	cleanup := helperSetupTempDirs(t)
 	defer cleanup()
 	s := newHeartbeatHub()
@@ -184,23 +296,22 @@ func TestHeartbeatDeliversReadableListAfterHoldExpires(t *testing.T) {
 		return decodeHeartbeatResponse(t, s, `{"hive_id":"`+id+`","org":"acme"}`)
 	}
 
-	for scan := 1; scan < defaultAccessHoldMaxScans; scan++ {
+	for i := 0; i < 10; i++ {
 		if resp := beat(); resp.AuthorizedUsers != nil {
-			t.Fatalf("beat %d: authorized_users must be withheld, got %v", scan, resp.AuthorizedUsers)
+			t.Fatalf("beat %d inside the bound: authorized_users must be withheld, got %v", i, resp.AuthorizedUsers)
 		}
+		advance(time.Minute)
 	}
+	advance(defaultAccessHoldFor)
 	resp := beat()
 	if resp.AuthorizedUsers == nil {
-		t.Fatal("beat N: the readable list must be delivered")
+		t.Fatal("after the bound: the readable list must be delivered")
 	}
-	got := sortedList(resp.AuthorizedUsers)
-	want := []string{"alice:owner", "bob:read-write"}
-	sort.Strings(want)
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("beat N: authorized_users = %v, want %v", got, want)
+	if !sameList(resp.AuthorizedUsers, []string{"alice:owner", "bob:read-write"}) {
+		t.Fatalf("after the bound: authorized_users = %v, want alice and bob", sortedList(resp.AuthorizedUsers))
 	}
 	if alert := hubAccessListHold.alertView(); alert == nil || !strings.Contains(alert.Reason, "carol.json") {
-		t.Fatalf("beat N: alert must name carol.json, got %+v", alert)
+		t.Fatalf("after the bound: alert must name carol.json, got %+v", alert)
 	}
 
 	// Repair: the next beat is whole again and the alert is gone.
@@ -209,26 +320,25 @@ func TestHeartbeatDeliversReadableListAfterHoldExpires(t *testing.T) {
 	}
 	grantUser(t, "carol", id, "read")
 	resp = beat()
-	got = sortedList(resp.AuthorizedUsers)
-	want = []string{"alice:owner", "bob:read-write", "carol:read"}
-	sort.Strings(want)
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("after repair: authorized_users = %v, want %v", got, want)
+	if !sameList(resp.AuthorizedUsers, []string{"alice:owner", "bob:read-write", "carol:read"}) {
+		t.Fatalf("after repair: authorized_users = %v, want the whole list", sortedList(resp.AuthorizedUsers))
 	}
 	if alert := hubAccessListHold.alertView(); alert != nil {
 		t.Fatalf("after repair: alert must clear on a complete scan, still live: %q", alert.Reason)
 	}
 }
 
-// TestAccessListHold_LimitConfigurable: HIVE_HUB_ACCESS_HOLD_SCANS=1 makes a
-// single incomplete scan deliver the readable list at once.
-func TestAccessListHold_LimitConfigurable(t *testing.T) {
+// TestAccessListHold_BoundConfigurable: HIVE_HUB_ACCESS_HOLD_FOR=0s makes a
+// single incomplete scan deliver the readable list at once; an invalid value
+// keeps the default.
+func TestAccessListHold_BoundConfigurable(t *testing.T) {
 	resetAccessListHold(t)
-	t.Setenv(accessHoldMaxScansEnv, "1")
+	t.Setenv(accessHoldForEnv, "0s")
+	holdClock(t)
 	cleanup := helperSetupTempDirs(t)
 	defer cleanup()
 
-	const id = "hosted-hold-one"
+	const id = "hosted-hold-zero"
 	if err := saveSaaSHive(&SaaSHive{ID: id, Owner: "alice"}); err != nil {
 		t.Fatal(err)
 	}
@@ -238,13 +348,34 @@ func TestAccessListHold_LimitConfigurable(t *testing.T) {
 	grantUser(t, "carol", id, "read")
 	makeRecordUnreadable(t, "carol")
 
-	got := sortedList(authorizedUsersForHiveID(id))
-	want := []string{"alice:owner", "bob:read-write"}
-	sort.Strings(want)
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("limit 1: first incomplete scan must deliver the readable list, got %v want %v", got, want)
+	if got := authorizedUsersForHiveID(id); !sameList(got, []string{"alice:owner", "bob:read-write"}) {
+		t.Fatalf("bound 0: first incomplete scan must deliver the readable list, got %v", sortedList(got))
 	}
 	if alert := hubAccessListHold.alertView(); alert == nil {
-		t.Fatal("limit 1: the alert must be live on the first incomplete scan")
+		t.Fatal("bound 0: the alert must be live on the first incomplete scan")
+	}
+
+	for _, v := range []string{"soon", "-5m"} {
+		t.Setenv(accessHoldForEnv, v)
+		if got := accessHoldFor(); got != defaultAccessHoldFor {
+			t.Errorf("%s=%q: bound = %v, want the default %v", accessHoldForEnv, v, got, defaultAccessHoldFor)
+		}
+	}
+	t.Setenv(accessHoldForEnv, "72h")
+	if got := accessHoldFor(); got != maxAccessHoldFor {
+		t.Errorf("%s=72h: bound = %v, want the cap %v", accessHoldForEnv, got, maxAccessHoldFor)
+	}
+}
+
+func TestAccessHoldDurationText(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		45 * time.Second:              "45s",
+		30 * time.Minute:              "30m",
+		3*time.Hour + 5*time.Minute:   "3h05m",
+		26*time.Hour + 40*time.Minute: "26h40m",
+	} {
+		if got := accessHoldDurationText(d); got != want {
+			t.Errorf("accessHoldDurationText(%v) = %q, want %q", d, got, want)
+		}
 	}
 }

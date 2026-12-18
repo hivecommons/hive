@@ -44,12 +44,14 @@ func authorizedUsersForHiveID(hiveID string) []string {
 // to adopt an owner's PR (hivecommons/hive#25018). Sending nothing leaves
 // every spoke with the list it already has while the hub retries. The hold is
 // bounded (hivecommons/hive#25035) because an unbounded one froze real
-// revocations behind any single unreadable record: after
-// HIVE_HUB_ACCESS_HOLD_SCANS consecutive incomplete scans (default 3) the
-// list built from the readable records IS delivered, an admin alert names the
-// unreadable files (see access_list_hold.go), and the spoke's 30-minute owner
-// grace covers the shorter list on its side. The alert and the hold clear on
-// the next complete scan.
+// revocations behind any single unreadable record: once the hold has lasted
+// HIVE_HUB_ACCESS_HOLD_FOR (default 30m; time, not scans, because every hive's
+// heartbeat scans) the list built from the readable records IS delivered, an
+// admin alert names the unreadable files (see access_list_hold.go), and the
+// spoke's 30-minute owner grace covers the shorter list on its side. An
+// unreadable user-store DIRECTORY never ends the hold: no record was read, so
+// that list would revoke every member. The alert and the hold clear on the
+// next complete scan.
 func authorizedUsersAndNamesForHiveID(hiveID string) ([]string, map[string]string) {
 	h := loadSaaSHive(hiveID)
 	if h == nil {
@@ -57,7 +59,7 @@ func authorizedUsersAndNamesForHiveID(hiveID string) ([]string, map[string]strin
 	}
 	scan := scanSaaSUserStore()
 	if !scan.Complete {
-		if !hubAccessListHold.noteIncomplete(scan, time.Now()) {
+		if !hubAccessListHold.noteIncomplete(scan, accessHoldNow()) {
 			return nil, nil
 		}
 		// Hold expired: fall through and deliver the readable records' list.
