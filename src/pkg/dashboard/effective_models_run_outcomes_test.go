@@ -167,6 +167,7 @@ func TestFixTaskWithNoPushWritesReworkRecord(t *testing.T) {
 		Type: "task_complete", TaskID: fix.TaskID, TaskGen: fix.TaskGen,
 		CompletionSignal: completionSignalVerdict,
 	})
+	hub.fixPushChecks.Wait()
 
 	if _, err := os.Stat(hub.taskRunLogFile); !os.IsNotExist(err) {
 		t.Fatalf("primary task-run log written for a fix-pr task (err %v)", err)

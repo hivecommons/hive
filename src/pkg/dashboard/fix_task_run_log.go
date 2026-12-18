@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -145,8 +146,34 @@ type fixRunResult struct {
 // recordFixTaskRun appends one rework record for fix-pr task taskID, run by
 // c over prs. Best-effort, like appendTaskRun.
 func (h *ContributeWSHub) recordFixTaskRun(c *ContributorConnection, taskID string, prs []WSFixPR, dispatchedAt time.Time, res fixRunResult) {
-	if h == nil || c == nil || c.profile == nil {
+	if rec, ok := h.fixTaskRunRecord(c, taskID, prs, dispatchedAt, res); ok {
+		h.appendFixTaskRun(rec)
+	}
+}
+
+// recordFixTaskRunAfterPushCheck is recordFixTaskRun with the push state
+// taken from GitHub (fixPushFromGitHub, #25017). The record is snapshotted
+// now, while the connection still describes the run; the GitHub reads and
+// the append run on their own goroutine so a slow GitHub never stalls the
+// contributor's frame handling. settle maps GitHub's answer to the push
+// state to record. Tests wait on fixPushChecks.
+func (h *ContributeWSHub) recordFixTaskRunAfterPushCheck(c *ContributorConnection, login, taskID string, prs []WSFixPR, dispatchedAt time.Time, res fixRunResult, settle func(push string, checked bool) (string, bool)) {
+	rec, ok := h.fixTaskRunRecord(c, taskID, prs, dispatchedAt, res)
+	if !ok {
 		return
+	}
+	h.fixPushChecks.Add(1)
+	go func() {
+		defer h.fixPushChecks.Done()
+		rec.FixPush, rec.FixPushChecked = settle(h.fixPushFromGitHub(context.Background(), login, prs, dispatchedAt))
+		h.appendFixTaskRun(rec)
+	}()
+}
+
+// fixTaskRunRecord builds the rework record recordFixTaskRun appends.
+func (h *ContributeWSHub) fixTaskRunRecord(c *ContributorConnection, taskID string, prs []WSFixPR, dispatchedAt time.Time, res fixRunResult) (TaskRunRecord, bool) {
+	if h == nil || c == nil || c.profile == nil {
+		return TaskRunRecord{}, false
 	}
 	harnessVersion := contributorHarnessVersion(c)
 	c.mu.Lock()
@@ -197,7 +224,7 @@ func (h *ContributeWSHub) recordFixTaskRun(c *ContributorConnection, taskID stri
 	if d, ok := runDurationSeconds(dispatchedAt, time.Now()); ok {
 		rec.DurationS = d
 	}
-	h.appendFixTaskRun(rec)
+	return rec, true
 }
 
 func fixPRRef(repo string, number int) string {

@@ -346,6 +346,7 @@ func TestFixTaskCompletedRecordsGitHubPushState(t *testing.T) {
 	(&wsSession{h: hub, contributor: c}).handleTaskComplete(WSMessage{
 		Type: "task_complete", TaskID: fix.TaskID, TaskGen: fix.TaskGen,
 	})
+	hub.fixPushChecks.Wait()
 
 	runs, _, err := readEffectiveModelRunsWithRework(hub.taskRunLogFile, 0)
 	if err != nil {
@@ -361,6 +362,43 @@ func TestFixTaskCompletedRecordsGitHubPushState(t *testing.T) {
 	st := onlyRunStats(t, runs)
 	if st.ReworkRuns != 1 || st.ReworkPushedRuns != 1 || st.ReworkNoPushRuns != 0 {
 		t.Fatalf("stats = rework %d, pushed %d, no push %d; want 1/1/0", st.ReworkRuns, st.ReworkPushedRuns, st.ReworkNoPushRuns)
+	}
+}
+
+// The GitHub push check never runs on the session read loop: the terminal
+// frame is handled while the check is still blocked, and the record lands
+// once the check answers.
+func TestFixTaskCompletedDoesNotWaitOnGitHub(t *testing.T) {
+	hub, c, fix, _, _ := spawnedFixForDecline(t)
+	hub.taskRunLogFile = filepath.Join(t.TempDir(), taskRunLogFileName)
+	release := make(chan struct{})
+	hub.fixPushCheckHook = func(string, []WSFixPR, time.Time) (string, bool) {
+		<-release
+		return fixPushPushed, true
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		(&wsSession{h: hub, contributor: c}).handleTaskComplete(WSMessage{
+			Type: "task_complete", TaskID: fix.TaskID, TaskGen: fix.TaskGen,
+		})
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("handleTaskComplete blocked on the GitHub push check")
+	}
+	close(release)
+	hub.fixPushChecks.Wait()
+
+	runs, _, err := readEffectiveModelRunsWithRework(hub.taskRunLogFile, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 || runs[0].FixPush != fixPushPushed || !runs[0].FixPushChecked {
+		t.Fatalf("rework records = %+v, want one pushed and checked", runs)
 	}
 }
 
@@ -382,6 +420,7 @@ func TestFixTaskCompletedGitHubBeatsRelayReport(t *testing.T) {
 		Type: "task_complete", TaskID: fix.TaskID, TaskGen: fix.TaskGen,
 		PRURL: "https://github.com/org/r/pull/7",
 	})
+	hub.fixPushChecks.Wait()
 
 	runs, _, err := readEffectiveModelRunsWithRework(hub.taskRunLogFile, 0)
 	if err != nil {
@@ -413,6 +452,7 @@ func TestFixTaskCompletedKeepsRelayReportWhenGitHubSilent(t *testing.T) {
 		Type: "task_complete", TaskID: fix.TaskID, TaskGen: fix.TaskGen,
 		CompletionSignal: completionSignalVerdict,
 	})
+	hub.fixPushChecks.Wait()
 
 	runs, _, err := readEffectiveModelRunsWithRework(hub.taskRunLogFile, 0)
 	if err != nil {
@@ -450,6 +490,7 @@ func TestFixTaskFailedRecordsGitHubPushState(t *testing.T) {
 		if !hub.failFixTask(c, msg) {
 			t.Fatal("failFixTask did not settle the fix")
 		}
+		hub.fixPushChecks.Wait()
 		runs, _, err := readEffectiveModelRunsWithRework(hub.taskRunLogFile, 0)
 		if err != nil {
 			t.Fatal(err)
