@@ -56,7 +56,7 @@
          creating a scroller, so the bar sticks to the viewport instead. */
       #activity-monitor-section .dash-card-body { overflow: clip; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
-      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel, .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
+      .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
@@ -104,6 +104,16 @@
       #activity-monitor-section .ham-compact .ham-chip { padding-left: var(--sp-2); padding-right: var(--sp-2); }
       #activity-monitor-section .ham-compact .ham-merged-count { flex: 0 0 auto; margin-left: auto; gap: var(--sp-1); padding-left: var(--sp-1); padding-right: var(--sp-1); }
       #activity-monitor-section .ham-compact .ham-merged-ico { display: none; }
+      /* Two rows, not three: the facet chips fill row one (All, PRs, Issues,
+         needs attention, ⋯ Filters) and the short "Your turn" chip shares
+         row two with the Merged odometer and its counts line. Without the
+         order, Filters followed the facet chips onto row two and pushed the
+         odometer onto a third 44px row. */
+      #activity-monitor-compact-waiting { order: 1; }
+      #activity-monitor-section .ham-compact .ham-merged-count { order: 2; padding-left: 0; padding-right: 0; }
+      /* The odometer's second line and the short facet share row two; a
+         hair of tracking keeps the counts inside the last ~4px of slack. */
+      #activity-monitor-section .ham-compact .ham-merged-line { letter-spacing: -0.02em; }
     }
     @media (max-width: 768px) {
       .agent-activity-table { width: max-content; min-width: 100%; }
@@ -901,7 +911,7 @@
       #activity-monitor-section .dash-card-body { overflow: clip; }
       #activity-monitor-panel .ham-cols { display: none; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
-      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel, .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
+      .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
