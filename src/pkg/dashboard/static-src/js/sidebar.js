@@ -786,7 +786,10 @@
       const toggle = document.getElementById('oc-doctor-tree-toggle');
       if (toggle) toggle.classList.toggle('oc-doctor-idle', doctors.length === 0);
       if (!doctors.length) {
-        tree.innerHTML = '<div class="oc-nav-item oc-doctor-empty">none connected</div>';
+        // Empty is empty: the header and its (0) count say so. No placeholder
+        // row, so a live update that empties the list cannot flash a sentence
+        // back in either.
+        tree.innerHTML = '';
         return;
       }
       tree.innerHTML = doctors.map(function(d) {

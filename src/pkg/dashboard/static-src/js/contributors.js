@@ -513,13 +513,31 @@
             ' data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s"' +
             ' aria-label="Remove grant for ' + esc(login) + ' to run ' + roleEsc + '">✕</button></span>';
         }).join('');
+      // Collapsed on every first render (the open set is session-only, never
+      // persisted), and kept open across the re-render a grant or revoke
+      // triggers, so an edit does not eject the operator from the section.
+      const bodyID = contributorClankerRolesBodyID(login);
+      const open = _clankerRolesOpen.has(String(login || '').toLowerCase());
+      // The summary is what a collapsed operator decides on: how many grants
+      // exist out of how many roles, and any grant that is saved but cannot be
+      // admitted yet, which must not read as "all fine".
+      const notPermitted = Array.from(granted).filter(r => !permitted.has(r)).length;
+      const summary = granted.size + ' granted of ' + available.length +
+        (notPermitted ? ' · ' + notPermitted + ' not permitted yet' : '');
       return '<div class="contrib-clanker" data-contrib-clanker-login="' + esc(login) + '">' +
-        '<div class="contrib-clanker-title">ClankeR agent roles</div>' +
+        '<button type="button" class="contrib-clanker-toggle" data-ux-tier="advanced"' +
+        ' data-action="toggleContributorClankerRoles" data-arg0="' + esc(login) + '"' +
+        ' aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="' + esc(bodyID) + '">' +
+        '<span class="contrib-clanker-caret" aria-hidden="true">' + (open ? '▾' : '▸') + '</span>' +
+        '<span class="contrib-clanker-title">ClankeR agent roles</span>' +
+        '<span class="contrib-clanker-summary">' + esc(summary) + '</span>' +
+        '</button>' +
+        '<div class="contrib-clanker-body" id="' + esc(bodyID) + '"' + (open ? '' : ' hidden') + '>' +
         (chips
           ? '<div class="clanker-grants">' + chips + '</div>'
           : '<div class="clanker-help">No role granted. Ticking one lets this identity run that hive agent inside its ClankeR.</div>') +
         '<div class="clanker-settings">' + rows + '</div>' +
-        '</div>';
+        '</div></div>';
     }
 
     // contributorClankerWrite PUTs the whole grant list through the settings
@@ -565,6 +583,33 @@
 
     function removeContributorClankerGrant(login, role) {
       contributorClankerWrite(login, role, false);
+    }
+
+    // Which identities' role list the operator has opened in THIS page. It is
+    // deliberately not persisted: a reload starts collapsed. It exists so the
+    // re-render after a grant or revoke can keep the section open.
+    const _clankerRolesOpen = new Set();
+
+    function contributorClankerRolesBodyID(login) {
+      return 'contrib-clanker-roles-' + String(login || '').toLowerCase();
+    }
+
+    // toggleContributorClankerRoles flips the disclosure. The button carries
+    // aria-expanded and the body carries hidden, so a screen reader and the
+    // keyboard get the same answer as the eye; Enter and Space work because it
+    // is a real <button>.
+    function toggleContributorClankerRoles(login) {
+      login = String(login || '').trim().toLowerCase();
+      if (!login) return;
+      const body = document.getElementById(contributorClankerRolesBodyID(login));
+      const btn = document.querySelector('[data-action="toggleContributorClankerRoles"][data-arg0="' + login + '"]');
+      const open = !(btn && btn.getAttribute('aria-expanded') === 'true');
+      if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      const caret = btn && btn.querySelector ? btn.querySelector('.contrib-clanker-caret') : null;
+      if (caret) caret.textContent = open ? '▾' : '▸';
+      if (body) body.hidden = !open;
+      if (open) _clankerRolesOpen.add(login);
+      else _clankerRolesOpen.delete(login);
     }
 
     // contributorClankerInputID names one role's checkbox. The id is derived

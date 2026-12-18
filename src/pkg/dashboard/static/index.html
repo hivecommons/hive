@@ -5125,6 +5125,11 @@
 
     .contrib-clanker { margin-top: var(--sp-5); padding-top: var(--sp-4); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: var(--sp-2); }
     .contrib-clanker-title { font-size: var(--fs-2xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .contrib-clanker-toggle { display: flex; align-items: center; gap: var(--sp-1); width: 100%; padding: 0; background: transparent; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+    .contrib-clanker-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .contrib-clanker-caret { color: var(--muted); font-size: var(--fs-2xs); }
+    .contrib-clanker-summary { margin-left: auto; color: var(--muted); font-size: var(--fs-2xs); font-weight: 400; text-transform: none; letter-spacing: 0; }
+    .contrib-clanker-body { display: flex; flex-direction: column; gap: var(--sp-2); }
     .contrib-clanker .clanker-role-option { flex-wrap: wrap; }
     .contrib-clanker .clanker-role-note { flex-basis: 100%; }
     .contrib-clanker .clanker-grant-remove { background: none; border: 0; padding: 0; color: inherit; font: inherit; }
@@ -11244,8 +11249,9 @@ html[data-ff="phone"] .hive-row-menu {
       </div>
       <div class="oc-tree-children" id="oc-doctor-tree-body">
         <div id="oc-doctor-tree">
-          <!-- Doctor rows rendered dynamically by ocUpdateSidebarDoctors(). -->
-          <div class="oc-nav-item oc-doctor-empty">none connected</div>
+          <!-- Doctor rows rendered dynamically by ocUpdateSidebarDoctors(). An
+               empty section keeps its header and (0) count and renders NO
+               placeholder line: the count already says it is empty. -->
         </div>
       </div>
     </div>
@@ -20200,7 +20206,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const toggle = document.getElementById('oc-doctor-tree-toggle');
       if (toggle) toggle.classList.toggle('oc-doctor-idle', doctors.length === 0);
       if (!doctors.length) {
-        tree.innerHTML = '<div class="oc-nav-item oc-doctor-empty">none connected</div>';
+        // Empty is empty: the header and its (0) count say so. No placeholder
+        // row, so a live update that empties the list cannot flash a sentence
+        // back in either.
+        tree.innerHTML = '';
         return;
       }
       tree.innerHTML = doctors.map(function(d) {
@@ -72365,13 +72374,31 @@ function burnAreaChart() {
             ' data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s"' +
             ' aria-label="Remove grant for ' + esc(login) + ' to run ' + roleEsc + '">✕</button></span>';
         }).join('');
+      // Collapsed on every first render (the open set is session-only, never
+      // persisted), and kept open across the re-render a grant or revoke
+      // triggers, so an edit does not eject the operator from the section.
+      const bodyID = contributorClankerRolesBodyID(login);
+      const open = _clankerRolesOpen.has(String(login || '').toLowerCase());
+      // The summary is what a collapsed operator decides on: how many grants
+      // exist out of how many roles, and any grant that is saved but cannot be
+      // admitted yet, which must not read as "all fine".
+      const notPermitted = Array.from(granted).filter(r => !permitted.has(r)).length;
+      const summary = granted.size + ' granted of ' + available.length +
+        (notPermitted ? ' · ' + notPermitted + ' not permitted yet' : '');
       return '<div class="contrib-clanker" data-contrib-clanker-login="' + esc(login) + '">' +
-        '<div class="contrib-clanker-title">ClankeR agent roles</div>' +
+        '<button type="button" class="contrib-clanker-toggle" data-ux-tier="advanced"' +
+        ' data-action="toggleContributorClankerRoles" data-arg0="' + esc(login) + '"' +
+        ' aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="' + esc(bodyID) + '">' +
+        '<span class="contrib-clanker-caret" aria-hidden="true">' + (open ? '▾' : '▸') + '</span>' +
+        '<span class="contrib-clanker-title">ClankeR agent roles</span>' +
+        '<span class="contrib-clanker-summary">' + esc(summary) + '</span>' +
+        '</button>' +
+        '<div class="contrib-clanker-body" id="' + esc(bodyID) + '"' + (open ? '' : ' hidden') + '>' +
         (chips
           ? '<div class="clanker-grants">' + chips + '</div>'
           : '<div class="clanker-help">No role granted. Ticking one lets this identity run that hive agent inside its ClankeR.</div>') +
         '<div class="clanker-settings">' + rows + '</div>' +
-        '</div>';
+        '</div></div>';
     }
 
     // contributorClankerWrite PUTs the whole grant list through the settings
@@ -72417,6 +72444,33 @@ function burnAreaChart() {
 
     function removeContributorClankerGrant(login, role) {
       contributorClankerWrite(login, role, false);
+    }
+
+    // Which identities' role list the operator has opened in THIS page. It is
+    // deliberately not persisted: a reload starts collapsed. It exists so the
+    // re-render after a grant or revoke can keep the section open.
+    const _clankerRolesOpen = new Set();
+
+    function contributorClankerRolesBodyID(login) {
+      return 'contrib-clanker-roles-' + String(login || '').toLowerCase();
+    }
+
+    // toggleContributorClankerRoles flips the disclosure. The button carries
+    // aria-expanded and the body carries hidden, so a screen reader and the
+    // keyboard get the same answer as the eye; Enter and Space work because it
+    // is a real <button>.
+    function toggleContributorClankerRoles(login) {
+      login = String(login || '').trim().toLowerCase();
+      if (!login) return;
+      const body = document.getElementById(contributorClankerRolesBodyID(login));
+      const btn = document.querySelector('[data-action="toggleContributorClankerRoles"][data-arg0="' + login + '"]');
+      const open = !(btn && btn.getAttribute('aria-expanded') === 'true');
+      if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      const caret = btn && btn.querySelector ? btn.querySelector('.contrib-clanker-caret') : null;
+      if (caret) caret.textContent = open ? '▾' : '▸';
+      if (body) body.hidden = !open;
+      if (open) _clankerRolesOpen.add(login);
+      else _clankerRolesOpen.delete(login);
     }
 
     // contributorClankerInputID names one role's checkbox. The id is derived
