@@ -112,14 +112,78 @@ func (s *Server) handleContributorsList(w http.ResponseWriter, r *http.Request) 
 		profiles[i].QuotaHolds = quotaHolds[profiles[i].ContributorID]
 		profiles[i].CredentialProblem = credentialProblems[profiles[i].ContributorID]
 	}
-	jsonResponse(w, map[string]any{
+	resp := map[string]any{
 		"contributors":    profiles,
 		"contributorPool": s.contributorPoolStatus(profiles, window),
 		"relay_instances": relayInstances,
 		// Per-clanker MTTR / rework with each clanker's recent PRs, keyed
 		// by lowercased username (hivecommons/hive#20604).
 		"clanker_stats": s.clankerStatsEntries(profiles, now),
-	})
+	}
+	// Owner-only: the data a contributor card needs to grant a Clanker role
+	// there. Omitted entirely for any other viewer, so the card has nothing to
+	// render and the write path (PUT /api/config/governor/hub, owner-only)
+	// stays the server-side boundary.
+	if s.requestIsOwner(r) {
+		resp["clanker_agent"] = s.clankerAgentCardData(profiles)
+	}
+	jsonResponse(w, resp)
+}
+
+// requestIsOwner reports whether authenticate established a verified owner
+// session. It is the read-side twin of requireOwnerRole and never mutates.
+func (s *Server) requestIsOwner(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	return isOwnerRole(r.Header.Get("X-Hive-Role")) && r.Header.Get(ownerRoleVerifiedHeader) == "true"
+}
+
+// clankerAgentCardData is the contributor card's Clanker grant payload:
+//   - roles_available: every role a Clanker may be offered at all (configured,
+//     enabled, supervisor excluded), so a card can name a role that is not
+//     permitted and point at the settings panel;
+//   - roles_permitted: hub.clanker_agent_roles, the roles grantable today;
+//   - role_floors: the trust tier each permitted role needs, so a card can say
+//     honestly that a below-floor tick will still be refused at admission;
+//   - grants: login -> roles, built once as a map so a contributor with many
+//     grants costs a lookup, not a scan of the whole grant list per card.
+func (s *Server) clankerAgentCardData(profiles []ContributorProfile) map[string]any {
+	var cfg *config.Config
+	if s != nil && s.deps != nil {
+		cfg = s.deps.Config
+	}
+	if cfg == nil {
+		return map[string]any{
+			"roles_available": []string{},
+			"roles_permitted": []string{},
+			"role_floors":     map[string]string{},
+			"grants":          map[string][]string{},
+		}
+	}
+	grants := make(map[string][]string, len(profiles))
+	for _, grant := range cfg.Hub.ClankerAgentGrants {
+		login := strings.ToLower(strings.TrimSpace(grant.Login))
+		role := strings.ToLower(strings.TrimSpace(grant.Role))
+		if login == "" || role == "" {
+			continue
+		}
+		grants[login] = append(grants[login], role)
+	}
+	for login := range grants {
+		sort.Strings(grants[login])
+	}
+	permitted := normalizeClankerAgentRoles(cfg.Hub.ClankerAgentRoles)
+	floors := make(map[string]string, len(permitted))
+	for _, role := range permitted {
+		floors[role] = config.ClankerAgentRoleFloor(role)
+	}
+	return map[string]any{
+		"roles_available": clankerAgentRoleChoices(cfg),
+		"roles_permitted": permitted,
+		"role_floors":     floors,
+		"grants":          grants,
+	}
 }
 
 // clankerStatsEntries is the contributors API's clanker_stats block: every
