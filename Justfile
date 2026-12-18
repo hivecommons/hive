@@ -1789,6 +1789,7 @@ contribute-hive backend="" mode="docker": check-version
           exit 1
         fi
         export ANTHROPIC_BASE_URL="$HIVE_LITELLM_ENDPOINT"
+        contributor_agent_warn_litellm_key
         LITELLM_ENV="ANTHROPIC_BASE_URL=$(printf %q "$ANTHROPIC_BASE_URL")"
         if [[ -n "${ANTHROPIC_API_KEY:-}" ]]; then
           LITELLM_ENV="${LITELLM_ENV} ANTHROPIC_API_KEY=$(printf %q "$ANTHROPIC_API_KEY")"

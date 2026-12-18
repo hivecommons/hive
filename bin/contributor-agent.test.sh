@@ -1683,9 +1683,35 @@ fi
   tmux_version=3.2a
   contributor_agent_require_tmux
   contributor_agent_tmux_new_session -d -s test
-  launch=$(contributor_agent_pane_command "$seed_home" '[[ . -ef "$1" && ! -v HIVE_REGISTRATION_TOKEN && ! -v HIVE_LITELLM_API_KEY && $ANTHROPIC_API_KEY == "inference-test-key" ]]')
+  # The CLI is exec'd through env, so the check is a real command. The
+  # VAR=value prefix also proves env carries local mode's leading assignments.
+  pane_check='[[ . -ef "$HIVE_TEST_EXPECT_CWD" && ! -v HIVE_REGISTRATION_TOKEN && ! -v HIVE_LITELLM_API_KEY && $ANTHROPIC_API_KEY == "inference-test-key" ]]'
+  launch=$(contributor_agent_pane_command "$seed_home" "HIVE_TEST_EXPECT_CWD=$(printf %q "$seed_home") bash -c $(printf %q "$pane_check")")
+  if [[ "$launch" != *'&& exec env HIVE_TEST_EXPECT_CWD='* ]]; then
+    echo "#25110: the pane launch must exec the CLI through env; got: $launch" >&2
+    exit 1
+  fi
   bash -c "$launch"
   [[ "$HIVE_REGISTRATION_TOKEN" == registration-test-token && "$HIVE_LITELLM_API_KEY" == model-info-test-key ]]
+)
+
+# hivecommons/hive#25110: an operator who set only the relay's LiteLLM key is
+# warned that Claude no longer receives it for inference.
+(
+  source "$(dirname "$agent_src")/lib/contributor-agent-env.sh"
+  export HIVE_LITELLM_API_KEY=model-info-test-key
+  unset ANTHROPIC_API_KEY
+  warning=$(contributor_agent_warn_litellm_key 2>&1)
+  if [[ "$warning" != *"ANTHROPIC_API_KEY is not set"* ]]; then
+    echo "#25110: expected a warning when only HIVE_LITELLM_API_KEY is set; got: ${warning:-nothing}" >&2
+    exit 1
+  fi
+  export ANTHROPIC_API_KEY=inference-test-key
+  warning=$(contributor_agent_warn_litellm_key 2>&1)
+  if [[ -n "$warning" ]]; then
+    echo "#25110: no warning expected when ANTHROPIC_API_KEY is set; got: $warning" >&2
+    exit 1
+  fi
 )
 
 # 6. Retired hosted-hive domain: a contributor.env written before the

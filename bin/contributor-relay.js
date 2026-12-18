@@ -10609,7 +10609,9 @@ function evalUsage() {
 // evalDiffOf collects the run's diff (working tree vs the pinned base).
 function evalDiffOf(dir) {
   try {
-    return execFileSync('git', ['-C', dir, 'diff'], { encoding: 'utf8', maxBuffer: EVAL_DIFF_MAX_BYTES + 65536 }) || '';
+    // #25110: the agent controls this checkout's git config (diff.external,
+    // textconv, filters), so git and anything it starts get the agent's env.
+    return execFileSync('git', ['-C', dir, 'diff'], { encoding: 'utf8', maxBuffer: EVAL_DIFF_MAX_BYTES + 65536, env: agentChildEnv() }) || '';
   } catch (e) {
     return String(e.stdout || '');
   }
@@ -13988,7 +13990,13 @@ function checkTmuxPaneState() {
 // does not export the variable keeps its previous behaviour.
 function launchCommandWithCwd(launchCmd) {
   const clean = RELAY_ONLY_ENV.map(name => `-u ${name}`).join(' ');
-  const cmd = `cd -- "$1" && ${withAuditShimPath(launchCmd)}`;
+  // `exec env` makes the CLI replace bash, so pane_current_command names the
+  // CLI on every bash version (bash before 5.1 forks the last command of a
+  // `&&` list). env accepts the leading VAR=value words a launch line may
+  // carry, which `exec` alone does not. A compound launch cannot be exec'd.
+  const launch = withAuditShimPath(launchCmd);
+  const run = /[;&|()`<>\n]/.test(launchCmd) ? launch : `exec env ${launch}`;
+  const cmd = `cd -- "$1" && ${run}`;
   const cwd = AGENT_CWD || process.cwd();
   return `env ${clean} bash -c ${shellQuote(cmd)} bash ${shellQuote(cwd)}`;
 }
@@ -14122,8 +14130,10 @@ function preserveTaskLeftovers(task, reason) {
   const label = `${task.repo}#${task.number}`;
   let status = '';
   try {
+    // #25110: core.fsmonitor and filters in the agent's checkout run here, so
+    // git gets the agent's environment, without the relay-only secrets.
     status = execFileSync('git', ['-C', dir, 'status', '--porcelain', '--untracked-files=all'], {
-      encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: agentChildEnv(),
     });
   } catch (e) {
     console.error(`Could not inspect the ${label} checkout at ${dir} after ${reason}: ${e.message} — a later task on ${task.repo} may start from a dirty tree`);
@@ -14134,7 +14144,7 @@ function preserveTaskLeftovers(task, reason) {
   const message = `hive leftover ${task.task_id || 'unknown-task'} (${label}, ${reason})`;
   try {
     execFileSync('git', ['-C', dir, 'stash', 'push', '--include-untracked', '-m', message], {
-      encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'], env: agentChildEnv(),
     });
     console.log(`Set aside ${paths.length} uncommitted path(s) ${label} left in ${dir} after ${reason} as git stash "${message}" — recover with 'git -C ${dir} stash list'`);
     recordLifecycleEvent(auditFactsForTask(task), 'stash_leftover', { stash: auditText(message, 512), paths: paths.length });

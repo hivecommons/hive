@@ -977,7 +977,7 @@ test('a relaunch cds somewhere resolvable before starting the CLI', () => {
   const relay = loadRelay({ backend: 'agy' });
   try {
     const launched = relay.launchCommandWithCwd('agy --dangerously-skip-permissions');
-    assert.match(launched, / bash -c 'cd -- "\$1" && agy --dangerously-skip-permissions' bash /,
+    assert.match(launched, / bash -c 'cd -- "\$1" && exec env agy --dangerously-skip-permissions' bash /,
       `relaunch must pin the cwd, got: ${launched}`);
     // With no HIVE_AGENT_CWD exported (an older entrypoint), the relay's own
     // cwd remains the fallback, so this keeps its previous behaviour.
@@ -1017,7 +1017,7 @@ test('a relaunch prefers HIVE_AGENT_CWD over the relay cwd', () => {
   const relay = loadRelay({ backend: 'agy', env: { HIVE_AGENT_CWD: '/home/agent' } });
   try {
     const launched = relay.launchCommandWithCwd('agy --dangerously-skip-permissions');
-    assert.match(launched, / bash -c 'cd -- "\$1" && agy --dangerously-skip-permissions' bash '\/home\/agent'$/,
+    assert.match(launched, / bash -c 'cd -- "\$1" && exec env agy --dangerously-skip-permissions' bash '\/home\/agent'$/,
       `relaunch must cd into HIVE_AGENT_CWD, got: ${launched}`);
     assert.ok(!launched.includes(`cd ${process.cwd()} `),
       `relaunch must not land back in the relay's own checkout: ${launched}`);
@@ -1032,6 +1032,17 @@ test('relaunchCLI sends the cwd-pinned command to tmux', () => {
     const sends = relay.__tmuxSends().slice(before);
     assert.ok(sends.some(c => /cd .+ && /.test(c)),
       `the relaunch typed into the pane must carry the cd: ${JSON.stringify(sends)}`);
+  } finally { teardown(relay); }
+});
+
+test('#25110 a relaunch execs the CLI through env so it stays the pane foreground process', () => {
+  const relay = loadRelay({ backend: 'agy', env: { HIVE_AGENT_CWD: '/home/agent' } });
+  try {
+    assert.match(relay.launchCommandWithCwd('agy --x'), / bash -c 'cd -- "\$1" && exec env agy --x' bash /);
+    // Local mode's launch line starts with VAR=value words; env runs them.
+    assert.match(relay.launchCommandWithCwd('GOCACHE=/c agy --x'), / bash -c 'cd -- "\$1" && exec env GOCACHE=\/c agy --x' bash /);
+    // A compound launch cannot be exec'd as a whole and keeps its old shape.
+    assert.match(relay.launchCommandWithCwd('a && b'), / bash -c 'cd -- "\$1" && a && b' bash /);
   } finally { teardown(relay); }
 });
 
@@ -6168,7 +6179,7 @@ test('#13456 commands level prefixes the shim PATH onto the CLI launch only, and
   const relay = quietly(() => loadRelay({ backend: 'agy', env: { HIVE_AGENT_CWD: '/home/agent', HIVE_RELAY_AUDIT_LEVEL: 'commands' } }));
   try {
     const launched = relay.launchCommandWithCwd('agy --x');
-    assert.match(launched, / bash -c 'cd -- "\$1" && PATH=/);
+    assert.match(launched, / bash -c 'cd -- "\$1" && exec env PATH=/);
     assert.ok(launched.includes(`PATH='\\''${relay.RELAY_AUDIT_SHIM_DIR}'\\'':"$PATH" agy --x`), launched);
     for (const op of ['gh', 'git']) {
       const file = path.join(relay.RELAY_AUDIT_SHIM_DIR, op);
@@ -24686,11 +24697,43 @@ test('agent environments omit relay secrets, and eval additionally removes GitHu
     for (const name of Object.keys(githubEnv)) assert.ok(!Object.hasOwn(evalEnv, name), name);
     assert.strictEqual(headlessEnv.GH_TOKEN, githubEnv.GH_TOKEN);
     assert.strictEqual(headlessEnv.ANTHROPIC_API_KEY, 'inference-test-key');
-    assert.match(launch, /bash -c 'cd -- "\$1" && claude' bash /);
+    assert.match(launch, /bash -c 'cd -- "\$1" && exec env claude' bash /);
     assert.ok(evalEnv.PATH.startsWith(shimDir + ':'), 'the gh shim is not first on PATH');
   } finally {
     process.env = previous;
     teardown(relay);
+  }
+});
+
+test('#25110 relay git calls in the agent checkout run without relay-only secrets', () => {
+  const { ws, checkout } = fakeWorkspaceWithCheckout('foo/bar');
+  const relay = loadRelay({ backend: 'claude', env: { HIVE_WORKSPACE_DIR: ws }, gitStatus: DIRTY_TREE });
+  const previous = process.env;
+  const relaySecrets = { HIVE_LITELLM_API_KEY: 'model-info-test-key', HIVE_REGISTRATION_TOKEN: 'registration-test-token',
+    AGENT_ROUTER_USAGE_KEY: 'router-test-key' };
+  process.env = { ...previous, ...relaySecrets };
+  const log = console.log; console.log = () => {};
+  try {
+    const before = relay.__execFileSyncCalls.length;
+    relay.preserveTaskLeftovers({ repo: 'foo/bar', number: 1, task_id: 't-25110-git' }, 'test exit');
+    relay.evalDiffOf(checkout);
+    const gitCalls = relay.__execFileSyncCalls.slice(before).filter(c => c.bin === 'git');
+    assert.deepStrictEqual(gitCalls.map(c => c.args[2]), ['status', 'stash', 'diff'],
+      `expected status, stash and diff; got ${JSON.stringify(gitCalls.map(c => c.args))}`);
+    for (const call of gitCalls) {
+      assert.ok(call.opts && call.opts.env, `git ${call.args[2]} must pass an explicit env`);
+      for (const name of Object.keys(relaySecrets)) {
+        assert.ok(!Object.hasOwn(call.opts.env, name), `git ${call.args[2]} leaked ${name}`);
+      }
+    }
+    for (const [name, value] of Object.entries(relaySecrets)) {
+      assert.strictEqual(process.env[name], value, `${name} must remain available to the relay`);
+    }
+  } finally {
+    process.env = previous;
+    console.log = log;
+    teardown(relay);
+    fs.rmSync(ws, { recursive: true, force: true });
   }
 });
 

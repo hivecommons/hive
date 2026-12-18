@@ -161,6 +161,7 @@ if [[ "$AGENT_BACKEND" == "litellm" ]]; then
     exit 1
   fi
   export ANTHROPIC_BASE_URL="$HIVE_LITELLM_ENDPOINT"
+  contributor_agent_warn_litellm_key
 fi
 
 # Local model server (#25051 H19): the launcher passes one endpoint, already

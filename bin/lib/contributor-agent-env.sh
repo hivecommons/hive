@@ -29,11 +29,25 @@ contributor_agent_tmux_new_session() {
 }
 
 contributor_agent_pane_command() {
-  local cwd=$1 launch='cd -- "$1" && '"$2" name
+  # exec env: the CLI replaces bash (older bash forks it), and env accepts the
+  # VAR=value words at the front of AGENT_LAUNCH_CMD.
+  local cwd=$1 launch='cd -- "$1" && exec env '"$2" name
   local -a clean=(env)
   for name in "${contributor_relay_only_env[@]}"; do
     clean+=(-u "$name")
   done
   # The pane's default shell only needs to invoke env; Bash interprets the launch.
   printf "%s bash -c '%s' bash '%s'" "${clean[*]}" "${launch//\'/\'\\\'\'}" "${cwd//\'/\'\\\'\'}"
+}
+
+# hivecommons/hive#25110: HIVE_LITELLM_API_KEY stays with the relay, so an
+# operator who set only that key now gives Claude no inference key.
+contributor_agent_warn_litellm_key() {
+  if [[ -n "${HIVE_LITELLM_API_KEY:-}" && -z "${ANTHROPIC_API_KEY:-}" ]]; then
+    printf '%s\n' \
+      "WARNING: HIVE_LITELLM_API_KEY is set but ANTHROPIC_API_KEY is not set." \
+      "  Claude Code no longer receives HIVE_LITELLM_API_KEY for inference (hivecommons/hive#25110)." \
+      "  If your LiteLLM proxy requires a key, export ANTHROPIC_API_KEY as well." >&2
+  fi
+  return 0
 }
