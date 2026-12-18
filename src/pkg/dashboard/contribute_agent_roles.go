@@ -198,13 +198,15 @@ func (h *ContributeWSHub) RevalidateClankerAgents() {
 			_ = c.send(WSMessage{Type: "auth_failed", Reason: "Clanker grant revoked: " + reason})
 		}
 		closeWithReason(c.ws, websocket.ClosePolicyViolation, "Clanker grant revoked")
-		// Do NOT clear c.clankerAgent here. It is the record of how this
-		// connection was admitted, and every reader that reports or serves a
-		// Clanker-run connection re-checks the live grant through
-		// clankerAgentStillAllowed. Clearing it would make that re-check treat
-		// the connection as an ordinary relay (which it answers true for) and
-		// would let RoleCoverage keep counting the revoked Clanker as covering
-		// its lane during the close-to-cleanup window.
+		// Demote immediately as well as closing: between the close and the read
+		// loop's cleanup the socket is still registered, and nothing may keep
+		// reporting or serving it as Clanker-run in that window. The separate
+		// clankerAgentAdmitted marker survives this so RoleCoverage can still
+		// re-check the grant instead of mistaking the demoted connection for an
+		// ordinary relay.
+		c.mu.Lock()
+		c.clankerAgent = false
+		c.mu.Unlock()
 	}
 }
 

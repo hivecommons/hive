@@ -229,15 +229,17 @@ func TestRoleCoverageDropsRevokedClanker(t *testing.T) {
 	}
 
 	cfg.Hub.ClankerAgentGrants = nil
-	// The dashboard save path revalidates live connections. It must not clear
-	// the admission marker, or the live-grant re-check would treat the
-	// connection as an ordinary relay and keep counting it as coverage.
+	// The dashboard save path demotes the live connection (clankerAgent=false)
+	// before the read loop removes it. The persistent admission marker must
+	// survive that so coverage still applies the Clanker admission instead of
+	// treating the demoted connection as an ordinary relay.
 	hub.RevalidateClankerAgents()
 	conn.mu.Lock()
-	stillMarked := conn.clankerAgent
+	demoted := !conn.clankerAgent
+	admitted := conn.clankerAgentAdmitted
 	conn.mu.Unlock()
-	if !stillMarked {
-		t.Fatal("RevalidateClankerAgents cleared the admission marker")
+	if !demoted || !admitted {
+		t.Fatalf("after revoke: demoted=%v admitted=%v, want true/true", demoted, admitted)
 	}
 	if got := hub.RoleCoverage(now); len(got["reviewer"].Contributors) != 0 {
 		t.Fatalf("a revoked Clanker must not cover reviewer, got %+v", got)

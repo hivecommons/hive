@@ -188,6 +188,11 @@ func (h *ContributeWSHub) RoleCoverage(now time.Time) map[string]governor.Contri
 		}
 		notTakingWork := c.standbyDeclared || len(c.standby) > 0 || c.quotaHeld || c.loginHeld || c.busyElsewhereLocked()
 		queueEmpty := c.noWorkForWindowLocked(now)
+		// clankerAgent is cleared by a dashboard revoke before the connection is
+		// cleaned up; clankerAgentAdmitted survives that so this loop still
+		// applies the Clanker admission instead of treating the demoted
+		// connection as an ordinary relay (which the flag-only check would).
+		admittedClanker := c.clankerAgent || c.clankerAgentAdmitted
 		c.mu.Unlock()
 		if role == "" || !fresh || login == "" || notTakingWork || queueEmpty {
 			continue
@@ -195,8 +200,10 @@ func (h *ContributeWSHub) RoleCoverage(now time.Time) map[string]governor.Contri
 		// A Clanker-run connection must still hold the grant that admitted it.
 		// The heartbeat re-check usually closes it first; this keeps a coverage
 		// report sampled in that window from counting a revoked Clanker.
-		if ok, _ := h.clankerAgentStillAllowed(c); !ok {
-			continue
+		if admittedClanker {
+			if ok, _ := h.roleClaimAllowedForRunner(c, role, true); !ok {
+				continue
+			}
 		}
 		candidates = append(candidates, candidate{role: role, login: login, identity: identityOf(c), account: accountOf(c), tier: tier})
 	}
