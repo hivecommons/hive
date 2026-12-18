@@ -1159,12 +1159,21 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		}
 	}
 	h.recordFixTaskFinished(c, taskID, prs, dispatchedAt)
-	h.recordFixTaskRun(c, taskID, prs, dispatchedAt, fixRunResult{
+	// #25017: the hub asks GitHub itself whether the run pushed, whoever
+	// opened the PR and whatever the agent printed; the relay's frame is the
+	// fallback, kept only when GitHub gave no clear answer.
+	// The GitHub reads run off this goroutine (the session read loop).
+	relayPush := fixRunPushState(prs, msg.PRURL, msg.CompletionSignal)
+	h.recordFixTaskRunAfterPushCheck(c, user, taskID, prs, dispatchedAt, fixRunResult{
 		Outcome:          outcomeCompleted,
-		Push:             fixRunPushState(prs, msg.PRURL, msg.CompletionSignal),
 		CompletionSignal: msg.CompletionSignal,
 		Reason:           strings.TrimSpace(reason),
 		ModelVersion:     msg.ModelVersion,
+	}, func(push string, checked bool) (string, bool) {
+		if !checked {
+			return relayPush, false
+		}
+		return push, true
 	})
 	// hivecommons/hive#25016: a completion whose push GitHub refused is not
 	// a finished fix. The PRs go back in the queue with the retry backoff
@@ -1627,13 +1636,26 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		failedPRs = assign.FixPRs
 	}
 	failureKind := recordedTaskFailureKind(msg)
-	h.recordFixTaskRun(c, msg.TaskID, failedPRs, dispatchedAt, fixRunResult{
+	// #25017: ask GitHub whether the failed run pushed. A push is a push even
+	// though the run then failed. A GitHub-confirmed no-push is charged only
+	// when the failure was on the task's merits; anything else keeps the
+	// failure's own state, unchecked, so an environment failure stays
+	// uncharged.
+	// The GitHub reads run off this goroutine (the session read loop).
+	h.recordFixTaskRunAfterPushCheck(c, user, msg.TaskID, failedPRs, dispatchedAt, fixRunResult{
 		Outcome:       outcomeFailed,
-		Push:          fixFailedPushState(failureKind),
 		FailureKind:   failureKind,
 		FailureReason: msg.FailureReason,
 		Reason:        reason,
 		ModelVersion:  msg.ModelVersion,
+	}, func(push string, checked bool) (string, bool) {
+		switch {
+		case checked && push == fixPushPushed:
+		case checked && push == fixPushNone && fixFailedPushState(failureKind) == fixPushNone:
+		default:
+			return fixFailedPushState(failureKind), false
+		}
+		return push, true
 	})
 	// hivecommons/hive#23927: a failure that says GitHub refused the push
 	// holds the contributor out of the repository. hivecommons/hive#25016:
