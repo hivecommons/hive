@@ -331,6 +331,30 @@ func roleTrustRequest(t *testing.T, s *Server, role, user string) map[string]any
 	return body
 }
 
+// The role-trust answer carries is_owner so a runner can tell whether the
+// one exemption from the self-review rule applies to it. It is the explicit
+// owner check: a merger who is not an owner answers false.
+func TestRoleTrustReportsIsOwner(t *testing.T) {
+	s := localClankerTestServer(t)
+	s.deps.Config.Dashboard.AuthorizedUsers = []string{"hive-owner", "alice:merger"}
+
+	if body := roleTrustRequest(t, s, "reviewer", "hive-owner"); body["is_owner"] != true {
+		t.Fatalf("is_owner = %v for the configured owner, want true", body["is_owner"])
+	}
+	if body := roleTrustRequest(t, s, "reviewer", "Hive-Owner"); body["is_owner"] != true {
+		t.Fatalf("is_owner = %v for the owner spelled with different case, want true", body["is_owner"])
+	}
+	// A merger with a valid role grant is not an owner.
+	if body := roleTrustRequest(t, s, "reviewer", "alice"); body["is_owner"] != false {
+		t.Fatalf("is_owner = %v for a non-owner merger, want false", body["is_owner"])
+	}
+	// The field is present and false for an anonymous caller too.
+	body := roleTrustRequest(t, s, "reviewer", "")
+	if got, ok := body["is_owner"]; !ok || got != false {
+		t.Fatalf("anonymous is_owner = %v (present=%v), want false and present", got, ok)
+	}
+}
+
 // The role-trust query is public. A junk or huge role from an anonymous caller
 // must be audited as the fixed "invalid", never verbatim: a raw value could
 // push the rotated audit history out or forge a ", reason=granted" pair into

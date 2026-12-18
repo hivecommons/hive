@@ -1,5 +1,79 @@
 package config
 
+import "time"
+
+// Notification channel names a targeted send can address (#25214). They
+// match the prnotice channel kinds, so a notice's ChannelRef.Kind names the
+// notifier channel directly.
+const (
+	NotifyChannelNtfy    = "ntfy"
+	NotifyChannelSlack   = "slack"
+	NotifyChannelDiscord = "discord"
+	// NotifyChannelPush and NotifyChannelEmailDigest are the escalation push
+	// sinks and the email digest, the remaining two operator-notice channels
+	// (#25209).
+	NotifyChannelPush        = "push"
+	NotifyChannelEmailDigest = "email_digest"
+)
+
+// Defaults for notifications.pr_events (#25215). They match the spec and the
+// prnotice engine's own defaults, so an unset knob behaves the same whether
+// it was defaulted here or in the engine.
+const (
+	DefaultPREventsSettleWindow   = 5 * time.Minute
+	DefaultPREventsBurstThreshold = 5
+	DefaultPREventsBurstPeriod    = 2 * time.Minute
+)
+
+// PREventsConfig is notifications.pr_events: the hive-wide switch and tuning
+// for operator PR notices (#25209, #25215). It is off by default, so an
+// upgrade sends nothing. The per-operator event and channel choices live in
+// the prnotice store, not here.
+type PREventsConfig struct {
+	// Enabled turns the operator notice route on for the whole hive.
+	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// SettleWindow is how long a stage event must hold before its notice
+	// goes out; a PR that leaves and returns inside it sends nothing. Zero
+	// applies DefaultPREventsSettleWindow; a negative value disables the
+	// wait.
+	SettleWindow time.Duration `yaml:"settle_window,omitempty" json:"settle_window,omitempty"`
+	// BurstThreshold is how many notices one channel may receive inside a
+	// burst period before the rest are coalesced into one summary. Zero
+	// applies DefaultPREventsBurstThreshold; a negative value disables
+	// coalescing.
+	BurstThreshold int `yaml:"burst_threshold,omitempty" json:"burst_threshold,omitempty"`
+	// BurstPeriod is the coalescing window. Zero applies
+	// DefaultPREventsBurstPeriod.
+	BurstPeriod time.Duration `yaml:"burst_period,omitempty" json:"burst_period,omitempty"`
+	// AllowedChannels limits which channels may carry a notice. Empty means
+	// every configured channel. Operators can only choose from this list.
+	AllowedChannels []string `yaml:"allowed_channels,omitempty" json:"allowed_channels,omitempty"`
+}
+
+// EffectiveSettleWindow returns the settle window the engine should use.
+func (c PREventsConfig) EffectiveSettleWindow() time.Duration {
+	if c.SettleWindow == 0 {
+		return DefaultPREventsSettleWindow
+	}
+	return c.SettleWindow
+}
+
+// EffectiveBurstThreshold returns the coalescing threshold.
+func (c PREventsConfig) EffectiveBurstThreshold() int {
+	if c.BurstThreshold == 0 {
+		return DefaultPREventsBurstThreshold
+	}
+	return c.BurstThreshold
+}
+
+// EffectiveBurstPeriod returns the coalescing window.
+func (c PREventsConfig) EffectiveBurstPeriod() time.Duration {
+	if c.BurstPeriod == 0 {
+		return DefaultPREventsBurstPeriod
+	}
+	return c.BurstPeriod
+}
+
 type NotificationsConfig struct {
 	Ntfy           *NtfyConfig           `yaml:"ntfy,omitempty"`
 	Slack          *SlackConfig          `yaml:"slack,omitempty"`
@@ -9,6 +83,9 @@ type NotificationsConfig struct {
 	Discord        *DiscordConfig        `yaml:"discord,omitempty"`
 	GitHubActivity *GitHubActivityConfig `yaml:"github_activity,omitempty"`
 	Events         []string              `yaml:"events,omitempty" json:"events,omitempty"`
+	// PREvents configures operator PR notices (#25209, #25215). Off by
+	// default.
+	PREvents PREventsConfig `yaml:"pr_events,omitempty" json:"pr_events,omitempty"`
 }
 
 type NtfyConfig struct {

@@ -517,7 +517,13 @@ func (h *ContributeWSHub) Nudge(_ context.Context, n automerge.ContributorNudge)
 		// External contributor: GitHub comment only.
 		return out
 	}
-	if hold, held := h.contributorRepoPushHeldLogin(author, nudgeFixRepo(n), now); held {
+	repo := h.canonicalRepoKey(nudgeFixRepo(n))
+	// hivecommons/hive#24966: a hold on this one PR keeps it off the author's
+	// relay only (takeableFixes). The PR is still queued, so any other relay
+	// can take its new head.
+	_, prHeld := h.contributorPushHeldLogin(author, repo, n.Number, now)
+	out.PRPushHeld = prHeld
+	if hold, held := h.contributorRepoPushHeldLogin(author, repo, now); held {
 		// hivecommons/hive#23927: the author's relay cannot push to this
 		// repository, so a fix-pr would only be refused again or worked
 		// around. Nothing is queued; the stage engine reads the same hold
@@ -540,7 +546,7 @@ func (h *ContributeWSHub) Nudge(_ context.Context, n automerge.ContributorNudge)
 	sched.Enqueue(author, item)
 	h.rememberFixOwner(author, item.Key())
 	out.Mode = "queued"
-	if online {
+	if online && !prHeld {
 		failed := h.beginFixWait()
 		defer h.endFixWait()
 		if msg := h.dispatchFixes(conns, false); msg != nil {
@@ -1219,8 +1225,7 @@ func (h *ContributeWSHub) fixTaskHeldForComplete(c *ContributorConnection, taskI
 // completeFixTask settles a fix-pr task the relay reported done/failed. It
 // returns false when taskID is not a fix task on this connection. reason is
 // the completion's verdict reason: one that says GitHub refused the push
-// books the push hold for the PRs' repository and withdraws the
-// contributor's other fixes there (recordFixPushHold).
+// returns the PRs to the queue for a relay that can push them.
 func (h *ContributeWSHub) completeFixTask(c *ContributorConnection, taskID, reason string) bool {
 	return h.completeFixTaskFrame(c, WSMessage{TaskID: taskID, VerdictReason: reason})
 }
@@ -1264,38 +1269,48 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 	// with the task, whatever the outcome.
 	lentKey := h.fixPushKeyOf(taskID)
 	defer h.endFixPushKey(taskID)
-	// #25017: the hub asks GitHub itself whether the run pushed, whoever
-	// opened the PR and whatever the agent printed; the relay's frame is the
-	// fallback, kept only when GitHub gave no clear answer.
-	// The GitHub reads run off this goroutine (the session read loop).
 	relayPush := fixRunPushState(prs, msg.PRURL, msg.CompletionSignal)
-	h.recordFixTaskRunAfterPushCheck(c, user, taskID, prs, dispatchedAt, fixRunResult{
+	if lentKey == nil && relayPush == fixPushPushed && len(prs) > 1 {
+		// In a coalesced run, evidence of a push clears only that PR.
+		repo, number := parsePRURL(msg.PRURL)
+		otherPRs := slices.DeleteFunc(slices.Clone(prs), func(pr WSFixPR) bool {
+			return pr.Number == number && strings.EqualFold(strings.TrimSpace(pr.Repo), repo)
+		})
+		h.recordFixPRPushDenials(c, taskID, otherPRs, reason)
+	}
+	blocked := lentKey == nil && relayPush != fixPushPushed && h.recordFixPRPushDenials(c, taskID, prs, reason)
+	res := fixRunResult{
 		Outcome:          outcomeCompleted,
 		CompletionSignal: msg.CompletionSignal,
 		Reason:           strings.TrimSpace(reason),
 		ModelVersion:     msg.ModelVersion,
 		LentPush:         lentKey != nil,
-	}, func(push string, checked bool) (string, bool) {
-		if !checked {
-			return relayPush, false
-		}
-		return push, true
-	})
+	}
+	if blocked {
+		res.Outcome, res.Push = outcomeBlocked, fixPushRefused
+		h.recordFixTaskRun(c, taskID, prs, dispatchedAt, res)
+	} else {
+		// #25017: verify the push with GitHub off the session read loop.
+		h.recordFixTaskRunAfterPushCheck(c, user, taskID, prs, dispatchedAt, res, func(push string, checked bool) (string, bool) {
+			if !checked {
+				return relayPush, false
+			}
+			return push, true
+		})
+	}
 	// hivecommons/hive#25016: a completion whose push GitHub refused is not
 	// a finished fix. The PRs go back in the queue with the retry backoff
 	// and nothing counted, so another relay that can push them is offered
 	// them; their owner entries stay (Resolve removes PRs that still have
 	// one), and the requeue budget is not spent on a run that could never
 	// have pushed.
-	refused := false
+	refused := blocked
 	if lentKey != nil {
 		// The push used the hive's key: a refusal says nothing about the
 		// contributor's own token, so no push hold is booked.
 		refused = h.noteLentPushRefused(user, taskID, lentKey, msg)
-	} else {
-		for range h.recordFixPushHold(c, taskID, prs, reason) {
-			refused = true
-		}
+	} else if !blocked {
+		refused = len(h.recordFixPushHold(c, taskID, prs, reason)) > 0
 	}
 	settled := false
 	if refused {
@@ -1759,38 +1774,37 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		failedPRs = assign.FixPRs
 	}
 	failureKind := recordedTaskFailureKind(msg)
-	// #25017: ask GitHub whether the failed run pushed. A push is a push even
-	// though the run then failed. A GitHub-confirmed no-push is charged only
-	// when the failure was on the task's merits; anything else keeps the
-	// failure's own state, unchecked, so an environment failure stays
-	// uncharged.
-	// The GitHub reads run off this goroutine (the session read loop).
-	h.recordFixTaskRunAfterPushCheck(c, user, msg.TaskID, failedPRs, dispatchedAt, fixRunResult{
+	blocked := lentKey == nil && h.recordFixPRPushDenials(c, msg.TaskID, failedPRs, reason)
+	res := fixRunResult{
 		Outcome:       outcomeFailed,
 		FailureKind:   failureKind,
 		FailureReason: msg.FailureReason,
 		Reason:        reason,
 		ModelVersion:  msg.ModelVersion,
 		LentPush:      lentKey != nil,
-	}, func(push string, checked bool) (string, bool) {
-		switch {
-		case checked && push == fixPushPushed:
-		case checked && push == fixPushNone && fixFailedPushState(failureKind) == fixPushNone:
-		default:
-			return fixFailedPushState(failureKind), false
-		}
-		return push, true
-	})
+	}
+	if blocked {
+		res.Outcome, res.Push = outcomeBlocked, fixPushRefused
+		h.recordFixTaskRun(c, msg.TaskID, failedPRs, dispatchedAt, res)
+	} else {
+		// #25017: a verified push counts even if the run later failed,
+		// but only a task failure on the merits is charged for no push.
+		h.recordFixTaskRunAfterPushCheck(c, user, msg.TaskID, failedPRs, dispatchedAt, res, func(push string, checked bool) (string, bool) {
+			switch {
+			case checked && push == fixPushPushed:
+			case checked && push == fixPushNone && fixFailedPushState(failureKind) == fixPushNone:
+			default:
+				return fixFailedPushState(failureKind), false
+			}
+			return push, true
+		})
+	}
 	// hivecommons/hive#23927: a failure that says GitHub refused the push
 	// holds the contributor out of the repository. hivecommons/hive#25016:
 	// the refusal is the contributor's tooling, not a failed attempt on the
 	// PR — the PRs go back with the backoff and nothing counted, and the
 	// dispatch filter skips this contributor's relay for the held
 	// repositories while another relay that can push is offered them.
-	var prs []WSFixPR
-	if assign != nil {
-		prs = assign.FixPRs
-	}
 	var held map[string]bool
 	if lentKey != nil {
 		// hivecommons/hive#25022: never a push hold for a lent push; a
@@ -1798,11 +1812,11 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		if h.noteLentPushRefused(user, msg.TaskID, lentKey, msg) {
 			held = map[string]bool{h.canonicalRepoKey(lentKey.repo): true}
 		}
-	} else {
-		held = h.recordFixPushHold(c, msg.TaskID, prs, reason)
+	} else if !blocked {
+		held = h.recordFixPushHold(c, msg.TaskID, failedPRs, reason)
 	}
 	var requeued []fixqueue.Item
-	if len(held) > 0 {
+	if blocked || len(held) > 0 {
 		requeued = sched.Return(user, msg.TaskID, fixTaskRetryBackoff)
 	} else {
 		requeued = sched.Requeue(user, msg.TaskID, fixTaskRetryBackoff)
@@ -1819,7 +1833,9 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		giveUpLevel = slog.LevelInfo
 	}
 	for _, it := range requeued {
-		if held[h.canonicalRepoKey(it.Repo)] {
+		repo := h.canonicalRepoKey(it.Repo)
+		_, prHeld := h.contributorPushHeldLogin(user, repo, it.Number, time.Now())
+		if held[repo] || prHeld {
 			// A refused push: returned above without counting an attempt,
 			// waiting for a relay that can push it.
 			h.logger.Info("[contribute-ws] fix-pr task failed with a refused push; returned for a relay that can push it", "username", user, "task", msg.TaskID, "pr", it.Key(), "attempts", it.Attempts, "retry_after", it.NotBefore, "reason", reason)

@@ -1853,7 +1853,7 @@ Both polarities are enforced at **enumeration** — the point where GitHub issue
 
 ### Agent-filed direction proposals
 
-By default, an issue filed by the Hive app or another bot is held out of the actionable queue when it has an `agent/strategist` or `agent/outreach` label, or its title starts with `[strategist]` or `[outreach]`. Labels match exactly and title prefixes match from the start, both case-insensitively. Human-filed issues and agent-filed issues without these markers are unaffected. A proposal becomes eligible when it has `approved-direction`, a human assignee, or an acknowledged split parent, subject to the other admission rules. Filtered proposals show the reason **Agent proposal awaiting approved-direction**.
+By default, an issue filed by the Hive app or another bot is held out of the actionable queue when it has an `agent/strategist` or `agent/outreach` label, or its title starts with `[strategist]` or `[outreach]`. Labels match exactly and title prefixes match from the start, both case-insensitively. Human-filed issues and agent-filed issues without these markers are unaffected. A proposal becomes eligible when it has `approved-direction`, a human assignee, or an acknowledged split parent, subject to the other admission rules. Filtered proposals show the reason **Agent proposal awaiting approved-direction**. The filter applies only while the self-authorization hold is on for the repo: at ACMM L6, or where a per-repo override lifts the hold, the hive takes its own turn on proposals and they are admitted like any other issue, matching the *your turn* rule ([#25240](https://github.com/hivecommons/hive/issues/25240)).
 
 Set `project.issue_filter.agent_proposal` to replace the default markers; architect is opt-in:
 

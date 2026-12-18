@@ -79,6 +79,20 @@ const (
 	PriorityLow     Priority = "low"
 )
 
+// Outcome reports what one targeted delivery did (#25214).
+type Outcome string
+
+const (
+	// OutcomeSent means the channel accepted the message.
+	OutcomeSent Outcome = "sent"
+	// OutcomeRateLimited means the channel's own cooldown held the message
+	// back, so it was neither delivered nor rejected.
+	OutcomeRateLimited Outcome = "rate_limited"
+	// OutcomeFailed means the message was not delivered: the channel is not
+	// configured, the request failed, or the channel rejected it.
+	OutcomeFailed Outcome = "failed"
+)
+
 func (n *Notifier) Send(title, message string, priority Priority) {
 	// The one funnel for ntfy, Slack and Discord webhook alerts: the shared
 	// outbound dash rule applies here (hivecommons/hive#19103).
@@ -86,23 +100,58 @@ func (n *Notifier) Send(title, message string, priority Priority) {
 	if n.hiveID != "" {
 		title = fmt.Sprintf("[%s] %s", n.hiveID, title)
 	}
+	// Fan-out ignores each channel's outcome: Send reports nothing and keeps
+	// its fire-and-forget behaviour. A targeted caller uses SendTo.
 	if n.cfg.Ntfy != nil {
-		go n.sendNtfy(title, message, priority)
+		go func() { _ = n.sendNtfy(title, message, priority) }()
 	}
 	if n.cfg.Slack != nil {
-		go n.sendSlack(title, message)
+		go func() { _ = n.sendSlack(title, message) }()
 	}
 	if n.cfg.Discord != nil && n.cfg.Discord.Webhook != "" {
-		go n.sendDiscordWebhook(title, message)
+		go func() { _ = n.sendDiscordWebhook(title, message) }()
 	}
 }
 
-func (n *Notifier) sendNtfy(title, message string, priority Priority) {
+// SendTo delivers title and message to one named channel only (#25214).
+// kind is one of config.NotifyChannelNtfy, NotifyChannelSlack or
+// NotifyChannelDiscord; name distinguishes several channels of one kind and
+// is ignored while the hive has a single entry per kind. An unconfigured or
+// unknown channel reports OutcomeFailed rather than silently doing nothing.
+func (n *Notifier) SendTo(kind, name, title, message string, priority Priority) Outcome {
+	// Keep the same outbound dash rule and hive prefix as Send, so a targeted
+	// notice reads like a fan-out one.
+	title, message = prosefilter.SanitizeTitle(title), prosefilter.Sanitize(message)
+	if n.hiveID != "" {
+		title = fmt.Sprintf("[%s] %s", n.hiveID, title)
+	}
+	switch kind {
+	case config.NotifyChannelNtfy:
+		if n.cfg.Ntfy == nil {
+			return OutcomeFailed
+		}
+		return n.sendNtfy(title, message, priority)
+	case config.NotifyChannelSlack:
+		if n.cfg.Slack == nil {
+			return OutcomeFailed
+		}
+		return n.sendSlack(title, message)
+	case config.NotifyChannelDiscord:
+		if n.cfg.Discord == nil || n.cfg.Discord.Webhook == "" {
+			return OutcomeFailed
+		}
+		return n.sendDiscordWebhook(title, message)
+	default:
+		return OutcomeFailed
+	}
+}
+
+func (n *Notifier) sendNtfy(title, message string, priority Priority) Outcome {
 	n.mu.Lock()
 	coolingDown := time.Now().Before(n.ntfyRetryAt)
 	n.mu.Unlock()
 	if coolingDown {
-		return
+		return OutcomeRateLimited
 	}
 
 	url := fmt.Sprintf("%s/%s", n.cfg.Ntfy.Server, n.cfg.Ntfy.Topic)
@@ -110,7 +159,7 @@ func (n *Notifier) sendNtfy(title, message string, priority Priority) {
 	req, err := http.NewRequest("POST", url, bytes.NewBufferString(message))
 	if err != nil {
 		n.logNtfyError("ntfy request creation failed", err.Error())
-		return
+		return OutcomeFailed
 	}
 
 	safeTitle := strings.NewReplacer("\r", "", "\n", " ").Replace(title)
@@ -120,7 +169,7 @@ func (n *Notifier) sendNtfy(title, message string, priority Priority) {
 	resp, err := n.client.Do(req)
 	if err != nil {
 		n.logNtfyError("ntfy send failed", err.Error())
-		return
+		return OutcomeFailed
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -145,13 +194,17 @@ func (n *Notifier) sendNtfy(title, message string, priority Priority) {
 
 	if resp.StatusCode >= 400 {
 		n.logNtfyError("ntfy returned error", fmt.Sprintf("status=%d", resp.StatusCode))
-		return
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return OutcomeRateLimited
+		}
+		return OutcomeFailed
 	}
 
 	n.mu.Lock()
 	n.ntfyBackoff = 0
 	n.mu.Unlock()
 	n.logger.Debug("ntfy sent", "title", title)
+	return OutcomeSent
 }
 
 // ntfyRetryAfter accepts positive delta-seconds or a future HTTP date. The
@@ -261,13 +314,13 @@ func webhookRedirectStaysOnOrigin(from, to *url.URL) bool {
 	return from.Scheme != "https" || to.Scheme == "https"
 }
 
-func (n *Notifier) postWebhook(provider, webhookURL string, body []byte, sendErrorMessage, statusMessage string) {
+func (n *Notifier) postWebhook(provider, webhookURL string, body []byte, sendErrorMessage, statusMessage string) Outcome {
 	n.mu.Lock()
 	limit := n.webhookLimitLocked(provider)
 	if time.Now().Before(limit.retryAt) {
 		limit.suppressed++
 		n.mu.Unlock()
-		return
+		return OutcomeRateLimited
 	}
 	n.mu.Unlock()
 
@@ -283,7 +336,7 @@ func (n *Notifier) postWebhook(provider, webhookURL string, body []byte, sendErr
 		// Transport errors may include the secret webhook URL, so only the
 		// host is logged.
 		n.logger.Warn(sendErrorMessage, "provider", provider, "webhook_host", webhookHost(webhookURL))
-		return
+		return OutcomeFailed
 	}
 	if err == nil {
 		// The client closes the body if its redirect policy returns an error.
@@ -292,10 +345,13 @@ func (n *Notifier) postWebhook(provider, webhookURL string, body []byte, sendErr
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests:
 		n.webhookRateLimited(provider, webhookURL, statusMessage, resp.Header.Get("Retry-After"))
+		return OutcomeRateLimited
 	case resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices:
 		n.logger.Warn(statusMessage, "provider", provider, "status", resp.StatusCode, "webhook_host", webhookHost(webhookURL))
+		return OutcomeFailed
 	default:
 		n.webhookDelivered(provider)
+		return OutcomeSent
 	}
 }
 
@@ -365,9 +421,9 @@ func (n *Notifier) webhookDelivered(provider string) {
 	}
 }
 
-func (n *Notifier) sendSlack(title, message string) {
+func (n *Notifier) sendSlack(title, message string) Outcome {
 	if !strings.HasPrefix(n.cfg.Slack.Webhook, "http://") && !strings.HasPrefix(n.cfg.Slack.Webhook, "https://") {
-		return
+		return OutcomeFailed
 	}
 	payload := map[string]string{
 		"text": fmt.Sprintf("*%s*\n%s", title, message),
@@ -376,9 +432,9 @@ func (n *Notifier) sendSlack(title, message string) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		n.logger.Warn("slack payload marshal failed", "error", err)
-		return
+		return OutcomeFailed
 	}
-	n.postWebhook("slack", n.cfg.Slack.Webhook, body, "slack send failed", "slack send returned status")
+	return n.postWebhook("slack", n.cfg.Slack.Webhook, body, "slack send failed", "slack send returned status")
 }
 
 // DiscordSuppressEmbeds is the Discord message flag (1<<2, SUPPRESS_EMBEDS)
@@ -386,9 +442,9 @@ func (n *Notifier) sendSlack(title, message string) {
 // carries a URL. Alerts are one-liners; the preview card only adds noise.
 const DiscordSuppressEmbeds = 1 << 2
 
-func (n *Notifier) sendDiscordWebhook(title, message string) {
+func (n *Notifier) sendDiscordWebhook(title, message string) Outcome {
 	if !strings.HasPrefix(n.cfg.Discord.Webhook, "http://") && !strings.HasPrefix(n.cfg.Discord.Webhook, "https://") {
-		return
+		return OutcomeFailed
 	}
 	payload := map[string]any{
 		"content":          fmt.Sprintf("**%s**\n%s", title, message),
@@ -399,9 +455,9 @@ func (n *Notifier) sendDiscordWebhook(title, message string) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		n.logger.Warn("discord payload marshal failed", "error", err)
-		return
+		return OutcomeFailed
 	}
-	n.postWebhook("discord", n.cfg.Discord.Webhook, body, "discord webhook send failed", "discord webhook send returned status")
+	return n.postWebhook("discord", n.cfg.Discord.Webhook, body, "discord webhook send failed", "discord webhook send returned status")
 }
 
 func webhookLogAttrs(raw string, err error) []any {

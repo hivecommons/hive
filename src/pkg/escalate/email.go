@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux/logscrub"
+	"github.com/hivecommons/hive/pkg/prnotice"
 )
 
 const defaultSMTPPort = 587
@@ -33,9 +34,30 @@ type EmailConfig struct {
 	Now      func() time.Time
 	// Logger and Audit report a digest mail the background sender could not
 	// deliver. Both may be nil.
-	Logger    *slog.Logger
-	Audit     AuditFunc
+	Logger *slog.Logger
+	Audit  AuditFunc
+	// PRDigest supplies the PR notices waiting for the next digest (#25214).
+	// Nil keeps the digest to escalation events only.
+	PRDigest  PRDigest
 	tlsConfig *tls.Config
+}
+
+// PRDigest is the operator PR notice digest the email sink folds into its
+// mail (#25214). The prnotice store is the implementation the hive wires in;
+// keeping it an interface lets a test supply one without a store.
+type PRDigest interface {
+	// DigestOperators returns the operators whose email digest is on.
+	DigestOperators() []string
+	// DigestItems returns one operator's waiting items, oldest first.
+	DigestItems(operator string) []prnotice.DigestItem
+	// ClearDigest drops an operator's items after a successful send.
+	ClearDigest(operator string) error
+}
+
+// prDigestBatch is one operator's PR notices waiting for the digest.
+type prDigestBatch struct {
+	User  string
+	Items []prnotice.DigestItem
 }
 
 type EmailSink struct {
@@ -75,7 +97,7 @@ func (s *EmailSink) InheritDigest(prev *EmailSink) {
 	s.buf = prev.buf
 }
 
-func (s *EmailSink) Name() string { return "email" }
+func (s *EmailSink) Name() string { return SinkEmail }
 
 func (s *EmailSink) Deliver(ctx context.Context, ev Event) error {
 	// Scrub here as well as in Dispatch: the sink is exported and can be
@@ -117,6 +139,10 @@ func (s *EmailSink) StartDigest(ctx context.Context) {
 // SendDigest mails the pending digest. On a send failure the events are put
 // back in the buffer, ahead of anything recorded meanwhile, so the next
 // digest still carries them.
+//
+// PR notices waiting for the digest are read from the PRDigest provider at
+// send time, not when they were queued, so items survive a restart; they are
+// cleared only after the mail went out (#25214).
 func (s *EmailSink) SendDigest(ctx context.Context) error {
 	b := s.buf
 	b.mu.Lock()
@@ -127,7 +153,9 @@ func (s *EmailSink) SendDigest(ctx context.Context) error {
 	day := s.cfg.Now().Format("2006-01-02")
 	b.day = day
 	b.mu.Unlock()
-	if len(events) == 0 || len(s.cfg.DigestTo) == 0 {
+
+	prDigest := s.pendingPRDigest()
+	if len(s.cfg.DigestTo) == 0 || (len(events) == 0 && len(prDigest) == 0) {
 		return nil
 	}
 	var body strings.Builder
@@ -145,12 +173,74 @@ func (s *EmailSink) SendDigest(ctx context.Context) error {
 		}
 		body.WriteString("\n")
 	}
+	if len(prDigest) > 0 {
+		body.WriteString("\nPR notices:\n")
+		for _, batch := range prDigest {
+			for _, item := range batch.Items {
+				fmt.Fprintf(&body, "- %s: %s", batch.User, item.Title)
+				if link := prNoticeLink(item); link != "" {
+					fmt.Fprintf(&body, " (%s)", link)
+				}
+				if item.Body != "" {
+					fmt.Fprintf(&body, "\n  %s", oneLine(item.Body))
+				}
+				body.WriteString("\n")
+			}
+		}
+	}
 	body.WriteString("\n" + s.footer())
 	if err := s.send(ctx, s.cfg.DigestTo, "Hive escalation digest", body.String()); err != nil {
 		b.restore(events, dropped)
-		return fmt.Errorf("send digest of %d event(s): %w", len(events), err)
+		return fmt.Errorf("send digest of %d event(s) and %d PR notice item(s): %w", len(events), countPRDigest(prDigest), err)
 	}
+	// Only now are the items safe to drop: a failed send keeps them for the
+	// next digest, and a restart before the send never loses them.
+	s.clearPRDigest(prDigest)
 	return nil
+}
+
+// pendingPRDigest reads the PR notices waiting for the next digest from the
+// durable provider, asking only operators whose digest is still on.
+func (s *EmailSink) pendingPRDigest() []prDigestBatch {
+	if s.cfg.PRDigest == nil {
+		return nil
+	}
+	var batches []prDigestBatch
+	for _, user := range s.cfg.PRDigest.DigestOperators() {
+		items := s.cfg.PRDigest.DigestItems(user)
+		if len(items) == 0 {
+			continue
+		}
+		batches = append(batches, prDigestBatch{User: user, Items: items})
+	}
+	return batches
+}
+
+// clearPRDigest drops the items that went out, per operator. A failure here
+// repeats those items in the next digest, which is better than losing them.
+func (s *EmailSink) clearPRDigest(batches []prDigestBatch) {
+	for _, batch := range batches {
+		if err := s.cfg.PRDigest.ClearDigest(batch.User); err != nil && s.cfg.Logger != nil {
+			s.cfg.Logger.Warn("pr notice digest clear failed; items will repeat next digest", "operator", batch.User, "error", err)
+		}
+	}
+}
+
+func countPRDigest(batches []prDigestBatch) int {
+	n := 0
+	for _, batch := range batches {
+		n += len(batch.Items)
+	}
+	return n
+}
+
+// prNoticeLink is the PR URL for a digest item, empty when the item does not
+// name a PR.
+func prNoticeLink(item prnotice.DigestItem) string {
+	if item.Repo == "" || item.Number <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("https://github.com/%s/pull/%d", item.Repo, item.Number)
 }
 
 // restore puts a digest that failed to send back in front of the events

@@ -237,7 +237,7 @@ func measureCruxBoundary(t *testing.T) cruxMeasurement {
 	}
 	fset := token.NewFileSet()
 	for _, root := range cruxBoundaryRoots {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		err := filepath.WalkDir(root, ratchetWalk(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -271,7 +271,7 @@ func measureCruxBoundary(t *testing.T) cruxMeasurement {
 				m.tmuxFiles[pkg] = append(m.tmuxFiles[pkg], filepath.ToSlash(rel))
 			}
 			return nil
-		})
+		}))
 		if err != nil {
 			t.Fatalf("walking %s: %v", root, err)
 		}

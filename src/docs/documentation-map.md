@@ -36,6 +36,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Operator reference](operator-reference.md) — top-level config blocks, hive flags/env, GitHub token scopes, and image provenance.
 - [Running a hive at ACMM Level 6](running-at-level-6.md) — preparation, GitHub/coverage/knowledge/Hive/ClankeR settings, weekly routine, and incident recovery.
 - [Maintainer commands](maintainer-commands.md) — slash-command reference for `/hive approve`, `/hive decision`, `/hive done`, `/hive help`, `/fixed`, `/reopen`, and label/assignment helpers.
+- [Inbound issue intake](issue-intake.md) - file a GitHub issue by typing an idea into a bound chat channel: operator-only allowlist, channel-to-repo or channel-to-project bindings, title/body shape, provenance and idempotency, with Discord as the first transport (#25186).
 - [Token mint](token-mint.md) — the opt-in `mint:` block (`pkg/mint`): what a minted token grants, key lifecycle, and the trust boundary an operator must get right before enabling it. Companion to [ADR-0007](adr/0007-token-mint.md).
 - [Changelog](../../CHANGELOG.md) — recent user-visible changes and release notes.
 - [Work-source terminology](work-source-terminology.md) — glossary and audit notes for keeping user-facing copy neutral across GitHub, GitLab, Gitea, Linear, Jira, and future work sources.
@@ -189,6 +190,7 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Fake-hub test fixture](fakehub-fixture.md) — the published fake hub and `fake-claude` backend (`ghcr.io/hivecommons/hive-fakehub`, tagged with each hive release) for clients that need end-to-end relay tests without a live hive, credentials or AI quota: fixture schema, scripted faults, and the `/_fake/state` inspection endpoint.
 - [CLI pins and the automated pin bump](cli-pins.md) — **Maintainer:** update pinned CLI versions/digests through tested, labelled PRs.
 - [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md) — newcomer/contributor/trusted/merger/advisor semantics, **Acting as**, grants, and delegatable roles.
+- [Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md) — **v6:** role eligibility checks, role work lanes and claiming, the CI lane, the reviewer verdict path and hive doctor reporting, and how the hive records a contributor-run role.
 - [Credly badges](credly-badges.md) — planned integration design; currently a placeholder mapping only.
 - [Battle Log and Hive of the Week](hive-of-the-week.md) — the public showpiece feed for leaderboard pages: scrubbed activity feed, the featured project with embed snippets, and the Gource log.
 - [Contributor social cards](social-cards.md) — public cacheable 1200×630 SVG cards and share landing pages for players, achievements, and leaderboards.
@@ -366,3 +368,4 @@ Some documents describe planned or design-only work rather than live features. T
 - [Intent verification](intent-verification.md) — tier-based change authorization for merge eligibility.
 - [Rootless Podman CI seam](podman-rootless-ci.md) — documented test intent and static contract for contributor-container runtime handling.
 - [Release-line carry-forward guard](release-line-guard.md) — the nine workflows pinned to hardcoded version-branch names, the single source of truth they are asserted against, and what to edit when a new release line is cut.
+- [Branch protection runbook](branch-protection-runbook.md) — the GHSA-cjrc-j8qw-hv72 response: why contributor task keys can push an unprotected release branch, the CI guard that fails closed when v6/v7 lose protection, the checked-in ruleset definitions an admin applies with one command, and what each option breaks (release path, buzzsaw queue, Tide).

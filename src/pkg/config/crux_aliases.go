@@ -250,6 +250,7 @@ const (
 	OriginSourceDashboard     = cruxconfig.OriginSourceDashboard
 	OriginSourceForge         = cruxconfig.OriginSourceForge
 	OriginSourceConvergence   = cruxconfig.OriginSourceConvergence
+	OriginSourceIntake        = cruxconfig.OriginSourceIntake
 )
 
 var (

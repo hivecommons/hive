@@ -161,6 +161,7 @@ func TestReadTaskRunStats_Aggregates(t *testing.T) {
 		mk(time.Hour, "claude", "completed", completionSignalVerdict, "", 100),
 		mk(time.Hour, "claude", "completed", completionSignalChromeIdle, "", 300),
 		mk(time.Hour, "claude", "failed", "", TaskFailureKindEnvironment, 0),
+		mk(time.Hour, "claude", outcomeBlocked, "", "", 900),
 		mk(time.Hour, "codex", "completed", "", "", 50),
 		// Outside a 1-day window; must be excluded from a windowed read.
 		mk(48*time.Hour, "claude", "completed", completionSignalVerdict, "", 10),
