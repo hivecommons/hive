@@ -60,20 +60,28 @@ func TestSelfSatisfyApprovingAggregateLabelsAtReviewPending(t *testing.T) {
 // keeps blocking the write, while none / 050 / 080 / 095 / 100 admit it.
 func TestSelfSatisfyApprovingAggregateDoesNotOverrideRefusingStage(t *testing.T) {
 	approving := selfSatisfyTestVerdict(review.VerdictApprove, selfSatisfyTestHead, true)
-	blocked := []stagelabels.Stage{
-		stagelabels.Reviewed,
-		stagelabels.Fixing,
-		stagelabels.NeedsAuthor,
-		stagelabels.ReturnedToContributor,
-		stagelabels.AdoptedByHive,
-		stagelabels.NeedsDecision,
-		stagelabels.ReadyForHumanMerge,
+	// Every refusing stage keeps the labels off, and each is refused by the
+	// gate that owns it. 060 reviewed-but-gated, 070-074 sent back, 074
+	// adopted and 090 a person's merge are refused by the stage rule;
+	// stage/085-needs-decision is also one of the excluded hold labels
+	// (selfSatisfyExcludedLabel), so it is refused one step earlier by the
+	// label gate. Both are refusals of the same property: the approving
+	// aggregate answers only the review question and never turns a refusing
+	// stage into eligibility.
+	blocked := map[stagelabels.Stage]string{
+		stagelabels.Reviewed:              "stage:" + stagelabels.Reviewed.Label(),
+		stagelabels.Fixing:                "stage:" + stagelabels.Fixing.Label(),
+		stagelabels.NeedsAuthor:           "stage:" + stagelabels.NeedsAuthor.Label(),
+		stagelabels.ReturnedToContributor: "stage:" + stagelabels.ReturnedToContributor.Label(),
+		stagelabels.AdoptedByHive:         "stage:" + stagelabels.AdoptedByHive.Label(),
+		stagelabels.NeedsDecision:         "label:" + strings.ToLower(stagelabels.NeedsDecision.Label()),
+		stagelabels.ReadyForHumanMerge:    "stage:" + stagelabels.ReadyForHumanMerge.Label(),
 	}
-	for _, stage := range blocked {
+	for stage, want := range blocked {
 		f := selfSatisfyTestFacts()
 		f.Labels = []string{"author/hive", stage.Label(), "size/M"}
 		f.Verdict, f.VerdictResolved = approving, true
-		if got, want := selfSatisfySkipReason(f), "stage:"+stage.Label(); got != want {
+		if got := selfSatisfySkipReason(f); got != want {
 			t.Errorf("%s with approving aggregate: skip = %q, want %q", stage.Label(), got, want)
 		}
 	}
