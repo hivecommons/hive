@@ -17,9 +17,18 @@ const clankerDoctorRole = "hive-doctor"
 // clankerAgentRunsLocked lists the live Clanker-run agents. Caller holds
 // h.mu.RLock. Each entry is a CONNECTION (login plus role), never a role name:
 // the hive's own in-process agent of that role is a different runner and must
-// not inherit the label. A connection counts only while its heartbeat is
-// fresh AND the live config still allows the grant, so revocation stops the
-// row on the next build, not at the relay's next reconnect.
+// not inherit the label.
+//
+// A connection counts while its heartbeat is fresh and it holds a role. That
+// is deliberately NOT the same test as the admission gate: a contributor
+// relay can hold a delegatable role without ever asking for the granted-agent
+// path, and it is still an agent running on someone's laptop, which is what
+// the operator asked to see (a hired grant with nothing connected stays
+// invisible, because liveness is required either way). Admission only decides
+// whether the live grant is re-checked: an admitted connection is dropped as
+// soon as the role or grant behind it is revoked, so revocation still stops
+// the row on the next build rather than at the relay's next reconnect.
+// Admitted distinguishes the two on the row itself.
 func (h *ContributeWSHub) clankerAgentRunsLocked(now time.Time) []FrontendClankerAgent {
 	var out []FrontendClankerAgent
 	for _, c := range h.connections {
@@ -30,22 +39,37 @@ func (h *ContributeWSHub) clankerAgentRunsLocked(now time.Time) []FrontendClanke
 		role := normalizeAgentRole(c.role)
 		fresh := now.Sub(c.lastPong) <= wsHeartbeatTimeout
 		login := ""
+		contributorID := ""
 		if c.profile != nil {
 			login = strings.TrimSpace(c.profile.GitHubUsername)
+			contributorID = strings.TrimSpace(c.profile.ContributorID)
 		}
 		since := ""
 		if !c.connectedAt.IsZero() {
 			since = c.connectedAt.UTC().Format(time.RFC3339)
 		}
 		clanker := c.clankerAgent
+		// RevalidateClankerAgents clears clankerAgent on a revoked Clanker and
+		// leaves the socket registered until cleanup. clankerAgentAdmitted
+		// survives that, so a demoted connection is a revoked Clanker, never an
+		// ordinary relay role holder, and must not be listed as one.
+		demoted := c.clankerAgentAdmitted && !c.clankerAgent
 		c.mu.Unlock()
-		if !clanker || role == "" || !fresh || login == "" {
+		if role == "" || !fresh || login == "" || demoted {
 			continue
 		}
+		// No-op for a connection that never took the granted-agent path; a
+		// live-grant recheck for one that did.
 		if ok, _ := h.clankerAgentStillAllowed(c); !ok {
 			continue
 		}
-		out = append(out, FrontendClankerAgent{Login: login, Role: role, Since: since})
+		out = append(out, FrontendClankerAgent{
+			Login:         login,
+			Role:          role,
+			Since:         since,
+			ContributorID: contributorID,
+			Admitted:      clanker,
+		})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Role != out[j].Role {
@@ -79,7 +103,11 @@ func (h *ContributeWSHub) ClankerDoctors(now time.Time) []FrontendDoctor {
 	h.mu.RUnlock()
 	out := make([]FrontendDoctor, 0, len(runs))
 	for _, run := range runs {
-		if run.Role != clankerDoctorRole {
+		// A doctor's authority is the owner's per-contributor grant, not a role
+		// claim. clankerAgentRunsLocked intentionally lists ordinary role
+		// holders for All agents, so the admission rule that keeps a non-doctor
+		// out of THIS list belongs here, not there.
+		if run.Role != clankerDoctorRole || !run.Admitted {
 			continue
 		}
 		out = append(out, FrontendDoctor{Login: run.Login, Role: run.Role, Since: run.Since})
