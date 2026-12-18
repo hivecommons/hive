@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/adminmcp"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/issueshape"
@@ -981,14 +982,38 @@ func TestHandleACMMCreateIssue_BodyFormattingAndLabels(t *testing.T) {
 	}
 }
 
-func TestHandleACMMCreateIssue_LabelCreateFailsButNotAlreadyExists_NoLabelsAssigned(t *testing.T) {
+// acmmLabelServer serves a repository whose label writes fail as failCreate
+// decides (nil error means the create succeeds) and whose label reads find
+// every label but those in absent. It captures the issue create request.
+func acmmLabelServer(t *testing.T, failCreate func(name string) int, absent ...string) (*httptest.Server, *map[string]interface{}) {
+	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/repos/myorg/repo1/labels", func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, `{"message":"some other failure"}`, http.StatusInternalServerError)
+		var label map[string]interface{}
+		_ = json.NewDecoder(r.Body).Decode(&label)
+		name, _ := label["name"].(string)
+		if code := failCreate(name); code != 0 {
+			http.Error(w, `{"message":"label create refused"}`, code)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"name": name})
 	})
-	var captured map[string]interface{}
+	mux.HandleFunc("/repos/myorg/repo1/labels/", func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(r.URL.Path, "/repos/myorg/repo1/labels/")
+		for _, a := range absent {
+			if name == a {
+				http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"name": name})
+	})
+	captured := &map[string]interface{}{}
 	mux.HandleFunc("/repos/myorg/repo1/issues", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewDecoder(r.Body).Decode(&captured)
+		_ = json.NewDecoder(r.Body).Decode(captured)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"number": 7, "html_url": "https://github.com/myorg/repo1/issues/7",
@@ -996,6 +1021,24 @@ func TestHandleACMMCreateIssue_LabelCreateFailsButNotAlreadyExists_NoLabelsAssig
 	})
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
+	return ts, captured
+}
+
+func acmmStrings(v interface{}) []string {
+	raw, _ := v.([]interface{})
+	var out []string
+	for _, l := range raw {
+		out = append(out, l.(string))
+	}
+	return out
+}
+
+// A failure to create the acmm label drops only that label: the gap issue
+// keeps ai-fix-requested so it still reaches the work queue, and the
+// response names the label it was filed without instead of reporting a
+// plain create (#25113).
+func TestHandleACMMCreateIssue_LabelCreateFails_KeepsAIFixRequestedAndReportsMissing(t *testing.T) {
+	ts, captured := acmmLabelServer(t, func(string) int { return http.StatusForbidden })
 
 	s := NewServer(0, acmmEvalTestLogger())
 	deps := testDeps(t)
@@ -1008,8 +1051,70 @@ func TestHandleACMMCreateIssue_LabelCreateFailsButNotAlreadyExists_NoLabelsAssig
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 	}
-	if captured["labels"] != nil {
-		t.Fatalf("expected no labels field when label creation genuinely failed, got %v", captured["labels"])
+	sent := acmmStrings((*captured)["labels"])
+	if acmmEvalContainsStr(sent, "acmm") || !acmmEvalContainsStr(sent, "ai-fix-requested") {
+		t.Fatalf("issue create labels = %v, want ai-fix-requested without acmm", sent)
+	}
+	var resp map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if got := acmmStrings(resp["labels_missing"]); len(got) != 1 || got[0] != "acmm" {
+		t.Fatalf("labels_missing = %v, want [acmm]; body=%s", got, rec.Body.String())
+	}
+	if got := acmmStrings(resp["labels"]); acmmEvalContainsStr(got, "acmm") || !acmmEvalContainsStr(got, "ai-fix-requested") {
+		t.Fatalf("labels = %v, want ai-fix-requested without acmm", got)
+	}
+}
+
+// When the create itself cannot ensure ai-fix-requested, the response says
+// so: the owner ruled that a result must never report created with that
+// label silently missing (#24546, #25113).
+func TestHandleACMMCreateIssue_AIFixRequestedCannotBeEnsured_Reported(t *testing.T) {
+	ts, captured := acmmLabelServer(t, func(name string) int {
+		if name == "ai-fix-requested" {
+			return http.StatusForbidden
+		}
+		return 0
+	}, "ai-fix-requested")
+
+	s := NewServer(0, acmmEvalTestLogger())
+	deps := testDeps(t)
+	deps.GHClient = ghpkg.NewClientForTest(ts.URL, "myorg", []string{"repo1"}, acmmEvalTestLogger())
+	s.RegisterAPI(deps)
+
+	rec := doPost(s, "/api/acmm/issue", map[string]interface{}{
+		"repo": "repo1", "criterion_id": "acmm:agent-instructions",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	if sent := acmmStrings((*captured)["labels"]); acmmEvalContainsStr(sent, "ai-fix-requested") || !acmmEvalContainsStr(sent, "acmm") {
+		t.Fatalf("issue create labels = %v, want acmm without ai-fix-requested", sent)
+	}
+	var resp map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if got := acmmStrings(resp["labels_missing"]); !acmmEvalContainsStr(got, "ai-fix-requested") {
+		t.Fatalf("labels_missing = %v, want ai-fix-requested; body=%s", got, rec.Body.String())
+	}
+	if got := acmmStrings(resp["labels"]); acmmEvalContainsStr(got, "ai-fix-requested") {
+		t.Fatalf("labels = %v, must not list a label the issue does not carry", got)
+	}
+}
+
+// The admin MCP batch item carries the same labels_missing field.
+func TestACMMIssueOutcome_CarriesLabelsMissing(t *testing.T) {
+	item := acmmIssueOutcome(adminmcp.ACMMIssueItem{CriterionID: "acmm:agent-instructions"}, acmmFiledIssue{
+		number: 7, url: "https://github.com/myorg/repo1/issues/7", labels: []string{"ai-fix-requested"}, labelsMissing: []string{"acmm"},
+	}, "created")
+	if item.Action != "created" || len(item.LabelsMissing) != 1 || item.LabelsMissing[0] != "acmm" {
+		t.Fatalf("item = %+v, want action created with labels_missing [acmm]", item)
+	}
+	raw, _ := json.Marshal(item)
+	if !strings.Contains(string(raw), `"labels_missing":["acmm"]`) {
+		t.Fatalf("item JSON = %s, want labels_missing", raw)
 	}
 }
 
