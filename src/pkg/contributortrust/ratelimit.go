@@ -1,0 +1,195 @@
+package contributortrust
+
+import (
+	"sync"
+	"time"
+)
+
+// Rate-limit defaults for the public contributor MCP endpoint. Operators
+// tune them through RateLimits; the zero value of a field means "use the
+// default", never "unlimited".
+const (
+	// DefaultRequestsPerMinute is the per-agent request budget per rolling
+	// minute, counted across every tool.
+	DefaultRequestsPerMinute = 60
+
+	// DefaultWritesPerMinute is the per-agent budget for mutating tools
+	// (claim, heartbeat, submit, release, blocked, file) per rolling minute.
+	DefaultWritesPerMinute = 20
+
+	// DefaultAbuseDenials is the number of denied requests inside
+	// DefaultAbuseWindow after which the key is put in a cooldown, so a
+	// client hammering a refused endpoint stops costing GitHub calls.
+	DefaultAbuseDenials = 10
+
+	// DefaultAbuseWindow is the window the denial count is taken over.
+	DefaultAbuseWindow = 5 * time.Minute
+
+	// DefaultAbuseCooldown is how long an abusive key is refused outright.
+	DefaultAbuseCooldown = 15 * time.Minute
+
+	// MaxRateLimit bounds any configured per-minute budget so a typo cannot
+	// turn the limiter off.
+	MaxRateLimit = 10000
+)
+
+// RateLimits configures the limiter. Zero fields take the defaults above.
+type RateLimits struct {
+	RequestsPerMinute int           `yaml:"requests_per_minute,omitempty" json:"requests_per_minute,omitempty"`
+	WritesPerMinute   int           `yaml:"writes_per_minute,omitempty" json:"writes_per_minute,omitempty"`
+	AbuseDenials      int           `yaml:"abuse_denials,omitempty" json:"abuse_denials,omitempty"`
+	AbuseWindow       time.Duration `yaml:"abuse_window,omitempty" json:"abuse_window,omitempty"`
+	AbuseCooldown     time.Duration `yaml:"abuse_cooldown,omitempty" json:"abuse_cooldown,omitempty"`
+}
+
+func (l RateLimits) withDefaults() RateLimits {
+	l.RequestsPerMinute = clampLimit(l.RequestsPerMinute, DefaultRequestsPerMinute)
+	l.WritesPerMinute = clampLimit(l.WritesPerMinute, DefaultWritesPerMinute)
+	if l.AbuseDenials <= 0 {
+		l.AbuseDenials = DefaultAbuseDenials
+	}
+	if l.AbuseWindow <= 0 {
+		l.AbuseWindow = DefaultAbuseWindow
+	}
+	if l.AbuseCooldown <= 0 {
+		l.AbuseCooldown = DefaultAbuseCooldown
+	}
+	return l
+}
+
+func clampLimit(v, def int) int {
+	if v <= 0 {
+		return def
+	}
+	if v > MaxRateLimit {
+		return MaxRateLimit
+	}
+	return v
+}
+
+// Limiter is a sliding-window rate limiter keyed by agent identity (or by
+// client address for unauthenticated calls), with an abuse cooldown that
+// refuses a key outright after too many denials in a short window.
+type Limiter struct {
+	limits RateLimits
+
+	mu      sync.Mutex
+	reads   map[string][]time.Time
+	writes  map[string][]time.Time
+	denials map[string][]time.Time
+	cooled  map[string]time.Time
+}
+
+// NewLimiter returns a limiter with the given limits (zero fields default).
+func NewLimiter(limits RateLimits) *Limiter {
+	return &Limiter{
+		limits:  limits.withDefaults(),
+		reads:   map[string][]time.Time{},
+		writes:  map[string][]time.Time{},
+		denials: map[string][]time.Time{},
+		cooled:  map[string]time.Time{},
+	}
+}
+
+// Limits returns the effective limits after defaults.
+func (l *Limiter) Limits() RateLimits { return l.limits }
+
+// Verdict is the limiter's answer for one request.
+type Verdict struct {
+	// Allowed is false when the request must be refused.
+	Allowed bool
+	// RetryAfter is how long the caller should wait before trying again;
+	// zero when allowed.
+	RetryAfter time.Duration
+	// Reason explains a refusal: "rate-limited", "write-rate-limited" or
+	// "abuse-cooldown".
+	Reason string
+}
+
+// Allow records one request for key at now and reports whether it may
+// proceed. write is true for mutating tools, which count against both the
+// request budget and the smaller write budget.
+func (l *Limiter) Allow(key string, write bool, now time.Time) Verdict {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if until, ok := l.cooled[key]; ok {
+		if now.Before(until) {
+			return Verdict{RetryAfter: until.Sub(now), Reason: "abuse-cooldown"}
+		}
+		delete(l.cooled, key)
+		delete(l.denials, key)
+	}
+
+	minute := now.Add(-time.Minute)
+	l.reads[key] = prune(l.reads[key], minute)
+	if len(l.reads[key]) >= l.limits.RequestsPerMinute {
+		return l.deny(key, now, l.reads[key][0].Add(time.Minute).Sub(now), "rate-limited")
+	}
+	if write {
+		l.writes[key] = prune(l.writes[key], minute)
+		if len(l.writes[key]) >= l.limits.WritesPerMinute {
+			return l.deny(key, now, l.writes[key][0].Add(time.Minute).Sub(now), "write-rate-limited")
+		}
+		l.writes[key] = append(l.writes[key], now)
+	}
+	l.reads[key] = append(l.reads[key], now)
+	return Verdict{Allowed: true}
+}
+
+// Penalize records a denial that happened outside the limiter (an
+// authentication failure, a refused action) so repeated refusals also trip
+// the abuse cooldown. It returns the cooldown verdict when the key just
+// crossed the abuse threshold, otherwise an allowed verdict.
+func (l *Limiter) Penalize(key string, now time.Time) Verdict {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.deny(key, now, 0, "")
+}
+
+// deny records the refusal and escalates to a cooldown once the key has too
+// many denials in the abuse window. Callers hold l.mu.
+func (l *Limiter) deny(key string, now time.Time, retry time.Duration, reason string) Verdict {
+	l.denials[key] = append(prune(l.denials[key], now.Add(-l.limits.AbuseWindow)), now)
+	if len(l.denials[key]) >= l.limits.AbuseDenials {
+		until := now.Add(l.limits.AbuseCooldown)
+		l.cooled[key] = until
+		return Verdict{RetryAfter: l.limits.AbuseCooldown, Reason: "abuse-cooldown"}
+	}
+	if reason == "" {
+		return Verdict{Allowed: true}
+	}
+	return Verdict{RetryAfter: retry, Reason: reason}
+}
+
+// CooledUntil reports the end of key's abuse cooldown, if one is active.
+func (l *Limiter) CooledUntil(key string, now time.Time) (time.Time, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	until, ok := l.cooled[key]
+	if !ok || !now.Before(until) {
+		return time.Time{}, false
+	}
+	return until, true
+}
+
+// Forget drops every record for key, including an active cooldown. It is
+// the operator's reset after a false positive.
+func (l *Limiter) Forget(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.reads, key)
+	delete(l.writes, key)
+	delete(l.denials, key)
+	delete(l.cooled, key)
+}
+
+// prune drops timestamps at or before cutoff. Timestamps are appended in
+// order, so the first kept index bounds the rest.
+func prune(ts []time.Time, cutoff time.Time) []time.Time {
+	i := 0
+	for i < len(ts) && !ts[i].After(cutoff) {
+		i++
+	}
+	return ts[i:]
+}
