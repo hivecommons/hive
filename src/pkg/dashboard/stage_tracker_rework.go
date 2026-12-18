@@ -38,6 +38,10 @@ const (
 	// reworkEvidenceCommit: the PR head is no longer the one the request
 	// named.
 	reworkEvidenceCommit = "commit"
+	// reworkEvidenceNoPusher: nobody connected can push to the PR's branch,
+	// so the rework waits for someone who can
+	// (hivecommons/hive#25016).
+	reworkEvidenceNoPusher = "no_pusher"
 
 	// reworkActivitySlack is how far past the request (or the hive's own
 	// nudge comment) updated_at must move before it counts as somebody
@@ -77,6 +81,9 @@ type StageTrackerRework struct {
 	// states (and from older servers, which the dashboard reads from the
 	// activities instead).
 	OwedBy string `json:"owed_by,omitempty"`
+	// LentPush: the in-progress rework pushes with a key the hive lent the
+	// task (hivecommons/hive#25022).
+	LentPush bool `json:"lent_push,omitempty"`
 }
 
 // Who owes the next move on a pushed head.
@@ -139,6 +146,13 @@ type StageTrackerFixWork struct {
 	InFlight     bool
 	DispatchedAt time.Time
 	Mode         string
+	// NoPusher: nobody connected can push to the PR's branch, so the rework
+	// waits for someone who can (hivecommons/hive#25016). Set for a queued
+	// PR and for a 072 PR that is in no queue.
+	NoPusher bool
+	// LentPush: the in-flight task was lent a push key
+	// (hivecommons/hive#25022).
+	LentPush bool
 }
 
 // stageTrackerFixWorkLookup is the live fix-queue lookup the tracker uses:
@@ -207,6 +221,7 @@ func stageTrackerReworkFor(it StageTrackerItem, login string, stage stagelabels.
 	if fixWork != nil {
 		var queued *StageTrackerFixWork
 		var queuedActor string
+		var noPusher bool
 		for _, actor := range actors {
 			w, ok := fixWork(actor, it.Repo, it.Number)
 			if !ok {
@@ -214,11 +229,15 @@ func stageTrackerReworkFor(it StageTrackerItem, login string, stage stagelabels.
 			}
 			if w.InFlight {
 				out.State, out.Evidence, out.Actor, out.Mode = reworkStateInProgress, reworkEvidenceClaim, actor, w.Mode
+				out.LentPush = w.LentPush
 				if !w.DispatchedAt.IsZero() {
 					d := w.DispatchedAt
 					out.Since = &d
 				}
 				return out
+			}
+			if w.NoPusher {
+				noPusher = true
 			}
 			if w.Queued && queued == nil {
 				wc := w
@@ -231,6 +250,12 @@ func stageTrackerReworkFor(it StageTrackerItem, login string, stage stagelabels.
 				q := queued.QueuedAt
 				out.Since = &q
 			}
+		}
+		if noPusher {
+			// Nobody connected can push to the PR's branch: the rework
+			// waits for someone who can (hivecommons/hive#25016), queued
+			// or not.
+			out.Evidence = reworkEvidenceNoPusher
 		}
 	}
 	// Acknowledged: the PR moved after the request and after the hive's own

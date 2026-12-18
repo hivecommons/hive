@@ -394,6 +394,7 @@ func TestHostedIngressErrorInterception(t *testing.T) {
 		{ingress: "hive", errors: "502,503,504"},
 		{ingress: "hive-api-xhr", errors: "401,502,503"},
 		{ingress: "hive-contribute", errors: contributeIngressCustomHTTPErrors},
+		{ingress: "hive-widget", errors: "502,503"},
 		{ingress: "hive-terminal", errors: ""},
 	}
 	for _, tc := range cases {
@@ -416,7 +417,7 @@ func TestHostedIngressErrorInterception(t *testing.T) {
 	}
 	// No hive Ingress may intercept 500 or any 4xx other than the XHR 401:
 	// those are real answers from a running hive.
-	for _, name := range []string{"hive", "hive-api-xhr", "hive-contribute", "hive-terminal", "hive-api"} {
+	for _, name := range []string{"hive", "hive-api-xhr", "hive-contribute", "hive-widget", "hive-terminal", "hive-api"} {
 		ann := ingressAnnotations(t, manifest, name)
 		for _, code := range strings.Split(ann[ingressCustomHTTPErrorsAnnotation], ",") {
 			switch code {

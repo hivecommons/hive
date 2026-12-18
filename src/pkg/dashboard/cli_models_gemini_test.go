@@ -7,12 +7,20 @@ import (
 )
 
 // redirectGeminiEndpoint points the Gemini models URL at a test server and
-// restores it on cleanup.
+// restores it on cleanup. The swap is mutex-guarded (modelDiscoverySeamsMu):
+// a refresh goroutine leaked from an earlier test may still be reading the
+// seam on its way through discoverGeminiModels.
 func redirectGeminiEndpoint(t *testing.T, url string) {
 	t.Helper()
+	modelDiscoverySeamsMu.Lock()
 	orig := geminiModelsURL
 	geminiModelsURL = url
-	t.Cleanup(func() { geminiModelsURL = orig })
+	modelDiscoverySeamsMu.Unlock()
+	t.Cleanup(func() {
+		modelDiscoverySeamsMu.Lock()
+		geminiModelsURL = orig
+		modelDiscoverySeamsMu.Unlock()
+	})
 }
 
 // clearGeminiEnv unsets all Gemini-related API key environment variables.

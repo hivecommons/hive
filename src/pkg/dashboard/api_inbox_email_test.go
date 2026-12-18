@@ -107,6 +107,7 @@ func TestInboxEmailUnavailable(t *testing.T) {
 	if rec := relayPost(s, inboxEmailPath, filesDelivery("bob@example.com", true, big), testMailRelayKey); rec.Code != http.StatusInsufficientStorage {
 		t.Fatalf("quota: %d", rec.Code)
 	}
+
 	t.Setenv("HIVE_MEETINGS_EMAIL_FILES_ENABLED", "off")
 	if rec := relayPost(s, inboxEmailPath, filesDelivery("bob@example.com", true, big), testMailRelayKey); rec.Code != http.StatusConflict {
 		t.Fatalf("files off: %d", rec.Code)
@@ -132,6 +133,30 @@ func TestInboxEmailUnavailable(t *testing.T) {
 	s.deps.Inbox.EnableEmail(&inbox.EmailSource{Dir: filepath.Join(blocked, "items")})
 	if rec := relayPost(s, inboxEmailPath, filesDelivery("bob@example.com", true, big), testMailRelayKey); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("blocked spool: %d", rec.Code)
+	}
+}
+
+func TestInboxEmailFileRespectsPrivacy(t *testing.T) {
+	s, _ := mailFilesServer(t)
+	s.deps.Config.Dashboard.AuthorizedUsers = []string{"alice:owner", "bob:read-write"}
+	fs := inbox.NewFolderStore("")
+	s.deps.Inbox.EnableFolders(fs)
+	md := wire.Attachment{Name: "n.md", Kind: wire.AttachMarkdown, ContentType: "text/markdown", Data: []byte("# hi")}
+	rec := relayPost(s, inboxEmailPath, filesDelivery("bob@example.com", true, md), testMailRelayKey)
+	var out struct{ Items []string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK || len(out.Items) != 1 {
+		t.Fatalf("email delivery = %d %s", rec.Code, rec.Body)
+	}
+	id := out.Items[0]
+	if err := fs.Privacy.SetItemPrivacy(inbox.Key(inbox.EmailType, id), inbox.Privacy{Private: true, Access: []string{"alice"}}); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/inbox/email/" + id + "/file"
+	if rec := inboxReq(s, http.MethodGet, path, nil, config.RoleReadWrite, "bob"); rec.Code != http.StatusNotFound {
+		t.Fatalf("unlisted reader file = %d, want 404", rec.Code)
+	}
+	if rec := inboxReq(s, http.MethodGet, path, nil, config.RoleOwner, "alice"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "# hi") {
+		t.Fatalf("listed reader file = %d %s", rec.Code, rec.Body)
 	}
 }
 

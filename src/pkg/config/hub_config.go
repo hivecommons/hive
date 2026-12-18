@@ -2,6 +2,7 @@ package config
 
 import (
 	"path"
+	"slices"
 	"strings"
 	"time"
 )
@@ -287,6 +288,17 @@ type HubConfig struct {
 	// a floor is set: rejected when true, admitted when false — the effort
 	// analogue of ContributeRejectUnknownModels.
 	ContributeRejectUnknownEffort bool `yaml:"contribute_reject_unknown_effort,omitempty"`
+	// ContributeFixLentPush decides whether the hub may give a PR's rework to
+	// a relay whose contributor cannot push to the PR's branch, lending that
+	// one task a short-lived push key for the PR's repository
+	// (hivecommons/hive#25022): off (default), fallback (only when no
+	// connected relay can push with its own login, or after the PR has
+	// waited an hour) or always. Resolved by FixLentPushMode.
+	ContributeFixLentPush string `yaml:"contribute_fix_lent_push,omitempty"`
+	// ContributeFixLentPushMinTier is the lowest trust tier a relay needs to
+	// be lent a push key: contributor (default), trusted or merger. Resolved
+	// by FixLentPushMinTier.
+	ContributeFixLentPushMinTier string `yaml:"contribute_fix_lent_push_min_tier,omitempty"`
 	// ContributeRepoFilters are optional, full owner/name keyed admission
 	// filters layered on top of the hive-wide title/author/label filters.
 	ContributeRepoFilters map[string]ContributeRepoFilter `yaml:"contribute_repo_filters,omitempty" json:"contribute_repo_filters,omitempty"`
@@ -391,10 +403,13 @@ type HubConfig struct {
 	// self-service (byo-) hive allows the hub to deliver via the heartbeat
 	// response. When empty (default), no owner actions are ever acted on.
 	// Valid values: "upgrade", "switch_channel", "restart", "breaker",
-	// "reset_agent_restarts". The spoke verifies the response signature,
-	// checks the kind is in this list, and confirms requested_by matches its
-	// registered owner in dashboard.authorized_users.
+	// "reset_agent_restarts". The spoke runs an action only with an approval
+	// signed by OwnerActionPublicKey's private key (hivectl owner-action sign).
 	OwnerActions []string `yaml:"owner_actions,omitempty" json:"owner_actions,omitempty"`
+	// OwnerActionPublicKey is the hex Ed25519 public key enrolled locally by
+	// the owner to approve actions (hivectl owner-action keygen prints it). It
+	// must not be a hub signing key. Unset means no owner action ever runs.
+	OwnerActionPublicKey string `yaml:"owner_action_public_key,omitempty" json:"owner_action_public_key,omitempty"`
 	// ContributeRequireExplicitAccept gates HOW a contributor's scoped GitHub
 	// credential is delivered relative to task acceptance (kubestellar/hive#2537).
 	// The credential is ALWAYS delivered only AFTER an acceptance decision — it no
@@ -549,6 +564,45 @@ func (h HubConfig) ContributeAlreadyDoneLabelOrDefault() string {
 // is withheld until the client accepts the assigned task.
 func (h HubConfig) IsContributeRequireExplicitAccept() bool {
 	return h.ContributeRequireExplicitAccept != nil && *h.ContributeRequireExplicitAccept
+}
+
+// Lent push key modes and tiers (hivecommons/hive#25022).
+const (
+	FixLentPushOff      = "off"
+	FixLentPushFallback = "fallback"
+	FixLentPushAlways   = "always"
+
+	DefaultFixLentPushMode = FixLentPushOff
+	// trusted by default: a lent installation key covers the whole repository
+	// (only the relay's push command keeps it to the PR's branch), so it goes
+	// only to tiers a maintainer grants unless an owner lowers this.
+	DefaultFixLentPushMinTier = "trusted"
+)
+
+// FixLentPushModes and FixLentPushMinTiers are the accepted values of
+// hub.contribute_fix_lent_push and hub.contribute_fix_lent_push_min_tier,
+// in order.
+var (
+	FixLentPushModes    = []string{FixLentPushOff, FixLentPushFallback, FixLentPushAlways}
+	FixLentPushMinTiers = []string{"contributor", "trusted", "merger"}
+)
+
+// FixLentPushMode resolves hub.contribute_fix_lent_push: trimmed and
+// lower-cased; empty or unknown is off.
+func (h HubConfig) FixLentPushMode() string {
+	if v := strings.ToLower(strings.TrimSpace(h.ContributeFixLentPush)); slices.Contains(FixLentPushModes, v) {
+		return v
+	}
+	return DefaultFixLentPushMode
+}
+
+// FixLentPushMinTier resolves hub.contribute_fix_lent_push_min_tier:
+// trimmed and lower-cased; empty or unknown is trusted.
+func (h HubConfig) FixLentPushMinTier() string {
+	if v := strings.ToLower(strings.TrimSpace(h.ContributeFixLentPushMinTier)); slices.Contains(FixLentPushMinTiers, v) {
+		return v
+	}
+	return DefaultFixLentPushMinTier
 }
 
 func (h HubConfig) TaskMCPRelatedWorkRecencyDaysOrDefault() int {

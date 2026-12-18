@@ -167,6 +167,27 @@ if [[ "$AGENT_BACKEND" == "litellm" ]]; then
   fi
 fi
 
+# Local model server (#25051 H19): the launcher passes one endpoint, already
+# rewritten to the container's host alias, and this maps it onto the backend's
+# own base-URL variable. The key, when there is one, is a name-only -e.
+if [[ -n "${HIVE_LOCAL_MODEL_ENDPOINT:-}" ]]; then
+  case "$AGENT_BACKEND" in
+    claude)
+      export ANTHROPIC_BASE_URL="$HIVE_LOCAL_MODEL_ENDPOINT"
+      if [[ -n "${HIVE_LOCAL_MODEL_KEY:-}" ]]; then export ANTHROPIC_API_KEY="$HIVE_LOCAL_MODEL_KEY"; fi
+      ;;
+    codex|opencode)
+      export OPENAI_BASE_URL="$HIVE_LOCAL_MODEL_ENDPOINT"
+      if [[ -n "${HIVE_LOCAL_MODEL_KEY:-}" ]]; then export OPENAI_API_KEY="$HIVE_LOCAL_MODEL_KEY"; fi
+      ;;
+    *)
+      echo "ERROR: ${AGENT_BACKEND} has no base-URL route for a local model server (claude, codex and opencode have)."
+      exit 1
+      ;;
+  esac
+  unset HIVE_LOCAL_MODEL_KEY
+fi
+
 # ── Materialize a delivered Claude credential (#5103) ──
 # A K8s contributor pod cannot mount the operator's ~/.claude, so `just
 # contribute-k8s` ships the operator's logged-in .credentials.json base64-

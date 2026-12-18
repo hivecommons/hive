@@ -35,7 +35,7 @@ const CONST_LINES = [
   'const INBOX_SEARCH_PLACEHOLDER =',
 ].map(lineSrc).join('\n');
 
-const MAIL_FNS = ['inboxMailEnabled', 'inboxMailViewSel', 'inboxMailCanWrite', 'inboxMailListItems', 'inboxMailMainHtml', 'inboxMailSelectView',
+const MAIL_FNS = ['inboxMailEnabled', 'inboxMailViewSel', 'inboxMailCanWrite', 'inboxMailCanMoveTo', 'inboxMailListItems', 'inboxMailMainHtml', 'inboxMailSelectView',
   'inboxMailNoteFolderSelected', 'inboxMailSetState', 'inboxMailMarkRead', 'inboxMailFlag', 'inboxMailArchive', 'inboxMailTrash', 'inboxMailRestore',
   'inboxWireItems',
   'inboxMailRowButtonsHtml', 'inboxMailSelectedKeys', 'inboxMailBulkGroups', 'inboxMailBulkRun', 'inboxMailRailHtml', 'inboxMailIsUnread',

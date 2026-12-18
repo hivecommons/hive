@@ -8457,18 +8457,35 @@ test('#7777 task_assign with an unwritable task file path does not crash the rel
 // when AGENT_MODEL is unset. Precedence: AGENT_MODEL → detected → ''.
 // ---------------------------------------------------------------------------
 
-// Builds a claude-style transcript fixture: ~/.claude/projects/<hash>/x.jsonl
-// with assistant turns recording message.model. Returns the projects dir and
-// the session file path (so tests can append a later turn = /model switch).
-function makeClaudeFixture(turns) {
+// claudeProjectName names a launch directory the way Claude Code names its
+// project directory under ~/.claude/projects.
+function claudeProjectName(dir) {
+  return dir.replace(/[^A-Za-z0-9]/g, '-');
+}
+
+// writeClaudeSession writes one claude session file of `turns` under
+// <projectsDir>/<project>/<name> and sets its mtime.
+function writeClaudeSession(projectsDir, project, name, turns, mtime) {
+  const file = path.join(projectsDir, project, name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, turns.map(t => JSON.stringify(t)).join('\n') + '\n');
+  fs.utimesSync(file, mtime, mtime);
+  return file;
+}
+
+// Builds a claude-style transcript fixture: ~/.claude/projects/<project>/x.jsonl
+// with assistant turns recording message.model. The project is the one for
+// the directory the relay launches claude in (the relay's cwd under test),
+// and the mtime is just after any relay this test loads has started: only
+// that session is the task's own (#25107). Returns the projects dir and the
+// session file path (so tests can append a later turn = /model switch).
+function makeClaudeFixture(turns, { project = claudeProjectName(process.cwd()), mtime = new Date(Date.now() + 60000) } = {}) {
   const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
   fs.mkdirSync(scratchRoot, { recursive: true });
   const root = fs.mkdtempSync(path.join(scratchRoot, 'model-detect-'));
-  const projDir = path.join(root, 'projects', '-home-dev-work');
-  fs.mkdirSync(projDir, { recursive: true });
-  const file = path.join(projDir, 'session-abc.jsonl');
-  fs.writeFileSync(file, turns.map(t => JSON.stringify(t)).join('\n') + '\n');
-  return { root, projectsDir: path.join(root, 'projects'), file };
+  const projectsDir = path.join(root, 'projects');
+  const file = writeClaudeSession(projectsDir, project, 'session-abc.jsonl', turns, mtime);
+  return { root, projectsDir, file };
 }
 
 function assistantTurn(model) {
@@ -8536,6 +8553,96 @@ test('#4117: a mid-session model switch is picked up by the progress tick and se
     teardown(relay);
     fs.rmSync(fx.root, { recursive: true, force: true });
   }
+});
+
+// #25107: every reader of the claude transcript reads the session the relay
+// launched for the task, never the newest session anywhere on the machine.
+function claudeTaskAndUnrelated() {
+  const fx = makeClaudeFixture([
+    claudeUsageTurnAt('claude-task-model-a', { input_tokens: 100, output_tokens: 10 }, '2026-12-08T10:05:00Z', 'high'),
+  ]);
+  const unrelated = writeClaudeSession(fx.projectsDir, '-home-someone-else-project', 'other.jsonl', [
+    claudeUsageTurnAt('claude-other-model-b', { input_tokens: 9000, output_tokens: 900 }, '2026-12-08T10:06:00Z', 'low'),
+  ], new Date(Date.now() + 120000));
+  return { fx, unrelated };
+}
+
+function claudeUsageTurnAt(model, usage, timestamp, effort) {
+  return { type: 'assistant', timestamp, message: { model, usage, effort } };
+}
+
+test('#25107: claude model comes from the task session, not a newer unrelated one', () => {
+  const { fx } = claudeTaskAndUnrelated();
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    assert.strictEqual(relay.detectClaudeModel(), 'claude-task-model-a');
+    assert.strictEqual(relay.refreshDetectedModel(), 'claude-task-model-a');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25107: claude usage sums only the task session', () => {
+  const { fx } = claudeTaskAndUnrelated();
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.usageFields(),
+      { usage: { executor: { input_tokens: 100, output_tokens: 10 } } });
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25107: claude effort and the audit transcript come from the task session', () => {
+  const { fx } = claudeTaskAndUnrelated();
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    assert.strictEqual(relay.observedClaudeEffort(), 'high');
+    assert.strictEqual(relay.auditTranscriptFile(), fx.file);
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25107: only an unrelated newer session reports no model, usage, effort or transcript', () => {
+  const { fx } = claudeTaskAndUnrelated();
+  fs.rmSync(fx.file);
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    assert.strictEqual(relay.detectClaudeModel(), '');
+    assert.strictEqual(relay.claudeUsageSince(Date.parse('2026-12-08T10:00:00Z')), null);
+    relay.setCurrentTaskStartedAt('2026-12-08T10:00:00Z');
+    assert.deepStrictEqual(relay.usageFields(), {});
+    assert.strictEqual(relay.observedClaudeEffort(), '');
+    assert.strictEqual(relay.auditTranscriptFile(), null);
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25107: a newer subagent transcript under the task session does not change the model', () => {
+  const fx = makeClaudeFixture([assistantTurn('claude-task-model-a')]);
+  const session = path.basename(fx.file, '.jsonl');
+  writeClaudeSession(fx.projectsDir, path.join(claudeProjectName(process.cwd()), session, 'subagents'), 'agent-1.jsonl',
+    [{ ...assistantTurn('claude-subagent-model'), isSidechain: true, agentId: '1' }], new Date(Date.now() + 120000));
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    assert.strictEqual(relay.detectClaudeModel(), 'claude-task-model-a');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25107: a session in the task project written before the relay started is not the task\'s', () => {
+  const fx = makeClaudeFixture([assistantTurn('claude-stale-model')], { mtime: new Date(Date.now() - 3600000) });
+  const relay = loadRelay({ backend: 'claude', model: '', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir } });
+  try {
+    assert.strictEqual(relay.detectClaudeModel(), '');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25107: a headless claude run reads the project of its task workspace', () => {
+  const fx = makeClaudeFixture([assistantTurn('claude-relay-cwd-model')], { mtime: new Date(Date.now() + 120000) });
+  const workspace = path.join(fx.root, 'workspace');
+  fs.mkdirSync(workspace, { recursive: true });
+  writeClaudeSession(fx.projectsDir, claudeProjectName(fs.realpathSync(workspace)), 'task.jsonl',
+    [assistantTurn('claude-workspace-model')], new Date(Date.now() + 60000));
+  const relay = loadRelay({ backend: 'claude', model: '', mode: 'headless', env: { HIVE_CLAUDE_PROJECTS_DIR: fx.projectsDir, HIVE_WORKSPACE_DIR: workspace } });
+  try {
+    assert.strictEqual(relay.claudeProjectDirName(workspace), claudeProjectName(workspace));
+    assert.strictEqual(relay.detectClaudeModel(), 'claude-workspace-model');
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
 test('#4117: synthetic placeholder turns are skipped in favor of the last real model', () => {
@@ -20452,6 +20559,38 @@ test('auto-update: same-sha loop guard stops a second re-exec', () => {
   teardown(relay);
 });
 
+// Test: a relay already running under a forwarding parent does not stack a
+// second one on its next update (#25042): it tears down and exits with the
+// respawn code, and spawns nothing. The forwarding parent's side of that
+// protocol is covered with real processes in bin/lib/contributor-relay-reexec.test.js.
+test('auto-update: a re-exec under a forwarding parent hands back instead of stacking another', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const { RELAY_REEXEC_EXIT_CODE, RELAY_REEXEC_PARENT_ENV } = require('./lib/contributor-relay-reexec.js');
+  const exits = [];
+  relay.__setExitProcess(code => { exits.push(code); });
+  const prev = process.env[RELAY_REEXEC_PARENT_ENV];
+  const log = console.log;
+  const childProcess = require('node:child_process');
+  const realSpawn = childProcess.spawn;
+  const spawned = [];
+  childProcess.spawn = (...a) => { spawned.push(a); throw new Error('unexpected spawn'); };
+  process.env[RELAY_REEXEC_PARENT_ENV] = String(process.ppid);
+  console.log = () => {};
+  try {
+    assert.strictEqual(relay.reexecRelay(), true);
+    assert.deepStrictEqual(exits, [RELAY_REEXEC_EXIT_CODE]);
+    assert.deepStrictEqual(spawned, [], 'the relay must not spawn its own successor');
+    exits.length = 0;
+    assert.strictEqual(relay.checkAndApplyUpdate({ isPeriodic: true }), false, 'a handed-off relay must not update again');
+    assert.deepStrictEqual(exits, []);
+  } finally {
+    console.log = log;
+    childProcess.spawn = realSpawn;
+    if (prev === undefined) delete process.env[RELAY_REEXEC_PARENT_ENV]; else process.env[RELAY_REEXEC_PARENT_ENV] = prev;
+    teardown(relay);
+  }
+});
+
 (async () => {
   for (const [name, fn] of only ? tests.filter(([n]) => n.includes(only)) : tests) {
     try {
@@ -26440,6 +26579,35 @@ test('#24538 no quota reading holds by default as quota_unmeasurable, and the op
   try {
     const d = admit.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
     assert.deepStrictEqual([d.admit, d.reason], [true, 'unprovisioned']);
+  } finally { console.warn = warn; console.log = log; teardown(admit); }
+});
+
+// #25126: copilot has no built-in quota reader, so the unprovisioned warning
+// must say so and name the three ways out instead of the generic message.
+test('#25126 copilot unprovisioned warning names the missing reader and the three options', () => {
+  const none = { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' };
+  const warn = console.warn;
+  const log = console.log; console.log = () => {};
+  let warned = [];
+  console.warn = (...a) => warned.push(a.join(' '));
+  const held = loadRelay({ backend: 'copilot', env: { ...none, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: '' } });
+  try {
+    const d = held.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
+    assert.deepStrictEqual([d.admit, d.reason], [false, 'quota_unmeasurable']);
+    const copilot = warned.filter(w => w.includes('copilot backend has no built-in quota reader'));
+    assert.strictEqual(copilot.length, 1, `want one copilot warning, got ${JSON.stringify(warned)}`);
+    for (const needle of ['--budget-kind pay_per_use', 'HIVE_CONTRIBUTOR_QUOTA_READING_FILE', 'HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit']) {
+      assert.ok(copilot[0].includes(needle), `warning must mention ${needle}: ${copilot[0]}`);
+    }
+  } finally { teardown(held); }
+  warned = [];
+  const admit = loadRelay({ backend: 'copilot', env: { ...none, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: 'admit' } });
+  try {
+    const d = admit.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
+    assert.deepStrictEqual([d.admit, d.reason], [true, 'unprovisioned']);
+    const copilot = warned.filter(w => w.includes('copilot backend has no built-in quota reader'));
+    assert.strictEqual(copilot.length, 1, `want one copilot warning, got ${JSON.stringify(warned)}`);
+    assert.ok(copilot[0].includes('may consume paid premium requests'), copilot[0]);
   } finally { console.warn = warn; console.log = log; teardown(admit); }
 });
 

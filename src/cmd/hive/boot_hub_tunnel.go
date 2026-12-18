@@ -21,6 +21,7 @@ func (b *boot) startHubTunnel() {
 		HiveID:          b.cfg.HiveID,
 		Key:             spoke.SpokeHeartbeatKey(),
 		Handler:         b.dashSrv.Handler(),
+		AskHandler:      b.dashSrv.TunnelAskHandler(),
 		AllowedPrefixes: prefixes,
 		Logger:          b.logger,
 		OnForward: func(method, path string) {

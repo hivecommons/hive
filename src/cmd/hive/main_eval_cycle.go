@@ -1014,7 +1014,11 @@ func runEvalCycle(
 	// has not moved past the window gets a dashboard alert and one audit
 	// event. Reads the snapshot only; no GitHub calls, so it runs every cycle.
 	if dashSrv != nil {
-		runFixLoopStallDetector(cfg, actionable, dashSrv, fixLoopStalls, time.Now(), logger)
+		var stallKicker fixLoopStallKicker
+		if agentMgr != nil {
+			stallKicker = agentKicker{mgr: agentMgr}
+		}
+		runFixLoopStallDetectorWith(cfg, actionable, dashSrv, fixLoopStalls, stallKicker, time.Now(), logger)
 	}
 
 	// Refresh budget spend from lifetime token totals before Evaluate so
@@ -1051,6 +1055,11 @@ func runEvalCycle(
 	// now, so it withholds those agents' kicks and the hive's own budget is
 	// not spent on work a contributor is already doing.
 	gov.SetContributorCoverage(contributorRoleCoverage(dashSrv, time.Now()))
+
+	// Budget pace offload (#24945): report who could take a hive agent role
+	// and log the pace recommendation when it changes. Show-only for now.
+	gov.SetPaceOffloadRoster(paceOffloadRoster(dashSrv, time.Now()))
+	gov.ObservePaceOffload()
 
 	agentsDue := gov.EvaluateWithRepoDepths(
 		actionable.Issues.Count,

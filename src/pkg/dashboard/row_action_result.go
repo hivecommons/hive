@@ -68,7 +68,11 @@ const (
 	rowActionNeedsHuman  = "needs-human"
 	rowActionMerged      = "merged"
 	rowActionQueued      = "queued-for-merge"
-	rowActionNoop        = "noop-already-applied"
+	// rowActionReleasedToQueue: released to the unclaimed fix queue
+	// (hivecommons/hive#25040), distinct from rowActionReleased (a hold
+	// released).
+	rowActionReleasedToQueue = "released-to-queue"
+	rowActionNoop            = "noop-already-applied"
 	// rowActionDecidedEach is an issue job that decided each nested PR on
 	// its own; the per-PR results ride delegatedDecisionJob.Items.
 	rowActionDecidedEach = "decided-each"

@@ -198,7 +198,8 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	"UpgradeDrainUntil":     mirrorFieldMirrored,
 	"SelfServiceUpgrade":    mirrorFieldDropped,
 	// Owner action acknowledgment (action ID).
-	"OwnerActionAck": mirrorFieldMirrored,
+	"OwnerActionAck":    mirrorFieldMirrored,
+	"OwnerActionResult": mirrorFieldMirrored,
 	// Fleet contribution, repo activity and quadrant signals.
 	"PRsMerged90d":                 mirrorFieldMirrored,
 	"PRsRejected90d":               mirrorFieldMirrored,

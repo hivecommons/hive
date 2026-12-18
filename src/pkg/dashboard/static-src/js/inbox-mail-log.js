@@ -122,7 +122,24 @@
       if (typeof fetchInbox === 'function') await fetchInbox();
     }
     function inboxMailLogApprove(ids) { return inboxMailLogAct(ids, 'approve'); }
-    function inboxMailLogDecline(ids) { return inboxMailLogAct(ids, 'decline'); }
+    // Decline deletes every item a held mail brought. Ask first, with the
+    // count and the names this hive knows, so a bulk action cannot erase
+    // files in one click.
+    async function inboxMailLogDecline(ids) {
+      const list = String(ids || '').split(',').filter(Boolean);
+      const found = list.map(id => (typeof inboxFind === 'function' ? inboxFind('email', id) : null)).filter(Boolean);
+      const names = found.map(it => it.title || it.display_name || it.id);
+      const sample = names.length ? names.map(n => '• ' + n).join('\n') + '\n\n' : '';
+      const ok = await hiveConfirm({
+        title: list.length === 1 ? 'Decline this mailed-in item?' : 'Decline ' + list.length + ' mailed-in items?',
+        message: 'This deletes the ' + (list.length === 1 ? 'file this held mail brought' : list.length + ' files these held mails brought') +
+          ' from this hive, and ' + (list.length === 1 ? 'its Inbox item' : 'their Inbox items') + '.\n\n' + sample + 'This cannot be undone.',
+        confirmLabel: 'Decline and delete',
+        danger: true
+      });
+      if (!ok) return;
+      return inboxMailLogAct(ids, 'decline');
+    }
     function inboxMailLogHtml(data) {
       const events = (data && Array.isArray(data.events)) ? data.events : [];
       if (!events.length) return '';

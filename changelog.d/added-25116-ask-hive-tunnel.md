@@ -1,0 +1,1 @@
+- Hive owners can use Ask Hive from the hub's Fleet page for eligible self-hosted hives behind NAT or a tailnet. Ask uses the outbound tunnel and reports when the hive is unreachable ([#25116](https://github.com/hivecommons/hive/issues/25116)).

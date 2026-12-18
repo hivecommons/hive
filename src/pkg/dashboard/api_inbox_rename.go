@@ -78,6 +78,11 @@ func (s *Server) handleInboxRename(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !s.inboxItemVisibleToRequest(r, svc, source, id) {
+		// An item the caller cannot see answers like an unknown one.
+		jsonError(w, inbox.ErrItemNotFound.Error(), http.StatusNotFound)
+		return
+	}
 	actor := requestUser(r)
 	res, err := svc.Rename(r.Context(), source, id, req.Name, actor)
 	if err != nil {
@@ -107,6 +112,10 @@ func (s *Server) handleInboxRenameReset(w http.ResponseWriter, r *http.Request) 
 	}
 	source, id, ok := inboxRenameRef(w, req.Source, req.ItemID)
 	if !ok {
+		return
+	}
+	if !s.inboxItemVisibleToRequest(r, svc, source, id) {
+		jsonError(w, inbox.ErrItemNotFound.Error(), http.StatusNotFound)
 		return
 	}
 	reset, err := svc.ResetName(r.Context(), source, id)

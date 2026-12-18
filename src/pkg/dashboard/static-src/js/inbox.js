@@ -539,6 +539,7 @@
       }
       if (it.dismissed) pills += '<span class="kc-pill" title="Kept as a Knowledge fact only">knowledge only</span>';
       if (it.awaiting_approval) pills += '<span class="kc-pill" data-status="warn" title="Mailed in by a sender outside this hive\'s allowlist: it cannot be shared or transcribed until the owner approves it">awaiting approval</span> ';
+      if (typeof inboxItemPrivacyPillHtml === 'function') pills += inboxItemPrivacyPillHtml(it);
       pills += inboxSharePillsHtml(it, key);
       for (const d of Object.keys(it.share_intents || {})) {
         const si = it.share_intents[d];
@@ -568,6 +569,7 @@
       // Move to folder: the keyboard-accessible filing path, so drag and
       // drop is never the only way (inbox-folders.js).
       if (typeof inboxMoveButtonHtml === 'function') actions += inboxMoveButtonHtml(it);
+      if (typeof inboxItemPrivacyButtonHtml === 'function') actions += inboxItemPrivacyButtonHtml(it);
       // Mail actions (inbox-mail.js): flag, archive, trash or restore.
       if (typeof inboxMailRowButtonsHtml === 'function') actions += inboxMailRowButtonsHtml(it);
       // Delete for every item kind (#18694, inbox-delete.js) is the last
@@ -917,6 +919,14 @@
       // The explicit refusal: never an empty list, never a spinner, never a
       // partially rendered panel.
       if (!inboxRoleAllowed()) { panel.innerHTML = '<div class="muted-note inbox-role-refused" role="note">The Inbox is not available for your role. Ask this hive\'s owner for read-write access.</div>'; return; }
+      // Nothing is visible to this identity (for example a private Inbox it is
+      // not listed on). Say so plainly and render no folder name or count.
+      if (data.empty_state) {
+        if (badge) setSidebarCountBadge(badge, 0, '0 unprocessed');
+        setSectionSummary('inbox-section', 'nothing shared');
+        panel.innerHTML = '<div class="muted-note inbox-empty-shared" role="note">Nothing has been shared with you.</div>';
+        return;
+      }
       const items = data.items || [];
       const unprocessed = Number(data.unprocessed) || 0;
       if (badge) setSidebarCountBadge(badge, unprocessed, unprocessed + ' unprocessed');
@@ -1059,7 +1069,20 @@
       await fetchInbox();
     }
     function inboxEmailApprove(id) { return inboxEmailAct(id, 'approve'); }
-    function inboxEmailDecline(id) { return inboxEmailAct(id, 'decline'); }
+    // Decline deletes the mailed-in file. Ask first, naming the item, so a
+    // stray click or key press cannot erase what arrived without approval.
+    async function inboxEmailDecline(id) {
+      const it = typeof inboxFind === 'function' ? inboxFind('email', id) : null;
+      const name = (it && (it.title || it.display_name)) || 'this mailed-in item';
+      const ok = await hiveConfirm({
+        title: 'Decline this mailed-in item?',
+        message: 'This deletes "' + name + '" and the file it brought from this hive. This cannot be undone.',
+        confirmLabel: 'Decline and delete',
+        danger: true
+      });
+      if (!ok) return;
+      return inboxEmailAct(id, 'decline');
+    }
 
     async function inboxDismiss(src, id) {
       try { const d = await inboxPostDismiss([{ source: src, item_id: id }], false); showToast(d && d.waiting_transcript ? 'Transcribing, then → Knowledge' : 'Kept as a Knowledge fact only', 'success'); await fetchInbox(); }

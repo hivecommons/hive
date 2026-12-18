@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // Server-side Inbox search (hivecommons/hive#24422). It runs on the hive so
@@ -175,14 +177,24 @@ func (q SearchQuery) matchesFolder(it Item, fs *FolderStore, user string) bool {
 // Search lists the items matching q for the identity, newest first, across
 // every folder and mailbox except Trash.
 func (s *Service) Search(ctx context.Context, user, q string) ([]Item, error) {
+	return s.SearchVisible(ctx, user, q, Viewer{Identity: user, Role: config.RoleReadWrite})
+}
+
+// SearchVisible is Search with the requesting identity's viewer, so private
+// items and private folders are enforced against live hive access.
+func (s *Service) SearchVisible(ctx context.Context, user, q string, viewer Viewer) ([]Item, error) {
 	items, err := s.Items(ctx)
 	if err != nil && len(items) == 0 {
 		return nil, err
 	}
 	fs := s.Folders()
+	// Search never returns an item the viewer may not see: privacy and folder
+	// visibility are applied before matching, so a hidden item is never
+	// considered, counted or serialised.
 	if fs != nil {
 		fs.ApplyTo(items, user)
 		fs.ApplyMailState(items, user)
+		items = fs.VisibleItems(viewer, items)
 	}
 	query := ParseSearchQuery(q)
 	out := make([]Item, 0, len(items))

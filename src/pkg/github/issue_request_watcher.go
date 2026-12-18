@@ -2224,6 +2224,10 @@ type CreateIssueResult struct {
 	// match was on one component path; "" for an equal file set, where every
 	// cited path is shared.
 	SameFilePath string
+	// LabelsMissing lists the requested labels the create could not ensure
+	// in the repository and filed the issue without (#25113). Nil when every
+	// label was applied or when no issue was created.
+	LabelsMissing []string
 }
 
 // CreateIssueRequest is what every hive issue-create path hands the central
@@ -2616,7 +2620,7 @@ func (c *Client) planOrCreateIssue(ctx context.Context, req CreateIssueRequest, 
 	// duplicate guards. Terminal label failures still degrade to unlabeled,
 	// and so does any failure on a non-lane origin/* label: those origins are
 	// never gates, so a label-API blip must not block the filing itself.
-	var usable []string
+	var usable, missing []string
 	for _, l := range labels {
 		l = strings.TrimSpace(l)
 		if l == "" {
@@ -2632,6 +2636,7 @@ func (c *Client) planOrCreateIssue(ctx context.Context, req CreateIssueRequest, 
 			}
 			c.logger.Warn("CreateIssue: could not ensure label, creating without it",
 				slog.String("repo", repoName), slog.String("label", l), slog.String("reason_class", reasonClass), slog.String("error", err.Error()))
+			missing = append(missing, l)
 			continue
 		}
 		usable = append(usable, l)
@@ -2693,7 +2698,7 @@ func (c *Client) planOrCreateIssue(ctx context.Context, req CreateIssueRequest, 
 	}
 	c.logger.Info("CreateIssue: issue created as the App bot",
 		slog.String("repo", repoName), slog.Int("number", issue.GetNumber()))
-	return CreateIssueResult{Number: issue.GetNumber(), URL: issue.GetHTMLURL(), ID: issue.GetID(), SameFileAs: sameFileAs, SameFilePath: sameFilePath}, nil
+	return CreateIssueResult{Number: issue.GetNumber(), URL: issue.GetHTMLURL(), ID: issue.GetID(), SameFileAs: sameFileAs, SameFilePath: sameFilePath, LabelsMissing: missing}, nil
 }
 
 func requireExpectedOpenIssue(expected, actual int) error {
@@ -3020,9 +3025,12 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 		Direction:   "desc",
 		ListOptions: gh.ListOptions{PerPage: 100},
 	}
+	// Under a scan scope (#25075) the pages come from the context's shared
+	// listing, so a batch of lookups over one repository lists it once.
+	scope := issueScanScopeFrom(ctx)
 	for page := 1; page <= scanOpenIssuesMaxPages; page++ {
 		opts.ListOptions.Page = page
-		issues, resp, err := c.client.Issues.ListByRepo(ctx, owner, repo, opts)
+		issues, more, err := c.listOpenIssuePage(ctx, owner, repo, opts, scope)
 		if err != nil {
 			return openIssueMatches{}, err
 		}
@@ -3066,7 +3074,7 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 				}
 			}
 		}
-		if resp == nil || resp.NextPage == 0 {
+		if !more {
 			break
 		}
 	}

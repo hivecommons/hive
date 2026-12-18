@@ -33,6 +33,10 @@
       const clankerRoles = (hub.clanker_agent_roles || []).map(function(r) { return String(r || '').toLowerCase(); });
       const clankerGrants = Array.isArray(hub.clanker_agent_grants) ? hub.clanker_agent_grants : [];
       const clankerAvailable = (hub.clanker_agent_roles_available || []);
+      // Which roles have work a ClankeR can actually be handed (a review or
+      // issue lane) and which have none, with the server's reason. A role with
+      // no lane is marked so an operator does not grant a role that sits idle.
+      const clankerLanes = (hub.clanker_agent_role_lanes || {});
       const helpLinksText = (hub.contribute_help_links || []).map(function(l) { return (l.label || '') + ' | ' + (l.url || ''); }).join('\n');
       const privilegedDelegatableRoles = ['ci-maintainer', 'sec-check', 'architect'];
       // Filter modes: 'allow' = only matching pass; 'deny' (default) = matching skipped.
@@ -162,7 +166,12 @@
           <div class="clanker-settings" id="hub-clanker-agent-roles">
             ${clankerAvailable.length === 0 ? '<span class="fs-xs text-muted">No selectable agent roles are configured.</span>' : clankerAvailable.map(function(r) {
               const checked = clankerRoles.includes(String(r).toLowerCase());
-              return '<label class="clanker-role-option"><input type="checkbox" data-ux-tier="advanced" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">may be run by a ClankeR (still needs a grant)</span></label>';
+              const lane = clankerLanes[r] || {};
+              const hasLane = lane.lane === 'review_queue' || lane.lane === 'issue_lane';
+              const note = hasLane
+                ? ('work lane: ' + (lane.lane === 'review_queue' ? 'review queue' : 'issue lane') + ' (still needs a grant)')
+                : ('no work lane - ' + esc(String(lane.reason || 'a ClankeR holding this role would sit idle')));
+              return '<label class="clanker-role-option' + (hasLane ? '' : ' clanker-role-nolane') + '"><input type="checkbox" data-ux-tier="advanced" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">' + note + '</span></label>';
             }).join('')}
           </div>
         </div>
@@ -328,6 +337,14 @@
             <div id="hub-set-${key}" class="config-toggle-switch ${on ? 'on' : ''} ${owner ? '' : 'disabled'}" data-action="toggleConfigSwitch" data-section="hub" data-key="${key}" role="switch" aria-checked="${on ? 'true' : 'false'}"></div>
             <span class="config-toggle-label">${esc(label)} ${yamlHint(path)} ${mark(label, tip)} <span class="text-muted">— ${help}</span></span>
           </div>`;
+      const select = (key, label, path, value, options, help, tip) => `
+          <div class="config-field">
+            <label for="hub-set-${key}">${esc(label)} ${yamlHint(path)} ${mark(label, tip)}</label>
+            <select id="hub-set-${key}" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="hub" data-arg1="${key}" data-arg-types="s,s,v" ${dis}>
+              ${options.map(o => `<option value="${esc(o)}" ${o === value ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+            </select>
+            <div class="config-help">${help}</div>
+          </div>`;
       const secret = (key, label, path, isSet, help, tip) => `
           <div class="config-field">
             <label for="hub-set-${key}">${esc(label)} ${yamlHint(path)} ${mark(label, tip)} <span class="text-muted">${isSet ? 'set (hidden)' : 'not set'}</span></label>
@@ -350,6 +367,10 @@
             ${text('contribute_already_done_label', 'Already-done label', 'hub.contribute_already_done_label', st.contribute_already_done_label, 'Default (' + (def.contribute_already_done_label || 'hive/already-done') + ')', 'Applied to issues a contributor found already resolved. Empty restores the default.' + live, 'Applied to issues a contributor found already resolved. It is also in the default contribute skip label set, so labelled issues stay out of the offer queue until a maintainer removes it. Empty restores the default (hive/already-done).')}
             ${num('contribute_already_done_hold_days', 'Already-done hold (days)', 'hub.contribute_already_done_hold_days', st.contribute_already_done_hold_days, def.contribute_already_done_hold_days || 30, 0, 365, 'Offer suppression after an "already done" verdict, 1–365. 0 restores the default.' + live, 'The longer offer suppression for an already-done verdict while the label/comment path is pending or if cited evidence cannot be verified. Separate from the task cooldown. 0 restores the default (30).')}
             ${num('contribute_wall_retention_days', 'Contributor wall retention (days)', 'hub.contribute_wall_retention_days', hub.contribute_wall_retention_days, def.contribute_wall_retention_days || 90, 0, 3650, 'Older wall posts are pruned, 0–3650. 0 restores the default.' + live, 'Bounds wall posts stored on the hub data volume next to contributor profiles. Older posts are pruned on load/write. 0 means the dashboard default (90 days).')}
+          </div>
+          <div class="config-field-row">
+            ${select('contribute_fix_lent_push', 'Lend a push key for rework', 'hub.contribute_fix_lent_push', st.contribute_fix_lent_push || def.contribute_fix_lent_push || 'off', ['off', 'fallback', 'always'], 'off by default. fallback: only when no connected relay can push to the PR itself, or after it has waited an hour. always: any relay at or above the tier below.' + live, 'Lets the hub give a PR\'s rework to a relay whose contributor cannot push to the PR\'s branch, lending that one task a short-lived push key for the PR\'s repository only. The key is revoked when the task ends. A PR from a fork is lent only when its author allows maintainer edits.')}
+            ${select('contribute_fix_lent_push_min_tier', 'Lowest tier lent a push key', 'hub.contribute_fix_lent_push_min_tier', st.contribute_fix_lent_push_min_tier || def.contribute_fix_lent_push_min_tier || 'trusted', ['contributor', 'trusted', 'merger'], 'trusted by default. A newcomer is never lent a key.' + live, 'The lowest trust tier a relay needs before the hub lends it a push key. A newcomer is never lent one, whatever this says.')}
           </div>
           ${roRow('Already-done unverified hold (days)', 'hub.contribute_already_done_unverified_hold_days', shown(st.contribute_already_done_unverified_hold_days || ''), 'deprecated alias of contribute_already_done_hold_days; set in hive.yaml')}
           ${roRow('Close already-done issues', 'hub.contribute_close_already_done', shown(st.contribute_close_already_done ? 'true' : 'false'), 'deprecated compatibility key, no longer read; set in hive.yaml')}

@@ -87,6 +87,31 @@ func (s *Server) handleInboxMailState(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "items[] entries need source and item_id", http.StatusBadRequest)
 		return
 	}
+	// A malformed mailbox is refused before visibility is consulted: the 400
+	// depends only on the request body, so it confirms nothing about any item.
+	mailbox := inbox.MailboxInbox
+	if req.Mailbox != nil {
+		mailbox = strings.TrimSpace(*req.Mailbox)
+		if !inbox.ValidMailbox(mailbox) {
+			jsonError(w, inbox.ErrMailboxUnknown.Error(), http.StatusBadRequest)
+			return
+		}
+		if mailbox != inbox.MailboxInbox {
+			if _, visible := s.inboxFolderVisibleToRequest(r, fs, mailbox); !visible {
+				jsonError(w, "mailbox access required", http.StatusForbidden)
+				return
+			}
+		}
+	}
+	// A state write to an item the caller cannot see answers like an unknown
+	// item, so marking read or archiving never confirms a hidden item.
+	visible := s.inboxVisibleKeys(r, svc)
+	for _, key := range keys {
+		if !visible[key] {
+			jsonError(w, "unknown inbox item", http.StatusNotFound)
+			return
+		}
+	}
 	// Each optional field is applied only when present: dereferencing a
 	// nil *bool here would panic, so no eager struct literal.
 	if req.Read != nil {
@@ -102,7 +127,7 @@ func (s *Server) handleInboxMailState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.Mailbox != nil {
-		if err := fs.SetMailbox(user, keys, strings.TrimSpace(*req.Mailbox)); err != nil {
+		if err := fs.SetMailbox(user, keys, mailbox); err != nil {
 			s.inboxFolderWriteError(w, err)
 			return
 		}
@@ -143,7 +168,7 @@ func (s *Server) handleInboxSearch(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "q is required", http.StatusBadRequest)
 		return
 	}
-	items, err := svc.Search(r.Context(), requestUser(r), q)
+	items, err := svc.SearchVisible(r.Context(), requestUser(r), q, s.inboxViewer(r))
 	if err != nil {
 		jsonError(w, "search failed: "+err.Error(), http.StatusInternalServerError)
 		return

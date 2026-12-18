@@ -726,6 +726,25 @@ Details worth knowing:
   @anthropic-ai/claude-code`); `hivectl capabilities` reports whether
   `ai_login.claude` is available.
 
+### owner-action — sign hub actions for your self-hosted hive
+
+```bash
+hivectl owner-action keygen --key-file ~/.config/hive/owner-action.key
+hivectl owner-action sign --key-file ~/.config/hive/owner-action.key \
+  --hive byo-alice--lab --owner alice --kind breaker --arg state=engage
+```
+
+A self-hosted hive runs an action queued from **My Hives** on the hub only with
+an approval signed by its owner's own key. `keygen` writes a new Ed25519 private
+key (mode 0600, never overwriting) and prints the `hub.owner_action_public_key`
+block to put in the hive's `hive.yaml`. `sign` prints one line of JSON (`id`,
+`kind`, `args`, `approval`) to paste into the My Hives dialog or send to
+`POST /api/hub/selfservice/hives/{id}/action`. `--owner` is the GitHub login
+that registered the hive; `--kind` is `upgrade`, `switch_channel`, `restart`,
+`breaker` or `reset_agent_restarts`; `--ttl` defaults to 10m (at most 15m). Both
+commands run locally and contact neither the hub nor the hive. See
+[Upgrade, restart or pause a self-hosted hive from the hub](hosted-hub.md#5-upgrade-restart-or-pause-a-self-hosted-hive-from-the-hub).
+
 ### tui — live terminal dashboard
 
 ```bash
@@ -1530,6 +1549,9 @@ hivectl hives set acme --shares 3                             # weight under the
 hivectl hives relay edit acme-opus --model claude-opus-4-6 --effort high
 hivectl hives audit --task 1234                               # local audit story for one task
 hivectl hives audit --clear --level reasoning                 # drop stored reasons, keep rows
+hivectl hives stats acme                                      # your tasks, PRs, tier and rank on the hive
+hivectl hives stats acme -o json                              # the hive.contributor.stats/v1 object
+hivectl hives waiting [acme] [-o json]                        # questions and reviews waiting on you, per hive
 hivectl hives rename acme acme-prod
 hivectl hives remove acme                                     # confirm, or --yes
 hivectl hives hub add commons --url https://hub.example.org   # track a hub
@@ -1632,6 +1654,18 @@ them in proportion to their shares. The relay reports the strategy as
 `hivectl hives relay edit <relay> [--backend <b>] [--model <m>] [--effort <e>]` changes a saved
 relay's backend, model or effort; a running relay applies it on restart. A new
 `--backend` must be a checked backend (feature `hives.relay_backend`, #24846 H24).
+`hivectl hives relay edit <relay> --model-server <url> [--model-server-key-env NAME]` points one relay
+at a model server on this machine or a private network (Ollama, vLLM, llama.cpp), stored as
+`model_server` on the relay entry (`url`, `key_env`, the name of a host variable holding the key,
+never the key). A public host is refused, and so is a backend without a base-URL route (only `claude`,
+`codex` and `opencode` have one). `--model-server ""` removes it. The launcher gives the container one
+endpoint, `HIVE_LOCAL_MODEL_ENDPOINT`, and the entrypoint maps it to `ANTHROPIC_BASE_URL` for `claude`
+and `OPENAI_BASE_URL` for `codex` and `opencode`; a loopback host is rewritten to `host.docker.internal`
+(`host.containers.internal` on podman) without host networking. On Linux Docker a server bound only to
+loopback is not reachable that way; bind it to a private address. Setting a model server implies budget
+kind `local` unless `--budget-kind` says otherwise, and the relay's audit rows are priced `local`
+(cost 0, `cost_price_source: local`) rather than at a tier estimate. `hives list` shows both. Feature:
+`hives.model_server` (#25051 H19).
 `hivectl hives relay edit <relay> --budget-kind subscription|pay_per_use|local [--monthly-cap <usd>]`
 declares what the relay's work costs, stored as `budget` on the relay entry in `profiles.yml`
 (`kind`, `monthly_cap_usd`; keys this hivectl does not know are kept). A `local` or `pay_per_use`
@@ -1659,6 +1693,17 @@ these through the `hives.shares`, `hives.json` and `hives.relay_edit` features o
 are only ever added within a schema major version, so readers ignore the ones
 they do not know. The `hives.audit_json` feature and the `hive.audit` entry in
 `schemas` of `hivectl capabilities` advertise it (#24846 H16).
+
+`hivectl hives stats <name> [-o json]` shows your own standing on a hive: tasks
+completed, pull requests opened and merged, trust tier with what it allows and
+what the next tier needs, and leaderboard rank (`not listed` when you opted out).
+It reads the registration token from the profile as the relay does and sends it
+to the hive's `GET /api/v1/contributor/me/stats`, which answers only for the
+token's owner and caches for 60 seconds. `-o json` prints the versioned
+`hive.contributor.stats/v1` object; readers ignore fields they do not know. A
+hive without the endpoint reports "this hive does not offer stats" and the
+command exits non-zero. The `hives.stats` feature of `hivectl capabilities`
+advertises it (#25051, Forager H15).
 
 `~/.config/hive/contributor.env` becomes a **generated projection** of that
 file. The relay, `src/compose-contributor.yaml` and `just contribute-k8s` keep

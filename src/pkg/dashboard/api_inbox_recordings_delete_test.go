@@ -175,8 +175,35 @@ func TestInboxRecordingDeleteInProgressAndUnknown(t *testing.T) {
 	if rec := doRecording(s, http.MethodDelete, recordingDeletePath("nope"), config.RoleOwner, nil, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown = %d, want 404", rec.Code)
 	}
+
 	id := startTestRecording(t, s, config.RoleReadWrite)
 	if rec := doRecording(s, http.MethodDelete, recordingDeletePath(id), config.RoleReadWrite, nil, nil); rec.Code != http.StatusConflict {
 		t.Fatalf("in-progress delete = %d %s, want 409", rec.Code, rec.Body)
+	}
+}
+
+func TestInboxRecordingLocalRoutesRespectPrivacy(t *testing.T) {
+	s, svc, _ := newRecordingTestServer(t, config.InboxRecording{})
+	creator := config.RoleReadWrite + "@example.com"
+	owner := config.RoleOwner + "@example.com"
+	s.deps.Config.Dashboard.AuthorizedUsers = []string{owner + ":owner", creator + ":read-write"}
+	fs := inbox.NewFolderStore("")
+	svc.EnableFolders(fs)
+	id := finishTestRecording(t, s, config.RoleReadWrite)
+	if err := fs.Privacy.SetItemPrivacy(inbox.Key(inbox.RecordingType, id), inbox.Privacy{Private: true, Access: []string{owner}}); err != nil {
+		t.Fatal(err)
+	}
+	audio := "/api/inbox/recordings/" + id + "/audio"
+	if rec := doRecordingAs(s, http.MethodGet, audio, config.RoleReadWrite, creator); rec.Code != http.StatusNotFound {
+		t.Fatalf("hidden recording audio = %d, want 404", rec.Code)
+	}
+	if rec := doRecordingAs(s, http.MethodDelete, recordingDeletePath(id), config.RoleReadWrite, creator); rec.Code != http.StatusNotFound {
+		t.Fatalf("hidden recording delete = %d, want 404", rec.Code)
+	}
+	if rec := doRecordingAs(s, http.MethodGet, audio, config.RoleOwner, owner); rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), recordingWebM) {
+		t.Fatalf("listed owner's audio = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doRecordingAs(s, http.MethodDelete, recordingDeletePath(id), config.RoleOwner, owner); rec.Code != http.StatusOK {
+		t.Fatalf("listed owner's delete = %d %s", rec.Code, rec.Body)
 	}
 }

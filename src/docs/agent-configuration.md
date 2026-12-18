@@ -1308,6 +1308,42 @@ agents:
   `/api/config/governor/cadence-scope` routes read and set the hive-level
   scope at runtime; see the [API reference](api-reference.md).
 
+### Budget pace offload
+
+When the inference budget is on pace to run out before the window resets, the
+governor can hand a hive agent role to an eligible contributor and hand it back
+once the pace recovers ([#24945](https://github.com/hivecommons/hive/issues/24945)).
+
+```yaml
+governor:
+  budget:
+    pace_offload: recommend      # off | recommend | on; default recommend
+    pace_offload_policy:
+      upper_ratio: 1.2           # offload while actual / expected spend is above this
+      lower_ratio: 1.0           # hand back below this; must be below upper_ratio
+      max_roles: 2               # roles offloaded at once
+      min_step_minutes: 30       # minimum time between two automatic steps
+      never_offload: [ci-maintainer] # roles kept on the hive
+      stopped: false             # kill switch for automatic steps
+      min_elapsed_pct: 5         # no pace before this much of the window has passed
+      role_cooldown_steps: 4     # step cool-downs before a handed-back role goes again
+```
+
+The pace compares the spend so far with the spend expected at this point of the
+window (`governor.budget.total_tokens` over `period_days`): a ratio of 1 is on
+pace, 1.5 is spending half as fast again. Each tick the governor ranks hive
+agent roles by spend (the supervisor is never offered) and picks the connected
+contributor relays that could take one: online, with a model the hive accepts,
+in an approved tier (`trusted`, `merger` or `advisor`) and not already working
+that role. It logs the step it recommends whenever that changes.
+
+**Show-only for now.** In every mode, `on` included, the governor only shows
+the recommendation; it does not yet assign roles. Read it at
+`GET /api/governor/budget-pace` or with the admin MCP's `budget_pace_read`;
+`acting` is `false` and, under `on`, `note` says so. With no token budget
+(`total_tokens: 0`) there is no pace yet, because the subscription usage gauge
+does not report its window.
+
 ## Queue-effect classes, Drain mode and the auto-balancer
 
 Every agent belongs to one of three queue-effect classes ([#22459](https://github.com/hivecommons/hive/issues/22459)). The class is derived from the agent's role, so replicas (`scanner-2`) inherit it from their base name; an unclassified agent is `unknown`. Set `agents.<name>.queue_effect` to override it (see [Queue categories and mode policies](#queue-categories-and-mode-policies)).
