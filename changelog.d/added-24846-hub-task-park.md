@@ -1,0 +1,1 @@
+- The hub accepts `task_park` and `task_unpark` (capability `task_park_v1`, advertised with `task_pause_v1`): a relay can park a paused task, free its slot for new work, and unpark it later; the parked task keeps its lease and claim to the pause hold and is released with no failure when it runs out (#24846 H14).

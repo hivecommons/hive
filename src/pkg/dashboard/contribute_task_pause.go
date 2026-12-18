@@ -73,7 +73,7 @@ func (h *ContributeWSHub) taskPauseMaxHold() time.Duration {
 func (h *ContributeWSHub) advertisedServerCapabilities() []string {
 	caps := serverCapabilities()
 	if h.taskPauseMaxHold() > 0 {
-		caps = append(caps, capTaskPauseV1)
+		caps = append(caps, capTaskPauseV1, capTaskParkV1)
 	}
 	return caps
 }
@@ -280,8 +280,11 @@ func (s *wsSession) handleTaskRelease(msg WSMessage) {
 	reason := normalizeTaskReleaseReason(msg.Reason)
 	c.mu.Lock()
 	task := heldTaskForFrameLocked(c, msg)
+	_, parked := c.parked[msg.TaskID]
 	c.mu.Unlock()
-	if task == nil {
+	if task == nil && parked {
+		h.releaseParkedTask(c, msg.TaskID, reason, false)
+	} else if task == nil {
 		h.logger.Info("[contribute-ws] task_release for a task this connection does not hold",
 			"username", contributorUsername(c), "task", msg.TaskID, "task_gen", msg.TaskGen)
 	} else {
