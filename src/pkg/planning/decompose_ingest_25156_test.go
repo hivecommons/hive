@@ -41,16 +41,6 @@ func writePlanFile(t *testing.T, store *beads.Store, epicID, content string) str
 	return path
 }
 
-func childrenOf(store *beads.Store, epicID string) []*beads.Bead {
-	var out []*beads.Bead
-	for _, b := range store.List(beads.ListFilter{}) {
-		if b.Meta(MetaParentEpic) == epicID {
-			out = append(out, b)
-		}
-	}
-	return out
-}
-
 func reload(t *testing.T, store *beads.Store, id string) *beads.Bead {
 	t.Helper()
 	b, err := store.Get(id)
