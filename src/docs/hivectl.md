@@ -1632,6 +1632,18 @@ them in proportion to their shares. The relay reports the strategy as
 `hivectl hives relay edit <relay> [--backend <b>] [--model <m>] [--effort <e>]` changes a saved
 relay's backend, model or effort; a running relay applies it on restart. A new
 `--backend` must be a checked backend (feature `hives.relay_backend`, #24846 H24).
+`hivectl hives relay edit <relay> --model-server <url> [--model-server-key-env NAME]` points one relay
+at a model server on this machine or a private network (Ollama, vLLM, llama.cpp), stored as
+`model_server` on the relay entry (`url`, `key_env`, the name of a host variable holding the key,
+never the key). A public host is refused, and so is a backend without a base-URL route (only `claude`,
+`codex` and `opencode` have one). `--model-server ""` removes it. The launcher gives the container one
+endpoint, `HIVE_LOCAL_MODEL_ENDPOINT`, and the entrypoint maps it to `ANTHROPIC_BASE_URL` for `claude`
+and `OPENAI_BASE_URL` for `codex` and `opencode`; a loopback host is rewritten to `host.docker.internal`
+(`host.containers.internal` on podman) without host networking. On Linux Docker a server bound only to
+loopback is not reachable that way; bind it to a private address. Setting a model server implies budget
+kind `local` unless `--budget-kind` says otherwise, and the relay's audit rows are priced `local`
+(cost 0, `cost_price_source: local`) rather than at a tier estimate. `hives list` shows both. Feature:
+`hives.model_server` (#25051 H19).
 `hivectl hives relay edit <relay> --budget-kind subscription|pay_per_use|local [--monthly-cap <usd>]`
 declares what the relay's work costs, stored as `budget` on the relay entry in `profiles.yml`
 (`kind`, `monthly_cap_usd`; keys this hivectl does not know are kept). A `local` or `pay_per_use`

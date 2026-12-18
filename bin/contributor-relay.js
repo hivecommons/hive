@@ -1188,6 +1188,7 @@ const QUOTA_GUARD_MODE = (process.env.HIVE_CONTRIBUTOR_QUOTA_GUARD || 'ask').tri
 const QUOTA_UNPROVISIONED_ADMIT_VALUE = 'admit';
 const QUOTA_UNMEASURABLE_REASON = 'quota_unmeasurable';
 const RELAY_BUDGET = relayBudget.parseBudget(process.env);
+const LOCAL_MODEL_ENDPOINT = (process.env.HIVE_LOCAL_MODEL_ENDPOINT || '').trim();
 const QUOTA_UNPROVISIONED_ADMIT = (process.env.HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED || '').trim().toLowerCase() === QUOTA_UNPROVISIONED_ADMIT_VALUE;
 const QUOTA_GUARD_DEFAULT_RESERVE = parseQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT', 20);
 const QUOTA_GUARD_SHORT_RESERVE = parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT');
@@ -5682,6 +5683,8 @@ function appendTaskActivity(facts, outcome, now = Date.now()) {
     backend: BACKEND,
     model: MODEL || facts.model || undefined,
     usage: facts.usage || undefined,
+    // #25051 H19: a task on the contributor's own model server has no marginal price.
+    local_model: LOCAL_MODEL_ENDPOINT ? true : undefined,
   };
   try {
     const existing = readActivityRecords();
