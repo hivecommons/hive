@@ -149,7 +149,7 @@ jobs:
       run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
     - name: Scan
       working-directory: src
-      run: govulncheck ./... ./crux/...
+      run: govulncheck ./...
   gosec:
     needs: required-context-scope
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' && needs.required-context-scope.outputs.scope-gosec != 'skip' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
@@ -193,24 +193,11 @@ jobs:
       run: |
         bash "$GITHUB_WORKSPACE/.github/scripts/gosec-scope.sh" "$RUNNER_TEMP"
         echo "src=$(cat "$RUNNER_TEMP/gosec-src.args")" >> "$GITHUB_OUTPUT"
-        echo "crux=$(cat "$RUNNER_TEMP/gosec-crux.args")" >> "$GITHUB_OUTPUT"
     - name: Scan
       working-directory: src
       run: '"${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-src.json" -stdout -verbose text ${{ steps.scope.outputs.src }}'
-    - name: Scan crux module
-      working-directory: src/crux
-      env:
-        CRUX_ARGS: ${{ steps.scope.outputs.crux }}
-      run: |
-        if [ "$CRUX_ARGS" = none ]; then
-          echo "No Crux package is affected by this diff; skipping the crux scan."
-          echo '{"Issues":[]}' > "${{ runner.temp }}/gosec-crux.json"
-        else
-          # shellcheck disable=SC2086 # CRUX_ARGS is a deliberate word-split package list
-          "${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-crux.json" -stdout -verbose text $CRUX_ARGS
-        fi
     - name: Fail on HIGH-severity findings
-      run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json" "${{ runner.temp }}/gosec-crux.json"
+      run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json"
   golangci-lint:
     needs: required-context-scope
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' && needs.required-context-scope.outputs.scope-golangci-lint != 'skip' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
@@ -241,7 +228,7 @@ jobs:
         INTEGRATION_CANDIDATE: ${{ true }}
       run: |
         set -uo pipefail
-        full='./... ./crux/...'
+        full='./...'
         args=$full
         sel=$RUNNER_TEMP/lint-pkgs.txt
         if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$INTEGRATION_CANDIDATE" != true ] &&

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -193,9 +194,30 @@ func TestPolicyCommandAllowlistEntriesHaveReasons(t *testing.T) {
 
 // commentEditAvailable reports whether the proxy or the relay offers an agent
 // any way to edit an existing comment.
+// cruxModuleDir locates the external Crux module this line consumes as
+// github.com/hivecommons/crux. Its rules.go is still the shipped proxy policy,
+// so the check reads it from the pinned module rather than an in-tree tree.
+func cruxModuleDir(t *testing.T) string {
+	t.Helper()
+	if dir := os.Getenv("CRUX_SRC_DIR"); dir != "" {
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			return dir
+		}
+	}
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/hivecommons/crux").Output()
+	if err != nil {
+		t.Fatalf("locating the external github.com/hivecommons/crux module: %v", err)
+	}
+	dir := strings.TrimSpace(string(out))
+	if st, statErr := os.Stat(dir); statErr != nil || !st.IsDir() {
+		t.Fatalf("external github.com/hivecommons/crux module directory %q is not readable", dir)
+	}
+	return dir
+}
+
 func commentEditAvailable(t *testing.T) bool {
 	t.Helper()
-	rules, err := os.ReadFile(filepath.Join("..", "..", "crux", "proxy", "rules.go"))
+	rules, err := os.ReadFile(filepath.Join(cruxModuleDir(t), "proxy", "rules.go"))
 	if err != nil {
 		t.Fatalf("read proxy rules: %v", err)
 	}

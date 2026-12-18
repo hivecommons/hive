@@ -262,7 +262,9 @@ jobs:
 
       - name: Scan
         working-directory: src
-        run: govulncheck ./... ./crux/...
+        # Crux is consumed as the external module github.com/hivecommons/crux;
+        # it is not part of this checkout, so ./... is the whole surface here.
+        run: govulncheck ./...
 
   gosec:
     needs: required-context-scope
@@ -336,7 +338,6 @@ jobs:
         run: |
           bash "$GITHUB_WORKSPACE/.github/scripts/gosec-scope.sh" "$RUNNER_TEMP"
           echo "src=$(cat "$RUNNER_TEMP/gosec-src.args")" >> "$GITHUB_OUTPUT"
-          echo "crux=$(cat "$RUNNER_TEMP/gosec-crux.args")" >> "$GITHUB_OUTPUT"
 
       # -exclude-generated: generated files are not hand-maintained, so a
       # finding there is not actionable by a reviewer.
@@ -366,29 +367,13 @@ jobs:
       # (test-native-queue-workflows.py enforces it).
       - name: Scan
         working-directory: src
-        # The nested src/crux module is not loaded from here; it has its own
-        # "Scan crux module" step below.
+        # Crux is consumed as the external module github.com/hivecommons/crux;
+        # it is not part of this checkout, so this scan covers the whole
+        # in-repo surface.
         run: '"${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-src.json" -stdout -verbose text ${{ steps.scope.outputs.src }}'
 
-      # src/crux is a nested Go module: the src/ scan above does not load it
-      # (0 "Checking file: .../src/crux/" lines), so scan it from its own root.
-      # `none`: the diff affects no Crux package, so there is nothing to scan;
-      # write the empty report the HIGH gate still requires.
-      - name: Scan crux module
-        working-directory: src/crux
-        env:
-          CRUX_ARGS: ${{ steps.scope.outputs.crux }}
-        run: |
-          if [ "$CRUX_ARGS" = none ]; then
-            echo "No Crux package is affected by this diff; skipping the crux scan."
-            echo '{"Issues":[]}' > "${{ runner.temp }}/gosec-crux.json"
-          else
-            # shellcheck disable=SC2086 # CRUX_ARGS is a deliberate word-split package list
-            "${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-crux.json" -stdout -verbose text $CRUX_ARGS
-          fi
-
       - name: Fail on HIGH-severity findings
-        run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json" "${{ runner.temp }}/gosec-crux.json"
+        run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json"
 
   golangci-lint:
     needs: required-context-scope
@@ -444,7 +429,7 @@ jobs:
           INTEGRATION_CANDIDATE: ${{ inputs.integration_candidate }}
         run: |
           set -uo pipefail
-          full='./... ./crux/...'
+          full='./...'
           args=$full
           sel=$RUNNER_TEMP/lint-pkgs.txt
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$INTEGRATION_CANDIDATE" != true ] &&
@@ -474,8 +459,8 @@ jobs:
         with:
           version: v2.13.1
           working-directory: src
-          # src/go.work: ./... covers the root module only; the nested Crux
-          # module (#13536) is addressed as ./crux/... from src/.
+          # Crux is the external module github.com/hivecommons/crux, so ./...
+          # is the entire in-repo Go surface for this line.
           args: ${{ steps.lintsel.outputs.args }}
           skip-cache: true
 

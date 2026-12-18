@@ -305,20 +305,11 @@ jobs:
     - name: Build
       if: steps.select.outputs.run == 'true'
       run: go build ./cmd/hive/
-    - name: Build crux (root host and standalone module)
+    - name: Build crux host and durable participant
       if: steps.select.outputs.run == 'true'
       run: |
         go build -o /dev/null ./cmd/crux
-        (cd crux && GOWORK=off go build -o /dev/null ./cmd/crux)
-    - name: Durable Crux lane and Hive participant integration
-      if: steps.select.outputs.run == 'true'
-      run: |
-        (cd crux && GOWORK=off go test -race -timeout 3m ./lanes ./api ./serve)
-        GOWORK=off go test -race -timeout 3m ./pkg/laneparticipant
-    - name: Crux module smoke (crux serve over a unix socket)
-      if: steps.select.outputs.run == 'true'
-      working-directory: src/crux
-      run: GOWORK=off bash scripts/smoke.sh
+        go test -race -timeout 3m ./pkg/laneparticipant
     - name: CI install tool apt cache tests
       if: steps.select.outputs.run == 'true'
       working-directory: .
@@ -357,7 +348,7 @@ jobs:
       run: bash .github/scripts/test-rest-selector.sh
     - name: Vet
       if: steps.select.outputs.run == 'true'
-      run: go vet ./... ./crux/...
+      run: go vet ./...
     - name: Price table staleness guard
       if: steps.select.outputs.run == 'true'
       run: go run ./internal/tools/pricetable --check-age 60
@@ -2340,7 +2331,7 @@ jobs:
       run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
     - name: Scan
       working-directory: src
-      run: govulncheck ./... ./crux/...
+      run: govulncheck ./...
     env:
       GO_CACHE_GUARD_BUILD_CACHE: ${{ 'job' || 'job' }}
   security-gosec:
@@ -2388,24 +2379,11 @@ jobs:
       run: |
         bash "$GITHUB_WORKSPACE/.github/scripts/gosec-scope.sh" "$RUNNER_TEMP"
         echo "src=$(cat "$RUNNER_TEMP/gosec-src.args")" >> "$GITHUB_OUTPUT"
-        echo "crux=$(cat "$RUNNER_TEMP/gosec-crux.args")" >> "$GITHUB_OUTPUT"
     - name: Scan
       working-directory: src
       run: '"${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-src.json" -stdout -verbose text ${{ steps.scope.outputs.src }}'
-    - name: Scan crux module
-      working-directory: src/crux
-      env:
-        CRUX_ARGS: ${{ steps.scope.outputs.crux }}
-      run: |
-        if [ "$CRUX_ARGS" = none ]; then
-          echo "No Crux package is affected by this diff; skipping the crux scan."
-          echo '{"Issues":[]}' > "${{ runner.temp }}/gosec-crux.json"
-        else
-          # shellcheck disable=SC2086 # CRUX_ARGS is a deliberate word-split package list
-          "${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-crux.json" -stdout -verbose text $CRUX_ARGS
-        fi
     - name: Fail on HIGH-severity findings
-      run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json" "${{ runner.temp }}/gosec-crux.json"
+      run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json"
     env:
       GO_CACHE_GUARD_BUILD_CACHE: ${{ 'job' || 'job' }}
   security-golangci-lint:
@@ -2440,7 +2418,7 @@ jobs:
         INTEGRATION_CANDIDATE: ${{ true }}
       run: |
         set -uo pipefail
-        full='./... ./crux/...'
+        full='./...'
         args=$full
         sel=$RUNNER_TEMP/lint-pkgs.txt
         if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$INTEGRATION_CANDIDATE" != true ] &&
