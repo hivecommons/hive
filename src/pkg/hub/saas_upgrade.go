@@ -302,11 +302,19 @@ func (s *HubServer) rolloutHubToSHA(sha string) error {
 				s.hubWatcherRunning = false
 				s.hubUpgradeMu.Unlock()
 			}()
-			s.watchHubRollout(sha, image)
+			hubRolloutWatch(s, sha, image)
 		}()
 	}
 	return nil
 }
+
+// hubRolloutWatch is the watcher rolloutHubToSHA starts in its own goroutine.
+// It is a variable so tests that drive rolloutHubToSHA against a fake kubectl
+// can replace it: the real watcher keeps probing kubectl for
+// hubRolloutWatchTimeout, well past the end of the test that started it, and
+// its reads of package state (scale settings, PATH) then race the tests that
+// run after it (#25121).
+var hubRolloutWatch = func(s *HubServer, sha, image string) { s.watchHubRollout(sha, image) }
 
 // hubKubectlTimeout bounds each short self-upgrade kubectl call (set image,
 // readiness probe, paused-state read, pod-status read).

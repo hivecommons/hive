@@ -1023,6 +1023,56 @@
       hiveWireDialog(overlay, () => { if (typeof onClose === 'function') onClose(); }, null, null, null, () => { if (typeof onEnter === 'function') onEnter(); });
       return overlay;
     }
+    // The phone header's single ⋯ control (hivecommons/hive#mobile): the five
+    // 44px tools leave the title row and move, unchanged, into this sheet.
+    // Their ids and data-actions stay attached, so popout / full screen /
+    // display and the settings/help handlers do not fork. Each control comes
+    // back to the comment marker it left on close, so desktop markup and
+    // order are restored exactly.
+    var _stageTrackerHeaderToolsReturn = null;
+    function openStageTrackerHeaderTools() {
+      if (document.getElementById('activity-monitor-header-tools-overlay')) return;
+      const title = document.querySelector('#activity-monitor-section .dash-card-title');
+      const more = document.getElementById('activity-monitor-header-more');
+      if (!title) return;
+      const picks = [
+        ['Help', title.querySelector('.section-help-mark')],
+        ['Settings', title.querySelector('.section-settings-gear:not(.ham-header-more)')],
+        ['Pop out', title.querySelector('.ham-popout-btn')],
+        ['Full screen', title.querySelector('.ham-fullscreen-btn')],
+        ['Display', title.querySelector('.ham-display-btn')],
+      ].filter(p => p[1]);
+      if (!picks.length) return;
+      _stageTrackerHeaderToolsReturn = document.activeElement;
+      const body = document.createElement('div');
+      body.className = 'ham-header-tools';
+      const homes = [];
+      for (const [label, node] of picks) {
+        const home = document.createComment('ham-header-tools-home');
+        if (node.parentNode) { node.parentNode.insertBefore(home, node); homes.push([node, home]); }
+        const row = document.createElement('div');
+        row.className = 'ham-header-tools-row';
+        const name = document.createElement('span');
+        name.className = 'ham-header-tools-label';
+        name.textContent = label;
+        row.appendChild(name);
+        node.classList.add('ham-header-tools-item');
+        row.appendChild(node);
+        body.appendChild(row);
+      }
+      if (more) more.setAttribute('aria-expanded', 'true');
+      const overlay = stageTrackerOpenSheet('Activity monitor tools', body, 'ham-header-tools-dialog', () => {
+        for (const [node, home] of homes) {
+          if (home.parentNode) { home.parentNode.insertBefore(node, home); home.remove(); }
+        }
+        if (more) {
+          more.setAttribute('aria-expanded', 'false');
+          if (_stageTrackerHeaderToolsReturn && document.contains(_stageTrackerHeaderToolsReturn) && _stageTrackerHeaderToolsReturn.focus) _stageTrackerHeaderToolsReturn.focus({ preventScroll: true });
+        }
+        _stageTrackerHeaderToolsReturn = null;
+      });
+      if (overlay) overlay.id = 'activity-monitor-header-tools-overlay';
+    }
     // Open the menu for `items` at (x, y) — or below `anchor` — and run the
     // picked action on them.
     // Pure: does the menu (or one of its submenus) offer an enabled Let hive decide.

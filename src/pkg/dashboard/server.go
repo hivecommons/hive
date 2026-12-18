@@ -261,6 +261,12 @@ type Server struct {
 	// the status snapshot, served until its TTL lapses (stage_tracker_build.go).
 	stageTrackerCache   stageTrackerCache
 	stageTrackerCacheMu sync.Mutex
+	// prMergeOperators remembers who asked for a direct dashboard merge
+	// between the click and the pr_merged audit line (pr_transition_hook.go):
+	// the merge's own audit entry is written by the merge call, before the
+	// repo_item_decision_merge row that names the operator.
+	prMergeOperatorMu sync.Mutex
+	prMergeOperators  map[string]prMergeOperatorNote
 	// stageTrackerBuild is the one rebuild in flight, nil when none; it is
 	// guarded by stageTrackerCacheMu, which is never held across the build.
 	stageTrackerBuild *stageTrackerBuild
@@ -3083,6 +3089,29 @@ func (s *Server) configuredOwnerUser() string {
 		}
 	}
 	return ""
+}
+
+// isOwnerLogin reports whether login holds the dashboard owner role. It is
+// the hive's explicit owner check: the configured owner identities in
+// dashboard.authorized_users (the first entry without an explicit role, plus
+// every ":owner" entry), normalised the way the ownership and fleet-report
+// surfaces normalise them and compared case-insensitively. It deliberately
+// does not consult a contributor trust tier or merge rights, so a merger who
+// is not an owner is not treated as one.
+func (s *Server) isOwnerLogin(login string) bool {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return false
+	}
+	want := fleetreport.NormalizeLogin(login)
+	if want == "" {
+		return false
+	}
+	for _, owner := range fleetreport.NormalizeLogins(s.deps.Config.Dashboard.OwnerLogins()) {
+		if owner == want {
+			return true
+		}
+	}
+	return false
 }
 
 // AuthorizedUserEntry splits a dashboard.authorized_users entry

@@ -11,7 +11,8 @@ SOURCE_FILE="${BIN_DIR}/.hivectl.source"
 HIVECTL_BOOTSTRAP_REPOSITORY="ghcr.io/hivecommons/hive"
 HIVECTL_BOOTSTRAP_CHANNEL_V4="stable"
 HIVECTL_BOOTSTRAP_CHANNEL_V5="stable"
-HIVECTL_BOOTSTRAP_CHANNEL_V6="edge"
+# v6 publishes :candidate; :edge belongs to v7 and tracks the v7 head (#24993).
+HIVECTL_BOOTSTRAP_CHANNEL_V6="candidate"
 HIVECTL_BOOTSTRAP_CHANNEL_DEFAULT="${HIVECTL_BOOTSTRAP_CHANNEL_V5}"
 HIVECTL_BOOTSTRAP_IMAGE_DEFAULT="${HIVECTL_BOOTSTRAP_REPOSITORY}:${HIVECTL_BOOTSTRAP_CHANNEL_DEFAULT}"
 HIVECTL_BOOTSTRAP_IMAGE_OVERRIDE="${HIVECTL_BOOTSTRAP_IMAGE:-${HIVECTL_IMAGE:-}}"
@@ -22,6 +23,14 @@ HIVECTL_EXTRACT_CONTAINER="hive-hivectl-bootstrap-$$"
 HIVECTL_STAGING="${BIN_DIR}/.hivectl-bootstrap.$$"
 HIVECTL_SKEW_EXIT=66
 HIVECTL_SOURCE_DIR="${ROOT}/src/pkg/hivectl"
+# Tests and fixtures under the source dir never reach the shipped binary, so a
+# commit that touches only them does not make a staged binary stale (#24993).
+HIVECTL_SOURCE_PATHSPEC=(
+  src/pkg/hivectl
+  ':(exclude,glob)src/pkg/hivectl/**/*_test.go'
+  ':(exclude,glob)src/pkg/hivectl/**/*.test.js'
+  ':(exclude,glob)src/pkg/hivectl/**/testdata/**'
+)
 
 # The #4210 ownership label set, from its single source of truth, so the
 # throwaway extraction container stays visible to the Podman teardown contract.
@@ -201,6 +210,7 @@ refuse_skewed_hivectl() {
   note "ERROR: refusing to run a skewed hivectl: checkout ${checkout_version} (${checkout_revision}) has hivectl source changes after staged binary commit ${binary_commit}; ${image_clause} produced:"
   note "$version_output"
   note "Set HIVECTL_BOOTSTRAP_IMAGE=ghcr.io/hivecommons/hive:<matching-tag-or-channel> to choose a matching image, or HIVECTL=/path/to/hivectl to use an explicit binary override."
+  note "If no image with these hivectl changes is published yet, build hivectl from this checkout and select it: go build -C ${ROOT}/src -o \"\${TMPDIR:-/tmp}/hivectl-checkout\" ./cmd/hivectl && HIVECTL=\"\${TMPDIR:-/tmp}/hivectl-checkout\" <command>"
   exit "$HIVECTL_SKEW_EXIT"
 }
 
@@ -221,7 +231,7 @@ verify_hivectl_checkout_skew() {
   [[ -n "$binary_commit" ]] || return 0
 
   if git -C "$ROOT" merge-base --is-ancestor "$binary_commit" HEAD 2>/dev/null &&
-    [[ -z "$(git -C "$ROOT" log --oneline "${binary_commit}..HEAD" -- src/pkg/hivectl)" ]]; then
+    [[ -z "$(git -C "$ROOT" log --oneline "${binary_commit}..HEAD" -- "${HIVECTL_SOURCE_PATHSPEC[@]}")" ]]; then
     return 0
   fi
 

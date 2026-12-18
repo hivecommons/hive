@@ -11,7 +11,7 @@
   const assert = (ok, message) => { if (!ok) failures.push(message); };
   const frame = () => new Promise(requestAnimationFrame);
   const visible = el => el && el.getClientRects().length && getComputedStyle(el).display !== 'none';
-  const phone = matchMedia('(max-width: 640px), ((pointer: coarse) and (max-width: 820px))').matches;
+  const phone = matchMedia('(max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse))').matches;
   if (!phone) return { viewport: innerWidth, phone: false, skipped: 'strip tier: the chevron strip is drawn, see tracker-header-geometry', failures };
   const panel = document.getElementById('activity-monitor-panel');
   const rows = [...panel.querySelectorAll('.ham-row, .ham-sub')].filter(visible);

@@ -209,6 +209,7 @@ ENV_UNSET=(
   -u HIVE_CONTRIBUTOR_IMAGE -u AGENT_MODEL -u AGENT_REASONING_EFFORT
   -u HIVE_CODEX_AUTO_USE_BANKED_RESET -u HIVE_SESSION -u HIVE_KRUN_KVM_DEVICE
   -u HIVE_AGENT_ROLE -u HIVE_CONTRIBUTOR_QUOTA_GUARD
+  -u HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED -u HIVE_CONTRIBUTOR_BUDGET_KIND -u HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD
   -u HIVE_CONTRIBUTOR_QUOTA_POOL_DIR -u HIVE_CONTRIBUTOR_QUOTA_POOL_ACCOUNT
   -u HIVE_OMP_HOST_NETWORK -u HIVE_CONTRIBUTOR_CONFIG_DIR -u HIVE_CONTRIBUTOR_INSTANCE
   -u HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT -u HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT
@@ -811,6 +812,24 @@ if vol_args | grep -q 'hive-quota-pool'; then
 else
   pass "no pool dir means no quota-pool mount"
 fi
+for runtime in docker podman; do
+  OUT="$(run_contributor "$runtime" HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit \
+    HIVE_CONTRIBUTOR_BUDGET_KIND=pay_per_use HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD=20)"; RC=$?
+  check "$runtime: launch with unprovisioned/budget switches succeeds" "0" "$RC"
+  check "$runtime: HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED is forwarded with -e" "HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit" \
+    "$(env_args | grep '^HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=')"
+  check "$runtime: HIVE_CONTRIBUTOR_BUDGET_KIND is forwarded with -e" "HIVE_CONTRIBUTOR_BUDGET_KIND=pay_per_use" \
+    "$(env_args | grep '^HIVE_CONTRIBUTOR_BUDGET_KIND=')"
+  check "$runtime: HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD is forwarded with -e" "HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD=20" \
+    "$(env_args | grep '^HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD=')"
+  OUT="$(run_contributor "$runtime")"; RC=$?
+  check "$runtime: launch with no unprovisioned/budget switches succeeds" "0" "$RC"
+  if env_args | grep -q '^HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=\|^HIVE_CONTRIBUTOR_BUDGET_'; then
+    fail "$runtime: unset unprovisioned/budget switches add no -e argument"
+  else
+    pass "$runtime: unset unprovisioned/budget switches add no -e argument"
+  fi
+done
 OUT="$(run_krun "" codex HIVE_CONTRIBUTOR_QUOTA_GUARD=pause)"; RC=$?
 check "krun launch with a guard mode succeeds" "0" "$RC"
 check "krun forwards the guard mode too" "HIVE_CONTRIBUTOR_QUOTA_GUARD=pause" \

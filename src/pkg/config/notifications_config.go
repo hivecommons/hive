@@ -1,5 +1,14 @@
 package config
 
+// Notification channel names a targeted send can address (#25214). They
+// match the prnotice channel kinds, so a notice's ChannelRef.Kind names the
+// notifier channel directly.
+const (
+	NotifyChannelNtfy    = "ntfy"
+	NotifyChannelSlack   = "slack"
+	NotifyChannelDiscord = "discord"
+)
+
 type NotificationsConfig struct {
 	Ntfy           *NtfyConfig           `yaml:"ntfy,omitempty"`
 	Slack          *SlackConfig          `yaml:"slack,omitempty"`
