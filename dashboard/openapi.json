@@ -26862,6 +26862,102 @@
         }
       }
     },
+    "/api/v1/contributor/me/stats": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Get the caller's own contributor stats",
+        "description": "Authenticated by the contributor registration token (`Authorization: Bearer <token>`); the token identifies the contributor and there is no contributor parameter, so it only answers for its caller. Schema `hive.contributor.stats/v1`. Cached for 60 seconds per contributor. `leaderboard` is null when the contributor opted out of the leaderboard.",
+        "responses": {
+          "200": {
+            "description": "Contributor stats",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "schema": {
+                      "type": "string",
+                      "example": "hive.contributor.stats/v1"
+                    },
+                    "contributor": {
+                      "type": "string"
+                    },
+                    "window": {
+                      "type": "string",
+                      "example": "all_time"
+                    },
+                    "tasks_completed": {
+                      "type": "integer"
+                    },
+                    "prs_opened": {
+                      "type": "integer"
+                    },
+                    "prs_merged": {
+                      "type": "integer"
+                    },
+                    "tier": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "allows": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "next": {
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "requires": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "progress": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "integer"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "leaderboard": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "rank": {
+                          "type": "integer"
+                        },
+                        "of": {
+                          "type": "integer"
+                        },
+                        "opted_in": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked registration token"
+          }
+        }
+      }
+    },
     "/api/contributors/{id}/model-exception": {
       "get": {
         "tags": [
