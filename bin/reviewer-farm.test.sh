@@ -42,6 +42,29 @@ if [[ "$wins" == "1" ]]; then ok "exactly one concurrent claim wins"; else bad "
 rm -rf "$tmp/state/claims"
 mkdir -p "$tmp/state/claims"
 
+# ── 1b. claim stays exclusive when mkdir reports success on an existing dir ─
+# uutils coreutils (Ubuntu 26.04) mkdir can exit 0 for a directory that already
+# exists (#25251). A shim that always behaves that way makes the race
+# deterministic: the second claim must still lose.
+real_mkdir="$(command -v mkdir)"
+mkdir -p "$tmp/lax-mkdir"
+cat >"$tmp/lax-mkdir/mkdir" <<SHIM
+#!/bin/bash
+args=()
+for a in "\$@"; do [[ "\$a" == -p ]] || args+=("\$a"); done
+exec "$real_mkdir" -p "\${args[@]}"
+SHIM
+chmod +x "$tmp/lax-mkdir/mkdir"
+if PATH="$tmp/lax-mkdir:$PATH" "$CLAIM" claim "acme/widget" 8 worker-a >/dev/null 2>&1 \
+  && ! PATH="$tmp/lax-mkdir:$PATH" "$CLAIM" claim "acme/widget" 8 worker-b >/dev/null 2>&1 \
+  && [[ "$(sed -n '1p' "$tmp/state/claims/acme_widget_8/claim")" == worker-a ]]; then
+  ok "claim stays exclusive when mkdir succeeds on an existing directory"
+else
+  bad "second claim won under a non-exclusive mkdir"
+fi
+rm -rf "$tmp/state/claims"
+mkdir -p "$tmp/state/claims"
+
 # ── 2. prune cannot delete a live claim in the mkdir/write window ──────────
 live_dir="$tmp/state/claims/acme_widget_11"
 mkdir -p "$live_dir" # deliberately no claim file yet
