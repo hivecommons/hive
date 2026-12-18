@@ -919,3 +919,331 @@
     // Paint Drain mode's persisted state on first load.
     ocRefreshDrainState(true);
 
+    // ── Expandable sidebar rows ──────────────────────────────────────────
+    // Six left-menu rows carry a disclosure button that reveals that
+    // section's children: Inbox folders, upcoming meetings, customers,
+    // Inception session names, projects and contributors. Each row is
+    // collapsed on first render; the expanded state is deliberately not
+    // persisted (unlike the agent/doctor trees). Children are read from the
+    // state the section already keeps, so expanding adds no request until a
+    // section has never loaded, and then only that one section's own fetch.
+    var NAV_CHILD_LIMIT_DEFAULT = 8;
+    var NAV_CALENDAR_UPCOMING_CAP = 5;
+    // One entry per expandable section: the load function fetches only when
+    // the renderer reports no data yet (null), never on page load.
+    var OC_NAV_CHILDREN = {
+      'inbox-section': {
+        load: function() { return fetchInbox(); },
+        render: function() { return ocNavInboxFoldersRows(); },
+      },
+      'calendar-section': {
+        load: function() { return fetchCalendar(); },
+        render: function() { return ocNavCalendarRows(); },
+      },
+      'customers-section': {
+        load: function() { return fetchCustomers(); },
+        render: function() { return ocNavCustomersRows(); },
+      },
+      'sessions-section': {
+        load: function() { return loadSessions(); },
+        render: function() { return ocNavSessionsRows(); },
+      },
+      'repos-section': {
+        load: function() { return ocNavLoadStatus(); },
+        render: function() { return ocNavProjectsRows(); },
+      },
+      'contributors-section': {
+        load: function() { return fetchContributors(); },
+        render: function() { return ocNavContributorsRows(); },
+      },
+    };
+    var _navChildrenState = {};
+
+    function ocNavChildrenEl(section) {
+      return document.getElementById('oc-nav-children-' + section);
+    }
+
+    function ocNavChildText(text) {
+      return '<span class="oc-nav-child-text">' + escapeHtml(String(text == null ? '' : text)) + '</span>';
+    }
+
+    function ocNavChildEmpty(text) {
+      return '<div class="oc-nav-child-empty" role="note">' + escapeHtml(text) + '</div>';
+    }
+
+    function ocNavChildErrorHtml(text) {
+      return '<div class="oc-nav-child-error" role="alert">' + escapeHtml(text || 'Could not load this list.') + '</div>';
+    }
+
+    function ocNavChildRow(action, arg, inner, title) {
+      return '<button type="button" class="oc-nav-child" data-action="' + escapeHtml(action) +
+        '" data-arg0="' + escapeHtml(String(arg == null ? '' : arg)) + '"' +
+        (title ? ' title="' + escapeHtml(title) + '"' : '') + '>' + inner + '</button>';
+    }
+
+    function ocNavViewAllRow(section, label) {
+      return '<button type="button" class="oc-nav-child oc-nav-children-viewall" data-action="ocNavigate" data-arg0="' +
+        escapeHtml(section) + '">' + ocNavChildText(label) + '</button>';
+    }
+
+    // One child's lazy load + render, isolated. The loader runs only when
+    // the renderer says there is nothing in memory; a rejection or an empty
+    // result after a successful load writes a compact error into THIS
+    // section's body and returns false, so a sibling section is unaffected.
+    async function ocNavLoadSection(spec, write, markError) {
+      try {
+        let rows = spec.render();
+        if (rows === null) {
+          await spec.load();
+          rows = spec.render();
+        }
+        if (rows === null) {
+          markError('This list is unavailable right now.');
+          return false;
+        }
+        write(rows);
+        return true;
+      } catch (e) {
+        markError(String((e && e.message) || e || '') || 'Could not load this list.');
+        return false;
+      }
+    }
+
+    function ocNavApplyDisclosure(btn, panel, expanded) {
+      if (!btn || !panel) return;
+      btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      panel.classList.toggle('collapsed', !expanded);
+      panel.hidden = !expanded;
+      var label = btn.getAttribute('data-nav-label') || 'more';
+      btn.setAttribute('aria-label', (expanded ? 'Hide ' : 'Show ') + label);
+      btn.title = (expanded ? 'Hide ' : 'Show ') + label;
+    }
+
+    function ocToggleNavSection(btn) {
+      if (!btn) return;
+      var section = btn.getAttribute('data-arg0') || '';
+      var panel = ocNavChildrenEl(section);
+      if (!panel) return;
+      var expanded = btn.getAttribute('aria-expanded') !== 'true';
+      ocNavApplyDisclosure(btn, panel, expanded);
+      if (expanded) ocNavRenderChildren(section);
+    }
+
+    async function ocNavRenderChildren(section) {
+      var panel = ocNavChildrenEl(section);
+      var spec = OC_NAV_CHILDREN[section];
+      if (!panel || !spec) return;
+      var state = _navChildrenState[section] || (_navChildrenState[section] = { error: '', loading: false });
+      if (state.loading) return;
+      state.loading = true;
+      state.error = '';
+      panel.innerHTML = ocNavChildEmpty('Loading…');
+      await ocNavLoadSection(spec, function(rows) {
+        panel.innerHTML = rows;
+        state.error = '';
+      }, function(message) {
+        state.error = message;
+        panel.innerHTML = ocNavChildErrorHtml(message);
+      });
+      state.loading = false;
+    }
+
+    function ocNavLoadStatus() {
+      if (window._lastStatus) return Promise.resolve();
+      return fetch('/api/status', { headers: { 'Accept': 'application/json' } })
+        .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function(data) { window._lastStatus = data; });
+    }
+
+    // Inbox: folders from GET /api/inbox, the same source the mailboxes rail
+    // uses. '' is the implicit Inbox row; custom folders follow; Archive and
+    // Trash appear only when the server's system_folders list says this
+    // viewer may see them.
+    function ocNavInboxFoldersRows() {
+      if (typeof _inboxCache === 'undefined' || !_inboxCache) return null;
+      if (!Array.isArray(_inboxCache.folders)) return null;
+      var counts = typeof inboxFolderCounts === 'function' ? inboxFolderCounts() : {};
+      var systems = _inboxCache.system_folders;
+      var visible = function(kind) {
+        return Array.isArray(systems) ? systems.some(function(f) { return f && f.kind === kind; }) : true;
+      };
+      var mailbox = {};
+      (_inboxCache.items || []).forEach(function(it) { var m = it.mailbox || ''; mailbox[m] = (mailbox[m] || 0) + 1; });
+      var rows = [];
+      var countText = function(c) {
+        if (!c || (!c.total && !c.unread)) return '';
+        return '<span class="oc-nav-child-count" aria-label="' + c.total + ' items' + (c.unread ? ', ' + c.unread + ' unread' : '') + '">' +
+          (c.unread ? c.unread + '/' : '') + c.total + '</span>';
+      };
+      var folderRow = function(id, icon, name, count) {
+        return ocNavChildRow('ocNavOpenInboxFolder', id,
+          '<span class="oc-nav-child-icon" aria-hidden="true">' + icon + '</span>' + ocNavChildText(name) + count, name);
+      };
+      if (visible('root')) rows.push(folderRow('', '📥', 'Inbox', countText(counts[''])));
+      (_inboxCache.folders || []).forEach(function(f) {
+        rows.push(folderRow(f.id, '📁', f.name, countText(counts[f.id])));
+      });
+      var mailRow = function(view, icon, label) {
+        var n = mailbox[view] || 0;
+        return ocNavChildRow('ocNavOpenInboxMail', view,
+          '<span class="oc-nav-child-icon" aria-hidden="true">' + icon + '</span>' + ocNavChildText(label) +
+          '<span class="oc-nav-child-count" aria-label="' + n + ' items">' + n + '</span>', label);
+      };
+      if (visible('archive')) rows.push(mailRow('archive', '📦', 'Archive'));
+      if (visible('trash')) rows.push(mailRow('trash', '🗑', 'Trash'));
+      if (!rows.length) return ocNavChildEmpty('No folders are visible to you.');
+      return rows.join('');
+    }
+
+    // Calendar: the server sorts upcoming by start; keep that order and cap.
+    function ocNavCalendarRows() {
+      if (typeof _calendarData === 'undefined' || !_calendarData) return null;
+      var upcoming = Array.isArray(_calendarData.upcoming) ? _calendarData.upcoming : [];
+      if (!upcoming.length) return ocNavChildEmpty('Nothing scheduled.');
+      var shown = upcoming.slice(0, NAV_CALENDAR_UPCOMING_CAP);
+      var rows = shown.map(function(e) {
+        var when = '';
+        if (typeof calendarFormatTime === 'function') when = calendarFormatTime(e.start);
+        else if (e.start) when = String(e.start);
+        var title = e.summary || e.title || 'Untitled meeting';
+        return ocNavChildRow('ocNavigate', 'calendar-section',
+          '<span class="oc-nav-child-when">' + escapeHtml(when) + '</span>' + ocNavChildText(title),
+          when + ' · ' + title);
+      });
+      if (upcoming.length > shown.length) rows.push(ocNavViewAllRow('calendar-section', 'View all upcoming meetings'));
+      return rows.join('');
+    }
+
+    // Customers: the same people list and avatar helper the Customers card
+    // uses. The id is in the hover and repeated as a muted meta line; a
+    // person without a confirmed GitHub login keeps the initials tile.
+    function ocNavCustomersRows() {
+      if (typeof _customersData === 'undefined' || !_customersData) return null;
+      var people = Array.isArray(_customersData.people) ? _customersData.people.slice() : [];
+      if (!people.length) return ocNavChildEmpty('No customers yet.');
+      people.sort(function(a, b) {
+        return String((a && a.name) || '').localeCompare(String((b && b.name) || ''));
+      });
+      var shown = people.slice(0, NAV_CHILD_LIMIT_DEFAULT);
+      var rows = shown.map(function(p) {
+        var id = String((p && p.id) || '');
+        var name = String((p && p.name) || id || 'Customer');
+        var login = typeof customersGithubLogin === 'function' ? customersGithubLogin(p) : '';
+        var avatar = typeof customersAvatarHtml === 'function' ? customersAvatarHtml(name, login, '', id) : '';
+        return ocNavChildRow('ocNavOpenCustomer', id,
+          avatar + ocNavChildText(name) +
+          (id ? '<span class="oc-nav-child-meta">' + escapeHtml(id) + '</span>' : ''),
+          name + (id ? ' · ' + id : ''));
+      });
+      if (people.length > shown.length) rows.push(ocNavViewAllRow('customers-section', 'View all customers'));
+      return rows.join('');
+    }
+
+    // Inception: session names, most recent first. The server returns them
+    // oldest first, so the sidebar sorts its own copy by created_at.
+    function ocNavSessionsRows() {
+      if (typeof _sessionsData === 'undefined' || !_sessionsData) return null;
+      var list = Array.isArray(_sessionsData.sessions) ? _sessionsData.sessions.filter(Boolean).slice() : [];
+      if (!list.length) return ocNavChildEmpty('No Inception sessions yet.');
+      list.sort(function(a, b) {
+        var ak = String(a.created_at || '');
+        var bk = String(b.created_at || '');
+        if (ak !== bk) return bk.localeCompare(ak);
+        return String(b.id || '').localeCompare(String(a.id || ''));
+      });
+      var shown = list.slice(0, NAV_CHILD_LIMIT_DEFAULT);
+      var rows = shown.map(function(s) {
+        var name = String(s.name || s.id || 'Session');
+        return ocNavChildRow('ocNavOpenSession', String(s.id || ''), ocNavChildText(name), name);
+      });
+      if (list.length > shown.length) rows.push(ocNavViewAllRow('sessions-section', 'View all sessions'));
+      return rows.join('');
+    }
+
+    // Projects: owner/repo from the status payload the page already polls.
+    function ocNavProjectsRows() {
+      var repos = (window._lastStatus && Array.isArray(window._lastStatus.repos)) ? window._lastStatus.repos : null;
+      if (!repos) return null;
+      if (!repos.length) return ocNavChildEmpty('No projects yet.');
+      var shown = repos.slice(0, NAV_CHILD_LIMIT_DEFAULT);
+      var rows = shown.map(function(p) {
+        var full = String((p && p.owner) || '') + '/' + String((p && p.repo) || '');
+        return ocNavChildRow('ocNavigate', 'repos-section', ocNavChildText(full), full);
+      });
+      if (repos.length > shown.length) rows.push(ocNavViewAllRow('repos-section', 'View all projects'));
+      return rows.join('');
+    }
+
+    // ocNavAvatarHtml is the nav-sized avatar: the initials tile sits behind
+    // the round image, so a failed load (hidden by the shared gh19 handler)
+    // leaves the initial rather than a broken image. It deliberately does not
+    // wrap the picture in a profile anchor: the whole line is a navigation
+    // button, and an anchor inside a button is neither valid nor clickable.
+    function ocNavAvatarHtml(login, avatarURL, name) {
+      var text = String(name || login || '?').trim();
+      var initial = (text.charAt(0) || '?').toUpperCase();
+      var src = login && typeof ghAvatarURL === 'function' ? (avatarURL || ghAvatarURL(login, ACCESS_LIST_AVATAR_PX)) : '';
+      var img = src && typeof avatarImg === 'function' ? avatarImg(src, ACCESS_LIST_AVATAR_PX) : '';
+      return '<span class="oc-nav-child-avatar" title="' + escapeHtml(String(login || '')) + '">' +
+        '<span class="oc-nav-child-initial" aria-hidden="true">' + escapeHtml(initial) + '</span>' + img + '</span>';
+    }
+
+    // One contributor line: id, avatar and the card's own stats (working,
+    // completed, tier, role where the roster carries one).
+    function ocNavContributorStats(c) {
+      var working = c && c.active ? (Array.isArray(c.active_tasks) ? c.active_tasks.length : 1) : 0;
+      var parts = ['working ' + working, 'completed ' + (Number(c && c.total_tasks_completed) || 0)];
+      if (c && c.trust_tier) parts.push(String(c.trust_tier));
+      if (c && c.preferred_role) parts.push(String(c.preferred_role));
+      return parts.join(' · ');
+    }
+
+    function ocNavContributorsRows() {
+      if (typeof _cachedContributors === 'undefined' || !Array.isArray(_cachedContributors)) return null;
+      var list = _cachedContributors.slice();
+      if (!list.length) return ocNavChildEmpty('No contributors registered yet.');
+      list.sort(function(a, b) {
+        var ao = a && a.online ? 0 : 1;
+        var bo = b && b.online ? 0 : 1;
+        if (ao !== bo) return ao - bo;
+        return String((a && a.github_username) || '').localeCompare(String((b && b.github_username) || ''));
+      });
+      var shown = list.slice(0, NAV_CHILD_LIMIT_DEFAULT);
+      var rows = shown.map(function(c) {
+        var login = String((c && c.github_username) || '');
+        var id = String((c && c.contributor_id) || login);
+        var stats = ocNavContributorStats(c);
+        var avatar = ocNavAvatarHtml(login, (c && c.avatar_url) || '', login);
+        return ocNavChildRow('ocNavigate', 'contributors-section',
+          avatar + ocNavChildText(id) +
+          '<span class="oc-nav-child-meta">' + escapeHtml(stats) + '</span>',
+          (login ? '@' + login + ' · ' : '') + id + ' · ' + stats);
+      });
+      if (list.length > shown.length) rows.push(ocNavViewAllRow('contributors-section', 'View all contributors'));
+      return rows.join('');
+    }
+
+    // Child selection keeps the flat row's routing: the same section, then
+    // the child's context applied by the section's own selector.
+    function ocNavOpenInboxFolder(id) {
+      if (typeof ocNavigate === 'function') ocNavigate('inbox-section');
+      if (typeof inboxFolderSelect === 'function') inboxFolderSelect(id || '');
+    }
+
+    function ocNavOpenInboxMail(view) {
+      if (typeof ocNavigate === 'function') ocNavigate('inbox-section');
+      if (typeof inboxMailSelectView === 'function') inboxMailSelectView(view);
+    }
+
+    function ocNavOpenSession(id) {
+      if (typeof ocNavigate === 'function') ocNavigate('sessions-section');
+      if (id && typeof sessionsSelect === 'function') sessionsSelect(id);
+    }
+
+    function ocNavOpenCustomer(id) {
+      if (typeof ocNavigate === 'function') ocNavigate('customers-section');
+      if (id && typeof customersOpen === 'function') {
+        var p = customersOpen(id);
+        if (p && typeof p.catch === 'function') p.catch(function() {});
+      }
+    }
