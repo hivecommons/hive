@@ -199,7 +199,7 @@ func (s *Service) File(ctx context.Context, m Message) Result {
 		s.logger.Error("intake: no GitHub writer available", "message", m.MessageID)
 		return Result{Outcome: OutcomeFileError, Reply: MsgFileError}
 	}
-	res, err := filer.CreateIssue(ctx, github.CreateIssueRequest{
+	res, err := filer.CreateIssue(ctx, github.CreateIssueRequest{ // writeback:solicited the operator's own intake message asked for this issue
 		Repo:   repo,
 		Title:  title,
 		Body:   body,

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/discord"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/issueintake"
@@ -144,12 +145,12 @@ func ownerMsg(content string, mentions ...string) Message {
 // and the announcement lands in a thread started from the message.
 func TestOwnerMentionFilesIssueAndAnnouncesInThread(t *testing.T) {
 	h, fd, filer := newHandler(t, false)
-	h.OnEvent(context.Background(), messageEvent(t, ownerMsg("<@"+botID+"> Add a bulb mode\nDims every light at night.")))
-	waitFor(t, func() bool { return filer.count() == 1 })
+	h.OnEvent(context.Background(), messageEvent(t, ownerMsg("<@"+botID+"> Add a bulb mode\nDims every light at night.", botID)))
+	testutil.Eventually(t, 2*time.Second, func() bool { return filer.count() == 1 }, "the mention did not file")
 	if got := filer.last(); got.Repo != "example/hive" || got.Title != "✨ Add a bulb mode" {
 		t.Errorf("filed %+v", got)
 	}
-	waitFor(t, func() bool { return len(fd.sent) == 1 })
+	testutil.Eventually(t, 2*time.Second, func() bool { return len(fd.sent) == 1 }, "the thread reply did not arrive")
 	if len(fd.threads) != 1 || fd.threads[0].message != msgID {
 		t.Fatalf("threads = %+v, want one started from the message", fd.threads)
 	}
@@ -165,13 +166,13 @@ func TestOwnerMentionFilesIssueAndAnnouncesInThread(t *testing.T) {
 }
 
 // A message from anyone but a configured operator files nothing and the
-// channel stays quiet.
+// channel stays quiet. HandleMessage is called directly: the refusal has
+// no observable effect to wait for, and OnEvent would only add a goroutine.
 func TestNonOperatorIsSilentAndFilesNothing(t *testing.T) {
 	h, fd, filer := newHandler(t, false)
-	m := ownerMsg("<@" + botID + "> Add a bulb mode")
+	m := ownerMsg("<@"+botID+"> Add a bulb mode", botID)
 	m.Author.ID = stranger
-	h.OnEvent(context.Background(), messageEvent(t, m))
-	waitForQuiet(t)
+	h.HandleMessage(context.Background(), m)
 	if filer.count() != 0 {
 		t.Fatalf("filed %d issues, want 0", filer.count())
 	}
@@ -183,19 +184,16 @@ func TestNonOperatorIsSilentAndFilesNothing(t *testing.T) {
 // An unbound channel, a bot author and the bot itself are never read.
 func TestIgnoresUnwatchedBotAndSelf(t *testing.T) {
 	h, fd, filer := newHandler(t, false)
-	h.OnEvent(context.Background(), messageEvent(t, func() Message {
-		m := ownerMsg("<@" + botID + "> Add a bulb mode")
-		m.ChannelID = unwatched
-		return m
-	}()))
-	bot := ownerMsg("<@" + botID + "> Add a bulb mode")
+	unwatchedMsg := ownerMsg("<@"+botID+"> Add a bulb mode", botID)
+	unwatchedMsg.ChannelID = unwatched
+	h.HandleMessage(context.Background(), unwatchedMsg)
+	bot := ownerMsg("<@"+botID+"> Add a bulb mode", botID)
 	bot.Author.ID = botID
 	bot.Author.Bot = true
-	h.OnEvent(context.Background(), messageEvent(t, bot))
-	self := ownerMsg("<@" + botID + "> Add a bulb mode")
+	h.HandleMessage(context.Background(), bot)
+	self := ownerMsg("<@"+botID+"> Add a bulb mode", botID)
 	self.Author.ID = botID
-	h.OnEvent(context.Background(), messageEvent(t, self))
-	waitForQuiet(t)
+	h.HandleMessage(context.Background(), self)
 	if filer.count() != 0 {
 		t.Fatalf("filed %d issues, want 0", filer.count())
 	}
@@ -208,8 +206,7 @@ func TestIgnoresUnwatchedBotAndSelf(t *testing.T) {
 // the unprivileged intents alone.
 func TestMentionRequiredByDefault(t *testing.T) {
 	h, _, filer := newHandler(t, false)
-	h.OnEvent(context.Background(), messageEvent(t, ownerMsg("Add a bulb mode")))
-	waitForQuiet(t)
+	h.HandleMessage(context.Background(), ownerMsg("Add a bulb mode"))
 	if filer.count() != 0 {
 		t.Fatalf("filed %d issues without a mention, want 0", filer.count())
 	}
@@ -219,7 +216,7 @@ func TestMentionRequiredByDefault(t *testing.T) {
 func TestAllMessagesModeFilesWithoutMention(t *testing.T) {
 	h, _, filer := newHandler(t, true)
 	h.OnEvent(context.Background(), messageEvent(t, ownerMsg("Add a bulb mode")))
-	waitFor(t, func() bool { return filer.count() == 1 })
+	testutil.Eventually(t, 2*time.Second, func() bool { return filer.count() == 1 }, "the message did not file")
 	if got := filer.last(); got.Title != "✨ Add a bulb mode" {
 		t.Errorf("title = %q", got.Title)
 	}
@@ -229,12 +226,12 @@ func TestAllMessagesModeFilesWithoutMention(t *testing.T) {
 // announces the first issue.
 func TestReplayAnnouncesExistingIssue(t *testing.T) {
 	h, fd, filer := newHandler(t, false)
-	h.OnEvent(context.Background(), messageEvent(t, ownerMsg("<@"+botID+"> Add a bulb mode")))
-	waitFor(t, func() bool { return filer.count() == 1 })
-	replay := ownerMsg("<@" + botID + "> Add a bulb mode")
+	h.OnEvent(context.Background(), messageEvent(t, ownerMsg("<@"+botID+"> Add a bulb mode", botID)))
+	testutil.Eventually(t, 2*time.Second, func() bool { return filer.count() == 1 }, "the message did not file")
+	replay := ownerMsg("<@"+botID+"> Add a bulb mode", botID)
 	replay.ID = msgID
 	h.OnEvent(context.Background(), messageEvent(t, replay))
-	waitFor(t, func() bool { return len(fd.sent) == 2 })
+	testutil.Eventually(t, 2*time.Second, func() bool { return len(fd.sent) == 2 }, "the replay announcement did not arrive")
 	if filer.count() != 1 {
 		t.Fatalf("filed %d issues after a replay, want 1", filer.count())
 	}
@@ -246,8 +243,8 @@ func TestReplayAnnouncesExistingIssue(t *testing.T) {
 // An empty mention gets the usage reply without filing.
 func TestEmptyMentionRepliedWithoutFiling(t *testing.T) {
 	h, fd, filer := newHandler(t, false)
-	h.OnEvent(context.Background(), messageEvent(t, ownerMsg("<@"+botID+">")))
-	waitFor(t, func() bool { return len(fd.sent)+len(fd.replies) == 1 })
+	h.OnEvent(context.Background(), messageEvent(t, ownerMsg("<@"+botID+">", botID)))
+	testutil.Eventually(t, 2*time.Second, func() bool { return len(fd.sent)+len(fd.replies) == 1 }, "the usage reply did not arrive")
 	if filer.count() != 0 {
 		t.Fatalf("filed %d issues, want 0", filer.count())
 	}
@@ -268,7 +265,7 @@ func TestProvenanceCarriesSnowflakeTimeAndLink(t *testing.T) {
 	m := ownerMsg("Add a bulb mode")
 	m.ID = "1300000000000000001" // a fixed snowflake
 	h.OnEvent(context.Background(), messageEvent(t, m))
-	waitFor(t, func() bool { return filer.count() == 1 })
+	testutil.Eventually(t, 2*time.Second, func() bool { return filer.count() == 1 }, "the message did not file")
 	body := filer.last().Body
 	if !strings.Contains(body, "Message: 1300000000000000001") {
 		t.Errorf("body missing the message id: %q", body)
@@ -279,22 +276,4 @@ func TestProvenanceCarriesSnowflakeTimeAndLink(t *testing.T) {
 	if !strings.Contains(body, "Sent: ") {
 		t.Errorf("body missing the timestamp: %q", body)
 	}
-}
-
-// waitFor blocks until cond is true or the deadline passes.
-func waitFor(t *testing.T, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for the handler")
-		}
-		time.Sleep(time.Millisecond)
-	}
-}
-
-// waitForQuiet gives the handler's goroutines a moment to (not) act.
-func waitForQuiet(t *testing.T) {
-	t.Helper()
-	time.Sleep(50 * time.Millisecond)
 }
