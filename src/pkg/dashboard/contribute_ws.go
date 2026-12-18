@@ -225,9 +225,11 @@ type ContributorConnection struct {
 	// for the role it was admitted with, reset by a live role change. The
 	// max_runners cap ranks a login's runners of one role by it, so lowering
 	// the cap keeps the longest-serving runners and refuses only the newest.
-	roleSince   time.Time
-	connectedAt time.Time
-	currentTask *WSTaskAssign
+	roleSince time.Time
+	// clankerAgentByOwner tracks admission due to an owner-assigned role.
+	clankerAgentByOwner bool
+	connectedAt         time.Time
+	currentTask         *WSTaskAssign
 	// fixTasks are the fix-pr tasks in flight on this connection, keyed by
 	// task id (hivecommons/hive#12436). They never replace currentTask: a
 	// spawned fix runs beside the primary task and a preempting one parks it.
@@ -864,6 +866,10 @@ type WSMessage struct {
 	StandbyLane string `json:"standby_lane,omitempty"`
 	StandbyTier string `json:"standby_tier,omitempty"`
 	Prompt      string `json:"prompt,omitempty"`
+	// The review assignment and result use a pinned head and two artifacts.
+	HeadSHA      string `json:"head_sha,omitempty"`
+	ReviewReport string `json:"review_report,omitempty"`
+	ReviewBody   string `json:"review_body,omitempty"`
 	// PlainTextAgentFooter is the assigning hub's setting for this task.
 	PlainTextAgentFooter bool `json:"plain_text_agent_footer,omitempty"`
 	// BaseBranch and PushToFork tell the relay which branch the task's work
@@ -1733,9 +1739,14 @@ type ContributeWSHub struct {
 	// contribute_eval.go), loaded from evalQueueFile on first use.
 	// evalSelectProduction is a test hook standing in for selectTask in
 	// selectTaskOrEval; nil means selectTask.
-	evalQueue            *evalQueue
-	evalQueueOnce        sync.Once
-	evalQueueFile        string
+	evalQueue           *evalQueue
+	evalQueueOnce       sync.Once
+	evalQueueFile       string
+	clankerReviewMu     sync.Mutex
+	clankerReviewOffers map[string]clankerReviewOffer
+	clankerReviewSkips  map[string]time.Time
+	// clankerReviewSubmit substitutes the verdict call in hermetic tests.
+	clankerReviewSubmit  func(context.Context, ghpkg.ExternalVerdictRequest) (ghpkg.ExternalVerdictResult, error)
 	evalSelectProduction func(*ContributorConnection) *WSMessage
 	// evalBaseResolver is a test hook for the base-commit lookup; nil means
 	// the read-only GitHub resolver.
@@ -3455,6 +3466,8 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 			c.profile.AgentRoleGrants = append([]string(nil), grants...)
 		}
 		wasClanker := c.clankerAgent
+		wasByOwner := c.clankerAgentByOwner
+		ownerClanker := ownerAssignableClankerRoles[effectiveRole]
 		oldRole := c.role
 		oldRoleSince := c.roleSince
 		c.assignedRole = assignedRole
@@ -3469,7 +3482,7 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 		// A live Clanker cannot be re-pointed at a role its grant does not
 		// name: the admission gate runs again for the NEW role, and a refusal
 		// leaves the connection on the role it was admitted for.
-		if wasClanker {
+		if ownerClanker || (wasClanker && !wasByOwner) {
 			if ok, reason := h.roleClaimAllowedForRunner(c, effectiveRole, true); !ok {
 				c.mu.Lock()
 				c.role = oldRole
@@ -3480,6 +3493,17 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 				continue
 			}
 		}
+		c.mu.Lock()
+		if ownerClanker {
+			c.clankerAgent = true
+			c.clankerAgentAdmitted = true
+			c.clankerAgentByOwner = true
+		} else if wasByOwner {
+			c.clankerAgent = false
+			c.clankerAgentAdmitted = false
+			c.clankerAgentByOwner = false
+		}
+		c.mu.Unlock()
 		label := effectiveRole
 		if label == "" {
 			label = "general work"
@@ -3720,6 +3744,8 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 			s.handleTaskComplete(msg)
 		case "task_failed":
 			s.handleTaskFailed(msg)
+		case clankerReviewResultType:
+			s.handleClankerReviewResult(msg)
 		case "eval_result":
 			// #22316/#22336: an eval run's terminal report. Stored in the
 			// separate eval log only - never the task-run log.
@@ -4169,7 +4195,18 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// identity that follows are decided here, on the server, from the
 	// authenticated profile and the live config.
 	clankerAgent := msg.ClankerAgent
+	clankerAgentByOwner := false
 	probeContributor := &ContributorConnection{profile: profile}
+	if !clankerAgent && hasOwnerAgentRoleAssignment(profile) && ownerAssignableClankerRoles[requestedRole] {
+		if ok, reason := h.roleClaimAllowedForRunner(probeContributor, requestedRole, true); ok {
+			clankerAgent = true
+			clankerAgentByOwner = true
+		} else {
+			h.logger.Info("[contribute-ws] owner-assigned ClankeR role not admitted; general work instead",
+				"username", profile.GitHubUsername, "role", requestedRole, "reason", reason)
+			requestedRole = ""
+		}
+	}
 	if requestedRole != "" || clankerAgent {
 		if ok, reason := h.roleClaimAllowedForRunner(probeContributor, requestedRole, clankerAgent); !ok {
 			_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, Role: requestedRole})
@@ -4316,6 +4353,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		assignedRole:          assignedRole,
 		clankerAgent:          clankerAgent,
 		clankerAgentAdmitted:  clankerAgent,
+		clankerAgentByOwner:   clankerAgentByOwner,
 		connectedAt:           now,
 		roleSince:             now,
 		lastPong:              now,
@@ -5171,7 +5209,9 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		"role", s.contributor.role,
 	)
 	var task *WSMessage
-	if msg.FixOnly {
+	if h.isClankerReviewer(s.contributor) && msg.FixOnly {
+		task = h.taskUnavailable(taskUnavailableNoMatchingWork)
+	} else if msg.FixOnly {
 		task = h.selectFixOnlyTask(s.contributor)
 	} else {
 		task = h.selectTaskOrEval(s.contributor)
@@ -5231,6 +5271,16 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 				level = slog.LevelInfo
 			}
 			h.logger.Log(context.Background(), level, "[contribute-ws] failed to send eval_assign", "error", err, "eval_id", task.EvalID)
+			return true
+		}
+	case task.Type == clankerReviewAssignType:
+		if err := s.contributor.send(*task); err != nil {
+			level := slog.LevelWarn
+			if errors.Is(err, websocket.ErrCloseSent) {
+				level = slog.LevelInfo
+			}
+			h.logger.Log(context.Background(), level, "[contribute-ws] failed to send clanker_review_assign; releasing the claim", "error", err, "task", task.TaskID)
+			h.releaseClankerReviewOffer(task.TaskID, decisionUsername(s.contributor))
 			return true
 		}
 	case task.Type == "task_assign_external":
@@ -5398,6 +5448,10 @@ func (s *wsSession) handleTaskDeclined(msg WSMessage) {
 	h := s.h
 	contributor := s.contributor
 	if contributor == nil {
+		return
+	}
+	if strings.HasPrefix(msg.TaskID, clankerReviewTaskIDPrefix) {
+		h.releaseClankerReviewOffer(msg.TaskID, decisionUsername(contributor))
 		return
 	}
 	contributor.mu.Lock()
