@@ -139,7 +139,7 @@
       const ref = stageTrackerRefOf(item);
       const starKey = hamStarKey(item);
       const on = typeof _hamStars !== 'undefined' && _hamStars.has(starKey);
-      const star = window._hiveUser ? `<button type="button" class="ham-star" data-ham-star-key="${esc(starKey)}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${on ? 'Unstar' : 'Star'} ${esc(ref)}" title="${on ? 'Unstar' : 'Star: pin to the top and show under ★ Starred'}" data-action="hamStarToggle" data-arg-types="e,t" data-stop="1" data-prevent="1">${on ? '★' : '☆'}</button>` : '';
+      const star = window._hiveUser ? `<button type="button" class="ham-star" data-ux-tier="intermediate" data-ham-star-key="${esc(starKey)}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${on ? 'Unstar' : 'Star'} ${esc(ref)}" title="${on ? 'Unstar' : 'Star: pin to the top and show under ★ Starred'}" data-action="hamStarToggle" data-arg-types="e,t" data-stop="1" data-prevent="1">${on ? '★' : '☆'}</button>` : '';
       return `<span class="ham-row-tools">${star}<button type="button" class="ham-sel" role="checkbox" aria-checked="false" aria-label="Select ${esc(ref)} (Shift+click for a range)" data-action="hamSelectClick" data-arg-types="e,t" data-stop="1" data-prevent="1"></button><button type="button" class="ham-kebab" aria-label="Actions for ${esc(ref)}" aria-haspopup="menu" data-action="hamRowMenu" data-arg-types="e,t" data-stop="1" data-prevent="1">⋯</button></span>`;
     }
     // Pure: the next selection after a click on `key`. Shift extends from
