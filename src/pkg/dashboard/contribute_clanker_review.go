@@ -220,9 +220,9 @@ func (s *wsSession) handleClankerReviewResult(msg WSMessage) {
 		return
 	}
 	if !strings.EqualFold(report.Repo, offer.Repo) || report.Number != offer.Number || !strings.EqualFold(report.HeadSHA, offer.HeadSHA) {
-		h.finishClankerReviewLocked(offer, 0)
+		h.finishClankerReviewLocked(offer, clankerReviewDeclineFor)
 		h.clankerReviewMu.Unlock()
-		h.recordDecision(login, decisionRefused, msg.TaskID, offer.Repo, offer.Number, "clanker review report target does not match offer; eligible to retry")
+		h.recordDecision(login, decisionRefused, msg.TaskID, offer.Repo, offer.Number, "clanker review report target does not match offer; eligible to retry after cooldown")
 		return
 	}
 	offer.Submitting = true

@@ -25196,6 +25196,39 @@ test('clanker review: the review agent environment excludes GitHub and relay cre
   }
 });
 
+test('clanker review: selected backend model credentials reach only the model process', () => {
+  const keys = { META_API_KEY: 'test-model-key-muse', FACTORY_API_KEY: 'test-model-key-droid', GH_TOKEN: 'test-github-token' };
+  const previous = Object.fromEntries(Object.keys(keys).map(key => [key, process.env[key]]));
+  try {
+    for (const [backend, allowed] of [['muse', 'META_API_KEY'], ['droid', 'FACTORY_API_KEY'], ['copilot', null]]) {
+      const relay = loadRelay({ backend, mode: 'headless', gitHead: 'a'.repeat(40), execFileResult: { defer: true } });
+      try {
+        Object.assign(process.env, keys);
+        reviewAssign(relay, relay.getHubs()[0]);
+        const run = relay.__execFileCalls.find(c => c.opts && c.opts.cwd && c.opts.cwd.endsWith('review-checkout'));
+        const clone = relay.__execFileSyncCalls.find(c => c.bin === 'git' && c.args.includes('clone'));
+        assert.ok(run && clone);
+        for (const key of Object.keys(keys)) {
+          assert.equal(run.opts.env[key], key === allowed ? keys[key] : undefined, key);
+          assert.equal(clone.opts.env[key], undefined, key);
+        }
+        const scratch = path.dirname(run.opts.cwd);
+        fs.writeFileSync(path.join(scratch, 'hive-review-verdict.json'), '{"perspective":"correctness"}');
+        fs.writeFileSync(path.join(scratch, 'hive-review-comment.md'), allowed ? keys[allowed] : 'Review comment');
+        relay.__completeDeferredExecFile(null);
+        const result = relay.__sent.find(m => m.type === 'clanker_review_result');
+        assert.equal(result.result, 'completed');
+        assert.equal(result.review_body, allowed ? '[REDACTED]' : 'Review comment');
+      } finally { teardown(relay); }
+    }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test('clanker review: result frame carries the verdict and comment files', () => {
   for (const writeVerdict of [true, false]) {
     const relay = loadRelay({ mode: 'headless', gitHead: 'a'.repeat(40), execFileResult: { defer: true } });
