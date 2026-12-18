@@ -32,6 +32,7 @@ contributor_agent_tmux_new_session() {
 }
 
 contributor_agent_pane_command() {
+  # The launch argument must be a single simple command, as supplied by both launchers.
   # exec env: the CLI replaces bash (older bash forks it), and env accepts the
   # VAR=value words at the front of AGENT_LAUNCH_CMD.
   local cwd=$1 launch='cd -- "$1" && exec env '"$2" name
