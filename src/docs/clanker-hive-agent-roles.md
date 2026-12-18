@@ -117,7 +117,7 @@ the grant check above still applies.
 | `reviewer` | review queue | the ranked review queue, the same list `GET /api/review/queue` serves |
 | `scanner` | issue lane | actionable issues matching the scanner lane label, `lane_keywords` or `detect_keywords` |
 | `quality` | issue lane | actionable issues in the quality lane |
-| `ci-maintainer` | issue lane | actionable issues in the CI-maintainer lane |
+| `ci-maintainer` | CI queue | open pull requests whose checks are failing or unstable, newest first, from the same actionable snapshot the review queue reads |
 | `architect` | issue lane | actionable issues in the architect lane |
 | `outreach` | issue lane | actionable issues in the outreach lane |
 | `guide` | issue lane | actionable issues in the documentation lane |
@@ -188,6 +188,8 @@ The claim lifecycle is bookkeeping, not a result store. The result goes where
 the hive already records results for that role:
 
 - **reviewer lane:** `POST /api/contribute/review-verdict`, described below.
+- **CI queue:** the pull request itself: the fix is pushed to the PR's head
+  branch, and the checks on the new head are the record.
 - **issue lane:** the forge, through the contributor identity's pull request
   and the issue's own state.
 
@@ -316,30 +318,40 @@ comment from stdin; without it the report's `summary` is used.
 
 ## Point Clankers at CI work
 
-The `ci-maintainer` role is an issue lane. An operator who wants contributor
-Clankers to take CI work:
+CI work is per pull request (a failing check on a specific head), not per
+issue, so the `ci-maintainer` role has its own lane, `ci_queue`, rather than
+an issue lane. An operator who wants contributor Clankers to take CI work:
 
-1. adds `ci-maintainer` to `hub.clanker_agent_roles`;
-2. grants it per login in `hub.clanker_agent_grants`;
-3. keeps the CI-maintainer lane supplied with actionable issues. The shipped
-   agent matches titles and labels containing `workflow-failure`, `ci-failure`,
-   `nightly`, `coverage`, `regression`, `ga4` and `analytics`, and an issue
-   explicitly assigned to the `ci-maintainer` lane routes to it regardless of
-   keywords.
+1. enables the `ci-maintainer` agent and adds `ci-maintainer` to
+   `hub.clanker_agent_roles`;
+2. grants it per login in `hub.clanker_agent_grants`.
 
-The contributor's relay then runs with `HIVE_AGENT_ROLE=ci-maintainer` and
-reads the lane with:
+Nothing about the CI lane widens the gate, and there is no second queue to
+wire: the lane is built from the hive's live actionable snapshot on every
+read. The contributor's relay then runs with `HIVE_AGENT_ROLE=ci-maintainer`
+and reads the lane with:
 
 ```bash
 curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
   "$HIVE_URL/api/contribute/role-work?role=ci-maintainer"
 ```
 
-Each item contains the repository, issue number, title, URL, lane and a
-`claim_key`. Claiming is exclusive, so two Clankers cannot take the same item:
-the second gets `409` and the holder's name. The lane offers actionable issues,
-not pull requests. Pull-request repair is ordinary relay fix-pr work, which
-this surface does not serve.
+Each item carries `repo`, `number`, `head_sha`, `author`, the failing check
+names in `failing_checks`, their `failing_check_run_ids`, a `checks_url` log
+link, `ci_state` (`red` or `unstable`), the PR's `labels`, its stage when the
+stage engine has seen it, a `claim_key`, and `claimed_by` /
+`claim_expires_at` while another worker holds it. Claiming is exclusive, so
+two Clankers cannot take the same PR: the second gets `409` and the holder's
+name. The lane is re-read at claim time, so a PR whose checks went green
+between listing and claim is refused instead of handed out. A fork PR the
+hive's token cannot push, and whose author did not allow maintainer edits, is
+not listed at all.
+
+The lane offers pull requests, not issues. CI-related issues (`workflow-failure`,
+`ci-failure`, `nightly` and the like) stay on the hive's own `ci-maintainer`
+agent and are not served by this surface. Operator guidance on how many CI
+Clankers to run at once is in [Pointing a ClankeR at CI
+work](contributor-relay.md#pointing-a-clanker-at-ci-work).
 
 ## Run a hive doctor
 
