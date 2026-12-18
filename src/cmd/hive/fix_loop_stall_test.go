@@ -126,3 +126,46 @@ func TestFixLoopStallCandidateSkipsDeferredReds(t *testing.T) {
 		}
 	}
 }
+
+type stallKicker struct{ kicks []string }
+
+func (k *stallKicker) Kick(agent, _ string) error {
+	k.kicks = append(k.kicks, agent)
+	return nil
+}
+
+// decisions.fix_loop.redispatch kicks the stalled PR's agent once per head,
+// and only when opted in (#24842).
+func TestFixLoopStallRedispatch(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	red := github.PullRequest{Repo: "org/repo", Number: 7, AppAuthored: true, CIStatus: "failure", HeadSHA: "aaaaaaaaaa", HiveAgent: "lane-a"}
+	snap := &github.ActionableResult{PRs: github.PRResult{Items: []github.PullRequest{red}}}
+	t0 := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
+	run := func(cfg *config.Config, tr *fixLoopStallTracker, k *stallKicker, now time.Time) {
+		sink := &fakeFixLoopStallSink{alerts: map[string]string{}}
+		runFixLoopStallDetectorWith(cfg, snap, sink, tr, k, now, logger)
+	}
+
+	cfg := &config.Config{}
+	cfg.Decisions.FixLoop.StallAfter = "2h"
+	tr := &fixLoopStallTracker{heads: map[string]fixLoopHead{}}
+	k := &stallKicker{}
+	run(cfg, tr, k, t0)
+	run(cfg, tr, k, t0.Add(3*time.Hour))
+	if len(k.kicks) != 0 {
+		t.Fatalf("kicked without redispatch opt-in: %v", k.kicks)
+	}
+
+	cfg.Decisions.FixLoop.Redispatch = true
+	tr = &fixLoopStallTracker{heads: map[string]fixLoopHead{}}
+	run(cfg, tr, k, t0)
+	run(cfg, tr, k, t0.Add(time.Hour))
+	if len(k.kicks) != 0 {
+		t.Fatalf("kicked inside the window: %v", k.kicks)
+	}
+	run(cfg, tr, k, t0.Add(3*time.Hour))
+	run(cfg, tr, k, t0.Add(4*time.Hour))
+	if len(k.kicks) != 1 || k.kicks[0] != "lane-a" {
+		t.Fatalf("want exactly one kick of lane-a, got %v", k.kicks)
+	}
+}

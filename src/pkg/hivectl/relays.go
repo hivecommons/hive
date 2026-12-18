@@ -36,6 +36,11 @@ type Relay struct {
 	// Effort is AGENT_REASONING_EFFORT; empty runs the backend's default.
 	Effort       string       `yaml:"effort,omitempty" json:"effort,omitempty"`
 	QuotaReserve QuotaReserve `yaml:"quota_reserve,omitempty" json:"quota_reserve,omitzero"`
+	// Budget is what the relay's work costs the contributor (#25051 H20).
+	Budget RelayBudget `yaml:"budget,omitempty" json:"budget,omitzero"`
+	// ModelServer is a model server on the contributor's own machine or
+	// network the relay uses instead of the provider (#25051 H19).
+	ModelServer ModelServer `yaml:"model_server,omitempty" json:"model_server,omitzero"`
 	// Unknown keeps keys this hivectl does not recognise, so a save never drops
 	// a field a newer hivectl added within the same schema version
 	// (docs/contributor-relay.md#profilesyml-schema-policy).
@@ -107,6 +112,12 @@ func ValidateRelay(r Relay) error {
 		return fmt.Errorf("relay %q: %w", r.Name, err)
 	}
 	if err := r.QuotaReserve.Validate(); err != nil {
+		return fmt.Errorf("relay %q: %w", r.Name, err)
+	}
+	if err := r.Budget.Validate(); err != nil {
+		return fmt.Errorf("relay %q: %w", r.Name, err)
+	}
+	if err := r.ModelServer.Validate(nil); err != nil {
 		return fmt.Errorf("relay %q: %w", r.Name, err)
 	}
 	return nil

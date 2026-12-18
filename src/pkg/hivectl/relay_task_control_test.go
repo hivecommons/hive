@@ -63,3 +63,36 @@ func TestControlRelayTaskTimesOutOnAnOldRelayAndNeedsATask(t *testing.T) {
 		t.Fatal("a relay with no status must fail")
 	}
 }
+
+func TestControlRelayTaskParkWaitsForTheHiveAnswer(t *testing.T) {
+	id := withRelayControlClock(t)
+	prev := relayTaskControlWait
+	relayTaskControlWait = 50 * time.Millisecond
+	t.Cleanup(func() { relayTaskControlWait = prev })
+
+	cases := []struct {
+		action, state string
+		changed       bool
+		want          error
+		timeout       bool
+	}{
+		{RelayTaskPark, "parked", true, nil, false},
+		{RelayTaskUnpark, "unparked", true, nil, false},
+		{RelayTaskUnpark, "slot_busy", false, ErrRelayTaskSlotBusy, false},
+		{RelayTaskPark, "sent", true, nil, true},
+	}
+	for _, tc := range cases {
+		_, instance := liveRelayDir(t, `{"pid":4242,"started_at":"2026-12-16T10:00:00Z",`+
+			`"task_control":{"id":"`+id+`","task_id":"t-1","action":"`+tc.action+`","state":"`+tc.state+`"}}`)
+		changed, err := ControlRelayTask(context.Background(), instance, "t-1", tc.action)
+		if tc.timeout {
+			if err == nil || !changed || !strings.Contains(err.Error(), "has not answered") {
+				t.Fatalf("%s while sent = %t, %v; want a hive-answer timeout", tc.action, changed, err)
+			}
+			continue
+		}
+		if !errors.Is(err, tc.want) || changed != tc.changed {
+			t.Fatalf("%s %s: changed=%t err=%v, want %v", tc.action, tc.state, changed, err, tc.want)
+		}
+	}
+}

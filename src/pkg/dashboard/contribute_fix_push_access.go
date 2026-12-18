@@ -1,0 +1,286 @@
+package dashboard
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/fixqueue"
+	"github.com/hivecommons/hive/pkg/github"
+)
+
+// Which relays may be offered a PR's rework (hivecommons/hive#25016).
+//
+// The hive once handed rework to any connected relay without checking that
+// its contributor could push to the PR's branch. GitHub refused the push, the
+// run was wasted, and it still used up one of the PR's few hand-outs
+// (fixRecoverMaxRequeues per head), so a PR whose author ran no relay could
+// be stranded by runs that could never have worked. Before any hand-out the
+// hub now asks one question: can this login push to this PR's head branch?
+
+// fixAccess is what the hub knows about one login's push access to one PR's
+// head branch.
+type fixAccess int
+
+const (
+	// fixAccessUnchecked: no GitHub client (a hub built without one, as in
+	// unit tests); hand the fix out as before.
+	fixAccessUnchecked fixAccess = iota
+	// fixAccessAllowed: the login can push to the PR's head branch.
+	fixAccessAllowed
+	// fixAccessDenied: the login cannot push to the PR's head branch.
+	fixAccessDenied
+	// fixAccessUnknown: GitHub could not be read just now.
+	fixAccessUnknown
+)
+
+// fixPushAccessCacheTTL bounds how long a successful access read is reused.
+const fixPushAccessCacheTTL = 30 * time.Minute
+
+// fixPushFactsEntry is what one PR read taught the hub about a PR's head
+// branch. headRepo is empty when the head repository was deleted.
+type fixPushFactsEntry struct {
+	author              string
+	headRepo            string
+	headOwner           string
+	maintainerCanModify bool
+	// gone: merged, closed or deleted; nothing is denied on it.
+	gone bool
+	at   time.Time
+}
+
+// fixPushLevelEntry is one successful repository-permission read.
+type fixPushLevelEntry struct {
+	canPush bool
+	at      time.Time
+}
+
+// fixPushAccessFor says whether login can push to the head branch of
+// repo#number:
+//
+//   - the head branch in the PR's own repository (not a fork): anyone with
+//     write or admin on that repository, the author included;
+//   - a fork: the PR's author and the fork's owner, plus — with "Allow edits
+//     by maintainers" on — anyone with write or admin on the PR's own
+//     repository;
+//   - a fork whose repository was deleted: nobody.
+//
+// A PR that is no longer open (merged, closed, or 404) reads as allowed:
+// dropClosedFixes runs next and removes it from the queue, and a denial here
+// would stop that cleanup. A failed read is fixAccessUnknown and is never
+// cached. No GitHub client reads as fixAccessUnchecked, the way fixPRStateOf
+// returns fixPRStateUnchecked.
+func (h *ContributeWSHub) fixPushAccessFor(ctx context.Context, login, repo string, number int) fixAccess {
+	login = strings.TrimSpace(login)
+	repo = h.canonicalRepoKey(strings.TrimSpace(repo))
+	if h == nil || login == "" || repo == "" || number <= 0 {
+		return fixAccessUnknown
+	}
+	if h.fixPushAccessHook != nil {
+		return h.fixPushAccessHook(login, repo, number)
+	}
+	if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
+		return fixAccessUnchecked
+	}
+	client := h.server.deps.GHClient.GoGitHub()
+	if client == nil {
+		return fixAccessUnchecked
+	}
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" {
+		return fixAccessUnchecked
+	}
+	facts, err := h.fixPushPRFacts(ctx, client, repo, owner, name, number)
+	if err != nil {
+		return fixAccessUnknown
+	}
+	if facts.gone {
+		// Merged, closed or deleted: dropClosedFixes removes it from the
+		// queue next, so it must not be denied here.
+		return fixAccessAllowed
+	}
+	if facts.headRepo == "" {
+		// The fork the PR's branch lived in was deleted: nobody can push.
+		return fixAccessDenied
+	}
+	if !strings.EqualFold(facts.headRepo, repo) {
+		// A fork: the PR's author and the fork's owner can always push, with
+		// no permission read; anyone else needs maintainer_can_modify.
+		if strings.EqualFold(login, facts.author) || strings.EqualFold(login, facts.headOwner) {
+			return fixAccessAllowed
+		}
+		if !facts.maintainerCanModify {
+			return fixAccessDenied
+		}
+	}
+	// Same-repo head, or a fork that allows maintainer edits: the effective
+	// permission on the PR's own repository decides, the author included.
+	canPush, known := h.fixPushLevel(repo, login)
+	if !known {
+		return fixAccessUnknown
+	}
+	if canPush {
+		return fixAccessAllowed
+	}
+	return fixAccessDenied
+}
+
+// fixPushPRFacts reads (and caches by repo#number) the four facts the access
+// rules need: the PR's author, its head repository and that repository's
+// owner, and maintainer_can_modify. A PR that is merged, closed or gone reads
+// as such. Errors are returned, never cached.
+func (h *ContributeWSHub) fixPushPRFacts(ctx context.Context, client *gh.Client, repo, owner, name string, number int) (fixPushFactsEntry, error) {
+	key := fixqueue.Key(repo, number)
+	h.fixPushFactsMu.Lock()
+	if e, hit := h.fixPushFacts[key]; hit && time.Since(e.at) < fixPushAccessCacheTTL {
+		h.fixPushFactsMu.Unlock()
+		return e, nil
+	}
+	h.fixPushFactsMu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, fixPRStateTimeout)
+		defer cancel()
+	}
+	pr, resp, err := client.PullRequests.Get(github.WithRESTCaller(ctx, fixPRStateRESTCaller), owner, name, number)
+	if err != nil {
+		if resp != nil && resp.Response != nil && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone) {
+			e := fixPushFactsEntry{gone: true, at: time.Now()}
+			h.rememberFixPushFacts(key, e)
+			return e, nil
+		}
+		return fixPushFactsEntry{}, err
+	}
+	e := fixPushFactsEntry{at: time.Now(), author: pr.GetUser().GetLogin(), maintainerCanModify: pr.GetMaintainerCanModify()}
+	if headRepo := pr.GetHead().GetRepo(); headRepo != nil {
+		e.headRepo = headRepo.GetFullName()
+		e.headOwner = headRepo.GetOwner().GetLogin()
+	}
+	if pr.GetMerged() || !strings.EqualFold(pr.GetState(), "open") {
+		e.gone = true
+	}
+	h.rememberFixPushFacts(key, e)
+	return e, nil
+}
+
+// rememberFixPushFacts stores one successful facts read.
+func (h *ContributeWSHub) rememberFixPushFacts(key string, e fixPushFactsEntry) {
+	h.fixPushFactsMu.Lock()
+	defer h.fixPushFactsMu.Unlock()
+	if h.fixPushFacts == nil {
+		h.fixPushFacts = map[string]fixPushFactsEntry{}
+	}
+	h.fixPushFacts[key] = e
+}
+
+// fixPushLevel reports whether login holds write or admin on repo, from the
+// cache when a successful read is fresh. known is false when the answer could
+// not be read; such answers are never cached. The repository owner always
+// can, without a read.
+func (h *ContributeWSHub) fixPushLevel(repo, login string) (canPush, known bool) {
+	if owner, _, ok := strings.Cut(strings.TrimSpace(repo), "/"); ok && strings.EqualFold(owner, login) {
+		return true, true
+	}
+	key := strings.ToLower(repo) + "\x00" + strings.ToLower(strings.TrimSpace(login))
+	h.fixPushLevelsMu.Lock()
+	if e, hit := h.fixPushLevels[key]; hit && time.Since(e.at) < fixPushAccessCacheTTL {
+		h.fixPushLevelsMu.Unlock()
+		return e.canPush, true
+	}
+	h.fixPushLevelsMu.Unlock()
+	canPush, err := h.contributorPushLevel(repo, login)
+	if err != nil {
+		if h.logger != nil {
+			h.logger.Debug("[contribute-ws] repository permission lookup failed; fix push access unknown",
+				"repo", repo, "username", login, "error", err)
+		}
+		return false, false
+	}
+	h.fixPushLevelsMu.Lock()
+	defer h.fixPushLevelsMu.Unlock()
+	if h.fixPushLevels == nil {
+		h.fixPushLevels = map[string]fixPushLevelEntry{}
+	}
+	h.fixPushLevels[key] = fixPushLevelEntry{canPush: canPush, at: time.Now()}
+	return canPush, true
+}
+
+// fixOfferable reports whether login's relay may be offered repo#number.
+// author is the PR's author from the stage record (may be empty). A denied
+// login is never offered it. When GitHub cannot be read, only the author is
+// offered it this time: their fork is the one branch the hive knows they can
+// push to, and an unknown answer for anyone else waits for a readable one
+// rather than spending a hand-out on a guess.
+func (h *ContributeWSHub) fixOfferable(ctx context.Context, login, repo string, number int, author string) bool {
+	switch h.fixPushAccessFor(ctx, login, repo, number) {
+	case fixAccessDenied:
+		return false
+	case fixAccessUnknown:
+		// GitHub is unreadable: only the author is offered it this time.
+		return author != "" && strings.EqualFold(author, login)
+	}
+	return true // allowed, or unchecked
+}
+
+// takeableFixes returns the keys of the queued PRs target's relay may take,
+// keyed by fixqueue.Item.Key(). The rules, in order:
+//
+//  1. a recorded author direction is offered only to its author's relay
+//     (hivecommons/hive#24343);
+//  2. a repository the relay is push-held from is not taken
+//     (hivecommons/hive#23927);
+//  3. a rerouted PR is taken: a person chose this relay, and the reroute
+//     prompt already says to open a replacement PR when the branch cannot
+//     be pushed;
+//  4. otherwise the relay's contributor must be able to push to the PR's
+//     head branch (fixOfferable).
+//
+// One fixPRStateTimeout deadline bounds the whole pass: a PR not read in
+// time counts as unknown. The map is rebuilt on each dispatch turn; the
+// access caches make that cheap.
+func (h *ContributeWSHub) takeableFixes(target *ContributorConnection, items []fixqueue.Item) map[string]bool {
+	if target == nil || target.profile == nil || len(items) == 0 {
+		return nil
+	}
+	login := target.profile.GitHubUsername
+	ctx, cancel := context.WithTimeout(context.Background(), fixPRStateTimeout)
+	defer cancel()
+	now := time.Now()
+	var takeable map[string]bool
+	for _, it := range items {
+		repo := h.canonicalRepoKey(it.Repo)
+		if it.Cause.Signature == authorDirectionReason && !strings.EqualFold(it.Owner, login) {
+			// The author's recorded direction waits for the author's relay;
+			// the item stays queued for it.
+			continue
+		}
+		if _, isHeld := h.contributorRepoPushHeldLogin(login, repo, now); isHeld {
+			// The relay is push-held from this repository; another
+			// contributor's relay may still push the fix.
+			continue
+		}
+		if it.Rerouted() {
+			if takeable == nil {
+				takeable = map[string]bool{}
+			}
+			takeable[it.Key()] = true
+			continue
+		}
+		author := ""
+		if rec, ok := h.stageStoreOrShared().Get(it.Key()); ok {
+			author = rec.Author
+		}
+		if h.fixOfferable(ctx, login, repo, it.Number, author) {
+			if takeable == nil {
+				takeable = map[string]bool{}
+			}
+			takeable[it.Key()] = true
+		}
+	}
+	return takeable
+}

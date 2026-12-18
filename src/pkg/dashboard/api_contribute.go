@@ -408,6 +408,8 @@ func (s *Server) registerContributeRoutes() {
 
 	s.mux.HandleFunc("GET /api/v1/", s.handleAPIv1)
 	s.mux.HandleFunc("POST /api/v1/", s.handleAPIv1)
+	s.mux.HandleFunc("GET /api/v1/contributor/me/waiting", s.handleContributorWaiting)
+	s.mux.HandleFunc("GET /api/v1/contributor/me/stats", s.handleContributorStats)
 	s.mux.HandleFunc("GET /api/docs", s.handleAPIDocs)
 
 	s.mux.HandleFunc("GET /leaderboard", s.handleLeaderboardPage)
@@ -472,6 +474,14 @@ func (s *Server) registerContributeRoutes() {
 	// /api/contribute prefix only skips the dashboard login page, not this gate.
 	s.mux.HandleFunc("GET /api/contribute/role-trust", s.handleContributeRoleTrust)
 	s.mux.HandleFunc("GET /api/contribute/review-queue", s.handleContributeReviewQueue)
+	// The generic role-work surface (hivecommons/hive#25060): one lane per
+	// role, one claim record shape, the same pre-existing Clanker gate. The
+	// reviewer queue above is the reviewer lane's existing consumer; these
+	// routes add the claim lifecycle and the other roles' lanes.
+	s.mux.HandleFunc("GET /api/contribute/role-work", s.handleClankerRoleWork)
+	s.mux.HandleFunc("POST /api/contribute/role-work/claim", s.handleClankerRoleWorkClaim)
+	s.mux.HandleFunc("POST /api/contribute/role-work/renew", s.handleClankerRoleWorkRenew)
+	s.mux.HandleFunc("POST /api/contribute/role-work/release", s.handleClankerRoleWorkRelease)
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin

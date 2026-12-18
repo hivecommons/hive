@@ -539,6 +539,11 @@ type ContributorProfile struct {
 	// across saves (hivecommons/hive#15782).
 	Abandoned    int                        `json:"abandoned"`
 	AbandonedPRs []ContributorAbandonRecord `json:"abandoned_prs,omitempty"`
+
+	// LeaderboardOptOut keeps the contributor off the public leaderboard and
+	// makes the stats endpoint answer leaderboard: null (#25051). No setter
+	// ships yet; the registry file carries it.
+	LeaderboardOptOut bool `json:"leaderboard_opt_out,omitempty"`
 	// LabelInterests is the contributor's OPT-IN list of GitHub issue labels they
 	// want to help with (issue #2637) — e.g. a contributor with an NVIDIA machine
 	// subscribes to "nvidia" so nvidia-labelled work surfaces first for them. It is
@@ -710,7 +715,7 @@ func saveContributorProfileTokenCAS(p *ContributorProfile, adminOverride, tokenU
 	}
 	contributorSaveMu.Lock()
 	defer contributorSaveMu.Unlock()
-	return saveContributorProfileLocked(p, adminOverride, tokenUpdate)
+	return saveContributorProfileLocked(p, adminOverride, tokenUpdate, false)
 }
 
 // updateContributorProfile applies mutate to the current on-disk profile and
@@ -720,6 +725,13 @@ func saveContributorProfileTokenCAS(p *ContributorProfile, adminOverride, tokenU
 // mutate returns false to skip the write; the loaded profile is then returned
 // unchanged. A missing profile yields (nil, nil).
 func updateContributorProfile(username string, mutate func(*ContributorProfile) bool) (*ContributorProfile, error) {
+	return updateContributorProfileOpts(username, false, mutate)
+}
+
+// updateContributorProfileOpts is updateContributorProfile; removesAbandons
+// says mutate may drop abandon records, so the save keeps the mutated list
+// instead of merging the disk copy back in.
+func updateContributorProfileOpts(username string, removesAbandons bool, mutate func(*ContributorProfile) bool) (*ContributorProfile, error) {
 	if strings.Contains(username, "..") || strings.Contains(username, "/") || strings.Contains(username, "\\") {
 		return nil, fmt.Errorf("invalid username for save")
 	}
@@ -732,7 +744,7 @@ func updateContributorProfile(username string, mutate func(*ContributorProfile) 
 	if !mutate(p) {
 		return p, nil
 	}
-	if err := saveContributorProfileLocked(p, false, false); err != nil {
+	if err := saveContributorProfileLocked(p, false, false, removesAbandons); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -740,7 +752,7 @@ func updateContributorProfile(username string, mutate func(*ContributorProfile) 
 
 // saveContributorProfileLocked is the body of saveContributorProfileTokenCAS;
 // the caller holds contributorSaveMu.
-func saveContributorProfileLocked(p *ContributorProfile, adminOverride, tokenUpdate bool) error {
+func saveContributorProfileLocked(p *ContributorProfile, adminOverride, tokenUpdate, removesAbandons bool) error {
 	// Reload the authoritative on-disk copy (bypasses any in-memory staleness).
 	if cur, err := loadContributorProfile(p.GitHubUsername); err == nil && cur != nil {
 		// Revocation is server-authoritative and terminal for non-admin writers:
@@ -763,8 +775,12 @@ func saveContributorProfileLocked(p *ContributorProfile, adminOverride, tokenUpd
 		}
 		p.Version = cur.Version
 		// Abandon records are append-only: a writer holding an older copy
-		// must not drop one recorded since it loaded.
-		p.AbandonedPRs = mergeContributorAbandons(cur.AbandonedPRs, p.AbandonedPRs)
+		// must not drop one recorded since it loaded. A writer that loaded
+		// under this lock and removed one on purpose (removesAbandons) is
+		// the only exception.
+		if !removesAbandons {
+			p.AbandonedPRs = mergeContributorAbandons(cur.AbandonedPRs, p.AbandonedPRs)
+		}
 	}
 	p.Abandoned = len(p.AbandonedPRs)
 	p.Version++

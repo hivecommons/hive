@@ -11,6 +11,111 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.296.1)
+
+### Fixed
+
+- The ioscan classifier — and the trajectory reviewer, knowledge advisor and intent verdicts that share its endpoint resolution — now presents the key of the named model gateway that serves its endpoint in preference to the legacy governor.litellm key (the trajectory block's own api_key_file/api_key_env still wins), so a key renewed in Settings → Model Gateways actually reaches the classifier instead of the endpoint answering 401/403 on every call and, under fail-open, untrusted text passing on unclassified (hivecommons/hive#25071).
+
+## 2026-12-18 (v6.296.0)
+
+### Added
+
+- Every hive agent role now has an explicit, data-driven work lane a ClankeR can actually take: the reviewer keeps its ranked review queue, scanner and the other issue lanes are served by the lane's own filters instead of a wildcard, and roles with no separable stream are marked "no lane" with a reason in the ClankeR role list so an operator cannot grant a role that would sit idle. `GET /api/contribute/role-work?role=NAME` (plus claim, renew and release) is one surface over one claim record shape for every role, guarded by the existing `hub.clanker_agent_roles` and `hub.clanker_agent_grants` gate; a scanner ClankeR is no longer offered ordinary issues, and an issue outside its lane is refused by name.
+
+### Fixed
+
+- A hive whose hive.yaml spells a Clanker role in mixed case, or pads a grant login with spaces, now loads and normalizes those values instead of refusing to start over a cosmetic spelling, while the Settings and contributor-card write paths still answer a mixed-case value with a 400 naming it.
+
+## 2026-12-18 (v6.295.0)
+
+### Added
+
+- `decisions.fix_loop.redispatch: true` (opt-in, default off, needs `stall_after`) makes the fix-loop stall detector kick the stalled red PR's agent once per stalled head and record a `fix_loop_redispatched` audit event, so a dead fix loop restarts without a human noticing ([#24842](https://github.com/hivecommons/hive/issues/24842)).
+- `hivectl hives waiting [<name>] [-o json]` lists the questions and review requests waiting on you, one list per hive (every saved hive when no name is given), using each hive's registration token against `GET /api/v1/contributor/me/waiting`; a hive whose hub has no such endpoint is shown as `unsupported` (not an error unless it is the only hive named), and `hivectl capabilities` advertises `hives.waiting` ([#25003](https://github.com/hivecommons/hive/issues/25003), part of #24846 H17).
+
+### Fixed
+
+- Rework is offered only to relays whose contributor can push to the PR's head branch, so a hand-out is never wasted on a run GitHub would refuse; a relay is offered the rework it can push even when a PR it cannot is first in the queue, a PR nobody connected can push to keeps its hand-outs and waits, and one contributor's refused push no longer removes the repository's fixes from every other relay's queue ([#25016](https://github.com/hivecommons/hive/issues/25016)).
+
+## 2026-12-18 (v6.294.0)
+
+### Added
+
+- Operators can now grant a ClankeR agent role from the contributor's own card in the Contributors section, and the Settings > Hub ClankeR panel lists every configured, enabled role with supervisor excluded; an invalid role, a grant for a role the settings do not permit, or supervisor is refused with a 400 naming the value instead of a save that reported success and dropped it.
+
+## 2026-12-18 (v6.293.1)
+
+### Changed
+
+- Mutation (advisory) drops its in-step head watcher: the workflow concurrency cancel that landed with [#25060](https://github.com/hivecommons/hive/pull/25060) already stops superseded heads the moment a new push enters the group, so the mutation step is back to the plain report invocation and no longer holds a token to poll the PR head. ([#25068](https://github.com/hivecommons/hive/issues/25068))
+
+### Fixed
+
+- A PR the hive adopted in place on its own initiative is now handed back to its author when the PR reads as a person's again on the same head (for example after a short hub access list): the adoption is lifted, the abandoned-PR mark is removed from the author's profile and the clanker ledger entry reopens, with a note on the PR (#25037, step 4 of #25018).
+- The contributor relay's auto-update re-exec no longer detaches local relays from their terminal tabs ([#25042](https://github.com/hivecommons/hive/issues/25042)). The re-exec used to spawn the new build and immediately exit, orphaning it under PPID 1 and returning the launcher's `wait`, so a tab running `just contribute-hive <backend> local` dropped to a dead prompt at every update while the relay kept running; `just contribute-stop` then signalled a pid that was no longer the relay. The re-exec now replaces the process in place, as far as the launcher can tell: the original pid stops doing relay work, forwards the launcher's signals to the new build, and exits with its status, so the tab keeps its relay for its whole life; later updates hand back to that same parent, which starts the next build, so a relay never runs behind more than one forwarding parent however often it updates (the re-execed child also gets its positional arguments back - the script path was passed twice, shifting argv). The relay watch log is per instance again, too: the recipe pinned one shared `contributor-relay.log` for every instance of a contributor, and the mirror truncates that file on open, so several local relays interleaved into one file and each restart wiped it; a launcher's explicit `HIVE_RELAY_LOG_FILE` now wins, and the default pairs with the per-instance pid record (`contributor-relay.<instance>.log` for a named instance).
+- Sandbox publish verify failures that end in a test runner's own failure summary (for example pytest's `short test summary info`) are no longer self-reported as `sandbox_verify_failed`, since the repo's own tests failing is an agent outcome and not a sandbox fault ([#25070](https://github.com/hivecommons/hive/issues/25070)).
+- Inbox deletion now always asks in the hive's own dialog before it acts: single item, bulk selection, and the held-mail Decline path name what will be deleted, Escape returns focus to the trigger instead of closing the reading pane behind it, and Enter cannot confirm from the Cancel button (#18694).
+
+## 2026-12-18 (v6.293.0)
+
+### Added
+
+- Added `hivectl hives stats <name> [-o json]`, which shows your own tasks completed, PRs opened and merged, trust tier with what the next tier needs, and leaderboard rank from the hive, advertised as the `hives.stats` feature of `hivectl capabilities`; a hive without the stats endpoint reports "this hive does not offer stats" and the command exits non-zero ([#25051](https://github.com/hivecommons/hive/issues/25051)).
+
+## 2026-12-18 (v6.292.0)
+
+### Added
+
+- `review.trusted_approval_satisfies` can now be turned on by the hive's owner from Settings → Review Gate and the admin MCP's `review.settings` write, not only by editing `hive.yaml` (#25031), so the owner of a hosted hive — who has no access to the config file — can use the setting it was added for: reviewers short of inference while a maintainer reviews pull requests by hand (#24888). `config_effective_read` shows its value.
+- `hivectl hives relay edit <name> --model-server <url> [--model-server-key-env NAME]` points a relay at a model server on loopback or a private address (a public host is refused), the launcher hands the container one endpoint mapped to `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL` through the host alias, budget kind `local` is implied, and its audit rows are priced `local`; detect it with the `hives.model_server` feature (#25051 H19).
+
+### Fixed
+
+- The desktop and phone widget panels (governor, cost, activity, contributors, customers, activity-detail, summary, skin) stopped failing with a bare 500 HTML page whenever the hub was mid-rollout: every hosted hive's Ingress delegates authentication to the hub's auth-check, and because the hub Deployment restarts its single replica before starting the new one (its database has a single writer), each rollout window made the auth-check answer 503, which nginx turned into a client-facing 500 before the request ever reached the hive. The widget read paths now ride their own ungated Ingress - the hive itself still refuses them without a valid widget token, so nothing opens up - and the hub backfills that Ingress on existing hosted hives within 15 minutes of upgrading.
+
+## 2026-12-18 (v6.291.0)
+
+### Added
+
+- `hivectl relay task park|unpark <name> <task-id>` (feature `relay.task_park`) lets a headless relay set a task aside and take a new one: the parked agent stays frozen in its own checkout directory on the hive's pause clock until it is unparked, handed back, or the hold runs out. Needs a hive that advertises `task_park_v1`; parked tasks end if the relay restarts or reconnects (#24846 H14).
+- The hub keeps a durable wait record for each question or review that needs a contributor and serves it at `GET /api/v1/contributor/me/waiting` (schema `hive.contributor.waiting/v1`, registration token, scoped to the caller, open items by default, `?include_answered=1&since=<RFC 3339>` for history), so a client no longer scrapes GitHub to learn what is waiting on someone; answered records are kept 90 days and carry the link and kind only, never issue text ([#25003](https://github.com/hivecommons/hive/issues/25003), part of #24846 H17).
+
+### Changed
+
+- The pkg/dashboard shuffle lane (five shards, about 43 runner-minutes per merged PR) no longer runs on pull requests whose only dashboard-adjacent changes are under `src/internal/` or `.github/scripts/`; it still runs for any dashboard Go or testdata change, module files and this workflow, and every push, merge-queue and scheduled run shuffles in full.
+- Mutation (advisory) now stops a run whose PR head has been replaced instead of finishing it, ending the step successfully (not cancelled, so Tide is unaffected) and skipping the stale comment. A watcher polls the PR head once a minute; the mutation process runs without the token. ([#24960](https://github.com/hivecommons/hive/issues/24960))
+
+## 2026-12-18 (v6.290.0)
+
+### Added
+
+- The hub accepts `task_park` and `task_unpark` (capability `task_park_v1`, advertised with `task_pause_v1`): a relay can park a paused task, free its slot for new work, and unpark it later; the parked task keeps its lease and claim to the pause hold and is released with no failure when it runs out (#24846 H14).
+- Added `GET /api/v1/contributor/me/stats`, a self-scoped endpoint a contributor reads with their registration token to see their own tasks completed, PRs opened and merged, trust tier with what it allows and what the next tier needs, and leaderboard rank (`null` when opted out), cached for 60 seconds, so a desktop client no longer needs a browser session to show standing ([#25051](https://github.com/hivecommons/hive/issues/25051)).
+- `hivectl hives relay edit <name> --budget-kind subscription|pay_per_use|local [--monthly-cap <usd>]` lets a relay declare its budget, so a local or pay-per-use relay is no longer held by `quota_unmeasurable` without the process-wide `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit`, and a monthly cap holds new tasks as `budget_hold`; detect it with the `relay.budget_declaration` feature (#25051 H20).
+
+### Changed
+
+- The `Mutation (advisory)` workflow now cancels the run for a superseded PR head instead of queueing one per head, saving about 8 runner-minutes per merged PR; this is safe because the `mutation` and `Mutation (advisory)` contexts are optional in Tide (kubestellar/infra#165) (#24960).
+
+## 2026-12-18 (v6.289.0)
+
+### Added
+
+- `hivectl relay start <name>` launches a relay under a detached `hivectl relay supervise` process that owns the launch's staging, credential sync-back and cleanup, and returns at the relay's first status; `--quota-reserve` overrides the saved reserve for that run, `relay stop` waits for the supervisor's cleanup, and `relay status` reports a dead supervisor as `supervisor_dead`. For now it launches through a hive checkout's Justfile ([#24866](https://github.com/hivecommons/hive/issues/24866)).
+
+### Fixed
+
+- Relaunching a Bob agent whose settings file is owned by the agent UID now replaces the file when the hive can, and otherwise logs an Info only if the existing file still carries the deny rules and guard hook; if it does not, the "bob restrictions: write failed" warning stays (#24925).
+
+## 2026-12-18 (v6.288.0)
+
+### Added
+
+- Hive owners can release a claim someone else holds: a **Release claim…** action on the Activity monitor row (asks for a reason), the admin MCP write operation `repository.item_claim_release` (its preview names the holder, kind, since and expiry), and a hive owner's `/unclaim` comment on the issue, which now releases the claim whoever holds it as an owner override instead of being ignored; a forced release from a non-owner is refused with 403, and every release is audited with the caller, the previous holder and the reason ([#24823](https://github.com/hivecommons/hive/issues/24823)).
+- `hivectl relay task pause|resume|hand-back <name> <task-id>` pauses, resumes or hands back one task of a running relay by id, its primary task or a parallel fix session, without touching its other tasks or its asking for work; the relay reports the outcome as `task_control` in its status and `hivectl capabilities` lists `relay.task_control` (#24846 H13).
+- `hive doctor` (text or `--json`) now checks the review fixer configuration: whether `review.fixer_agent` and `review.fixer_fallback_agents` name enabled, unpaused, push-capable agents, why any is refused, and the YAML to fix it, sharing its classifier with the startup `review fixer config` warning and the escalation comment (Refs hivecommons/hive#24923).
+
 ## 2026-12-18 (v6.287.0)
 
 ### Added

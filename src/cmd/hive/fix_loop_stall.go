@@ -17,6 +17,9 @@ const (
 	fixLoopStallAlertPrefix = "fix-loop-stall:"
 	// fixLoopStallAuditAction is recorded once per stalled head.
 	fixLoopStallAuditAction = "fix_loop_stalled"
+	// fixLoopRedispatchAuditAction is recorded when the opt-in re-dispatch
+	// kicks the stalled PR's agent.
+	fixLoopRedispatchAuditAction = "fix_loop_redispatched"
 )
 
 // fixLoopStallSink is the dashboard surface the detector writes to;
@@ -31,6 +34,12 @@ type fixLoopHead struct {
 	sha     string
 	since   time.Time
 	audited bool
+	kicked  bool
+}
+
+// fixLoopStallKicker nudges a lane's agent; agentKicker satisfies it.
+type fixLoopStallKicker interface {
+	Kick(agent, message string) error
 }
 
 // fixLoopStallTracker remembers when this process first saw each tracked PR's
@@ -62,6 +71,13 @@ func fixLoopStallSettledRed(pr github.PullRequest) bool {
 // event per stalled head, and clears the alerts of PRs that recovered. It is
 // default-off and makes no GitHub calls.
 func runFixLoopStallDetector(cfg *config.Config, actionable *github.ActionableResult, sink fixLoopStallSink, tracker *fixLoopStallTracker, now time.Time, logger *slog.Logger) {
+	runFixLoopStallDetectorWith(cfg, actionable, sink, tracker, nil, now, logger)
+}
+
+// runFixLoopStallDetectorWith is runFixLoopStallDetector plus the opt-in
+// re-dispatch: with decisions.fix_loop.redispatch set and a kicker, the
+// stalled PR's agent gets one kick per stalled head.
+func runFixLoopStallDetectorWith(cfg *config.Config, actionable *github.ActionableResult, sink fixLoopStallSink, tracker *fixLoopStallTracker, kicker fixLoopStallKicker, now time.Time, logger *slog.Logger) {
 	if cfg == nil || actionable == nil || sink == nil || tracker == nil {
 		return
 	}
@@ -101,6 +117,19 @@ func runFixLoopStallDetector(cfg *config.Config, actionable *github.ActionableRe
 					"pr=%s head=%s head_first_seen=%s stall_after=%s",
 					key, pr.HeadSHA, h.since.UTC().Format(time.RFC3339), stallAfter), pr.HiveAgent)
 				logger.Warn("fix loop stalled on red PR", "pr", key, "head", pr.HeadSHA, "since", h.since, "agent", pr.HiveAgent)
+			}
+		}
+		if stalled >= stallAfter && fixLoopStallSettledRed(pr) && !h.kicked &&
+			cfg.Decisions.FixLoop.Redispatch && kicker != nil && pr.HiveAgent != "" {
+			// Mark before sending: a failed kick is not retried every cycle,
+			// the dashboard alert stays up for the operator.
+			h.kicked = true
+			msg := fmt.Sprintf("Your PR %s has been red with head %s unchanged for %s. Resume the fix loop: pull the failing checks, fix them, and push.",
+				key, shortFixLoopSHA(pr.HeadSHA), stalled.Truncate(time.Minute))
+			if err := kicker.Kick(pr.HiveAgent, msg); err != nil {
+				logger.Warn("fix loop re-dispatch kick failed", "pr", key, "agent", pr.HiveAgent, "err", err)
+			} else {
+				sink.AuditLog("system", fixLoopRedispatchAuditAction, fmt.Sprintf("pr=%s head=%s", key, pr.HeadSHA), pr.HiveAgent)
 			}
 		}
 		tracker.heads[key] = h
