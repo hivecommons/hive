@@ -1737,6 +1737,18 @@ function warnQuotaGuardUnprovisionedOnce() {
       'see src/docs/contributor-relay.md. Work may consume paid credits.');
     return;
   }
+  if (BACKEND === 'copilot') {
+    console.warn('Contributor quota guard: the copilot backend has no built-in quota reader (no premium-request reading), ' +
+      (QUOTA_UNPROVISIONED_ADMIT
+        ? 'and HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit is set, so tasks run without quota protection and may consume paid premium requests. '
+        : 'so work is held (quota_unmeasurable) until you choose one of: ' +
+          '(1) a capped budget: hivectl hives relay edit <name> --budget-kind pay_per_use --monthly-cap <usd> ' +
+          '(or HIVE_CONTRIBUTOR_BUDGET_KIND=pay_per_use and HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD=<usd>); ' +
+          '(2) HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON with your own reading; ' +
+          '(3) HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit to run with no protection. ') +
+      'See src/docs/contributor-relay.md.');
+    return;
+  }
   console.warn(QUOTA_UNPROVISIONED_ADMIT
     ? 'Contributor quota guard: no usage reading source is set, so quota is not being checked and tasks are not held back (HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit). ' +
       'To turn the guard on, set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON (see src/docs/contributor-relay.md).'

@@ -115,12 +115,25 @@ func TestResolvePlan_ExternalReadingSourceIsNotCompetedWith(t *testing.T) {
 // calls out is a contributor stranded waiting for a reading that can never be
 // produced, so this must be an explicit, named state.
 func TestResolvePlan_UnsupportedBackendIsNamed(t *testing.T) {
-	p := resolvePlan(envMap(map[string]string{"AGENT_BACKEND": "copilot"}), fixedPoolDir("/pool"))
+	p := resolvePlan(envMap(map[string]string{"AGENT_BACKEND": "bob"}), fixedPoolDir("/pool"))
 	if p.publish {
-		t.Fatal("copilot has no guard-supported quota reading; publishing must not start")
+		t.Fatal("bob has no guard-supported quota reading; publishing must not start")
 	}
-	if !strings.Contains(p.reason, "copilot") || !strings.Contains(p.reason, "not a supported") {
+	if !strings.Contains(p.reason, "bob") || !strings.Contains(p.reason, "not a supported") {
 		t.Fatalf("reason %q must name the backend and say it is unsupported", p.reason)
+	}
+}
+
+// Copilot has no quota reader at all, so the relay holds it as
+// quota_unmeasurable from the first start. The publisher's stand-down reason
+// must say that and point at the ways out, not the generic "not supported".
+func TestResolvePlanCopilotNamesMissingReader(t *testing.T) {
+	p := resolvePlan(envMap(map[string]string{"AGENT_BACKEND": "copilot"}), fixedPoolDir("/tmp/pool"))
+	if p.publish {
+		t.Fatal("copilot has no quota reader; publishing must not start")
+	}
+	if !strings.Contains(p.reason, "copilot has no built-in quota reader") {
+		t.Fatalf("reason %q must name the missing Copilot reader", p.reason)
 	}
 }
 
