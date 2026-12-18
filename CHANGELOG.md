@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.314.0)
+
+### Added
+
+- An operator with read-write access can now watch or unwatch a pull request from its Activity monitor row and sees an eye badge on the PRs they watch, so Hive's enabled PR notices reach them for the pull requests they care about without adding anyone else's watches to the shared tracker payload ([#25219](https://github.com/hivecommons/hive/issues/25219)).
+
 ## 2026-12-18 (v6.313.0)
 
 ### Added
