@@ -1530,6 +1530,8 @@ hivectl hives set acme --shares 3                             # weight under the
 hivectl hives relay edit acme-opus --model claude-opus-4-6 --effort high
 hivectl hives audit --task 1234                               # local audit story for one task
 hivectl hives audit --clear --level reasoning                 # drop stored reasons, keep rows
+hivectl hives stats acme                                      # your tasks, PRs, tier and rank on the hive
+hivectl hives stats acme -o json                              # the hive.contributor.stats/v1 object
 hivectl hives rename acme acme-prod
 hivectl hives remove acme                                     # confirm, or --yes
 hivectl hives hub add commons --url https://hub.example.org   # track a hub
@@ -1671,6 +1673,17 @@ these through the `hives.shares`, `hives.json` and `hives.relay_edit` features o
 are only ever added within a schema major version, so readers ignore the ones
 they do not know. The `hives.audit_json` feature and the `hive.audit` entry in
 `schemas` of `hivectl capabilities` advertise it (#24846 H16).
+
+`hivectl hives stats <name> [-o json]` shows your own standing on a hive: tasks
+completed, pull requests opened and merged, trust tier with what it allows and
+what the next tier needs, and leaderboard rank (`not listed` when you opted out).
+It reads the registration token from the profile as the relay does and sends it
+to the hive's `GET /api/v1/contributor/me/stats`, which answers only for the
+token's owner and caches for 60 seconds. `-o json` prints the versioned
+`hive.contributor.stats/v1` object; readers ignore fields they do not know. A
+hive without the endpoint reports "this hive does not offer stats" and the
+command exits non-zero. The `hives.stats` feature of `hivectl capabilities`
+advertises it (#25051, Forager H15).
 
 `~/.config/hive/contributor.env` becomes a **generated projection** of that
 file. The relay, `src/compose-contributor.yaml` and `just contribute-k8s` keep

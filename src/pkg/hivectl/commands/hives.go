@@ -94,6 +94,7 @@ func newHivesCommand(env *commandEnv) *cobra.Command {
   hivectl hives activity
   hivectl hives set acme --audit-level commands
   hivectl hives audit --since 24h
+  hivectl hives stats acme
   hivectl hives rename acme acme-prod
   hivectl hives remove acme`,
 	}
@@ -102,6 +103,7 @@ func newHivesCommand(env *commandEnv) *cobra.Command {
 	cmd.AddCommand(reportsResultWhen(env, newHivesReposCommand(env), changesRepoSelection))
 	cmd.AddCommand(newHivesActivityCommand(env))
 	cmd.AddCommand(newHivesAuditCommand(env))
+	cmd.AddCommand(newHivesStatsCommand(env))
 	cmd.AddCommand(newHivesTreeCommand(env))
 	cmd.AddCommand(newHivesPresetCommand(env))
 	cmd.AddCommand(newHivesHubCommand(env))
