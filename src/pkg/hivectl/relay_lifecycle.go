@@ -54,6 +54,9 @@ type RelayStatusV1 struct {
 	// Quota is the reading the relay's quota guard decides on (#24846 H6).
 	// Absent when the relay predates it.
 	Quota *RelayQuotaV1 `json:"quota,omitempty" yaml:"quota,omitempty"`
+	// Budget is the relay's declared budget kind, cap and this month's
+	// estimated spend (#25051 H20). Absent when none is declared.
+	Budget *RelayBudgetV1 `json:"budget,omitempty" yaml:"budget,omitempty"`
 	// HandBack is the relay's last `hivectl relay hand-back`, while that
 	// request stands.
 	HandBack *RelayHandBackV1 `json:"hand_back,omitempty" yaml:"hand_back,omitempty"`
@@ -253,6 +256,7 @@ func instanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 		return status
 	}
 	status.Isolation = relayIsolation(live)
+	status.Budget = instanceBudgetStatus(instance, time.Now())
 	path := filepath.Join(instance.dir, "relay-status.json")
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -371,6 +375,9 @@ func instanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 			status.State, status.Reason = RelayStateHeld, "quota_held"
 			if snap.QuotaHoldReason != nil && *snap.QuotaHoldReason == "quota_unmeasurable" {
 				status.Reason = "quota_unmeasurable"
+			}
+			if snap.QuotaHoldReason != nil && *snap.QuotaHoldReason == BudgetHoldReason {
+				status.Reason = BudgetHoldReason
 			}
 			return status
 		}

@@ -124,6 +124,7 @@ const {
 
 // Cross-process quota-pool store + scoped override channel (hivecommons/hive#6953).
 const quotaPoolStore = require('./lib/quota-pool-store.js');
+const relayBudget = require('./lib/relay-budget.js');
 const { parseModelRotation, createModelRotation } = require('./lib/model-rotation.js');
 
 const rawHub = process.env.HIVE_HUB || 'wss://hive.hivecommons.dev/contribute';
@@ -1186,6 +1187,7 @@ const QUOTA_GUARD_MODE = (process.env.HIVE_CONTRIBUTOR_QUOTA_GUARD || 'ask').tri
 // contributor's explicit opt-out and runs work without quota protection.
 const QUOTA_UNPROVISIONED_ADMIT_VALUE = 'admit';
 const QUOTA_UNMEASURABLE_REASON = 'quota_unmeasurable';
+const RELAY_BUDGET = relayBudget.parseBudget(process.env);
 const QUOTA_UNPROVISIONED_ADMIT = (process.env.HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED || '').trim().toLowerCase() === QUOTA_UNPROVISIONED_ADMIT_VALUE;
 const QUOTA_GUARD_DEFAULT_RESERVE = parseQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT', 20);
 const QUOTA_GUARD_SHORT_RESERVE = parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT');
@@ -1801,8 +1803,12 @@ function evaluateContributorQuota(task, reading = readContributorQuotaReading(),
   if (quotaPauseOverrideActive(override, reading)) {
     return { admit: false, wait: true, reason: 'override_pause' };
   }
+  if (relayBudget.budgetCapReached(RELAY_BUDGET, CONTRIBUTOR_CONFIG_DIR)) {
+    return { admit: false, wait: true, reason: relayBudget.BUDGET_HOLD_REASON };
+  }
   const state = (reading && reading.state) || 'unknown';
   if (state === 'unprovisioned') {
+    if (relayBudget.budgetAdmitsUnprovisioned(RELAY_BUDGET)) return { admit: true, reason: 'budget' };
     warnQuotaGuardUnprovisionedOnce();
     if (!QUOTA_UNPROVISIONED_ADMIT) return { admit: false, wait: true, reason: QUOTA_UNMEASURABLE_REASON };
     return { admit: true, reason: 'unprovisioned' };
@@ -3415,6 +3421,7 @@ function relayQuotaHeld() {
 
 function relayQuotaHoldReason() {
   if (!contributorQuotaPaused) return 'provider_quota';
+  if (contributorQuotaHoldDecisionReason === relayBudget.BUDGET_HOLD_REASON) return relayBudget.BUDGET_HOLD_REASON;
   return contributorQuotaHoldDecisionReason === QUOTA_UNMEASURABLE_REASON ? QUOTA_UNMEASURABLE_REASON : 'quota_guard';
 }
 

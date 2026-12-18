@@ -1632,6 +1632,18 @@ them in proportion to their shares. The relay reports the strategy as
 `hivectl hives relay edit <relay> [--backend <b>] [--model <m>] [--effort <e>]` changes a saved
 relay's backend, model or effort; a running relay applies it on restart. A new
 `--backend` must be a checked backend (feature `hives.relay_backend`, #24846 H24).
+`hivectl hives relay edit <relay> --budget-kind subscription|pay_per_use|local [--monthly-cap <usd>]`
+declares what the relay's work costs, stored as `budget` on the relay entry in `profiles.yml`
+(`kind`, `monthly_cap_usd`; keys this hivectl does not know are kept). A `local` or `pay_per_use`
+relay is not held by `quota_unmeasurable` when no quota reading exists: this is the per-relay form of
+`HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit`, and a real reading still decides. A `pay_per_use`
+relay with `--monthly-cap` (0 removes it) holds new tasks as `budget_hold` once the calendar month's
+estimated spend (the cost on terminal audit rows, rows with no cost flagged `estimated`) reaches the cap;
+the hold lifts next month or when the cap is raised. `relay status` reports a `budget` block (`kind`,
+`monthly_cap_usd`, `spend_usd`, `estimated`). hivectl writes the spend to `budget-state.json` in the
+relay's config directory whenever it reads `relay status`, because the price table is here and not in
+the relay, so a hold follows the last status read. The declaration never leaves the machine. Feature:
+`relay.budget_declaration` (#25051 H20).
 `hivectl backends check <name>` looks for the backend's CLI on PATH and records it in
 `checked-backends`, with no repository checkout; its `scope` field says it checks the
 executable only, not the model call or sandbox that `just contribute-check` runs.
@@ -2257,7 +2269,7 @@ With `-o json` (or `yaml`, `jsonl`), `start`, `stop`, `drain`, `pause`, `hand-ba
 | Field | Meaning |
 | --- | --- |
 | `state` | `working` (holds a task), `draining` (holds a task its saved scope no longer covers, or one it finishes after `relay drain`, and takes no new one), `paused` (after `relay pause`: its task's agent is frozen, or it holds no task, and it takes no new work), `held` (the quota guard or provider quota is holding new work), `idle`, `stopped` (no live relay), or `error` (a live relay whose status cannot be read). |
-| `reason` | Why, when the state has one: `no_work`, `quota_held`, `quota_unmeasurable` (held because no quota reading is available), `login_expired` (the AI tool's or GitHub's login expired; `login` says which), `cli_not_ready`, `drained` (idle after `relay drain`), `drain_requested` (draining after `relay drain`), `pause_requested` (paused after `relay pause`), `pause_pending`, `pause_agent_not_found` or `pause_unsupported` (working: not frozen yet, not freezable, or the hive does not take a paused task), `handed_back` (idle after `relay hand-back`), `hand_back_pending` or `hand_back_unsupported` (still holding the task), `all_subscriptions_disabled`, `no_repositories_selected`; for `error`, `pid_record_unreadable`, `status_unavailable` (not written yet, or written to a rootless-Docker staging copy), `status_unreadable` or `status_stale` (left by an earlier run); `supervisor_dead` for a relay whose `relay start` supervisor died. |
+| `reason` | Why, when the state has one: `no_work`, `quota_held`, `quota_unmeasurable` (held because no quota reading is available), `budget_hold` (the relay's monthly cap is reached, see `hives relay edit --monthly-cap`), `login_expired` (the AI tool's or GitHub's login expired; `login` says which), `cli_not_ready`, `drained` (idle after `relay drain`), `drain_requested` (draining after `relay drain`), `pause_requested` (paused after `relay pause`), `pause_pending`, `pause_agent_not_found` or `pause_unsupported` (working: not frozen yet, not freezable, or the hive does not take a paused task), `handed_back` (idle after `relay hand-back`), `hand_back_pending` or `hand_back_unsupported` (still holding the task), `all_subscriptions_disabled`, `no_repositories_selected`; for `error`, `pid_record_unreadable`, `status_unavailable` (not written yet, or written to a rootless-Docker staging copy), `status_unreadable` or `status_stale` (left by an earlier run); `supervisor_dead` for a relay whose `relay start` supervisor died. |
 | `isolation` | `runtime` is `docker`, `podman` or `native`; `mode` is the launcher's recorded mode (`krun`, `headless`, …) when it recorded one. |
 | `login` | Which sign-in to renew, `ai_tool` or `github`, while `reason` is `login_expired`. Advertised as `relay.login_hold`; `github` appears only where `relay.login_hold_github` is also advertised; `quota_unmeasurable` is advertised as `relay.quota_unmeasurable`. |
 | `supervisor` | For a relay started by `relay start`: the supervisor's `pid` and `state`, `running` or `dead`. A dead supervisor makes a live relay `error` and a stopped one `stopped`, both with reason `supervisor_dead`: the relay ran, or runs, without the supervisor's credential re-staging and cleanup. Omitted for any other launch. |

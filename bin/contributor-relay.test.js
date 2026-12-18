@@ -26443,6 +26443,40 @@ test('#24538 no quota reading holds by default as quota_unmeasurable, and the op
   } finally { console.warn = warn; console.log = log; teardown(admit); }
 });
 
+// #25051 H20: a relay's declared budget kind replaces the process-wide
+// HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit for that relay, and a monthly cap
+// holds new tasks as budget_hold once hivectl's recorded spend reaches it.
+test('#25051 H20 budget kind and cap decide the unprovisioned guard', () => {
+  const none = { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '', HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: '' };
+  const now = new Date();
+  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const cases = [
+    { name: 'subscription holds', env: { HIVE_CONTRIBUTOR_BUDGET_KIND: 'subscription' }, want: [false, 'quota_unmeasurable'] },
+    { name: 'no declaration holds', env: {}, want: [false, 'quota_unmeasurable'] },
+    { name: 'local admits', env: { HIVE_CONTRIBUTOR_BUDGET_KIND: 'local' }, want: [true, 'budget'] },
+    { name: 'pay_per_use admits', env: { HIVE_CONTRIBUTOR_BUDGET_KIND: 'pay_per_use' }, want: [true, 'budget'] },
+    { name: 'cap not reached admits', env: { HIVE_CONTRIBUTOR_BUDGET_KIND: 'pay_per_use', HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD: '40' }, spend: 39.99, want: [true, 'budget'] },
+    { name: 'cap reached holds', env: { HIVE_CONTRIBUTOR_BUDGET_KIND: 'pay_per_use', HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD: '40' }, spend: 40, want: [false, 'budget_hold'] },
+    { name: 'last month spend is ignored', env: { HIVE_CONTRIBUTOR_BUDGET_KIND: 'pay_per_use', HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD: '40' }, spend: 90, month: '2000-01', want: [true, 'budget'] },
+    { name: 'a cap on local is ignored', env: { HIVE_CONTRIBUTOR_BUDGET_KIND: 'local', HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD: '1' }, spend: 5, want: [true, 'budget'] },
+  ];
+  const warn = console.warn; console.warn = () => {};
+  const log = console.log; console.log = () => {};
+  try {
+    for (const c of cases) {
+      const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'hive-budget-'));
+      if (c.spend !== undefined) {
+        fs.writeFileSync(path.join(dir, 'budget-state.json'), JSON.stringify({ month: c.month || month, spend_usd: c.spend, cap_usd: 40 }));
+      }
+      const relay = loadRelay({ backend: 'pi', env: { ...none, ...c.env, HIVE_CONTRIBUTOR_CONFIG_DIR: dir } });
+      try {
+        const d = relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
+        assert.deepStrictEqual([d.admit, d.reason], c.want, c.name);
+      } finally { teardown(relay); fs.rmSync(dir, { recursive: true, force: true }); }
+    }
+  } finally { console.warn = warn; console.log = log; }
+});
+
 // GitHub login hold (follow-up to #24538): a 401 from GitHub holds the relay.
 function githubHoldRelay() {
   const relay = loadRelay({});
