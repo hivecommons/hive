@@ -1,1 +1,0 @@
-- Admin MCP can read per-repository ACMM evaluations and lets verified hive owners preview and confirm gap issues on the configured tracker, with duplicate reuse and per-criterion results.
