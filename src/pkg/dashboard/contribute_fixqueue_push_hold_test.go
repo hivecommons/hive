@@ -58,11 +58,14 @@ func TestFixPushHold_CompletionWithRefusalBooksHold(t *testing.T) {
 	}
 }
 
-// A preempted fix that fails with GitHub's refusal books the hold, and the
-// contributor's fixes in that repository leave the queue instead of being
-// requeued for the relay that cannot push them; a fix in another repository
-// stays.
-func TestFixPushHold_FailureWithRefusalWithdrawsRepoFixes(t *testing.T) {
+// A preempted fix that fails with GitHub's refusal books the hold. The
+// contributor's fixes in that repository stay queued for a relay that can
+// push them (hivecommons/hive#25016: one contributor's refused push must not
+// take the PR away from everyone else): the refused one returns without
+// counting an attempt, the held relay is not offered the repository's fixes,
+// and another relay is. A fix in another repository still goes to the held
+// relay.
+func TestFixPushHold_FailureWithRefusalKeepsRepoFixes(t *testing.T) {
 	hub, _ := covK2Hub(t)
 	got := captureFixDispatch(hub)
 	hub.fixAckGrace = time.Millisecond
@@ -86,15 +89,42 @@ func TestFixPushHold_FailureWithRefusalWithdrawsRepoFixes(t *testing.T) {
 	if _, held := hub.contributorRepoPushHeldLogin("alice", "org/r", time.Now()); !held {
 		t.Fatal("a fix failure carrying GitHub's refusal must book the push hold")
 	}
+	// The refused fix returned to the queue and the second org/r fix stayed:
+	// both wait for a relay that can push them, and so does the org/q fix.
 	queued := hub.FixQueueItems("alice")
-	if len(queued) != 1 || queued[0].Repo != "org/q" {
-		t.Fatalf("queued = %+v, want only the org/q fix left", queued)
+	if len(queued) != 3 {
+		t.Fatalf("queued = %+v, want all three fixes still queued", queued)
 	}
 	hub.fixQueueMu.Lock()
 	owned := hub.fixOwners[""]
 	hub.fixQueueMu.Unlock()
-	if owned[fixqueue.Key("org/r", 1)] || owned[fixqueue.Key("org/r", 2)] {
-		t.Fatalf("withdrawn fixes must leave the owner index, got %v", owned)
+	if !owned[fixqueue.Key("org/r", 1)] || !owned[fixqueue.Key("org/r", 2)] {
+		t.Fatalf("the org/r fixes must keep their owner entries so Resolve still finds them, got %v", owned)
+	}
+	// The returned fix counts no attempt.
+	for _, it := range queued {
+		if it.Number == 1 && it.Attempts != 0 {
+			t.Fatalf("a refused push must not count an attempt: %+v", it)
+		}
+	}
+
+	// The held relay is offered no org/r fix, but another repository's fix
+	// still goes to it.
+	c.currentTask = nil
+	msg := hub.selectFixTask(c)
+	if msg != nil && msg.Kind == taskKindFixPR {
+		for _, pr := range msg.FixPRs {
+			if pr.Repo == "org/r" {
+				t.Fatalf("a fix in the held repository was offered to the held relay: %+v", msg)
+			}
+		}
+	}
+	// Another relay's ready still takes the org/r fixes (the queue is
+	// global).
+	bob := fixConn(hub, "bob", fixCaps(capFixPRInterrupt), time.Now().Add(time.Second))
+	msg = hub.selectFixTask(bob)
+	if msg == nil || msg.Kind != taskKindFixPR || msg.Repo != "org/r" {
+		t.Fatalf("another relay's ready = %+v, want an org/r fix served", msg)
 	}
 }
 

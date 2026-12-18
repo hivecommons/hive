@@ -1758,6 +1758,19 @@ type ContributeWSHub struct {
 	// fixPRStateHook replaces fixPRStateOf's GitHub read of a queued PR's
 	// state (open, merged, closed); a test hook.
 	fixPRStateHook func(ctx context.Context, repo string, number int) (fixPRState, string, error)
+	// fixPushAccessHook replaces fixPushAccessFor's GitHub reads (PR facts
+	// and repository permission) with a direct answer; a test hook.
+	fixPushAccessHook func(login, repo string, number int) fixAccess
+	// fixPushFacts caches the PR facts fixPushAccessFor reads (author, head
+	// repository, maintainer_can_modify) by repo#number, and fixPushLevels
+	// the write-permission answer by repository and login
+	// (hivecommons/hive#25016), each for fixPushAccessCacheTTL. Errors are
+	// never cached. Each map has its own mutex; fixNoPusher reads them
+	// without touching GitHub.
+	fixPushFactsMu  sync.Mutex
+	fixPushFacts    map[string]fixPushFactsEntry
+	fixPushLevelsMu sync.Mutex
+	fixPushLevels   map[string]fixPushLevelEntry
 	// fixPRReadHook replaces fixReasonStale's GitHub read of a queued PR;
 	// a test hook.
 	fixPRReadHook func(ctx context.Context, repo string, number int) (*gh.PullRequest, error)
