@@ -106,7 +106,10 @@ type SelfSatisfyPolicy struct {
 	// is installed, an aggregate that is complete, unanimous and
 	// merge-eligible is the pass's approval evidence, so the labels follow
 	// the verdict the swarm actually recorded instead of the stage label the
-	// stage engine derived from that same verdict one step earlier. nil
+	// stage engine derived from that same verdict one step earlier. It
+	// replaces only the review evidence: a stage that records a non-review
+	// refusal (060 gated, 070-074 sent back, 085 parked, 090 a person's
+	// merge) still blocks the write (selfSatisfyStageRefusesVerdict). nil
 	// keeps the historical stage-label rule.
 	Verdict SelfSatisfyVerdictFunc
 }
@@ -350,6 +353,26 @@ func selfSatisfyVerdictSkipReason(f selfSatisfyFacts) (reason string, resolved b
 	return "", true
 }
 
+// selfSatisfyStageRefusesVerdict is the part of the stage rule an approving
+// aggregate may NOT override. The aggregate replaces only the review
+// evidence, so it admits the stages where the review is the open question:
+// none yet (a person's PR the write-back gate left unlabelled), 050
+// review-pending, and the already-approved 080/095/100. Every other stage
+// records a refusal the swarm's verdict does not answer, and keeps blocking
+// the write exactly as before: 060 reviewed-but-gated, 070 to 074 sent back
+// to an author, 085 parked on a decision, 090 a person's merge. A verdict
+// recorded for the head says the code was approved; it does not say the
+// gate, the hold, the owed decision or the trust rule has been satisfied.
+func selfSatisfyStageRefusesVerdict(labels []string) string {
+	switch stage := stagelabels.Current(labels); stage {
+	case stagelabels.None, stagelabels.ReviewPending,
+		stagelabels.AwaitingMergeAdmission, stagelabels.PreMergeSoak, stagelabels.MergeQueue:
+		return ""
+	default:
+		return "stage:" + stage.Label()
+	}
+}
+
 // selfSatisfySkipReason returns why the PR must not be labelled this pass, or
 // "" when it is eligible. CI and the changed-file ADOPTERS guard are evaluated
 // by the caller only after this cheap check.
@@ -377,10 +400,16 @@ func selfSatisfySkipReason(f selfSatisfyFacts) string {
 	}
 	// A recorded aggregate decides the approval question when there is one:
 	// an approving verdict is the evidence, and a non-approving verdict is a
-	// refusal even where the stage label would once have admitted the PR. A
-	// PR the artifact holds no verdict for keeps the historical stage rule.
+	// refusal even where the stage label would once have admitted the PR. It
+	// answers only the review question, though: a stage that records a
+	// non-review refusal (gated, sent back, parked, a person's merge) keeps
+	// blocking the write. A PR the artifact holds no verdict for keeps the
+	// historical stage rule.
 	if reason, resolved := selfSatisfyVerdictSkipReason(f); resolved {
 		if reason != "" {
+			return reason
+		}
+		if reason := selfSatisfyStageRefusesVerdict(f.Labels); reason != "" {
 			return reason
 		}
 	} else if reason := selfSatisfyStageSkipReason(f.Labels, f.AllowReviewPending); reason != "" {

@@ -53,6 +53,47 @@ func TestSelfSatisfyApprovingAggregateLabelsAtReviewPending(t *testing.T) {
 	}
 }
 
+// TestSelfSatisfyApprovingAggregateDoesNotOverrideRefusingStage answers the
+// reviewer's question on hivecommons/hive#25175: an approving aggregate
+// replaces only the review evidence. A stage that records a non-review
+// refusal (060 gated, 070-074 sent back, 085 parked, 090 a person's merge)
+// keeps blocking the write, while none / 050 / 080 / 095 / 100 admit it.
+func TestSelfSatisfyApprovingAggregateDoesNotOverrideRefusingStage(t *testing.T) {
+	approving := selfSatisfyTestVerdict(review.VerdictApprove, selfSatisfyTestHead, true)
+	blocked := []stagelabels.Stage{
+		stagelabels.Reviewed,
+		stagelabels.Fixing,
+		stagelabels.NeedsAuthor,
+		stagelabels.ReturnedToContributor,
+		stagelabels.AdoptedByHive,
+		stagelabels.NeedsDecision,
+		stagelabels.ReadyForHumanMerge,
+	}
+	for _, stage := range blocked {
+		f := selfSatisfyTestFacts()
+		f.Labels = []string{"author/hive", stage.Label(), "size/M"}
+		f.Verdict, f.VerdictResolved = approving, true
+		if got, want := selfSatisfySkipReason(f), "stage:"+stage.Label(); got != want {
+			t.Errorf("%s with approving aggregate: skip = %q, want %q", stage.Label(), got, want)
+		}
+	}
+	admitted := [][]string{
+		{"author/hive", "size/M"},
+		{"author/hive", stagelabels.ReviewPending.Label(), "size/M"},
+		{"author/hive", stagelabels.AwaitingMergeAdmission.Label(), "size/M"},
+		{"author/hive", stagelabels.PreMergeSoak.Label(), "size/M"},
+		{"author/hive", stagelabels.MergeQueue.Label(), "size/M"},
+	}
+	for _, labels := range admitted {
+		f := selfSatisfyTestFacts()
+		f.Labels = labels
+		f.Verdict, f.VerdictResolved = approving, true
+		if reason := selfSatisfySkipReason(f); reason != "" {
+			t.Errorf("labels %v with approving aggregate: skipped %q, want eligible", labels, reason)
+		}
+	}
+}
+
 func TestSelfSatisfyVerdictRefusals(t *testing.T) {
 	cases := []struct {
 		name   string
