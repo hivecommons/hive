@@ -51,3 +51,6 @@ auto_merge.self_authored
 auto_merge.require_current_base_default
 auto_merge.native_merge_queue.enabled
 auto_merge.native_merge_queue.repos[*]
+# Review gate: a boolean naming whether a trusted merger's APPROVED review
+# stands in for a missing swarm verdict.
+review.trusted_approval_satisfies
