@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.305.0)
+
+### Added
+
+- A local reviewer Clanker can now fan out one read-only sub-agent per review perspective (`HIVE_REVIEWER_FARM_FANOUT=1`) and deliver the collected reports as one array: the external review-verdict route accepts an array as well as a single verdict, validates every element (same PR, same head, no repeated perspective), posts ONE comment-only review for the whole set, and records every perspective, so a five-perspective review costs one review comment and five sub-agent turns instead of a serial loop. Sub-agents are read-only and have no delivery path; only the parent worker posts and submits. Off by default, and a single-object submission behaves exactly as before.
+
 ## 2026-12-18 (v6.304.0)
 
 ### Added
