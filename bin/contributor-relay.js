@@ -10607,11 +10607,13 @@ function evalUsage() {
 }
 
 // evalDiffOf collects the run's diff (working tree vs the pinned base).
-function evalDiffOf(dir) {
+// env must be the eval agent's own environment (evalChildEnv): the agent
+// controls this checkout's git config (diff.external, textconv, filters), so
+// git and anything it starts must get no more than the agent had - no relay
+// secrets (#25110) and no GitHub credential (#22338).
+function evalDiffOf(dir, env) {
   try {
-    // #25110: the agent controls this checkout's git config (diff.external,
-    // textconv, filters), so git and anything it starts get the agent's env.
-    return execFileSync('git', ['-C', dir, 'diff'], { encoding: 'utf8', maxBuffer: EVAL_DIFF_MAX_BYTES + 65536, env: agentChildEnv() }) || '';
+    return execFileSync('git', ['-C', dir, 'diff'], { encoding: 'utf8', maxBuffer: EVAL_DIFF_MAX_BYTES + 65536, env }) || '';
   } catch (e) {
     return String(e.stdout || '');
   }
@@ -10709,7 +10711,7 @@ function runEvalTask(task, hub) {
         failureReason = `eval CLI exited with error: ${code !== null && code !== undefined ? `code ${code}` : `signal ${signal}`}`;
       }
       const tests = violation ? null : runEvalTests(worktree.dir, env);
-      const diff = violation ? '' : evalBoundDiff(redactTokens(evalDiffOf(worktree.dir)));
+      const diff = violation ? '' : evalBoundDiff(redactTokens(evalDiffOf(worktree.dir, env)));
       const durationS = Math.max(0, (Date.now() - startedAt) / 1000);
       const frame = {
         type: 'eval_result',

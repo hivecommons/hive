@@ -24712,12 +24712,12 @@ test('#25110 relay git calls in the agent checkout run without relay-only secret
   const previous = process.env;
   const relaySecrets = { HIVE_LITELLM_API_KEY: 'model-info-test-key', HIVE_REGISTRATION_TOKEN: 'registration-test-token',
     AGENT_ROUTER_USAGE_KEY: 'router-test-key' };
-  process.env = { ...previous, ...relaySecrets };
+  process.env = { ...previous, ...relaySecrets, GH_TOKEN: 'gh-test', GITHUB_TOKEN: 'github-test' };
   const log = console.log; console.log = () => {};
   try {
     const before = relay.__execFileSyncCalls.length;
     relay.preserveTaskLeftovers({ repo: 'foo/bar', number: 1, task_id: 't-25110-git' }, 'test exit');
-    relay.evalDiffOf(checkout);
+    relay.evalDiffOf(checkout, relay.evalChildEnv(path.join(relay.__tmpDir, 'shim')));
     const gitCalls = relay.__execFileSyncCalls.slice(before).filter(c => c.bin === 'git');
     assert.deepStrictEqual(gitCalls.map(c => c.args[2]), ['status', 'stash', 'diff'],
       `expected status, stash and diff; got ${JSON.stringify(gitCalls.map(c => c.args))}`);
@@ -24726,6 +24726,12 @@ test('#25110 relay git calls in the agent checkout run without relay-only secret
       for (const name of Object.keys(relaySecrets)) {
         assert.ok(!Object.hasOwn(call.opts.env, name), `git ${call.args[2]} leaked ${name}`);
       }
+    }
+    // The eval checkout's git config is agent-controlled: the diff must not
+    // hand diff.external/textconv the relay's GitHub token (#22338).
+    const diffEnv = gitCalls.find(c => c.args[2] === 'diff').opts.env;
+    for (const name of ['GH_TOKEN', 'GITHUB_TOKEN']) {
+      assert.ok(!Object.hasOwn(diffEnv, name), `eval git diff leaked ${name}`);
     }
     for (const [name, value] of Object.entries(relaySecrets)) {
       assert.strictEqual(process.env[name], value, `${name} must remain available to the relay`);
