@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.299.0)
+
+### Added
+
+- **A contributor above newcomer can fix a rework PR they cannot push to, with a push key the hive lends** ([#25022](https://github.com/hivecommons/hive/issues/25022)). Since #25016 a PR's rework goes only to a relay whose contributor can push to its branch, which on a hive with few writers leaves the PR waiting for its author. The new `hub.contribute_fix_lent_push` (`off` by default, `fallback` or `always`, under Governor → Hub → Contributor queue) lets the hive hand such a PR to a relay at or above `hub.contribute_fix_lent_push_min_tier` (default `trusted`) and lend that one task a short-lived, one-repository key, sent in a new `fix_push_credential` frame after the relay accepts, renewed with the heartbeat and revoked when the task ends. Relays opt in with the `fix_lent_push_v1` capability; a refused lent push returns the PR without counting an attempt or holding the contributor. This is the hub half; the relay's push command ships separately.
+
 ## 2026-12-18 (v6.298.5)
 
 ### Security
