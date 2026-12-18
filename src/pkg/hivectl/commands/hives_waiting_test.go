@@ -3,6 +3,9 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -127,5 +130,44 @@ func TestHivesWaitingSendsEachHivesOwnToken(t *testing.T) {
 	}
 	if seen["wss://acme.example/contribute"] != "tok-acme" || seen["wss://other.example/contribute"] != "tok-other" {
 		t.Errorf("tokens by hub = %v", seen)
+	}
+}
+
+func TestHivesWaitingReportsFailuresAndEmptyHives(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHives())
+	withWaiting(t, h, func(hub, _ string) (string, []hivectl.WaitingItem, error) {
+		if strings.Contains(hub, "other") {
+			return "", nil, errors.New("connection refused")
+		}
+		return hivectl.WaitingStatusOK, nil, nil
+	})
+	err := h.run(t, "", "hives", "waiting")
+	if err == nil {
+		t.Fatal("a hive that could not be queried must exit non-zero")
+	}
+	for _, want := range []string{"acme: nothing waiting", "other: error: connection refused"} {
+		if !strings.Contains(h.out.String(), want) {
+			t.Errorf("output missing %q:\n%s", want, h.out.String())
+		}
+	}
+}
+
+func TestHivesWaitingAsksTheHubOverHTTP(t *testing.T) {
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"items":[{"id":"abc","kind":"review","repo":"o/r","number":2,"started_at":"2026-09-20T09:00:00Z","answered_at":null}]}`))
+	}))
+	defer srv.Close()
+	h := newHivesHarness(t)
+	h.seed(t, &hivectl.ProfileSet{Active: "acme", Profiles: []hivectl.Profile{
+		{Name: "acme", Hub: "ws" + strings.TrimPrefix(srv.URL, "http") + "/contribute", ContributorID: "c1", RegistrationToken: "tok-acme"},
+	}})
+	if err := h.run(t, "", "hives", "waiting", "-o", "json"); err != nil {
+		t.Fatal(err)
+	}
+	if gotAuth != "Bearer tok-acme" || !strings.Contains(h.out.String(), `"id": "abc"`) && !strings.Contains(h.out.String(), `"id":"abc"`) {
+		t.Errorf("auth = %q, output:\n%s", gotAuth, h.out.String())
 	}
 }
