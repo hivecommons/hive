@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.281.0)
+
+### Added
+
+- `hivectl ai-login status` reports the sign-in state and kind (subscription or API key) of Claude Code, Codex and Gemini CLI as `hive.ai_login.status/v1`, so a client can tell a billed key from a plan login without reading any secret (#24846 H25)
+
+### Changed
+
+- Activity monitor wording now says what the action does instead of naming an internal concept (#24141, P1-2): the row and selection-bar action *Re-evaluate now* is *Refresh from GitHub* with the hint *hive-wide read-only rescan, never starts work* (the old label read like a re-check of that one row that starts work), the secondary merge answer *Merge now as maintainer* is *Merge PR…* (matching the `…` mark for an in-Hive confirm), and the park-label-stuck glossary line says *waiting for your decision; the park label is still on the issue* instead of quoting the `stage/045-needs-decision` label name, which stays in the Details text. The delegated-decision plan, admin MCP descriptions, the built dashboard bundle and the dashboard docs carry the same words.
+- Bob is promoted to **T2 (provisional, pending live validation)** on the contributor local path (#24445): `detect_cli` now probes the credential the entrypoint itself requires (`BOB_API_KEY`, or the 1.x `BOBSHELL_API_KEY` alias) instead of `bob --version`, which exits 0 with no key, closing the last code-scoped T2 criterion (honest credential detection, pinned by a new test that runs the production probe against a stubbed CLI). The tier page, the sandbox-isolation matrix and backend-setup now list Bob as deny-listed rather than unconfined; the live proof against a real Bob session (row 9b, the App Connect team's validation kit) stays open and drops Bob back to T3 if a bypass case fails.
+
+### Fixed
+
+- The activity monitor's enabled "Merge now as maintainer" (or "Approve and let hive merge") button now opens the merge confirmation instead of answering "nothing to act on" when the server offers the merge but the row carries no other park signal. ([#24924](https://github.com/hivecommons/hive/issues/24924))
+
 ## 2026-12-17 (v6.280.0)
 
 ### Added
