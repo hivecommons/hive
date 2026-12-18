@@ -620,6 +620,11 @@
       }
     }
 
+    // Rendered size of a Clanker row's contributor face, in CSS pixels. It
+    // matches the 18px emoji slot the row used before, so swapping the glyph
+    // for a face does not change the row height.
+    const OC_NAV_AVATAR_PX = 18;
+
     function ocUpdateSidebarAgents() {
       const tree = document.getElementById('oc-agent-tree');
       if (!tree) return;
@@ -666,8 +671,21 @@
           clankerAgents.map(function(a) {
             const login = String((a && a.login) || '');
             const role = String((a && a.role) || '');
-            return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '" title="' + esc(role + ' is running in ' + login + "'s ClankeR") + '">' +
-              '<span class="oc-nav-emoji" aria-hidden="true">🤖</span>' +
+            // The contributor id is a relay identity (c-<hex>) with no avatar
+            // of its own; the face is drawn from the login, and the id rides
+            // the hover so the operator can tie the row to its relay.
+            const cid = String((a && a.contributorId) || '');
+            const tip = role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
+              (a && a.admitted === false ? ' - an ordinary relay role claim, not a granted agent' : '');
+            // The face is drawn from the login through the shared avatar
+            // helpers, so it is escaped, sized and error-handled like every
+            // other avatar on the dashboard. No login -> the robot glyph.
+            const face = login && typeof avatarImg === 'function' && typeof ghAvatarURL === 'function'
+              ? avatarImg(ghAvatarURL(login, OC_NAV_AVATAR_PX * 2), OC_NAV_AVATAR_PX, 'margin-right:var(--sp-1);flex:0 0 auto')
+              : '<span class="oc-nav-emoji" aria-hidden="true">🤖</span>';
+            return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '"' +
+              (cid ? ' data-clanker-contributor="' + esc(cid) + '"' : '') + ' title="' + esc(tip) + '">' +
+              face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">' + esc(login) + '</span></span>' +
               '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span></div>';
           }).join('') + '</div>';
@@ -768,7 +786,10 @@
       const toggle = document.getElementById('oc-doctor-tree-toggle');
       if (toggle) toggle.classList.toggle('oc-doctor-idle', doctors.length === 0);
       if (!doctors.length) {
-        tree.innerHTML = '<div class="oc-nav-item oc-doctor-empty">none connected</div>';
+        // Empty is empty: the header and its (0) count say so. No placeholder
+        // row, so a live update that empties the list cannot flash a sentence
+        // back in either.
+        tree.innerHTML = '';
         return;
       }
       tree.innerHTML = doctors.map(function(d) {
