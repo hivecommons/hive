@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +72,15 @@ assert.ok(!actorCardText({ login: 'a', kind: 'human' }).includes('working'));
 // A relay identity that is not a c-<hex> is not printed as a relay.
 assert.ok(!actorCardText({ kind: 'clanker', login: 'a', id: 'session-7' }).includes('relay'));
 assert.ok(actorCardText({ kind: 'clanker', login: 'a', id: 'session-7' }).includes('session-7'), 'the stable id still shows');
+
+// 'hive-agent' is the resident-agent claimant marker: a hive card, never a clanker one.
+assert.strictEqual(actorCardText({ kind: 'hive-agent', agent: 'quality', hive: 'x' }), 'quality@x\nhive agent');
+
+// No login means no card: the builder never invents "@unknown", so the
+// surface keeps its plain glyph.
+assert.strictEqual(actorCardText({ login: '' }), '');
+assert.strictEqual(actorCardText({ kind: 'human' }), '');
+assert.strictEqual(actorCardAttach('<svg class="g"></svg>', { login: '' }), '<svg class="g"></svg>');
 
 // Attaching: an <img> face gets the card as its title, an <svg> as a <title>,
 // and an image with no title is not left bare.
@@ -144,5 +154,34 @@ func TestEnrichStageTrackerPeopleSourcesIdentityFacts(t *testing.T) {
 	}
 	if got := people["bob"]; got.Role != "" || got.Admitted || got.Working != 0 || got.ContributorID != "" || got.Tier != "" {
 		t.Errorf("bob = %+v, want every unsourced field empty", got)
+	}
+}
+
+// TestStageTrackerPersonWorkingZeroIsSerialised: every person carries a counted
+// load, so a zero is a sourced zero and must reach the client ("0 working").
+func TestStageTrackerPersonWorkingZeroIsSerialised(t *testing.T) {
+	data, err := json.Marshal(StageTrackerPerson{Login: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"working":0`) {
+		t.Errorf("a zero working count was dropped: %s", data)
+	}
+}
+
+// TestStageTrackerProfileIndexMatchesCaseInsensitively: the per-build profile
+// index resolves a login the way findContributor's slow path does, without a
+// directory scan per person.
+func TestStageTrackerProfileIndexMatchesCaseInsensitively(t *testing.T) {
+	index := stageTrackerProfileIndex([]ContributorProfile{
+		{GitHubUsername: "Alice", ContributorID: "c-0123456789ab", TrustTier: "trusted"},
+		{GitHubUsername: "", ContributorID: "c-ffffffffffff"},
+	})
+	got := index[stageTrackerPeopleKey("@alice")]
+	if got == nil || got.ContributorID != "c-0123456789ab" || got.TrustTier != "trusted" {
+		t.Errorf("alice = %+v, want her profile", got)
+	}
+	if len(index) != 1 {
+		t.Errorf("index = %v, want only the profile with a login", index)
 	}
 }

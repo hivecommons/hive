@@ -29701,8 +29701,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // clanker flag, else the GitHub App suffix, else human.
     function actorCardKind(a) {
       const explicit = String((a && a.kind) || '').toLowerCase();
-      if (explicit === ACTOR_CARD_KIND_CLANKER || explicit === 'hive-agent') return ACTOR_CARD_KIND_CLANKER;
-      if (explicit === ACTOR_CARD_KIND_HIVE || explicit === 'agent') return ACTOR_CARD_KIND_HIVE;
+      if (explicit === ACTOR_CARD_KIND_CLANKER) return ACTOR_CARD_KIND_CLANKER;
+      // 'hive-agent' is the claimant marker for a resident hive agent
+      // (claimantKindHiveAgent), so it is a hive card, never a clanker one.
+      if (explicit === ACTOR_CARD_KIND_HIVE || explicit === 'agent' || explicit === 'hive-agent') return ACTOR_CARD_KIND_HIVE;
       if (explicit === ACTOR_CARD_KIND_BOT) return ACTOR_CARD_KIND_BOT;
       if (explicit === ACTOR_CARD_KIND_HUMAN || explicit === 'person') return ACTOR_CARD_KIND_HUMAN;
       if (a && a.clanker) return ACTOR_CARD_KIND_CLANKER;
@@ -29720,8 +29722,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return agent + (hive ? '@' + hive : '');
       }
       const login = actorCardLogin(a && a.login);
-      if (kind === ACTOR_CARD_KIND_BOT) return login || 'bot';
-      return '@' + (login || 'unknown');
+      if (kind === ACTOR_CARD_KIND_BOT) return login;
+      // No login means nothing to describe: the shared builder never invents
+      // an identity ("@unknown"), so the surface keeps its plain glyph.
+      return login ? '@' + login : '';
     }
 
     // The stable id of THIS identity. A relay identity (c-<hex>) is preferred

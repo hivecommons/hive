@@ -61,8 +61,10 @@ type StageTrackerPerson struct {
 	Tier string `json:"tier,omitempty"`
 	// Working is the items this person is working on right now: the live
 	// claims held on the payload's open items (the same set Claims counts),
-	// so it is a current load, not a historical total.
-	Working int `json:"working,omitempty"`
+	// so it is a current load, not a historical total. Never omitted: every
+	// person in the block has a counted load, so a zero is a sourced zero and
+	// the hover shows it ("0 working") rather than dropping the stat.
+	Working int `json:"working"`
 	// Role is the agent role the person's live Clanker is admitted for, and
 	// Admitted says the hive admitted it through the grant gate. Both come
 	// from the live relay connections; a login with no live role keeps them
@@ -168,6 +170,18 @@ func stageTrackerPeople(items []StageTrackerItem, merged []MergedLedgerEntry, is
 	return out
 }
 
+// stageTrackerProfileIndex maps each profile by its lowercased GitHub login,
+// the same case-insensitive match findContributor's slow path uses.
+func stageTrackerProfileIndex(profiles []ContributorProfile) map[string]*ContributorProfile {
+	index := make(map[string]*ContributorProfile, len(profiles))
+	for i := range profiles {
+		if key := stageTrackerPeopleKey(profiles[i].GitHubUsername); key != "" {
+			index[key] = &profiles[i]
+		}
+	}
+	return index
+}
+
 // enrichStageTrackerPeople fills the identity facts the item pass cannot know:
 // the relay contributor id and trust tier from the profile store, the current
 // load from the live claims already counted, and the role a live Clanker is
@@ -190,8 +204,13 @@ func (s *Server) enrichStageTrackerPeople(people map[string]StageTrackerPerson) 
 			}
 		}
 	}
+	// One directory walk per build, not one per person: findContributor falls
+	// back to a full profile scan on every miss, and most tracked logins never
+	// registered, so resolving each person through it would be O(people x
+	// profiles) disk reads on every build.
+	profiles := stageTrackerProfileIndex(listContributorProfiles())
 	for key, p := range people {
-		if profile := findContributor(p.Login); profile != nil {
+		if profile := profiles[stageTrackerPeopleKey(p.Login)]; profile != nil {
 			p.ContributorID = strings.TrimSpace(profile.ContributorID)
 			p.Tier = strings.TrimSpace(profile.TrustTier)
 		}
