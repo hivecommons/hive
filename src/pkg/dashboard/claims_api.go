@@ -803,7 +803,14 @@ func (s *Server) handleClaimRelease(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, "merger or owner access required to release a contributor's claim", http.StatusForbidden)
 			return
 		}
+		// A merger or owner releasing a contributor's claim for them is an
+		// override: mark the reason so the audit row and response say so.
+		contributorOverride := held && cur.Kind == claims.KindContributor && !strings.EqualFold(cur.Holder, holder)
+		if contributorOverride {
+			reason = claims.OwnerOverrideReason(reason)
+		}
 		c, ok, rerr = l.Release(repo, number, holder, claims.KindHuman, reason)
+		override = ok && rerr == nil && contributorOverride
 	}
 	switch {
 	case rerr != nil:

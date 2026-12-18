@@ -234,6 +234,7 @@ func TestClaims_APIRoutes(t *testing.T) {
 // (hivecommons/hive#25036).
 func TestClaims_ContributorClaimReleaseNeedsMergerOrOwner(t *testing.T) {
 	_, s, l := claimsHub(t)
+	before := time.Now().Add(-time.Second)
 	do := func(path string, hdr map[string]string) (int, map[string]any) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodDelete, path, nil)
@@ -270,6 +271,8 @@ func TestClaims_ContributorClaimReleaseNeedsMergerOrOwner(t *testing.T) {
 	asMerger := map[string]string{"X-Hive-User": "mia", "X-Hive-Role": "merger"}
 	if code, out := do("/api/claims/o/r/1", asMerger); code != http.StatusOK || out["released"] != true {
 		t.Fatalf("merger release code=%d out=%v", code, out)
+	} else if out["owner_override"] != true {
+		t.Fatalf("merger release of a contributor claim not marked as an override: %v", out)
 	}
 	if _, ok := l.Lookup("o/r", 1); ok {
 		t.Fatal("claim survived merger release")
@@ -279,6 +282,18 @@ func TestClaims_ContributorClaimReleaseNeedsMergerOrOwner(t *testing.T) {
 	asOwner := map[string]string{"X-Hive-Role": "owner", ownerRoleVerifiedHeader: "true"}
 	if code, out := do("/api/claims/o/r/3", asOwner); code != http.StatusOK || out["released"] != true {
 		t.Fatalf("owner release code=%d out=%v", code, out)
+	}
+	// Both admitted releases are audited as overrides; the refused one and the
+	// agent release are not.
+	audits := s.audit.RecentWithPrefixSince(before, "claim_release")
+	overrides := 0
+	for _, a := range audits {
+		if strings.Contains(a.Detail, "(owner override)") {
+			overrides++
+		}
+	}
+	if len(audits) != 3 || overrides != 2 {
+		t.Fatalf("claim_release audit rows = %+v, want 3 with 2 owner overrides", audits)
 	}
 }
 
