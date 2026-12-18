@@ -2690,6 +2690,9 @@ func (c *Engine) baseSyncWorkflowFile(ctx context.Context, obs stageObservation)
 // may take the PR over (adoptionTakeoverPusher): then the adoption stands.
 // Returns the number of comments posted.
 func (c *Engine) settleInPlaceAdoption(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, prev stagelabels.Record, policy StageLabelPolicy, now time.Time) (int, error) {
+	if mistakenInPlaceAdoption(prev, obs, policy) {
+		return c.giveBackAdoption(ctx, store, key, obs, prev, now)
+	}
 	if prev.AdoptedInPlace() {
 		if maintainer, deferred := c.maintainerReleasesAdoption(ctx, obs, policy, now); deferred {
 			// No evidence either way: keep the adoption as it is.
@@ -2747,6 +2750,47 @@ func (c *Engine) settleInPlaceAdoption(ctx context.Context, store *stagelabels.S
 	c.info("stage labels: head changed without hive push evidence; yielding", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "pusher", commitIdentity(commit))
 	if _, _, err := c.gh.Issues.CreateComment(ctx, obs.Owner, obs.Repo, obs.Number, &gh.IssueComment{Body: gh.Ptr(AdoptionYieldComment(obs))}); err != nil {
 		c.warn("stage labels: adoption yield note failed", "repo", obs.Display, "pr", obs.Number, "error", err)
+		return 0, err
+	}
+	return 1, nil
+}
+
+// mistakenInPlaceAdoption reports whether prev is an automatic in-place
+// adoption that the hive would not make now (hivecommons/hive#25037): the
+// head is still the one it was adopted at, nobody has pushed to it since, and
+// the PR reads as a person's again. That happens when the hub's access list
+// was briefly short (hivecommons/hive#25018), so an owner's PR looked like a
+// clanker's. An operator's Adopt now or adoption request is a decision, not
+// a mistake, and is never given back.
+func mistakenInPlaceAdoption(prev stagelabels.Record, obs stageObservation, policy StageLabelPolicy) bool {
+	if !prev.AdoptedInPlace() || prev.AdoptedBy > 0 || operatorAdoptRequest(prev.AdoptReason) {
+		return false
+	}
+	if obs.HeadSHA == "" || obs.HeadSHA != prev.AdoptedHead || len(prev.HivePushedHeads) > 0 {
+		return false
+	}
+	return personAuthored(obs, policy)
+}
+
+// AdoptionGivenBackMarker opens the note posted when the hive returns a PR
+// it adopted by mistake.
+const AdoptionGivenBackMarker = "<!-- hive:adoption-given-back"
+
+// AdoptionGivenBackComment is that note.
+func AdoptionGivenBackComment(obs stageObservation) string {
+	return fmt.Sprintf("%s head=%s -->\n@%s the hive adopted this PR automatically, but it is your PR and should not have been taken over. The hive has handed it back to you (`%s` is lifted), removed the abandoned-PR mark this adoption added to your profile, and will not push to it. Nothing on the branch changed.",
+		AdoptionGivenBackMarker, obs.HeadSHA, obs.Author, stagelabels.AdoptedByHive.Label())
+}
+
+// giveBackAdoption undoes a mistaken in-place adoption: the adoption record
+// is cleared so the lane derives the stage the PR came from, the abandon
+// report is taken back, and the PR gets one note. Returns the comments posted.
+func (c *Engine) giveBackAdoption(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, prev stagelabels.Record, now time.Time) (int, error) {
+	c.info("stage labels: giving back an adoption of a person's PR", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "reason", prev.AdoptReason)
+	store.ClearAdoption(key)
+	c.revokeContributorAbandon(ctx, obs, prev.AdoptReason, now)
+	if _, _, err := c.gh.Issues.CreateComment(ctx, obs.Owner, obs.Repo, obs.Number, &gh.IssueComment{Body: gh.Ptr(AdoptionGivenBackComment(obs))}); err != nil {
+		c.warn("stage labels: adoption given-back note failed", "repo", obs.Display, "pr", obs.Number, "error", err)
 		return 0, err
 	}
 	return 1, nil
