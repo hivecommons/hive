@@ -106,7 +106,11 @@ const (
 	FleetReworkBlockedNotQueuedDue = "not in this hub's fix queue after repeated failed deliveries; queued when the stage engine re-nudges at %s, or sooner on a new push or an operator reroute"
 	// FleetReworkBlockedQuota: the relay's quota guard, or the hub's quota
 	// hold on this contributor, is holding all work (hivecommons/hive#24840).
-	FleetReworkBlockedQuota        = "relay held by its quota guard; it asks for no work until the hold ends"
+	FleetReworkBlockedQuota = "relay held by its quota guard; it asks for no work until the hold ends"
+	// FleetReworkBlockedNoAccess: every queued fix is on a branch this
+	// contributor cannot push to (hivecommons/hive#25016); the PR waits for
+	// a relay that can push it.
+	FleetReworkBlockedNoAccess     = "every queued fix is on a branch this contributor cannot push to; it waits for someone who can"
 	fleetReworkBlockedIdleReasonFm = "%s; relay last reported idle: %s"
 )
 
@@ -548,6 +552,15 @@ func (h *ContributeWSHub) fleetReworkBlockReason(c *ContributorConnection, stale
 		return actionableBlock(reason(FleetReworkBlockedQuota), fleetReworkNoticeQuota, fleetReworkNoticeQuotaNoAt, since)
 	}
 	queued := sched.Queued(user)
+	// Drop the PRs this contributor is known — from the access cache, no
+	// GitHub call (c.mu is held) — to be denied: they wait for a relay that
+	// can push them (hivecommons/hive#25016).
+	if kept := h.fleetReworkQueuedFor(user, queued); len(kept) < len(queued) {
+		if len(kept) == 0 {
+			return passive(reason(FleetReworkBlockedNoAccess))
+		}
+		queued = kept
+	}
 	if len(queued) == 0 {
 		r, due := h.fleetReworkNotQueuedReason(pending)
 		if !due.IsZero() {
@@ -577,6 +590,26 @@ func (h *ContributeWSHub) fleetReworkBlockReason(c *ContributorConnection, stale
 		return passive(reason(fmt.Sprintf(FleetReworkBlockedSlotsBusy, cap.BoundarySlots())))
 	}
 	return passive(reason(FleetReworkBlockedAwaitReady))
+}
+
+// fleetReworkQueuedFor drops from queued the fixes whose PR branch this
+// login is known, from the access cache, to be denied: they wait for a relay
+// that can push them (hivecommons/hive#25016). It reads the cache only (the
+// fleet card runs with the connection's lock held); a PR whose access is
+// unknown, unchecked or simply unread stays.
+func (h *ContributeWSHub) fleetReworkQueuedFor(login string, queued []fixqueue.Item) []fixqueue.Item {
+	login = strings.TrimSpace(login)
+	if h == nil || login == "" || len(queued) == 0 {
+		return queued
+	}
+	kept := make([]fixqueue.Item, 0, len(queued))
+	for _, it := range queued {
+		if a, hit := h.fixCachedPushAccess(login, h.canonicalRepoKey(it.Repo), it.Number); hit && a == fixAccessDenied {
+			continue
+		}
+		kept = append(kept, it)
+	}
+	return kept
 }
 
 // fleetReworkQuotaHeld reports whether c is held for quota: by the relay's

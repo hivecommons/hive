@@ -415,3 +415,158 @@ func TestFixPushAccessRerouteIgnoresAccess(t *testing.T) {
 		t.Fatalf("ready = %+v, want the rerouted fix despite the denial", msg)
 	}
 }
+
+// denyAllForRepo seeds the access caches so every listed login is known
+// denied on repo, without touching GitHub.
+func denyAllForRepo(hub *ContributeWSHub, repo string, number int, logins ...string) {
+	hub.rememberFixPushFacts(fixqueue.Key(repo, number), fixPushFactsEntry{author: "someone-else", headRepo: repo, headOwner: "org", at: time.Now()})
+	hub.fixPushLevelsMu.Lock()
+	defer hub.fixPushLevelsMu.Unlock()
+	if hub.fixPushLevels == nil {
+		hub.fixPushLevels = map[string]fixPushLevelEntry{}
+	}
+	for _, login := range logins {
+		hub.fixPushLevels[strings.ToLower(repo)+"\x00"+strings.ToLower(login)] = fixPushLevelEntry{canPush: false, at: time.Now()}
+	}
+}
+
+// fixNoPusher: every connected fix-pr relay is known denied, and at least
+// one is connected; a relay that can push clears it.
+func TestFixNoPusher(t *testing.T) {
+	hub, _, _ := reworkHub(t)
+	fixConn(hub, "reader", fixCaps(capFixPRInterrupt), time.Now())
+	fixConn(hub, "writer", fixCaps(capFixPRInterrupt), time.Now())
+	fixConn(hub, "nocaps", nil, time.Now())
+
+	if hub.fixNoPusher("org/r", 9) {
+		t.Fatal("nothing cached must not report no pusher")
+	}
+	denyAllForRepo(hub, "org/r", 9, "reader", "writer")
+	if !hub.fixNoPusher("org/r", 9) {
+		t.Fatal("every connected fix-pr relay denied must report no pusher")
+	}
+	// A relay that can push clears it.
+	hub.fixPushLevelsMu.Lock()
+	hub.fixPushLevels["org/r\x00writer"] = fixPushLevelEntry{canPush: true, at: time.Now()}
+	hub.fixPushLevelsMu.Unlock()
+	if hub.fixNoPusher("org/r", 9) {
+		t.Fatal("a connected relay that can push must clear no pusher")
+	}
+	// So does an unread (cache-miss) relay: unknown is not denied.
+	hub.fixPushLevelsMu.Lock()
+	delete(hub.fixPushLevels, "org/r\x00writer")
+	hub.fixPushLevelsMu.Unlock()
+	if hub.fixNoPusher("org/r", 9) {
+		t.Fatal("a connected relay whose access is unread must clear no pusher")
+	}
+}
+
+// The relay card says so: a contributor whose every queued fix is known
+// denied reads the no-access passive reason instead of "waiting for the
+// relay's next ready".
+func TestFleetReworkNoAccessBlockReason(t *testing.T) {
+	hub, srv, store := reworkHub(t)
+	srv.stageStore = store
+	fixConn(hub, "reader", fixCaps(capFixPRInterrupt), time.Now())
+	noteRework(store, "org/r", 9, stagelabels.ReturnedToContributor, "reader")
+	hub.prOpenFn = func(string, int) (bool, bool) { return true, true }
+	hub.fixQueue().Enqueue("", fixqueue.Item{Repo: "org/r", Number: 9, HeadSHA: "abc", OpenedAt: time.Now().Add(-time.Hour)})
+	denyAllForRepo(hub, "org/r", 9, "reader")
+
+	fc := snapshotFor(t, hub, "reader")
+	if fc.PendingRework != 1 {
+		t.Fatalf("pending = %+v, want the rework listed", fc.FleetRework)
+	}
+	if fc.PendingReworkBlocked != FleetReworkBlockedNoAccess {
+		t.Fatalf("block reason = %q, want %q", fc.PendingReworkBlocked, FleetReworkBlockedNoAccess)
+	}
+	if fc.PendingReworkBlockedActionable {
+		t.Fatal("waiting for someone who can push is not actionable by this contributor")
+	}
+}
+
+// FixWorkFor answers NoPusher for a 072 PR that is in no queue, and the
+// tracker turns it into the no_pusher evidence.
+func TestFixWorkForNoPusherOnUnqueuedRework(t *testing.T) {
+	hub, _, store := reworkHub(t)
+	noteRework(store, "org/r", 9, stagelabels.ReturnedToContributor, "alice")
+	fixConn(hub, "reader", fixCaps(capFixPRInterrupt), time.Now())
+	denyAllForRepo(hub, "org/r", 9, "reader")
+
+	w, ok := hub.FixWorkFor("alice", "org/r", 9)
+	if !ok || !w.NoPusher || w.Queued || w.InFlight {
+		t.Fatalf("FixWorkFor = %+v ok=%v, want NoPusher on the unqueued 072 PR", w, ok)
+	}
+
+	now := time.Now()
+	it := StageTrackerItem{Kind: "pr", Repo: "org/r", Number: 9, Head: "aaa"}
+	rec := stagelabels.Record{Stage: stagelabels.ReturnedToContributor, EnteredAt: now.Add(-time.Hour), NudgeHead: "aaa", FirstNudgeAt: now.Add(-time.Hour), LastNudgeAt: now.Add(-time.Hour), NudgeCount: 1}
+	r := stageTrackerReworkFor(it, "alice", stagelabels.ReturnedToContributor, rec, true, hub.FixWorkFor, now)
+	if r == nil || r.State != reworkStateRequested || r.Evidence != reworkEvidenceNoPusher {
+		t.Fatalf("rework = %+v, want requested/no_pusher", r)
+	}
+
+	// A relay that can push connected: the PR is not waiting on nobody.
+	hub.fixPushLevelsMu.Lock()
+	hub.fixPushLevels["org/r\x00reader"] = fixPushLevelEntry{canPush: true, at: time.Now()}
+	hub.fixPushLevelsMu.Unlock()
+	if _, ok := hub.FixWorkFor("alice", "org/r", 9); ok {
+		t.Fatal("FixWorkFor must not answer for an unqueued PR someone can push")
+	}
+}
+
+// The prompt says whose PR it is: a fix-pr for a PR another contributor
+// opened names the author, says the relay can push, and tells it to sign off
+// only its own commits. The relay's own PR, an unknown author and a reroute
+// keep today's text.
+func TestFixPRInstructionForNamesAuthor(t *testing.T) {
+	mode := fixqueue.ModeBoundary
+	byAlice := WSFixPR{Repo: "org/r", Number: 5, HeadSHA: "abc123def456", Author: "alice", FailingChecks: []string{"build"}}
+	prompt := fixPRInstructionFor("bob", []WSFixPR{byAlice}, mode)
+	for _, want := range []string{
+		"PR org/r#5 is off the happy path and the hive has given it to you. @alice opened it, not you. You can push to its branch.",
+		"- org/r#5 (opened by @alice)",
+		`run "gh pr checkout 5 --repo org/r"`,
+		"Sign off only the commits you add. Do not squash the author's commits or change their author or Signed-off-by lines.",
+		"Do not open a new PR.",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt is missing %q:\n%s", want, prompt)
+		}
+	}
+	if strings.Contains(prompt, "Your PR") {
+		t.Errorf("someone else's PR must not be called \"Your PR\":\n%s", prompt)
+	}
+
+	// Several PRs, one of them the relay's own: the list marks whose each
+	// PR is.
+	byBob := WSFixPR{Repo: "org/r", Number: 6, HeadSHA: "abc123def457", Author: "bob"}
+	prompt = fixPRInstructionFor("bob", []WSFixPR{byAlice, byBob}, mode)
+	for _, want := range []string{
+		"2 PRs are off the happy path for the same cause and the hive has given them to you.",
+		"- org/r#5 (opened by @alice)",
+		"- org/r#6",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("multi-PR prompt is missing %q:\n%s", want, prompt)
+		}
+	}
+	if strings.Contains(prompt, "- org/r#6 (opened by") {
+		t.Errorf("the relay's own PR must not carry an author note:\n%s", prompt)
+	}
+
+	// The relay's own PR, an unknown author and an empty login keep today's
+	// text; so does a reroute.
+	own := WSFixPR{Repo: "org/r", Number: 5, HeadSHA: "abc123def456", Author: "bob"}
+	if got, want := fixPRInstructionFor("bob", []WSFixPR{own}, mode), fixPRInstruction([]WSFixPR{own}, mode); got != want {
+		t.Errorf("own PR prompt changed:\n%s", got)
+	}
+	unknown := WSFixPR{Repo: "org/r", Number: 5, HeadSHA: "abc123def456"}
+	if got, want := fixPRInstructionFor("bob", []WSFixPR{unknown}, mode), fixPRInstruction([]WSFixPR{unknown}, mode); got != want {
+		t.Errorf("unknown-author prompt changed:\n%s", got)
+	}
+	rerouted := WSFixPR{Repo: "org/r", Number: 5, Author: "alice", RerouteFrom: "alice", RerouteBy: "op"}
+	if got, want := fixPRInstructionFor("bob", []WSFixPR{rerouted}, mode), fixPRInstruction([]WSFixPR{rerouted}, mode); got != want {
+		t.Errorf("reroute prompt changed:\n%s", got)
+	}
+}
