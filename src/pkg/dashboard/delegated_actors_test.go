@@ -157,6 +157,74 @@ func TestDelegatedPlanListsClankersFromTheClaimLedger(t *testing.T) {
 	}
 }
 
+// TestDelegatedPlanClankersNeverWriteToTheCachedPlan: the preview cache hands
+// the same *delegatedDecisionPlan to every request that hits its key, so the
+// actors must ride a copy of it. Attaching them to the shared pointer was a
+// data race between concurrent previews of one item.
+func TestDelegatedPlanClankersNeverWriteToTheCachedPlan(t *testing.T) {
+	mock := &repoItemDecisionMock{prForeign: true, prLabels: []string{"stage/085-needs-decision", "needs-human"}}
+	srv := newDelegatedServer(t, mock)
+	srv.deps.Config.Governor.Labels.Stage.Adoption.Enabled = boolPtr(true)
+	ledger, err := claims.New(filepath.Join(t.TempDir(), "claims.json"), claims.DefaultPolicy(), claims.Hooks{})
+	if err != nil {
+		t.Fatalf("claims ledger: %v", err)
+	}
+	srv.deps.IssueClaims = ledger
+	ledger.RecordTrail("testorg/testrepo", 8, claims.TrailEntry{Stage: "claimed", Role: "claim", Actor: "alice", At: time.Now()})
+
+	body := `{"type":"pr","reason":"adoption-stalled:contributor-offline","caption":"adoption stalled"}`
+	for i := 0; i < 2; i++ {
+		w := postDelegatedPlan(t, srv, 8, "writer", body, map[string]string{"X-Hive-Role": "merger"})
+		if w.Code != http.StatusOK {
+			t.Fatalf("request %d: code=%d body=%s", i, w.Code, w.Body.String())
+		}
+		var plan delegatedDecisionPlan
+		if err := json.Unmarshal(w.Body.Bytes(), &plan); err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Clankers) != 1 {
+			t.Fatalf("request %d: clankers = %+v, want alice", i, plan.Clankers)
+		}
+	}
+	srv.delegatedJobs.plans.mu.Lock()
+	defer srv.delegatedJobs.plans.mu.Unlock()
+	if len(srv.delegatedJobs.plans.entries) != 1 {
+		t.Fatalf("plan cache entries = %d, want the one preview", len(srv.delegatedJobs.plans.entries))
+	}
+	for _, e := range srv.delegatedJobs.plans.entries {
+		if e.plan.Clankers != nil {
+			t.Fatalf("cached plan carries clankers %+v; the response must be a copy", e.plan.Clankers)
+		}
+	}
+}
+
+// TestDelegatedActorsCacheServesWithinTTLAndForgets: the projection parses the
+// review artifact and the whole rework log, so the prefetch and the click that
+// follows share one answer; recording a decision drops it, and the TTL expires it.
+func TestDelegatedActorsCacheServesWithinTTLAndForgets(t *testing.T) {
+	var c delegatedActorsCache
+	now := time.Now()
+	key := delegatedJobKey("TestOrg/TestRepo", 8)
+	c.put(key, []delegatedActor{{Login: "alice"}}, now)
+	if got, ok := c.get(key, now.Add(delegatedActorsCacheTTL/2)); !ok || len(got) != 1 || got[0].Login != "alice" {
+		t.Fatalf("get within TTL = %+v, %v; want alice", got, ok)
+	}
+	if _, ok := c.get(key, now.Add(delegatedActorsCacheTTL)); ok {
+		t.Fatal("get at TTL still served the stale projection")
+	}
+	c.put(key, []delegatedActor{{Login: "alice"}}, now)
+	c.forget("testorg/testrepo", 8)
+	if _, ok := c.get(key, now); ok {
+		t.Fatal("forget left the projection cached")
+	}
+	// An empty projection is still an answer worth caching: a miss would
+	// otherwise re-parse the artifact and log on every prefetch of a fresh item.
+	c.put(key, nil, now)
+	if _, ok := c.get(key, now); !ok {
+		t.Fatal("an empty projection was not cached")
+	}
+}
+
 func containsJSONKey(t *testing.T, raw []byte, key string) bool {
 	t.Helper()
 	var m map[string]json.RawMessage

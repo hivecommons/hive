@@ -3,6 +3,7 @@ package dashboard
 import (
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/review"
@@ -249,11 +250,14 @@ func (s *Server) delegatedActorEvents(repo string, number int, art review.Artifa
 
 // delegatedActorsFor is the modal payload's projection: the contributors the
 // hive can prove touched this item, newest first, with the contributor id that
-// makes each face safe to draw.
+// makes each face safe to draw. Contributor profiles are read once: the exact
+// filename lookup first, and the directory listed at most once for every
+// actor the fast path missed, instead of one full scan per actor.
 func (s *Server) delegatedActorsFor(repo string, number int, art review.Artifact) []delegatedActor {
 	actors := mergeDelegatedActors(s.delegatedActorEvents(repo, number, art))
+	resolve := delegatedContributorResolver()
 	for i := range actors {
-		if p := findContributor(actors[i].Login); p != nil {
+		if p := resolve(actors[i].Login); p != nil {
 			actors[i].ContributorID = p.ContributorID
 			if strings.TrimSpace(p.GitHubUsername) != "" {
 				actors[i].Login = p.GitHubUsername
@@ -261,6 +265,118 @@ func (s *Server) delegatedActorsFor(repo string, number int, art review.Artifact
 			}
 		}
 	}
+	return actors
+}
+
+// delegatedContributorResolver is findContributor with the slow path's
+// profile listing shared across calls: the first miss lists the directory,
+// every later miss searches the same slice.
+func delegatedContributorResolver() func(login string) *ContributorProfile {
+	var profiles []ContributorProfile
+	listed := false
+	return func(login string) *ContributorProfile {
+		if login == "" || strings.ContainsAny(login, "/\\") || strings.Contains(login, "..") {
+			return nil
+		}
+		if p, err := loadContributorProfile(login); err == nil {
+			return p
+		}
+		if !listed {
+			profiles = listContributorProfiles()
+			listed = true
+		}
+		for i := range profiles {
+			if profiles[i].ContributorID == login || strings.EqualFold(profiles[i].GitHubUsername, login) {
+				return &profiles[i]
+			}
+		}
+		return nil
+	}
+}
+
+const (
+	// delegatedActorsCacheTTL bounds how stale the "who has been on this"
+	// faces can be. The projection parses the review artifact and the whole
+	// rework run log (taskRunLogMaxBytes under taskRunMu) and reads
+	// contributor profiles, so the prefetch fired when a row's decision
+	// options open and the click that follows must share one answer; a
+	// handful of seconds still shows a review that landed moments ago.
+	delegatedActorsCacheTTL = 5 * time.Second
+	// delegatedActorsCacheMax caps the entries kept; the oldest goes first.
+	delegatedActorsCacheMax = 256
+)
+
+type delegatedActorsCacheEntry struct {
+	actors []delegatedActor
+	at     time.Time
+}
+
+// delegatedActorsCache is the bounded, short-TTL cache of actor projections
+// keyed by item. Recording a decision drops the item's entry.
+type delegatedActorsCache struct {
+	mu      sync.Mutex
+	entries map[string]delegatedActorsCacheEntry
+}
+
+func (c *delegatedActorsCache) get(key string, now time.Time) ([]delegatedActor, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[key]
+	if !ok {
+		return nil, false
+	}
+	if now.Sub(e.at) >= delegatedActorsCacheTTL {
+		delete(c.entries, key)
+		return nil, false
+	}
+	return e.actors, true
+}
+
+func (c *delegatedActorsCache) put(key string, actors []delegatedActor, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]delegatedActorsCacheEntry)
+	}
+	for k, e := range c.entries {
+		if now.Sub(e.at) >= delegatedActorsCacheTTL {
+			delete(c.entries, k)
+		}
+	}
+	for len(c.entries) >= delegatedActorsCacheMax {
+		oldest, at := "", now
+		for k, e := range c.entries {
+			if oldest == "" || e.at.Before(at) {
+				oldest, at = k, e.at
+			}
+		}
+		delete(c.entries, oldest)
+	}
+	c.entries[key] = delegatedActorsCacheEntry{actors: actors, at: now}
+}
+
+// forget drops the cached projection of repo#number.
+func (c *delegatedActorsCache) forget(repo string, number int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.entries, delegatedJobKey(repo, number))
+}
+
+// delegatedActorsCached is delegatedActorsFor behind the per-item cache: the
+// review artifact is loaded and the projection built only on a miss. The
+// cached slice is handed out as is and must be treated as read-only; the
+// plan handler copies the plan it attaches it to.
+func (s *Server) delegatedActorsCached(repo string, number int, now time.Time) []delegatedActor {
+	key := delegatedJobKey(repo, number)
+	if actors, ok := s.delegatedJobs.actors.get(key, now); ok {
+		return actors
+	}
+	art, err := review.LoadArtifact("")
+	if err != nil {
+		art = review.Artifact{}
+	}
+	actors := s.delegatedActorsFor(repo, number, art)
+	s.delegatedJobs.actors.put(key, actors, now)
 	return actors
 }
 

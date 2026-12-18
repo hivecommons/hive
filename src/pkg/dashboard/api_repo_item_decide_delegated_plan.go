@@ -20,7 +20,6 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
-	"github.com/hivecommons/hive/pkg/review"
 )
 
 // The "Let hive decide" preview (hivecommons/hive#15126). The owner pressed
@@ -166,14 +165,14 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 		s.logger.Debug("decide-delegated plan", "repo", repoFull, "number", number, "type", itemType, "cache", cache, "prefetch", r.Header.Get(delegatedPlanPrefetchHeader) == "1", "duration_ms", dur.Milliseconds())
 	}
 	// Who has already been on this item rides the answer but not the cached
-	// plan: it is cheap (an artifact read, one bounded log scan and the
-	// in-memory ledger), and it must reflect a review that landed seconds ago.
-	art, err := review.LoadArtifact("")
-	if err != nil {
-		art = review.Artifact{}
-	}
-	plan.Clankers = s.delegatedActorsFor(repoFull, number, art)
-	jsonResponse(w, plan)
+	// plan, which is shared by every request that hits the same key: the
+	// response is a copy, so attaching the actors never writes to the cached
+	// pointer. The projection has its own, much shorter cache
+	// (delegatedActorsCacheTTL) because it must reflect a review that landed
+	// seconds ago, yet the prefetch and the click that follows share it.
+	out := *plan
+	out.Clankers = s.delegatedActorsCached(repoFull, number, time.Now())
+	jsonResponse(w, &out)
 }
 
 const (
