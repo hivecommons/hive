@@ -38,7 +38,37 @@ for i in $(seq 1 10); do
 done
 wait
 wins="$(wc -l <"$tmp/claims-race/wins" | tr -d ' ')"
-if [[ "$wins" == "1" ]]; then ok "exactly one concurrent claim wins"; else bad "concurrent claims: got $wins winners, want 1"; fi
+if [[ "$wins" == "1" ]]; then ok "exactly one concurrent claim wins"; else bad "concurrent claims: got $wins winners, want 1"; ls -la "$tmp/state/claims"/* >&2 || true; fi
+rm -rf "$tmp/state/claims"
+mkdir -p "$tmp/state/claims"
+
+# ── 1b. claim stays exclusive when mkdir is not atomic ──────────────────────
+# ubuntu 26.04 ships uutils coreutils, whose non-recursive mkdir treats EEXIST
+# on an existing directory as success, so two racing claims could both win.
+# This stub reproduces that behaviour deterministically: every mkdir after the
+# first exits 0, so only the O_EXCL owner file can keep the claim exclusive.
+mkdir -p "$tmp/lazybin"
+cat >"$tmp/lazybin/mkdir" <<'EOF'
+#!/bin/bash
+/bin/mkdir "$@" 2>/dev/null && exit 0
+[[ -d "${@: -1}" ]] && exit 0
+exit 1
+EOF
+chmod +x "$tmp/lazybin/mkdir"
+mkdir -p "$tmp/claims-lazy"
+: >"$tmp/claims-lazy/wins"
+for i in $(seq 1 10); do
+  ( PATH="$tmp/lazybin:$PATH" "$CLAIM" claim "acme/widget" 8 "worker-$i" >/dev/null 2>&1 && echo win >>"$tmp/claims-lazy/wins" ) &
+done
+wait
+wins="$(wc -l <"$tmp/claims-lazy/wins" | tr -d ' ')"
+if [[ "$wins" == "1" ]]; then ok "exactly one claim wins when mkdir reports EEXIST as success"; else bad "non-atomic mkdir: got $wins winners, want 1"; ls -la "$tmp/state/claims"/* >&2 || true; fi
+# The stub must actually be the one the claim script ran, or the case proves nothing.
+if PATH="$tmp/lazybin:$PATH" mkdir "$tmp/state/claims" 2>/dev/null; then
+  ok "non-atomic mkdir stub accepts an existing directory"
+else
+  bad "non-atomic mkdir stub rejected an existing directory, case 1b did not exercise the race"
+fi
 rm -rf "$tmp/state/claims"
 mkdir -p "$tmp/state/claims"
 

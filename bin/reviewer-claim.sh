@@ -2,8 +2,13 @@
 # reviewer-claim.sh — atomic claim ledger for the local reviewer farm.
 #
 # Several reviewer workers share one laptop, so two of them must never review
-# the same PR at the same time. The claim is an atomic mkdir(2) under the farm
-# state directory; the kernel guarantees exactly one winner for a given key.
+# the same PR at the same time. A claim is a directory under the farm state
+# directory, and the exclusion is the exclusive creation (O_CREAT|O_EXCL) of
+# the `owner` file inside it, done by bash's noclobber redirection so the
+# kernel, not the installed mkdir binary, guarantees exactly one winner for a
+# given key. Plain `mkdir dir` used to be the mutex, but the uutils coreutils
+# that ubuntu 26.04 ships treats EEXIST on an existing directory as success,
+# so two concurrent claims could both exit 0 (hivecommons/hive#25250).
 # A claim is keyed by repo and PR number only, because a new head is a new
 # review and the queue row already reports Reviewed for the current head.
 #
@@ -38,17 +43,22 @@ case "$cmd" in
     number="${3:?number required}"
     worker="${4:?worker id required}"
     dir="$CLAIMS/$(claim_key "$repo" "$number")"
-    if mkdir "$dir" 2>/dev/null; then
-      # Write the claim through a temp file and rename it into place. The mkdir
-      # is the atomic exclusion; the rename keeps a concurrent prune from ever
-      # reading a half-written file.
-      tmp="$dir/.claim.$$"
-      printf '%s\n%s\n' "$worker" "$(date +%s)" >"$tmp"
-      mv -f "$tmp" "$dir/claim"
-      printf '%s\n' "$dir"
-      exit 0
+    # The directory may already exist: created by a racing worker, or by a
+    # mkdir that reports EEXIST as success (uutils). Either way the kernel's
+    # O_EXCL on the owner file decides the winner, so only fail here when the
+    # directory could not be created at all.
+    mkdir "$dir" 2>/dev/null || [[ -d "$dir" ]] || exit 1
+    if ! ( set -o noclobber; printf '%s\n' "$worker" >"$dir/owner" ) 2>/dev/null; then
+      exit 1
     fi
-    exit 1
+    # Write the claim through a temp file and rename it into place. The owner
+    # file is the atomic exclusion; the rename keeps a concurrent prune from
+    # ever reading a half-written file.
+    tmp="$dir/.claim.$$"
+    printf '%s\n%s\n' "$worker" "$(date +%s)" >"$tmp"
+    mv -f "$tmp" "$dir/claim"
+    printf '%s\n' "$dir"
+    exit 0
     ;;
   renew)
     repo="${2:?repo required}"
