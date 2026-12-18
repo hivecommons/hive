@@ -19,7 +19,7 @@ import (
 // DefaultMaxStreams caps concurrent tunnelled requests per hive.
 const DefaultMaxStreams = 64
 
-// DefaultBytesPerSecond caps tunnel data per hive (both directions combined).
+// DefaultBytesPerSecond caps tunnel data per hive (each direction).
 const DefaultBytesPerSecond = 8 << 20
 
 // minBytesPerSecond is the floor for a configured limit, so a typo cannot
@@ -34,7 +34,7 @@ type Registry struct {
 	Disabled bool
 	// MaxStreams caps concurrent streams per hive (DefaultMaxStreams if 0).
 	MaxStreams int
-	// BytesPerSecond caps tunnel data per hive, both directions combined
+	// BytesPerSecond caps tunnel data per hive, in each direction
 	// (DefaultBytesPerSecond if 0, unlimited if negative). A hive over its
 	// limit is slowed; other hives are unaffected.
 	BytesPerSecond int
@@ -145,7 +145,7 @@ func (r *Registry) AcceptHandler(authenticate func(*http.Request) (string, bool)
 		}
 		s := newSession(ws, 1, max, false)
 		if bps := r.bytesPerSecond(); bps > 0 {
-			s.lim = newLimiter(bps)
+			s.limIn, s.limOut = newLimiter(bps), newLimiter(bps)
 			var last atomic.Int64
 			s.onThrottle = func() {
 				r.noteLimited(hiveID, "bandwidth limit reached, slowing hive traffic", &last)

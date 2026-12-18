@@ -118,3 +118,68 @@ func TestLimiterReserve(t *testing.T) {
 		t.Fatalf("debt not charged, got %v", d)
 	}
 }
+
+func TestLimiterBoundaries(t *testing.T) {
+	// The burst never drops below one frame, even at the minimum rate.
+	if l := newLimiter(minBytesPerSecond); l.burst != maxChunk {
+		t.Fatalf("burst at floor = %v, want %d", l.burst, maxChunk)
+	}
+	// At high rates the burst is rate/10.
+	if l := newLimiter(10 << 20); l.burst != float64(10<<20)/10 {
+		t.Fatalf("burst = %v, want rate/10", l.burst)
+	}
+	// Spending exactly the burst is free; one byte more is charged.
+	l := newLimiter(10 << 20)
+	if d := l.reserve(int(l.burst)); d != 0 {
+		t.Fatalf("exact burst should be free, got %v", d)
+	}
+	if d := l.reserve(1 << 20); d <= 0 {
+		t.Fatalf("over-burst should be charged, got %v", d)
+	}
+}
+
+func TestThrottleOnlyNotifiesWhenDelayed(t *testing.T) {
+	var n atomic.Int32
+	s := &session{done: make(chan struct{}), onThrottle: func() { n.Add(1) }}
+	s.throttle(nil, maxChunk) // nil limiter: no-op
+	lim := newLimiter(10 << 20)
+	s.throttle(lim, maxChunk) // inside the burst: no delay, no notification
+	if n.Load() != 0 {
+		t.Fatalf("notified %d times without a delay", n.Load())
+	}
+	close(s.done) // make the sleep return immediately
+	s.throttle(lim, 100<<20)
+	if n.Load() != 1 {
+		t.Fatalf("notified %d times, want 1", n.Load())
+	}
+}
+
+// Outbound debt must not delay the read loop: the directions use separate
+// buckets, so a deeply indebted limOut leaves limIn untouched.
+func TestInboundLimiterIndependentOfOutbound(t *testing.T) {
+	s := &session{done: make(chan struct{}), limIn: newLimiter(minBytesPerSecond), limOut: newLimiter(minBytesPerSecond)}
+	s.limOut.reserve(2 << 20) // ~512s of queued upload debt
+	if d := s.limIn.reserve(maxChunk); d != 0 {
+		t.Fatalf("inbound delayed %v by outbound debt", d)
+	}
+}
+
+func TestNoteLimitedCountsAndRateLimitsLog(t *testing.T) {
+	var logged atomic.Int32
+	r := &Registry{OnEvent: func(_, ev, _ string) {
+		if ev == "tunnel_limited" {
+			logged.Add(1)
+		}
+	}}
+	var last atomic.Int64
+	r.noteLimited("h", "x", &last)
+	r.noteLimited("h", "x", &last)
+	if r.Limited("h") != 2 || logged.Load() != 1 {
+		t.Fatalf("limited=%d logged=%d, want 2 and 1", r.Limited("h"), logged.Load())
+	}
+	last.Store(time.Now().Add(-limitLogEvery).UnixNano())
+	r.noteLimited("h", "x", &last)
+	if logged.Load() != 2 {
+		t.Fatalf("logged=%d after the interval elapsed, want 2", logged.Load())
+	}
+}

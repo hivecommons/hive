@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"log"
 	"net/http"
 	"os"
 	"strconv"
@@ -65,9 +66,15 @@ func (s *HubServer) authorizeTunnelRequest(r *http.Request, hiveID string) int {
 
 // tunnelLimitEnv reads a hub tunnel limit from the environment. Unset or invalid
 // returns 0 (the hubtunnel default); a negative bytes value means unlimited.
+// A set but unparseable value is logged so the operator knows it was ignored.
 func tunnelLimitEnv(name string) int {
-	n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(name)))
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(raw)
 	if err != nil {
+		log.Printf("hub: ignoring %s=%q (not an integer); using the default", name, raw)
 		return 0
 	}
 	return n
