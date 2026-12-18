@@ -115,7 +115,7 @@ The window is *sliding and half-open*: the guarantee is "at most `limit` firings
 | `upgrade_pause` | the #3836 upgrade kill switch flips (`to` is `on`/`off`) | `to`, `actor`, `reason` |
 | `review_rejected` | an owner denies a queued agent action on the approval desk (`POST /api/approvals/resolve` or `/bulk` with `approved: false`), sending that agent's output back | `agent`, `repo`, `actor`, `reason`, `model`, `backend`, `pin`, `acmm_level`, `attrs.pr`, `attrs.model_knob_url` |
 | `stage_completed` | a run lease stage advances, retries, or is reset by an owner to an earlier stage after the lease registry persists; a reset carries `reason` and `attrs.reset = "true"` so `when: t.attrs.reset == "true"` can single it out, and a retry (`stage_from == stage_to`) carries `attrs.retry = "true"` | `run`, `stage_from`, `stage_to`, `gen`, `repo` |
-| `pr_stage_changed` | the stage pass observes a pull request's stage change or stalled-flag flip, or an operator reroutes it. Fires on every observed move: the transition is **raw and unsettled** (see below) | `repo`, `attrs.number`, `attrs.title`, `attrs.url`, `attrs.author`, `attrs.author_kind`, `attrs.from_stage`, `attrs.to_stage`, `attrs.observed_at` |
+| `pr_stage_changed` | the stage pass observes a pull request's stage change or stalled-flag flip, or an operator reroutes it. Fires on every observed move: the transition is **raw and unsettled** (see below). The stage store's own record is observed before, and independently of, the gated GitHub label write, so the transition fires with stage write-back off; with `governor.labels.stage` off the pass does not run and none fires | `repo`, `attrs.number`, `attrs.title`, `attrs.url`, `attrs.author`, `attrs.author_kind`, `attrs.from_stage`, `attrs.to_stage`, `attrs.observed_at`, `attrs.entered_at` |
 | `pr_merged` | a pull request merged and the merge was durably recorded. `attrs.merged_by` names who merged it and `attrs.merge_path` how it landed | `repo`, `attrs.number`, `attrs.title`, `attrs.url`, `attrs.author`, `attrs.author_kind`, `attrs.observed_at`, `attrs.merged_by`, `attrs.merge_path` |
 | `pr_closed` | a pull request was closed without merging, after the close was durably recorded | `repo`, `attrs.number`, `attrs.title`, `attrs.url`, `attrs.author`, `attrs.author_kind`, `attrs.observed_at`, `attrs.closed_by` |
 
@@ -137,12 +137,13 @@ The three PR transitions share one identity set. The repository is the typed `re
 | `author` | the PR author's login |
 | `author_kind` | `human`, `clanker` or `hive` — the stage tracker's vocabulary, `""` when unknown |
 | `observed_at` | when the change was observed, RFC 3339 in UTC |
+| `entered_at` | `pr_stage_changed` only: when the stage store recorded the new stage, RFC 3339 in UTC, `""` when the store had no record |
 
 Each transition adds its own keys:
 
 | Transition | Extra attributes |
 | --- | --- |
-| `pr_stage_changed` | `from_stage`, `to_stage` — stage slugs such as `needs-author` or `returned-to-contributor`, and `stalled` on a stalled flip |
+| `pr_stage_changed` | `from_stage`, `to_stage` — stage slugs such as `needs-author` or `returned-to-contributor`, and `stalled` on a stalled flip; `entered_at` — when the store recorded the new stage |
 | `pr_merged` | `merged_by` — the merger's login; `merge_path` — `sweep`, `queue`, `relay`, `forge`, `dashboard` or `external` |
 | `pr_closed` | `closed_by` — the login that closed it |
 

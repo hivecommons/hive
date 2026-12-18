@@ -4820,6 +4820,7 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 	installGovernorModeChangeEmitter(b.gov)
 	b.installLaneParticipant()
 	installAgentPauseEmitter(b.agentMgr)
+	installPRStageChangeEmitter()
 
 	// Register custom GHE hostnames with the proxy allowlist so mode
 	// enforcement applies to GitHub Enterprise API and web requests.
