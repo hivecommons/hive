@@ -115,6 +115,12 @@ func Key(msg string) string {
 }
 
 func (h *Handler) feed(r slog.Record) {
+	// The startup check reports an operator configuration gap with its own
+	// remedy (review.fixer_agent), also surfaced by hive doctor. Repeating
+	// the warning for several agents or restarts is not a fleet defect (#25231).
+	if r.Level == slog.LevelWarn && r.Message == "review fixer config" {
+		return
+	}
 	if classifierBudgetExhausted(r) {
 		return
 	}
