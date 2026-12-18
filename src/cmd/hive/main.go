@@ -5468,6 +5468,7 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 			b.logger.Info("discord bot started", "channel", b.cfg.Notifications.Discord.ChannelID)
 		}
 	}
+	b.startIssueIntake(deps)
 
 	if b.cfg.Notifications.Slack != nil && b.cfg.Notifications.Slack.Enabled {
 		slackBot := slack.NewBot(slack.Config{

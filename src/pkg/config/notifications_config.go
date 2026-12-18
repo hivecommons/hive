@@ -142,4 +142,10 @@ type DiscordConfig struct {
 	// Entries may be "id" or "id:role"; the first bare entry is treated as
 	// owner and later bare entries are treated as read.
 	AllowedUsers []string `yaml:"allowed_users,omitempty"`
+	// IssueIntake binds channels to repositories for inbound issue intake
+	// (hivecommons/hive#25186): an operator (an AllowedUsers entry with the
+	// owner role) types a message into a bound channel and the hive files
+	// it as an issue in that repository. Empty (the default) turns intake
+	// off. See IssueIntakeBinding and Config.IssueIntakeBindings.
+	IssueIntake []IssueIntakeBinding `yaml:"issue_intake,omitempty" json:"issue_intake,omitempty"`
 }

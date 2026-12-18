@@ -96,9 +96,11 @@ type discordMessage struct {
 	ID      string `json:"id"`
 	Content string `json:"content"`
 	Author  struct {
-		ID  string `json:"id"`
-		Bot bool   `json:"bot"`
+		ID       string `json:"id"`
+		Username string `json:"username"`
+		Bot      bool   `json:"bot"`
 	} `json:"author"`
+	Timestamp   string            `json:"timestamp"`
 	Embeds      []json.RawMessage `json:"embeds"`
 	Attachments []json.RawMessage `json:"attachments"`
 }
@@ -595,6 +597,14 @@ func discordRetryAfter(body []byte, header string) time.Duration {
 }
 
 func (b *discordBackend) Listen(ctx context.Context, deliver func(chat.Message)) {
+	b.pollLoop(ctx, b.channelID, func(msg discordMessage) { deliver(discordChatMessage(msg)) })
+}
+
+// pollLoop polls one channel until ctx is done, delivering each message that
+// arrives after the first poll in oldest-first order. Listen and the issue
+// intake watcher share it so backoff, auth-error throttling and the
+// MESSAGE_CONTENT warning behave identically on every watched channel.
+func (b *discordBackend) pollLoop(ctx context.Context, channelID string, deliver func(discordMessage)) {
 	interval := b.pollInterval
 	if interval <= 0 {
 		interval = pollIntervalS * time.Second
@@ -621,7 +631,7 @@ func (b *discordBackend) Listen(ctx context.Context, deliver func(chat.Message))
 				continue
 			}
 
-			messages, err := b.fetchMessages(ctx, lastMessageID)
+			messages, err := b.fetchChannelMessages(ctx, channelID, lastMessageID)
 			if err != nil {
 				consecutiveFailures++
 				delay := backoffDelay(interval, consecutiveFailures)
@@ -663,10 +673,10 @@ func (b *discordBackend) Listen(ctx context.Context, deliver func(chat.Message))
 						// reads included. Nothing else distinguishes this
 						// from a legitimately empty message, so warn once
 						// rather than per-message.
-						b.logger.Warn("discord message has empty content/embeds/attachments; the MESSAGE_CONTENT privileged intent may not be enabled (Developer Portal → Bot → Privileged Gateway Intents)", "message_id", msg.ID, "author_id", msg.Author.ID)
+						b.logger.Warn("discord message has empty content/embeds/attachments; the MESSAGE_CONTENT privileged intent may not be enabled (Developer Portal → Bot → Privileged Gateway Intents)", "channel_id", channelID, "message_id", msg.ID, "author_id", msg.Author.ID)
 						intentWarned = true
 					}
-					deliver(discordChatMessage(msg))
+					deliver(msg)
 				}
 			}
 			firstPoll = false
@@ -713,7 +723,11 @@ func discordChatMessage(msg discordMessage) chat.Message {
 }
 
 func (b *discordBackend) fetchMessages(ctx context.Context, after string) ([]discordMessage, error) {
-	url := fmt.Sprintf("%s/channels/%s/messages?limit=10", discordAPIBase, b.channelID)
+	return b.fetchChannelMessages(ctx, b.channelID, after)
+}
+
+func (b *discordBackend) fetchChannelMessages(ctx context.Context, channelID, after string) ([]discordMessage, error) {
+	url := fmt.Sprintf("%s/channels/%s/messages?limit=10", discordAPIBase, channelID)
 	if after != "" {
 		url += "&after=" + after
 	}

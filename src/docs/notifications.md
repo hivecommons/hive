@@ -474,6 +474,43 @@ notifications:
 
 The bot needs the `Create Public Threads` and `Send Messages in Threads` permissions, plus `Read Message History` for reconciliation.
 
+## Inbound issue intake (Discord bot)
+
+`notifications.discord.issue_intake` binds Discord channels to a repository so a configured operator can file a GitHub issue by posting a message. Each entry names a channel; the repo and labels are optional and default to the hive's own project (hivecommons/hive#25186).
+
+```yaml
+project:
+  org: acme
+  primary_repo: widgets
+  issue_filter:
+    require_labels: [triage/accepted]
+notifications:
+  discord:
+    bot_token: ${DISCORD_BOT_TOKEN}
+    allowed_users: ["123456789012345678"]     # first bare entry is the operator (owner role)
+    issue_intake:
+      - channel_id: "1540404487099777137"      # files into acme/widgets with triage/accepted
+      - channel_id: "1540404487099777138"
+        repo: acme/other
+        labels: [kind/idea]
+```
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `channel_id` | required | The channel whose messages file issues. Each channel may appear once. |
+| `repo` | `project.primary_repo` under `project.org` | Target repository as `owner/repo` (a bare name is qualified with `project.org`). With no `primary_repo` the key is required; the error names `notifications.discord.issue_intake[N].repo`. |
+| `labels` | `project.issue_filter.require_labels` | Labels on every filed issue, besides `origin/intake`. The default makes the issue admissible by the hive's own filter, so the scanner picks it up instead of leaving it untouched. |
+
+The default is an empty list, which turns intake off. Intake needs `bot_token` and runs on its own poll loop, separate from the chat bot's `channel_id`, so neither sees the other's messages; it never starts the command bot. The bot needs `Read Message History`, `Create Public Threads` and `Send Messages in Threads` in the bound channels.
+
+- **Operator only.** Only Discord users with the owner role in `notifications.discord.allowed_users` (the first bare entry, or any `id:owner` entry) can file. A message from anyone else is logged at warn level and ignored without any reaction, so an unauthorised poster cannot use the bot to probe.
+- **Message shape.** The first non-blank line is the title; the rest is the body. A Conventional Commits prefix on the title (`feat:`, `fix:`, `docs:`, `chore:`, `security:`, `feat(scope)!:`) becomes the hive's emoji type indicator; a title without one gets `✨`. The title is cut to 200 characters. An empty message, or one that is only a prefix, gets `Rejected: ...` in a thread and files nothing.
+- **Provenance.** The issue body ends with `Filed from discord by <name> (<id>) at <time> (channel X, message Y).` and a hidden `hive:intake` marker, and the title is prefixed `[intake]`, so the issue is always identifiable as operator-filed and never read as agent-originated.
+- **Reply.** The result is posted in a thread started from the message: `Filed <url>` or, on the repository's duplicate guard, `Already filed as <url>`. A GitHub failure posts `Failed: <reason>` (first line only) and the message is left unrecorded, so re-posting it retries. If the thread cannot be created the reply goes to the channel.
+- **Idempotent.** Each message files at most one issue: a redelivered or concurrently delivered message is a no-op that returns the earlier result. The record is in memory, so a restart that redelivers an already-filed message relies on the repository's own duplicate guard.
+
+Phase 1 is Discord only; the intake core (`pkg/intake`) is transport-agnostic, so a Slack or Matrix transport only has to hand it a message and post the reply.
+
 ## GitHub writes: inventory and shadow mode (`github.notifications.shadow`)
 
 Every new issue/PR comment, review submission, review request and @-mention

@@ -268,6 +268,20 @@ func parseAllowedUsers(entries []string) map[string]allowedUser {
 	return allowed
 }
 
+// IsOwner reports whether author resolves to an owner-role entry of the given
+// allowed_users list, using the same parsing and identity key as the chat
+// gates (first bare entry is the owner, "id:owner" marks any other). It is the
+// operator check for transports that need an answer without a Service, such
+// as issue intake (hivecommons/hive#25186).
+func IsOwner(entries []string, author string) bool {
+	author = strings.TrimSpace(author)
+	if author == "" {
+		return false
+	}
+	user, ok := parseAllowedUsers(entries)[config.IdentityMatchKey(author)]
+	return ok && user.role == config.RoleOwner
+}
+
 // SetAllowedUsers replaces the live allowlist used by all inbound chat gates.
 // The heartbeat is authoritative for dashboard access on a spoke, so this must
 // update the running service rather than only the boot configuration snapshot.
