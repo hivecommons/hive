@@ -22,12 +22,15 @@
 //
 // # Takeover
 //
-// A frozen agent's claim expires early once the task is takeover-eligible
-// under the Life Hub rule: the task is high priority and the agent has been
-// frozen for multiple days, or the task is due before the agent's quota
-// resets. EffectiveClaim applies that to an issueclaim.Claim so the existing
-// claim reader releases the issue; an ok report restores the claim, because
-// eligibility is computed from the latest status every time, never stored.
+// A frozen agent's task is takeover-eligible when it is high priority and the
+// agent has been frozen for multiple days, or when it is due before the
+// agent's quota resets. EffectiveClaim applies that predicate to an
+// issueclaim.Claim; an ok report restores the claim, because eligibility is
+// computed from the latest status every time, never stored.
+//
+// This package is the usage model and the takeover predicate only. No claim
+// reader calls EffectiveClaim yet: until the contributor MCP wires it in
+// (#25286), claims still release on their TTL alone.
 package contributorusage
 
 import (
@@ -35,6 +38,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	ccleft "github.com/tuna-os/ccleft"
 
@@ -70,6 +74,16 @@ const (
 	// LimitedRemainingPct is the remaining share of a binding ccleft window
 	// at or below which an otherwise ok account reads as limited.
 	LimitedRemainingPct = 15
+	// MaxIdentityLen bounds an identity's length in bytes.
+	MaxIdentityLen = 200
+	// MaxIdentities bounds how many identities a ledger holds. When it is
+	// full, identities with nothing current are evicted to make room; if none
+	// can be, a report for a new identity is refused.
+	MaxIdentities = 4096
+	// MaxClockSkew is how far in the future a report's time may be. A report
+	// further ahead is refused: it would never go stale and no later report
+	// could replace it.
+	MaxClockSkew = 5 * time.Minute
 )
 
 // ParseState parses a report_usage state argument. Matching ignores case and
@@ -109,7 +123,8 @@ type Status struct {
 	FrozenSince time.Time
 }
 
-// Summary is the JSON shape usage takes in whoami and list results.
+// Summary is the JSON shape usage is meant to take in the contributor MCP's
+// whoami and list results once those are wired (#25286).
 type Summary struct {
 	State       State      `json:"state"`
 	ResetsAt    *time.Time `json:"resets_at,omitempty"`
@@ -118,7 +133,7 @@ type Summary struct {
 	FrozenSince *time.Time `json:"frozen_since,omitempty"`
 }
 
-// Summary renders the status for whoami and list results.
+// Summary renders the status as a Summary.
 func (s Status) Summary() Summary {
 	return Summary{
 		State:       s.State,
@@ -161,12 +176,29 @@ func FromCCLeft(identity string, r ccleft.Reading, now time.Time) Report {
 		}
 	case ccleft.StateLimited:
 		// A resetting window is used up: no work until the last depleted
-		// binding window resets.
+		// binding window resets. A provider can report limited while every
+		// percentage window still has headroom (codex's limit_reached flag);
+		// then the earliest binding reset is the best bound. With no reset
+		// at all the reading is unknown, never a top-up-only freeze: that
+		// would make any task with a due date takeover-eligible at once.
 		rep.State = StateFrozen
+		var earliest time.Time
 		for _, w := range r.Windows {
-			if w.Binding && w.Depleted() && w.ResetsAt != nil && w.ResetsAt.After(rep.ResetsAt) {
+			if !w.Binding || w.ResetsAt == nil {
+				continue
+			}
+			if w.Depleted() && w.ResetsAt.After(rep.ResetsAt) {
 				rep.ResetsAt = *w.ResetsAt
 			}
+			if earliest.IsZero() || w.ResetsAt.Before(earliest) {
+				earliest = *w.ResetsAt
+			}
+		}
+		if rep.ResetsAt.IsZero() {
+			rep.ResetsAt = earliest
+		}
+		if rep.ResetsAt.IsZero() {
+			rep.State = StateUnknown
 		}
 	case ccleft.StateExhausted:
 		// A non-resetting pool is used up: only a top-up brings it back, so
@@ -181,7 +213,17 @@ func FromCCLeft(identity string, r ccleft.Reading, now time.Time) Report {
 type Ledger struct {
 	mu         sync.Mutex
 	staleAfter time.Duration
-	entries    map[string]map[Source]Status
+	now        func() time.Time
+	entries    map[string]map[Source]*entry
+}
+
+// entry is one source's readings for an identity: the latest reading, and the
+// latest frozen reading of the current freeze run. The run survives an
+// unknown reading (a ccleft blip or a failed probe says nothing about the
+// quota) and ends on an ok or limited reading or when its reset passes.
+type entry struct {
+	latest Status
+	frozen Status
 }
 
 // NewLedger returns an empty ledger. staleAfter <= 0 means DefaultStaleAfter.
@@ -189,7 +231,37 @@ func NewLedger(staleAfter time.Duration) *Ledger {
 	if staleAfter <= 0 {
 		staleAfter = DefaultStaleAfter
 	}
-	return &Ledger{staleAfter: staleAfter, entries: map[string]map[Source]Status{}}
+	return &Ledger{staleAfter: staleAfter, now: time.Now, entries: map[string]map[Source]*entry{}}
+}
+
+func validIdentity(id string) error {
+	if id == "" {
+		return fmt.Errorf("contributorusage: report has no identity")
+	}
+	if len(id) > MaxIdentityLen {
+		return fmt.Errorf("contributorusage: identity longer than %d bytes", MaxIdentityLen)
+	}
+	for _, r := range id {
+		if unicode.IsSpace(r) || !unicode.IsPrint(r) {
+			return fmt.Errorf("contributorusage: identity %q has a space or control character", id)
+		}
+	}
+	return nil
+}
+
+// frozenAt reports whether a frozen reading is still in force at t.
+func frozenAt(st Status, t time.Time) bool {
+	return st.State == StateFrozen && (st.ResetsAt.IsZero() || t.Before(st.ResetsAt))
+}
+
+// evictLocked drops identities with nothing current at now, so a full ledger
+// can take a new identity.
+func (l *Ledger) evictLocked(now time.Time) {
+	for id := range l.entries {
+		if l.statusLocked(id, now).State == StateUnknown {
+			delete(l.entries, id)
+		}
+	}
 }
 
 // Record stores a reading and returns the identity's effective status at the
@@ -197,20 +269,23 @@ func NewLedger(staleAfter time.Duration) *Ledger {
 // source is ignored.
 func (l *Ledger) Record(r Report) (Status, error) {
 	r.Identity = strings.TrimSpace(r.Identity)
-	if r.Identity == "" {
-		return Status{}, fmt.Errorf("contributorusage: report has no identity")
-	}
-	if _, err := ParseState(string(r.State)); err != nil {
+	if err := validIdentity(r.Identity); err != nil {
 		return Status{}, err
 	}
-	if r.State == "" {
-		r.State = StateUnknown
+	state, err := ParseState(string(r.State))
+	if err != nil {
+		return Status{}, err
 	}
+	r.State = state
 	if r.Source != SourceCCLeft {
 		r.Source = SourceSelf
 	}
 	if r.ReportedAt.IsZero() {
 		return Status{}, fmt.Errorf("contributorusage: report has no time")
+	}
+	now := l.now()
+	if r.ReportedAt.After(now.Add(MaxClockSkew)) {
+		return Status{}, fmt.Errorf("contributorusage: report time %s is in the future", r.ReportedAt.UTC().Format(time.RFC3339))
 	}
 	if r.State != StateFrozen && r.State != StateLimited {
 		r.ResetsAt = time.Time{}
@@ -219,19 +294,36 @@ func (l *Ledger) Record(r Report) (Status, error) {
 	defer l.mu.Unlock()
 	bySource := l.entries[r.Identity]
 	if bySource == nil {
-		bySource = map[Source]Status{}
+		if len(l.entries) >= MaxIdentities {
+			l.evictLocked(now)
+		}
+		if len(l.entries) >= MaxIdentities {
+			return Status{}, fmt.Errorf("contributorusage: ledger full (%d identities)", MaxIdentities)
+		}
+		bySource = map[Source]*entry{}
 		l.entries[r.Identity] = bySource
 	}
-	prev, had := bySource[r.Source]
-	if !had || !r.ReportedAt.Before(prev.ReportedAt) {
-		next := Status{Identity: r.Identity, State: r.State, ResetsAt: r.ResetsAt, Source: r.Source, ReportedAt: r.ReportedAt}
-		if r.State == StateFrozen {
-			next.FrozenSince = r.ReportedAt
-			if had && prev.State == StateFrozen && !prev.FrozenSince.IsZero() {
-				next.FrozenSince = prev.FrozenSince
-			}
+	e := bySource[r.Source]
+	if e == nil || !r.ReportedAt.Before(e.latest.ReportedAt) {
+		if e == nil {
+			e = &entry{}
+			bySource[r.Source] = e
 		}
-		bySource[r.Source] = next
+		next := Status{Identity: r.Identity, State: r.State, ResetsAt: r.ResetsAt, Source: r.Source, ReportedAt: r.ReportedAt}
+		switch r.State {
+		case StateFrozen:
+			// Continue the run only while its last frozen reading is still
+			// in force: a freeze that reached its reset has ended, and a
+			// new one starts its own clock.
+			next.FrozenSince = r.ReportedAt
+			if frozenAt(e.frozen, r.ReportedAt) && !e.frozen.FrozenSince.IsZero() {
+				next.FrozenSince = e.frozen.FrozenSince
+			}
+			e.frozen = next
+		case StateOK, StateLimited:
+			e.frozen = Status{}
+		}
+		e.latest = next
 	}
 	return l.statusLocked(r.Identity, r.ReportedAt), nil
 }
@@ -248,11 +340,11 @@ func (l *Ledger) Status(identity string, now time.Time) Status {
 func (l *Ledger) statusLocked(identity string, now time.Time) Status {
 	bySource := l.entries[identity]
 	for _, src := range []Source{SourceCCLeft, SourceSelf} {
-		st, ok := bySource[src]
+		e, ok := bySource[src]
 		if !ok {
 			continue
 		}
-		if eff := l.effective(st, now); eff.State != StateUnknown {
+		if eff := l.effective(e.latest, now); eff.State != StateUnknown {
 			return eff
 		}
 	}
@@ -310,15 +402,18 @@ func TakeoverEligible(s Status, t Task, now time.Time) (bool, string) {
 }
 
 // EffectiveClaim returns the claim as it stands once the holder's usage is
-// taken into account: a live claim whose holder makes the task
-// takeover-eligible expires at now, so Claim.Live reports it released. Any
-// other claim is returned unchanged.
-func EffectiveClaim(c issueclaim.Claim, s Status, t Task, now time.Time) issueclaim.Claim {
+// taken into account, and why it changed: a live claim whose holder makes the
+// task takeover-eligible expires at now, so Claim.Live reports it released.
+// Any other claim is returned unchanged with an empty reason.
+//
+// The caller is responsible for s being the claim holder's status.
+func EffectiveClaim(c issueclaim.Claim, s Status, t Task, now time.Time) (issueclaim.Claim, string) {
 	if !c.Live(now) {
-		return c
+		return c, ""
 	}
-	if ok, _ := TakeoverEligible(s, t, now); ok {
+	ok, why := TakeoverEligible(s, t, now)
+	if ok {
 		c.ExpiresAt = now
 	}
-	return c
+	return c, why
 }
