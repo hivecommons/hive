@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.309.0)
+
+### Added
+
+- The hive can now file a GitHub issue from a chat message. Inbound issue intake (#25186) is off by default and fails closed: only the Discord user ids in `intake.discord.operators` may file, and only in channels bound by `intake.discord.channels`, each entry naming the repository (or the hive project, whose primary repo it files into) with no syntax needed in the message. The first line becomes the issue title with a type indicator (a Conventional Commits prefix maps to its emoji, anything else gets `intake.discord.title_prefix`, default `✨`), the rest becomes the body plus provenance (transport, channel, message id, timestamp, sender, permalink, project), and the issue carries `origin/intake` and the label set a fresh owner-filed issue has (`triage/accepted`, `help wanted`, `stage/010-actionable` by default) so it enters the actionable queue instead of parking as untriaged. A `repo: owner/name` first line files into a different repository. A message id files at most once: a ledger makes a retried delivery a no-op, on top of the exact-title reuse. The bot starts a thread on the message and posts the issue link in it. The Discord transport reuses the Ask front-end's gateway client and unprivileged intents (mention trigger); a channel bound with `all_messages: true` files every operator message and needs the Message Content intent. See `src/docs/issue-intake.md` for setup.
+- Hooks can now attach to three pull-request transitions — `pr_stage_changed`, `pr_merged` and `pr_closed` — with CEL `when:` predicates over the PR's repo, number, title, URL, author and author kind, the from/to stages, the merger and merge path, or whoever closed it, so an operator can notify on PR progress without polling the dashboard. `pr_stage_changed` is emitted raw and unsettled; the operator-notice route applies the settle window. See #25210.
+- Add the operator PR notice foundation (`pkg/prnotice`): a durable, versioned `/data` store for per-operator preferences, watches, pending settle items, the at-most-once delivery ledger, burst windows and email digest items, plus a clock- and sender-injected engine that applies the settle window, de-duplicates each transition occurrence per channel, coalesces bursts into one summary per channel, and audits every send and suppression. No hooks, routes or emitters are wired yet (#25213, part of #25209).
+
+### Fixed
+
+- Record GitHub write denials on contributor rework as blocked, including a denial on the PR's fork branch, and keep blocked runs out of the model and run-configuration stats. Rework on that PR is no longer offered to the refused contributor, while other relays can still take it and the contributor's other PRs in the repository are not withheld ([#24966](https://github.com/hivecommons/hive/issues/24966)).
+- `just contribute-hive` now passes `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED`, `HIVE_CONTRIBUTOR_BUDGET_KIND` and `HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD` into the contributor container, so the ways out of a `quota_unmeasurable` hold that the relay names (for example on a Copilot relay) actually reach the relay (#25164).
+
 ## 2026-12-18 (v6.308.1)
 
 ### Fixed
