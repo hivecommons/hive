@@ -551,6 +551,9 @@ jobs:
     - name: hive-review helper tests
       working-directory: .
       run: bash bin/test_hive_review.sh
+    - name: local reviewer farm trust gate and claim tests
+      working-directory: .
+      run: bash bin/reviewer-farm.test.sh
     - name: hive-topic helper tests
       working-directory: .
       run: bash bin/test_hive_topic.sh
@@ -627,6 +630,7 @@ jobs:
       run: |
         bash bin/contributor-agent.test.sh
         node --check bin/contributor-relay.js
+        node --check bin/fakehub/fakehub.js
         node --check bin/lib/pane-classifier.js
         node --check bin/lib/relay-audit.js
         node --check bin/lib/relay-audit-shim.js
@@ -657,6 +661,9 @@ jobs:
     - name: Backend smoke (keyless subset)
       working-directory: .
       run: bash bin/test_backend_smoke.sh
+    - name: Fake-hub fixture contract (#24541)
+      working-directory: .
+      run: bash bin/test_fakehub_fixture.sh
     - name: Install just
       run: |
         set -euo pipefail
@@ -1152,7 +1159,7 @@ jobs:
         else
           while IFS= read -r path; do
             case "$path" in
-              src/pkg/dashboard/*.go|src/pkg/dashboard/*/*.go|src/pkg/dashboard/testdata/*|dashboard/*.go|dashboard/*/*.go|src/internal/*|src/go.mod|src/go.sum|src/go.work|src/go.work.sum|src/crux/go.mod|src/crux/go.sum|.github/workflows/v2-tests.yml|.github/scripts/*)
+              src/pkg/dashboard/*.go|src/pkg/dashboard/*/*.go|src/pkg/dashboard/testdata/*|dashboard/*.go|dashboard/*/*.go|src/go.mod|src/go.sum|src/go.work|src/go.work.sum|src/crux/go.mod|src/crux/go.sum|.github/workflows/v2-tests.yml)
                 shuffle=true
                 ;;
             esac

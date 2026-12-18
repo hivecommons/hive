@@ -168,6 +168,17 @@ type DispatchOptions struct {
 	// how much review traffic a single pull request attracts.
 	// Zero means DefaultMaxPerspectivesPerPR.
 	MaxPerspectivesPerPR int
+	// AutoMergeLabel is the hive's governor.labels.automerge value: the label
+	// a merger or owner queue action applies to a PR. With
+	// MergeApprovalLabels it names the heads that are already settled for
+	// merge, which the planner does not queue for review. Empty means the
+	// default (`lgtm`).
+	AutoMergeLabel string
+	// HoldLabels are the configured names of the hold-class labels (the
+	// sentinel alert, needs-human). SettledForMerge appends them to the
+	// built-in names, so a hive that renamed either label still never settles
+	// a held head.
+	HoldLabels []string
 	// Perspectives is the set this hive reviews with, including any it
 	// defines itself. The zero value means the built-in defaults.
 	Perspectives PerspectiveSet
@@ -790,6 +801,11 @@ type DispatchPlan struct {
 	// list because they had waited ReviewWaitStarvationCycles or more
 	// consecutive cycles for a reviewer. The caller logs each one.
 	Promoted []ReviewWaitRecord
+	// SettledForMerge are the PR heads this cycle left out of the review
+	// queue because they already carry the label that makes them
+	// merge-eligible (SettledForMerge). They are not Waiting: the decision
+	// on the head is made, so no reviewer is owed. The caller logs each one.
+	SettledForMerge []ReviewWait
 	// CheckRecoveredRevisits are the heads whose one re-review after a
 	// recovered required check was asked for THIS cycle. The caller logs
 	// each one.
@@ -822,6 +838,9 @@ const (
 	ReviewWaitNoFreeReviewer = "no-free-reviewer"
 	// ReviewWaitNoParallelSlot: review.max_parallel_reviews is spent.
 	ReviewWaitNoParallelSlot = "no-parallel-slot"
+	// ReviewSettledForMerge: the head already carries the label that makes
+	// it merge-eligible, so no perspective is owed (DispatchPlan.SettledForMerge).
+	ReviewSettledForMerge = "settled-for-merge"
 )
 
 // recordWait notes a PR that still has perspectives to review but could not
@@ -1014,6 +1033,17 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 			plan.approveHead(pr)
 			continue
 		}
+		if SettledForMerge(pr, artifact, opts.AutoMergeLabel, opts.HoldLabels) {
+			// The head already carries the approval that makes it
+			// merge-eligible, and no hive verdict on it says otherwise. A
+			// reviewer asked about it would spend a slot on a decision a
+			// person (or the hive's approval lane) already made, and the
+			// wait record it would keep alive is what the activity monitor
+			// showed as "queued". Recorded, not queued: it is neither
+			// Waiting nor a pending kick.
+			plan.SettledForMerge = append(plan.SettledForMerge, ReviewWait{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Reason: ReviewSettledForMerge})
+			continue
+		}
 		if agg, ok := artifact.AggregateForBody(pr.Repo, pr.Number, pr.HeadSHA, pr.BodyDigest); ok {
 			plan.liftUnansweredHeadsHold(pr, agg)
 			recordedOwed = agg.Owed
@@ -1176,6 +1206,10 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 		// not once this head already has dispatch entries (a review is in
 		// flight or partly delivered; the restamp would race it).
 		var delta *DeltaContext
+		// carried are the perspectives a scoped delta carry keeps from the
+		// previous head: they count as delivered for this head, so only the
+		// perspectives the delta can move are asked.
+		var carried []Perspective
 		// Reports recorded after the collect keep the delta re-review for
 		// the perspectives still owed; like pending entries, they rule out
 		// the restamp, which would race them.
@@ -1188,8 +1222,27 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 					continue
 				}
 				delta = ctx
+			case deltaModeScopedCarry:
+				// A docs-only delta under a merge-eligible approve: the code
+				// perspectives are carried and only the perspectives a docs
+				// change moves are reviewed (deltaScopedCarry). The carry is
+				// recorded on the new head, not implied, so the next cycle,
+				// the merge gate and the dashboard read which perspectives
+				// stand and which were re-read.
+				if !plan.hasPendingForHead(pr) && !recordedOnly {
+					plan.DeltaRestamps = append(plan.DeltaRestamps, DeltaRestamp{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, PreviousHead: ctx.PreviousHead, Aggregate: scopedCarryAggregate(prior, pr, *ctx, ctx.Carried, now)})
+				}
+				delta, carried = ctx, ctx.Carried
 			case deltaModeDelta:
 				delta = ctx
+			}
+		}
+		if len(carried) > 0 {
+			if delivered == nil {
+				delivered = map[Perspective]Verdict{}
+			}
+			for _, p := range carried {
+				delivered[p] = VerdictApprove
 			}
 		}
 		if awaiting != nil && plan.holdUnansweredHeads(pr, *awaiting, opts, now) {

@@ -458,6 +458,23 @@ func (l *clankerLedger) Resolve(repo string, number int, state string, at time.T
 	return true
 }
 
+// Reopen returns an abandoned PR to open when the hive gives it back to its
+// author (hivecommons/hive#25037). Any other state is left alone.
+func (l *clankerLedger) Reopen(repo string, number int) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	rec, ok := l.prs[clankerKey(repo, number)]
+	if !ok || rec.State != clankerPRStateAbandoned {
+		return false
+	}
+	rec.State, rec.ResolvedAt = clankerPRStateOpen, time.Time{}
+	l.persistLocked()
+	return true
+}
+
 func clankerResolutionAllowed(from, to string) bool {
 	switch to {
 	case clankerPRStateAbandoned:

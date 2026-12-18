@@ -24,11 +24,16 @@ const (
 )
 
 // governorPRModelCloseReasons splits a bucket's closed_unmerged count. The
-// three fields always sum to closed_unmerged.
+// first three fields always sum to closed_unmerged. Superseded counts only
+// PRs whose replacement is not in view, so the chain could not be folded.
+// Moved counts the PRs that a replacement carried forward (#24969): they are
+// counted through their chain, not as closed, so Moved is not part of
+// closed_unmerged.
 type governorPRModelCloseReasons struct {
 	Superseded int `json:"superseded"`
 	Duplicate  int `json:"duplicate"`
 	Other      int `json:"other"`
+	Moved      int `json:"moved"`
 }
 
 // governorPRModelsSupersededKeys returns the repo#number keys of PRs that

@@ -35,7 +35,8 @@ type DecisionsConfig struct {
 // has not moved for stall_after has a dead fix loop (the lane's agent died
 // mid-cycle), even while the hive's comment stream on it stays active. Past
 // stall_after the detector raises one operator-visible dashboard alert per
-// PR and records one audit event per stalled head. It never pushes, comments,
+// PR and records one audit event per stalled head. With redispatch set it also
+// kicks the stalled PR's agent once per head. It never pushes, comments,
 // labels or releases a claim.
 type FixLoopDecisionsConfig struct {
 	// StallAfter (`decisions.fix_loop.stall_after`) is how long a red hive PR
@@ -43,6 +44,10 @@ type FixLoopDecisionsConfig struct {
 	// string. Default "" keeps the detector OFF (opt-in, #24842); "2h" is the
 	// suggested setting and "0" also disables it.
 	StallAfter string `yaml:"stall_after,omitempty" json:"stall_after,omitempty"`
+	// Redispatch (`decisions.fix_loop.redispatch`) additionally kicks the
+	// stalled PR's agent once per stalled head. Default false (opt-in); it
+	// has no effect while stall_after is unset.
+	Redispatch bool `yaml:"redispatch,omitempty" json:"redispatch,omitempty"`
 }
 
 // StallAfterDuration parses StallAfter. Unset, unparsable, zero and negative

@@ -132,28 +132,32 @@ func readRelayControl(path string) (relayControlFile, error) {
 // writeRelayControl replaces the control file atomically, owner-only, so the
 // relay never reads half a request.
 func writeRelayControl(path string, control relayControlFile) error {
+	return writeRelayControlJSON(path, control, "relay control")
+}
+
+func writeRelayControlJSON(path string, control any, description string) error {
 	data, err := json.Marshal(control)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), relayControlFileName+".*.tmp")
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
 	if err != nil {
-		return fmt.Errorf("write relay control file: %w", err)
+		return fmt.Errorf("write %s file: %w", description, err)
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("write relay control file: %w", err)
+		return fmt.Errorf("write %s file: %w", description, err)
 	}
 	if _, err := tmp.Write(append(data, '\n')); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("write relay control file: %w", err)
+		return fmt.Errorf("write %s file: %w", description, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("write relay control file: %w", err)
+		return fmt.Errorf("write %s file: %w", description, err)
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("write relay control file: %w", err)
+		return fmt.Errorf("write %s file: %w", description, err)
 	}
 	return nil
 }

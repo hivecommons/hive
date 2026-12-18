@@ -37,9 +37,19 @@ func authorizedUsersForHiveID(hiveID string) []string {
 // entry with no known human name is simply absent, and the spoke's own
 // rendering falls back to the raw key exactly as it does today for a key with
 // no map entry at all.
+//
+// An INCOMPLETE user-store scan also returns nil, nil: a list short one login
+// reads as that login's revocation on the spoke, and one short list was
+// enough for a hive to adopt an owner's PR (hivecommons/hive#25018). Sending
+// nothing leaves every spoke with the list it already has; the hub retries on
+// the next heartbeat.
 func authorizedUsersAndNamesForHiveID(hiveID string) ([]string, map[string]string) {
 	h := loadSaaSHive(hiveID)
 	if h == nil {
+		return nil, nil
+	}
+	users, complete := listAllSaaSUsersComplete()
+	if !complete {
 		return nil, nil
 	}
 	out := make([]string, 0, 4)
@@ -55,7 +65,7 @@ func authorizedUsersAndNamesForHiveID(hiveID string) ([]string, map[string]strin
 		seen[strings.ToLower(h.Owner)] = true
 		addName(h.Owner, loadSaaSUser(h.Owner))
 	}
-	for _, u := range listAllSaaSUsers() {
+	for _, u := range users {
 		role, ok := u.Hives[hiveID]
 		if !ok || u.GitHubUsername == "" {
 			continue

@@ -146,7 +146,7 @@ text it prints in table mode, prompts included, goes to stderr instead:
 The commands are `hives add`, `reissue`, `use`, `move`, `set`, `enable`,
 `disable`, `rename` and `remove`; `hives hub add`, `adopt`, `follow`,
 `refresh` and `remove`; `contribute login`; `contribute tokens revoke`; and
-`relay stop`, `drain` and `resume`, whose `data` is the relay's
+`relay start`, `stop`, `drain` and `resume`, whose `data` is the relay's
 [status object](#relay--status-stop-drain-and-resume-without-a-checkout).
 Fields are only ever added; readers ignore fields they do not know.
 
@@ -200,7 +200,7 @@ hivectl capabilities -o json
 {
   "contributor_protocol_version": null,
   "features": ["ai_login.claude", "github.sign_in_stdin", "output.result", "profiles.preserve_unknown",
-               "relay.drain", "relay.resume", "relay.status", "relay.stop"],
+               "relay.drain", "relay.resume", "relay.start", "relay.status", "relay.stop"],
   "feature_availability": [
     {
       "name": "ai_login.claude",
@@ -725,6 +725,25 @@ Details worth knowing:
 - **The flow needs the claude CLI on this machine** (`npm i -g
   @anthropic-ai/claude-code`); `hivectl capabilities` reports whether
   `ai_login.claude` is available.
+
+### owner-action — sign hub actions for your self-hosted hive
+
+```bash
+hivectl owner-action keygen --key-file ~/.config/hive/owner-action.key
+hivectl owner-action sign --key-file ~/.config/hive/owner-action.key \
+  --hive byo-alice--lab --owner alice --kind breaker --arg state=engage
+```
+
+A self-hosted hive runs an action queued from **My Hives** on the hub only with
+an approval signed by its owner's own key. `keygen` writes a new Ed25519 private
+key (mode 0600, never overwriting) and prints the `hub.owner_action_public_key`
+block to put in the hive's `hive.yaml`. `sign` prints one line of JSON (`id`,
+`kind`, `args`, `approval`) to paste into the My Hives dialog or send to
+`POST /api/hub/selfservice/hives/{id}/action`. `--owner` is the GitHub login
+that registered the hive; `--kind` is `upgrade`, `switch_channel`, `restart`,
+`breaker` or `reset_agent_restarts`; `--ttl` defaults to 10m (at most 15m). Both
+commands run locally and contact neither the hub nor the hive. See
+[Upgrade, restart or pause a self-hosted hive from the hub](hosted-hub.md#5-upgrade-restart-or-pause-a-self-hosted-hive-from-the-hub).
 
 ### tui — live terminal dashboard
 
@@ -1530,6 +1549,9 @@ hivectl hives set acme --shares 3                             # weight under the
 hivectl hives relay edit acme-opus --model claude-opus-4-6 --effort high
 hivectl hives audit --task 1234                               # local audit story for one task
 hivectl hives audit --clear --level reasoning                 # drop stored reasons, keep rows
+hivectl hives stats acme                                      # your tasks, PRs, tier and rank on the hive
+hivectl hives stats acme -o json                              # the hive.contributor.stats/v1 object
+hivectl hives waiting [acme] [-o json]                        # questions and reviews waiting on you, per hive
 hivectl hives rename acme acme-prod
 hivectl hives remove acme                                     # confirm, or --yes
 hivectl hives hub add commons --url https://hub.example.org   # track a hub
@@ -1629,8 +1651,38 @@ commands and, at `reasoning`, the assistant turn behind each command (see
 aligned with `HIVE_HUB`; a relay serving several hives then takes tasks from
 them in proportion to their shares. The relay reports the strategy as
 `commons_strategy` and each hive's `share` in its status file.
-`hivectl hives relay edit <relay> [--model <m>] [--effort <e>]` changes a saved
-relay's model or effort; a running relay applies it on restart. `hives repos`
+`hivectl hives relay edit <relay> [--backend <b>] [--model <m>] [--effort <e>]` changes a saved
+relay's backend, model or effort; a running relay applies it on restart. A new
+`--backend` must be a checked backend (feature `hives.relay_backend`, #24846 H24).
+`hivectl hives relay edit <relay> --model-server <url> [--model-server-key-env NAME]` points one relay
+at a model server on this machine or a private network (Ollama, vLLM, llama.cpp), stored as
+`model_server` on the relay entry (`url`, `key_env`, the name of a host variable holding the key,
+never the key). A public host is refused, and so is a backend without a base-URL route (only `claude`,
+`codex` and `opencode` have one). `--model-server ""` removes it. The launcher gives the container one
+endpoint, `HIVE_LOCAL_MODEL_ENDPOINT`, and the entrypoint maps it to `ANTHROPIC_BASE_URL` for `claude`
+and `OPENAI_BASE_URL` for `codex` and `opencode`; a loopback host is rewritten to `host.docker.internal`
+(`host.containers.internal` on podman) without host networking. On Linux Docker a server bound only to
+loopback is not reachable that way; bind it to a private address. Setting a model server implies budget
+kind `local` unless `--budget-kind` says otherwise, and the relay's audit rows are priced `local`
+(cost 0, `cost_price_source: local`) rather than at a tier estimate. `hives list` shows both. Feature:
+`hives.model_server` (#25051 H19).
+`hivectl hives relay edit <relay> --budget-kind subscription|pay_per_use|local [--monthly-cap <usd>]`
+declares what the relay's work costs, stored as `budget` on the relay entry in `profiles.yml`
+(`kind`, `monthly_cap_usd`; keys this hivectl does not know are kept). A `local` or `pay_per_use`
+relay is not held by `quota_unmeasurable` when no quota reading exists: this is the per-relay form of
+`HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit`, and a real reading still decides. A `pay_per_use`
+relay with `--monthly-cap` (0 removes it) holds new tasks as `budget_hold` once the calendar month's
+estimated spend (the cost on terminal audit rows, rows with no cost flagged `estimated`) reaches the cap;
+the hold lifts next month or when the cap is raised. `relay status` reports a `budget` block (`kind`,
+`monthly_cap_usd`, `spend_usd`, `estimated`). hivectl writes the spend to `budget-state.json` in the
+relay's config directory whenever it reads `relay status`, because the price table is here and not in
+the relay, so a hold follows the last status read. The declaration never leaves the machine. Feature:
+`relay.budget_declaration` (#25051 H20).
+`hivectl backends check <name>` looks for the backend's CLI on PATH and records it in
+`checked-backends`, with no repository checkout; its `scope` field says it checks the
+executable only, not the model call or sandbox that `just contribute-check` runs.
+`hivectl backends list` shows every known backend as installed and/or checked
+(feature `backends.check`). `hives repos`
 edits, `hives strategy` and `hives set` print one `hive.result` object with
 `-o json`, and `hives list -o json` includes each hive's relays. Clients detect
 these through the `hives.shares`, `hives.json` and `hives.relay_edit` features of
@@ -1641,6 +1693,17 @@ these through the `hives.shares`, `hives.json` and `hives.relay_edit` features o
 are only ever added within a schema major version, so readers ignore the ones
 they do not know. The `hives.audit_json` feature and the `hive.audit` entry in
 `schemas` of `hivectl capabilities` advertise it (#24846 H16).
+
+`hivectl hives stats <name> [-o json]` shows your own standing on a hive: tasks
+completed, pull requests opened and merged, trust tier with what it allows and
+what the next tier needs, and leaderboard rank (`not listed` when you opted out).
+It reads the registration token from the profile as the relay does and sends it
+to the hive's `GET /api/v1/contributor/me/stats`, which answers only for the
+token's owner and caches for 60 seconds. `-o json` prints the versioned
+`hive.contributor.stats/v1` object; readers ignore fields they do not know. A
+hive without the endpoint reports "this hive does not offer stats" and the
+command exits non-zero. The `hives.stats` feature of `hivectl capabilities`
+advertises it (#25051, Forager H15).
 
 `~/.config/hive/contributor.env` becomes a **generated projection** of that
 file. The relay, `src/compose-contributor.yaml` and `just contribute-k8s` keep
@@ -2195,6 +2258,8 @@ See the [adoption and refresh reference](#hub-adoption-and-refresh-reference) fo
 `hivectl relay` reads and controls the relay of a saved hive profile or named relay ([#24535](https://github.com/hivecommons/hive/issues/24535)) with only the installed `hivectl`: no hive checkout and no `just`. A name resolves to its instance directory, `~/.config/hive/instances/<name>` — the one `just contribute-hive-instance <name>` runs in — and every verb reads the PID record and `relay-status.json` there, asking docker or podman only for the container that record names.
 
 ```bash
+hivectl relay start acme-opus               # launch under a detached supervisor; returns at the first status
+hivectl relay start acme-opus --quota-reserve 25   # this run's quota reserve, over the saved one
 hivectl relay status acme-opus              # one line: state, task, isolation, hive
 hivectl relay status acme-opus -o json      # the versioned status object
 hivectl relay status acme-opus -o json --watch   # one JSON object per line, on every change
@@ -2206,7 +2271,11 @@ hivectl relay resume acme-opus              # undo a drain, pause or hand-back
 hivectl relay permit acme-opus              # let a capped relay take one more new task
 ```
 
-`relay stop` stops a container relay with its recorded runtime (a krun container is removed, since the stop signal never reaches the guest) and sends a native relay SIGTERM, then SIGKILL after 10 seconds, ending its tmux session. A native PID that no longer runs `contributor-relay` is never signaled. The relay's own shutdown drops its hub connection, which releases a task it held. Stopping a relay that is not running succeeds and reports `stopped`. No verb prints or takes a token.
+`relay start` launches the relay in the background under a detached `hivectl relay supervise <name>` process and returns once the relay has written its first status, with that status ([#24866](https://github.com/hivecommons/hive/issues/24866)). The supervisor owns the launch for the whole run, as a foreground `just contribute-hive-instance` does: the launcher's staging dirs, credential re-staging and sync-back, and container cleanup all run under it, and it exits only when the launcher has. It holds `relay-supervisor.lock` for its whole run (`start` takes the lock before it spawns the supervisor and hands it over, so two concurrent starts never launch one instance twice), records itself in `relay-supervisor.json` before it starts the launcher, and writes its own and the launcher's output to `relay-launch.log`, both in the instance directory. If the supervisor exits before the first status, or `--wait` (default 10m) runs out, `start` fails and prints the end of that log. Starting a relay that is already running, or already starting, waits for it and reports `changed: false`. `--quota-reserve N` (a whole percentage from 0 to 100) overrides the saved reserve for this run only; `relay status` reports it as `quota.reserve_percent`.
+
+For now the supervisor launches the relay with the launcher of a hive checkout, so `relay start` needs one: the Justfile named by `$HIVE_JUSTFILE`, or the nearest one above the working directory, with `just` on `PATH`. A launch from the installed `hivectl` alone is tracked in [#24866](https://github.com/hivecommons/hive/issues/24866).
+
+`relay stop` stops a relay started by `relay start` through its supervisor: it sends the supervisor SIGTERM, which passes it to the launcher, and returns once the supervisor has exited, so the launcher's cleanup has finished. A supervisor that has not exited after 60 seconds is killed with its launcher. `relay stop` then stops any relay still recorded, as below. It stops a container relay with its recorded runtime (a krun container is removed, since the stop signal never reaches the guest) and sends a native relay SIGTERM, then SIGKILL after 10 seconds, ending its tmux session. A native PID that no longer runs `contributor-relay` is never signaled. The relay's own shutdown drops its hub connection, which releases a task it held. Stopping a relay that is not running succeeds and reports `stopped`. No verb prints or takes a token.
 
 The Hives overlay of `hivectl tui --hives` stops a relay through this same control (in-process, the code `relay stop` runs), so the overlay's stop path needs no checkout and no `just` either. Starting a relay from the overlay still runs `just contribute-hive-instance <name>`; `relay start` — launching the contributor container from hivectl itself, with the runtime detection, image pin, mounts and staging the Justfile recipe carries — is the remaining verb of #24535.
 
@@ -2214,11 +2283,21 @@ The Hives overlay of `hivectl tui --hives` stops a relay through this same contr
 
 `relay pause` writes a `pause` request to the same file and returns once the relay reports its agent frozen (within 15 seconds). The relay stops the agent's processes (SIGSTOP on the pane's or headless child's process tree, not the pane's shell), stops its own progress lease and stall clocks, and takes no new work. It sends `task_paused`, so the hive keeps the lease, claim and issue hold up to its maximum hold (`contribute.pause_max_hold_s`, reported as the task's `hold_deadline`) and then releases the task as a hand-back; a reconnect re-states the pause. Time spent paused does not count against the relay's own task budgets (the absolute task deadline, and a headless run's ceiling and startup deadline). `relay resume` thaws the agent, sends `task_resumed` and the same task continues. A relay with no task is paused too and takes no new work. Pausing a paused relay succeeds with `changed: false`. A hive that does not advertise `task_pause_v1` (`contribute.pause_max_hold_s: 0`, or an older hub) would reclaim a frozen task as wedged and book a failure, so the relay refuses: the verb fails and the task keeps running, with reason `pause_unsupported`. A relay that cannot find its agent to freeze (the herdr pane host, or a CLI that already exited) fails the verb the same way, with reason `pause_agent_not_found`. A pause or hand-back that fails is withdrawn before the verb returns, so the relay takes work again and never acts on it later.
 
+`relay status -o json` lists `hives`: each hive the relay serves with `pause_max_hold_s`, the longest that hive holds a paused task for the relay (`0` means it refuses pauses or is not connected). The hive sets it with `contribute.pause_max_hold_s` (default 3600, up to 4 hours), so an operator who needs a hold of 65 minutes or more raises that setting on the hive; a relay reads the value it advertises and never assumes 60 minutes. A relay that does not report the field is left out of the list. Clients detect this with the `relay.status_holds` feature (#24846 H12).
+
+`relay status -o json` also lists `tasks`: every task the relay holds, keyed by `id`, each with `role` (`primary`, or `parallel_fix` for a parallel fix session), `hive`, `repo`, `number`, `started_at`, `state` (`running` or `paused`) and, while frozen, `paused_at` and `hold_deadline`. `task` stays the primary task, so existing readers are unaffected. A relay that does not report the table is shown with no `tasks`. Clients detect this with the `relay.status_tasks` feature (#24846 H13).
+
 `relay hand-back` writes a `hand_back` request: the relay sends `task_release` (reason `contributor_hand_back`, capability `task_release_v1`), stops its agent as a revoke does, and stays connected without taking new work until `relay resume`. The hive books no failure and can offer the issue to someone else at once. The verb returns once the hive acknowledges with `task_released`, or after 15 seconds without failing; the status's `hand_back.state` says where it stands. A hive that is not connected or does not take the frame fails the verb and the relay keeps the task (reason `hand_back_unsupported`). Handing back again before a resume succeeds with `changed: false`.
 
-With `-o json` (or `yaml`, `jsonl`), `stop`, `drain`, `pause`, `hand-back`, `resume` and `permit` print one [result object](#result-object-for-commands-that-change-state) whose `data` is the status below; `status` prints the status object itself.
+With `-o json` (or `yaml`, `jsonl`), `start`, `stop`, `drain`, `pause`, `hand-back`, `resume` and `permit` print one [result object](#result-object-for-commands-that-change-state) whose `data` is the status below; `status` prints the status object itself.
 
 `relay permit` (`relay.permit`) lets a relay started with `HIVE_MAX_NEW_TASKS` or `HIVE_FIX_ONLY` take one more new task without a restart. It writes `relay-permit.json` beside the control file (a file of its own, so it never replaces a drain, pause or hand-back), and returns once the relay reports the permit in the status's `batch.permit_id` (within 15 seconds). Each permit allows one task and permits do not outlive the run. A relay with no cap, or one older than this hivectl, has nothing to permit and the verb says so. A relay that is already waiting on a `ready` it sent while capped answers that first, so the new task can take a moment to arrive.
+
+`relay intake <name> --stop|--resume [--hive <host>]...` (`relay.intake`, #24846 H9) stops the running relay taking new tasks without a restart and without touching `profiles.yml`. While stopped it asks the hive for nothing and declines whatever the hive pushes anyway, fix-pr rework included, for every hive or only the named ones (`--hive` takes a host or hive URL the relay serves and may repeat); a task already running continues. `--resume` lifts it and a restart also takes work again. The request is `relay-intake.json` beside `relay-control.json`, a file of its own, so it never replaces a drain, pause or hand-back; `relay status` reports it as `intake` while a stop is in force. Unlike `relay drain` it can be limited to one hive and it refuses rework. Resuming one hive while the whole relay is stopped is refused.
+
+`relay task pause|resume|hand-back <name> <task-id>` (`relay.task_control`, #24846 H13) acts on one task by its id (the `task_id` of a row in `relay status -o json` `tasks`), leaving the relay's other tasks and its asking for work alone; the task is the relay's primary task or one of its parallel fix sessions. `pause` freezes that task's agent and sends `task_paused`, `resume` thaws it, and `hand-back` sends `task_release` so the hive can offer the task to another contributor. pause needs the hive to advertise `task_pause_v1` and hand-back `task_release_v1`; a hive without it is refused rather than left half-paused. The request is `relay-task-control.json` beside `relay-control.json` and the outcome is `task_control` in the status (`applied`, `sent`, `released`, `task_not_found`, `unsupported`, `agent_not_found`, `relay_pause_holds`). A pause set with `relay pause` is lifted with `relay resume`, not with `relay task resume`. A relay older than this hivectl ignores the request, and the verb says so after 15 seconds.
+
+`relay task park|unpark <name> <task-id>` (`relay.task_park`, #24846 H14) lets a headless relay run a second task while the first waits. `park` freezes the primary task's agent, sends `task_park` (the hive must advertise `task_park_v1`), and on `task_parked` moves the task's per-task state into a parked record, frees the relay's one task slot and asks for work again; the new task works in its own checkout directory (`.hive-slot-N` under the workspace) so the parked agent's files are untouched. `unpark` needs a free slot: it sends `task_unpark`, and on `task_unparked` the relay thaws the agent and the task is the current task again. The verb waits up to 15 seconds for the hive's answer (outcomes `parked`, `unparked`, `slot_busy`, `task_not_found`, `unsupported`). Parked tasks appear in `relay status -o json` `tasks` with `state: parked`. Limits: headless mode only (an interactive pane is one session); the parked task stays on the hive's pause clock (`contribute.pause_max_hold_s`) and is released as a hand-back when it runs out; parked agents live in the relay's memory, so a relay restart or a hive reconnect ends them and the hive reassigns the task; `hand-back` on a parked task releases it. A hive or relay without `task_park_v1` is refused, never half-parked.
 
 `relay status -o json` (and `yaml`) prints this object. Readers must ignore fields they do not know; fields are only ever added within a `schema` major version.
 
@@ -2237,15 +2316,16 @@ With `-o json` (or `yaml`, `jsonl`), `stop`, `drain`, `pause`, `hand-back`, `res
 | Field | Meaning |
 | --- | --- |
 | `state` | `working` (holds a task), `draining` (holds a task its saved scope no longer covers, or one it finishes after `relay drain`, and takes no new one), `paused` (after `relay pause`: its task's agent is frozen, or it holds no task, and it takes no new work), `held` (the quota guard or provider quota is holding new work), `idle`, `stopped` (no live relay), or `error` (a live relay whose status cannot be read). |
-| `reason` | Why, when the state has one: `no_work`, `quota_held`, `quota_unmeasurable` (held because no quota reading is available), `login_expired` (the AI tool's or GitHub's login expired; `login` says which), `cli_not_ready`, `drained` (idle after `relay drain`), `drain_requested` (draining after `relay drain`), `pause_requested` (paused after `relay pause`), `pause_pending`, `pause_agent_not_found` or `pause_unsupported` (working: not frozen yet, not freezable, or the hive does not take a paused task), `handed_back` (idle after `relay hand-back`), `hand_back_pending` or `hand_back_unsupported` (still holding the task), `all_subscriptions_disabled`, `no_repositories_selected`; for `error`, `pid_record_unreadable`, `status_unavailable` (not written yet, or written to a rootless-Docker staging copy), `status_unreadable` or `status_stale` (left by an earlier run). |
+| `reason` | Why, when the state has one: `no_work`, `quota_held`, `quota_unmeasurable` (held because no quota reading is available), `budget_hold` (the relay's monthly cap is reached, see `hives relay edit --monthly-cap`), `login_expired` (the AI tool's or GitHub's login expired; `login` says which), `cli_not_ready`, `drained` (idle after `relay drain`), `drain_requested` (draining after `relay drain`), `pause_requested` (paused after `relay pause`), `pause_pending`, `pause_agent_not_found` or `pause_unsupported` (working: not frozen yet, not freezable, or the hive does not take a paused task), `handed_back` (idle after `relay hand-back`), `hand_back_pending` or `hand_back_unsupported` (still holding the task), `all_subscriptions_disabled`, `no_repositories_selected`; for `error`, `pid_record_unreadable`, `status_unavailable` (not written yet, or written to a rootless-Docker staging copy), `status_unreadable` or `status_stale` (left by an earlier run); `supervisor_dead` for a relay whose `relay start` supervisor died. |
 | `isolation` | `runtime` is `docker`, `podman` or `native`; `mode` is the launcher's recorded mode (`krun`, `headless`, …) when it recorded one. |
 | `login` | Which sign-in to renew, `ai_tool` or `github`, while `reason` is `login_expired`. Advertised as `relay.login_hold`; `github` appears only where `relay.login_hold_github` is also advertised; `quota_unmeasurable` is advertised as `relay.quota_unmeasurable`. |
+| `supervisor` | For a relay started by `relay start`: the supervisor's `pid` and `state`, `running` or `dead`. A dead supervisor makes a live relay `error` and a stopped one `stopped`, both with reason `supervisor_dead`: the relay ran, or runs, without the supervisor's credential re-staging and cleanup. Omitted for any other launch. |
 | `quota` | The reading behind quota holds: `source` (`automatic`, `file` or `unprovisioned`), `left_percent` (the tightest remaining window) and `reserve_percent` (the reserve that triggers a hold). The percentages are `null` when there is no fresh reading. Omitted by relays that predate it; advertised as `relay.status_quota`. |
 | `task` | The current task, or `null`: `id`, `repo` (`owner/repo` on GitHub, else the relay's canonical repository ID), `number` and `started_at`, each omitted when the relay did not report it; `paused_at` and `hold_deadline` while it is paused (`hold_deadline` only when the hive said its maximum hold). |
 | `hand_back` | While a `relay hand-back` request stands: `task_id`, `state` (`sent`, `released` once the hive acknowledged, `no_task`, or `unsupported`) and `released_at`. Omitted otherwise. |
 | `batch` | The relay's task cap, omitted when it has none: `max_new_tasks` (`HIVE_MAX_NEW_TASKS`, 0 with only `HIVE_FIX_ONLY`), `effective_max_new_tasks` (with permits), `new_tasks` taken, `permits` granted and `fix_only` (true while it asks for no new work). |
 
-`relay pause` and `relay hand-back` need a relay at least as new as this hivectl; an older relay ignores the request, and `pause` then fails after 15 seconds while the request stands until `relay resume`. `relay start` is not available yet; start a relay with `just contribute-hive-instance <name>` until it lands.
+`relay pause` and `relay hand-back` need a relay at least as new as this hivectl; an older relay ignores the request, and `pause` then fails after 15 seconds while the request stands until `relay resume`.
 
 ### Contributor storage and adapter reference
 

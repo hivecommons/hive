@@ -2243,6 +2243,10 @@ type CreateIssueRequest struct {
 	// ConsolidateOpen turns on open-twin consolidation: a finding over the
 	// same files as an open hive-filed issue is folded into it (#9376).
 	ConsolidateOpen bool
+	// RequireOpenLookup refuses to create when the open-issue lookup fails.
+	// ExpectedOpenIssue pins an already previewed reuse to that open issue.
+	RequireOpenLookup bool
+	ExpectedOpenIssue int
 	// SkipSharedPathFold suppresses the file-set, same-component and
 	// canonical-subject folds (#16065) for a request that declares DAG
 	// placement (--parent or --blocked-by): sibling children routinely share
@@ -2331,6 +2335,17 @@ func (c *Client) CreateIssue(ctx context.Context, req CreateIssueRequest) (Creat
 // backlog, the convergence publisher through the forge seam, and the
 // dashboard's ACMM gap issues) also turn it on.
 func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (CreateIssueResult, error) {
+	return c.planOrCreateIssue(ctx, req, false)
+}
+
+// PreviewIssue runs the shared GitHub matching logic without creating an
+// issue, changing labels, appending comments, or reserving a write claim.
+// A zero Number with no error means the issue is eligible for creation.
+func (c *Client) PreviewIssue(ctx context.Context, req CreateIssueRequest) (CreateIssueResult, error) {
+	return c.planOrCreateIssue(ctx, req, true)
+}
+
+func (c *Client) planOrCreateIssue(ctx context.Context, req CreateIssueRequest, preview bool) (CreateIssueResult, error) {
 	repo, title, body, consolidateOpen := req.Repo, req.Title, req.Body, req.ConsolidateOpen
 	// A dedupe checklist cites every path its pairs touch, so a path fold
 	// would bury the whole repo checklist in whichever finding shares one:
@@ -2374,8 +2389,8 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 	if err := validateIssueTemplateFilled(title, body); err != nil {
 		return CreateIssueResult{}, fmt.Errorf("CreateIssue: %w", permanentIssueRequestErrorf("%v", err))
 	}
-	if leak, ok := c.scanCanaryText(title+"\n"+body, "hive-open-issue:"+repo); ok {
-		if c.canaryFailClosed {
+	if !preview {
+		if leak, ok := c.scanCanaryText(title+"\n"+body, "hive-open-issue:"+repo); ok && c.canaryFailClosed {
 			return CreateIssueResult{}, fmt.Errorf("ioscan canary leak detected: agent=%s source=%s", leak.Agent, leak.Source)
 		}
 	}
@@ -2445,12 +2460,18 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 		if isRetryableGitHubError(err) {
 			return CreateIssueResult{}, fmt.Errorf("CreateIssue: dedupe lookup failed with retryable error in %s/%s: %w", owner, repoName, err)
 		}
+		if preview || req.RequireOpenLookup || req.ExpectedOpenIssue != 0 {
+			return CreateIssueResult{}, fmt.Errorf("CreateIssue: dedupe lookup failed in %s/%s: %w", owner, repoName, err)
+		}
 		c.logger.Warn("CreateIssue: dedupe lookup failed with terminal error, creating without dedupe",
 			slog.String("repo", repoName), slog.String("reason_class", "terminal"), slog.String("error", err.Error()))
 	} else if existing := scan.subject; existing != nil {
+		if err := requireExpectedOpenIssue(req.ExpectedOpenIssue, existing.GetNumber()); err != nil {
+			return CreateIssueResult{}, err
+		}
 		// A human-filed twin was not created by this hive, so the finding's
 		// detail would otherwise vanish: leave it as a comment (#11576).
-		if consolidateOpen && len(c.hiveBotLogins()) > 0 && !isHiveBotLogin(c.hiveBotLogins(), existing.GetUser().GetLogin()) {
+		if !preview && consolidateOpen && len(c.hiveBotLogins()) > 0 && !isHiveBotLogin(c.hiveBotLogins(), existing.GetUser().GetLogin()) {
 			posted, err := c.commentOnHumanFiledTwin(ctx, owner, repoName, existing,
 				subjectMatchFindingComment(title, body))
 			if err != nil {
@@ -2476,6 +2497,9 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 	// already answered this finding, however it is reworded this time. A
 	// failed lookup files anyway — suppression only on positive evidence.
 	if twin, err := c.findRejectedTwin(ctx, owner, repoName, title, body, req.IgnoreClosedTwin); err != nil {
+		if preview || req.RequireOpenLookup {
+			return CreateIssueResult{}, fmt.Errorf("CreateIssue: rejected-twin lookup failed in %s/%s: %w", owner, repoName, err)
+		}
 		c.logger.Warn("CreateIssue: rejected-twin lookup failed, proceeding to create",
 			slog.String("repo", repoName), slog.String("error", err.Error()))
 	} else if twin != nil {
@@ -2501,6 +2525,12 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 		sameFileAs, fileSetTwin = fileSetTwin.GetNumber(), nil
 	}
 	if fileSetTwin != nil {
+		if err := requireExpectedOpenIssue(req.ExpectedOpenIssue, fileSetTwin.GetNumber()); err != nil {
+			return CreateIssueResult{}, err
+		}
+		if preview {
+			return CreateIssueResult{Number: fileSetTwin.GetNumber(), URL: fileSetTwin.GetHTMLURL(), AlreadyExisted: true}, nil
+		}
 		comment := consolidatedFindingComment(title, body, wantFiles)
 		recorded := true
 		if !isHiveBotLogin(c.hiveBotLogins(), fileSetTwin.GetUser().GetLogin()) {
@@ -2556,6 +2586,12 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 		componentTwin = nil
 	}
 	if componentTwin != nil {
+		if err := requireExpectedOpenIssue(req.ExpectedOpenIssue, componentTwin.GetNumber()); err != nil {
+			return CreateIssueResult{}, err
+		}
+		if preview {
+			return CreateIssueResult{Number: componentTwin.GetNumber(), URL: componentTwin.GetHTMLURL(), AlreadyExisted: true}, nil
+		}
 		if err := c.appendFoldedFinding(ctx, owner, repoName, componentTwin.GetNumber(),
 			foldedComponentFindingComment(title, body, componentPath, componentCount, componentClosed)); err != nil {
 			return CreateIssueResult{}, fmt.Errorf("CreateIssue: folding into open issue #%d in %s/%s: %w", componentTwin.GetNumber(), owner, repoName, err)
@@ -2566,6 +2602,13 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 			slog.String("path", componentPath), slog.Int("open_siblings", componentCount),
 			slog.Int("recently_closed_siblings", componentClosed))
 		return CreateIssueResult{Number: componentTwin.GetNumber(), URL: componentTwin.GetHTMLURL(), AlreadyExisted: true, Consolidated: true, FoldReason: "component:" + componentPath, FoldRecorded: true}, nil
+	}
+
+	if preview {
+		return CreateIssueResult{}, nil
+	}
+	if err := requireExpectedOpenIssue(req.ExpectedOpenIssue, 0); err != nil {
+		return CreateIssueResult{}, err
 	}
 
 	// Ensure labels exist. Retryable failures keep the whole request queued
@@ -2651,6 +2694,13 @@ func (c *Client) createIssue(ctx context.Context, req CreateIssueRequest) (Creat
 	c.logger.Info("CreateIssue: issue created as the App bot",
 		slog.String("repo", repoName), slog.Int("number", issue.GetNumber()))
 	return CreateIssueResult{Number: issue.GetNumber(), URL: issue.GetHTMLURL(), ID: issue.GetID(), SameFileAs: sameFileAs, SameFilePath: sameFilePath}, nil
+}
+
+func requireExpectedOpenIssue(expected, actual int) error {
+	if expected != 0 && expected != actual {
+		return fmt.Errorf("open issue match #%d changed; preview the gap again", expected)
+	}
+	return nil
 }
 
 // issueCreateUnknownTTL bounds how long an issue-create operation may sit
@@ -2970,9 +3020,12 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 		Direction:   "desc",
 		ListOptions: gh.ListOptions{PerPage: 100},
 	}
+	// Under a scan scope (#25075) the pages come from the context's shared
+	// listing, so a batch of lookups over one repository lists it once.
+	scope := issueScanScopeFrom(ctx)
 	for page := 1; page <= scanOpenIssuesMaxPages; page++ {
 		opts.ListOptions.Page = page
-		issues, resp, err := c.client.Issues.ListByRepo(ctx, owner, repo, opts)
+		issues, more, err := c.listOpenIssuePage(ctx, owner, repo, opts, scope)
 		if err != nil {
 			return openIssueMatches{}, err
 		}
@@ -3016,7 +3069,7 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 				}
 			}
 		}
-		if resp == nil || resp.NextPage == 0 {
+		if !more {
 			break
 		}
 	}

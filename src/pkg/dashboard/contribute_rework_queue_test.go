@@ -583,7 +583,7 @@ func TestContributeReworkTrackerBlockedAdoptionEndToEnd(t *testing.T) {
 	if row.Group != reworkGroupOperator {
 		t.Errorf("row group = %q, want %q", row.Group, reworkGroupOperator)
 	}
-	if want := []string{"Adopt now", "Reroute", "Hold"}; !slices.Equal(row.DecisionOptions, want) {
+	if want := []string{"Adopt now", "Release to queue", "Reroute", "Hold"}; !slices.Equal(row.DecisionOptions, want) {
 		t.Errorf("row decision_options = %v, want %v", row.DecisionOptions, want)
 	}
 }

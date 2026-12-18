@@ -120,12 +120,31 @@ type TaskRunRecord struct {
 	// to the separate rework log (fix_task_run_log.go), never to this one;
 	// empty on a primary issue run. FixPush says whether that rework run
 	// pushed a fix ("pushed", "not_pushed", empty when unknown) and FixPRs
-	// names the PRs it was sent to fix (owner/repo#N).
-	Kind    string   `json:"kind,omitempty"`
-	FixPush string   `json:"fix_push,omitempty"`
-	FixPRs  []string `json:"fix_prs,omitempty"`
-	Repo    string   `json:"repo,omitempty"`
-	Number  int      `json:"number,omitempty"`
+	// names the PRs it was sent to fix (owner/repo#N). FixPushChecked marks
+	// that the hub confirmed the push state against GitHub when the run ended
+	// (#25017); only checked records enter the rework factor, so the relay's
+	// self-report alone is never charged. False on records written before the
+	// field existed.
+	Kind           string   `json:"kind,omitempty"`
+	FixPush        string   `json:"fix_push,omitempty"`
+	FixPushChecked bool     `json:"fix_push_checked,omitempty"`
+	FixPRs         []string `json:"fix_prs,omitempty"`
+	// FixLentPush marks a rework run the hive lent a push key
+	// (hivecommons/hive#25022).
+	FixLentPush bool `json:"fix_lent_push,omitempty"`
+	// FixPRAuthors is the author login of each PR in FixPRs, parallel by
+	// index (hivecommons/hive#24967): since the fix queue became a shared
+	// pool (#24702), a relay reworks other people's PRs as well as its own,
+	// and the contributor run history says whose PR each rework run was for.
+	// An empty entry means that PR's author is unknown; the whole field is
+	// omitted on records written before it existed or where no PR had a
+	// known author, and those render as before. FixPRRerouteFrom is the
+	// reroute source per PR (contribute_reroute.go), set when an operator
+	// rerouted another author's PR to this contributor.
+	FixPRAuthors     []string `json:"pr_authors,omitempty"`
+	FixPRRerouteFrom []string `json:"pr_rerouted_from,omitempty"`
+	Repo             string   `json:"repo,omitempty"`
+	Number           int      `json:"number,omitempty"`
 	// RepeatOfferCount is the number of earlier logged runs for the same issue.
 	// Zero means this log has not seen the issue offered before.
 	RepeatOfferCount int    `json:"repeat_offer_count,omitempty"`

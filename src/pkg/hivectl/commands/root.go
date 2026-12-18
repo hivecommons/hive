@@ -98,7 +98,9 @@ func NewRootCommand(in io.Reader, out, errOut io.Writer) *cobra.Command {
 	root.AddCommand(newLogoutCommand(env))
 	root.AddCommand(newSkinsCommand(env))
 	root.AddCommand(newAILoginCommand(env))
+	root.AddCommand(newBackendsCommand(env))
 	root.AddCommand(newCapabilitiesCommand(env))
+	root.AddCommand(newOwnerActionCommand())
 	return root
 }
 

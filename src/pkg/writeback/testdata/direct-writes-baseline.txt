@@ -6,7 +6,7 @@ raw pkg/github/advisory_forgestate.go 1
 raw pkg/github/attribution.go 1
 raw pkg/github/automerge/automerge_adoption_orphan.go 3
 raw pkg/github/automerge/automerge_bot_takeover.go 2
-raw pkg/github/automerge/automerge_contributor_adopt.go 13
+raw pkg/github/automerge/automerge_contributor_adopt.go 14
 raw pkg/github/automerge/automerge_contributor_held_runs.go 1
 raw pkg/github/automerge/automerge_contributor_lane.go 3
 raw pkg/github/automerge/automerge_contributor_nudge.go 1
@@ -64,7 +64,7 @@ wrap cmd/hive/review_queue.go 1
 wrap cmd/hive/rfccoverage_wire.go 1
 wrap pkg/convergence/publish/channel.go 1
 wrap pkg/convergence/publish/publisher.go 1
-wrap pkg/dashboard/api_acmm_eval.go 2
+wrap pkg/dashboard/acmm_issue_filing.go 2
 wrap pkg/dashboard/api_repo_hold.go 2
 wrap pkg/dashboard/api_repo_item_accept_triage.go 2
 wrap pkg/dashboard/api_repo_item_decide_delegated.go 8

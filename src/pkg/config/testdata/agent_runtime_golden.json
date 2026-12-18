@@ -396,7 +396,8 @@
           "usd_per_coin": 0.5,
           "label": "BC"
         }
-      }
+      },
+      "pace_offload_policy": {}
     },
     "Logging": {
       "Dir": "/data/logs",
@@ -688,6 +689,8 @@
     "ContributeMinReasoningEffort": "",
     "ContributeMinRelayVersion": "",
     "ContributeRejectUnknownEffort": false,
+    "ContributeFixLentPush": "",
+    "ContributeFixLentPushMinTier": "",
     "contribute_umbrella": {},
     "ContributeSkipAssignedToOthers": false,
     "ContributeCooldownEnabled": null,

@@ -359,6 +359,15 @@ governor.budget.coins.<key>.budget # TODO #11854
 governor.budget.coins.<key>.label # TODO #11854
 governor.budget.coins.<key>.tokens_per_coin # TODO #11854
 governor.budget.coins.<key>.usd_per_coin # TODO #11854
+governor.budget.pace_offload # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.lower_ratio # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.max_roles # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.min_elapsed_pct # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.min_step_minutes # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.never_offload[] # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.role_cooldown_steps # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.stopped # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.upper_ratio # TODO #24945 (pace offload Settings/governor-card controls pending)
 governor.ci_failure_kick_cooldown_s # webhook CI-failure kick cooldown (#15291); yaml-only
 governor.ci_failure_webhook_kick # webhook CI-failure kick flag (#15291); yaml-only
 governor.ci_pressure.mode # CI pressure signal mode, off|observe|enforce (#22649); yaml-only
@@ -1054,6 +1063,7 @@ decisions.owner_action_nudge_interval # yaml-only nudge cadence for one-shot own
 decisions.gate_proposal.stale_after # yaml-only age gate for the stale gate-proposal sweep (#24267); default off
 decisions.filed_for_help.release_on_close # yaml-only switch for the filed-for-help close-release sweep (#24307); default off
 decisions.infra_retest.enabled # yaml-only switch for the one /retest on diagnosed infra-outage reds (#24307); default off
+decisions.fix_loop.redispatch # yaml-only opt-in kick of a stalled fix loop's agent (#24842); default off
 decisions.fix_loop.stall_after # yaml-only age gate for the fix-loop stall detector (#24842); default off
 evidence.complexity.refactor_beads # TODO #11854
 evidence.complexity.refactor_beads_weekly_cap # TODO #11854
@@ -1073,6 +1083,6 @@ ask.discord.escalation_channel_id # TODO #22099 (Ask on Discord; edited in hive.
 governor.flow_balance.enabled # TODO #22459 (deterministic auto-balancer; the suggestion and Apply live in the alert banner and Drain mode in the sidebar, so the yaml-only on/off switch has no Settings control yet)
 governor.flow_balance.interval_s # see governor.flow_balance.enabled
 hub.owner_actions[] # opt-in owner-action allowlist for self-service hives; yaml-only on the spoke hub config, no Settings control yet (#24408 follow-up)
+hub.owner_action_public_key # owner approval key enrolled locally in the spoke's YAML, not managed by the hub
 hub.tunnel # outbound spoke tunnel opt-in; yaml-only, see register-self-hosted-hive.md (#24407)
 hub.tunnel_dashboard # owner-dashboard proxy over the tunnel; yaml-only, see register-self-hosted-hive.md (#24407)
-review.trusted_approval_satisfies # TODO #24888 (Settings -> Review tab control; ships off by default, hive.yaml only for now)

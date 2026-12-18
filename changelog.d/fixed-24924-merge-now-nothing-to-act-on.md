@@ -1,1 +1,0 @@
-- The activity monitor's enabled "Merge now as maintainer" (or "Approve and let hive merge") button now opens the merge confirmation instead of answering "nothing to act on" when the server offers the merge but the row carries no other park signal. ([#24924](https://github.com/hivecommons/hive/issues/24924))

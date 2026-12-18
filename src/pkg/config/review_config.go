@@ -529,6 +529,10 @@ type ReviewConfig struct {
 	// Reviewers configures the reviewer agents themselves; see
 	// ReviewersConfig and review.reviewers.autoscale (hivecommons/hive#14685).
 	Reviewers ReviewersConfig `yaml:"reviewers,omitempty" json:"reviewers,omitzero"`
+	// ExternalVerdicts admits review verdicts submitted by a reviewer that
+	// runs outside the hive (a ClankeR on an operator's laptop). Disabled
+	// and empty by default; see review_external_verdicts.go.
+	ExternalVerdicts ExternalVerdictsConfig `yaml:"external_verdicts,omitempty" json:"external_verdicts,omitzero"`
 }
 
 // LinkedPerspectives is a review perspective set resolved from

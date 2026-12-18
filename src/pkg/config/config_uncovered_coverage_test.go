@@ -1102,6 +1102,114 @@ func TestResolveReviewer_KeyFallsBackToLiteLLMWhenTrajectoryUnset(t *testing.T) 
 	}
 }
 
+// A model gateway that serves the resolved endpoint owns that endpoint's
+// credential (the Model Gateways tab rotates it), so its key is presented
+// even when the legacy LiteLLM block resolves a key of its own — that key
+// belongs to the legacy endpoint, which here is a different route
+// (hivecommons/hive#25071).
+func TestResolveReviewer_KeyFromGatewayServingEndpoint(t *testing.T) {
+	t.Setenv("REVIEWER_SERVING_GW_KEY", "serving-gateway-key")
+	t.Setenv("REVIEWER_LEGACY_KEY_TEST", "legacy-key")
+	g := &GovernorConfig{
+		AgentRuntimeGovernorConfig: AgentRuntimeGovernorConfig{
+			Trajectory: TrajectoryConfig{
+				Endpoint: "https://reviewer.example.com",
+				Model:    "reviewer-model",
+			},
+			LiteLLM: LiteLLMConfig{
+				Endpoint:  "https://legacy.example.com",
+				APIKeyEnv: "REVIEWER_LEGACY_KEY_TEST",
+			},
+			Gateways: []GatewayConfig{{
+				Name: "corp", Kind: GatewayKindLiteLLM,
+				// Trailing slash and case must not defeat the endpoint match.
+				Endpoint:  "https://reviewer.example.com/",
+				APIKeyEnv: "REVIEWER_SERVING_GW_KEY",
+			}},
+		},
+	}
+	_, apiKey, _ := g.ResolveReviewer()
+	if apiKey != "serving-gateway-key" {
+		t.Errorf("got %q, want serving-gateway-key", apiKey)
+	}
+}
+
+// The gateway key fills the gap when nothing else resolves one, so an
+// operator who renews the endpoint's key in Settings → Model Gateways has a
+// remedy that actually reaches the reviewer and the ioscan classifier.
+func TestResolveReviewer_KeyFromGatewayWhenLegacyUnset(t *testing.T) {
+	t.Setenv("REVIEWER_GW_ONLY_KEY", "gateway-only-key")
+	g := &GovernorConfig{
+		AgentRuntimeGovernorConfig: AgentRuntimeGovernorConfig{
+			Trajectory: TrajectoryConfig{
+				Endpoint: "https://reviewer.example.com",
+				Model:    "reviewer-model",
+			},
+			Gateways: []GatewayConfig{{
+				Name: "corp", Kind: GatewayKindLiteLLM, Endpoint: "https://reviewer.example.com",
+				APIKeyEnv: "REVIEWER_GW_ONLY_KEY",
+			}},
+		},
+	}
+	_, apiKey, _ := g.ResolveReviewer()
+	if apiKey != "gateway-only-key" {
+		t.Errorf("got %q, want gateway-only-key", apiKey)
+	}
+}
+
+// The trajectory block's own api_key_file/api_key_env stays the reviewer's
+// dedicated credential: a serving gateway does not override it.
+func TestResolveReviewer_TrajectoryKeyWinsOverServingGateway(t *testing.T) {
+	t.Setenv("REVIEWER_GW_LOSES_KEY", "gateway-key")
+	t.Setenv("REVIEWER_OWN_ENV_KEY", "trajectory-key")
+	g := &GovernorConfig{
+		AgentRuntimeGovernorConfig: AgentRuntimeGovernorConfig{
+			Trajectory: TrajectoryConfig{
+				Endpoint:  "https://reviewer.example.com",
+				Model:     "reviewer-model",
+				APIKeyEnv: "REVIEWER_OWN_ENV_KEY",
+			},
+			Gateways: []GatewayConfig{{
+				Name: "corp", Kind: GatewayKindLiteLLM, Endpoint: "https://reviewer.example.com",
+				APIKeyEnv: "REVIEWER_GW_LOSES_KEY",
+			}},
+		},
+	}
+	_, apiKey, _ := g.ResolveReviewer()
+	if apiKey != "trajectory-key" {
+		t.Errorf("got %q, want trajectory-key", apiKey)
+	}
+}
+
+// A gateway that serves a different endpoint, or a watsonx gateway (whose
+// bearer is IAM-minted, not this raw key), lends no key: the legacy LiteLLM
+// fallback keeps deciding.
+func TestResolveReviewer_NonServingOrWatsonxGatewaySkipped(t *testing.T) {
+	t.Setenv("REVIEWER_OTHER_GW_KEY", "other-gateway-key")
+	t.Setenv("REVIEWER_WATSONX_GW_KEY", "watsonx-gateway-key")
+	t.Setenv("REVIEWER_LEGACY_KEY_TEST_2", "legacy-key-2")
+	g := &GovernorConfig{
+		AgentRuntimeGovernorConfig: AgentRuntimeGovernorConfig{
+			Trajectory: TrajectoryConfig{
+				Endpoint: "https://reviewer.example.com",
+				Model:    "reviewer-model",
+			},
+			LiteLLM: LiteLLMConfig{
+				Endpoint:  "https://legacy.example.com",
+				APIKeyEnv: "REVIEWER_LEGACY_KEY_TEST_2",
+			},
+			Gateways: []GatewayConfig{
+				{Name: "elsewhere", Kind: GatewayKindLiteLLM, Endpoint: "https://elsewhere.example.com", APIKeyEnv: "REVIEWER_OTHER_GW_KEY"},
+				{Name: "ibm", Kind: GatewayKindWatsonx, Endpoint: "https://reviewer.example.com", APIKeyEnv: "REVIEWER_WATSONX_GW_KEY"},
+			},
+		},
+	}
+	_, apiKey, _ := g.ResolveReviewer()
+	if apiKey != "legacy-key-2" {
+		t.Errorf("got %q, want legacy-key-2", apiKey)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // saveDashboardOverlay: failure branches when the overlay path is unwritable.
 // ---------------------------------------------------------------------------

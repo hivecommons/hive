@@ -507,6 +507,16 @@ func idleSince(relay *ContributorConnection) time.Time {
 
 var scannerAlice = map[string]governor.ContributorCoverage{"scanner": {Contributors: []string{"alice"}}}
 
+func oneScannerActionableIssue(s *Server) {
+	setStatusIssues(s, map[string]any{
+		"number": float64(101),
+		"title":  "Actionable issue",
+		"url":    "https://github.com/myorg/repo1/issues/101",
+		"author": "someone-else",
+		"lane":   "scanner",
+	})
+}
+
 // One empty answer is what a relay gets between two tasks when the queue is
 // momentarily dry. It must not drop the relay's cover.
 func TestRoleCoverage_OneNoMatchingWorkAnswerStillCovers(t *testing.T) {
@@ -552,7 +562,7 @@ func TestRoleCoverage_NoMatchingWorkForWindowDoesNotCover(t *testing.T) {
 	}
 
 	// Work arrives: the next ready is handed a task.
-	oneActionableIssue(s)
+	oneScannerActionableIssue(s)
 	if f := sendReady(t, sess, read); f["type"] != "task_assign" {
 		t.Fatalf("setup: expected task_assign once work exists, got %v", f)
 	}
@@ -579,7 +589,7 @@ func TestRoleCoverage_RepoUnmintableBehavesLikeNoMatchingWork(t *testing.T) {
 	sendReady(t, sess, read) // queue_empty: the queue is empty
 	since := idleSince(relay)
 
-	oneActionableIssue(s)
+	oneScannerActionableIssue(s)
 	hub.markRepoUnmintable("myorg/repo1", time.Now())
 	for i := 0; i < 2; i++ {
 		if f := sendReady(t, sess, read); f["type"] != "task_unavailable" || f["reason"] != taskUnavailableRepoUnmintable {

@@ -408,6 +408,8 @@ func (s *Server) registerContributeRoutes() {
 
 	s.mux.HandleFunc("GET /api/v1/", s.handleAPIv1)
 	s.mux.HandleFunc("POST /api/v1/", s.handleAPIv1)
+	s.mux.HandleFunc("GET /api/v1/contributor/me/waiting", s.handleContributorWaiting)
+	s.mux.HandleFunc("GET /api/v1/contributor/me/stats", s.handleContributorStats)
 	s.mux.HandleFunc("GET /api/docs", s.handleAPIDocs)
 
 	s.mux.HandleFunc("GET /leaderboard", s.handleLeaderboardPage)
@@ -466,6 +468,20 @@ func (s *Server) registerContributeRoutes() {
 	// Register the admission preview at the tail to preserve API reference citations.
 	s.mux.HandleFunc("GET /api/contribute/check", s.handleContributeCheck)
 	s.mux.HandleFunc("GET /api/contributors/{id}/model-exception", s.handleContributorModelExceptionGet)
+	// Local Clanker gate and gated review queue. Tail-registered for the same
+	// file:line reason as the routes above. Both resolve identity server-side
+	// and enforce the explicit Clanker role grant; being on the public
+	// /api/contribute prefix only skips the dashboard login page, not this gate.
+	s.mux.HandleFunc("GET /api/contribute/role-trust", s.handleContributeRoleTrust)
+	s.mux.HandleFunc("GET /api/contribute/review-queue", s.handleContributeReviewQueue)
+	// The generic role-work surface (hivecommons/hive#25060): one lane per
+	// role, one claim record shape, the same pre-existing Clanker gate. The
+	// reviewer queue above is the reviewer lane's existing consumer; these
+	// routes add the claim lifecycle and the other roles' lanes.
+	s.mux.HandleFunc("GET /api/contribute/role-work", s.handleClankerRoleWork)
+	s.mux.HandleFunc("POST /api/contribute/role-work/claim", s.handleClankerRoleWorkClaim)
+	s.mux.HandleFunc("POST /api/contribute/role-work/renew", s.handleClankerRoleWorkRenew)
+	s.mux.HandleFunc("POST /api/contribute/role-work/release", s.handleClankerRoleWorkRelease)
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin
@@ -697,6 +713,244 @@ func (s *Server) resolveContributeCaller(r *http.Request) string {
 		return ""
 	}
 	return validateGitHubToken(token, s.deps.Config.GitHub.OAuthAPIURL())
+}
+
+// resolveVerifiedContributorIdentity resolves the caller's GitHub login from a
+// source the auth middleware already validated: the X-Hive-User it sets after
+// checking the session against the live allowlist or verifying the hub's proxy
+// proof, or a GitHub token validated against the API.
+//
+// It deliberately does NOT read the session cookie itself. These routes are on
+// the public /api/contribute prefix, where the middleware (server.go, the
+// public-path branch of authenticate) is what applies liveSessionRole and
+// clears X-Hive-User for a user removed from a direct-route spoke's
+// authorized_users. Re-reading the cookie here would let a revoked user coast
+// on a stale session for the rest of its 30-day TTL and still receive
+// allowed:true and the queue. The middleware also deletes any inbound
+// X-Hive-User before re-setting it only behind a verified proxy proof, so the
+// header is trustworthy by the time a handler sees it.
+func (s *Server) resolveVerifiedContributorIdentity(r *http.Request) string {
+	if user := strings.TrimSpace(r.Header.Get("X-Hive-User")); user != "" {
+		return user
+	}
+	token := registrationTokenFromAuthorization(r)
+	if token == "" {
+		return ""
+	}
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return ""
+	}
+	return validateGitHubToken(token, s.deps.Config.GitHub.OAuthAPIURL())
+}
+
+// findContributorByVerifiedLogin resolves a contributor profile ONLY by the
+// GitHub login the caller proved they own. findContributor also matches
+// ContributorID, which is a public opaque id on contribute payloads; an account
+// whose login happens to equal another contributor's id would otherwise inherit
+// that profile's trust tier and Clanker grant. The same guard is applied by
+// handleContributeContributor (contribute_person.go), and the hazard is noted
+// in github_link.go next to contributorIDLikeRE.
+func findContributorByVerifiedLogin(login string) *ContributorProfile {
+	login = strings.TrimSpace(login)
+	if login == "" {
+		return nil
+	}
+	profile := findContributor(login)
+	if profile == nil {
+		return nil
+	}
+	if !strings.EqualFold(profile.GitHubUsername, login) {
+		return nil
+	}
+	return profile
+}
+
+// auditActionClankerRoleRefused records an HTTP local-Clanker gate refusal so a
+// denial can be explained later, the same way the relay path logs and audits a
+// rejected role claim.
+const auditActionClankerRoleRefused = "clanker-role-refused"
+
+// clankerRefusalGate bounds the log and audit volume these public routes see
+// from probing: one row per user, role and reason per minute for an identified
+// caller, and one row per minute for ALL anonymous callers together. Anonymous
+// callers are audited under "anonymous" rather than skipped, because a refusal
+// with no identity is still a refusal an operator may need to explain; their
+// key carries nothing the caller controls, so varying the query cannot mint
+// fresh keys (or reset the gate's bounded key map) to flood the audit log.
+var clankerRefusalGate = &warnGate{interval: time.Minute}
+
+// clankerInvalidRole is logged and audited in place of a caller-supplied role
+// that is not a configured agent name. The role-trust query is public, so the
+// raw value is unbounded caller input: logging it verbatim would let a caller
+// push the rotated audit history out with huge values or forge extra
+// key=value pairs into the comma-separated audit detail.
+const clankerInvalidRole = "invalid"
+
+var clankerRoleNameRE = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+
+// sanitizeClankerRole returns role when it is a short, plain agent name that is
+// configured in cfg.Agents, and clankerInvalidRole otherwise (including when
+// the hive config is unavailable).
+func (s *Server) sanitizeClankerRole(role string) string {
+	if !clankerRoleNameRE.MatchString(role) {
+		return clankerInvalidRole
+	}
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return clankerInvalidRole
+	}
+	if _, ok := s.deps.Config.Agents[role]; !ok {
+		return clankerInvalidRole
+	}
+	return role
+}
+
+// clankerConfigUnavailableReason is the one refusal that reports a hive fault
+// rather than the gate deciding, so it is the one refusal logged at Warn.
+const clankerConfigUnavailableReason = "hive configuration unavailable: trust state unknown"
+
+func (s *Server) recordClankerGateRefusal(username, role, reason string) {
+	if s == nil {
+		return
+	}
+	// Backstop for every caller: whatever reaches the log is a plain name.
+	if !clankerRoleNameRE.MatchString(role) {
+		role = clankerInvalidRole
+	}
+	auditUser := username
+	gateKey := auditUser + "|" + role + "|" + reason
+	if auditUser == "" {
+		auditUser = "anonymous"
+		gateKey = auditUser
+	}
+	if _, ok := clankerRefusalGate.allow(gateKey, time.Now()); !ok {
+		return
+	}
+	if s.logger != nil {
+		// Info, not Warn (hivecommons/hive#25104): a refusal is the gate
+		// working as designed (an anonymous probe, no profile, no grant),
+		// and the audit row below is its durable record. At Warn the slog
+		// feed filed anonymous probes of these public routes fleet-wide as
+		// unclassified_error_repeated (7 in 10m on one hive). Only a missing
+		// hive config, which is a hub fault, stays at Warn.
+		level := slog.LevelInfo
+		if reason == clankerConfigUnavailableReason {
+			level = slog.LevelWarn
+		}
+		s.logger.Log(context.Background(), level, "[contribute] local Clanker role trust refused",
+			"username", auditUser, "role", role, "reason", reason)
+	}
+	if s.audit != nil {
+		s.AuditLog(auditUser, auditActionClankerRoleRefused,
+			auditDetail("role", role, "reason", reason), "")
+	}
+}
+
+// localClankerGate resolves the caller's permission to run a hive agent role in
+// a local Clanker from the persisted contributor profile and the live hive
+// config on every call. It delegates to the same role admission the contributor
+// relay uses, with the stricter Clanker flag set: the role must be permitted in
+// hub.clanker_agent_roles and the identity must hold an explicit grant in
+// hub.clanker_agent_grants. An unknown profile or config fails closed. Reading
+// the profile from disk on each call is what makes a grant removed in the
+// dashboard take effect on the next resolution without a hive restart. The
+// resolved profile is returned so a caller can answer without reading it again.
+func (s *Server) localClankerGate(username, role string) (bool, string, *ContributorProfile) {
+	if strings.TrimSpace(username) == "" {
+		reason := "caller identity unknown: refusing"
+		s.recordClankerGateRefusal("", role, reason)
+		return false, reason, nil
+	}
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		reason := clankerConfigUnavailableReason
+		s.recordClankerGateRefusal(username, role, reason)
+		return false, reason, nil
+	}
+	profile := findContributorByVerifiedLogin(username)
+	if profile == nil {
+		reason := fmt.Sprintf("no contributor profile for %q: trust state unknown", username)
+		s.recordClankerGateRefusal(username, role, reason)
+		return false, reason, nil
+	}
+	// A hub value is only a carrier for the server's config here; the
+	// constructor is deliberately not used, so no background goroutines or
+	// contributor ledgers are created per request.
+	h := &ContributeWSHub{server: s, logger: s.logger}
+	allowed, reason := h.roleClaimAllowedForRunner(&ContributorConnection{profile: profile}, role, true)
+	if !allowed {
+		s.recordClankerGateRefusal(username, role, reason)
+	}
+	return allowed, reason, profile
+}
+
+// handleContributeRoleTrust serves GET /api/contribute/role-trust?role=<role>: a
+// preflight a local Clanker runner makes BEFORE starting any worker. It answers
+// the stricter Clanker question (hub.clanker_agent_roles plus an explicit
+// hub.clanker_agent_grants entry, at or above the role's trust tier) from the
+// live contributor store. It is a status read, so it returns 200 with
+// allowed=false plus a reason rather than a 403 that a hosted ingress
+// custom-error page could swallow; the runner must treat anything but
+// allowed=true as a refusal.
+func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Request) {
+	rawRole := normalizeAgentRole(r.URL.Query().Get("role"))
+	// Only a configured agent name is ever echoed, logged, audited or passed
+	// to the gate (whose refusal reasons quote the role). An empty role is
+	// left empty so the gate can give its own "must name a role" reason.
+	role := rawRole
+	if role != "" {
+		role = s.sanitizeClankerRole(rawRole)
+	}
+	resp := map[string]any{
+		"role":    role,
+		"allowed": false,
+	}
+	username := s.resolveVerifiedContributorIdentity(r)
+	if username == "" {
+		reason := "caller identity unknown: sign in or present a GitHub token; refusing"
+		s.recordClankerGateRefusal("", role, reason)
+		resp["reason"] = reason
+		jsonResponse(w, resp)
+		return
+	}
+	resp["github_username"] = username
+	if role != rawRole {
+		// Not a configured agent name. Refuse without consulting the gate,
+		// so junk can never be evaluated as an agent literally named
+		// "invalid".
+		reason := "unknown agent role: refusing"
+		s.recordClankerGateRefusal(username, role, reason)
+		resp["reason"] = reason
+		jsonResponse(w, resp)
+		return
+	}
+	allowed, reason, profile := s.localClankerGate(username, role)
+	if profile != nil {
+		resp["trust_tier"] = profile.TrustTier
+	}
+	resp["allowed"] = allowed
+	if !allowed {
+		resp["reason"] = reason
+	}
+	jsonResponse(w, resp)
+}
+
+// handleContributeReviewQueue serves GET /api/contribute/review-queue: the same
+// ranked review queue as GET /api/review/queue, but reachable by a local
+// Clanker runner that authenticates with a GitHub token instead of a dashboard
+// session. The hive refuses the queue to any identity without an explicit
+// Clanker grant for the reviewer role, so an untrusted runner cannot obtain
+// work even though the /api/contribute prefix is public at the middleware.
+func (s *Server) handleContributeReviewQueue(w http.ResponseWriter, r *http.Request) {
+	username := s.resolveVerifiedContributorIdentity(r)
+	if username == "" {
+		s.recordClankerGateRefusal("", "reviewer", "GitHub identity required to read the reviewer queue")
+		jsonError(w, "GitHub identity required to read the reviewer queue", http.StatusUnauthorized)
+		return
+	}
+	if allowed, reason, _ := s.localClankerGate(username, "reviewer"); !allowed {
+		jsonError(w, "reviewer role not permitted: "+reason, http.StatusForbidden)
+		return
+	}
+	s.handleReviewQueue(w, r)
 }
 
 // handleContributeInvite mints a trusted, attributed invite link (issue #2598).

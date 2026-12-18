@@ -75,14 +75,13 @@ func (m *Manager) installCavemanForAgent(agent *AgentProcess, backend string) {
 }
 
 // runCavemanInstaller runs one caveman installer argv for the agent in dir,
-// with the agent's HOME, a per-agent npm cache and any extra env, and logs a
-// failure.
-func (m *Manager) runCavemanInstaller(agent *AgentProcess, home, userSpec, dir string, argv []string, env ...string) {
+// with the agent's HOME and a per-agent npm cache, and logs a failure.
+func (m *Manager) runCavemanInstaller(agent *AgentProcess, home, userSpec, dir string, argv []string) {
 	agentDir := filepath.Join("/data/agents", agent.Name)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
 	npmCache := cavemanNpmCachePath(agentDir, agent.UID)
-	env = append([]string{"HOME=" + home, "npm_config_cache=" + npmCache}, env...)
+	env := []string{"HOME=" + home, "npm_config_cache=" + npmCache}
 	// Under su-exec the installer is an agent-UID process: give it the minimal
 	// helper environment, not the manager's (which holds hub-only secrets).
 	// Without su-exec (UID 0, shared-home setups) it runs as hive itself and
@@ -138,7 +137,7 @@ func cavemanInstallArgv(backend, mode, userSpec string) []string {
 // local scope for the directory it runs in. TMPDIR is created first: it points
 // inside the agent's ~/.claude, the same workaround the caveman installer uses
 // for the CLI's cross-filesystem rename (EXDEV) out of the plugin cache.
-const cavemanLocalInstallScript = `mkdir -p "$TMPDIR" && ` +
+const cavemanLocalInstallScript = `export TMPDIR="$1" && mkdir -p "$TMPDIR" && ` +
 	`claude plugin marketplace add --scope local ` + cavemanMarketplaceRepo + ` && ` +
 	`claude plugin install caveman@caveman --scope local`
 
@@ -162,8 +161,11 @@ const cavemanMarketplaceRepo = "JuliusBrussee/caveman"
 // which the agent owns, and registers the plugin for the workdir the agent's
 // CLI runs in, which the probe accepts. Being a fresh install, it needs no
 // --force.
-func cavemanRepairArgv(userSpec string) []string {
-	return withAgentUser([]string{"sh", "-c", cavemanLocalInstallScript}, userSpec)
+func cavemanRepairArgv(userSpec, home string) []string {
+	// The glibc loader strips TMPDIR when starting setuid su-exec. Pass
+	// the path as an argument and export it after the UID switch.
+	return withAgentUser([]string{"sh", "-c", cavemanLocalInstallScript, "hive-caveman-repair",
+		filepath.Join(home, ".claude", "tmp")}, userSpec)
 }
 
 // withAgentUser prefixes argv with su-exec when userSpec names an agent user.
@@ -225,8 +227,7 @@ func (m *Manager) repairCavemanForAgent(agent *AgentProcess) {
 		return
 	}
 	m.logger.Info("reinstalling caveman plugin", "agent", agent.Name, "mode", agent.Config.CavemanMode, "scope", "local", "workdir", workdir)
-	m.runCavemanInstaller(agent, home, userSpec, workdir, cavemanRepairArgv(userSpec),
-		"TMPDIR="+filepath.Join(home, ".claude", "tmp"))
+	m.runCavemanInstaller(agent, home, userSpec, workdir, cavemanRepairArgv(userSpec, home))
 	m.logCavemanRegistry(agent, "after-repair")
 }
 

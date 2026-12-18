@@ -560,6 +560,18 @@ func TestStageTrackerActivityReviewPerspectiveCounts(t *testing.T) {
 	if got := count(bundle, full, waiting); got.State != "unassigned" || got.PerspectivesDone != 0 || got.PerspectivesTotal != len(expected) {
 		t.Fatalf("queued swarm counts = %d/%d (%s), want 0/%d unassigned", got.PerspectivesDone, got.PerspectivesTotal, got.State, len(expected))
 	}
+	// A queued head with PART of its set recorded is not 0/5: the row says
+	// what was recorded and the rest is what is queued (the counter lied when
+	// it forced every queued head to zero).
+	partial := &review.Aggregate{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA, Verdict: "incomplete",
+		Perspectives: map[review.Perspective]review.Verdict{
+			review.PerspectiveCorrectness: "approve",
+			review.PerspectiveSecurity:    "approve",
+			review.PerspectiveStyle:       "approve",
+		}}
+	if got := count(nil, partial, waiting); got.State != "unassigned" || got.PerspectivesDone != 3 || got.PerspectivesTotal != len(expected) {
+		t.Fatalf("queued partial counts = %d/%d (%s), want 3/%d queued", got.PerspectivesDone, got.PerspectivesTotal, got.State, len(expected))
+	}
 	// Evidence for another head counts nothing for this one.
 	agg.HeadSHA, bundle.HeadSHA = "old-head", "old-head"
 	dispatch.Pending = nil

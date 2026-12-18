@@ -198,6 +198,10 @@ type ContributorConnection struct {
 	pausedTaskID        string
 	pausedAt            time.Time
 	pauseClaimRenewedAt time.Time
+	// parked are the tasks the relay parked (task_park, capability
+	// task_park_v1, hivecommons/hive#24846 H14): frozen on the relay and held
+	// on the pause clock while currentTask is free for new work.
+	parked map[string]*parkedSlot
 
 	prewalk      prewalkInfo // omp prewalk's planner and executor (#21253); display only
 	role         string      // empty = task-driven mode, "scanner"/"reviewer"/etc. = role mode
@@ -211,8 +215,14 @@ type ContributorConnection struct {
 	// field is derived from it, and a relay that did not clear the grant gate
 	// never sets it (see ClankerAgentRoles).
 	clankerAgent bool
-	connectedAt  time.Time
-	currentTask  *WSTaskAssign
+	// clankerAgentAdmitted records the same admission permanently. clankerAgent
+	// is cleared by RevalidateClankerAgents when a grant is revoked, so a
+	// reader that must re-check the live grant (RoleCoverage) needs a marker
+	// that survives the demotion and distinguishes this connection from an
+	// ordinary relay, for which the Clanker admission does not apply.
+	clankerAgentAdmitted bool
+	connectedAt          time.Time
+	currentTask          *WSTaskAssign
 	// fixTasks are the fix-pr tasks in flight on this connection, keyed by
 	// task id (hivecommons/hive#12436). They never replace currentTask: a
 	// spawned fix runs beside the primary task and a preempting one parks it.
@@ -1075,6 +1085,12 @@ type WSMessage struct {
 	// backends are still relying on it. Absent from relays predating #5376 and
 	// from the headless path, which takes the CLI's exit code instead.
 	CompletionSignal string `json:"completion_signal,omitempty"`
+	// LentPushResult and LentPushDetail report what a fix-pr task's push
+	// with a key the hub lent did (hivecommons/hive#25022), on task_complete
+	// and task_failed: "pushed", "refused", or empty when no push was
+	// tried. The detail is at most 300 characters.
+	LentPushResult string `json:"lent_push_result,omitempty"`
+	LentPushDetail string `json:"lent_push_detail,omitempty"`
 	// TurnEnvelopeID identifies the durable pkg/turn envelope written for this
 	// assignment when the re-entrant-turn rollout gate is enabled.
 	TurnEnvelopeID string `json:"turn_envelope_id,omitempty"`
@@ -1758,6 +1774,38 @@ type ContributeWSHub struct {
 	// fixPRStateHook replaces fixPRStateOf's GitHub read of a queued PR's
 	// state (open, merged, closed); a test hook.
 	fixPRStateHook func(ctx context.Context, repo string, number int) (fixPRState, string, error)
+	// fixPushAccessHook replaces fixPushAccessFor's GitHub reads (PR facts
+	// and repository permission) with a direct answer; a test hook.
+	fixPushAccessHook func(login, repo string, number int) fixAccess
+	// fixPushFacts caches the PR facts fixPushAccessFor reads (author, head
+	// repository, maintainer_can_modify) by repo#number, and fixPushLevels
+	// the write-permission answer by repository and login
+	// (hivecommons/hive#25016), each for fixPushAccessCacheTTL. Errors are
+	// never cached. Each map has its own mutex; fixNoPusher reads them
+	// without touching GitHub.
+	fixPushFactsMu  sync.Mutex
+	fixPushFacts    map[string]fixPushFactsEntry
+	fixPushLevelsMu sync.Mutex
+	fixPushLevels   map[string]fixPushLevelEntry
+	// fixPushKeys holds the push keys the hub lent to fix-pr tasks, by
+	// task id (hivecommons/hive#25022). An entry lives exactly as long as
+	// its dispatch is in flight; endFixPushKey revokes its keys. It is on
+	// the hub, not the connection, because a fix task can outlive its
+	// socket.
+	fixPushKeysMu sync.Mutex
+	fixPushKeys   map[string]*fixPushKey
+	// fixPushMintHook and fixPushRevokeHook answer instead of GitHub when a
+	// lent push key is minted or revoked; test hooks.
+	fixPushMintHook   func(tier, repo string) (string, error)
+	fixPushRevokeHook func(token string) error
+	// fixPushRevokes tracks background key revokes, so tests can wait.
+	fixPushRevokes sync.WaitGroup
+	// fixPushCheckHook replaces fixPushFromGitHub's GitHub read of whether a
+	// rework run pushed (fix_push_check.go, #25017); a test hook.
+	fixPushCheckHook func(login string, prs []WSFixPR, dispatchedAt time.Time) (string, bool)
+	// fixPushChecks counts rework records still waiting on their GitHub push
+	// check (recordFixTaskRunAfterPushCheck).
+	fixPushChecks sync.WaitGroup
 	// fixPRReadHook replaces fixReasonStale's GitHub read of a queued PR;
 	// a test hook.
 	fixPRReadHook func(ctx context.Context, repo string, number int) (*gh.PullRequest, error)
@@ -3665,6 +3713,10 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 			s.handleTaskResumed(msg)
 		case "task_release":
 			s.handleTaskRelease(msg)
+		case "task_park":
+			s.handleTaskPark(msg)
+		case "task_unpark":
+			s.handleTaskUnpark(msg)
 		case "busy_elsewhere":
 			s.handleBusyElsewhere(msg)
 		case "knowledge_state":
@@ -4237,6 +4289,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		clientRole:            clientRole,
 		assignedRole:          assignedRole,
 		clankerAgent:          clankerAgent,
+		clankerAgentAdmitted:  clankerAgent,
 		connectedAt:           time.Now(),
 		lastPong:              time.Now(),
 		capabilities:          caps,
@@ -5268,6 +5321,9 @@ func (s *wsSession) handleTaskAccepted(msg WSMessage) {
 	if s.contributor != nil {
 		s.auditTaskAccepted(msg.TaskID)
 		h.acceptTaskCredential(s.contributor, msg.TaskID)
+		// hivecommons/hive#25022: a fix-pr task the hive lends a push key
+		// gets that key now, never in its task_assign.
+		h.deliverFixPushKey(s.contributor, msg.TaskID)
 	}
 
 }
@@ -6379,6 +6435,10 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			// agent left none (contribute_needs_decision_park.go).
 			if verdict == completionVerdictNeedsDecision && completedTask != nil && !wrongBaseParked {
 				taskCopy := *completedTask
+				if taskCopy.Kind == "issue" && taskCopy.ExternalID == "" {
+					h.server.openContributorWait(contribWaitKindQuestion, s.contributor.profile.GitHubUsername,
+						taskCopy.Repo, taskCopy.Number, taskCopy.URL, time.Now())
+				}
 				go h.postNeedsDecisionPark(&taskCopy, msg.TaskID, s.contributor.profile.GitHubUsername, verdictReason, taskAssignedAt)
 			}
 			if completedTask != nil {
@@ -7045,6 +7105,7 @@ func (h *ContributeWSHub) heartbeatLoopWithTicks(c *ContributorConnection, ticks
 			return
 		}
 		h.maybeRefreshToken(c)
+		h.maybeRefreshFixPushKeys(c)
 
 		if err := c.send(WSMessage{Type: "ping", Seq: h.nextSeq()}); err != nil {
 			h.logger.Info("[contribute-ws] heartbeat ping failed, closing",
@@ -7353,6 +7414,7 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// "connected but wedged" case the issue describes; this releases its task
 	// through the SAME cooldown+generation-bump path a manual requeue uses.
 	h.sweepPausedTasks(now)
+	h.sweepParkedTasks(now)
 	h.reclaimExpiredLeases(now)
 
 	// hivecommons/hive#24607: release fix dispatch leases that expired while
@@ -7397,6 +7459,9 @@ func (h *ContributeWSHub) Close() {
 	if h.standbyReconcileDone != nil {
 		<-h.standbyReconcileDone
 	}
+	// Let rework records still waiting on their GitHub push check (#25017)
+	// land before the hub, and its data directory, go away.
+	h.fixPushChecks.Wait()
 	h.flushRelayRejected()
 	if h.server != nil {
 		if stopper, ok := h.server.StageExecutor().(interface{ Stop() }); ok {

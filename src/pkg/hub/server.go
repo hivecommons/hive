@@ -265,14 +265,24 @@ type RegistryEntry struct {
 	// RouteExists is the spoke's in-cluster confirmation that an Ingress or
 	// OpenShift Route exists for DashboardURL's host. Nil means an old spoke
 	// did not report it; unknown means it could not verify (for example RBAC).
-	RouteExists      *RouteExistenceCheck `json:"routeExists,omitempty"`
-	SnapshotURL      string               `json:"snapshotUrl,omitempty"`
-	ACMMLevel        int                  `json:"acmmLevel"`
-	AgentCount       int                  `json:"agentCount"`
-	GovernorMode     string               `json:"governorMode"`
-	TotalTokens24h   int64                `json:"totalTokens24h"`
-	ActionableIssues int                  `json:"actionableIssues"`
-	ActionablePRs    int                  `json:"actionablePRs"`
+	RouteExists *RouteExistenceCheck `json:"routeExists,omitempty"`
+	// HubTunnel is the spoke's outbound-tunnel state (hub.tunnel,
+	// hivecommons/hive#24407): a self-hosted hive behind a tailnet or NAT
+	// keeps one outbound, authenticated connection open to the hub, and the
+	// hub forwards contributor relays and owner dashboard requests to it
+	// over /h/<hive-id>/. Nil means the spoke runs no tunnel or is too old
+	// to report it (nothing to show); a non-nil report with Up false means
+	// the tunnel is configured but currently down, so relays and the
+	// tunnelled dashboard answer as offline even though the heartbeat still
+	// arrives. Rebuilt verbatim from each beat.
+	HubTunnel        *spoke.HubTunnelReport `json:"hubTunnel,omitempty"`
+	SnapshotURL      string                 `json:"snapshotUrl,omitempty"`
+	ACMMLevel        int                    `json:"acmmLevel"`
+	AgentCount       int                    `json:"agentCount"`
+	GovernorMode     string                 `json:"governorMode"`
+	TotalTokens24h   int64                  `json:"totalTokens24h"`
+	ActionableIssues int                    `json:"actionableIssues"`
+	ActionablePRs    int                    `json:"actionablePRs"`
 	// OpenIssues/OpenPRs are all open issues and PRs across the hive's repos,
 	// from the heartbeat's governor summary. Zero when an older spoke did not
 	// report them.
@@ -386,7 +396,8 @@ type RegistryEntry struct {
 	// SpokeAutoUpgrade is the spoke's own latest heartbeat payload.AutoUpgrade
 	// (its ConfigMap auto_upgrade), shown on a self-hosted hive's My Hives
 	// entry (#24914). In-memory only: the next heartbeat restores it.
-	SpokeAutoUpgrade bool `json:"-"`
+	SpokeAutoUpgrade   bool                            `json:"-"`
+	SelfServiceUpgrade *spoke.SelfServiceUpgradeReport `json:"-"`
 	// UpgradeFailed records that the spoke reported an upgrade it could not
 	// complete, with the cause. Distinct from Upgrading: "failed" is a terminal
 	// state a human must see, not an in-flight one.
@@ -2141,21 +2152,8 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	// record, and only when the value is a well-formed digest that changed.
 	s.adoptSpokeDashboardTokenHash(&payload)
 	// Process owner action acknowledgment from self-service hives.
-	if payload.OwnerActionAck != "" && IsSelfServiceHiveID(payload.HiveID) && s.selfService != nil {
-		if _, err := s.selfService.update(payload.HiveID, "", func(n *SelfServiceHive) error {
-			if n.PendingOwnerActions != nil {
-				if action, ok := n.PendingOwnerActions[payload.OwnerActionAck]; ok {
-					// Mark as fully acknowledged (delivered and confirmed by spoke)
-					// We could add a ConfirmedAt field, but for now just log it.
-					s.logger.Info("owner action confirmed by spoke", "hive_id", payload.HiveID, "action_id", payload.OwnerActionAck, "kind", action.Kind)
-					// Optionally remove the action from pending since it's confirmed
-					// For now, keep it with Acknowledged=true (set at delivery time)
-				}
-			}
-			return nil
-		}); err != nil {
-			s.logger.Warn("owner action: failed to process acknowledgment", "hive_id", payload.HiveID, "action_id", payload.OwnerActionAck, "error", err)
-		}
+	if payload.OwnerActionAck != "" && IsSelfServiceHiveID(payload.HiveID) {
+		s.recordOwnerActionResult(payload.HiveID, payload.OwnerActionAck, payload.OwnerActionResult)
 	}
 	// Normalize the reported SHA to the canonical short length up front so every
 	// downstream comparison is same-length against the hub's 7-char stored SHAs.
@@ -2425,9 +2423,12 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		BudgetIgnored:        payload.BudgetIgnored,
 		HoldTotal:            clampFleetCount(payload.HoldTotal),
 		DataVolume:           payload.DataVolume,
-		AwaitingReview:       clampFleetCount(payload.AwaitingReview),
-		SLAViolations:        clampFleetCount(payload.SLAViolations),
-		TasksCompleted7d:     clampFleetCount(payload.TasksCompleted7d),
+		// Booleans only, nothing to sanitize; nil (no tunnel / old spoke)
+		// passes through as nil so the row shows nothing (#24407).
+		HubTunnel:        payload.HubTunnel,
+		AwaitingReview:   clampFleetCount(payload.AwaitingReview),
+		SLAViolations:    clampFleetCount(payload.SLAViolations),
+		TasksCompleted7d: clampFleetCount(payload.TasksCompleted7d),
 		// Remediation-hint detectors (#5577): sanitized + clamped, never the
 		// raw payload. nil stays nil ("not measured") and is carried forward
 		// below; a measured empty value stays empty and overwrites.
@@ -2563,6 +2564,9 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 
 	entry.SpokeReportedUpgrading = payload.Upgrading
 	entry.SpokeAutoUpgrade = payload.AutoUpgrade
+	if IsSelfServiceHiveID(payload.HiveID) {
+		entry.SelfServiceUpgrade = sanitizeSelfServiceUpgrade(payload.SelfServiceUpgrade)
+	}
 	if payload.Upgrading {
 		entry.Upgrading = true
 	}
@@ -2649,6 +2653,9 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			// reports its synthetic "available-<id>" org), and the old
 			// tenant's repos must never survive it.
 			if payload.Upgrading || payload.StatsStale || payload.UpgradeFailed || payload.UpgradePendingRestart {
+				if entry.SelfServiceUpgrade == nil {
+					entry.SelfServiceUpgrade = h.SelfServiceUpgrade
+				}
 				if entry.DashboardURL == "" && h.DashboardURL != "" {
 					entry.DashboardURL = h.DashboardURL
 				}

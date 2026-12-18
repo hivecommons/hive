@@ -148,6 +148,7 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	"OpenFDs":                mirrorFieldMirrored,
 	"FDSoftLimit":            mirrorFieldMirrored,
 	"DataVolume":             mirrorFieldMirrored,
+	"HubTunnel":              mirrorFieldMirrored,
 	"Health":                 mirrorFieldMirrored,
 	"DashboardURL":           mirrorFieldMirrored,
 	"SnapshotURL":            mirrorFieldMirrored,
@@ -195,8 +196,10 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	"UpgradePendingRestart": mirrorFieldMirrored,
 	"UpgradeDrain":          mirrorFieldMirrored,
 	"UpgradeDrainUntil":     mirrorFieldMirrored,
+	"SelfServiceUpgrade":    mirrorFieldDropped,
 	// Owner action acknowledgment (action ID).
-	"OwnerActionAck":               mirrorFieldMirrored,
+	"OwnerActionAck":    mirrorFieldMirrored,
+	"OwnerActionResult": mirrorFieldMirrored,
 	// Fleet contribution, repo activity and quadrant signals.
 	"PRsMerged90d":                 mirrorFieldMirrored,
 	"PRsRejected90d":               mirrorFieldMirrored,

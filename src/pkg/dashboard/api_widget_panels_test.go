@@ -824,6 +824,87 @@ func TestWidgetCostUsageAbsentHeadroomIsEmpty(t *testing.T) {
 	}
 }
 
+// TestWidgetGovernorPartialStatusStays200 pins the panel's contract on a
+// partially-populated hive: a status snapshot in surge with every lane at its
+// queue ceiling, an empty covered-lanes map, zeroed budget inputs and an
+// empty stage-tracker payload must still answer 200 with the sections it can
+// compute and zero/null for the ones it cannot — never a 500. This class of
+// report once sent operators hunting for a handler panic that did not exist
+// (the real 500s came from the hub auth gate during rollout windows); the
+// test keeps the handler honest about partial data regardless.
+func TestWidgetGovernorPartialStatusStays200(t *testing.T) {
+	s := govServer(t)
+
+	// Seventeen lanes, each at queue depth 12 — the surge ceiling shape.
+	const laneCount, laneDepth = 17, 12
+	depths := make(map[string]int, laneCount)
+	for i := 0; i < laneCount; i++ {
+		depths["agent-"+string(rune('a'+i))] = laneDepth
+	}
+	// An empty (but present) tracker cache: the memoised payload unmarshals
+	// to no items, so the backlog split must read as zero, not fail the
+	// response — and a widget poll must never become the synchronous
+	// builder, which is why the cache is seeded rather than left absent.
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{})
+	s.statusMu.Lock()
+	s.status = &StatusPayload{
+		Governor: FrontendGovernor{
+			Active:          true,
+			Mode:            "surge",
+			LaneQueueDepths: depths,
+			// CoveredLanes, SuppressedLanes, LanePauseReasons all empty.
+		},
+		// Budget and Hold left at their zero values.
+	}
+	s.statusMu.Unlock()
+
+	body := callWidgetPanel(t, s, widgetGovernorPath, (*Server).handleWidgetGovernor)
+
+	if body["available"] != true {
+		t.Errorf("available = %v, want true: a partially-populated snapshot is still a snapshot", body["available"])
+	}
+	if mode, _ := body["mode"].(string); mode != "surge" {
+		t.Errorf("mode = %v, want surge", body["mode"])
+	}
+	depthsOut, _ := body["laneQueueDepths"].(map[string]any)
+	if len(depthsOut) != laneCount {
+		t.Fatalf("laneQueueDepths has %d lanes, want %d", len(depthsOut), laneCount)
+	}
+	for lane, depth := range depthsOut {
+		if got, _ := depth.(float64); got != laneDepth {
+			t.Errorf("laneQueueDepths[%s] = %v, want the ceiling depth %d", lane, depth, laneDepth)
+		}
+	}
+	// The sections the snapshot cannot populate must be present and empty,
+	// never absent and never a 500.
+	if covered, _ := body["coveredLanes"].(map[string]any); covered == nil || len(covered) != 0 {
+		t.Errorf("coveredLanes = %v, want an empty object", body["coveredLanes"])
+	}
+	budget, _ := body["budget"].(map[string]any)
+	if budget == nil {
+		t.Fatalf("budget block missing from a partial payload: %v", body)
+	}
+	for _, k := range []string{"pctUsed", "projectedPct", "hoursRemaining"} {
+		if got, _ := budget[k].(float64); got != 0 {
+			t.Errorf("budget.%s = %v, want 0 on zeroed budget inputs", k, budget[k])
+		}
+	}
+	if budget["exhausted"] == true {
+		t.Errorf("budget.exhausted = %v, want false on zeroed budget inputs", budget["exhausted"])
+	}
+	for _, k := range []string{"backlogIssues", "backlogPRs", "needsHuman"} {
+		if got, _ := body[k].(float64); got != 0 {
+			t.Errorf("%s = %v, want 0 with an empty tracker payload", k, body[k])
+		}
+	}
+	if body["breakerEngaged"] == true {
+		t.Errorf("breakerEngaged = %v, want false on a clean fleet", body["breakerEngaged"])
+	}
+	if agents, _ := body["breakerAgents"].([]any); len(agents) != 0 {
+		t.Errorf("breakerAgents = %v, want an empty array on a clean fleet", body["breakerAgents"])
+	}
+}
+
 // TestWidgetGovernorCarriesBacklogSplitAndUsage: the governor payload reuses
 // the activity-detail kind split and the cost usage row.
 func TestWidgetGovernorCarriesBacklogSplitAndUsage(t *testing.T) {
