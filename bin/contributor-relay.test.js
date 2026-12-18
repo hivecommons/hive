@@ -5366,6 +5366,33 @@ test('a paused headless task stops its wall-clock budgets and progress; resume a
   } finally { console.log = log; console.error = err; teardown(t.relay); }
 });
 
+test('relay status lists every held task by id, and a pause shows on its row (#24846 H13)', () => {
+  const t = pauseTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.relay.writeRelayStatus();
+    assert.deepStrictEqual(t.read().tasks, []);
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    const task = { task_id: 'tbl-1', task_gen: 1, kind: 'issue', repo: 'x/y', number: 7, title: 't', _hub: t.hub };
+    t.relay.setCurrentTask(task);
+    t.relay.writeRelayStatus();
+    let rows = t.read().tasks;
+    assert.strictEqual(rows.length, 1);
+    assert.strictEqual(rows[0].task_id, 'tbl-1');
+    assert.strictEqual(rows[0].role, 'primary');
+    assert.strictEqual(rows[0].state, 'running');
+    assert.strictEqual(rows[0].issue, 7);
+
+    t.control('pause');
+    t.relay.checkRelayControl();
+    rows = t.read().tasks;
+    assert.strictEqual(rows[0].state, 'paused');
+    assert.ok(rows[0].paused_at);
+    assert.strictEqual(t.read().current_task.task_id, 'tbl-1', 'current_task stays for older readers');
+  } finally { console.log = log; teardown(t.relay); }
+});
+
 test('time spent paused does not count against the absolute task deadline (#24535)', () => {
   const t = pauseTestRelay();
   const log = console.log; console.log = () => {};

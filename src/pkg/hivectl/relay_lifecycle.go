@@ -63,6 +63,9 @@ type RelayStatusV1 struct {
 	// Hives lists each hive the relay serves with the longest it holds a
 	// paused task for this relay (#24846 H12).
 	Hives []RelayHiveV1 `json:"hives,omitempty" yaml:"hives,omitempty"`
+	// Tasks lists every task the relay holds, keyed by id: the primary task
+	// and each parallel fix session (#24846 H13). Task stays the primary.
+	Tasks []RelayHeldTaskV1 `json:"tasks,omitempty" yaml:"tasks,omitempty"`
 	// Intake is set while the relay takes no new tasks, rework included, from
 	// every hive or from the named ones (#24846 H9).
 	Intake *RelayIntakeV1 `json:"intake,omitempty" yaml:"intake,omitempty"`
@@ -94,6 +97,20 @@ type RelayTaskV1 struct {
 	StartedAt string `json:"started_at,omitempty" yaml:"started_at,omitempty"`
 	// PausedAt is when the relay froze the task's agent; HoldDeadline is when
 	// the hive releases a task paused that long, when the hive said.
+	PausedAt     string `json:"paused_at,omitempty" yaml:"paused_at,omitempty"`
+	HoldDeadline string `json:"hold_deadline,omitempty" yaml:"hold_deadline,omitempty"`
+}
+
+// RelayHeldTaskV1 is one row of the relay's task table. Role is "primary" or
+// "parallel_fix"; State is "running" or "paused".
+type RelayHeldTaskV1 struct {
+	ID           string `json:"id" yaml:"id"`
+	Role         string `json:"role" yaml:"role"`
+	Hive         string `json:"hive,omitempty" yaml:"hive,omitempty"`
+	Repo         string `json:"repo,omitempty" yaml:"repo,omitempty"`
+	Number       *int   `json:"number,omitempty" yaml:"number,omitempty"`
+	StartedAt    string `json:"started_at,omitempty" yaml:"started_at,omitempty"`
+	State        string `json:"state" yaml:"state"`
 	PausedAt     string `json:"paused_at,omitempty" yaml:"paused_at,omitempty"`
 	HoldDeadline string `json:"hold_deadline,omitempty" yaml:"hold_deadline,omitempty"`
 }
@@ -148,6 +165,17 @@ type relayStatusSnapshot struct {
 		PausedAt     *string `json:"paused_at"`
 		HoldDeadline *string `json:"hold_deadline"`
 	} `json:"current_task"`
+	Tasks []struct {
+		ID           string  `json:"task_id"`
+		Role         string  `json:"role"`
+		Hive         *string `json:"hive"`
+		Repository   *string `json:"repository"`
+		Issue        *int    `json:"issue"`
+		StartedAt    string  `json:"started_at"`
+		State        string  `json:"state"`
+		PausedAt     *string `json:"paused_at"`
+		HoldDeadline *string `json:"hold_deadline"`
+	} `json:"tasks"`
 	Quota *RelayQuotaV1 `json:"quota"`
 	// QuotaHoldReason is the relay's own name for why its quota guard holds,
 	// e.g. "quota_unmeasurable" when no reading is available.
@@ -239,6 +267,22 @@ func InstanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 		if sub.PauseMaxHoldS != nil {
 			status.Hives = append(status.Hives, RelayHiveV1{Hive: sub.Hive, PauseMaxHoldS: *sub.PauseMaxHoldS})
 		}
+	}
+	for _, t := range snap.Tasks {
+		row := RelayHeldTaskV1{ID: t.ID, Role: t.Role, Number: t.Issue, StartedAt: t.StartedAt, State: t.State}
+		if t.Hive != nil {
+			row.Hive = *t.Hive
+		}
+		if t.Repository != nil {
+			row.Repo = shortRepository(*t.Repository)
+		}
+		if t.PausedAt != nil {
+			row.PausedAt = *t.PausedAt
+		}
+		if t.HoldDeadline != nil {
+			row.HoldDeadline = *t.HoldDeadline
+		}
+		status.Tasks = append(status.Tasks, row)
 	}
 	if in := snap.Intake; in != nil && (in.All || len(in.Hives) > 0) {
 		status.Intake = &RelayIntakeV1{All: in.All, Hives: in.Hives}

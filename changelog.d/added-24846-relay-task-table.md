@@ -1,0 +1,1 @@
+- `hivectl relay status -o json` lists every task the relay holds under `tasks` (id, role, hive, repo, state, pause times), including parallel fix sessions; the relay keeps its paused tasks in a table keyed by task id. Detect it with the `relay.status_tasks` feature (#24846 H13).
