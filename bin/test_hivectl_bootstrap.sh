@@ -292,6 +292,7 @@ binary_commit="$(git -C "$fixture" rev-parse HEAD)"
 mkdir -p "${fixture}/src/pkg/hivectl/commands/testdata"
 printf 'package commands\n' >"${fixture}/src/pkg/hivectl/agentpane_guard_test.go"
 printf 'package commands\n' >"${fixture}/src/pkg/hivectl/commands/tui_test.go"
+printf '// Node test\n' >"${fixture}/src/pkg/hivectl/commands/hives_web_tree.test.js"
 printf 'fixture\n' >"${fixture}/src/pkg/hivectl/commands/testdata/golden.txt"
 git -C "$fixture" add src
 git -C "$fixture" commit -q -m "add hivectl tests"

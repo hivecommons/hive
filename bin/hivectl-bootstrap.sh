@@ -28,6 +28,7 @@ HIVECTL_SOURCE_DIR="${ROOT}/src/pkg/hivectl"
 HIVECTL_SOURCE_PATHSPEC=(
   src/pkg/hivectl
   ':(exclude,glob)src/pkg/hivectl/**/*_test.go'
+  ':(exclude,glob)src/pkg/hivectl/**/*.test.js'
   ':(exclude,glob)src/pkg/hivectl/**/testdata/**'
 )
 
