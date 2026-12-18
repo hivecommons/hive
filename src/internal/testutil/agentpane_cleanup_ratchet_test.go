@@ -33,7 +33,7 @@ func TestAgentPaneCleanupRatchet(t *testing.T) {
 
 	var guarded []string
 	finished := map[string]bool{}
-	err := filepath.WalkDir(srcRoot, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(srcRoot, ratchetWalk(srcRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -52,7 +52,7 @@ func TestAgentPaneCleanupRatchet(t *testing.T) {
 			finished[dir] = true
 		}
 		return nil
-	})
+	}))
 	if err != nil {
 		t.Fatalf("walking %s: %v", srcRoot, err)
 	}
