@@ -128,6 +128,14 @@ const relayBudget = require('./lib/relay-budget.js');
 const relayReexec = require('./lib/contributor-relay-reexec.js');
 const { parseModelRotation, createModelRotation } = require('./lib/model-rotation.js');
 
+const RELAY_ONLY_ENV = fs.readFileSync(path.join(__dirname, 'lib/contributor-relay-only-env.txt'), 'utf8').trim().split(/\s+/);
+
+function agentChildEnv() {
+  const env = { ...process.env };
+  for (const name of RELAY_ONLY_ENV) delete env[name];
+  return env;
+}
+
 const rawHub = process.env.HIVE_HUB || 'wss://hive.hivecommons.dev/contribute';
 // Multi-hub (hivecommons/hive#multi-hive): HIVE_HUB and HIVE_REGISTRATION_TOKEN
 // may each be a comma-separated list, one token per hub in the same order, so
@@ -219,7 +227,7 @@ function selectRotationModelForReady(hub) {
 // Process environment is immutable for a running container in normal use. Keep
 // the startup view so readiness/redaction stays consistent across reconnects
 // (and so a later test/process mutation cannot change the declared contract).
-const PI_ENV = BACKEND === 'pi' ? { ...process.env } : {};
+const PI_ENV = BACKEND === 'pi' ? agentChildEnv() : {};
 let piInvocationState = 'untested';
 const REASONING_EFFORT = process.env.AGENT_REASONING_EFFORT || '';
 const AGENT_ROLE = (process.env.HIVE_AGENT_ROLE || '').trim();
@@ -6516,6 +6524,7 @@ function detectAgentCLIVersion() {
     if (!bin) return '';
     const out = execFileSync(bin, ['--version'], {
       encoding: 'utf8',
+      env: agentChildEnv(),
       timeout: CLI_VERSION_PROBE_TIMEOUT_MS,
       stdio: ['ignore', 'pipe', 'ignore'],
       killSignal: 'SIGKILL',
@@ -6789,13 +6798,13 @@ const NO_MODEL_FLAG_BACKENDS = ['goose', 'bob', 'openhands'];
 // mapped here from the canonical AGENT_MODEL. An explicit LLM_MODEL already in
 // the environment wins, so an operator can still pin it directly.
 function headlessChildEnv(task) {
-  let env = process.env;
-  if (BACKEND === 'openhands' && MODEL && !process.env.LLM_MODEL) {
-    env = { ...env, LLM_MODEL: MODEL };
+  const env = agentChildEnv();
+  if (BACKEND === 'openhands' && MODEL && !env.LLM_MODEL) {
+    env.LLM_MODEL = MODEL;
   }
   if (task) {
-    env = { ...env, HIVE_CONTRIBUTOR_FOOTER_MODE: 'environment',
-      HIVE_PLAIN_TEXT_AGENT_FOOTER: task.plain_text_agent_footer === true ? 'true' : 'false' };
+    env.HIVE_CONTRIBUTOR_FOOTER_MODE = 'environment';
+    env.HIVE_PLAIN_TEXT_AGENT_FOOTER = task.plain_text_agent_footer === true ? 'true' : 'false';
   }
   return headlessAuditEnv(env);
 }
@@ -9729,7 +9738,7 @@ function installRepoToolchain(task, then) {
   console.log(`Installing ${task.repo}'s declared toolchain (${REPO_TOOLCHAIN_MANIFEST}) into the container before the task prompt (#7925)`);
   let child;
   try {
-    child = spawn('bash', [REPO_TOOLCHAIN_SCRIPT, dir], { stdio: ['ignore', 'pipe', 'pipe'] });
+    child = spawn('bash', [REPO_TOOLCHAIN_SCRIPT, dir], { stdio: ['ignore', 'pipe', 'pipe'], env: agentChildEnv() });
   } catch (e) {
     console.error(`repo-toolchain could not start: ${e.message} — continuing without the declared tools`);
     finish();
@@ -10578,7 +10587,7 @@ function writeEvalGhShim(dir) {
 // any kind, and the gh shim first on PATH. The agent's own provider login
 // (its CLI config under HOME) stays: the model still has to run.
 function evalChildEnv(shimDir) {
-  const env = { ...process.env };
+  const env = agentChildEnv();
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;
   delete env.GH_ENTERPRISE_TOKEN;
@@ -10667,9 +10676,13 @@ function evalUsage() {
 }
 
 // evalDiffOf collects the run's diff (working tree vs the pinned base).
-function evalDiffOf(dir) {
+// env must be the eval agent's own environment (evalChildEnv): the agent
+// controls this checkout's git config (diff.external, textconv, filters), so
+// git and anything it starts must get no more than the agent had - no relay
+// secrets (#25110) and no GitHub credential (#22338).
+function evalDiffOf(dir, env) {
   try {
-    return execFileSync('git', ['-C', dir, 'diff'], { encoding: 'utf8', maxBuffer: EVAL_DIFF_MAX_BYTES + 65536 }) || '';
+    return execFileSync('git', ['-C', dir, 'diff'], { encoding: 'utf8', maxBuffer: EVAL_DIFF_MAX_BYTES + 65536, env }) || '';
   } catch (e) {
     return String(e.stdout || '');
   }
@@ -10767,7 +10780,7 @@ function runEvalTask(task, hub) {
         failureReason = `eval CLI exited with error: ${code !== null && code !== undefined ? `code ${code}` : `signal ${signal}`}`;
       }
       const tests = violation ? null : runEvalTests(worktree.dir, env);
-      const diff = violation ? '' : evalBoundDiff(redactTokens(evalDiffOf(worktree.dir)));
+      const diff = violation ? '' : evalBoundDiff(redactTokens(evalDiffOf(worktree.dir, env)));
       const durationS = Math.max(0, (Date.now() - startedAt) / 1000);
       const frame = {
         type: 'eval_result',
@@ -11487,12 +11500,17 @@ function tmuxSessionMissing() {
 
 function recreateTmuxSession() {
   const cwd = AGENT_CWD || process.cwd();
+  // A reused server may still have the old variables in its global environment.
+  const mask = RELAY_ONLY_ENV.map(name => `-e ${name}=`).join(' ');
   try {
-    execSync(`tmux new-session -d -s ${TMUX_SESSION} ${TMUX_SESSION_GEOMETRY}${cwd ? ` -c ${shellQuote(cwd)}` : ''}`,
-      { timeout: TMUX_COMMAND_TIMEOUT_MS });
+    execSync(`tmux new-session -d -s ${TMUX_SESSION} ${TMUX_SESSION_GEOMETRY}${cwd ? ` -c ${shellQuote(cwd)}` : ''} ${mask}`,
+      { timeout: TMUX_COMMAND_TIMEOUT_MS, env: agentChildEnv() });
+    for (const name of RELAY_ONLY_ENV) {
+      execSync(`tmux set-environment -gu ${name}`, { timeout: TMUX_COMMAND_TIMEOUT_MS, env: agentChildEnv() });
+    }
     return true;
   } catch (e) {
-    console.error(`Could not recreate tmux session '${TMUX_SESSION}': ${e && e.message ? e.message : e}`);
+    console.error(`Could not recreate tmux session '${TMUX_SESSION}' (requires tmux 3.2+ for environment masking): ${e && e.message ? e.message : e}`);
     return false;
   }
 }
@@ -14045,10 +14063,16 @@ function checkTmuxPaneState() {
 // first stall recovery. Fall back to process.cwd() so an older entrypoint that
 // does not export the variable keeps its previous behaviour.
 function launchCommandWithCwd(launchCmd) {
-  const cmd = withAuditShimPath(launchCmd);
+  const clean = RELAY_ONLY_ENV.map(name => `-u ${name}`).join(' ');
+  // `exec env` makes the CLI replace bash, so pane_current_command names the
+  // CLI on every bash version (bash before 5.1 forks the last command of a
+  // `&&` list). env accepts the leading VAR=value words a launch line may
+  // carry, which `exec` alone does not. A compound launch cannot be exec'd.
+  const launch = withAuditShimPath(launchCmd);
+  const run = /[;&|()`<>\n]/.test(launchCmd) ? launch : `exec env ${launch}`;
+  const cmd = `cd -- "$1" && ${run}`;
   const cwd = AGENT_CWD || process.cwd();
-  if (!cwd) return cmd;
-  return `cd ${shellQuote(cwd)} && ${cmd}`;
+  return `env ${clean} bash -c ${shellQuote(cmd)} bash ${shellQuote(cwd)}`;
 }
 
 function relaunchCLI() {
@@ -14184,8 +14208,10 @@ function preserveTaskLeftovers(task, reason, workspace = activeWorkspaceDir) {
   const label = `${task.repo}#${task.number}`;
   let status = '';
   try {
+    // #25110: core.fsmonitor and filters in the agent's checkout run here, so
+    // git gets the agent's environment, without the relay-only secrets.
     status = execFileSync('git', ['-C', dir, 'status', '--porcelain', '--untracked-files=all'], {
-      encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: agentChildEnv(),
     });
   } catch (e) {
     console.error(`Could not inspect the ${label} checkout at ${dir} after ${reason}: ${e.message} — a later task on ${task.repo} may start from a dirty tree`);
@@ -14196,7 +14222,7 @@ function preserveTaskLeftovers(task, reason, workspace = activeWorkspaceDir) {
   const message = `hive leftover ${task.task_id || 'unknown-task'} (${label}, ${reason})`;
   try {
     execFileSync('git', ['-C', dir, 'stash', 'push', '--include-untracked', '-m', message], {
-      encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8', timeout: 60000, stdio: ['ignore', 'pipe', 'pipe'], env: agentChildEnv(),
     });
     console.log(`Set aside ${paths.length} uncommitted path(s) ${label} left in ${dir} after ${reason} as git stash "${message}" — recover with 'git -C ${dir} stash list'`);
     recordLifecycleEvent(auditFactsForTask(task), 'stash_leftover', { stash: auditText(message, 512), paths: paths.length });
