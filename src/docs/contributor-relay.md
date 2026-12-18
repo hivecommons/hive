@@ -2903,7 +2903,8 @@ Six behaviours are worth knowing:
   short/weekly overrides do not apply to it. Note also what the adapter can
   and cannot read: the documented usage endpoint reports **consumption only**,
   so the window (and its percentage) exists only when the operator states the
-  plan's included allowance in `rotation.providers.<name>.monthly_allowance`;
+  plan's included allowance in `rotation.providers.<name>.monthly_allowance` (or,
+  for a standalone contributor, `HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE`);
   without it the adapter reports an explicit unknown carrying the consumed
   count, never a guessed percentage.
 
