@@ -38,19 +38,33 @@ func authorizedUsersForHiveID(hiveID string) []string {
 // rendering falls back to the raw key exactly as it does today for a key with
 // no map entry at all.
 //
-// An INCOMPLETE user-store scan also returns nil, nil: a list short one login
-// reads as that login's revocation on the spoke, and one short list was
-// enough for a hive to adopt an owner's PR (hivecommons/hive#25018). Sending
-// nothing leaves every spoke with the list it already has; the hub retries on
-// the next heartbeat.
+// An INCOMPLETE user-store scan also returns nil, nil — but only for a
+// bounded number of consecutive scans: a list short one login reads as that
+// login's revocation on the spoke, and one short list was enough for a hive
+// to adopt an owner's PR (hivecommons/hive#25018). Sending nothing leaves
+// every spoke with the list it already has while the hub retries. The hold is
+// bounded (hivecommons/hive#25035) because an unbounded one froze real
+// revocations behind any single unreadable record: once the hold has lasted
+// HIVE_HUB_ACCESS_HOLD_FOR (default 30m; time, not scans, because every hive's
+// heartbeat scans) the list built from the readable records IS delivered, an
+// admin alert names the unreadable files (see access_list_hold.go), and the
+// spoke's 30-minute owner grace covers the shorter list on its side. An
+// unreadable user-store DIRECTORY never ends the hold: no record was read, so
+// that list would revoke every member. The alert and the hold clear on the
+// next complete scan.
 func authorizedUsersAndNamesForHiveID(hiveID string) ([]string, map[string]string) {
 	h := loadSaaSHive(hiveID)
 	if h == nil {
 		return nil, nil
 	}
-	users, complete := listAllSaaSUsersComplete()
-	if !complete {
-		return nil, nil
+	scan := scanSaaSUserStore()
+	if !scan.Complete {
+		if !hubAccessListHold.noteIncomplete(scan, accessHoldNow()) {
+			return nil, nil
+		}
+		// Hold expired: fall through and deliver the readable records' list.
+	} else {
+		hubAccessListHold.noteComplete()
 	}
 	out := make([]string, 0, 4)
 	names := make(map[string]string, 4)
@@ -65,7 +79,7 @@ func authorizedUsersAndNamesForHiveID(hiveID string) ([]string, map[string]strin
 		seen[strings.ToLower(h.Owner)] = true
 		addName(h.Owner, loadSaaSUser(h.Owner))
 	}
-	for _, u := range users {
+	for _, u := range scan.Users {
 		role, ok := u.Hives[hiveID]
 		if !ok || u.GitHubUsername == "" {
 			continue
