@@ -11,9 +11,9 @@ import (
 	"github.com/hivecommons/hive/pkg/intake"
 )
 
-type recordingFiler struct{ drafts []intake.Draft }
+type recordingIntakeFiler struct{ drafts []intake.Draft }
 
-func (r *recordingFiler) FileIssue(_ context.Context, d intake.Draft) (intake.Filed, error) {
+func (r *recordingIntakeFiler) FileIssue(_ context.Context, d intake.Draft) (intake.Filed, error) {
 	r.drafts = append(r.drafts, d)
 	return intake.Filed{Number: 7, URL: "https://github.com/acme/widgets/issues/7"}, nil
 }
@@ -30,7 +30,7 @@ func intakeWireConfig() *config.Config {
 }
 
 func TestIssueIntakeWire_OwnerFilesReaderIsSilent(t *testing.T) {
-	filer := &recordingFiler{}
+	filer := &recordingIntakeFiler{}
 	svc, err := newIssueIntakeService(intakeWireConfig(), filer, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil || svc == nil {
 		t.Fatalf("newIssueIntakeService: svc=%v err=%v", svc, err)
@@ -61,7 +61,7 @@ func TestIssueIntakeWire_OwnerFilesReaderIsSilent(t *testing.T) {
 func TestIssueIntakeWire_NoBindingsMeansNoService(t *testing.T) {
 	cfg := intakeWireConfig()
 	cfg.Notifications.Discord.IssueIntake = nil
-	svc, err := newIssueIntakeService(cfg, &recordingFiler{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	svc, err := newIssueIntakeService(cfg, &recordingIntakeFiler{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil || svc != nil {
 		t.Fatalf("expected nil service when nothing is bound, got %v, %v", svc, err)
 	}

@@ -309,12 +309,14 @@ func TestFetchMessages_URLWithAfter(t *testing.T) {
 func TestFetchMessages_ParsesJSONResponse(t *testing.T) {
 	messages := []discordMessage{
 		{ID: "1", Content: "!hive help", Author: struct {
-			ID  string `json:"id"`
-			Bot bool   `json:"bot"`
+			ID       string `json:"id"`
+			Username string `json:"username"`
+			Bot      bool   `json:"bot"`
 		}{ID: "u1", Bot: false}},
 		{ID: "2", Content: "!hive status", Author: struct {
-			ID  string `json:"id"`
-			Bot bool   `json:"bot"`
+			ID       string `json:"id"`
+			Username string `json:"username"`
+			Bot      bool   `json:"bot"`
 		}{ID: "bot1", Bot: true}},
 	}
 
@@ -601,8 +603,9 @@ func TestPollLoop_TickerSuccessPath(t *testing.T) {
 			if n == 2 {
 				msgs := []discordMessage{
 					{ID: "99", Content: "!ping", Author: struct {
-						ID  string `json:"id"`
-						Bot bool   `json:"bot"`
+						ID       string `json:"id"`
+						Username string `json:"username"`
+						Bot      bool   `json:"bot"`
 					}{ID: "u1", Bot: false}},
 				}
 				_ = json.NewEncoder(w).Encode(msgs)
