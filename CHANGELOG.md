@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.296.1)
+
+### Fixed
+
+- The ioscan classifier — and the trajectory reviewer, knowledge advisor and intent verdicts that share its endpoint resolution — now presents the key of the named model gateway that serves its endpoint in preference to the legacy governor.litellm key (the trajectory block's own api_key_file/api_key_env still wins), so a key renewed in Settings → Model Gateways actually reaches the classifier instead of the endpoint answering 401/403 on every call and, under fail-open, untrusted text passing on unclassified (hivecommons/hive#25071).
+
 ## 2026-12-18 (v6.296.0)
 
 ### Added
