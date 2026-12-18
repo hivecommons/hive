@@ -14242,7 +14242,7 @@ html[data-ff="phone"] .hive-row-menu {
       // One overflow control replaces the five tools in the phone tier. It is
       // in the header at every width but paints only where tracker.css shows
       // it, so desktop markup and measurements do not move.
-      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-header-more" id="activity-monitor-header-more" data-action="openStageTrackerHeaderTools" data-stop="1" aria-haspopup="dialog" aria-expanded="false" title="More activity monitor tools — help, settings, pop out, full screen, display" aria-label="More activity monitor tools">⋯</button>';
+      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-header-more" id="activity-monitor-header-more" data-action="openStageTrackerHeaderTools" data-ux-tier="beginner" data-stop="1" aria-haspopup="dialog" aria-expanded="false" title="More activity monitor tools — help, settings, pop out, full screen, display" aria-label="More activity monitor tools">⋯</button>';
     // The monitor's own item count (hivecommons/hive#16243): the sidebar
     // badge's twin, written by the same navCountBind call in
     // renderStageTracker so kiosk, pop-out, display and full screen — which
@@ -34049,7 +34049,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // The phone tier of the dashboard's .modal-sheet (responsive.css): on a
     // phone the row menu and the Merged / queue popovers open as full-screen
     // sheets instead of anchored popovers. One query, shared with the CSS.
-    const STAGE_TRACKER_SHEET_QUERY = '(max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse))';
+    const STAGE_TRACKER_SHEET_QUERY = '(max-width: 640px), ((pointer: coarse) and (max-width: 820px))';
     function stageTrackerIsPhoneSheet() {
       return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && !!window.matchMedia(STAGE_TRACKER_SHEET_QUERY).matches;
     }

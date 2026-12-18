@@ -1004,7 +1004,7 @@
     // The phone tier of the dashboard's .modal-sheet (responsive.css): on a
     // phone the row menu and the Merged / queue popovers open as full-screen
     // sheets instead of anchored popovers. One query, shared with the CSS.
-    const STAGE_TRACKER_SHEET_QUERY = '(max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse))';
+    const STAGE_TRACKER_SHEET_QUERY = '(max-width: 640px), ((pointer: coarse) and (max-width: 820px))';
     function stageTrackerIsPhoneSheet() {
       return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && !!window.matchMedia(STAGE_TRACKER_SHEET_QUERY).matches;
     }

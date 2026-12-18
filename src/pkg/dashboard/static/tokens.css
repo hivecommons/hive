@@ -343,12 +343,12 @@ body.light-mode {
   --cc-amber: var(--status-warn);
 }
 
-  /* Phone: the Ask Hive button shrinks into the corner (chat.css). Declared
-     here so the activity monitor's reserved gutter below the rows tracks the
-     same size. Matches the chat panel's own phone breakpoint. */
-  @media (max-width: 500px) {
-    :root {
-      --chat-fab-size: 40px;
-      --chat-fab-inset: var(--sp-5);
-    }
+/* Phone: the Ask Hive button shrinks into the corner (chat.css). Declared
+   here so the activity monitor's reserved gutter below the rows tracks the
+   same size. Matches the chat panel's own phone breakpoint. */
+@media (max-width: 500px) {
+  :root {
+    --chat-fab-size: 40px;
+    --chat-fab-inset: var(--sp-5);
   }
+}
