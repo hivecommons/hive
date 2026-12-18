@@ -42,7 +42,7 @@
          stay free of literal colours (stage_tracker_actor_icon_test.go). */
       #activity-monitor-section { --ham-sticky-bar-h: calc(var(--tap-target) + 2 * var(--sp-1)); }
       #activity-monitor-section .section-body > .ham-toolbar, #activity-monitor-section .section-body > .ham-labels { display: none; }
-      #activity-monitor-meta > :not(.ham-count) { display: none; }
+      #activity-monitor-meta > :not(.ham-count):not(.ham-fresh) { display: none; }
       /* The foot pager is the only pager on a phone (the header's is hidden
          above), and the fixed chat button float sat over its Next chip: a tap
          at the chip's coordinates landed on the button. Stack the foot so the
@@ -904,7 +904,7 @@
          literal colours (stage_tracker_actor_icon_test.go). */
       #activity-monitor-section { --ham-sticky-bar-h: calc(var(--tap-target) + 2 * var(--sp-1)); }
       #activity-monitor-section .section-body > .ham-toolbar, #activity-monitor-section .section-body > .ham-labels { display: none; }
-      #activity-monitor-meta > :not(.ham-count) { display: none; }
+      #activity-monitor-meta > :not(.ham-count):not(.ham-fresh) { display: none; }
       /* Same foot-pager clearance as the portrait tier: the landscape phone
          keeps the fixed bottom bar and chat button, so the pager gets its own
          left-aligned line, clear of the button's corner column and above the

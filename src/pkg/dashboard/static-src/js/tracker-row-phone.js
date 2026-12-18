@@ -75,6 +75,9 @@
       const isComfortable = density === STAGE_TRACKER_DENSITY_COMFORTABLE;
       if (compact) compact.setAttribute('aria-pressed', isComfortable ? 'false' : 'true');
       if (comfortableChip) comfortableChip.setAttribute('aria-pressed', isComfortable ? 'true' : 'false');
+      // The ⋯ Filters sheet carries the same density pair on a phone; keep
+      // every marked control in step with the preference.
+      if (document.querySelectorAll) document.querySelectorAll('[data-ham-density-opt]').forEach(b => b.setAttribute('aria-pressed', b.getAttribute('data-ham-density-opt') === density ? 'true' : 'false'));
       // Density changes the row and bar heights; republish the sticky bar's
       // height so whatever sticks below it follows.
       if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();

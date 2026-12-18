@@ -172,10 +172,11 @@ export function activityDensityFixture(input) {
     stageTrackerPreparationVisualSync(_stageTracker, ordered, ordered, stages, nowMs);
     const rows = ordered.map(item => ({ key: stageTrackerItemKey(item), html: stageTrackerRowHtml(item, stages, ctx) }));
     for (const row of stageTrackerPreparationInlineRows(rows, ordered, stages)) host.appendChild(stageTrackerRowNode(row.key, row.html));
-    // A loaded payload replaces the cold-start skeleton in production.
-    skeleton?.remove();
-    panel.appendChild(host);
-    stageTrackerPhoneBarSync();
+    // The fixture is the panel's content for this acceptance state: replace
+    // the cold-load skeleton (or any real rows) so the chrome probe measures
+    // only the fixture's note and rows.
+    panel.replaceChildren(host);
+    if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
     if (panel.dataset.hamWired !== '1') stageTrackerWireRowActions(panel);
   } catch (error) {
     window.__activityDensityCleanup();

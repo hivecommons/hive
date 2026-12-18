@@ -35,8 +35,7 @@
         <button type="button" class="ham-chip ham-sound" id="activity-monitor-sound" data-action="hamSoundToggle" aria-pressed="false" aria-label="Sound off — turn on (merge zap + new-item buzz; plays a test of each)" title="Sound off — turn on (merge zap + new-item buzz; plays a test of each)">🔇</button>
       </div>
       <div class="ham-labels" id="activity-monitor-labels" role="group" aria-label="Filter by label"></div>
-      <div class="ham-meta" id="activity-monitor-meta" aria-live="polite"></div>
-      <div class="ham-selbar" id="activity-monitor-selbar" role="toolbar" aria-label="Selected rows" hidden></div>
+      <div class="ham-meta" id="activity-monitor-meta" aria-live="polite"></div>      <div class="ham-selbar" id="activity-monitor-selbar" role="toolbar" aria-label="Selected rows" hidden></div>
       <div class="ham-sticky" id="activity-monitor-sticky">
         <!-- Phone-only compact filter bar (#17159): the toolbar above is
              hidden under the .modal-sheet tier and these chips take over;
@@ -59,10 +58,6 @@
         <div class="ham-merged-pop" id="activity-monitor-merged-pop" role="dialog" aria-label="Recent merges" hidden></div>
         <button type="button" class="ham-chip ham-queue-chip" id="activity-monitor-queue" data-action="hamQueueToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-queue-pop" title="Merge queue: empty" hidden>⛓ Merge queue <span class="ham-queue-n">0</span></button>
         <div class="ham-merged-pop ham-queue-pop" id="activity-monitor-queue-pop" role="dialog" aria-label="Merge queue" hidden></div>
-        <!-- Phone only: the freshness line moves here on the phone tiers so
-             it costs no extra fold; desktop renders it in the attention
-             block below, exactly as before. -->
-        <div class="ham-fresh-slot" id="activity-monitor-fresh-slot"></div>
       </div>
       <div class="ham-attn-wrap" id="activity-monitor-attn-line"></div>
       <div id="activity-monitor-native-queue" class="ham-native-rail" role="region" aria-label="GitHub merge queues" hidden></div>

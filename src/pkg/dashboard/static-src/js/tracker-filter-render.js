@@ -20,7 +20,7 @@
       if (!at) return '';
       const density = typeof stageTrackerDensity === 'function' ? stageTrackerDensity() : 'compact';
       const comfortable = density === 'comfortable';
-      return `<div class="ham-fresh"><span class="ham-fresh-age"><span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, nowMs))} ago</span><span class="ham-density" role="group" aria-label="Row density"><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-compact" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" aria-pressed="${comfortable ? 'false' : 'true'}" title="Compact rows (default)">Compact</button><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-comfortable" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" aria-pressed="${comfortable ? 'true' : 'false'}" title="Comfortable rows: larger text and taller actions">Comfortable</button></span><button type="button" class="ham-fresh-pull" data-action="hamFreshRefresh" title="Refresh the activity monitor now">pull to refresh</button></div>`;
+      return `<div class="ham-fresh" aria-live="off"><span class="ham-fresh-age"><span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, nowMs))} ago</span><span class="ham-density" role="group" aria-label="Row density"><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-compact" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" data-ham-density-opt="compact" aria-pressed="${comfortable ? 'false' : 'true'}" title="Compact rows (default)">Compact</button><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-comfortable" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" data-ham-density-opt="comfortable" aria-pressed="${comfortable ? 'true' : 'false'}" title="Comfortable rows: larger text and taller actions">Comfortable</button></span><button type="button" class="ham-fresh-pull" data-action="hamFreshRefresh" title="Refresh the activity monitor now">pull to refresh</button></div>`;
     }
     function hamFreshRefresh() {
       if (typeof fetchStageTracker === 'function') fetchStageTracker();
@@ -241,23 +241,21 @@
       setSectionSummary('activity-monitor-section', (countsStale ? '<span class="text-warn">Counts stale</span> · ' : '') + counts.header.replace(/(\d+) needs? attention/, m => `<span class="text-warn">${m}</span>`));
       navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, countsStale ? `Counts stale: ${countsStale} ${counts.badgeTitle}` : counts.badgeTitle, !countsStale && (!!data || countRefresh));
       stageTrackerRenderWaiting(d, nowMs, !!data || countRefresh);
-      // Freshness rides the sticky bar on a phone (one tap row, no extra
-      // fold) and stays in the attention block on desktop, unchanged.
+      // Freshness: on a phone it rides the meta line just above the sticky
+      // bar (whose 100px acceptance budget the two filter rows already fill),
+      // so the fold is unchanged; desktop keeps it in the attention block.
+      const phoneFresh = typeof stageTrackerPhoneLayout === 'function' && stageTrackerPhoneLayout();
       const attnLine = document.getElementById('activity-monitor-attn-line');
-      const freshSlot = document.getElementById('activity-monitor-fresh-slot');
-      if (attnLine || freshSlot) {
-        const phoneFresh = typeof stageTrackerPhoneLayout === 'function' && stageTrackerPhoneLayout();
-        const freshHtml = stageTrackerFreshHtml(d, nowMs);
-        if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerYourTurn(d).count || 0, attentionAll, f.waitingOnYou, phoneFresh ? '' : freshHtml));
-        if (freshSlot) setIfChanged(freshSlot, phoneFresh ? freshHtml : '');
-      }
+      let freshHtml = '';
+      if (typeof stageTrackerFreshHtml === 'function' && (attnLine || phoneFresh)) freshHtml = stageTrackerFreshHtml(d, nowMs);
+      if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerYourTurn(d).count || 0, attentionAll, f.waitingOnYou, phoneFresh ? '' : freshHtml));
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');
       if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f, stageTrackerYourTurn(d).count)));
       stageTrackerRenderLabelDialog();
       const meta = document.getElementById('activity-monitor-meta');
-      if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}`);
+      if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}${phoneFresh ? freshHtml : ''}`);
       const foot = document.getElementById('activity-monitor-meta-foot');
       if (foot) setIfChanged(foot, tv ? stageTrackerDisplayMoreHtml(page.more) : page.pages > 1 ? `<span class="ham-count">${esc(counts.showing)}</span>${stageTrackerPagerHtml(page)}` : '');
       let effect = stageTrackerMotionEffect(stageTrackerMotionSetting(), stageTrackerReducedMotion());

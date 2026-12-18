@@ -1505,10 +1505,6 @@
     /* The freshness line exists in the DOM at every width; the base rule
        hides it so desktop stays exactly as it was. */
     .ham-fresh { display: none; }
-    /* The freshness line's phone host: a slot inside the sticky bar. Empty
-       (and boxless) at every other width, so the desktop attention block is
-       untouched. */
-    .ham-fresh-slot { display: none; }
     @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
       /* The row padding out-specifies the phone tier's generic .ham-row
          padding-block so Compact / Comfortable really own the row height. */
@@ -1539,21 +1535,19 @@
       .ham-phone-claim .ham-claim-ico { width: var(--fs-xs); height: var(--fs-xs); flex: 0 0 auto; }
       .ham-phone-claim .ham-claim-age { opacity: 0.8; font-variant-numeric: tabular-nums; }
       .ham-phone-actions { display: flex; align-items: center; gap: var(--ham-phone-action-gap); margin-top: var(--ham-phone-state-action-gap); min-height: var(--tap-target-touch); }
-      /* The verb's paint is 26px, but its button is the full tap target: a
-         transparent 44px box centres an inner span that carries the visible
-         pill. Splitting paint from target this way means nothing has to
-         paint outside a clipped box, so the edge probes (painted edge ±9px)
-         land on the verb and a long label still ellipsizes inside the span.
-         The 44px box lives in the action row's own vertical gap, so it never
-         reaches the state line above or the meta line below. */
-      #activity-monitor-section .ham-phone-actions .ham-lead-act { position: relative; flex: 1 1 0; min-width: 0; height: var(--tap-target-touch); min-height: var(--tap-target-touch); max-height: var(--tap-target-touch); justify-content: center; padding: 0; border: 0; border-radius: var(--r-lg); background: transparent; color: var(--ham-act-ink); overflow: visible; }
-      #activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { display: inline-flex; align-items: center; justify-content: center; width: 100%; min-width: 0; max-width: 100%; height: var(--ham-phone-action-h); padding: 0 var(--sp-3); border: var(--line-width) solid var(--ham-act-fill); border-radius: var(--r-lg); background: var(--ham-act-fill); color: var(--ham-act-ink); font-size: var(--ham-phone-act-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      /* The verb paints at 26px with the approved pill, and a transparent
+         ::before grows the target to 44px. The button no longer hides
+         overflow (that clipped the slop); a long label ellipsizes inside the
+         inner .ham-act-label span instead. The slop stays inside the action
+         row's vertical gap, so it never reaches the state line above or the
+         meta line below. */
+      #activity-monitor-section .ham-phone-actions .ham-lead-act { position: relative; flex: 1 1 0; min-width: 0; height: var(--ham-phone-action-h); min-height: var(--ham-phone-action-h); max-height: var(--ham-phone-action-h); justify-content: center; border-radius: var(--r-lg); padding: 0 var(--sp-3); font-size: var(--ham-phone-act-fs); font-weight: var(--fw-semibold); white-space: nowrap; overflow: visible; }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       #activity-monitor-section .ham-phone-actions .ham-lead-act::after { content: none; }
-      #activity-monitor-section .ham-phone-actions .ham-lead-act.ham-act-primary { --ham-act-fill: var(--ham-phone-soft-bg); --ham-act-line: var(--ham-phone-soft-line); --ham-act-ink: var(--ham-phone-soft-ink); }
-      #activity-monitor-section .ham-phone-actions .ham-lead-act.ham-act-secondary { --ham-act-fill: var(--panel); --ham-act-line: var(--ham-phone-soft-line); --ham-act-ink: var(--ham-phone-soft-ink); }
-      #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] { flex: 1 1 100%; --ham-act-fill: var(--panel-strong); --ham-act-line: var(--line-strong); --ham-act-ink: var(--ham-phone-meta-ink); opacity: var(--opacity-disabled); }
-      #activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { border-color: var(--ham-act-line, var(--ham-act-fill)); }
-      #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] .ham-act-label { border-style: dashed; }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act.ham-act-primary { background: var(--ham-phone-soft-bg); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act.ham-act-secondary { background: var(--panel); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] { flex: 1 1 100%; background: var(--panel-strong); border-color: var(--line-strong); border-style: dashed; color: var(--ham-phone-meta-ink); opacity: var(--opacity-disabled); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act::before { content: ""; position: absolute; left: 0; right: 0; top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); }
       .ham-phone-actions .ham-row-tools { position: static; left: auto; right: auto; top: auto; width: auto; flex: 0 0 auto; display: inline-flex; flex-direction: row; align-items: center; gap: var(--ham-phone-action-gap); }
       .ham-phone-actions .ham-row-tools .ham-sel { display: none; }
       .ham-select-mode .ham-phone-actions .ham-row-tools .ham-sel { display: inline-flex; }
@@ -1574,25 +1568,23 @@
       .ham-fresh .ham-density-opt { min-height: var(--tap-target-touch); padding: 0 var(--sp-3); font-size: var(--ham-phone-chip-fs); }
       .ham-density .ham-density-opt[aria-pressed="true"] { background: var(--ham-phone-soft-bg); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
       /* Freshness: driven by the payload's own generated_at, re-stamped by
-         the tracker clock, never a timer. On a phone it rides the sticky bar
-         (rendered into .ham-fresh-slot) instead of the attention block, so
-         it costs no extra fold while scrolling. */
+         the tracker clock, never a timer. On a phone the age rides the meta
+         line directly above the sticky bar: the bar's two filter rows already
+         fill the 100px mobile budget, so a third row there would push the
+         first work item below the fold. Desktop keeps the full line in the
+         attention block. */
       .ham-fresh { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1) var(--sp-2); width: 100%; min-height: var(--tap-target-touch); padding: 0 var(--sp-3); border-bottom: var(--line-width) solid var(--line); background: var(--panel); color: var(--ham-phone-age-ink); font-size: var(--ham-phone-chip-fs); }
       .ham-fresh .ham-fresh-age { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; }
       .ham-fresh .ham-fresh-dot { color: var(--status-ok); }
       .ham-fresh .ham-fresh-pull { appearance: none; -webkit-appearance: none; margin: 0; padding: var(--sp-1) var(--sp-2); min-height: var(--tap-target-touch); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ham-phone-meta-ink); font: inherit; font-size: var(--ham-phone-chip-fs); cursor: pointer; white-space: nowrap; }
       .ham-fresh .ham-fresh-pull:hover, .ham-fresh .ham-fresh-pull:focus-visible { background: var(--panel-strong); color: var(--text); }
-      /* The freshness line in the sticky bar: a full-width row under the
-         chips, kept to one line so the bar stays one tap row tall. */
-      .ham-sticky { flex-wrap: wrap; }
-      #activity-monitor-section .ham-fresh-slot { display: block; flex: 1 1 100%; order: 20; min-width: 0; }
-      #activity-monitor-section .ham-fresh-slot:empty { display: none; }
-      .ham-sticky .ham-fresh { flex-wrap: nowrap; justify-content: flex-start; gap: var(--sp-2); overflow-x: auto; border-bottom: 0; border-top: var(--line-width) solid var(--line); white-space: nowrap; scrollbar-width: none; }
-      .ham-sticky .ham-fresh::-webkit-scrollbar { display: none; }
-      .ham-sticky .ham-fresh .ham-density { margin-left: auto; }
-      /* The age keeps its words ("updated 6s ago"); the row scrolls sideways
-         rather than shrinking it when the density pair needs the space. */
-      .ham-sticky .ham-fresh .ham-fresh-age { flex: 0 0 auto; }
+      /* The meta line carries "showing N of M" and the freshness age on one
+         13px row; the density pair and refresh live in the ⋯ Filters sheet so
+         the line never grows into a 44px tap row. */
+      #activity-monitor-section #activity-monitor-meta .ham-fresh { display: inline-flex; width: auto; min-height: 0; margin-left: auto; padding: 0 0 0 var(--sp-2); border: 0; background: transparent; gap: var(--sp-2); white-space: nowrap; overflow: hidden; }
+      #activity-monitor-section #activity-monitor-meta .ham-fresh .ham-density,
+      #activity-monitor-section #activity-monitor-meta .ham-fresh .ham-fresh-pull { display: none; }
+      #activity-monitor-section #activity-monitor-meta .ham-fresh .ham-fresh-age { flex: 0 0 auto; }
       /* The merged odometer keeps its counts: "N today · N this week ·
          R/hr" is a second line under the all-time number, instead of being
          hidden at phone widths. The bee and count keep the first line. */
@@ -1627,10 +1619,11 @@
          --sp-1 overhang was what scrollWidth reported as a small clip. */
       #activity-monitor-section .ham-phone-line .ham-repo-chip::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: var(--tap-target); transform: translateY(-50%); }
       #activity-monitor-section .ham-phone-num { display: inline-flex; align-items: center; min-height: var(--tap-target); }
-      /* Two lines, per --ham-phone-title-clamp (#mobile): the one-line
-         nowrap clamp silently overrode the token and cut most titles. */
-      #activity-monitor-section .ham-phone-title-text { display: -webkit-box; flex: 1 1 0; min-width: 0; max-height: calc(var(--ham-phone-title-lh) * var(--ham-phone-title-clamp) * 1em); -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-phone-title-clamp); line-clamp: var(--ham-phone-title-clamp); line-height: var(--ham-phone-title-lh); white-space: normal; overflow: hidden; }
-      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { display: block; max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; line-clamp: unset; white-space: normal; overflow: visible; }
+      /* The approved portrait row clamps the title to one line (the card
+         acceptance probe pins webkit-line-clamp: 1); wider phone tiers keep
+         the two-line clamp from --ham-phone-title-clamp above. */
+      #activity-monitor-section .ham-phone-title-text { display: block; flex: 1 1 0; min-width: 0; max-height: var(--tap-target); -webkit-line-clamp: 1; line-height: var(--tap-target); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; white-space: normal; overflow: visible; }
       #activity-monitor-section .ham-phone-state { display: contents; }
       #activity-monitor-section .ham-phone-person, #activity-monitor-section .ham-phone-claim { display: none; }
       #activity-monitor-section .ham-phone-strip { order: 2; flex: 0 1 auto; min-width: 0; }
@@ -1665,3 +1658,11 @@
     .ham-header-tools-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); min-height: var(--tap-target-touch); }
     .ham-header-tools-label { color: var(--text); font-size: var(--fs-touch); }
     .ham-header-tools .ham-header-tools-item { width: var(--tap-target-touch); height: var(--tap-target-touch); min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
+
+    /* ---- Filters sheet extras (#mobile) ---------------------------------
+       Row density and Refresh now moved here from the freshness line: the
+       phone chrome carries only the 13px age so the sticky bar stays inside
+       its 100px budget. Tap-sized like the rest of the sheet. */
+    .ham-filter-sheet-extra { display: grid; gap: var(--sp-2); padding: var(--sp-3) 0; border-top: var(--line-width) solid var(--line); }
+    .ham-filter-sheet-title { color: var(--text-muted); font-size: var(--fs-sm); }
+    .ham-filter-sheet-extra .ham-chip { min-height: var(--tap-target-touch); }

@@ -68,19 +68,20 @@ func TestStageTrackerPhoneActivityCSS(t *testing.T) {
 			t.Errorf("phone row CSS block is missing %q", want)
 		}
 	}
-	// The verb's button is the full 44px tap target and its painted label is
-	// the approved 26px pill inside it, so the edge taps land on the verb
-	// without any target painting outside a clipped box.
-	btn := "#activity-monitor-section .ham-phone-actions .ham-lead-act { position: relative; flex: 1 1 0; min-width: 0; height: var(--tap-target-touch); min-height: var(--tap-target-touch); max-height: var(--tap-target-touch); justify-content: center; padding: 0; border: 0; border-radius: var(--r-lg); background: transparent; color: var(--ham-act-ink); overflow: visible; }"
+	// The verb paints at the approved 26px and a transparent ::before grows
+	// the target to 44px; the button no longer clips that slop, and a long
+	// label ellipsizes inside the inner span.
+	btn := "#activity-monitor-section .ham-phone-actions .ham-lead-act { position: relative; flex: 1 1 0; min-width: 0; height: var(--ham-phone-action-h); min-height: var(--ham-phone-action-h); max-height: var(--ham-phone-action-h); justify-content: center; border-radius: var(--r-lg); padding: 0 var(--sp-3); font-size: var(--ham-phone-act-fs); font-weight: var(--fw-semibold); white-space: nowrap; overflow: visible; }"
 	if !strings.Contains(block, btn) {
-		t.Errorf("phone action button must be the 44px tap target, got:\n%s", block)
+		t.Errorf("phone action button must paint at 26px without clipping, got:\n%s", block)
 	}
-	label := "#activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { display: inline-flex; align-items: center; justify-content: center; width: 100%; min-width: 0; max-width: 100%; height: var(--ham-phone-action-h);"
+	label := "#activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }"
 	if !strings.Contains(block, label) {
-		t.Errorf("phone action must paint its 26px pill on the inner label, got:\n%s", block)
+		t.Errorf("phone action must ellipsize its label inside the button, got:\n%s", block)
 	}
-	if strings.Contains(block, ".ham-phone-actions .ham-lead-act::before") {
-		t.Error("the phone action no longer needs an out-of-box tap slop: the button itself is 44px")
+	slop := ".ham-phone-actions .ham-lead-act::before { content: \"\"; position: absolute; left: 0; right: 0; top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); }"
+	if !strings.Contains(block, slop) {
+		t.Errorf("phone action tap slop must be the 44px vertical overlay, got:\n%s", block)
 	}
 	// Desktop row layout is unchanged.
 	if !strings.Contains(html, ".ham-row { display: grid; grid-template-columns: minmax(0, 1fr);") {

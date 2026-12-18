@@ -1064,10 +1064,9 @@ test('portrait phone row and filter bar keep the mobile invariants (#22814)', ()
   // not just <=480px, so 768 and 844x390 draw the same row as a phone.
   assert.match(row, /^\s*@media \(max-width: 640px\), \(\(pointer: coarse\) and \(max-width: 820px\)\), \(\(max-width: 1024px\) and \(max-height: 500px\) and \(orientation: landscape\) and \(pointer: coarse\)\) \{/m);
   assert.match(row, /\.ham-row\.ham-row-phone \{ display: flex; flex-direction: row; flex-wrap: wrap;[^}]*padding: var\(--sp-2\) var\(--sp-3\); \}/);
-  // #number + a two-line clamped title share the head line; tapping expands it.
+  // #number + the approved one-line clamped title share the head line; tapping expands it.
   assert.match(row, /\.ham-phone-title \{ flex: 1 1 100%; flex-direction: row; align-items: center;[^}]*min-height: var\(--tap-target\); \}/);
-  assert.match(row, /\.ham-phone-title-text \{[^}]*-webkit-line-clamp: var\(--ham-phone-title-clamp\);[^}]*line-clamp: var\(--ham-phone-title-clamp\);[^}]*white-space: normal;[^}]*overflow: hidden; \}/);
-  assert.doesNotMatch(row, /-webkit-line-clamp: 1;/, 'the one-line nowrap clamp overrode --ham-phone-title-clamp');
+  assert.match(row, /\.ham-phone-title-text \{[^}]*-webkit-line-clamp: 1;[^}]*line-height: var\(--tap-target\);[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis; \}/);
   // The repo chip's tap slop stays inside its box, so scrollWidth no longer
   // reports the 1-2px horizontal clip (#mobile).
   assert.match(row, /\.ham-phone-line \.ham-repo-chip::after \{ content: ""; position: absolute; left: 0; right: 0;[^}]*height: var\(--tap-target\);[^}]*\}/);
@@ -1112,7 +1111,7 @@ test('phone and tablet tiers keep the merged counts, the 44px action target and 
   const html = fs.readFileSync(path.join(__dirname, 'static/index.html'), 'utf8');
   // The odometer's day/week and velocity spans no longer vanish at phone
   // widths: they ride a second line under the all-time number.
-  const phoneTier = css.slice(css.indexOf('The freshness line\'s phone host'), css.indexOf('Portrait phone rows: two lines'));
+  const phoneTier = css.slice(css.indexOf('Phone activity monitor (phone tier'), css.indexOf('Portrait phone rows: two lines'));
   assert.match(phoneTier, /#activity-monitor-section \.ham-merged-line \{ display: flex; flex: 1 1 100%; order: 10;/);
   assert.match(phoneTier, /#activity-monitor-section \.ham-merged-sub, #activity-monitor-section \.ham-merged-vel \{ display: inline;/);
   assert.match(phoneTier, /\.ham-merged-vel:not\(\[hidden\]\)::before \{ content: "· "; \}/);
@@ -1120,16 +1119,23 @@ test('phone and tablet tiers keep the merged counts, the 44px action target and 
   // The desktop chip keeps the same single-line flex children.
   assert.match(css, /\.ham-merged-line \{ display: contents; \}/);
   assert.match(html, /<span class="ham-merged-line"><span class="ham-merged-sub">/, 'the sub counts and velocity share the phone-break wrapper');
-  // The verb's 44px button carries a 26px painted inner label, so the edge
-  // taps land on the verb and the label still ellipsizes.
-  assert.match(phoneTier, /#activity-monitor-section \.ham-phone-actions \.ham-lead-act \{[^}]*height: var\(--tap-target-touch\);[^}]*overflow: visible; \}/);
+  // The verb paints at 26px; a transparent ::before grows the target to
+  // 44px round the inner label the button ellipsizes.
+  assert.match(phoneTier, /#activity-monitor-section \.ham-phone-actions \.ham-lead-act \{[^}]*height: var\(--ham-phone-action-h\);[^}]*overflow: visible; \}/);
   assert.doesNotMatch(phoneTier, /#activity-monitor-section \.ham-phone-actions \.ham-lead-act \{[^}]*overflow: hidden;/);
-  assert.match(phoneTier, /\.ham-phone-actions \.ham-lead-act \.ham-act-label \{ display: inline-flex;[^}]*height: var\(--ham-phone-action-h\);[^}]*text-overflow: ellipsis;/);
+  assert.match(phoneTier, /#activity-monitor-section \.ham-phone-actions \.ham-lead-act \.ham-act-label \{ display: block;[^}]*text-overflow: ellipsis;/);
+  assert.match(phoneTier, /\.ham-phone-actions \.ham-lead-act::before \{ content: ""; position: absolute; left: 0; right: 0; top: calc\(\(var\(--ham-phone-action-h\) - var\(--tap-target-touch\)\) \/ 2\); bottom: calc\(\(var\(--ham-phone-action-h\) - var\(--tap-target-touch\)\) \/ 2\); \}/);
   // Every row kind hides the bulk checkbox; selection mode still reveals it.
   assert.match(phoneTier, /#activity-monitor-section \.ham-row \.ham-sel, #activity-monitor-section \.ham-sub \.ham-sel \{ display: none; \}/);
   assert.match(phoneTier, /#activity-monitor-panel\.ham-select-mode[^}]*\.ham-sel \{ display: inline-flex; \}/);
   // The fixed chat button's column is reserved below the rows.
   assert.match(phoneTier, /#activity-monitor-section #activity-monitor-panel \{ padding-bottom: var\(--chat-fab-clearance\); \}/);
+  // The sticky bar is capped at 100px, so the 13px age rides the meta line and
+  // the 44px density/refresh controls move to the Filters sheet.
+  assert.match(phoneTier, /#activity-monitor-section #activity-monitor-meta \.ham-fresh \{ display: inline-flex; width: auto; min-height: 0;/);
+  assert.match(phoneTier, /#activity-monitor-section #activity-monitor-meta \.ham-fresh \.ham-density,/);
+  assert.doesNotMatch(css, /\.ham-fresh-slot \{/, 'the freshness slot left the sticky bar');
+  assert.match(html, /\.ham-filter-sheet-extra \.ham-chip \{ min-height: var\(--tap-target-touch\); \}/);
   assert.match(tokens, /--chat-fab-clearance: calc\(var\(--chat-fab-size\) \+ var\(--chat-fab-inset\)\);/);
   // The skeleton replaces the cold "0" badge when no payload has landed.
   assert.match(html, /data-ham-skeleton="1"/);
