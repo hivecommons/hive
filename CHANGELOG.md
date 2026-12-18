@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.307.2)
+
+### Fixed
+
+- A relay that parks a headless task no longer stashes the parked task's uncommitted work when the next task on the same repository exits; the exit sweep and toolchain install now use the task's own workspace slot, and a dropped parked task's checkout is swept too ([#25163](https://github.com/hivecommons/hive/issues/25163)).
+
+### Security
+
+- Contributor agent launches no longer inherit the relay's hub registration token or router lookup credentials, and interactive contributors now need tmux 3.2 or newer to mask them (Debian 11 and Ubuntu 20.04 ship older tmux). If your LiteLLM proxy requires inference authentication, give Claude Code a separate inference key in `ANTHROPIC_API_KEY`, because `HIVE_LITELLM_API_KEY` now stays with the relay for model discovery and the launcher warns when only that key is set ([#25110](https://github.com/hivecommons/hive/issues/25110)).
+
 ## 2026-12-18 (v6.307.1)
 
 ### Fixed
