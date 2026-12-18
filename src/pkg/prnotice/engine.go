@@ -295,6 +295,46 @@ func buildNotice(transition Transition, attrs Attrs, now time.Time) (Notice, tim
 	return n, entered, true, nil
 }
 
+// StartedAt reports when the engine opened. The flusher uses it to decide
+// whether a stage pass has run since the process started: a pending item is
+// never settled against a record the previous process wrote.
+func (e *Engine) StartedAt() time.Time { return e.startedAt }
+
+// StagePassPending reports whether Flush is still waiting for a stage pass
+// recorded since the engine started.
+func (e *Engine) StagePassPending() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return !e.stagePassedSinceStart()
+}
+
+// AuditRateLimited records that the hook layer's own rate limit held back a
+// transition the operator route would otherwise have handled (#25215). It
+// sends and parks nothing; it writes one notify_pr_suppressed row with
+// reason rate_limit per operator and channel the notice would have reached,
+// so the operator-facing audit explains the missing notice.
+func (e *Engine) AuditRateLimited(transition Transition, attrs Attrs, detail string) {
+	if !e.enabled() {
+		return
+	}
+	n, _, ok, err := buildNotice(transition, attrs, e.clock.Now())
+	if err != nil || !ok {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := e.clock.Now()
+	recipients, suppressed := Audience(e.store.Users(), n, e.opts.ChannelEnabled)
+	for _, s := range suppressed {
+		e.auditSuppression(n.Occurrence, n.Event, n.Repo, n.Number, []string{s.User}, s.Channel, ReasonRateLimit, detail, now)
+	}
+	for _, r := range recipients {
+		for _, ref := range r.Channels {
+			e.auditSuppression(n.Occurrence, n.Event, n.Repo, n.Number, []string{r.User}, ref, ReasonRateLimit, detail, now)
+		}
+	}
+}
+
 // FlushResult reports what one Flush did.
 type FlushResult struct {
 	// Delivered is the number of channel sends (individual notices).

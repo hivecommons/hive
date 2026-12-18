@@ -143,6 +143,66 @@ Current v1 event coverage:
 | PR | merged | Includes the target branch (`merged into v6`) and merge/head SHA dedupe. |
 | PR | closed unmerged | Open → closed without merge. |
 
+### PR events
+
+`notifications.pr_events` turns on operator notices about pull request progress
+(hivecommons/hive#25209). It is **off by default**, so upgrading a hive sends
+nothing until an owner enables it and an operator opts into an event. Notices
+reuse the existing hook, transition, notification and escalation plumbing: the
+managed hooks hand `pr_stage_changed`, `pr_merged` and `pr_closed` to the
+operator-notice engine (`pkg/prnotice`), which decides who hears about what and
+records every send and suppression.
+
+```yaml
+notifications:
+  pr_events:
+    enabled: true
+    # a stage must hold this long before its notice goes out (default 5m)
+    settle_window: 5m
+    # one channel may receive this many notices per burst period before
+    # the rest are summarised (default 5; negative disables coalescing)
+    burst_threshold: 5
+    # coalescing window (default 2m)
+    burst_period: 2m
+    # empty allows every configured channel; otherwise an operator may
+    # only choose from this list
+    allowed_channels: [ntfy, slack, discord]
+```
+
+Events covered are PR merged, PR closed without merging, PR sent back
+(`needs-author`, `returned-to-contributor`), PR stalled, PR parked for a
+person's decision, and PR ready for a person to merge. Merge and close notices
+are sent immediately. The stage and stalled events are **settled**: the notice
+is parked, and goes out only after the settle window closes with the PR still
+in that stage (or still stalled). A PR that leaves and returns inside the
+window produces no notice for the flap.
+
+Each operator chooses, per event, the channels and the repo, stage and author
+filters in Settings. A PR the operator watches always notifies them for the
+events they enabled; an unwatched PR notifies them only when it matches their
+filters, and with no filters at all only watched PRs notify. Notices go over
+ntfy, Slack and Discord (the targeted `Notifier.SendTo` path), escalation push
+sinks and the email digest. The email digest queues items in the notice store
+and clears them only after the digest is sent, so they survive a restart.
+
+When `enabled` is true, saving Settings → Notifications regenerates the managed
+hooks `dashboard-notify-pr-stage-changed`, `dashboard-notify-pr-merged` and
+`dashboard-notify-pr-closed`, each with `route: operators`. Turning the switch
+off removes them; hooks the operator wrote by hand are left untouched. A
+`notify` hook with `route: operators` and an optional `channels: [ntfy, slack]`
+list uses the same engine, while a `notify` hook without the parameters keeps
+the original fan-out behaviour exactly.
+
+Staleness is checked against the stage store by a fixed 30 second flush job
+(`pr-notice-flush`). After a restart the flusher waits for a fresh stage pass
+before settling anything that was already pending, and drops a pending notice
+if the PR has left the stage in the meantime. Every send and every suppression
+is audited as `notify_pr_sent` or `notify_pr_suppressed` with one of the
+reasons `settle`, `dedupe`, `rate_limit`, `scope`, `channel_disabled`,
+`delivery_unknown` or `send_failed`, so an operator can see why a notice did or
+did not arrive. The hooks' own per-minute rate limit still applies; a notice
+the hook limit held back also gets a `rate_limit` row in the notice audit.
+
 ### Per-recipient attention budget (opt-in, off by default)
 
 Per-condition reminder limits do not add up to an attention budget: ten
