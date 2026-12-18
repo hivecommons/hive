@@ -9,6 +9,10 @@ const { randomUUID } = require('crypto');
 const PREFIX = 'hive-fix-push-';
 const REPO = /^[a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+$/i;
 const SHA = /^[a-f0-9]{40}$/i;
+// What git prints when GitHub itself refuses the push. Anything else (DNS,
+// TLS, a dropped connection, the timeout, an expired key, missing objects in
+// a shallow checkout) says nothing about the PR and is retryable.
+const GITHUB_REFUSAL = /\[remote rejected\]|\bpermission to \S+ denied\b|\bwrite access to repository not granted\b|\breturned error: 403\b|\bprotected branch\b/i;
 
 function recordPath(dir, taskID) {
   const safe = taskID.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 64);
@@ -182,6 +186,11 @@ function run(dir, taskID, pr) {
       return fail(7, 'The PR branch moved. Fetch it, merge, and run again.');
     }
     const detail = safeDetail(stderr.trim().split('\n').pop() || 'git push failed', record.token);
+    if (!GITHUB_REFUSAL.test(stderr)) {
+      // Not GitHub's answer: no result is written, so the hub keeps lending
+      // this head, and the agent runs the command again.
+      return fail(9, `Lent push did not go through (${detail}). This is not a GitHub refusal: wait a minute and run the same command again. If git reports a missing object, run "git fetch --unshallow" first. If it fails three times, end the run and quote this message.`);
+    }
     writeResult('refused', detail);
     return fail(8, `Lent push refused: ${detail}`);
   } finally {

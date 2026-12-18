@@ -118,14 +118,57 @@ if (process.env.PUSH_ERROR) {
   persist();
   assert.equal(run({ PUSH_ERROR: '[rejected] (fetch first)' }).status, 7);
   assert.deepEqual(readResult(dir, taskID), {});
-  const refused = run({ PUSH_ERROR: 'Server refused SECRET' });
+  const refused = run({ PUSH_ERROR: 'remote: Permission to fork/project.git denied to SECRET.' });
   assert.equal(refused.status, 8);
   assert.ok(!refused.stderr.includes(token));
-  assert.deepEqual(readResult(dir, taskID), { lent_push_result: 'refused', lent_push_detail: 'Server refused ***' });
+  assert.deepEqual(readResult(dir, taskID), { lent_push_result: 'refused', lent_push_detail: 'remote: Permission to fork/project.git denied to ***.' });
   const pushed = run();
   assert.equal(pushed.status, 0, pushed.stderr);
   assert.ok(pushed.stdout.includes(head));
   const observed = JSON.parse(fs.readFileSync(path.join(root, 'observed.json'), 'utf8'));
   assert.deepEqual(observed, { args: ['push', url, 'HEAD:refs/heads/fix/branch'], url, lent: true });
   assert.deepEqual(readResult(dir, taskID), { lent_push_result: 'pushed', lent_push_detail: '' });
+});
+
+test('lent push reports refused only for a GitHub refusal; other failures are retryable', t => {
+  const { dir, git, persist, run, dummyGit, realGit } = fixture(t);
+  fs.writeFileSync(dummyGit, `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === 'push') {
+  console.error(process.env.PUSH_ERROR);
+  process.exit(1);
+}
+const result = require('child_process').spawnSync(${JSON.stringify(realGit)}, args, { stdio: 'inherit' });
+process.exit(result.status ?? 1);
+`, { mode: 0o700 });
+  git('commit', '--allow-empty', '-m', 'Fix');
+  const refusals = [
+    ' ! [remote rejected] HEAD -> fix/branch (protected branch hook declined)',
+    'remote: Permission to fork/project.git denied to someone.',
+    'remote: Write access to repository not granted.',
+    "fatal: unable to access 'https://github.com/fork/project.git/': The requested URL returned error: 403",
+    'remote: error: GH006: Protected branch update failed for refs/heads/fix/branch.',
+  ];
+  for (const message of refusals) {
+    deleteRecord(dir, taskID);
+    persist();
+    const out = run({ PUSH_ERROR: message });
+    assert.equal(out.status, 8, `${message}: ${out.stderr}`);
+    assert.equal(readResult(dir, taskID).lent_push_result, 'refused', message);
+  }
+  const retryable = [
+    "fatal: unable to access 'https://github.com/fork/project.git/': Could not resolve host: github.com",
+    "fatal: unable to access 'https://github.com/fork/project.git/': gnutls_handshake() failed: The TLS connection was non-properly terminated.",
+    'error: RPC failed; curl 56 Recv failure: Connection reset by peer',
+    'fatal: did not receive expected object 0123456789abcdef0123456789abcdef01234567',
+    "fatal: Authentication failed for 'https://github.com/fork/project.git/'",
+  ];
+  for (const message of retryable) {
+    deleteRecord(dir, taskID);
+    persist();
+    const out = run({ PUSH_ERROR: message });
+    assert.equal(out.status, 9, `${message}: ${out.stderr}`);
+    assert.deepEqual(readResult(dir, taskID), {}, `a retryable failure must write no result: ${message}`);
+    assert.ok(out.stderr.includes('run the same command again'), out.stderr);
+  }
 });
