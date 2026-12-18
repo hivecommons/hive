@@ -1,0 +1,1 @@
+- Allowlist pkg/prnotice for the dashboard settings routes (#25216) (#25268)

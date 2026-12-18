@@ -199,6 +199,15 @@ func Audience(users []UserPrefs, n Notice, channelEnabled func(ChannelRef) bool)
 				})
 				continue
 			}
+			if !noticeAllowsChannel(n, ref) {
+				suppressed = append(suppressed, Suppressed{
+					User:    u.User,
+					Channel: ref,
+					Reason:  ReasonChannelDisabled,
+					Detail:  "channel is outside the hook's channels list",
+				})
+				continue
+			}
 			if hasChannel(mine, ref) {
 				continue
 			}
@@ -212,6 +221,47 @@ func Audience(users []UserPrefs, n Notice, channelEnabled func(ChannelRef) bool)
 	}
 	sort.SliceStable(recipients, func(i, j int) bool { return recipients[i].User < recipients[j].User })
 	return recipients, suppressed
+}
+
+// noticeAllowsChannel applies the hook's params.channels restriction. An
+// empty list allows every channel; otherwise the channel kind must appear
+// in it. The list is matched on kind only: a hook names "slack", not one
+// operator's named Slack destination.
+func noticeAllowsChannel(n Notice, ref ChannelRef) bool {
+	if len(n.Channels) == 0 {
+		return true
+	}
+	kind := strings.ToLower(strings.TrimSpace(ref.Kind))
+	for _, allowed := range n.Channels {
+		if kind == allowed {
+			return true
+		}
+	}
+	return false
+}
+
+// normalizeChannelKinds lowercases, trims and dedupes a channel kind list,
+// dropping blanks. nil in, nil out, so an unrestricted notice stays
+// unrestricted.
+func normalizeChannelKinds(kinds []string) []string {
+	var out []string
+	for _, k := range kinds {
+		k = strings.ToLower(strings.TrimSpace(k))
+		if k == "" {
+			continue
+		}
+		dup := false
+		for _, have := range out {
+			if have == k {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 func hasChannel(list []ChannelRef, ref ChannelRef) bool {

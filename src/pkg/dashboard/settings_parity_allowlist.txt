@@ -630,6 +630,10 @@ notifications.discord.rfc_backlink_comment # opt-in rich RFC notify gates; yaml-
 notifications.discord.rfc_format # opt-in rich RFC notify gates; yaml-only, documented in docs/notifications.md (#15926)
 notifications.discord.rfc_include_private # opt-in rich RFC notify gates; yaml-only, documented in docs/notifications.md (#15926)
 notifications.discord.rfc_threads # opt-in rich RFC notify gates; yaml-only, documented in docs/notifications.md (#15926)
+notifications.pr_events.allowed_channels[] # PR notice channel allowlist; yaml-only until the Settings PR events panel lands (#25215, #25218)
+notifications.pr_events.burst_period # PR notice coalescing window; yaml-only until the Settings PR events panel lands (#25215, #25218)
+notifications.pr_events.burst_threshold # PR notice coalescing threshold; yaml-only until the Settings PR events panel lands (#25215, #25218)
+notifications.pr_events.settle_window # PR notice settle window; yaml-only until the Settings PR events panel lands (#25215, #25218)
 planning.design_labels[] # TODO #11854
 planning.plan_labels[] # TODO #11854
 project.agent_issue_decision_policy # TODO #12851

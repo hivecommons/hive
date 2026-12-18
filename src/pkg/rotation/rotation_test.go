@@ -271,3 +271,25 @@ func TestHeadroomMarshalJSONPlanType(t *testing.T) {
 		t.Fatalf("plan_type missing from reading with a plan: %s", data)
 	}
 }
+
+// hivecommons/hive#25260: a provider no lane runs on (here an exhausted
+// google plan) must not be the floor a lane on another provider reads.
+func TestLowestPctRemainingForSkipsOtherProviders(t *testing.T) {
+	now := time.Now()
+	resp := HeadroomResponse{Providers: []Headroom{
+		{Provider: "anthropic", Available: true, PctRemaining: 41, CapturedAt: now},
+		{Provider: "google", Available: false, PctRemaining: 0, CapturedAt: now},
+	}}
+	if pct, ok := resp.LowestPctRemainingFor("anthropic"); !ok || pct != 41 {
+		t.Fatalf("LowestPctRemainingFor(anthropic) = %v, %v; want 41, true", pct, ok)
+	}
+	if pct, ok := resp.LowestPctRemainingFor(""); !ok || pct != 0 {
+		t.Fatalf("LowestPctRemainingFor(\"\") = %v, %v; want 0, true", pct, ok)
+	}
+	if pct, ok := resp.LowestPctRemaining(); !ok || pct != 0 {
+		t.Fatalf("LowestPctRemaining() = %v, %v; want 0, true", pct, ok)
+	}
+	if pct, ok := resp.LowestPctRemainingFor("openai"); ok || pct != 0 {
+		t.Fatalf("LowestPctRemainingFor(openai) = %v, %v; want 0, false", pct, ok)
+	}
+}
