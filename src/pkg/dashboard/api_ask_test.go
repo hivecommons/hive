@@ -494,8 +494,8 @@ func TestAskNeedsHubAndHubFields(t *testing.T) {
 	}
 }
 
-// TestAskHubVouchesField: Settings warns only when a self-hosted hive asks for
-// hub-mode Ask with the hub tunnel on (#25134).
+// TestAskHubVouchesField: Settings warns when a self-hosted hive with the hub
+// tunnel on has Ask on in hub or direct mode (#25134).
 func TestAskHubVouchesField(t *testing.T) {
 	hubMode := config.AskConfig{Enabled: askTrue(), Mode: config.AskModeHub}
 	tunnel := config.HubConfig{URL: "https://hub.example", Tunnel: true}
@@ -507,7 +507,8 @@ func TestAskHubVouchesField(t *testing.T) {
 	}{
 		{"self-hosted hub mode with tunnel", hubMode, tunnel, true},
 		{"no tunnel", hubMode, config.HubConfig{URL: "https://hub.example"}, false},
-		{"direct mode", askDirect, tunnel, false},
+		{"direct mode", askDirect, tunnel, true},
+		{"mode off", config.AskConfig{Enabled: askTrue(), Mode: config.AskModeOff}, tunnel, false},
 		{"ask not switched on", config.AskConfig{Mode: config.AskModeHub}, tunnel, false},
 		{"hosted hive", hubMode, config.HubConfig{URL: "https://hub.example", Tunnel: true, HiveType: config.HiveTypeHosted}, false},
 	}
@@ -516,5 +517,12 @@ func TestAskHubVouchesField(t *testing.T) {
 		if got := featuresAskResponse(s.deps.Config)["askHubVouches"]; got != tc.want {
 			t.Errorf("%s: askHubVouches = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+	// HIVE_ASK_ENABLED turns Ask on with nothing saved in hive.yaml; the hub
+	// can still ask over the tunnel, so the warning shows.
+	s, _ := askTestServer(t, config.AskConfig{Mode: config.AskModeHub}, tunnel, "")
+	t.Setenv(config.EnvAskEnabled, "true")
+	if got := featuresAskResponse(s.deps.Config)["askHubVouches"]; got != true {
+		t.Errorf("env override: askHubVouches = %v, want true", got)
 	}
 }

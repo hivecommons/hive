@@ -1165,6 +1165,11 @@ func TestFeatureSettingsAsk(t *testing.T) {
 			t.Fatalf("disclosure %q does not mention %q", preview.WideningDisclosure, want)
 		}
 	}
+	// The tunnel trust applies in direct mode too, so turning Ask on names it.
+	direct, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askEnabled": true, "askMode": "direct"})
+	if err != nil || !strings.Contains(direct.WideningDisclosure, "hub.tunnel") {
+		t.Fatalf("direct mode disclosure %q does not mention hub.tunnel: %v", direct.WideningDisclosure, err)
+	}
 	p, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askEnabled": false, "askMode": "off"})
 	if err != nil || strings.Contains(p.WideningDisclosure, "askEnabled") || strings.Contains(p.WideningDisclosure, "askMode") {
 		t.Fatalf("turning Ask off is no widening: %q, %v", p.WideningDisclosure, err)
