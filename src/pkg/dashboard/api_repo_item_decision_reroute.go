@@ -53,6 +53,8 @@ const (
 type repoItemPRFacts struct {
 	Author, HeadSHA, Title, URL string
 	OpenedAt                    time.Time
+	// Labels are the PR's current labels, as the one read reports them.
+	Labels []string
 }
 
 func (s *Server) repoItemPRFacts(ctx context.Context, repoFull string, number int) (repoItemPRFacts, error) {
@@ -64,9 +66,13 @@ func (s *Server) repoItemPRFacts(ctx context.Context, repoFull string, number in
 	if st := pr.GetState(); st != "" && !strings.EqualFold(st, "open") {
 		return repoItemPRFacts{}, fmt.Errorf("%s#%d is not open", repoFull, number)
 	}
+	labels := make([]string, 0, len(pr.Labels))
+	for _, l := range pr.Labels {
+		labels = append(labels, l.GetName())
+	}
 	return repoItemPRFacts{
 		Author: strings.TrimSpace(pr.GetUser().GetLogin()), HeadSHA: pr.GetHead().GetSHA(),
-		Title: pr.GetTitle(), URL: pr.GetHTMLURL(), OpenedAt: pr.GetCreatedAt().Time,
+		Title: pr.GetTitle(), URL: pr.GetHTMLURL(), OpenedAt: pr.GetCreatedAt().Time, Labels: labels,
 	}, nil
 }
 

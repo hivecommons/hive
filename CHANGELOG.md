@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.296.1)
+
+### Fixed
+
+- The ioscan classifier — and the trajectory reviewer, knowledge advisor and intent verdicts that share its endpoint resolution — now presents the key of the named model gateway that serves its endpoint in preference to the legacy governor.litellm key (the trajectory block's own api_key_file/api_key_env still wins), so a key renewed in Settings → Model Gateways actually reaches the classifier instead of the endpoint answering 401/403 on every call and, under fail-open, untrusted text passing on unclassified (hivecommons/hive#25071).
+
+## 2026-12-18 (v6.296.0)
+
+### Added
+
+- Every hive agent role now has an explicit, data-driven work lane a ClankeR can actually take: the reviewer keeps its ranked review queue, scanner and the other issue lanes are served by the lane's own filters instead of a wildcard, and roles with no separable stream are marked "no lane" with a reason in the ClankeR role list so an operator cannot grant a role that would sit idle. `GET /api/contribute/role-work?role=NAME` (plus claim, renew and release) is one surface over one claim record shape for every role, guarded by the existing `hub.clanker_agent_roles` and `hub.clanker_agent_grants` gate; a scanner ClankeR is no longer offered ordinary issues, and an issue outside its lane is refused by name.
+
+### Fixed
+
+- A hive whose hive.yaml spells a Clanker role in mixed case, or pads a grant login with spaces, now loads and normalizes those values instead of refusing to start over a cosmetic spelling, while the Settings and contributor-card write paths still answer a mixed-case value with a 400 naming it.
+
 ## 2026-12-18 (v6.295.0)
 
 ### Added
