@@ -273,8 +273,18 @@ func featureDisclosure(args map[string]any) string {
 	if v, ok := args["askEnabled"].(bool); ok && v {
 		warnings = append(warnings, "askEnabled turns on Ask Hive: the questions people type, and their dashboard section label, are sent to Kapa.ai, an AI service; on a self-hosted hive with hub.tunnel on, the hub can then ask, and grant or withdraw Ask consent, as the owner's hub login over the tunnel, in hub or direct mode, and with no dashboard access list that login gets the owner role for Ask only")
 	}
-	if v, ok := args["askMode"].(string); ok && strings.EqualFold(strings.TrimSpace(v), "hub") {
-		warnings = append(warnings, "askMode hub: questions go through the hub's Ask relay, authenticated with this hive's hub credential")
+	// ask.mode is saved on its own: with ask.enabled already true, moving the
+	// mode from off to hub or direct is what turns Ask on, so a mode-only
+	// update gets the same tunnel disclosure as askEnabled: true.
+	if v, ok := args["askMode"].(string); ok {
+		mode := strings.ToLower(strings.TrimSpace(v))
+		askOn, _ := args["askEnabled"].(bool)
+		if mode == "hub" {
+			warnings = append(warnings, "askMode hub: questions go through the hub's Ask relay, authenticated with this hive's hub credential")
+		}
+		if (mode == "hub" || mode == "direct") && !askOn {
+			warnings = append(warnings, "askMode "+mode+" turns on Ask Hive when ask.enabled is already saved true: the questions people type, and their dashboard section label, are sent to Kapa.ai, an AI service; on a self-hosted hive with hub.tunnel on, the hub can then ask, and grant or withdraw Ask consent, as the owner's hub login over the tunnel, in hub or direct mode, and with no dashboard access list that login gets the owner role for Ask only")
+		}
 	}
 	if len(warnings) == 0 {
 		return "No obvious authority widening detected from the provided feature fields."

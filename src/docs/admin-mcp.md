@@ -1697,7 +1697,8 @@ refuses any other role.
   write; turning it on is named in the preview's widening disclosure.
 - `governor.feature_settings` also takes Ask Hive's `askEnabled` (`ask.enabled`)
   and `askMode` (`ask.mode`: `off`, `hub` or `direct`), the controls on
-  Settings → Features → Ask Hive. Its preview names turning Ask on, which on a
+  Settings → Features → Ask Hive. Its preview names turning Ask on (`askEnabled: true`, or `askMode` `hub` or
+  `direct` alone, which turns Ask on when `ask.enabled` is already saved true), which on a
   self-hosted hive with `hub.tunnel` on lets the hub ask as the owner's hub
   login over the tunnel in hub or direct mode (#25116), and choosing hub mode.
   Read the current state from `settings_read` section `governor`

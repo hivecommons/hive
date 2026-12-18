@@ -1170,6 +1170,23 @@ func TestFeatureSettingsAsk(t *testing.T) {
 	if err != nil || !strings.Contains(direct.WideningDisclosure, "hub.tunnel") {
 		t.Fatalf("direct mode disclosure %q does not mention hub.tunnel: %v", direct.WideningDisclosure, err)
 	}
+	// A mode-only update can turn Ask on when ask.enabled is already saved
+	// true, so it names the tunnel authority as well, in either mode.
+	for _, mode := range []string{"direct", "hub", " Direct "} {
+		only, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askMode": mode})
+		if err != nil || !strings.Contains(only.WideningDisclosure, "hub.tunnel") || !strings.Contains(only.WideningDisclosure, "owner role for Ask only") {
+			t.Fatalf("mode-only %q disclosure %q does not name the tunnel authority: %v", mode, only.WideningDisclosure, err)
+		}
+	}
+	// With askEnabled true in the same call the tunnel text is said once.
+	both, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askEnabled": true, "askMode": "direct"})
+	if err != nil || strings.Count(both.WideningDisclosure, "owner role for Ask only") != 1 {
+		t.Fatalf("tunnel text should appear once: %q, %v", both.WideningDisclosure, err)
+	}
+	off, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askMode": "off"})
+	if err != nil || strings.Contains(off.WideningDisclosure, "hub.tunnel") {
+		t.Fatalf("mode off alone is no widening: %q, %v", off.WideningDisclosure, err)
+	}
 	p, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askEnabled": false, "askMode": "off"})
 	if err != nil || strings.Contains(p.WideningDisclosure, "askEnabled") || strings.Contains(p.WideningDisclosure, "askMode") {
 		t.Fatalf("turning Ask off is no widening: %q, %v", p.WideningDisclosure, err)
