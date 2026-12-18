@@ -86,3 +86,44 @@ func TestOwnerActionSignRejectsBadInput(t *testing.T) {
 		t.Fatalf("restart = %+v, %v", req, err)
 	}
 }
+
+func TestOwnerActionRejectsMissingAndInvalidKeys(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatalf("owner-action must not contact the server: %s %s", r.Method, r.URL.Path)
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	if _, _, err := execute(t, server, "", "owner-action", "keygen"); err == nil {
+		t.Error("keygen without --key-file succeeded")
+	}
+	if _, _, err := execute(t, server, "", "owner-action", "keygen", "--key-file", filepath.Join(dir, "missing", "owner.key")); err == nil {
+		t.Error("keygen into a missing directory succeeded")
+	}
+	if _, _, err := execute(t, server, "", "owner-action", "sign", "--hive", "byo-a--b"); err == nil {
+		t.Error("sign without required flags succeeded")
+	}
+
+	badKey := filepath.Join(dir, "bad.key")
+	if err := os.WriteFile(badKey, []byte("not-hex\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goodKey := filepath.Join(dir, "good.key")
+	if err := os.WriteFile(goodKey, []byte(strings.Repeat("ab", 32)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		key, owner, id string
+		ttl            time.Duration
+	}{
+		"no owner":    {goodKey, "", "", time.Minute},
+		"zero ttl":    {goodKey, "alice", "", 0},
+		"long id":     {goodKey, "alice", strings.Repeat("x", 129), time.Minute},
+		"missing key": {filepath.Join(dir, "absent.key"), "alice", "", time.Minute},
+		"bad seed":    {badKey, "alice", "", time.Minute},
+	} {
+		if _, err := signOwnerAction(tc.key, "byo-a--b", tc.owner, "restart", tc.id, nil, tc.ttl, now); err == nil {
+			t.Errorf("%s: signed", name)
+		}
+	}
+}
