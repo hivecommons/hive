@@ -79,6 +79,8 @@ func TestStageTrackerClankerFaceSitesWiring(t *testing.T) {
 		"clankerFace(ak, author, authorCls, who)",
 		// The stage chevron's next mover.
 		"clankerFace(actorKind, actorLogin, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind)",
+		// The next mover's login comes from the kind-checked helper.
+		"stageTrackerActorFaceLogin(item, actorKind)",
 		// The chevron's claim holder ("Held by: @...") .
 		"clankerFace(holderKind, claimant.login, 'ham-ico ham-actor-ico'",
 		// The lit "PR in progress" worker.
@@ -90,4 +92,56 @@ func TestStageTrackerClankerFaceSitesWiring(t *testing.T) {
 			t.Errorf("index.html is missing the clanker face at a row site: %q", want)
 		}
 	}
+}
+
+// TestStageTrackerClankerFaceKeepsPersonCard: a clanker's face replaces the
+// robot glyph, and the per-person card (#22383) must still ride it. An <img>
+// cannot hold an SVG <title>, so the card goes into its title attribute.
+func TestStageTrackerClankerFaceKeepsPersonCard(t *testing.T) {
+	html := indexHTML(t)
+	script := stageTrackerRowsPreludeJS(t, html) + "\n" + strings.Join([]string{
+		jsFunc(t, html, "ghAvatarURL"),
+		jsConstLine(t, html, "CLANKER_FACE_PX"),
+		jsFunc(t, html, "clankerFace"),
+		jsFunc(t, html, "stageTrackerPersonKey"),
+		jsFunc(t, html, "stageTrackerPersonCountsText"),
+		jsFunc(t, html, "stageTrackerPersonCardText"),
+		jsFunc(t, html, "stageTrackerPerson"),
+		jsFunc(t, html, "stageTrackerWithPersonCard"),
+	}, "\n") + `
+const assert = require('assert');
+const data = { people: { odttlnt: { login: 'odttlnt', clanker: true,
+  week: { issues_filed: 0, prs_opened: 1, prs_merged: 0, claims: 0 },
+  all_time: { issues_filed: 0, prs_opened: 2, prs_merged: 1, claims: 0 } } } };
+
+const face = clankerFace('clanker', 'odttlnt', 'ham-author-ico ham-author-clanker', 'clanker · @odttlnt');
+const out = stageTrackerWithPersonCard(face, 'odttlnt', data);
+assert.ok(out.startsWith('<img'), out);
+assert.ok(out.includes('This week: 0 issues filed · 1 PR opened · 0 merged · 0 claims'), 'the person card must ride the face: ' + out);
+assert.strictEqual((out.match(/ title="/g) || []).length, 1, 'exactly one hover on the face: ' + out);
+// The glyph fallback still carries the plain label.
+assert.ok(out.includes('data-face-label="clanker · @odttlnt"'), out);
+// No entry for the person: the face is unchanged.
+assert.strictEqual(stageTrackerWithPersonCard(face, 'stranger', data), face);
+// The SVG path is unchanged.
+const svg = stageTrackerIcon('clanker', 'ham-ico ham-actor-ico', 'Next move: clanker');
+assert.ok(stageTrackerWithPersonCard(svg, 'odttlnt', data).includes('<title>@odttlnt'), 'svg card unchanged');
+`
+	runStageTrackerRowActionsScript(t, script)
+}
+
+// TestStageTrackerActorFaceLoginMatchesKind: the chevron's face is drawn from
+// stage_actor.login only when stage_actor is the kind the chevron shows, so a
+// clanker chevron never shows another account's avatar.
+func TestStageTrackerActorFaceLoginMatchesKind(t *testing.T) {
+	html := indexHTML(t)
+	script := stageTrackerRowsPreludeJS(t, html) + "\n" + jsFunc(t, html, "stageTrackerActorFaceLogin") + `
+const assert = require('assert');
+assert.strictEqual(stageTrackerActorFaceLogin({ stage_actor: { kind: 'clanker', login: 'odttlnt' } }, 'clanker'), 'odttlnt');
+assert.strictEqual(stageTrackerActorFaceLogin({ stage_actor: { kind: 'hive', login: 'fixer' } }, 'clanker'), '', 'a different kind must not lend its login');
+assert.strictEqual(stageTrackerActorFaceLogin({ stage_actor: { kind: 'clanker' } }, 'clanker'), '');
+assert.strictEqual(stageTrackerActorFaceLogin({}, 'clanker'), '');
+assert.strictEqual(stageTrackerActorFaceLogin(null, 'clanker'), '');
+`
+	runStageTrackerRowActionsScript(t, script)
 }

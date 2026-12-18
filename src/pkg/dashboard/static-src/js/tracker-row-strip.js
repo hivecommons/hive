@@ -503,9 +503,9 @@
       // which the server leaves out of human_attention past the gate).
       const humanRequired = typeof stageTrackerHumanAttentionOf !== 'function' || !!stageTrackerHumanAttentionOf(item) || (typeof stageTrackerNeedsHumanAsk === 'function' && !!stageTrackerNeedsHumanAsk(item));
       // The next mover's face when a clanker is it: the server's stage_actor
-      // already carries the login. Without one, the kind's glyph (unchanged).
-      const stageActorNow = typeof stageTrackerStageActor === 'function' ? stageTrackerStageActor(item) : null;
-      const actorLogin = (stageActorNow && stageActorNow.login) || '';
+      // carries the login, used only when it names the same kind. Without
+      // one, the kind's glyph (unchanged).
+      const actorLogin = typeof stageTrackerActorFaceLogin === 'function' ? stageTrackerActorFaceLogin(item, actorKind) : '';
       const actorIco = actorKind && (!humanIcon || humanRequired)
         ? (typeof clankerFace === 'function'
           ? clankerFace(actorKind, actorLogin, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind)

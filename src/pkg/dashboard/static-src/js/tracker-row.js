@@ -205,6 +205,14 @@
       const sa = item && item.stage_actor;
       return sa && typeof sa === 'object' && sa.kind ? sa : null;
     }
+    // The login whose face stands for the next mover: stage_actor's login, but
+    // only when stage_actor is the same kind the chevron shows. The stage-0
+    // "new" path can name the author's kind while stage_actor is someone
+    // else, and a face must never show the wrong account. '' -> the glyph.
+    function stageTrackerActorFaceLogin(item, actorKind) {
+      const sa = stageTrackerStageActor(item);
+      return sa && String(sa.kind) === String(actorKind) ? String(sa.login || '') : '';
+    }
     function stageTrackerActorKind(item) {
       // Guarded: test harnesses lift this function by name without the 000-new helpers.
       const fresh = typeof stageTrackerNewState === 'function' ? stageTrackerNewState(item) : null;
