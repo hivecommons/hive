@@ -1064,9 +1064,9 @@ test('portrait phone row and filter bar keep the mobile invariants (#22814)', ()
   // not just <=480px, so 768 and 844x390 draw the same row as a phone.
   assert.match(row, /^\s*@media \(max-width: 640px\), \(\(pointer: coarse\) and \(max-width: 820px\)\), \(\(max-width: 1024px\) and \(max-height: 500px\) and \(orientation: landscape\) and \(pointer: coarse\)\) \{/m);
   assert.match(row, /\.ham-row\.ham-row-phone \{ display: flex; flex-direction: row; flex-wrap: wrap;[^}]*padding: var\(--sp-2\) var\(--sp-3\); \}/);
-  // #number + the approved one-line clamped title share the head line; tapping expands it.
+  // #number + the two-line clamped title share the head line; tapping expands it.
   assert.match(row, /\.ham-phone-title \{ flex: 1 1 100%; flex-direction: row; align-items: center;[^}]*min-height: var\(--tap-target\); \}/);
-  assert.match(row, /\.ham-phone-title-text \{[^}]*-webkit-line-clamp: 1;[^}]*line-height: var\(--tap-target\);[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis; \}/);
+  assert.match(row, /\.ham-phone-title-text \{[^}]*-webkit-line-clamp: var\(--ham-phone-title-clamp\);[^}]*line-clamp: var\(--ham-phone-title-clamp\);[^}]*white-space: normal;[^}]*overflow: hidden; \}/);
   // The repo chip's tap slop stays inside its box, so scrollWidth no longer
   // reports the 1-2px horizontal clip (#mobile).
   assert.match(row, /\.ham-phone-line \.ham-repo-chip::after \{ content: ""; position: absolute; left: 0; right: 0;[^}]*height: var\(--tap-target\);[^}]*\}/);
@@ -1119,12 +1119,11 @@ test('phone and tablet tiers keep the merged counts, the 44px action target and 
   // The desktop chip keeps the same single-line flex children.
   assert.match(css, /\.ham-merged-line \{ display: contents; \}/);
   assert.match(html, /<span class="ham-merged-line"><span class="ham-merged-sub">/, 'the sub counts and velocity share the phone-break wrapper');
-  // The verb paints at 26px; a transparent ::before grows the target to
-  // 44px round the inner label the button ellipsizes.
-  assert.match(phoneTier, /#activity-monitor-section \.ham-phone-actions \.ham-lead-act \{[^}]*height: var\(--ham-phone-action-h\);[^}]*overflow: visible; \}/);
+  // The button is the 44px tap target; the inner label paints at 26px and
+  // ellipsizes, so the paint/hit benchmark holds without any clipped slop.
+  assert.match(phoneTier, /#activity-monitor-section \.ham-phone-actions \.ham-lead-act \{[^}]*height: var\(--tap-target-touch\);[^}]*overflow: visible; \}/);
   assert.doesNotMatch(phoneTier, /#activity-monitor-section \.ham-phone-actions \.ham-lead-act \{[^}]*overflow: hidden;/);
-  assert.match(phoneTier, /#activity-monitor-section \.ham-phone-actions \.ham-lead-act \.ham-act-label \{ display: block;[^}]*text-overflow: ellipsis;/);
-  assert.match(phoneTier, /\.ham-phone-actions \.ham-lead-act::before \{ content: ""; position: absolute; left: 0; right: 0; top: calc\(\(var\(--ham-phone-action-h\) - var\(--tap-target-touch\)\) \/ 2\); bottom: calc\(\(var\(--ham-phone-action-h\) - var\(--tap-target-touch\)\) \/ 2\); \}/);
+  assert.match(phoneTier, /#activity-monitor-section \.ham-phone-actions \.ham-lead-act \.ham-act-label \{ display: inline-flex;[^}]*height: var\(--ham-phone-action-h\);[^}]*text-overflow: ellipsis;/);
   // Every row kind hides the bulk checkbox; selection mode still reveals it.
   assert.match(phoneTier, /#activity-monitor-section \.ham-row \.ham-sel, #activity-monitor-section \.ham-sub \.ham-sel \{ display: none; \}/);
   assert.match(phoneTier, /#activity-monitor-panel\.ham-select-mode[^}]*\.ham-sel \{ display: inline-flex; \}/);

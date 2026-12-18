@@ -1535,19 +1535,18 @@
       .ham-phone-claim .ham-claim-ico { width: var(--fs-xs); height: var(--fs-xs); flex: 0 0 auto; }
       .ham-phone-claim .ham-claim-age { opacity: 0.8; font-variant-numeric: tabular-nums; }
       .ham-phone-actions { display: flex; align-items: center; gap: var(--ham-phone-action-gap); margin-top: var(--ham-phone-state-action-gap); min-height: var(--tap-target-touch); }
-      /* The verb paints at 26px with the approved pill, and a transparent
-         ::before grows the target to 44px. The button no longer hides
-         overflow (that clipped the slop); a long label ellipsizes inside the
-         inner .ham-act-label span instead. The slop stays inside the action
-         row's vertical gap, so it never reaches the state line above or the
-         meta line below. */
-      #activity-monitor-section .ham-phone-actions .ham-lead-act { position: relative; flex: 1 1 0; min-width: 0; height: var(--ham-phone-action-h); min-height: var(--ham-phone-action-h); max-height: var(--ham-phone-action-h); justify-content: center; border-radius: var(--r-lg); padding: 0 var(--sp-3); font-size: var(--ham-phone-act-fs); font-weight: var(--fw-semibold); white-space: nowrap; overflow: visible; }
-      #activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      /* The verb's paint is the approved 26px, carried by an inner label;
+         the button itself is the transparent 44px tap target. Nothing paints
+         outside a clipped box, so the edge probes land on the verb, and a
+         long label ellipsizes inside the span. */
+      #activity-monitor-section .ham-phone-actions .ham-lead-act { position: relative; flex: 1 1 0; min-width: 0; height: var(--tap-target-touch); min-height: var(--tap-target-touch); max-height: var(--tap-target-touch); justify-content: center; padding: 0; border: 0; border-radius: var(--r-lg); background: transparent; color: var(--ham-act-ink); overflow: visible; }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { display: inline-flex; align-items: center; justify-content: center; width: 100%; min-width: 0; max-width: 100%; height: var(--ham-phone-action-h); padding: 0 var(--sp-3); border: var(--line-width) solid var(--ham-act-fill); border-radius: var(--r-lg); background: var(--ham-act-fill); color: var(--ham-act-ink); font-size: var(--ham-phone-act-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       #activity-monitor-section .ham-phone-actions .ham-lead-act::after { content: none; }
-      #activity-monitor-section .ham-phone-actions .ham-lead-act.ham-act-primary { background: var(--ham-phone-soft-bg); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
-      #activity-monitor-section .ham-phone-actions .ham-lead-act.ham-act-secondary { background: var(--panel); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
-      #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] { flex: 1 1 100%; background: var(--panel-strong); border-color: var(--line-strong); border-style: dashed; color: var(--ham-phone-meta-ink); opacity: var(--opacity-disabled); }
-      #activity-monitor-section .ham-phone-actions .ham-lead-act::before { content: ""; position: absolute; left: 0; right: 0; top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act.ham-act-primary { --ham-act-fill: var(--ham-phone-soft-bg); --ham-act-line: var(--ham-phone-soft-line); --ham-act-ink: var(--ham-phone-soft-ink); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act.ham-act-secondary { --ham-act-fill: var(--panel); --ham-act-line: var(--ham-phone-soft-line); --ham-act-ink: var(--ham-phone-soft-ink); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] { flex: 1 1 100%; --ham-act-fill: var(--panel-strong); --ham-act-line: var(--line-strong); --ham-act-ink: var(--ham-phone-meta-ink); opacity: var(--opacity-disabled); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { border-color: var(--ham-act-line, var(--ham-act-fill)); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] .ham-act-label { border-style: dashed; }
       .ham-phone-actions .ham-row-tools { position: static; left: auto; right: auto; top: auto; width: auto; flex: 0 0 auto; display: inline-flex; flex-direction: row; align-items: center; gap: var(--ham-phone-action-gap); }
       .ham-phone-actions .ham-row-tools .ham-sel { display: none; }
       .ham-select-mode .ham-phone-actions .ham-row-tools .ham-sel { display: inline-flex; }
@@ -1619,11 +1618,10 @@
          --sp-1 overhang was what scrollWidth reported as a small clip. */
       #activity-monitor-section .ham-phone-line .ham-repo-chip::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: var(--tap-target); transform: translateY(-50%); }
       #activity-monitor-section .ham-phone-num { display: inline-flex; align-items: center; min-height: var(--tap-target); }
-      /* The approved portrait row clamps the title to one line (the card
-         acceptance probe pins webkit-line-clamp: 1); wider phone tiers keep
-         the two-line clamp from --ham-phone-title-clamp above. */
-      #activity-monitor-section .ham-phone-title-text { display: block; flex: 1 1 0; min-width: 0; max-height: var(--tap-target); -webkit-line-clamp: 1; line-height: var(--tap-target); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; white-space: normal; overflow: visible; }
+      /* Two lines, per --ham-phone-title-clamp: the approved compact row
+         clamps long titles at two lines and expands in place on tap. */
+      #activity-monitor-section .ham-phone-title-text { display: -webkit-box; flex: 1 1 0; min-width: 0; max-height: calc(var(--ham-phone-title-lh) * var(--ham-phone-title-clamp) * 1em); -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-phone-title-clamp); line-clamp: var(--ham-phone-title-clamp); line-height: var(--ham-phone-title-lh); white-space: normal; overflow: hidden; }
+      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { display: block; max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; line-clamp: unset; white-space: normal; overflow: visible; }
       #activity-monitor-section .ham-phone-state { display: contents; }
       #activity-monitor-section .ham-phone-person, #activity-monitor-section .ham-phone-claim { display: none; }
       #activity-monitor-section .ham-phone-strip { order: 2; flex: 0 1 auto; min-width: 0; }
