@@ -187,8 +187,10 @@ func (s *Server) delegatedActorEvents(repo string, number int, art review.Artifa
 				Login:  receipt.Agent,
 				Role:   string(receipt.Perspective),
 				Action: delegatedActionReviewed,
-				Head:   shortHead(receipt.Head),
-				At:     receipt.ReceivedAt,
+				// item.HeadSHA is the commit; receipt.Head is the review-head
+				// name (agents.<name>.review_heads), not a SHA.
+				Head: shortHead(item.HeadSHA),
+				At:   receipt.ReceivedAt,
 			})
 		}
 	}

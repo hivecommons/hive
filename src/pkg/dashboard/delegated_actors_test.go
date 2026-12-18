@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/claims"
+	"github.com/hivecommons/hive/pkg/review"
 )
 
 // TestMergeDelegatedActorsFoldsPerContributor: the dialog shows ONE face per
@@ -105,6 +106,24 @@ func TestActorInitialsReadsAgentNames(t *testing.T) {
 
 // TestFixPRRefSplitsLogReferences: the rework log stores "owner/repo#N"; a
 // malformed reference must match nothing rather than everything.
+// TestDelegatedActorEventsCarryTheCommitNotTheReviewHead: a receipt's Head is
+// the review-head NAME ("code-reviewer-sol"), not a SHA; the hover's "head" is
+// the item's commit, so it must come from the aggregate's HeadSHA.
+func TestDelegatedActorEventsCarryTheCommitNotTheReviewHead(t *testing.T) {
+	var s *Server
+	art := review.Artifact{Items: []review.Aggregate{{
+		Repo: "o/r", Number: 7, HeadSHA: "abc1234def5678",
+		ReportReceipts: []review.ReportReceipt{{Agent: "alice", Perspective: "correctness", Head: "code-reviewer-sol", ReceivedAt: time.Now()}},
+	}}}
+	events := s.delegatedActorEvents("o/r", 7, art)
+	if len(events) != 1 {
+		t.Fatalf("events = %+v, want one receipt event", events)
+	}
+	if events[0].Head != "abc1234" {
+		t.Fatalf("Head = %q, want the item's short commit, never the review-head name", events[0].Head)
+	}
+}
+
 func TestFixPRRefSplitsLogReferences(t *testing.T) {
 	if r, n := fixPRRefRepo("hivecommons/hive#25145"), fixPRRefNumber("hivecommons/hive#25145"); r != "hivecommons/hive" || n != 25145 {
 		t.Errorf("split = %q #%d", r, n)

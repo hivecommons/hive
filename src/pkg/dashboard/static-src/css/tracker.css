@@ -716,8 +716,8 @@
     .ham-plan-fact[data-state="blocks"] .ham-plan-fact-mark { color: var(--status-error); }
     .ham-plan-fact-label { color: var(--text); font-weight: var(--fw-semibold); margin-right: var(--sp-2); }
     .ham-plan-rule .ham-plan-label { margin-right: var(--sp-2); }
-    /* Clankers involved (2026-12): the contributors the hive can prove touched
-       this item, newest first, one face each. A face is either the avatar or an
+    /* Who has been on this (2026-12): every actor the hive can prove touched
+       this item (Clankers, resident agents, pipeline identities), newest first, one face each. A face is either the avatar or an
        initials tile, both at the same fixed size, so the row never reflows when
        one of them swaps in. Tokens only. */
     .ham-plan-actors-block { margin-top: var(--sp-4); }

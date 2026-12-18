@@ -33,7 +33,7 @@ const list = stageTrackerPlanClankers(plan);
 assert.strictEqual(list.length, 2, 'a malformed entry is dropped: ' + JSON.stringify(list));
 
 const out = stageTrackerPlanClankersHtml(list, esc);
-assert.ok(out.includes('Clankers involved (2)'), out);
+assert.ok(out.includes('Who has been on this (2)'), out);
 // Resolved contributor: a real avatar, at the fixed size.
 assert.ok(out.includes('avatars.githubusercontent.com/alice?s=40'), out);
 // Unresolved actor: initials, never a broken image.
@@ -69,11 +69,11 @@ func TestDelegatedPlanClankersWiring(t *testing.T) {
 	for _, want := range []string{
 		"stageTrackerPlanClankersHtml(view.clankers, esc)",
 		"clankers: plans.length === 1 ? stageTrackerPlanClankers(plans[0]) : []",
-		"Clankers involved",
+		"Who has been on this",
 		"const STAGE_TRACKER_PLAN_ACTOR_PX = 20;",
 	} {
 		if !strings.Contains(html, want) {
-			t.Errorf("index.html is missing the Clankers-involved wiring %q", want)
+			t.Errorf("index.html is missing the who-has-been-on-this wiring %q", want)
 		}
 	}
 }
