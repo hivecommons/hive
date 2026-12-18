@@ -324,6 +324,7 @@ func TestFixPushHold_Bare403NeedsTwoReports(t *testing.T) {
 func TestFixPushHold_CoalescedWriteDenial(t *testing.T) {
 	hub, _ := covK2Hub(t)
 	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	alice.profile.ContributorID = "alice-id"
 	prs := []WSFixPR{{Repo: "org/r", Number: 1}, {Repo: "org/r", Number: 2}}
 	if !hub.recordFixPRPushDenials(alice, "coalesced", prs, "remote: Write access to repository not granted.") {
 		t.Fatal("explicit denial must book holds")
