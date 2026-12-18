@@ -536,6 +536,9 @@
     .access-note { border-radius: var(--r); padding: var(--sp-5) var(--sp-6); margin-bottom: var(--sp-4); display: flex; align-items: center; gap: 10px; }
     .access-note--warning { background: var(--hub-warning-bg); border: 1px solid var(--hub-warning-line); }
     .access-note--success { background: var(--hub-success-bg); border: 1px solid var(--hub-success-line); }
+    #user-store-alert-banner { margin-bottom: var(--sp-6); color: var(--text); font-size: var(--fs-base); }
+    .user-store-alert-icon { font-size: var(--fs-lg); }
+    #user-store-alert-banner time { font-family: var(--font-mono); font-size: var(--fs-sm); }
     .alert-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-5); flex-wrap: wrap; }
     .alert-panel-title { display: flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-base); font-weight: 700; color: var(--text); }
     .alert-sev-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 700; background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--alert-color); border: 1px solid var(--alert-color); font-variant-numeric: tabular-nums; }
@@ -12266,12 +12269,12 @@
          store; escaped like every other admin-supplied string. */
       var banner = document.createElement('div');
       banner.id = 'user-store-alert-banner';
-      banner.style.cssText = 'background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.45);border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-6);display:flex;align-items:center;gap:10px';
+      banner.className = 'access-note access-note--warning';
       banner.innerHTML =
-        '<span style="font-size:1.1rem">&#x26A0;&#xFE0F;</span>' +
-        '<span style="font-size:0.85rem;color:var(--text)"><strong>Access lists are being sent without unreadable user records</strong> — ' +
+        '<span class="user-store-alert-icon" aria-hidden="true">&#x26A0;&#xFE0F;</span>' +
+        '<span><strong>Access lists are being sent without unreadable user records</strong> — ' +
         esc(_userStoreAlert.reason || 'user records could not be read') +
-        (sinceTxt ? ' — since <span style="font-family:monospace;font-size:0.8rem">' + esc(sinceTxt) + '</span>' : '') +
+        (sinceTxt ? ' — since <time datetime="' + since.toISOString() + '">' + esc(sinceTxt) + '</time>' : '') +
         '</span>';
       container.parentNode.insertBefore(banner, container);
     }
