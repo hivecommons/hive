@@ -1918,6 +1918,10 @@ contribute-hive backend="" mode="docker": check-version
       fi
       export AGENT_LAUNCH_CMD="${LITELLM_ENV:+$LITELLM_ENV }${BUILD_CACHE_ENV}${PERM_ENV:+ $PERM_ENV} $CMD${PERM_FLAG:+ $PERM_FLAG}${SELECTION_FLAGS:+ $SELECTION_FLAGS}"
 
+      if [[ "$BACKEND" != "cline" && "${CONTRIBUTOR_MODE:-}" != "headless" ]] && ! contributor_agent_require_tmux; then
+        exit 1
+      fi
+
       # Registered before anything long-lived is forked below (knowledge
       # refresh, tmux session, quota publisher, relay); the PID variables it
       # reads are filled in as each one starts.
@@ -1957,7 +1961,7 @@ contribute-hive backend="" mode="docker": check-version
       # falls back to a prefix match, so hive-acme could hit hive-acme-2.
       tmux kill-session -t "=$TMUX_SESSION" 2>/dev/null || true
       contributor_agent_tmux_new_session -d -s "$TMUX_SESSION" -x 200 -y 50 -c "$HIVE_WORKSPACE_DIR"
-      tmux send-keys -t "=${TMUX_SESSION}:" "cd $(printf %q "$HIVE_AGENT_CWD") && unset ${contributor_relay_only_env[*]} && $AGENT_LAUNCH_CMD" Enter
+      tmux send-keys -t "=${TMUX_SESSION}:" "$(contributor_agent_pane_command "$HIVE_AGENT_CWD" "$AGENT_LAUNCH_CMD")" Enter
 
       # Surface a poisoned tmux server rather than letting the backend die a
       # silent, unexplained death 30 seconds into its first task.

@@ -887,6 +887,10 @@ with open(p, 'w') as f: json.dump(d, f, indent=2)
 " 2>/dev/null || true
 fi
 
+if [[ "$CONTRIBUTOR_MODE" == "interactive" ]] && ! contributor_agent_require_tmux; then
+  exit 1
+fi
+
 # Download agent knowledge base from hub, then refresh it every 10 minutes
 AGENT_MD="${HOME}/agent.md"
 knowledge_export_sync_start "$AGENT_MD"
@@ -1030,7 +1034,7 @@ if [[ "$CONTRIBUTOR_MODE" == "interactive" ]]; then
   # still forks the pane into the dead directory. The `cd` in the literal
   # launch line is what actually carries the fix; -c is defense-in-depth for a
   # healthy server.
-  tmux send-keys -t "$TMUX_SESSION" "cd $(printf %q "$HIVE_AGENT_CWD") && unset ${contributor_relay_only_env[*]} && $CMD $PERM_FLAG $SELECTION_FLAGS" Enter
+  tmux send-keys -t "$TMUX_SESSION" "$(contributor_agent_pane_command "$HIVE_AGENT_CWD" "$CMD $PERM_FLAG $SELECTION_FLAGS")" Enter
 
   # Auto-dismiss startup prompts (workspace trust, theme picker, etc.)
   AUTO_DISMISS_ATTEMPTS=10

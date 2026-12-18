@@ -977,7 +977,7 @@ test('a relaunch cds somewhere resolvable before starting the CLI', () => {
   const relay = loadRelay({ backend: 'agy' });
   try {
     const launched = relay.launchCommandWithCwd('agy --dangerously-skip-permissions');
-    assert.match(launched, /^cd .+ && unset .+ && agy --dangerously-skip-permissions$/,
+    assert.match(launched, / bash -c 'cd -- "\$1" && agy --dangerously-skip-permissions' bash /,
       `relaunch must pin the cwd, got: ${launched}`);
     // With no HIVE_AGENT_CWD exported (an older entrypoint), the relay's own
     // cwd remains the fallback, so this keeps its previous behaviour.
@@ -1005,10 +1005,10 @@ test('a relaunch does not root the agent at $HOME', () => {
   });
   try {
     const launched = relay.launchCommandWithCwd('agy --dangerously-skip-permissions');
-    const target = launched.replace(/^cd '?/, '').replace(/'? && .*$/, '');
+    const target = launched.match(/ bash '([^']+)'$/)?.[1];
     assert.notStrictEqual(target, home,
       `the agent must not be rooted at $HOME: ${launched}`);
-    assert.ok(target.startsWith(home + '/'),
+    assert.ok(target?.startsWith(home + '/'),
       `expected a directory beneath $HOME, got: ${target}`);
   } finally { teardown(relay); }
 });
@@ -1017,14 +1017,14 @@ test('a relaunch prefers HIVE_AGENT_CWD over the relay cwd', () => {
   const relay = loadRelay({ backend: 'agy', env: { HIVE_AGENT_CWD: '/home/agent' } });
   try {
     const launched = relay.launchCommandWithCwd('agy --dangerously-skip-permissions');
-    assert.match(launched, /^cd '?\/home\/agent'? && unset .+ && agy --dangerously-skip-permissions$/,
+    assert.match(launched, / bash -c 'cd -- "\$1" && agy --dangerously-skip-permissions' bash '\/home\/agent'$/,
       `relaunch must cd into HIVE_AGENT_CWD, got: ${launched}`);
     assert.ok(!launched.includes(`cd ${process.cwd()} `),
       `relaunch must not land back in the relay's own checkout: ${launched}`);
   } finally { teardown(relay); }
 });
 
-test('relaunchCLI sends the cd-prefixed command to tmux', () => {
+test('relaunchCLI sends the cwd-pinned command to tmux', () => {
   const relay = loadRelay({ backend: 'agy' });
   try {
     const before = relay.__tmuxSends().length;
@@ -6168,8 +6168,8 @@ test('#13456 commands level prefixes the shim PATH onto the CLI launch only, and
   const relay = quietly(() => loadRelay({ backend: 'agy', env: { HIVE_AGENT_CWD: '/home/agent', HIVE_RELAY_AUDIT_LEVEL: 'commands' } }));
   try {
     const launched = relay.launchCommandWithCwd('agy --x');
-    assert.match(launched, /^cd '\/home\/agent' && unset .+ && PATH=/);
-    assert.ok(launched.endsWith(`PATH='${relay.RELAY_AUDIT_SHIM_DIR}':"$PATH" agy --x`), launched);
+    assert.match(launched, / bash -c 'cd -- "\$1" && PATH=/);
+    assert.ok(launched.includes(`PATH='\\''${relay.RELAY_AUDIT_SHIM_DIR}'\\'':"$PATH" agy --x`), launched);
     for (const op of ['gh', 'git']) {
       const file = path.join(relay.RELAY_AUDIT_SHIM_DIR, op);
       const body = fs.readFileSync(file, 'utf8');
@@ -24680,12 +24680,13 @@ test('agent environments omit relay secrets, and eval additionally removes GitHu
     for (const [name, value] of Object.entries(relaySecrets)) {
       for (const env of [evalEnv, headlessEnv, session.env]) assert.ok(!Object.hasOwn(env, name), name);
       assert.match(session.cmd, new RegExp(`-e ${name}=(?: |$)`));
-      assert.ok(launch.split(' && ').some(part => part.startsWith('unset ') && part.split(' ').includes(name)));
+      assert.match(launch, new RegExp(`^env (?:-u \\w+ )*-u ${name} `));
       assert.strictEqual(process.env[name], value, `${name} must remain available to the relay`);
     }
     for (const name of Object.keys(githubEnv)) assert.ok(!Object.hasOwn(evalEnv, name), name);
     assert.strictEqual(headlessEnv.GH_TOKEN, githubEnv.GH_TOKEN);
     assert.strictEqual(headlessEnv.ANTHROPIC_API_KEY, 'inference-test-key');
+    assert.match(launch, /bash -c 'cd -- "\$1" && claude' bash /);
     assert.ok(evalEnv.PATH.startsWith(shimDir + ':'), 'the gh shim is not first on PATH');
   } finally {
     process.env = previous;

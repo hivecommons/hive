@@ -11434,7 +11434,7 @@ function recreateTmuxSession() {
       { timeout: TMUX_COMMAND_TIMEOUT_MS, env: agentChildEnv() });
     return true;
   } catch (e) {
-    console.error(`Could not recreate tmux session '${TMUX_SESSION}': ${e && e.message ? e.message : e}`);
+    console.error(`Could not recreate tmux session '${TMUX_SESSION}' (requires tmux 3.2+ for environment masking): ${e && e.message ? e.message : e}`);
     return false;
   }
 }
@@ -13987,10 +13987,10 @@ function checkTmuxPaneState() {
 // first stall recovery. Fall back to process.cwd() so an older entrypoint that
 // does not export the variable keeps its previous behaviour.
 function launchCommandWithCwd(launchCmd) {
-  const cmd = `unset ${RELAY_ONLY_ENV.join(' ')} && ${withAuditShimPath(launchCmd)}`;
+  const clean = RELAY_ONLY_ENV.map(name => `-u ${name}`).join(' ');
+  const cmd = `cd -- "$1" && ${withAuditShimPath(launchCmd)}`;
   const cwd = AGENT_CWD || process.cwd();
-  if (!cwd) return cmd;
-  return `cd ${shellQuote(cwd)} && ${cmd}`;
+  return `env ${clean} bash -c ${shellQuote(cmd)} bash ${shellQuote(cwd)}`;
 }
 
 function relaunchCLI() {

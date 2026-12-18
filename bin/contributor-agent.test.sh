@@ -1664,14 +1664,27 @@ fi
   source "$(dirname "$agent_src")/lib/contributor-agent-env.sh"
   export HIVE_REGISTRATION_TOKEN=registration-test-token HIVE_LITELLM_API_KEY=model-info-test-key
   export ANTHROPIC_API_KEY=inference-test-key
+  tmux_version=3.1c
   tmux() {
+    if [[ "$*" == "-V" ]]; then
+      printf 'tmux %s\n' "$tmux_version"
+      return
+    fi
     [[ ! -v HIVE_REGISTRATION_TOKEN && ! -v HIVE_LITELLM_API_KEY &&
       "$ANTHROPIC_API_KEY" == inference-test-key &&
       "$*" == "new-session -d -s test "* &&
       " $* " == *" -e HIVE_REGISTRATION_TOKEN= "* &&
       " $* " == *" -e HIVE_LITELLM_API_KEY= "* ]]
   }
+  if contributor_agent_require_tmux 2>/dev/null; then
+    echo "tmux 3.1 accepted for a masked session" >&2
+    exit 1
+  fi
+  tmux_version=3.2a
+  contributor_agent_require_tmux
   contributor_agent_tmux_new_session -d -s test
+  launch=$(contributor_agent_pane_command "$seed_home" '[[ . -ef "$1" && ! -v HIVE_REGISTRATION_TOKEN && ! -v HIVE_LITELLM_API_KEY && $ANTHROPIC_API_KEY == "inference-test-key" ]]')
+  bash -c "$launch"
   [[ "$HIVE_REGISTRATION_TOKEN" == registration-test-token && "$HIVE_LITELLM_API_KEY" == model-info-test-key ]]
 )
 
