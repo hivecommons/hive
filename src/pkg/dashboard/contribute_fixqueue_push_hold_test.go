@@ -96,7 +96,7 @@ func TestFixPushHold_FailureWithRefusalKeepsRepoFixes(t *testing.T) {
 		t.Fatalf("queued = %+v, want all three fixes still queued", queued)
 	}
 	hub.fixQueueMu.Lock()
-	owned := hub.fixOwners[""]
+	owned := hub.fixOwners["alice"] // Nudge records ownership under the author
 	hub.fixQueueMu.Unlock()
 	if !owned[fixqueue.Key("org/r", 1)] || !owned[fixqueue.Key("org/r", 2)] {
 		t.Fatalf("the org/r fixes must keep their owner entries so Resolve still finds them, got %v", owned)
