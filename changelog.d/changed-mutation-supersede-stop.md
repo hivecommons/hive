@@ -1,0 +1,1 @@
+- Mutation (advisory) now stops a run whose PR head has been replaced instead of finishing it, ending the step successfully (not cancelled, so Tide is unaffected) and skipping the stale comment. A watcher polls the PR head once a minute; the mutation process runs without the token. ([#24960](https://github.com/hivecommons/hive/issues/24960))

@@ -174,8 +174,13 @@ func perspectivesSourceLabel(src config.DefinitionSourceConfig) string {
 // refuses a field this body does not have, and a test fails when this body
 // gains a field the op does not know (admin_mcp_review_settings_test.go).
 type reviewConfigPutBody struct {
-	RequireApproval                 *bool     `json:"require_approval"`
-	Shadow                          *bool     `json:"shadow"` // hive.yaml review.shadow
+	RequireApproval *bool `json:"require_approval"`
+	Shadow          *bool `json:"shadow"` // hive.yaml review.shadow
+	// TrustedApprovalSatisfies is review.trusted_approval_satisfies
+	// (hivecommons/hive#24888): with require_approval on, a trusted
+	// merger's APPROVED review on a PR's current head stands in for the
+	// swarm verdict while the swarm has none for that head. Off by default.
+	TrustedApprovalSatisfies        *bool     `json:"trusted_approval_satisfies"`
 	FanOut                          *bool     `json:"fan_out"`
 	MaxParallelReviews              *int      `json:"max_parallel_reviews"`
 	MaxPerspectives                 *int      `json:"max_perspectives_per_pr"`
@@ -213,7 +218,7 @@ type reviewConfigPutBody struct {
 	EventDebounceS  *int    `json:"event_debounce_s"`
 	// PendingTTL is a Go duration; empty or "0" uses the default and a
 	// negative value disables expiry, exactly as the loader reads it.
-	PendingTTL                 *string `json:"pending_ttl"`
+	PendingTTL *string `json:"pending_ttl"`
 	// SpareCIPending is review.spare_ci_pending (hivecommons/hive#21829):
 	// always | never | when_headroom_above:<pct>.
 	SpareCIPending             *string `json:"spare_ci_pending"`
@@ -612,6 +617,9 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Shadow != nil {
 		cfg.Review.Shadow = *body.Shadow
+	}
+	if body.TrustedApprovalSatisfies != nil {
+		cfg.Review.TrustedApprovalSatisfies = *body.TrustedApprovalSatisfies
 	}
 	if body.FanOut != nil {
 		cfg.Review.FanOut = *body.FanOut

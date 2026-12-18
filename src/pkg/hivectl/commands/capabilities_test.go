@@ -108,6 +108,7 @@ func TestCapabilitiesAdvertiseOnlyCommandsThatExist(t *testing.T) {
 		hivectl.FeatureRelayTaskControl:        {"relay", "task"},
 		hivectl.FeatureRelayBudgetDeclaration:  {"hives", "relay", "edit"},
 		hivectl.FeatureHivesModelServer:        {"hives", "relay", "edit"},
+		hivectl.FeatureRelayTaskPark:           {"relay", "task", "park"},
 		hivectl.FeatureRelayPermit:             {"relay", "permit"},
 	}
 	root := NewRootCommand(strings.NewReader(""), &strings.Builder{}, &strings.Builder{})

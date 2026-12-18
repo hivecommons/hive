@@ -26551,3 +26551,110 @@ test('#24846 H9 intake: relay-wide and per-hive stops apply once per request id'
     assert.strictEqual(relay.checkRelayIntake(), false, 'a request for another run is ignored');
   } finally { console.log = log; teardown(relay); }
 });
+
+function parkTestRelay() {
+  const t = pauseTestRelay({ env: { CONTRIBUTOR_MODE: 'headless' } });
+  t.relay.setCliReady(true);
+  t.auth(['task_pause_v1', 'task_release_v1', 'task_park_v1']);
+  const child = { pid: 4242, killed: false, kill() { this.killed = true; } };
+  t.relay.setHeadlessChild(child);
+  t.child = child;
+  return t;
+}
+
+test('park freezes the task, then frees the slot and its workspace when the hive acks (#24846 H14)', () => {
+  const t = parkTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    const task = { task_id: 'pk-1', task_gen: 3, kind: 'issue', repo: 'x/y', number: 5, title: 't', _hub: t.hub };
+    t.relay.setCurrentTask(task);
+    const base = t.relay.getActiveWorkspaceDir();
+    taskControlFile(t, 'p1', 'pk-1', 'park');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'sent');
+    assert.ok(t.sent.some(m => m.type === 'task_paused' && m.task_id === 'pk-1'));
+    assert.ok(t.sent.some(m => m.type === 'task_park' && m.task_id === 'pk-1' && m.task_gen === 3));
+    assert.ok(t.relay.getParkedTasks().size === 0, 'nothing moves until the hive acks');
+
+    t.relay.handleMessage(JSON.stringify({ type: 'task_parked', task_id: 'pk-1', task_gen: 3 }), t.hub);
+    assert.strictEqual(t.relay.getParkedTasks().size, 1);
+    assert.strictEqual(t.relay.getHeadlessChild(), null, 'the parked child no longer owns the slot');
+    assert.notStrictEqual(t.relay.getActiveWorkspaceDir(), base, 'the next task gets its own checkout');
+    const status = t.read();
+    assert.strictEqual(status.task_control.state, 'parked');
+    assert.deepStrictEqual(status.tasks.map(r => [r.task_id, r.state, r.role]), [['pk-1', 'parked', 'primary']]);
+
+    taskControlFile(t, 'p2', 'pk-1', 'hand_back');
+    t.relay.checkRelayControl();
+    assert.ok(t.sent.some(m => m.type === 'task_release' && m.task_id === 'pk-1'));
+    assert.strictEqual(t.relay.getParkedTasks().size, 0);
+    assert.ok(t.child.killed, 'a handed-back parked agent is stopped');
+  } finally { console.log = log; teardown(t.relay); }
+});
+
+test('park is refused without task_park_v1 and a refused park leaves the task paused (#24846 H14)', () => {
+  const t = pauseTestRelay({ env: { CONTRIBUTOR_MODE: 'headless' } });
+  const log = console.log; console.log = () => {};
+  const warn = console.warn; console.warn = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    t.relay.setHeadlessChild({ pid: 4242, kill() {} });
+    t.relay.setCurrentTask({ task_id: 'pk-2', task_gen: 1, kind: 'issue', repo: 'x/y', number: 6, _hub: t.hub });
+    taskControlFile(t, 'p1', 'pk-2', 'park');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'unsupported');
+    assert.ok(!t.sent.some(m => m.type === 'task_park'));
+
+    t.auth(['task_pause_v1', 'task_release_v1', 'task_park_v1']);
+    taskControlFile(t, 'p2', 'pk-2', 'park');
+    t.relay.checkRelayControl();
+    t.relay.handleMessage(JSON.stringify({ type: 'task_park_refused', task_id: 'pk-2', reason: 'not_held' }), t.hub);
+    assert.strictEqual(t.relay.getParkedTasks().size, 0);
+    assert.ok(t.relay.getPausedTask(), 'the task stays paused and current');
+  } finally { console.log = log; console.warn = warn; teardown(t.relay); }
+});
+
+test('unpark needs a free slot, restores the task, and a renewed connection drops parked tasks (#24846 H14)', () => {
+  const t = parkTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    const task = { task_id: 'pk-3', task_gen: 1, kind: 'issue', repo: 'x/y', number: 7, title: 't', _hub: t.hub };
+    t.relay.setCurrentTask(task);
+    const base = t.relay.getActiveWorkspaceDir();
+    taskControlFile(t, 'p1', 'pk-3', 'park');
+    t.relay.checkRelayControl();
+    t.relay.handleMessage(JSON.stringify({ type: 'task_parked', task_id: 'pk-3', task_gen: 1 }), t.hub);
+
+    const other = { task_id: 'pk-4', task_gen: 1, kind: 'issue', repo: 'x/y', number: 8, _hub: t.hub };
+    t.relay.setCurrentTask(other);
+    taskControlFile(t, 'u1', 'pk-3', 'unpark');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'slot_busy');
+    assert.ok(!t.sent.some(m => m.type === 'task_unpark'));
+
+    t.relay.setCurrentTask(null);
+    taskControlFile(t, 'u2', 'pk-3', 'unpark');
+    t.relay.checkRelayControl();
+    assert.ok(t.sent.some(m => m.type === 'task_unpark' && m.task_id === 'pk-3'));
+    t.relay.handleMessage(JSON.stringify({ type: 'task_unparked', task_id: 'pk-3', task_gen: 1 }), t.hub);
+    assert.strictEqual(t.relay.getParkedTasks().size, 0);
+    assert.strictEqual(t.relay.getHeadlessChild(), t.child);
+    assert.strictEqual(t.relay.getActiveWorkspaceDir(), base);
+    assert.strictEqual(t.read().task_control.state, 'unparked');
+    assert.strictEqual(t.relay.getPausedTask(), null, 'the agent is thawed');
+
+    t.relay.setCurrentTask(null);
+    t.relay.setHeadlessChild(null);
+    taskControlFile(t, 'p3', 'pk-3', 'park');
+    t.relay.setCurrentTask(task);
+    t.relay.setHeadlessChild(t.child);
+    t.relay.checkRelayControl();
+    t.relay.handleMessage(JSON.stringify({ type: 'task_parked', task_id: 'pk-3', task_gen: 1 }), t.hub);
+    assert.strictEqual(t.relay.getParkedTasks().size, 1);
+    t.hub.connectGeneration++;
+    t.auth(['task_pause_v1', 'task_release_v1', 'task_park_v1']);
+    assert.strictEqual(t.relay.getParkedTasks().size, 0, 'the hive forgot the slot, so the parked agent is ended');
+    assert.ok(t.child.killed);
+  } finally { console.log = log; teardown(t.relay); }
+});
