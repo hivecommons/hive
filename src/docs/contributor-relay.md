@@ -1808,7 +1808,7 @@ Before the hive hands a PR's rework to a relay as a `fix-pr` task, it checks tha
 | A fork with "Allow edits by maintainers" on | Also anyone with `write` or `admin` on the PR's own repository |
 | A fork that was deleted | Nobody |
 
-A relay whose contributor cannot push is skipped, and it is offered the rework it *can* push even when a PR it cannot is first in the queue. A hand-out is spent only on a relay that can push, and one contributor's refused push no longer takes the repository's fixes away from every other relay. A PR nobody connected can push to keeps its hand-outs and waits for someone who can. A PR an operator rerouted to a relay is offered to that relay regardless. When GitHub cannot be read, only the PR's author is offered it.
+A relay whose contributor cannot push is skipped, and it is offered the rework it *can* push even when a PR it cannot is first in the queue. A hand-out is spent only on a relay that can push, and one contributor's refused push no longer takes the repository's fixes away from every other relay. A PR nobody connected can push to keeps its hand-outs and waits for someone who can, and the hive says so: the relay card reads "every queued fix is on a branch this contributor cannot push to", and the Activity monitor's waiting-on row reads "nobody can push". A PR an operator rerouted to a relay is offered to that relay regardless. When GitHub cannot be read, only the PR's author is offered it. A fix-pr for a PR another contributor opened names the author in its prompt, says the relay can push to the branch, and asks it to sign off only the commits it adds.
 
 Each row shows:
 

@@ -92,39 +92,121 @@ func (h *ContributeWSHub) fixPushAccessFor(ctx context.Context, login, repo stri
 	if !ok || owner == "" || name == "" {
 		return fixAccessUnchecked
 	}
+	if a, hit := h.fixCachedPushAccess(login, repo, number); hit {
+		return a
+	}
 	facts, err := h.fixPushPRFacts(ctx, client, repo, owner, name, number)
 	if err != nil {
 		return fixAccessUnknown
 	}
+	// Warm the permission cache when the decision needs it, then answer
+	// through the cache so live reads and fixNoPusher share one decision
+	// path. A permission read that fails is unknown and caches nothing.
+	if !facts.gone && facts.headRepo != "" && fixPushNeedsLevel(login, repo, facts) {
+		if _, known := h.fixPushLevel(repo, login); !known {
+			return fixAccessUnknown
+		}
+	}
+	if a, hit := h.fixCachedPushAccess(login, repo, number); hit {
+		return a
+	}
+	return fixAccessUnknown
+}
+
+// fixPushNeedsLevel reports whether the access decision for login on repo
+// needs the repository permission read: a same-repo head always does (the
+// author included), and a fork does unless login is the author or the fork's
+// owner (always allowed) or the fork allows no maintainer edits (denied).
+func fixPushNeedsLevel(login, repo string, facts fixPushFactsEntry) bool {
+	if strings.EqualFold(facts.headRepo, repo) {
+		return true
+	}
+	if strings.EqualFold(login, facts.author) || strings.EqualFold(login, facts.headOwner) {
+		return false
+	}
+	return facts.maintainerCanModify
+}
+
+// fixCachedPushAccess answers fixPushAccessFor from the caches only, so
+// callers that must not touch GitHub (fixNoPusher, the fleet card under the
+// connection's lock) read the same decision the dispatch path made. ok is
+// false when the caches hold no fresh answer.
+func (h *ContributeWSHub) fixCachedPushAccess(login, repo string, number int) (access fixAccess, ok bool) {
+	login = strings.TrimSpace(login)
+	if h == nil || login == "" || repo == "" || number <= 0 {
+		return 0, false
+	}
+	h.fixPushFactsMu.Lock()
+	facts, hit := h.fixPushFacts[fixqueue.Key(repo, number)]
+	h.fixPushFactsMu.Unlock()
+	if !hit || time.Since(facts.at) >= fixPushAccessCacheTTL {
+		return 0, false
+	}
 	if facts.gone {
-		// Merged, closed or deleted: dropClosedFixes removes it from the
-		// queue next, so it must not be denied here.
-		return fixAccessAllowed
+		return fixAccessAllowed, true
 	}
 	if facts.headRepo == "" {
-		// The fork the PR's branch lived in was deleted: nobody can push.
-		return fixAccessDenied
+		return fixAccessDenied, true
 	}
 	if !strings.EqualFold(facts.headRepo, repo) {
-		// A fork: the PR's author and the fork's owner can always push, with
-		// no permission read; anyone else needs maintainer_can_modify.
 		if strings.EqualFold(login, facts.author) || strings.EqualFold(login, facts.headOwner) {
-			return fixAccessAllowed
+			return fixAccessAllowed, true
 		}
 		if !facts.maintainerCanModify {
-			return fixAccessDenied
+			return fixAccessDenied, true
 		}
 	}
-	// Same-repo head, or a fork that allows maintainer edits: the effective
-	// permission on the PR's own repository decides, the author included.
-	canPush, known := h.fixPushLevel(repo, login)
-	if !known {
-		return fixAccessUnknown
+	if o, _, cut := strings.Cut(strings.TrimSpace(repo), "/"); cut && strings.EqualFold(o, login) {
+		return fixAccessAllowed, true
 	}
-	if canPush {
-		return fixAccessAllowed
+	h.fixPushLevelsMu.Lock()
+	level, hit := h.fixPushLevels[strings.ToLower(repo)+"\x00"+strings.ToLower(login)]
+	h.fixPushLevelsMu.Unlock()
+	if !hit || time.Since(level.at) >= fixPushAccessCacheTTL {
+		return 0, false
 	}
-	return fixAccessDenied
+	if level.canPush {
+		return fixAccessAllowed, true
+	}
+	return fixAccessDenied, true
+}
+
+// fixNoPusher reports whether repo#number waits because nobody connected can
+// push to it: every connected relay that takes fix-pr tasks is known — from
+// the access cache — to be denied, and at least one such relay is connected.
+// It reads the caches only and never calls GitHub
+// (hivecommons/hive#25016).
+func (h *ContributeWSHub) fixNoPusher(repo string, number int) bool {
+	repo = h.canonicalRepoKey(strings.TrimSpace(repo))
+	if h == nil || repo == "" || number <= 0 {
+		return false
+	}
+	h.mu.RLock()
+	conns := make([]*ContributorConnection, 0, len(h.connections))
+	for _, c := range h.connections {
+		conns = append(conns, c)
+	}
+	h.mu.RUnlock()
+	any := false
+	for _, c := range conns {
+		if !relaySupportsFixPR(c) {
+			continue
+		}
+		c.mu.Lock()
+		login := ""
+		if c.profile != nil {
+			login = c.profile.GitHubUsername
+		}
+		c.mu.Unlock()
+		if login == "" {
+			continue
+		}
+		any = true
+		if a, hit := h.fixCachedPushAccess(login, repo, number); !hit || a != fixAccessDenied {
+			return false
+		}
+	}
+	return any
 }
 
 // fixPushPRFacts reads (and caches by repo#number) the four facts the access
