@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.311.0)
+
+### Added
+
+- Operator PR notifications now receive one `pr_merged` per deduped merge (naming the merger and the sweep, queue, relay, forge, dashboard or external path) and one `pr_closed` per close without a merge, with the PR's title, URL and author filled from the stage tracker when the audit entry carries none (#25212).
+- PR notices can now be delivered to one chosen channel. `notify.SendTo` sends to only the named ntfy, Slack or Discord channel and reports sent, rate-limited or failed; `escalate.Dispatcher.DispatchTo` reaches one registered push sink and reports its outcome; and the email digest folds in each operator's PR notices read back from the durable store, clearing them only after a successful send so they survive a restart. Existing fan-out notifications and escalations are unchanged (#25214, part of #25209).
+
+### Fixed
+
+- A claim's stage write no longer shares one 15s GitHub budget with its claimed-by label write: each step of the stage-and-label unit (label writes, stage write, rollback) now gets a budget of its own, so a slow label write under paced GitHub traffic no longer runs the stage write out of time on every retry, which left the claimed issue at stage/010-actionable and logged `issue-claims: GitHub side effect failed` with `context deadline exceeded` (hivecommons/hive#25226).
+
 ## 2026-12-18 (v6.310.0)
 
 ### Added
