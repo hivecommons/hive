@@ -2583,8 +2583,10 @@ type HeadroomResponse struct {
 // reading, and false when none has one. A failed probe is no reading: its
 // PctRemaining is 0 but it means "could not measure", never "exhausted", so it
 // must not trip the provider floor. A stale last-good reading kept through a
-// rate limit still counts. The reviewer lane's provider guard and
-// GET /api/review/capacity both read it, so they cannot drift.
+// rate limit still counts. This all-provider form is what
+// GET /api/review/capacity and the boost usage gauge read; the scanner and
+// reviewer lane guards read LowestPctRemainingFor with the lane's own
+// provider, so the two can differ (hivecommons/hive#25260).
 func (r HeadroomResponse) LowestPctRemaining() (float64, bool) {
 	return r.LowestPctRemainingFor("")
 }

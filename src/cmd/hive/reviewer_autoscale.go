@@ -20,7 +20,11 @@ import (
 // draining reviewer withheld from the cadence kick.
 const reviewerAutoscaleSkipReason = "reviewer-autoscale draining"
 
-// unknownProviderHeadroom tells the controller no headroom reading exists.
+// unknownProviderHeadroom tells the controller no usable headroom reading
+// exists for the provider it asked about: no provider at all when the lane's
+// provider is unknown, or the lane's own provider when it is known but not
+// probed or has no reading. Either way the provider floor does not fire, since
+// an unmeasured quota is never treated as exhausted.
 const unknownProviderHeadroom = -1
 
 // reviewerAutoscaler is the process-wide reviewer-lane autoscaler
