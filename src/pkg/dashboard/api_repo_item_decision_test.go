@@ -269,7 +269,11 @@ func newRepoItemDecisionServer(t *testing.T, m *repoItemDecisionMock) *Server {
 		case r.Method == http.MethodGet && strings.HasSuffix(path, "/comments"):
 			prior := make([]map[string]any, 0, len(m.priorComments))
 			for i, body := range m.priorComments {
-				prior = append(prior, map[string]any{"id": i + 1, "body": body, "created_at": "2026-10-28T12:01:00Z"})
+				item := map[string]any{"id": i + 1, "body": body, "created_at": "2026-10-28T12:01:00Z"}
+				if i == 0 {
+					item["user"] = map[string]any{"login": "hive[bot]"}
+				}
+				prior = append(prior, item)
 			}
 			_ = json.NewEncoder(w).Encode(prior)
 		case r.Method == http.MethodPost && strings.HasSuffix(path, "/comments"):

@@ -146,6 +146,21 @@ func TestRepoItemReleaseFiledForHelpNamesReadyBranch(t *testing.T) {
 	}
 }
 
+func TestRepoItemReleaseFiledForHelpOmitsUnverifiedBranch(t *testing.T) {
+	m := &repoItemDecisionMock{issueBody: releaseFiledForHelpBody, priorComments: []string{
+		"A comment with an authenticated author, but no branch.",
+		"Tests are ready on branch `quality/cover-scripts`.\n\n-- hive: agent=scanner backend=claude model=claude-sonnet-5-5",
+	}}
+	s := newRepoItemDecisionServer(t, m)
+	w := postRepoItemDecision(t, s, 7, "writer", `{"decision":"release-filed-for-help","type":"issue"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("release: %d %s", w.Code, w.Body.String())
+	}
+	if len(m.comments) != 1 || strings.Contains(m.comments[0], "quality/cover-scripts") {
+		t.Fatalf("release note should omit a branch with no verified author: %v", m.comments)
+	}
+}
+
 // A refused body edit and an edit that leaves the marker are both reported,
 // never answered as a release.
 func TestRepoItemReleaseFiledForHelpReportsRefusedEdit(t *testing.T) {

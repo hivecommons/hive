@@ -49,12 +49,16 @@ func (c *Client) filerReadyBranch(ctx context.Context, owner, name string, numbe
 		opts.Page = resp.NextPage
 	}
 	for i := len(all) - 1; i >= 0; i-- {
-		body := all[i].GetBody()
+		comment := all[i]
+		if comment == nil || !c.isHiveAccount(comment.GetUser()) {
+			continue
+		}
+		body := comment.GetBody()
 		meta, ok := ParseAttributionTrailer(body)
 		if !ok || !strings.EqualFold(meta.Agent, filer) {
 			continue
 		}
-		if m := readyBranchRe.FindStringSubmatch(body); m != nil {
+		if m := readyBranchRe.FindStringSubmatch(body); m != nil && validPushBranchName(m[1]) {
 			return m[1]
 		}
 	}
