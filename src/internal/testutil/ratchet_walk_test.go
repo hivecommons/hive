@@ -18,7 +18,7 @@ import (
 func ratchetWalk(root string, fn fs.WalkDirFunc) fs.WalkDirFunc {
 	return func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
+			if path != root && errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
 			return err
@@ -60,6 +60,17 @@ func TestRatchetWalkSkipsDotDirectories(t *testing.T) {
 	}
 	if len(seen) != 1 || seen[0] != "pkg/keep.go" {
 		t.Fatalf("seen = %v, want only pkg/keep.go", seen)
+	}
+}
+
+func TestRatchetWalkRejectsMissingRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "missing")
+	err := filepath.WalkDir(root, ratchetWalk(root, func(string, fs.DirEntry, error) error {
+		t.Fatal("missing scan root reached fn")
+		return nil
+	}))
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing scan root: err = %v, want fs.ErrNotExist", err)
 	}
 }
 
