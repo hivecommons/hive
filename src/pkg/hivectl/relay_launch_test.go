@@ -668,8 +668,14 @@ func TestLaunchRelayContainerClaudeStagesTheLogin(t *testing.T) {
 	if len(restage) != 1 {
 		t.Fatalf("refreshless-login calls = %d, want 1", len(restage))
 	}
-	if !contains(restage[0], "-v="+claude+":/host-claude:ro,Z") {
+	// Only the credential file is mounted, read-only; never ~/.claude.
+	if !contains(restage[0], "-v="+filepath.Join(claude, ".credentials.json")+":/host-claude/.credentials.json:ro,Z") {
 		t.Errorf("the host login is not mounted read-only: %v", restage[0])
+	}
+	for _, arg := range restage[0] {
+		if strings.HasPrefix(arg, "-v="+claude+":") {
+			t.Errorf("the whole host ~/.claude is mounted into the helper: %v", restage[0])
+		}
 	}
 	if left := h.stageDirs(t); len(left) != 0 {
 		t.Errorf("staging dirs left behind: %v", left)
