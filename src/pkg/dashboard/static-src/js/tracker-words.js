@@ -409,7 +409,7 @@
         case 'pushed':
           return who + ' pushed a new head' + (since ? ' ' + since : '') + (stageTrackerReReviewOwedByHive(item) ? ' · hive reviewer owes the ' + stageTrackerReReviewWord(item) : ' · re-review pending');
         case 'in_progress':
-          return who + "'s clanker picked up the rework" + (since ? ' ' + since : '') + (r.mode ? ' (' + r.mode + ')' : '');
+          return who + "'s clanker picked up the rework" + (since ? ' ' + since : '') + (r.mode ? ' (' + r.mode + ')' : '') + (r.lent_push ? ' · pushing with a key lent by the hive' : '');
         case 'acknowledged':
           return who + ' acknowledged · activity on the PR' + (since ? ' ' + since : '');
         default:

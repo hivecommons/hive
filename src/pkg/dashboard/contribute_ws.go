@@ -1085,6 +1085,12 @@ type WSMessage struct {
 	// backends are still relying on it. Absent from relays predating #5376 and
 	// from the headless path, which takes the CLI's exit code instead.
 	CompletionSignal string `json:"completion_signal,omitempty"`
+	// LentPushResult and LentPushDetail report what a fix-pr task's push
+	// with a key the hub lent did (hivecommons/hive#25022), on task_complete
+	// and task_failed: "pushed", "refused", or empty when no push was
+	// tried. The detail is at most 300 characters.
+	LentPushResult string `json:"lent_push_result,omitempty"`
+	LentPushDetail string `json:"lent_push_detail,omitempty"`
 	// TurnEnvelopeID identifies the durable pkg/turn envelope written for this
 	// assignment when the re-entrant-turn rollout gate is enabled.
 	TurnEnvelopeID string `json:"turn_envelope_id,omitempty"`
@@ -1781,6 +1787,19 @@ type ContributeWSHub struct {
 	fixPushFacts    map[string]fixPushFactsEntry
 	fixPushLevelsMu sync.Mutex
 	fixPushLevels   map[string]fixPushLevelEntry
+	// fixPushKeys holds the push keys the hub lent to fix-pr tasks, by
+	// task id (hivecommons/hive#25022). An entry lives exactly as long as
+	// its dispatch is in flight; endFixPushKey revokes its keys. It is on
+	// the hub, not the connection, because a fix task can outlive its
+	// socket.
+	fixPushKeysMu sync.Mutex
+	fixPushKeys   map[string]*fixPushKey
+	// fixPushMintHook and fixPushRevokeHook answer instead of GitHub when a
+	// lent push key is minted or revoked; test hooks.
+	fixPushMintHook   func(tier, repo string) (string, error)
+	fixPushRevokeHook func(token string) error
+	// fixPushRevokes tracks background key revokes, so tests can wait.
+	fixPushRevokes sync.WaitGroup
 	// fixPushCheckHook replaces fixPushFromGitHub's GitHub read of whether a
 	// rework run pushed (fix_push_check.go, #25017); a test hook.
 	fixPushCheckHook func(login string, prs []WSFixPR, dispatchedAt time.Time) (string, bool)
@@ -5302,6 +5321,9 @@ func (s *wsSession) handleTaskAccepted(msg WSMessage) {
 	if s.contributor != nil {
 		s.auditTaskAccepted(msg.TaskID)
 		h.acceptTaskCredential(s.contributor, msg.TaskID)
+		// hivecommons/hive#25022: a fix-pr task the hive lends a push key
+		// gets that key now, never in its task_assign.
+		h.deliverFixPushKey(s.contributor, msg.TaskID)
 	}
 
 }
@@ -7083,6 +7105,7 @@ func (h *ContributeWSHub) heartbeatLoopWithTicks(c *ContributorConnection, ticks
 			return
 		}
 		h.maybeRefreshToken(c)
+		h.maybeRefreshFixPushKeys(c)
 
 		if err := c.send(WSMessage{Type: "ping", Seq: h.nextSeq()}); err != nil {
 			h.logger.Info("[contribute-ws] heartbeat ping failed, closing",
