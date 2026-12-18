@@ -60,6 +60,11 @@ Behavior details:
 - **Red on arrival, on purpose.** The guard landed while `v6` and `v7` were
   unprotected, so its first runs are red. The red is the finding. Do not
   quiet the check; apply one of the rulesets below and the guard goes green.
+- **Initial rollout.** PR runs use the release-line base checkout once the
+  guard is installed. If the base has neither the workflow nor either
+  script, the workflow uses the PR merge commit to test the initial
+  implementation. PR runs use GitHub-hosted runners and a read-only token.
+  A partially installed guard fails if a required script is missing.
 - **Self-test.** The workflow first runs
   [`src/scripts/test-check-branch-protection.sh`](../scripts/test-check-branch-protection.sh)
   against a stubbed `gh`, proving the guard still catches an unprotected

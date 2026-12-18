@@ -24,9 +24,10 @@ name: Branch Protection Guard
 # (.github/rulesets/), after which this guard goes green and stays green.
 # Do not "fix" a red run here by quieting the check: the red is the finding.
 #
-# The scripts always come from the trusted base ref (the native-queue-policy
-# convention): a PR must not be able to edit its own admission logic, and
-# the guard's verdict must not depend on candidate code.
+# Once installed, the scripts come from the trusted base ref (the native-queue-policy
+# convention). A PR introducing the guard to a release line has no base
+# copy yet, so only that initial rollout uses the PR merge commit. Run all
+# PR checks on GitHub-hosted runners with a read-only token.
 #
 # Branch filters match the release lines exactly, so this workflow is listed
 # under `pinned` in .github/release-lines.yml with no extras or exclusions.
@@ -61,15 +62,22 @@ jobs:
     # pull_request events github.repository is the BASE repository, and the
     # read-only token they hold can read its branches.
     if: github.repository == 'hivecommons/hive'
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Trusted base code, never candidate code: pull_request runs check
-          # out the PR's base branch so the guard and its self-test cannot
-          # be rewritten by the PR under test.
+          # Prefer the trusted release-line code for PRs once installed.
           ref: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.event.pull_request.base.ref) || github.ref }}
+          persist-credentials: false
+
+      - name: Check out the initial guard implementation
+        # The base of a PR introducing the guard lacks all three files.
+        # If any is already installed, missing scripts must fail the check.
+        if: github.event_name == 'pull_request' && hashFiles('.github/workflows/branch-protection-guard.yml', 'src/scripts/check-branch-protection.sh', 'src/scripts/test-check-branch-protection.sh') == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Prove the guard still catches an unprotected branch
