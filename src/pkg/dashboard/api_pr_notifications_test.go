@@ -286,6 +286,19 @@ func TestPRFollowRoleMatrixAndIsolation(t *testing.T) {
 	if body := decodePRN(t, rec); body["pr"] != "acme/hive#7" || body["watching"] != true {
 		t.Fatalf("watch answer = %v", body)
 	}
+	// The answer carries the shared row result so the Activity monitor's
+	// toast reads "watched" instead of the legacy fallback (#25219).
+	watchBody := decodePRN(t, rec)
+	if watchBody["status"] != rowActionWatched {
+		t.Fatalf("watch status = %v, want %q", watchBody["status"], rowActionWatched)
+	}
+	watchResult, _ := watchBody["result"].(map[string]any)
+	watchTarget, _ := watchResult["target"].(map[string]any)
+	if watchResult == nil || watchResult["action"] != rowActionWatched ||
+		watchTarget["repo"] != "acme/hive" || watchTarget["kind"] != rowActionTargetPR ||
+		watchTarget["number"] != float64(7) || watchResult["outcome"] == "" || watchResult["next"] == "" {
+		t.Fatalf("watch result = %v", watchBody["result"])
+	}
 	if !store.IsWatching("alice", "acme/hive#7") {
 		t.Fatal("watch not stored for alice")
 	}
@@ -312,6 +325,14 @@ func TestPRFollowRoleMatrixAndIsolation(t *testing.T) {
 	}
 	if store.IsWatching("alice", "acme/hive#7") {
 		t.Fatal("unwatch did not clear the watch")
+	}
+	unwatchBody := decodePRN(t, rec)
+	if unwatchBody["status"] != rowActionUnwatched {
+		t.Fatalf("unwatch status = %v, want %q", unwatchBody["status"], rowActionUnwatched)
+	}
+	unwatchResult, _ := unwatchBody["result"].(map[string]any)
+	if unwatchResult == nil || unwatchResult["action"] != rowActionUnwatched {
+		t.Fatalf("unwatch result = %v", unwatchBody["result"])
 	}
 	list = s.operatorActions().List("acme/hive", 7)
 	if len(list) != 2 || list[len(list)-1].Action != operatorActionUnwatch {

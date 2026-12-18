@@ -20,7 +20,11 @@ const testKey = "k-secret"
 
 func startHub(t *testing.T, authz func(*http.Request, string) int) (*Registry, *httptest.Server) {
 	t.Helper()
-	reg := &Registry{}
+	return startHubWith(t, &Registry{BytesPerSecond: -1}, authz)
+}
+
+func startHubWith(t *testing.T, reg *Registry, authz func(*http.Request, string) int) (*Registry, *httptest.Server) {
+	t.Helper()
 	mux := http.NewServeMux()
 	mux.Handle("/api/tunnel", reg.AcceptHandler(func(r *http.Request) (string, bool) {
 		if r.Header.Get("Authorization") != "Bearer "+testKey {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"sort"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/adminmcp"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/prnotice"
 	"gopkg.in/yaml.v3"
 )
 
@@ -89,6 +91,12 @@ func TestSettingsReadCoversEveryConfigRoute(t *testing.T) {
 	sections := map[string]string{}
 	for _, s := range adminmcp.SettingsSections() {
 		sections[strings.Replace(s.Path, "{agent}", "{name}", 1)] = s.Name
+		// A section that spans several Settings blocks names every endpoint it
+		// reads, so a new part is served and vetted here too.
+		_, extra := adminmcp.SettingsSectionReads(s.Name)
+		for _, part := range extra {
+			sections[strings.Replace(part.Path, "{agent}", "{name}", 1)] = s.Name
+		}
 	}
 	served := map[string]bool{}
 	for _, r := range registeredGetRoutes(t) {
@@ -224,6 +232,11 @@ func settingsSecretPath(path string) bool {
 // Scrub masks the rest.
 func TestSettingsReadSectionsAnswerWithoutSecrets(t *testing.T) {
 	deps := testDeps(t)
+	// The PR notifications section reads each operator's preferences and
+	// follows from the durable notice store, which a bare test hive does not
+	// wire.
+	noticeStore := prnotice.OpenStore(filepath.Join(t.TempDir(), "pr-notices.json"), deps.Logger)
+	deps.PRNoticeStore = func() *prnotice.Store { return noticeStore }
 	f := &settingsFill{paths: map[string]string{}}
 	f.fill(reflect.ValueOf(deps.Config).Elem(), "", 0)
 	agent := ""

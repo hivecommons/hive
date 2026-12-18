@@ -282,7 +282,7 @@
           <div class="extension-chip-row">${prnChannelChips(pe.allowedChannels || [], known, 'owner-channel')}</div>
           <div class="config-help">Operators can only choose from these channels. No channels checked allows every configured channel.</div>
         </div>
-        <button type="button" class="hv-btn btn-primary btn-sm" data-action="prnSaveOwner">Save hive-wide settings</button>`;
+        <button type="button" class="hv-btn btn-primary btn-sm" data-ux-tier="advanced" data-action="prnSaveOwner">Save hive-wide settings</button>`;
     }
 
     function prnEventRowHtml(name, label, draft, allowed, canWrite) {
@@ -316,7 +316,7 @@
           <div class="extension-chip-row">${prnChannelChips(d.channels, allowed, 'channel')}</div>
           <label class="extension-chip"><input type="checkbox" data-prn-field="digest" ${d.digest ? 'checked' : ''}${dis}> email digest</label>
           ${filters}
-          ${canWrite ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="prnCopyEvent" data-arg0="${esc(name)}" data-arg-types="s">Copy to all events</button>` : ''}
+          ${canWrite ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="prnCopyEvent" data-arg0="${esc(name)}" data-arg-types="s">Copy to all events</button>` : ''}
         </div>`;
     }
 
@@ -334,7 +334,7 @@
       return `
         <div class="config-help">${esc(PRN_NO_FILTERS_HINT)} A watched PR always notifies you for the events you tick; an unwatched PR notifies you only when it matches one of your repo, stage, author or author-kind filters.</div>
         <div id="prn-events-rows">${prnEventRowsHtml(prnDraftFromPrefs(prefs), options, canWrite)}</div>
-        <button type="button" class="hv-btn btn-primary btn-sm" data-action="prnSavePrefs">Save my PR notifications</button>`;
+        <button type="button" class="hv-btn btn-primary btn-sm" data-ux-tier="advanced" data-action="prnSavePrefs">Save my PR notifications</button>`;
     }
 
     function prnWatchedBlockHtml(watches, canWrite) {
@@ -345,7 +345,7 @@
       const rows = watches.map(w => `<div class="config-list-item">
           <span class="config-repo-name">${esc(w)}</span>
           ${canWrite
-            ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="prnUnwatch" data-arg0="${esc(w)}" data-arg-types="s">Unwatch</button>`
+            ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="prnUnwatch" data-arg0="${esc(w)}" data-arg-types="s">Unwatch</button>`
             : '<span class="config-help">Read-write role required to unwatch.</span>'}
         </div>`).join('');
       return rows;
