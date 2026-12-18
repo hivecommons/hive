@@ -58,10 +58,6 @@ type Client struct {
 	blockedOwnerReasons sync.Map
 	// foldedTrackers records issues that finding folds landed on (#11587).
 	foldedTrackers foldedTrackerSet
-	// recentIssueCreates remembers issues this process just created so a
-	// dedupe lookup in the same watcher pass folds into them before the
-	// open-issue listing shows them (#25187). Zero value ready.
-	recentIssueCreates recentIssueCreateSet
 	// issueFolds counts agent findings the issue-request watcher folded into
 	// an open twin since process start (IssueFoldCount, #24287).
 	issueFolds atomic.Int64

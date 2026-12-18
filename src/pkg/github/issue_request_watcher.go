@@ -394,6 +394,10 @@ func (c *Client) processIssueRequestsInDir(ctx context.Context, nowFn func() tim
 	if err != nil {
 		return
 	}
+	// One pass shares a memory of the issues it creates, so a twin request
+	// later in the same pass folds into them before the open-issue listing
+	// shows them (#25187).
+	ctx = withRecentIssueCreates(ctx)
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".result.json") {
@@ -2421,8 +2425,8 @@ func (c *Client) planOrCreateIssue(ctx context.Context, req CreateIssueRequest, 
 	// Idempotency: list recent open issues and reuse an exact-title match.
 	// Issues.ListByRepo is far fresher than the Search API (whose index can
 	// lag minutes on GHE — useless against a 10s retry loop), but it can
-	// still trail a create by seconds, so issues this process just created
-	// are checked ahead of the listing (#25187). The same scan also looks
+	// still trail a create by seconds, so issues the current watcher pass
+	// just created are checked ahead of the listing (#25187). The same scan also looks
 	// for an open App-bot twin over the same file set, so consolidation
 	// costs no extra API calls.
 	var wantFiles map[string]bool
@@ -2700,7 +2704,7 @@ func (c *Client) planOrCreateIssue(ctx context.Context, req CreateIssueRequest, 
 	}
 	c.logger.Info("CreateIssue: issue created as the App bot",
 		slog.String("repo", repoName), slog.Int("number", issue.GetNumber()))
-	c.rememberCreatedIssue(owner, repoName, issue, title, body, usable, issueCreateNow())
+	c.rememberCreatedIssue(ctx, owner, repoName, issue, title, body, usable, issueCreateNow())
 	return CreateIssueResult{Number: issue.GetNumber(), URL: issue.GetHTMLURL(), ID: issue.GetID(), SameFileAs: sameFileAs, SameFilePath: sameFilePath, LabelsMissing: missing}, nil
 }
 
@@ -3031,7 +3035,7 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 	// Under a scan scope (#25075) the pages come from the context's shared
 	// listing, so a batch of lookups over one repository lists it once.
 	scope := issueScanScopeFrom(ctx)
-	// Issues this process created moments ago are examined first: they are
+	// Issues this watcher pass created moments ago are examined first: they are
 	// the newest entries the listing will show once it catches up, and a
 	// request in the same watcher pass as its twin must fold into it, not
 	// create a duplicate (#25187). A number seen here is skipped when the
@@ -3086,7 +3090,7 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 		}
 		return false
 	}
-	for _, is := range c.recentIssueCreates.recent(owner, repo, issueCreateNow()) {
+	for _, is := range recentIssueCreatesFrom(ctx).recent(owner, repo, issueCreateNow()) {
 		if consider(is) {
 			return openIssueMatches{subject: is}, nil
 		}

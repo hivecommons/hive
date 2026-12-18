@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"time"
@@ -19,13 +20,18 @@ import (
 // same finding in one pass.
 //
 // Waiting on GitHub would hold every request in the pass behind a timer
-// and still race. Instead the client remembers what it created, and
+// and still race. Instead the pass remembers what it created, and
 // scanOpenIssues treats those issues as the newest entries of the listing,
 // so every match (exact title, canonical subject, file-set twin, component
 // stream) is computed against them exactly as it would be once the listing
-// catches up. Entries age out after recentIssueCreateTTL, by which time the
-// listing has long caught up, and the set is bounded so a filing storm
-// cannot grow it without limit.
+// catches up.
+//
+// The memory lives in the pass's context (withRecentIssueCreates), not on
+// the client: it dies with the pass, so a lookup outside a watcher pass —
+// a direct CreateIssue from the reviewer, forge or dashboard — sees only
+// the listing, and an issue closed after its pass is never offered as a
+// fold target. Entries still age out after recentIssueCreateTTL and the set
+// is bounded, so a long pass or a filing storm cannot grow it without limit.
 
 const (
 	// recentIssueCreateTTL is how long a created issue is remembered. The
@@ -42,11 +48,33 @@ type recentIssueCreate struct {
 	at    time.Time
 }
 
-// recentIssueCreateSet remembers, per repository, the open issues this
-// process created recently. The zero value is ready to use.
+// recentIssueCreateSet remembers, per repository, the open issues one
+// watcher pass created. The zero value is ready to use.
 type recentIssueCreateSet struct {
 	mu    sync.Mutex
 	byRep map[string][]recentIssueCreate
+}
+
+type recentIssueCreatesKey struct{}
+
+// withRecentIssueCreates returns a context whose issue creates are
+// remembered for later dedupe lookups under the same context. A context
+// that already carries a memory is returned unchanged.
+func withRecentIssueCreates(ctx context.Context) context.Context {
+	if recentIssueCreatesFrom(ctx) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, recentIssueCreatesKey{}, &recentIssueCreateSet{})
+}
+
+// recentIssueCreatesFrom returns the context's create memory, or nil when
+// the context carries none; a nil set remembers nothing and recalls nothing.
+func recentIssueCreatesFrom(ctx context.Context) *recentIssueCreateSet {
+	if ctx == nil {
+		return nil
+	}
+	s, _ := ctx.Value(recentIssueCreatesKey{}).(*recentIssueCreateSet)
+	return s
 }
 
 func recentIssueCreateKey(owner, repo string) string {
@@ -55,7 +83,7 @@ func recentIssueCreateKey(owner, repo string) string {
 
 // add remembers an issue just created in owner/repo.
 func (s *recentIssueCreateSet) add(owner, repo string, issue *gh.Issue, now time.Time) {
-	if issue == nil || issue.GetNumber() == 0 {
+	if s == nil || issue == nil || issue.GetNumber() == 0 {
 		return
 	}
 	s.mu.Lock()
@@ -75,6 +103,9 @@ func (s *recentIssueCreateSet) add(owner, repo string, issue *gh.Issue, now time
 // recent returns the remembered issues for owner/repo, newest first — the
 // order the open-issue listing serves — dropping any that aged out.
 func (s *recentIssueCreateSet) recent(owner, repo string, now time.Time) []*gh.Issue {
+	if s == nil {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.byRep == nil {
@@ -109,13 +140,15 @@ func (s *recentIssueCreateSet) pruneLocked(key string, now time.Time) []recentIs
 	return kept
 }
 
-// rememberCreatedIssue records a create's result so the next dedupe lookup
-// in this process sees it before the listing does. The API response is the
+// rememberCreatedIssue records a create's result in the context's memory
+// (none outside a watcher pass) so the next dedupe lookup in the same pass
+// sees it before the listing does. The API response is the
 // source of truth; the request fills whatever a sparse response left out
 // (title, body, labels, and the filer's login), so the remembered issue
 // matches the way the listing will present it.
-func (c *Client) rememberCreatedIssue(owner, repo string, created *gh.Issue, title, body string, labels []string, now time.Time) {
-	if created == nil || created.GetNumber() == 0 {
+func (c *Client) rememberCreatedIssue(ctx context.Context, owner, repo string, created *gh.Issue, title, body string, labels []string, now time.Time) {
+	set := recentIssueCreatesFrom(ctx)
+	if set == nil || created == nil || created.GetNumber() == 0 {
 		return
 	}
 	is := *created
@@ -142,5 +175,5 @@ func (c *Client) rememberCreatedIssue(owner, repo string, created *gh.Issue, tit
 	if is.CreatedAt == nil {
 		is.CreatedAt = &gh.Timestamp{Time: now}
 	}
-	c.recentIssueCreates.add(owner, repo, &is, now)
+	set.add(owner, repo, &is, now)
 }
