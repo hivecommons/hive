@@ -23,6 +23,7 @@ import (
 
 const (
 	defaultTimeout  = 15 * time.Second
+	acmmTimeout     = 55 * time.Second // evaluation and batch filing can make multiple tracker calls
 	skewTimeout     = 3 * time.Second
 	envHives        = "HIVE_ADMIN_MCP_HIVES"
 	envActiveHive   = "HIVE_ADMIN_MCP_ACTIVE"
@@ -119,7 +120,8 @@ type roster struct {
 	timeout time.Duration
 	// clients caches one hivectl.Client per roster entry: each client owns its
 	// own transport, so building one per call would discard the connection pool.
-	clients map[string]*hivectl.Client
+	clients     map[string]*hivectl.Client
+	acmmClients map[string]*hivectl.Client
 	// notice is the skew notice for the active hive, refreshed at startup and
 	// on select_hive; empty when builds match or either SHA is unknown.
 	notice string
@@ -127,6 +129,7 @@ type roster struct {
 
 type readProvider struct {
 	roster        *roster
+	writeHive     *hiveConfig // fixed for one write_preview or write_confirm call
 	writesEnabled bool
 	pendingStore  adminmcp.PendingStore
 }
@@ -277,6 +280,7 @@ func (p readProvider) callWrite(ctx context.Context, tool string, args map[strin
 	if store == nil {
 		store = adminmcp.NewMemoryPendingStore()
 	}
+	p.writeHive = &hive
 	h := adminmcp.NewHandler(p, adminmcp.WithWritesEnabled(p.writesEnabled), adminmcp.WithPendingStore(store), adminmcp.WithHiveID(hive.Name))
 	if tool == adminmcp.ToolWritePreview {
 		return h.PreviewWrite(ctx, args)
@@ -288,7 +292,7 @@ func (p readProvider) ExecuteWrite(ctx context.Context, req adminmcp.WriteReques
 	if err := adminmcp.CheckRequestPath(req.Path); err != nil {
 		return nil, err
 	}
-	client, _, err := p.roster.activeClient()
+	client, err := p.clientForCall(req.Path == adminmcp.ACMMIssuesPath)
 	if err != nil {
 		return nil, err
 	}
@@ -327,6 +331,16 @@ func (p readProvider) ExecuteWrite(ctx context.Context, req adminmcp.WriteReques
 }
 
 func (p readProvider) Read(ctx context.Context, tool string, args map[string]any) (any, error) {
+	if path, matched, err := adminmcp.ACMMReadPath(tool, args); matched {
+		if err != nil {
+			return nil, err
+		}
+		client, err := p.clientForCall(true)
+		if err != nil {
+			return nil, err
+		}
+		return getPath(ctx, client, path)
+	}
 	if tool == adminmcp.ToolExclusionCatalogue {
 		return adminmcp.Catalogue(p.writesEnabled, adminmcp.DefaultWriteRegistry()), nil
 	}
@@ -591,6 +605,25 @@ func (p readProvider) selectHive(ctx context.Context, req *mcp.CallToolRequest) 
 	return textResult(adminmcp.DataEnvelope{Data: map[string]any{"selected": true, "active_hive": selected.Name, "address": selected.Address}}, false)
 }
 
+func (p readProvider) clientForCall(acmm bool) (*hivectl.Client, error) {
+	r := p.roster
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var h hiveConfig
+	if p.writeHive != nil {
+		h = *p.writeHive
+	} else {
+		if len(r.hives) == 0 || r.active < 0 || r.active >= len(r.hives) {
+			return nil, errors.New("no active hive selected")
+		}
+		h = r.hives[r.active]
+	}
+	if acmm {
+		return rosterClient(h, &r.acmmClients, acmmTimeout)
+	}
+	return r.clientLocked(h)
+}
+
 func (r *roster) activeClient() (*hivectl.Client, hiveConfig, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -605,18 +638,22 @@ func (r *roster) activeClient() (*hivectl.Client, hiveConfig, error) {
 // clientLocked returns the cached client for h, creating it on first use.
 // The caller must hold r.mu.
 func (r *roster) clientLocked(h hiveConfig) (*hivectl.Client, error) {
-	if client, ok := r.clients[h.Name]; ok {
+	return rosterClient(h, &r.clients, r.timeout)
+}
+
+func rosterClient(h hiveConfig, cache *map[string]*hivectl.Client, timeout time.Duration) (*hivectl.Client, error) {
+	if client, ok := (*cache)[h.Name]; ok {
 		return client, nil
 	}
-	client, err := hivectl.NewClient(h.Address, h.Token, r.timeout)
+	client, err := hivectl.NewClient(h.Address, h.Token, timeout)
 	if err != nil {
 		return nil, err
 	}
 	client.SetUserAgent(userAgent())
-	if r.clients == nil {
-		r.clients = map[string]*hivectl.Client{}
+	if *cache == nil {
+		*cache = map[string]*hivectl.Client{}
 	}
-	r.clients[h.Name] = client
+	(*cache)[h.Name] = client
 	return client, nil
 }
 

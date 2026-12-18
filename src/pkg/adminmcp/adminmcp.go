@@ -370,6 +370,7 @@ func toolDefs(writesEnabled bool, unavailableReason string) []map[string]any {
 		{ToolSettingsRead, settingsReadDescription()},
 		{ToolClaudeAuthStatus, "Read which Claude auth mode is active through the existing /api/claude-auth/status endpoint: mode is \"long-lived token\" (an operator-supplied claude setup-token token) or \"dashboard sign-in\", with logged_in. Never returns token material. Read-only."},
 		{ToolAutonomyReadiness, "Read autonomy/readiness status through the existing Nous status endpoint."},
+		{ToolACMMEvaluation, "Read the dashboard's ACMM evaluation by repository, with criterion IDs, levels, pass status and recommend/skip reasons. Filter by repo, or set refresh=true to request a refresh subject to the dashboard's debounce and API budget."},
 		{ToolSpendRead, spendReadDescription},
 		{ToolMergedPRsRead, mergedPRsReadDescription},
 		{ToolLaunchCostRead, launchCostReadDescription},
@@ -419,7 +420,7 @@ func AllowedTool(name string) bool {
 		return true
 	}
 	switch name {
-	case ToolLaunchCostRead, ToolMergedPRsRead:
+	case ToolLaunchCostRead, ToolMergedPRsRead, ToolACMMEvaluation:
 		return true
 	case ToolHiveStatus, ToolFleetStatus, ToolVersionRead, ToolClaudeAuthStatus, ToolAgentsList, ToolRunsList, ToolLeasesList, ToolClaimsList,
 		ToolPlansList, ToolAuditLog, ToolItemHistoryRead, ToolSettingsRead, ToolAutonomyReadiness, ToolSpendRead, ToolPRModelsRead, ToolContributorModelStatsRead, ToolEffectiveModelsRead, ToolContributorOutcomesRead, ToolGitHubAPIUsage,
@@ -517,6 +518,11 @@ func inputSchema(name string) map[string]any {
 		required = s["required"].([]string)
 	case ToolSettingsRead:
 		props = settingsReadSchema()
+	case ToolACMMEvaluation:
+		props = map[string]any{
+			"repo":    map[string]any{"type": "string", "description": "One evaluated repository, as name or owner/name."},
+			"refresh": map[string]any{"type": "boolean", "description": "Request a dashboard refresh, subject to debounce and API budget."},
+		}
 	case ToolGovernorSetup, ToolLogSources, ToolClaudeAuthStatus:
 		props = map[string]any{}
 	case ToolSkinsList:
