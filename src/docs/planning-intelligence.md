@@ -55,16 +55,24 @@ issue pill. On the next eval cycle Hive:
   immediately in the dashboard as queued, and
 - hands it to the architect to decompose.
 
-The architect closes the loop itself: its kick prompt names the epic and issue
-URL, asks it to read the issue, write the task list to a file, and run
-`bd decompose <epic-id> --plan <file>`. That command is the only thing that
-creates child beads and clears `decompose_pending`; once it runs, the plan
-appears in the plan-review view for your approval.
+The architect's kick prompt names the epic and issue URL, asks it to read the
+issue, and write the task list to `$BD_DIR/plans/<epic-id>.plan` (the `plans/`
+directory of the bead store that holds the epic). Hive ingests that file on the
+next eval cycle: it creates the child beads, clears `decompose_pending`, and
+renames the file to `.plan.ingested`, so the plan lands even if the architect
+never runs a command. A file that yields no tasks is renamed to `.plan.rejected`
+and the parser error is recorded on the epic as `decompose_failed_reason`.
+Ingest only touches epics still pending with no children, so a re-run never
+duplicates them. Operators and the architect can still run
+`bd decompose <epic-id> --plan <file>` to do the same thing immediately. Once
+the children exist, the plan appears in the plan-review view for your approval.
 
 The label trigger does **not** kick the architect every cycle. A pending epic is
 kicked once, then left alone for 30 minutes (`planning.DecomposeRekickAfter`)
 before it may be kicked again, and after 3 kicks with no children
-(`planning.DecomposeMaxAttempts`) it is marked **stuck** (`decompose_failed`).
+(`planning.DecomposeMaxAttempts`) it is marked **stuck** (`decompose_failed`),
+with the reason in `decompose_failed_reason`: the rejected plan file, or that no
+plan arrived.
 Stuck plans show as **⚠** on the PLANNING tile and first in the plan list;
 clicking **📋 Plan** on the issue again resets the budget and kicks immediately.
 

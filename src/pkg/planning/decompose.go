@@ -194,16 +194,20 @@ func BuildPrompt(epic *beads.Bead) string {
 	b.WriteString("  3. Note dependencies with a trailing \"(depends: T1, T2)\" clause.\n")
 	b.WriteString("  4. Mark each sub-task \"[agent_suitable]\" or \"[human_required]\".\n")
 	b.WriteString("  5. Do NOT open PRs and do NOT create beads by hand.\n")
-	// Closing the loop (hivecommons/hive#8010): planning.DecomposeFromOutput is
-	// the only thing that turns a task list into child beads and clears the
-	// pending marker, and before this its only caller was the `bd decompose`
-	// CLI run by an operator. The architect has `bd` on PATH and BD_DIR set to
-	// its own store, so it hands the plan to the same CLI itself.
-	b.WriteString("  6. When the plan is final, write it to a file and hand it to Hive with:\n")
+	// Closing the loop (hivecommons/hive#8010, #25156): the architect writes
+	// the plan to a fixed file under its own store (BD_DIR), and the daemon's
+	// IngestPendingPlans turns it into child beads on its next eval cycle, so
+	// the plan lands even when the model never runs the CLI. `bd decompose`
+	// still works and does the same thing immediately.
+	b.WriteString("  6. When the plan is final, write it to this exact file:\n")
+	b.WriteString("       ")
+	b.WriteString(PlanFilePrompt(epic.ID))
+	b.WriteString("\n")
+	b.WriteString("     Hive reads that file and creates the child tasks itself. To do it immediately, also run:\n")
 	b.WriteString("       bd decompose ")
 	b.WriteString(epic.ID)
 	b.WriteString(" --plan <file>\n")
-	b.WriteString("     That command creates the child tasks and marks this epic as planned. Until it runs, the plan does not exist.\n")
+	b.WriteString("     Until one of these happens, the plan does not exist.\n")
 	b.WriteString("  7. Where you can, tag each sub-task with \"[verify:<check>]\" (no spaces) naming the test or check that fails before it lands and passes after. It must observe the changed behaviour; a golden or drift test that compares an output with itself does not prove the step landed.\n\n")
 
 	b.WriteString("FORMAT (one task per line, nothing else in the file):\n")
