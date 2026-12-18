@@ -1,6 +1,7 @@
 package planning
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,7 +30,18 @@ func pendingIssueEpic(t *testing.T, store *beads.Store, number int) *beads.Bead 
 	return epic
 }
 
+// writePlanFile writes a plan file and backdates its mtime past the settle
+// window, as a file the architect finished writing a while ago.
 func writePlanFile(t *testing.T, store *beads.Store, epicID, content string) string {
+	t.Helper()
+	path := writeFreshPlanFile(t, store, epicID, content)
+	settlePlanFile(t, path)
+	return path
+}
+
+// writeFreshPlanFile writes a plan file with the current mtime: one the
+// architect may still be writing.
+func writeFreshPlanFile(t *testing.T, store *beads.Store, epicID, content string) string {
 	t.Helper()
 	path := PlanFilePath(store, epicID)
 	if err := os.MkdirAll(filepath.Dir(path), 0o770); err != nil {
@@ -39,6 +51,14 @@ func writePlanFile(t *testing.T, store *beads.Store, epicID, content string) str
 		t.Fatal(err)
 	}
 	return path
+}
+
+func settlePlanFile(t *testing.T, path string) {
+	t.Helper()
+	old := time.Now().Add(-2 * PlanFileSettleAfter)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func reload(t *testing.T, store *beads.Store, id string) *beads.Bead {
@@ -248,6 +268,139 @@ func TestIngestPendingPlans_SkipsSymlinkAndDesignGated(t *testing.T) {
 	}
 	if len(res.Rejected) != 1 || res.Rejected[0] != linked.ID {
 		t.Fatalf("rejected = %v, want the symlinked epic only", res.Rejected)
+	}
+}
+
+// hivecommons/hive#25168 finding 2: a file the architect is still writing is
+// not a plan yet. The ingest waits until the mtime has stopped moving.
+func TestIngestPendingPlans_WaitsForPlanFileToSettle(t *testing.T) {
+	store := newStore(t)
+	epic := pendingIssueEpic(t, store, 7)
+	path := writeFreshPlanFile(t, store, epic.ID, "1. [T1] Only the first line landed so far [agent_suitable]\n")
+
+	res := IngestPendingPlans(store, Options{})
+	if len(res.Ingested)+len(res.Rejected)+len(res.AlreadyDecomposed) != 0 {
+		t.Fatalf("ingest of a fresh file = %+v, want nothing", res)
+	}
+	if n := len(childrenOf(store, epic.ID)); n != 0 {
+		t.Fatalf("children from a settling file = %d, want 0", n)
+	}
+	if !DecomposePending(reload(t, store, epic.ID)) {
+		t.Fatal("settling file changed decompose_pending")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("settling file moved aside: %v", err)
+	}
+
+	// The writer finishes; once the file has settled the complete plan lands.
+	if err := os.WriteFile(path, []byte(ingestTestPlan), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	settlePlanFile(t, path)
+	if res := IngestPendingPlans(store, Options{}); len(res.Ingested) != 1 {
+		t.Fatalf("ingest after settle = %+v, want one ingest", res)
+	}
+	if n := len(childrenOf(store, epic.ID)); n != 2 {
+		t.Fatalf("children = %d, want the full plan (2)", n)
+	}
+}
+
+// hivecommons/hive#25168 finding 1: the architect writes the file, the daemon
+// ingests it, then the architect runs `bd decompose` on its own copy. The
+// second materialization must refuse, not double the children or reset
+// plan_status.
+func TestDecomposeFromOutput_RefusesAfterDaemonIngestedTheSameEpic(t *testing.T) {
+	store := newStore(t)
+	epic := pendingIssueEpic(t, store, 8)
+	writePlanFile(t, store, epic.ID, ingestTestPlan)
+	if res := IngestPendingPlans(store, Options{AutoApprove: true}); len(res.Ingested) != 1 {
+		t.Fatalf("ingest = %+v", res)
+	}
+	if got := reload(t, store, epic.ID).Meta(MetaPlanStatus); got != PlanStatusApproved {
+		t.Fatalf("plan_status after auto-approved ingest = %q", got)
+	}
+
+	// The CLI still holds the pre-ingest epic (decompose_pending=true).
+	_, err := DecomposeFromOutput(store, epic, ingestTestPlan, Options{})
+	if !errors.Is(err, ErrDecomposeNotPending) {
+		t.Fatalf("second decompose err = %v, want ErrDecomposeNotPending", err)
+	}
+	if n := len(childrenOf(store, epic.ID)); n != 2 {
+		t.Fatalf("children after refused decompose = %d, want 2", n)
+	}
+	got := reload(t, store, epic.ID)
+	if got.Meta(MetaPlanStatus) != PlanStatusApproved {
+		t.Fatalf("refused decompose reset plan_status to %q", got.Meta(MetaPlanStatus))
+	}
+	if DecomposePending(got) || DecomposeClaimed(got) {
+		t.Fatalf("refused decompose touched the pending marker: %q", got.Meta(MetaDecomposePending))
+	}
+}
+
+func TestDecomposeFromOutput_ClaimIsExclusiveAndReleasedOnFailure(t *testing.T) {
+	store := newStore(t)
+	withDecomposeClock(t, time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC))
+	epic := pendingIssueEpic(t, store, 9)
+
+	// Another writer holds the claim: this one must not build anything.
+	if err := ClaimDecompose(store, epic.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !DecomposeClaimed(reload(t, store, epic.ID)) {
+		t.Fatal("claim not recorded")
+	}
+	if err := ClaimDecompose(store, epic.ID); !errors.Is(err, ErrDecomposeNotPending) {
+		t.Fatalf("second claim err = %v, want ErrDecomposeNotPending", err)
+	}
+	if _, err := DecomposeFromOutput(store, epic, ingestTestPlan, Options{}); !errors.Is(err, ErrDecomposeNotPending) {
+		t.Fatalf("decompose under a foreign claim err = %v, want ErrDecomposeNotPending", err)
+	}
+	if n := len(childrenOf(store, epic.ID)); n != 0 {
+		t.Fatalf("children under a foreign claim = %d, want 0", n)
+	}
+	// The ingest sees a claimed epic as not pending and leaves it alone.
+	writePlanFile(t, store, epic.ID, ingestTestPlan)
+	if res := IngestPendingPlans(store, Options{}); len(res.Ingested)+len(res.Rejected)+len(res.AlreadyDecomposed) != 0 {
+		t.Fatalf("ingest during a claim = %+v, want nothing", res)
+	}
+
+	// The other writer failed and handed the epic back: pending again.
+	if err := ReleaseDecomposeClaim(store, epic.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !DecomposePending(reload(t, store, epic.ID)) {
+		t.Fatal("release did not restore decompose_pending=true")
+	}
+
+	// A claim abandoned by a dead writer is taken over.
+	stale := decomposeNow().Add(-DecomposeClaimStaleAfter - time.Minute).Format(time.RFC3339)
+	if err := store.SetMetadata(epic.ID, MetaDecomposePending, decomposeClaimPrefix+stale); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecomposeFromOutput(store, reload(t, store, epic.ID), ingestTestPlan, Options{}); err != nil {
+		t.Fatalf("decompose over a stale claim: %v", err)
+	}
+	got := reload(t, store, epic.ID)
+	if DecomposePending(got) || DecomposeClaimed(got) {
+		t.Fatalf("pending marker not cleared after decompose: %q", got.Meta(MetaDecomposePending))
+	}
+	if n := len(childrenOf(store, epic.ID)); n != 2 {
+		t.Fatalf("children = %d, want 2", n)
+	}
+
+	// A pending epic that already has children (a marker clear that failed)
+	// is refused rather than doubled.
+	if err := store.SetMetadata(epic.ID, MetaDecomposePending, "true"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecomposeFromOutput(store, reload(t, store, epic.ID), ingestTestPlan, Options{}); !errors.Is(err, ErrAlreadyDecomposed) {
+		t.Fatalf("decompose of a pending epic with children err = %v, want ErrAlreadyDecomposed", err)
+	}
+	if n := len(childrenOf(store, epic.ID)); n != 2 {
+		t.Fatalf("children after refused decompose = %d, want 2", n)
+	}
+	if !DecomposePending(reload(t, store, epic.ID)) {
+		t.Fatal("refused decompose did not hand the pending marker back")
 	}
 }
 
