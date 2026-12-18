@@ -794,7 +794,7 @@ func delegatedPlanAlternatives(in delegatedecision.Input, d delegatedecision.Dec
 
 // The sentinel in "Let hive decide" (#20376's dialog): the plan said
 // "Approve #20376 as it is and let the merge queue merge it" and offered
-// "Merge now as maintainer" while the PR wore the sentinel label, and only
+// "Merge PR…" while the PR wore the sentinel label, and only
 // the dialog's chip hinted at it. The sentinel stays a person's gate: the
 // plan names the finding, asks for Confirm safe first, and offers no merge.
 const (

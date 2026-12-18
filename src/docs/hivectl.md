@@ -675,7 +675,16 @@ Details worth knowing:
 ```bash
 hivectl ai-login claude -o json            # run the sign-in flow
 hivectl ai-login claude --status -o json   # check the current sign-in state
+hivectl ai-login status -o json            # state and kind for every AI tool
 ```
+
+`ai-login status` (`hive.ai_login.status/v1`) lists Claude Code, Codex and
+Gemini CLI with a `state` and a `kind` (`subscription`, `api_key` or `none`).
+Only presence and kind are read, never a token or key. Codex and Gemini report
+`unknown` rather than `signed_out` when nothing is found, since they can keep
+a login in an OS keyring. The Codex (`~/.codex/auth.json`) and Gemini
+(`~/.gemini/oauth_creds.json`) file layouts are read as documented by those
+tools and have not been verified against every release.
 
 Signing Claude Code in normally means running `claude` in a terminal and
 typing `/login` there. A contributor who drives their relays from a desktop
@@ -1620,8 +1629,14 @@ commands and, at `reasoning`, the assistant turn behind each command (see
 aligned with `HIVE_HUB`; a relay serving several hives then takes tasks from
 them in proportion to their shares. The relay reports the strategy as
 `commons_strategy` and each hive's `share` in its status file.
-`hivectl hives relay edit <relay> [--model <m>] [--effort <e>]` changes a saved
-relay's model or effort; a running relay applies it on restart. `hives repos`
+`hivectl hives relay edit <relay> [--backend <b>] [--model <m>] [--effort <e>]` changes a saved
+relay's backend, model or effort; a running relay applies it on restart. A new
+`--backend` must be a checked backend (feature `hives.relay_backend`, #24846 H24).
+`hivectl backends check <name>` looks for the backend's CLI on PATH and records it in
+`checked-backends`, with no repository checkout; its `scope` field says it checks the
+executable only, not the model call or sandbox that `just contribute-check` runs.
+`hivectl backends list` shows every known backend as installed and/or checked
+(feature `backends.check`). `hives repos`
 edits, `hives strategy` and `hives set` print one `hive.result` object with
 `-o json`, and `hives list -o json` includes each hive's relays. Clients detect
 these through the `hives.shares`, `hives.json` and `hives.relay_edit` features of

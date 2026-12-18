@@ -714,8 +714,14 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	if c != nil {
 		requestedRole = normalizeAgentRole(c.role)
 	}
+	// The gate that admitted the claim is the gate that must keep admitting its
+	// WORK. A Clanker-run agent is checked against hub.clanker_agent_roles and
+	// hub.clanker_agent_grants here, not against the ordinary delegatable list,
+	// so a granted privileged role actually receives that lane's tasks and a
+	// revoked grant refuses the next request.
+	clankerAgent := c != nil && c.clankerAgent
 	if requestedRole != "" {
-		if ok, reason := h.roleClaimAllowed(c, requestedRole); !ok {
+		if ok, reason := h.roleClaimAllowedForRunner(c, requestedRole, clankerAgent); !ok {
 			h.logger.Warn("[contribute-ws] refusing task: agent role not permitted",
 				"username", identityOf(c), "role", requestedRole, "reason", reason)
 			h.recordDecision(decisionUsername(c), decisionRefused, "", "", 0,

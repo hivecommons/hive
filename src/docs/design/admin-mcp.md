@@ -550,7 +550,7 @@ start-up script, its process launch, PIDs, signal handling and exit codes are un
 | repository pause / resume | `POST /api/repos/pause`, `/api/repos/resume` | `requireRepoPausePermission` → `canToggleRepoHold` |
 | repository auto-merge switch | `POST /api/repos/auto-merge` | on: `requireOwnerRole`; off: `requireRepoPausePermission`; the preview's read of `GET /api/config/auto-merge` (`repo_auto_merge`) is `requireOwnerRole`, so the op is owner only; refused for a repository not in `project.repos`, and switching on refused below L6 |
 | item hold | `POST /api/repos/{owner}/{repo}/items/{number}/hold` | `canToggleRepoHold` |
-| re-evaluate now | `POST /api/repos/rescan` | none beyond write access |
+| refresh from GitHub | `POST /api/repos/rescan` | none beyond write access |
 | accept triage | `POST /api/repos/{owner}/{repo}/items/{number}/accept-triage` | `canToggleRepoHold` |
 | mark needs-human | `POST /api/review/pipeline/{owner}/{repo}/{number}/send-to-human` | `requireMergerOrOwnerRole`; needs a user |
 | blocker re-check / hand-off / partial close | `POST /api/repos/{owner}/{repo}/items/{number}/blocker/{recheck,handoff,close-partial}` | `canToggleRepoHold`; needs a user |
@@ -767,7 +767,7 @@ The Activity monitor's row actions are registered as the `repository.rescan` and
 `repository.item_*` operations, each sending the request the dashboard's button sends
 (`stageTrackerActionRequest` in `tracker-actions.js`):
 
-- `repository.rescan` ("Re-evaluate now"), `repository.item_accept_triage`,
+- `repository.rescan` ("Refresh from GitHub"), `repository.item_accept_triage`,
   `repository.item_needs_human` (a reason is required),
   `repository.item_blocker_recheck`, `repository.item_blocker_handoff` and
   `repository.item_blocker_close_partial`. Item hold is the existing
@@ -988,7 +988,7 @@ explicitly not to.
   request, merged, now". Worth revisiting if a preview can be made to show the diff and the
   checks being merged.
 - **POST /api/repos/{owner}/{repo}/items/{number}/decision with merge-now or queue-merge.**
-  The Activity monitor's "Merge now as maintainer" and "Approve and let hive merge" answers are
+  The Activity monitor's "Merge PR…" and "Approve and let hive merge" answers are
   the queue-automerge exclusion in another form: one merges at once, the other queues the
   merge. repository.item_decision refuses both, and repository.item_delegate sends no_merge so
   a delegated approval never queues one either.

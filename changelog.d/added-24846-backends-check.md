@@ -1,0 +1,1 @@
+- `hivectl backends check|list` checks a backend's CLI and records it for relays without a repository checkout, and `hives relay edit --backend` changes a relay's backend (checked backends only) (#24846 H24).

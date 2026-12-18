@@ -934,17 +934,10 @@ func BuildRuntimeReport(obs Observation, ev Evidence, fp, instance, hive, versio
 // mode — and returns the normalised hive name and spoke URL. Every hive-filed
 // report shares them (#13211, #12529, #13470).
 func writeIdentityRows(b *strings.Builder, obs Observation, hive, instance, version, commit string) (name, spokeURL string) {
-	fmt.Fprintf(b, "| hive | %s |\n", hive)
-	name, spokeURL = NormalizeHiveName(obs.HiveName), NormalizeSpokeURL(obs.SpokeURL)
-	fmt.Fprintf(b, "| %s | %s |\n", HiveNameField, emptyDash(name))
-	fmt.Fprintf(b, "| %s | %s |\n", SpokeField, SpokeLink(name, hive, spokeURL))
-	fmt.Fprintf(b, "| anonymous instance | %s |\n", instance)
-	fmt.Fprintf(b, "| owner(s) | %s |\n", OwnerMentions(obs.Owners, obs.OwnersHidden))
-	fmt.Fprintf(b, "| hive version | %s |\n", version)
-	fmt.Fprintf(b, "| hive commit | %s |\n", commit)
-	fmt.Fprintf(b, "| cluster | %s |\n", emptyDash(safeToken(obs.Cluster)))
-	fmt.Fprintf(b, "| mode | %s |\n", emptyDash(safeToken(obs.Mode)))
-	return name, spokeURL
+	for _, row := range IdentityRows(obs, hive, instance, version, commit) {
+		fmt.Fprintf(b, "| %s | %s |\n", row.Label, row.Value)
+	}
+	return NormalizeHiveName(obs.HiveName), NormalizeSpokeURL(obs.SpokeURL)
 }
 
 // reportOwners is the owner login list a report names: obs.Owners
