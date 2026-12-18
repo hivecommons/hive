@@ -15112,7 +15112,7 @@
             (h.dashboardUrl ? '<a class="text-accent" href="' + escAttr(h.dashboardUrl) + '" target="_blank" rel="noopener">dashboard</a>' : '') +
           '</div>' +
           '<div class="ss-hive-actions">' +
-            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="upgradeSelfServiceHive(' + jsArg(h.id) + ')" title="Upgrade to a channel or commit, signed with your owner key; the hive applies it on its next heartbeat">Upgrade</button>' +
+            '<button type="button" class="hv-btn btn-primary btn-sm" onclick="upgradeSelfServiceHive(' + jsArg(h.id) + ')" title="Upgrade to a channel or commit, signed with your owner key; the hive applies it on its next heartbeat">Upgrade now</button>' +
             '<button type="button" class="hv-btn btn-primary btn-sm" onclick="restartSelfServiceHive(' + jsArg(h.id) + ')" title="Restart, signed with your owner key; the hive applies it on its next heartbeat">Restart</button>' +
             '<button type="button" class="hv-btn btn-primary btn-sm" onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'engage\')" title="Pause every agent (fleet breaker), signed with your owner key">Pause</button>' +
             '<button type="button" class="hv-btn btn-primary btn-sm" onclick="breakerSelfServiceHive(' + jsArg(h.id) + ', \'release\')" title="Resume every agent (fleet breaker), signed with your owner key">Resume</button>' +
