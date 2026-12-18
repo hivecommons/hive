@@ -494,10 +494,13 @@ holds it. Claim, renew and release are the same `POST /api/contribute/role-work/
 calls the reviewer lane uses, with the same atomic one-holder-per-item rule
 (repo, number) and a 30 minute claim TTL.
 
-The lane is rebuilt from the hive's live actionable snapshot on every read and
-again at claim time. A PR whose failing checks have gone green leaves the
-lane, and a claim on it is refused rather than handed out, so a ClankeR that
-loses that race is told to pick another item. A fork PR the hive's token cannot
+The lane is rebuilt on every read, and again at claim time, from the
+actionable snapshot the hive's last evaluation cycle stored, not from a fresh
+forge read. A PR whose failing checks have gone green leaves the lane once a
+newer enumeration has landed since the listing, and a claim on it is then
+refused rather than handed out, so a ClankeR that loses that race is told to
+pick another item; inside one cycle the PR is still listed and claimable, so
+the claimant must re-check `head_sha` and the checks before pushing. A fork PR the hive's token cannot
 push, and whose author did not allow maintainer edits, is not listed at all.
 
 How many CI ClankeRs can run at once: the safe ceiling is **one ClankeR per

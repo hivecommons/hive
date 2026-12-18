@@ -341,8 +341,10 @@ an issue lane. An operator who wants contributor Clankers to take CI work:
 2. grants it per login in `hub.clanker_agent_grants`.
 
 Nothing about the CI lane widens the gate, and there is no second queue to
-wire: the lane is built from the hive's live actionable snapshot on every
-read. The contributor's relay then runs with `HIVE_AGENT_ROLE=ci-maintainer`
+wire: the lane is built on every read from the actionable snapshot the hive's
+last evaluation cycle stored, so a PR that went green since that cycle is
+still listed until the next enumeration lands and the claimant must re-check
+`head_sha` and the checks before pushing. The contributor's relay then runs with `HIVE_AGENT_ROLE=ci-maintainer`
 and reads the lane with:
 
 ```bash

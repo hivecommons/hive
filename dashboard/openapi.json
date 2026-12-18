@@ -26907,7 +26907,7 @@
           "Contribute"
         ],
         "summary": "List work for a local Clanker role",
-        "description": "Returns the role's ranked review queue or matching actionable issues, with active claim holders and expiration times. Requires a verified GitHub identity, an explicit grant for the requested Clanker role, and the applicable trust tier.",
+        "description": "Returns the role's ranked review queue, the ranked CI queue of open pull requests with failing or unstable checks for the ci_queue lane (the ci-maintainer role), or matching actionable issues, with active claim holders and expiration times. Requires a verified GitHub identity, an explicit grant for the requested Clanker role, and the applicable trust tier.",
         "parameters": [
           {
             "name": "role",
@@ -26931,7 +26931,132 @@
         ],
         "responses": {
           "200": {
-            "description": "Role work page with generated_at, role, lane, source, limit, total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it) and items."
+            "description": "Role work page with generated_at, role, lane, source, limit, total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it) and items.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "lane": {
+                      "type": "string",
+                      "enum": [
+                        "review_queue",
+                        "ci_queue",
+                        "issue_lane",
+                        "none"
+                      ]
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "claim_ttl_s": {
+                      "type": "integer",
+                      "description": "The live claim lifetime in seconds; renew at a third of it."
+                    },
+                    "items": {
+                      "type": "array",
+                      "description": "ci_state, failing_checks, failing_check_run_ids, checks_url, labels and stage are populated only on the ci_queue lane; claimed_by and claim_expires_at only while another worker holds the item.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string"
+                          },
+                          "repo": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "integer"
+                          },
+                          "head_sha": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "lane": {
+                            "type": "string"
+                          },
+                          "author": {
+                            "type": "string"
+                          },
+                          "claim_key": {
+                            "type": "string"
+                          },
+                          "ci_state": {
+                            "type": "string",
+                            "enum": [
+                              "red",
+                              "unstable"
+                            ],
+                            "description": "CI lane only: why the PR is on the queue."
+                          },
+                          "failing_checks": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "CI lane only: names of the checks red on this head."
+                          },
+                          "failing_check_run_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "integer",
+                              "format": "int64"
+                            },
+                            "description": "CI lane only: check run ids pinning the failing runs."
+                          },
+                          "checks_url": {
+                            "type": "string",
+                            "description": "CI lane only: link to the PR's checks log."
+                          },
+                          "labels": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "CI lane only: the PR's labels."
+                          },
+                          "stage": {
+                            "type": "string",
+                            "description": "CI lane only: the PR's stage when the stage engine has seen it."
+                          },
+                          "claimed_by": {
+                            "type": "string"
+                          },
+                          "claim_expires_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           },
           "400": {
             "description": "Invalid limit."
