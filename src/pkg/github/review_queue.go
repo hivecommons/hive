@@ -178,6 +178,7 @@ type ReviewQueueEntry struct {
 	Author    string    `json:"author,omitempty"`
 	URL       string    `json:"url,omitempty"`
 	HeadSHA   string    `json:"head_sha,omitempty"`
+	BaseRef   string    `json:"base_ref,omitempty"`
 	CreatedAt time.Time `json:"created_at,omitzero"`
 	AgeHours  int       `json:"age_hours"`
 	Labels    []string  `json:"labels,omitempty"`
@@ -465,6 +466,7 @@ func buildReviewQueueEntry(pr PullRequest, full, key string, opts ReviewQueueOpt
 		Author:       pr.Author,
 		URL:          pr.URL,
 		HeadSHA:      pr.HeadSHA,
+		BaseRef:      pr.BaseRef,
 		CreatedAt:    pr.CreatedAt,
 		Labels:       pr.Labels,
 		HiveAuthored: reviewQueueHiveAuthored(pr, opts.AIAuthor),

@@ -108,7 +108,7 @@ func (h *ContributeWSHub) claimClankerReview(c *ContributorConnection, queue []g
 		}
 	}
 	for _, entry := range queue {
-		if entry.Reviewed || !entry.PendingSince.IsZero() || entry.Held || entry.HeadSHA == "" || strings.EqualFold(entry.Author, login) {
+		if entry.Reviewed || !entry.PendingSince.IsZero() || entry.Held || entry.HeadSHA == "" || entry.BaseRef == "" || strings.EqualFold(entry.Author, login) {
 			continue
 		}
 		if !scope.allows(repoScopeID("github", "github.com", entry.Repo)) {
@@ -139,7 +139,7 @@ func (h *ContributeWSHub) claimClankerReview(c *ContributorConnection, queue []g
 		taskID := clankerReviewTaskIDPrefix + randomHex(8)
 		h.clankerReviewOffers[taskID] = clankerReviewOffer{TaskID: taskID, Repo: entry.Repo, Number: entry.Number, HeadSHA: entry.HeadSHA, Login: login, OfferedAt: now}
 		h.logger.Info("[contribute-ws] clanker review offered", "username", login, "task", taskID, "repo", entry.Repo, "number", entry.Number, "head", entry.HeadSHA)
-		return &WSMessage{Type: clankerReviewAssignType, Seq: h.nextSeq(), Kind: "clanker-review", TaskID: taskID, Repo: entry.Repo, Number: entry.Number, HeadSHA: entry.HeadSHA, Title: entry.Title, Prompt: clankerReviewPrompt(entry)}
+		return &WSMessage{Type: clankerReviewAssignType, Seq: h.nextSeq(), Kind: "clanker-review", TaskID: taskID, Repo: entry.Repo, Number: entry.Number, HeadSHA: entry.HeadSHA, BaseBranch: entry.BaseRef, Title: entry.Title, Prompt: clankerReviewPrompt(entry)}
 	}
 	msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
 	msg.Message = "no review-queue pull request in a repository your external-verdict grant covers"
@@ -148,7 +148,7 @@ func (h *ContributeWSHub) claimClankerReview(c *ContributorConnection, queue []g
 
 func clankerReviewPrompt(entry ghpkg.ReviewQueueEntry) string {
 	return fmt.Sprintf(`You are reviewing exactly one pull request for a hive: %s#%d %q at head %s.
-The checkout at the path given below is already at that head. Read the change with git (git log origin/HEAD..HEAD, git diff origin/HEAD...HEAD). Do not pick other work.
+The checkout at the path given below is already at that head. Read the change with git (git log refs/hive/review-base..HEAD, git diff refs/hive/review-base...HEAD). Do not pick other work.
 
 Hard rules:
 - Do not push, comment, approve, request changes, merge, close, or edit labels. You have no GitHub credential; the hive posts your review.

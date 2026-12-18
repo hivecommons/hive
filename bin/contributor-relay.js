@@ -2191,7 +2191,7 @@ function detectRelayVersion() {
 // bumped here and stays in step with the hub, keeping
 // TestRelayProtocolVersionMatchesHub honest. Lent push is advertised only
 // outside admission checks and when Git is at least 2.31.
-const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1', 'clanker_review_v1'];
+const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1'];
 if (!CHECK_ADMISSION && fixPush.supportsGit()) RELAY_CAPABILITIES.push('fix_lent_push_v1');
 
 // ── Stage-072 `fix-pr` interrupts (hivecommons/hive#12436) ──────────────────
@@ -6436,6 +6436,7 @@ function detectCapabilities() {
     // (kubestellar/hive#6954). Copied so a caller cannot mutate the constant.
     relay_capabilities: RELAY_CAPABILITIES.slice(),
   };
+  if (headlessSupportsBackend()) caps.relay_capabilities.push('clanker_review_v1');
   if (relaySupportsParallelFixes()) {
     caps.relay_capabilities.push('parallel_sessions');
     caps.max_parallel_fixes = FIX_PR_MAX_PARALLEL;
@@ -11039,14 +11040,18 @@ function clankerReviewEnv(scratchRoot) {
 function prepareClankerReviewWorktree(task, scratchRoot) {
   if (!/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(task.repo) ||
       !Number.isSafeInteger(task.number) || task.number < 1 ||
-      !/^[a-f0-9]{40}$/i.test(task.head_sha)) {
-    throw new Error('invalid review repository, number or head');
+      !/^[a-f0-9]{40}$/i.test(task.head_sha) ||
+      typeof task.base_branch !== 'string' || !task.base_branch) {
+    throw new Error('invalid review repository, number, head or base');
   }
   const dir = path.join(scratchRoot, 'review-checkout');
   // The git subprocess needs neither the provider login nor any ~/.netrc.
   const env = { ...clankerReviewEnv(scratchRoot), HOME: scratchRoot };
   const run = args => execFileSync('git', args, { encoding: 'utf8', env, timeout: 120000 });
+  const baseRef = `refs/heads/${task.base_branch}`;
+  run(['check-ref-format', baseRef]);
   run(['clone', '--quiet', `https://github.com/${task.repo}.git`, dir]);
+  run(['-C', dir, 'fetch', '--quiet', 'origin', `${baseRef}:refs/hive/review-base`]);
   run(['-C', dir, 'fetch', '--quiet', 'origin', `pull/${task.number}/head`]);
   run(['-C', dir, 'checkout', '--quiet', '--detach', task.head_sha]);
   if (run(['-C', dir, 'rev-parse', 'HEAD']).trim() !== task.head_sha) throw new Error('head mismatch');
@@ -11142,6 +11147,7 @@ function runClankerReviewTask(task, hub) {
     if (!STANDBY_MODE) requestWork(hubs[activeHubIndex] || hub, 'clanker_review_result');
   }
   try {
+    if (!headlessSupportsBackend()) throw new Error('review requires a one-shot backend');
     if (!/^crv-[a-f0-9]{16}$/.test(task.task_id)) throw new Error('invalid review task ID');
     scratchRoot = fs.mkdtempSync(path.join(path.dirname(TASK_FILE), `review-${task.task_id}-`));
     const shimDir = path.join(scratchRoot, 'shim');
