@@ -1058,6 +1058,7 @@ decisions.owner_action_nudge_interval # yaml-only nudge cadence for one-shot own
 decisions.gate_proposal.stale_after # yaml-only age gate for the stale gate-proposal sweep (#24267); default off
 decisions.filed_for_help.release_on_close # yaml-only switch for the filed-for-help close-release sweep (#24307); default off
 decisions.infra_retest.enabled # yaml-only switch for the one /retest on diagnosed infra-outage reds (#24307); default off
+decisions.fix_loop.redispatch # yaml-only opt-in kick of a stalled fix loop's agent (#24842); default off
 decisions.fix_loop.stall_after # yaml-only age gate for the fix-loop stall detector (#24842); default off
 evidence.complexity.refactor_beads # TODO #11854
 evidence.complexity.refactor_beads_weekly_cap # TODO #11854
