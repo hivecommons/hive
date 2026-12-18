@@ -29,7 +29,10 @@ func (f *intakeFixture) handler(msg discordMessage) http.HandlerFunc {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		// redirectTransport keeps the real API path, so strip the
+		// "/api/v10" prefix before matching on channels/<id>/....
+		path := strings.TrimPrefix(r.URL.Path, strings.TrimPrefix(discordAPIBase, "https://discord.com"))
+		parts := strings.Split(strings.Trim(path, "/"), "/")
 		switch {
 		case r.Method == http.MethodGet && len(parts) == 3 && parts[2] == "messages":
 			channel := parts[1]
@@ -103,15 +106,25 @@ func runIntake(t *testing.T, f *intakeFixture, msg discordMessage, channels []st
 		t.Fatal("handler never saw the message")
 	}
 	// Let the reply round-trip finish before tearing the server down.
-	deadline := time.Now().Add(2 * time.Second)
-	for expectPost && time.Now().Before(deadline) {
-		f.mu.Lock()
-		n := len(f.posts)
-		f.mu.Unlock()
-		if n > 0 {
-			break
+	if expectPost {
+		deadline := time.NewTimer(2 * time.Second)
+		defer deadline.Stop()
+		tick := time.NewTicker(5 * time.Millisecond)
+		defer tick.Stop()
+	wait:
+		for {
+			f.mu.Lock()
+			n := len(f.posts)
+			f.mu.Unlock()
+			if n > 0 {
+				break
+			}
+			select {
+			case <-deadline.C:
+				break wait
+			case <-tick.C:
+			}
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 	cancel()
 	select {
