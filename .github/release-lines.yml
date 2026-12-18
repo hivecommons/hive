@@ -154,6 +154,12 @@ pinned:
   # Native queue admission is available on the active feature lines only.
   # This is CI coverage, not an opt-in or a queue rule for either branch.
   native-queue-policy.yml: []
+  # Fails closed when v6 or v7 loses branch protection
+  # (GHSA-cjrc-j8qw-hv72). Both its push and pull_request filters name the
+  # release lines and nothing else: the guard asserts repository state, so
+  # a run on any release line is as good as a run on any other, and the
+  # daily schedule covers the branches nothing pushes to.
+  branch-protection-guard.yml: []
   # Hive's tested Semgrep rules, the custom CodeQL query and zizmor (#19443).
   # They ratchet what a PR adds, so they cover the lines that take feature
   # PRs; v4 is feature-frozen and does not carry the rules.

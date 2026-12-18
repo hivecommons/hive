@@ -367,3 +367,4 @@ Some documents describe planned or design-only work rather than live features. T
 - [Intent verification](intent-verification.md) — tier-based change authorization for merge eligibility.
 - [Rootless Podman CI seam](podman-rootless-ci.md) — documented test intent and static contract for contributor-container runtime handling.
 - [Release-line carry-forward guard](release-line-guard.md) — the nine workflows pinned to hardcoded version-branch names, the single source of truth they are asserted against, and what to edit when a new release line is cut.
+- [Branch protection runbook](branch-protection-runbook.md) — the GHSA-cjrc-j8qw-hv72 response: why contributor task keys can push an unprotected release branch, the CI guard that fails closed when v6/v7 lose protection, the checked-in ruleset definitions an admin applies with one command, and what each option breaks (release path, buzzsaw queue, Tide).
