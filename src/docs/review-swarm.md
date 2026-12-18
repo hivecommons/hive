@@ -1101,6 +1101,14 @@ Read the numbers with care: the cohorts are not randomised. The reviewer reaches
 
 Each `GET /api/review/queue` item also carries `required_reviews_satisfied` (every required review is recorded for the item's current `head_sha`; a verdict for an older head never counts) and `restack_bound` (the head is in the supersession grace window and about to be replaced, so spending a review on it is wasted).
 
+Items also carry per-head review timing ([#24919](https://github.com/hivecommons/hive/issues/24919)), so a client such as Buzzsaw reports reviewer time from the hive's own record instead of estimating the start of review from review comments:
+
+| Field | Meaning |
+| --- | --- |
+| `review_requested_at` | When the current head's first perspective dispatch went out (RFC3339); absent when the dispatch state knows no dispatch for the head. |
+| `perspectives[]` | `{name, started_at, done_at}` per perspective run on the current head; `done_at` is absent while the perspective is in flight. Recent (collected) runs are kept for `RecentDispatchTTL` (24h), so a settled head eventually reports only what is still recorded. |
+| `throttled_intervals[]` | `{reason, start, end}` intervals during which the planner withheld the head's review for a provider guard (`provider-headroom` or `provider-budget`); `end` is absent while the hold is on. The setting `review.spare_ci_pending` is a deliberate policy, not provider headroom, and is not recorded here. |
+
 Auth follows the dashboard API conventions: a session, or the dashboard token as a bearer for programmatic clients. The endpoint needs no write role.
 
 ## Event-driven dispatch
