@@ -193,8 +193,17 @@ func TestReviewExternalVerdictsPutRefusesBadGrants(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("PUT = %d, want 400: %s", rec.Code, rec.Body.String())
 			}
-			if !strings.Contains(rec.Body.String(), tc.want) {
-				t.Fatalf("refusal does not name %q: %s", tc.want, rec.Body.String())
+			// The refusal is JSON, so match the decoded error: a want with
+			// double quotes (the duplicate-login case) never appears in the
+			// raw body, which escapes them.
+			var refusal struct {
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &refusal); err != nil {
+				t.Fatalf("refusal is not JSON: %v (%s)", err, rec.Body.String())
+			}
+			if !strings.Contains(refusal.Error, tc.want) {
+				t.Fatalf("refusal does not name %q: %s", tc.want, refusal.Error)
 			}
 			if got := s.deps.Config.Review.ExternalVerdicts; got.Enabled != before.Enabled || len(got.Grants) != len(before.Grants) {
 				t.Fatalf("a refused PUT changed the block: %+v", got)
