@@ -8542,6 +8542,11 @@ test('#4117: a mid-session model switch is picked up by the progress tick and se
     // The session switches models (`/model`): the CLI appends a turn served by
     // the NEW model to its own transcript.
     fs.appendFileSync(fx.file, JSON.stringify(assistantTurn('claude-opus-5-20260101')) + '\n');
+    // The append stamps the file with the kernel's coarse clock, which can sit
+    // a few ms BEFORE the relay's startedAt and drop the session as not the
+    // task's own (#25107): re-pin the mtime past it, as the fixture does.
+    const pinned = new Date(Date.now() + 60000);
+    fs.utimesSync(fx.file, pinned, pinned);
     relay.setCurrentTask({ task_id: 'mt-1', task_gen: 3, kind: 'issue', repo: 'foo/bar', number: 1, title: 'x' });
     relay.__stallTick(); // one progress tick, grace period elapsed
     const prog = relay.__sent.filter(m => m.type === 'task_progress').pop();
