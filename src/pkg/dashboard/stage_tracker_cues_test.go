@@ -1257,7 +1257,7 @@ console.log('ok');
 // Activity Monitor list is short (hivecommons/hive#25258).
 func TestMergedPopEscapesCardBodyClip(t *testing.T) {
 	html := indexHTML(t)
-	want := `#activity-monitor-section .dash-card-body:has(.ham-merged-pop:not([hidden])) { overflow: visible; }`
+	want := `.dash-card-body:has(.ham-merged-pop:not([hidden])) { overflow: visible; }`
 	if !strings.Contains(html, want) {
 		t.Fatalf("index.html is missing %q", want)
 	}
