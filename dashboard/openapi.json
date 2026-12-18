@@ -26561,6 +26561,74 @@
         }
       }
     },
+    "/api/contribute/review-verdict": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Record an external reviewer's verdict",
+        "description": "Admits one perspective verdict from a reviewer running outside the hive (a ClankeR on an operator's laptop) and records it through the same path the resident review relay uses, so the Activity Monitor's perspective counter advances. The caller authenticates with a dashboard session that carries a proven GitHub login link, or a GitHub token validated against the API, and must hold the reviewer role for this repository in review.external_verdicts.grants, which names the repositories it covers. One verdict per pull request, head and perspective; a repeat, a stale head and a self-review are refused. The verdict report's own head_sha must equal the live PR head, and a request-level head_sha can only confirm it. The review is posted as a COMMENT under the hive's App identity with a footer naming the contributor, never as an approval. Slash commands, the dashboard approval shape and hive markers in the body, summary, decision question and findings are neutralised first.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string",
+                    "description": "owner/name"
+                  },
+                  "number": {
+                    "type": "integer"
+                  },
+                  "head_sha": {
+                    "type": "string",
+                    "description": "Optional confirmation of the report's head_sha; it cannot rebind the verdict to another commit"
+                  },
+                  "body": {
+                    "type": "string",
+                    "description": "Review comment text; neutralised before posting"
+                  },
+                  "report": {
+                    "type": "object",
+                    "description": "One structured review verdict for one perspective"
+                  }
+                },
+                "required": [
+                  "repo",
+                  "number",
+                  "report"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Verdict recorded and the comment-only review posted"
+          },
+          "401": {
+            "description": "No server-verified GitHub identity"
+          },
+          "403": {
+            "description": "No reviewer grant, or the caller authored the PR"
+          },
+          "409": {
+            "description": "A verdict for this PR, head and perspective is already recorded"
+          },
+          "422": {
+            "description": "Malformed verdict, stale head or invalid request"
+          },
+          "429": {
+            "description": "Per-reviewer or per-PR rate limit reached"
+          },
+          "502": {
+            "description": "The review post or the verdict recording failed"
+          }
+        }
+      }
+    },
     "/api/contribute/reissue-token": {
       "post": {
         "tags": [
