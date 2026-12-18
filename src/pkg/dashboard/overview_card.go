@@ -1378,7 +1378,7 @@ func cardPRStageBand(row cardPRRow, stage int, facts cardStageFacts, hasFacts bo
 	case trackerNumberAdopted:
 		return cardBand(cardBandWorking, cardStageCode(stage, "adopted"), "The hive adopted it and is finishing it.")
 	case trackerNumberNeedsDecision, trackerNumberReadyForHuman:
-		if stage == trackerNumberNeedsDecision && (row.suppressedStage != "" || hasFacts && facts.LabelsSuppressed) {
+		if stage == trackerNumberNeedsDecision && suppressed && suppressedByOptInOnly(gateReason) {
 			held := row.suppressedStage
 			if held == "" {
 				held = facts.Stage.Label()
