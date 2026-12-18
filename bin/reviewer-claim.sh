@@ -2,8 +2,12 @@
 # reviewer-claim.sh — atomic claim ledger for the local reviewer farm.
 #
 # Several reviewer workers share one laptop, so two of them must never review
-# the same PR at the same time. The claim is an atomic mkdir(2) under the farm
-# state directory; the kernel guarantees exactly one winner for a given key.
+# the same PR at the same time. The claim is a directory under the farm state
+# directory holding an `.owner` file created with O_CREAT|O_EXCL (bash
+# noclobber); the kernel guarantees exactly one winner for a given key. The
+# exclusive create, not mkdir, is the mutex: uutils coreutils mkdir (Ubuntu
+# 26.04) can exit 0 for a directory that already exists, so two concurrent
+# `mkdir dir` may both succeed.
 # A claim is keyed by repo and PR number only, because a new head is a new
 # review and the queue row already reports Reviewed for the current head.
 #
@@ -38,9 +42,10 @@ case "$cmd" in
     number="${3:?number required}"
     worker="${4:?worker id required}"
     dir="$CLAIMS/$(claim_key "$repo" "$number")"
-    if mkdir "$dir" 2>/dev/null; then
-      # Write the claim through a temp file and rename it into place. The mkdir
-      # is the atomic exclusion; the rename keeps a concurrent prune from ever
+    if mkdir "$dir" 2>/dev/null && (set -o noclobber; : >"$dir/.owner") 2>/dev/null; then
+      # Write the claim through a temp file and rename it into place. The
+      # exclusive .owner create is the atomic exclusion (mkdir alone is not on
+      # every coreutils); the rename keeps a concurrent prune from ever
       # reading a half-written file.
       tmp="$dir/.claim.$$"
       printf '%s\n%s\n' "$worker" "$(date +%s)" >"$tmp"

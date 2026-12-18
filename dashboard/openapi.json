@@ -26731,7 +26731,7 @@
           "Contribute"
         ],
         "summary": "Record an external reviewer's verdict",
-        "description": "Admits one perspective verdict, or an array of verdicts one per perspective, from a reviewer running outside the hive (a ClankeR on an operator's laptop, including one that fanned out to read-only sub-agents) and records every perspective through the same path the resident review relay uses, so the Activity Monitor's perspective counter advances. The caller authenticates with a dashboard session that carries a proven GitHub login link, or a GitHub token validated against the API, and must hold the reviewer role for this repository in review.external_verdicts.grants, which names the repositories it covers. One verdict per pull request, head and perspective; a repeat, a stale head, a duplicate perspective in the array and a self-review are refused. An array must judge one PR and one head, is posted as ONE comment-only review, and records every perspective it carries. The verdict report's own head_sha must equal the live PR head, and a request-level head_sha can only confirm it. The review is posted as a COMMENT under the hive's App identity with a footer naming the contributor, never as an approval. Slash commands, the dashboard approval shape and hive markers in the body, summary, decision question and findings are neutralised first.",
+        "description": "Admits one perspective verdict, or an array of verdicts one per perspective, from a reviewer running outside the hive (a ClankeR on an operator's laptop, including one that fanned out to read-only sub-agents) and records every perspective through the same path the resident review relay uses, so the Activity Monitor's perspective counter advances. The caller authenticates with a dashboard session that carries a proven GitHub login link, or a GitHub token validated against the API, and must hold the reviewer role for this repository in review.external_verdicts.grants, which names the repositories it covers. One verdict per pull request, head and perspective; a repeat, a stale head, a duplicate perspective in the array and a self-review are refused. An array must judge one PR and one head, is posted as ONE comment-only review, and records every new perspective it carries. A perspective already recorded for that head is skipped rather than refusing the whole array: the response's perspectives list names what was recorded and its skipped list names what a prior verdict already covered. An array whose perspectives are all already recorded is refused as duplicate. The verdict report's own head_sha must equal the live PR head, and a request-level head_sha can only confirm it. The review is posted as a COMMENT under the hive's App identity with a footer naming the contributor, never as an approval. Slash commands, the dashboard approval shape and hive markers in the body, summary, decision question and findings are neutralised first.",
         "requestBody": {
           "required": true,
           "content": {
@@ -26781,7 +26781,7 @@
         },
         "responses": {
           "200": {
-            "description": "Verdict recorded and the comment-only review posted"
+            "description": "Verdict recorded and the comment-only review posted; a mixed array reports the perspectives it recorded and, in skipped, those a prior verdict already covered"
           },
           "401": {
             "description": "No server-verified GitHub identity"
@@ -26790,7 +26790,7 @@
             "description": "No reviewer grant, or the caller authored the PR"
           },
           "409": {
-            "description": "A verdict for this PR, head and perspective is already recorded"
+            "description": "A verdict for this PR, head and perspective is already recorded, or every perspective in the submitted array is"
           },
           "422": {
             "description": "Malformed verdict, stale head or invalid request"
@@ -38929,6 +38929,369 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/notifications/pr-events": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Get the hive-wide PR notification settings",
+        "description": "Returns notifications.pr_events: the owner's switch and tuning for operator PR notices, with durations in seconds and the known channel vocabulary. Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "PR events settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "settleWindowSeconds": {
+                      "type": "integer"
+                    },
+                    "burstThreshold": {
+                      "type": "integer"
+                    },
+                    "burstPeriodSeconds": {
+                      "type": "integer"
+                    },
+                    "allowedChannels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "knownChannels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires owner role"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Update the hive-wide PR notification settings",
+        "description": "Updates notifications.pr_events. Every field is optional and an absent field is unchanged. Durations are seconds; -1 disables the settle wait or coalescing. allowedChannels must name known channels and empty means every channel. Enabling the switch also arms the managed dashboard-notify-pr-* hooks. Requires owner role.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "settleWindowSeconds": {
+                    "type": "integer"
+                  },
+                  "burstThreshold": {
+                    "type": "integer"
+                  },
+                  "burstPeriodSeconds": {
+                    "type": "integer"
+                  },
+                  "allowedChannels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated PR events settings"
+          },
+          "400": {
+            "description": "Invalid value or unknown channel"
+          },
+          "403": {
+            "description": "Requires owner role"
+          }
+        }
+      }
+    },
+    "/api/notifications/pr-prefs": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Get the caller's PR notification preferences",
+        "description": "Returns the authenticated caller's own per-event preferences and watches. One operator never sees another's. Requires read-write role or above.",
+        "responses": {
+          "200": {
+            "description": "The caller's preferences",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user": {
+                      "type": "string"
+                    },
+                    "events": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "channels": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "repos": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "stages": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "authors": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "authorKinds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "digest": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "watches": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "options": {
+                      "type": "object",
+                      "description": "The vocabulary this hive accepts: events, channels, allowedChannels, stages, authorKinds and monitored repos."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires read-write role or above"
+          },
+          "503": {
+            "description": "The PR notice store is unavailable"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Update the caller's PR notification preferences",
+        "description": "Replaces the authenticated caller's per-event preferences. The identity comes from the request, never the body, so one operator cannot edit another's. Events, stages, repositories, author kinds and channels are validated against the hive's known values, and a channel must be permitted by notifications.pr_events.allowed_channels. Watches are preserved. Requires read-write role or above.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "events": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "channels": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "repos": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "stages": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "authors": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "authorKinds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "digest": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "events"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated preferences"
+          },
+          "400": {
+            "description": "Unknown event, stage, repository, author kind or channel"
+          },
+          "403": {
+            "description": "Requires read-write role or above"
+          },
+          "503": {
+            "description": "The PR notice store is unavailable"
+          }
+        }
+      }
+    },
+    "/api/pr-follow": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "List the caller's watched PRs",
+        "description": "Returns the authenticated caller's own per-PR follow list. Reads are open to any signed-in reader; the list is per viewer and never part of the shared stage-tracker body.",
+        "responses": {
+          "200": {
+            "description": "The caller's watches",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "user": {
+                      "type": "string"
+                    },
+                    "watches": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Requires a signed-in reader"
+          },
+          "503": {
+            "description": "The PR notice store is unavailable"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Watch or unwatch a PR",
+        "description": "Adds or removes one PR from the authenticated caller's own follow list. Name the PR as repo+number or as the canonical repo#number key. The change is recorded as an operator action on that PR. Requires read-write role or above.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  },
+                  "number": {
+                    "type": "integer"
+                  },
+                  "pr": {
+                    "type": "string"
+                  },
+                  "watching": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "watching"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Watch state updated"
+          },
+          "400": {
+            "description": "Invalid body or unknown repository"
+          },
+          "403": {
+            "description": "Requires read-write role or above"
+          },
+          "503": {
+            "description": "The PR notice store is unavailable"
           }
         }
       }

@@ -43,6 +43,10 @@
         // Health tab loads it from its own endpoint.
         if (tabId === 'Health') { loadEscalationConfig(); loadWatchdogActivity(); }
         if (tabId === 'Channels') loadChannelsConfig();
+        // The operator PR notices panel renders its shell synchronously, then
+        // loads the hive-wide switch (owner), the caller's own per-event
+        // preferences, watched PRs and recent audit rows (#25218).
+        if (tabId === 'Notifications' && typeof prnInitPanel === 'function') prnInitPanel();
         // Settings → Skills renders a shell synchronously, then lists the
         // server's /data/skills registry (hosted users cannot read it themselves).
         if (tabId === 'Skills') loadSkillsPanel();

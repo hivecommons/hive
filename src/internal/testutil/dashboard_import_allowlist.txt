@@ -132,6 +132,12 @@ github.com/hivecommons/hive/pkg/nous
 github.com/hivecommons/hive/pkg/outputschema
 github.com/hivecommons/hive/pkg/planning
 github.com/hivecommons/hive/pkg/policies
+# prnotice: the operator PR notification preference and follow routes
+# (/api/notifications/pr-prefs, /api/pr-follow) validate and write the same
+# durable notice store the delivery engine reads, handed in through
+# Dependencies.PRNoticeStore so the dashboard and the later admin MCP share it
+# (hivecommons/hive#25216); a leaf importing config and atomicfile.
+github.com/hivecommons/hive/pkg/prnotice
 github.com/hivecommons/hive/pkg/promptsrc
 github.com/hivecommons/hive/pkg/rebasemerge
 github.com/hivecommons/hive/pkg/releasenotes

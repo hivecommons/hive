@@ -504,7 +504,12 @@
     "Telegram": null,
     "MSTeams": null,
     "Discord": null,
-    "GitHubActivity": null
+    "GitHubActivity": null,
+    "pr_events": {
+      "settle_window": 300000000000,
+      "burst_threshold": 5,
+      "burst_period": 120000000000
+    }
   },
   "Dashboard": {
     "Port": 8080,
@@ -911,6 +916,9 @@
   "ask": {
     "kapa": {},
     "limits": {},
+    "discord": {}
+  },
+  "intake": {
     "discord": {}
   },
   "duplicate_sweep": {},

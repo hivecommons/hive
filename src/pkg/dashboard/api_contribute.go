@@ -105,6 +105,20 @@ type ContributorPoolStatus struct {
 	// offline and revoked contributors. Login keys are canonical lowercase.
 	Abandoned        int            `json:"abandoned"`
 	AbandonedByLogin map[string]int `json:"abandoned_by_login"`
+	// IDByLogin maps each registered contributor's canonical lowercase login
+	// to their relay contributor id (c-<hex>), so the left menu can name the
+	// person a row belongs to without a second request. Contributor ids are
+	// relay identities, never GitHub logins, and never a source of an avatar
+	// URL on their own.
+	IDByLogin map[string]string `json:"id_by_login,omitempty"`
+	// WorkingByLogin counts the items each contributor has in hand right now
+	// (the live relay's primary task plus its fix tasks), keyed like the
+	// other maps. Absent for a contributor with no work in flight.
+	WorkingByLogin map[string]int `json:"working_by_login,omitempty"`
+	// CompletedByLogin is the count of tasks each contributor has completed,
+	// read from the profile's own counter. It is what the left menu's
+	// contributor hover shows beside the current load.
+	CompletedByLogin map[string]int `json:"completed_by_login,omitempty"`
 }
 
 func (s *Server) BuildContributorPoolStatus() *ContributorPoolStatus {
@@ -146,6 +160,10 @@ func (s *Server) contributorPoolStatus(profiles []ContributorProfile, window tim
 	sort.Strings(onlineIDs)
 	sort.Strings(onlineLogins)
 	abandoned, abandonedByLogin := contributorAbandonedCounts(profiles)
+	var working map[string]int
+	if s.contributeHub != nil {
+		working = s.contributeHub.WorkingByContributor()
+	}
 	return &ContributorPoolStatus{
 		Abandoned:        abandoned,
 		AbandonedByLogin: abandonedByLogin,
@@ -156,7 +174,43 @@ func (s *Server) contributorPoolStatus(profiles []ContributorProfile, window tim
 		Registered:       len(profiles),
 		PresenceWindow:   stageTrackerShortDuration(window),
 		ByRole:           byRole,
+		IDByLogin:        contributorIDsByLogin(profiles),
+		WorkingByLogin:   working,
+		CompletedByLogin: contributorCompletedByLogin(profiles),
 	}
+}
+
+// contributorIDsByLogin maps each profile's canonical lowercase login to its
+// relay contributor id. A login with no recorded id is left out rather than
+// mapped to an empty string, so a consumer can tell "unknown" from "none".
+func contributorIDsByLogin(profiles []ContributorProfile) map[string]string {
+	out := make(map[string]string, len(profiles))
+	for i := range profiles {
+		login := strings.ToLower(strings.TrimSpace(profiles[i].GitHubUsername))
+		id := strings.TrimSpace(profiles[i].ContributorID)
+		if login == "" || id == "" {
+			continue
+		}
+		out[login] = id
+	}
+	return out
+}
+
+// contributorCompletedByLogin reads each profile's own completion counter,
+// the same number the contributor card shows (auto-promotion reads
+// TasksWithPR, not this history counter). A contributor who has completed
+// nothing is left out of the map rather than carried as an explicit zero;
+// the hover omits the count for a missing key.
+func contributorCompletedByLogin(profiles []ContributorProfile) map[string]int {
+	out := make(map[string]int, len(profiles))
+	for i := range profiles {
+		login := strings.ToLower(strings.TrimSpace(profiles[i].GitHubUsername))
+		if login == "" || profiles[i].TasksCompleted <= 0 {
+			continue
+		}
+		out[login] = profiles[i].TasksCompleted
+	}
+	return out
 }
 
 // contributorAbandonedCounts reads the persisted counters, not the size of

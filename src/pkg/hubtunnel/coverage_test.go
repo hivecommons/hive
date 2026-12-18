@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -363,8 +364,10 @@ func TestProxyHandlerReportsUnreachableSpoke(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(events) != 1 || events[0] != "x:tunnel_request:GET /a/b" {
-		t.Fatalf("events %v", events)
+	// The refused dial is also recorded as a tunnel_limited event.
+	want := []string{"x:tunnel_request:GET /a/b", "x:tunnel_limited:concurrent stream limit reached (limit events so far: 1)"}
+	if !slices.Equal(events, want) {
+		t.Fatalf("events %v, want %v", events, want)
 	}
 }
 

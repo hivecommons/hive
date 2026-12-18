@@ -54,8 +54,9 @@ type WallConfigStats struct {
 }
 
 // aggregateWallConfigStats splits recs by run configuration. It skips exactly
-// the records the model rollup skips (no model), so the rows' runs sum to the
-// model rows' runs: each run is counted once. Sorted by configuration label.
+// the records the model rollup skips (no model, or a blocked run), so the
+// rows' runs sum to the model rows' runs: each run is counted once. Sorted by
+// configuration label.
 func aggregateWallConfigStats(recs []TaskRunRecord) []WallConfigStats {
 	stats := aggregateWallStatsBy(recs, taskRunConfigKey)
 	configs := map[string]RunConfig{}

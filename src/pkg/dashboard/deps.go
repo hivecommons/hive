@@ -31,6 +31,7 @@ import (
 	"github.com/hivecommons/hive/pkg/knowledge"
 	"github.com/hivecommons/hive/pkg/mention"
 	"github.com/hivecommons/hive/pkg/nous"
+	"github.com/hivecommons/hive/pkg/prnotice"
 	"github.com/hivecommons/hive/pkg/repoagents"
 	"github.com/hivecommons/hive/pkg/review/autoscale"
 	"github.com/hivecommons/hive/pkg/review/eventdispatch"
@@ -133,6 +134,12 @@ type Dependencies struct {
 	Governor              *governor.Governor
 	GHClient              *ghpkg.Client
 	GHAppAuth             *ghpkg.AppAuth
+	// PRNoticeStore returns the durable operator-notice store the delivery
+	// engine owns, for the PR notification preference and follow routes
+	// (hivecommons/hive#25216). A func, not a pointer: the engine is built
+	// after the dashboard's dependencies are assembled, and a config reload
+	// rewrites it. Nil, or a nil return, answers those routes 503.
+	PRNoticeStore func() *prnotice.Store
 	// Sessions is the interactive-session runtime behind /api/sessions
 	// (dashboard.sessions.enabled). Nil keeps the feature unavailable.
 	Sessions SessionRuntime

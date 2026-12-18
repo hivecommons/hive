@@ -84,11 +84,17 @@ type ExternalVerdictRequest struct {
 
 // ExternalVerdictResult is what an external submission came to.
 type ExternalVerdictResult struct {
-	OK            bool
-	Status        ExternalVerdictStatus
-	Reason        string
-	Perspective   string
-	Perspectives  []string
+	OK           bool
+	Status       ExternalVerdictStatus
+	Reason       string
+	Perspective  string
+	Perspectives []string
+	// Skipped names the perspectives an array submission did not record
+	// because a verdict for that PR, head and perspective was already
+	// recorded. The rest of the array is recorded, so the caller can read
+	// exactly what landed and what a prior submission (often a
+	// single-perspective turn) had already covered.
+	Skipped       []string
 	HeadSHA       string
 	CommentPosted bool
 	Recorded      bool
@@ -240,6 +246,9 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	if raw == "" {
 		return result(ExternalVerdictRefusedShape, "external verdict requires a structured report")
 	}
+	// The shape decides how the outcome is reported (a single object keeps its
+	// one perspective field), not what is admitted.
+	arraySubmission := strings.HasPrefix(raw, "[")
 	// One submission may carry one perspective or a whole perspective set.
 	// The resident relay has accepted both shapes since a combined review
 	// started delivering every perspective as one array, and a local Clanker
@@ -304,13 +313,33 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		}
 	}
 
+	// A perspective already recorded for this head is not re-recorded. On a
+	// hive where single-perspective turns have already run, a fan-out array
+	// normally covers some perspectives that are recorded and some that are
+	// new; refusing the whole array would throw away the new work. So the
+	// recorded ones are skipped and the rest are admitted normally. An array
+	// that is entirely recorded is still refused as a duplicate: a caller
+	// retrying identical work must not get a success that posts nothing. A
+	// single object therefore keeps its exact prior behaviour, since its one
+	// perspective is either new or wholly recorded.
 	dir := review.ReportDir("")
+	admitted := make([]review.PerspectiveReport, 0, len(reports))
+	skipped := make([]string, 0, len(reports))
 	for i := range reports {
 		if externalVerdictStored(dir, repo, req.Number, reports[i].Perspective, currentHead) {
-			return result(ExternalVerdictRefusedDuplicate, fmt.Sprintf("a verdict for %s#%d perspective %q at head %s is already recorded; a repeat is refused",
-				repo, req.Number, reports[i].Perspective, currentHead))
+			skipped = append(skipped, string(reports[i].Perspective))
+			continue
 		}
+		admitted = append(admitted, reports[i])
 	}
+	if len(admitted) == 0 {
+		return result(ExternalVerdictRefusedDuplicate, fmt.Sprintf("a verdict for %s#%d perspective %q at head %s is already recorded; a repeat is refused",
+			repo, req.Number, reports[0].Perspective, currentHead))
+	}
+	// Everything below admits, posts and records only the new perspectives.
+	// The skipped ones already passed every check when they were recorded, and
+	// their stored verdicts are untouched.
+	reports = admitted
 
 	// One verdict per perspective: a five-perspective submission costs the
 	// same five admissions five single submissions would. A partial admission
@@ -450,18 +479,20 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		}
 		return out, nil
 	}
-	// A combined submission must record every perspective it carried. Some
-	// recorded and some not is a partial success the caller must not retry
-	// blindly: the posted review is already on the PR.
+	// A combined submission must record every new perspective it carried.
+	// Some recorded and some not is a partial success the caller must not
+	// retry blindly: the posted review is already on the PR.
 	if len(recorded) != len(reports) {
-		return ExternalVerdictResult{
+		out := ExternalVerdictResult{
 			OK:            false,
 			Status:        ExternalVerdictFailedRecord,
-			Reason:        fmt.Sprintf("the review was posted but only %d of %d perspective verdicts were recorded; do not retry blindly, check the hive log", len(recorded), len(reports)),
+			Reason:        fmt.Sprintf("the review was posted but only %d of %d new perspective verdicts were recorded; do not retry blindly, check the hive log", len(recorded), len(reports)),
 			Perspectives:  externalVerdictPerspectives(recorded),
+			Skipped:       skipped,
 			HeadSHA:       currentHead,
 			CommentPosted: true,
-		}, nil
+		}
+		return out, nil
 	}
 	// The same follow-through the resident watcher performs after a recorded
 	// verdict: the evidence bundle and the activity notification.
@@ -471,13 +502,19 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	out := ExternalVerdictResult{
 		OK:            true,
 		Status:        ExternalVerdictRecorded,
+		Skipped:       skipped,
 		HeadSHA:       currentHead,
 		CommentPosted: true,
 		Recorded:      true,
 	}
-	if len(recorded) == 1 {
-		// A one-report submission, including a one-element array, reports the
-		// same single perspective field it always has.
+	// A single-object submission reports the one perspective field it always
+	// has. An array reports the recorded set, including when only one
+	// perspective in it was new, because the caller must be able to tell a
+	// partial landing from a whole-array one. A one-element array with nothing
+	// skipped keeps the older single-field shape.
+	if arraySubmission && (len(recorded) > 1 || len(skipped) > 0) {
+		out.Perspectives = externalVerdictPerspectives(recorded)
+	} else if len(recorded) == 1 {
 		out.Perspective = string(recorded[0].Perspective)
 	} else {
 		out.Perspectives = externalVerdictPerspectives(recorded)

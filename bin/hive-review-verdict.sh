@@ -29,6 +29,16 @@
 #                   distinct perspective names. The hive validates every
 #                   element, posts ONE comment-only review for the whole
 #                   array, and records every perspective.
+#
+#                   A perspective already recorded for this head (by an
+#                   earlier single-perspective turn, for example) is SKIPPED,
+#                   not refused: the new perspectives are recorded and posted
+#                   in one comment, and the response names both sets.
+#                   "perspectives" lists what was recorded and "skipped" lists
+#                   what a prior verdict already covered. An array whose
+#                   perspectives are ALL already recorded is still refused as
+#                   "duplicate": retrying identical work posts nothing, so it
+#                   must not read as success.
 #   --body-file     the review comment text. Defaults to the report summary,
 #                   or to one labelled summary per perspective for an array.
 #                   The hive neutralises slash commands, the dashboard
@@ -102,8 +112,9 @@ if [ -n "$VERDICTS_FILE" ]; then
   fi
   REPORT_HEAD="$(printf '%s' "$REPORT" | jq -r '.[0].head_sha // ""')"
   [ -n "$REPORT_HEAD" ] || die "the first verdict has no head_sha; every verdict must name the commit it judged"
-  # One submission judges one head. The hive refuses a mixed array, but a
-  # caller that assembled the wrong set should hear it before the round trip.
+  # One submission judges one head. The hive refuses an array whose elements
+  # name different heads, but a caller that assembled the wrong set should
+  # hear it before the round trip.
   OFF_HEAD="$(printf '%s' "$REPORT" | jq -r --arg h "$REPORT_HEAD" '[.[] | select((.head_sha // "") != $h)] | length')"
   [ "$OFF_HEAD" = "0" ] || die "$OFF_HEAD verdict(s) in the array do not carry head_sha $REPORT_HEAD; every verdict must judge the same head"
   DUPLICATE="$(printf '%s' "$REPORT" | jq -r '[.[].perspective] | group_by(.) | map(select(length > 1)) | map(.[0]) | join(", ")')"
