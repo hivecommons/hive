@@ -82,7 +82,7 @@ func ControlRelayTask(ctx context.Context, instance *ProfileStore, taskID, actio
 		Schema: RelayTaskControlSchemaV1, ID: now, PID: snap.PID, StartedAt: snap.StartedAt,
 		RequestedAt: now, TaskID: taskID, Action: action,
 	}
-	if err := writeRelayTaskControl(filepath.Join(instance.dir, relayTaskControlFileName), req); err != nil {
+	if err := writeRelayControlJSON(filepath.Join(instance.dir, relayTaskControlFileName), req, "relay task control"); err != nil {
 		return false, err
 	}
 	var outcome string
@@ -111,32 +111,4 @@ func ControlRelayTask(ctx context.Context, instance *ProfileStore, taskID, actio
 		return false, errors.New("the relay could not find the task's agent process")
 	}
 	return true, nil
-}
-
-// writeRelayTaskControl replaces the per-task control file atomically, owner-only.
-func writeRelayTaskControl(path string, req relayTaskControlFile) error {
-	data, err := json.Marshal(req)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), relayTaskControlFileName+".*.tmp")
-	if err != nil {
-		return fmt.Errorf("write relay task control file: %w", err)
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write relay task control file: %w", err)
-	}
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("write relay task control file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("write relay task control file: %w", err)
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("write relay task control file: %w", err)
-	}
-	return nil
 }
