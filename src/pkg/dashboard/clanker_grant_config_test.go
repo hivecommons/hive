@@ -131,6 +131,9 @@ func TestGovernorHubClankerRoleCaseRefused(t *testing.T) {
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Reviewer") {
 		t.Fatalf("got %d %s, want 400 naming Reviewer", rec.Code, rec.Body.String())
 	}
+	if !strings.Contains(rec.Body.String(), "lower case") {
+		t.Fatalf("400 must say what to fix, got %s", rec.Body.String())
+	}
 }
 
 // AgentConfig.Role, not the map key, decides whether a role is configured, so
