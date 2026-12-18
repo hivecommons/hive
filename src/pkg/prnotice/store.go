@@ -865,6 +865,7 @@ func (s *Store) Prune(now time.Time) int {
 	for ch, w := range s.doc.Bursts {
 		if w == nil {
 			delete(s.doc.Bursts, ch)
+			dropped++
 			continue
 		}
 		items := w.Items[:0]
