@@ -55,9 +55,6 @@ const (
 	// contributor.env naming it is relocated in memory (the certificate no
 	// longer covers it).
 	retiredRelayHiveHost = "hive.kubestellar.io"
-	// relayContainerUser is the image's dev user, the uid the podman
-	// keep-id mapping and the rootless-Docker staging both aim at.
-	relayContainerUser = 1000
 	// relayContributorMemoryDefault and relayContributorCPUsDefault mirror
 	// the Justfile's shared contributor workload ceiling.
 	relayContributorMemoryDefault = "4g"
@@ -354,7 +351,7 @@ func applyRelayQuotaReserve(envPath, reserve string) error {
 	}
 	value, _ := strconv.Atoi(reserve)
 	out = append(out, fmt.Sprintf("HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT=%d", value))
-	return os.WriteFile(envPath, []byte(strings.Join(out, "\n")+"\n"), 0o600)
+	return os.WriteFile(envPath, []byte(strings.Join(out, "\n")+"\n"), 0o600) // #nosec G703 -- rewrites the instance's own projected contributor.env (operator config), never request input
 }
 
 // claudeCredentialFile is the shape of ~/.claude/.credentials.json this
@@ -413,7 +410,7 @@ func readClaudeCredentialFile(path string) (claudeCredentialFile, bool) {
 // Failures are non-fatal, like the Justfile's `|| true` stage_copy: a missing
 // or unreadable source yields a fresh config.
 func relayStageCopy(src, dst string) error {
-	info, err := os.Lstat(src)
+	info, err := os.Lstat(src) // #nosec G703 -- src is the contributor's own CLI config dir (or an entry inside it), never remote input
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -422,7 +419,7 @@ func relayStageCopy(src, dst string) error {
 	}
 	switch {
 	case info.IsDir():
-		if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
+		if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil { // #nosec G703 -- dst is inside the launch's own staging root
 			return err
 		}
 		entries, err := os.ReadDir(src)
@@ -440,17 +437,17 @@ func relayStageCopy(src, dst string) error {
 		if err != nil {
 			return nil //nolint:nilerr // best-effort copy
 		}
-		_ = os.Remove(dst)
+		_ = os.Remove(dst) // #nosec G703 -- removes the staged copy inside the launch's own staging root
 		return os.Symlink(target, dst)
 	case info.Mode().IsRegular():
-		data, err := os.ReadFile(src) // #nosec G304 -- staging the host's own CLI config
+		data, err := os.ReadFile(src) // #nosec G304,G703 -- staging the host's own CLI config
 		if err != nil {
 			return nil //nolint:nilerr // best-effort copy
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil { // #nosec G703 -- dst is inside the launch's own staging root
 			return err
 		}
-		return os.WriteFile(dst, data, info.Mode().Perm())
+		return os.WriteFile(dst, data, info.Mode().Perm()) // #nosec G703 -- writes the staged copy inside the launch's own staging root
 	default:
 		return nil // sockets, devices, fifos: nothing to stage
 	}
@@ -469,7 +466,7 @@ func relayStageCopyFile(src, dst string) bool {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return false
 	}
-	return os.WriteFile(dst, data, info.Mode().Perm()) == nil
+	return os.WriteFile(dst, data, info.Mode().Perm()) == nil // #nosec G703 -- writes the staged copy inside the launch's own staging root
 }
 
 // relayLaunchPlan is one resolved, validated launch: everything the staging
@@ -653,7 +650,7 @@ func copyRelayLaunchFile(src, dst string, mode os.FileMode) error {
 	if err != nil {
 		return fmt.Errorf("read %s: %w", src, err)
 	}
-	if err := os.WriteFile(dst, data, mode); err != nil {
+	if err := os.WriteFile(dst, data, mode); err != nil { // #nosec G703 -- dst is inside the launch's own staging root; copies the contributor's own config
 		return fmt.Errorf("write %s: %w", dst, err)
 	}
 	return os.Chmod(dst, mode)
@@ -915,12 +912,12 @@ func (p *relayLaunchPlan) stageBackend(ctx context.Context, st *relayLaunchStagi
 }
 
 func dirExists(path string) bool {
-	info, err := os.Stat(path)
+	info, err := os.Stat(path) // #nosec G703 -- callers pass the contributor's own config paths (HOME- or operator-env-derived), stat only
 	return err == nil && info.IsDir()
 }
 
 func relayFileExists(path string) bool {
-	info, err := os.Stat(path)
+	info, err := os.Stat(path) // #nosec G703 -- callers pass the contributor's own config paths (HOME- or operator-env-derived), stat only
 	return err == nil && !info.IsDir()
 }
 
@@ -1913,7 +1910,7 @@ func relayImageLedgerRecord(id string) {
 	if id == lastLine(string(data)) {
 		return // avoid unbounded duplicates of one image
 	}
-	_ = os.WriteFile(path, append(data, []byte(id+"\n")...), 0o600)
+	_ = os.WriteFile(path, append(data, []byte(id+"\n")...), 0o600) // #nosec G703 -- path is the operator-set state dir (HIVE_CONTRIBUTOR_IMAGE_STATE, XDG_STATE_HOME or HOME), hive's own ledger
 }
 
 func relayImageLedgerForget(id string) {
@@ -1932,7 +1929,7 @@ func relayImageLedgerForget(id string) {
 		}
 	}
 	if len(out) > 0 {
-		_ = os.WriteFile(path, []byte(strings.Join(out, "\n")+"\n"), 0o600)
+		_ = os.WriteFile(path, []byte(strings.Join(out, "\n")+"\n"), 0o600) // #nosec G703 -- path is the operator-set state dir (HIVE_CONTRIBUTOR_IMAGE_STATE, XDG_STATE_HOME or HOME), hive's own ledger
 	} else {
 		_ = os.WriteFile(path, nil, 0o600)
 	}

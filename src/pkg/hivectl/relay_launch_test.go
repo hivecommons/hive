@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 // relay_launch_test.go pins the checkout-free launch body of `relay start`
@@ -768,16 +770,9 @@ func TestLaunchRelayContainerStopsOnSignal(t *testing.T) {
 	go func() { done <- h.launch(t) }()
 	// Wait for the container to run, then stop the launch the way `relay
 	// stop` does: SIGTERM to the launcher.
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if h.fake.find("-d") != nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if h.fake.find("-d") == nil {
-		t.Fatal("the container never started")
-	}
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		return h.fake.find("-d") != nil
+	}, "the container never started")
 	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
