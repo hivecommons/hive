@@ -3,6 +3,7 @@ package hivectl
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -218,6 +219,293 @@ func TestRelayHelperArgv(t *testing.T) {
 			t.Errorf("network helper argv lacks %q: %v", want, got)
 		}
 	}
+
+	// A helper that touches a tree the RUNNING container has mounted (the
+	// omp sync-back timer) must not relabel it under SELinux: no :Z on any
+	// mount, label separation disabled instead, the rest unchanged.
+	spec.network = false
+	spec.liveTree = true
+	got = relayHelperArgv(spec)
+	want = []string{
+		"podman", "run", "--rm", "--network=none", "--security-opt=no-new-privileges", "--cap-drop=ALL",
+		"--security-opt=label=disable",
+		"--userns=keep-id:uid=1000,gid=1000",
+		"-v=/host/omp:/host-omp:ro", "-v=/cache/stage:/stage",
+		"-e=HIVE_HUB=wss://hub", "--entrypoint", "node", "img:tag",
+		"/usr/local/bin/omp-backend.js", "--stage",
+	}
+	if !equalStrings(got, want) {
+		t.Fatalf("live-tree podman helper argv = %v\nwant %v", got, want)
+	}
+	spec.runtime = "docker"
+	for _, arg := range relayHelperArgv(spec) {
+		if strings.Contains(arg, "label=disable") {
+			t.Errorf("docker has no SELinux labels to disable: %v", arg)
+		}
+	}
+}
+
+func TestClaudeRefreshlessLogin(t *testing.T) {
+	root := t.TempDir() // the stage root: 0700, never mounted
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stagedDir := filepath.Join(root, ".claude")
+	if err := os.MkdirAll(stagedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	host := filepath.Join(t.TempDir(), ".credentials.json")
+	hostJSON := `{"claudeAiOauth":{"accessToken":"tok","refreshToken":"secret","refreshTokenExpiresAt":5,"expiresAt":9999999999999,"scopes":["a"],"subscriptionType":"max"},"other":{"k":"v"}}`
+	if err := os.WriteFile(host, []byte(hostJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(stagedDir, ".credentials.json")
+	if err := claudeRefreshlessLogin(host, dst); err != nil {
+		t.Fatalf("refreshless login: %v", err)
+	}
+	info, err := os.Stat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("staged mode = %o, want 0600", info.Mode().Perm())
+	}
+	data, _ := os.ReadFile(dst)
+	var got map[string]map[string]any
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("staged copy is not JSON: %v\n%s", err, data)
+	}
+	if len(got) != 1 || got["claudeAiOauth"] == nil {
+		t.Errorf("staged copy carries more than the claudeAiOauth block: %s", data)
+	}
+	oauth := got["claudeAiOauth"]
+	for _, dropped := range []string{"refreshToken", "refreshTokenExpiresAt"} {
+		if _, ok := oauth[dropped]; ok {
+			t.Errorf("staged copy still carries %s: %s", dropped, data)
+		}
+	}
+	for _, kept := range []string{"accessToken", "expiresAt", "scopes", "subscriptionType"} {
+		if _, ok := oauth[kept]; !ok {
+			t.Errorf("staged copy lost %s: %s", kept, data)
+		}
+	}
+	if strings.Contains(string(data), "secret") {
+		t.Errorf("the refresh token reached the staged copy: %s", data)
+	}
+	// No temporary file is left in the stage root.
+	entries, _ := os.ReadDir(root)
+	if len(entries) != 1 {
+		t.Errorf("stage root entries = %v, want only .claude", entries)
+	}
+
+	// Fails closed, the target left as it was: the container can plant a
+	// symlink or a directory at the staged path (#22412).
+	if err := os.Remove(dst); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(t.TempDir(), "victim")
+	if err := os.WriteFile(victim, []byte("host file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, dst); err != nil {
+		t.Fatal(err)
+	}
+	if err := claudeRefreshlessLogin(host, dst); err == nil {
+		t.Error("a symlink at the staged path was written through")
+	}
+	if data, _ := os.ReadFile(victim); string(data) != "host file" {
+		t.Errorf("the symlink's target was rewritten: %s", data)
+	}
+	_ = os.Remove(dst)
+	if err := os.Mkdir(dst, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := claudeRefreshlessLogin(host, dst); err == nil {
+		t.Error("a directory at the staged path was accepted")
+	}
+	_ = os.Remove(dst)
+
+	// Not a login with an access token: nothing is written.
+	for _, bad := range []string{`{}`, `{"claudeAiOauth":{"refreshToken":"only"}}`, `{"claudeAiOauth":{"accessToken":""}}`, `not json`} {
+		if err := os.WriteFile(host, []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := claudeRefreshlessLogin(host, dst); !errors.Is(err, errClaudeLoginNotUsable) {
+			t.Errorf("host %s: err = %v, want errClaudeLoginNotUsable", bad, err)
+		}
+		if relayFileExists(dst) {
+			t.Errorf("host %s: a staged copy was written", bad)
+		}
+	}
+
+	// A group- or world-writable stage root cannot hold the temporary file.
+	if err := os.WriteFile(host, []byte(hostJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := claudeRefreshlessLogin(host, dst); err == nil {
+		t.Error("a group-writable stage root was used for the temporary file")
+	}
+}
+
+func TestClaudeRestager(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	ms := func(d time.Duration) int64 { return now.Add(d).UnixMilli() }
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stagedDir := filepath.Join(root, ".claude")
+	if err := os.MkdirAll(stagedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	staged := filepath.Join(stagedDir, ".credentials.json")
+	host := filepath.Join(t.TempDir(), ".credentials.json")
+	write := func(path, token string, exp int64, refresh bool) {
+		t.Helper()
+		body := fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"expiresAt":%d`, token, exp)
+		if refresh {
+			body += `,"refreshToken":"secret"`
+		}
+		if err := os.WriteFile(path, []byte(body+"}}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The state machine, as claude_restage_state decides it.
+	write(host, "h1", ms(2*time.Hour), true)
+	if state, _, _ := claudeRestageState(host, staged, now); state != claudeRestageNewer {
+		t.Errorf("no staged copy: state = %s, want newer", state)
+	}
+	write(staged, "h1", ms(2*time.Hour), false)
+	if state, _, _ := claudeRestageState(host, staged, now); state != claudeRestageCurrent {
+		t.Errorf("same token: state = %s, want current", state)
+	}
+	write(staged, "inside", ms(3*time.Hour), false) // a /login done inside the container
+	if state, _, _ := claudeRestageState(host, staged, now); state != claudeRestageKept {
+		t.Errorf("newer token inside: state = %s, want kept", state)
+	}
+	write(staged, "old", ms(-time.Minute), false)
+	if state, _, _ := claudeRestageState(host, staged, now); state != claudeRestageNewer {
+		t.Errorf("expired staged token: state = %s, want newer", state)
+	}
+	write(host, "h0", ms(-time.Minute), true)
+	if state, _, _ := claudeRestageState(host, staged, now); state != claudeRestageHostExpired {
+		t.Errorf("expired host token: state = %s, want host-expired", state)
+	}
+
+	// One pass re-stages a newer host token, in the refresh-less form.
+	var out bytes.Buffer
+	r := &claudeRestager{host: host, staged: staged, warn: 10 * time.Minute, out: &out}
+	write(host, "h2", ms(2*time.Hour), true)
+	r.once(now)
+	data, _ := os.ReadFile(staged)
+	if !strings.Contains(string(data), `"accessToken":"h2"`) || strings.Contains(string(data), "secret") {
+		t.Errorf("staged after re-stage = %s", data)
+	}
+	if !strings.Contains(out.String(), "Re-staged the host's Claude login") || strings.Contains(out.String(), "h2") {
+		t.Errorf("audit line = %q", out.String())
+	}
+
+	// Nothing newer and the staged token is about to expire: warn once per
+	// staged expiry, naming the fix for a host login that can refresh itself.
+	out.Reset()
+	write(host, "h2", ms(5*time.Minute), true)
+	write(staged, "h2", ms(5*time.Minute), false)
+	r.once(now)
+	r.once(now.Add(time.Minute))
+	if n := strings.Count(out.String(), "⚠"); n != 1 {
+		t.Errorf("warnings = %d, want exactly 1:\n%s", n, out.String())
+	}
+	if !strings.Contains(out.String(), "has not refreshed its login yet") {
+		t.Errorf("warning = %q", out.String())
+	}
+	out.Reset()
+	write(host, "h2", ms(-time.Minute), true)
+	write(staged, "h2", ms(-time.Minute), false)
+	r.once(now)
+	if !strings.Contains(out.String(), "expired at") || !strings.Contains(out.String(), "no /login needed") {
+		t.Errorf("host-expired, refreshable warning = %q", out.String())
+	}
+}
+
+func TestLaunchRelayContainerOmpLiveSyncBackKeepsTheContainersLabels(t *testing.T) {
+	h := newRelayLaunchHarness(t, "omp")
+	omp := filepath.Join(h.home, ".omp", "agent")
+	if err := os.MkdirAll(omp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(omp, "agent.db"), []byte("db"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := prepareRelayLaunch(context.Background(), RelayLaunchConfig{
+		Name: "acme-relay", Root: h.store, Instance: h.store.InstanceStore("acme-relay"),
+		Stdout: io.Discard, Stderr: h.stderr,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := plan.newStaging()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, dir := range st.dirs() {
+			_ = os.RemoveAll(dir)
+		}
+	})
+
+	// The timer pass runs while the container has cliStage/.omp mounted
+	// with its own private label: it must not relabel that tree (#24866
+	// review), so no :Z and label separation off.
+	plan.ompSyncBack(context.Background(), st, true)
+	live := h.fake.find("--sync-back")
+	if len(live) != 1 {
+		t.Fatalf("live sync-back calls = %v", live)
+	}
+	if !contains(live[0], "--security-opt=label=disable") || !contains(live[0], "--network=none") {
+		t.Errorf("live sync-back argv = %v", live[0])
+	}
+	for _, arg := range live[0] {
+		if strings.HasPrefix(arg, "-v=") && (strings.HasSuffix(arg, ":Z") || strings.HasSuffix(arg, ",Z")) {
+			t.Errorf("live sync-back relabels a mount: %v", arg)
+		}
+	}
+	// The pass at cleanup runs after the container is gone and keeps the
+	// ordinary private labels.
+	plan.ompSyncBack(context.Background(), st, false)
+	final := h.fake.find("--sync-back")
+	if len(final) != 2 {
+		t.Fatalf("sync-back calls = %v", final)
+	}
+	if contains(final[1], "--security-opt=label=disable") || !contains(final[1], "-v="+st.cliStage+":/stage:Z") {
+		t.Errorf("cleanup sync-back argv = %v", final[1])
+	}
+}
+
+func TestLaunchRelayContainerRefusesAnImageWithoutTheHelper(t *testing.T) {
+	h := newRelayLaunchHarness(t, "omp")
+	omp := filepath.Join(h.home, ".omp", "agent")
+	if err := os.MkdirAll(omp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(omp, "agent.db"), []byte("db"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.fake.missingHelper = "/usr/local/bin/omp-backend.js"
+
+	err := h.launch(t)
+	if err == nil || !strings.Contains(err.Error(), "does not ship omp-backend.js") || !strings.Contains(err.Error(), defaultContributorImage) {
+		t.Fatalf("err = %v, want the stale-image refusal naming the image and the helper", err)
+	}
+	if h.fake.find("--stage") != nil || h.fake.find("-d") != nil {
+		t.Error("nothing may be staged or started against an image without the helper")
+	}
+	if left := h.stageDirs(t); len(left) != 0 {
+		t.Errorf("staging dirs left behind: %v", left)
+	}
 }
 
 func TestRelayRunArgv(t *testing.T) {
@@ -296,12 +584,18 @@ func equalStrings(a, b []string) bool {
 // ── the launch, against a fake runtime ─────────────────────────────────────
 
 // fakeRelayRuntime answers every runtime invocation the launch makes. Helper
-// one-shots from the image succeed; a refreshless-login call writes a usable
-// staged credential so the #5088 gate can pass.
+// one-shots from the image succeed; the contributor `run -d` records what
+// the staged ~/.claude held at that moment.
 type fakeRelayRuntime struct {
 	mu    sync.Mutex
 	calls [][]string
 	home  string
+	// stagedClaude is the staged .credentials.json the contributor
+	// container was started with (the staging tree is gone after cleanup).
+	stagedClaude []byte
+	// missingHelper fails the image helper probe (`test -f <path>`) for
+	// that path, as an image that predates the helper would.
+	missingHelper string
 	// runningPerRuntime is what `inspect .State.Running` answers per runtime
 	// binary, in order of the calls.
 	runningPerRuntime map[string][]string
@@ -424,9 +718,18 @@ func (f *fakeRelayRuntime) handleRun(ctx context.Context, runtimeBin string, arg
 		if a == "-d" {
 			detached = true
 		}
+		if v, ok := strings.CutPrefix(a, "-v="); ok && strings.Contains(v, ":/home/dev/.claude") {
+			host := strings.Split(v, ":")[0]
+			f.mu.Lock()
+			f.stagedClaude, _ = os.ReadFile(filepath.Join(host, ".credentials.json"))
+			f.mu.Unlock()
+		}
 	}
 	if detached {
 		return nil
+	}
+	if f.missingHelper != "" && contains(args, "test") && contains(args, f.missingHelper) {
+		return errors.New("exit status 1")
 	}
 	// A one-shot helper: mounts are -v=host:container[:opts].
 	stageHost := ""
@@ -449,16 +752,6 @@ func (f *fakeRelayRuntime) handleRun(ctx context.Context, runtimeBin string, arg
 			return err
 		}
 		return os.WriteFile(filepath.Join(stageHost, ".omp", "agent", "agent.db"), []byte("db"), 0o600)
-	}
-	if strings.Contains(joined, "claude-login-restage.sh refreshless-login") && stageHost != "" {
-		// Write the refresh-less staged credential where the real helper
-		// would, so the #5088 gate reads a usable login.
-		dst := filepath.Join(stageHost, ".claude")
-		if err := os.MkdirAll(dst, 0o700); err != nil {
-			return err
-		}
-		creds := fmt.Sprintf(`{"claudeAiOauth":{"accessToken":"staged-token","expiresAt":%d}}`, time.Now().Add(time.Hour).UnixMilli())
-		return os.WriteFile(filepath.Join(dst, ".credentials.json"), []byte(creds), 0o600)
 	}
 	return nil
 }
@@ -609,13 +902,39 @@ func TestLaunchRelayContainerRunsAndCleansUp(t *testing.T) {
 	if envStage == "" || !strings.Contains(envStage, "hive-env-stage.") {
 		t.Errorf("contributor.env is not a staged copy: %v", run)
 	}
-	// The admission check ran from the image against the instance dir.
+	// The admission check ran from the image with the selection in its
+	// environment and no host file mounted: it has the network, so it gets
+	// the registration token it presents to the hub and nothing else of
+	// the instance (no gh credential, no provider key).
 	admission := h.fake.find("--check-admission")
 	if len(admission) != 1 {
 		t.Fatalf("admission check calls = %d, want 1", len(admission))
 	}
-	if !contains(admission[0], "-v="+instanceDir+":/cfg:ro,Z") || !contains(admission[0], "--entrypoint") {
-		t.Errorf("admission check argv = %v", admission[0])
+	for _, want := range []string{"-e=HIVE_HUB=wss://acme.example/contribute", "-e=AGENT_BACKEND=codex", "-e=AGENT_MODEL=m-codex", "--entrypoint"} {
+		if !contains(admission[0], want) {
+			t.Errorf("admission check argv lacks %q: %v", want, admission[0])
+		}
+	}
+	hasToken := false
+	for _, arg := range admission[0] {
+		if strings.HasPrefix(arg, "-e=HIVE_REGISTRATION_TOKEN=") {
+			hasToken = true
+		}
+	}
+	if !hasToken {
+		t.Errorf("the admission check has no registration token to present: %v", admission[0])
+	}
+	if contains(admission[0], "--network=none") {
+		t.Errorf("the admission check needs the network: %v", admission[0])
+	}
+	for _, arg := range admission[0] {
+		if strings.HasPrefix(arg, "-v=") || strings.Contains(arg, "GH_TOKEN") {
+			t.Errorf("the admission check mounts a host file or carries a gh credential: %v", admission[0])
+		}
+	}
+	// The image was probed for nothing: codex needs no staging helper.
+	if probes := h.fake.find("test"); len(probes) != 0 {
+		t.Errorf("helper probes for codex = %v, want none", probes)
 	}
 	// The relay's log was followed and the container removed.
 	if len(h.fake.find("logs")) == 0 && len(h.fake.find("-f")) == 0 {
@@ -662,20 +981,21 @@ func TestLaunchRelayContainerClaudeStagesTheLogin(t *testing.T) {
 	if !mounted {
 		t.Errorf("the staged ~/.claude is not what is mounted: %v", run)
 	}
-	// The staging helper ran from the image, with the host login read-only
-	// and the staging tree writable.
-	restage := h.fake.find("refreshless-login")
-	if len(restage) != 1 {
-		t.Fatalf("refreshless-login calls = %d, want 1", len(restage))
-	}
-	// Only the credential file is mounted, read-only; never ~/.claude.
-	if !contains(restage[0], "-v="+filepath.Join(claude, ".credentials.json")+":/host-claude/.credentials.json:ro,Z") {
-		t.Errorf("the host login is not mounted read-only: %v", restage[0])
-	}
-	for _, arg := range restage[0] {
-		if strings.HasPrefix(arg, "-v="+claude+":") {
-			t.Errorf("the whole host ~/.claude is mounted into the helper: %v", restage[0])
+	// The login is staged by the launcher itself: no image helper ever has
+	// the host file, or its refresh token, in reach.
+	for _, call := range h.fake.all() {
+		for _, arg := range call {
+			if strings.Contains(arg, claude) && call[1] == "run" && !contains(call, "-d") {
+				t.Errorf("a helper was given the host ~/.claude: %v", call)
+			}
 		}
+	}
+	if h.fake.find("claude-login-restage.sh") != nil {
+		t.Errorf("the Claude staging ran from the image: %v", h.fake.find("claude-login-restage.sh"))
+	}
+	staged := string(h.fake.stagedClaude)
+	if !strings.Contains(staged, `"accessToken":"host-token"`) || strings.Contains(staged, "secret") || strings.Contains(staged, "refreshToken") {
+		t.Errorf("staged credential = %s, want the access token without the refresh token", staged)
 	}
 	if left := h.stageDirs(t); len(left) != 0 {
 		t.Errorf("staging dirs left behind: %v", left)

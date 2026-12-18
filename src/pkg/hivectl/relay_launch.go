@@ -29,14 +29,17 @@ import (
 // machine needs only hivectl and a container runtime — no checkout, no just,
 // no node.
 //
-// Per-backend staging helpers are deliberately NOT reimplemented here: they
-// run from the contributor image itself, as one-shot
+// The omp, agy and pi staging helpers are deliberately NOT reimplemented
+// here: they run from the contributor image itself, as one-shot
 // `"$RUNTIME" run --rm <image> <helper>` invocations against the host
 // directories (the design decided on #24535), so there is exactly one
-// implementation of every credential-staging rule. The helpers that were
-// checkout-only shell/JS libraries gained a CLI form for this; the image ships
-// them (omp-backend.js, agy-backend.js, pi-backend.js,
-// claude-login-restage.sh).
+// implementation of each store's staging rule; the image ships them
+// (omp-backend.js, agy-backend.js, pi-backend.js), and checkImageHelpers
+// says so plainly when it does not. The Claude login is the exception, on
+// purpose: its host file carries the refresh token that #22403 keeps away
+// from container code, and the image tag is a moving one, so the
+// refresh-less copy and the re-stage (bin/claude-login-restage.sh's rules)
+// are done in Go, on the host, and no image ever has that file in reach.
 //
 // What this launcher does NOT do, on purpose: krun preflights and native
 // (local) mode still need a hive checkout's Justfile launcher, and this says
@@ -406,6 +409,202 @@ func readClaudeCredentialFile(path string) (claudeCredentialFile, bool) {
 	return creds, true
 }
 
+// errClaudeLoginNotUsable: the host file is not a login with an access token.
+var errClaudeLoginNotUsable = errors.New("not a Claude login with an access token")
+
+// claudeRefreshlessLoginBytes is the Go twin of claude_refreshless_login's
+// jq transform (bin/claude-login-restage.sh): the claudeAiOauth block of a
+// host ~/.claude/.credentials.json WITHOUT refreshToken and
+// refreshTokenExpiresAt, and nothing else from the file (#22403). Every other
+// key of the block is carried through verbatim.
+func claudeRefreshlessLoginBytes(data []byte) ([]byte, error) {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil {
+		return nil, errClaudeLoginNotUsable
+	}
+	var oauth map[string]json.RawMessage
+	if err := json.Unmarshal(top["claudeAiOauth"], &oauth); err != nil || oauth == nil {
+		return nil, errClaudeLoginNotUsable
+	}
+	var access string
+	if err := json.Unmarshal(oauth["accessToken"], &access); err != nil || access == "" {
+		return nil, errClaudeLoginNotUsable
+	}
+	delete(oauth, "refreshToken")
+	delete(oauth, "refreshTokenExpiresAt")
+	return json.Marshal(map[string]map[string]json.RawMessage{"claudeAiOauth": oauth})
+}
+
+// claudeRefreshlessLogin writes the container's copy of the host's Claude
+// login (claudeRefreshlessLoginBytes) at dst, in Go, on the host: the host
+// file, and the refresh token it holds, are never mounted into any image
+// (#22403). The write is atomic: a temporary file, mode 0600, renamed over
+// the target, so the running container (dst's directory is its bind-mount
+// source) never reads a half-written file. The temporary file is made one
+// level up, in the stage root, which is 0700 and never mounted, so the
+// container has no path to swap it for a symlink (#22436). Fails closed, the
+// target left as it was: dst must not be a symlink or a directory (the
+// container can plant either at that path, #22412; rename(2) replaces a
+// symlink itself, never what it points at, and refuses a directory), and the
+// stage root must exist, be owned by the current user and be neither group-
+// nor world-writable.
+func claudeRefreshlessLogin(src, dst string) error {
+	data, err := os.ReadFile(src) // #nosec G304 -- the host's own Claude login
+	if err != nil {
+		return err
+	}
+	staged, err := claudeRefreshlessLoginBytes(data)
+	if err != nil {
+		return err
+	}
+	if info, err := os.Lstat(dst); err == nil && (info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
+		return errors.New("the staged credential path is a symlink or a directory")
+	}
+	scratch, err := claudeRestageScratchDir(dst)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(scratch, ".claude-restage.*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	fail := func(err error) error {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		return fail(err)
+	}
+	if _, err := tmp.Write(staged); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, dst); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return nil
+}
+
+// claudeRestageScratchDir is the directory that holds the temporary file:
+// the physical parent of the staged directory (the launcher's stage root).
+func claudeRestageScratchDir(dst string) (string, error) {
+	stagedDir, err := filepath.EvalSymlinks(filepath.Dir(dst))
+	if err != nil {
+		return "", err
+	}
+	root := filepath.Dir(stagedDir)
+	if root == stagedDir {
+		return "", errors.New("the staged directory has no parent to hold the temporary file")
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() || info.Mode().Perm()&0o022 != 0 || !relayOwnedByCurrentUser(info) {
+		return "", fmt.Errorf("%s is not a private directory owned by this user", root)
+	}
+	return root, nil
+}
+
+// Claude re-stage states (claude_restage_state in bin/claude-login-restage.sh).
+const (
+	claudeRestageNewer       = "newer"        // the host holds a newer, unexpired access token: re-stage it
+	claudeRestageCurrent     = "current"      // the staged copy already holds the host's access token
+	claudeRestageHostExpired = "host-expired" // the host's access token has expired or the host holds no login
+	claudeRestageKept        = "kept"         // the staged copy holds a different token that expires no earlier (a /login inside the container)
+)
+
+// claudeRestageExpiry: expiresAt in ms; 0 means no recorded expiry, -1 no
+// usable access token.
+func claudeRestageExpiry(path string) (token string, expiresAt int64) {
+	creds, ok := readClaudeCredentialFile(path)
+	if !ok || creds.ClaudeAiOauth == nil || creds.ClaudeAiOauth.AccessToken == "" {
+		return "", -1
+	}
+	return creds.ClaudeAiOauth.AccessToken, creds.ClaudeAiOauth.ExpiresAt
+}
+
+// claudeRestageState decides one re-stage pass (#22412) and never returns
+// token material: the state, the host's expiry and the staged copy's.
+func claudeRestageState(host, staged string, now time.Time) (state string, hostExp, stagedExp int64) {
+	nowMS := now.UnixMilli()
+	live := func(exp int64) bool { return exp == 0 || exp >= nowMS }
+	hostTok, hostExp := claudeRestageExpiry(host)
+	stagedTok, stagedExp := claudeRestageExpiry(staged)
+	switch {
+	case hostTok == "" || !live(hostExp):
+		return claudeRestageHostExpired, hostExp, stagedExp
+	case stagedTok == hostTok:
+		return claudeRestageCurrent, hostExp, stagedExp
+	case stagedTok == "" || !live(stagedExp) || stagedExp == 0 || hostExp == 0 || hostExp > stagedExp:
+		return claudeRestageNewer, hostExp, stagedExp
+	default:
+		return claudeRestageKept, hostExp, stagedExp
+	}
+}
+
+func claudeRestageMSUTC(ms int64) string {
+	switch ms {
+	case -1:
+		return "unknown"
+	case 0:
+		return "no recorded expiry"
+	}
+	return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04 UTC")
+}
+
+// claudeRestager is the launcher's re-stage watcher (claude_restage_once):
+// one pass re-stages a newer host access token into the running container
+// and prints one audit line for it; when the staged token is within warn of
+// its expiry (or past it) and the host has nothing newer, it warns once per
+// staged expiry, naming the fix. The launcher never refreshes the host's
+// login itself. Nothing it prints is token material.
+type claudeRestager struct {
+	host, staged string
+	warn         time.Duration
+	out          io.Writer
+	warnedFor    int64
+}
+
+func (r *claudeRestager) once(now time.Time) {
+	stamp := now.UTC().Format("15:04:05")
+	state, hostExp, stagedExp := claudeRestageState(r.host, r.staged, now)
+	switch state {
+	case claudeRestageNewer:
+		if err := claudeRefreshlessLogin(r.host, r.staged); err != nil {
+			fmt.Fprintf(r.out, "[%s] ⚠  could not re-stage the host's Claude login into the container; the staged access token is kept (#22412)\n", stamp)
+			return
+		}
+		r.warnedFor = 0
+		fmt.Fprintf(r.out, "[%s] Re-staged the host's Claude login into the container: access token only, valid until %s (was %s; #22412)\n", stamp, claudeRestageMSUTC(hostExp), claudeRestageMSUTC(stagedExp))
+		return
+	case claudeRestageKept:
+		return
+	}
+	if stagedExp <= 0 || stagedExp > now.Add(r.warn).UnixMilli() || r.warnedFor == stagedExp {
+		return
+	}
+	r.warnedFor = stagedExp
+	when := "expires at " + claudeRestageMSUTC(stagedExp)
+	if stagedExp < now.UnixMilli() {
+		when = "expired at " + claudeRestageMSUTC(stagedExp)
+	}
+	switch {
+	case state == claudeRestageHostExpired && claudeHostLoginRefreshable(r.host):
+		fmt.Fprintf(r.out, "[%s] ⚠  The container's Claude access token %s, and the host's own access token has expired too. Start claude on this host once (it refreshes the login by itself, no /login needed); the new token is re-staged into the running container automatically (#22412).\n", stamp, when)
+	case state == claudeRestageHostExpired:
+		fmt.Fprintf(r.out, "[%s] ⚠  The container's Claude access token %s, and the host's Claude login has expired with no refresh token. Run claude on this host and /login; the new token is re-staged into the running container automatically (#22412).\n", stamp, when)
+	default:
+		fmt.Fprintf(r.out, "[%s] ⚠  The container's Claude access token %s, and the host has not refreshed its login yet. Using claude on this host refreshes it; the new token is re-staged into the running container automatically (#22412).\n", stamp, when)
+	}
+}
+
 // relayStageCopy copies src into the staging tree at dst when it exists,
 // preserving modes (cp -a semantics for the files and directories hive stages:
 // regular files, directories and symlinks; sockets and devices are skipped).
@@ -700,7 +899,13 @@ type relayHelperSpec struct {
 	// network keeps the helper on the default network; only the hub
 	// admission preflight and the local-model hostname resolution need it.
 	network bool
-	args    []string
+	// liveTree: the helper touches a staging tree the RUNNING contributor
+	// container has mounted (the omp sync-back timer). Under podman with
+	// SELinux a :Z mount would relabel that tree with the helper's own MCS
+	// category and lock the container out of its own config, so such a
+	// helper runs with label separation disabled and unlabelled mounts.
+	liveTree bool
+	args     []string
 }
 
 // relayHelperCapsChown is what `chown -R` from container root needs across a
@@ -723,21 +928,24 @@ var relayHelperCapsChown = []string{"CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH"}
 //     container can use them whatever the host's uid is.
 //
 // Most helpers are file-to-file transforms over bind mounts that may carry
-// a host credential (the Claude access token, the omp auth table), so they
-// run with no network, no new privileges and every capability dropped
-// (spec.capAdd re-adds the few the chown helper needs). The two helpers that
-// must reach out (the hub admission preflight fetches the hub's model rules;
-// the local-model helper resolves the server's hostname) set spec.network
-// and mount no credential.
+// a host credential (the omp auth table), so they run with no network, no
+// new privileges and every capability dropped (spec.capAdd re-adds the few
+// the chown helper needs). The two helpers that must reach out (the hub
+// admission preflight fetches the hub's model rules; the local-model helper
+// resolves the server's hostname) set spec.network and mount no host file.
 //
 // Mount labels follow the Justfile's convention: podman gets the private
-// label (:Z, :ro,Z), docker none.
+// label (:Z, :ro,Z), docker none; a spec.liveTree helper gets no label at
+// all and runs with label separation disabled instead.
 func relayHelperArgv(spec relayHelperSpec) []string {
 	argv := []string{spec.runtime, "run", "--rm"}
 	if !spec.network {
 		argv = append(argv, "--network=none")
 	}
 	argv = append(argv, "--security-opt=no-new-privileges", "--cap-drop=ALL")
+	if spec.liveTree && spec.runtime == "podman" {
+		argv = append(argv, "--security-opt=label=disable")
+	}
 	for _, c := range spec.capAdd {
 		argv = append(argv, "--cap-add="+c)
 	}
@@ -751,7 +959,7 @@ func relayHelperArgv(spec relayHelperSpec) []string {
 	}
 	for _, m := range spec.mounts {
 		arg := "-v=" + m.host + ":" + m.container
-		if spec.runtime == "podman" {
+		if spec.runtime == "podman" && !spec.liveTree {
 			if m.readonly {
 				arg += ":ro,Z"
 			} else {
@@ -776,8 +984,8 @@ func (p *relayLaunchPlan) runImageHelper(ctx context.Context, entrypoint string,
 }
 
 // runImageHelperNet is runImageHelper for the helpers that need the network
-// (checkAdmission, the local-model endpoint resolution); they mount no
-// host credential.
+// (checkAdmission, the local-model endpoint resolution); they mount no host
+// file.
 func (p *relayLaunchPlan) runImageHelperNet(ctx context.Context, entrypoint string, envArgs []string, mounts []relayHelperMount, args ...string) (string, error) {
 	argv := relayHelperArgv(relayHelperSpec{
 		runtime: p.runtime, rootless: p.rootless, image: p.image,
@@ -798,15 +1006,16 @@ func (p *relayLaunchPlan) runImageHelperCaps(ctx context.Context, entrypoint str
 	return relayRuntimeOutput(ctx, p.env.environ(), argv...)
 }
 
-// runImageHelperStream is runImageHelper with the helper's output streamed
-// (the Claude re-stage audit lines go to the launch log as they happen).
-func (p *relayLaunchPlan) runImageHelperStream(ctx context.Context, entrypoint string, envArgs []string, mounts []relayHelperMount, args ...string) error {
+// runImageHelperLiveTree is runImageHelper for a helper that touches a
+// staging tree the running contributor container has mounted (the omp
+// sync-back timer): it must not relabel that tree under SELinux.
+func (p *relayLaunchPlan) runImageHelperLiveTree(ctx context.Context, entrypoint string, envArgs []string, mounts []relayHelperMount, args ...string) (string, error) {
 	argv := relayHelperArgv(relayHelperSpec{
 		runtime: p.runtime, rootless: p.rootless, image: p.image,
 		uid: os.Getuid(), gid: os.Getgid(),
-		entrypoint: entrypoint, envArgs: envArgs, mounts: mounts, args: args,
+		entrypoint: entrypoint, envArgs: envArgs, mounts: mounts, liveTree: true, args: args,
 	})
-	return relayRuntimeRunCommand(ctx, p.env.environ(), p.stderr, p.stderr, argv...)
+	return relayRuntimeOutput(ctx, p.env.environ(), argv...)
 }
 
 // helperMountsFor builds the mounts a helper needs for host paths that must
@@ -985,8 +1194,10 @@ func relayFileExists(path string) bool {
 // stageClaude: an allowlist of ~/.claude, never the directory (#7836) — the
 // directory holds every transcript, the prompt history and the private
 // CLAUDE.md. The login is staged WITHOUT its refresh token (#22403), by the
-// same helper the Justfile sources, run from the image.
-func (p *relayLaunchPlan) stageClaude(ctx context.Context, st *relayLaunchStaging) (*relayBackendStage, error) {
+// launcher itself, on the host: the host file is never mounted into an
+// image, so no image (the contributor tag is a moving one) ever has the
+// refresh token in reach.
+func (p *relayLaunchPlan) stageClaude(_ context.Context, st *relayLaunchStaging) (*relayBackendStage, error) {
 	out := &relayBackendStage{claudeRestage: true}
 	src := filepath.Join(p.home, ".claude")
 	dst := filepath.Join(st.cliStage, ".claude")
@@ -997,19 +1208,10 @@ func (p *relayLaunchPlan) stageClaude(ctx context.Context, st *relayLaunchStagin
 	note := ""
 	creds := filepath.Join(src, ".credentials.json")
 	if relayFileExists(creds) {
-		// claude_refreshless_login, from the image: the claudeAiOauth block
-		// with the access token only, atomically and 0600, never through a
-		// symlink at the target (#22403/#22436 — the helper's own rules).
-		// Only the credential FILE is mounted, never ~/.claude: the helper
-		// runs with the host's refresh token in reach, so it sees nothing
-		// else of the directory (transcripts, memory, settings).
-		mounts := helperMountsFor(
-			relayHelperMount{host: creds, container: "/host-claude/.credentials.json", readonly: true},
-			relayHelperMount{host: st.cliStage, container: "/stage"},
-		)
-		if _, err := p.runImageHelper(ctx, "bash", nil, mounts,
-			"/usr/local/bin/claude-login-restage.sh", "refreshless-login",
-			"/host-claude/.credentials.json", "/stage/.claude/.credentials.json"); err == nil {
+		// claude_refreshless_login in Go: the claudeAiOauth block with the
+		// access token only, atomically and 0600, never through a symlink at
+		// the target (#22403/#22436).
+		if err := claudeRefreshlessLogin(creds, filepath.Join(dst, ".credentials.json")); err == nil {
 			staged = append(staged, ".credentials.json")
 			note = " (access token only: the refresh token stays with the host login, #22403)"
 		}
@@ -1241,6 +1443,9 @@ func (p *relayLaunchPlan) launch(ctx context.Context) error {
 	}()
 
 	if err := p.pullImage(ctx); err != nil {
+		return err
+	}
+	if err := p.checkImageHelpers(ctx); err != nil {
 		return err
 	}
 	if err := p.checkAdmission(ctx); err != nil {
@@ -1553,7 +1758,6 @@ func (p *relayLaunchPlan) containerCPUs() string {
 func (p *relayLaunchPlan) startOmpSyncTimer(st *relayLaunchStaging) context.CancelFunc {
 	seconds := relayPositiveEnvSeconds(p.env.value("HIVE_OMP_CREDENTIAL_SYNC_SECONDS"), 300)
 	timerCtx, cancel := context.WithCancel(context.Background())
-	ompDir := filepath.Join(p.home, ".omp")
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -1564,18 +1768,35 @@ func (p *relayLaunchPlan) startOmpSyncTimer(st *relayLaunchStaging) context.Canc
 			case <-timerCtx.Done():
 				return
 			case <-ticker.C:
-				mounts := helperMountsFor(
-					relayHelperMount{host: ompDir, container: "/host-omp"},
-					relayHelperMount{host: st.cliStage, container: "/stage"},
-				)
-				if _, err := p.runImageHelper(timerCtx, "node", nil, mounts,
-					"/usr/local/bin/omp-backend.js", "--sync-back", "/host-omp", "/stage/.omp", p.model); err != nil && timerCtx.Err() == nil {
-					fmt.Fprintf(p.stderr, "⚠  could not write the container's refreshed omp sign-in back to %s; if omp on the host now fails to refresh, run omp and /login again (#7922).\n", ompDir)
-				}
+				p.ompSyncBack(timerCtx, st, true)
 			}
 		}
 	}()
 	return relayStopTimer(cancel, done)
+}
+
+// ompSyncBack is one omp credential sync-back pass (omp-backend.js
+// --sync-back, from the image): the selected provider's row, only when
+// strictly newer, written over the host's (#7922). The helper mounts the
+// host's ~/.omp read-write: that is the one host store an image helper
+// writes, and docs/contributor-relay.md states it. While the container is
+// live the pass must not relabel the staging tree the container has mounted
+// (runImageHelperLiveTree); the pass at cleanup runs after the container is
+// gone and keeps the ordinary private labels.
+func (p *relayLaunchPlan) ompSyncBack(ctx context.Context, st *relayLaunchStaging, live bool) {
+	ompDir := filepath.Join(p.home, ".omp")
+	mounts := helperMountsFor(
+		relayHelperMount{host: ompDir, container: "/host-omp"},
+		relayHelperMount{host: st.cliStage, container: "/stage"},
+	)
+	run := p.runImageHelper
+	if live {
+		run = p.runImageHelperLiveTree
+	}
+	if _, err := run(ctx, "node", nil, mounts,
+		"/usr/local/bin/omp-backend.js", "--sync-back", "/host-omp", "/stage/.omp", p.model); err != nil && ctx.Err() == nil {
+		fmt.Fprintf(p.stderr, "⚠  could not write the container's refreshed omp sign-in back to %s; if omp on the host now fails to refresh, run omp and /login again (#7922).\n", ompDir)
+	}
 }
 
 // relayStopTimer cancels a staging timer and waits for its goroutine: a pass
@@ -1589,11 +1810,19 @@ func relayStopTimer(cancel context.CancelFunc, done <-chan struct{}) context.Can
 }
 
 // startClaudeRestageTimer re-stages a newer host Claude access token into the
-// running container (#22412): one helper pass per tick, its audit lines (never
-// token material) streamed to the launch log.
+// running container (#22412), in Go on the host: no helper container, so
+// the host's refresh token stays out of every image, and under podman with
+// SELinux nothing relabels the staging tree away from the running container
+// (a helper mounting it with :Z would). Its audit lines (never token
+// material) go to the launch log.
 func (p *relayLaunchPlan) startClaudeRestageTimer(st *relayLaunchStaging, interval, warn time.Duration) context.CancelFunc {
 	timerCtx, cancel := context.WithCancel(context.Background())
-	hostCreds := filepath.Join(p.home, ".claude", ".credentials.json")
+	restager := &claudeRestager{
+		host:   filepath.Join(p.home, ".claude", ".credentials.json"),
+		staged: filepath.Join(st.cliStage, ".claude", ".credentials.json"),
+		warn:   warn,
+		out:    p.stderr,
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -1603,15 +1832,8 @@ func (p *relayLaunchPlan) startClaudeRestageTimer(st *relayLaunchStaging, interv
 			select {
 			case <-timerCtx.Done():
 				return
-			case <-ticker.C:
-				mounts := helperMountsFor(
-					relayHelperMount{host: hostCreds, container: "/host-claude/.credentials.json", readonly: true},
-					relayHelperMount{host: st.cliStage, container: "/stage"},
-				)
-				_ = p.runImageHelperStream(timerCtx, "bash", nil, mounts,
-					"/usr/local/bin/claude-login-restage.sh", "once",
-					"/host-claude/.credentials.json", "/stage/.claude/.credentials.json",
-					strconv.Itoa(int(warn/time.Second)))
+			case now := <-ticker.C:
+				restager.once(now)
 			}
 		}
 	}()
@@ -1630,14 +1852,7 @@ func (p *relayLaunchPlan) cleanup(st *relayLaunchStaging, finalExit string) {
 	// otherwise. Narrow by construction (only the selected provider's
 	// existing row, only when strictly newer; that is the helper's rule).
 	if p.backend == "omp" && relayFileExists(filepath.Join(st.cliStage, ".omp", "agent", "agent.db")) {
-		mounts := helperMountsFor(
-			relayHelperMount{host: filepath.Join(p.home, ".omp"), container: "/host-omp"},
-			relayHelperMount{host: st.cliStage, container: "/stage"},
-		)
-		if _, err := p.runImageHelper(bgCtx, "node", nil, mounts,
-			"/usr/local/bin/omp-backend.js", "--sync-back", "/host-omp", "/stage/.omp", p.model); err != nil {
-			fmt.Fprintf(p.stderr, "⚠  could not write the container's refreshed omp sign-in back to %s; if omp on the host now fails to refresh, run omp and /login again (#7922).\n", filepath.Join(p.home, ".omp"))
-		}
+		p.ompSyncBack(bgCtx, st, false)
 	}
 	// #23818: save the agy sign-in an interactive login minted in the
 	// container before the throwaway copy is destroyed — only after a clean
@@ -2049,27 +2264,54 @@ func lastLine(s string) string {
 	return lines[len(lines)-1]
 }
 
+// relayAdmissionEnvNames is what --check-admission reads: the selection it
+// asks the hub about and the registration token it presents to the hub (the
+// one credential the preflight handles, and the hub is its addressee).
+var relayAdmissionEnvNames = []string{"HIVE_REGISTRATION_TOKEN", "AGENT_BACKEND", "AGENT_MODEL", "AGENT_REASONING_EFFORT", "CONTRIBUTOR_ID"}
+
 // checkAdmission runs the relay's own read-only admission preflight
-// (bin/contributor-relay.js --check-admission) from the image, against the
-// projected instance config mounted read-only: the hub's model rules are
-// checked before the container starts, the way a checkout's node does it.
+// (bin/contributor-relay.js --check-admission) from the image: the hub's
+// model rules are checked before the container starts, the way a
+// checkout's node does it. The helper has the network, so it mounts no host
+// file: the Justfile's node reads the selection from the sourced
+// environment, and this passes the same variables (relayAdmissionEnvNames)
+// and nothing else from the instance (no provider key, no gh credential).
 func (p *relayLaunchPlan) checkAdmission(ctx context.Context) error {
-	mounts := helperMountsFor(relayHelperMount{host: p.cfg.Instance.dir, container: "/cfg", readonly: true})
-	if len(mounts) == 0 {
-		return nil
+	envArgs := []string{"HIVE_HUB=" + p.hub}
+	for _, name := range relayAdmissionEnvNames {
+		if v := p.env.value(name); v != "" {
+			envArgs = append(envArgs, name+"="+v)
+		}
 	}
-	envArgs := []string{
-		"HIVE_HUB=" + p.hub,
-		"HIVE_CONTRIBUTOR_CONFIG_DIR=/cfg",
-		"HIVE_CONTRIBUTOR_ENV=/cfg/contributor.env",
-	}
-	out, err := p.runImageHelperNet(ctx, "node", envArgs, mounts, "/usr/local/bin/contributor-relay.js", "--check-admission")
+	out, err := p.runImageHelperNet(ctx, "node", envArgs, nil, "/usr/local/bin/contributor-relay.js", "--check-admission")
 	if err != nil {
 		_, _ = fmt.Fprintln(p.stderr, out)
 		return fmt.Errorf("the hub refused this contributor's model selection (admission check): %w", err)
 	}
 	if notes := strings.TrimSpace(out); notes != "" {
 		_, _ = fmt.Fprintln(p.stderr, notes)
+	}
+	return nil
+}
+
+// relayImageHelpers names the staging helpers each backend runs from the
+// image; the image ships them only since #24866.
+var relayImageHelpers = map[string][]string{
+	"omp": {"/usr/local/bin/omp-backend.js"},
+	"agy": {"/usr/local/bin/agy-backend.js"},
+	"pi":  {"/usr/local/bin/pi-backend.js"},
+}
+
+// checkImageHelpers fails the launch, before anything is staged, when the
+// pulled image predates the staging helper the selected backend needs. An
+// older image would otherwise fail inside the helper, and the launcher
+// would report that as a missing or unusable sign-in, sending the operator
+// to fix a login when the cause is a stale image (#24866).
+func (p *relayLaunchPlan) checkImageHelpers(ctx context.Context) error {
+	for _, helper := range relayImageHelpers[p.backend] {
+		if _, err := p.runImageHelper(ctx, "test", nil, nil, "-f", helper); err != nil {
+			return fmt.Errorf("the contributor image %s does not ship %s, which this hivectl needs to stage the %s backend; the image predates hivectl's checkout-free launcher (#24866). Pull a newer image (unset HIVE_SKIP_PULL) or point %s at one that ships it", p.image, filepath.Base(helper), p.backend, ContributorImageEnv)
+		}
 	}
 	return nil
 }
