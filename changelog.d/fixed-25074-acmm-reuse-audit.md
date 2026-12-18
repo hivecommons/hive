@@ -1,1 +1,0 @@
-- The dashboard's one-click ACMM gap filing (and the admin MCP batch that shares it) now reuses a matching open Linear issue instead of creating a duplicate, and a reused issue is audited as `hive_issue_reused` instead of `hive_issue_created`, so the issue-created counts and the audit log no longer record a reuse as a new issue (#25074).
