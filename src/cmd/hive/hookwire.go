@@ -82,6 +82,16 @@ func prNoticeEngine() *prnotice.Engine {
 	return prNoticeCache.engine
 }
 
+// prNoticeStoreHandle returns the durable store the process-wide notice
+// engine owns, so the dashboard's preference and follow routes write the same
+// instance the delivery engine reads (#25216). Nil until the engine is built.
+func prNoticeStoreHandle() *prnotice.Store {
+	if e := prNoticeEngine(); e != nil {
+		return e.Store()
+	}
+	return nil
+}
+
 // ensurePRNoticeEngine builds the notice engine for the current pr_events
 // settings, reusing the existing one when nothing relevant changed.
 func ensurePRNoticeEngine(cfg *config.Config, sinks hookSinks, logger *slog.Logger) *prnotice.Engine {
