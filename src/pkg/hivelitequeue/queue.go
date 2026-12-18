@@ -69,6 +69,9 @@ const (
 	ClaimedByPrefix = "hive/claimed-by-"
 	// StagePrefix opens every stage label.
 	StagePrefix = "stage/"
+	// HoldLabelPrefix opens the full hive's hive-scoped hold labels,
+	// hive-pause/<hive-id> (github.HiveHoldLabelPrefix).
+	HoldLabelPrefix = "hive-pause/"
 	// ContributorClaimMarker opens the contributor MCP's own claim ledger
 	// marker, `<!-- contributor-claim: <agent>:<expiry RFC3339> -->`.
 	ContributorClaimMarker = "<!-- contributor-claim:"
@@ -80,7 +83,7 @@ const (
 // Exclusion reasons, one per rule in Offerable.
 const (
 	ExcludeNotPooled    = "not-pooled"     // no hive-lite/actionable label
-	ExcludeHold         = "hold"           // a hold or do-not-merge label
+	ExcludeHold         = "hold"           // a hold, do-not-merge or hive-pause/ label
 	ExcludeNeedsHuman   = "needs-human"    // needs-human or stage/090-needs-human
 	ExcludeClaimedLabel = "claimed-label"  // stage/020-claimed or hive/claimed-by-*
 	ExcludeStage        = "stage-advanced" // a stage label past 010: the state machine moved on
@@ -198,7 +201,7 @@ func labelExclusion(labels []string) (reason, detail string) {
 	for _, l := range labels {
 		low := strings.ToLower(l)
 		switch {
-		case strings.Contains(low, "hold") || strings.HasPrefix(low, "do-not-merge"):
+		case strings.Contains(low, "hold") || strings.HasPrefix(low, "do-not-merge") || strings.HasPrefix(low, HoldLabelPrefix):
 			return ExcludeHold, l
 		case low == NeedsHumanLabel || low == StageNeedsHumanLabel:
 			needsHuman = l
@@ -220,9 +223,11 @@ func labelExclusion(labels []string) (reason, detail string) {
 }
 
 // liveClaim reports who holds the issue at now: the latest live
-// `<!-- hive:claim -->` marker or assignee (issueclaim.Resolve; hive-lite's
-// own leases post this marker for commenting tiers), or a live
-// `<!-- contributor-claim: <agent>:<expiry> -->` marker.
+// `<!-- hive:claim -->` marker (issueclaim.Resolve; hive-lite's own leases
+// post this marker for commenting tiers), a live
+// `<!-- contributor-claim: <agent>:<expiry> -->` marker, or an assignee. An
+// assignee parks the issue for that person for as long as the assignment
+// stands, however old it is; only a marker carries an expiry.
 func liveClaim(is Issue, now time.Time) (string, bool) {
 	if c, ok := issueclaim.Resolve(is.Bodies, is.Assignees, is.UpdatedAt, ClaimTTL, now); ok {
 		return c.Identity, true
@@ -235,7 +240,12 @@ func liveClaim(is Issue, now time.Time) (string, bool) {
 		if now.Before(expiry) {
 			return agent, true
 		}
-		return "", false
+		break
+	}
+	for _, login := range is.Assignees {
+		if login = strings.TrimSpace(login); login != "" {
+			return login, true
+		}
 	}
 	return "", false
 }
