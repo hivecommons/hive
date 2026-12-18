@@ -16,6 +16,7 @@ import (
 	"github.com/hivecommons/hive/pkg/askai"
 	"github.com/hivecommons/hive/pkg/config"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
+	"github.com/hivecommons/hive/pkg/hubtunnel"
 )
 
 const (
@@ -127,6 +128,40 @@ func askTrue() *bool { v := true; return &v }
 
 var askDirect = config.AskConfig{Enabled: askTrue(), Mode: config.AskModeDirect,
 	Kapa: config.AskKapaConfig{ProjectID: askTestProject, IntegrationID: askTestIntegration, APIKeyFile: "key"}}
+
+func TestTunnelAskKeepsSpokeAccessAndConsent(t *testing.T) {
+	upstream := newAskFakeRemote(t, askKapaReply)
+	s, _ := askTestServer(t, askDirect, config.HubConfig{}, upstream.srv.URL)
+	s.deps.Config.Dashboard.AuthorizedUsers = []string{"alice", "reader:read"}
+	handler := s.TunnelAskHandler()
+	call := func(method, path, body, actor string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set(hubtunnel.AskActorHeader, actor)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	const question = `{"question":"Where is pause?"}`
+	if w := call(http.MethodPost, "/api/ask", question, "bob"); w.Code != http.StatusForbidden {
+		t.Fatalf("actor not on spoke's allowlist: %d %s", w.Code, w.Body)
+	}
+	if w := call(http.MethodPost, "/api/ask", question, "reader"); w.Code != http.StatusForbidden {
+		t.Fatalf("spoke-local read role: %d %s", w.Code, w.Body)
+	}
+	if w := call(http.MethodPost, "/api/ask", question, "alice"); askResult(t, w).Outcome != askai.OutcomeNotConsented {
+		t.Fatalf("Ask without consent: %d %s", w.Code, w.Body)
+	}
+	if bodies, _, _ := upstream.seen(); len(bodies) != 0 {
+		t.Fatalf("upstream got %d questions before consent", len(bodies))
+	}
+	body, _ := json.Marshal(map[string]string{"text_version": askai.ConsentTextVersion})
+	if w := call(http.MethodPut, "/api/ask/consent", string(body), "alice"); w.Code != http.StatusNoContent {
+		t.Fatalf("grant consent: %d %s", w.Code, w.Body)
+	}
+	if w := call(http.MethodPost, "/api/ask", question, "alice"); askResult(t, w).Outcome != askai.OutcomeOK {
+		t.Fatalf("Ask with consent: %d %s", w.Code, w.Body)
+	}
+}
 
 // TestHiveAskOffIsInert: no ask block, or a half-configured one, answers 404
 // on every route, writes no consent and sends nothing.

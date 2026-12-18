@@ -6,9 +6,8 @@ import (
 	"strings"
 )
 
-// tunnelContributePrefix is the one spoke path tree anyone may reach through
-// the hub: contributor relays, which the spoke authenticates itself (task
-// tokens, audit). Every other path is the owner's dashboard.
+// tunnelContributePrefix is the only public path tree. The generic proxy
+// otherwise serves the owner's dashboard; Ask has its own exact routes.
 const tunnelContributePrefix = "api/contribute"
 
 // registerTunnelRoutes wires the spoke tunnel: the hive dials GET /api/tunnel

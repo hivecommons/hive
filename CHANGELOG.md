@@ -11,6 +11,34 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.301.0)
+
+### Added
+
+- **Governor: live budget pace and pace offload recommendation (show-only).** Each governor tick now feeds the pace offload policy real numbers: the budget window's actual against expected spend, the hive agent roles ranked by spend (never the supervisor), and the connected contributor relays that could take one (online, model accepted, approved tier, not already on that role). The recommended step is logged whenever it changes and is readable at `GET /api/governor/budget-pace` and through the admin MCP's new `budget_pace_read`, so Buzzsaw and owners see the same pace line. Nothing is assigned yet: in every mode, `on` included, `acting` is `false` and the status says so ([#24945](https://github.com/hivecommons/hive/issues/24945)).
+
+### Fixed
+
+- **Contributor relay credits a Claude run with its own session, not the newest one on the machine.** For the `claude` and `litellm` backends the relay read the run's model, token usage, effort, LiteLLM upstream and audit transcript from the newest Claude Code transcript of any project, so a contributor's own interactive session or a second relay could have its model and tokens credited to the hive task, and the reported model appeared to change mid-run. The relay now reads only the project directory for the directory it launched `claude` in, and only files written since it started; with no such file it reports no model or usage rather than another session's (#25107).
+
+## 2026-12-18 (v6.300.2)
+
+### Fixed
+
+- ACMM gap filing no longer drops `ai-fix-requested` when the `acmm` label cannot be created: only the label that failed is left off, and the dashboard response, the one-click result and the admin MCP batch item name it in `labels_missing` instead of reporting a plain create, so a gap issue that may never reach the work queue is never reported as filed cleanly ([#25113](https://github.com/hivecommons/hive/issues/25113)).
+
+## 2026-12-18 (v6.300.1)
+
+### Fixed
+
+- Local Clanker role-trust refusals (an anonymous probe, no contributor profile, no grant) now log at Info instead of Warn, so they no longer file `unclassified_error_repeated` self-reports; they are still audited, and a missing hive configuration still logs at Warn.
+
+## 2026-12-18 (v6.300.0)
+
+### Added
+
+- The governor can compute the inference budget's pace (actual against expected spend, projected exhaustion) and decide, one step at a time, which hive agent role to hand to an eligible contributor and when to hand it back. `governor.budget.pace_offload` (`off | recommend | on`, default `recommend`) and `governor.budget.pace_offload_policy` are accepted ahead of the dashboard and assignment wiring ([#24945](https://github.com/hivecommons/hive/issues/24945)).
+
 ## 2026-12-18 (v6.299.0)
 
 ### Added

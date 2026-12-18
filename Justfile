@@ -1620,6 +1620,20 @@ contribute-hive backend="" mode="docker": check-version
         exit 1
       fi
 
+      # Install the doctor filing helper for native relays before launching the
+      # agent so both interactive and headless agents inherit its PATH.
+      if ! command -v hive-doctor-file >/dev/null 2>&1; then
+        DOCTOR_BIN_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}/hive/bin"
+        if command -v go >/dev/null 2>&1 && mkdir -p "$DOCTOR_BIN_DIR" && \
+            (cd "$(dirname "$SCRIPT_DIR")/src" && go build -o "$DOCTOR_BIN_DIR/hive-doctor-file" ./cmd/hive-doctor-file); then
+          export PATH="$DOCTOR_BIN_DIR:$PATH"
+        elif [[ -x "$DOCTOR_BIN_DIR/hive-doctor-file" ]]; then
+          export PATH="$DOCTOR_BIN_DIR:$PATH"
+        else
+          echo "NOTE: hive-doctor-file is unavailable; doctor reports must stay in run output. Install it with Go or use the contributor image." >&2
+        fi
+      fi
+
       # The hub's assignment prompt tells the agent to clone into
       # "$HIVE_WORKSPACE_DIR/<owner>/<repo>" (buildTaskPrompt in
       # src/pkg/dashboard/contribute_ws.go). Only the CONTAINER entrypoint
@@ -1887,6 +1901,11 @@ contribute-hive backend="" mode="docker": check-version
       # exports it and starts that container's own tmux server in the same
       # process.
       BUILD_CACHE_ENV="HIVE_WORKSPACE_DIR=$(printf %q "$HIVE_WORKSPACE_DIR")"
+      # PATH travels on the launch line for the same reason, so the agent finds
+      # hive-doctor-file when the recipe put its cache dir on PATH above. Not
+      # `tmux new-session -e`: that needs tmux 3.2, and under `set -e` an older
+      # tmux (Debian 11, RHEL 8) would abort every native launch.
+      BUILD_CACHE_ENV="$BUILD_CACHE_ENV PATH=$(printf %q "$PATH")"
       BUILD_CACHE_ENV="$BUILD_CACHE_ENV GOCACHE=$(printf %q "$HIVE_AGENT_CACHE_DIR/go-build")"
       BUILD_CACHE_ENV="$BUILD_CACHE_ENV GOMODCACHE=$(printf %q "$HIVE_AGENT_CACHE_DIR/go-mod")"
       BUILD_CACHE_ENV="$BUILD_CACHE_ENV GOTMPDIR=$(printf %q "$HIVE_AGENT_CACHE_DIR/tmp")"

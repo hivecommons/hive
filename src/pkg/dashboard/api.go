@@ -781,6 +781,10 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// handler authenticates and fails closed. Registered last so the
 	// api-reference citations stay put.
 	s.mux.HandleFunc("POST /api/contribute/review-verdict", s.handleContributeReviewVerdict)
+	// Budget pace and the pace offload recommendation (#24945,
+	// api_governor_budget_pace.go). Registered last so the api-reference
+	// citations stay put.
+	s.registerGovernorBudgetPaceRoutes()
 }
 
 var (

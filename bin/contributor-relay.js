@@ -1737,6 +1737,18 @@ function warnQuotaGuardUnprovisionedOnce() {
       'see src/docs/contributor-relay.md. Work may consume paid credits.');
     return;
   }
+  if (BACKEND === 'copilot') {
+    console.warn('Contributor quota guard: the copilot backend has no built-in quota reader (no premium-request reading), ' +
+      (QUOTA_UNPROVISIONED_ADMIT
+        ? 'and HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit is set, so tasks run without quota protection and may consume paid premium requests. '
+        : 'so work is held (quota_unmeasurable) until you choose one of: ' +
+          '(1) a capped budget: hivectl hives relay edit <name> --budget-kind pay_per_use --monthly-cap <usd> ' +
+          '(or HIVE_CONTRIBUTOR_BUDGET_KIND=pay_per_use and HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD=<usd>); ' +
+          '(2) HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON with your own reading; ' +
+          '(3) HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit to run with no protection. ') +
+      'See src/docs/contributor-relay.md.');
+    return;
+  }
   console.warn(QUOTA_UNPROVISIONED_ADMIT
     ? 'Contributor quota guard: no usage reading source is set, so quota is not being checked and tasks are not held back (HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit). ' +
       'To turn the guard on, set HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON (see src/docs/contributor-relay.md).'
@@ -7159,15 +7171,71 @@ function looksLikeModelName(m) {
   return typeof m === 'string' && m !== '' && !m.startsWith('<');
 }
 
-// detectClaudeModel: newest ~/.claude/projects/*/*.jsonl, latest assistant
-// turn's message.model (same source claude_scanner.go aggregates for cost).
-function claudeTranscriptFiles() {
-  const files = [];
-  for (const d of fs.readdirSync(CLAUDE_PROJECTS_DIR, { withFileTypes: true })) {
+// Claude Code keeps one project directory per launch directory, named after
+// that path with every character other than [A-Za-z0-9] replaced by '-'.
+// Names longer than this are cut and given a hash suffix by newer versions,
+// so a long name is matched on its cut prefix.
+const CLAUDE_PROJECT_NAME_MAX = 200;
+
+function claudeProjectDirName(dir) {
+  return String(dir || '').replace(/[^A-Za-z0-9]/g, '-');
+}
+
+// claudeSessionCwd is the directory the relay launches claude in: the task
+// workspace for a headless one-shot run, the agent cwd for the tmux pane
+// (recreateTmuxSession).
+function claudeSessionCwd() {
+  return CONTRIBUTOR_MODE === MODE_HEADLESS ? activeWorkspaceDir : (AGENT_CWD || process.cwd());
+}
+
+// claudeTaskProjectDirs lists the project directories Claude Code would use
+// for claudeSessionCwd. The realpath is tried too: claude names the directory
+// after its own process.cwd(), which resolves symlinks (/var -> /private/var).
+function claudeTaskProjectDirs() {
+  const cwd = claudeSessionCwd();
+  if (!cwd) return [];
+  const names = new Set([claudeProjectDirName(cwd)]);
+  try { names.add(claudeProjectDirName(fs.realpathSync(cwd))); } catch (_) {}
+  let entries;
+  try { entries = fs.readdirSync(CLAUDE_PROJECTS_DIR, { withFileTypes: true }); } catch (_) { return []; }
+  const dirs = [];
+  for (const d of entries) {
     if (!d.isDirectory()) continue;
-    const dir = path.join(CLAUDE_PROJECTS_DIR, d.name);
-    for (const f of fs.readdirSync(dir)) {
-      if (f.endsWith('.jsonl')) files.push(path.join(dir, f));
+    for (const n of names) {
+      const match = n.length > CLAUDE_PROJECT_NAME_MAX
+        ? d.name.startsWith(n.slice(0, CLAUDE_PROJECT_NAME_MAX))
+        : d.name === n;
+      if (match) { dirs.push(path.join(CLAUDE_PROJECTS_DIR, d.name)); break; }
+    }
+  }
+  return dirs;
+}
+
+// claudeTranscriptFiles: the main session files of the claude this relay
+// launched, and only those (#25107). Every Claude Code session on the
+// machine writes under ~/.claude/projects, so the newest file there can be
+// the contributor's own interactive session or a second relay's, whose
+// model, tokens, effort and transcript would then be credited to this task.
+// Only the project directory for the relay's launch directory is read, and
+// only files written since this relay started (bounded like
+// newestCodexRollout, #21736, and newestOmpSession, #22887). No match means
+// no model and no usage, never another session's. Subagent transcripts live
+// under <session>/subagents/ and are not read here (#25038).
+// detectClaudeModel then takes the latest assistant turn's message.model
+// (same source claude_scanner.go aggregates for cost).
+function claudeTranscriptFiles() {
+  const startedMs = Date.parse(relayStartedAt);
+  const files = [];
+  for (const dir of claudeTaskProjectDirs()) {
+    let names;
+    try { names = fs.readdirSync(dir); } catch (_) { continue; }
+    for (const f of names) {
+      if (!f.endsWith('.jsonl')) continue;
+      const file = path.join(dir, f);
+      try {
+        const st = fs.statSync(file);
+        if (st.isFile() && st.mtimeMs >= startedMs) files.push(file);
+      } catch (_) {}
     }
   }
   return files;
@@ -8301,8 +8369,8 @@ function sumUsageSince(file, sinceMs, classify, usageOf) {
   }
 }
 
-// claudeUsageSince sums the executor's token usage over the newest claude
-// session's turns written since the task began (#22331). The usage block is
+// claudeUsageSince sums the executor's token usage over the relay's own
+// claude session's turns written since the task began (#22331, #25107). The usage block is
 // claude's own message.usage shape, the same one claude_scanner.go reads for
 // cost attribution.
 function claudeUsageSince(sinceMs) {
@@ -18360,6 +18428,10 @@ if (CHECK_ADMISSION) {
     explicitReasoningEffort,
     refreshObservedEffort,
     observedClaudeEffort,
+    detectClaudeModel,
+    claudeUsageSince,
+    auditTranscriptFile,
+    claudeProjectDirName,
     observedCopilotEffort,
     observedCodexEffort,
     observedOmpEffort,

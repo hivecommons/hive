@@ -90,7 +90,8 @@ RUN --mount=type=cache,id=hive-go-build,target=/tmp/gobuild \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /crux ./cmd/crux && \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-whisper ./cmd/hive-whisper && \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-pdftext ./cmd/hive-pdftext && \
-    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-bob-guard ./cmd/hive-bob-guard
+    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-bob-guard ./cmd/hive-bob-guard && \
+    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-doctor-file ./cmd/hive-doctor-file
 
 
 # --- Go security scanners for the sec-check lane (#18192) ---
@@ -867,6 +868,10 @@ ENV PATH="/usr/local/go/bin:${PATH}"
 COPY --from=builder /hive /usr/local/bin/hive
 COPY --from=builder /bd /usr/local/bin/bd
 COPY --from=builder /hive-backup /usr/local/bin/hive-backup
+# The hive doctor's only issue-write path (hivecommons/hive#24939): enforces
+# the duplicate search and the per-run and per-hive per-day caps that the
+# contributor-run doctor relies on.
+COPY --from=builder /hive-doctor-file /usr/local/bin/hive-doctor-file
 # crux (#13536, src/docs/crux-cli.md): the agent runtime's own CLI. Ships in
 # the image so an operator can `crux ps` / `crux logs` against a definition
 # set inside the container without the dashboard.
@@ -922,7 +927,7 @@ COPY --from=builder /hive-admin-mcp /usr/local/share/hive/hive-admin-mcp
 # attestation/OCI-index flags; the workflow-side `provenance:false / sbom:false`
 # change (which stops the OCI-index form that enables the metacopy layout in the
 # first place) and this rewrite are independent, belt-and-suspenders defenses.
-RUN for b in /usr/local/bin/hive /usr/local/bin/bd /usr/local/bin/hive-backup \
+RUN for b in /usr/local/bin/hive /usr/local/bin/bd /usr/local/bin/hive-backup /usr/local/bin/hive-doctor-file \
              /usr/local/bin/crux /usr/local/share/hive/hivectl /usr/local/share/hive/hive-admin-mcp \
              /usr/local/bin/govulncheck /usr/local/bin/gosec /usr/local/bin/hive-whisper \
              $(find /opt/hive-whisper -type f); do \

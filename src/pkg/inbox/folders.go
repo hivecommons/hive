@@ -1,6 +1,7 @@
 package inbox
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,15 +18,13 @@ import (
 // one folder, and unfiled items are the Inbox itself. Folder state is a
 // sidecar store in the shape of delete.go's per-item state: it is keyed by
 // (Source, ID) for memberships and never mutates upstream facts or
-// connectors. It is scoped per identity (the dashboard user), because one
-// browser or hive serves several logins: one account's folders and filings
-// are invisible to another.
+// connectors. Folders and filings are shared; mailbox state is per identity.
 //
 // Deleting a folder returns its items to the Inbox; it never deletes items.
 
 // Folder bounds and storage.
 const (
-	// MaxFoldersPerUser bounds how many folders one identity may create.
+	// MaxFoldersPerUser bounds how many folders one identity may see before creating another.
 	MaxFoldersPerUser = 100
 	// MaxFolderNameRunes bounds a folder's display name.
 	MaxFolderNameRunes = 80
@@ -48,7 +47,9 @@ var (
 	ErrTooManyFolders = fmt.Errorf("at most %d folders", MaxFoldersPerUser)
 )
 
-// Folder is one user-created folder: a stable id plus a display name.
+// Folder is one mailbox folder: a stable id plus a display name. Folders are
+// hive-scoped, not per identity: the owner and every read-write identity see
+// the same rail, subject to the visibility rules in privacy.go.
 type Folder struct {
 	ID string `json:"id"`
 	// Name is the display name; renames keep the id.
@@ -56,6 +57,13 @@ type Folder struct {
 	// CreatedAt orders the folder list (oldest first), and is real: the
 	// store's now, never a made-up stamp.
 	CreatedAt time.Time `json:"created_at"`
+	// Kind is root (the Inbox), archive, trash or custom (privacy.go). A
+	// folder loaded from an older sidecar (no kind) is custom.
+	Kind string `json:"kind,omitempty"`
+	// Private marks a folder whose access list replaces its kind default.
+	Private bool `json:"private,omitempty"`
+	// Access is the explicit identity list for a private folder.
+	Access []string `json:"access,omitempty"`
 }
 
 // folderUserState is one identity's folders, item memberships and per-item
@@ -78,15 +86,30 @@ type folderUserState struct {
 type FolderStore struct {
 	Path string
 	Now  func() time.Time
+	// Privacy holds per-folder and per-item access. Nil means folders have no
+	// privacy controls (an older boot path); visibility then follows the
+	// kind defaults and items are visible to every admitted reader.
+	Privacy *PrivacyStore
 
 	mu     sync.Mutex
 	users  map[string]*folderUserState
 	loaded bool
 }
 
-// NewFolderStore returns a store backed by path (created on first save).
+// sharedFolderOwner is the reserved identities key holding hive-scoped folder
+// definitions and memberships. It can never equal a real login (it carries a
+// NUL byte), so it never collides with per-identity mailbox state.
+const sharedFolderOwner = "\x00hive-shared"
+
+// NewFolderStore returns a store backed by path (created on first save). Its
+// privacy sidecar sits beside it as <path>.privacy.json; a path of "" keeps
+// privacy in memory.
 func NewFolderStore(path string) *FolderStore {
-	return &FolderStore{Path: path}
+	privacyPath := ""
+	if path != "" {
+		privacyPath = path + ".privacy.json"
+	}
+	return &FolderStore{Path: path, Privacy: NewPrivacyStore(privacyPath)}
 }
 
 func (s *FolderStore) now() time.Time {
@@ -113,6 +136,55 @@ func (s *FolderStore) load() {
 	if s.users == nil {
 		s.users = map[string]*folderUserState{}
 	}
+	if s.state(sharedFolderOwner) == nil {
+		s.migrateFolders()
+	}
+}
+
+func (s *FolderStore) migrateFolders() {
+	var users []string
+	for user, st := range s.users {
+		if user != sharedFolderOwner && st != nil && len(st.Folders) > 0 {
+			users = append(users, user)
+		}
+	}
+	sort.Strings(users)
+	if len(users) == 0 {
+		return
+	}
+	shared := s.shared()
+	shared.Items = map[string]string{}
+	for _, user := range users {
+		st := s.users[user]
+		ids := make(map[string]string, len(st.Folders))
+		for _, f := range st.Folders {
+			oldID := f.ID
+			for suffix := 2; ; suffix++ {
+				if _, exists := findFolder(shared, f.ID); !exists {
+					break
+				}
+				f.ID = fmt.Sprintf("%s-%d", oldID, suffix)
+			}
+			ids[oldID] = f.ID
+			// Migrated folders are shared, not private to their creator.
+			// Before folders were shared every read-writer saw every item,
+			// filed or not, and a private folder hides the items filed in
+			// it (ItemVisible): private-to-creator would hide another
+			// person's filings from the owner, and on a hive with no
+			// allowlist from everyone, creator included (ListedPrivate
+			// denies an empty live access map). An owner can make a folder
+			// private afterwards.
+			f.Private, f.Access = false, nil
+			shared.Folders = append(shared.Folders, f)
+		}
+		for key, id := range st.Items {
+			// A shared item can be filed only once. Prefer the first
+			// identity in sorted order when legacy filings disagree.
+			if migratedID := ids[id]; migratedID != "" && shared.Items[key] == "" {
+				shared.Items[key] = migratedID
+			}
+		}
+	}
 }
 
 func (s *FolderStore) save() error {
@@ -133,12 +205,56 @@ func (s *FolderStore) save() error {
 	return os.Rename(tmp, s.Path)
 }
 
-// user returns (creating when needed) one identity's state.
+// user returns (creating when needed) one identity's mailbox state.
 func (s *FolderStore) user(user string) *folderUserState {
 	if s.users[user] == nil {
 		s.users[user] = &folderUserState{}
 	}
 	return s.users[user]
+}
+
+// shared returns the hive-scoped state holding folder definitions and item
+// memberships. Folders are shared by the hive; only mailbox state (read,
+// flagged, archive/trash) stays per identity.
+func (s *FolderStore) shared() *folderUserState {
+	return s.user(sharedFolderOwner)
+}
+
+// attachPrivacy layers a folder's stored privacy onto it.
+func (s *FolderStore) attachPrivacy(f Folder) Folder {
+	p := s.Privacy.folderPrivacy(folderPrivacyID(f.ID), Privacy{Private: f.Private, Access: f.Access})
+	f.Private, f.Access = p.Private, p.Access
+	return f
+}
+
+// folderPrivacyID maps a folder to the id its privacy is stored under. The
+// Inbox root is the empty folder id in item state and "inbox" for privacy.
+func folderPrivacyID(id string) string {
+	if id == "" {
+		return FolderIDRoot
+	}
+	return id
+}
+
+// systemFolder returns the synthetic Folder for a system id.
+func systemFolder(id string) (Folder, bool) {
+	switch id {
+	case FolderIDRoot, "":
+		return Folder{ID: id, Name: "Inbox", Kind: FolderKindRoot}, true
+	case FolderIDArchive:
+		return Folder{ID: FolderIDArchive, Name: "Archive", Kind: FolderKindArchive}, true
+	case FolderIDTrash:
+		return Folder{ID: FolderIDTrash, Name: "Trash", Kind: FolderKindTrash}, true
+	}
+	return Folder{}, false
+}
+
+// normalizeFolderKind fills an older sidecar's empty kind as custom.
+func normalizeFolderKind(kind string) string {
+	if kind == "" {
+		return FolderKindCustom
+	}
+	return kind
 }
 
 // state returns the identity's state without creating one.
@@ -170,7 +286,7 @@ func cleanFolderName(name string) (string, error) {
 
 // newFolderID mints a stable id for a new folder.
 func (s *FolderStore) newFolderID() string {
-	return fmt.Sprintf("%s%d", folderIDPrefix, s.now().UnixNano())
+	return folderIDPrefix + rand.Text()
 }
 
 // Folders returns the identity's folders in creation order, never nil: an
@@ -182,8 +298,11 @@ func (s *FolderStore) Folders(user string) []Folder {
 	defer s.mu.Unlock()
 	s.load()
 	out := []Folder{}
-	if st := s.state(user); st != nil {
-		out = append(out, st.Folders...)
+	if st := s.state(sharedFolderOwner); st != nil {
+		for _, f := range st.Folders {
+			f.Kind = normalizeFolderKind(f.Kind)
+			out = append(out, s.attachPrivacy(f))
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
@@ -194,12 +313,111 @@ func (s *FolderStore) Folders(user string) []Folder {
 	return out
 }
 
-// Folder returns one folder of the identity.
+// VisibleFolders returns the user-created folders the viewer may see. The
+// viewer's role and each folder's privacy decide it: a private folder is
+// listed only to the identities on its access list, so an unlisted viewer
+// never receives its name, and a listed viewer sees it even while empty.
+func (s *FolderStore) VisibleFolders(v Viewer) []Folder {
+	out := []Folder{}
+	for _, f := range s.Folders("") {
+		if v.CanSeeFolder(f.Kind, Privacy{Private: f.Private, Access: f.Access}) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// VisibleSystemFolders returns the visible Inbox root, Archive and Trash in
+// that order, under their stable privacy ids (inbox, archive, trash). They
+// are separate from the custom-folder list so the existing rail contract
+// (folders = user-created folders) is unchanged.
+func (s *FolderStore) VisibleSystemFolders(v Viewer) []Folder {
+	out := []Folder{}
+	for _, id := range []string{FolderIDRoot, FolderIDArchive, FolderIDTrash} {
+		f, _ := systemFolder(id)
+		f = s.attachPrivacy(f)
+		if v.CanSeeFolder(f.Kind, Privacy{Private: f.Private, Access: f.Access}) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// ItemVisible reports whether the viewer may see one item, combining the
+// item's own privacy with the visibility of the folder it sits in (or the
+// mailbox it is archived/trashed into). A hidden folder hides its items; an
+// item's own flag never widens a folder.
+func (s *FolderStore) ItemVisible(v Viewer, it Item) bool {
+	if !v.HasReadWrite() {
+		return false
+	}
+	// Mailbox state (Archive/Trash) follows its system folder's visibility.
+	switch it.Mailbox {
+	case MailboxArchive:
+		if s.Privacy == nil {
+			if !v.CanSeeFolder(FolderKindArchive, Privacy{}) {
+				return false
+			}
+		} else if p := s.Privacy.FolderPrivacy(FolderIDArchive); !v.CanSeeFolder(FolderKindArchive, p) {
+			return false
+		}
+	case MailboxTrash:
+		if s.Privacy == nil {
+			if !v.CanSeeFolder(FolderKindTrash, Privacy{}) {
+				return false
+			}
+		} else if p := s.Privacy.FolderPrivacy(FolderIDTrash); !v.CanSeeFolder(FolderKindTrash, p) {
+			return false
+		}
+	}
+	// The containing folder.
+	if it.FolderID == "" {
+		var p Privacy
+		if s.Privacy != nil {
+			p = s.Privacy.FolderPrivacy(FolderIDRoot)
+		}
+		if !v.CanSeeFolder(FolderKindRoot, p) {
+			return false
+		}
+	} else if f, ok := s.Folder("", it.FolderID); ok {
+		if !v.CanSeeFolder(f.Kind, Privacy{Private: f.Private, Access: f.Access}) {
+			return false
+		}
+	} else {
+		// A membership pointing at a folder the store cannot resolve fails
+		// closed rather than leaking the item through the Inbox.
+		return false
+	}
+	// The item's own flag is the final gate.
+	var ip Privacy
+	if s.Privacy != nil {
+		ip = s.Privacy.ItemPrivacy(it.Key())
+	}
+	return v.CanSeeItem(ip)
+}
+
+// VisibleItems filters items to those the viewer may see. applyFolderState
+// must already have run so FolderID and Mailbox are populated.
+func (s *FolderStore) VisibleItems(v Viewer, items []Item) []Item {
+	out := make([]Item, 0, len(items))
+	for _, it := range items {
+		if s.ItemVisible(v, it) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// Folder returns one folder by id, including the system folders. It does not
+// apply visibility; callers that serve a person use VisibleFolders.
 func (s *FolderStore) Folder(user, id string) (Folder, bool) {
+	if f, ok := systemFolder(id); ok {
+		return s.attachPrivacy(f), true
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.load()
-	st := s.state(user)
+	st := s.state(sharedFolderOwner)
 	if st == nil {
 		return Folder{}, false
 	}
@@ -207,58 +425,71 @@ func (s *FolderStore) Folder(user, id string) (Folder, bool) {
 	if !ok {
 		return Folder{}, false
 	}
-	return *f, true
+	f.Kind = normalizeFolderKind(f.Kind)
+	return s.attachPrivacy(*f), true
 }
 
-// nameTaken reports whether the identity already has a folder named name,
-// ignoring the folder with id skip (a rename to its own name is not a clash).
-func nameTaken(st *folderUserState, name, skip string) bool {
-	for i := range st.Folders {
-		if st.Folders[i].ID != skip && st.Folders[i].Name == name {
-			return true
+// checkFolderName uses only visible folders so neither the name nor cap can
+// reveal a hidden folder.
+func (s *FolderStore) checkFolderName(st *folderUserState, v Viewer, name, skip string) error {
+	count := 0
+	for _, f := range st.Folders {
+		f = s.attachPrivacy(f)
+		if !v.CanSeeFolder(normalizeFolderKind(f.Kind), Privacy{Private: f.Private, Access: f.Access}) {
+			continue
+		}
+		count++
+		if f.ID != skip && f.Name == name {
+			return ErrFolderDuplicateName
 		}
 	}
-	return false
+	if skip == "" && count >= MaxFoldersPerUser {
+		return ErrTooManyFolders
+	}
+	return nil
 }
 
 // CreateFolder adds a folder for the identity.
-func (s *FolderStore) CreateFolder(user, name string) (Folder, error) {
+func (s *FolderStore) CreateFolder(v Viewer, name string) (Folder, error) {
 	name, err := cleanFolderName(name)
 	if err != nil {
 		return Folder{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.Privacy.Check(); err != nil {
+		return Folder{}, err
+	}
 	s.load()
-	st := s.user(user)
-	if len(st.Folders) >= MaxFoldersPerUser {
-		return Folder{}, ErrTooManyFolders
+	st := s.shared()
+	if err := s.checkFolderName(st, v, name, ""); err != nil {
+		return Folder{}, err
 	}
-	if nameTaken(st, name, "") {
-		return Folder{}, ErrFolderDuplicateName
-	}
-	f := Folder{ID: s.newFolderID(), Name: name, CreatedAt: s.now()}
+	f := Folder{ID: s.newFolderID(), Name: name, CreatedAt: s.now(), Kind: FolderKindCustom}
 	st.Folders = append(st.Folders, f)
-	return f, s.save()
+	return s.attachPrivacy(f), s.save()
 }
 
 // RenameFolder changes a folder's display name, keeping its id (and so every
 // membership) stable.
-func (s *FolderStore) RenameFolder(user, id, name string) error {
+func (s *FolderStore) RenameFolder(v Viewer, id, name string) error {
 	name, err := cleanFolderName(name)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.Privacy.Check(); err != nil {
+		return err
+	}
 	s.load()
-	st := s.user(user)
+	st := s.shared()
 	f, ok := findFolder(st, id)
 	if !ok {
 		return ErrFolderNotFound
 	}
-	if nameTaken(st, name, id) {
-		return ErrFolderDuplicateName
+	if err := s.checkFolderName(st, v, name, id); err != nil {
+		return err
 	}
 	f.Name = name
 	return s.save()
@@ -270,8 +501,11 @@ func (s *FolderStore) RenameFolder(user, id, name string) error {
 func (s *FolderStore) DeleteFolder(user, id string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.Privacy.Check(); err != nil {
+		return 0, err
+	}
 	s.load()
-	st := s.user(user)
+	st := s.shared()
 	idx := -1
 	for i := range st.Folders {
 		if st.Folders[i].ID == id {
@@ -290,7 +524,11 @@ func (s *FolderStore) DeleteFolder(user, id string) (int, error) {
 			returned++
 		}
 	}
-	return returned, s.save()
+	err := s.save()
+	if err == nil && s.Privacy != nil {
+		_ = s.Privacy.setFolderPrivacy(id, nil)
+	}
+	return returned, err
 }
 
 // MoveItem files key in folderID; an empty folderID returns it to the Inbox.
@@ -298,8 +536,11 @@ func (s *FolderStore) DeleteFolder(user, id string) (int, error) {
 func (s *FolderStore) MoveItem(user, key, folderID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.Privacy.Check(); err != nil {
+		return err
+	}
 	s.load()
-	st := s.user(user)
+	st := s.shared()
 	if folderID != "" {
 		if _, ok := findFolder(st, folderID); !ok {
 			return ErrFolderNotFound
@@ -318,25 +559,26 @@ func (s *FolderStore) MoveItem(user, key, folderID string) error {
 	return s.save()
 }
 
-// FolderOf returns the folder id holding key for the identity ("" = Inbox).
+// FolderOf returns the folder id holding key ("" = Inbox). Memberships are
+// hive-scoped, so every admitted viewer sees the same filing.
 func (s *FolderStore) FolderOf(user, key string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.load()
-	if st := s.state(user); st != nil {
+	if st := s.state(sharedFolderOwner); st != nil {
 		return st.Items[key]
 	}
 	return ""
 }
 
-// ApplyTo layers the identity's memberships onto a listed item set, setting
-// FolderID (empty for the Inbox). Items the store has never seen stay in the
-// Inbox.
+// ApplyTo layers the hive's folder memberships onto a listed item set,
+// setting FolderID (empty for the Inbox). Items the store has never seen stay
+// in the Inbox.
 func (s *FolderStore) ApplyTo(items []Item, user string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.load()
-	st := s.state(user)
+	st := s.state(sharedFolderOwner)
 	if st == nil {
 		return
 	}

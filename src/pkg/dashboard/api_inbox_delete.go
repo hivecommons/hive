@@ -85,10 +85,20 @@ func (s *Server) handleInboxDelete(w http.ResponseWriter, r *http.Request) {
 		Actor: actor, AsOwner: isOwnerRole(r.Header.Get("X-Hive-Role")),
 		RemoveKnowledge: req.RemoveKnowledge, Recording: s.inboxRecordingOptions(r),
 	}
+	// An item the caller cannot see is not deletable and is reported exactly
+	// like an unknown item, so delete never confirms a hidden item's existence.
+	visible := s.inboxVisibleKeys(r, svc)
 	resp := InboxDeleteResponse{Items: []inbox.ItemDeleted{}}
 	var firstErr error
 	for _, it := range req.Items {
 		if it.Source == "" || it.ItemID == "" {
+			continue
+		}
+		if !visible[inbox.Key(it.Source, it.ItemID)] {
+			if firstErr == nil {
+				firstErr = inbox.ErrItemNotFound
+			}
+			resp.Failed = append(resp.Failed, InboxDeleteFailure{Source: it.Source, ItemID: it.ItemID, Error: inbox.ErrItemNotFound.Error()})
 			continue
 		}
 		res, err := svc.DeleteItem(r.Context(), it.Source, it.ItemID, opts)

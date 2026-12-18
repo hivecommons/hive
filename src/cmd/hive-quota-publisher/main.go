@@ -178,6 +178,10 @@ func resolvePlan(getenv func(string) string, defaultPoolDir func() string) plan 
 		p.reason = "pi provider " + provider + " has no Pi-compatible quota reader; set " + envReadingFile + " or " + envReadingJSON + " to supply provider readings (see src/docs/contributor-relay.md)"
 		return p
 	}
+	if backend == "copilot" {
+		p.reason = "backend copilot has no built-in quota reader; the relay holds work as quota_unmeasurable until a budget kind, a reading file or HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit is set (see src/docs/contributor-relay.md)"
+		return p
+	}
 	if _, ok := rotation.ContributorGuardBackendProvider(backend); !ok {
 		p.reason = "backend " + backend + " is not a supported subscription backend for the quota guard"
 		return p

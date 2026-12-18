@@ -7,6 +7,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/hivecommons/hive/crux/agentsmd"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -17,12 +18,19 @@ var roleClaimMinTier = map[string]string{
 	"ci-maintainer": "trusted",
 	"sec-check":     "trusted",
 	"architect":     "trusted",
+	// The doctor reads a hive's internals and files issues against it, so it
+	// starts no lower than the other privileged publish-capable roles.
+	scheduler.RoleHiveDoctor: "trusted",
 }
 
 var roleClaimNeedsGrant = map[string]bool{
 	"ci-maintainer": true,
 	"sec-check":     true,
 	"architect":     true,
+	// Default deny: an operator grants hive-doctor per contributor, and the
+	// grant names the role. The hive must also allow-list it in
+	// hub.contribute_delegatable_roles (it is not in the default list).
+	scheduler.RoleHiveDoctor: true,
 }
 
 var trustTierRank = map[string]int{
@@ -98,6 +106,14 @@ func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, ro
 	}
 	if c == nil || c.profile == nil {
 		return false, "missing contributor profile"
+	}
+	// hive-doctor is a contributor-run role with no resident agent: its
+	// authority comes from the owner's per-contributor grant, not from an
+	// entry in agents. It is checked before the no-config fallback so an
+	// unconfigured hive refuses it instead of treating it as a display label
+	// (hivecommons/hive#24939).
+	if role == scheduler.RoleHiveDoctor {
+		return h.hiveDoctorClaimAllowed(c, role, clankerAgent)
 	}
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
 		// Unit-test and legacy no-config hubs have no work-selector config to
@@ -215,6 +231,47 @@ func (h *ContributeWSHub) RevalidateClankerAgents() {
 		c.clankerAgent = false
 		c.mu.Unlock()
 	}
+}
+
+// hiveDoctorClaimAllowed is the ClankeR grant gate for the hive-doctor role.
+// It is deliberately the same shape as the rest of roleClaimAllowed minus the
+// agents-map lookup: a hive does not need a resident agent named hive-doctor
+// for a contributor to run one, but the owner must allow-list the role AND
+// grant it to that contributor. Anything missing refuses.
+//
+// clankerAgent selects which owner authorization applies, the same split
+// roleClaimAllowedForRunner makes for every other role: a relay that asks to
+// RUN the doctor in a Clanker must clear hub.clanker_agent_roles and hold a
+// hub.clanker_agent_grants entry for it; an ordinary relay claim needs the
+// role in hub.contribute_delegatable_roles plus a per-contributor grant. The
+// trust-tier floor applies to both.
+func (h *ContributeWSHub) hiveDoctorClaimAllowed(c *ContributorConnection, role string, clankerAgent bool) (bool, string) {
+	if c == nil || c.profile == nil {
+		return false, "missing contributor profile"
+	}
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return false, fmt.Sprintf("agent role %q requires the hive to allow-list it and grant it to this contributor", role)
+	}
+	cfg := h.server.deps.Config
+	if clankerAgent {
+		if ok, reason := cfg.Hub.ClankerAgentAllowed(c.profile.GitHubUsername, role); !ok {
+			return false, reason
+		}
+	} else if !cfg.Hub.IsContributeRoleDelegatable(role) {
+		return false, fmt.Sprintf("agent role %q is not enabled for contributor delegation", role)
+	}
+	tier := normalizeAgentRole(c.profile.TrustTier)
+	minTier := roleClaimMinTier[role]
+	if minTier == "" {
+		minTier = "trusted"
+	}
+	if trustTierRank[tier] < trustTierRank[minTier] {
+		return false, fmt.Sprintf("trust tier %q cannot claim agent role %q", tier, role)
+	}
+	if !clankerAgent && !hasAgentRoleGrant(c.profile, role) {
+		return false, fmt.Sprintf("agent role %q requires an operator grant", role)
+	}
+	return true, ""
 }
 
 // roleKickPrompt is the role's GUIDANCE for a contributor taking it on: the

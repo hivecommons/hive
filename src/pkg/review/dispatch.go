@@ -435,6 +435,13 @@ type DispatchState struct {
 	// rest of the list; the record is dropped once it is dispatched or
 	// settled.
 	Waits []ReviewWaitRecord `json:"review_waits,omitempty"`
+	// ProviderHolds records, per head, the intervals during which the
+	// planner withheld the head's review for a provider guard
+	// (plan.SpareCIPendingHeld with an autoscale guard reason). Unlike
+	// Waits a record survives its hold ending (EndedAt is stamped), so the
+	// review queue can expose the whole interval as throttled_intervals
+	// (hivecommons/hive#24919); pruneState drops it with the head.
+	ProviderHolds []ProviderHoldRecord `json:"provider_holds,omitempty"`
 	// CheckRecovered records, per head of another bot's PR, the required
 	// checks that were red when its changes_requested verdict arrived,
 	// and when the one re-review their recovery earns was asked
@@ -466,6 +473,45 @@ type ReviewWaitRecord struct {
 // enough that a head is not left half-reviewed for an hour while fresher PRs
 // keep taking the free reviewers (hivecommons/hive#15229).
 const ReviewWaitStarvationCycles = 3
+
+// ProviderHoldRecord is the durable form of one provider-guard hold: the
+// interval during which the planner withheld a PR head's review because the
+// provider floor was down. Kept after the hold ends (unlike Waits) so the
+// review queue can expose the whole interval (hivecommons/hive#24919).
+type ProviderHoldRecord struct {
+	Repo    string `json:"repo"`
+	Number  int    `json:"number"`
+	HeadSHA string `json:"head_sha,omitempty"`
+	// Reason is the autoscale guard name that held the head
+	// (GuardProviderHeadroom or GuardProviderBudget).
+	Reason  string    `json:"reason"`
+	FirstAt time.Time `json:"first_at"`
+	LastAt  time.Time `json:"last_at"`
+	// EndedAt is when the hold lifted; zero while the hold is still on.
+	EndedAt time.Time `json:"ended_at,omitzero"`
+}
+
+// PerspectiveRun is one perspective's dispatch timing on a PR head: when the
+// planner asked for it and, once the verdict was collected, when it was
+// collected. It backs the review queue's per-head timing fields
+// (hivecommons/hive#24919).
+type PerspectiveRun struct {
+	Perspective Perspective `json:"name"`
+	Dispatched  time.Time   `json:"started_at"`
+	// Confirmed is when the verdict was collected; zero while the
+	// perspective is still in flight.
+	Confirmed time.Time `json:"done_at,omitzero"`
+}
+
+// ProviderHoldInterval is one interval during which a PR head's review was
+// withheld for a provider guard, as the review queue exposes it
+// (hivecommons/hive#24919).
+type ProviderHoldInterval struct {
+	Reason  string    `json:"reason"`
+	StartAt time.Time `json:"start"`
+	// EndAt is when the hold lifted; zero while the hold is still on.
+	EndAt time.Time `json:"end,omitzero"`
+}
 
 // RevisitStarvation is the per-head counter behind RevisitStarvationCycles.
 type RevisitStarvation struct {
@@ -1393,6 +1439,7 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 		}
 	}
 	plan.State.Waits = reconcileWaits(plan.State.Waits, plan.Waiting, opts.ProjectOrg, now)
+	plan.State.ProviderHolds = reconcileProviderHolds(plan.State.ProviderHolds, plan.SpareCIPendingHeld, opts.ProjectOrg, now)
 	plan.markCheckRecoveredAsked(recoveredDue, now)
 	return plan
 }
@@ -1470,6 +1517,61 @@ func reconcileWaits(records []ReviewWaitRecord, waiting []ReviewWait, org string
 		}
 		seen[key] = true
 		out = append(out, ReviewWaitRecord{Repo: fullRepoName(w.Repo, org), Number: w.Number, HeadSHA: w.HeadSHA, Reason: w.Reason, Cycles: 1, FirstAt: now, LastAt: now})
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// reconcileProviderHolds folds this cycle's provider-guard holds into durable
+// intervals: a head still held extends its record, a head no longer held has
+// EndedAt stamped once. Only the autoscale guard reasons count as a provider
+// hold; review.spare_ci_pending (SpareCIPendingSettingHold) is a deliberate
+// setting, not provider headroom. Unlike reconcileWaits the records survive
+// the hold ending, so the review queue can expose the whole interval
+// (hivecommons/hive#24919).
+func reconcileProviderHolds(records []ProviderHoldRecord, held []ReviewWait, org string, now time.Time) []ProviderHoldRecord {
+	current := make(map[string]ReviewWait, len(held))
+	for _, w := range held {
+		if w.Reason != autoscale.GuardProviderHeadroom && w.Reason != autoscale.GuardProviderBudget {
+			continue
+		}
+		current[reviewKey(fullRepoName(w.Repo, org), w.Number, w.HeadSHA, "")] = w
+	}
+	out := make([]ProviderHoldRecord, 0, len(records)+len(current))
+	// extended names the heads whose OPEN record this pass kept going; a
+	// hold that returned after its interval closed needs a NEW record, not a
+	// reopen of the closed one.
+	extended := map[string]bool{}
+	for _, r := range records {
+		key := reviewKey(r.Repo, r.Number, r.HeadSHA, "")
+		w, holds := current[key]
+		switch {
+		case holds && r.EndedAt.IsZero():
+			r.Reason = w.Reason
+			r.LastAt = now
+			if r.FirstAt.IsZero() {
+				r.FirstAt = now
+			}
+			extended[key] = true
+		case !holds && r.EndedAt.IsZero():
+			// The hold lifted this cycle (the head was dispatched, settled
+			// or moved on): close the interval once.
+			r.EndedAt = now
+		}
+		out = append(out, r)
+	}
+	// Iterate the held slice, not the map, so the appended order is stable.
+	for _, w := range held {
+		if w.Reason != autoscale.GuardProviderHeadroom && w.Reason != autoscale.GuardProviderBudget {
+			continue
+		}
+		key := reviewKey(fullRepoName(w.Repo, org), w.Number, w.HeadSHA, "")
+		if extended[key] {
+			continue
+		}
+		out = append(out, ProviderHoldRecord{Repo: fullRepoName(w.Repo, org), Number: w.Number, HeadSHA: w.HeadSHA, Reason: w.Reason, FirstAt: now, LastAt: now})
 	}
 	if len(out) == 0 {
 		return nil
@@ -1924,6 +2026,66 @@ func (s DispatchState) PendingSince(repo string, number int, headSHA string) tim
 		}
 	}
 	return since
+}
+
+// ReviewRequestedAtFor is the earliest dispatch among this head's pending and
+// recent perspectives: when review of this head was asked for. Zero when the
+// state knows no dispatch for the head (hivecommons/hive#24919).
+func (s DispatchState) ReviewRequestedAtFor(repo string, number int, headSHA string) time.Time {
+	var since time.Time
+	consider := func(t time.Time) {
+		if t.IsZero() {
+			return
+		}
+		if since.IsZero() || t.Before(since) {
+			since = t
+		}
+	}
+	for _, p := range s.Pending {
+		if samePRHead(p.Repo, p.Number, p.HeadSHA, repo, number, headSHA) {
+			consider(p.Dispatched)
+		}
+	}
+	for _, r := range s.Recent {
+		if samePRHead(r.Repo, r.Number, r.HeadSHA, repo, number, headSHA) {
+			consider(r.Dispatched)
+		}
+	}
+	return since
+}
+
+// PerspectiveRunsFor returns every perspective dispatch recorded for one PR
+// head, earliest dispatch first: still-pending runs (no done time) and
+// collected ones. Nil when the state knows nothing for the head
+// (hivecommons/hive#24919).
+func (s DispatchState) PerspectiveRunsFor(repo string, number int, headSHA string) []PerspectiveRun {
+	var runs []PerspectiveRun
+	for _, p := range s.Pending {
+		if samePRHead(p.Repo, p.Number, p.HeadSHA, repo, number, headSHA) {
+			runs = append(runs, PerspectiveRun{Perspective: p.Perspective, Dispatched: p.Dispatched})
+		}
+	}
+	for _, r := range s.Recent {
+		if samePRHead(r.Repo, r.Number, r.HeadSHA, repo, number, headSHA) {
+			runs = append(runs, PerspectiveRun{Perspective: r.Perspective, Dispatched: r.Dispatched, Confirmed: r.Confirmed})
+		}
+	}
+	sort.SliceStable(runs, func(i, j int) bool { return runs[i].Dispatched.Before(runs[j].Dispatched) })
+	return runs
+}
+
+// ProviderHoldsFor returns the provider-guard hold intervals recorded for one
+// PR head (hivecommons/hive#24919).
+func (s DispatchState) ProviderHoldsFor(repo string, number int, headSHA string) []ProviderHoldInterval {
+	var out []ProviderHoldInterval
+	for _, h := range s.ProviderHolds {
+		if !samePRHead(h.Repo, h.Number, h.HeadSHA, repo, number, headSHA) {
+			continue
+		}
+		out = append(out, ProviderHoldInterval{Reason: h.Reason, StartAt: h.FirstAt, EndAt: h.EndedAt})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].StartAt.Before(out[j].StartAt) })
+	return out
 }
 
 // hiveAuthored reports whether this hive is answerable for the PR: its login
@@ -2976,6 +3138,13 @@ func pruneState(state DispatchState, prs []PullRequest, org string) DispatchStat
 		}
 	}
 	state.Waits = waits
+	var holds []ProviderHoldRecord
+	for _, h := range state.ProviderHolds {
+		if openHeads[reviewKey(h.Repo, h.Number, h.HeadSHA, "")] {
+			holds = append(holds, h)
+		}
+	}
+	state.ProviderHolds = holds
 	var recovered []CheckRecoveredRevisit
 	for _, r := range state.CheckRecovered {
 		if openHeads[reviewKey(r.Repo, r.Number, r.HeadSHA, "")] {

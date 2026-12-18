@@ -264,6 +264,34 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, asker.Ask(r.Context(), req))
 }
 
+// TunnelAskHandler is reachable only from the outbound tunnel, never from
+// the public dashboard listener. The spoke still owns its access and consent.
+func (s *Server) TunnelAskHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/ask/status", s.handleAskStatus)
+	mux.HandleFunc("PUT /api/ask/consent", s.handleAskConsent)
+	mux.HandleFunc("DELETE /api/ask/consent", s.handleAskConsent)
+	mux.HandleFunc("POST /api/ask", s.handleAsk)
+	handler := s.roleEnforcement(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		actor := r.Header.Get(askai.TunnelActorHeader)
+		if actor == "" {
+			jsonError(w, "sign in to use Ask", http.StatusUnauthorized)
+			return
+		}
+		// The hub admits only the registered owner; a local role overrides it.
+		role, ok := s.liveAllowlistRole(actor, config.RoleOwner)
+		if !ok {
+			jsonError(w, "your account is not authorized on this hive", http.StatusForbidden)
+			return
+		}
+		r.Header.Del("Cookie")
+		r.Header.Set("X-Hive-User", actor)
+		r.Header.Set("X-Hive-Role", role)
+		handler.ServeHTTP(w, r)
+	})
+}
+
 // AskAsker is the live asker for server-side front-ends in this process (the
 // Discord front-end, #22099), or nil while Ask is off. It shares the panel's
 // limits, breaker and hub relay.

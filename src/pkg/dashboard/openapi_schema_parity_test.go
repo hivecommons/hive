@@ -102,6 +102,11 @@ func TestOpenAPISchemaFieldsExistOnGoTypes(t *testing.T) {
 			goType: reflect.TypeOf(WatchdogActivity{}),
 		},
 		{
+			name:   "GET /api/governor/budget-pace",
+			path:   "/api/governor/budget-pace",
+			goType: reflect.TypeOf(governor.PaceOffloadStatus{}),
+		},
+		{
 			name:   "GET /api/meetings/persona",
 			path:   "/api/meetings/persona",
 			goType: reflect.TypeOf(MeetingsPersonaSettings{}),

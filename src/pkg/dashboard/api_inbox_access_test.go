@@ -48,6 +48,8 @@ func inboxRouteCases() []inboxRouteCase {
 		{http.MethodPost, "/api/inbox/folders/move", `{"items":[{"source":"plaud","item_id":"rec-1"}],"folder_id":""}`},
 		{http.MethodPost, "/api/inbox/mail/state", `{"items":[{"source":"plaud","item_id":"rec-1"}],"read":true}`},
 		{http.MethodPost, "/api/inbox/plaud/rec-1/transcribe", `{}`},
+		{http.MethodPost, "/api/inbox/privacy/item", `{"source":"plaud","item_id":"rec-1","private":true}`},
+		{http.MethodPost, "/api/inbox/privacy/folder", `{"folder_id":"inbox","private":true}`},
 	}
 }
 
