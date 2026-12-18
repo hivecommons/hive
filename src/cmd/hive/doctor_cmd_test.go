@@ -53,10 +53,11 @@ func TestReviewFixerDoctorCheck(t *testing.T) {
 			wantRefused:  []string{"quality", "ci"},
 		},
 		{
-			name:         "fallback issue-only is refused",
+			name:         "fallback issue-only is refused but an implicit pusher remains",
 			agents:       map[string]config.AgentConfig{"quality": pr, "scanner": issues},
 			fallbacks:    []string{"scanner"},
-			wantSeverity: doctorSeverityWarn,
+			wantSeverity: doctorSeverityOK,
+			wantYAML:     "fixer_agent: quality",
 			wantRefused:  []string{"scanner"},
 		},
 	}
