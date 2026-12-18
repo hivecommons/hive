@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.298.2)
+
+### Fixed
+
+- The ACMM gap-issue preview (`GET /api/acmm/issues`, the admin MCP `acmm.file_issues` preview) now waits out a constrained GitHub API budget exactly like the ACMM evaluation does — a deferred preview reports the budget reason instead of scanning — and, when it does run, lists the repository's open issues once for the whole batch instead of once per criterion (#25075).
+
 ## 2026-12-18 (v6.298.1)
 
 ### Fixed
