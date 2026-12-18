@@ -49,6 +49,8 @@ func (s *Server) registerInboxRoutes() {
 	s.registerInboxRenameRoutes()
 	s.registerInboxFolderRoutes()
 	s.registerInboxMailRoutes()
+	s.mux.HandleFunc("POST /api/inbox/privacy/item", s.handleInboxItemPrivacy)
+	s.mux.HandleFunc("POST /api/inbox/privacy/folder", s.handleInboxFolderPrivacy)
 }
 
 // inboxSourceReadTimeout bounds one read that may spawn the source's MCP
@@ -81,16 +83,34 @@ func (s *Server) inboxFindItem(w http.ResponseWriter, r *http.Request, svc *inbo
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), inboxListTimeout)
 	defer cancel()
-	it, found, err := svc.Find(ctx, source, id)
-	if !found {
-		msg := "unknown inbox item"
-		if err != nil {
-			msg += ": " + err.Error()
-		}
-		jsonError(w, msg, http.StatusNotFound)
+	items, err := svc.Items(ctx)
+	if err != nil && len(items) == 0 {
+		// A source failure is reported as the same unknown-item 404: an error
+		// body must not describe an item the caller may not see.
+		jsonError(w, "unknown inbox item", http.StatusNotFound)
 		return inbox.Item{}, false
 	}
-	return it, true
+	fs := svc.Folders()
+	viewer := s.inboxViewer(r)
+	user := requestUser(r)
+	if fs != nil {
+		fs.ApplyTo(items, user)
+		fs.ApplyMailState(items, user)
+	}
+	for _, it := range items {
+		if it.Source != source || it.ID != id {
+			continue
+		}
+		if fs != nil && !fs.ItemVisible(viewer, it) {
+			break
+		}
+		if fs == nil && !viewer.HasReadWrite() {
+			break
+		}
+		return it, true
+	}
+	jsonError(w, "unknown inbox item", http.StatusNotFound)
+	return inbox.Item{}, false
 }
 
 // handleInboxContent returns the full summary/transcript/highlights of one
@@ -332,8 +352,24 @@ func (s *Server) handleInboxTranscriptions(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
+	// A hidden in-flight item must not leak its source and id through the
+	// progress poll. Resolve the visible keys and keep only those; an item
+	// that cannot be resolved is withheld (fail closed).
+	visible := s.inboxVisibleKeys(r, svc)
 	w.Header().Set("Cache-Control", "no-store")
-	jsonResponse(w, InboxTranscriptionsResponse{Active: svc.ActiveTranscriptions()})
+	jsonResponse(w, InboxTranscriptionsResponse{Active: filterVisibleTranscriptions(svc.ActiveTranscriptions(), visible)})
+}
+
+// filterVisibleTranscriptions drops in-flight transcriptions of items the
+// caller cannot see, so the progress poll never names a hidden item.
+func filterVisibleTranscriptions(active []inbox.ActiveTranscription, visible map[string]bool) []inbox.ActiveTranscription {
+	kept := make([]inbox.ActiveTranscription, 0, len(active))
+	for _, a := range active {
+		if visible[inbox.Key(a.Source, a.ID)] {
+			kept = append(kept, a)
+		}
+	}
+	return kept
 }
 
 // InboxSourceStatus is one configured source as the Inbox header shows it.
@@ -365,6 +401,11 @@ type InboxListResponse struct {
 	// as null, which the older-hive client renders as the single implicit
 	// Inbox with no folder UI.
 	Folders []inbox.Folder `json:"folders"`
+	// SystemFolders are the Inbox root, Archive and Trash the viewer may see,
+	// with their privacy state. They are separate from Folders so the rail's
+	// user-created-folder contract is unchanged. A system folder the viewer
+	// may not see is absent, never sent empty.
+	SystemFolders []inbox.Folder `json:"system_folders,omitempty"`
 	// Sort is the order the items are returned in: newest (the default
 	// total order) or oldest (its reverse).
 	Sort string `json:"sort"`
@@ -376,6 +417,13 @@ type InboxListResponse struct {
 	// already type into the Quick note box, and neural interfaces with no
 	// public API yet. They are not sources and have no settings.
 	InputMethods []inbox.InputMethod `json:"input_methods"`
+	// AccessPeople is the hive's owner/read-write identities, the source for
+	// the per-item and per-folder privacy selector.
+	AccessPeople []InboxPerson `json:"access_people,omitempty"`
+	// EmptyState is set when the caller cannot see any folder at all, so the
+	// client renders "nothing has been shared with you" without naming a
+	// folder it should not know about.
+	EmptyState bool `json:"empty_state,omitempty"`
 }
 
 func (s *Server) inboxService(w http.ResponseWriter) (*inbox.Service, bool) {
@@ -407,6 +455,17 @@ func (s *Server) handleInboxList(w http.ResponseWriter, r *http.Request) {
 	}
 	svc := s.deps.Inbox
 	items, err := svc.Items(ctx)
+	viewer := s.inboxViewer(r)
+	user := requestUser(r)
+	// Folder memberships and per-identity mailbox state are layered on before
+	// visibility is decided, because both feed it.
+	var fs *inbox.FolderStore
+	if fs = svc.Folders(); fs != nil {
+		fs.ApplyTo(items, user)
+		fs.ApplyMailState(items, user)
+		items = fs.VisibleItems(viewer, items)
+		items = attachItemPrivacy(fs, items)
+	}
 	if api := s.deps.Knowledge; api != nil {
 		for i := range items {
 			items[i].FactSourceLayer = string(api.VaultSourceLayerForFile(items[i].FactPath))
@@ -418,27 +477,34 @@ func (s *Server) handleInboxList(w http.ResponseWriter, r *http.Request) {
 		inbox.ReverseOldest(items)
 	}
 	resp := InboxListResponse{
-		Items:       items,
-		Unprocessed: inbox.Unprocessed(items),
-		Sources:     s.inboxSources(ctx, svc.Config().EffectiveSources()),
-		Repos:       s.inboxRepos(),
-		Settings:    svc.Settings(),
-		Sort:        order,
-		EmailIn:     s.emailInView(r),
-
+		Items:        items,
+		Unprocessed:  inbox.Unprocessed(items),
+		Sources:      s.inboxSources(ctx, svc.Config().EffectiveSources()),
+		Repos:        s.inboxRepos(),
+		Settings:     svc.Settings(),
+		Sort:         order,
+		EmailIn:      s.emailInView(r),
+		AccessPeople: s.inboxAccessPeople(),
 		InputMethods: inbox.InputMethods(),
 	}
-	// Folders and mailbox state are per-identity view state: the requesting
-	// user's folders, memberships and read/flag/mailbox state,
-	// layered onto the items for this response only.
-	if fs := svc.Folders(); fs != nil {
-		user := requestUser(r)
-		resp.Folders = fs.Folders(user)
-		fs.ApplyTo(items, user)
-		fs.ApplyMailState(items, user)
+	// Folders are hive-scoped and filtered to what this viewer may see. A
+	// private folder the viewer is not listed on is omitted, so its name
+	// never reaches the payload.
+	if fs != nil {
+		resp.Folders = fs.VisibleFolders(viewer)
+		resp.SystemFolders = fs.VisibleSystemFolders(viewer)
+	}
+	// No visible folder at all (for example a private Inbox the viewer is not
+	// listed on): the page reads as "nothing shared with you" and carries no
+	// folder name.
+	if fs != nil && len(resp.Folders) == 0 && len(resp.SystemFolders) == 0 && len(resp.Items) == 0 {
+		resp.EmptyState = true
 	}
 	if resp.Items == nil {
 		resp.Items = []inbox.Item{}
+	}
+	if resp.Folders == nil {
+		resp.Folders = []inbox.Folder{}
 	}
 	if err != nil {
 		resp.Error = err.Error()
@@ -552,14 +618,11 @@ func (s *Server) handleInboxRoute(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), inboxListTimeout)
 	defer cancel()
 	it, found, err := svc.Find(ctx, req.Source, req.ItemID)
-	if !found {
-		msg := "unknown inbox item"
-		if err != nil {
-			msg += ": " + err.Error()
-		}
-		jsonError(w, msg, http.StatusNotFound)
+	if !found || !s.inboxItemVisibleToRequest(r, svc, req.Source, req.ItemID) {
+		jsonError(w, "unknown inbox item", http.StatusNotFound)
 		return
 	}
+	_ = err
 	if req.Destination == inboxSpekIntentDest {
 		// The session target of a spek share is checked by the seed
 		// endpoints (role, session visibility and use); the route API never
@@ -644,9 +707,15 @@ func (s *Server) handleInboxDismiss(w http.ResponseWriter, r *http.Request) {
 	}
 	n, waiting := 0, 0
 	actor := requestUser(r)
+	visible := s.inboxVisibleKeys(r, svc)
 	for _, it := range req.Items {
 		if it.Source == "" || it.ItemID == "" {
 			continue
+		}
+		if !visible[inbox.Key(it.Source, it.ItemID)] {
+			// Hidden and unknown items answer the same way.
+			jsonError(w, "unknown inbox item", http.StatusNotFound)
+			return
 		}
 		if !req.Undo {
 			if item, found, _ := svc.Find(r.Context(), it.Source, it.ItemID); found {

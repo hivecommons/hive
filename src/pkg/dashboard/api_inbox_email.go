@@ -265,7 +265,12 @@ func (s *Server) handleInboxEmailFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rc, m, err := src.Open(r.PathValue("id"))
+	id := r.PathValue("id")
+	if !s.inboxLocalItemVisibleToRequest(r, s.deps.Inbox, inbox.EmailType, id) {
+		inboxEmailError(w, inbox.ErrEmailNotFound)
+		return
+	}
+	rc, m, err := src.Open(id)
 	if err != nil {
 		inboxEmailError(w, err)
 		return

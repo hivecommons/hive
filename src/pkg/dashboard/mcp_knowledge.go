@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hivecommons/hive/pkg/inbox"
 	"github.com/hivecommons/hive/pkg/knowledge"
 )
 
@@ -281,6 +282,14 @@ func toPublicFact(f knowledge.Fact, publicSlugs map[string]struct{}) publicFact 
 // public" used by every tool.
 func (s *Server) publicListing(tags []string) ([]knowledge.Fact, map[string]struct{}) {
 	all := publicKnowledgeFilter(s.deps.Knowledge.SearchAllWithVaults(s.deps.Ctx, "", "", 0), tags)
+	// The public projection has no dashboard identity, so every Inbox-backed
+	// fact is invisible to it: an Inbox item is never public knowledge.
+	if len(all) > 0 && s.deps.Inbox != nil {
+		// Fail closed: an inbox read error withholds every fact from the
+		// public projection rather than guessing which ones are inbox-backed.
+		hidden, resolved := s.inboxHiddenFactSlugsForViewer(inbox.Viewer{}, "", s.deps.Ctx)
+		all = factsAfterInboxHidden(all, hidden, resolved)
+	}
 	slugs := make(map[string]struct{}, len(all))
 	for _, f := range all {
 		slugs[f.Slug] = struct{}{}

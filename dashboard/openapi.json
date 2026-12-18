@@ -54327,7 +54327,7 @@
           "Inbox"
         ],
         "summary": "Download a mailed-in file",
-        "description": "The stored attachment with its sniffed type (Markdown as text/plain), inline for images and as a download otherwise, X-Content-Type-Options nosniff and a sandbox Content-Security-Policy. Owner or read-write.",
+        "description": "The stored attachment with its sniffed type (Markdown as text/plain), inline for images and as a download otherwise, X-Content-Type-Options nosniff and a sandbox Content-Security-Policy. Owner or read-write; hidden items return the same 404 as unknown items.",
         "parameters": [
           {
             "name": "id",
@@ -54978,7 +54978,7 @@
           "Knowledge"
         ],
         "summary": "Set inbox mail state (read, flag, mailbox)",
-        "description": "Owner or read-write. Sets per-identity mailbox state on items: read/unread, flags, and moves between the Inbox, Archive and Trash. Trash is a holding place; the permanent delete is the delete API.",
+        "description": "Owner or read-write. Sets per-identity mailbox state on items: read/unread, flags, and moves between the Inbox, Archive and Trash. Moving to Archive or Trash requires visibility of that mailbox (403 otherwise). Trash is a holding place; the permanent delete is the delete API.",
         "requestBody": {
           "required": true,
           "content": {
@@ -55055,6 +55055,257 @@
           },
           "403": {
             "description": "Owner or read-write access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/privacy/item": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Set one inbox item's privacy",
+        "description": "Owner or read-write. Marks one Inbox item private to an access list, or clears it. A private item is hidden from every other identity on the list, item, content, audio, search, counts and Knowledge surfaces. An unknown item and one the caller cannot see both answer 404. Audited as inbox_item_privacy.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "source",
+                  "item_id"
+                ],
+                "properties": {
+                  "source": {
+                    "type": "string"
+                  },
+                  "item_id": {
+                    "type": "string"
+                  },
+                  "private": {
+                    "type": "boolean"
+                  },
+                  "access": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Identities allowed to see it when private, chosen from the hive's owner and read-write access list. Intersected with live hive access; an owner is included only when listed."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Privacy saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "source": {
+                      "type": "string"
+                    },
+                    "item_id": {
+                      "type": "string"
+                    },
+                    "private": {
+                      "type": "boolean"
+                    },
+                    "access": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "source and item_id are required, or the body is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or read-write access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown inbox item, or one the caller cannot see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The privacy store could not be saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/privacy/folder": {
+      "post": {
+        "tags": [
+          "Knowledge"
+        ],
+        "summary": "Set one inbox folder's privacy",
+        "description": "Owner or read-write. Marks a folder private to an access list, or clears it: a custom folder id, or inbox (the root; an empty id means the same), archive or trash. A private folder's list replaces its kind default (Inbox and custom folders: owner and read-write; Archive and Trash: owner only) and hides the items filed in it. An unknown folder and one the caller cannot see both answer 404. Audited as inbox_folder_privacy.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "folder_id": {
+                    "type": "string",
+                    "description": "A generated folder id, or inbox, archive or trash"
+                  },
+                  "private": {
+                    "type": "boolean"
+                  },
+                  "access": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Identities allowed to see it when private, chosen from the hive's owner and read-write access list. Intersected with live hive access; an owner is included only when listed."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Privacy saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "folder_id": {
+                      "type": "string"
+                    },
+                    "private": {
+                      "type": "boolean"
+                    },
+                    "access": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner or read-write access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown folder, or one the caller cannot see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The privacy store could not be saved",
             "content": {
               "application/json": {
                 "schema": {
@@ -56912,7 +57163,7 @@
           "Knowledge"
         ],
         "summary": "Delete a hive recording",
-        "description": "An owner, or the read-write member who recorded it. Deletes a finished recording for good: its stored audio and chunks, the Inbox item and its state, and its Knowledge fact with the machine transcript. What was already shared from it (RFC, issues, DIBS ideas, spek seeds) is not touched. Audited as `inbox_recording_delete`.",
+        "description": "An owner, or the read-write member who recorded it. Hidden recordings return the same 404 as unknown recordings. Deletes a finished recording for good: its stored audio and chunks, the Inbox item and its state, and its Knowledge fact with the machine transcript. What was already shared from it (RFC, issues, DIBS ideas, spek seeds) is not touched. Audited as `inbox_recording_delete`.",
         "parameters": [
           {
             "name": "id",
@@ -57088,7 +57339,7 @@
           "Knowledge"
         ],
         "summary": "Play a finished recording",
-        "description": "Owner or read-write. Serves the recording from this hive's disk on the dashboard origin with Range support, `Cache-Control: no-store` and `Cross-Origin-Resource-Policy: same-origin`. Opening a playback is audited as `inbox_recording_audio`; seeks are not. The audio is deleted after inbox.recording.retention_days (default 5); the transcript and the Knowledge fact stay.",
+        "description": "Owner or read-write. Hidden recordings return the same 404 as unknown recordings. Serves the recording from this hive's disk on the dashboard origin with Range support, `Cache-Control: no-store` and `Cross-Origin-Resource-Policy: same-origin`. Opening a playback is audited as `inbox_recording_audio`; seeks are not. The audio is deleted after inbox.recording.retention_days (default 5); the transcript and the Knowledge fact stay.",
         "parameters": [
           {
             "name": "id",

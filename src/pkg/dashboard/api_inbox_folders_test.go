@@ -97,9 +97,9 @@ func TestInboxFolderWritesRoleMatrix(t *testing.T) {
 	}
 }
 
-// The listing carries the requesting identity's folders and per-item
-// folder_id; another identity sees none of it.
-func TestInboxListFoldersPerIdentity(t *testing.T) {
+// Folders are hive-scoped: another read-write identity sees the same folder
+// and filing (subject to privacy), unlike the old per-identity store.
+func TestInboxListFoldersSharedAcrossReadWriters(t *testing.T) {
 	s, _ := newInboxFolderTestServer(t)
 	var created InboxFolderResponse
 	rec := doFolderPost(s, "/api/inbox/folders", "read-write", "ana", map[string]string{"name": "Specs"})
@@ -133,15 +133,23 @@ func TestInboxListFoldersPerIdentity(t *testing.T) {
 		t.Fatalf("item folder_id = %q, want %q", filed.FolderID, created.Folder.ID)
 	}
 
-	// Bole, another login on the same hive: no folders, item unfiled.
+	// Bole, another read-write identity on the same hive: the same folder and
+	// filing, because folders are hive-scoped.
 	bole := doGetInboxAs(s, "bole")
-	if len(bole.Folders) != 0 {
-		t.Fatalf("bole sees ana's folders: %+v", bole.Folders)
+	if len(bole.Folders) != 1 || bole.Folders[0].ID != created.Folder.ID {
+		t.Fatalf("bole's folders = %+v, want the shared folder", bole.Folders)
 	}
+	filedBole := false
 	for _, it := range bole.Items {
-		if it.FolderID != "" {
-			t.Fatalf("bole sees ana's filing on %s/%s: %q", it.Source, it.ID, it.FolderID)
+		if it.Source == "plaud" && it.ID == "rec-1" {
+			filedBole = true
+			if it.FolderID != created.Folder.ID {
+				t.Fatalf("bole's folder_id = %q, want %q", it.FolderID, created.Folder.ID)
+			}
 		}
+	}
+	if !filedBole {
+		t.Fatal("bole does not see the shared item")
 	}
 }
 
@@ -164,7 +172,7 @@ func TestInboxFolderDeleteReturnsItemsToInbox(t *testing.T) {
 		t.Fatalf("move = %d: %s", rec.Code, rec.Body.String())
 	}
 	var del InboxFolderDeleteResponse
-	rec = doFolderPost(s, "/api/inbox/folders/"+created.Folder.ID+"/delete", "read-write", "ana", map[string]string{})
+	rec = doFolderPost(s, "/api/inbox/folders/"+created.Folder.ID+"/delete", "owner", "ana", map[string]string{})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete = %d: %s", rec.Code, rec.Body.String())
 	}

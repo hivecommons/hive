@@ -36,17 +36,29 @@ func TestInboxMailStateAPI(t *testing.T) {
 	if filed == nil {
 		t.Fatal("plaud/rec-1 not listed")
 	}
-	// Trash and restore.
-	if rec := doFolderPost(s, "/api/inbox/mail/state", "read-write", "ana", map[string]any{
-		"items": []map[string]string{{"source": "plaud", "item_id": "rec-1"}}, "mailbox": "trash",
-	}); rec.Code != http.StatusOK {
-		t.Fatalf("trash = %d: %s", rec.Code, rec.Body.String())
+	// A read-writer cannot move an item into an inaccessible Trash.
+	trash := map[string]any{"items": []map[string]string{{"source": "plaud", "item_id": "rec-1"}}, "mailbox": "trash"}
+	if rec := doFolderPost(s, "/api/inbox/mail/state", "read-write", "ana", trash); rec.Code != http.StatusForbidden {
+		t.Fatalf("read-writer trash = %d: %s", rec.Code, rec.Body)
 	}
-	resp = doGetInboxAs(s, "ana")
+	if !hasItem(doGetInboxAs(s, "ana"), "plaud", "rec-1") {
+		t.Fatal("item disappeared after refused trash")
+	}
+	if rec := doFolderPost(s, "/api/inbox/mail/state", "owner", "ana", trash); rec.Code != http.StatusOK {
+		t.Fatalf("owner trash = %d: %s", rec.Code, rec.Body)
+	}
+	resp = listAs(s, "owner", "ana")
+	if !hasItem(resp, "plaud", "rec-1") {
+		t.Fatal("owner cannot see trashed item")
+	}
 	for _, it := range resp.Items {
 		if it.Source == "plaud" && it.ID == "rec-1" && it.Mailbox != "trash" {
 			t.Fatalf("item mailbox = %q, want trash", it.Mailbox)
 		}
+	}
+	trash["mailbox"] = ""
+	if rec := doFolderPost(s, "/api/inbox/mail/state", "owner", "ana", trash); rec.Code != http.StatusOK {
+		t.Fatalf("owner restore = %d: %s", rec.Code, rec.Body)
 	}
 	// Another identity sees none of Ana's state.
 	bole := doGetInboxAs(s, "bole")

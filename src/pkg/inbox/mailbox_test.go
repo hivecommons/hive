@@ -121,7 +121,7 @@ func TestMailboxStateIsPerIdentity(t *testing.T) {
 // spans every folder; Trash is not searched.
 func TestSearchQueryOperators(t *testing.T) {
 	fs := newMailTestStore(t)
-	folder, err := fs.CreateFolder("ana", "Specs")
+	folder, err := fs.CreateFolder(folderTestOwner, "Specs")
 	if err != nil {
 		t.Fatal(err)
 	}
