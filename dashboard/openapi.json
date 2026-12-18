@@ -24342,6 +24342,337 @@
         }
       }
     },
+    "/api/contribute/mcp/join": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Start sponsor-authenticated external agent enrollment",
+        "description": "Opt-in (contribute.external_agent_join with dashboard GitHub sign-in). Starts a GitHub identity-only device flow for the human sponsoring an external contributor agent. The agent keeps id and secret private and hands the sponsor only user_code and verification_uri. See docs/contributor-mcp-join.md.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "agent"
+                ],
+                "properties": {
+                  "agent": {
+                    "type": "string",
+                    "description": "Lowercase agent name"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Device flow started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "secret": {
+                      "type": "string"
+                    },
+                    "user_code": {
+                      "type": "string"
+                    },
+                    "verification_uri": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "interval": {
+                      "type": "integer",
+                      "description": "Seconds between polls"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid agent name"
+          },
+          "404": {
+            "description": "External agent enrollment disabled"
+          },
+          "429": {
+            "description": "Rate limit or enrollment capacity reached"
+          },
+          "502": {
+            "description": "GitHub device flow unavailable"
+          }
+        }
+      }
+    },
+    "/api/contribute/mcp/join/poll": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Poll an external agent enrollment",
+        "description": "Advances the enrollment: polls GitHub while authorizing, reports pending while the owner reviews, and issues a one-time hive_contrib_ bearer token once approved. A slow_down status means add five seconds to the polling interval.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "secret"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "secret": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current enrollment status; token and expires_at only on the single issued response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "authorization_pending",
+                        "slow_down",
+                        "pending",
+                        "approved",
+                        "issued",
+                        "revoked"
+                      ]
+                    },
+                    "identity": {
+                      "type": "string"
+                    },
+                    "token": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON"
+          },
+          "401": {
+            "description": "Unknown enrollment, wrong secret, expired, revoked, or GitHub authorization failed"
+          },
+          "404": {
+            "description": "External agent enrollment disabled"
+          },
+          "409": {
+            "description": "Identity already enrolled"
+          },
+          "429": {
+            "description": "Rate limit exceeded or poll too early"
+          }
+        }
+      }
+    },
+    "/api/contribute/mcp/whoami": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Describe the external agent's enrollment credential",
+        "description": "Authorization: Bearer <hive_contrib_ token> issued by the poll endpoint. Returns the sponsor/agent identity, newcomer tier, scopes and claim cap.",
+        "responses": {
+          "200": {
+            "description": "Credential identity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "identity": {
+                      "type": "string"
+                    },
+                    "tier": {
+                      "type": "string"
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "max_claims": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid, expired or revoked credential"
+          },
+          "404": {
+            "description": "External agent enrollment disabled"
+          },
+          "429": {
+            "description": "Rate limit exceeded"
+          }
+        }
+      }
+    },
+    "/api/contributors/mcp/join": {
+      "get": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "List external agent enrollments awaiting or past owner review",
+        "description": "Owner-only. Returns enrollments whose sponsor GitHub identity has been verified: pending, approved, issued and revoked. Enrollments still in the device flow are not listed.",
+        "responses": {
+          "200": {
+            "description": "Enrollments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "identity": {
+                        "type": "string",
+                        "description": "sponsor-login/agent-name"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "pending",
+                          "approved",
+                          "issued",
+                          "revoked"
+                        ]
+                      },
+                      "expires_at": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "External agent enrollment disabled"
+          }
+        }
+      }
+    },
+    "/api/contributors/mcp/join/{id}/{decision}": {
+      "post": {
+        "tags": [
+          "Contributors"
+        ],
+        "summary": "Approve or revoke an external agent enrollment",
+        "description": "Owner-only. approve moves a pending enrollment to approved so the agent's next poll issues a token; revoke invalidates the enrollment and any issued token immediately. Both decisions are audit-logged.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "decision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "approve",
+                "revoke"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated enrollment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "identity": {
+                      "type": "string",
+                      "description": "sponsor-login/agent-name"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "approved",
+                        "issued",
+                        "revoked"
+                      ]
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid decision"
+          },
+          "403": {
+            "description": "Owner role required"
+          },
+          "404": {
+            "description": "Enrollment not found or external agent enrollment disabled"
+          },
+          "409": {
+            "description": "Enrollment is not pending (approve)"
+          }
+        }
+      }
+    },
     "/api/contribute/announcement/dismiss": {
       "post": {
         "tags": [
