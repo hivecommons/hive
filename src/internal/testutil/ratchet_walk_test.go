@@ -91,8 +91,8 @@ func TestRatchetWalkToleratesVanishedEntries(t *testing.T) {
 	if err := os.Remove(p); err != nil {
 		t.Fatal(err)
 	}
-	readWalk := ratchetWalk(root, func(path string, d fs.DirEntry, err error) error {
-		_, err = os.ReadFile(path)
+	readWalk := ratchetWalk(root, func(path string, _ fs.DirEntry, _ error) error {
+		_, err := os.ReadFile(path)
 		return err
 	})
 	if err := readWalk(p, entries[0], nil); err != nil {
