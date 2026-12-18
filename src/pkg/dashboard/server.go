@@ -315,6 +315,11 @@ type Server struct {
 	// ClankerModeEntries.
 	clankerModeState *clankerModeEntries
 	clankerModeOnce  sync.Once
+	// clankerLaneStore is the in-memory claim registry behind the generic
+	// role-work surface (api_clanker_role_work.go, hivecommons/hive#25060);
+	// built lazily by clankerLaneClaims.
+	clankerLaneStore *clankerLaneClaimStore
+	clankerLaneOnce  sync.Once
 	// recentlyClosed is the in-memory list behind
 	// StageTrackerResponse.RecentlyClosed (stage_tracker_recently_closed.go).
 	recentlyClosedMu sync.Mutex
