@@ -169,14 +169,15 @@ func (c *Engine) autoReauthorTarget(ctx context.Context, store *stagelabels.Stor
 	}
 	// A person's decision parked on the closing issue holds the PR too
 	// (the agent's question may name this PR): never close it under that
-	// question.
-	for _, l := range issue.Labels {
-		name := l.GetName()
-		if strings.EqualFold(name, stagelabels.IssueNeedsDecision.Label()) || strings.EqualFold(name, "needs-decision") {
-			c.info("stage labels: closing issue is parked for a person's decision; leaving the exhausted PR open", "repo", obs.Display, "pr", obs.Number, "issue", t.Issue)
-			t.Blocked = "closing issue #" + strconv.Itoa(t.Issue) + " is parked for a person's decision"
-			return t
-		}
+	// question. The park set is the merge gate's (linkedIssueParkLabels:
+	// 045, 085, needs-human and the retired spellings) so the two
+	// judgements agree. The gate's approval release does not apply here:
+	// an approval on the exhausted head makes it mergeable, and this path
+	// only runs once the fixer gave up on an unmergeable one.
+	if label := linkedIssueParkLabel(labelNames(issue.Labels)); label != "" {
+		c.info("stage labels: closing issue is parked for a person's decision; leaving the exhausted PR open", "repo", obs.Display, "pr", obs.Number, "issue", t.Issue, "label", label)
+		t.Blocked = "closing issue #" + strconv.Itoa(t.Issue) + " is parked for a person's decision (" + label + ")"
+		return t
 	}
 	if blocked := c.reauthorBlockReason(ctx, obs, t.Issue); blocked != "" {
 		c.info("stage labels: fresh PR for the issue could not be opened now; leaving the exhausted PR open", "repo", obs.Display, "pr", obs.Number, "issue", t.Issue, "blocked", blocked)
