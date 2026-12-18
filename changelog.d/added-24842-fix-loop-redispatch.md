@@ -1,1 +1,0 @@
-- `decisions.fix_loop.redispatch: true` (opt-in, default off, needs `stall_after`) makes the fix-loop stall detector kick the stalled red PR's agent once per stalled head and record a `fix_loop_redispatched` audit event, so a dead fix loop restarts without a human noticing ([#24842](https://github.com/hivecommons/hive/issues/24842)).

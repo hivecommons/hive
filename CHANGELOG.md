@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.295.0)
+
+### Added
+
+- `decisions.fix_loop.redispatch: true` (opt-in, default off, needs `stall_after`) makes the fix-loop stall detector kick the stalled red PR's agent once per stalled head and record a `fix_loop_redispatched` audit event, so a dead fix loop restarts without a human noticing ([#24842](https://github.com/hivecommons/hive/issues/24842)).
+- `hivectl hives waiting [<name>] [-o json]` lists the questions and review requests waiting on you, one list per hive (every saved hive when no name is given), using each hive's registration token against `GET /api/v1/contributor/me/waiting`; a hive whose hub has no such endpoint is shown as `unsupported` (not an error unless it is the only hive named), and `hivectl capabilities` advertises `hives.waiting` ([#25003](https://github.com/hivecommons/hive/issues/25003), part of #24846 H17).
+
+### Fixed
+
+- Rework is offered only to relays whose contributor can push to the PR's head branch, so a hand-out is never wasted on a run GitHub would refuse; a relay is offered the rework it can push even when a PR it cannot is first in the queue, a PR nobody connected can push to keeps its hand-outs and waits, and one contributor's refused push no longer removes the repository's fixes from every other relay's queue ([#25016](https://github.com/hivecommons/hive/issues/25016)).
+
 ## 2026-12-18 (v6.294.0)
 
 ### Added

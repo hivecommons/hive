@@ -110,6 +110,12 @@ const (
 	// taskUnavailableRoleNotPermitted: the relay requested a spoke agent role, but
 	// the hive config/tier/grant policy does not allow this contributor to claim it.
 	taskUnavailableRoleNotPermitted = "agent_role_not_permitted"
+	// taskUnavailableRoleNoLane: the role claim was admitted (the identity is
+	// listed and granted) but the role has no work lane a Clanker can be handed,
+	// so there is nothing to assign. Distinct from no_matching_work: the answer
+	// is about the ROLE, not the current queue, and the Message names the
+	// reason (clanker_role_lanes.go). hivecommons/hive#25060.
+	taskUnavailableRoleNoLane = "agent_role_no_work_lane"
 	// taskUnavailableFailureStreak (kubestellar/hive#6450): this identity's last
 	// contributorFailureStreakThreshold assignments each failed within
 	// contributorFastFailureMax of assignment — the signature of an agent runtime
@@ -727,6 +733,26 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			h.recordDecision(decisionUsername(c), decisionRefused, "", "", 0,
 				"agent role "+requestedRole+" not permitted: "+reason)
 			return h.taskUnavailable(taskUnavailableRoleNotPermitted)
+		}
+		// A Clanker may hold a role only if that role has work it can be
+		// handed. The role/grant gate above says WHO may run it; this says
+		// WHETHER there is anything to offer. A role the table marks "none"
+		// (or a disabled lane) is refused with its reason instead of sitting
+		// idle and being reported as running.
+		if clankerAgent {
+			var cfg *config.Config
+			if h.server.deps != nil {
+				cfg = h.server.deps.Config
+			}
+			if lane := resolveClankerLane(cfg, requestedRole); lane.Kind == clankerLaneNone {
+				h.logger.Warn("[contribute-ws] refusing task: agent role has no work lane",
+					"username", identityOf(c), "role", requestedRole, "reason", lane.Reason)
+				h.recordDecision(decisionUsername(c), decisionRefused, "", "", 0,
+					"agent role "+requestedRole+" has no work lane: "+lane.Reason)
+				msg := h.taskUnavailable(taskUnavailableRoleNoLane)
+				msg.Message = "agent role " + requestedRole + " has no work lane: " + lane.Reason
+				return msg
+			}
 		}
 	}
 	if h.server.deps != nil && h.server.deps.Config != nil && h.server.deps.Config.Hub.ContributeSuspended {
