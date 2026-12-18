@@ -35,8 +35,10 @@ name: v7 Sync
 # github.com/hivecommons/crux module. Every later v6 change under src/crux,
 # and every change to a Crux import, therefore conflicts forever. That is a
 # mechanical rewrite, not a judgement call, so .github/scripts/v7-sync-resolve.sh
-# re-applies it: keep v7's deletions, take v6's side everywhere else, rewrite
-# the imports, and prove the result differs from v6 only by that rewrite.
+# re-applies it: keep v7's deletions, keep v7's side of the v7-owned Crux-cut
+# files (V7_KEEP and the Crux-naming non-Go files), take v6's side everywhere
+# else, rewrite the imports, and prove the result differs from v6 only by
+# that rewrite.
 #
 # The resolver never guesses at a real conflict. A delete/modify conflict
 # outside the retired paths, a v7-only file it cannot re-apply, or a .go edit
@@ -59,7 +61,10 @@ name: v7 Sync
 # in one pass: it ports the v6 src/crux delta to a hivecommons/crux branch,
 # opens the port PR, bumps the v7 pin to that commit, and regenerates NOTICE,
 # so the sync PR proceeds without a hand-run port + pin + NOTICE cycle
-# (#24038). If any step fails the run still stops, names the failed step, and
+# (#24038). When the delta is already on crux main (ported by hand, which the
+# subject-based pin-to-delta mapping cannot see, #25247) the port is skipped
+# and the pin is re-bumped to main's tip instead. If any step fails the run
+# still stops, names the failed step, and
 # writes the recipe to the job summary and the open sync PR body. Anything
 # that is not the stale-pin class still fails with the raw build output.
 #
@@ -298,7 +303,7 @@ jobs:
               {
                 echo "### v6 -> v7 sync resolved as a Crux top-up"
                 echo ""
-                echo "Every conflict was the v7 Crux module cut. The resolver kept v7's \`src/crux\` deletion, took v6's side everywhere else, and rewrote the imports to \`github.com/hivecommons/crux\`. The build step gates the push."
+                echo "Every conflict was the v7 Crux module cut. The resolver kept v7's \`src/crux\` deletion, kept v7's side of the v7-owned Crux-cut files, took v6's side everywhere else, and rewrote the imports to \`github.com/hivecommons/crux\`. The build step gates the push."
               } >> "$GITHUB_STEP_SUMMARY"
             else
             # If the resolver failed early the merge is still conflicted and
@@ -590,7 +595,7 @@ jobs:
             fi
             if [ "${RESOLVED}" = "true" ]; then
               printf '%s\n' \
-                "**This PR is a Crux top-up produced by the conflict resolver.** Every conflict was v7's Crux module cut, so the tree is v6 plus the external \`github.com/hivecommons/crux\` rewrite: v7's \`src/crux\` deletion kept, v6's side taken everywhere else, imports rewritten, and the integration workflows regenerated. The workflow ran \`go build ./...\`, \`go vet ./...\`, and the release-line guard before pushing, and it deliberately did **not** auto-label the PR for Tide: a maintainer reviews the tree and merges it with a merge commit." \
+                "**This PR is a Crux top-up produced by the conflict resolver.** Every conflict was v7's Crux module cut, so the tree is v6 plus the external \`github.com/hivecommons/crux\` rewrite: v7's \`src/crux\` deletion kept, v7's side of the v7-owned Crux-cut files kept, v6's side taken everywhere else, imports rewritten, and the integration workflows regenerated. The workflow ran \`go build ./...\`, \`go vet ./...\`, and the release-line guard before pushing, and it deliberately did **not** auto-label the PR for Tide: a maintainer reviews the tree and merges it with a merge commit." \
                 ""
             fi
           } > "$RUNNER_TEMP/v7-sync-body.md"

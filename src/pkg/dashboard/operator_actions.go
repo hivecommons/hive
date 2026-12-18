@@ -65,6 +65,10 @@ const (
 	// operatorActionReleaseQueue is the takeover-free alternative
 	// (hivecommons/hive#25040): the item joins the unclaimed fix queue.
 	operatorActionReleaseQueue = "release-queue"
+	// Watch / Unwatch are the operator-notice follows (hivecommons/hive#25216):
+	// the per-viewer watch list behind /api/pr-follow.
+	operatorActionWatch   = "watch"
+	operatorActionUnwatch = "unwatch"
 
 	// Stored outcomes: what the endpoint answered when the action was
 	// submitted. `pending` is a delegated decision still running; the job's
@@ -376,6 +380,11 @@ type operatorActionRequest struct {
 	Note   string
 	Target string
 	Head   string
+	// Repo and Number name the item for a route that carries neither in its
+	// path (/api/pr-follow). They are empty/zero for the item routes, whose
+	// path values win.
+	Repo   string
+	Number int
 }
 
 // operatorActionFromBody maps one endpoint's request body onto a canonical
@@ -395,6 +404,12 @@ func operatorActionFromBody(endpoint string, body []byte) (operatorActionRequest
 		// Chosen is the preview button the operator pressed ("Let hive do
 		// that · previewed adopt-supersede"), hivecommons/hive#15126.
 		Chosen string `json:"chosen"`
+		// Repo / Number / Watching carry the PR a follow route names in its
+		// body rather than its path (hivecommons/hive#25216).
+		Repo     string `json:"repo"`
+		Number   int    `json:"number"`
+		PR       string `json:"pr"`
+		Watching *bool  `json:"watching"`
 	}
 	if len(bytes.TrimSpace(body)) > 0 {
 		_ = json.Unmarshal(body, &raw)
@@ -463,6 +478,26 @@ func operatorActionFromBody(endpoint string, body []byte) (operatorActionRequest
 	case "sentinel-confirm":
 		out.Action = operatorActionConfirmSentinel
 		out.Note = truncateOperatorNote(raw.Comment)
+	case "pr-follow":
+		if raw.Watching == nil {
+			return out, false
+		}
+		out.Action = operatorActionUnwatch
+		if *raw.Watching {
+			out.Action = operatorActionWatch
+		}
+		out.Repo = strings.TrimSpace(raw.Repo)
+		out.Number = raw.Number
+		// The route also accepts the canonical "repo#number" key; the ledger
+		// needs the parts, so split it here exactly as the handler does.
+		if pr := strings.TrimSpace(raw.PR); pr != "" {
+			if hash := strings.LastIndex(pr, "#"); hash > 0 && hash < len(pr)-1 {
+				out.Repo = pr[:hash]
+				if n, err := strconv.Atoi(pr[hash+1:]); err == nil {
+					out.Number = n
+				}
+			}
+		}
 	default:
 		return out, false
 	}
@@ -630,7 +665,20 @@ func (s *Server) recordOperatorAction(h http.HandlerFunc) http.HandlerFunc {
 		owner, repoName := r.PathValue("owner"), r.PathValue("repo")
 		number, err := strconv.Atoi(r.PathValue("number"))
 		if owner == "" || repoName == "" || err != nil || number <= 0 {
-			return
+			// A route whose target travels in the body instead of the path
+			// (/api/pr-follow, #25216): fall back to the parsed request. A
+			// bare repo is qualified with the hive's project.org.
+			if req.Repo == "" || req.Number <= 0 {
+				return
+			}
+			owner, repoName = splitOperatorActionRepo(req.Repo)
+			if owner == "" && s.deps != nil && s.deps.Config != nil {
+				owner = strings.TrimSpace(s.deps.Config.Project.Org)
+			}
+			number = req.Number
+			if owner == "" || repoName == "" {
+				return
+			}
 		}
 		repoFull := owner + "/" + repoName
 		if head == "" {
@@ -653,6 +701,16 @@ func (s *Server) recordOperatorAction(h http.HandlerFunc) http.HandlerFunc {
 		}
 		s.invalidateStageTrackerCache()
 	}
+}
+
+// splitOperatorActionRepo splits an "owner/repo" body value into its parts;
+// a bare name is returned as the repo with an empty owner.
+func splitOperatorActionRepo(repo string) (owner, name string) {
+	repo = strings.TrimSpace(repo)
+	if i := strings.LastIndex(repo, "/"); i > 0 && i < len(repo)-1 {
+		return repo[:i], repo[i+1:]
+	}
+	return "", repo
 }
 
 // settleOperatorAction closes the pending let-hive-decide record once the

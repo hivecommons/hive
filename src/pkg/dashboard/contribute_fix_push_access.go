@@ -268,6 +268,18 @@ func (h *ContributeWSHub) rememberFixPushFacts(key string, e fixPushFactsEntry) 
 	h.fixPushFacts[key] = e
 }
 
+// fixPRHeadRepo is repo#number's head repository (owner/name) from the
+// push-facts cache, or "" when the hub never read it. Age is ignored: a PR's
+// head repository does not change.
+func (h *ContributeWSHub) fixPRHeadRepo(repo string, number int) string {
+	if h == nil {
+		return ""
+	}
+	h.fixPushFactsMu.Lock()
+	defer h.fixPushFactsMu.Unlock()
+	return h.fixPushFacts[fixqueue.Key(repo, number)].headRepo
+}
+
 // fixPushLevel reports whether login holds write or admin on repo, from the
 // cache when a successful read is fresh. known is false when the answer could
 // not be read; such answers are never cached. The repository owner always
@@ -306,7 +318,7 @@ func (h *ContributeWSHub) fixPushLevel(repo, login string) (canPush, known bool)
 //
 //  1. a recorded author direction is offered only to its author's relay
 //     (hivecommons/hive#24343);
-//  2. a repository the relay is push-held from is not taken
+//  2. a PR or repository the relay is push-held from is not taken
 //     (hivecommons/hive#23927);
 //  3. a rerouted PR is taken: a person chose this relay, and the reroute
 //     prompt already says to open a replacement PR when the branch cannot
@@ -343,6 +355,9 @@ func (h *ContributeWSHub) takeableFixes(target *ContributorConnection, items []f
 		if _, isHeld := h.contributorRepoPushHeldLogin(login, repo, now); isHeld {
 			// The relay is push-held from this repository; another
 			// contributor's relay may still push the fix.
+			continue
+		}
+		if _, isHeld := h.contributorPushHeldLogin(login, repo, it.Number, now); isHeld {
 			continue
 		}
 		if it.Rerouted() {

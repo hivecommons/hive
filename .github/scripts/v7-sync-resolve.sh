@@ -34,6 +34,14 @@
 #   - .github/workflows/v2-tests.yml keeps the current branch's side of its
 #     conflict hunks: v6's side re-adds the in-tree crux/agent test shard,
 #     which cannot exist on this line. v6's other changes to the file are kept.
+#   - A file v7 owns semantically (V7_KEEP below, or a non-Go file that names
+#     Crux in either version) also keeps v7's side of its conflict hunks and
+#     the merged content elsewhere: these files carry the external-module
+#     adaptations themselves (Dockerfile.contributor, the v2-ci and
+#     go-security Crux steps, NOTICE's pin block, the external-module test
+#     scans). Taking v6's side of their conflicts reset those adaptations on
+#     every sync, and they had to be re-applied by hand four times (#25247).
+#     v6's changes outside the conflicting hunks still merge.
 #
 # Every other conflicted file takes v6's side. That discards v7's side, which
 # is only ever v6's older content plus the rewrite above; the rewrite below
@@ -41,7 +49,10 @@
 # differs from v6 back to v6's content, except the Crux-specific files listed
 # in V7_KEEP below. A v7-only edit the resolver does not know about therefore
 # comes out as an unexpected diff and fails the run instead of being dropped
-# silently.
+# silently. A .go file v7 edited beyond the import rewrite is that same
+# silent-loss class (reset-to-v6 drops it without a diff to see), so an
+# up-front guard proves v7's Go divergence from the merge base is the import
+# rewrite plus the V7_KEEP adaptations and nothing else.
 #
 # Deliberately NOT resolved here: a conflict whose incoming file needs a new
 # dependency only v6 has (go.mod/go.sum are edited but not tidied), and the
@@ -63,15 +74,73 @@ RELEASE_LINES='.github/release-lines.yml'
 GOVERNANCE='.github/scripts/integration-governance.cjs'
 
 # Files v7 owns semantically (not just by the import rewrite) because they
-# describe or enforce the external-module boundary. Reset-to-v6 skips them.
-# Keep in sync with the comments in each file and with the v7 tree.
+# describe or enforce the external-module boundary, plus the v7-line CI
+# adaptations the Crux-name heuristic below cannot see. They keep v7's side
+# of their conflict hunks, reset-to-v6 skips them, and the final Go-diff
+# check exempts them. Keep in sync with the comments in each file and with
+# the v7 tree: a v7-owned .go adaptation missing from this list fails the
+# unknown-Go-edit guard below instead of being reset silently (#25247).
 V7_KEEP=(
+  .github/workflows/hive-action-smoke-tests.yml
+  src/internal/settingsparity/settingsparity.go
   src/internal/testutil/crux_file_size_ratchet_test.go
   src/internal/testutil/crux_outbound_ratchet_test.go
+  src/internal/testutil/sleep_ratchet_test.go
+  src/pkg/config/coverage_package_partition_test.go
+  src/pkg/config/env_vars_doc_parity_test.go
+  src/pkg/github/cross_repo_verified_close_test.go
+  src/pkg/hivectl/relay_intake.go
+  src/pkg/hivectl/relay_permit.go
+  src/pkg/policies/policy_tools_exist_test.go
+  src/pkg/prosefilter/outbound_sites_test.go
+  src/scripts/check-prometheusrule.sh
 )
 
 die() { echo "v7-sync-resolve: $*" >&2; exit 1; }
 say() { echo "v7-sync-resolve: $*"; }
+
+# keep_ours_hunks FILE: resolve a conflicted file by keeping the current
+# branch's side of every conflict hunk and the merged content elsewhere, so
+# the other side's changes outside the conflicting hunks survive. The base
+# section of a diff3-style hunk (|||||||) is discarded with the incoming
+# side.
+keep_ours_hunks() {
+  local f="$1"
+  awk '
+    /^<<<<<<< / { side = 1; next }
+    /^\|\|\|\|\|\|\| / && side == 1 { side = 3; next }
+    /^=======$/ && (side == 1 || side == 3) { side = 2; next }
+    /^>>>>>>> / && side == 2 { side = 0; next }
+    side != 2 && side != 3 { print }
+  ' "${f}" > "${f}.resolved"
+  mv "${f}.resolved" "${f}"
+  git add -- "${f}"
+}
+
+# v7_owned PATH: does v7 own this path's content rather than just carrying
+# the import rewrite of it? The V7_KEEP list first: entries there are owned
+# by declaration, whatever their type. A non-Go file that mentions Crux in
+# either version carries an externalization edit (a workflow that no longer
+# addresses ./crux/..., NOTICE, a doc, a Dockerfile). Go files outside
+# V7_KEEP are never owned: their only legitimate v7-side delta is the
+# import rewrite, which the guard below and the final check enforce.
+v7_owned() {
+  local path="$1" entry
+  for entry in "${V7_KEEP[@]}"; do
+    [ "${path}" = "${entry}" ] && return 0
+  done
+  case "${path}" in
+    *.go) return 1 ;;
+  esac
+  # `|| true` on both: a path can exist on only one side, and pipefail would
+  # otherwise surface that as the pipeline's status instead of grep's.
+  if { git show "HEAD:${path}" 2>/dev/null || true
+       git show "${theirs}:${path}" 2>/dev/null || true
+     } | grep -qi 'crux'; then
+    return 0
+  fi
+  return 1
+}
 
 git rev-parse --git-dir >/dev/null 2>&1 || die "not a git checkout"
 gitdir="$(git rev-parse --git-dir)"
@@ -80,11 +149,39 @@ theirs="$(git rev-parse MERGE_HEAD)"
 
 # --- 1. Resolve the conflicts by pattern -----------------------------------
 #
-# Delete-side conflicts (the retired module and workflow) keep v7's deletion.
-# v2-tests.yml keeps the current branch's hunks. Everything else takes the
-# incoming (v6) side.
+# First, prove v7's own Go edits are all known: the conflict loop and the
+# reset-to-v6 below take v6's side of everything that is not a v7-owned
+# path, so a .go file v7 edited beyond the Crux import rewrite (an
+# external-module test adaptation) would be reset with no diff left to see
+# - the #25247 sync wiped that class four times before someone re-applied
+# it by hand. Fail instead: v7's Go divergence from the merge base is the
+# import rewrite plus the V7_KEEP adaptations, nothing else. A hit means the
+# path belongs in V7_KEEP or the edit belongs back on v6; a maintainer
+# decides which.
+#
+# Then the pattern itself. Delete-side conflicts (the retired module and
+# workflow) keep v7's deletion. v2-tests.yml and the other v7-owned files
+# keep the current branch's hunks. Everything else takes the incoming (v6)
+# side.
 unmerged="$(git status --porcelain | grep -E '^(DD|AU|UD|UA|DU|AA|UU) ' || true)"
 [ -n "${unmerged}" ] || die "no conflicted paths; nothing to resolve"
+
+base="$(git merge-base HEAD "${theirs}")"
+[ -n "${base}" ] || die "no merge base between HEAD and ${theirs}"
+unknown_go="$(git diff -U0 "${base}" HEAD -- '*.go' | awk \
+  -v old="${CRUX_OLD}" -v new="${CRUX_NEW}" '
+  /^diff --git / { f = $3; sub(/^a\//, "", f); removed = 0; next }
+  /^(deleted|new) file mode/ { removed = 1; next }
+  /^[+-][^+-]/ {
+    if (!removed && index($0, old) == 0 && index($0, new) == 0) print f
+  }
+' | sort -u | grep -vxF -f <(printf '%s\n' "${V7_KEEP[@]}") || true)"
+if [ -n "${unknown_go}" ]; then
+  echo "v7-sync-resolve: v7 carries Go edits beyond the Crux rewrite that are not in V7_KEEP;" >&2
+  echo "v7-sync-resolve: taking v6's side would drop them silently. Add them to V7_KEEP or revert them on v7:" >&2
+  printf '%s\n' "${unknown_go}" >&2
+  exit 1
+fi
 
 while IFS= read -r entry; do
   [ -n "${entry}" ] || continue
@@ -104,24 +201,16 @@ while IFS= read -r entry; do
 done <<<"${unmerged}"
 
 # v2-tests.yml: keep the "ours" side of each conflict hunk (the current v7
-# branch), keep the rest of the merged file. The base section of a
-# diff3-style hunk (|||||||) is discarded with the incoming side.
+# branch), keep the rest of the merged file.
 if git status --porcelain -- "${V2_TESTS}" | grep -qE '^(AA|UU) '; then
-  awk '
-    /^<<<<<<< / { side = 1; next }
-    /^\|\|\|\|\|\|\| / && side == 1 { side = 3; next }
-    /^=======$/ && (side == 1 || side == 3) { side = 2; next }
-    /^>>>>>>> / && side == 2 { side = 0; next }
-    side != 2 { print }
-  ' "${V2_TESTS}" > "${V2_TESTS}.resolved"
-  mv "${V2_TESTS}.resolved" "${V2_TESTS}"
-  git add -- "${V2_TESTS}"
+  keep_ours_hunks "${V2_TESTS}"
 fi
 
 # Re-read the status once: the first loop staged deletions for the retired
 # paths, and those are no longer conflicts.
 remaining="$(git status --porcelain | grep -E '^(AA|UU|AU|UA|DU|UD) ' || true)"
 take_theirs=()
+keep_ours=()
 while IFS= read -r entry; do
   [ -n "${entry}" ] || continue
   status="${entry%% *}"
@@ -133,8 +222,20 @@ while IFS= read -r entry; do
     DD|AU|UD|UA|DU|AA|UU) ;;
     *) continue ;;
   esac
-  take_theirs+=("${path}")
+  # A v7-owned file keeps v7's side of its conflict hunks (with v6's changes
+  # outside them); everything else takes v6's side and the rewrite below
+  # re-applies v7's transformation on top.
+  if { [ "${status}" = AA ] || [ "${status}" = UU ]; } && v7_owned "${path}"; then
+    keep_ours+=("${path}")
+  else
+    take_theirs+=("${path}")
+  fi
 done <<<"${remaining}"
+if [ "${#keep_ours[@]}" -gt 0 ]; then
+  for path in "${keep_ours[@]}"; do
+    keep_ours_hunks "${path}"
+  done
+fi
 if [ "${#take_theirs[@]}" -gt 0 ]; then
   # One checkout for the whole set: a per-path call costs seconds each in a
   # tree this size.
@@ -161,27 +262,9 @@ git rm -q -f --ignore-unmatch -- "${RETIRED_WORKFLOW}" 2>/dev/null || true
 # additions at different offsets, for example). v7's tree is v6's tree, so any
 # path that is not a Crux-specific file goes back to exactly v6's version. A
 # path that exists only on v7 is content the resolver cannot re-apply, so it
-# refuses unless it is Crux documentation.
-v7_owned() {
-  local path="$1" entry
-  for entry in "${V7_KEEP[@]}"; do
-    [ "${path}" = "${entry}" ] && return 0
-  done
-  # A non-Go file that mentions Crux in either version carries an
-  # externalization edit (a workflow that no longer addresses ./crux/...,
-  # NOTICE, a doc, a Dockerfile). Keep the merge result for it.
-  case "${path}" in
-    *.go) return 1 ;;
-  esac
-  # `|| true` on both: a path can exist on only one side, and pipefail would
-  # otherwise surface that as the pipeline's status instead of grep's.
-  if { git show "HEAD:${path}" 2>/dev/null || true
-       git show "${theirs}:${path}" 2>/dev/null || true
-     } | grep -qi 'crux'; then
-    return 0
-  fi
-  return 1
-}
+# refuses unless it is Crux documentation. v7-owned paths (V7_KEEP, or the
+# Crux-naming non-Go files) keep the merge result instead: their v7 side is
+# the adaptation itself, not something the rewrite can re-apply.
 
 reset_paths=()
 while IFS="$(printf '\t')" read -r status path rest; do

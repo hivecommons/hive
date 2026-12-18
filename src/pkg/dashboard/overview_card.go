@@ -796,7 +796,7 @@ func cardFilteredBand(row cardIssueRow, in cardInputs) OverviewCardBand {
 	case reason == github.IssueFilterReason:
 		return cardIssueFilterBand(row, code+"issue_filter")
 	case reason == cardAgentProposalReason:
-		return cardBand(cardBandNotWork, code+"agent_proposal", "An agent's proposal that has not been acknowledged; the self-authorization hold is off here.")
+		return cardBand(cardBandNotWork, code+"agent_proposal", "An agent's proposal that has not been acknowledged.")
 	}
 	return cardUnexplained("bucket", "The scanner filtered it for a reason the card does not know ("+nonEmpty(reason, "no reason")+").")
 }
