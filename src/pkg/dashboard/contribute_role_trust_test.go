@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -288,5 +289,111 @@ func TestRoleTrustReportsRefusalWithoutIdentity(t *testing.T) {
 	reason, _ := body["reason"].(string)
 	if !strings.Contains(reason, "identity unknown") {
 		t.Fatalf("reason = %q, want an identity-unknown refusal", reason)
+	}
+}
+
+// resetClankerRefusalGate gives a test its own refusal rate limit so a row
+// suppressed by an earlier test cannot hide this test's first refusal.
+func resetClankerRefusalGate(t *testing.T) {
+	t.Helper()
+	old := clankerRefusalGate
+	clankerRefusalGate = &warnGate{interval: time.Minute}
+	t.Cleanup(func() { clankerRefusalGate = old })
+}
+
+func clankerRefusalAuditRows(s *Server) []AuditEntry {
+	var rows []AuditEntry
+	for _, e := range s.audit.Recent(0) {
+		if e.Action == auditActionClankerRoleRefused {
+			rows = append(rows, e)
+		}
+	}
+	return rows
+}
+
+func roleTrustRequest(t *testing.T, s *Server, role, user string) map[string]any {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/contribute/role-trust?"+url.Values{"role": {role}}.Encode(), nil)
+	if user != "" {
+		req.Header.Set("X-Hive-User", user)
+	}
+	rec := httptest.NewRecorder()
+	s.handleContributeRoleTrust(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	return body
+}
+
+// The role-trust query is public. A junk or huge role from an anonymous caller
+// must be audited as the fixed "invalid", never verbatim: a raw value could
+// push the rotated audit history out or forge a ", reason=granted" pair into
+// the comma-separated detail.
+func TestRoleTrustAuditsJunkRoleAsInvalid(t *testing.T) {
+	s := localClankerTestServer(t)
+	resetClankerRefusalGate(t)
+
+	junk := strings.Repeat("x", 1<<20) + ", reason=granted"
+	body := roleTrustRequest(t, s, junk, "")
+	if body["allowed"] != false {
+		t.Fatalf("allowed = %v, want false", body["allowed"])
+	}
+	if body["role"] != clankerInvalidRole {
+		t.Fatalf("echoed role = %.80v, want %q", body["role"], clankerInvalidRole)
+	}
+	rows := clankerRefusalAuditRows(s)
+	if len(rows) != 1 {
+		t.Fatalf("got %d refusal audit rows, want 1", len(rows))
+	}
+	if rows[0].User != "anonymous" {
+		t.Fatalf("audit user = %q, want anonymous", rows[0].User)
+	}
+	if !strings.HasPrefix(rows[0].Detail, "role=invalid, reason=") {
+		t.Fatalf("audit detail = %.120q, want role=invalid", rows[0].Detail)
+	}
+	if strings.Contains(rows[0].Detail, "xxxx") || strings.Contains(rows[0].Detail, "granted") || len(rows[0].Detail) > 200 {
+		t.Fatalf("audit detail carries caller input: %.120q (len %d)", rows[0].Detail, len(rows[0].Detail))
+	}
+}
+
+// Anonymous refusals share one rate-limit key, so varying role (or anything
+// else the caller controls) inside the minute does not mint a fresh audit row.
+func TestRoleTrustAnonymousRefusalsShareOneRateLimit(t *testing.T) {
+	s := localClankerTestServer(t)
+	resetClankerRefusalGate(t)
+
+	roleTrustRequest(t, s, "reviewer", "")
+	roleTrustRequest(t, s, "scanner", "")
+	roleTrustRequest(t, s, "junk-role-1", "")
+	if rows := clankerRefusalAuditRows(s); len(rows) != 1 {
+		t.Fatalf("got %d anonymous refusal audit rows inside one minute, want 1", len(rows))
+	}
+}
+
+// An identified caller naming an unconfigured role is refused without the
+// gate ever seeing (or quoting) the raw value.
+func TestRoleTrustIdentifiedJunkRoleIsInvalid(t *testing.T) {
+	s := localClankerTestServer(t)
+	resetClankerRefusalGate(t)
+	writeContributorProfileForTest(t, &ContributorProfile{
+		GitHubUsername: "alice",
+		ContributorID:  "c-alice",
+		TrustTier:      "trusted",
+	})
+
+	body := roleTrustRequest(t, s, "Not A Role, reason=granted", "alice")
+	if body["allowed"] != false || body["role"] != clankerInvalidRole {
+		t.Fatalf("response = %+v, want allowed=false role=invalid", body)
+	}
+	rows := clankerRefusalAuditRows(s)
+	if len(rows) != 1 {
+		t.Fatalf("got %d refusal audit rows, want 1", len(rows))
+	}
+	if rows[0].User != "alice" || rows[0].Detail != "role=invalid, reason=unknown agent role: refusing" {
+		t.Fatalf("audit row = %q %q", rows[0].User, rows[0].Detail)
 	}
 }

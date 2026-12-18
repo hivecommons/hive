@@ -761,20 +761,54 @@ func findContributorByVerifiedLogin(login string) *ContributorProfile {
 const auditActionClankerRoleRefused = "clanker-role-refused"
 
 // clankerRefusalGate bounds the log and audit volume these public routes see
-// from probing: one row per user, role and reason per minute. Anonymous
+// from probing: one row per user, role and reason per minute for an identified
+// caller, and one row per minute for ALL anonymous callers together. Anonymous
 // callers are audited under "anonymous" rather than skipped, because a refusal
-// with no identity is still a refusal an operator may need to explain.
+// with no identity is still a refusal an operator may need to explain; their
+// key carries nothing the caller controls, so varying the query cannot mint
+// fresh keys (or reset the gate's bounded key map) to flood the audit log.
 var clankerRefusalGate = &warnGate{interval: time.Minute}
+
+// clankerInvalidRole is logged and audited in place of a caller-supplied role
+// that is not a configured agent name. The role-trust query is public, so the
+// raw value is unbounded caller input: logging it verbatim would let a caller
+// push the rotated audit history out with huge values or forge extra
+// key=value pairs into the comma-separated audit detail.
+const clankerInvalidRole = "invalid"
+
+var clankerRoleNameRE = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+
+// sanitizeClankerRole returns role when it is a short, plain agent name that is
+// configured in cfg.Agents, and clankerInvalidRole otherwise (including when
+// the hive config is unavailable).
+func (s *Server) sanitizeClankerRole(role string) string {
+	if !clankerRoleNameRE.MatchString(role) {
+		return clankerInvalidRole
+	}
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return clankerInvalidRole
+	}
+	if _, ok := s.deps.Config.Agents[role]; !ok {
+		return clankerInvalidRole
+	}
+	return role
+}
 
 func (s *Server) recordClankerGateRefusal(username, role, reason string) {
 	if s == nil {
 		return
 	}
+	// Backstop for every caller: whatever reaches the log is a plain name.
+	if !clankerRoleNameRE.MatchString(role) {
+		role = clankerInvalidRole
+	}
 	auditUser := username
+	gateKey := auditUser + "|" + role + "|" + reason
 	if auditUser == "" {
 		auditUser = "anonymous"
+		gateKey = auditUser
 	}
-	if _, ok := clankerRefusalGate.allow(auditUser+"|"+role+"|"+reason, time.Now()); !ok {
+	if _, ok := clankerRefusalGate.allow(gateKey, time.Now()); !ok {
 		return
 	}
 	if s.logger != nil {
@@ -833,7 +867,14 @@ func (s *Server) localClankerGate(username, role string) (bool, string, *Contrib
 // custom-error page could swallow; the runner must treat anything but
 // allowed=true as a refusal.
 func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Request) {
-	role := normalizeAgentRole(r.URL.Query().Get("role"))
+	rawRole := normalizeAgentRole(r.URL.Query().Get("role"))
+	// Only a configured agent name is ever echoed, logged, audited or passed
+	// to the gate (whose refusal reasons quote the role). An empty role is
+	// left empty so the gate can give its own "must name a role" reason.
+	role := rawRole
+	if role != "" {
+		role = s.sanitizeClankerRole(rawRole)
+	}
 	resp := map[string]any{
 		"role":    role,
 		"allowed": false,
@@ -847,6 +888,16 @@ func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	resp["github_username"] = username
+	if role != rawRole {
+		// Not a configured agent name. Refuse without consulting the gate,
+		// so junk can never be evaluated as an agent literally named
+		// "invalid".
+		reason := "unknown agent role: refusing"
+		s.recordClankerGateRefusal(username, role, reason)
+		resp["reason"] = reason
+		jsonResponse(w, resp)
+		return
+	}
 	allowed, reason, profile := s.localClankerGate(username, role)
 	if profile != nil {
 		resp["trust_tier"] = profile.TrustTier
