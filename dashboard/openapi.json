@@ -43102,6 +43102,107 @@
         }
       }
     },
+    "/api/stars": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "List the signed-in user’s Activity Monitor stars",
+        "description": "Stars are private to the dashboard user, persisted on the spoke, and never written to GitHub. Requires a signed-in dashboard user.",
+        "responses": {
+          "200": {
+            "description": "Current user’s stars, sorted by key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "stars"
+                  ],
+                  "properties": {
+                    "stars": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "example": "owner/repo#123"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in required"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Set or clear an Activity Monitor star",
+        "description": "Updates a star for the signed-in dashboard user and returns their full sorted star list. Each user can have up to 500 stars.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "key"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "description": "Issue or pull request key (owner/repo#number); trimmed and lower-cased by the server",
+                    "example": "owner/repo#123"
+                  },
+                  "starred": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "True to star, false to unstar"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current user’s stars, sorted by key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "stars"
+                  ],
+                  "properties": {
+                    "stars": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "example": "owner/repo#123"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON, invalid key, or star limit reached"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "500": {
+            "description": "Could not save stars"
+          }
+        }
+      }
+    },
     "/api/notes/{id}": {
       "delete": {
         "tags": [

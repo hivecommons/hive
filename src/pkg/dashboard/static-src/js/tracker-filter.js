@@ -416,8 +416,8 @@
       _hamStarsPending = _hamStarsPending.then(async () => {
         const was = _hamStars.has(key);
         if (was) _hamStars.delete(key); else _hamStars.add(key);
-        renderStageTracker();
         try {
+          renderStageTracker();
           const r = await fetch('/api/stars', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, starred: !was }) });
           if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || ('HTTP ' + r.status));
           const d = await r.json();
@@ -427,7 +427,7 @@
           if (typeof showToast === 'function') showToast('Could not save star: ' + err.message, 'error');
         }
         renderStageTracker();
-      });
+      }).catch(err => console.error('Could not render stars:', err));
     }
 
     function hamNotesPanelId(key) { return 'ham-notes-' + String(key || '').replace(/[^a-z0-9]+/gi, '-'); }
