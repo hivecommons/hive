@@ -209,6 +209,42 @@ func TestFixRecoverBudget(t *testing.T) {
 	}
 }
 
+// Observed 2026-12-18 on hivecommons/hive#25080 (hive v6): the PR flapped
+// 072 -> 080 (release-in-progress) -> 072 on one head, and each return got
+// a fresh requeue budget with no interval, because Resolve cleared it.
+func TestFixRecoverBudgetSurvivesStageFlap(t *testing.T) {
+	hub, _, store := reworkHub(t)
+	key := stagelabels.Key("org/r", 1)
+	noteRework(store, "org/r", 1, stagelabels.ReturnedToContributor, "alice")
+	t0 := time.Now()
+	flap := func() { hub.Resolve(context.Background(), "org", "r", 1) }
+
+	if !hub.takeFixRecovery(key, "h1", t0) {
+		t.Fatal("first requeue refused")
+	}
+	flap()
+	if hub.takeFixRecovery(key, "h1", t0.Add(3*time.Minute)) {
+		t.Fatal("leaving 072 reset the interval: requeue allowed 3m after the last one")
+	}
+	if !hub.takeFixRecovery(key, "h1", t0.Add(fixRecoverInterval)) {
+		t.Fatal("second requeue refused after the interval")
+	}
+	flap()
+	if !hub.takeFixRecovery(key, "h1", t0.Add(2*fixRecoverInterval)) {
+		t.Fatal("third requeue refused after the interval")
+	}
+	flap()
+	if hub.takeFixRecovery(key, "h1", t0.Add(3*fixRecoverInterval)) {
+		t.Fatal("leaving 072 reset the count: requeue allowed past the budget")
+	}
+	if rec, _ := store.Get(key); !fixRecoveryExhausted(rec.ReworkRequeue, "h1") {
+		t.Fatalf("budget not reported exhausted after flaps: %+v", rec.ReworkRequeue)
+	}
+	if !hub.takeFixRecovery(key, "h2", t0.Add(4*fixRecoverInterval)) {
+		t.Fatal("a new head must still get a fresh budget")
+	}
+}
+
 // Observed 2026-12-15 on knuckle (hivecommons/hive#24092):
 // projectbluefin/actions#848 sat in 072 on one head that no fix run moved,
 // and the hub dispatched it fixRecoverMaxRequeues times per process,
