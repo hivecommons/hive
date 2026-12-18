@@ -308,11 +308,17 @@ func (m *Manager) applyBobCommandDenials(agentName, home string, uid int, r bobR
 		m.logger.Warn("bob restrictions: marshal failed", "agent", agentName, "error", err)
 		return
 	}
-	files := map[string][]byte{
-		filepath.Join(dir, bobSettingsFileName): out,
-		marker:                                  []byte("managed by hive; remove the agent's tool deny rules to restore the shared settings\n"),
+	// An ordered slice, not a map: a tolerated file must not end the launch
+	// before the other file is written and the directory is owned.
+	files := []struct {
+		path string
+		body []byte
+	}{
+		{filepath.Join(dir, bobSettingsFileName), out},
+		{marker, []byte("managed by hive; remove the agent's tool deny rules to restore the shared settings\n")},
 	}
-	for path, body := range files {
+	for _, f := range files {
+		path, body := f.path, f.body
 		if err := writeBobRestrictionFile(path, body); err != nil {
 			if errors.Is(err, fs.ErrPermission) && bobRestrictionFileCurrent(path, body, r.DeniedCommands, hookCmd) {
 				// The agent UID owns the file and directory from the previous
@@ -320,7 +326,7 @@ func (m *Manager) applyBobCommandDenials(agentName, home string, uid int, r bobR
 				// disk already carries the deny rules (and the guard hook
 				// when the helper exists), so nothing needs repair (#24925).
 				m.logger.Info("bob restrictions: file owned by agent already carries the deny rules", "agent", agentName, "path", path)
-				return
+				continue
 			}
 			m.logger.Warn("bob restrictions: write failed", "agent", agentName, "path", path, "error", err)
 			return
