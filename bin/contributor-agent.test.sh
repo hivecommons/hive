@@ -1842,6 +1842,37 @@ if [[ -e "${cred}.hive-launcher" ]]; then
   echo "#25243: a symlinked credentials file must never be marked launcher-owned" >&2
   exit 1
 fi
+rm -f "$cred" "${cred_home}/personal-credentials.json"
+# Every truthy spelling is_truthy accepts opts in, not only "true" and "1".
+printf '{"claudeAiOauth":{}}' > "$cred"
+run_cred_env HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=yes
+if [[ ! -f "${cred}.hive-launcher" ]]; then
+  echo "#25243: HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=yes must opt in like true" >&2
+  exit 1
+fi
+# A symlinked ~/.claude directory is refused even when the file inside it is
+# a regular file owned by this user.
+mv "${cred_home}/.claude" "${cred_home}/host-claude"
+ln -s "${cred_home}/host-claude" "${cred_home}/.claude"
+rm -f "${cred_home}/host-claude/.credentials.json.hive-launcher"
+run_cred_env HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=true
+if [[ -e "${cred_home}/host-claude/.credentials.json.hive-launcher" ]]; then
+  echo "#25243: a symlinked ~/.claude must never be marked launcher-owned" >&2
+  exit 1
+fi
+# With no Claude login in this HOME (a Codex-only setup) the opt-in stays quiet.
+rm -rf "${cred_home}/.claude" "${cred_home}/host-claude"
+mkdir -p "${cred_home}/.claude"
+if env -i PATH="${WORK_DIR}/stub-bin:${CORE_PATH}" HOME="$cred_home" \
+    HIVE_REGISTRATION_TOKEN=test-token \
+    HIVE_ENTRYPOINT_HOOK_DIR="${WORK_DIR}/empty-entrypoint.d" \
+    HIVE_CONTRIBUTOR_AGENT_TEST_RESOLVE_BACKEND=1 \
+    HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=true \
+    bash "${ROOT_DIR}/bin/contributor-agent.sh" 2>&1 >/dev/null \
+    | grep -q "HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED"; then
+  echo "#25243: an absent Claude login must not warn on every start" >&2
+  exit 1
+fi
 rm -rf "$cred_home"
 
 echo "contributor-agent codex + claude contract tests passed"
