@@ -284,8 +284,15 @@ func TestClankerReviewMismatchedReportCanRetry(t *testing.T) {
 		return ghpkg.ExternalVerdictResult{}, nil
 	}
 	session.handleClankerReviewResult(msg)
-	if next := h.claimClankerReview(session.contributor, []ghpkg.ReviewQueueEntry{reviewEntry(1)}, time.Now()); next.Type != clankerReviewAssignType {
-		t.Fatalf("mismatched report prevented retry: %+v", next)
+	if _, ok := h.server.clankerLaneClaims().liveClaim("reviewer", msg.Repo, msg.Number); ok {
+		t.Fatal("mismatched report retained its claim")
+	}
+	entries := []ghpkg.ReviewQueueEntry{reviewEntry(1)}
+	if next := h.claimClankerReview(session.contributor, entries, time.Now()); next.Type != "task_unavailable" {
+		t.Fatalf("mismatched report immediately retried: %+v", next)
+	}
+	if next := h.claimClankerReview(session.contributor, entries, time.Now().Add(clankerReviewDeclineFor+time.Second)); next.Type != clankerReviewAssignType {
+		t.Fatalf("mismatched report prevented retry after cooldown: %+v", next)
 	}
 }
 

@@ -9395,16 +9395,18 @@ function buildLaunchCommand() {
 // aider drive an interactive TUI), so headless mode refuses them LOUDLY at
 // task time rather than silently stalling. Extending this table is how a
 // future PR adds a backend once its headless invocation is verified.
+// reviewCredentials names documented model-login variables that a ClankeR
+// review child may inherit. GitHub and relay credentials are never listed.
 const HEADLESS_BACKENDS = {
   // Use the canonical Crux adapter for capability checks, isolated auth/state,
   // NDJSON results and cancellation. The task is sent on stdin, not argv.
   cline: { flag: [] },
   // claude -p "<prompt>" — print mode: runs the prompt non-interactively and
   // exits. Same perm flags as the interactive launch (bypass permissions).
-  claude: { flag: '-p' },
+  claude: { flag: '-p', reviewCredentials: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'] },
   // litellm is the claude binary pointed at a LiteLLM proxy, so the same
   // print-mode invocation applies.
-  litellm: { flag: '-p' },
+  litellm: { flag: '-p', reviewCredentials: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'] },
   // fakeclaude is the fake-hub fixture's stand-in CLI (bin/fakehub/fake-claude,
   // #24541): claude-shaped `-p <prompt>` one-shot, no credential, no quota.
   // Selected with the backend setting like any real CLI so a client test
@@ -9417,7 +9419,7 @@ const HEADLESS_BACKENDS = {
   // git repository ("Not inside a trusted directory..."), and the task
   // workspace root is exactly that — the agent clones INTO it as its first
   // act. Verified live against codex 0.146.0 via bin/test_backend_smoke.sh.
-  codex: { flag: ['exec', '--skip-git-repo-check'] },
+  codex: { flag: ['exec', '--skip-git-repo-check'], reviewCredentials: ['CODEX_API_KEY', 'OPENAI_API_KEY'] },
   // goose run --no-session -t "<prompt>" — goose's one-shot sub-command. The
   // bare `goose` binary drives the interactive TUI, but `goose run` is a
   // documented non-interactive entry point (#2828): `-t` takes the prompt as
@@ -9470,7 +9472,7 @@ const HEADLESS_BACKENDS = {
   // --approval-mode never exec "<prompt>"` prints the root help, exits 0, and
   // never runs the task — a no-op that would look like a passing run. Verified
   // against 1.0.3: flags must follow `exec`.
-  muse: { flag: 'exec', flagsAfterCommand: true },
+  muse: { flag: 'exec', flagsAfterCommand: true, reviewCredentials: ['META_API_KEY'] },
   // openhands --headless -t "<prompt>" — the OpenHands CLI's documented
   // non-interactive entry point ("openhands --headless -t ..."; argparse
   // rejects --headless without -t/-f with exit 2, so a mis-built argv fails
@@ -9481,7 +9483,7 @@ const HEADLESS_BACKENDS = {
   // classifyTmuxPane() lists below), like opencode/kilo/muse. OpenHands has
   // no --model flag — the model is LLM_MODEL in the environment, which
   // headlessChildEnv() derives from AGENT_MODEL (see NO_MODEL_FLAG_BACKENDS).
-  openhands: { flag: ['--headless', '-t'] },
+  openhands: { flag: ['--headless', '-t'], reviewCredentials: ['LLM_API_KEY'] },
   // qwen: Qwen Code 0.30.0 treats a positional prompt as one-shot by
   // default ("Defaults to one-shot; use -i/--prompt-interactive for
   // interactive", qwen --help), so no one-shot token precedes the prompt:
@@ -9490,12 +9492,12 @@ const HEADLESS_BACKENDS = {
   // exits 1 listing the accepted choices, and a run with no credential
   // selected fails before any task work. Headless-only: hive has no
   // interactive-tmux wiring for qwen, so it joins HEADLESS_ONLY_BACKENDS.
-  qwen: { flag: [] },
+  qwen: { flag: [], reviewCredentials: ['OPENAI_API_KEY', 'DASHSCOPE_API_KEY', 'QWEN_API_KEY'] },
   // crush: Crush's documented one-shot sub-command (crush v1.0.0 run
   // --help). `run` owns -m/--model and -y/--yolo, so flagsAfterCommand
   // puts perm and model flags after it. Headless-only: hive has no
   // interactive-tmux wiring for crush, so it joins HEADLESS_ONLY_BACKENDS.
-  crush: { flag: 'run', flagsAfterCommand: true },
+  crush: { flag: 'run', flagsAfterCommand: true, reviewCredentials: ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY'] },
   // droid exec: Factory Droid's non-interactive sub-command ("Run
   // non-interactively (for scripts/automation)", droid exec --help).
   // --model and --auto exist only on exec, validated against @factory/cli
@@ -9504,27 +9506,27 @@ const HEADLESS_BACKENDS = {
   // --skip-permissions-unsafe are mutually exclusive; hive wires only
   // --auto high and never the skip flag. Headless-only: it joins
   // HEADLESS_ONLY_BACKENDS.
-  droid: { flag: 'exec', flagsAfterCommand: true },
+  droid: { flag: 'exec', flagsAfterCommand: true, reviewCredentials: ['FACTORY_API_KEY'] },
   // codewhale exec: Codewhale's non-interactive prompt ("Run a
   // non-interactive prompt"). exec --auto is the unattended flag
   // (automatic approvals and Full Access, no shell sandbox); an invalid
   // boolean value exits 2 (verified against codewhale 0.10.5). The valued
   // --permission-mode flag behaves the same way. flagsAfterCommand because
   // exec owns --model/--auto parsing. Headless-only.
-  codewhale: { flag: 'exec', flagsAfterCommand: true },
+  codewhale: { flag: 'exec', flagsAfterCommand: true, reviewCredentials: ['DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY'] },
   // kiro-cli chat: the one-shot shape is chat with INPUT positional. The
   // engine is pinned to v3 in the spec tokens because selection is
   // stateful (v2 when --no-interactive is present alone in some flows, v3
   // with --trust-all-tools); pinning keeps every run reproducible.
   // --trust-all-tools is the unattended flag (invalid boolean value exits
   // 2, verified against kiro-cli 3.10.2). Binary is kiro-cli, backend kiro.
-  kiro: { flag: ['chat', '--no-interactive', '--agent-engine', 'v3'], flagsAfterCommand: true },
+  kiro: { flag: ['chat', '--no-interactive', '--agent-engine', 'v3'], flagsAfterCommand: true, reviewCredentials: ['KIRO_API_KEY'] },
   // grok -p: Grok Build's single-turn headless mode ("-p/--single:
   // single-turn, prints response to stdout, exits", bundled user guide).
   // --permission-mode bypassPermissions is the unattended flag and rejects
   // invalid values with exit 2 (verified against grok 1.0.112).
   // Headless-only: no interactive-tmux wiring for grok.
-  grok: { flag: '-p' },
+  grok: { flag: '-p', reviewCredentials: ['XAI_API_KEY'] },
   // hermes -z: Hermes Agent's one-shot mode ("send a single prompt and
   // print ONLY the final response text... Intended for scripts/pipes",
   // hermes --help). Approvals are auto-bypassed in -z by design; --yolo is
@@ -9532,7 +9534,7 @@ const HEADLESS_BACKENDS = {
   // (verified against hermes-agent 0.19.0). The prompt is the value of -z,
   // which the generic argv builder appends last. Headless-only: hive has
   // no interactive-tmux wiring for hermes.
-  hermes: { flag: '-z' },
+  hermes: { flag: '-z', reviewCredentials: ['OPENROUTER_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'DEEPSEEK_API_KEY'] },
   // openclaw agent exec: OpenClaw's isolated headless turn ("Run one
   // isolated headless embedded agent turn", openclaw agent exec --help).
   // The unattended posture is the per-run --config-override overlay
@@ -10910,6 +10912,16 @@ function runClankerReviewTask(task, hub) {
   let child;
   let verdictFile;
   let commentFile;
+  const providerCredentials = (HEADLESS_BACKENDS[BACKEND]?.reviewCredentials || [])
+    .filter(key => process.env[key])
+    .map(key => [key, process.env[key]])
+    .sort((a, b) => b[1].length - a[1].length);
+  function redactReviewText(text) {
+    for (const [, value] of providerCredentials) {
+      text = text.split(value).join('[REDACTED]');
+    }
+    return redactTokens(text);
+  }
   function readReviewFile(file) {
     if (!file) return '';
     const maxBytes = 65536;
@@ -10932,7 +10944,7 @@ function runClankerReviewTask(task, hub) {
         used += n;
       }
       if (used > maxBytes) throw new Error('review artifact exceeds 65536 bytes');
-      return redactTokens(buf.subarray(0, used).toString('utf8'));
+      return redactReviewText(buf.subarray(0, used).toString('utf8'));
     } finally {
       fs.closeSync(fd);
     }
@@ -10960,7 +10972,7 @@ function runClankerReviewTask(task, hub) {
     const frame = {
       type: 'clanker_review_result', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen,
       repo: task.repo, number: task.number, head_sha: task.head_sha,
-      result: reason ? 'failed' : 'completed', reason: reason ? redactTokens(reason) : undefined,
+      result: reason ? 'failed' : 'completed', reason: reason ? redactReviewText(reason) : undefined,
       review_report: verdictText || undefined, review_body: commentText || undefined,
       ...effectiveSelectionFields(),
     };
@@ -10997,7 +11009,10 @@ function runClankerReviewTask(task, hub) {
     const built = buildHeadlessArgv(prompt);
     const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
     let timedOut = false;
-    child = spawn(built.bin, built.args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: worktree.dir, env: clankerReviewEnv(scratchRoot) });
+    // The one-shot model needs its own login, including documented API-key
+    // modes. Never restore relay credentials or pass model keys to git.
+    const env = { ...clankerReviewEnv(scratchRoot), ...Object.fromEntries(providerCredentials) };
+    child = spawn(built.bin, built.args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: worktree.dir, env });
     evalChild = child;
     // Leave time to report the result before the shared 30-minute claim expires.
     timeout = setTimeout(() => {
@@ -11017,7 +11032,7 @@ function runClankerReviewTask(task, hub) {
         (code !== 0 || signal) ? `review CLI exited with ${signal || code}` : '';
       if (reason && !settled) {
         // Keep diagnostics local, bounded and scrubbed before logging them.
-        const tail = redactTokens(output.text()).trim().slice(-4096);
+        const tail = redactReviewText(output.text()).trim().slice(-4096);
         if (tail) console.error(`ClankeR ${reason}; output tail:\n${tail}`);
       }
       finish(reason);
