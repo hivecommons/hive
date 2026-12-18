@@ -1048,6 +1048,31 @@
       state.loading = false;
     }
 
+    // An open panel is rebuilt from memory whenever the caches behind it
+    // move (`_inboxCache`, `_calendarData`, `_cachedContributors`, ...), so
+    // its children track the same polls the row badges do instead of going
+    // stale until the next collapse/expand. Memory only: a section with
+    // nothing cached yet, or one still loading, is left alone, and the
+    // panel is rewritten only when the markup actually changed so focus
+    // inside it survives a no-op tick.
+    function ocNavRefreshOpenChildren() {
+      Object.keys(OC_NAV_CHILDREN).forEach(function(section) {
+        var panel = ocNavChildrenEl(section);
+        if (!panel || panel.hidden) return;
+        var state = _navChildrenState[section];
+        if (!state || state.loading) return;
+        var rows;
+        try { rows = OC_NAV_CHILDREN[section].render(); } catch (e) { return; }
+        if (rows === null || rows === panel.innerHTML) return;
+        panel.innerHTML = rows;
+        state.error = '';
+      });
+    }
+    var OC_NAV_CHILDREN_REFRESH_MS = 15000;
+    if (typeof window !== 'undefined' && typeof window.setInterval === 'function') {
+      window.setInterval(ocNavRefreshOpenChildren, OC_NAV_CHILDREN_REFRESH_MS);
+    }
+
     function ocNavLoadStatus() {
       if (window._lastStatus) return Promise.resolve();
       return fetch('/api/status', { headers: { 'Accept': 'application/json' } })

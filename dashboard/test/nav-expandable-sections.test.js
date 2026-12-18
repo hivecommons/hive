@@ -229,3 +229,36 @@ test('calendar children are capped and offer a view-all link', () => {
   assert.match(html, /View all upcoming meetings/);
   assert.match(html, /data-arg0="calendar-section"/);
 });
+
+test('an open panel is refreshed from memory when its data moves, and left alone otherwise', () => {
+  const context = { exports: {} };
+  const panels = {
+    'inbox-section': { hidden: false, innerHTML: '<div>old</div>' },
+    'calendar-section': { hidden: true, innerHTML: '<div>closed</div>' },
+    'customers-section': { hidden: false, innerHTML: '<div>same</div>' },
+  };
+  let loads = 0;
+  const source = [
+    'var OC_NAV_CHILDREN = {',
+    "  'inbox-section': { load: function() { loads++; }, render: function() { return '<div>new</div>'; } },",
+    "  'calendar-section': { load: function() { loads++; }, render: function() { return '<div>never</div>'; } },",
+    "  'customers-section': { load: function() { loads++; }, render: function() { return '<div>same</div>'; } },",
+    "  'repos-section': { load: function() { loads++; }, render: function() { return null; } },",
+    '};',
+    "var _navChildrenState = { 'inbox-section': { error: 'stale', loading: false }, 'calendar-section': { error: '', loading: false }, 'customers-section': { error: '', loading: false } };",
+    'function ocNavChildrenEl(section) { return panels[section] || null; }',
+    extractFunction('ocNavRefreshOpenChildren'),
+    'exports.refresh = ocNavRefreshOpenChildren;',
+    'exports.state = _navChildrenState;',
+  ].join('\n');
+  vm.runInNewContext(source, Object.assign(context, { panels, loads }));
+  // The bundle only arms the timer when a window exists; the extracted
+  // function itself must be callable without one.
+  context.exports.refresh();
+
+  assert.equal(panels['inbox-section'].innerHTML, '<div>new</div>', 'open panel picks up the new rows');
+  assert.equal(context.exports.state['inbox-section'].error, '', 'a successful refresh clears the stale error');
+  assert.equal(panels['calendar-section'].innerHTML, '<div>closed</div>', 'a collapsed panel is not rendered');
+  assert.equal(panels['customers-section'].innerHTML, '<div>same</div>', 'unchanged markup is not rewritten');
+  assert.equal(context.loads, 0, 'refresh never runs a loader');
+});
