@@ -270,7 +270,7 @@ func TestClankerReviewVisibleUntilReleased(t *testing.T) {
 	if next := h.selectTaskOrEval(c); next.Type != "task_unavailable" {
 		t.Fatalf("assigned work while reviewing: %+v", next)
 	}
-	h.releaseClankerReviewOffer(msg.TaskID, decisionUsername(c))
+	h.releaseClankerReviewOffer(msg.TaskID, decisionUsername(c), 0)
 	if state := h.LiveStates()[c.profile.ContributorID]; state.CurrentTask != nil {
 		t.Fatalf("released review still visible: %+v", state)
 	}
@@ -286,5 +286,33 @@ func TestClankerReviewMismatchedReportCanRetry(t *testing.T) {
 	session.handleClankerReviewResult(msg)
 	if next := h.claimClankerReview(session.contributor, []ghpkg.ReviewQueueEntry{reviewEntry(1)}, time.Now()); next.Type != clankerReviewAssignType {
 		t.Fatalf("mismatched report prevented retry: %+v", next)
+	}
+}
+
+func TestClankerReviewDeclineBrieflySkipsHead(t *testing.T) {
+	h, session, msg := reviewResultFixture(t)
+	session.handleTaskDeclined(WSMessage{TaskID: msg.TaskID, Reason: "review_while_task_active"})
+	if _, ok := h.server.clankerLaneClaims().liveClaim("reviewer", msg.Repo, msg.Number); ok {
+		t.Fatal("declined offer retained its claim")
+	}
+	entries := []ghpkg.ReviewQueueEntry{reviewEntry(1)}
+	if next := h.claimClankerReview(session.contributor, entries, time.Now()); next.Type != "task_unavailable" {
+		t.Fatalf("declined head immediately re-offered: %+v", next)
+	}
+	if next := h.claimClankerReview(session.contributor, entries, time.Now().Add(clankerReviewDeclineFor+time.Second)); next.Type != clankerReviewAssignType {
+		t.Fatalf("declined head not eligible after cooldown: %+v", next)
+	}
+}
+
+func TestClankerReviewUnknownOfferDoesNotConsumeLiveOffer(t *testing.T) {
+	h, session, msg := reviewResultFixture(t)
+	id := msg.TaskID
+	msg.TaskID = "crv-unknown"
+	session.handleClankerReviewResult(msg)
+	if offer, ok := h.clankerReviewOffers[id]; !ok || offer.Submitting {
+		t.Fatal("unknown result consumed a live offer")
+	}
+	if _, ok := h.server.clankerLaneClaims().liveClaim("reviewer", msg.Repo, msg.Number); !ok {
+		t.Fatal("unknown result released a live claim")
 	}
 }

@@ -25167,7 +25167,9 @@ test('clanker review: the review agent environment excludes GitHub and relay cre
     execFileResult: { defer: true } });
   const keys = ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_PAT',
     'HIVE_REGISTRATION_TOKEN', 'HIVE_LITELLM_API_KEY', 'HIVE_TEST_SECRET', 'AGENT_ROUTER_USAGE_KEY',
-    'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'SSH_AUTH_SOCK'];
+    'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'SSH_AUTH_SOCK',
+    'NPM_TOKEN', 'DOCKER_AUTH_CONFIG', 'AWS_ACCESS_KEY_ID', 'MY_SERVICE_PASSWORD',
+    'MY_SERVICE_CREDENTIALS', 'CUSTOM_SECRET_VALUE'];
   const previous = keys.map(key => process.env[key]);
   try {
     for (const key of keys) process.env[key] = 'dummy';
@@ -25175,6 +25177,11 @@ test('clanker review: the review agent environment excludes GitHub and relay cre
     const run = relay.__execFileCalls.find(c => c.opts && c.opts.cwd && c.opts.cwd.endsWith('review-checkout'));
     assert.ok(run, 'review agent launched');
     assert.ok(relay.__execFileSyncCalls.some(c => c.bin === 'git' && c.args.includes('refs/heads/release/v4:refs/hive/review-base')));
+    const clone = relay.__execFileSyncCalls.find(c => c.bin === 'git' && c.args.includes('clone'));
+    assert.ok(clone.args.includes('--filter=blob:none'));
+    assert.ok(clone.args.includes('--no-checkout'));
+    assert.ok(clone.args.includes('--single-branch'));
+    assert.ok(relay.__execFileSyncCalls.some(c => c.bin === 'git' && c.args.includes('refs/pull/5/head:refs/hive/review-head')));
     for (const key of keys) {
       assert.ok(!(key in run.opts.env), key);
       assert.equal(process.env[key], 'dummy', 'relay still retains ' + key);
@@ -25208,6 +25215,30 @@ test('clanker review: result frame carries the verdict and comment files', () =>
         assert.equal(result.review_body, 'Review comment');
       }
     } finally { teardown(relay); }
+  }
+});
+
+test('clanker review: failed CLI logs a bounded redacted diagnostic', () => {
+  const relay = loadRelay({ mode: 'headless', gitHead: 'a'.repeat(40), execFileResult: { defer: true } });
+  const originalError = console.error;
+  const errors = [];
+  try {
+    reviewAssign(relay, relay.getHubs()[0]);
+    console.error = (...args) => errors.push(args.join(' '));
+    const credential = 'ghp_' + 'x'.repeat(36);
+    relay.__completeDeferredExecFile(Object.assign(new Error('exit'), { code: 1 }),
+      'x'.repeat(8192), `provider login expired ${credential}`);
+    const diagnostic = errors.find(line => line.includes('provider login expired'));
+    assert.ok(diagnostic);
+    assert.ok(diagnostic.includes('[REDACTED]'));
+    assert.ok(!diagnostic.includes(credential));
+    assert.ok(diagnostic.length < 4200);
+    const result = relay.__sent.find(m => m.type === 'clanker_review_result');
+    assert.equal(result.result, 'failed');
+    assert.equal(result.reason, 'review CLI exited with 1');
+  } finally {
+    console.error = originalError;
+    teardown(relay);
   }
 });
 

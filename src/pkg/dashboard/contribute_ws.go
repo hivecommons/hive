@@ -5280,7 +5280,7 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 				level = slog.LevelInfo
 			}
 			h.logger.Log(context.Background(), level, "[contribute-ws] failed to send clanker_review_assign; releasing the claim", "error", err, "task", task.TaskID)
-			h.releaseClankerReviewOffer(task.TaskID, decisionUsername(s.contributor))
+			h.releaseClankerReviewOffer(task.TaskID, decisionUsername(s.contributor), 0)
 			return true
 		}
 		// A review is visible through its login-owned offer (no issue lease).
@@ -5453,7 +5453,7 @@ func (s *wsSession) handleTaskDeclined(msg WSMessage) {
 		return
 	}
 	if strings.HasPrefix(msg.TaskID, clankerReviewTaskIDPrefix) {
-		h.releaseClankerReviewOffer(msg.TaskID, decisionUsername(contributor))
+		h.releaseClankerReviewOffer(msg.TaskID, decisionUsername(contributor), clankerReviewDeclineFor)
 		return
 	}
 	contributor.mu.Lock()

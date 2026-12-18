@@ -18,6 +18,7 @@ const (
 	clankerReviewTaskIDPrefix = "crv-"
 	clankerReviewRole         = "reviewer"
 	clankerReviewSkipFor      = time.Hour
+	clankerReviewDeclineFor   = time.Minute
 	clankerReviewOfferTTL     = clankerLaneClaimTTL // an offer is useless once its lane claim has lapsed
 )
 
@@ -180,22 +181,22 @@ Hard rules:
 When both files are written, exit.`, entry.Repo, entry.Number, entry.Title, entry.HeadSHA, entry.Repo, entry.Number, entry.HeadSHA)
 }
 
-func (h *ContributeWSHub) releaseClankerReviewOffer(taskID, login string) {
+func (h *ContributeWSHub) releaseClankerReviewOffer(taskID, login string, cooldown time.Duration) {
 	h.clankerReviewMu.Lock()
 	defer h.clankerReviewMu.Unlock()
 	offer, ok := h.clankerReviewOffers[taskID]
 	if !ok || offer.Submitting || !strings.EqualFold(offer.Login, login) {
 		return
 	}
-	h.finishClankerReviewLocked(offer, false)
+	h.finishClankerReviewLocked(offer, cooldown)
 }
 
-func (h *ContributeWSHub) finishClankerReviewLocked(offer clankerReviewOffer, skip bool) {
-	if skip {
+func (h *ContributeWSHub) finishClankerReviewLocked(offer clankerReviewOffer, cooldown time.Duration) {
+	if cooldown > 0 {
 		if h.clankerReviewSkips == nil {
 			h.clankerReviewSkips = make(map[string]time.Time)
 		}
-		h.clankerReviewSkips[clankerReviewSkipKey(offer.Login, offer.Repo, offer.Number, offer.HeadSHA)] = time.Now().Add(clankerReviewSkipFor)
+		h.clankerReviewSkips[clankerReviewSkipKey(offer.Login, offer.Repo, offer.Number, offer.HeadSHA)] = time.Now().Add(cooldown)
 	}
 	delete(h.clankerReviewOffers, offer.TaskID)
 	h.server.clankerLaneClaims().Release(clankerReviewRole, offer.Repo, offer.Number, offer.Login)
@@ -213,13 +214,13 @@ func (s *wsSession) handleClankerReviewResult(msg WSMessage) {
 	}
 	var report review.PerspectiveReport
 	if msg.Result != "completed" || json.Unmarshal([]byte(msg.ReviewReport), &report) != nil || report.Perspective != review.PerspectiveCorrectness || time.Since(offer.OfferedAt) >= clankerReviewOfferTTL {
-		h.finishClankerReviewLocked(offer, true)
+		h.finishClankerReviewLocked(offer, clankerReviewSkipFor)
 		h.clankerReviewMu.Unlock()
 		h.logger.Info("[contribute-ws] clanker review failed", "task", msg.TaskID, "reason", msg.Reason)
 		return
 	}
 	if !strings.EqualFold(report.Repo, offer.Repo) || report.Number != offer.Number || !strings.EqualFold(report.HeadSHA, offer.HeadSHA) {
-		h.finishClankerReviewLocked(offer, false)
+		h.finishClankerReviewLocked(offer, 0)
 		h.clankerReviewMu.Unlock()
 		h.recordDecision(login, decisionRefused, msg.TaskID, offer.Repo, offer.Number, "clanker review report target does not match offer; eligible to retry")
 		return
@@ -230,11 +231,11 @@ func (s *wsSession) handleClankerReviewResult(msg WSMessage) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		skip := true
+		cooldown := clankerReviewSkipFor
 		defer func() {
 			h.clankerReviewMu.Lock()
 			defer h.clankerReviewMu.Unlock()
-			h.finishClankerReviewLocked(offer, skip)
+			h.finishClankerReviewLocked(offer, cooldown)
 		}()
 		if h.resumeGateReason(s.contributor) != "" {
 			return
@@ -255,7 +256,9 @@ func (s *wsSession) handleClankerReviewResult(msg WSMessage) {
 			submit = h.server.deps.GHClient.SubmitExternalVerdict
 		}
 		out, err := submit(ctx, ghpkg.ExternalVerdictRequest{Repo: offer.Repo, Number: offer.Number, HeadSHA: offer.HeadSHA, Login: login, Body: msg.ReviewBody, Report: msg.ReviewReport})
-		skip = !out.OK || err != nil
+		if out.OK && err == nil {
+			cooldown = 0
+		}
 		h.logger.Info("[contribute-ws] clanker review submitted", "task", msg.TaskID, "ok", out.OK, "status", out.Status, "reason", out.Reason, "error", err)
 	}()
 }

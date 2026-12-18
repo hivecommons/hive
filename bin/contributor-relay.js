@@ -11023,7 +11023,7 @@ function clankerReviewEnv(scratchRoot) {
   for (const key of Object.keys(env)) {
     // A review reads untrusted PR content. Keep the relay's own credentials
     // out of the subprocess even when the provider login is needed.
-    if (key.startsWith('GIT_CONFIG_') || /^HIVE_.*(TOKEN|SECRET|KEY)/.test(key) || key === 'AGENT_ROUTER_USAGE_KEY') {
+    if (key.startsWith('GIT_CONFIG_') || /^HIVE_.*(TOKEN|SECRET|KEY)/.test(key) || /(?:^|_)(?:TOKEN|SECRET|KEY|PASSWORD|PASSWD|CREDENTIALS?|AUTH)(?:_|$)/i.test(key)) {
       delete env[key];
     }
   }
@@ -11050,9 +11050,11 @@ function prepareClankerReviewWorktree(task, scratchRoot) {
   const run = args => execFileSync('git', args, { encoding: 'utf8', env, timeout: 120000 });
   const baseRef = `refs/heads/${task.base_branch}`;
   run(['check-ref-format', baseRef]);
-  run(['clone', '--quiet', `https://github.com/${task.repo}.git`, dir]);
+  run(['clone', '--quiet', '--filter=blob:none', '--no-checkout', '--single-branch',
+    '--branch', task.base_branch, `https://github.com/${task.repo}.git`, dir]);
   run(['-C', dir, 'fetch', '--quiet', 'origin', `${baseRef}:refs/hive/review-base`]);
-  run(['-C', dir, 'fetch', '--quiet', 'origin', `pull/${task.number}/head`]);
+  run(['-C', dir, 'fetch', '--quiet', 'origin', `refs/pull/${task.number}/head:refs/hive/review-head`]);
+  if (run(['-C', dir, 'rev-parse', 'refs/hive/review-head']).trim() !== task.head_sha) throw new Error('head mismatch');
   run(['-C', dir, 'checkout', '--quiet', '--detach', task.head_sha]);
   if (run(['-C', dir, 'rev-parse', 'HEAD']).trim() !== task.head_sha) throw new Error('head mismatch');
   run(['-C', dir, 'remote', 'set-url', '--push', 'origin', 'no-push-allowed-in-review://invalid']);
@@ -11157,6 +11159,7 @@ function runClankerReviewTask(task, hub) {
     commentFile = path.join(scratchRoot, 'hive-review-comment.md');
     const prompt = `${task.prompt}\n\nThe checkout is at ${worktree.dir}. Write the verdict JSON to ${verdictFile} and the comment to ${commentFile}.`;
     const built = buildHeadlessArgv(prompt);
+    const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
     let timedOut = false;
     child = spawn(built.bin, built.args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: worktree.dir, env: clankerReviewEnv(scratchRoot) });
     evalChild = child;
@@ -11166,15 +11169,23 @@ function runClankerReviewTask(task, hub) {
       if (!child.killed) child.kill('SIGKILL');
     }, Math.max(1, Math.min(HEADLESS_TASK_TIMEOUT_MS, 25 * 60 * 1000 - (Date.now() - startedAt))));
     if (timeout.unref) timeout.unref();
-    if (child.stdout) child.stdout.on('data', () => {});
-    if (child.stderr) child.stderr.on('data', () => {});
+    if (child.stdout) child.stdout.on('data', chunk => output.append(chunk));
+    if (child.stderr) child.stderr.on('data', chunk => output.append(chunk));
     if (child.stdin) {
       child.stdin.on('error', () => {});
       child.stdin.end(built.input);
     }
     child.on('error', e => finish(`review CLI failed: ${e.message}`));
-    child.on('close', (code, signal) => finish(timedOut ? 'review CLI timed out' :
-      (code !== 0 || signal) ? `review CLI exited with ${signal || code}` : ''));
+    child.on('close', (code, signal) => {
+      const reason = timedOut ? 'review CLI timed out' :
+        (code !== 0 || signal) ? `review CLI exited with ${signal || code}` : '';
+      if (reason && !settled) {
+        // Keep diagnostics local, bounded and scrubbed before logging them.
+        const tail = redactTokens(output.text()).trim().slice(-4096);
+        if (tail) console.error(`ClankeR ${reason}; output tail:\n${tail}`);
+      }
+      finish(reason);
+    });
   } catch (e) {
     finish(`cannot run review: ${e.message}`);
   }
