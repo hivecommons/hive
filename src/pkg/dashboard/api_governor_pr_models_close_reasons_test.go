@@ -83,6 +83,7 @@ func TestGovernorPRModelsCloseReasons(t *testing.T) {
 	}
 }
 
+// A PR superseded by an open PR in the live queue is moved (#24969).
 func TestHandleGovernorPRModelsCloseReasonsFromOpenSuperseder(t *testing.T) {
 	s := covApiServer(t)
 	now := time.Now().UTC()
@@ -116,10 +117,12 @@ func TestHandleGovernorPRModelsCloseReasonsFromOpenSuperseder(t *testing.T) {
 	if err := json.Unmarshal(raw.Buckets[0]["closed_unmerged_reasons"], &reasons); err != nil {
 		t.Fatalf("closed_unmerged_reasons missing or malformed: %v", err)
 	}
-	if want := (governorPRModelCloseReasons{Superseded: 1, Other: 1}); reasons != want {
+	// #24969: #1 moved into the open #3, so the chain is open, not closed;
+	// only #2 is closed-unmerged.
+	if want := (governorPRModelCloseReasons{Other: 1, Moved: 1}); reasons != want {
 		t.Fatalf("closed_unmerged_reasons = %+v, want %+v", reasons, want)
 	}
-	if string(raw.Buckets[0]["closed_unmerged"]) != "2" {
-		t.Fatalf("closed_unmerged = %s, want 2 (unchanged)", raw.Buckets[0]["closed_unmerged"])
+	if string(raw.Buckets[0]["closed_unmerged"]) != "1" || string(raw.Buckets[0]["open"]) != "1" {
+		t.Fatalf("closed_unmerged = %s, open = %s, want 1 and 1 (the chain is open)", raw.Buckets[0]["closed_unmerged"], raw.Buckets[0]["open"])
 	}
 }

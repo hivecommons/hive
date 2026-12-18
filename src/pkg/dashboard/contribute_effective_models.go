@@ -460,6 +460,8 @@ func (s *Server) handleContributeEffectiveModels(w http.ResponseWriter, r *http.
 	prs, runs = s.modelStatsEfforts(prs, runs)
 	artifact, pauses := s.loadEffectiveModelsEnrichmentInputs()
 	prs = enrichEffectiveModelPRs(prs, runs, artifact, pauses, now)
+	// A superseded PR and its replacement count as one PR (#24969).
+	prs, _ = foldGovernorPRModelSupersededChains(prs, actionable.PRs.Items)
 	qf := parseEffectiveModelsQueryFilter(r.URL.Query())
 	prs, runs = filterEffectiveModelPRsAndRuns(prs, runs, qf)
 	resp := aggregateContributeEffectiveModelsSuperseded(prs, runs, window, filter, sample, order, governorPRModelsSupersededKeys(prs, actionable.PRs.Items), now, attribution, opts)
