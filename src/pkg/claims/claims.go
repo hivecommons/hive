@@ -1375,19 +1375,13 @@ func (l *Ledger) ClaimOnStartOrList(repo string, issue int, agent string, prStar
 		c := Claim{Repo: strings.TrimSpace(repo), Issue: issue, Holder: holder, Kind: KindAgent}
 		return Result{Outcome: OutcomeHeld, Claim: c, Previous: &c}, false, nil
 	}
-	if c, held := l.Lookup(repo, issue); held {
-		return holderResult(c.Holder)
-	}
-	if li, listed := l.Listed(repo, issue); listed {
-		return holderResult(li.Holder)
+	if holder, ok := l.liveHolder(repo, issue); ok {
+		return holderResult(holder)
 	}
 	if _, ok := l.MarkListed(repo, issue, agent); !ok {
 		// The winner may already have claimed, which deletes its listing.
-		if c, held := l.Lookup(repo, issue); held {
-			return holderResult(c.Holder)
-		}
-		if li, listed := l.Listed(repo, issue); listed {
-			return holderResult(li.Holder)
+		if holder, ok := l.liveHolder(repo, issue); ok {
+			return holderResult(holder)
 		}
 		return Result{}, false, nil
 	}
@@ -1400,6 +1394,26 @@ func (l *Ledger) ClaimOnStartOrList(repo string, issue int, agent string, prStar
 		return res, false, nil
 	}
 	return res, true, nil
+}
+
+// liveHolder names the holder of the live claim, or else the live listing, on
+// an issue. Both are read under one lock: a claim replaces its listing
+// atomically, so separate Lookup and Listed calls can miss both.
+func (l *Ledger) liveHolder(repo string, issue int) (string, bool) {
+	if l == nil {
+		return "", false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	key := Key(strings.TrimSpace(repo), issue)
+	if c, ok := l.claims[key]; ok && !c.Expired(now) {
+		return c.Holder, true
+	}
+	if li, ok := l.listed[key]; ok && !li.Expired(now) {
+		return li.Holder, true
+	}
+	return "", false
 }
 
 // LastAttempt returns the most recent agent claim recorded on the issue, by

@@ -1,0 +1,1 @@
+- A hive whose hive.yaml spells a Clanker role in mixed case, or pads a grant login with spaces, now loads and normalizes those values instead of refusing to start over a cosmetic spelling, while the Settings and contributor-card write paths still answer a mixed-case value with a 400 naming it.
