@@ -509,3 +509,166 @@ func reportKeys(t *testing.T, dir, repo string, number int) []string {
 	sort.Strings(keys)
 	return keys
 }
+
+// externalReportArray is the payload a fan-out reviewer submits: one report
+// per perspective, combined into the single array the relay reads.
+func externalReportArray(t *testing.T, reports ...string) string {
+	t.Helper()
+	if len(reports) == 0 {
+		t.Fatal("externalReportArray needs at least one report")
+	}
+	return "[" + strings.Join(reports, ",") + "]"
+}
+
+// A fan-out submission carries one report per perspective and still costs the
+// pull request ONE comment-only review. Every perspective is recorded, and
+// the array form names the recorded set rather than a single perspective.
+func TestExternalVerdictArrayPostsOneReviewAndRecordsEveryPerspective(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
+	array := externalReportArray(t,
+		externalReport(t, "o/r", 40, "correctness", "approve", externalTestHead),
+		externalReport(t, "o/r", 40, "security", "approve", externalTestHead),
+	)
+
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 40, "granted", array))
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if !out.OK || out.Status != ExternalVerdictRecorded || !out.Recorded {
+		t.Fatalf("outcome = %+v, want recorded", out)
+	}
+	if len(h.posted) != 1 {
+		t.Fatalf("array posted %d reviews, want exactly 1", len(h.posted))
+	}
+	if got := h.posted[0].GetEvent(); got != "COMMENT" {
+		t.Fatalf("review event = %q, want COMMENT (never an approval)", got)
+	}
+	if out.Perspective != "" {
+		t.Fatalf("array outcome names perspective %q; the recorded set belongs in Perspectives", out.Perspective)
+	}
+	if got := strings.Join(out.Perspectives, ","); got != "correctness,security" {
+		t.Fatalf("perspectives = %q, want correctness,security", got)
+	}
+
+	agg, ok := aggregateFor(t, h.dir, "o/r", 40)
+	if !ok {
+		t.Fatal("no aggregate was collected for the PR")
+	}
+	if len(agg.Perspectives) != 2 ||
+		agg.Perspectives[review.PerspectiveCorrectness] != review.VerdictApprove ||
+		agg.Perspectives[review.PerspectiveSecurity] != review.VerdictApprove {
+		t.Fatalf("aggregate = %+v, want correctness=approve and security=approve", agg.Perspectives)
+	}
+
+	body := h.posted[0].GetBody()
+	for _, perspective := range []string{"correctness", "security"} {
+		if !strings.Contains(body, perspective) {
+			t.Errorf("the one posted body does not name perspective %q: %q", perspective, body)
+		}
+	}
+}
+
+// One bad element refuses the whole submission: nothing is posted and nothing
+// is recorded, so a fan-out cannot half-land a review.
+func TestExternalVerdictArrayRefusesOneMalformedElement(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
+	array := externalReportArray(t,
+		externalReport(t, "o/r", 41, "correctness", "approve", externalTestHead),
+		`{"not":"a verdict"}`,
+	)
+
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 41, "granted", array))
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if out.OK || out.Status != ExternalVerdictRefusedShape {
+		t.Fatalf("outcome = %+v, want a shape refusal", out)
+	}
+	if !strings.Contains(out.Reason, "report 1") {
+		t.Fatalf("reason does not name the offending element: %q", out.Reason)
+	}
+	if len(h.posted) != 0 {
+		t.Fatalf("mixed-validity array posted %d reviews, want 0", len(h.posted))
+	}
+	matches, _ := filepath.Glob(filepath.Join(h.dir, review.ReviewReportFilePrefix+"*"))
+	if len(matches) != 0 {
+		t.Fatalf("mixed-validity array wrote %d report files, want 0", len(matches))
+	}
+}
+
+// Two reports for one perspective are a contradiction, not a richer review,
+// and the array carries no way to say which one wins.
+func TestExternalVerdictArrayRefusesDuplicatePerspective(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
+	array := externalReportArray(t,
+		externalReport(t, "o/r", 42, "correctness", "approve", externalTestHead),
+		externalReport(t, "o/r", 42, "correctness", "requires_human", externalTestHead),
+	)
+
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 42, "granted", array))
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if out.OK || out.Status != ExternalVerdictRefusedShape {
+		t.Fatalf("outcome = %+v, want a shape refusal", out)
+	}
+	if !strings.Contains(out.Reason, "appears more than once") {
+		t.Fatalf("reason does not name the duplicate perspective: %q", out.Reason)
+	}
+	if len(h.posted) != 0 {
+		t.Fatalf("duplicate-perspective array posted %d reviews, want 0", len(h.posted))
+	}
+}
+
+// The duplicate rule is per perspective against what is already stored, so an
+// array cannot re-record a perspective a prior submission recorded, and the
+// new perspectives in it are not recorded either.
+func TestExternalVerdictArrayRefusesPerspectiveAlreadyRecorded(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
+	single := externalReport(t, "o/r", 43, "correctness", "approve", externalTestHead)
+	if out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 43, "granted", single)); err != nil || !out.OK {
+		t.Fatalf("first submit: %+v err=%v", out, err)
+	}
+
+	array := externalReportArray(t,
+		externalReport(t, "o/r", 43, "correctness", "approve", externalTestHead),
+		externalReport(t, "o/r", 43, "security", "approve", externalTestHead),
+	)
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 43, "granted", array))
+	if err != nil {
+		t.Fatalf("array submit: %v", err)
+	}
+	if out.OK || out.Status != ExternalVerdictRefusedDuplicate {
+		t.Fatalf("outcome = %+v, want a duplicate refusal", out)
+	}
+	if !strings.Contains(out.Reason, "correctness") {
+		t.Fatalf("reason does not name the duplicate perspective: %q", out.Reason)
+	}
+	if len(h.posted) != 1 {
+		t.Fatalf("posted %d reviews, want the first submission only", len(h.posted))
+	}
+}
+
+// The single-object submission is unchanged: one perspective field, no
+// perspective set, one review, and the same footer prose as before.
+func TestExternalVerdictSingleObjectStillReportsOnePerspective(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
+	report := externalReport(t, "o/r", 44, "correctness", "approve", externalTestHead)
+
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 44, "granted", report))
+	if err != nil || !out.OK {
+		t.Fatalf("submit: %+v err=%v", out, err)
+	}
+	if out.Perspective != "correctness" {
+		t.Fatalf("perspective = %q, want correctness", out.Perspective)
+	}
+	if len(out.Perspectives) != 0 {
+		t.Fatalf("single-object outcome carries perspectives %v, want none", out.Perspectives)
+	}
+	if len(h.posted) != 1 {
+		t.Fatalf("posted %d reviews, want 1", len(h.posted))
+	}
+	if body := h.posted[0].GetBody(); !strings.Contains(body, "the `correctness` perspective verdict for this PR") {
+		t.Fatalf("single-object footer changed: %q", body)
+	}
+}
