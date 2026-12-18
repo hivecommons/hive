@@ -340,7 +340,7 @@
       const select = (key, label, path, value, options, help, tip) => `
           <div class="config-field">
             <label for="hub-set-${key}">${esc(label)} ${yamlHint(path)} ${mark(label, tip)}</label>
-            <select id="hub-set-${key}" data-change-action="markDirty" data-arg0="hub" data-arg1="${key}" data-arg-types="s,s,v" ${dis}>
+            <select id="hub-set-${key}" data-ux-tier="advanced" data-change-action="markDirty" data-arg0="hub" data-arg1="${key}" data-arg-types="s,s,v" ${dis}>
               ${options.map(o => `<option value="${esc(o)}" ${o === value ? 'selected' : ''}>${esc(o)}</option>`).join('')}
             </select>
             <div class="config-help">${help}</div>

@@ -301,23 +301,6 @@ func (h *ContributeWSHub) fixPushLevel(repo, login string) (canPush, known bool)
 	return canPush, true
 }
 
-// fixOfferable reports whether login's relay may be offered repo#number.
-// author is the PR's author from the stage record (may be empty). A denied
-// login is never offered it. When GitHub cannot be read, only the author is
-// offered it this time: their fork is the one branch the hive knows they can
-// push to, and an unknown answer for anyone else waits for a readable one
-// rather than spending a hand-out on a guess.
-func (h *ContributeWSHub) fixOfferable(ctx context.Context, login, repo string, number int, author string) bool {
-	switch h.fixPushAccessFor(ctx, login, repo, number) {
-	case fixAccessDenied:
-		return false
-	case fixAccessUnknown:
-		// GitHub is unreadable: only the author is offered it this time.
-		return author != "" && strings.EqualFold(author, login)
-	}
-	return true // allowed, or unchecked
-}
-
 // takeableFixes returns how target's relay may take each queued PR, keyed by
 // fixqueue.Item.Key(); a PR it may not take is absent. The rules, in order:
 //
@@ -329,8 +312,8 @@ func (h *ContributeWSHub) fixOfferable(ctx context.Context, login, repo string, 
 //     prompt already says to open a replacement PR when the branch cannot
 //     be pushed;
 //  4. otherwise the relay's contributor must be able to push to the PR's
-//     head branch (fixOfferable), or the hive must be willing to lend the
-//     relay a push key for it (fixTakeFor, hivecommons/hive#25022).
+//     head branch, or the hive must be willing to lend the relay a push key
+//     for it (fixTakeFor, hivecommons/hive#25022).
 //
 // One fixPRStateTimeout deadline bounds the whole pass: a PR not read in
 // time counts as unknown. The map is rebuilt on each dispatch turn; the
