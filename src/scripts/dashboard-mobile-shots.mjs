@@ -295,7 +295,7 @@ async function main() {
   // Phone tier (hivecommons/hive#17160): the chevron strip is hidden behind
   // the progress pill, so the decision-trigger probes (they hover a chevron
   // in the strip) have nothing to point at; the pill probe runs instead.
-  const PHONE_MEDIA = '(max-width: 640px), ((pointer: coarse) and (max-width: 820px))';
+  const PHONE_MEDIA = '(max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse))';
   const STRIP_PROBES = new Set(['tracker-decision-interaction']);
   const PILL_REQUIRED_VIEWPORT = '390x844@3';
   // Approved phone geometry (hivecommons/hive#22814): the action bar paints

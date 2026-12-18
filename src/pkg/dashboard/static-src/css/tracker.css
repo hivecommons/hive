@@ -1192,7 +1192,7 @@
        ("Step 7/9 · Merge queue · 2h", stage-coloured, ≥ --tap-target tall)
        stands in; tapping it opens the full strip in a modal sheet. */
     .ham-pill { display: none; }
-    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
       .ham-cols { display: none; }
       .ham-row > .ham-strip-row > .ham-strip, .ham-sub > .ham-strip-row > .ham-strip,
       .ham-row > .ham-strip-row > .ham-since, .ham-sub > .ham-strip-row > .ham-since,
@@ -1584,20 +1584,21 @@
       .ham-fresh .ham-fresh-pull:hover, .ham-fresh .ham-fresh-pull:focus-visible { background: var(--panel-strong); color: var(--text); }
       /* The freshness line in the sticky bar: a full-width row under the
          chips, kept to one line so the bar stays one tap row tall. */
-      #activity-monitor-section .ham-sticky { flex-wrap: wrap; }
+      .ham-sticky { flex-wrap: wrap; }
       #activity-monitor-section .ham-fresh-slot { display: block; flex: 1 1 100%; order: 20; min-width: 0; }
-      #activity-monitor-section .ham-sticky .ham-fresh { flex-wrap: nowrap; justify-content: flex-start; gap: var(--sp-2); overflow-x: auto; border-bottom: 0; border-top: var(--line-width) solid var(--line); white-space: nowrap; scrollbar-width: none; }
-      #activity-monitor-section .ham-sticky .ham-fresh::-webkit-scrollbar { display: none; }
-      #activity-monitor-section .ham-sticky .ham-fresh .ham-density { margin-left: auto; }
+      #activity-monitor-section .ham-fresh-slot:empty { display: none; }
+      .ham-sticky .ham-fresh { flex-wrap: nowrap; justify-content: flex-start; gap: var(--sp-2); overflow-x: auto; border-bottom: 0; border-top: var(--line-width) solid var(--line); white-space: nowrap; scrollbar-width: none; }
+      .ham-sticky .ham-fresh::-webkit-scrollbar { display: none; }
+      .ham-sticky .ham-fresh .ham-density { margin-left: auto; }
       /* The age keeps its words ("updated 6s ago"); the row scrolls sideways
          rather than shrinking it when the density pair needs the space. */
-      #activity-monitor-section .ham-sticky .ham-fresh .ham-fresh-age { flex: 0 0 auto; }
+      .ham-sticky .ham-fresh .ham-fresh-age { flex: 0 0 auto; }
       /* The merged odometer keeps its counts: "N today · N this week ·
          R/hr" is a second line under the all-time number, instead of being
          hidden at phone widths. The bee and count keep the first line. */
       #activity-monitor-section .ham-merged-count { flex-wrap: wrap; align-content: center; padding-top: var(--sp-1); padding-bottom: var(--sp-1); row-gap: 0; }
       #activity-monitor-section .ham-merged-line { display: flex; flex: 1 1 100%; order: 10; align-items: center; min-width: 0; overflow: hidden; font-size: var(--ham-odo-summary-fs); line-height: var(--lh-control); white-space: nowrap; }
-      #activity-monitor-section .ham-merged-sub, #activity-monitor-section .ham-merged-vel { display: inline; padding-left: 0; border-left: 0; font-size: inherit; }
+      #activity-monitor-section .ham-merged-sub, #activity-monitor-section .ham-merged-vel { display: inline; padding-left: 0; border-left: 0; font-size: var(--ham-odo-summary-fs); }
       #activity-monitor-section .ham-merged-vel[hidden] { display: none; }
       #activity-monitor-section .ham-merged-vel:not([hidden])::before { content: "· "; }
       /* Reserve the fixed Ask Hive button's column below the rows: its size
@@ -1629,7 +1630,7 @@
       /* Two lines, per --ham-phone-title-clamp (#mobile): the one-line
          nowrap clamp silently overrode the token and cut most titles. */
       #activity-monitor-section .ham-phone-title-text { display: -webkit-box; flex: 1 1 0; min-width: 0; max-height: calc(var(--ham-phone-title-lh) * var(--ham-phone-title-clamp) * 1em); -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-phone-title-clamp); line-clamp: var(--ham-phone-title-clamp); line-height: var(--ham-phone-title-lh); white-space: normal; overflow: hidden; }
-      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; white-space: normal; overflow: visible; }
+      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { display: block; max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; line-clamp: unset; white-space: normal; overflow: visible; }
       #activity-monitor-section .ham-phone-state { display: contents; }
       #activity-monitor-section .ham-phone-person, #activity-monitor-section .ham-phone-claim { display: none; }
       #activity-monitor-section .ham-phone-strip { order: 2; flex: 0 1 auto; min-width: 0; }

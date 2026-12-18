@@ -2166,7 +2166,7 @@
       .ham-cols .ham-seg.cap { flex-basis: 2em; }
     }
     .ham-pill { display: none; }
-    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
       .ham-cols { display: none; }
       .ham-row > .ham-strip-row > .ham-strip, .ham-sub > .ham-strip-row > .ham-strip,
       .ham-row > .ham-strip-row > .ham-since, .ham-sub > .ham-strip-row > .ham-since,
@@ -2401,15 +2401,16 @@
       .ham-fresh .ham-fresh-dot { color: var(--status-ok); }
       .ham-fresh .ham-fresh-pull { appearance: none; -webkit-appearance: none; margin: 0; padding: var(--sp-1) var(--sp-2); min-height: var(--tap-target-touch); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ham-phone-meta-ink); font: inherit; font-size: var(--ham-phone-chip-fs); cursor: pointer; white-space: nowrap; }
       .ham-fresh .ham-fresh-pull:hover, .ham-fresh .ham-fresh-pull:focus-visible { background: var(--panel-strong); color: var(--text); }
-      #activity-monitor-section .ham-sticky { flex-wrap: wrap; }
+      .ham-sticky { flex-wrap: wrap; }
       #activity-monitor-section .ham-fresh-slot { display: block; flex: 1 1 100%; order: 20; min-width: 0; }
-      #activity-monitor-section .ham-sticky .ham-fresh { flex-wrap: nowrap; justify-content: flex-start; gap: var(--sp-2); overflow-x: auto; border-bottom: 0; border-top: var(--line-width) solid var(--line); white-space: nowrap; scrollbar-width: none; }
-      #activity-monitor-section .ham-sticky .ham-fresh::-webkit-scrollbar { display: none; }
-      #activity-monitor-section .ham-sticky .ham-fresh .ham-density { margin-left: auto; }
-      #activity-monitor-section .ham-sticky .ham-fresh .ham-fresh-age { flex: 0 0 auto; }
+      #activity-monitor-section .ham-fresh-slot:empty { display: none; }
+      .ham-sticky .ham-fresh { flex-wrap: nowrap; justify-content: flex-start; gap: var(--sp-2); overflow-x: auto; border-bottom: 0; border-top: var(--line-width) solid var(--line); white-space: nowrap; scrollbar-width: none; }
+      .ham-sticky .ham-fresh::-webkit-scrollbar { display: none; }
+      .ham-sticky .ham-fresh .ham-density { margin-left: auto; }
+      .ham-sticky .ham-fresh .ham-fresh-age { flex: 0 0 auto; }
       #activity-monitor-section .ham-merged-count { flex-wrap: wrap; align-content: center; padding-top: var(--sp-1); padding-bottom: var(--sp-1); row-gap: 0; }
       #activity-monitor-section .ham-merged-line { display: flex; flex: 1 1 100%; order: 10; align-items: center; min-width: 0; overflow: hidden; font-size: var(--ham-odo-summary-fs); line-height: var(--lh-control); white-space: nowrap; }
-      #activity-monitor-section .ham-merged-sub, #activity-monitor-section .ham-merged-vel { display: inline; padding-left: 0; border-left: 0; font-size: inherit; }
+      #activity-monitor-section .ham-merged-sub, #activity-monitor-section .ham-merged-vel { display: inline; padding-left: 0; border-left: 0; font-size: var(--ham-odo-summary-fs); }
       #activity-monitor-section .ham-merged-vel[hidden] { display: none; }
       #activity-monitor-section .ham-merged-vel:not([hidden])::before { content: "· "; }
       #activity-monitor-section #activity-monitor-panel { padding-bottom: var(--chat-fab-clearance); }
@@ -2422,7 +2423,7 @@
       #activity-monitor-section .ham-phone-line .ham-repo-chip::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: var(--tap-target); transform: translateY(-50%); }
       #activity-monitor-section .ham-phone-num { display: inline-flex; align-items: center; min-height: var(--tap-target); }
       #activity-monitor-section .ham-phone-title-text { display: -webkit-box; flex: 1 1 0; min-width: 0; max-height: calc(var(--ham-phone-title-lh) * var(--ham-phone-title-clamp) * 1em); -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-phone-title-clamp); line-clamp: var(--ham-phone-title-clamp); line-height: var(--ham-phone-title-lh); white-space: normal; overflow: hidden; }
-      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; white-space: normal; overflow: visible; }
+      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { display: block; max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; line-clamp: unset; white-space: normal; overflow: visible; }
       #activity-monitor-section .ham-phone-state { display: contents; }
       #activity-monitor-section .ham-phone-person, #activity-monitor-section .ham-phone-claim { display: none; }
       #activity-monitor-section .ham-phone-strip { order: 2; flex: 0 1 auto; min-width: 0; }
@@ -7021,7 +7022,7 @@
         mask-image: none;
       }
     }
-    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
       .hive-dialog-overlay.has-modal-sheet { padding: var(--sp-0); align-items: stretch; justify-content: stretch; overflow: hidden; }
       .hive-dialog.modal-sheet {
         position: relative;
@@ -7041,6 +7042,8 @@
       .hive-dialog.modal-sheet > .hive-dialog-buttons .hv-btn { min-height: var(--modal-sheet-close-size); }
       .hive-dialog.modal-sheet > .hive-export-status:not(:empty) { margin: var(--sp-4) 0 0; }
       .hive-dialog.modal-sheet .modal-sheet-close { display: inline-flex; }
+    }
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
       #activity-monitor-section { --ham-sticky-bar-h: calc(var(--tap-target) + 2 * var(--sp-1)); }
       #activity-monitor-section .section-body > .ham-toolbar, #activity-monitor-section .section-body > .ham-labels { display: none; }
       #activity-monitor-meta > :not(.ham-count) { display: none; }
@@ -9628,19 +9631,6 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
 
   html[data-skin-active] #activity-monitor-section .ham-phone-actions {
     min-height: var(--ham-phone-tap-target);
-  }
-
-  html[data-skin-active] #activity-monitor-section .ham-phone-actions .ham-lead-act {
-    min-height: var(--ham-phone-action-h);
-  }
-
-  html[data-skin-active] #activity-monitor-section .ham-phone-actions .ham-lead-act::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2);
-    bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2);
   }
 }
 
@@ -29406,6 +29396,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // The bar now carries the odometer's counts line and the freshness
         // row, so its height varies. Publish it so the attention banner and
         // the column header stick below the real bar, not the tier default.
+        section.style.removeProperty('--ham-sticky-bar-h');
         section.style.setProperty('--ham-sticky-bar-h', sticky.offsetHeight + 'px');
         return true;
       }

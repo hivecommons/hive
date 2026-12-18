@@ -113,6 +113,7 @@
         // The bar now carries the odometer's counts line and the freshness
         // row, so its height varies. Publish it so the attention banner and
         // the column header stick below the real bar, not the tier default.
+        section.style.removeProperty('--ham-sticky-bar-h');
         section.style.setProperty('--ham-sticky-bar-h', sticky.offsetHeight + 'px');
         return true;
       }
