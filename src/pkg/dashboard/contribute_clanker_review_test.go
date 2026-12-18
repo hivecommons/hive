@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
@@ -207,14 +208,10 @@ func TestClankerReviewResultSubmitsAsConnectionLogin(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("no submission")
 	}
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if _, ok := h.server.clankerLaneClaims().liveClaim("reviewer", msg.Repo, msg.Number); !ok {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatal("claim not released")
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		_, held := h.server.clankerLaneClaims().liveClaim("reviewer", msg.Repo, msg.Number)
+		return !held
+	}, "claim not released")
 }
 
 func TestClankerReviewResultFromWrongContributorIsRefused(t *testing.T) {
@@ -235,5 +232,22 @@ func TestClankerReviewFailedResultSkipsHead(t *testing.T) {
 	}
 	if next := h.claimClankerReview(session.contributor, []ghpkg.ReviewQueueEntry{reviewEntry(1)}, time.Now()); next.Type != "task_unavailable" {
 		t.Fatalf("failed head offered again: %+v", next)
+	}
+}
+
+func TestClankerReviewAbandonedOfferExpiresWithClaim(t *testing.T) {
+	h, s := clankerTestHub(t)
+	reviewerGrantConfig(s.deps.Config)
+	c := reviewRelay()
+	start := time.Now()
+	if first := h.claimClankerReview(c, []ghpkg.ReviewQueueEntry{reviewEntry(1)}, start); first.Type != clankerReviewAssignType {
+		t.Fatalf("first offer: %+v", first)
+	}
+	// The relay restarted during the review and never sent a result. Once the
+	// shared lane claim has lapsed, the same login must get review work again.
+	later := start.Add(clankerLaneClaimTTL + time.Minute)
+	next := h.claimClankerReview(c, []ghpkg.ReviewQueueEntry{reviewEntry(2)}, later)
+	if next.Type != clankerReviewAssignType || next.Number != 2 {
+		t.Fatalf("login still fenced by an abandoned offer: %+v", next)
 	}
 }
