@@ -78,6 +78,7 @@ const (
 	outcomeCompleted = "completed"
 	outcomeFailed    = "failed"
 	outcomeAbandoned = "abandoned"
+	outcomeBlocked   = "blocked" // fix-pr: GitHub refused the relay's push
 )
 
 // Why a held task ended without a terminal report. Hub-OBSERVED, never client
@@ -307,6 +308,9 @@ func deriveScenario(outcome, completionSignal, failureKind, abandonCause string)
 			return scenarioAbandonedOther
 		}
 	}
+	if outcome == outcomeBlocked {
+		return ""
+	}
 	if outcome == outcomeCompleted {
 		switch completionSignal {
 		case completionSignalVerdict:
@@ -480,6 +484,9 @@ func readTaskRunStats(path string, window time.Duration) ([]taskRunBackendStats,
 		var rec TaskRunRecord
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
 			continue // a torn tail line must not poison the aggregate
+		}
+		if rec.Outcome == outcomeBlocked {
+			continue
 		}
 		if cutoff != "" && rec.TS < cutoff { // RFC3339 is lexically sortable
 			continue

@@ -913,6 +913,9 @@
     "limits": {},
     "discord": {}
   },
+  "intake": {
+    "discord": {}
+  },
   "duplicate_sweep": {},
   "good_first_issue": {},
   "supersession_sweep": {},
