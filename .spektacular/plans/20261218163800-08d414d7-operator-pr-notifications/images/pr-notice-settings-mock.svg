@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 660" font-family="sans-serif" font-size="14">
+<rect width="1000" height="660" fill="#fff"/>
+<g stroke="#222" stroke-width="1.5" fill="#fff">
+<rect x="20" y="20" width="620" height="620" rx="8"/>
+<rect x="660" y="20" width="320" height="250" rx="8"/>
+<rect x="660" y="300" width="320" height="300" rx="8"/>
+</g>
+<g fill="#111">
+<text x="40" y="50" font-weight="bold">Settings → Notifications → PR events</text>
+<text x="40" y="80" font-weight="bold">Hive-wide (owner only)</text>
+<text x="40" y="104">[ ] Enable PR notifications      Settle window [ 5 ] min</text>
+<text x="40" y="128">Burst: more than [ 5 ] notices in [ 2 ] min → one summary</text>
+<text x="40" y="152">Allowed channels: [x] ntfy [x] Slack [ ] Discord [x] Push [x] Email</text>
+<text x="40" y="190" font-weight="bold">My PR notifications (read-write and above)</text>
+<text x="40" y="214" font-size="12">Event              Channels                    Filters (unwatched PRs)</text>
+<text x="40" y="238">[x] Merged        [x] ntfy [ ] Slack [ ] Push   repos: hive  [edit]</text>
+<text x="40" y="262">[ ] Closed        [ ] ntfy [ ] Slack [ ] Push   none  [edit]</text>
+<text x="40" y="286">[x] Sent back      [ ] ntfy [x] Slack [ ] Push   none  [edit]</text>
+<text x="40" y="310">[x] Stalled        [x] ntfy [ ] Slack [ ] Push   author kind: hive  [edit]</text>
+<text x="40" y="334">[x] Needs decision [x] ntfy [x] Slack [ ] Push   none  [edit]</text>
+<text x="40" y="358">[x] Ready to merge [x] ntfy [ ] Slack [x] Push   stages, authors…  [edit]</text>
+<text x="40" y="384">[Copy first row to all events]     [x] Email digest</text>
+<text x="40" y="406" font-size="12">No filters = only PRs I watch. Watched PRs always notify for enabled events.</text>
+<text x="40" y="440" font-weight="bold">My watched PRs</text>
+<text x="60" y="464">owner/repo#123  Needs decision     [Unwatch]</text>
+<text x="60" y="488">owner/repo#140  Ready to merge     [Unwatch]</text>
+<text x="40" y="526" font-weight="bold">Recent PR notices</text>
+<text x="60" y="550">10:02  #123  needs-decision  Slack   sent</text>
+<text x="60" y="574">10:01  #131  needs-decision  —       suppressed: settle</text>
+<text x="60" y="598">09:58  #140  merged          ntfy    suppressed: rate_limit</text>
+<text x="680" y="50" font-weight="bold">Activity monitor row ⋯ menu</text>
+<text x="680" y="84">Hold</text>
+<text x="680" y="110">Release</text>
+<text x="680" y="136" font-weight="bold">Watch  /  Unwatch</text>
+<text x="680" y="170" font-size="12">Watched rows show an eye badge</text>
+<text x="680" y="190" font-size="12">beside the stage chip.</text>
+<text x="680" y="230">owner/repo#123  (eye)  Needs decision</text>
+<text x="680" y="330" font-weight="bold">Example notice (ntfy / Slack)</text>
+<text x="680" y="364">PR owner/repo#123 → Needs decision</text>
+<text x="680" y="388">"Add export API"</text>
+<text x="680" y="412">from: Pending review (060)</text>
+<text x="680" y="436">author: alice (person)</text>
+<text x="680" y="460">for: @andy, @kelly</text>
+<text x="680" y="484">https://github.com/owner/repo/pull/123</text>
+<text x="680" y="530">Merge: "merged by hive (sweep)"</text>
+<text x="680" y="554">or "merged by bob (dashboard)"</text>
+</g>
+</svg>

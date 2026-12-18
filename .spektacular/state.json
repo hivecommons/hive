@@ -1,0 +1,32 @@
+{
+  "kind": "plan",
+  "run_id": "f50ce1f8fdc2c0dd3e2317748fa233bd",
+  "current_step": "finished",
+  "completed_steps": [
+    "new",
+    "overview",
+    "discovery",
+    "architecture",
+    "components",
+    "data_structures",
+    "implementation_detail",
+    "dependencies",
+    "testing_approach",
+    "milestones",
+    "tasks",
+    "open_questions",
+    "out_of_scope",
+    "assemble",
+    "verification",
+    "write_plan",
+    "write_context",
+    "write_research",
+    "walkthrough",
+    "finished"
+  ],
+  "created_at": "2026-12-18T16:42:36.406578923Z",
+  "updated_at": "2026-12-18T17:10:02.236071637Z",
+  "data": {
+    "name": "20261218163800-08d414d7-operator-pr-notifications"
+  }
+}

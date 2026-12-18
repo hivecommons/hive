@@ -1,0 +1,14 @@
+- **Base branch v6 (hivecommons/hive)** — every surface this plan changes exists only on v6. Implementation must branch from v6, not from this session's v5-based branch. **This must hold before work starts.**
+- **Hooks package (transition catalog, dispatcher, registry, notify action)** — provides firing, CEL `when:`, the per-hook rate limiter and the hook audit. Changes: three catalog entries, PR attributes, and the notify `route`/`channels` params.
+- **Notify package (Notifier)** — sends to ntfy, Slack and Discord. Change: add a targeted `SendTo`.
+- **Escalation package and runtime (push sinks, email digest)** — delivers to ntfy, Pushover, PagerDuty and the daily email digest. Change: an addressed PR-notice enqueue, with digest items read from the PR notice store.
+- **Automerge stage pass and prstage types** — provide the PR observation (stage, health, title, URL, author, author kind). Change: emit hook only. Stage computation is unchanged, per the spec's non-goal.
+- **Dashboard audit sink, merged ledger, attribution and terminal enrichment** — provide deduped merge/close events, merge path and merger. Change: the hook slots become a fan-out list.
+- **Stage tracker** — provides PR metadata for enriching closed PRs and the Activity monitor rows for the Watch action. Unchanged, apart from the new per-viewer watch endpoint beside it.
+- **Dashboard settings overlay and Settings → Notifications** — persist the owner's knobs and generate the managed hooks. Change: the PR events block.
+- **Sweep scheduler** — runs the settle flusher as a fixed-interval job. No change to the scheduler itself.
+- **Admin MCP write contract and settings_read** — provide preview/confirm writes and settings sections. Change: new ops and a section.
+- **Hub heartbeat** — no change. A test pins that it never syncs these settings.
+- **External libraries** — none new.
+- **Prior specs or plans that must land first** — none.
+- **Design documents this plan was built on** — none.

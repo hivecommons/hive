@@ -1,0 +1,5 @@
+- **CI is the only test verdict; locally run only `gofmt -l`** — every task ships tests that run in CI, not in the session or an agent pane.
+- **Two-module workspace (src/ module layout)** — new packages and imports must sit in the module that owns hooks, dashboard and automerge.
+- **Changelog fragment `changelog.d/added-<slug>.md` with a single `- ` bullet** — the feature is a user-visible src/ change.
+- **docs file:line citations are fixed with `check-docs-citations.py --fix`, never by hand** — hooks.md, notifications.md, settings.md and api-reference change.
+- **Dashboard feature flags and generated `static/index.html`** — the Settings panel and Watch action add frontend modules, so the manifest-generated index must be regenerated and committed.
