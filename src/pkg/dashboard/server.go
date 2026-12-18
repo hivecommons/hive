@@ -881,7 +881,8 @@ type Server struct {
 	// requestLog records each dashboard request (hivecommons/hive#11944,
 	// request_log.go). Start() opens it; nil disables recording, as in the
 	// tests built on Handler().
-	requestLog *slog.Logger
+	requestLog        *slog.Logger
+	externalAgentJoin *externalAgentJoin
 }
 
 // StatusPayload matches the JSON contract the dashboard frontend render() expects.
