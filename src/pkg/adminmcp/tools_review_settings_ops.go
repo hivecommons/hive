@@ -83,6 +83,9 @@ type reviewSettingsField struct {
 var reviewSettingsFields = []reviewSettingsField{
 	{key: "require_approval", kind: rsBool},
 	{key: "shadow", kind: rsBool},
+	// A trusted merger's APPROVED review standing in for the missing swarm
+	// verdict (hivecommons/hive#24888). Off by default.
+	{key: "trusted_approval_satisfies", kind: rsBool},
 	{key: "fan_out", kind: rsBool},
 	{key: "max_parallel_reviews", kind: rsInt},
 	{key: "max_perspectives_per_pr", kind: rsInt},
@@ -686,6 +689,10 @@ func reviewSettingsDisclosure(rows []reviewSettingsRow) string {
 		case "require_approval":
 			if row.before == true && row.after == false {
 				notes = append(notes, "require_approval turns off: a pull request no longer needs an approving review verdict to pass the review gate.")
+			}
+		case "trusted_approval_satisfies":
+			if row.before == false && row.after == true {
+				notes = append(notes, "trusted_approval_satisfies turns on: a trusted merger's APPROVED review on a pull request's current head then stands in for the review swarm's missing verdict, so such a head can pass the review gate without a swarm verdict.")
 			}
 		case "severity.block_at":
 			if b, a := reviewSettingsBlockRank(row.before), reviewSettingsBlockRank(row.after); a > 0 && a < b {
