@@ -20452,6 +20452,38 @@ test('auto-update: same-sha loop guard stops a second re-exec', () => {
   teardown(relay);
 });
 
+// Test: a relay already running under a forwarding parent does not stack a
+// second one on its next update (#25042): it tears down and exits with the
+// respawn code, and spawns nothing. The forwarding parent's side of that
+// protocol is covered with real processes in bin/lib/contributor-relay-reexec.test.js.
+test('auto-update: a re-exec under a forwarding parent hands back instead of stacking another', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const { RELAY_REEXEC_EXIT_CODE, RELAY_REEXEC_PARENT_ENV } = require('./lib/contributor-relay-reexec.js');
+  const exits = [];
+  relay.__setExitProcess(code => { exits.push(code); });
+  const prev = process.env[RELAY_REEXEC_PARENT_ENV];
+  const log = console.log;
+  const childProcess = require('node:child_process');
+  const realSpawn = childProcess.spawn;
+  const spawned = [];
+  childProcess.spawn = (...a) => { spawned.push(a); throw new Error('unexpected spawn'); };
+  process.env[RELAY_REEXEC_PARENT_ENV] = String(process.ppid);
+  console.log = () => {};
+  try {
+    assert.strictEqual(relay.reexecRelay(), true);
+    assert.deepStrictEqual(exits, [RELAY_REEXEC_EXIT_CODE]);
+    assert.deepStrictEqual(spawned, [], 'the relay must not spawn its own successor');
+    exits.length = 0;
+    assert.strictEqual(relay.checkAndApplyUpdate({ isPeriodic: true }), false, 'a handed-off relay must not update again');
+    assert.deepStrictEqual(exits, []);
+  } finally {
+    console.log = log;
+    childProcess.spawn = realSpawn;
+    if (prev === undefined) delete process.env[RELAY_REEXEC_PARENT_ENV]; else process.env[RELAY_REEXEC_PARENT_ENV] = prev;
+    teardown(relay);
+  }
+});
+
 (async () => {
   for (const [name, fn] of only ? tests.filter(([n]) => n.includes(only)) : tests) {
     try {

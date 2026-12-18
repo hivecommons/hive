@@ -6,6 +6,7 @@
 #
 #   hive_relay_instance_key         key of THIS relay instance's pid record
 #   hive_relay_pid_file [key]       path of the instance's pid record
+#   hive_relay_log_file [key]       path of the instance's relay watch log
 #   hive_local_relay_pid_files [dir] every pid record in dir (all instances)
 #   hive_instance_name NAME         validated, lowercased instance identity
 #   hive_instance_tmux_session NAME tmux session name for an instance
@@ -42,6 +43,26 @@ hive_relay_pid_file() {
     printf '%s\n' "${HIVE_RELAY_PID_FILE:-${dir}/contributor-relay.pid}"
   else
     printf '%s\n' "${HIVE_RELAY_PID_FILE:-${dir}/contributor-relay.${key}.pid}"
+  fi
+}
+
+# The relay watch log path (HIVE_RELAY_LOG_FILE, mirrored by the relay through
+# bin/lib/contributor-relay-log.js). An explicit value wins - a launcher
+# running several relays exports one path per instance, and that per-instance
+# value must survive this recipe. Otherwise the default is per instance, the
+# same shape hive_relay_pid_file uses: contributor-relay.log for the default
+# instance, contributor-relay.<key>.log for a named one, so the log pairs with
+# its instance's pid record. The mirror TRUNCATES the file on open, so two
+# instances must never share one path: they would interleave into one file and
+# each restart would wipe it.
+hive_relay_log_file() {
+  local key="${1:-}"
+  [[ -n "$key" ]] || key="$(hive_relay_instance_key)"
+  local dir="${HIVE_CONTRIBUTOR_CONFIG_DIR:-${HOME}/.config/hive}"
+  if [[ "$key" == "default" ]]; then
+    printf '%s\n' "${HIVE_RELAY_LOG_FILE:-${dir}/contributor-relay.log}"
+  else
+    printf '%s\n' "${HIVE_RELAY_LOG_FILE:-${dir}/contributor-relay.${key}.log}"
   fi
 }
 

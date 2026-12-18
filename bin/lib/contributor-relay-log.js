@@ -39,6 +39,10 @@ function createRelayLog(file, cap = CAP) {
   };
 }
 
+// mirrorRelayOutput tees stdout/stderr into the watch log. It returns a handle
+// whose stop() ends the mirroring and closes the log: a relay that hands its
+// role to a successor (the auto-update re-exec's forwarding parent) must stop
+// writing, because the successor opens - and truncates - the same file.
 function mirrorRelayOutput(file) {
   const log = createRelayLog(file);
   const warn = process.stderr.write.bind(process.stderr);
@@ -58,6 +62,12 @@ function mirrorRelayOutput(file) {
       return original(chunk, encoding, callback);
     };
   }
+  return {
+    stop() {
+      enabled = false;
+      try { log.close(); } catch (_) {}
+    },
+  };
 }
 
 module.exports = { createRelayLog, mirrorRelayOutput, CAP };
