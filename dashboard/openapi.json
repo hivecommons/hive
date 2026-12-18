@@ -16312,6 +16312,16 @@
                   "nps_relay_pull_secret": {
                     "type": "string",
                     "description": "Write-only hub.nps_relay_pull_secret. A masked echo is ignored; empty clears it."
+                  },
+                  "contribute_fix_lent_push": {
+                    "type": "string",
+                    "enum": ["", "off", "fallback", "always"],
+                    "description": "Lend a short-lived push key so a relay above newcomer can fix a PR it cannot push to: off (default), fallback or always. Empty restores the default."
+                  },
+                  "contribute_fix_lent_push_min_tier": {
+                    "type": "string",
+                    "enum": ["", "contributor", "trusted", "merger"],
+                    "description": "Lowest trust tier lent a push key: contributor, trusted (default) or merger. Empty restores the default."
                   }
                 }
               }
@@ -26779,6 +26789,152 @@
           },
           "502": {
             "description": "The review post or the verdict recording failed"
+          }
+        }
+      }
+    },
+    "/api/contribute/role-work": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "List work for a local Clanker role",
+        "description": "Returns the role's ranked review queue or matching actionable issues, with active claim holders and expiration times. Requires a verified GitHub identity, an explicit grant for the requested Clanker role, and the applicable trust tier.",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Configured agent name."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Role work page with generated_at, role, lane, source, limit, total and items."
+          },
+          "400": {
+            "description": "Invalid limit."
+          },
+          "401": {
+            "description": "No verified GitHub identity."
+          },
+          "403": {
+            "description": "Role is unknown or not permitted for this caller."
+          },
+          "409": {
+            "description": "Role work page with lane set to none and a reason explaining why."
+          },
+          "500": {
+            "description": "Could not read the review queue."
+          }
+        }
+      }
+    },
+    "/api/contribute/role-work/claim": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Claim an item in a local Clanker role's lane",
+        "description": "Acquires a 30-minute claim or extends the caller's existing claim. Uses the same identity and role grant as GET /api/contribute/role-work.",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/ClankerRoleClaim"
+        },
+        "responses": {
+          "200": {
+            "description": "Status is claimed or renewed; includes the claim and its expiration."
+          },
+          "400": {
+            "description": "Invalid claim request."
+          },
+          "401": {
+            "description": "No verified GitHub identity."
+          },
+          "403": {
+            "description": "Role is unknown or not permitted for this caller."
+          },
+          "409": {
+            "description": "Another worker holds the claim, the item is not in the lane, or the role has no work lane."
+          },
+          "503": {
+            "description": "Claim store unavailable."
+          }
+        }
+      }
+    },
+    "/api/contribute/role-work/renew": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Renew the caller's active Clanker role-work claim",
+        "description": "Extends the caller's claim by 30 minutes from renewal. Uses the same identity and role grant as GET /api/contribute/role-work.",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/ClankerRoleClaim"
+        },
+        "responses": {
+          "200": {
+            "description": "Status is renewed, with the updated claim, or not_held if the claim is missing or expired."
+          },
+          "400": {
+            "description": "Invalid claim request."
+          },
+          "401": {
+            "description": "No verified GitHub identity."
+          },
+          "403": {
+            "description": "Role is unknown or not permitted for this caller."
+          },
+          "409": {
+            "description": "Another worker holds the claim or the role has no work lane."
+          },
+          "503": {
+            "description": "Claim store unavailable."
+          }
+        }
+      }
+    },
+    "/api/contribute/role-work/release": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Release the caller's Clanker role-work claim",
+        "description": "Frees the claim without recording the work result, which belongs on the forge or in the review-verdict endpoint. Uses the same identity and role grant as GET /api/contribute/role-work.",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/ClankerRoleClaim"
+        },
+        "responses": {
+          "200": {
+            "description": "Status is released or not_held; includes the echoed outcome and the result path."
+          },
+          "400": {
+            "description": "Invalid claim request."
+          },
+          "401": {
+            "description": "No verified GitHub identity."
+          },
+          "403": {
+            "description": "Role is unknown or not permitted for this caller."
+          },
+          "409": {
+            "description": "Another worker holds the claim or the role has no work lane."
+          },
+          "503": {
+            "description": "Claim store unavailable."
           }
         }
       }
@@ -62338,6 +62494,42 @@
     }
   },
   "components": {
+    "requestBodies": {
+      "ClankerRoleClaim": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "role",
+                "repo",
+                "number"
+              ],
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "description": "Configured agent name."
+                },
+                "repo": {
+                  "type": "string",
+                  "description": "Repository in owner/name form."
+                },
+                "number": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Issue or pull request number."
+                },
+                "outcome": {
+                  "type": "string",
+                  "description": "Advisory release outcome, e.g. completed, failed or abandoned. Ignored for claim and renew."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "schemas": {
       "ReviewCapacity": {
         "type": "object",

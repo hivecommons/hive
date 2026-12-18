@@ -493,6 +493,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if c.Governor.Budget.USD < 0 {
 		return fmt.Errorf("governor.budget.usd must be non-negative")
 	}
+	if err := c.Governor.Budget.PaceOffloadPolicy.Validate(); err != nil {
+		return err
+	}
 	for backend, coin := range c.Governor.Budget.Coins {
 		name := strings.TrimSpace(backend)
 		if name == "" {

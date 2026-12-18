@@ -47,9 +47,10 @@ func TestStageTrackerPersonTakeoverOffersAdoptNowNotReroute(t *testing.T) {
 		}
 	}
 
-	// The popover adds Adopt now only; no Reroute option.
+	// The popover adds Adopt now and the unclaimed-queue release; no
+	// Reroute option.
 	opts := takeoverDecisionOptions(tk, false)
-	if len(opts) != 1 || opts[0].Action != decisionActionAdoptNow || !opts[0].Enabled {
+	if len(opts) != 2 || opts[0].Action != decisionActionAdoptNow || !opts[0].Enabled || opts[1].Action != decisionActionReleaseQueue || !opts[1].Enabled {
 		t.Fatalf("options = %+v", opts)
 	}
 
@@ -82,8 +83,8 @@ func TestStageTrackerPersonTakeoverDisabledReasons(t *testing.T) {
 	if tk == nil || tk.AdoptNow || tk.AdoptNowReason != takeoverAdoptNowQueued || tk.ForcedBy != "andan02" || tk.ForcedAt == nil || !tk.ForcedAt.Equal(forcedAt) {
 		t.Fatalf("queued: %+v", tk)
 	}
-	if opts := takeoverDecisionOptions(tk, false); len(opts) != 0 {
-		t.Fatalf("queued Adopt now is spent and there is no Reroute: %+v", opts)
+	if opts := takeoverDecisionOptions(tk, false); len(opts) != 1 || opts[0].Action != decisionActionReleaseQueue || opts[0].Enabled {
+		t.Fatalf("queued Adopt now is spent, no Reroute, and the release stays (disabled: no fix queue here): %+v", opts)
 	}
 
 	// Other stages and already-adopted heads stay without a takeover.

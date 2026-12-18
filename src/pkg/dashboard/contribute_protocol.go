@@ -184,6 +184,7 @@ func serverCapabilities() []string {
 		capExtExecVibeKanban,
 		capExtExecClaudeManagedAgents,
 		capFixPRInterrupt,
+		capFixLentPush,
 		capRepoScope,
 		capQuotaHoldV1,
 		capLoginHoldV1,

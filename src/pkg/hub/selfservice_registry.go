@@ -37,6 +37,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	spokesig "github.com/hivecommons/hive/pkg/spoke"
 )
 
 // selfServiceStorePath is the DEFAULT on-disk self-service registry. A var so
@@ -81,18 +83,24 @@ var (
 // hive. It is stored in the self-service registry and delivered at most once
 // via the heartbeat response.
 type PendingOwnerAction struct {
-	ID           string            `json:"id"`
-	Kind         OwnerActionKind   `json:"kind"`
-	Args         map[string]string `json:"args,omitempty"`
-	RequestedBy  string            `json:"requested_by"`
-	RequestedAt  string            `json:"requested_at"`
-	Acknowledged bool              `json:"acknowledged"`
+	ID           string                        `json:"id"`
+	Kind         OwnerActionKind               `json:"kind"`
+	Args         map[string]string             `json:"args,omitempty"`
+	RequestedBy  string                        `json:"requested_by"`
+	RequestedAt  string                        `json:"requested_at"`
+	Acknowledged bool                          `json:"acknowledged"`
+	Approval     *spokesig.OwnerActionApproval `json:"approval,omitempty"`
+	// Result and CompletedAt are the spoke's report from its next heartbeat.
+	Result      string `json:"result,omitempty"`
+	CompletedAt string `json:"completed_at,omitempty"`
 }
 
 // OwnerActionRequest is the request body for queuing an owner action.
 type OwnerActionRequest struct {
-	Kind OwnerActionKind           `json:"kind"`
-	Args map[string]string `json:"args,omitempty"`
+	ID       string                        `json:"id,omitempty"`
+	Kind     OwnerActionKind               `json:"kind"`
+	Args     map[string]string             `json:"args,omitempty"`
+	Approval *spokesig.OwnerActionApproval `json:"approval,omitempty"`
 }
 
 // OwnerActionKind is the type of management action an owner can queue.

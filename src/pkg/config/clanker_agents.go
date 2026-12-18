@@ -199,19 +199,42 @@ func (c *Config) ClankerAgentRoleCandidates() []string {
 	return out
 }
 
-// ValidateClankerAgentSettings applies the config-load rules to a candidate
-// pair of lists. Config load calls it for hub.clanker_agent_roles and
-// hub.clanker_agent_grants; the dashboard PUT calls it BEFORE applying a
-// body, so a bad write is a 400 naming the offending value instead of a save
-// that silently drops or later refuses it.
+// NormalizeClankerAgentSettings trims and lower-cases the two persisted lists
+// in place. The load path calls it before validating, because a hand-edited
+// "Scanner" or a space-padded login is cosmetic, not a reason to abort loading
+// the whole config on upgrade. It removes nothing: an empty role, an empty
+// login and supervisor all survive to be refused by validation.
+func (h *HubConfig) NormalizeClankerAgentSettings() {
+	for i, raw := range h.ClankerAgentRoles {
+		h.ClankerAgentRoles[i] = normalizeClankerRole(raw)
+	}
+	for i := range h.ClankerAgentGrants {
+		h.ClankerAgentGrants[i].Login = normalizeClankerLogin(h.ClankerAgentGrants[i].Login)
+		h.ClankerAgentGrants[i].Role = normalizeClankerRole(h.ClankerAgentGrants[i].Role)
+	}
+}
+
+// ValidateClankerAgentSettings is the WRITE-path check for a candidate pair of
+// lists: the dashboard PUT calls it BEFORE applying a body, so a bad write is
+// a 400 naming the offending value instead of a save that silently drops it.
+// It is strict about spelling because an operator is present to fix the input;
+// config load normalizes the same values instead (validateClankerAgents).
 func (c *Config) ValidateClankerAgentSettings(roles []string, grants []ClankerAgentGrant) error {
+	return c.validateClankerAgentSettings(roles, grants, true)
+}
+
+// validateClankerAgentSettings applies the rules both paths share. strict adds
+// the lower-case and stripping refusal that belongs only to an operator write:
+// on load the values are normalized first, so the same input a PUT refuses
+// still loads.
+func (c *Config) validateClankerAgentSettings(roles []string, grants []ClankerAgentGrant, strict bool) error {
 	for _, raw := range roles {
 		role := normalizeClankerRole(raw)
 		if role == "" {
 			return fmt.Errorf("hub.clanker_agent_roles contains an empty role")
 		}
-		if role != raw {
-			return fmt.Errorf("hub.clanker_agent_roles: %q must be lower case (relays claim roles in lower case)", raw)
+		if strict && role != raw {
+			return fmt.Errorf("hub.clanker_agent_roles: %q must be lower case with no surrounding spaces (relays claim roles in lower case)", raw)
 		}
 		if role == ClankerRoleSupervisor {
 			return fmt.Errorf("hub.clanker_agent_roles: supervisor is never runnable by a Clanker; remove it")
@@ -240,9 +263,12 @@ func (c *Config) ValidateClankerAgentSettings(roles []string, grants []ClankerAg
 	return nil
 }
 
-// validateClankerAgents checks the two Clanker agent settings against each
-// other and against the configured agents, so a load never accepts a grant
-// that can never take effect.
+// validateClankerAgents is the LOAD path: it normalizes the persisted spelling
+// first, then applies the shared rules without the write-only case refusal, so
+// an existing hive with a hand-edited "Scanner" keeps loading and admits
+// exactly what the lower-case form admits. supervisor and an unconfigured role
+// are still refused, because those are genuinely invalid rather than cosmetic.
 func (c *Config) validateClankerAgents() error {
-	return c.ValidateClankerAgentSettings(c.Hub.ClankerAgentRoles, c.Hub.ClankerAgentGrants)
+	c.Hub.NormalizeClankerAgentSettings()
+	return c.validateClankerAgentSettings(c.Hub.ClankerAgentRoles, c.Hub.ClankerAgentGrants, false)
 }

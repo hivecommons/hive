@@ -1,1 +1,0 @@
-- A PR the hive adopted in place on its own initiative is now handed back to its author when the PR reads as a person's again on the same head (for example after a short hub access list): the adoption is lifted, the abandoned-PR mark is removed from the author's profile and the clanker ledger entry reopens, with a note on the PR (#25037, step 4 of #25018).

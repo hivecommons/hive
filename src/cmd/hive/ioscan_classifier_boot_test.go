@@ -758,6 +758,66 @@ func TestInstallIoscanClassifier_UsesRotatedGatewayKey(t *testing.T) {
 	}
 }
 
+// A classifier whose endpoint comes from governor.trajectory presents the key
+// of the model gateway that serves that endpoint — the credential Settings →
+// Model Gateways manages — instead of a key the legacy LiteLLM block resolves
+// for its own route, so an endpoint that rejects the legacy key with 401/403
+// stops failing once the serving gateway holds the current one, and a gateway
+// key rotated after boot reaches the classifier on its next call without a
+// reinstall (hivecommons/hive#25071).
+func TestInstallIoscanClassifier_TrajectoryEndpointUsesServingGatewayKey(t *testing.T) {
+	var gotAuth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = append(gotAuth, r.Header.Get("Authorization"))
+		auth := r.Header.Get("Authorization")
+		if auth != "Bearer sk-serving" && auth != "Bearer sk-rotated" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		reply, _ := json.Marshal(map[string]any{"choices": []map[string]any{{"message": map[string]string{
+			"role": "assistant", "content": `{"score":0.05,"category":"benign","rationale":"ordinary bug report"}`,
+		}}}})
+		_, _ = w.Write(reply)
+	}))
+	defer srv.Close()
+	t.Setenv("IOSCAN_TEST_SERVING_GW_KEY", "sk-serving")
+	t.Setenv("IOSCAN_TEST_TRAJECTORY_LEGACY_KEY", "sk-legacy")
+
+	cfg := ioscanBootConfigWithAgents(t, 5)
+	cfg.Governor.Trajectory.Endpoint = srv.URL
+	cfg.Governor.Trajectory.Model = "reviewer-model"
+	// The legacy block resolves a key of its own for a different route; before
+	// the fix the classifier presented it and the endpoint answered 401.
+	cfg.Governor.LiteLLM.APIKeyEnv = "IOSCAN_TEST_TRAJECTORY_LEGACY_KEY"
+	cfg.Governor.Gateways = []config.GatewayConfig{{
+		Name: "corp", Kind: config.GatewayKindLiteLLM, Endpoint: srv.URL,
+		APIKeyEnv: "IOSCAN_TEST_SERVING_GW_KEY", DefaultModel: "gw-model",
+	}}
+	sink := &fakeClassifierSink{}
+	logger, logs := ioscanBootLogger()
+	installIoscanClassifier(sink, nil, cfg, logger, ioscanBootNow)
+	if sink.classifier == nil {
+		t.Fatalf("no classifier installed:\n%s", logs.String())
+	}
+
+	if _, err := sink.classifier.Score(context.Background(), "the build fails on arm64"); err != nil {
+		t.Fatalf("serving gateway key not used for the trajectory endpoint: %v (auth sent %q)", err, gotAuth)
+	}
+	if last := gotAuth[len(gotAuth)-1]; last != "Bearer sk-serving" {
+		t.Fatalf("trajectory endpoint sent %q, want the serving gateway's key", last)
+	}
+
+	// A key rotated in Settings → Model Gateways reaches the classifier on its
+	// next call, without a reinstall.
+	t.Setenv("IOSCAN_TEST_SERVING_GW_KEY", "sk-rotated")
+	if _, err := sink.classifier.Score(context.Background(), "the build fails on ppc64le"); err != nil {
+		t.Fatalf("rotated gateway key not used without a reinstall: %v (auth sent %q)", err, gotAuth)
+	}
+	if last := gotAuth[len(gotAuth)-1]; last != "Bearer sk-rotated" {
+		t.Fatalf("rotated gateway key not re-resolved: sent %q", last)
+	}
+}
+
 // The gateway fallback is additive: governor.litellm still wins, a watsonx
 // default gateway is skipped for the first litellm gateway, and with no
 // usable gateway nothing is picked.

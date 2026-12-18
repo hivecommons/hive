@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -308,6 +309,10 @@ type selfServiceOwnerActionView struct {
 	// (delivery is at most once); it stays false while the action is queued
 	// and waiting.
 	Acknowledged bool `json:"acknowledged"`
+	// Result is the spoke's reported outcome: "ok", "rejected" or
+	// "failed: <reason>"; empty until the spoke reports.
+	Result      string `json:"result,omitempty"`
+	CompletedAt string `json:"completed_at,omitempty"`
 }
 
 // selfServiceKeySnippets are copy-paste deployment stubs for a self-hosted
@@ -372,6 +377,7 @@ func selfServiceOwnerActionViews(m map[string]*PendingOwnerAction) []selfService
 		}
 		out = append(out, selfServiceOwnerActionView{
 			ID: a.ID, Kind: a.Kind, RequestedBy: a.RequestedBy, RequestedAt: a.RequestedAt, Acknowledged: a.Acknowledged,
+			Result: a.Result, CompletedAt: a.CompletedAt,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RequestedAt < out[j].RequestedAt })
@@ -938,6 +944,8 @@ func (s *HubServer) handleSelfServiceDelete(w http.ResponseWriter, r *http.Reque
 	_ = json.NewEncoder(w).Encode(map[string]any{"removed": removed, "id": h.ID})
 }
 
+var errOwnerActionIDExists = errors.New("owner action ID already exists")
+
 // handleSelfServiceOwnerAction is POST /api/hub/selfservice/hives/{id}/action.
 // It queues a management action for a self-service hive the caller owns.
 func (s *HubServer) handleSelfServiceOwnerAction(w http.ResponseWriter, r *http.Request) {
@@ -950,7 +958,8 @@ func (s *HubServer) handleSelfServiceOwnerAction(w http.ResponseWriter, r *http.
 		return
 	}
 	var body OwnerActionRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&body); err != nil {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	if err := dec.Decode(&body); err != nil || dec.Decode(new(json.RawMessage)) != io.EOF {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
@@ -999,23 +1008,42 @@ func (s *HubServer) handleSelfServiceOwnerAction(w http.ResponseWriter, r *http.
 	case OwnerActionResetAgentRestarts:
 		// Args: "agents" (comma-separated list) or empty for all
 	}
-	// Generate action ID
-	actionID := fmt.Sprintf("oa-%d", time.Now().UnixNano())
+	now := time.Now()
+	actionID := body.ID
+	if body.Approval != nil {
+		if strings.TrimSpace(actionID) == "" || len(actionID) > 128 || !body.Approval.ValidAt(now) {
+			writeJSONError(w, http.StatusBadRequest, "owner approval requires a unique action ID and a valid signature and expiry envelope")
+			return
+		}
+	} else if actionID != "" {
+		writeJSONError(w, http.StatusBadRequest, "a caller-supplied action ID requires an owner approval")
+		return
+	} else {
+		actionID = fmt.Sprintf("oa-%d", now.UnixNano())
+	}
 	// Store the pending action on the self-service hive record
 	if _, err := s.selfService.update(h.ID, "", func(n *SelfServiceHive) error {
+		if _, exists := n.PendingOwnerActions[actionID]; exists {
+			return errOwnerActionIDExists
+		}
+		n.PendingOwnerActions = maps.Clone(n.PendingOwnerActions)
 		if n.PendingOwnerActions == nil {
 			n.PendingOwnerActions = make(map[string]*PendingOwnerAction)
 		}
 		n.PendingOwnerActions[actionID] = &PendingOwnerAction{
-			ID:           actionID,
-			Kind:         body.Kind,
-			Args:         body.Args,
-			RequestedBy:  login,
-			RequestedAt:  time.Now().UTC().Format(time.RFC3339),
-			Acknowledged: false,
+			ID:          actionID,
+			Kind:        body.Kind,
+			Args:        body.Args,
+			RequestedBy: h.Owner,
+			RequestedAt: now.UTC().Format(time.RFC3339),
+			Approval:    body.Approval,
 		}
 		return nil
 	}); err != nil {
+		if errors.Is(err, errOwnerActionIDExists) {
+			writeJSONError(w, http.StatusConflict, err.Error())
+			return
+		}
 		s.logger.Error("self-service owner action: store write failed", "user", login, "hive", h.ID, "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "could not persist the action")
 		return
@@ -1064,5 +1092,37 @@ func (s *HubServer) pendingOwnerActionForHeartbeat(hiveID string) *OwnerAction {
 		Args:        oldest.Args,
 		RequestedBy: oldest.RequestedBy,
 		RequestedAt: oldest.RequestedAt,
+		Approval:    oldest.Approval,
+	}
+}
+
+// recordOwnerActionResult stores the first result for a delivered owner action,
+// so a later acknowledgment cannot hide its original outcome in My Hives.
+func (s *HubServer) recordOwnerActionResult(hiveID, actionID, result string) {
+	if s.selfService == nil {
+		return
+	}
+	if len(result) > 200 {
+		result = result[:200]
+	}
+	result = strings.ToValidUTF8(result, "")
+	if result == "" {
+		result = "acknowledged"
+	}
+	if _, err := s.selfService.update(hiveID, "", func(n *SelfServiceHive) error {
+		action, ok := n.PendingOwnerActions[actionID]
+		if !ok || action == nil || !action.Acknowledged || action.Result != "" {
+			return nil
+		}
+		// Copy so the stored map value is never mutated in place.
+		updated := *action
+		updated.Result = result
+		updated.CompletedAt = time.Now().UTC().Format(time.RFC3339)
+		n.PendingOwnerActions = maps.Clone(n.PendingOwnerActions)
+		n.PendingOwnerActions[actionID] = &updated
+		s.logger.Info("audit: owner action reported by spoke", "hive_id", hiveID, "action_id", actionID, "kind", action.Kind, "requested_by", action.RequestedBy, "result", result)
+		return nil
+	}); err != nil {
+		s.logger.Warn("owner action: failed to process acknowledgment", "hive_id", hiveID, "action_id", actionID, "error", err)
 	}
 }

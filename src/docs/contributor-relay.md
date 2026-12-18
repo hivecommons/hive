@@ -1436,6 +1436,7 @@ Each level includes everything below it. Set it per hive with `hivectl hives set
 - **Reading and clearing.** `hivectl hives audit [--since 24h|7d|<RFC 3339>] [--task <id>] [--level <level>] [--json]` prints the stream in file order; `--task` gives the per-task story (lifecycle, then each command with its exit and reason). `hivectl hives audit --clear --level reasoning` removes only the `reason`/`reason_source` column and keeps every row; `hivectl hives activity --clear` still deletes the whole file.
 
 - **Cost.** A terminal row also carries the `model` and the per-role token counts (`usage`) from the task's closing frame; never a price. `hivectl hives audit` prices them when it reads the row, with the same list-price table the hub uses, so each terminal row shows `cost_usd` with `cost_status` `priced` (exact model price) or `estimated` (a coarse tier price for a model the table lacks) and `cost_price_source`; or `cost_status: "unknown"` with `cost_reason`: `no_usage` (the backend has no usage reader, or reported no counts), `no_model`, `model_unpriced` or `multi_role_usage` (prewalk or advisor tokens, which may run another model the row does not name). These are list prices, not billed amounts: subscription plans and local models differ ([#24846](https://github.com/hivecommons/hive/issues/24846) H18).
+- **What is waiting on you.** `hivectl hives waiting [<name>] [-o json]` asks each saved hive (or just `<name>`) for the questions and review requests waiting on you, via `GET /api/v1/contributor/me/waiting` with that hive's registration token, and prints one list per hive: the stable wait `id`, `kind` (`question` or `review`), repository, number, link and `started_at`. JSON is `{"schema": "hive.waiting/v1", "hives": [{name, hub, status, items}]}`. A hub without the endpoint has `status: "unsupported"`, which is not an error when several hives are queried; naming a single unsupported hive exits non-zero. `hivectl capabilities` advertises `hives.waiting` ([#25003](https://github.com/hivecommons/hive/issues/25003), [#24846](https://github.com/hivecommons/hive/issues/24846) H17).
 
 The first `hivectl hives` command on a machine that still has a positional `contributor.env` migrates it in place — entries named after their hub host, the first hub still active — and leaves `contributor.env` untouched until a later command actually changes your hives. A legacy file whose three lists disagree in length is refused rather than guessed at.
 
@@ -1797,6 +1798,31 @@ The PRs are grouped four ways:
 | **Waiting on author** | 071 and 072 PRs with no commit pushed since the return and no fix session running |
 | **Reworking** | 071 and 072 PRs with a commit pushed since the return, or a fix-pr or rework session running on the PR |
 | **Hive fixing** | 070 (a hive PR the hive is fixing) and 074 (a contributor PR the hive adopted) |
+
+Before the hive hands a PR's rework to a relay as a `fix-pr` task, it checks that the relay's contributor can push to the PR's head branch — a run that ends in GitHub refusing the push is wasted and used to consume one of the PR's few hand-outs. Where the head branch lives decides who can push:
+
+| The PR's head branch is in | Who can push to it |
+| --- | --- |
+| The PR's own repository (not a fork) | Anyone with `write` or `admin` on that repository, the author included |
+| A fork | The PR's author and the fork's owner |
+| A fork with "Allow edits by maintainers" on | Also anyone with `write` or `admin` on the PR's own repository |
+| A fork that was deleted | Nobody |
+
+A relay whose contributor cannot push is skipped, and it is offered the rework it *can* push even when a PR it cannot is first in the queue. A hand-out is spent only on a relay that can push, and one contributor's refused push no longer takes the repository's fixes away from every other relay. A PR nobody connected can push to keeps its hand-outs and waits for someone who can, and the hive says so: the relay card reads "every queued fix is on a branch this contributor cannot push to", and the Activity monitor's waiting-on row reads "nobody can push". A PR an operator rerouted to a relay is offered to that relay regardless. When GitHub cannot be read, only the PR's author is offered it. A fix-pr for a PR another contributor opened names the author in its prompt, says the relay can push to the branch, and asks it to sign off only the commits it adds.
+
+#### Lending a push key ([#25022](https://github.com/hivecommons/hive/issues/25022))
+
+On a hive with few writers, the rule above leaves a PR waiting for its author. **Governor → Hub → Contributor queue → Lend a push key for rework** (`hub.contribute_fix_lent_push`) lets the hive give such a PR to a relay above newcomer and lend that one task a short-lived key for the PR's repository: the same one-repository installation key a new issue's task gets, minted for the relay's own trust tier.
+
+| Value | Behavior |
+|---|---|
+| `off` (default) | Never lend. A PR waits for a relay that can push with its own login, as above. |
+| `fallback` | Lend only when nobody connected can push to the PR, or the PR has been at its rework stage for an hour. |
+| `always` | Lend whenever the relay could not otherwise take the PR. |
+
+`hub.contribute_fix_lent_push_min_tier` (`contributor`, `trusted` or `merger`; default `trusted`) is the lowest tier lent a key. The default is `trusted` because an installation key cannot be limited to one branch: while it lives it can push anywhere in the repository, and only the relay's push command keeps it to the PR's branch. A newcomer or advisor is never lent one. The hive also lends only when it can mint a key (the repository is on GitHub and the hive has its GitHub App), the relay advertises `fix_lent_push_v1`, its contributor can read the repository, the PR's head branch still exists and, for a fork, allows maintainer edits, and a lent push was not already refused at the PR's current head. A relay is always offered the rework it can push with its own login first; a lent PR is handed out alone, never coalesced with another.
+
+The key never rides in `task_assign`. The task's PR carries `lent_push: true` with `head_repo` and `head_ref`, and its prompt tells the agent to commit and run `$HIVE_FIX_PUSH --pr <repo>#<n>` instead of `git push`. After `task_accepted` the hub sends a `fix_push_credential` frame (`task_id`, `task_gen`, `repo`, `number`, `github_token`, `token_expires_at`), renews it with the heartbeat like any task token, and revokes every key it minted when the task completes, fails, is declined or revoked, or its lease ends. A dropped socket does not end it. When the key cannot be minted the task is withdrawn with a `task_revoke` and the PR goes back without an attempt counted. The relay reports the push on its `task_complete` or `task_failed` as `lent_push_result` (`pushed` or `refused`) with an optional `lent_push_detail`. A refused lent push returns the PR without counting an attempt, books no push hold on the contributor, and is not lent again until the PR's head changes. The rework run record carries `fix_lent_push`, and the Rework queue's in-progress tip says the push uses a key lent by the hive. The relay side (the `fix_push_credential` handler and the push command) ships separately.
 
 Each row shows:
 

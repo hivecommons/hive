@@ -914,6 +914,25 @@ func TestSelfServiceAPIOwnerActionOnlyOwner(t *testing.T) {
 	}
 }
 
+func TestSelfServiceAPICarriesOwnerApproval(t *testing.T) {
+	env := newSelfServiceTestEnv(t)
+	id, _ := env.registerHappy(t)
+	expiry := time.Now().Add(time.Minute).Unix()
+	signature := strings.Repeat("A", 86) // A well-formed signature; only the spoke can authenticate it.
+	body := fmt.Sprintf(`{"id":"oa-owner-nonce","kind":"restart","approval":{"expires_at":%d,"signature":%q}}`, expiry, signature)
+	if rec := env.action(t, selfServiceTestUser, id, body); rec.Code != http.StatusOK {
+		t.Fatalf("signed action: status %d body %s", rec.Code, rec.Body.String())
+	}
+	if rec := env.action(t, selfServiceTestUser, id, body); rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate signed action: status %d body %s", rec.Code, rec.Body.String())
+	}
+	got := env.s.pendingOwnerActionForHeartbeat(id)
+	if got == nil || got.ID != "oa-owner-nonce" || got.Approval == nil ||
+		got.Approval.ExpiresAt != expiry || got.Approval.Signature != signature {
+		t.Fatalf("heartbeat did not preserve the owner proof: %+v", got)
+	}
+}
+
 // TestSelfServiceAPIOwnerActionDeliveredOnce pins the heartbeat delivery
 // contract the My Hives badges render: a queued action is handed over exactly
 // once, the record flips to acknowledged, and the list shows it as delivered
@@ -940,6 +959,41 @@ func TestSelfServiceAPIOwnerActionDeliveredOnce(t *testing.T) {
 	}
 	if !acts[0].Acknowledged {
 		t.Errorf("delivered action %s still shows as pending", acts[0].ID)
+	}
+}
+
+// TestSelfServiceAPIOwnerActionResultRecorded pins that the spoke's first
+// result for a delivered action reaches the list view, and that an ack for an
+// action the hub never delivered is ignored.
+func TestSelfServiceAPIOwnerActionResultRecorded(t *testing.T) {
+	env := newSelfServiceTestEnv(t)
+	id, _ := env.registerHappy(t)
+	if rec := env.action(t, selfServiceTestUser, id, `{"kind":"restart"}`); rec.Code != http.StatusOK {
+		t.Fatalf("action: status %d body %s", rec.Code, rec.Body.String())
+	}
+	if rec := env.action(t, selfServiceTestUser, id, `{"kind":"breaker","args":{"state":"engage"}}`); rec.Code != http.StatusOK {
+		t.Fatalf("action: status %d body %s", rec.Code, rec.Body.String())
+	}
+	delivered := env.s.pendingOwnerActionForHeartbeat(id)
+	if delivered == nil {
+		t.Fatal("nothing delivered")
+	}
+	env.s.recordOwnerActionResult(id, delivered.ID, "failed: "+strings.Repeat("x", 300))
+	env.s.recordOwnerActionResult(id, delivered.ID, "rejected")
+	views := decodeList(t, env.list(t, selfServiceTestUser))
+	for _, a := range views[0].PendingActions {
+		if a.ID == delivered.ID {
+			if !strings.HasPrefix(a.Result, "failed: ") || len(a.Result) != 200 || a.CompletedAt == "" {
+				t.Errorf("delivered action result = %q at %q", a.Result, a.CompletedAt)
+			}
+			continue
+		}
+		env.s.recordOwnerActionResult(id, a.ID, "ok")
+	}
+	for _, a := range decodeList(t, env.list(t, selfServiceTestUser))[0].PendingActions {
+		if a.ID != delivered.ID && (a.Result != "" || a.CompletedAt != "") {
+			t.Errorf("undelivered action %s took a result: %+v", a.ID, a)
+		}
 	}
 }
 
