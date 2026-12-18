@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.300.2)
+
+### Fixed
+
+- ACMM gap filing no longer drops `ai-fix-requested` when the `acmm` label cannot be created: only the label that failed is left off, and the dashboard response, the one-click result and the admin MCP batch item name it in `labels_missing` instead of reporting a plain create, so a gap issue that may never reach the work queue is never reported as filed cleanly ([#25113](https://github.com/hivecommons/hive/issues/25113)).
+
 ## 2026-12-18 (v6.300.1)
 
 ### Fixed
