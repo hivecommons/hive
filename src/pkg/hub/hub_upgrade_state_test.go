@@ -139,6 +139,9 @@ func TestRolloutHubToSHAContainerName(t *testing.T) {
 
 	s := &HubServer{logger: slog.Default(), hubGitBranch: "v2",
 		clusters: map[string]ClusterConfig{defaultClusterID: {ID: defaultClusterID, InCluster: true}}}
+	// The real watcher would keep probing kubectl for five minutes after this
+	// test returns and race later tests (#25121).
+	stubHubRolloutWatch(t, s)
 	if err := s.rolloutHubToSHA("abc1234"); err != nil {
 		t.Fatalf("rolloutHubToSHA: %v", err)
 	}

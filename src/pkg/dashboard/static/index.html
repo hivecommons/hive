@@ -1568,6 +1568,7 @@
     .ham-author-ico.ham-author-hive { color: var(--blue); }
     .ham-author-ico.ham-author-clanker { color: var(--purple); }
     .ham-author-ico.ham-author-human { color: var(--cyan); }
+    .ham-face { object-fit: cover; border-radius: var(--r-pill); vertical-align: middle; }
     .ham-producer { display: inline-flex; align-items: center; gap: var(--sp-1); flex: 0 0 auto; }
     .ham-producer-ico { width: 12px; height: 12px; flex: 0 0 auto; color: var(--text-faint); }
     .ham-producer-human .ham-producer-ico { color: var(--cyan); }
@@ -26129,7 +26130,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const ak = authorKind || 'hive';
       const who = ak + (author ? ' · @' + author : '');
       const titleSpan = showTitle !== false && title ? `<span class="ham-pr-title">${esc(title)}</span>` : '';
-      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who), author) : stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who)}<span class="ham-pr-num">#${Number(number) || 0}</span>${titleSpan}</a>`;
+      // A clanker's contributor face stands where the robot glyph was: the
+      // link names the item, the face names whose relay is on it (operator
+      // ask, 2026-12). No login -> the glyph, exactly as before.
+      const authorCls = 'ham-author-ico ham-author-' + esc(ak);
+      const authorIco = typeof clankerFace === 'function' ? clankerFace(ak, author, authorCls, who) : stageTrackerIcon(ak, authorCls, who);
+      // Only a glyph accepts the per-person <title>; a face keeps its own.
+      const ico = typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(authorIco, author) : authorIco;
+      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${ico}<span class="ham-pr-num">#${Number(number) || 0}</span>${titleSpan}</a>`;
     }
 
     // Author kind of whoever must move on the item's current stage ('' = none).
@@ -26141,6 +26149,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerStageActor(item) {
       const sa = item && item.stage_actor;
       return sa && typeof sa === 'object' && sa.kind ? sa : null;
+    }
+    // The login whose face stands for the next mover: stage_actor's login, but
+    // only when stage_actor is the same kind the chevron shows. The stage-0
+    // "new" path can name the author's kind while stage_actor is someone
+    // else, and a face must never show the wrong account. '' -> the glyph.
+    function stageTrackerActorFaceLogin(item, actorKind) {
+      const sa = stageTrackerStageActor(item);
+      return sa && String(sa.kind) === String(actorKind) ? String(sa.login || '') : '';
     }
     function stageTrackerActorKind(item) {
       // Guarded: test harnesses lift this function by name without the 000-new helpers.
@@ -27060,7 +27076,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // decision the row carries itself (045 / 085 with decision_needed,
       // which the server leaves out of human_attention past the gate).
       const humanRequired = typeof stageTrackerHumanAttentionOf !== 'function' || !!stageTrackerHumanAttentionOf(item) || (typeof stageTrackerNeedsHumanAsk === 'function' && !!stageTrackerNeedsHumanAsk(item));
-      const actorIco = actorKind && (!humanIcon || humanRequired) ? stageTrackerIcon(actorKind, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind) : '';
+      // The next mover's face when a clanker is it: the server's stage_actor
+      // carries the login, used only when it names the same kind. Without
+      // one, the kind's glyph (unchanged).
+      const actorLogin = typeof stageTrackerActorFaceLogin === 'function' ? stageTrackerActorFaceLogin(item, actorKind) : '';
+      const actorIco = actorKind && (!humanIcon || humanRequired)
+        ? (typeof clankerFace === 'function'
+          ? clankerFace(actorKind, actorLogin, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind)
+          : stageTrackerIcon(actorKind, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind))
+        : '';
       const actorTip = stageTrackerActorTip(item);
       // Guarded: test harnesses lift this function by name without stageTrackerHumanReason.
       const humanReason = (!humanIcon || humanRequired) && typeof stageTrackerHumanReason === 'function' ? stageTrackerHumanReason(item, actorKind) : '';
@@ -27075,7 +27099,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // holder's own kind icon stands where the actor icon would
       // (hivecommons/hive#15541).
       const holderKind = claimant ? stageTrackerClaimantIconKind(claimant) : '';
-      const holderSvg = holderShort && !actorIco && (holderKind !== 'human' || humanRequired) ? stageTrackerIcon(holderKind, 'ham-ico ham-actor-ico', stageTrackerClaimantLine(claimant, nowMs)) : '';
+      // The claim holder's face when the holder is a clanker: claimant.login
+      // is the contributor's GitHub login (c-<hex> ids never reach here).
+      const holderSvg = holderShort && !actorIco && (holderKind !== 'human' || humanRequired)
+        ? (typeof clankerFace === 'function'
+          ? clankerFace(holderKind, claimant.login, 'ham-ico ham-actor-ico', stageTrackerClaimantLine(claimant, nowMs))
+          : stageTrackerIcon(holderKind, 'ham-ico ham-actor-ico', stageTrackerClaimantLine(claimant, nowMs)))
+        : '';
       // The holder's clanker counts ride the icon's own hover (hivecommons/hive#22383).
       const holderIco = holderSvg && claimant.login && typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(holderSvg, claimant.login) : holderSvg;
       // Static chevrons carry no data-motion: the CSS only animates the two
@@ -27202,7 +27232,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // known keeps the bare word. Guarded: harnesses lift by name.
         const progressActor = typeof stageTrackerPRProgressActor === 'function' && active && !sg.cap && sg.number === STAGE_TRACKER_PR_COLUMN && !sg.detour && !gateWord ? stageTrackerPRProgressActor(item, wordText) : null;
         const progressHolderHtml = holderHtml || (progressActor ? `<span class="ham-holder"> · ${esc(progressActor.who)}</span>` : '');
-        const progressIco = progressActor && !actorIco && !holderIco ? stageTrackerIcon(progressActor.kind, 'ham-ico ham-actor-ico', 'Working the PR: ' + progressActor.kind + ' ' + progressActor.who) : '';
+        // progressActor.who is "@login" (or a hive agent's name); only the
+        // "@login" form carries a face, and only for a clanker.
+        const progressLogin = progressActor && /^@/.test(String(progressActor.who || '')) ? String(progressActor.who).replace(/^@/, '') : '';
+        const progressLabel = progressActor ? 'Working the PR: ' + progressActor.kind + ' ' + progressActor.who : '';
+        const progressIco = progressActor && !actorIco && !holderIco
+          ? (typeof clankerFace === 'function'
+            ? clankerFace(progressActor.kind, progressLogin, 'ham-ico ham-actor-ico', progressLabel)
+            : stageTrackerIcon(progressActor.kind, 'ham-ico ham-actor-ico', progressLabel))
+          : '';
         // A deferral to a shared-CI incident links the incident in its
         // word, "Waiting on shared CI · #17463" (hivecommons/hive#17500).
         const incident = sg.detour && sg.number === 30 && remediation === 'deferred' && item.deferral && Number(item.deferral.incident) > 0 && item.deferral.incident_url ? '#' + Number(item.deferral.incident) : '';
@@ -29506,7 +29544,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerWithPersonCard(svgHtml, login, data) {
       const card = stageTrackerPersonCardText(login, stageTrackerPerson(login, data));
       if (!card || !svgHtml) return svgHtml || '';
-      return String(svgHtml).replace(/^(<svg\b[^>]*>)/, (m) => m + '<title>' + esc(card) + '</title>');
+      const html = String(svgHtml);
+      // A clanker face (clankerFace) is an <img>, which cannot hold an SVG
+      // <title>: the card replaces the face's own title attribute instead.
+      if (/^<img\b/.test(html)) return html.replace(/^(<img\b[^>]*?\s)title="[^"]*"/, (m, head) => head + 'title="' + esc(card) + '"');
+      return html.replace(/^(<svg\b[^>]*>)/, (m) => m + '<title>' + esc(card) + '</title>');
     }
 
     // Whose row it is for Group → Contributor: a PR's author; an issue's
@@ -71652,6 +71694,39 @@ function burnAreaChart() {
       return avatarProfileLink(username, label, avatarImg(src, px, extraStyle));
     }
 
+    /* A tracker row's clanker face: the contributor whose relay is running the
+       agent, drawn in the slot the robot glyph used to occupy. The operator
+       asked to see WHO is acting without hovering (#22383 extended).
+
+       Deliberately NOT linked. The face sits inside the row's own link (the
+       #number chip) or inside the chevron, and a second anchor inside those
+       would nest one interactive element in another. The row's title already
+       names the person; this only has to show the face.
+
+       Only a login we actually HAVE is drawn. A contributor id (c-<hex>) is a
+       relay identity, not a GitHub account, and there is no avatar URL to
+       derive from it - so a row that knows only the id keeps the existing
+       glyph. On a load error the image is swapped back to that same glyph by
+       the hamFaceFallback handler (data-face-* carries what the fallback
+       needs), never left as a hole or a broken-image icon. */
+    const CLANKER_FACE_PX = 13;
+    function clankerFace(kind, login, cls, label, px) {
+      const name = String(login || '').trim().replace(/^@/, '');
+      const size = Number(px) || CLANKER_FACE_PX;
+      const face = String(kind) === 'clanker' && name && typeof ghAvatarURL === 'function';
+      if (!face) return typeof stageTrackerIcon === 'function' ? stageTrackerIcon(kind, cls, label) : '';
+      const title = String(label || '') || `@${name}'s clanker`;
+      // 2x requested: the rendered slot is 12-13px on a retina dashboard and a
+      // 1x face is visibly soft beside the 1.5px-stroke glyphs around it.
+      // The round crop and baseline nudge live in the .ham-face rule
+      // (tracker.css), not inline: the style ratchet only goes down.
+      return `<img class="${esc(cls || '')} ham-face" src="${esc(ghAvatarURL(name, size * 2))}" ` +
+        `alt="" title="${esc(title)}" width="${size}" height="${size}" loading="lazy" decoding="async" ` +
+        `referrerpolicy="no-referrer" data-error-action="hamFaceFallback" ` +
+        `data-face-kind="${esc(String(kind))}" data-face-class="${esc(cls || '')}" ` +
+        `data-face-label="${esc(title)}">`;
+    }
+
     /* identityKeyProvider classifies a raw identity key by its prefix —
        "google:…" → google, "ibmid:…" → ibmid, "microsoft:…"/"ms:…" →
        microsoft, anything with no "provider:" prefix (a plain GitHub login,
@@ -113637,6 +113712,21 @@ function burnAreaChart() {
       kbNextPage: function () { kbChangePage(1); },
       gh18: function (event, A) { kbRemoveGitSource(A[0],A[1]); },
       gh19: function (event, A) { this.style.display='none'; },
+      /* A tracker row's clanker face that cannot load becomes the actor's own
+         glyph rather than a hole: the row must still say WHO is on it. The
+         image carries the glyph's class, kind and label (clankerFace), so the
+         fallback is byte-identical to a row that knows no login. */
+      hamFaceFallback: function () {
+        const svg = typeof stageTrackerIcon === 'function'
+          ? stageTrackerIcon(this.getAttribute('data-face-kind') || 'clanker',
+            this.getAttribute('data-face-class') || 'ham-ico ham-actor-ico',
+            this.getAttribute('data-face-label') || '')
+          : '';
+        if (!svg) { this.style.display = 'none'; return; }
+        const holder = document.createElement('span');
+        holder.innerHTML = svg;
+        this.replaceWith(holder.firstChild || holder);
+      },
       gh20: function (event, A) { this.style.borderColor='var(--blue)'; },
       gh21: function (event, A) { this.style.borderColor='var(--border)'; },
       gh22: function (event, A) { this.style.borderColor='var(--muted)'; },

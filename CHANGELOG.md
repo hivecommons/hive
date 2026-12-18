@@ -11,6 +11,33 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.303.1)
+
+### Fixed
+
+- Stop hub rollout-watcher goroutines leaking out of tests (#25123)
+
+## 2026-12-18 (v6.303.0)
+
+### Added
+
+- Added the `hive-doctor` role for contributor relays to diagnose a hive using its existing health, status, version, provider-quota, relay, queue and CI signals and report findings with hive identity and version. The role requires an explicit per-contributor grant, appears in the existing Hive Doctors section when run by a ClankeR, and uses a filing helper shipped in the contributor image and available in native mode, with duplicate searches and local courtesy write limits ([#24939](https://github.com/hivecommons/hive/issues/24939)).
+
+## 2026-12-18 (v6.302.0)
+
+### Added
+
+- GET /api/review/queue entries now carry per-head review timing for clients such as Buzzsaw: review_requested_at (the head's earliest perspective dispatch), perspectives[] with each run's started_at/done_at, and throttled_intervals[] recording when review was withheld for provider headroom (provider-headroom/provider-budget holds are now kept in the dispatch state as durable intervals). All fields are absent when the dispatch state knows nothing for the head, so clients can keep falling back to their own estimates. ([#24919](https://github.com/hivecommons/hive/issues/24919))
+- Hive owners can use Ask Hive from the hub's Fleet page for eligible self-hosted hives behind NAT or a tailnet. Ask uses the outbound tunnel and reports when the hive is unreachable ([#25116](https://github.com/hivecommons/hive/issues/25116)).
+
+### Fixed
+
+- A Copilot contributor relay held as `quota_unmeasurable` now says why: Copilot has no built-in quota reader. The startup warning names the three ways out (a capped `pay_per_use` budget, a reading file, or `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit`). Fixes hivecommons/hive#25126.
+
+### Security
+
+- Inbox items and folders now support per-identity access lists; existing custom folders migrate as shared folders with their filings intact (an owner can make one private afterwards), and viewers can only archive or trash items into mailboxes they can open. Inbox-backed Knowledge facts are withheld from read-role callers, including contributor-token exports ([#24942](https://github.com/hivecommons/hive/pull/24942)).
+
 ## 2026-12-18 (v6.301.0)
 
 ### Added
