@@ -273,6 +273,21 @@ func TestFixerExhaustedMarkerLabelAloneBlocksReauthor(t *testing.T) {
 	}
 }
 
+// The closing issue parked at 045 for a person's decision holds the
+// exhausted hive PR open: the agent's question may name that PR
+// (Danathar/aurora-zfs-simple#603, closed #604 two minutes after the park).
+func TestFixerExhaustedIssueParkedForDecisionBlocksReauthor(t *testing.T) {
+	o, done, status := fixerExhaustedHarness(t)
+	defer done()
+	setStagePRTruth(12, stagelabels.IssueNeedsDecision.Label())
+	status[90] = review.FixDispatchStatus{Attempts: 6, Reason: review.FixDispatchExcludedAttemptsExhausted}
+	o.observeSelf(hiveFixingPR(90, "ccc", "stage/070-fixing"), contributorLaneReasonChangesRequested)
+	rec, _ := o.e.stageStoreOrShared().Get(stageKey("acme", "widget", 90))
+	if rec.Stage != stagelabels.NeedsDecision || rec.Reauthored() || len(o.adopt.prEdits) != 0 {
+		t.Fatalf("issue decision park ignored: %s (%q) edits=%q", rec.Stage, rec.Reason, o.adopt.prEdits)
+	}
+}
+
 // A retry pass while the close is pending reuses the stored re-author
 // target instead of reading the closing issue again (hivecommons/hive#16586).
 func TestFixerExhaustedRetryPassSkipsIssueGetWhenStoreHasTarget(t *testing.T) {

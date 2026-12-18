@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -163,6 +164,17 @@ func (c *Engine) autoReauthorTarget(ctx context.Context, store *stagelabels.Stor
 	for _, l := range issue.Labels {
 		if strings.EqualFold(l.GetName(), stagelabels.LabelReauthored) {
 			t.PriorPR = -1
+			return t
+		}
+	}
+	// A person's decision parked on the closing issue holds the PR too
+	// (the agent's question may name this PR): never close it under that
+	// question.
+	for _, l := range issue.Labels {
+		name := l.GetName()
+		if strings.EqualFold(name, stagelabels.IssueNeedsDecision.Label()) || strings.EqualFold(name, "needs-decision") {
+			c.info("stage labels: closing issue is parked for a person's decision; leaving the exhausted PR open", "repo", obs.Display, "pr", obs.Number, "issue", t.Issue)
+			t.Blocked = "closing issue #" + strconv.Itoa(t.Issue) + " is parked for a person's decision"
 			return t
 		}
 	}
