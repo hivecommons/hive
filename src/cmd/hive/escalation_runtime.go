@@ -134,6 +134,22 @@ func currentEscalationDispatcher() *escalate.Dispatcher {
 	return escalationRuntime.d
 }
 
+// dispatchPRNoticeToSink delivers one PR notice to a named escalation push
+// sink and reports the outcome through done (#25214). It is the addressed
+// counterpart of Dispatch, which fans out by severity, and the route the
+// prnotice Sender adapter takes for a push channel. With no dispatcher the
+// notice fails rather than being silently dropped.
+func dispatchPRNoticeToSink(sinkName string, ev escalate.Event, done func(escalate.Outcome)) {
+	d := currentEscalationDispatcher()
+	if d == nil {
+		if done != nil {
+			done(escalate.Outcome{Sink: sinkName, Err: escalate.ErrDispatcherUnavailable})
+		}
+		return
+	}
+	d.DispatchTo(sinkName, ev, done)
+}
+
 type notifyEscalationSink struct{ n *notify.Notifier }
 
 func (s notifyEscalationSink) Name() string { return "chat" }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -39,6 +40,55 @@ func installTestEscalationDispatcher(t *testing.T) *recordingEscalationSink {
 		escalationRuntime.Unlock()
 	})
 	return sink
+}
+
+// The prnotice Sender adapter's route reaches the named sink and reports the
+// worker's outcome (#25214).
+func TestDispatchPRNoticeToSinkReachesNamedSink(t *testing.T) {
+	sink := installTestEscalationDispatcher(t)
+	done := make(chan escalate.Outcome, 1)
+	dispatchPRNoticeToSink("recording", escalate.Event{Severity: escalate.SeverityPage, Title: "PR notice"}, func(o escalate.Outcome) { done <- o })
+
+	select {
+	case ev := <-sink.ch:
+		if ev.Title != "PR notice" {
+			t.Fatalf("event title = %q, want %q", ev.Title, "PR notice")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("addressed PR notice did not reach the named sink")
+	}
+	select {
+	case o := <-done:
+		if !o.Delivered || o.Err != nil || o.Sink != "recording" {
+			t.Fatalf("outcome = %+v, want delivered by recording", o)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("addressed PR notice never reported its outcome")
+	}
+}
+
+// With no escalation dispatcher the notice fails instead of vanishing.
+func TestDispatchPRNoticeToSinkWithoutDispatcherFails(t *testing.T) {
+	escalationRuntime.Lock()
+	old := escalationRuntime.d
+	escalationRuntime.d = nil
+	escalationRuntime.Unlock()
+	t.Cleanup(func() {
+		escalationRuntime.Lock()
+		escalationRuntime.d = old
+		escalationRuntime.Unlock()
+	})
+
+	done := make(chan escalate.Outcome, 1)
+	dispatchPRNoticeToSink(escalate.SinkNtfy, escalate.Event{Severity: escalate.SeverityInfo, Title: "PR notice"}, func(o escalate.Outcome) { done <- o })
+	select {
+	case o := <-done:
+		if o.Delivered || !errors.Is(o.Err, escalate.ErrDispatcherUnavailable) {
+			t.Fatalf("outcome = %+v, want ErrDispatcherUnavailable", o)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("addressed PR notice without a dispatcher never reported its outcome")
+	}
 }
 
 func TestAgentPauseEmitterPagesThroughRealPausePath(t *testing.T) {
