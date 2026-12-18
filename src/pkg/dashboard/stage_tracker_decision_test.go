@@ -252,7 +252,7 @@ func TestStageTrackerVerdictLookup(t *testing.T) {
 }
 
 // The lead merge-gate answer is "Approve and let hive merge" whenever it
-// can be clicked; "Merge now as maintainer" steps forward only when
+// can be clicked; "Merge PR…" steps forward only when
 // queueing is greyed out, so the lead is never a button nobody can press.
 func TestStageTrackerDecisionHumanMergeLeadOptions(t *testing.T) {
 	since := time.Date(2026, 10, 28, 15, 0, 0, 0, time.UTC)
@@ -299,7 +299,7 @@ func TestStageTrackerDecisionHumanMergeLeadOptions(t *testing.T) {
 // asks the person to merge, so the decision leads with the two ways to do
 // that — "Approve and let hive merge" first (the maintainer's default last
 // word: the hive's sweep merges on its next tick once CI is green), then
-// "Merge now as maintainer" — each with its consequence, then direction /
+// "Merge PR…" — each with its consequence, then direction /
 // close / hold (hivecommons/hive#15078: hotshot#317 had no such action).
 func TestStageTrackerDecisionForHumanMerge(t *testing.T) {
 	since := time.Date(2026, 10, 28, 15, 0, 0, 0, time.UTC)
@@ -317,7 +317,7 @@ func TestStageTrackerDecisionForHumanMerge(t *testing.T) {
 		t.Fatalf("queue-merge = %+v", queue)
 	}
 	merge := d.Options[1]
-	if !merge.Enabled || merge.Label != "Merge now as maintainer" || merge.Consequence != "Merges #317 into main now, credited to you" {
+	if !merge.Enabled || merge.Label != "Merge PR…" || merge.Consequence != "Merges #317 into main now, credited to you" {
 		t.Fatalf("merge-now = %+v", merge)
 	}
 	// hivecommons/hive#15394: the first read is one plain sentence of

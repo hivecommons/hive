@@ -179,6 +179,8 @@ func (h *ContributeWSHub) Reroute(req RerouteRequest) (RerouteOutcome, error) {
 		Cause:       fixqueue.Cause{Check: req.Check, Signature: req.Reason},
 		Summary:     req.Reason,
 		RerouteFrom: req.Author, RerouteBy: req.By, RerouteReason: req.Reason,
+		// The rerouted PR stays its author's (#24967).
+		Author: req.Author,
 	}
 	// The author's own queue no longer owns the PR: a hive that comes back
 	// must not race the target on the same head.

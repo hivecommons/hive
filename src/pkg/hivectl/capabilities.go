@@ -37,6 +37,13 @@ const (
 	// every AI tool on the host, schema hive.ai_login.status/v1.
 	FeatureAILoginStatus = "ai_login.status"
 
+	// FeatureBackendsCheck means `hivectl backends check|list` (#24846 H24): a
+	// checkout-free backend check that records the backend for relays.
+	FeatureBackendsCheck = "backends.check"
+
+	// FeatureHivesRelayBackend means `hives relay edit --backend`.
+	FeatureHivesRelayBackend = "hives.relay_backend"
+
 	// FeatureGitHubSignInStdin means this hivectl has
 	// `hivectl contribute github-sign-in --stdin` (#24539): a GitHub sign-in
 	// handed over on stdin and stored 0600, with `github-sign-out` to clear it.
@@ -58,7 +65,14 @@ const (
 	// relay.pause and relay.hand_back mean this hivectl has the verbs
 	// (#24535). The relay acts on them only from the release that added them;
 	// an older relay ignores the request, and the verb says so.
-	FeatureRelayPause    = "relay.pause"
+	FeatureRelayPause = "relay.pause"
+
+	// FeatureRelayStatusHolds means `relay status` lists each hive's
+	// advertised maximum pause hold (#24846 H12).
+	FeatureRelayStatusHolds = "relay.status_holds"
+	// FeatureRelayIntake means `hivectl relay intake` (#24846 H9): runtime
+	// no-new-tasks, relay-wide or per hive, that also refuses rework.
+	FeatureRelayIntake   = "relay.intake"
 	FeatureRelayHandBack = "relay.hand_back"
 	// FeatureRelayPermit means `hivectl relay permit` lets a running relay
 	// take one more new task past HIVE_MAX_NEW_TASKS (#24846 H21), and `relay
@@ -139,7 +153,7 @@ func Features() []string {
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
 		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable,
 		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost,
-		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus,
+		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds, FeatureRelayIntake,
 	}
 	sort.Strings(features)
 	return features

@@ -29,6 +29,7 @@ func DefaultWriteOps() []WriteOp {
 		agentModelOp{}, agentBackendOp{}, agentEffortOp{}, agentInteractionTierOp{},
 	}
 	ops := append(agentOps, repoOpsWriteOps()...)
+	ops = append(ops, acmmFileIssuesOp{})
 	ops = append(ops, fleetWriteOps()...)
 	ops = append(ops, stageTrackerWriteOps()...)
 	ops = append(ops, githubCapWriteOps()...)

@@ -1629,8 +1629,14 @@ commands and, at `reasoning`, the assistant turn behind each command (see
 aligned with `HIVE_HUB`; a relay serving several hives then takes tasks from
 them in proportion to their shares. The relay reports the strategy as
 `commons_strategy` and each hive's `share` in its status file.
-`hivectl hives relay edit <relay> [--model <m>] [--effort <e>]` changes a saved
-relay's model or effort; a running relay applies it on restart. `hives repos`
+`hivectl hives relay edit <relay> [--backend <b>] [--model <m>] [--effort <e>]` changes a saved
+relay's backend, model or effort; a running relay applies it on restart. A new
+`--backend` must be a checked backend (feature `hives.relay_backend`, #24846 H24).
+`hivectl backends check <name>` looks for the backend's CLI on PATH and records it in
+`checked-backends`, with no repository checkout; its `scope` field says it checks the
+executable only, not the model call or sandbox that `just contribute-check` runs.
+`hivectl backends list` shows every known backend as installed and/or checked
+(feature `backends.check`). `hives repos`
 edits, `hives strategy` and `hives set` print one `hive.result` object with
 `-o json`, and `hives list -o json` includes each hive's relays. Clients detect
 these through the `hives.shares`, `hives.json` and `hives.relay_edit` features of
@@ -2214,11 +2220,15 @@ The Hives overlay of `hivectl tui --hives` stops a relay through this same contr
 
 `relay pause` writes a `pause` request to the same file and returns once the relay reports its agent frozen (within 15 seconds). The relay stops the agent's processes (SIGSTOP on the pane's or headless child's process tree, not the pane's shell), stops its own progress lease and stall clocks, and takes no new work. It sends `task_paused`, so the hive keeps the lease, claim and issue hold up to its maximum hold (`contribute.pause_max_hold_s`, reported as the task's `hold_deadline`) and then releases the task as a hand-back; a reconnect re-states the pause. Time spent paused does not count against the relay's own task budgets (the absolute task deadline, and a headless run's ceiling and startup deadline). `relay resume` thaws the agent, sends `task_resumed` and the same task continues. A relay with no task is paused too and takes no new work. Pausing a paused relay succeeds with `changed: false`. A hive that does not advertise `task_pause_v1` (`contribute.pause_max_hold_s: 0`, or an older hub) would reclaim a frozen task as wedged and book a failure, so the relay refuses: the verb fails and the task keeps running, with reason `pause_unsupported`. A relay that cannot find its agent to freeze (the herdr pane host, or a CLI that already exited) fails the verb the same way, with reason `pause_agent_not_found`. A pause or hand-back that fails is withdrawn before the verb returns, so the relay takes work again and never acts on it later.
 
+`relay status -o json` lists `hives`: each hive the relay serves with `pause_max_hold_s`, the longest that hive holds a paused task for the relay (`0` means it refuses pauses or is not connected). The hive sets it with `contribute.pause_max_hold_s` (default 3600, up to 4 hours), so an operator who needs a hold of 65 minutes or more raises that setting on the hive; a relay reads the value it advertises and never assumes 60 minutes. A relay that does not report the field is left out of the list. Clients detect this with the `relay.status_holds` feature (#24846 H12).
+
 `relay hand-back` writes a `hand_back` request: the relay sends `task_release` (reason `contributor_hand_back`, capability `task_release_v1`), stops its agent as a revoke does, and stays connected without taking new work until `relay resume`. The hive books no failure and can offer the issue to someone else at once. The verb returns once the hive acknowledges with `task_released`, or after 15 seconds without failing; the status's `hand_back.state` says where it stands. A hive that is not connected or does not take the frame fails the verb and the relay keeps the task (reason `hand_back_unsupported`). Handing back again before a resume succeeds with `changed: false`.
 
 With `-o json` (or `yaml`, `jsonl`), `stop`, `drain`, `pause`, `hand-back`, `resume` and `permit` print one [result object](#result-object-for-commands-that-change-state) whose `data` is the status below; `status` prints the status object itself.
 
 `relay permit` (`relay.permit`) lets a relay started with `HIVE_MAX_NEW_TASKS` or `HIVE_FIX_ONLY` take one more new task without a restart. It writes `relay-permit.json` beside the control file (a file of its own, so it never replaces a drain, pause or hand-back), and returns once the relay reports the permit in the status's `batch.permit_id` (within 15 seconds). Each permit allows one task and permits do not outlive the run. A relay with no cap, or one older than this hivectl, has nothing to permit and the verb says so. A relay that is already waiting on a `ready` it sent while capped answers that first, so the new task can take a moment to arrive.
+
+`relay intake <name> --stop|--resume [--hive <host>]...` (`relay.intake`, #24846 H9) stops the running relay taking new tasks without a restart and without touching `profiles.yml`. While stopped it asks the hive for nothing and declines whatever the hive pushes anyway, fix-pr rework included, for every hive or only the named ones (`--hive` takes a host or hive URL the relay serves and may repeat); a task already running continues. `--resume` lifts it and a restart also takes work again. The request is `relay-intake.json` beside `relay-control.json`, a file of its own, so it never replaces a drain, pause or hand-back; `relay status` reports it as `intake` while a stop is in force. Unlike `relay drain` it can be limited to one hive and it refuses rework. Resuming one hive while the whole relay is stopped is refused.
 
 `relay status -o json` (and `yaml`) prints this object. Readers must ignore fields they do not know; fields are only ever added within a `schema` major version.
 

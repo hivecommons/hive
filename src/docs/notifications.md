@@ -650,7 +650,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).NudgeTrackingIssueClosingRefs` | `attention` |  |
 | `github.(*Client).appendFoldedFinding` | `attention` |  |
 | `github.(*Client).commentOnHumanFiledTwin` | `attention` |  |
-| `github.(*Client).createIssue` | `attention` |  |
+| `github.(*Client).planOrCreateIssue` | `attention` |  |
 | `github.(*Client).handleOneIssueRequestFrom` | `attention` |  |
 | `github.(*Client).noteDuplicateGuardOnIssues` | `attention` | tells the blocked agent's issue that its branch was not opened as a PR because another hive agent's open PR edits an overlapping set of files; write-back gate consulted first |
 | `github.(*Client).parkClankerPR` | `attention` |  |

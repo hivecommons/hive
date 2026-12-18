@@ -1,1 +1,0 @@
-- The relay quota guard takes a per-hive reserve (`HIVE_CONTRIBUTOR_QUOTA_HIVE_RESERVES`) and lets several relays run on one shared quota pool (`HIVE_QUOTA_POOL_MAX_CONCURRENT`) while the reading stays above the reserve (#24846 H10).

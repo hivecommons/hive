@@ -82,6 +82,8 @@ func TestCapabilitiesAdvertiseOnlyCommandsThatExist(t *testing.T) {
 		hivectl.FeatureProfilesPreserveUnknown: {"hives", "list"},
 		hivectl.FeatureAILoginClaude:           {"ai-login", "claude"},
 		hivectl.FeatureAILoginStatus:           {"ai-login", "status"},
+		hivectl.FeatureBackendsCheck:           {"backends", "check"},
+		hivectl.FeatureHivesRelayBackend:       {"hives", "relay", "edit"},
 		hivectl.FeatureGitHubSignInStdin:       {"contribute", "github-sign-in"},
 		hivectl.FeatureResult:                  {"hives", "use"},
 		hivectl.FeatureRelayStatus:             {"relay", "status"},
@@ -99,6 +101,8 @@ func TestCapabilitiesAdvertiseOnlyCommandsThatExist(t *testing.T) {
 		hivectl.FeatureHivesAuditCost:          {"hives", "audit"},
 		hivectl.FeatureRelayPause:              {"relay", "pause"},
 		hivectl.FeatureRelayHandBack:           {"relay", "hand-back"},
+		hivectl.FeatureRelayStatusHolds:        {"relay", "status"},
+		hivectl.FeatureRelayIntake:             {"relay", "intake"},
 		hivectl.FeatureRelayPermit:             {"relay", "permit"},
 	}
 	root := NewRootCommand(strings.NewReader(""), &strings.Builder{}, &strings.Builder{})

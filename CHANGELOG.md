@@ -11,6 +11,58 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.284.0)
+
+### Added
+
+- Admin MCP can read per-repository ACMM evaluations and lets verified hive owners preview and confirm gap issues on the configured tracker, with duplicate reuse and per-criterion results.
+
+## 2026-12-18 (v6.283.0)
+
+### Added
+
+- A self-hosted hive's outbound tunnel state is now visible on the hub (#24407). A tailnet- or NAT-bound hive with `hub.tunnel: true` reports on every heartbeat whether its tunnel to the hub is currently connected, and the hub's My Hives row shows a "hub tunnel down" diagnostic line when it is not, so a hive whose relays and tunnelled dashboard answer as offline is distinguishable from one that is merely unreachable: the heartbeat keeps arriving either way. Hives that run no tunnel (and spokes too old to report it) show nothing. The state is carried in the heartbeat's new `hub_tunnel` field, rebuilt verbatim on each beat, mirrored to mirror hubs, and documented in the self-hosted registration guide.
+- `hivectl relay status` lists each hive with the maximum pause hold it advertises (`pause_max_hold_s`), so a client can show a hold longer than 60 minutes that the hive allows (#24846 H12).
+- Contributor run history now says whose PR each rework run was for: every rework row shows "PR by @author" after the PR link ("(own PR)" when it is the contributor's own, "rerouted from @author" for a rerouted fix), and the header splits the rework count into own PRs versus PRs reworked for others, so help given to other contributors is no longer indistinguishable from the contributor's own rework (#24967).
+
+### Fixed
+
+- Claude Code agents can repair a missing Caveman registration at local scope again: the installer restores its per-agent temp directory after switching users instead of aborting before it registers the plugin ([#25021](https://github.com/hivecommons/hive/issues/25021)).
+
+## 2026-12-18 (v6.282.0)
+
+### Added
+
+- `hivectl backends check|list` checks a backend's CLI and records it for relays without a repository checkout, and `hives relay edit --backend` changes a relay's backend (checked backends only) (#24846 H24).
+
+## 2026-12-18 (v6.281.0)
+
+### Added
+
+- `hivectl ai-login status` reports the sign-in state and kind (subscription or API key) of Claude Code, Codex and Gemini CLI as `hive.ai_login.status/v1`, so a client can tell a billed key from a plan login without reading any secret (#24846 H25)
+
+### Changed
+
+- Activity monitor wording now says what the action does instead of naming an internal concept (#24141, P1-2): the row and selection-bar action *Re-evaluate now* is *Refresh from GitHub* with the hint *hive-wide read-only rescan, never starts work* (the old label read like a re-check of that one row that starts work), the secondary merge answer *Merge now as maintainer* is *Merge PR…* (matching the `…` mark for an in-Hive confirm), and the park-label-stuck glossary line says *waiting for your decision; the park label is still on the issue* instead of quoting the `stage/045-needs-decision` label name, which stays in the Details text. The delegated-decision plan, admin MCP descriptions, the built dashboard bundle and the dashboard docs carry the same words.
+- Bob is promoted to **T2 (provisional, pending live validation)** on the contributor local path (#24445): `detect_cli` now probes the credential the entrypoint itself requires (`BOB_API_KEY`, or the 1.x `BOBSHELL_API_KEY` alias) instead of `bob --version`, which exits 0 with no key, closing the last code-scoped T2 criterion (honest credential detection, pinned by a new test that runs the production probe against a stubbed CLI). The tier page, the sandbox-isolation matrix and backend-setup now list Bob as deny-listed rather than unconfined; the live proof against a real Bob session (row 9b, the App Connect team's validation kit) stays open and drops Bob back to T3 if a bypass case fails.
+
+### Fixed
+
+- The activity monitor's enabled "Merge now as maintainer" (or "Approve and let hive merge") button now opens the merge confirmation instead of answering "nothing to act on" when the server offers the merge but the row carries no other park signal. ([#24924](https://github.com/hivecommons/hive/issues/24924))
+
+## 2026-12-17 (v6.280.0)
+
+### Added
+
+- The relay quota guard takes a per-hive reserve (`HIVE_CONTRIBUTOR_QUOTA_HIVE_RESERVES`) and lets several relays run on one shared quota pool (`HIVE_QUOTA_POOL_MAX_CONCURRENT`) while the reading stays above the reserve (#24846 H10).
+- Hive agents can now be run by a contributor's ClankeR, behind two explicit, empty-by-default settings in the contributor relay section of the dashboard. `hub.clanker_agent_roles` names the roles allowed to run in a ClankeR at all and `hub.clanker_agent_grants` grants one identity, one role; a role must be listed and the contributor must hold a grant for that same role, so nothing widens until an operator ticks a role and adds a grant, and supervisor is never permitted. Which agents run in a ClankeR is reported per connection by the server, so the hive's own agent of the same role is never relabelled, and revoking a grant or a role closes the live Clanker connection or refuses its next task rather than waiting for a reconnect.
+- The left menu lists each hive agent a contributor is running in a ClankeR as its own row with a visible "ClankeR" label and the accessible name "Runs in a ClankeR", and lists connected hive doctors in a collapsible "Hive Doctors" section after All agents ([#24939](https://github.com/hivecommons/hive/issues/24939)). A doctor row reads as the person's login, not a synthetic agent name, and opening it shows this hive's self-report identity fields with the same labels the report uses.
+
+### Fixed
+
+- Successful recovery of a contributor claim during lease renewal now logs at info level, so recovery attempts no longer trigger a fleet warning before their outcome is known ([#24963](https://github.com/hivecommons/hive/issues/24963)).
+- `hive-baseline-check.sh` now returns `BOT_REBASE` for a behind dependency-bot pull request before the merge-base drift threshold is applied, so a bot branch a few commits behind no longer comes back `FIX_DIFF` and invites an agent to commit to it. A non-numeric `HIVE_BASELINE_MERGE_BASE_MIN_BEHIND` is rejected like its sibling knobs instead of silently falling back to 10, and the `FIX_DIFF` text now reports how far behind the branch is (#24958).
+
 ## 2026-12-17 (v6.279.1)
 
 ### Changed

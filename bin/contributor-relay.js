@@ -3004,6 +3004,38 @@ function noteTaskReleased(taskID) {
 // checkRelayPermit takes a one-task permit the operator wrote for this run
 // (same pid and started_at as the control file) exactly once, keyed by its id.
 let relayPermitHandledId = null;
+// Runtime "no new tasks" (hivecommons/hive#24846 H9): `hivectl relay intake`
+// writes relay-intake.json, which stops the relay asking for work and makes it
+// decline anything a hive pushes anyway, rework included, for the whole relay
+// or for named hives. It lives in memory only: nothing in profiles.yml changes
+// and a restart takes work again. The file carries the full state each time, so
+// the relay applies it once per id.
+const RELAY_INTAKE_FILE = process.env.HIVE_RELAY_INTAKE_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-intake.json');
+const RELAY_INTAKE_SCHEMA = 'hive.relay.intake/v1';
+let relayIntakeId = null;
+let relayIntakeAll = false;
+let relayIntakeHives = new Set();
+
+function hubIntakeStopped(hub) {
+  if (relayIntakeAll) return true;
+  if (relayIntakeHives.size === 0) return false;
+  try { return relayIntakeHives.has(canonicalHiveID(hub.sourceURL)); } catch (_) { return false; }
+}
+
+function checkRelayIntake() {
+  let intake;
+  try { intake = JSON.parse(fs.readFileSync(RELAY_INTAKE_FILE, 'utf8')); } catch (_) { return false; }
+  if (!intake || intake.schema !== RELAY_INTAKE_SCHEMA) return false;
+  if (intake.pid !== process.pid || intake.started_at !== relayStartedAt) return false;
+  if (typeof intake.id !== 'string' || !intake.id || intake.id === relayIntakeId) return false;
+  relayIntakeId = intake.id;
+  relayIntakeAll = intake.all === true;
+  relayIntakeHives = new Set(Array.isArray(intake.hives) ? intake.hives.filter((h) => typeof h === 'string') : []);
+  const what = relayIntakeAll ? 'every hive' : relayIntakeHives.size ? [...relayIntakeHives].join(', ') : 'no hive';
+  console.log(`Intake: taking no new tasks, rework included, from ${what}; a task already running continues.`);
+  return true;
+}
+
 function checkRelayPermit() {
   let permit;
   try { permit = JSON.parse(fs.readFileSync(RELAY_PERMIT_FILE, 'utf8')); } catch (_) { return false; }
@@ -3023,6 +3055,7 @@ function checkRelayControl() {
   const request = readRelayControlRequest();
   const directive = request && RELAY_CONTROL_HOLDING.has(request.directive) ? request.directive : null;
   let changed = checkRelayPermit();
+  if (checkRelayIntake()) changed = true;
   // A pause outlives nothing: a task that ended or changed takes it along.
   if (pausedTask && !pausedTaskIsCurrent()) { thawAgent(); changed = true; }
   const drained = directive !== null;
@@ -3132,6 +3165,9 @@ function writeRelayStatus() {
           filtered: hub.noWorkState ? (hub.noWorkFiltered || null) : null,
           actionable_items: hubActionableItems(hub),
           share: hub.share,
+          // #24846 H12: the longest the hive holds a paused task for this relay,
+          // in seconds. 0 means the hive refuses pauses or is not connected.
+          pause_max_hold_s: hubAdvertises(hub, 'task_pause_v1') && Number.isSafeInteger(hub.taskPauseMaxHoldS) ? hub.taskPauseMaxHoldS : 0,
         };
       }),
       current_task: currentTask && !currentTask.synthetic ? {
@@ -3155,6 +3191,7 @@ function writeRelayStatus() {
       control: relayControlDirective,
       pause_error: pauseError,
       hand_back: relayHandBack ? { ...relayHandBack } : null,
+      intake: relayIntakeId ? { id: relayIntakeId, all: relayIntakeAll, hives: [...relayIntakeHives] } : null,
       batch: batch.enabled() ? {
         max_new_tasks: BATCH_CONFIG.maxNewTasks,
         effective_max_new_tasks: batch.effectiveMax(),
@@ -4536,6 +4573,8 @@ function sendTo(hub, msg) {
   // hivecommons/hive#24535: a drained relay asks for no new work, whichever
   // call site built the `ready`.
   if (msg && msg.type === 'ready' && relayDrained) return;
+  // #24846 H9: no new tasks for this relay or this hive.
+  if (msg && msg.type === 'ready' && hubIntakeStopped(hub)) return;
   // A relay on its way out must not ask for work it will never run.
   if (msg && msg.type === 'ready' && shuttingDown) return;
   // hivecommons/hive#22785: a fix-only relay never asks for new work, whichever
@@ -16707,6 +16746,13 @@ function handleMessage(data, hub) {
         sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'Hive disabled by contributor', failure_kind: 'environment' });
         break;
       }
+      // #24846 H9: a hive the operator stopped intake from gets nothing, not even
+      // rework, whatever it pushes.
+      if (hubIntakeStopped(hub)) {
+        console.log(`Declining ${taskKey(msg)} from ${hiveShortName(hub)} - no new tasks (hivectl relay intake)`);
+        sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'contributor relay is taking no new tasks from this hive', failure_kind: 'environment' });
+        break;
+      }
       // hivecommons/hive#22785: rework on a PR is a PR the batch waits on,
       // whether it runs as the primary task, beside it, or deferred.
       if (msg.kind === FIX_PR_KIND) trackBatchFixPRs(msg);
@@ -17650,6 +17696,10 @@ if (CHECK_ADMISSION) {
     relayStartedAt,
     checkRelayControl,
     getRelayDrained: () => relayDrained,
+    checkRelayIntake,
+    hubIntakeStopped,
+    RELAY_INTAKE_FILE,
+    getRelayStartedAt: () => relayStartedAt,
     getPausedTask: () => pausedTask,
     getRelayHandBack: () => relayHandBack,
     setAgentProcessSeams: (root, signal) => { agentRootPid = root; signalAgentProcess = signal; },

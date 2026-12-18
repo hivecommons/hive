@@ -859,7 +859,7 @@ func (s *Server) pullRequestHumanMergePathMatches(ctx context.Context, repoFull 
 // humanMergePathQueueRefusal is the 409 queue-merge answers on a PR the hive
 // will not merge itself.
 func humanMergePathQueueRefusal(number int, matches []string) string {
-	return fmt.Sprintf("the hive cannot merge #%d: it changes %s, listed in %s for this repo, so a person must merge it; use Merge as maintainer (merge-now) instead", number, strings.Join(matches, ", "), ghpkg.HumanMergePathsConfigKey)
+	return fmt.Sprintf("the hive cannot merge #%d: it changes %s, listed in %s for this repo, so a person must merge it; use Merge PR… (merge-now) instead", number, strings.Join(matches, ", "), ghpkg.HumanMergePathsConfigKey)
 }
 
 // sentinelMergeRefusal is the 409 a merge decision answers on a PR wearing

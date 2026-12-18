@@ -93,12 +93,10 @@ type fakeCavemanInstaller struct {
 	registers      bool
 	userScopeFails bool
 	calls          [][]string
-	envs           [][]string
 }
 
 func (f *fakeCavemanInstaller) run(cmd *exec.Cmd) ([]byte, error) {
 	f.calls = append(f.calls, cmd.Args)
-	f.envs = append(f.envs, cmd.Env)
 	installPath := cavemanCacheDir(f.home, f.version)
 	if slices.Contains(cmd.Args, cavemanLocalInstallScript) {
 		if !f.registers {
@@ -229,9 +227,6 @@ func TestCavemanLaunchRepairOfStaleVersionStaysHealthy(t *testing.T) {
 	if got, want := installer.repairs(), []bool{false, true}; !slices.Equal(got, want) {
 		t.Fatalf("launch 1: installer calls repair = %v, want %v; calls %v", got, want, installer.calls)
 	}
-	if tmp := "TMPDIR=" + filepath.Join(home, ".claude", "tmp"); !slices.Contains(installer.envs[1], tmp) {
-		t.Fatalf("repair env lacks %s (EXDEV workaround): %v", tmp, installer.envs[1])
-	}
 	if obs := rec.observations(crux.ClassCavemanPluginMissing); len(obs) != 1 {
 		t.Fatalf("launch 1: want the missing hook observed once, got %+v", obs)
 	}
@@ -357,11 +352,12 @@ func TestInspectCavemanHooksReportsDisabled(t *testing.T) {
 // scope, so it never writes the hive-owned shared user settings (#24554).
 // No install forces.
 func TestCavemanRepairArgv(t *testing.T) {
-	argv := cavemanRepairArgv("hive-scanner")
-	if len(argv) < 2 || argv[0] != "su-exec" || argv[1] != "hive-scanner" {
+	home := t.TempDir()
+	argv := cavemanRepairArgv("hive-scanner", home)
+	if len(argv) < 5 || argv[0] != "su-exec" || argv[1] != "hive-scanner" {
 		t.Fatalf("repair must run as the agent user: %v", argv)
 	}
-	script := argv[len(argv)-1]
+	script := argv[4]
 	for _, want := range []string{
 		"claude plugin marketplace add --scope local " + cavemanMarketplaceRepo,
 		"claude plugin install caveman@caveman --scope local",
@@ -373,12 +369,37 @@ func TestCavemanRepairArgv(t *testing.T) {
 	if strings.Contains(script, "--force") || strings.Contains(script, "--scope user") {
 		t.Errorf("repair script must not force or install at user scope: %s", script)
 	}
-	if argv := cavemanRepairArgv(""); argv[0] != "sh" {
+	if argv := cavemanRepairArgv("", home); argv[0] != "sh" {
 		t.Errorf("shared-UID repair must invoke sh directly: %v", argv)
 	}
 	for _, backend := range []string{"claude", "copilot", "gemini", "goose", "codex", "aider"} {
 		if argv := cavemanInstallArgv(backend, "full", "hive-scanner"); slices.Contains(argv, "--force") {
 			t.Errorf("%s: normal install must not force: %v", backend, argv)
 		}
+	}
+}
+
+func TestCavemanRepairExportsTmpdirAfterUIDSwitch(t *testing.T) {
+	bin := t.TempDir()
+	for name, script := range map[string]string{
+		"su-exec": "#!/bin/sh\nunset TMPDIR\nshift\nexec \"$@\"\n",
+		"claude":  "#!/bin/sh\n[ -n \"$TMPDIR\" ] && [ -d \"$TMPDIR\" ] && printf '%s\\n' \"$TMPDIR\"\n",
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	home := filepath.Join(t.TempDir(), "agent home")
+	tmp := filepath.Join(home, ".claude", "tmp")
+	t.Setenv("TMPDIR", tmp)
+
+	argv := cavemanRepairArgv("hive-scanner", home)
+	out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("repair failed after TMPDIR was stripped: %v: %s", err, out)
+	}
+	if want := tmp + "\n" + tmp + "\n"; string(out) != want {
+		t.Fatalf("marketplace add and plugin install TMPDIR output = %q, want %q", out, want)
 	}
 }

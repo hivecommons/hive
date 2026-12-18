@@ -196,6 +196,8 @@ func (h *ContributeWSHub) requeueLostRework(login string, sched *fixqueue.Schedu
 			Repo: h.canonicalRepoKey(repo), Number: number, HeadSHA: head, OpenedAt: ai.Record.EnteredAt,
 			Cause:   fixqueue.Cause{Check: firstOf(checks), Signature: ai.Record.Reason},
 			Summary: strings.Join(append(checks, asks...), "; "),
+			// The stage record keeps the PR's author (#24967).
+			Author: ai.Record.Author,
 		}
 		if !sched.Enqueue("", item) {
 			continue

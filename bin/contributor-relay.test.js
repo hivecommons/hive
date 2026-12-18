@@ -26353,3 +26353,28 @@ test('login_hold_v1: the periodic check asks gh for /user and an expired AI tool
     assert.deepStrictEqual(loginHoldFrames(sent).map(m => m.login || m.state), ['github', 'ai_tool', 'github']);
   } finally { console.warn = warn; console.log = log; teardown(relay); }
 });
+
+test('#24846 H9 intake: relay-wide and per-hive stops apply once per request id', () => {
+  const relay = loadRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    const write = (body) => fs.writeFileSync(relay.RELAY_INTAKE_FILE, JSON.stringify({
+      schema: 'hive.relay.intake/v1', pid: process.pid, started_at: relay.getRelayStartedAt(), ...body }));
+    const a = { sourceURL: 'wss://a.example/api/contribute/ws' };
+    const b = { sourceURL: 'wss://b.example/api/contribute/ws' };
+    assert.strictEqual(relay.hubIntakeStopped(a), false);
+    write({ id: '1', all: false, hives: ['https://a.example'] });
+    assert.strictEqual(relay.checkRelayIntake(), true);
+    assert.strictEqual(relay.hubIntakeStopped(a), true);
+    assert.strictEqual(relay.hubIntakeStopped(b), false, 'only the named hive is stopped');
+    assert.strictEqual(relay.checkRelayIntake(), false, 'the same id is not applied twice');
+    write({ id: '2', all: true, hives: [] });
+    relay.checkRelayIntake();
+    assert.strictEqual(relay.hubIntakeStopped(b), true);
+    write({ id: '3', all: false, hives: [] });
+    relay.checkRelayIntake();
+    assert.strictEqual(relay.hubIntakeStopped(a), false, 'resume lifts every stop');
+    write({ id: '4', all: true, hives: [], pid: process.pid + 1 });
+    assert.strictEqual(relay.checkRelayIntake(), false, 'a request for another run is ignored');
+  } finally { console.log = log; teardown(relay); }
+});
