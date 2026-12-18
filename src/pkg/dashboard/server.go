@@ -3085,6 +3085,29 @@ func (s *Server) configuredOwnerUser() string {
 	return ""
 }
 
+// isOwnerLogin reports whether login holds the dashboard owner role. It is
+// the hive's explicit owner check: the configured owner identities in
+// dashboard.authorized_users (the first entry without an explicit role, plus
+// every ":owner" entry), normalised the way the ownership and fleet-report
+// surfaces normalise them and compared case-insensitively. It deliberately
+// does not consult a contributor trust tier or merge rights, so a merger who
+// is not an owner is not treated as one.
+func (s *Server) isOwnerLogin(login string) bool {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return false
+	}
+	want := fleetreport.NormalizeLogin(login)
+	if want == "" {
+		return false
+	}
+	for _, owner := range fleetreport.NormalizeLogins(s.deps.Config.Dashboard.OwnerLogins()) {
+		if owner == want {
+			return true
+		}
+	}
+	return false
+}
+
 // AuthorizedUserEntry splits a dashboard.authorized_users entry
 // ("login" or "login:role") into its login and role.
 func AuthorizedUserEntry(entry string) (name, role string) {

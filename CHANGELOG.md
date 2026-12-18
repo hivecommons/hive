@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.305.0)
+
+### Added
+
+- A local reviewer Clanker can now fan out one read-only sub-agent per review perspective (`HIVE_REVIEWER_FARM_FANOUT=1`) and deliver the collected reports as one array: the external review-verdict route accepts an array as well as a single verdict, validates every element (same PR, same head, no repeated perspective), posts ONE comment-only review for the whole set, and records every perspective, so a five-perspective review costs one review comment and five sub-agent turns instead of a serial loop. Sub-agents are read-only and have no delivery path; only the parent worker posts and submits. Off by default, and a single-object submission behaves exactly as before.
+
+## 2026-12-18 (v6.304.0)
+
+### Added
+
+- The Activity Monitor now shows whose Clanker is acting instead of only a robot glyph: a contributor's GitHub avatar stands in the PR/issue link's author slot and in the status chevron wherever a clanker is the next mover, the claim holder ("Held by:"), or the worker on a lit PR in progress, so an operator can tell at a glance which relay is on an item without hovering. A row that knows no login keeps the existing glyph, and a face that fails to load falls back to that same glyph rather than leaving a hole in the row. Extends the per-person clanker display added in #22383.
+
+## 2026-12-18 (v6.303.2)
+
+### Fixed
+
+- `hivectl` bootstrap no longer refuses a staged binary because of test-only changes under `src/pkg/hivectl`, falls back to `:candidate` (not v7's `:edge`) on a v6 checkout, and explains how to build `hivectl` from the checkout when no matching image is published.
+
 ## 2026-12-18 (v6.303.1)
 
 ### Fixed

@@ -49,6 +49,14 @@ const (
 	ExternalVerdictFailedRecord        ExternalVerdictStatus = "record_failed"
 )
 
+// externalVerdictOwnerSelfReviewAudit is the audit state recorded when a
+// verdict on a PR the reviewer authored is admitted under the owner
+// exemption. The resident relay records every verdict it adjudicates as
+// agent_pr_reviewed; this row follows that same shape, and its state says the
+// self-review rule was applied and waived for the hive owner, while the
+// author/author_is_owner pairs name why.
+const externalVerdictOwnerSelfReviewAudit = "external_verdict_owner_self_review"
+
 // Rate limits. They are deliberately small enough to make an abusive client
 // expensive to run and large enough for a normal reviewer farm working a
 // queue: one review is one verdict, and a worker cannot legitimately submit
@@ -80,6 +88,7 @@ type ExternalVerdictResult struct {
 	Status        ExternalVerdictStatus
 	Reason        string
 	Perspective   string
+	Perspectives  []string
 	HeadSHA       string
 	CommentPosted bool
 	Recorded      bool
@@ -91,6 +100,12 @@ type ExternalVerdictResult struct {
 type externalVerdictState struct {
 	mu       sync.RWMutex
 	reviewer func(login, repo string) (bool, string)
+	// owner reports whether login holds the hive's dashboard owner role. It
+	// is the explicit owner check the self-review exemption uses; nil means
+	// nobody is an owner, so the exemption is unavailable (fail closed).
+	// Trust tier and merge rights are deliberately not consulted: a merger
+	// who is not an owner is refused exactly like any other reviewer.
+	owner func(login string) bool
 	// post posts the comment-only review. Nil uses the hive's App identity.
 	// Tests replace it to capture the request without a forge.
 	post func(ctx context.Context, repo string, number int, review *gh.PullRequestReviewRequest) error
@@ -131,6 +146,40 @@ func (c *Client) SetExternalReviewerFunc(fn func(login, repo string) (bool, stri
 	state.mu.Unlock()
 }
 
+// SetExternalVerdictOwnerFunc installs the owner identity check the
+// self-review exemption uses (the operator's decision: the owner's reviews
+// come from a different session and a different agent run than the authoring
+// work, so reviewing the owner's own PR is not a conflict of interest). It is
+// an explicit owner check, never the reviewer grant or a trust tier: a merger
+// who is not an owner is still refused as author_self_review. nil fails
+// closed, so no login is treated as an owner.
+func (c *Client) SetExternalVerdictOwnerFunc(fn func(login string) bool) {
+	state := c.externalVerdictState()
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	state.owner = fn
+	state.mu.Unlock()
+}
+
+// externalVerdictOwner reports whether login is a hive owner. A nil resolver
+// is not an owner, so the exemption stays unavailable until the dashboard
+// wires the real one.
+func (c *Client) externalVerdictOwner(login string) bool {
+	state := c.externalVerdictState()
+	if state == nil {
+		return false
+	}
+	state.mu.RLock()
+	fn := state.owner
+	state.mu.RUnlock()
+	if fn == nil {
+		return false
+	}
+	return fn(login)
+}
+
 func (c *Client) externalReviewerAllowed(login, repo string) (bool, string) {
 	state := c.externalVerdictState()
 	if state == nil {
@@ -155,10 +204,14 @@ func (c *Client) externalReviewerGranted(login, repo string) bool {
 	return ok
 }
 
-// SubmitExternalVerdict admits, posts and records one external verdict. It
-// returns an error only for a transient infrastructure failure the caller
-// may retry (a PR read, the post, the record). A policy refusal is a Result
-// with OK=false and a Status the caller can present.
+// SubmitExternalVerdict admits, posts and records one external submission:
+// one perspective, or an array of perspectives from a reviewer that fanned
+// out and collected them. Every element is admitted on its own terms, and the
+// whole submission becomes ONE comment-only review, exactly as a combined
+// resident review does. It returns an error only for a transient
+// infrastructure failure the caller may retry (a PR read, the post, the
+// record). A policy refusal is a Result with OK=false and a Status the caller
+// can present.
 func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictRequest) (ExternalVerdictResult, error) {
 	login := strings.TrimSpace(req.Login)
 	repo := strings.TrimSpace(req.Repo)
@@ -187,16 +240,23 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	if raw == "" {
 		return result(ExternalVerdictRefusedShape, "external verdict requires a structured report")
 	}
-	if strings.HasPrefix(raw, "[") {
-		return result(ExternalVerdictRefusedShape, "external verdict carries exactly one perspective, not an array")
-	}
-	report, err := review.ValidateReportFor([]byte(raw), c.perspectives)
+	// One submission may carry one perspective or a whole perspective set.
+	// The resident relay has accepted both shapes since a combined review
+	// started delivering every perspective as one array, and a local Clanker
+	// that fans out one read-only sub-agent per perspective collects exactly
+	// that array and submits it once. ValidateReportsFor applies the same
+	// per-report admission a single object gets (each report one perspective,
+	// every report judging the same PR), so the array form cannot assert
+	// anything the single form could not.
+	reports, err := review.ValidateReportsFor([]byte(raw), c.perspectives)
 	if err != nil {
 		return result(ExternalVerdictRefusedShape, "malformed verdict: "+err.Error())
 	}
-	if !strings.EqualFold(strings.TrimSpace(report.Repo), repo) || report.Number != req.Number {
-		return result(ExternalVerdictRefusedShape, fmt.Sprintf("verdict target %s#%d does not match the reviewed PR %s#%d",
-			strings.TrimSpace(report.Repo), report.Number, repo, req.Number))
+	for i := range reports {
+		if !strings.EqualFold(strings.TrimSpace(reports[i].Repo), repo) || reports[i].Number != req.Number {
+			return result(ExternalVerdictRefusedShape, fmt.Sprintf("verdict target %s#%d does not match the reviewed PR %s#%d",
+				strings.TrimSpace(reports[i].Repo), reports[i].Number, repo, req.Number))
+		}
 	}
 
 	reader := c.verdictPRReader()
@@ -211,67 +271,102 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	if currentHead == "" {
 		return result(ExternalVerdictRefusedStaleHead, "the PR reports no head SHA, so the verdict cannot be bound to a revision")
 	}
+	// A reviewer may not review its own work: the refusal below is the rule
+	// and stays exactly as it is for everyone else. The hive owner is the one
+	// explicit exemption, and only because the owner's review arrives from a
+	// different session and a different agent run than the authoring work, so
+	// it is not a conflict of interest. The check is ownership itself, not
+	// the reviewer grant or a trust tier: a merger who is not an owner is
+	// refused here like any other author.
+	ownerSelfReview := false
 	if author := strings.TrimSpace(pr.Author); author != "" && strings.EqualFold(author, login) {
-		return result(ExternalVerdictRefusedAuthor, "the reviewer authored this PR; a reviewer may not review its own work")
+		if !c.externalVerdictOwner(login) {
+			return result(ExternalVerdictRefusedAuthor, "the reviewer authored this PR; a reviewer may not review its own work")
+		}
+		ownerSelfReview = true
 	}
 	// The head the verdict is recorded against must be the head the verdict
 	// itself judged. A separate request-level head_sha is never the source of
 	// truth: it may only confirm the report, so a caller cannot point the
-	// recorder at a newer commit than the one the reviewer read.
-	reportHead := strings.TrimSpace(report.HeadSHA)
-	if reportHead == "" {
-		return result(ExternalVerdictRefusedStaleHead, "the verdict report must carry head_sha so it names the revision it judged")
-	}
-	if requestHead := strings.TrimSpace(req.HeadSHA); requestHead != "" && !review.SameHeadSHA(requestHead, reportHead) {
-		return result(ExternalVerdictRefusedShape, fmt.Sprintf("request head_sha %s does not match the verdict's head_sha %s", requestHead, reportHead))
-	}
-	if !review.SameHeadSHA(reportHead, currentHead) {
-		return result(ExternalVerdictRefusedStaleHead, fmt.Sprintf("stale head: the verdict judged %s but the PR is at %s; re-review the current head", reportHead, currentHead))
+	// recorder at a newer commit than the one the reviewer read. Every report
+	// in an array is checked: one stale element would be recorded against a
+	// revision it did not read.
+	for i := range reports {
+		reportHead := strings.TrimSpace(reports[i].HeadSHA)
+		if reportHead == "" {
+			return result(ExternalVerdictRefusedStaleHead, "the verdict report must carry head_sha so it names the revision it judged")
+		}
+		if requestHead := strings.TrimSpace(req.HeadSHA); requestHead != "" && !review.SameHeadSHA(requestHead, reportHead) {
+			return result(ExternalVerdictRefusedShape, fmt.Sprintf("request head_sha %s does not match the verdict's head_sha %s", requestHead, reportHead))
+		}
+		if !review.SameHeadSHA(reportHead, currentHead) {
+			return result(ExternalVerdictRefusedStaleHead, fmt.Sprintf("stale head: the verdict judged %s but the PR is at %s; re-review the current head", reportHead, currentHead))
+		}
 	}
 
 	dir := review.ReportDir("")
-	if externalVerdictStored(dir, repo, req.Number, report.Perspective, currentHead) {
-		return result(ExternalVerdictRefusedDuplicate, fmt.Sprintf("a verdict for %s#%d perspective %q at head %s is already recorded; a repeat is refused",
-			repo, req.Number, report.Perspective, currentHead))
+	for i := range reports {
+		if externalVerdictStored(dir, repo, req.Number, reports[i].Perspective, currentHead) {
+			return result(ExternalVerdictRefusedDuplicate, fmt.Sprintf("a verdict for %s#%d perspective %q at head %s is already recorded; a repeat is refused",
+				repo, req.Number, reports[i].Perspective, currentHead))
+		}
 	}
 
-	if reason, ok := state.limiter.admit(login, externalVerdictPRKey(repo, req.Number), time.Now().UTC(),
-		externalVerdictReviewerLimit, externalVerdictReviewerWindow,
-		externalVerdictPRLimit, externalVerdictPRWindow); !ok {
-		return result(ExternalVerdictRefusedRateLimit, reason)
+	// One verdict per perspective: a five-perspective submission costs the
+	// same five admissions five single submissions would. A partial admission
+	// counts the attempts it granted, which is the conservative direction for
+	// a backstop.
+	for range reports {
+		if reason, ok := state.limiter.admit(login, externalVerdictPRKey(repo, req.Number), time.Now().UTC(),
+			externalVerdictReviewerLimit, externalVerdictReviewerWindow,
+			externalVerdictPRLimit, externalVerdictPRWindow); !ok {
+			return result(ExternalVerdictRefusedRateLimit, reason)
+		}
 	}
 
-	// The structured verdict is the only place a human decision may be asked
-	// for. A decision_requested report is a requires_human report, exactly as
-	// the resident relay stamps a body marker.
-	if report.DecisionRequested {
-		report.DecisionRequested = true
-		report.Verdict = review.VerdictRequiresHuman
+	for i := range reports {
+		report := &reports[i]
+		// The structured verdict is the only place a human decision may be
+		// asked for. A decision_requested report is a requires_human report,
+		// exactly as the resident relay stamps a body marker.
+		if report.DecisionRequested {
+			report.DecisionRequested = true
+			report.Verdict = review.VerdictRequiresHuman
+		}
+		// redundant_of is a resident-relay close instruction, stamped from the
+		// review body after the relay resolved it. An external reviewer may
+		// not set it: doing so would let a granted login ask the hive to close
+		// an arbitrary PR.
+		if report.RedundantOf != 0 {
+			return result(ExternalVerdictRefusedShape, "redundant_of is set by the resident relay from a review body and may not be set by an external verdict")
+		}
+		// Every text field that can reach a posted comment, an evidence bundle
+		// or a status card is neutralised here, not only the free-form body:
+		// the summary, the decision question and each finding's title and
+		// summary are prose the reviewer supplied.
+		report.Summary = c.sanitizeExternalReviewText(login, report.Summary)
+		report.DecisionQuestion = c.sanitizeExternalReviewText(login, report.DecisionQuestion)
+		for j := range report.Findings {
+			report.Findings[j].Title = c.sanitizeExternalReviewText(login, report.Findings[j].Title)
+			report.Findings[j].Summary = c.sanitizeExternalReviewText(login, report.Findings[j].Summary)
+		}
+		// Bind the verdict to the head the PR is actually at, the head the
+		// report itself judged (proved equal above), and to the request's
+		// spelling of the repo and number, so a downstream lookup finds it.
+		report.Repo = repo
+		report.Number = req.Number
+		report.HeadSHA = currentHead
 	}
-	// redundant_of is a resident-relay close instruction, stamped from the
-	// review body after the relay resolved it. An external reviewer may not
-	// set it: doing so would let a granted login ask the hive to close an
-	// arbitrary PR.
-	if report.RedundantOf != 0 {
-		return result(ExternalVerdictRefusedShape, "redundant_of is set by the resident relay from a review body and may not be set by an external verdict")
+	// A single report is marshalled back as the object it arrived as, so the
+	// stored file and the recorded verdict are byte-for-byte what a
+	// single-object submission always produced. An array stays an array: the
+	// resident relay's recordReviewVerdict reads either.
+	var bound []byte
+	if len(reports) == 1 {
+		bound, err = json.Marshal(reports[0])
+	} else {
+		bound, err = json.Marshal(reports)
 	}
-	// Every text field that can reach a posted comment, an evidence bundle
-	// or a status card is neutralised here, not only the free-form body: the
-	// summary, the decision question and each finding's title and summary
-	// are prose the reviewer supplied.
-	report.Summary = c.sanitizeExternalReviewText(login, report.Summary)
-	report.DecisionQuestion = c.sanitizeExternalReviewText(login, report.DecisionQuestion)
-	for i := range report.Findings {
-		report.Findings[i].Title = c.sanitizeExternalReviewText(login, report.Findings[i].Title)
-		report.Findings[i].Summary = c.sanitizeExternalReviewText(login, report.Findings[i].Summary)
-	}
-	// Bind the verdict to the head the PR is actually at, the head the report
-	// itself judged (proved equal above), and to the request's spelling of
-	// the repo and number, so a downstream lookup finds it.
-	report.Repo = repo
-	report.Number = req.Number
-	report.HeadSHA = currentHead
-	bound, err := json.Marshal(report)
 	if err != nil {
 		return ExternalVerdictResult{OK: false, Status: ExternalVerdictFailedRecord, Reason: "could not serialise the verdict"}, err
 	}
@@ -285,16 +380,49 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	// A change request with no finding and no comment gives the fixer
 	// nothing to fix; the resident writer refuses to record one, so an
 	// external one must not be posted either.
-	if review.EmptyChangeRequest(*report) {
-		return result(ExternalVerdictRefusedShape, "changes_requested with no findings is no verdict; put the findings in the structured report. Nothing was posted")
+	for i := range reports {
+		if !review.EmptyChangeRequest(reports[i]) {
+			continue
+		}
+		if len(reports) == 1 {
+			return result(ExternalVerdictRefusedShape, "changes_requested with no findings is no verdict; put the findings in the structured report. Nothing was posted")
+		}
+		return result(ExternalVerdictRefusedShape, fmt.Sprintf("perspective %q: changes_requested with no findings is no verdict; put the findings in the structured report. Nothing was posted", reports[i].Perspective))
 	}
 	// A verdict the relay would set aside as "the reviewer could not read
 	// the PR" is no judgement; the resident watcher does not post it either.
-	if _, unread := c.unreadableReviewRequest(verdictReq, time.Now().UTC()); unread {
-		return result(ExternalVerdictRefusedShape, "the verdict reports no readable review of this head; nothing was posted or recorded")
+	// Each element is checked on its own: one unreadable perspective in an
+	// array would post a review that then records only the rest, which the
+	// caller would read as a successful combined review.
+	for i := range reports {
+		one := verdictReq
+		single, marshalErr := json.Marshal(reports[i])
+		if marshalErr != nil {
+			return ExternalVerdictResult{OK: false, Status: ExternalVerdictFailedRecord, Reason: "could not serialise the verdict"}, marshalErr
+		}
+		one.Report = string(single)
+		if _, unread := c.unreadableReviewRequest(one, time.Now().UTC()); unread {
+			return result(ExternalVerdictRefusedShape, "the verdict reports no readable review of this head; nothing was posted or recorded")
+		}
 	}
 
-	body := c.externalReviewBody(login, req.Body, report)
+	// Each admitted owner self-review perspective leaves the same
+	// agent_pr_reviewed audit record as a resident verdict. Write these
+	// after every admission check and before posting, so a failed post
+	// cannot hide that the self-review rule was waived for the owner.
+	if ownerSelfReview {
+		for _, report := range reports {
+			c.recordWriteAudit(AuditActionPRReviewed, c.attributionMeta(login),
+				WriteTarget{Repo: repo, Number: req.Number},
+				"state", externalVerdictOwnerSelfReviewAudit,
+				"author", login,
+				"author_is_owner", "true",
+				"perspective", string(report.Perspective),
+				"head", currentHead)
+		}
+	}
+
+	body := c.externalReviewBody(login, req.Body, reports)
 	state.mu.RLock()
 	post := state.post
 	state.mu.RUnlock()
@@ -310,11 +438,27 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 
 	recorded := c.recordReviewVerdict(ctx, verdictReq, "")
 	if len(recorded) == 0 {
-		return ExternalVerdictResult{
+		out := ExternalVerdictResult{
 			OK:            false,
 			Status:        ExternalVerdictFailedRecord,
 			Reason:        "the review was posted but the verdict was not recorded; do not retry blindly, check the hive log",
-			Perspective:   string(report.Perspective),
+			HeadSHA:       currentHead,
+			CommentPosted: true,
+		}
+		if len(reports) == 1 {
+			out.Perspective = string(reports[0].Perspective)
+		}
+		return out, nil
+	}
+	// A combined submission must record every perspective it carried. Some
+	// recorded and some not is a partial success the caller must not retry
+	// blindly: the posted review is already on the PR.
+	if len(recorded) != len(reports) {
+		return ExternalVerdictResult{
+			OK:            false,
+			Status:        ExternalVerdictFailedRecord,
+			Reason:        fmt.Sprintf("the review was posted but only %d of %d perspective verdicts were recorded; do not retry blindly, check the hive log", len(recorded), len(reports)),
+			Perspectives:  externalVerdictPerspectives(recorded),
 			HeadSHA:       currentHead,
 			CommentPosted: true,
 		}, nil
@@ -324,36 +468,92 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	now := time.Now().UTC()
 	c.recordReviewEvidence(ctx, verdictReq, recorded, nil, now)
 	c.notifyReviewAction(verdictReq, now)
-	return ExternalVerdictResult{
+	out := ExternalVerdictResult{
 		OK:            true,
 		Status:        ExternalVerdictRecorded,
-		Perspective:   string(recorded[0].Perspective),
 		HeadSHA:       currentHead,
 		CommentPosted: true,
 		Recorded:      true,
-	}, nil
+	}
+	if len(recorded) == 1 {
+		// A one-report submission, including a one-element array, reports the
+		// same single perspective field it always has.
+		out.Perspective = string(recorded[0].Perspective)
+	} else {
+		out.Perspectives = externalVerdictPerspectives(recorded)
+	}
+	return out, nil
+}
+
+// externalVerdictPerspectives names the perspectives a submission recorded,
+// in the order the relay recorded them, for the response a fan-out caller
+// reads back.
+func externalVerdictPerspectives(reports []review.PerspectiveReport) []string {
+	names := make([]string, 0, len(reports))
+	for _, report := range reports {
+		names = append(names, string(report.Perspective))
+	}
+	return names
 }
 
 // externalReviewBody sanitises the submitted text and appends the footer that
 // names the contributor and says the review is comment-only. The footer is
 // hive-generated, so it is added after sanitisation.
-func (c *Client) externalReviewBody(login, text string, report *review.PerspectiveReport) string {
+//
+// One comment covers every report in the submission, exactly as a combined
+// resident review posts one comment for all its perspectives. A single report
+// produces the identical body it always has.
+func (c *Client) externalReviewBody(login, text string, reports []review.PerspectiveReport) string {
 	body := c.sanitizeExternalReviewText(login, text)
 	if strings.TrimSpace(body) == "" {
-		// report.Summary was already neutralised alongside the other
-		// structured fields, so it is safe to carry into the comment.
-		body = strings.TrimSpace(report.Summary)
-	}
-	if strings.TrimSpace(body) == "" {
-		body = fmt.Sprintf("Reviewed by %s (%s).", login, report.Perspective)
-	}
-	if report.DecisionRequested {
-		if question := strings.TrimSpace(report.DecisionQuestion); question != "" {
-			body += "\n\n**Decision requested:** " + question
+		// Each summary was already neutralised alongside the other structured
+		// fields, so it is safe to carry into the comment. With several
+		// reports, name the perspective each summary judges so one comment
+		// still reads as several judgements.
+		if len(reports) == 1 {
+			body = strings.TrimSpace(reports[0].Summary)
+		} else {
+			parts := make([]string, 0, len(reports))
+			for _, report := range reports {
+				summary := strings.TrimSpace(report.Summary)
+				if summary == "" {
+					summary = "no summary supplied."
+				}
+				parts = append(parts, fmt.Sprintf("**%s**: %s", report.Perspective, summary))
+			}
+			body = strings.Join(parts, "\n\n")
 		}
 	}
-	return body + fmt.Sprintf("\n\n---\nComment-only review submitted by %s through the hive's external reviewer route. It records the `%s` perspective verdict for this PR; it is not an approval and does not decide the merge.",
-		login, report.Perspective)
+	if strings.TrimSpace(body) == "" {
+		if len(reports) == 1 {
+			body = fmt.Sprintf("Reviewed by %s (%s).", login, reports[0].Perspective)
+		} else {
+			body = fmt.Sprintf("Reviewed by %s (%s).", login, externalVerdictPerspectiveList(reports))
+		}
+	}
+	for _, report := range reports {
+		if report.DecisionRequested {
+			if question := strings.TrimSpace(report.DecisionQuestion); question != "" {
+				body += "\n\n**Decision requested:** " + question
+			}
+		}
+	}
+	if len(reports) == 1 {
+		return body + fmt.Sprintf("\n\n---\nComment-only review submitted by %s through the hive's external reviewer route. It records the `%s` perspective verdict for this PR; it is not an approval and does not decide the merge.",
+			login, reports[0].Perspective)
+	}
+	return body + fmt.Sprintf("\n\n---\nComment-only review submitted by %s through the hive's external reviewer route. It records the %s perspective verdicts for this PR; it is not an approval and does not decide the merge.",
+		login, externalVerdictPerspectiveList(reports))
+}
+
+// externalVerdictPerspectiveList renders the submission's perspectives as
+// quoted prose for a comment footer.
+func externalVerdictPerspectiveList(reports []review.PerspectiveReport) string {
+	names := make([]string, 0, len(reports))
+	for _, report := range reports {
+		names = append(names, "`"+string(report.Perspective)+"`")
+	}
+	return strings.Join(names, ", ")
 }
 
 // sanitizeExternalReviewText neutralises everything a submitted body must not
