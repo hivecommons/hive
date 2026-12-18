@@ -1069,8 +1069,10 @@
       });
     }
     var OC_NAV_CHILDREN_REFRESH_MS = 15000;
-    if (typeof window !== 'undefined' && typeof window.setInterval === 'function') {
-      window.setInterval(ocNavRefreshOpenChildren, OC_NAV_CHILDREN_REFRESH_MS);
+    // Registered through the shared helper so the tick pauses in hidden tabs
+    // and is tracked in DASHBOARD_INTERVALS like every other dashboard poll.
+    if (typeof dashboardSetInterval === 'function') {
+      dashboardSetInterval('oc-nav-children', ocNavRefreshOpenChildren, OC_NAV_CHILDREN_REFRESH_MS);
     }
 
     function ocNavLoadStatus() {
