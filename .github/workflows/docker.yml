@@ -515,7 +515,7 @@ jobs:
   # and the fake-claude backend published as a versioned test fixture, so
   # clients built on the relay protocol can test end to end against the REAL
   # relay without a live hive, a credential or AI quota. Tags follow the hive
-  # image exactly (<sha7>, <branch>-latest, the channels) through
+  # build (<sha7>, <branch>-latest, candidate/edge; never stable) through
   # publish-image-tags.sh, and tagged-release.yml retags vX.Y.Z on every
   # release — the fixture must speak the protocol of the hive release its tag
   # names, which is the whole point of publishing it beside the release.

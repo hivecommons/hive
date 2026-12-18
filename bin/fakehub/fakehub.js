@@ -294,9 +294,14 @@ function acquireLease(conn, task) {
   if (!held.includes(task.task_id)) held.push(task.task_id);
 }
 
+// Only the connection that holds a lease can release it: a late frame
+// (task_complete, a revoke timer) from a stale socket must not clear the
+// lease a reconnected socket is working, any more than its close may.
 function releaseLease(conn, task) {
+  const lease = state.leases.by_task[task.task_id];
+  if (!lease || lease.connection_id !== conn.id) return;
   delete state.leases.by_task[task.task_id];
-  const held = state.leases.by_contributor[conn.contributor_id];
+  const held = state.leases.by_contributor[lease.contributor_id];
   if (held) {
     const i = held.indexOf(task.task_id);
     if (i >= 0) held.splice(i, 1);
@@ -347,7 +352,7 @@ function handleConnection(ws, fixture) {
     }
     if (Number.isFinite(faults.revoke_after_ms) && faults.revoke_after_ms >= 0) {
       faultTimers.push(setTimeout(() => {
-        if (!state.leases.by_task[task.task_id]) return;
+        if (state.leases.by_task[task.task_id]?.connection_id !== conn.id) return;
         console.log(`fakehub: scripted revoke after ${faults.revoke_after_ms}ms on task ${task.task_id}`);
         send({ type: 'task_revoke', task_id: task.task_id, task_gen: task.task_gen, reason: 'fixture revoke' });
         releaseLease(conn, task);
@@ -473,8 +478,12 @@ function handleConnection(ws, fixture) {
         // above; the outcome just must not overwrite the terminal state the
         // hub itself chose — a revoked task that the relay then reports
         // failed (its child was killed by the revoke) stays 'revoked'.
-        const stillHeld = !!state.leases.by_task[msg.task_id];
-        if (ts && (stillHeld || ts.state === 'assigned' || ts.state === 'working')) {
+        // Held means held by this socket: a late frame from a stale socket
+        // must not settle a task another connection now holds.
+        const lease = state.leases.by_task[msg.task_id];
+        const stillHeld = !!lease && lease.connection_id === conn.id;
+        const heldElsewhere = !!lease && !stillHeld;
+        if (ts && !heldElsewhere && (stillHeld || ts.state === 'assigned' || ts.state === 'working')) {
           ts.state = msg.type === 'task_complete' ? 'completed'
             : msg.type === 'task_failed' ? 'failed' : 'declined';
           ts.outcome = msg.type === 'task_declined'
@@ -490,7 +499,7 @@ function handleConnection(ws, fixture) {
           ts.outcome = { late_frame: msg.type, reason: msg.reason || null };
         }
         const task = fixture.tasks.find((t) => t.task_id === msg.task_id);
-        if (task) releaseLease(conn, task);
+        if (task) releaseLease(conn, task); // no-op unless this socket holds it
         clearFaultTimers();
         return;
       }
@@ -672,7 +681,15 @@ function main() {
   // own dashboard route is /api/contribute/ws. Both land on the same
   // protocol here so a client can use either spelling it already has.
   const wss = new WebSocket.Server({ noServer: true });
-  wss.on('connection', (ws) => handleConnection(ws, fixture));
+  wss.on('connection', (ws) => {
+    // ws emits 'error' on a malformed client frame (bad opcode, oversize
+    // payload, invalid UTF-8) and then closes the socket; unhandled, that
+    // error is an uncaught exception that kills the whole fixture.
+    ws.on('error', (err) => {
+      console.log(`fakehub: websocket error: ${err && err.message ? err.message : err}`);
+    });
+    handleConnection(ws, fixture);
+  });
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname !== '/contribute' && url.pathname !== '/api/contribute/ws') {

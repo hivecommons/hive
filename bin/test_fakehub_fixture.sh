@@ -78,13 +78,22 @@ if [ "$RIG_OK" = "1" ]; then
   # and resolved through NODE_PATH — the same shape bin/test_backend_smoke.sh
   # and src/Dockerfile.contributor use for the relay's `ws`.
   if ! (cd "$WORK" && node -e "require('ws')" 2>/dev/null); then
-    (cd "$WORK" && npm install --no-fund --no-audit ws >/dev/null 2>&1)
+    # Pinned to the version src/Dockerfile.fakehub (and the relay image)
+    # ships, so the suite tests the ws the published image actually runs.
+    (cd "$WORK" && npm install --no-fund --no-audit ws@8.18.0 >/dev/null 2>&1)
     export NODE_PATH="$WORK/node_modules${NODE_PATH:+:$NODE_PATH}"
   fi
   if ! (cd "$WORK" && node -e "require('ws')" 2>/dev/null); then
     echo "  SKIP: npm install ws failed; the fixture contract suite cannot run"
     RIG_OK=0
   fi
+fi
+
+# In CI a missing rig is a failure, not a skip: otherwise every section is
+# skipped and the suite reports green without running the contract.
+if [ "$RIG_OK" != "1" ] && [ "${CI:-}" = "true" ]; then
+  echo "=== fake-hub fixture contract: rig not ready under CI=true; failing ==="
+  exit 1
 fi
 
 # start_fakehub NAME [FIXTURE] — starts one fake hub; sets HUB_PORT/HUB_BASE.
@@ -644,6 +653,11 @@ JSON
 fi
 
 echo ""
+if [ "$PASS" -eq 0 ]; then
+  # Zero checks run is never a pass, wherever the suite runs.
+  echo "=== fake-hub fixture contract: no checks ran ($FAIL failed); failing ==="
+  exit 1
+fi
 if [ "$FAIL" -eq 0 ]; then
   echo "=== fake-hub fixture contract: all $PASS checks passed ==="
   exit 0

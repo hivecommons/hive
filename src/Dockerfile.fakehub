@@ -16,11 +16,14 @@
 #     refusal). Select it with the backend setting: AGENT_BACKEND=fakeclaude
 #     (see config/backends.conf), never by shadowing the real claude binary;
 #   * /usr/local/share/hive/fakehub/fixture.example.json — a documented
-#     example fixture. Mount your own at /fixture.json (or set
-#     FAKEHUB_FIXTURE) to script tasks and faults.
+#     example fixture, and FAKEHUB_FIXTURE points at it. To script your own
+#     tasks and faults, mount a fixture (e.g. at /fixture.json) AND set
+#     FAKEHUB_FIXTURE=/fixture.json — mounting alone changes nothing.
 #
-# Tags follow the hive image exactly (<sha7>, <branch>-latest, the release
-# channels, and vX.Y.Z on every tagged release) because the fixture must speak
+# Tags follow the hive image's docker.yml build (<sha7>, <branch>-latest, the
+# line's build channel — candidate on v6, edge on v7 — and vX.Y.Z on every
+# tagged release; never stable, which promote-stable.yml keeps to the runtime
+# images) because the fixture must speak
 # the protocol of the hive release it ships beside — a client pins the tag
 # matching the hive it tests against.
 #

@@ -5,10 +5,12 @@ The fake hub and a fake AI tool, published as a versioned test fixture
 drives the contributor relay can use them to test end to end — against the
 **real** relay, with no live hive, no credential and no AI quota.
 
-- **Image:** `ghcr.io/hivecommons/hive-fakehub` — tagged exactly like the hive
-  image (`<sha7>`, `<branch>-latest`, the release channels, and `vX.Y.Z` on
-  every tagged release). Pin the tag matching the hive release you test
-  against: the fixture speaks that release's relay protocol, and its default
+- **Image:** `ghcr.io/hivecommons/hive-fakehub` — tagged by the same docker.yml
+  build as the hive image: `<sha7>`, `<branch>-latest`, the line's build
+  channel (`candidate` on v6, `edge` on v7), and `vX.Y.Z` on every tagged
+  release. It never gets `stable`: `promote-stable.yml` promotes only the
+  runtime images, and a test fixture has no soak to pass. Pin the `vX.Y.Z`
+  (or `<sha7>`) tag matching the hive release you test against: the fixture speaks that release's relay protocol, and its default
   advertised capability set is that release's.
 - **Source:** [`bin/fakehub/fakehub.js`](../../bin/fakehub/fakehub.js) (the
   hub), [`bin/fakehub/fake-claude`](../../bin/fakehub/fake-claude) (the fake
