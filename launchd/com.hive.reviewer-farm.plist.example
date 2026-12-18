@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  hive reviewer farm — macOS LaunchAgent
+
+  Keeps the local reviewer farm present across login and reboot. The workers
+  themselves run in detached tmux sessions (the same survival mechanism the
+  repo's agent supervisor uses), so this job only has to re-run the idempotent
+  `start` command. It refuses to start anything when the hive has not granted
+  the operator the reviewer role.
+
+  Install:
+    cp launchd/com.hive.reviewer-farm.plist.example ~/Library/LaunchAgents/com.hive.reviewer-farm.plist
+    # Edit the paths and token file below (replace /Users/YOURUSER everywhere)
+    launchctl load -w ~/Library/LaunchAgents/com.hive.reviewer-farm.plist
+
+  Uninstall:
+    launchctl unload ~/Library/LaunchAgents/com.hive.reviewer-farm.plist
+    rm ~/Library/LaunchAgents/com.hive.reviewer-farm.plist
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.hive.reviewer-farm</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>-lc</string>
+        <string>exec /Users/YOURUSER/hive/bin/reviewer-farm.sh start --workers 5</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/YOURUSER/hive</string>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- start is idempotent; re-run it so a crashed or closed worker comes
+         back without an operator command. The gate is re-checked each time.
+         `reviewer-farm.sh stop` writes a durable stopped marker that start
+         honours, so this timer cannot undo a deliberate stop; resume with
+         `reviewer-farm.sh start --force`. -->
+    <key>StartInterval</key>
+    <integer>600</integer>
+
+    <key>StandardOutPath</key>
+    <string>/Users/YOURUSER/.local/state/hive/reviewer-farm/launchd.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/YOURUSER/.local/state/hive/reviewer-farm/launchd.err</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>/Users/YOURUSER</string>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <!-- The token stays in a 0600 file, never in this plist or argv. -->
+        <key>HIVE_REVIEWER_TOKEN_FILE</key>
+        <string>/Users/YOURUSER/.config/hive/reviewer-token</string>
+    </dict>
+</dict>
+</plist>
