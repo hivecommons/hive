@@ -64,6 +64,8 @@ type relaySupervisorRecord struct {
 	PID         int    `json:"pid"`
 	LauncherPID int    `json:"launcher_pid,omitempty"`
 	StartedAt   string `json:"started_at"`
+	Name        string `json:"name,omitempty"`
+	Executable  string `json:"executable,omitempty"`
 }
 
 var (
@@ -149,11 +151,33 @@ func probeRelaySupervisor(ctx context.Context, rec *relaySupervisorRecord) relay
 	switch {
 	case err != nil:
 		return relaySupervisorUnknown
-	case strings.Contains(args, "relay supervise"):
+	case relaySupervisorArgsMatch(args, rec):
 		return relaySupervisorLive
 	default:
 		return relaySupervisorGone
 	}
+}
+
+// Match the command and target as separate tokens, not text in an
+// unrelated process's arguments. Legacy records lack name and executable.
+func relaySupervisorArgsMatch(args string, rec *relaySupervisorRecord) bool {
+	fields := strings.Fields(args)
+	if len(fields) < 4 {
+		return false
+	}
+	pos := len(fields) - 3
+	if fields[pos] != "relay" || fields[pos+1] != "supervise" {
+		return false
+	}
+	executable := strings.Join(fields[:pos], " ")
+	if rec.Executable != "" {
+		if executable != rec.Executable {
+			return false
+		}
+	} else if filepath.Base(executable) != "hivectl" || pos != 1 {
+		return false
+	}
+	return rec.Name == "" || rec.Name == fields[pos+2]
 }
 
 // relaySupervisorMayBeAlive is true unless rec's process is positively not a
@@ -272,6 +296,9 @@ func SuperviseRelay(ctx context.Context, instance *ProfileStore, launcher *exec.
 	}
 	self := os.Getpid()
 	rec := relaySupervisorRecord{PID: self, StartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if len(os.Args) == 4 && os.Args[1] == "relay" && os.Args[2] == "supervise" {
+		rec.Name, rec.Executable = os.Args[3], os.Args[0]
+	}
 	if err := writeRelaySupervisor(instance, rec); err != nil {
 		return fmt.Errorf("record relay supervisor: %w", err)
 	}
@@ -326,6 +353,9 @@ func StopRelaySupervisor(ctx context.Context, instance *ProfileStore) (bool, err
 		return false, fmt.Errorf("stop relay supervisor pid %d: %w", rec.PID, err)
 	}
 	if !waitRelayExit(ctx, rec.PID, relaySupervisorGrace) {
+		if ctx.Err() != nil {
+			return true, ctx.Err()
+		}
 		if rec.LauncherPID > 0 {
 			_ = signalRelayPID(-rec.LauncherPID, syscall.SIGKILL)
 		}
@@ -451,7 +481,8 @@ func StartRelayInstance(ctx context.Context, opts RelayStartOptions) (RelayStatu
 		return status(), false, err
 	}
 	// The supervisor now holds the lock through the inherited descriptor;
-	// closing ours (deferred) leaves it held for the supervisor's run.
+	// closing ours leaves it held for the supervisor's run.
+	_ = lock.Close()
 	return waitRelayStarted(ctx, opts, exited, true)
 }
 
@@ -472,6 +503,16 @@ func waitRelayStarted(ctx context.Context, opts RelayStartOptions, exited <-chan
 		}
 		if relayHasStarted(status) {
 			return status, started, nil
+		}
+		if exited == nil && status.Supervisor == nil {
+			lock, err := lockRelaySupervisor(opts.Instance)
+			if err == nil {
+				_ = lock.Close()
+				return status, started, &RelayStartError{Reason: "the relay supervisor exited before the relay wrote its first status", Log: logPath, Tail: logTail(logPath, 20)}
+			}
+			if !errors.Is(err, errRelaySupervisorLocked) {
+				return status, started, fmt.Errorf("check relay launch lock: %w", err)
+			}
 		}
 		select {
 		case err := <-exited:

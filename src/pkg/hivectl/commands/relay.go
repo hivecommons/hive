@@ -302,6 +302,9 @@ func (e *commandEnv) runRelayStart(cmd *cobra.Command, name, quotaReserve string
 		return fmt.Errorf("start relay %s: %w", display, err)
 	}
 	e.noteChanged(started)
+	if started {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Relay launcher:", launcher)
+	}
 	return e.reportRelayStatus(cmd, status)
 }
 

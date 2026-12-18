@@ -227,3 +227,53 @@ func TestUnreadableSupervisorIsTreatedAsUnknown(t *testing.T) {
 func shellQuoteTest(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
+
+func TestRelaySupervisorArgsMatch(t *testing.T) {
+	rec := &relaySupervisorRecord{Name: "acme", Executable: "/usr/bin/hivectl"}
+	for _, args := range []string{
+		"/usr/bin/hivectl relay supervise other",
+		"/usr/bin/echo relay supervise acme",
+		"/usr/bin/hivectl relay supervise acme extra",
+		"/bin/sh -c /usr/bin/hivectl relay supervise acme",
+	} {
+		if relaySupervisorArgsMatch(args, rec) {
+			t.Errorf("matched unrelated command %q", args)
+		}
+	}
+	if !relaySupervisorArgsMatch("/usr/bin/hivectl relay supervise acme", rec) {
+		t.Fatal("did not match supervisor")
+	}
+}
+
+func TestRelayStopCancelledBeforeGrace(t *testing.T) {
+	dir := t.TempDir()
+	var signals []syscall.Signal
+	withSupervisorSeams(t, func(_ int, sig syscall.Signal) error {
+		if sig != 0 {
+			signals = append(signals, sig)
+		}
+		return nil
+	})
+	writeInstanceFile(t, dir, relaySupervisorFileName, `{"pid":555,"launcher_pid":556,"started_at":"x"}`)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	instance := NewProfileStore(dir)
+	if stopped, err := StopRelaySupervisor(ctx, instance); !stopped || !errors.Is(err, context.Canceled) {
+		t.Fatalf("stop = %v, %v", stopped, err)
+	}
+	if len(signals) != 1 || signals[0] != syscall.SIGTERM || !fileExists(instance.RelaySupervisorPath()) {
+		t.Fatalf("signals = %v; must leave supervisor to finish cleanup", signals)
+	}
+}
+
+func TestWaitingRelayStartDetectsExitedSupervisor(t *testing.T) {
+	dir := t.TempDir()
+	withSupervisorSeams(t, alivePIDs())
+	instance := NewProfileStore(dir)
+	writeInstanceFile(t, dir, RelayLaunchLogFileName, "launcher failed\n")
+	_, started, err := waitRelayStarted(context.Background(), RelayStartOptions{Name: "acme", Instance: instance, Wait: time.Minute}, nil, false)
+	var startErr *RelayStartError
+	if started || !errors.As(err, &startErr) || !strings.Contains(startErr.Tail, "launcher failed") || !strings.Contains(startErr.Reason, "exited") {
+		t.Fatalf("wait = %v, %v; want early exit with log", started, err)
+	}
+}
