@@ -74,7 +74,7 @@ test('a repo with nothing matching still lists, at zero', () => {
 });
 
 test('a PR folded onto its issue row counts once, like the monitor', () => {
-  const items = [item('a/one', 10, { nested_under: 9 }), item('a/one', 9)];
+  const items = [item('a/one', 10, { kind: 'pr', nested_under: 9 }), item('a/one', 9)];
   const counts = api.stageTrackerRepoCounts(items, F(), {});
   assert.strictEqual(counts.byRepo['a/one'], 1);
   assert.strictEqual(counts.all, 1);
