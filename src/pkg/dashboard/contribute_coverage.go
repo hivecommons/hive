@@ -58,13 +58,6 @@ func (h *ContributeWSHub) clankerAgentRunsLocked(now time.Time) []FrontendClanke
 		if role == "" || !fresh || login == "" || demoted {
 			continue
 		}
-		// A doctor is a privileged surface, not an ordinary agent: its
-		// authority is the owner's per-contributor grant, so a relay that
-		// never cleared the Clanker gate is not a doctor. The widening above
-		// is for working agents only and must not reach this role.
-		if role == clankerDoctorRole && !clanker {
-			continue
-		}
 		// No-op for a connection that never took the granted-agent path; a
 		// live-grant recheck for one that did.
 		if ok, _ := h.clankerAgentStillAllowed(c); !ok {
@@ -110,7 +103,11 @@ func (h *ContributeWSHub) ClankerDoctors(now time.Time) []FrontendDoctor {
 	h.mu.RUnlock()
 	out := make([]FrontendDoctor, 0, len(runs))
 	for _, run := range runs {
-		if run.Role != clankerDoctorRole {
+		// A doctor's authority is the owner's per-contributor grant, not a role
+		// claim. clankerAgentRunsLocked intentionally lists ordinary role
+		// holders for All agents, so the admission rule that keeps a non-doctor
+		// out of THIS list belongs here, not there.
+		if run.Role != clankerDoctorRole || !run.Admitted {
 			continue
 		}
 		out = append(out, FrontendDoctor{Login: run.Login, Role: run.Role, Since: run.Since})
