@@ -25165,7 +25165,7 @@ test('clanker review: the review agent environment excludes GitHub and relay cre
     execFileResult: { defer: true } });
   const keys = ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_PAT',
     'HIVE_REGISTRATION_TOKEN', 'HIVE_LITELLM_API_KEY', 'HIVE_TEST_SECRET', 'AGENT_ROUTER_USAGE_KEY',
-    'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'];
+    'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'SSH_AUTH_SOCK'];
   const previous = keys.map(key => process.env[key]);
   try {
     for (const key of keys) process.env[key] = 'dummy';
@@ -25206,6 +25206,25 @@ test('clanker review: result frame carries the verdict and comment files', () =>
       }
     } finally { teardown(relay); }
   }
+});
+
+test('clanker review: an oversized comment produces a failed result without either artifact', () => {
+  const relay = loadRelay({ mode: 'headless', gitHead: 'a'.repeat(40), execFileResult: { defer: true } });
+  try {
+    reviewAssign(relay, relay.getHubs()[0]);
+    const run = relay.__execFileCalls.find(c => c.opts && c.opts.cwd && c.opts.cwd.endsWith('review-checkout'));
+    assert.ok(run, 'review agent launched');
+    const scratch = path.dirname(run.opts.cwd);
+    fs.writeFileSync(path.join(scratch, 'hive-review-verdict.json'), '{"perspective":"correctness"}');
+    fs.writeFileSync(path.join(scratch, 'hive-review-comment.md'), Buffer.alloc(65537, 'x'));
+    relay.__completeDeferredExecFile(null);
+    const result = relay.__sent.find(m => m.type === 'clanker_review_result');
+    assert.ok(result);
+    assert.equal(result.result, 'failed');
+    assert.match(result.reason, /review artifact exceeds 65536 bytes/);
+    assert.equal(result.review_report, undefined);
+    assert.equal(result.review_body, undefined);
+  } finally { teardown(relay); }
 });
 
 test('eval: eval_assign is declined without opt-in (#22338)', () => {
