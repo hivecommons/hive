@@ -154,6 +154,9 @@ func TestFixTaskWithNoPushWritesReworkRecord(t *testing.T) {
 	hub, c, fix, _, _ := spawnedFixForDecline(t)
 	dir := t.TempDir()
 	hub.taskRunLogFile = filepath.Join(dir, taskRunLogFileName)
+	// dir is removed before the hub's own cleanup, so drain the push checks
+	// ahead of it on every exit path.
+	t.Cleanup(hub.fixPushChecks.Wait)
 	c.mu.Lock()
 	c.model, c.cliBackend = "rework-model", "claude"
 	c.mu.Unlock()

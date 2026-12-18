@@ -336,6 +336,9 @@ func TestFixTaskCompletedRecordsGitHubPushState(t *testing.T) {
 	hub, c, fix, _, _ := spawnedFixForDecline(t)
 	dir := t.TempDir()
 	hub.taskRunLogFile = filepath.Join(dir, taskRunLogFileName)
+	// dir is removed before the hub's own cleanup, so drain the push checks
+	// ahead of it on every exit path.
+	t.Cleanup(hub.fixPushChecks.Wait)
 	c.mu.Lock()
 	c.model, c.cliBackend = "rework-model", "claude"
 	c.mu.Unlock()
@@ -371,6 +374,9 @@ func TestFixTaskCompletedRecordsGitHubPushState(t *testing.T) {
 func TestFixTaskCompletedDoesNotWaitOnGitHub(t *testing.T) {
 	hub, c, fix, _, _ := spawnedFixForDecline(t)
 	hub.taskRunLogFile = filepath.Join(t.TempDir(), taskRunLogFileName)
+	// The log dir is removed before the hub's own cleanup, so drain the push
+	// checks ahead of it on every exit path.
+	t.Cleanup(hub.fixPushChecks.Wait)
 	release := make(chan struct{})
 	hub.fixPushCheckHook = func(string, []WSFixPR, time.Time) (string, bool) {
 		<-release
@@ -409,6 +415,9 @@ func TestFixTaskCompletedGitHubBeatsRelayReport(t *testing.T) {
 	hub, c, fix, _, _ := spawnedFixForDecline(t)
 	dir := t.TempDir()
 	hub.taskRunLogFile = filepath.Join(dir, taskRunLogFileName)
+	// dir is removed before the hub's own cleanup, so drain the push checks
+	// ahead of it on every exit path.
+	t.Cleanup(hub.fixPushChecks.Wait)
 	c.mu.Lock()
 	c.model, c.cliBackend = "rework-model", "claude"
 	c.mu.Unlock()
@@ -441,6 +450,9 @@ func TestFixTaskCompletedKeepsRelayReportWhenGitHubSilent(t *testing.T) {
 	hub, c, fix, _, _ := spawnedFixForDecline(t)
 	dir := t.TempDir()
 	hub.taskRunLogFile = filepath.Join(dir, taskRunLogFileName)
+	// dir is removed before the hub's own cleanup, so drain the push checks
+	// ahead of it on every exit path.
+	t.Cleanup(hub.fixPushChecks.Wait)
 	c.mu.Lock()
 	c.model, c.cliBackend = "rework-model", "claude"
 	c.mu.Unlock()
@@ -480,6 +492,9 @@ func TestFixTaskFailedRecordsGitHubPushState(t *testing.T) {
 		hub, c, fix, _, _ := spawnedFixForDecline(t)
 		dir := t.TempDir()
 		hub.taskRunLogFile = filepath.Join(dir, taskRunLogFileName)
+		// dir is removed before the hub's own cleanup, so drain the push
+		// checks ahead of it on every exit path.
+		t.Cleanup(hub.fixPushChecks.Wait)
 		c.mu.Lock()
 		c.model, c.cliBackend = "rework-model", "claude"
 		c.mu.Unlock()
