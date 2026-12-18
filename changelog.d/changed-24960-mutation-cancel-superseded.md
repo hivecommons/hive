@@ -1,0 +1,1 @@
+- The `Mutation (advisory)` workflow now cancels the run for a superseded PR head instead of queueing one per head, saving about 8 runner-minutes per merged PR; this is safe because the `mutation` and `Mutation (advisory)` contexts are optional in Tide (kubestellar/infra#165) (#24960).
