@@ -1,3 +1,19 @@
+    // The last payload this tab saw, kept across a reload so the monitor can
+    // paint rows (and an honest "updated … from cache" age) while the first
+    // poll is still in flight. sessionStorage, not localStorage: a new tab
+    // starts cold. The server payload and API are untouched.
+    const STAGE_TRACKER_CACHE_KEY = 'hive.tracker.payload';
+    function stageTrackerCacheSave(text) {
+      try { if (text) sessionStorage.setItem(STAGE_TRACKER_CACHE_KEY, text); } catch (e) { /* private mode / quota */ }
+    }
+    function stageTrackerCacheLoad() {
+      try {
+        const text = sessionStorage.getItem(STAGE_TRACKER_CACHE_KEY);
+        if (!text) return null;
+        const d = JSON.parse(text);
+        return d && Array.isArray(d.items) ? d : null;
+      } catch (e) { return null; }
+    }
     async function fetchStageTracker() {
       try {
         if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerLoadGrouping();
@@ -22,6 +38,7 @@
         stageTrackerPollOk();
         if (text === _stageTrackerSig) { stageTrackerTickClock(); return; }
         _stageTrackerSig = text;
+        stageTrackerCacheSave(text);
         renderStageTracker(JSON.parse(text));
         if (!_hamNotesLoaded && typeof hamNotesLoad === 'function') hamNotesLoad();
         dashboardSetInterval('stage-tracker-clock', stageTrackerTickClock, STAGE_TRACKER_CLOCK_MS);
