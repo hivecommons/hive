@@ -135,51 +135,31 @@ func TestFixPushHold_CoalescedCompletionWithPushAndRefusal(t *testing.T) {
 	}
 }
 
-// A verified pull request in the repository clears the contributor's per-PR
-// holds there as well as the repository-wide one, so a PR refused before the
-// contributor fixed their access is handed back to them at once. Another
-// contributor's PR hold and another repository's PR hold stay.
-func TestFixPushHold_VerifiedPRClearsPRHolds(t *testing.T) {
+func TestFixPushHold_VerifiedIssuePRPreservesReworkHolds(t *testing.T) {
 	hub, _ := covK2Hub(t)
 	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
-	bob := fixConn(hub, "bob", fixCaps(capFixPRInterrupt), time.Now())
 	now := time.Now()
 	const reason = "Permission to org/r.git denied to alice."
-	for _, b := range []struct {
-		c    *ContributorConnection
-		repo string
-		pr   int
-	}{{alice, "org/r", 1}, {alice, "org/r", 2}, {alice, "org/r", 0}, {alice, "org/q", 3}, {bob, "org/r", 4}} {
-		if _, out := hub.recordContributorPushFailure(b.c, b.repo, b.pr, reason, true, now); out != repoPushHoldBooked {
-			t.Fatalf("setup: %s %s#%d outcome = %v", b.c.profile.GitHubUsername, b.repo, b.pr, out)
+	for _, pr := range []int{0, 1, 2} {
+		if _, out := hub.recordContributorPushFailure(alice, "org/r", pr, reason, true, now); out != repoPushHoldBooked {
+			t.Fatalf("setup: PR %d outcome = %v", pr, out)
 		}
 	}
-
-	if !hub.clearContributorRepoPushHold(contributorFlapIdentity(alice), "Org/R") {
-		t.Fatal("the clear must report the holds it removed")
+	id := contributorFlapIdentity(alice)
+	if !hub.clearContributorRepoPushHold(id, "Org/R") {
+		t.Fatal("the cleared repository hold must be reported")
 	}
 	at := now.Add(time.Minute)
-	for _, pr := range []int{0, 1, 2} {
-		if _, held := hub.contributorPushHeldLogin("alice", "org/r", pr, at); held {
-			t.Errorf("alice's org/r hold #%d survived a verified PR", pr)
+	if _, held := hub.contributorPushHeldLogin("alice", "org/r", 0, at); held {
+		t.Fatal("the repository-wide fork hold survived a verified issue PR")
+	}
+	for _, pr := range []int{1, 2} {
+		if _, held := hub.contributorPushHeldLogin("alice", "org/r", pr, at); !held {
+			t.Errorf("unrelated issue PR cleared the hold on rework PR %d", pr)
 		}
 	}
-	if _, held := hub.contributorPushHeldLogin("alice", "org/q", 3, at); !held {
-		t.Error("another repository's PR hold must stay")
-	}
-	if _, held := hub.contributorPushHeldLogin("bob", "org/r", 4, at); !held {
-		t.Error("another contributor's PR hold must stay")
-	}
-
-	// Only per-PR holds left: the clear still finds and reports them.
-	if _, out := hub.recordContributorPushFailure(alice, "org/r", 5, reason, true, now); out != repoPushHoldBooked {
-		t.Fatalf("setup: re-book outcome = %v", out)
-	}
-	if !hub.clearContributorRepoPushHold(contributorFlapIdentity(alice), "org/r") {
-		t.Fatal("a clear that removes only a PR hold must report it")
-	}
-	if hub.clearContributorRepoPushHold(contributorFlapIdentity(alice), "org/r") {
-		t.Fatal("a clear with nothing left must report false")
+	if hub.clearContributorRepoPushHold(id, "org/r") {
+		t.Fatal("a clear with only per-PR holds left must report false")
 	}
 }
 

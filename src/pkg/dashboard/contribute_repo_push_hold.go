@@ -161,8 +161,8 @@ var (
 	fixPushForbiddenContextRE = regexp.MustCompile(`(?i)\bgit push\b|\bpush (?:was )?(?:refused|denied|failed|rejected)\b|\b(?:refused|denied|failed to|could not) (?:the )?push\b`)
 )
 
-// A direct GitHub write denial on a rework branch is evidence against that
-// PR, not against the contributor's ability to open PRs in the repository.
+// recordFixPRPushDenials books holds for PRs whose rework pushes were refused.
+// It reports whether a matching PR is now held for this contributor.
 func (h *ContributeWSHub) recordFixPRPushDenials(c *ContributorConnection, taskID string, prs []WSFixPR, reason string) bool {
 	repos := fixPushPermissionDeniedRE.FindAllStringSubmatch(reason, -1)
 	directEvidence := len(repos) > 0
@@ -179,7 +179,7 @@ func (h *ContributeWSHub) recordFixPRPushDenials(c *ContributorConnection, taskI
 	// task's PRs all live in one. Fix tasks coalesce on check and signature,
 	// not repository, so one task may carry PRs from two repositories; a
 	// denial printed for one of them says nothing about the other.
-	if len(repos) == 0 && !fixPRsShareOneRepo(h, prs) {
+	if len(repos) == 0 && !h.fixPRsShareOneRepo(prs) {
 		return false
 	}
 	blocked := false
@@ -214,7 +214,7 @@ func (h *ContributeWSHub) recordFixPRPushDenials(c *ContributorConnection, taskI
 
 // fixPRsShareOneRepo reports whether every PR with a usable repository and
 // number lives in the same canonical repository.
-func fixPRsShareOneRepo(h *ContributeWSHub, prs []WSFixPR) bool {
+func (h *ContributeWSHub) fixPRsShareOneRepo(prs []WSFixPR) bool {
 	shared := ""
 	for _, pr := range prs {
 		repo := h.canonicalRepoKey(pr.Repo)
@@ -410,6 +410,7 @@ func contributorRepoPushHoldKey(identity, repo string) string {
 	return identity + "\x00" + repo
 }
 
+// contributorPushHoldKey uses PR number zero for a repository-wide hold.
 func contributorPushHoldKey(identity, repo string, prNumber int) string {
 	key := contributorRepoPushHoldKey(identity, repo)
 	if key != "" && prNumber > 0 {
@@ -434,7 +435,7 @@ func (h *ContributeWSHub) bookContributorRepoPushHold(c *ContributorConnection, 
 	return rec, outcome == repoPushHoldBooked
 }
 
-// recordContributorRepoPushFailure applies one reported fork push failure of
+// recordContributorRepoPushFailure applies one reported repository-wide fork push failure of
 // c's contributor in repo at now. With scope-backed evidence it books the
 // hold at once. Without, the first report is a strike that books nothing and
 // the second inside contributorRepoPushStrikeWindow books the hold. A report
@@ -521,28 +522,16 @@ func (h *ContributeWSHub) pruneContributorRepoPushHoldsLocked(now time.Time) {
 	}
 }
 
-// clearContributorRepoPushHold forgets identity's hold from repo and its
-// count, and reports whether there was a record. It also forgets identity's
-// per-PR holds in repo (keys "<repo key>#<n>"): a verified pull request
-// proves the push works, so a PR hold booked before the contributor fixed
-// their access must not keep routing that PR's rework to other relays until
-// it lapses. Called when the hub has verified a pull request by that
-// contributor in that repository.
+// clearContributorRepoPushHold clears the repository-wide fork push hold.
+// A verified issue PR does not establish access to a rework PR's head.
 func (h *ContributeWSHub) clearContributorRepoPushHold(identity, repo string) bool {
 	key := contributorRepoPushHoldKey(identity, repo)
 	if h == nil || key == "" {
 		return false
 	}
-	prPrefix := key + "#"
 	h.pushHoldMu.Lock()
 	_, had := h.repoPushHolds[key]
 	delete(h.repoPushHolds, key)
-	for k := range h.repoPushHolds {
-		if strings.HasPrefix(k, prPrefix) {
-			delete(h.repoPushHolds, k)
-			had = true
-		}
-	}
 	h.pushHoldMu.Unlock()
 	if had {
 		h.saveContributorRepoPushHolds()
@@ -576,6 +565,8 @@ func (h *ContributeWSHub) contributorRepoPushHeldLogin(login, repo string, now t
 	return h.contributorPushHeldLogin(login, repo, 0, now)
 }
 
+// contributorPushHeldLogin checks the hold for login on a specific PR.
+// PR number zero checks the repository-wide hold.
 func (h *ContributeWSHub) contributorPushHeldLogin(login, repo string, prNumber int, now time.Time) (contributorRepoPushHold, bool) {
 	login, repo = strings.TrimSpace(login), strings.TrimSpace(repo)
 	if h == nil || login == "" || repo == "" {
