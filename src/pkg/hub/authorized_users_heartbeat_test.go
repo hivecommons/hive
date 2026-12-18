@@ -99,8 +99,11 @@ func captureDefaultLog(t *testing.T) *bytes.Buffer {
 // like a removed grant. Before the fix the unreadable record silently
 // shortened the hive's access list, and one short list let a hive adopt an
 // owner's PR. Now the list is held (nil, so no authorized_users is delivered
-// and the spoke keeps what it has) and the hub log names the record.
+// and the spoke keeps what it has) and the hub log names the record. The hold
+// lasts a bounded number of consecutive incomplete scans (#25035); this test
+// performs a single scan, so the list is still held throughout.
 func TestAuthorizedUsersForHiveID_UnreadableRecordHoldsList(t *testing.T) {
+	resetAccessListHold(t)
 	dir := t.TempDir()
 	origHives, origUsers := saasHivesDir, saasUsersDir
 	saasHivesDir = filepath.Join(dir, "hives")
@@ -150,7 +153,8 @@ func TestListAllSaaSUsersComplete_DeletedRecordStaysComplete(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	users, complete := listAllSaaSUsersComplete()
+	scan := scanSaaSUserStore()
+	users, complete := scan.Users, scan.Complete
 	if !complete {
 		t.Error("a record gone at read time must not make the scan incomplete")
 	}
@@ -171,8 +175,11 @@ func TestListAllSaaSUsersComplete_DeletedRecordStaysComplete(t *testing.T) {
 // TestHeartbeatOmitsAuthorizedUsersWhenRecordUnreadable: with an unreadable
 // user record the heartbeat reply carries no authorized_users at all, so the
 // spoke keeps the list it already has (hivecommons/hive#25018). With the store
-// whole, the list is delivered as before.
+// whole, the list is delivered as before. Only the first beats hold — the
+// hold is bounded (#25035, see access_list_hold_test.go) — so this test stays
+// within the bound.
 func TestHeartbeatOmitsAuthorizedUsersWhenRecordUnreadable(t *testing.T) {
+	resetAccessListHold(t)
 	cleanup := helperSetupTempDirs(t)
 	defer cleanup()
 	s := newHeartbeatHub()
@@ -234,7 +241,7 @@ func TestListAllSaaSUsersComplete_UnreadableLegacyRecordIsIncomplete(t *testing.
 	}
 	log := captureDefaultLog(t)
 
-	if _, complete := listAllSaaSUsersComplete(); complete {
+	if scan := scanSaaSUserStore(); scan.Complete {
 		t.Error("an unreadable legacy record (EISDIR) must make the scan incomplete, not count as removed")
 	}
 	if out := log.String(); !strings.Contains(out, "carol") {
@@ -268,7 +275,7 @@ func TestListAllSaaSUsersComplete_PermissionDeniedLegacyRecordIsIncomplete(t *te
 	}
 	t.Cleanup(func() { _ = os.Chmod(p, 0o644) })
 
-	if _, complete := listAllSaaSUsersComplete(); complete {
+	if scan := scanSaaSUserStore(); scan.Complete {
 		t.Error("an unreadable legacy record (EACCES) must make the scan incomplete, not count as removed")
 	}
 	if _, err := readSaaSUserFile("carol"); err == nil || errors.Is(err, fs.ErrNotExist) {

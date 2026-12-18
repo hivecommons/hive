@@ -9191,6 +9191,10 @@
         if (data.commit_messages) _commitMessages = data.commit_messages;
         if (data.hub_auto_upgrade !== undefined) _hubAutoUpgrade = data.hub_auto_upgrade;
         if (data.upgrade_pause) _upgradePause = data.upgrade_pause;
+        /* Unconditional (not `if (data.…)`): the user-store alert must CLEAR
+           from the banner on the first payload after the store is repaired,
+           when the server stops sending the field. Admin-only server-side. */
+        _userStoreAlert = data.user_store_alert || null;
         var shaEl = document.getElementById('latest-image-sha');
         if (shaEl) {
           var lines = '';
@@ -9455,6 +9459,7 @@
            from localStorage before the network could correct it. */
         writeHivesCache(data.hives || []);
         renderUpgradePauseBanner();
+        renderUserStoreAlertBanner();
         renderPendingBanner(data.hives || []);
         renderUserAccessBanner();
         /* hives ride along so the banner can tell an APPROVED request whose
@@ -12048,6 +12053,11 @@
        state ({hub:{paused,by,at}, spokes:{...}}); it rides the my-hives
        top-level payload. Checked = PAUSED. */
     var _upgradePause = {hub: {paused: false}, spokes: {paused: false}};
+    /* _userStoreAlert mirrors the server's expired access-list hold
+       (#25035): {reason, since, scans, records:[{file,key,error}]}, riding
+       the my-hives top-level payload for admins only. Null once a scan
+       completes. */
+    var _userStoreAlert = null;
     function upgradePauseToggleHTML(target, label, title) {
       var sw = (_upgradePause && _upgradePause[target]) || {paused: false};
       var t = title + (sw.paused ? ' — paused by ' + (sw.by || '?') + ' since ' + (sw.at || '?') : '');
@@ -12233,6 +12243,36 @@
       banner.id = 'upgrade-pause-banner';
       banner.style.cssText = 'background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.4);border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-6);display:flex;flex-direction:column;gap:6px';
       banner.innerHTML = html;
+      container.parentNode.insertBefore(banner, container);
+    }
+
+    /* renderUserStoreAlertBanner paints a banner above the hive list while the
+       hub's user store has unreadable records AND the bounded access-list hold
+       has expired (#25035): access lists are being delivered WITHOUT those
+       records, so any grant an unreadable record would carry is not reaching
+       hives. The server names the files to repair; the banner clears on the
+       first payload after a scan completes (the field leaves the payload and
+       _userStoreAlert resets to null). The field is admin-only server-side,
+       so only an admin ever sees this. */
+    function renderUserStoreAlertBanner() {
+      var existing = document.getElementById('user-store-alert-banner');
+      if (existing) existing.remove();
+      if (!_userStoreAlert) return;
+      var container = document.getElementById('hives-container');
+      if (!container || !container.parentNode) return;
+      var since = _userStoreAlert.since ? new Date(_userStoreAlert.since) : null;
+      var sinceTxt = (since && !isNaN(since.getTime())) ? since.toLocaleString() : '';
+      /* The reason embeds file names and read errors from the hub's own user
+         store; escaped like every other admin-supplied string. */
+      var banner = document.createElement('div');
+      banner.id = 'user-store-alert-banner';
+      banner.style.cssText = 'background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.45);border-radius:8px;padding:var(--sp-5) var(--sp-6);margin-bottom:var(--sp-6);display:flex;align-items:center;gap:10px';
+      banner.innerHTML =
+        '<span style="font-size:1.1rem">&#x26A0;&#xFE0F;</span>' +
+        '<span style="font-size:0.85rem;color:var(--text)"><strong>Access lists are being sent without unreadable user records</strong> — ' +
+        esc(_userStoreAlert.reason || 'user records could not be read') +
+        (sinceTxt ? ' — since <span style="font-family:monospace;font-size:0.8rem">' + esc(sinceTxt) + '</span>' : '') +
+        '</span>';
       container.parentNode.insertBefore(banner, container);
     }
 
