@@ -178,7 +178,6 @@ func TestStageTrackerReleaseQueueMenuWiring(t *testing.T) {
 	runStageTrackerRowActionsScript(t, stageTrackerRowActionsPreamble(t, html)+
 		jsFunc(t, html, "stageTrackerAdoptOffered")+
 		jsFunc(t, html, "stageTrackerReleaseOffered")+`
-const assert = require('assert');
 const ctx = { user: true, canHold: true, canHuman: true };
 const offered = { repo: 'o/r', kind: 'pr', number: 5, stage: 72, modifiers: [], adoption: { due: true, action: 'decide:adopt', release_action: 'decide:release-queue' } };
 let acts = stageTrackerRowActions(offered, ctx);
