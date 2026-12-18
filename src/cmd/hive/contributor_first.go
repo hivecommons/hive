@@ -20,3 +20,13 @@ func contributorRoleCoverage(dashSrv *dashboard.Server, now time.Time) map[strin
 	}
 	return dashSrv.ContributorRoleCoverage(now)
 }
+
+// paceOffloadRoster is the eval cycle's feed for the budget pace offload
+// policy (#24945): every connected contributor relay the governor may hand a
+// hive agent role to. Nil without a dashboard.
+func paceOffloadRoster(dashSrv *dashboard.Server, now time.Time) []governor.PaceContributor {
+	if dashSrv == nil {
+		return nil
+	}
+	return dashSrv.PaceOffloadRoster(now)
+}
