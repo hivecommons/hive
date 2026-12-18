@@ -208,6 +208,21 @@ func TestEvalCycleSourceCachedSkipsListingAndReconcileOverwrites(t *testing.T) {
 	}
 }
 
+// A partial enumeration failure still permits cached wakes to plan from
+// healthy repositories. The stale marker remains available to freshness guards.
+func TestCachedSnapshotForPartialStale(t *testing.T) {
+	var last atomic.Pointer[github.ActionableResult]
+	snapshot := &github.ActionableResult{
+		TotalByRepo: map[string]github.RepoCounts{"org/healthy": {}, "org/stale": {}},
+		StaleRepos:  []string{"org/stale"},
+	}
+	last.Store(snapshot)
+	got := cachedSnapshotFor(evalSourceCached, &last)
+	if got == nil || got == snapshot || !got.RepoStale("org/stale") || got.RepoStale("org/healthy") {
+		t.Fatalf("cached partial snapshot = %+v", got)
+	}
+}
+
 // A reconcile pass whose listing began before a webhook re-read publishes
 // the re-read, not its own older copy: without this the hive's own
 // `blocked` removal was rolled back by the enumeration already in flight

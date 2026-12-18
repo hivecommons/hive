@@ -37,13 +37,13 @@ func (s evalCycleSource) String() string {
 
 // cachedSnapshotFor returns the snapshot a cycle of the given source plans
 // from (a copy, so webhook patches landing meanwhile are not lost), or nil
-// when the cycle must enumerate: an enumerate source, no snapshot, or stale data.
+// when the cycle must enumerate: an enumerate source, no snapshot, or a wholly stale snapshot.
 func cachedSnapshotFor(source evalCycleSource, last *atomic.Pointer[github.ActionableResult]) *github.ActionableResult {
 	if source != evalSourceCached || last == nil {
 		return nil
 	}
 	snapshot := last.Load()
-	if snapshot.Stale() {
+	if snapshot.Stale() && len(snapshot.StaleRepos) == len(snapshot.TotalByRepo) {
 		return nil
 	}
 	return snapshot.Clone()
