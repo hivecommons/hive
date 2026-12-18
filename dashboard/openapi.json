@@ -26721,7 +26721,7 @@
           "Contribute"
         ],
         "summary": "Record an external reviewer's verdict",
-        "description": "Admits one perspective verdict from a reviewer running outside the hive (a ClankeR on an operator's laptop) and records it through the same path the resident review relay uses, so the Activity Monitor's perspective counter advances. The caller authenticates with a dashboard session that carries a proven GitHub login link, or a GitHub token validated against the API, and must hold the reviewer role for this repository in review.external_verdicts.grants, which names the repositories it covers. One verdict per pull request, head and perspective; a repeat, a stale head and a self-review are refused. The verdict report's own head_sha must equal the live PR head, and a request-level head_sha can only confirm it. The review is posted as a COMMENT under the hive's App identity with a footer naming the contributor, never as an approval. Slash commands, the dashboard approval shape and hive markers in the body, summary, decision question and findings are neutralised first.",
+        "description": "Admits one perspective verdict, or an array of verdicts one per perspective, from a reviewer running outside the hive (a ClankeR on an operator's laptop, including one that fanned out to read-only sub-agents) and records every perspective through the same path the resident review relay uses, so the Activity Monitor's perspective counter advances. The caller authenticates with a dashboard session that carries a proven GitHub login link, or a GitHub token validated against the API, and must hold the reviewer role for this repository in review.external_verdicts.grants, which names the repositories it covers. One verdict per pull request, head and perspective; a repeat, a stale head, a duplicate perspective in the array and a self-review are refused. An array must judge one PR and one head, is posted as ONE comment-only review, and records every perspective it carries. The verdict report's own head_sha must equal the live PR head, and a request-level head_sha can only confirm it. The review is posted as a COMMENT under the hive's App identity with a footer naming the contributor, never as an approval. Slash commands, the dashboard approval shape and hive markers in the body, summary, decision question and findings are neutralised first.",
         "requestBody": {
           "required": true,
           "content": {
@@ -26745,8 +26745,19 @@
                     "description": "Review comment text; neutralised before posting"
                   },
                   "report": {
-                    "type": "object",
-                    "description": "One structured review verdict for one perspective"
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "description": "One structured review verdict for one perspective"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "object"
+                        },
+                        "description": "One verdict object per perspective, for a reviewer that fanned out to read-only sub-agents"
+                      }
+                    ]
                   }
                 },
                 "required": [
