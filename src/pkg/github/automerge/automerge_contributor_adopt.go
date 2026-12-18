@@ -2789,6 +2789,7 @@ func (c *Engine) giveBackAdoption(ctx context.Context, store *stagelabels.Store,
 	c.info("stage labels: giving back an adoption of a person's PR", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "reason", prev.AdoptReason)
 	store.ClearAdoption(key)
 	c.revokeContributorAbandon(ctx, obs, prev.AdoptReason, now)
+	// The note opens with AdoptionGivenBackMarker, so a repeat is recognisable.
 	if _, _, err := c.gh.Issues.CreateComment(ctx, obs.Owner, obs.Repo, obs.Number, &gh.IssueComment{Body: gh.Ptr(AdoptionGivenBackComment(obs))}); err != nil {
 		c.warn("stage labels: adoption given-back note failed", "repo", obs.Display, "pr", obs.Number, "error", err)
 		return 0, err
