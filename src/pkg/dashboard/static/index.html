@@ -572,6 +572,7 @@
     .oc-nav-children { padding: var(--sp-1) var(--sp-0) var(--sp-2); }
     .oc-nav-children.collapsed { display: none; }
     .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item[hidden]),
+    .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item.xp-nav-hidden),
     .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item[data-role-hidden="true"]),
     .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item.dashboard-section-hidden) { display: none; }
     .oc-nav-child {
@@ -20525,15 +20526,23 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // move (`_inboxCache`, `_calendarData`, `_cachedContributors`, ...), so
     // its children track the same polls the row badges do instead of going
     // stale until the next collapse/expand. Memory only: a section with
-    // nothing cached yet, or one still loading, is left alone, and the
-    // panel is rewritten only when the markup actually changed so focus
-    // inside it survives a no-op tick.
+    // nothing cached yet, or one still loading, is left alone, the panel is
+    // rewritten only when the markup actually changed, and a panel that
+    // holds the focused element is skipped so a keyboard user tabbing
+    // through the children is not dropped by a tick; the next tick after
+    // focus leaves catches it up.
+    function ocNavPanelHasFocus(panel) {
+      var active = typeof document !== 'undefined' ? document.activeElement : null;
+      return !!(active && panel && typeof panel.contains === 'function' && panel.contains(active));
+    }
+
     function ocNavRefreshOpenChildren() {
       Object.keys(OC_NAV_CHILDREN).forEach(function(section) {
         var panel = ocNavChildrenEl(section);
         if (!panel || panel.hidden) return;
         var state = _navChildrenState[section];
         if (!state || state.loading) return;
+        if (ocNavPanelHasFocus(panel)) return;
         var rows;
         try { rows = OC_NAV_CHILDREN[section].render(); } catch (e) { return; }
         if (rows === null || rows === panel.innerHTML) return;
@@ -20648,8 +20657,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     // Inception: session names, most recent first. The server returns them
     // oldest first, so the sidebar sorts its own copy by created_at.
+    // `_sessionsData` starts as an empty record, so the "never loaded" case
+    // is read from `_sessionsLoaded`; without it the first expand would show
+    // the empty state and never run the fetch.
     function ocNavSessionsRows() {
       if (typeof _sessionsData === 'undefined' || !_sessionsData) return null;
+      if (typeof _sessionsLoaded !== 'undefined' && !_sessionsLoaded) return null;
       var list = Array.isArray(_sessionsData.sessions) ? _sessionsData.sessions.filter(Boolean).slice() : [];
       if (!list.length) return ocNavChildEmpty('No Inception sessions yet.');
       list.sort(function(a, b) {
@@ -20668,13 +20681,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     // Projects: owner/repo from the status payload the page already polls.
+    // Each entry is a FrontendRepo, whose handle is `full` (falling back to
+    // `name`), the same way the repo cards build theirs.
     function ocNavProjectsRows() {
       var repos = (window._lastStatus && Array.isArray(window._lastStatus.repos)) ? window._lastStatus.repos : null;
       if (!repos) return null;
       if (!repos.length) return ocNavChildEmpty('No projects yet.');
       var shown = repos.slice(0, NAV_CHILD_LIMIT_DEFAULT);
       var rows = shown.map(function(p) {
-        var full = String((p && p.owner) || '') + '/' + String((p && p.repo) || '');
+        var full = String((p && (p.full || p.name)) || '');
+        if (!full) return '';
         return ocNavChildRow('ocNavigate', 'repos-section', ocNavChildText(full), full);
       });
       if (repos.length > shown.length) rows.push(ocNavViewAllRow('repos-section', 'View all projects'));
@@ -20705,8 +20721,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return parts.join(' · ');
     }
 
+    // `_cachedContributors` starts as `[]`, so an unfilled roster is told
+    // apart from an empty one by `_contributorsLoaded`; otherwise the first
+    // expand would report "No contributors" without ever fetching.
     function ocNavContributorsRows() {
       if (typeof _cachedContributors === 'undefined' || !Array.isArray(_cachedContributors)) return null;
+      if (typeof _contributorsLoaded !== 'undefined' && !_contributorsLoaded) return null;
       var list = _cachedContributors.slice();
       if (!list.length) return ocNavChildEmpty('No contributors registered yet.');
       list.sort(function(a, b) {
@@ -72152,6 +72172,9 @@ function burnAreaChart() {
     let _contributorFilters = new Set();
     // Cache the last fetched contributor list for re-rendering on filter change
     let _cachedContributors = [];
+    // Set once the roster has been read at least once; the left-menu
+    // Contributors disclosure uses it to tell "never loaded" from "empty".
+    let _contributorsLoaded = false;
     let _contributorFetchID = 0;
     // Clanker grant state for the contributor cards. The server sends this
     // block only to a verified owner; null means "no card control". The grant
@@ -72239,6 +72262,7 @@ function burnAreaChart() {
           });
         }
         _cachedContributors = data.contributors;
+        _contributorsLoaded = true;
         renderContributorFilters(_cachedContributors);
         renderContributors(_cachedContributors);
         updateContributorBadge(data.contributorPool);

@@ -247,6 +247,7 @@ test('an open panel is refreshed from memory when its data moves, and left alone
     '};',
     "var _navChildrenState = { 'inbox-section': { error: 'stale', loading: false }, 'calendar-section': { error: '', loading: false }, 'customers-section': { error: '', loading: false } };",
     'function ocNavChildrenEl(section) { return panels[section] || null; }',
+    extractFunction('ocNavPanelHasFocus'),
     extractFunction('ocNavRefreshOpenChildren'),
     'exports.refresh = ocNavRefreshOpenChildren;',
     'exports.state = _navChildrenState;',
@@ -261,4 +262,69 @@ test('an open panel is refreshed from memory when its data moves, and left alone
   assert.equal(panels['calendar-section'].innerHTML, '<div>closed</div>', 'a collapsed panel is not rendered');
   assert.equal(panels['customers-section'].innerHTML, '<div>same</div>', 'unchanged markup is not rewritten');
   assert.equal(context.loads, 0, 'refresh never runs a loader');
+});
+
+test('projects children carry the FrontendRepo handle, not an owner/repo pair', () => {
+  const html = vm.runInNewContext(
+    '(' + extractFunction('ocNavProjectsRows') + ')()',
+    {
+      window: { _lastStatus: { repos: [{ name: 'hive', full: 'hivecommons/hive' }, { name: 'crux' }] } },
+      NAV_CHILD_LIMIT_DEFAULT: 8,
+      ocNavChildText: s => '<span class="oc-nav-child-text">' + String(s == null ? '' : s) + '</span>',
+      ocNavChildRow: (action, arg, inner, title) => '<button class="oc-nav-child" title="' + title + '">' + inner + '</button>',
+      ocNavChildEmpty: s => '<div class="oc-nav-child-empty">' + s + '</div>',
+      ocNavViewAllRow: () => '',
+    }
+  );
+  assert.match(html, /title="hivecommons\/hive"/, 'full handle is used when present');
+  assert.match(html, /title="crux"/, 'name is the fallback');
+  assert.doesNotMatch(html, /title="\/"/, 'no entry renders as a bare slash');
+});
+
+test('contributors and inception report no data until their first load completes', () => {
+  const contributors = (loaded) => vm.runInNewContext(
+    '(' + extractFunction('ocNavContributorsRows') + ')()',
+    {
+      _cachedContributors: [],
+      _contributorsLoaded: loaded,
+      ocNavChildEmpty: s => 'EMPTY:' + s,
+    }
+  );
+  assert.equal(contributors(false), null, 'an unfilled roster triggers the lazy load');
+  assert.match(contributors(true), /^EMPTY:/, 'a loaded, empty roster shows the empty state');
+
+  const sessions = (loaded) => vm.runInNewContext(
+    '(' + extractFunction('ocNavSessionsRows') + ')()',
+    {
+      _sessionsData: { enabled: false, sessions: [] },
+      _sessionsLoaded: loaded,
+      ocNavChildEmpty: s => 'EMPTY:' + s,
+    }
+  );
+  assert.equal(sessions(false), null, 'the initial sessions record triggers the lazy load');
+  assert.match(sessions(true), /^EMPTY:/, 'a loaded, empty session list shows the empty state');
+});
+
+test('the refresh tick leaves a panel alone while it holds keyboard focus', () => {
+  const focused = {};
+  const panels = {
+    'inbox-section': { hidden: false, innerHTML: '<div>old</div>', contains: el => el === focused },
+    'calendar-section': { hidden: false, innerHTML: '<div>old</div>', contains: () => false },
+  };
+  const context = { exports: {}, panels, document: { activeElement: focused } };
+  const source = [
+    'var OC_NAV_CHILDREN = {',
+    "  'inbox-section': { render: function() { return '<div>new</div>'; } },",
+    "  'calendar-section': { render: function() { return '<div>new</div>'; } },",
+    '};',
+    "var _navChildrenState = { 'inbox-section': { error: '', loading: false }, 'calendar-section': { error: '', loading: false } };",
+    'function ocNavChildrenEl(section) { return panels[section] || null; }',
+    extractFunction('ocNavPanelHasFocus'),
+    extractFunction('ocNavRefreshOpenChildren'),
+    'exports.refresh = ocNavRefreshOpenChildren;',
+  ].join('\n');
+  vm.runInNewContext(source, context);
+  context.exports.refresh();
+  assert.equal(panels['inbox-section'].innerHTML, '<div>old</div>', 'the focused panel is not rewritten');
+  assert.equal(panels['calendar-section'].innerHTML, '<div>new</div>', 'an unfocused sibling still refreshes');
 });

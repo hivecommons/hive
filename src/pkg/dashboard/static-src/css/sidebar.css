@@ -403,9 +403,10 @@
     .oc-nav-children { padding: var(--sp-1) var(--sp-0) var(--sp-2); }
     .oc-nav-children.collapsed { display: none; }
     /* The wrapper follows the row it holds: when the section is hidden for
-       this viewer (role gate, feature flag or an explicit hide), the whole
-       expandable entry goes with it. */
+       this viewer (role gate, feature flag, experience layer or an explicit
+       hide), the whole expandable entry goes with it, disclosure included. */
     .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item[hidden]),
+    .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item.xp-nav-hidden),
     .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item[data-role-hidden="true"]),
     .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item.dashboard-section-hidden) { display: none; }
     .oc-nav-child {
