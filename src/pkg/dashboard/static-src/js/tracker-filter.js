@@ -287,6 +287,24 @@
       });
     }
 
+    // Row counts for the Repo filter's options. Each option is counted with
+    // every filter applied EXCEPT the Repo filter itself, so a number answers
+    // "how many rows would I see if I picked this?" — it moves with the kind
+    // tabs, search, chips, author, age and decisions, and holds still while
+    // the Repo filter is the thing that changed. The All repos option is the
+    // same rule with no repo, so it is what the view draws once the Repo
+    // filter is cleared. Counted over stageTrackerVisible, the same row rule
+    // as the monitor, so a PR drawn on its issue's row counts once. A repo
+    // whose rows are all filtered out still lists, at 0.
+    function stageTrackerRepoCounts(items, filter, ctx) {
+      const f = stageTrackerNormalizeFilter(filter || _stageTrackerFilter);
+      const repos = Array.from(new Set((items || []).map(it => it && it.repo).filter(Boolean))).sort();
+      const byRepo = {};
+      for (const repo of repos) byRepo[repo] = stageTrackerVisible(items, Object.assign({}, f, { repo }), ctx).length;
+      const all = stageTrackerVisible(items, Object.assign({}, f, { repo: '' }), ctx).length;
+      return { repos, all, byRepo };
+    }
+
     // Pure: an issue the tracker folds as a review note (see stageTrackerVisible).
     function stageTrackerIsReviewNote(it) {
       return !!(it && it.kind === 'issue' && Number(it.review_note_of) > 0);
