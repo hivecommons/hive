@@ -493,3 +493,28 @@ func TestAskNeedsHubAndHubFields(t *testing.T) {
 		t.Error("a hive with Ask on must not need the hub")
 	}
 }
+
+// TestAskHubVouchesField: Settings warns only when a self-hosted hive asks for
+// hub-mode Ask with the hub tunnel on (#25134).
+func TestAskHubVouchesField(t *testing.T) {
+	hubMode := config.AskConfig{Enabled: askTrue(), Mode: config.AskModeHub}
+	tunnel := config.HubConfig{URL: "https://hub.example", Tunnel: true}
+	cases := []struct {
+		name string
+		ask  config.AskConfig
+		hub  config.HubConfig
+		want bool
+	}{
+		{"self-hosted hub mode with tunnel", hubMode, tunnel, true},
+		{"no tunnel", hubMode, config.HubConfig{URL: "https://hub.example"}, false},
+		{"direct mode", askDirect, tunnel, false},
+		{"ask not switched on", config.AskConfig{Mode: config.AskModeHub}, tunnel, false},
+		{"hosted hive", hubMode, config.HubConfig{URL: "https://hub.example", Tunnel: true, HiveType: config.HiveTypeHosted}, false},
+	}
+	for _, tc := range cases {
+		s, _ := askTestServer(t, tc.ask, tc.hub, "")
+		if got := featuresAskResponse(s.deps.Config)["askHubVouches"]; got != tc.want {
+			t.Errorf("%s: askHubVouches = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

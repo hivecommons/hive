@@ -1,0 +1,1 @@
+- Settings → Features now warns when a self-hosted hive's hub can ask Ask Hive questions as the owner's hub login over the hub tunnel, and `governor.feature_settings` in the admin MCP can turn Ask on or off and set its mode, naming hub mode in its preview ([#25134](https://github.com/hivecommons/hive/issues/25134)).

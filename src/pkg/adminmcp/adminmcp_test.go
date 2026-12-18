@@ -1150,6 +1150,27 @@ func TestFeatureSettingsSharedCIRerun(t *testing.T) {
 	}
 }
 
+// Ask Hive is writable through governor.feature_settings, and the preview
+// names turning it on and choosing hub mode (#25134).
+func TestFeatureSettingsAsk(t *testing.T) {
+	preview, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askEnabled": true, "askMode": "hub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := preview.Request.Body.(map[string]any); body["askEnabled"] != true || body["askMode"] != "hub" {
+		t.Fatalf("body = %#v", body)
+	}
+	for _, want := range []string{"askEnabled", "askMode hub", "hub.tunnel"} {
+		if !strings.Contains(preview.WideningDisclosure, want) {
+			t.Fatalf("disclosure %q does not mention %q", preview.WideningDisclosure, want)
+		}
+	}
+	p, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askEnabled": false, "askMode": "off"})
+	if err != nil || strings.Contains(p.WideningDisclosure, "askEnabled") || strings.Contains(p.WideningDisclosure, "askMode") {
+		t.Fatalf("turning Ask off is no widening: %q, %v", p.WideningDisclosure, err)
+	}
+}
+
 // Write-back containment's unsolicited knobs (Settings → Features →
 // Write-back containment) are writable here too, and the preview names
 // each change that lets the hive write to more items (#18846 follow-up).
