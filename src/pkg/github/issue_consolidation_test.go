@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -1229,8 +1230,6 @@ func TestIssueRequestWatcher_FoldsIntoTwinCreatedInSamePass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Distinct nanosecond timestamps keep the directory order twin-first.
-	time.Sleep(time.Millisecond)
 	foldPath, err := WriteIssueRequest(dir, IssueRequest{
 		Repo: "o/r", Agent: "scanner",
 		Title: "[scanner] missing cleanup leaks goroutines in client_test.go",
@@ -1239,6 +1238,10 @@ func TestIssueRequestWatcher_FoldsIntoTwinCreatedInSamePass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Request files are named <agent>-<unixnano>.json and processed in
+	// directory order. Two writes in the same nanosecond (or a coarse clock)
+	// could land the fold first, so pin the order instead of sleeping.
+	foldPath = renameAfter(t, twinPath, foldPath)
 
 	c.ProcessIssueRequestsOnce(context.Background())
 
@@ -1259,6 +1262,26 @@ func TestIssueRequestWatcher_FoldsIntoTwinCreatedInSamePass(t *testing.T) {
 	if _, err := os.Stat(foldPath); !os.IsNotExist(err) {
 		t.Error("consolidated request must be consumed")
 	}
+}
+
+// renameAfter returns a path for later that sorts after before in the same
+// directory, renaming the file when its timestamped name does not already.
+func renameAfter(t *testing.T, before, later string) string {
+	t.Helper()
+	if filepath.Base(later) > filepath.Base(before) {
+		return later
+	}
+	stem := strings.TrimSuffix(filepath.Base(before), ".json")
+	i := strings.LastIndex(stem, "-")
+	nanos, err := strconv.ParseInt(stem[i+1:], 10, 64)
+	if err != nil {
+		t.Fatalf("parse request name %q: %v", before, err)
+	}
+	moved := filepath.Join(filepath.Dir(before), stem[:i+1]+strconv.FormatInt(nanos+1, 10)+".json")
+	if err := os.Rename(later, moved); err != nil {
+		t.Fatal(err)
+	}
+	return moved
 }
 
 // Remembered creates age out: a lookup after recentIssueCreateTTL relies on
