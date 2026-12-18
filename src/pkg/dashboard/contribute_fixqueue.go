@@ -135,7 +135,9 @@ func fixPRInstruction(prs []WSFixPR, mode fixqueue.Mode) string {
 func fixPRInstructionFor(login string, prs []WSFixPR, mode fixqueue.Mode) string {
 	var b strings.Builder
 	theirs := func(pr WSFixPR) bool {
-		return pr.Author == "" || pr.RerouteFrom != "" || strings.EqualFold(pr.Author, login)
+		// An empty login (fixPRInstruction, the compatibility wrapper)
+		// knows nothing about the relay, so every PR keeps today's text.
+		return login == "" || pr.Author == "" || pr.RerouteFrom != "" || strings.EqualFold(pr.Author, login)
 	}
 	others := 0
 	for _, pr := range prs {
