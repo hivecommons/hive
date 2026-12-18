@@ -134,6 +134,13 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 	if len(out.Perspectives) > 0 {
 		resp["perspectives"] = out.Perspectives
 	}
+	// A mixed array also names the perspectives it skipped because a verdict
+	// for this PR, head and perspective was already recorded. The two sets are
+	// disjoint and together cover the submitted array, so a fan-out caller can
+	// see that its new work landed and its repeated work did not.
+	if len(out.Skipped) > 0 {
+		resp["skipped"] = out.Skipped
+	}
 	writeJSONStatus(w, status, resp)
 }
 
