@@ -1,0 +1,1 @@
+- fix(hub): serve widget read paths from an ungated Ingress so hub rollouts stop 500ing widget polls (#25057)
