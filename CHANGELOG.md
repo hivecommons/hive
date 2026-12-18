@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.303.1)
+
+### Fixed
+
+- Stop hub rollout-watcher goroutines leaking out of tests (#25123)
+
 ## 2026-12-18 (v6.303.0)
 
 ### Added
