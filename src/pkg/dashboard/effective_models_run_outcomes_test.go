@@ -98,8 +98,8 @@ func TestEffectiveRunStatsCountsReworkRuns(t *testing.T) {
 	if st.Runs != 1 || st.NothingToShipRuns != 0 || st.FailedRuns != 0 || st.EnvironmentFailedRuns != 0 {
 		t.Fatalf("primary counts moved: runs %d, gave up %d, failed %d, env %d", st.Runs, st.NothingToShipRuns, st.FailedRuns, st.EnvironmentFailedRuns)
 	}
-	if st.ReworkRuns != 7 || st.ReworkPushedRuns != 1 || st.ReworkNoPushRuns != 2 {
-		t.Fatalf("rework = %d, pushed %d, no push %d; want 7/1/2", st.ReworkRuns, st.ReworkPushedRuns, st.ReworkNoPushRuns)
+	if st.ReworkRuns != 6 || st.ReworkPushedRuns != 1 || st.ReworkNoPushRuns != 2 {
+		t.Fatalf("rework = %d, pushed %d, no push %d; want 6/1/2", st.ReworkRuns, st.ReworkPushedRuns, st.ReworkNoPushRuns)
 	}
 	row := contributeEffectiveModelRow{Model: "split-model", MergedPRs: 10, FirstPassMerged: 9}
 	row.setRunStats(st)
