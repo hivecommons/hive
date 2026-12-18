@@ -657,6 +657,12 @@ func (s *Server) claimCaller(r *http.Request) (holder string, owner bool) {
 
 // claimCallerIsMerger reports whether the request carries a merger role (or
 // above). An owner role only counts when the server verified it.
+//
+// Non-owner roles need no separate proof marker: X-Hive-Role is an internal
+// attribute. The dashboard auth middleware (server.go) and handleAPIv1 delete any
+// client-supplied X-Hive-User/X-Hive-Role before resolving the role from the
+// server-side allowlist, so a client cannot forge "merger". Only a request that
+// proved it transited the trusted hub proxy keeps an inbound role.
 func claimCallerIsMerger(r *http.Request) bool {
 	role := r.Header.Get("X-Hive-Role")
 	if isOwnerRole(role) && r.Header.Get(ownerRoleVerifiedHeader) != "true" {
