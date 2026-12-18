@@ -1261,6 +1261,11 @@ type BudgetConfig struct {
 	PeriodDays  int                         `yaml:"period_days"`
 	CriticalPct int                         `yaml:"critical_pct"`
 	Coins       map[string]CoinBudgetConfig `yaml:"coins,omitempty"`
+	// PaceOffload is governor.budget.pace_offload: off | recommend | on
+	// (#24945). Unset means recommend. See budget_pace_offload.go.
+	PaceOffload string `yaml:"pace_offload,omitempty" json:"pace_offload,omitempty"`
+	// PaceOffloadPolicy holds the thresholds and caps for PaceOffload.
+	PaceOffloadPolicy PaceOffloadPolicy `yaml:"pace_offload_policy,omitempty" json:"pace_offload_policy,omitempty"`
 }
 
 type CoinBudgetConfig struct {
