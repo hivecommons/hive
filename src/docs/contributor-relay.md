@@ -60,7 +60,7 @@ Before registering, have:
 
 - Git and [`just`](https://just.systems/) installed, plus GitHub CLI (`gh`) and a GitHub account you can sign in to.
 - Your selected [coding backend](#choosing-a-cli-backend) and its provider authentication ready. The host preflight checks the host CLI/login; container mode runs the image's copy, so also check that the image supports that backend.
-- A running Docker or Podman for the recommended container route. Native `local` mode instead needs host tools including Node and, for interactive sessions, tmux 3.2 or newer for relay credential masking. It also needs the backend-specific confinement/consent requirements below and is not equivalent to a container.
+- A running Docker or Podman for the recommended container route. Native `local` mode instead needs host tools including Node and, for interactive sessions, tmux 3.2 or newer for relay credential masking. It also needs the backend-specific confinement/consent requirements below and is not equivalent to a container. If an existing tmux server was started with relay-only credentials in its process environment, restart it without those credentials to remove the original environment values. The launcher masks the new pane and removes those names from the server-global environment.
 - A hive chosen from the [Hive Hub](https://hive.hivecommons.dev). Open **that hive's `/contribute` page** for its current address and backend-specific setup instructions.
 
 If you do not already have a Hive checkout, use the standard single-relay
