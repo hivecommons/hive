@@ -314,7 +314,7 @@ func (m *Manager) applyBobCommandDenials(agentName, home string, uid int, r bobR
 	}
 	for path, body := range files {
 		if err := writeBobRestrictionFile(path, body); err != nil {
-			if errors.Is(err, fs.ErrPermission) && bobRestrictionFileCurrent(path, out, r.DeniedCommands, hookCmd) {
+			if errors.Is(err, fs.ErrPermission) && bobRestrictionFileCurrent(path, body, r.DeniedCommands, hookCmd) {
 				// The agent UID owns the file and directory from the previous
 				// launch and the hive cannot replace them, but the file on
 				// disk already carries the deny rules (and the guard hook

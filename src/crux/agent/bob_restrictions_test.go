@@ -273,6 +273,20 @@ func TestBobRestrictionFileCurrent(t *testing.T) {
 	if bobRestrictionFileCurrent(filepath.Join(dir, "missing.json"), body, denied, hook) {
 		t.Error("unreadable file must not be current")
 	}
+
+	// The marker is compared byte for byte against the marker text the hive
+	// writes, not against settings.json.
+	marker := filepath.Join(dir, bobRestrictedMarker)
+	markerBody := []byte("managed by hive\n")
+	if err := os.WriteFile(marker, markerBody, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !bobRestrictionFileCurrent(marker, markerBody, denied, hook) {
+		t.Error("marker with the hive's text should be current")
+	}
+	if bobRestrictionFileCurrent(marker, body, denied, hook) {
+		t.Error("marker compared against settings.json must not be current")
+	}
 }
 
 func TestWriteBobRestrictionFileUnwritableDir(t *testing.T) {
