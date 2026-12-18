@@ -75,10 +75,13 @@ func TestDispatchCheckedForBooksFilteredPreview(t *testing.T) {
 		t.Fatalf("queued = %v, want the rejected PRs [4 2]", keys(queued))
 	}
 	// nil accept behaves as DispatchChecked does: the head and its partner go
-	// once #3 frees the single slot.
+	// once #3 frees the single slot. Settling a preemption opens the minimum
+	// focus window for the resumed primary, so the clock must move past it
+	// before the next dispatch may interrupt again.
 	if !s.CompleteDispatch("alice", d.ID) {
 		t.Fatal("CompleteDispatch(#3) = false")
 	}
+	c.advance(DefaultMinFocusWindow)
 	d = s.DispatchCheckedFor("alice", cap, false, nil, nil)
 	if d == nil || !eq(keys(d.Items), []int{4, 2}) {
 		t.Fatalf("DispatchCheckedFor(nil) = %+v, want [4 2]", d)
