@@ -165,14 +165,13 @@ var (
 // PR, not against the contributor's ability to open PRs in the repository.
 func (h *ContributeWSHub) recordFixPRPushDenials(c *ContributorConnection, taskID string, prs []WSFixPR, reason string) bool {
 	repos := fixPushPermissionDeniedRE.FindAllStringSubmatch(reason, -1)
+	directEvidence := len(repos) > 0
 	if len(repos) == 0 {
 		lower := strings.ToLower(reason)
 		writeDenied := strings.Contains(lower, "write access to repository not granted")
+		directEvidence = writeDenied
 		repos = fixPushGitHubForbiddenRE.FindAllStringSubmatch(reason, -1)
 		if !writeDenied && (len(repos) == 0 || !fixPushForbiddenContextRE.MatchString(reason)) {
-			return false
-		}
-		if len(repos) == 0 && (!writeDenied || len(prs) != 1) {
 			return false
 		}
 	}
@@ -192,12 +191,12 @@ func (h *ContributeWSHub) recordFixPRPushDenials(c *ContributorConnection, taskI
 		if !matches {
 			continue
 		}
-		hold, outcome := h.recordContributorPushFailure(c, repo, pr.Number, reason, true, time.Now())
-		if outcome == repoPushHoldBooked {
+		hold, outcome := h.recordContributorPushFailure(c, repo, pr.Number, reason, directEvidence, time.Now())
+		if outcome == repoPushHoldBooked || outcome == repoPushHoldBookedOnSecond {
 			h.recordDecision(decisionUsername(c), decisionRefused, taskID, repo, pr.Number,
 				"GitHub refused the relay's push; rework on this PR is held for this contributor until "+hold.Until.UTC().Format(time.RFC3339))
 		}
-		blocked = true
+		blocked = blocked || outcome == repoPushHoldBooked || outcome == repoPushHoldBookedOnSecond || outcome == repoPushInsideHold
 	}
 	return blocked
 }
@@ -754,11 +753,12 @@ func pushHoldLetGo(fix bool) string {
 // ContributorRepoPushHoldView is one active hold as GET /api/contributors
 // shows it, on the contributor it belongs to.
 type ContributorRepoPushHoldView struct {
-	Repo   string `json:"repo"`
-	Reason string `json:"reason,omitempty"`
-	Count  int    `json:"count"`
-	HeldAt string `json:"held_at"`
-	Until  string `json:"until"`
+	Repo     string `json:"repo"`
+	PRNumber int    `json:"pr_number,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Count    int    `json:"count"`
+	HeldAt   string `json:"held_at"`
+	Until    string `json:"until"`
 }
 
 // RepoPushHolds returns the holds active at now, keyed by ContributorID and
@@ -770,20 +770,26 @@ func (h *ContributeWSHub) RepoPushHolds(now time.Time) map[string][]ContributorR
 	out := make(map[string][]ContributorRepoPushHoldView)
 	h.pushHoldMu.Lock()
 	for _, rec := range h.repoPushHolds {
-		if rec.PRNumber != 0 || rec.Count <= 0 || rec.ContributorID == "" || !now.Before(rec.Until) {
+		if rec.Count <= 0 || rec.ContributorID == "" || !now.Before(rec.Until) {
 			continue
 		}
 		out[rec.ContributorID] = append(out[rec.ContributorID], ContributorRepoPushHoldView{
-			Repo:   rec.Repo,
-			Reason: rec.Reason,
-			Count:  rec.Count,
-			HeldAt: rec.HeldAt.UTC().Format(time.RFC3339),
-			Until:  rec.Until.UTC().Format(time.RFC3339),
+			Repo:     rec.Repo,
+			PRNumber: rec.PRNumber,
+			Reason:   rec.Reason,
+			Count:    rec.Count,
+			HeldAt:   rec.HeldAt.UTC().Format(time.RFC3339),
+			Until:    rec.Until.UTC().Format(time.RFC3339),
 		})
 	}
 	h.pushHoldMu.Unlock()
 	for _, views := range out {
-		sort.Slice(views, func(i, j int) bool { return views[i].Repo < views[j].Repo })
+		sort.Slice(views, func(i, j int) bool {
+			if views[i].Repo == views[j].Repo {
+				return views[i].PRNumber < views[j].PRNumber
+			}
+			return views[i].Repo < views[j].Repo
+		})
 	}
 	return out
 }

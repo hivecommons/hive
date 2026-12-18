@@ -307,3 +307,34 @@ func TestFixPRInstructionForbidsRefusedPushWorkaround(t *testing.T) {
 		}
 	}
 }
+
+func TestFixPushHold_Bare403NeedsTwoReports(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	prs := []WSFixPR{{Repo: "org/r", Number: 1}}
+	const reason = "git push failed: unable to access 'https://github.com/org/r.git/': The requested URL returned error: 403"
+	if hub.recordFixPRPushDenials(alice, "first", prs, reason) {
+		t.Fatal("a bare 403 must not book a hold immediately")
+	}
+	if !hub.recordFixPRPushDenials(alice, "second", prs, reason) {
+		t.Fatal("a second bare 403 should book a hold")
+	}
+}
+
+func TestFixPushHold_CoalescedWriteDenial(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	prs := []WSFixPR{{Repo: "org/r", Number: 1}, {Repo: "org/r", Number: 2}}
+	if !hub.recordFixPRPushDenials(alice, "coalesced", prs, "remote: Write access to repository not granted.") {
+		t.Fatal("explicit denial must book holds")
+	}
+	for _, pr := range prs {
+		if _, held := hub.contributorPushHeldLogin("alice", pr.Repo, pr.Number, time.Now()); !held {
+			t.Errorf("PR %d was not held", pr.Number)
+		}
+	}
+	views := hub.RepoPushHolds(time.Now())[alice.profile.ContributorID]
+	if len(views) != 2 || views[0].PRNumber != 1 || views[1].PRNumber != 2 {
+		t.Fatalf("operator view = %+v; want both PR holds", views)
+	}
+}
