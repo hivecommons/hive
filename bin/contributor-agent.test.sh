@@ -1507,4 +1507,118 @@ wss://hosted-x.hive.hivecommons.dev/contribute|wss://hosted-x.hive.hivecommons.d
 wss://hive.example.org/contribute|wss://hive.example.org/contribute|no
 CASES
 
+# 7. Quota pool dir: in the container the recipe passes the mount point with
+#    -e, while a contributor.env line names the host path. The -e value must
+#    win; with no -e value the contributor.env line still applies (local mode).
+run_pool_dir() {
+  env -i \
+    PATH="${PATH}" \
+    HOME="$HOME_DIR" \
+    HIVE_CONTRIBUTOR_AGENT_TEST_QUOTA_POOL_DIR=1 \
+    "$@" \
+    bash "${ROOT_DIR}/bin/contributor-agent.sh" 2>/dev/null
+}
+pool_env="${HOME_DIR}/.config/hive/contributor.env"
+pool_env_saved=""
+if [[ -f "$pool_env" ]]; then pool_env_saved="$(cat "$pool_env")"; fi
+printf '%s\n' "$pool_env_saved" 'HIVE_CONTRIBUTOR_QUOTA_POOL_DIR=/host/side/quota-pool' > "$pool_env"
+got="$(run_pool_dir HIVE_CONTRIBUTOR_QUOTA_POOL_DIR=/home/dev/.hive-quota-pool)"
+if [[ "$got" != "HIVE_CONTRIBUTOR_QUOTA_POOL_DIR=/home/dev/.hive-quota-pool" ]]; then
+  echo "quota pool dir: the -e mount point must win over the contributor.env host path; got: ${got}" >&2
+  exit 1
+fi
+got="$(run_pool_dir)"
+if [[ "$got" != "HIVE_CONTRIBUTOR_QUOTA_POOL_DIR=/host/side/quota-pool" ]]; then
+  echo "quota pool dir: with no -e value the contributor.env line must apply; got: ${got}" >&2
+  exit 1
+fi
+printf '%s\n' "$pool_env_saved" > "$pool_env"
+
+# hivecommons/hive#23982: the container launch line takes its model and effort
+# flags from backend_selection_flags_shell, so agy gets --effort like local mode
+# and the relay builder do.
+if ! grep -q '"\$CMD \$PERM_FLAG \$SELECTION_FLAGS")" Enter' "$agent_src" \
+  || ! grep -q 'SELECTION_FLAGS=$(backend_selection_flags_shell "$AGENT_BACKEND"' "$agent_src"; then
+  echo "#23982: the interactive launch line must use backend_selection_flags_shell's flags" >&2
+  exit 1
+fi
+agy_flags() {
+  bash -c 'source "$1"; backend_selection_flags_shell agy "$2" "$3"' _ "${ROOT_DIR}/config/backends.conf" "$1" "$2" 2>/dev/null
+}
+for agy_case in \
+  "gemini-4-hydrogen|high|--model gemini-4-hydrogen --effort high" \
+  "gemini-4-hydrogen|bogus|--model gemini-4-hydrogen --effort low" \
+  "gemini-4-hydrogen-high|low|--model gemini-4-hydrogen-high" \
+  "gemini-pro-orchestrator|high|--model gemini-pro-orchestrator"; do
+  IFS='|' read -r m e want <<<"$agy_case"
+  got="$(agy_flags "$m" "$e")"
+  if [[ "$got" != "$want" ]]; then
+    echo "#23982: agy model=${m} effort=${e}: want '${want}', got '${got}'" >&2
+    exit 1
+  fi
+done
+# hivecommons/hive#25243: an isolated container's own Claude login is marked
+# launcher-owned only on the explicit opt-in, and never through a symlink.
+cred_home="${WORK_DIR}/cred-home"
+cred="${cred_home}/.claude/.credentials.json"
+run_cred_env() {
+  env -i PATH="${WORK_DIR}/stub-bin:${CORE_PATH}" HOME="$cred_home" \
+    HIVE_REGISTRATION_TOKEN=test-token \
+    HIVE_ENTRYPOINT_HOOK_DIR="${WORK_DIR}/empty-entrypoint.d" \
+    HIVE_CONTRIBUTOR_AGENT_TEST_RESOLVE_BACKEND=1 \
+    "$@" bash "${ROOT_DIR}/bin/contributor-agent.sh" >/dev/null 2>&1
+}
+mkdir -p "${cred_home}/.claude"
+printf '{"claudeAiOauth":{}}' > "$cred"
+: > "${cred}.hive-launcher"
+run_cred_env
+if [[ -e "${cred}.hive-launcher" ]]; then
+  echo "#25243: without the opt-in a stale launcher marker must be removed" >&2
+  exit 1
+fi
+run_cred_env HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=true
+if [[ ! -f "${cred}.hive-launcher" ]]; then
+  echo "#25243: the opt-in must mark the container's own credentials launcher-owned" >&2
+  exit 1
+fi
+mv "$cred" "${cred_home}/personal-credentials.json"
+ln -s "${cred_home}/personal-credentials.json" "$cred"
+run_cred_env HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=true
+if [[ -e "${cred}.hive-launcher" ]]; then
+  echo "#25243: a symlinked credentials file must never be marked launcher-owned" >&2
+  exit 1
+fi
+rm -f "$cred" "${cred_home}/personal-credentials.json"
+# Every truthy spelling is_truthy accepts opts in, not only "true" and "1".
+printf '{"claudeAiOauth":{}}' > "$cred"
+run_cred_env HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=yes
+if [[ ! -f "${cred}.hive-launcher" ]]; then
+  echo "#25243: HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=yes must opt in like true" >&2
+  exit 1
+fi
+# A symlinked ~/.claude directory is refused even when the file inside it is
+# a regular file owned by this user.
+mv "${cred_home}/.claude" "${cred_home}/host-claude"
+ln -s "${cred_home}/host-claude" "${cred_home}/.claude"
+rm -f "${cred_home}/host-claude/.credentials.json.hive-launcher"
+run_cred_env HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=true
+if [[ -e "${cred_home}/host-claude/.credentials.json.hive-launcher" ]]; then
+  echo "#25243: a symlinked ~/.claude must never be marked launcher-owned" >&2
+  exit 1
+fi
+# With no Claude login in this HOME (a Codex-only setup) the opt-in stays quiet.
+rm -rf "${cred_home}/.claude" "${cred_home}/host-claude"
+mkdir -p "${cred_home}/.claude"
+if env -i PATH="${WORK_DIR}/stub-bin:${CORE_PATH}" HOME="$cred_home" \
+    HIVE_REGISTRATION_TOKEN=test-token \
+    HIVE_ENTRYPOINT_HOOK_DIR="${WORK_DIR}/empty-entrypoint.d" \
+    HIVE_CONTRIBUTOR_AGENT_TEST_RESOLVE_BACKEND=1 \
+    HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=true \
+    bash "${ROOT_DIR}/bin/contributor-agent.sh" 2>&1 >/dev/null \
+    | grep -q "HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED"; then
+  echo "#25243: an absent Claude login must not warn on every start" >&2
+  exit 1
+fi
+rm -rf "$cred_home"
+
 echo "contributor-agent codex + claude contract tests passed"
