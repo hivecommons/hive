@@ -8983,6 +8983,11 @@ const HEADLESS_BACKENDS = {
   // litellm is the claude binary pointed at a LiteLLM proxy, so the same
   // print-mode invocation applies.
   litellm: { flag: '-p' },
+  // fakeclaude is the fake-hub fixture's stand-in CLI (bin/fakehub/fake-claude,
+  // #24541): claude-shaped `-p <prompt>` one-shot, no credential, no quota.
+  // Selected with the backend setting like any real CLI so a client test
+  // drives THIS relay and a real container, only swapping the AI for a script.
+  fakeclaude: { flag: '-p' },
   // copilot -p "<prompt>" — non-interactive programmatic mode.
   copilot: { flag: '-p' },
   // codex exec "<prompt>" — Codex's non-interactive execution sub-command.

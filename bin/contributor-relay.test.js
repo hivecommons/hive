@@ -606,6 +606,19 @@ test('grok headless argv uses -p with bypassPermissions and model before the pro
   } finally { teardown(relay); }
 });
 
+test('fakeclaude headless argv is claude-shaped -p with no permission flags', () => {
+  // #24541: the fake-hub fixture's backend. It must launch exactly like the
+  // claude one-shot (so the relay paths it exercises are the real ones) but
+  // with NO permission posture — the fixture CLI touches nothing.
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model' });
+  try {
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('HIVE_VERDICT: no_work_needed — fixture');
+    assert.strictEqual(built.bin, 'fake-claude');
+    assert.deepStrictEqual(built.args, ['--model', 'fake-model', '-p', 'HIVE_VERDICT: no_work_needed — fixture']);
+  } finally { teardown(relay); }
+});
+
 test('hermes headless argv uses -z with yolo and model before the prompt flag', () => {
   const relay = loadRelay({ backend: 'hermes', backendPerm: '--yolo', mode: 'interactive', model: 'test/model-1' });
   try {
