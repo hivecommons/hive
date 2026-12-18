@@ -84,6 +84,9 @@ func TestPlanIssuesFromLabels_AttemptCapMarksFailed(t *testing.T) {
 	if len(sink.failed) != 1 {
 		t.Fatalf("sink.failed = %v, want exactly one FailedPlan callback", sink.failed)
 	}
+	if want := "no plan arrived after"; !strings.Contains(sink.failedReason[0], want) {
+		t.Fatalf("FailedPlan saw reason %q, want the recorded reason containing %q", sink.failedReason[0], want)
+	}
 	epic := store.FindByExternalRef("gh-a/b#1")
 	if !DecomposeFailed(epic) || !DecomposePending(epic) {
 		t.Fatalf("epic should be failed AND still pending: failed=%v pending=%v", DecomposeFailed(epic), DecomposePending(epic))
