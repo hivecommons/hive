@@ -18750,6 +18750,19 @@ test('#6967 a supported backend reads the published pool-keyed reading (healthy 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('#25129 copilot is a guard-supported backend', () => {
+  const dir = poolDir6967();
+  publishReading6967(dir, 'copilot', JSON.stringify({ state: 'available', limits: [{ id: 'monthly-premium-requests', kind: 'monthly', pct_remaining: 55 }] }));
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: dir, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: '' } });
+  try {
+    assert.strictEqual(relay.readContributorQuotaReading().state, 'available');
+    assert.strictEqual(relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' }).admit, true);
+  } finally {
+    teardown(relay);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('#6967 a supported backend holds on a below-reserve published reading', () => {
   const dir = poolDir6967();
   publishReading6967(dir, 'codex', JSON.stringify({ state: 'available', limits: [{ id: 'five_hour', kind: 'five_hour', pct_remaining: 5 }] }));
@@ -18797,11 +18810,11 @@ test('#6967 a probe-error reading (state unknown) published by Go holds, never a
 });
 
 test('#6967 an unsupported backend keeps unprovisioned/admit even with a pool dir (AC#7)', () => {
-  // copilot has no quota adapter; the flip must not strand it holding. With a
+  // pi has no quota adapter; the flip must not strand it holding. With a
   // pool dir set but no reading, it stays `unprovisioned` and admits, exactly
   // as before — the guard is unavailable, not on.
   const dir = poolDir6967();
-  const relay = loadRelay({ backend: 'copilot', env: { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: dir } });
+  const relay = loadRelay({ backend: 'pi', env: { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: dir } });
   assert.strictEqual(relay.readContributorQuotaReading().state, 'unprovisioned',
     'an unsupported backend never adopts the published-reading hold');
   assert.strictEqual(relay.evaluateContributorQuota({ title: 'x' }).admit, true);
@@ -18982,12 +18995,12 @@ test('#7002 unknown readings still hold', () => {
 });
 
 test('#6987 an unsupported backend is unchanged under the default derivation (AC#7)', () => {
-  // copilot has no adapter. Even with a reading sitting in the derived dir, an
+  // pi has no adapter. Even with a reading sitting in the derived dir, an
   // unsupported backend never adopts it: it stays unprovisioned/admit, so the
   // default-on change never strands a backend with no adapter (#6833 criterion 8).
   const base = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'xdg6987-'));
-  publishDefaultReading6987(base, 'copilot', JSON.stringify({ state: 'available', limits: [{ id: 'weekly', kind: 'weekly', pct_remaining: 3 }] }));
-  const relay = loadRelay({ backend: 'copilot', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' } });
+  publishDefaultReading6987(base, 'pi', JSON.stringify({ state: 'available', limits: [{ id: 'weekly', kind: 'weekly', pct_remaining: 3 }] }));
+  const relay = loadRelay({ backend: 'pi', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' } });
   assert.strictEqual(relay.readContributorQuotaReading().state, 'unprovisioned',
     'an unsupported backend ignores the published reading and stays guard-unavailable');
   assert.strictEqual(relay.evaluateContributorQuota({ title: 'x' }).admit, true);
@@ -19162,12 +19175,12 @@ test('#22729 a stale reading in an EXPLICIT pool dir still holds', () => {
 });
 
 test('#6987 the marker never affects an unsupported backend', () => {
-  // copilot has no adapter, so no publisher will ever feed its pool; even a
+  // pi has no adapter, so no publisher will ever feed its pool; even a
   // fresh marker (e.g. leftover from a mis-keyed write) must not hold it
   // (#6833 criterion 8 — unchanged behaviour for backends with no adapter).
   const base = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'xdg6987b-'));
-  publishDefaultMarker6987(base, 'copilot');
-  const relay = loadRelay({ backend: 'copilot', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' } });
+  publishDefaultMarker6987(base, 'pi');
+  const relay = loadRelay({ backend: 'pi', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' } });
   assert.strictEqual(relay.readContributorQuotaReading().state, 'unprovisioned');
   assert.strictEqual(relay.evaluateContributorQuota({ title: 'x' }).admit, true);
   teardown(relay);
@@ -26582,9 +26595,9 @@ test('#24538 no quota reading holds by default as quota_unmeasurable, and the op
   } finally { console.warn = warn; console.log = log; teardown(admit); }
 });
 
-// #25126: copilot has no built-in quota reader, so the unprovisioned warning
-// must say so and name the three ways out instead of the generic message.
-test('#25126 copilot unprovisioned warning names the missing reader and the three options', () => {
+// #25126/#25129: an unprovisioned Copilot relay names the built-in
+// allowance option alongside the existing ways to proceed.
+test('#25126 copilot unprovisioned warning names the missing reading and the four options', () => {
   const none = { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' };
   const warn = console.warn;
   const log = console.log; console.log = () => {};
@@ -26594,9 +26607,9 @@ test('#25126 copilot unprovisioned warning names the missing reader and the thre
   try {
     const d = held.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
     assert.deepStrictEqual([d.admit, d.reason], [false, 'quota_unmeasurable']);
-    const copilot = warned.filter(w => w.includes('copilot backend has no built-in quota reader'));
+    const copilot = warned.filter(w => w.includes('copilot backend has no quota reading configured'));
     assert.strictEqual(copilot.length, 1, `want one copilot warning, got ${JSON.stringify(warned)}`);
-    for (const needle of ['--budget-kind pay_per_use', 'HIVE_CONTRIBUTOR_QUOTA_READING_FILE', 'HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit']) {
+    for (const needle of ['HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE=<n>', '--budget-kind pay_per_use', 'HIVE_CONTRIBUTOR_QUOTA_READING_FILE', 'HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit']) {
       assert.ok(copilot[0].includes(needle), `warning must mention ${needle}: ${copilot[0]}`);
     }
   } finally { teardown(held); }
@@ -26605,7 +26618,7 @@ test('#25126 copilot unprovisioned warning names the missing reader and the thre
   try {
     const d = admit.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
     assert.deepStrictEqual([d.admit, d.reason], [true, 'unprovisioned']);
-    const copilot = warned.filter(w => w.includes('copilot backend has no built-in quota reader'));
+    const copilot = warned.filter(w => w.includes('copilot backend has no quota reading configured'));
     assert.strictEqual(copilot.length, 1, `want one copilot warning, got ${JSON.stringify(warned)}`);
     assert.ok(copilot[0].includes('may consume paid premium requests'), copilot[0]);
   } finally { console.warn = warn; console.log = log; teardown(admit); }

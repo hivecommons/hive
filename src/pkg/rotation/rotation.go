@@ -2193,6 +2193,20 @@ func (m *Manager) SetCodexModel(model string) {
 	}
 }
 
+// SetCopilotMonthlyAllowance sets the plan's included premium requests per
+// calendar month on every CopilotProber (hivecommons/hive#25129). Zero leaves
+// the reading an explicit unknown. Call it before Start/StartPublishing.
+func (m *Manager) SetCopilotMonthlyAllowance(n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, p := range m.probers {
+		if cp, ok := p.(CopilotProber); ok {
+			cp.MonthlyAllowance = n
+			m.probers[i] = cp
+		}
+	}
+}
+
 // NewManager builds a Manager with the default prober set for every provider
 // named in cfg.Providers. Unknown provider names get no prober (their
 // headroom stays unknown, which fails open).
