@@ -41,8 +41,32 @@ const (
 	// checkout-free backend check that records the backend for relays.
 	FeatureBackendsCheck = "backends.check"
 
+	// FeatureRelayStatusTasks means `relay status -o json` lists every task
+	// the relay holds under `tasks` (#24846 H13).
+	FeatureRelayStatusTasks = "relay.status_tasks"
+
+	// FeatureRelayTaskControl means `hivectl relay task pause|resume|hand-back`
+	// (#24846 H13): control of one task by id.
+	FeatureRelayTaskControl = "relay.task_control"
+
+	// FeatureRelayTaskPark means `hivectl relay task park|unpark` (#24846 H14):
+	// a second concurrent task on a headless relay.
+	FeatureRelayTaskPark = "relay.task_park"
+
 	// FeatureHivesRelayBackend means `hives relay edit --backend`.
 	FeatureHivesRelayBackend = "hives.relay_backend"
+
+	// FeatureRelayBudgetDeclaration means `hives relay edit --budget-kind
+	// --monthly-cap` stores a relay's budget, a local or pay_per_use relay is
+	// not held by quota_unmeasurable, a reached cap holds new tasks as
+	// "budget_hold", and `relay status` reports a budget block (#25051 H20).
+	FeatureRelayBudgetDeclaration = "relay.budget_declaration"
+
+	// FeatureHivesModelServer means `hives relay edit --model-server` stores a
+	// loopback or private model server on a relay, the launcher hands the
+	// container one endpoint, and audit rows of such a relay are priced as
+	// local (#25051 H19).
+	FeatureHivesModelServer = "hives.model_server"
 
 	// FeatureGitHubSignInStdin means this hivectl has
 	// `hivectl contribute github-sign-in --stdin` (#24539): a GitHub sign-in
@@ -59,6 +83,10 @@ const (
 	FeatureRelayStop   = "relay.stop"
 	FeatureRelayDrain  = "relay.drain"
 	FeatureRelayResume = "relay.resume"
+	// FeatureRelayStart means `relay start` launches a relay under a detached
+	// `relay supervise` process, and `relay status` reports that supervisor
+	// (#24866).
+	FeatureRelayStart = "relay.start"
 	// FeatureRelayStatusQuota means `relay status` carries the quota reading
 	// (quota.source, left_percent, reserve_percent) (#24846 H6).
 	FeatureRelayStatusQuota = "relay.status_quota"
@@ -151,9 +179,9 @@ func Features() []string {
 	features := []string{
 		FeatureProfilesPreserveUnknown, FeatureAILoginClaude, FeatureGitHubSignInStdin, FeatureResult,
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
-		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable,
-		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost,
-		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds, FeatureRelayIntake,
+		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable, FeatureRelayStart,
+		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost, FeatureHivesStats, FeatureHivesWaiting,
+		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds, FeatureRelayIntake, FeatureRelayStatusTasks, FeatureRelayTaskControl, FeatureRelayBudgetDeclaration, FeatureRelayTaskPark, FeatureHivesModelServer,
 	}
 	sort.Strings(features)
 	return features

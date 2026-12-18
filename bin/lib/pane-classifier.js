@@ -445,7 +445,10 @@ function headlessQuotaExhaustion(diagnostic, backend, nowMs = Date.now()) {
     if (!/^ERROR:\s+You[’']ve hit your usage limit\./i.test(line)) return null;
     return { line: line.slice(0, 500), resetMs: null, requiresRecovery: true };
   }
-  if (backend === 'claude') {
+  // fakeclaude (fake-hub fixture, #24541) prints the same limit line the
+  // claude CLI prints, so the fixture's quota refusal is booked by the real
+  // hold logic rather than a parallel one.
+  if (backend === 'claude' || backend === 'fakeclaude') {
     if (!CLAUDE_HEADLESS_LIMIT_RE.test(line)) return null;
     const resetMs = parseClaudeLimitResetMs(line, nowMs);
     if (resetMs === null) return { line: line.slice(0, 500), resetMs: null };
@@ -583,6 +586,11 @@ function blockingPromptKey(text, backend) {
 
 function classifyReadiness(text, backend) {
   if (backend === 'codex' && codexQuotaExhaustion(text)) return 'quota-exhausted';
+  // fakeclaude (the fake-hub fixture CLI, #24541) is claude-shaped on purpose:
+  // its login wall and ready chrome use the same wording so a client test of
+  // the interactive path exercises THIS classifier, not a special case. It
+  // draws no consent/trust menus, so only the readiness half is shared.
+  if (backend === 'fakeclaude') backend = 'claude';
   if (backend === 'claude') {
       // Order matters, as it does for bob and codex below: the blocked states
       // are classified FIRST, so a pane sitting on a login or trust gate is

@@ -666,6 +666,12 @@ type Record struct {
 	// hivecommons/hive#24092). omitzero, so a PR never requeued persists
 	// exactly the bytes it did before.
 	ReworkRequeue ReworkRequeue `json:"rework_requeue,omitzero"`
+	// LentPushRefusedHead is the head at which a push with a key the hub
+	// lent for this PR's rework was refused (SetLentPushRefusedHead,
+	// hivecommons/hive#25022): the hub lends no key for the PR again until
+	// its head changes. omitempty, so a PR never lent persists exactly the
+	// bytes it did before.
+	LentPushRefusedHead string `json:"lent_push_refused_head,omitempty"`
 	// AuthorDirection is the hub's budget for handing a recorded author
 	// direction to the author's relay while the PR is parked at
 	// 085-needs-decision (SetAuthorDirection, hivecommons/hive#24343). It is

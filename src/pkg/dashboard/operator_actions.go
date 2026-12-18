@@ -62,6 +62,9 @@ const (
 	operatorActionAdopt    = "adopt"
 	operatorActionAdoptNow = "adopt-now"
 	operatorActionReroute  = "reroute"
+	// operatorActionReleaseQueue is the takeover-free alternative
+	// (hivecommons/hive#25040): the item joins the unclaimed fix queue.
+	operatorActionReleaseQueue = "release-queue"
 
 	// Stored outcomes: what the endpoint answered when the action was
 	// submitted. `pending` is a delegated decision still running; the job's
@@ -432,6 +435,8 @@ func operatorActionFromBody(endpoint string, body []byte) (operatorActionRequest
 		case repoItemDecisionReroute:
 			out.Action = operatorActionReroute
 			out.Target = strings.TrimPrefix(strings.TrimSpace(raw.To), "@")
+		case repoItemDecisionReleaseQueue:
+			out.Action = operatorActionReleaseQueue
 		default:
 			return out, false
 		}

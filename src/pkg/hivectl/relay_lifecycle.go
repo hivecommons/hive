@@ -54,6 +54,9 @@ type RelayStatusV1 struct {
 	// Quota is the reading the relay's quota guard decides on (#24846 H6).
 	// Absent when the relay predates it.
 	Quota *RelayQuotaV1 `json:"quota,omitempty" yaml:"quota,omitempty"`
+	// Budget is the relay's declared budget kind, cap and this month's
+	// estimated spend (#25051 H20). Absent when none is declared.
+	Budget *RelayBudgetV1 `json:"budget,omitempty" yaml:"budget,omitempty"`
 	// HandBack is the relay's last `hivectl relay hand-back`, while that
 	// request stands.
 	HandBack *RelayHandBackV1 `json:"hand_back,omitempty" yaml:"hand_back,omitempty"`
@@ -63,11 +66,17 @@ type RelayStatusV1 struct {
 	// Hives lists each hive the relay serves with the longest it holds a
 	// paused task for this relay (#24846 H12).
 	Hives []RelayHiveV1 `json:"hives,omitempty" yaml:"hives,omitempty"`
+	// Tasks lists every task the relay holds, keyed by id: the primary task
+	// and each parallel fix session (#24846 H13). Task stays the primary.
+	Tasks []RelayHeldTaskV1 `json:"tasks,omitempty" yaml:"tasks,omitempty"`
 	// Intake is set while the relay takes no new tasks, rework included, from
 	// every hive or from the named ones (#24846 H9).
 	Intake *RelayIntakeV1 `json:"intake,omitempty" yaml:"intake,omitempty"`
 	// UpdatedAt is when the relay last wrote its status file, when known.
 	UpdatedAt string `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
+	// Supervisor is the `hivectl relay supervise` process of a relay started
+	// with `hivectl relay start` (#24866); absent for any other launch.
+	Supervisor *RelaySupervisorV1 `json:"supervisor,omitempty" yaml:"supervisor,omitempty"`
 }
 
 // RelayIsolationV1 says how the relay runs: "docker", "podman" or "native",
@@ -94,6 +103,20 @@ type RelayTaskV1 struct {
 	StartedAt string `json:"started_at,omitempty" yaml:"started_at,omitempty"`
 	// PausedAt is when the relay froze the task's agent; HoldDeadline is when
 	// the hive releases a task paused that long, when the hive said.
+	PausedAt     string `json:"paused_at,omitempty" yaml:"paused_at,omitempty"`
+	HoldDeadline string `json:"hold_deadline,omitempty" yaml:"hold_deadline,omitempty"`
+}
+
+// RelayHeldTaskV1 is one row of the relay's task table. Role is "primary" or
+// "parallel_fix"; State is "running" or "paused".
+type RelayHeldTaskV1 struct {
+	ID           string `json:"id" yaml:"id"`
+	Role         string `json:"role" yaml:"role"`
+	Hive         string `json:"hive,omitempty" yaml:"hive,omitempty"`
+	Repo         string `json:"repo,omitempty" yaml:"repo,omitempty"`
+	Number       *int   `json:"number,omitempty" yaml:"number,omitempty"`
+	StartedAt    string `json:"started_at,omitempty" yaml:"started_at,omitempty"`
+	State        string `json:"state" yaml:"state"`
 	PausedAt     string `json:"paused_at,omitempty" yaml:"paused_at,omitempty"`
 	HoldDeadline string `json:"hold_deadline,omitempty" yaml:"hold_deadline,omitempty"`
 }
@@ -148,6 +171,17 @@ type relayStatusSnapshot struct {
 		PausedAt     *string `json:"paused_at"`
 		HoldDeadline *string `json:"hold_deadline"`
 	} `json:"current_task"`
+	Tasks []struct {
+		ID           string  `json:"task_id"`
+		Role         string  `json:"role"`
+		Hive         *string `json:"hive"`
+		Repository   *string `json:"repository"`
+		Issue        *int    `json:"issue"`
+		StartedAt    string  `json:"started_at"`
+		State        string  `json:"state"`
+		PausedAt     *string `json:"paused_at"`
+		HoldDeadline *string `json:"hold_deadline"`
+	} `json:"tasks"`
 	Quota *RelayQuotaV1 `json:"quota"`
 	// QuotaHoldReason is the relay's own name for why its quota guard holds,
 	// e.g. "quota_unmeasurable" when no reading is available.
@@ -179,6 +213,13 @@ type relayStatusSnapshot struct {
 		All   bool     `json:"all"`
 		Hives []string `json:"hives"`
 	} `json:"intake"`
+	// TaskControl is the outcome of the last per-task request; ID names it.
+	TaskControl *struct {
+		ID     string `json:"id"`
+		TaskID string `json:"task_id"`
+		Action string `json:"action"`
+		State  string `json:"state"`
+	} `json:"task_control"`
 	// PauseError says why the relay could not freeze its agent.
 	PauseError *string `json:"pause_error"`
 	HandBack   *struct {
@@ -192,8 +233,13 @@ type relayStatusSnapshot struct {
 // InstanceRelayStatus reports the v1 status of the relay whose instance
 // directory is instance. hive is the saved hive it serves (any spelling
 // NormalizeHiveID accepts; empty omits it). It never starts or signals
-// anything: liveness is read the way RunningContributor reads it.
+// anything: liveness is read the way RunningContributor reads it. A relay
+// whose supervisor died is reported with reason "supervisor_dead".
 func InstanceRelayStatus(ctx context.Context, name, hive string, instance *ProfileStore) RelayStatusV1 {
+	return withSupervisor(ctx, instanceRelayStatus(ctx, name, hive, instance), instance)
+}
+
+func instanceRelayStatus(ctx context.Context, name, hive string, instance *ProfileStore) RelayStatusV1 {
 	status := RelayStatusV1{Schema: RelayStatusSchemaV1, Name: name}
 	if hive != "" {
 		if id, err := NormalizeHiveID(hive); err == nil {
@@ -210,6 +256,7 @@ func InstanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 		return status
 	}
 	status.Isolation = relayIsolation(live)
+	status.Budget = instanceBudgetStatus(instance, time.Now())
 	path := filepath.Join(instance.dir, "relay-status.json")
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -239,6 +286,22 @@ func InstanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 		if sub.PauseMaxHoldS != nil {
 			status.Hives = append(status.Hives, RelayHiveV1{Hive: sub.Hive, PauseMaxHoldS: *sub.PauseMaxHoldS})
 		}
+	}
+	for _, t := range snap.Tasks {
+		row := RelayHeldTaskV1{ID: t.ID, Role: t.Role, Number: t.Issue, StartedAt: t.StartedAt, State: t.State}
+		if t.Hive != nil {
+			row.Hive = *t.Hive
+		}
+		if t.Repository != nil {
+			row.Repo = shortRepository(*t.Repository)
+		}
+		if t.PausedAt != nil {
+			row.PausedAt = *t.PausedAt
+		}
+		if t.HoldDeadline != nil {
+			row.HoldDeadline = *t.HoldDeadline
+		}
+		status.Tasks = append(status.Tasks, row)
 	}
 	if in := snap.Intake; in != nil && (in.All || len(in.Hives) > 0) {
 		status.Intake = &RelayIntakeV1{All: in.All, Hives: in.Hives}
@@ -313,6 +376,9 @@ func InstanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 			if snap.QuotaHoldReason != nil && *snap.QuotaHoldReason == "quota_unmeasurable" {
 				status.Reason = "quota_unmeasurable"
 			}
+			if snap.QuotaHoldReason != nil && *snap.QuotaHoldReason == BudgetHoldReason {
+				status.Reason = BudgetHoldReason
+			}
 			return status
 		}
 	}
@@ -370,8 +436,19 @@ var (
 // guest), a native relay by SIGTERM, then SIGKILL after relayStopGrace. In
 // both cases the relay's own shutdown drops its hub connection, which releases
 // any task it held. Stopping a relay that is not running succeeds with 0.
+//
+// A relay started by `hivectl relay start` is stopped through its supervisor
+// first, and this returns only once the supervisor has exited, so the
+// launcher's cleanup (staging dirs, credential sync-back) has finished.
 func StopRelayInstance(ctx context.Context, instance *ProfileStore) (int, error) {
 	stopped := 0
+	supervised, err := StopRelaySupervisor(ctx, instance)
+	if err != nil {
+		return stopped, err
+	}
+	if supervised {
+		stopped++
+	}
 	for _, path := range instance.RelayPIDPaths() {
 		r, err := runningContributorAt(ctx, path)
 		if err != nil {
@@ -384,14 +461,16 @@ func StopRelayInstance(ctx context.Context, instance *ProfileStore) (int, error)
 			if err := StopContributor(ctx, instance, *r); err != nil {
 				return stopped, err
 			}
-			stopped++
+			if !supervised {
+				stopped++
+			}
 			continue
 		}
 		ok, err := stopNativeRelay(ctx, path, r)
 		if err != nil {
 			return stopped, err
 		}
-		if ok {
+		if ok && !supervised {
 			stopped++
 		}
 	}

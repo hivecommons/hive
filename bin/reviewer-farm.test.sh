@@ -138,6 +138,20 @@ JSON
 HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-dispatched.json" "$FARM" worker 5 --once >"$tmp/w5.log" 2>&1
 if [[ ! -s "$INVOCATIONS" ]]; then ok "a dispatched, unreviewed PR is skipped"; else bad "dispatched PR was claimed and reviewed"; fi
 
+# ── 5b. HIVE_REVIEWER_FARM_REPOS scopes the queue to the granted repos ─────
+: >"$INVOCATIONS"
+rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+HIVE_REVIEWER_FARM_REPOS="otherOrg/otherRepo" \
+  HIVE_REVIEWER_FARM_QUEUE_FILE="$queue_unreviewed" "$FARM" worker 8 --once >"$tmp/w8.log" 2>&1
+if [[ ! -s "$INVOCATIONS" ]]; then ok "a repo outside the allowlist is skipped"; else bad "a repo outside the allowlist was reviewed"; fi
+if grep -q 'found no reviewable PRs' "$tmp/w8.log"; then ok "allowlist worker reports an empty reviewable set"; else bad "allowlist worker did not report an empty reviewable set"; fi
+
+: >"$INVOCATIONS"
+rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+HIVE_REVIEWER_FARM_REPOS="acme/widget" \
+  HIVE_REVIEWER_FARM_QUEUE_FILE="$queue_unreviewed" "$FARM" worker 9 --once >"$tmp/w9.log" 2>&1
+if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then ok "a repo inside the allowlist is reviewed"; else bad "a repo inside the allowlist was not reviewed"; fi
+
 # ── 6. a worker that finds no queue exits cleanly ──────────────────────────
 rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
 printf '{"items":[]}\n' >"$tmp/queue-empty.json"

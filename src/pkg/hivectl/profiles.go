@@ -321,10 +321,14 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 	selected := *profile
 	selected.Relays = nil
 	effort := profile.Effort
+	var budget RelayBudget
+	var modelServer ModelServer
 	if relay != nil {
 		instanceName = relay.Name
 		selected.Backend, selected.Model, effort = relay.Backend, relay.Model, relay.Effort
 		selected.QuotaReserve = relay.QuotaReserve
+		budget = relay.Budget.WithModelServer(relay.ModelServer)
+		modelServer = relay.ModelServer
 		selected.Session = InstanceName(relay.Name)
 	}
 	sourceEnv, err := readEnvFile(s.EnvPath())
@@ -378,6 +382,10 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 		"HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT":        selected.QuotaReserve.MinRemainingPct,
 		"HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT":  selected.QuotaReserve.ShortMinRemainingPct,
 		"HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT": selected.QuotaReserve.WeeklyMinRemainingPct,
+		envBudgetKind:       budget.Kind,
+		envBudgetMonthlyCap: budgetCapEnv(budget),
+		envModelServerURL:   modelServer.URL,
+		envModelServerKey:   modelServer.KeyEnv,
 	} {
 		if value == "" {
 			env.unset(key)

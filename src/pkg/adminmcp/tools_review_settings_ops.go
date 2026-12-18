@@ -45,15 +45,16 @@ type reviewSettingsOp struct{}
 type reviewSettingsKind int
 
 const (
-	rsBool      reviewSettingsKind = iota
-	rsInt                          // a whole number
-	rsNumber                       // any number
-	rsString                       // a string
-	rsList                         // a list of strings, replaced whole
-	rsMap                          // an object of strings, replaced whole
-	rsTriBool                      // stored as unset, true or false; the body takes true or false
-	rsEventMode                    // event_driven_mode: auto, on or off, stored as review.event_driven
-	rsWhole                        // an object the endpoint replaces whole; sub names its keys
+	rsBool       reviewSettingsKind = iota
+	rsInt                           // a whole number
+	rsNumber                        // any number
+	rsString                        // a string
+	rsList                          // a list of strings, replaced whole
+	rsMap                           // an object of strings, replaced whole
+	rsTriBool                       // stored as unset, true or false; the body takes true or false
+	rsEventMode                     // event_driven_mode: auto, on or off, stored as review.event_driven
+	rsWhole                         // an object the endpoint replaces whole; sub names its keys
+	rsObjectList                    // a list of objects, replaced whole
 )
 
 // reviewSettingsField is one field of the PUT /api/config/review body.
@@ -83,6 +84,9 @@ type reviewSettingsField struct {
 var reviewSettingsFields = []reviewSettingsField{
 	{key: "require_approval", kind: rsBool},
 	{key: "shadow", kind: rsBool},
+	// A trusted merger's APPROVED review standing in for the missing swarm
+	// verdict (hivecommons/hive#24888). Off by default.
+	{key: "trusted_approval_satisfies", kind: rsBool},
 	{key: "fan_out", kind: rsBool},
 	{key: "max_parallel_reviews", kind: rsInt},
 	{key: "max_perspectives_per_pr", kind: rsInt},
@@ -130,6 +134,13 @@ var reviewSettingsFields = []reviewSettingsField{
 		{key: "repos", kind: rsList},
 		{key: "labels", kind: rsList, keep: true},
 		{key: "min_ready_to_open", kind: rsInt},
+	}},
+	// external_verdicts is the owner-only grant that lets a reviewer outside
+	// the hive record a verdict (#24977). The endpoint replaces the block
+	// whole, so both keys travel together.
+	{key: "external_verdicts", kind: rsWhole, sub: []reviewSettingsField{
+		{key: "enabled", kind: rsBool},
+		{key: "grants", kind: rsObjectList},
 	}},
 	// The governor settings read reports the effective review-bot threshold
 	// (classification.review_bots), which GET /api/config/review does not.
@@ -247,6 +258,16 @@ func (f *reviewSettingsField) schema() map[string]any {
 			sub[f.sub[i].key] = f.sub[i].schema()
 		}
 		return map[string]any{"type": "object", "properties": sub, "additionalProperties": false, "description": "Replaced whole by the endpoint: a key you leave out is cleared."}
+	case rsObjectList:
+		return map[string]any{"type": "array", "items": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"login": map[string]any{"type": "string", "description": "Lower-case GitHub login."},
+				"role":  map[string]any{"type": "string", "enum": []string{config.ExternalVerdictRoleReviewer}},
+				"repos": map[string]any{"type": "array", "items": stringSchema(), "description": "owner/name repositories this grant covers."},
+			},
+			"additionalProperties": false,
+		}, "description": "The whole new list."}
 	default:
 		return stringSchema()
 	}
@@ -341,6 +362,42 @@ func (f *reviewSettingsField) parse(raw any, name string) (any, error) {
 				return nil, fmt.Errorf("%s[%s] must be a string", name, k)
 			}
 		}
+	case rsObjectList:
+		list, ok := raw.([]any)
+		if !ok {
+			return nil, fmt.Errorf("%s must be a list of grant objects", name)
+		}
+		out := make([]map[string]any, 0, len(list))
+		for i, item := range list {
+			obj, ok := item.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("%s[%d] must be an object with login, role and repos", name, i)
+			}
+			if err := rejectUnknownKeys(obj, fmt.Sprintf("%s[%d]", name, i), "login", "role", "repos"); err != nil {
+				return nil, err
+			}
+			grant := map[string]any{}
+			for _, key := range []string{"login", "role"} {
+				v, present := obj[key]
+				if !present {
+					continue
+				}
+				s, ok := v.(string)
+				if !ok {
+					return nil, fmt.Errorf("%s[%d].%s must be a string", name, i, key)
+				}
+				grant[key] = s
+			}
+			if v, present := obj["repos"]; present {
+				repos, ok := reviewSettingsStrings(v)
+				if !ok {
+					return nil, fmt.Errorf("%s[%d].repos must be a list of strings", name, i)
+				}
+				grant["repos"] = repos
+			}
+			out = append(out, grant)
+		}
+		return out, nil
 	case rsWhole:
 		m, ok := raw.(map[string]any)
 		if !ok {
@@ -427,6 +484,23 @@ func (f *reviewSettingsField) current(raw any) any {
 			m = map[string]any{}
 		}
 		return m
+	case rsObjectList:
+		// The read side decodes JSON into []any, while parse returns the
+		// typed slice the endpoint will send; both must compare the same.
+		switch list := raw.(type) {
+		case []map[string]any:
+			if list == nil {
+				return []map[string]any{}
+			}
+			return list
+		case []any:
+			if list == nil {
+				return []any{}
+			}
+			return list
+		default:
+			return []any{}
+		}
 	case rsTriBool:
 		if b, ok := raw.(bool); ok {
 			return b
@@ -686,6 +760,10 @@ func reviewSettingsDisclosure(rows []reviewSettingsRow) string {
 		case "require_approval":
 			if row.before == true && row.after == false {
 				notes = append(notes, "require_approval turns off: a pull request no longer needs an approving review verdict to pass the review gate.")
+			}
+		case "trusted_approval_satisfies":
+			if row.before == false && row.after == true {
+				notes = append(notes, "trusted_approval_satisfies turns on: a trusted merger's APPROVED review on a pull request's current head then stands in for the review swarm's missing verdict, so such a head can pass the review gate without a swarm verdict.")
 			}
 		case "severity.block_at":
 			if b, a := reviewSettingsBlockRank(row.before), reviewSettingsBlockRank(row.after); a > 0 && a < b {

@@ -250,36 +250,60 @@ open **📡 Fleet activity** (next to **🔬 Evidence**) or
 every 15 seconds and says which hives are stale or not reporting. See
 [Hub Fleet activity page](hub-fleet-activity.md).
 
-## 5. Run owner actions on a self-hosted hive
+## 5. Upgrade, restart or pause a self-hosted hive from the hub
 
 If you registered your own hive through the self-service form, the
 **Self-hosted hives** list on **My Hives** has an owner-action button row on
-every entry: **Upgrade**, **Restart**, **Pause** and **Resume**, next to
+every entry: **Upgrade now**, **Restart**, **Pause** and **Resume**, next to
 **Rotate key** and **Remove**. Only the GitHub login that registered the hive
 sees them; a hub admin cannot queue an action for someone else's hive.
 
-- **Upgrade** asks for a release channel (`stable`, `candidate` or `edge`) or
-  a commit SHA, and queues an upgrade to it.
-- **Restart** queues a restart of the hive.
+- **Upgrade now** asks for a release channel (`stable`, `candidate` or `edge`) or
+  a commit SHA. A channel pulls `ghcr.io/hivecommons/hive:<channel>`; a SHA
+  pulls `ghcr.io/hivecommons/hive:<first 7 characters>`.
+- **Restart** restarts the hive.
 - **Pause** and **Resume** engage and release the fleet breaker, the same
   mechanism as the pause button on the hive's own dashboard.
 
-Clicking a button does not run anything at once. The hub queues the action,
-and the hive picks it up in the reply to the heartbeat it already sends every
-couple of minutes. This needs no inbound connection, so it works for a hive
-behind a tailnet or NAT. The list shows what is queued: an amber
-`pending <kind>` badge while the action waits for the next heartbeat, and a
-`delivered <kind>` badge once the hive has taken it. Each action is delivered
-at most once, oldest first, and the hive reports the action's ID back on its
-next heartbeat, so a dropped reply does not double-execute.
+The hub carries each action in the reply to the spoke's regular heartbeat,
+without an inbound connection. The spoke runs it only after it verifies your
+own signature (see [Local authorization](#local-authorization)), then reports
+the outcome on its next heartbeat. The badges on the entry show:
 
-### The spoke opt-in: `hub.owner_actions`
+| Badge | Meaning |
+|---|---|
+| `pending` | Queued; no heartbeat has taken it yet. |
+| `delivered` | Carried in a heartbeat reply; no result reported yet. |
+| `done` | The hive verified the approval and applied or started the action. |
+| `failed` | The hive verified the approval, but the action failed. Hover for the reason. |
+| `rejected` | The hive refused it: the kind is not in `hub.owner_actions`, the key or owner does not match, or the approval expired or was already used. |
 
-The hub can never widen what a hive accepts. A queued action only runs when
-the hive itself lists its kind under `hub:` in its `hive.yaml`:
+On Docker Compose, `done` for an upgrade or channel switch means the helper
+was started, not that it finished. Check the spoke's dashboard upgrade state
+for the outcome. My Hives keeps the first result it receives for each action.
+
+How each action runs depends on how the hive is deployed:
+
+| Action | Podman standalone | Docker Compose | Kubernetes |
+|---|---|---|---|
+| Upgrade / channel switch | Writes a request for the host's `hive-upgrade-request` unit, same as the dashboard **Upgrade** | Runs the dashboard's Compose upgrade helper | Patches its own Deployment image |
+| Restart | Writes a restart request for the host unit | Not supported (reported as `failed`); restart from the host | Rollout-restarts its own Deployment |
+| Pause / Resume | Fleet breaker | Fleet breaker | Fleet breaker |
+
+The API also accepts `reset_agent_restarts` (optional `agents` argument: a
+comma-separated list; empty means every agent), which clears the agents'
+restart counters.
+
+### Local authorization
+
+The spoke requires both a verified heartbeat reply and a separate, unexpired
+Ed25519 approval from the owner. The hub signature and `requested_by` alone
+are not owner proof. The spoke checks the local `dashboard.authorized_users`
+owner role as well as both of these settings, read at spoke startup:
 
 ```yaml
 hub:
+  owner_action_public_key: "<64 hex characters: the owner's raw Ed25519 public key>"
   owner_actions:
     - upgrade
     - restart
@@ -287,24 +311,51 @@ hub:
     - reset_agent_restarts
 ```
 
-With the list empty or absent — the default — nothing is ever acted on: the
-hive takes the action, acknowledges it and logs it, and the My Hives entry
-still shows it as delivered. A hive that opts into `upgrade` but not
-`restart` ignores a queued restart the same way. When the spoke takes an
-action it also checks that the reply's signature verifies (it needs
-`HIVE_SSO_PUBLIC_KEY`, which the registration snippets set) and that the
-requester is the hive's registered owner; the hub's credential fence zeroes
-the action for anyone else before it ever reaches the hive.
+An unset key or empty list denies all requests. Enroll only the public key on
+the spoke; keep the private key with the owner, separate from the hub's signing
+key. The self-service credential fence is unchanged.
 
-Two follow-ups to this feature are still open: the spoke-side wiring that
-hands a delivered action to the upgrade, restart and breaker paths
-([#24790](https://github.com/hivecommons/hive/issues/24790)), and the
-decision on the trust boundary — whether a hub-signed reply is sufficient
-proof of the owner's request, or the owner must hold a key enrolled locally
-on the hive
-([#24789](https://github.com/hivecommons/hive/issues/24789)). Until #24790
-lands, a delivered action is acknowledged and logged by the spoke but does
-not yet execute.
+Create the key once, on a machine you control, and paste the printed
+`hub:` block into the hive's `hive.yaml`:
+
+```bash
+hivectl owner-action keygen --key-file ~/.config/hive/owner-action.key
+```
+
+When you click a button, My Hives shows the signing command for that action.
+Replace `<owner-key>` with the path to your key, then run the command and paste
+its one-line JSON output into the dialog:
+
+```bash
+hivectl owner-action sign --key-file ~/.config/hive/owner-action.key \
+  --hive byo-alice--lab --owner alice --kind upgrade --arg channel=stable
+```
+
+An approval is valid for 10 minutes by default (`--ttl`, at most 15m) and
+for one action ID. The spoke records each approved ID in
+`owner-actions-consumed.json` in its state directory (`/data` by default)
+before it runs the action, so a replayed or redelivered approval never runs
+twice, even across restarts. If that file cannot be written, the spoke does
+not run the action and reports `failed`.
+
+For API clients, the owner-only `POST /api/hub/selfservice/hives/{id}/action`
+accepts `id` (a unique client-generated action ID), `kind`, optional `args`,
+and `approval` with `expires_at` (Unix seconds, no more than 15 minutes ahead)
+and `signature` (unpadded base64url). `hivectl owner-action sign` prints
+exactly these fields. To sign without hivectl, sign the bytes produced by
+`OwnerActionSigningPayload` in `pkg/spoke`: compact Go JSON with `domain`
+(`hive-owner-action/v1`), `hive_id`, `id`, `kind`, `args` (keys sorted; omit if
+empty), `requested_by` (the registered owner's login), then `expires_at`.
+Do not include a trailing newline. The hub transports the approval; it does
+not verify or mint it. A request without an approval is queued but the
+hive rejects it.
+
+The build line uses the last heartbeat to show the running version, channel,
+behind count, upgrade state and reported upgrade outcomes. Self-hosted hives
+do not use the hub's hosted upgrade schedule. For Podman Quadlet, Kubernetes,
+and Compose, My Hives cannot see any timer or timezone configured on the
+deployment host. As a result, the schedule picker, **Start now**, and
+**Move today's upgrade** are read-only or disabled.
 
 ## Common problems and fixes
 

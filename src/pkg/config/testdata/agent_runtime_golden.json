@@ -688,6 +688,8 @@
     "ContributeMinReasoningEffort": "",
     "ContributeMinRelayVersion": "",
     "ContributeRejectUnknownEffort": false,
+    "ContributeFixLentPush": "",
+    "ContributeFixLentPushMinTier": "",
     "contribute_umbrella": {},
     "ContributeSkipAssignedToOthers": false,
     "ContributeCooldownEnabled": null,

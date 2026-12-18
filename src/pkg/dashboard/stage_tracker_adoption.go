@@ -53,6 +53,12 @@ type StageTrackerAdoption struct {
 	// Action is the row action that lifts the hold ("decide:adopt"), ""
 	// when nothing is the owner's to decide.
 	Action string `json:"action,omitempty"`
+	// ReleaseAction is the row action that releases the item to the
+	// unclaimed fix queue instead ("decide:release-queue",
+	// hivecommons/hive#25040): the operator's alternative to a takeover.
+	// Set wherever Action is, under the same offering gate, so the two are
+	// never both hidden or both shown on a row where neither applies.
+	ReleaseAction string `json:"release_action,omitempty"`
 	// QueuedBy is the operator whose Adopt now is waiting for the sweep:
 	// the row is in its acted state ("Adopting… (queued by @x)") and no
 	// blocker or adopt action is shown.
@@ -172,6 +178,7 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		out.AuthorMaintainer = by == stagelabels.AdoptBlockedAuthorMaintainer
 		if by == stagelabels.AdoptBlockedAuthorMaintainer && policy == config.AdoptionMaintainerPolicyAsk {
 			out.Action = decisionActionAdopt
+			out.ReleaseAction = decisionActionReleaseQueue
 		}
 	} else if forkRefused {
 		// The engine declined this fork head: it cannot push to the fork's
@@ -377,7 +384,7 @@ func stageTrackerAdoptRowOffer(it StageTrackerItem, rec stagelabels.Record, hasR
 	if !known || live {
 		return nil
 	}
-	out := &StageTrackerAdoption{Author: it.Author, Due: true, Action: decisionActionAdopt, Policy: policy}
+	out := &StageTrackerAdoption{Author: it.Author, Due: true, Action: decisionActionAdopt, ReleaseAction: decisionActionReleaseQueue, Policy: policy}
 	if it.StageSince != nil {
 		t := *it.StageSince
 		out.Since = &t

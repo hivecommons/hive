@@ -363,7 +363,7 @@ func toolDefs(writesEnabled bool, unavailableReason string) []map[string]any {
 		{ToolAgentsList, "Read the capped list of agents known to this hive."},
 		{ToolRunsList, "Read the capped list of runs known to this hive."},
 		{ToolLeasesList, "Read active run leases through the existing runs surface."},
-		{ToolClaimsList, "Read the capped list of issue claims known to this hive."},
+		{ToolClaimsList, "Read the capped list of issue claims known to this hive, or with owner, repo and number the one issue's claim ({\"held\": false} when nobody holds it). An owner releases another person's claim with the repository.item_claim_release write operation."},
 		{ToolPlansList, "Read the capped list of saved plans."},
 		{ToolAuditLog, auditLogDescription},
 		{ToolItemHistoryRead, itemHistoryReadDescription},
@@ -468,6 +468,10 @@ func inputSchema(name string) map[string]any {
 	case ToolAgentNudgeStatus:
 		props = map[string]any{"agent": map[string]any{"type": "string", "minLength": 1}}
 		required = []string{"agent"}
+	case ToolClaimsList:
+		props["owner"] = map[string]any{"type": "string", "description": "With repo and number, read only that issue's claim."}
+		props["repo"] = map[string]any{"type": "string", "description": "The repository name, without its owner."}
+		props["number"] = map[string]any{"type": "integer", "minimum": 1}
 	case ToolAdvisorRecords:
 		props = advisorRecordsSchema()
 	case ToolIssuesByBand:
