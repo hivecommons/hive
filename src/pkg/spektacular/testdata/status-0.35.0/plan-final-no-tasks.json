@@ -1,0 +1,32 @@
+{
+  "epic": null,
+  "error": false,
+  "requested": "20261201153000-0a1b2c3d-legacy",
+  "specs": [
+    {
+      "name": "20261201153000-0a1b2c3d-legacy",
+      "state": "planned",
+      "document_status": "final",
+      "current_step": "finished",
+      "depends_on": [],
+      "ready": true,
+      "blocked_by": [],
+      "sources": [],
+      "published": [],
+      "plan": {
+        "name": "20261201153000-0a1b2c3d-legacy",
+        "document_status": "final",
+        "current_step": "finished"
+      },
+      "run": {
+        "plan": {
+          "state": "done"
+        },
+        "implement": {
+          "state": "ready"
+        }
+      }
+    }
+  ],
+  "workflow": null
+}

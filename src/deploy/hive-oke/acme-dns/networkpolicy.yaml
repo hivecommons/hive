@@ -1,0 +1,20 @@
+# Inbound: DNS on 53 (UDP and TCP) from anywhere, nothing else. The internet
+# queries it through the NLB, and cert-manager sends TSIG updates to it.
+# Outbound: nothing. Knot serves one zone from a file and never resolves,
+# notifies or transfers, so it needs no egress at all.
+# Enforced only when the cluster runs a NetworkPolicy engine (for example
+# Calico on OKE); see README.md.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: acme-dns
+  namespace: acme-dns
+spec:
+  podSelector:
+    matchLabels: {app: acme-dns}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+  egress: []

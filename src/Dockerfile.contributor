@@ -1,0 +1,747 @@
+# Contributor image for ClankeR, the contributor relay: a CLI agent plus the
+# WebSocket client that pulls tasks from a Hive hub.
+#
+# Base image is pinned by digest (multi-arch index, covers amd64+arm64) for
+# supply-chain safety (issue #3746) so a compromised/republished bookworm-slim
+# tag cannot silently change what CI builds. To refresh after a legitimate
+# Debian security update, resolve the current index digest with:
+#   TOK=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/debian:pull" | jq -r .token)
+#   curl -sI -H "Authorization: Bearer $TOK" \
+#     -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json" \
+#     https://registry-1.docker.io/v2/library/debian/manifests/bookworm-slim | grep -i docker-content-digest
+# and swap it in below, keeping the tag for readability.
+
+# Base images are pulled from mirror.gcr.io (Google's quota-free Docker Hub
+# pull-through cache of Docker Official Images) instead of Docker Hub or ECR
+# Public: shared CI runner egress can exhaust anonymous registry pull quotas.
+# The manifest-list digests are identical on the mirror, so the pins stay
+# unchanged. See #11757 and #12425.
+# BASE_REGISTRY falls back to docker.io/library when the mirror throttles (see
+# src/Dockerfile).
+
+# --- quota publisher (hivecommons/hive#10299) ---------------------------------
+# A standalone contributor has no `hive` process, so nothing published the quota
+# readings the relay's guard evaluates and the guard admitted work blind. This
+# stage builds the small publish-only command that feeds it. It is a static
+# CGO_ENABLED=0 binary copied into the runtime stage below, so the Go toolchain
+# never ships in the contributor image.
+#
+# Pinned to the SAME golang:1.27-alpine index digest as src/Dockerfile and
+# src/Dockerfile.hub — refresh all three together, with the recipe documented in
+# src/Dockerfile.
+#
+# The stage runs on the BUILD platform and cross-compiles with GOARCH=$TARGETARCH:
+# this image is built for linux/amd64 and linux/arm64, and compiling Go under
+# QEMU emulation for the foreign arch costs minutes per build for no benefit —
+# a pure-Go static binary cross-compiles exactly.
+ARG BASE_REGISTRY=mirror.gcr.io/library
+FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS quota-publisher-builder
+ARG TARGETOS
+ARG TARGETARCH
+WORKDIR /src
+COPY src/go.mod src/go.sum src/go.work src/go.work.sum ./
+COPY src/crux/go.mod src/crux/go.sum ./crux/
+RUN --mount=type=cache,id=hive-go-mod,target=/go/pkg/mod \
+    for i in 1 2 3; do go mod download && break; [ "$i" = 3 ] && exit 1; sleep $((i * 2)); done
+COPY src/ .
+RUN --mount=type=cache,id=hive-go-build,target=/tmp/gobuild \
+    --mount=type=cache,id=hive-go-mod,target=/go/pkg/mod \
+    GOCACHE=/tmp/gobuild CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -o /hive-quota-publisher ./cmd/hive-quota-publisher && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /hive-bob-guard ./cmd/hive-bob-guard && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /crux ./crux/cmd/crux
+
+FROM ${BASE_REGISTRY}/debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
+
+ARG NODE_MAJOR=24
+ARG CLINE_VERSION=3.0.74
+
+# Layering below is deliberately stable-to-mutable (issue #2613, Observation 2):
+# base apt packages change rarely, Node changes occasionally, and each agent
+# CLI is pinned/bumped independently and far more often. Splitting them into
+# separate RUNs means a single CLI version bump only invalidates (and a
+# contributor only re-pulls) that CLI's own layer, instead of also re-pulling
+# the base packages and Node toolchain underneath it. Total image size is
+# unchanged; only the update/re-pull cost per bump is reduced.
+#
+# bubblewrap (kubestellar/hive#6653) is the sandbox implementation every
+# sandbox-capable backend in this image reaches for on Linux — Codex's
+# workspace-write, Claude Code's local sandbox, Copilot's --sandbox. It was
+# absent, so Codex warned "could not find bubblewrap on PATH" at startup and
+# fell back to its own bundled musl copy. Under the container's DEFAULT seccomp
+# profile neither copy can work (user namespaces are denied, which is why
+# codex_default_sandbox_mode in config/backends.conf stops asking for a nested
+# sandbox there), so this does not by itself change the default posture. It
+# makes the OTHER path first-class: an operator who relaxes the runtime with
+# `--security-opt seccomp=unconfined` now gets a real, distro-maintained bwrap
+# and a nested sandbox that works, instead of a warning and a vendored binary.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash curl git jq tmux python3 ca-certificates gnupg openssh-client \
+    bubblewrap \
+  && rm -rf /var/lib/apt/lists/*
+
+# CA trust bundle refresh: distrust two Mozilla roots the root programs
+# withdrew on 2026-10-17..20. Bookworm's ca-certificates still ships the
+# entries today, trixie's 20250419+deb13u1 already dropped them; each entry is
+# rewritten only when present so a package refresh cannot break the build
+# either way, and the final tests prove the roots are absent. curl/git, the venv
+# Python (Debian certifi → system bundle), and the codex binary all read the
+# regenerated /etc/ssl/certs/ca-certificates.crt. Node keeps its own copy of
+# the Mozilla store, so NODE_OPTIONS=--use-openssl-ca below points node, the
+# Copilot CLI (Node SEA) and kilo at the system store instead;
+# NODE_EXTRA_CA_CERTS still layers on top of it. Same recipe as src/Dockerfile.
+RUN for cert in mozilla/emSign_ECC_Root_CA_-_G3.crt mozilla/Comodo_AAA_Services_root.crt; do \
+      if grep -q "^${cert}" /etc/ca-certificates.conf; then \
+        sed -i -e "s|^${cert}|!&|" /etc/ca-certificates.conf \
+        && grep -q "^!${cert}" /etc/ca-certificates.conf || exit 1; \
+      fi; \
+    done \
+  && update-ca-certificates --fresh \
+  && ! test -e /etc/ssl/certs/emSign_ECC_Root_CA_-_G3.pem \
+  && ! test -e /etc/ssl/certs/Comodo_AAA_Services_root.pem
+ENV NODE_OPTIONS=--use-openssl-ca
+
+# Repository-check baseline (kubestellar/hive#7925).
+#
+# Everything in the layer above is what it takes to run the relay and the agent
+# CLIs. It is not what it takes to run the CHECKED-OUT REPOSITORY's own checks:
+# the image shipped no pip, no pytest, no PyYAML/jsonschema/requests, no make,
+# no just, no shellcheck and no yq, so a container-mode agent could edit a
+# Python-, Make- or just-driven repository and then not run its test suite, its
+# `just check`, or its `make ci`.
+#
+# That is a correctness problem and not only a convenience one, because an
+# agent that cannot run the real check reaches for a proxy that looks green:
+# on one task, pytest-style tests were run under `python3 -m unittest`, printed
+# `Ran 0 tests ... OK`, and were about to be cited as a passing run. Other
+# tasks hand-synced a generated file because the generator's runtime was
+# missing, and burned tool calls trying to conjure a YAML parser.
+#
+# Deliberately small and Debian-packaged — a few tens of MB covering Python,
+# shell and Make/just-driven repositories, which is most of what the hosted
+# spokes serve. Container tooling (podman/skopeo/buildah/crane) is NOT here on
+# purpose: it needs privileges the contributor container should not have.
+#
+# The venv is not decoration. Debian marks its system Python
+# externally-managed (PEP 668) and this container runs as non-root `dev`, so a
+# bare `pip install` fails twice over, which is why "no pip" was the headline
+# complaint. /opt/hive/pyenv is created with --system-site-packages so the
+# apt-installed yaml/jsonschema/requests/pytest stay visible through it, and is
+# owned by uid 1000 — the `dev` user created further down; numeric because this
+# layer belongs with the other rarely-changing apt content, above the Node and
+# CLI layers — so an agent can install a repository's extra test dependency
+# with no privilege at all and nothing outside the venv is touched.
+#
+# The pytest shim exists because apt's `pytest` is /usr/bin/pytest, whose
+# shebang is the SYSTEM python3: it would not see anything an agent
+# pip-installs into the venv, so `pytest` and `python3 -m pytest` would
+# disagree about which plugins are loaded. A later `pip install pytest`
+# replaces the shim with the real console script pointing at the same venv.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    make shellcheck \
+    python3-pip python3-venv python3-pytest \
+    python3-yaml python3-jsonschema python3-requests \
+  && rm -rf /var/lib/apt/lists/* \
+  && python3 -m venv --system-site-packages /opt/hive/pyenv \
+  && printf '#!/bin/sh\nexec /opt/hive/pyenv/bin/python3 -m pytest "$@"\n' \
+       > /opt/hive/pyenv/bin/pytest \
+  && chmod 0755 /opt/hive/pyenv/bin/pytest \
+  && make --version >/dev/null \
+  && shellcheck --version >/dev/null \
+  && /opt/hive/pyenv/bin/python3 -c 'import yaml, jsonschema, requests' \
+  && /opt/hive/pyenv/bin/python3 -m pytest --version \
+  && /opt/hive/pyenv/bin/pip --version \
+  && chown -R 1000:1000 /opt/hive/pyenv
+# Putting the venv first on PATH is what makes `pip`, `python3` and `pytest`
+# resolve to it for the relay, the tmux session and the CLI backend alike.
+# VIRTUAL_ENV is set alongside so tooling that probes for an active environment
+# (tox, poetry, pip's own "externally managed" check) agrees with PATH.
+ENV VIRTUAL_ENV=/opt/hive/pyenv
+ENV PATH=/opt/hive/pyenv/bin:$PATH
+
+# just and yq complete the baseline. `just` is the entry point to a growing
+# number of repositories' own checks (`just check`, `just ci` — this repository
+# included), and `yq` is what shell-driven checks read YAML with.
+#
+# Neither arrives from apt. Debian 12 has no `just` package at all (it lands in
+# trixie), and its `yq` 3.1.0 is a DIFFERENT project — the Python jq wrapper
+# kislyuk/yq — not the Go mikefarah/yq v4 whose `yq eval` / `yq -i` surface CI
+# scripts are actually written against; installing the apt one would satisfy
+# `command -v yq` while failing every real invocation. So both are fetched the
+# way this file already fetches the NodeSource key, Go, muse and omp: a pinned
+# release verified with `sha256sum -c` BEFORE it is installed, never a
+# curl-pipe-to-shell installer that resolves the release at run time.
+# JUST_VERSION matches the pin .github/workflows/v2-ci.yml already uses, so the
+# container and CI run the same `just`; bump the two together.
+#
+# Unlike the optional backend CLIs below, a download failure here is fatal
+# rather than tolerated. Those are tolerated because one backend's absence is
+# surfaced honestly at startup by detect_cli; a silently missing `just` is not
+# surfaced anywhere and would reproduce the exact "the repository's own check
+# could not run" failure this baseline exists to remove. The retry ladder is
+# the same one the muse layer uses.
+ARG TARGETARCH
+ARG JUST_VERSION=1.58.0
+ARG JUST_SHA256_AMD64=4a5cc2f53e6f0f8c59092a6cc38291eb729d46a7dd95d3ae582008881b84931d
+ARG JUST_SHA256_ARM64=748237128c4c40cbdabc65e841d05ceba13cc23a91eaba395495894c1d9764df
+ARG YQ_VERSION=4.53.6
+ARG YQ_SHA256_AMD64=c5f056448f973ae7d39b5401949648a78f2dc1947d6a8eb65be60d5c504b9385
+ARG YQ_SHA256_ARM64=88a1016bc1d657375a35864e4f44b6f333df8ff97b559f51bba0adcb2169df09
+RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
+  && case "$ARCH" in \
+       amd64|x86_64) JUST_TARGET=x86_64-unknown-linux-musl; JUST_SHA256="$JUST_SHA256_AMD64"; \
+                     YQ_ASSET=yq_linux_amd64; YQ_SHA256="$YQ_SHA256_AMD64" ;; \
+       arm64|aarch64) JUST_TARGET=aarch64-unknown-linux-musl; JUST_SHA256="$JUST_SHA256_ARM64"; \
+                     YQ_ASSET=yq_linux_arm64; YQ_SHA256="$YQ_SHA256_ARM64" ;; \
+       *) echo "unsupported arch for just/yq: $ARCH" >&2; exit 1 ;; \
+     esac \
+  && curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors \
+       -o /tmp/just.tar.gz \
+       "https://github.com/casey/just/releases/download/${JUST_VERSION}/just-${JUST_VERSION}-${JUST_TARGET}.tar.gz" \
+  && echo "${JUST_SHA256}  /tmp/just.tar.gz" | sha256sum -c - \
+  && tar -xzf /tmp/just.tar.gz -C /tmp just \
+  && install -m 0755 /tmp/just /usr/local/bin/just \
+  && rm -f /tmp/just.tar.gz /tmp/just \
+  && curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors \
+       -o /tmp/yq \
+       "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/${YQ_ASSET}" \
+  && echo "${YQ_SHA256}  /tmp/yq" | sha256sum -c - \
+  && install -m 0755 /tmp/yq /usr/local/bin/yq \
+  && rm -f /tmp/yq \
+  && just --version \
+  && yq --version
+
+
+# The NodeSource GPG key is downloaded to a file and its SHA-256 verified
+# BEFORE being dearmored/trusted (issue #3821), mirroring the
+# download-then-sha256sum-c-then-use pattern already used below for bobshell,
+# Goose, and the Go toolchain. Without this, a compromised deb.nodesource.com,
+# a DNS hijack, or a build-network MITM could swap in a malicious signing key
+# that apt would then trust for every nodejs package pulled into the image.
+# NODESOURCE_KEY_SHA256 is the digest of the raw ASCII-armored key as
+# published at the URL below; re-verify against NodeSource's documented
+# fingerprint (6F71F5252828 41EEDAF851B4 2F59B5F99B1B E0B4) before bumping.
+ARG NODESOURCE_KEY_SHA256=b42e0321dabdc24e892115da705cf061167eac12a317f23d329862d0aa0a271d
+RUN mkdir -p /etc/apt/keyrings \
+  && curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors -o /tmp/nodesource.key https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
+  && echo "${NODESOURCE_KEY_SHA256}  /tmp/nodesource.key" | sha256sum -c - \
+  && gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg /tmp/nodesource.key \
+  && rm -f /tmp/nodesource.key \
+  && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR}.x nodistro main" \
+    > /etc/apt/sources.list.d/nodesource.list \
+  && apt-get update && apt-get install -y nodejs \
+  && rm -rf /var/lib/apt/lists/*
+
+# All three packages are pinned for reproducibility and supply-chain safety.
+# claude-code and copilot were previously floating (latest), which lets any
+# upstream publish land silently in contributor containers — see sec-check
+# issues #2918. codex was already pinned; we keep it. Bump versions
+# deliberately after reviewing release notes.
+#
+# npm cache is cleaned in the same layer it's populated (issue #2613,
+# Observation 2 "also minor") so the cache doesn't linger in this layer's
+# diff, mirroring the cleanup already done for the bobshell install below.
+ARG CLAUDE_CODE_VERSION=2.1.337
+ARG COPILOT_VERSION=1.0.118
+# --ignore-scripts (kept, deliberately: no arbitrary postinstall runs during
+# the build) skips claude-code's install.cjs, which is what LINKS the platform
+# native binary into the package's bin/. Without the link every invocation in
+# the container dies with:
+#
+#     Error: claude native binary not installed.
+#
+# i.e. the claude backend is unusable in container mode while local mode works
+# fine — observed live on a contributor's first `just contribute-hive claude`.
+# Run the vendor's own install step explicitly, exactly as src/Dockerfile
+# Layer 7 already does for the spoke image: still auditable (one named script,
+# not "whatever any dependency wants"), and it writes into the global package
+# dir, so the fix applies to every user rather than one $HOME. The path is
+# resolved via `npm root -g` because this image installs Node from NodeSource
+# debs, whose global root differs from the node base image src/Dockerfile uses.
+# `claude --version` makes the build itself fail loudly if the link is missing,
+# instead of every contributor task failing at runtime.
+ARG KILO_CLI_VERSION=7.5.6
+# Same ARG name and value as src/Dockerfile so bin/test_backend_smoke.sh can
+# assert the two pins agree — this line was previously an inline hardcode that
+# could (and did) drift from the main image's CODEX_VERSION unnoticed.
+ARG CODEX_VERSION=0.177.4
+RUN npm install -g --ignore-scripts --no-fund --no-audit \
+    @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
+    @github/copilot@${COPILOT_VERSION} \
+    @openai/codex@${CODEX_VERSION} \
+    @kilocode/cli@${KILO_CLI_VERSION} \
+  && npm cache clean --force \
+  && node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs" \
+  && claude --version
+# COPILOT_VERSION above is a deliberate supply-chain pin and the non-root
+# runtime user cannot write the global npm install, so Copilot CLI's default
+# self-update would only print an EACCES error in the pane (#21859).
+ENV COPILOT_AUTO_UPDATE=false
+# ld.so wrapper for the copilot platform binary (#17729) — see src/Dockerfile.
+COPY bin/install-copilot-exec-shim.sh /usr/local/bin/install-copilot-exec-shim.sh
+RUN chmod +x /usr/local/bin/install-copilot-exec-shim.sh && \
+    /usr/local/bin/install-copilot-exec-shim.sh "$(npm root -g)"
+
+# Install Muse Code (backend: muse). Mirrors Layer 8.3 of src/Dockerfile so a
+# containerized contributor relay can actually run the muse backend, instead of
+# detect_cli reporting NOT_AUTHED for a binary that does not exist.
+#
+# Meta ships a self-contained executable, not an npm package. The public
+# installer at https://dev.meta.ai/install.sh is deliberately NOT used: it
+# fetches a launcher that resolves the release at runtime and only verifies a
+# checksum when the server volunteers one, which pins nothing. The exact
+# per-arch artifact and SHA-256 below come from the release manifest
+# (…/download/?channel=muse&version=${MUSE_VERSION}&file=manifest.json).
+#
+# ~250-265 MB per arch — the largest CLI in this image by a wide margin. Muse
+# is the only contributor backend besides Claude Code with its own OS sandbox
+# (bubblewrap/seccomp on Linux), which is what that size buys.
+#
+# No credential is baked in: muse needs META_API_KEY in the environment or a
+# credential at $HOME/.config/muse/auth.json.
+ARG MUSE_VERSION=1.4.1-R4503.1
+ARG MUSE_SHA256_AMD64=8b53c9cdbc025bc2d9068bc7016e2c1e51c3a0c608821da17528ad23be900a12
+ARG MUSE_SHA256_ARM64=a6d46239975adac282aa829d2a5bd1cd3119334c18ecfa776d4377daebddb595
+RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
+    case "$ARCH" in \
+      amd64|x86_64) MUSE_FILE=muse-x86-linux; MUSE_SHA256="$MUSE_SHA256_AMD64" ;; \
+      arm64|aarch64) MUSE_FILE=muse-aarch64-linux; MUSE_SHA256="$MUSE_SHA256_ARM64" ;; \
+      *) echo "unsupported arch for muse: $ARCH" >&2; exit 1 ;; \
+    esac && \
+    curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors \
+      -o /tmp/muse "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=${MUSE_VERSION}&file=${MUSE_FILE}" && \
+    echo "${MUSE_SHA256}  /tmp/muse" | sha256sum -c - && \
+    install -m 0755 /tmp/muse /usr/local/bin/muse && \
+    rm -f /tmp/muse && \
+    muse --version
+
+# Install bobshell (IBM "bob"). Mirrors Layer 9 of src/Dockerfile so the
+# containerized contributor relay can actually run the bob backend — without
+# this, detect_cli in bin/contributor-agent.sh reports NOT_INSTALLED because
+# the binary does not exist, and a contributor who selects "Bob" on
+# /contribute gets a container that can never take work.
+#
+# Version is pinned to match the hub image exactly: hub and relay agents must
+# speak the same bobshell CLI surface (1.x uses hidden --auth-method /
+# --approval-mode; 2.x uses `bob chat --auto-approve`). Do not bump one without
+# the other, and keep the pin-bump smoke's bob launch-flag guard green.
+#
+# Tolerant of download failure now, matching src/Dockerfile's Layer 9 (issue
+# #5203): IBM COS has gone unreachable for multi-minute windows repeatedly,
+# and no retry ladder can outlast a genuine outage. This is safe because
+# absence is still honestly surfaced, not silent: detect_cli's
+# `command -v "$cmd"` gate runs before any per-backend logic and returns
+# NOT_INSTALLED for a missing bob binary, which bin/contributor-agent.sh
+# turns into `ERROR: bob CLI not found. Install it and try again.` and a
+# non-zero exit — the container refuses to start claiming readiness it
+# doesn't have, the same "backend validates but never launches" trap #5048
+# describes is not reproduced here because the container fails loudly at
+# startup instead of accepting work it cannot do.
+#
+# Checksum mismatches are still never tolerated — the || only covers the
+# curl download step, not the verify/install steps.
+ARG BOBSHELL_VERSION=2.0.5
+ARG BOBSHELL_BASE_URL=https://s3.us-south.cloud-object-storage.appdomain.cloud/bob-shell
+ARG TARGETARCH
+ARG BOBSHELL_SHA256_AMD64=eff232eb1b69f34f984ddd295e6960470058ca922b1c751879c5a8d06199f566
+ARG BOBSHELL_SHA256_ARM64=eff232eb1b69f34f984ddd295e6960470058ca922b1c751879c5a8d06199f566
+RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
+  && case "$ARCH" in \
+       amd64) BOBSHELL_SHA256="$BOBSHELL_SHA256_AMD64" ;; \
+       arm64) BOBSHELL_SHA256="$BOBSHELL_SHA256_ARM64" ;; \
+       *) echo "unsupported arch for bobshell: $ARCH" >&2; exit 1 ;; \
+     esac \
+  && if curl -fsSL --retry 60 --retry-delay 10 --retry-max-time 600 --retry-connrefused --retry-all-errors \
+       --connect-timeout 15 --speed-limit 1024 --speed-time 30 --max-time 180 \
+       -o /tmp/bobshell.tgz "${BOBSHELL_BASE_URL}/bobshell-${BOBSHELL_VERSION}.tgz"; then \
+       echo "${BOBSHELL_SHA256}  /tmp/bobshell.tgz" | sha256sum -c - \
+    && npm install -g /tmp/bobshell.tgz \
+    && npm cache clean --force \
+    && which bob \
+    && rm -f /tmp/bobshell.tgz; \
+     else \
+       echo "WARN: Bob CLI download failed — skipping (backend: bob will be unavailable)"; \
+     fi
+
+# Install gh CLI
+RUN curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+    -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
+  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+    > /etc/apt/sources.list.d/github-cli.list \
+  && apt-get update && apt-get install -y gh && rm -rf /var/lib/apt/lists/*
+
+# Install Goose CLI (originally from Block; canonical repo now aaif-goose/goose)
+# Version pinned — was fetching releases/latest which resolves to HEAD at
+# build time (sec-check issue #2919). Pin to a specific release tag and verify
+# the tarball before extraction. Download failures are tolerated because Goose
+# is an optional contributor backend; checksum mismatches are not tolerated.
+ARG GOOSE_VERSION=1.62.0
+ARG GOOSE_SHA256_AMD64=816785d30921e8aa116e4492461f53af9d4e5719e769ffeb6e031c8bb78148e2
+ARG GOOSE_SHA256_ARM64=8e6a7b25c2ab982db8d6fde91f31f1e2d76ae80fb43ce3cb98f4ee9ecd8fbcd0
+RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
+  && case "$ARCH" in \
+       amd64) GOOSE_ARCH=x86_64; GOOSE_SHA256="$GOOSE_SHA256_AMD64" ;; \
+       arm64) GOOSE_ARCH=aarch64; GOOSE_SHA256="$GOOSE_SHA256_ARM64" ;; \
+       *) echo "unsupported arch for goose: $ARCH" >&2; exit 1 ;; \
+     esac \
+  && mkdir -p /tmp/goose-dl \
+  && if curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors "https://github.com/aaif-goose/goose/releases/download/v${GOOSE_VERSION}/goose-${GOOSE_ARCH}-unknown-linux-gnu.tar.gz" \
+       -o /tmp/goose-dl/goose.tar.gz; then \
+       echo "${GOOSE_SHA256}  /tmp/goose-dl/goose.tar.gz" | sha256sum -c - \
+       && cd /tmp/goose-dl && tar -xzf goose.tar.gz \
+       && find /tmp/goose-dl -name "goose" -type f -exec cp {} /usr/local/bin/goose \; \
+       && chmod +x /usr/local/bin/goose \
+       && rm -rf /tmp/goose-dl; \
+     else \
+       echo "Goose install skipped"; \
+     fi
+
+# --- spektacular CLI (runs stage runner and Inbox -> RFC) ---
+# Pinned hivecommons/spektacular release, SHA-256-verified before extraction,
+# installed to /usr/local/bin/spektacular so inbox.spek.binary /
+# runs.spektacular.binary resolve on PATH with no config. This is the ONLY
+# spektacular install in the image (hivecommons/hive#20838: a second layer at
+# another version used to overwrite it). The one pin serves both callers:
+# Inbox -> RFC drives `init`, `spec new|goto|file` and the agent's spek-new
+# skill, then files with `publish` (added in 0.30.0); runs read
+# `status <name> --format json` and `plan file read <name> plan`
+# (src/pkg/spektacular, whose PinnedVersion must match). spektacular never
+# calls an LLM itself, so Inbox -> RFC always hands the item to an agent
+# (inbox.spek.agent). Download failures are tolerated, as on v5 (the Inbox
+# agent prompt then says to install it; the startup probe reports the binary
+# absent and the runs hub executor fails each stage naming it rather than
+# launching an agent, hivecommons/hive#20858). Checksum mismatches, and a
+# downloaded binary that cannot run `--version`, hard-fail the build.
+# Bump note: see src/docs/cli-pins.md (spektacular row); update the version,
+# both digests (from the release's checksums.txt) and
+# spektacular.PinnedVersion together. pkg/spektacular/pin_test.go fails when
+# they disagree or when this file installs spektacular more than once.
+ARG SPEKTACULAR_VERSION=0.35.0
+ARG SPEKTACULAR_SHA256_AMD64=bfe94a2562bb1486d732292b31c74d6cfb89906dc496a458e227fa9c03bd2e04
+ARG SPEKTACULAR_SHA256_ARM64=3ce8481d71d1d12cc9c4fe8ce2ad6f664563167352ad88f0d98f460cf28bc0e3
+RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
+    case "$ARCH" in \
+      amd64) SPEK_ARCH=x86_64; SPEK_SHA256="$SPEKTACULAR_SHA256_AMD64" ;; \
+      arm64) SPEK_ARCH=arm64; SPEK_SHA256="$SPEKTACULAR_SHA256_ARM64" ;; \
+      *) echo "unsupported arch for spektacular: $ARCH" >&2; exit 1 ;; \
+    esac && \
+    mkdir -p /tmp/spek-dl && \
+    if curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors "https://github.com/hivecommons/spektacular/releases/download/${SPEKTACULAR_VERSION}/spektacular_${SPEKTACULAR_VERSION}_linux_${SPEK_ARCH}.tar.gz" -o /tmp/spek-dl/spektacular.tar.gz; then \
+      echo "${SPEK_SHA256}  /tmp/spek-dl/spektacular.tar.gz" | sha256sum -c - && \
+      tar xz -C /usr/local/bin -f /tmp/spek-dl/spektacular.tar.gz spektacular && \
+      chmod +x /usr/local/bin/spektacular && \
+      /usr/local/bin/spektacular --version && \
+      rm -rf /tmp/spek-dl; \
+    else \
+      echo "WARN: spektacular download failed - skipping (Inbox falls back to inbox.spek.agent)"; \
+    fi
+
+# --- OpenSpec CLI (optional planning engine, runs.engine: openspec) ---
+# Pinned Fission-AI/OpenSpec release, SHA-256-verified before extraction,
+# installed to /usr/local/bin/openspec so runs.openspec.binary resolves on PATH
+# with no config. The planning-engine selector (runs.engine: openspec) probes
+# this binary, so an image without it reports the engine unavailable. This is
+# the ONLY openspec install in the image. The release archives the bare
+# `openspec` executable at the top level for both linux arches (glibc, which is
+# what this Debian-based image uses; the -musl assets are not used here).
+# src/pkg/openspec (whose PinnedVersion must match) always passes `--version`,
+# which the pinned release answers with the bare version number ("2.3.0").
+# Download failures are tolerated, as for spektacular; checksum mismatches
+# hard-fail. The extracted binary is also run with `--version` and must print
+# the pin, except under QEMU, where the Bun-compiled binary can crash because
+# the emulated CPU lacks AVX; that smoke is skipped there (the checksum still
+# pins the artifact), so an emulated build does not fail on an emulator
+# limitation.
+# Bump note: see src/docs/cli-pins.md (openspec row); update the version, both
+# digests (from the release's SHA256SUMS) and openspec.PinnedVersion together.
+# pkg/openspec/pin_test.go fails when they disagree or when this file installs
+# openspec more than once.
+ARG OPENSPEC_VERSION=2.3.0
+ARG OPENSPEC_SHA256_AMD64=2f6a191511e8dab2924a763cf83d4008a427a01b4ae7adc0b512e5e1bfcdfc59
+ARG OPENSPEC_SHA256_ARM64=350545f9cdda2a5cccc57f53751ebdc25f7d9b639e22bfea7d549f2286f08551
+RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
+    case "$ARCH" in \
+      amd64) OPENSPEC_ARCH=x64; OPENSPEC_SHA256="$OPENSPEC_SHA256_AMD64" ;; \
+      arm64) OPENSPEC_ARCH=arm64; OPENSPEC_SHA256="$OPENSPEC_SHA256_ARM64" ;; \
+      *) echo "unsupported arch for openspec: $ARCH" >&2; exit 1 ;; \
+    esac && \
+    mkdir -p /tmp/openspec-dl && \
+    if curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors "https://github.com/Fission-AI/OpenSpec/releases/download/v${OPENSPEC_VERSION}/openspec-linux-${OPENSPEC_ARCH}.tar.gz" -o /tmp/openspec-dl/openspec.tar.gz; then \
+      echo "${OPENSPEC_SHA256}  /tmp/openspec-dl/openspec.tar.gz" | sha256sum -c - && \
+      tar xz -C /usr/local/bin -f /tmp/openspec-dl/openspec.tar.gz openspec && \
+      chmod +x /usr/local/bin/openspec && \
+      if V="$(/usr/local/bin/openspec --version 2>/dev/null)"; then \
+        test "$V" = "${OPENSPEC_VERSION}" || { echo "openspec reports $V, want ${OPENSPEC_VERSION}" >&2; exit 1; }; \
+      else \
+        echo "WARN: openspec --version did not run here (QEMU cannot present the CPU features Bun needs); the SHA-256 above still pins the artifact"; \
+      fi && \
+      rm -rf /tmp/openspec-dl; \
+    else \
+      echo "WARN: openspec download failed - skipping (runs.engine: openspec will report the binary absent)"; \
+    fi
+
+# --- Spec Kit CLI (optional planning engine, runs.engine: speckit) ---
+# Pinned github/spec-kit release, whose `specify` CLI is published as the
+# specify-cli wheel on PyPI. The exact wheel for the pinned version is
+# downloaded from PyPI and its SHA-256 checked before install, so PyPI (or a
+# mirror) cannot swap the artifact under a fixed version. The venv on PATH
+# (VIRTUAL_ENV=/opt/hive/pyenv) puts the `specify` console script on PATH,
+# which is what runs.speckit.binary resolves, and this is the ONLY specify
+# install in the image. The wheel is py3-none-any, so one digest covers amd64
+# and arm64; its Requires-Dist pins are resolved by pip from the wheel
+# metadata, the same posture as the Debian python packages above.
+# src/pkg/speckit (whose PinnedVersion must match) probes
+# `specify version --json` and reads cli_version. Checksum mismatches, or a
+# binary that reports another version, hard-fail the build; a failed download
+# is tolerated, as for spektacular.
+# Bump note: see src/docs/cli-pins.md (specify row); update the version, the
+# wheel directory and digest (from the PyPI release files) and
+# speckit.PinnedVersion together. pkg/speckit/pin_test.go fails when they
+# disagree or when this file installs specify more than once.
+ARG SPECIFY_CLI_VERSION=1.4.9
+ARG SPECIFY_CLI_SHA256=7c55e5672dd696f28517c506c893c096ea95642452bc3008b042c1021c37451b
+ARG SPECIFY_CLI_WHEEL_DIR=packages/e8/b6/e2eb6b501d7a6c6de7f8870e7169f1ad1f09c2120a488f26fc374ece3685
+RUN WHEEL="/tmp/specify-dl/specify_cli-${SPECIFY_CLI_VERSION}-py3-none-any.whl" && \
+    mkdir -p /tmp/specify-dl && \
+    if curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors "https://files.pythonhosted.org/${SPECIFY_CLI_WHEEL_DIR}/specify_cli-${SPECIFY_CLI_VERSION}-py3-none-any.whl" -o "$WHEEL"; then \
+      echo "${SPECIFY_CLI_SHA256}  $WHEEL" | sha256sum -c - && \
+      pip3 install --no-cache-dir "$WHEEL" && \
+      specify version --json | grep -q "\"cli_version\": \"${SPECIFY_CLI_VERSION}\"" && \
+      rm -rf /tmp/specify-dl; \
+    else \
+      echo "WARN: spec-kit (specify-cli) download failed - skipping (runs.engine: speckit will report the binary absent)"; \
+    fi
+
+# Install agy (Google Antigravity CLI). Not an npm package — Google ships it
+# as a standalone binary from a versioned, checksummed GCS URL (the same URL
+# Homebrew's antigravity-cli cask resolves to, confirmed against
+# formulae.brew.sh/api/cask/antigravity-cli.json). ~200MB uncompressed, so
+# this is its own layer, isolated from smaller/more frequently bumped CLIs
+# above. Upstream ships the binary as `antigravity`; the Homebrew cask
+# installs it under the name `agy` (its actual CLI entry point name), so this
+# layer renames it the same way — every other reference to this backend in
+# hive (Justfile, backends.conf, docs) expects the binary on PATH as `agy`.
+#
+# Download failures are tolerated, matching Goose above: agy is an optional
+# contributor backend and its origin (a Google-controlled GCS bucket, not a
+# package registry hive otherwise depends on) is less predictable than
+# npm/apt. Checksum mismatches are never tolerated.
+#
+# This installs the CLI only. It does NOT make container mode confined for
+# agy in any deeper sense than the container boundary itself — agy has no
+# per-invocation OS sandbox flag hive can wire (see config/backends.conf's
+# "no confinement mechanism at all" section). It also does not solve
+# credentials: agy signs in through an interactive Google OAuth flow with no
+# API-key mode, so a fresh container still needs an operator to sign in
+# inside it (or a future credential-mount fix, see Justfile's `agy)` staging
+# case) before it can do unattended work.
+ARG AGY_VERSION=1.5.0-5269980577660928
+ARG AGY_SHA256_AMD64=f65e365a67be49abdaf92f5669c3157bd4b9c569f6b9f448340b00ca261b0f01
+ARG AGY_SHA256_ARM64=87e73a5ab4ecb3a9668660d259dafd13f5443149da0113664d59129a21a62ba4
+RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
+  && case "$ARCH" in \
+       amd64) AGY_PLATFORM=linux-x64; AGY_TARBALL=cli_linux_x64.tar.gz; AGY_SHA256="$AGY_SHA256_AMD64" ;; \
+       arm64) AGY_PLATFORM=linux-arm; AGY_TARBALL=cli_linux_arm64.tar.gz; AGY_SHA256="$AGY_SHA256_ARM64" ;; \
+       *) echo "unsupported arch for agy: $ARCH" >&2; exit 1 ;; \
+     esac \
+  && mkdir -p /tmp/agy-dl \
+  && if curl -fsSL --retry 60 --retry-delay 10 --retry-max-time 600 --retry-connrefused --retry-all-errors \
+       --connect-timeout 15 --speed-limit 1024 --speed-time 30 --max-time 180 \
+       "https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_VERSION}/${AGY_PLATFORM}/${AGY_TARBALL}" \
+       -o /tmp/agy-dl/agy.tar.gz; then \
+       echo "${AGY_SHA256}  /tmp/agy-dl/agy.tar.gz" | sha256sum -c - \
+       && cd /tmp/agy-dl && tar -xzf agy.tar.gz \
+       && install -m 0755 antigravity /usr/local/bin/agy \
+       && rm -rf /tmp/agy-dl; \
+     else \
+       echo "agy install skipped"; \
+     fi
+
+# Install OMP (Oh My Pi, backend: omp). Until this layer existed the image did
+# not ship omp at all, so `just contribute-hive omp` — container mode, the
+# default — pulled the image and died at detect_cli with `omp CLI not found`
+# while `just contribute-setup omp` had just said the (host) CLI was ready
+# (#7661). Container mode is the documented boundary for omp (it has no
+# sandbox of its own to wire in local mode), so the image has to carry it.
+#
+# Upstream's documented install is a curl-pipe-to-shell script from omp.sh,
+# which resolves the release at run time and pins nothing. Not used. Every release
+# on github.com/can1357/oh-my-pi ships per-platform standalone binaries plus
+# a SHA256SUMS.txt; the pins below are that file's entries for the glibc
+# Linux builds (the installer picks `omp-linux-<arch>` on glibc and the
+# `-musl-` variants only on Alpine; this image is Debian). Verified against a
+# real download of both binaries before landing. Bump OMP_VERSION and both
+# digests together.
+#
+# ~250 MB (amd64) / ~210 MB (arm64) uncompressed — a Bun single-file
+# executable, the same size class as muse and agy. Its own layer for the same
+# reason agy is.
+#
+# Download failures are tolerated, matching Goose and agy: omp is an optional
+# contributor backend and a GitHub Releases outage must not block every other
+# backend's image. Absence stays loud, not silent — detect_cli's `command -v`
+# gate returns NOT_INSTALLED and bin/contributor-agent.sh now names the image
+# as the cause. Checksum mismatches are never tolerated: the `if` covers only
+# the curl step, never the verify/install steps.
+#
+# No credential is baked in: omp reads the selected model's provider
+# credential from its documented environment variables (ANTHROPIC_API_KEY,
+# OPENAI_API_KEY, …), which the Justfile's container arm already forwards.
+ARG OMP_VERSION=19.6.0
+ARG OMP_SHA256_AMD64=7e2a5ce837f9924b7f7f3fbd5f74577fdccf08f97e42876d4481472e27c26d7c
+ARG OMP_SHA256_ARM64=dbb26b44da4a7ac87ce24fd83df46da4b735a43a9c873782c2fda9b29fb33172
+RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
+  && case "$ARCH" in \
+       amd64) OMP_ASSET=omp-linux-x64; OMP_SHA256="$OMP_SHA256_AMD64" ;; \
+       arm64) OMP_ASSET=omp-linux-arm64; OMP_SHA256="$OMP_SHA256_ARM64" ;; \
+       *) echo "unsupported arch for omp: $ARCH" >&2; exit 1 ;; \
+     esac \
+  && if curl -fsSL --retry 60 --retry-delay 10 --retry-max-time 600 --retry-connrefused --retry-all-errors \
+       --connect-timeout 15 --speed-limit 1024 --speed-time 30 --max-time 600 \
+       "https://github.com/can1357/oh-my-pi/releases/download/v${OMP_VERSION}/${OMP_ASSET}" \
+       -o /tmp/omp; then \
+       echo "${OMP_SHA256}  /tmp/omp" | sha256sum -c - \
+       && install -m 0755 /tmp/omp /usr/local/bin/omp \
+       && rm -f /tmp/omp \
+       && omp --version; \
+     else \
+       echo "WARN: omp download failed — skipping (backend: omp will be unavailable)"; \
+     fi
+
+# --- OpenCode CLI (backend: opencode) ---
+# Shipped in the contributor image so the relay can run backend: opencode (parity with Dockerfile; keep the two layers identical).
+# The release tarball holds one self-contained executable (`opencode`). Pins are
+# the digests GitHub publishes for the glibc linux-x64 / linux-arm64 assets of
+# anomalyco/opencode v2.5.1; bump OPENCODE_VERSION and both digests together.
+# Download failures are tolerated like Goose/agy/omp (the backend is optional and
+# a Releases outage must not block every other backend's image); checksum
+# mismatches never are. No credential is baked in: opencode reads
+# $XDG_DATA_HOME/opencode/auth.json or provider env vars, and its bundled
+# `opencode/*-free` models need none.
+ARG OPENCODE_VERSION=2.5.1
+ARG OPENCODE_SHA256_AMD64=44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def
+ARG OPENCODE_SHA256_ARM64=6afc1b953127381518082622e338aec53d4f11f4840d99c3123e3b8845f23372
+RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
+  && case "$ARCH" in \
+       amd64|x86_64) OPENCODE_ASSET=opencode-linux-x64; OPENCODE_SHA256="$OPENCODE_SHA256_AMD64" ;; \
+       arm64|aarch64) OPENCODE_ASSET=opencode-linux-arm64; OPENCODE_SHA256="$OPENCODE_SHA256_ARM64" ;; \
+       *) echo "unsupported arch for opencode: $ARCH" >&2; exit 1 ;; \
+     esac \
+  && if curl -fsSL --retry 60 --retry-delay 10 --retry-max-time 600 --retry-connrefused --retry-all-errors \
+       --connect-timeout 15 --speed-limit 1024 --speed-time 30 --max-time 600 \
+       "https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/${OPENCODE_ASSET}.tar.gz" \
+       -o /tmp/opencode.tgz; then \
+       echo "${OPENCODE_SHA256}  /tmp/opencode.tgz" | sha256sum -c - \
+       && tar -xzf /tmp/opencode.tgz -C /tmp opencode \
+       && install -m 0755 /tmp/opencode /usr/local/bin/opencode \
+       && rm -f /tmp/opencode /tmp/opencode.tgz \
+       && opencode --version; \
+     else \
+       echo "WARN: opencode download failed — skipping (backend: opencode will be unavailable)"; \
+     fi
+
+# Install Pi CLI (pi.dev coding agent). Do not use pi.dev's curl-pipe-to-shell
+# installer here: it is mutable and executes remote shell as root. Pi publishes
+# npm-shrinkwrap.json, so install a pinned npm package with lifecycle scripts
+# disabled and fail the image build if the binary is absent.
+ARG PI_CODING_AGENT_VERSION=1.8.0
+# Registry tarballs can briefly return 404 while a release propagates. npm's
+# fetch retries do not cover 404s, so retry the install with a bounded delay.
+RUN for attempt in 1 2 3; do \
+      if npm install -g --ignore-scripts --no-fund --no-audit \
+        "@earendil-works/pi-coding-agent@${PI_CODING_AGENT_VERSION}"; then \
+        break; \
+      fi; \
+      if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+      sleep 30; \
+    done \
+  && npm cache clean --force \
+  && which pi
+
+# Install Go (needed for building/testing Go projects).
+# The tarball is downloaded to a file and its SHA-256 verified against the
+# official checksum BEFORE extraction, so a compromised go.dev (or a MITM) cannot
+# inject a tampered toolchain. Bump GO_SHA256_AMD64/ARM64 whenever GO_VERSION
+# changes — the values come from https://go.dev/dl/?mode=json for that version.
+ARG TARGETARCH
+ARG GO_VERSION=1.27.5
+ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+ARG GO_SHA256_ARM64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
+  && case "$ARCH" in \
+       amd64) GO_SHA256="$GO_SHA256_AMD64" ;; \
+       arm64) GO_SHA256="$GO_SHA256_ARM64" ;; \
+       *) echo "unsupported arch for Go toolchain: $ARCH" >&2; exit 1 ;; \
+     esac \
+  && curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${ARCH}.tar.gz" \
+  && echo "${GO_SHA256}  /tmp/go.tar.gz" | sha256sum -c - \
+  && tar -C /usr/local -xzf /tmp/go.tar.gz \
+  && rm -f /tmp/go.tar.gz \
+  && ln -s /usr/local/go/bin/go /usr/local/bin/go \
+  && ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+
+# Install ws for contributor-relay — version pinned to prevent supply-chain drift.
+# ws 8.18.0 is the stable LTS release of the WebSocket client library.
+# Bump deliberately after reviewing release notes.
+RUN mkdir -p /opt/hive/node_modules && cd /opt/hive && npm install ws@8.18.0
+
+# Create non-root user
+RUN useradd -m -s /bin/bash -u 1000 dev
+RUN mkdir -p /var/run/hive-metrics /home/dev/.config/goose /home/dev/.config/gh /home/dev/.local/share /home/dev/.local/state \
+  && chown -R dev:dev /var/run/hive-metrics /home/dev/.config /home/dev/.local
+
+# Copy agent scripts
+COPY bin/contributor-agent.sh /usr/local/bin/
+COPY bin/contributor-relay.js /usr/local/bin/
+COPY bin/contributor-relay.sh /usr/local/bin/
+COPY bin/lib/ /usr/local/bin/lib/
+COPY bin/pi-backend.js /usr/local/bin/
+COPY bin/mlx-backend.js /usr/local/bin/
+COPY bin/mlx-pi-extension.js /usr/local/bin/
+# #7925: the relay runs this against the task checkout's .hive/tools before
+# typing the prompt; it must sit beside contributor-relay.js.
+COPY bin/repo-toolchain.sh /usr/local/bin/
+COPY bin/agent-launch.sh /usr/local/bin/
+COPY bin/gh-wrapper.sh /usr/local/bin/gh
+COPY bin/hive-config.sh /usr/local/bin/
+# hivecommons/hive#10299: the contributor's own quota reading publisher. The
+# entrypoint starts it alongside the relay so an unattended contributor gets
+# proactive quota protection with no custom reader and no local hive server.
+COPY --from=quota-publisher-builder /hive-quota-publisher /usr/local/bin/hive-quota-publisher
+COPY --from=quota-publisher-builder /crux /usr/local/bin/crux
+# hivecommons/hive#24445: Bob PreToolUse hook that enforces command deny rules.
+COPY --from=quota-publisher-builder /hive-bob-guard /usr/local/bin/hive-bob-guard
+# Cline installs from the committed lockfile (src/deploy/cline), not from a
+# fresh `npm install cline@X` resolution: #24912 — a publish of a cline
+# dependency (ai@7.1.12/7.1.13 on 2026-12-17) can be advertised by npm before
+# every registry replica serves its tarball, an ETARGET/404 that outlasted the
+# #16667 retry window twice. `npm ci` resolves nothing, so new publishes can
+# neither change nor break the build; the drift check fails the build if the
+# lockfile's cline pin and CLINE_VERSION are bumped apart. The retry loop
+# stays for transient tarball-fetch failures. Keep in sync with src/Dockerfile.
+COPY src/deploy/cline/package.json src/deploy/cline/package-lock.json /opt/hive/cline/
+RUN node -e 'const lock=require("/opt/hive/cline/package-lock.json"); const pinned=lock.packages["node_modules/cline"].version; if(pinned!==process.env.CLINE_VERSION){console.error("src/deploy/cline lockfile pins cline@"+pinned+" but CLINE_VERSION="+process.env.CLINE_VERSION+" - bump them together"); process.exit(1)}'
+RUN attempt=1; \
+    until npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/cline; do \
+      status=$?; \
+      if [ "$attempt" -ge 4 ]; then exit "$status"; fi; \
+      echo "Cline install failed (attempt $attempt/4); retrying in 60s" >&2; \
+      sleep 60; \
+      attempt=$((attempt + 1)); \
+    done \
+    && ln -sf /opt/hive/cline/node_modules/cline/bin/cline /usr/local/bin/cline \
+    && cline --version
+COPY config/backends.conf /usr/local/etc/hive/
+COPY config/restrictions/contributor-default.json /etc/hive/restrictions/
+
+RUN chmod +x /usr/local/bin/contributor-agent.sh /usr/local/bin/contributor-relay.sh \
+    /usr/local/bin/agent-launch.sh /usr/local/bin/gh /usr/local/bin/repo-toolchain.sh
+
+# Contributor mode is a root-owned marker file, not a caller-controlled env var.
+RUN mkdir -p /etc/hive && touch /etc/hive/contributor-mode
+
+ENV NODE_PATH=/opt/hive/node_modules
+USER dev
+WORKDIR /home/dev
+
+ENTRYPOINT ["/usr/local/bin/contributor-agent.sh"]

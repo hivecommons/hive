@@ -1,0 +1,67 @@
+# Extra grants for the claim workspace transport with network: none (#19971),
+# kept apart from sandbox-job-rbac.yaml so the copy transport's broader Role
+# is never needed for claim mode. It IS in kustomization.yaml, with its
+# RoleBinding, and the hub provisioner emits and binds the same Role on every
+# hub-provisioned spoke, so an upgraded spoke has it with no manual step. It
+# covers claim kicks with network: none and workspace_transport: claim (the
+# default), and `crux serve` contained runs with backend: job and job_network
+# none or unset (their default), which take the same path.
+#
+# A spoke still on an older manifest without it keeps working: before such a
+# kick hive asks the API server whether it may patch Jobs, and when it may not
+# it creates the deny-all policy unowned, before the Job, and deletes it by
+# name at the end, as earlier releases did (that path needs delete on
+# networkpolicies). Hive logs one WARN naming this file.
+#
+# Only the verbs claim plus network: none uses, and nothing to read or remove:
+#  - networkpolicies create: the per-Job deny-all NetworkPolicy.
+#  - jobs patch: the Job is created suspended so the policy can name it as its
+#    owner and exist before any pod, then resumed with a patch.
+# There is no Secret grant (the claim transport creates no Secret), and no
+# delete, get, list, watch or update on NetworkPolicies: the policy carries an
+# ownerReference to its Job and the garbage collector removes it with the Job.
+#
+# This is narrower than the copy Role (sandbox-job-copy-rbac.yaml), which also
+# creates Secrets and is meant to be bound only with its admission policy in
+# place. Do not bind the copy Role for claim mode.
+#
+# What remains, so you can weigh it: RBAC cannot scope `create` by name, and
+# the Job names are generated per run, so `create` on networkpolicies and
+# `patch` on jobs are namespace-wide. A holder could create a NetworkPolicy of
+# its choosing (an allow-all policy overrides default-deny) and patch any Job
+# in the namespace. Before #19971 this mode needed create and delete on
+# networkpolicies; it now needs no delete. Applying
+# sandbox-job-copy-admission.yaml and labelling the namespace narrows these
+# grants for this mode too: that policy limits Job updates and NetworkPolicy
+# creates by hive's service account to its own hive-kick-* objects, and it
+# admits the claim transport's deny-all policy and resume.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hive-sandbox-jobs-claim-netnone
+  namespace: hive
+  labels:
+    app.kubernetes.io/name: hive
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["patch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hive-sandbox-jobs-claim-netnone
+  namespace: hive
+  labels:
+    app.kubernetes.io/name: hive
+subjects:
+  - kind: ServiceAccount
+    name: hive
+    namespace: hive
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: hive-sandbox-jobs-claim-netnone

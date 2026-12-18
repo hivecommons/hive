@@ -1,0 +1,18 @@
+{
+  "name": "research follow-up found no answer (true knowledge gap)",
+  "meeting_id": "mtg-bb5063c66020",
+  "platform": "discord",
+  "question": "What is the next big feature we should be working on?",
+  "answer": "I wasn't able to find a real answer here - the research summary doesn't actually address which feature to prioritize next.",
+  "kind": "chat",
+  "answered": false,
+  "has_context": false,
+  "outcomes": [
+    {"source": "knowledge", "hits": 0, "outcome": "miss"},
+    {"source": "docs", "hits": 0, "outcome": "miss"}
+  ],
+  "research_summary": "the research summary doesn't actually address which feature to prioritize next",
+  "expected_reason": "no_source",
+  "expected_record": true,
+  "expected_file": true
+}

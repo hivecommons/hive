@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<!-- GA4 --><script async src="https://www.googletagmanager.com/gtag/js?id=G-4707R797K3"></script><script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag("js",new Date());gtag("config","G-4707R797K3");</script>
+  <meta charset="UTF-8">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍯</text></svg>">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta property="og:title" content="Reading List — Hive Commons on Substack">
+  <meta property="og:description" content="A dynamic reading list of Hive Commons articles on Substack.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://hive.hivecommons.dev/reading">
+  <link rel="canonical" href="https://hive.hivecommons.dev/reading">
+  <meta name="description" content="A dynamic reading list of Hive Commons articles on Substack.">
+  <title>Reading List — Hive Commons on Substack</title>
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/components.css">
+  <style>
+    :root {
+      --hub-marketing-shadow: 0 24px 80px #0006;
+      font-family: var(--font-ui);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { font-family: var(--font-ui);
+      background:
+        radial-gradient(circle at 18% 8%, #80bfff2e, transparent 24rem),
+        radial-gradient(circle at 86% 4%, #f4c75f29, transparent 20rem),
+        linear-gradient(180deg, #090d12 0%, var(--bg) 48%, #0a0e13 100%);
+      min-width: 320px;
+      color: var(--text);
+      margin: var(--sp-0);
+    }
+    a { color: inherit; text-decoration: none; }
+
+    /* ── Header ── */
+    .site-header {
+      z-index: 10;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      background: #080b0fc7;
+      border-bottom: 1px solid #ffffff14;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: var(--sp-8);
+      padding: var(--sp-6) clamp(1rem, 4vw, 4.5rem);
+      position: sticky;
+      top: 0;
+    }
+    .brand, .header-link, nav { align-items: center; display: flex; }
+    .brand { letter-spacing: 0; gap: var(--sp-5); font-weight: 800; }
+    .brand-mark {
+      width: 2.5rem; height: 2.5rem;
+      color: var(--amber);
+      background: linear-gradient(145deg, #f4c75f2e, #80bfff1a);
+      border: 1px solid #f4c75f6b;
+      border-radius: var(--r-lg);
+      place-items: center;
+      font-size: 1.2rem;
+      display: grid;
+    }
+    nav { color: var(--muted); gap: 1.35rem; font-size: var(--fs-md); }
+    nav a:hover, .header-link:hover { color: var(--text); }
+    .header-link {
+      border: 1px solid var(--line);
+      width: fit-content;
+      color: var(--text);
+      border-radius: var(--r);
+      justify-self: end;
+      padding: .72rem 1rem;
+      font-weight: 700;
+    }
+
+    /* ── Intro ── */
+    .section-pad { padding: clamp(3rem, 6vw, 5.5rem) clamp(1rem, 4vw, 4.5rem) 1.5rem; max-width: 1200px; margin: 0 auto; }
+    .section-label {
+      color: var(--amber);
+      letter-spacing: .12em;
+      text-transform: uppercase;
+      margin: var(--sp-0) var(--sp-0) var(--sp-6);
+      font-size: var(--fs-base);
+      font-weight: 900;
+    }
+    h1, h2, p { margin-top: var(--sp-0); }
+    h1 {
+      letter-spacing: 0;
+      max-width: 20ch;
+      margin-bottom: 1.3rem;
+      font-size: clamp(2.4rem, 5vw, 4rem);
+      line-height: .98;
+    }
+    p { color: var(--muted); font-size: 1.02rem; line-height: 1.7; }
+    .lede { color: #d7deea; max-width: 44rem; font-size: clamp(1.05rem, 1.3vw, 1.22rem); }
+
+    /* ── Reading list ── */
+    .reading-list { padding: 1.5rem clamp(1rem, 4vw, 4.5rem) 4rem; max-width: 1200px; margin: 0 auto; }
+    .reading-list .rl-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .6rem; margin-bottom: 1.6rem; }
+    .reading-list h2 { font-size: clamp(1.4rem, 2.5vw, 1.9rem); margin: var(--sp-0); }
+    .reading-list .rl-sub { color: var(--muted); font-size: .96rem; margin: .35rem 0 0; }
+    .reading-list .rl-meta { color: var(--muted); font-size: var(--fs-base); }
+    .reading-list .rl-meta a { color: var(--blue); }
+    .reading-list .rl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--sp-6); }
+    .reading-list .rl-card { background: var(--bg-soft); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 1.15rem 1.25rem; display: flex; flex-direction: column; gap: var(--sp-4); transition: border-color .15s ease; overflow: hidden; }
+    .reading-list .rl-card:hover { border-color: #80bfff4d; }
+    .reading-list .rl-card a.rl-title { color: var(--blue); font-weight: 600; font-size: 1.02rem; line-height: 1.4; text-decoration: none; }
+    .reading-list .rl-card a.rl-title:hover { text-decoration: underline; }
+    .reading-list .rl-card .rl-by { color: var(--muted); font-size: var(--fs-base); margin-top: auto; }
+    .reading-list .rl-card .rl-date { color: #6b7688; font-size: var(--fs-sm); }
+
+    /* ── Footer ── */
+    .footer { border-top: 1px solid var(--line); padding: 2rem clamp(1rem, 4vw, 4.5rem); text-align: center; font-size: var(--fs-base); color: var(--muted); }
+    .footer-links { display: flex; justify-content: center; gap: var(--sp-8); margin-bottom: .8rem; }
+    .footer-links a { color: var(--muted); }
+    .footer-links a:hover { color: var(--text); }
+
+    /* ── Responsive ── */
+    @media (max-width: 720px) {
+      .site-header { grid-template-columns: 1fr; position: static; }
+      nav { flex-wrap: wrap; gap: .85rem; }
+      .header-link { justify-self: start; }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <a href="/" class="brand">
+      <span class="brand-mark">🐝</span>
+      <span>Hive</span>
+    </a>
+    <nav>
+      <a href="/">Hives</a>
+      <a href="/#how-it-works">How it works</a>
+      <a href="/learn">Learn</a>
+      <a href="/reading">Reading</a>
+      <a href="/get-started">Get Started</a>
+      <a href="https://hivecommons.dev/discord" target="_blank" rel="noopener">Join our Discord</a>
+      <a href="/dashboard" id="nav-dashboard" style="display:none">My Hives</a>
+      <span id="nav-user" style="display:none"></span>
+    </nav>
+    <a href="/login" class="header-link" id="nav-login">Sign in</a>
+    <a href="#" class="header-link" id="nav-logout" style="display:none" onclick="fetch('/api/auth/logout',{method:'POST'}).then(function(){location.href='/'});return false;">Logout</a>
+  </header>
+
+  <main>
+
+    <!-- ── Intro ── -->
+    <section class="section-pad">
+      <p class="section-label">Reading</p>
+      <h1>Reading List</h1>
+      <p class="lede">Field notes on autonomous software maintenance from the Hive Commons team &mdash; the ideas, experiments, and hard-won lessons behind Hive. This list updates automatically as new articles are published.</p>
+    </section>
+
+    <!-- ── Reading List (dynamic: Hive Commons Substack) ── -->
+    <section class="reading-list" id="reading-list">
+      <div class="rl-head">
+        <div>
+          <h2>From the Hive Commons Substack</h2>
+          <p class="rl-sub">Updated automatically as new articles are published.</p>
+        </div>
+        <div class="rl-meta">
+          <span id="rl-updated"></span>
+          <a href="https://substack.com/@hivecommons" target="_blank" rel="noopener">View all on Substack &rarr;</a>
+        </div>
+      </div>
+      <div class="rl-grid" id="rl-grid"></div>
+    </section>
+
+  </main>
+
+  <footer class="footer">
+    <div class="footer-links">
+      <a href="https://hivecommons.dev/discord" target="_blank" rel="noopener">Join our Discord</a>
+      <a href="https://www.twitch.tv/hivecommons" target="_blank" rel="noopener">Live stream (Twitch)</a>
+      <a href="https://github.com/hivecommons/hive">Source Code</a>
+      <a href="https://arxiv.org/abs/2604.09388">ACMM Paper</a>
+      <a href="https://hivecommons.dev">Hive Commons</a>
+    </div>
+    <p style="color:#3a4555">Hive is an open source project by Hive Commons</p>
+    <p class="lf-legal">&copy; Copyright Hive Commons Series of LF Projects, LLC<br>
+    For website terms of use, trademark policy and other project policies please see <a href="https://lfprojects.org/policies/">lfprojects.org/policies/</a>.</p>
+  </footer>
+
+  <script>
+    function esc(s){var d=document.createElement('div');d.textContent=s;return d.innerHTML;}
+    fetch('/api/auth/user').then(function(r){return r.json()}).then(function(d){
+      if(d.authenticated){
+        document.getElementById('nav-login').style.display='none';
+        document.getElementById('nav-logout').style.display='';
+        document.getElementById('nav-dashboard').style.display='';
+        var u=document.getElementById('nav-user');u.style.display='';
+        u.innerHTML='<img src="'+esc(d.avatar_url)+'" style="width:24px;height:24px;border-radius:50%;vertical-align:middle"> <span style="font-size:0.85rem">'+esc(d.login)+'</span>';
+      }
+    }).catch(function(){});
+
+    // ── Reading List: fetch /api/reading-list, render cards; fall back to an
+    // inline seed copy so the section is never empty on fetch failure. ──
+    (function () {
+      var RL_SEED = [
+        { title: "Hive at v5: The Swarm Grew Up, and It Is Learning to Leave the Dashboard", author: "Hive Commons", url: "https://hivecommons.substack.com/p/hive-at-v5-the-swarm-grew-up-and", dateLabel: "Sep 22, 2026" },
+        { title: "Sage Collar: The Idea Economy Needs a Name for the People Building It", author: "Hive Commons", url: "https://hivecommons.substack.com/p/sage-collar-the-idea-economy-needs", dateLabel: "Sep 22, 2026" },
+        { title: "Hive Hub and Spoke: A Swarm Intelligence Platform for Open Source", author: "Hive Commons", url: "https://hivecommons.substack.com/p/hive-hub-and-spoke-a-swarm-intelligence", dateLabel: "Sep 22, 2026" }
+      ];
+      var RL_MS_PER_MIN = 60000, RL_MS_PER_HOUR = 3600000, RL_MS_PER_DAY = 86400000;
+      function rlRelative(iso) {
+        if (!iso) return '';
+        var then = new Date(iso).getTime();
+        if (isNaN(then)) return '';
+        var d = Date.now() - then;
+        if (d < RL_MS_PER_HOUR) return 'Updated ' + Math.max(1, Math.round(d / RL_MS_PER_MIN)) + 'm ago';
+        if (d < RL_MS_PER_DAY) return 'Updated ' + Math.round(d / RL_MS_PER_HOUR) + 'h ago';
+        return 'Updated ' + Math.round(d / RL_MS_PER_DAY) + 'd ago';
+      }
+      function rlRender(articles, updatedAt) {
+        var grid = document.getElementById('rl-grid');
+        if (!grid) return;
+        grid.innerHTML = (articles || []).map(function (a) {
+          return '<div class="rl-card">' +
+            '<a class="rl-title" href="' + esc(a.url) + '" target="_blank" rel="noopener">' + esc(a.title) + '</a>' +
+            '<span class="rl-date">' + esc(a.dateLabel || '') + '</span>' +
+            '<span class="rl-by">\ud83d\udc1d ' + esc(a.author || '') + '</span>' +
+            '</div>';
+        }).join('');
+        var upd = document.getElementById('rl-updated');
+        if (upd) { var rel = rlRelative(updatedAt); upd.textContent = rel ? rel + ' · ' : ''; }
+      }
+      fetch('/api/reading-list').then(function (r) { return r.json(); }).then(function (d) {
+        var arts = (d && d.articles && d.articles.length) ? d.articles : RL_SEED;
+        rlRender(arts, d && d.updatedAt);
+      }).catch(function () { rlRender(RL_SEED, null); });
+    })();
+  </script>
+</body>
+</html>

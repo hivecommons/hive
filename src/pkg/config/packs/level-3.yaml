@@ -1,0 +1,245 @@
+level: 3
+requires:
+  - github-app-permissions
+name: Quality-Gated
+description: 'Quality-gated feedback. Quality is the only write-enabled lane: it opens GitHub issues and hold-gated PRs about testing, coverage, and CI infrastructure. Supervisor, scanner, ci-maintainer, guide, and brainstorm remain advisory, and no agent merges.
+
+  '
+governor:
+  modes: SURGE, BUSY, QUIET, IDLE
+  merge_policy: hold-gated (quality PRs only)
+  eval_interval_s: 300
+  thresholds:
+    surge: 15
+    busy: 10
+    quiet: 3
+    idle: 0
+  cadences:
+    # SURGE = queue overloaded, so the workers must keep RUNNING to drain it.
+    # Pausing them was a self-tightening trap (queue never drains → stuck in
+    # SURGE forever → nothing created). Keep workers on their busy cadences.
+    surge:
+      supervisor: 5m
+      scanner: 4h
+      ci-maintainer: 4h
+      quality: 2h
+      guide: 4h
+      reviewer: 30m
+    busy:
+      supervisor: 5m
+      scanner: 4h
+      ci-maintainer: 4h
+      quality: 2h
+      guide: 4h
+      reviewer: 30m
+    quiet:
+      supervisor: 5m
+      scanner: 4h
+      ci-maintainer: 4h
+      quality: 2h
+      guide: 4h
+      reviewer: 30m
+    idle:
+      supervisor: 5m
+      scanner: 4h
+      ci-maintainer: 4h
+      quality: 2h
+      guide: 4h
+      reviewer: 30m
+agents:
+- name: supervisor
+  display_name: Supervisor
+  role: supervisor
+  description: 'Agent health monitoring, sweep analysis, and escalation. Watches all
+    other agents for stalls, rate limits, and anomalies.
+
+    '
+  emoji: 👑
+  color: '#e74c3c'
+  sort_order: 1
+  backend: copilot
+  model: claude-sonnet-4-6
+  bead_role: supervisor
+  mode: ADVISORY
+  kick_template: supervisor-nogithub.md
+  include_repos: false
+  clear_on_kick: false
+  stale_timeout: 1800
+  interactions: 'Monitors all agents. Escalates issues to human operators. Reports
+    stalled agents in advisory beads.
+
+    '
+  knowledge_use: 'Reads agent health history and operational patterns. Produces sweep
+    reports and health assessments.
+
+    '
+- name: scanner
+  display_name: scanner
+  role: scanner
+  description: 'Scans code for issues and suggests fixes, but does NOT create PRs
+    or issues. Reports findings as beads for the advisory digest.
+
+    '
+  emoji: 🔍
+  color: '#3498db'
+  sort_order: 20
+  backend: copilot
+  model: claude-sonnet-4-6
+  bead_role: worker
+  mode: ADVISORY
+  kick_template: scanner-advisory.md
+  include_repos: true
+  stale_timeout: 28800  # 8h — must exceed longest cadence (4h)
+  lane_keywords:
+  - bug
+  - triage
+  - fix
+  interactions: Produces advisory findings. No autonomous actions.
+  knowledge_use: 'Reads project patterns and known issues. Produces findings as advisory
+    beads for the team to review.
+
+    '
+- name: ci-maintainer
+  display_name: ci-maintainer
+  role: ci-maintainer
+  description: 'Monitors CI health, workflow status, and build trends. Reports findings
+    as beads for the advisory digest. Does NOT create PRs or issues.
+
+    '
+  emoji: 🔧
+  color: '#2ecc71'
+  sort_order: 30
+  backend: copilot
+  model: claude-sonnet-4-6
+  bead_role: worker
+  mode: ADVISORY
+  kick_template: ci-maintainer-advisory.md
+  include_repos: true
+  stale_timeout: 28800  # 8h — must exceed longest cadence (4h)
+  lane_keywords:
+  - ci
+  - build
+  - pipeline
+  - workflow
+  interactions: 'Monitors CI alongside quality. Reports CI health as advisory beads.
+
+    '
+  knowledge_use: 'Reads CI patterns and past failures. Produces CI health advisory
+    beads.
+
+    '
+- name: quality
+  display_name: quality
+  role: quality
+  description: 'Opens GitHub issues AND hold-gated PRs about testing — coverage gaps,
+    missing CI workflows, test infrastructure. The ONE agent at L3 with GitHub write
+    access. PRs get ''hold'' label; never merges. Also produces advisory beads.
+
+    '
+  emoji: 🧪
+  color: '#e67e22'
+  sort_order: 25
+  backend: copilot
+  model: claude-opus-4-6
+  bead_role: worker
+  mode: ISSUES_AND_PRS
+  kick_template: quality-holdgated.md
+  include_repos: true
+  stale_timeout: 14400  # 4h — must exceed longest cadence (2h)
+  interactions: 'Opens issues and hold-gated PRs about testing. Complements scanner
+    and ci-maintainer advisory findings with actionable test improvements.
+
+    '
+  knowledge_use: 'Reads test patterns, coverage rules, and known regressions from
+    the knowledge base to prioritize which code needs tests most.
+
+    '
+- name: guide
+  display_name: guide
+  role: guide
+  description: 'Audits project documentation and onboarding experience. Reports findings
+    as beads for the advisory digest. Does NOT create PRs or issues.
+
+    '
+  emoji: 🧭
+  color: '#8e44ad'
+  sort_order: 10
+  backend: copilot
+  model: claude-sonnet-4-6
+  bead_role: worker
+  mode: ADVISORY
+  kick_template: guide-advisory.md
+  include_repos: true
+  stale_timeout: 28800  # 8h — must exceed longest cadence (4h)
+  interactions: Works alongside scanner. Reviews scanner's suggestions when asked.
+  knowledge_use: 'Reads community wiki and project patterns. Starts contributing review
+    insights as knowledge entries.
+
+    '
+- name: brainstorm
+  display_name: brainstorm
+  role: brainstorm
+  description: 'Ongoing ideation agent. Proposes features, architecture improvements,
+    and strategic directions based on project patterns and community KB. Produces
+    KB facts and advisory beads.
+
+    '
+  emoji: 💡
+  color: '#f39c12'
+  sort_order: 30
+  backend: copilot
+  model: claude-sonnet-4-6
+  bead_role: worker
+  mode: ADVISORY
+  kick_template: brainstorm-advisory.md
+  on_demand: true
+  include_repos: false
+  stale_timeout: 7200
+  interactions: Standalone. Produces ideation beads for human review.
+  knowledge_use: 'Heavy consumer of community wiki patterns. Produces ideation facts
+    (feature proposals, architecture decisions, strategic direction) into the project
+    KB layer.
+
+    '
+  clear_on_kick: true
+- name: reviewer
+  display_name: reviewer
+  role: reviewer
+  description: 'Repo-grounded PR reviewer. Wakes on a cadence, works the open PR queue,
+    and posts review comments that help a human decide. Reads the repository at the
+    PR head and must cite file:line evidence for every finding. Flags duplicate PRs,
+    changes that should not land, and work the author was not equipped for, then
+    routes to a human. Never merges, approves, or closes.
+
+    '
+  emoji: 🔬
+  color: '#34495e'
+  sort_order: 26
+  backend: copilot
+  model: claude-fable-5
+  review_models:
+    pool:
+    - backend: copilot
+      model: gpt-5.6-terra
+    - backend: copilot
+      model: gemini-3.7-flash
+    - backend: copilot
+      model: claude-opus-4-6
+    exclude_author_model: true
+    exclude_author_family: true
+    fallback: pinned
+  bead_role: worker
+  mode: ADVISORY
+  converse: true
+  kick_template: reviewer-queue.md
+  include_repos: true
+  clear_on_kick: true
+  on_demand: false
+  stale_timeout: 3600  # 1h — must exceed the 30m cadence
+  interactions: 'Reviews open PRs and routes requires_human / reject verdicts to a
+    maintainer via the triage label. Never merges.
+
+    '
+  knowledge_use: 'Reads the repository at the PR head; cites file:line evidence.
+
+    '

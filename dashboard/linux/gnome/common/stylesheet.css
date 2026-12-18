@@ -1,0 +1,6 @@
+/* Hive desktop widget for GNOME Shell: base classes only. The colours, radius
+   and font come from the hive's skin through the shared core and are applied
+   inline, so a skin change needs no stylesheet edit. */
+.hive-widget-card {
+  min-width: 220px;
+}

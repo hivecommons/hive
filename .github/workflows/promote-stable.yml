@@ -1,0 +1,183 @@
+name: Promote Stable Channel
+
+on:
+  # Non-schedule backstop (#10877): repository-wide schedule: delivery is
+  # starved, so also evaluate promotion after each Tagged Release run (the
+  # workflow that publishes new candidate versions); see tagged-release.yml's
+  # own workflow_run trigger (#5318). The `gate` job de-duplicates.
+  workflow_run:
+    workflows: ["Tagged Release"]
+    types: [completed]
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: 'Evaluate only; do not move stable tags'
+        type: boolean
+        default: true
+      soak-hours:
+        description: 'Minimum candidate soak window in hours'
+        type: string
+        default: '24'
+      smoke-evidence:
+        description: 'Maintained-hive heartbeat/dashboard evidence, or why smoke is not applicable'
+        type: string
+        required: false
+        default: ''
+      emergency-exception-reason:
+        description: 'Emergency promotion note; must name risk of waiting, checks that passed, and rollback digest'
+        type: string
+        required: false
+        default: ''
+      emergency-followup-issue:
+        description: 'Follow-up issue for skipped soak/smoke evidence when using an emergency exception'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+# RELEASE LINE (#9154): `stable` is promoted from the candidate published by
+# the branch this run was started from — the default branch for `schedule`,
+# the chosen ref for `workflow_dispatch` — never a literal. The first step
+# refuses unless that branch is under `release_lines` in
+# .github/release-lines.yml, so a dispatch from a development line can no
+# longer promote another line's candidate, and cutting a new line needs no
+# edit here. Checklist: src/docs/release-line-guard.md.
+concurrency:
+  group: stable-promotion-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_BRANCH: ${{ github.ref_name }}
+  SOAK_HOURS: ${{ inputs.soak-hours || '24' }}
+  DRY_RUN: ${{ inputs.dry-run || 'false' }}
+  IMAGE_NAMES: hive hive-contributor hive-hub
+  BLOCKER_LABEL: release-blocker
+  SMOKE_EVIDENCE: ${{ inputs.smoke-evidence || vars.STABLE_SMOKE_EVIDENCE || '' }}
+  STABLE_PROMOTION_URL: ${{ vars.STABLE_PROMOTION_URL || 'https://hive.hivecommons.dev/api/hub/release/stable-promotion' }}
+  EMERGENCY_EXCEPTION_REASON: ${{ inputs.emergency-exception-reason || '' }}
+  EMERGENCY_FOLLOWUP_ISSUE: ${{ inputs.emergency-followup-issue || '' }}
+
+jobs:
+  gate:
+    permissions:
+      actions: read
+      contents: read
+    # Non-schedule backstop (#10877): repository-wide schedule: delivery is
+    # starved (~one tick per 6-7h), so this workflow also runs when its
+    # upstream workflow completes. Bounded de-dup: skip when another run of
+    # this workflow for the same commit started within the last 30
+    # minutes (cron + event must not double-run).
+    if: >-
+      github.event_name != 'workflow_run' || (
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'v6' )
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.dedup.outputs.run }}
+    steps:
+      - name: Skip when a recent run already covers this commit
+        id: dedup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          SELF_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          since=$(date -u -d '30 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+          ids=$(gh api "repos/${REPO}/actions/workflows/promote-stable.yml/runs?per_page=100&created=>=${since}" \
+            --jq ".workflow_runs[] | select(.id != (env.SELF_RUN_ID | tonumber)) | select(.status != \"completed\" or .conclusion == \"success\") | select(.event == \"workflow_dispatch\" | not) | .id" || true)
+          # Only a run whose `promote` job actually ran (or is running) covers
+          # this one. A run whose own gate skipped promote still concludes
+          # "success", and a sibling whose jobs are about to be skipped is
+          # briefly "in_progress"; counting those let skip-only runs chain
+          # every <30 min on a busy v6 and starved promotion for ~10h (#11196).
+          recent=0
+          for id in $ids; do
+            ran=$(gh api "repos/${REPO}/actions/runs/${id}/jobs" \
+              --jq '[.jobs[] | select(.name == "promote") | select(.status != "completed" or .conclusion == "success")] | length' || echo 0)
+            if [ "${ran:-0}" != "0" ]; then
+              recent=$((recent + 1))
+            fi
+          done
+          if [ "$EVENT" = "workflow_dispatch" ] || [ "${recent:-0}" = "0" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::${recent} recent promote-stable.yml run(s) already cover ${SHA}; skipping"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  promote:
+    needs: gate
+    # Job-level so the write scopes are not granted workflow-wide (zizmor).
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: write
+      packages: write
+    if: needs.gate.outputs.run == 'true'
+    # Stays hosted: src/scripts/promote-stable.sh drives `gh` (release lookups,
+    # blocker-label checks, emergency follow-up comments) and the self-hosted
+    # image does not ship `gh` yet (#10042). See src/docs/ci-runner-labels.md.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout promotion scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Require the triggering branch to be a declared release line
+        run: |
+          set -euo pipefail
+          if ! src/scripts/check-release-lines.sh --is-release-line "$RELEASE_BRANCH"; then
+            echo "::error::Promote Stable was started from '${RELEASE_BRANCH}', which is not under release_lines in .github/release-lines.yml, so it has no candidate to promote. Dispatch it from a release line, or cut this branch as one first (src/docs/release-line-guard.md)." >&2
+            exit 1
+          fi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to native GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Evaluate and promote native stable tags
+        id: native
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}
+        run: src/scripts/promote-stable.sh promote
+
+      - name: Record emergency exception on follow-up issue
+        if: steps.native.outputs.promoted == 'true' && env.EMERGENCY_EXCEPTION_REASON != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FOLLOWUP: ${{ env.EMERGENCY_FOLLOWUP_ISSUE }}
+          REASON: ${{ env.EMERGENCY_EXCEPTION_REASON }}
+          DIGEST: ${{ steps.native.outputs.candidate_digest }}
+          SHA: ${{ steps.native.outputs.candidate_sha }}
+          SOAK_HOURS: ${{ env.SOAK_HOURS }}
+        run: |
+          set -euo pipefail
+          unset GITHUB_TOKEN
+          gh issue comment "$FOLLOWUP" --body "Emergency stable promotion exception used for ${SHA} (${DIGEST}): ${REASON}"
+          # Stamp the follow-up as an ops-tracking issue with the soak
+          # deadline so the hive's good-first-issue picker and contributor
+          # lane leave it to the maintainer and the hive knows when the
+          # checklist becomes checkable (hivecommons/hive#13267).
+          recheck_at=$(date -u -d "+${SOAK_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)
+          body=$(gh issue view "$FOLLOWUP" --json body --jq .body)
+          if ! grep -q 'hive:ops-tracking' <<<"$body"; then
+            printf '%s\n\n<!-- hive:ops-tracking -->\n<!-- hive:recheck-after %s -->\n' "$body" "$recheck_at" | gh issue edit "$FOLLOWUP" --body-file -
+          fi

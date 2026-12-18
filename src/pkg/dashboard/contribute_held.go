@@ -1,0 +1,184 @@
+package dashboard
+
+import (
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/claims"
+	"github.com/hivecommons/hive/pkg/worksource"
+)
+
+// One definition of "held" for the Ready-work queue and the assigner
+// (hivecommons/hive#23609). The queue used to treat only the live relay tasks
+// as in flight while selectTask also honoured leases, ledger claims and bundle
+// holds, and neither read a person's claim before the commit-time admission
+// check refused it. The queue listed issues nobody would be handed, and a
+// relay whose top candidate a person held got no_matching_work although other
+// ready work existed.
+
+// Hold names, the first part of the reason issueHolds gives for a key. They
+// appear in the queue's withheld detail and in the in-flight skip log.
+const (
+	issueHoldRelayTask       = "relay task held by "
+	issueHoldLease           = "unexpired lease"
+	issueHoldClaim           = "claim"
+	issueHoldBundle          = "bundle: "
+	issueHoldRefusedAtCommit = "claim refused at commit: "
+)
+
+// issueHoldHumanLabel is the reason for an issue that wears the
+// hive/claimed-by-human label with no ledger claim of the requester behind it.
+var issueHoldHumanLabel = claims.ReasonHumanClaim + ": " + claims.ClaimedByHumanLabel + " label"
+
+// issueHolds returns every issue key held against exceptIdentity ("" for the
+// contributor-neutral queue), mapped to the name of the hold:
+//   - a live relay task on any connection, bundled children included;
+//   - an unexpired lease of another identity (#7773);
+//   - a live claims-ledger claim of another holder (#8380), a person's
+//     claim among them, or a live kick listing;
+//   - a person's claim on the forge the enumerator carries: the
+//     hive/claimed-by-human label;
+//   - the correlated children of any root held above (#22416).
+//
+// The first hold found for a key names it. Both admissionQueueSnapshot and
+// selectTaskPass read this, so the queue never offers what the assigner skips.
+func (h *ContributeWSHub) issueHolds(exceptIdentity string, repos []FrontendRepo, now time.Time) map[string]string {
+	holds := map[string]string{}
+	if h == nil {
+		return holds
+	}
+	add := func(key, name string) {
+		if key == "" {
+			return
+		}
+		if _, ok := holds[key]; !ok {
+			holds[key] = name
+		}
+	}
+
+	h.mu.RLock()
+	for _, conn := range h.connections {
+		conn.mu.Lock()
+		if conn.currentTask != nil {
+			for _, key := range conn.currentTask.heldKeys() {
+				add(key, issueHoldRelayTask+accountOf(conn))
+			}
+		}
+		conn.mu.Unlock()
+	}
+	h.mu.RUnlock()
+
+	for key := range h.leasedIssueKeys(exceptIdentity, now) {
+		add(key, issueHoldLease)
+	}
+
+	ledger := h.claimsLedger()
+	for key, hold := range ledger.Holds(exceptIdentity) {
+		add(key, ledgerHoldName(hold))
+	}
+
+	for _, repo := range repos {
+		if len(repo.ActionableIssues) == 0 {
+			continue
+		}
+		forEachActionableIssue(h.logger, "[contribute-ws]", repo.Full, repo.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
+			key := ref.Key()
+			if _, held := holds[key]; held || !hasClaimedByHumanLabel(issue) {
+				return
+			}
+			// The hive labels a contributor's own claim the same way; the
+			// requester is never held off by its own claim.
+			if c, ok := ledger.LookupKey(key); ok && exceptIdentity != "" && c.HolderID == exceptIdentity {
+				return
+			}
+			add(key, issueHoldHumanLabel)
+		})
+	}
+
+	if len(holds) > 0 {
+		active := make(map[string]bool, len(holds))
+		for key := range holds {
+			active[key] = true
+		}
+		for key, why := range bundleHeldIssueKeys(h.logger, repos, active) {
+			add(key, issueHoldBundle+why)
+		}
+	}
+	return holds
+}
+
+// ledgerHoldName describes a claim or a delivered kick's temporary hold.
+func ledgerHoldName(hold claims.Hold) string {
+	if !hold.ListingExpiresAt.IsZero() {
+		return "listed in a kick to " + hold.Holder + " until " + hold.ListingExpiresAt.UTC().Format(time.RFC3339)
+	}
+	if strings.TrimSpace(hold.Holder) == "" {
+		return issueHoldClaim
+	}
+	if hold.Kind == claims.KindHuman {
+		return claims.HumanClaimReason("claimed in the ledger", hold.Holder)
+	}
+	return string(hold.Kind) + " " + issueHoldClaim + " by " + hold.Holder
+}
+
+// hasClaimedByHumanLabel reports whether the issue wears hive/claimed-by-human.
+func hasClaimedByHumanLabel(issue map[string]any) bool {
+	for _, label := range stringSliceFromAny(issue["labels"]) {
+		if claims.IsClaimedByHumanLabel(strings.TrimSpace(label)) {
+			return true
+		}
+	}
+	return false
+}
+
+// inFlightSkipChanged reports whether selectTask should log an in-flight skip:
+// the first time an item is skipped for a hold, and again only when the hold
+// changes, the same dedupe the admission skips use (admissionSkipChanged).
+func (h *ContributeWSHub) inFlightSkipChanged(itemKey, hold string) bool {
+	return h.admissionSkipChanged(itemKey, contributorAdmissionDecision{reason: withheldReasonInFlight + "\x00" + hold})
+}
+
+// recordRefusedHumanClaim records in the ledger the person's claim that the
+// claim gate refused a contributor for (hivecommons/hive#23609). The forge
+// can carry a claim the enumerator does not, such as a maintainer's fresh
+// assignment; without a ledger claim the Ready-work queue kept listing the
+// issue as offerable and every later ready offered it again. Once recorded,
+// issueHolds reads it as a ledger hold, so both surfaces skip the issue until
+// the person's claim lapses or is released. An issue that already has a live
+// ledger claim is left as it is.
+func (h *ContributeWSHub) recordRefusedHumanClaim(repoFull string, number int, reason string) {
+	login, ok := claims.ParseHumanClaimReason(reason)
+	l := h.claimsLedger()
+	if !ok || l == nil {
+		return
+	}
+	if _, held := l.Lookup(repoFull, number); held {
+		return
+	}
+	if _, err := l.Claim(claims.Request{Repo: repoFull, Issue: number, Holder: login, Kind: claims.KindHuman}); err != nil {
+		h.logger.Warn("[claims] human claim not recorded after refusing a contributor",
+			"repo", repoFull, "number", number, "by", login, "error", err)
+	}
+}
+
+// ContributorIssueActive reports a connected task or resumable lease, including
+// bundle members. The forge's claim marker can expire before these holds do.
+func (h *ContributeWSHub) ContributorIssueActive(repo string, number int, now time.Time) bool {
+	if h == nil {
+		return false
+	}
+	key := claims.Key(h.canonicalRepoKey(repo), number)
+	h.mu.RLock()
+	for _, conn := range h.connections {
+		conn.mu.Lock()
+		held := slices.Contains(conn.currentTask.heldKeys(), key)
+		conn.mu.Unlock()
+		if held {
+			h.mu.RUnlock()
+			return true
+		}
+	}
+	h.mu.RUnlock()
+	return h.leasedIssueKeys("", now)[key]
+}

@@ -1,0 +1,131 @@
+name: Hive GitHub Actions trigger
+description: "Dispatch a hive command by comment relay or OIDC dispatch to the hive's dashboard. OIDC workflows need permissions id-token: write."
+outputs:
+  receipt:
+    description: JSON stage receipt returned by the hive dashboard for transport=oidc; empty for comment transport.
+    value: ${{ steps.dispatch.outputs.receipt }}
+inputs:
+  command:
+    description: Hive command to relay (for example status or review).
+    required: true
+  issue:
+    description: Issue or pull request number to comment on. Defaults to github.event issue or PR number.
+    required: false
+  prompt:
+    description: Optional free-text prompt appended after the command.
+    required: false
+    default: ''
+  token:
+    description: GitHub token used to create the comment transport.
+    required: false
+    default: ''
+  transport:
+    description: "Dispatch transport: comment or oidc."
+    required: false
+    default: comment
+  hive_url:
+    description: >-
+      Base URL of the target hive's dashboard (the spoke that governs the repository), for example
+      https://<hive-id>.hive.hivecommons.dev for a hosted hive. Not the hub URL: the hub does not serve
+      /api/contribute/actions/dispatch. Required when transport is oidc.
+    required: false
+    default: ''
+  audience:
+    description: OIDC token audience requested from GitHub when transport is oidc.
+    required: false
+    default: hive
+  mention_login:
+    description: >-
+      Login of the hive's GitHub App that the comment-relay transport @-mentions, for example
+      hivecommons-hive (with or without a leading "@" or a "[bot]" suffix). When empty, falls back to
+      app_handle, then the HIVE_APP_HANDLE environment variable (set it from vars.HIVE_APP_HANDLE),
+      then to the default "hivecommons-hive". The hive only picks up the relay comment when this
+      matches its App's bot login.
+    required: false
+    default: ''
+  app_handle:
+    description: Deprecated alias for mention_login, kept for backward compatibility. mention_login wins when both are set.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Dispatch hive command
+      id: dispatch
+      shell: bash
+      env:
+        HIVE_COMMAND: ${{ inputs.command }}
+        HIVE_ISSUE_INPUT: ${{ inputs.issue }}
+        HIVE_PROMPT: ${{ inputs.prompt }}
+        HIVE_TRANSPORT: ${{ inputs.transport }}
+        HIVE_DISPATCH_URL: ${{ inputs.hive_url }}
+        HIVE_AUDIENCE: ${{ inputs.audience }}
+        HIVE_MENTION_LOGIN_INPUT: ${{ inputs.mention_login }}
+        HIVE_APP_HANDLE_INPUT: ${{ inputs.app_handle }}
+        HIVE_ACTION_PATH: ${{ github.action_path }}
+        GH_TOKEN: ${{ inputs.token || github.token }}
+        GITHUB_REPOSITORY_NAME: ${{ github.repository }}
+        GITHUB_EVENT_ISSUE_NUMBER: ${{ github.event.issue.number }}
+        GITHUB_EVENT_PR_NUMBER: ${{ github.event.pull_request.number }}
+        GITHUB_RUN_ID_VALUE: ${{ github.run_id }}
+        GITHUB_RUN_ATTEMPT_VALUE: ${{ github.run_attempt }}
+        GITHUB_WORKFLOW_NAME: ${{ github.workflow }}
+        GITHUB_ACTOR_LOGIN: ${{ github.actor }}
+      run: |
+        set -euo pipefail
+
+        issue_number="${HIVE_ISSUE_INPUT}"
+        if [[ -z "${issue_number}" ]]; then
+          issue_number="${GITHUB_EVENT_ISSUE_NUMBER}"
+        fi
+        if [[ -z "${issue_number}" ]]; then
+          issue_number="${GITHUB_EVENT_PR_NUMBER}"
+        fi
+        if [[ -z "${issue_number}" ]]; then
+          echo "hive action requires an issue input or an issue/pull_request event" >&2
+          exit 1
+        fi
+        if [[ -z "${HIVE_COMMAND}" ]]; then
+          echo "hive action requires command" >&2
+          exit 1
+        fi
+
+        case "${HIVE_TRANSPORT}" in
+          comment)
+            # shellcheck source=app-handle.sh
+            source "${HIVE_ACTION_PATH}/app-handle.sh"
+            app_handle="$(hive_resolve_app_handle "${HIVE_MENTION_LOGIN_INPUT}" "${HIVE_APP_HANDLE_INPUT}" "${HIVE_APP_HANDLE:-}")"
+            marker="<!-- hive:source=action run_id=${GITHUB_RUN_ID_VALUE} run_attempt=${GITHUB_RUN_ATTEMPT_VALUE} workflow=${GITHUB_WORKFLOW_NAME} actor=${GITHUB_ACTOR_LOGIN} transport=comment -->"
+            body="$(hive_relay_comment_body "${app_handle}" "${HIVE_COMMAND}" "${HIVE_PROMPT}" "${marker}")"
+
+            gh api \
+              --method POST \
+              "repos/${GITHUB_REPOSITORY_NAME}/issues/${issue_number}/comments" \
+              -f body="${body}"
+            ;;
+          oidc)
+            if [[ -z "${HIVE_DISPATCH_URL}" ]]; then
+              echo "hive action transport=oidc requires hive_url (the hive dashboard URL, not the hub URL)" >&2
+              exit 1
+            fi
+            if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" || -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
+              echo "hive action transport=oidc requires permissions: id-token: write" >&2
+              exit 1
+            fi
+            token_url="${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${HIVE_AUDIENCE}"
+            oidc_json="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${token_url}")"
+            oidc_token="$(OIDC_JSON="${oidc_json}" python3 -c 'import json, os; print(json.loads(os.environ["OIDC_JSON"])["value"])')"
+            body_json="$(HIVE_COMMAND="${HIVE_COMMAND}" HIVE_PROMPT="${HIVE_PROMPT}" HIVE_ISSUE="${issue_number}" GITHUB_RUN_ID_VALUE="${GITHUB_RUN_ID_VALUE}" GITHUB_RUN_ATTEMPT_VALUE="${GITHUB_RUN_ATTEMPT_VALUE}" python3 -c 'import json, os; print(json.dumps({"command": os.environ["HIVE_COMMAND"], "prompt": os.environ["HIVE_PROMPT"], "issue": int(os.environ["HIVE_ISSUE"]), "run_id": os.environ["GITHUB_RUN_ID_VALUE"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT_VALUE"]}))')"
+            response_json="$(curl -fsS \
+              -H "Authorization: Bearer ${oidc_token}" \
+              -H "Content-Type: application/json" \
+              --data "${body_json}" \
+              "${HIVE_DISPATCH_URL%/}/api/contribute/actions/dispatch")"
+            receipt="$(RESPONSE_JSON="${response_json}" python3 -c 'import json, os; print(json.loads(os.environ["RESPONSE_JSON"]).get("receipt", ""))')"
+            echo "receipt=${receipt}" >> "${GITHUB_OUTPUT}"
+            ;;
+          *)
+            echo "hive action transport must be comment or oidc" >&2
+            exit 1
+            ;;
+        esac

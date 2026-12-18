@@ -1,0 +1,70 @@
+package github
+
+import (
+	"regexp"
+	"strings"
+)
+
+// Issue-specification grades recorded per PR/run at claim time (#24046):
+// specified (has acceptance criteria or permalinks), partial, or bare.
+const (
+	IssueSpecSpecified = "specified"
+	IssueSpecPartial   = "partial"
+	IssueSpecBare      = "bare"
+	IssueSpecUnknown   = "unknown"
+)
+
+var (
+	issueAcceptanceCriteriaRE = regexp.MustCompile(`(?im)(?:^|\n)\s{0,3}(?:#{1,6}\s*|\*{1,2})?acceptance(?:\s+criteria)?(?:\*{1,2})?\s*(?::|\n|$)|\bacceptance\s+criteria\b`)
+	issuePermalinkRE          = regexp.MustCompile(`https?://[^\s)>]+/(?:(?:blob|tree)/[^\s)>]+#L\d+|(?:blob|commit)/[0-9a-fA-F]{7,40}(?:/[^\s)>]*)?)`)
+	issueHeadingRE            = regexp.MustCompile(`(?m)^#{1,6}\s+\S`)
+	issueListItemRE           = regexp.MustCompile(`(?m)^\s*(?:[-*+]|\d+\.)\s+\S`)
+	issueCodeSpanRE           = regexp.MustCompile("`[^`\\n]+`")
+	issueFileLineRE           = regexp.MustCompile(`[\w./-]+/[\w./-]+\.[A-Za-z0-9]{1,8}(?::\d+)?`)
+)
+
+// NormalizeIssueSpecification returns canonical "specified", "partial", or
+// "bare", or "" when v is empty or unrecognized.
+func NormalizeIssueSpecification(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case IssueSpecSpecified:
+		return IssueSpecSpecified
+	case IssueSpecPartial:
+		return IssueSpecPartial
+	case IssueSpecBare:
+		return IssueSpecBare
+	default:
+		return ""
+	}
+}
+
+// GradeIssueSpecification classifies an issue body into a coarse specification
+// grade (#24046):
+//   - "specified": has acceptance criteria or permalinks
+//   - "partial": has structured context (headings, lists, code/file refs, or
+//     multi-line detail) without acceptance criteria or permalinks
+//   - "bare": short/unstructured request (including an empty body)
+func GradeIssueSpecification(body string) string {
+	norm := strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))
+	if norm == "" {
+		return IssueSpecBare
+	}
+	if issueAcceptanceCriteriaRE.MatchString(norm) || issuePermalinkRE.MatchString(norm) {
+		return IssueSpecSpecified
+	}
+	nonEmptyLines := 0
+	for _, line := range strings.Split(norm, "\n") {
+		if strings.TrimSpace(line) != "" {
+			nonEmptyLines++
+		}
+	}
+	if issueHeadingRE.MatchString(norm) ||
+		issueListItemRE.MatchString(norm) ||
+		issueCodeSpanRE.MatchString(norm) ||
+		issueFileLineRE.MatchString(norm) ||
+		len(norm) >= 150 ||
+		nonEmptyLines >= 3 {
+		return IssueSpecPartial
+	}
+	return IssueSpecBare
+}

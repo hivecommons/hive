@@ -1,0 +1,96 @@
+# golangci-lint configuration for the Hive Go module.
+#
+# Starting posture is DELIBERATELY CONSERVATIVE. A first lint run over a mature
+# ~1,280-test-file codebase typically produces hundreds of findings; enabling
+# everything at once yields a red gate nobody can land through, which ends with
+# the gate being disabled rather than the findings being fixed. The linters
+# below are the ones whose findings are almost always real defects, so the gate
+# starts green-able and can be tightened deliberately.
+#
+# To tighten: enable one linter, fix its findings in their own PR, then commit
+# the config change alongside. Do NOT enable several at once.
+
+version: "2"
+
+run:
+  # 20m gives cold-cache runs headroom under the job's 25m limit. The old 10m
+  # deadline (observed ~4m50s at the previous 5m limit, see #9263) began to
+  # flake as the tree grew: a clean run with 0 issues timed out at 10m39s on a
+  # GitHub-hosted runner in #22943. Raise it rather than dropping linters if a
+  # future addition pushes past it.
+  timeout: 20m
+  # Tests are in scope: this repo's tests assert security invariants, so a
+  # broken test is a broken guard.
+  tests: true
+
+linters:
+  default: none
+  enable:
+    # THE ENABLED SET grows one linter at a time, never in batches.
+    #
+    # A first run with errcheck + staticcheck + unused enabled produced 859
+    # findings (579 errcheck, 225 staticcheck, 44 unused, 11 ineffassign) on a
+    # codebase that has never been linted. A gate that red is not a gate: it
+    # gets disabled, or it gets merged around, and either way the findings stay.
+    #
+    # So the gate starts with the linters that are already CLEAN or nearly so,
+    # making it enforceable from day one. Each remaining linter is enabled in
+    # its own PR after its findings are fixed — that ratchet is tracked in the
+    # ratchet issue #4903.
+    #
+    # Remaining backlog: errcheck (579) — the most valuable remaining rung and
+    # the largest, worth splitting by package.
+    - govet
+    - misspell
+    # RATCHET: ineffassign enabled after its 11 findings were fixed (#4903).
+    - ineffassign
+    # RATCHET: unused enabled after its 44 findings were fixed (#4903). Most
+    # were dead constants, aliases, and test helpers superseded by refactors
+    # that moved on without deleting them. One declaration is retained under an
+    # explained //nolint:unused — see pkg/hub/wrapkey_store.go.
+    - unused
+    # RATCHET: staticcheck enabled after its 122 findings were fixed (#4903),
+    # scoped to the SA* bug-detection family (see settings below -- the QF*/ST*
+    # style families are deliberately not enforced). Six findings are retained
+    # under explained //nolint:staticcheck for genuine false positives or
+    # intentional patterns. The one raw U+200B in a scheduler security fixture
+    # is now written \u200b: identical bytes, visible in source, so ST1018 is
+    # satisfied without weakening the injection test.
+    - staticcheck
+    - depguard
+
+  settings:
+    depguard:
+      rules:
+        no-hub-from-spoke-dashboard:
+          files:
+            - "pkg/hub/spoke/**"
+            - "pkg/dashboard/**"
+          deny:
+            - pkg: "github.com/hivecommons/hive/pkg/hub"
+              desc: "spoke/dashboard must stay behind the hub boundary; import pkg/hub/spoke or wire types instead"
+    staticcheck:
+      # The SA* family is the bug detector -- misused stdlib, impossible
+      # conditions, ignored results. That is what this gate is for, and the
+      # tree is clean against it.
+      #
+      # Deliberately NOT enabled:
+      #   QF*  quickfix style rewrites. 103 hits, all QF1012
+      #        (WriteString(Sprintf(...)) -> Fprintf). Mechanically true and
+      #        behaviorally identical, so enforcing it buys no correctness and
+      #        costs a 103-site churn PR across advisory/ and dashboard/.
+      #   ST*  naming and doc-comment conventions, likewise stylistic.
+      #   SA1019 (deprecation) is excluded below rather than repo-wide: the six
+      #        hits are all in tests, and two of them exist precisely to
+      #        exercise a deprecated field's back-compat path.
+      checks: ["SA*", "-SA1019"]
+
+  exclusions:
+    generated: lax
+
+issues:
+  # Report every occurrence. The defaults (50 per linter, 3 per identical
+  # issue) hide the true size of a problem, which matters when deciding
+  # whether a finding class is worth fixing or excluding.
+  max-issues-per-linter: 0
+  max-same-issues: 0

@@ -1,0 +1,12 @@
+AGENTS  3 agents                                                        
+    NAME       STATE          MODEL          LAST    NEXT  BACKEND      
+▸ ● Scanner    working        claude-opus-4- now     4m    claude       
+  Ⅱ quality    disabled       gpt-5          7m ago  —     copilot      
+  × Reviewer   needs login    gpt-5.1-codex- 1d ago  —     codex        
+    on hivecommons/hive#4907                                            
+                                                                        
+                                                                        
+                                                                        
+                                                                        
+                                                                        
+                                                                        

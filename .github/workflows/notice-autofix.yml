@@ -1,0 +1,217 @@
+# NOTICE Autofix — commit the regenerated NOTICE back onto Dependabot's own
+# Go-module bump branches.
+#
+# WHY THIS WORKFLOW EXISTS (#5256)
+#
+# The "NOTICE matches the module graph" gate (go-security-analysis.yml, job
+# notice-drift) compares the committed NOTICE byte-for-byte against a fresh
+# regeneration from src/go.mod + src/go.sum. That comparison is correct and
+# worth keeping — it is what surfaced an AGPL-3.0 dependency entering this
+# Apache-2.0 project (#5016). But it fails on EVERY Dependabot gomod PR by
+# construction: a version bump changes the module graph, so the committed
+# NOTICE necessarily no longer matches, and Dependabot cannot regenerate it
+# (that needs a Go toolchain and the pinned go-licenses). Result: 100% of
+# gomod bumps arrive permanently red and each one needs a human to check out
+# the branch, run the generator, and push.
+#
+# This workflow closes that loop. It does NOT weaken the gate: the gate still
+# runs, still compares byte-for-byte, and still fails when NOTICE is stale.
+# What changes is that for a Dependabot branch the staleness is repaired
+# automatically, so the next run of the gate passes on a correct NOTICE
+# rather than a human doing the same mechanical regeneration by hand.
+#
+# WHY workflow_run AND NOT pull_request_target
+#
+# The obvious implementation is a pull_request_target job that checks out the
+# PR head and runs src/scripts/generate-notice.sh with a contents:write token.
+# That is unsafe even when gated to Dependabot: generate-notice.sh resolves
+# and downloads the module graph described by the PR's own go.mod/go.sum, so
+# it executes tooling against attacker-influenceable inputs while holding a
+# token that can write to the repository. `go install`, module resolution and
+# go-licenses all run arbitrary upstream code paths.
+#
+# workflow_run splits the privilege from the untrusted work:
+#
+#   * go-security-analysis.yml's notice-drift job runs on `pull_request` —
+#     read-only token, no secrets — and uploads its already-generated
+#     /tmp/NOTICE.generated as an artifact. It was going to generate that
+#     file anyway; it now publishes it.
+#   * this workflow runs on `workflow_run`, so it executes the version of
+#     itself committed on the DEFAULT branch, never the PR's version. It
+#     downloads the artifact and commits it. It never checks out or runs any
+#     code from the PR head.
+#
+# The artifact is data, not code, and it is validated below before use.
+#
+# WHY THE VALIDATION STEP IS NOT OPTIONAL
+#
+# Committing a generated file from an artifact means the artifact's content
+# becomes the repository's attribution record. Three things are checked
+# before anything is committed, and any failure aborts loudly rather than
+# committing a degraded NOTICE:
+#
+#   1. The file must carry the generator's real header — a truncated or
+#      empty artifact must never overwrite a good NOTICE.
+#   2. No trailing-whitespace lines (#5064). The generator normalizes these,
+#      but committing an unnormalized file would guarantee a permanent diff
+#      against every future regeneration.
+#   3. No unverified/missing license text, and no FORBIDDEN license class.
+#      A copyleft dependency entering the tree must still stop the pipeline
+#      and reach a human — auto-committing a NOTICE that records an AGPL
+#      dependency would launder a license problem into a green check.
+#
+# WHY HELD RUNS SURFACE AFTER A GITHUB_TOKEN PUSH (#11552)
+#
+# When the push above is made with GITHUB_TOKEN, the new head's `pull_request`
+# `synchronize` runs carry `github-actions[bot]` as their actor. Depending on
+# the repository/org Actions approval policy, GitHub may create those runs and
+# hold them (`conclusion=action_required`) instead of starting them. Hive does
+# not approve held workflow runs; it reports trusted same-repository bot/App
+# heads as `workflow-approval-required:<ctx>` / stage 085 so a maintainer can
+# click "Approve and run" or relax the GitHub setting. This workflow only
+# re-runs 0-job startup failures on the head it pushed.
+#
+# WHY THE PUSH PREFERS TOPUP_PUSH_TOKEN (#11923)
+#
+# Pushing with TOPUP_PUSH_TOKEN, the same optional PAT the top-up workflows
+# use (#7930), fires the `pull_request` workflows under a real identity. When
+# the secret is unset the push falls back to GITHUB_TOKEN. The required
+# `verify PR contents` context is no longer a workflow: the hive posts it as a
+# commit status, and its backstop sweep covers an autofix head pushed with
+# GITHUB_TOKEN, so this job records nothing under that name (#19040). Posting
+# a check run of a required name here would be a second source for it.
+
+name: NOTICE Autofix
+
+on:
+  workflow_run:
+    workflows: ['Go Security Analysis']
+    types: [completed]
+
+# contents:write to push the regenerated NOTICE; actions:write to re-run the
+# pushed head's 0-job startup failures.
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: notice-autofix-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  regenerate-notice:
+    name: Commit regenerated NOTICE for Dependabot
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 30
+    # Gate on the triggering run: a Dependabot-authored PR from a branch in
+    # this repository. Dependabot never opens PRs from forks, so requiring
+    # head_repository == repository closes the fork vector completely.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+    steps:
+      # Check out the DEFAULT branch state of the PR's branch — i.e. the
+      # Dependabot branch itself, which contains only manifest/lockfile
+      # changes. Nothing from it is executed; it is the commit target.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_branch }}
+          fetch-depth: 0
+          # The push below uses these credentials. See "WHY THE PUSH PREFERS
+          # TOPUP_PUSH_TOKEN" above; same optional-PAT convention as
+          # changelog-fragment-guard.yml / v5-topup.yml.
+          token: ${{ secrets.TOPUP_PUSH_TOKEN != '' && secrets.TOPUP_PUSH_TOKEN || github.token }}
+
+      - name: Download the regenerated NOTICE
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notice-generated
+          path: /tmp/notice-artifact
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Validate the regenerated NOTICE before trusting it
+        run: src/scripts/validate-generated-notice.sh /tmp/notice-artifact/NOTICE.generated
+
+      - name: Commit and push if NOTICE changed
+        id: push
+        env:
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          cp -- /tmp/notice-artifact/NOTICE.generated NOTICE
+          if git diff --quiet -- NOTICE; then
+            echo "NOTICE already matches the module graph — nothing to do."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- NOTICE
+          # -s because this repository requires DCO sign-off on every commit.
+          git commit -s -m "chore: regenerate NOTICE for dependency bump
+
+          Regenerated by .github/workflows/notice-autofix.yml from the module
+          graph in this branch's src/go.mod and src/go.sum. See #5256."
+          git push origin "HEAD:${HEAD_BRANCH}"
+          echo "pushed=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # The self-hosted HIVE_RUNNER_LABELS pool ships without gh, so the
+      # re-run step below died with `gh: command not found` (exit 127) after
+      # a successful push, turning every autofix run red (#21954). Same
+      # pinned, checksum-verified install as v5-topup.yml (#7976): this job's
+      # checkout persists a push credential.
+      - name: Ensure gh CLI is available
+        if: steps.push.outputs.pushed != ''
+        run: |
+          set -euo pipefail
+          command -v gh >/dev/null 2>&1 && exit 0
+          VER=2.63.2
+          # Values from gh_${VER}_checksums.txt.
+          SHA256_amd64=912fdb1ca29cb005fb746fc5d2b787a289078923a29d0f9ec19a0b00272ded00
+          SHA256_arm64=0f31e2a8549c64b5c1679f0b99ce5e0dac7c91da9e86f6246adb8805b0f0b4bb
+          ARCH="$(dpkg --print-architecture 2>/dev/null || uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          case "$ARCH" in
+            amd64) SHA256="$SHA256_amd64" ;;
+            arm64) SHA256="$SHA256_arm64" ;;
+            *) echo "::error::no pinned gh checksum for arch ${ARCH}"; exit 1 ;;
+          esac
+          curl -fsSL "https://github.com/cli/cli/releases/download/v${VER}/gh_${VER}_linux_${ARCH}.tar.gz" -o /tmp/gh.tgz
+          echo "${SHA256}  /tmp/gh.tgz" | sha256sum -c -
+          tar -xzf /tmp/gh.tgz -C /tmp
+          mkdir -p "$HOME/.local/bin"
+          install "/tmp/gh_${VER}_linux_${ARCH}/bin/gh" "$HOME/.local/bin/gh"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # See "WHY HELD RUNS SURFACE AFTER A GITHUB_TOKEN PUSH" above. Re-run
+      # 0-job startup failures on the head just pushed;
+      # real failures keep their jobs and are left alone (#7930 pattern).
+      - name: Re-run pushed head startup failures
+        if: steps.push.outputs.pushed != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD: ${{ steps.push.outputs.pushed }}
+        run: |
+          set -euo pipefail
+          rerun=0
+          for attempt in 1 2 3 4 5 6; do
+            sleep 20
+            pending="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&head_sha=${HEAD}&per_page=100" \
+              --jq '.workflow_runs[] | select(.head_repository.full_name == "'"$GITHUB_REPOSITORY"'") | select(.conclusion == "failure" and .run_attempt == 1) | "\(.id) \(.conclusion)"')"
+            if [ -z "$pending" ]; then
+              [ "$attempt" -ge 3 ] && break
+              continue
+            fi
+            while read -r id conclusion; do
+              [ -n "$id" ] || continue
+              if [ "$conclusion" = "failure" ]; then
+                jobs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${id}/jobs" --jq '.total_count')"
+                if [ "$jobs" = "0" ]; then
+                  gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/${id}/rerun" >/dev/null && { echo "re-ran 0-job startup failure ${id}"; rerun=$((rerun+1)); }
+                fi
+              fi
+            done <<< "$pending"
+          done
+          echo "re-ran ${rerun} startup-failure run(s) for ${HEAD}"
+

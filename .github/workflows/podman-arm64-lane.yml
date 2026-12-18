@@ -1,0 +1,480 @@
+name: Podman arm64 Lane
+
+# The arm64 image pull and service-startup lane (#4336), lane 3 of the map in
+# src/docs/podman-ci-runner-map.md (#4211).
+#
+# Every Podman result before this one is amd64 only — #4199 and #4200 both
+# record arm64 as unproven. This lane closes that on the two questions #4188
+# actually asks of arm64: does the published arm64 image come down, and does
+# the service start from it.
+#
+# SCOPE, AND THE FAILURE MODE IT AVOIDS. #4211 names a duplicated full matrix
+# as the thing not to build here: the probe it ran found the two architectures
+# capability-identical, so re-running the egress-gate cases on arm64 doubles
+# cost for coverage that result says will not diverge. The gate lives on the
+# amd64 lanes — #4334 rootless, #4335 rootful. This lane runs four checks and
+# no more:
+#
+#   manifest   the tag advertises a linux/arm64 image
+#   pull       that image comes down and really is arm64
+#   exec       /usr/local/bin/hive runs
+#   startup    the container answers GET /api/health
+#
+# The probe runs the container with HIVE_PROXY_ADVISORY_OK=true so the egress
+# gate is taken OUT of the picture rather than quietly re-measured here.
+# Without it the entrypoint fails closed with exit 77 and nothing about startup
+# would be tested at all. If the architectures ever DO diverge, that is the
+# signal to widen this lane — not a reason to widen it now.
+#
+# WHY PULL RATHER THAN BUILD, AND WHERE THAT STOPPED HOLDING (#5370). #4188
+# asks for "build/pull plus startup", and the arm64 BUILD is already a per-push
+# gate: .github/workflows/docker.yml builds linux/arm64 on this same runner
+# label on every branch and asserts the embedded commit matches the built SHA.
+# What no lane covered is the other half — that the published arm64 artifact
+# pulls under Podman and starts. So on a PUSH this lane pulls, and per #4336's
+# stop condition it does NOT build an image ad hoc: a missing arm64 manifest is
+# reported and fails the job, because the fix for that belongs in the
+# publisher, not in a lane papering over it.
+#
+# On a PULL REQUEST that reasoning inverts, and #5370 is what it cost. Probing
+# the published image on a PR validates code that is already on v4, not the
+# change proposed — so the lane cannot gate a fix to the code it tests. A PR
+# that REPAIRS a startup bug runs against the still-broken published image and
+# stays red; a PR that INTRODUCES one runs against the still-good published
+# image and goes green. The signal is inverted exactly when it matters.
+#
+# Measured, not hypothetical: #5342's 0600 hardening broke container startup
+# (#5360). It merged green because the lane probed the pre-#5342 image, then
+# stayed red across four merges, and #5368 — the fix — was red too, because
+# entrypoint.sh is baked into the image and the lane kept starting the old one.
+#
+# THE PUBLISHED-IMAGE ROUTE DOES NOT EXIST FOR A PR. #5370 proposed probing a
+# per-SHA image built from the PR head. Per-SHA tags are real
+# (ghcr.io/hivecommons/hive:<7-char-sha>) but are created ONLY by docker.yml's
+# `merge` job under push == 'true', and docker.yml (a) skips its `build` job
+# entirely on `pull_request` and (b) allow-lists pushes to LONG_LIVED branches
+# ("v2 v4 mk dd") only, so a PR branch's own push run builds as a compile gate
+# and publishes nothing. A fork PR never builds in this repo at all. So a PR
+# head SHA will NEVER have a published image to pull, and the suggested fix
+# cannot work as written.
+#
+# What this lane does instead: on a pull request it BUILDS the image from the
+# PR's checkout and probes that. #4336's "do not build ad hoc" stop condition
+# was written to stop this lane papering over a broken PUBLISHER — that reason
+# is untouched, and the push path still pulls and still fails on a missing
+# manifest. Building here is the only way to put the PR's own entrypoint.sh in
+# front of the probe.
+#
+# COST. The equivalent arm64 build in docker.yml runs ~3.6 min on this runner
+# label with the tmux stage served from the gha cache, inside this lane's
+# 30-minute timeout. The build is local only (`podman build`, no push, no
+# registry credentials), so the lane keeps `contents: read` and no secrets.
+#
+# A MISSING arm64 MANIFEST IS A FAILURE, NOT A SKIP. An arm64 lane that steps
+# aside when the arm64 image is absent reports green while proving nothing —
+# and "arm64 is unproven" is the exact condition this lane exists to end.
+#
+# Safety boundaries, from the map: contents: read and nothing more, no secrets,
+# no pull_request_target, no engine socket mounted. The probe pulls into a
+# throwaway store with a private graphroot and runroot, so nothing touches the
+# runner's default Podman storage, and it removes only the container it
+# created, by name.
+#
+# No path filters, on purpose. #4339 is what a guard scoped into silence looks
+# like. The cost here is one image pull and one container.
+
+on:
+  push:
+    paths:
+      - '.github/workflows/podman-arm64-lane.yml'
+      - 'src/deploy/**'
+      - 'justfile'
+    branches:
+      - v5
+      - v6
+      - v7
+  pull_request:
+    paths:
+      - '.github/workflows/podman-arm64-lane.yml'
+      - 'src/deploy/**'
+      - 'justfile'
+    branches:
+      - v5
+      - v6
+      - v7
+  workflow_dispatch:
+    inputs:
+      image:
+        # The old text here said v4-latest and was wrong (#5370). Nothing
+        # defaults to that: when this input is empty the lane passes no
+        # --image and probe_arm64_image_startup.sh falls back to
+        # HIVE_STANDALONE_IMAGE_HIVE from src/deploy/standalone-images.sh,
+        # which is ghcr.io/hivecommons/hive:stable — the RELEASE CHANNEL tag,
+        # further behind v4 tip than v4-latest is. Say what actually happens.
+        description: 'Image to probe. Empty = ghcr.io/hivecommons/hive:stable on a push, or the image built from the PR checkout on a pull request.'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: podman-arm64-lane-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  arm64-probe:
+    name: arm64 image pull and service startup
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Assert the environment, do not assume it. Podman is preinstalled on
+      # this runner image, so there is no setup step — which is exactly why the
+      # architecture and the Podman stack have to be checked: a runner-image or
+      # label change is silent, and an arm64 lane that quietly started running
+      # on amd64 would still go green while measuring nothing new.
+      #
+      # AC: runtime and network backend are printed for comparison against the
+      # amd64 lanes. #4211's claim is that the two architectures are
+      # capability-identical; these are the fields that claim would be
+      # falsified by, so they are reported on every run rather than assumed to
+      # still hold.
+      - name: Assert the arm64 Podman stack this lane depends on
+        env:
+          RECORDED_PODMAN: '5.8.4'
+        run: |
+          # shellcheck disable=SC2016 # the printf format strings below carry
+          # literal markdown backticks for the step summary, not expansions.
+          set -euo pipefail
+
+          if ! command -v podman >/dev/null 2>&1; then
+            echo "::error::podman is not installed on this runner; #4211 recorded it preinstalled at /usr/local/bin/podman on ubuntu-24.04-arm"
+            exit 1
+          fi
+
+          if ! command -v jq >/dev/null 2>&1; then
+            echo "::error::jq is not installed on this runner; this step reads 'podman info --format json' with it"
+            exit 1
+          fi
+
+          # ONE JSON read, not per-field Go templates (#5678). A Go template
+          # hard-fails the whole `podman info` call (exit 125) the moment a
+          # field leaves Podman's info schema — which is exactly what happened
+          # when the runner image rolled a Podman without
+          # .Host.RootlessNetworkCmd, and a REPORT-ONLY field took this lane
+          # down on every PR. jq with `// "unknown"` degrades per field
+          # instead; the load-bearing assertions below still fail loudly on a
+          # bad value, so nothing this lane asserts got softer.
+          info="$(podman info --format json)"
+
+          version="$(jq -r '.version.Version // "unknown"' <<<"$info")"
+          arch="$(jq -r '.host.arch // "unknown"' <<<"$info")"
+          # Boolean, so NOT `// "unknown"`: jq's `//` treats false as falsy
+          # and would report a real rootless=false as "unknown". Type-check
+          # instead, so only a genuinely absent field degrades — and when it
+          # is absent, derive the property: podman invoked without sudo by a
+          # non-root user is rootless by definition. This flag gates the
+          # rootless-network assertion below, so "unknown" would silently
+          # soften that check.
+          rootless="$(jq -r '.host.security.rootless | if type == "boolean" then tostring else "unknown" end' <<<"$info")"
+          if [ "$rootless" = "unknown" ] && [ "$(id -u)" != "0" ]; then
+            echo "::notice::podman info no longer reports host.security.rootless; derived ROOTLESS from euid $(id -u) != 0"
+            rootless="true"
+          fi
+          cgroups="$(jq -r '.host.cgroupVersion // "unknown"' <<<"$info")"
+          runtime="$(jq -r '.host.ociRuntime.name // "unknown"' <<<"$info")"
+          backend="$(jq -r '.host.networkBackend // "unknown"' <<<"$info")"
+
+          # The rootless network provider. Newer Podman dropped the
+          # host.rootlessNetworkCmd summary string, so when it is absent the
+          # provider is derived from the pasta/slirp4netns tool entries. What
+          # this lane needs is the PROPERTY — rootless containers here get a
+          # network at all, which the startup probe below depends on — not
+          # whatever the summary field is called this release.
+          rootlessnet="$(jq -r '.host.rootlessNetworkCmd // empty' <<<"$info")"
+          if [ -z "$rootlessnet" ]; then
+            if [ -n "$(jq -r '.host.pasta.executable // empty' <<<"$info")" ]; then
+              rootlessnet="pasta"
+            elif [ -n "$(jq -r '.host.slirp4netns.executable // empty' <<<"$info")" ]; then
+              rootlessnet="slirp4netns"
+            fi
+          fi
+          if [ "$rootless" = "true" ] && [ -z "$rootlessnet" ]; then
+            echo "::error::podman info reports no rootless network provider (no rootlessNetworkCmd, no pasta, no slirp4netns) — rootless containers on this runner would start with no network, and the startup probe below needs one"
+            exit 1
+          fi
+          rootlessnet="${rootlessnet:-n/a (rootful)}"
+
+          printf 'podman       %s (%s)\n' "$version" "$(command -v podman)"
+          printf 'arch         %s (uname %s)\n' "$arch" "$(uname -m)"
+          printf 'rootless     %s\n' "$rootless"
+          printf 'cgroups      %s\n' "$cgroups"
+          printf 'runtime      %s\n' "$runtime"
+          printf 'backend      %s / %s\n' "$backend" "$rootlessnet"
+
+          # THE assertion of this lane. Everything below is only interesting
+          # because it happens on arm64.
+          if [ "$arch" != "arm64" ]; then
+            echo "::error::podman reports arch=${arch}; this lane must run on arm64 (the amd64 coverage is #4334/#4335)"
+            exit 1
+          fi
+
+          if [ "$version" != "$RECORDED_PODMAN" ]; then
+            echo "::notice::runner Podman is ${version}; src/docs/podman-ci-runner-map.md recorded ${RECORDED_PODMAN} on both architectures. Re-check the map if this lane starts behaving differently."
+          fi
+
+          {
+            printf '### arm64 Podman lane environment\n\n'
+            printf '| | |\n| --- | --- |\n'
+            printf '| Podman | `%s` (map recorded `%s`) |\n' "$version" "$RECORDED_PODMAN"
+            printf '| Architecture | `%s` |\n' "$arch"
+            printf '| Root mode | rootless=`%s` |\n' "$rootless"
+            printf '| cgroups | `%s` |\n' "$cgroups"
+            printf '| OCI runtime | `%s` |\n' "$runtime"
+            printf '| Network backend | `%s` / `%s` |\n' "$backend" "$rootlessnet"
+            printf '| Runner | `%s`, image `%s` |\n' "$RUNNER_OS" "${ImageVersion:-unknown}"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      # ── #5370: on a PR, probe THIS PR's code, not the published image ──
+      #
+      # Builds the image from the checkout and leaves it in the runner's local
+      # Podman store under a PR-specific tag, which the probe step then uses
+      # instead of the published tag. Without this the lane starts an image
+      # built from code that is already merged, and its result says nothing
+      # about the change under review — see the header for the measured cost
+      # of that (#5342 merged green, #5368 was red for fixing it).
+      #
+      # Local only: no `podman push`, no registry login, no secrets. The lane's
+      # `contents: read` permission is unchanged.
+      #
+      # NOT continue-on-error, and no `|| true`. A build failure here is a real
+      # result — the PR does not produce a runnable image — and must be as loud
+      # as a probe failure. Silently falling back to the published image on a
+      # build error would restore the exact inverted signal this step removes.
+      #
+      # `--platform linux/arm64` is asserted rather than assumed even though
+      # the runner is arm64: the environment step above already proved the
+      # architecture, and naming it here means a runner-label change surfaces
+      # as a build error instead of a silently-amd64 image.
+      - name: Build the arm64 image from this PR (#5370)
+        if: github.event_name == 'pull_request' && inputs.image == ''
+        env:
+          PR_IMAGE: localhost/hive-pr:arm64
+        run: |
+          set -euo pipefail
+
+          echo "Building ${PR_IMAGE} from src/Dockerfile at $(git rev-parse --short HEAD)"
+          echo "This is the PR's own code — the published image would be the pre-PR code (#5370)."
+
+          podman build \
+            --platform linux/arm64 \
+            --file src/Dockerfile \
+            --tag "${PR_IMAGE}" \
+            .
+
+          # Prove the thing that was built is arm64 and really exists locally.
+          # A build that silently produced another architecture would make the
+          # probe below meaningless in the same way probing the published image
+          # was meaningless.
+          # JSON + jq rather than a Go-template field read, for the same
+          # reason as the environment step: a schema rename must degrade to a
+          # failed VALUE comparison below, not an exit-125 template error.
+          built_arch="$(podman image inspect "${PR_IMAGE}" --format json | jq -r '.[0].Architecture // "unknown"')"
+          if [ "$built_arch" != "arm64" ]; then
+            echo "::error::built image is ${built_arch}, expected arm64"
+            exit 1
+          fi
+          echo "built ${PR_IMAGE} (${built_arch})"
+
+      # Selects what the probe actually runs against, so the choice is made in
+      # ONE place and reported. On a pull request that is the image built
+      # above; otherwise it is the caller's --image, or the probe's own default
+      # (ghcr.io/hivecommons/hive:stable) when that is empty too.
+      - name: Select the image to probe
+        id: select
+        env:
+          INPUT_IMAGE: ${{ inputs.image }}
+          IS_PR: ${{ github.event_name == 'pull_request' }}
+        run: |
+          set -euo pipefail
+
+          # An explicit dispatch input always wins, and is treated as a
+          # registry reference: the operator asked for a specific published
+          # image, so the manifest and pull cases stay meaningful.
+          if [ -n "${INPUT_IMAGE:-}" ]; then
+            image="${INPUT_IMAGE}"
+            local_build="false"
+            why="explicit workflow_dispatch input"
+          elif [ "${IS_PR}" = "true" ]; then
+            image="localhost/hive-pr:arm64"
+            local_build="true"
+            why="built from this PR's checkout (#5370) — the published image would be the pre-PR code and could not gate this change"
+          else
+            image=""
+            local_build="false"
+            why="probe default (ghcr.io/hivecommons/hive:stable) — the published image, which is the right target on a push"
+          fi
+
+          echo "image=${image}" >>"$GITHUB_OUTPUT"
+          echo "local=${local_build}" >>"$GITHUB_OUTPUT"
+          printf 'probing: %s\n' "${image:-<probe default>}"
+          printf 'reason:  %s\n' "$why"
+          {
+            printf '\n**Image under test:** `%s`\n\n' "${image:-ghcr.io/hivecommons/hive:stable}"
+            printf '%s\n' "$why"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      # The probe's exit status is the result. 0 means the arm64 image pulled
+      # and the service started; 1 means one of the four checks failed — a
+      # missing arm64 manifest lands here rather than skipping; 78 means a
+      # prerequisite was missing, which is a broken lane rather than a passing
+      # one and must be just as loud.
+      #
+      # There is deliberately no continue-on-error and no `|| true`.
+      - name: arm64 image pull and service startup (#4336)
+        env:
+          IMAGE: ${{ steps.select.outputs.image }}
+          LOCAL_BUILD: ${{ steps.select.outputs.local }}
+        run: |
+          set -uo pipefail
+
+          args=""
+          if [ -n "${IMAGE:-}" ]; then
+            args="--image ${IMAGE}"
+          fi
+          # #5370: a PR-built image is in the local store and was never
+          # published, so the manifest and pull cases do not apply to it. The
+          # probe skips those two under --local and still runs the cases that
+          # carry this lane's signal — the binary executes, the service starts.
+          if [ "${LOCAL_BUILD}" = "true" ]; then
+            args="${args} --local"
+          fi
+
+          # The runner invokes this with `bash -e`, so errexit has to come off
+          # deliberately: the probe's exit status IS the result and has to
+          # survive to the diagnosis below.
+          set +e
+          # shellcheck disable=SC2086 # args is a deliberate optional flag pair
+          bash src/deploy/probe_arm64_image_startup.sh $args
+          status=$?
+          set -e
+
+          case "$status" in
+            0)
+              # Say which image actually passed. Reporting "the published
+              # image" after probing a PR build would misdescribe the result
+              # in the same direction as the bug (#5370).
+              if [ "${LOCAL_BUILD}" = "true" ]; then
+                echo "::notice::the arm64 image built from this PR started"
+                printf '\n✅ The arm64 image **built from this PR** ran `/usr/local/bin/hive` and answered `GET /api/health`.\n' >>"$GITHUB_STEP_SUMMARY"
+              else
+                echo "::notice::the published arm64 image pulled and the service started"
+                printf '\n✅ The published arm64 image pulled, `/usr/local/bin/hive` ran, and the service answered `GET /api/health`.\n' >>"$GITHUB_STEP_SUMMARY"
+              fi
+              ;;
+            78)
+              echo "::error::the probe could not run — a prerequisite is missing (EX_CONFIG). A lane that cannot run is not a lane that passed."
+              printf '\n❌ Prerequisite missing (exit 78). See the log for which one.\n' >>"$GITHUB_STEP_SUMMARY"
+              ;;
+            *)
+              echo "::error::the arm64 pull/startup lane failed (exit ${status})"
+              printf '\n❌ The arm64 pull/startup lane failed (exit %s).\n' "$status" >>"$GITHUB_STEP_SUMMARY"
+              ;;
+          esac
+
+          exit "$status"
+
+      # ── #5380: run the entrypoint behavioural suites where root exists ──
+      #
+      # THE PROBLEM THIS CLOSES. test_entrypoint_runtime_config.sh (#5368, for
+      # #5360) and test_entrypoint_data_ownership.sh (#5375, for #5369) each
+      # carry a behavioural block that is the whole reason the file exists: it
+      # creates a root-owned file and then really open()s it as the uid the
+      # hive process drops to. That is the assertion mode-checking could not
+      # make — #5360 shipped green behind a mode-only check and took four
+      # merges to diagnose.
+      #
+      # Both blocks need root AND a `dev` account. v2-ci.yml runs them on
+      # ubuntu-latest, which is neither: the runner user is uid 1001 but named
+      # `runner`, so `id -u dev` fails and BOTH blocks skip on every PR. They
+      # skip loudly rather than faking a pass — correct, and preserved — but a
+      # guard that cannot fail is not a guard. The strongest assertions in both
+      # files have never executed in CI.
+      #
+      # WHY HERE. This lane already builds the PR's own image (#5370, above)
+      # and starts a container from it. That image has root and has `dev` at
+      # uid 1001 (src/Dockerfile:165, `useradd -m -u 1001 -g node ... dev`), so
+      # it is the one place in CI where these blocks can actually run — and it
+      # runs the PR's code, so a regression is caught before merge rather than
+      # after.
+      #
+      # HOW. The suites are NOT baked into the image (they are test-only, and
+      # should stay out of a shipped artifact). They are bind-mounted in from
+      # the checkout instead. Both resolve the entrypoint under test as
+      # `$(dirname "$0")/entrypoint.sh`, so mounting src/deploy gives each
+      # suite the PR's own entrypoint.sh next to it — the same file the image
+      # was built from.
+      #
+      # AND A SKIP HERE IS FATAL. HIVE_TEST_REQUIRE_BEHAVIOURAL=1 turns every
+      # skip in those blocks into a FAILURE. This is the load-bearing half of
+      # #5380: in a container that DOES have root and DOES have `dev`, a skip
+      # cannot mean "unsuitable environment" — it means a precondition changed
+      # and the test silently stopped testing. Without this the whole problem
+      # recurs the moment someone edits the guard. The bare-runner path in
+      # v2-ci.yml is untouched and still skips loudly, so both suites stay
+      # runnable on a laptop and on an unprivileged runner.
+      #
+      # Only on the PR path, where a local image was built. On a push the image
+      # is a published registry reference and this lane's contract is the
+      # pull/startup probe above; the suites still run in v2-ci.yml there.
+      #
+      # --user root is explicit: the image's own USER is dev, and the entire
+      # point is to exercise the root-creates / dev-reads transition.
+      - name: Entrypoint behavioural suites, in-container (#5380)
+        if: github.event_name == 'pull_request' && steps.select.outputs.local == 'true'
+        env:
+          PR_IMAGE: localhost/hive-pr:arm64
+        run: |
+          set -euo pipefail
+
+          echo "Running the entrypoint behavioural suites inside ${PR_IMAGE}."
+          echo "Root and the 'dev' account both exist there, so the blocks that"
+          echo "skip on ubuntu-latest actually execute — and a skip is FATAL."
+
+          status=0
+          for suite in test_entrypoint_runtime_config test_entrypoint_data_ownership; do
+            echo ""
+            echo "── ${suite}.sh ─────────────────────────────────────────"
+            # The suite and the entrypoint it extracts functions from are
+            # mounted together, read-only. :ro,Z keeps SELinux relabelling
+            # correct and matches how the probe mounts hive.yaml.
+            if podman run --rm \
+                 --user root \
+                 --entrypoint /bin/bash \
+                 -e HIVE_TEST_REQUIRE_BEHAVIOURAL=1 \
+                 -v "${GITHUB_WORKSPACE}/src/deploy:/opt/hive-tests:ro,Z" \
+                 "${PR_IMAGE}" \
+                 "/opt/hive-tests/${suite}.sh"; then
+              echo "::notice::${suite}.sh passed IN-CONTAINER with behavioural blocks required"
+            else
+              rc=$?
+              echo "::error::${suite}.sh failed in-container (exit ${rc}). A skip counts as a failure here: this container has root and a 'dev' account, so a skipped behavioural block means the test stopped testing (#5380)."
+              status=1
+            fi
+          done
+
+          if [ "$status" -eq 0 ]; then
+            {
+              printf '\n✅ Entrypoint behavioural suites ran **inside the PR image** with '
+              printf '`HIVE_TEST_REQUIRE_BEHAVIOURAL=1` — the root-creates/dev-reads '
+              printf 'assertions for #5360 and #5369 actually executed, and a skip '
+              printf 'would have failed the lane.\n'
+            } >>"$GITHUB_STEP_SUMMARY"
+          else
+            printf '\n❌ An entrypoint behavioural suite failed in-container (#5380).\n' >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+          exit "$status"

@@ -1,0 +1,143 @@
+name: DCO squash attribution
+
+# Pre-merge counterpart to dco-post-merge.yml for one specific class (#6798).
+#
+# The post-merge monitor skips bot-authored commits, so a branch commit both
+# authored AND signed off by Copilot passes every check we run today. GitHub's
+# squash merge then writes the landing commit with the PULL REQUEST's author -
+# a human - while keeping that message and its bot Signed-off-by. The commit
+# that reaches the protected branch is therefore a human-authored commit signed
+# off by a bot, which is a genuine mismatched-signoff on history that can no
+# longer be rewritten. d8f376e8 (the squash of #6796) is exactly this.
+#
+# This runs at pull_request time because that is the only point where the
+# commit is still writable and the contributor can simply re-sign it.
+
+on:
+  pull_request:
+    # labeled/unlabeled: the hive's `merge-method/merge` label changes the
+    # verdict (see PR_MERGE_METHOD below), so the check re-runs when it moves.
+    # The job runs in full on every event — a skipped job would read as a
+    # pass on a required check.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+
+# Required context: never CANCEL a run on the head SHA (#18578). GitHub scores
+# every check-run of a required name on a commit, so one cancelled sibling
+# leaves the PR BLOCKED beside a green survivor and Tide jams on it (#11250).
+# The verdict does depend on labels (merge-method/merge), so label events keep
+# re-running the job in full, but:
+#   - the group carries the head SHA, so runs on different commits never meet;
+#   - labeled/unlabeled/reopened runs also carry github.run_id, so each runs
+#     in its own group: a burst of label flips can neither cancel the run in
+#     flight nor have its queued runs cancelled by the next one to queue
+#     (GitHub does that to pending runs even with cancel-in-progress false).
+#     Every run reads the label set from its own event payload, and the
+#     newest run carries the newest set.
+#   - runs on a superseded commit finish (5 min cap) rather than being
+#     cancelled; their verdict lands on that old SHA, which never merges.
+# .github/scripts/test-required-check-concurrency.py enforces this.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event.pull_request.head.sha || github.sha }}${{ contains(fromJSON('["labeled","unlabeled","reopened"]'), github.event.action) && format('-{0}-{1}', github.event.action, github.run_id) || '' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  squash-attribution:
+    name: Sign-off survives the squash
+    # Required on v5: keep on the self-hosted pool so a GitHub-hosted runner
+    # outage does not make otherwise-mergeable PRs impossible to merge.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Shallow on purpose: `fetch-depth: 0` fetches EVERY branch and tag
+          # (`+refs/heads/*` `+refs/tags/*`). On this repo's ref count that
+          # took 17-35s on a good day and, on #18482 (run 43960382195), hung
+          # for the whole 5-minute job budget before the check ever ran. The
+          # step below fetches only the histories the checker reads.
+          fetch-depth: 1
+          # The merge commit GitHub synthesises for a PR is not what gets
+          # squashed; the PR's own commits are. Check those.
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Self-test the attribution checker
+        run: bash src/scripts/test-check-squash-signoff-attribution.sh
+
+      - name: Fetch the PR, base and default-branch histories
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # A healthy targeted fetch finishes well inside this; a stalled
+          # connection is killed and retried instead of eating the job budget.
+          FETCH_ATTEMPT_TIMEOUT_SECS: '60'
+          FETCH_ATTEMPTS: '3'
+        run: |
+          set -euo pipefail
+          # The checker walks BASE_SHA..HEAD_SHA, and commits already on the
+          # default branch are excluded (see the script): without that ref a
+          # sync PR re-flags every commit it carries forward. Fetch exactly
+          # those three histories, in full, and nothing else.
+          #
+          # Blobless (--filter=blob:none): the checker reads only commits and
+          # trees (rev-list, log formats, diff-tree --name-only), never file
+          # contents, and git marks origin as a promisor so anything that did
+          # need a blob would lazy-fetch it. Unshallowing WITH blobs measured
+          # 38-42s on the self-hosted pool (#18609), slower than the old
+          # all-refs checkout; blobless cuts the transfer ~10x (277 MB -> 24 MB
+          # measured for v5's history).
+          for attempt in $(seq 1 "$FETCH_ATTEMPTS"); do
+            unshallow=()
+            if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+              unshallow=(--unshallow)
+            fi
+            if timeout "$FETCH_ATTEMPT_TIMEOUT_SECS" git fetch --no-tags --filter=blob:none ${unshallow[@]+"${unshallow[@]}"} origin \
+                "$HEAD_SHA" "$BASE_SHA" \
+                "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" \
+                "+refs/heads/v5:refs/remotes/origin/v5"; then
+              break
+            fi
+            if [ "$attempt" = "$FETCH_ATTEMPTS" ]; then
+              echo "::error::git fetch failed or stalled ${FETCH_ATTEMPTS} times (${FETCH_ATTEMPT_TIMEOUT_SECS}s each)" >&2
+              exit 1
+            fi
+            echo "::warning::git fetch attempt ${attempt} failed or stalled; retrying" >&2
+          done
+          test "$(git rev-parse --is-shallow-repository)" = "false"
+          git rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null
+          git rev-parse --verify "${HEAD_SHA}^{commit}" >/dev/null
+          git rev-parse --verify "refs/remotes/origin/${DEFAULT_BRANCH}^{commit}" >/dev/null
+
+      - name: Check sign-off attribution across the PR's commits
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
+          # A v5->v6 forward-merge carries commits already gated on v5 itself.
+          # v5 is not an ancestor of v6, so origin/v6 alone does not exclude
+          # them and the gate would re-flag bot/other-author sign-offs that
+          # already passed on their own v5 PRs (the same reason the script
+          # hardcodes the v4 exclusion). Include v5's landed line too.
+          LANDED_REFS: origin/${{ github.event.repository.default_branch }} origin/v5
+          # contents: read (workflow permissions) also covers the commit
+          # author-login lookup in lib-dco-identity.sh. Tokenless, that call
+          # is rate-limited from the runner's shared IP and returns nothing,
+          # which used to degrade the verdict to a pass on a different
+          # person's sign-off (#21119, the squash of #21104).
+          GITHUB_TOKEN: ${{ github.token }}
+          # The hive labels a PR whose head mixes authors — its own
+          # self-signed fix commits beside the contributor's (#12897), or a
+          # trusted merger's self-signed fix on someone else's PR (#24908) —
+          # and merges it with a merge commit; the script then accepts a
+          # commit authored and signed off by its own author, bot or human
+          # (and nothing else) because nothing is squashed. Labels need
+          # triage on the repo, so a contributor cannot set this themselves.
+          PR_MERGE_METHOD: ${{ contains(github.event.pull_request.labels.*.name, 'merge-method/merge') && 'merge' || '' }}
+        run: |
+          set -euo pipefail
+          bash src/scripts/check-squash-signoff-attribution.sh \
+            "${BASE_SHA}" "${HEAD_SHA}" "${PR_AUTHOR_LOGIN}"

@@ -1,0 +1,2173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<!-- GA4 --><script async src="https://www.googletagmanager.com/gtag/js?id=G-4707R797K3"></script><script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag("js",new Date());gtag("config","G-4707R797K3");</script>
+  <meta charset="UTF-8">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🍯</text></svg>">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta property="og:title" content="Hive — AI agents and Spektacular runs that maintain your repo">
+  <meta property="og:description" content="Hive is a co-maintainer system for your GitHub projects: AI agents (Claude, Copilot, Codex, Antigravity, Goose) do the chores. You decide how much they may do.">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Hive — AI agents and Spektacular runs that maintain your repo">
+  <meta name="twitter:description" content="Hive is a co-maintainer system for your GitHub projects: AI agents (Claude, Copilot, Codex, Antigravity, Goose) do the chores. You decide how much they may do.">
+  <meta property="og:url" content="https://hive.hivecommons.dev">
+  <link rel="canonical" href="https://hive.hivecommons.dev">
+  <meta name="description" content="Hive is a co-maintainer system for your GitHub projects: AI agents (Claude, Copilot, Codex, Antigravity, Goose) do the chores. You decide how much they may do.">
+  <title>Hive — AI agents and Spektacular runs that maintain your repo</title>
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/components.css">
+  <script type="application/ld+json">[{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Hive","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, macOS","license":"https://www.apache.org/licenses/LICENSE-2.0","url":"https://hive.hivecommons.dev/","codeRepository":"https://github.com/hivecommons/hive","keywords":"Spektacular, Spek, Claude Code, LiteLLM, GitHub Copilot CLI, Goose, OpenAI Codex CLI, Google Antigravity CLI, IBM Bob, Pi, Aider, OpenCode, Kilo Code, Muse Code, Oh My Pi, OpenHands, Gemini CLI, vLLM, llm-d, IBM watsonx.ai, OpenRouter, custom OpenAI-compatible gateways, Jev, TypeSafe AI, Flue, Crustify, Wavefront, GitHub Agentic Workflows, gh-aw, OpenAI Symphony, vibe-kanban, Anthropic, OpenAI, DeepSeek","featureList":["Coordinates Spektacular (Spek) long-running runs; Spek-created outputs are called speks.","Reads work from GitHub Issues, GitHub Projects, Linear, Jira Cloud and Jira Data Center / Server work sources.","Drives supported agent CLI backends including Claude Code, LiteLLM, GitHub Copilot CLI, Goose, OpenAI Codex CLI, Google Antigravity CLI, IBM Bob, Pi, Aider, OpenCode, Kilo Code, Muse Code, Oh My Pi, OpenHands, Gemini CLI and more.","Routes inference through supported engines and gateways including vLLM, llm-d, LiteLLM, IBM watsonx.ai, OpenRouter and custom OpenAI-compatible endpoints, plus Anthropic, OpenAI and DeepSeek provider routes.","Supports Jev by TypeSafe AI as a Hive v6 optional advisory smart-classifier backend.","Admits report-only external execution through the Flue pilot and ready C/C++ to Rust migration graph nodes through Crustify/Wavefront.","Routes contributor effort through The Commons, swarms, team leaderboards and achievements.","Serves current backend support tiers, gateway names, ecosystem links and infrastructure thanks in the public landing page HTML for crawlers."]},{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Spektacular","alternateName":"Spek","applicationCategory":"DeveloperApplication","url":"https://github.com/hivecommons/spektacular","description":"Spektacular (Spek) creates speks for Hive long-running runs."},{"@context":"https://schema.org","@type":"Organization","name":"Hive Commons","url":"https://hivecommons.dev/","sponsor":[{"@type":"Organization","name":"Akamai","url":"https://www.linode.com/"},{"@type":"Organization","name":"Oracle Cloud","url":"https://www.oracle.com/cloud/cloud-native/kubernetes-engine/"},{"@type":"Organization","name":"Cloudflare","url":"https://www.cloudflare.com/"},{"@type":"Organization","name":"GitHub Copilot","url":"https://github.com/features/copilot"},{"@type":"Organization","name":"Bluehost","url":"https://www.bluehost.com/"}],"funder":[{"@type":"Organization","name":"Akamai","url":"https://www.linode.com/"},{"@type":"Organization","name":"Oracle Cloud","url":"https://www.oracle.com/cloud/cloud-native/kubernetes-engine/"},{"@type":"Organization","name":"Cloudflare","url":"https://www.cloudflare.com/"},{"@type":"Organization","name":"GitHub Copilot","url":"https://github.com/features/copilot"},{"@type":"Organization","name":"Bluehost","url":"https://www.bluehost.com/"}]}]</script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: var(--surface-0);
+      --bg-soft: var(--surface-1);
+      --panel: var(--surface-2);
+      --panel-strong: var(--surface-3);
+      --muted: var(--text-muted);
+      --line: var(--line-strong);
+      --amber: var(--brand);
+      --green: var(--status-ok);
+      --blue: var(--status-info);
+      --red: var(--status-error);
+      --shadow: var(--shadow-raised);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      background:
+        radial-gradient(circle at 18% 8%, #80bfff2e, transparent 24rem),
+        radial-gradient(circle at 86% 4%, #f4c75f29, transparent 20rem),
+        linear-gradient(180deg, #090d12 0%, var(--bg) 48%, #0a0e13 100%);
+      min-width: 320px;
+      color: var(--text);
+      margin: var(--sp-0);
+    }
+    a { color: inherit; text-decoration: none; }
+
+    /* ── Header ── */
+    .site-header {
+      z-index: 10;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      background: #080b0fc7;
+      border-bottom: 1px solid #ffffff14;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: var(--sp-8);
+      padding: 1rem clamp(1rem, 4vw, 4.5rem);
+      position: sticky;
+      top: 0;
+    }
+    .brand, .header-link, nav { align-items: center; display: flex; }
+    .brand { letter-spacing: 0; gap: var(--sp-5); font-weight: 800; }
+    .brand-mark {
+      width: 2.5rem; height: 2.5rem;
+      color: var(--amber);
+      background: linear-gradient(145deg, #f4c75f2e, #80bfff1a);
+      border: 1px solid #f4c75f6b;
+      border-radius: .65rem;
+      place-items: center;
+      font-size: 1.2rem;
+      display: grid;
+    }
+    nav { color: var(--muted); gap: 1.35rem; font-size: .94rem; }
+    nav a:hover, .header-link:hover { color: var(--text); }
+    .header-link {
+      border: 1px solid var(--line);
+      width: fit-content;
+      color: var(--text);
+      border-radius: .55rem;
+      justify-self: end;
+      padding: .72rem 1rem;
+      font-weight: 700;
+    }
+    .header-right { display: flex; align-items: center; gap: .8rem; justify-self: end; }
+
+    /* ── Utility ── */
+    .section-pad { padding: clamp(4rem, 8vw, 7rem) clamp(1rem, 4vw, 4.5rem); scroll-margin-top: 5.5rem; }
+    .section-label {
+      color: var(--amber);
+      letter-spacing: .12em;
+      text-transform: uppercase;
+      margin: var(--sp-0) var(--sp-0) var(--sp-6);
+      font-size: var(--fs-base);
+      font-weight: 900;
+    }
+    h1, h2, h3, p { margin-top: var(--sp-0); }
+    h1 {
+      letter-spacing: 0;
+      max-width: 16ch;
+      margin-bottom: 1.3rem;
+      font-size: clamp(3.2rem, 7vw, 6.5rem);
+      line-height: .92;
+    }
+    h2 {
+      letter-spacing: 0;
+      margin-bottom: var(--sp-6);
+      font-size: clamp(2rem, 4vw, 3.5rem);
+      line-height: .98;
+    }
+    h3 { font-size: 1.2rem; line-height: 1.2; }
+    p { color: var(--muted); font-size: 1.02rem; line-height: 1.7; }
+
+    /* ── Buttons ── */
+    .button { text-decoration: none; }
+
+    /* ── Hero ── */
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.1fr) minmax(18rem, .8fr);
+      align-items: center;
+      gap: clamp(2rem, 5vw, 5rem);
+      min-height: calc(100vh - 74px);
+    }
+    .hero-lede {
+      color: #d7deea;
+      max-width: 44rem;
+      font-size: clamp(1.08rem, 1.4vw, 1.28rem);
+    }
+    .hero-actions { flex-wrap: wrap; gap: .9rem; margin-top: var(--sp-9); display: flex; }
+    .hero-sub-links {
+      margin-top: var(--sp-6);
+      font-size: var(--fs-base);
+      color: var(--muted);
+    }
+    .hero-sub-links a { color: var(--blue); }
+    .hero-sub-links a:hover { text-decoration: underline; }
+    .hero-lede a { color: var(--blue); }
+    .hero-lede a:hover { text-decoration: underline; }
+
+    /* ── Hero rotator: crossfading value statements. Slides are absolutely
+       stacked so the block height stays stable while they fade; a spacer sizes
+       it to the tallest slide. Auto-rotation is JS-driven and disabled under
+       prefers-reduced-motion (handled in JS, not just CSS). ── */
+    /* Grid-stack crossfade: every slide (and the spacer) shares the same grid
+       cell, so the rotator auto-sizes to the TALLEST slide at any breakpoint.
+       This is what prevents a long lede from overflowing a fixed-height spacer
+       and colliding with the actions below (the old absolute+spacer approach
+       only reserved one slide's height). */
+    .hero-rotator { display: grid; }
+    .hero-rotator > .hero-slide,
+    .hero-rotator > .hero-slide-spacer { grid-area: 1 / 1; }
+    .hero-slide {
+      opacity: 0; visibility: hidden;
+      transition: opacity .6s ease;
+    }
+    .hero-slide.is-active { opacity: 1; visibility: visible; }
+    /* Spacer no longer reserves height (the grid does) — keep it fully hidden. */
+    .hero-slide-spacer { visibility: hidden; pointer-events: none; }
+    /* Pin the hero title's font, weight, and size identically on every slide.
+       Without an explicit weight the browser synthesizes bold from whatever
+       Inter weight is (or isn't) installed, so slides rendered subtly different
+       faces. Fixing font-family + font-weight + font-size here makes all slides
+       visually identical regardless of the viewer's installed fonts. */
+    .hero-slide h1, .hero-slide-spacer h1 {
+      margin: 0 0 1.15rem;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-weight: 800;
+      font-size: clamp(3.2rem, 7vw, 6.5rem);
+      line-height: .92;
+      letter-spacing: 0;
+      max-width: 16ch;
+      font-synthesis: none;
+    }
+    .hero-slide .hero-lede, .hero-slide-spacer .hero-lede {
+      font-weight: 400;
+      font-synthesis: none;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .hero-slide { transition: none; }
+    }
+    .hero-dots {
+      display: flex; gap: .55rem; margin-top: 1.4rem;
+    }
+    .hero-dot {
+      width: .55rem; height: .55rem; border-radius: var(--r-pill);
+      border: 0; padding: var(--sp-0); cursor: pointer;
+      background: #ffffff2e;
+      transition: background .2s, transform .2s;
+    }
+    .hero-dot:hover { background: #ffffff5c; }
+    .hero-dot.is-active { background: var(--amber); transform: scale(1.15); }
+    .hero-dot:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
+
+    /* ── Hero proof strip: the live fleet-stats receipts. Numbers are fetched
+       from /api/fleet-stats — a fleet-wide total across every repo Hive manages
+       (all registered public spokes), NOT a single org. A stat is hidden when
+       unavailable rather than showing a fabricated number. ── */
+    .hero-proof {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1.6rem 2.4rem;
+      margin-top: 2.2rem;
+      padding-top: 1.6rem;
+      border-top: 1px solid var(--line);
+      max-width: 44rem;
+    }
+    .hero-proof div { min-width: 7rem; }
+    .hero-proof strong {
+      display: block;
+      font-size: clamp(1.35rem, 2vw, 1.7rem);
+      color: var(--amber);
+      line-height: 1.15;
+      font-variant-numeric: tabular-nums;
+    }
+    .hero-proof span {
+      display: block;
+      font-size: .78rem;
+      color: var(--muted);
+      margin-top: var(--sp-2);
+      line-height: 1.35;
+    }
+    .hero-proof-note {
+      margin-top: var(--sp-6);
+      font-size: var(--fs-sm);
+      color: var(--muted);
+      max-width: 44rem;
+    }
+    .hero-proof-note a { color: var(--blue); }
+    .hero-proof-note a:hover { text-decoration: underline; }
+
+    /* Hero panel */
+    .hero-panel {
+      box-shadow: var(--shadow-card);
+      background: var(--surface-1);
+      border: var(--line-width) solid var(--line-subtle);
+      border-radius: var(--r-lg);
+      padding: var(--sp-8);
+    }
+    .panel-header {
+      color: #d9e1ec;
+      align-items: center;
+      gap: .65rem;
+      margin-bottom: var(--sp-6);
+      font-weight: 800;
+      display: flex;
+    }
+    .signal {
+      background: var(--green);
+      border-radius: var(--r-pill);
+      width: .72rem; height: .72rem;
+      box-shadow: 0 0 0 .38rem #74df9a24;
+    }
+
+    /* ── Bee banner: a bee buzzes to an SVG skep hive and back, atop the live
+       fleet panel. .wb-* scoped; flight bounds are % so it fits the panel. ── */
+    .wb-stage{ position:relative; width:100%; height:56px; margin:-.25rem 0 1rem;
+      border-radius:.7rem; overflow:hidden;
+      background:linear-gradient(180deg, #f4c75f14, transparent 72%); }
+    .wb-stage::before{ content:""; position:absolute; inset:0; opacity:.07; pointer-events:none;
+      background-image:radial-gradient(circle at 50% 50%, transparent 0, transparent 7px, var(--amber) 7px, var(--amber) 8px, transparent 8px);
+      background-size:28px 24px; }
+    .wb-hive{ position:absolute; right:14px; top:50%; filter:drop-shadow(0 3px 4px rgba(0,0,0,.4));
+      animation:wb-sway 6s ease-in-out infinite; transform-origin:50% 3px; }
+    .wb-hive .wb-coils rect{ fill:#e0a52a; stroke:#b9791f; stroke-width:1.1; }
+    .wb-hive .wb-coils rect:nth-child(even){ fill:#f0b429; }
+    @keyframes wb-sway{ 0%,100%{ transform:translateY(-50%) rotate(-3deg); } 50%{ transform:translateY(-50%) rotate(3deg); } }
+    .wb-flyer{ position:absolute; top:50%; left:0; width:100%; will-change:transform; animation:wb-fly 20s ease-in-out infinite; }
+    .wb-facing{ display:inline-block; animation:wb-bank 20s ease-in-out infinite; }
+    .wb-bob{ display:inline-block; animation:wb-bob 3.6s ease-in-out infinite; }
+    .wb-bee{ display:inline-block; font-size:23px; line-height:1; filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));
+      animation:wb-flutter .13s ease-in-out infinite alternate; transform-origin:50% 65%; }
+    @keyframes wb-fly{
+      0%,6%    { transform:translateX(12px); }
+      46%,54%  { transform:translateX(calc(100% - 64px)); }
+      94%,100% { transform:translateX(12px); }
+    }
+    @keyframes wb-bob{ 0%,100%{ transform:translateY(-7px); } 50%{ transform:translateY(7px); } }
+    @keyframes wb-flutter{ 0%{ transform:rotate(-5deg) scaleY(1); } 100%{ transform:rotate(5deg) scaleY(.94); } }
+    @keyframes wb-bank{
+      0%      { transform:scaleX(0); }
+      6%,46%  { transform:scaleX(-1); }
+      50%     { transform:scaleX(0); }
+      54%,94% { transform:scaleX(1); }
+      100%    { transform:scaleX(0); }
+    }
+    .wb-trail{ position:absolute; top:0; left:0; pointer-events:none;
+      animation:wb-bob 3.6s ease-in-out infinite; animation-delay:-0.22s; }
+    .wb-trail i{ position:absolute; top:9px; width:4px; height:2px; border-radius:2px; background:var(--amber);
+      opacity:0; animation:wb-puff 3.6s ease-out infinite; }
+    .wb-trail i:nth-child(1){ left:28px; animation-delay:0s; }
+    .wb-trail i:nth-child(2){ left:36px; animation-delay:.18s; }
+    .wb-trail i:nth-child(3){ left:44px; animation-delay:.36s; }
+    @keyframes wb-puff{ 0%{ opacity:.4; transform:translateY(0) scale(1);} 100%{ opacity:0; transform:translateY(5px) scale(.4);} }
+    @media (prefers-reduced-motion: reduce){
+      .wb-flyer,.wb-facing,.wb-bob,.wb-bee,.wb-trail,.wb-trail i,.wb-hive{ animation:none !important; }
+      .wb-flyer{ transform:translateX(calc(50% - 28px)); }
+      .wb-hive{ transform:translateY(-50%); }
+    }
+    .verdict-card {
+      background: var(--surface-2);
+      border: var(--line-width) solid var(--line-subtle);
+      border-radius: var(--r-lg);
+      gap: var(--sp-3);
+      padding: var(--sp-6);
+      display: grid;
+    }
+    .verdict-card span { color: var(--muted); font-size: .86rem; }
+    .verdict-card strong {
+      color: var(--amber);
+      font-size: clamp(1.8rem, 3vw, 2.8rem);
+      line-height: 1;
+    }
+    /* ── Works-with-your-stack integration groups rendered as pill badges. Cards reuse
+       the proof-card gradient/border treatment for visual consistency. ── */
+    .stack-groups {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--sp-6);
+      display: grid;
+    }
+    .stack-group {
+      box-shadow: var(--shadow-card);
+      background: var(--surface-2);
+      border: var(--line-width) solid var(--line-subtle);
+      border-radius: var(--r-lg);
+      padding: var(--sp-6);
+    }
+    .stack-group-label {
+      color: var(--green);
+      text-transform: uppercase;
+      font-weight: 900;
+      font-size: .78rem;
+      letter-spacing: .05em;
+      margin-bottom: .9rem;
+    }
+    .stack-badges { display: flex; flex-wrap: wrap; gap: var(--sp-4); margin-bottom: .9rem; }
+    .stack-badge {
+      border: 1px solid var(--line);
+      background: var(--bg-soft);
+      color: var(--text);
+      border-radius: var(--r-pill);
+      padding: .38rem .85rem;
+      font-size: .88rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .stack-note { font-size: .9rem; margin: var(--sp-0); }
+
+    /* ── Comparison table ── */
+    .compare-wrap { overflow-x: auto; margin-top: var(--sp-9); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-lg); background: var(--surface-1); box-shadow: var(--shadow-card); }
+    .compare-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; min-width: 860px; }
+    .compare-table th { text-align: center; padding: 14px 14px; color: var(--muted); font-weight: 600; border-bottom: 2px solid var(--line); font-size: 0.72rem; text-transform: uppercase; letter-spacing: .05em; }
+    .compare-table th.cap { text-align: left; }
+    .compare-table th.hive-col { color: var(--amber); }
+    .compare-table td { padding: 12px 14px; border-bottom: 1px solid #ffffff0a; text-align: center; vertical-align: middle; color: var(--muted); }
+    .compare-table td.cap { text-align: left; color: var(--text); font-weight: 600; }
+    .compare-table td.hive-col { background: rgba(244,199,95,0.05); color: var(--text); font-weight: 600; }
+    .compare-table tr:hover td { background: rgba(244,199,95,0.03); }
+    .compare-table tr:hover td.hive-col { background: rgba(244,199,95,0.08); }
+    .compare-table thead th.hive-col { background: rgba(244,199,95,0.08); border-top-left-radius: .5rem; border-top-right-radius: .5rem; }
+    .c-yes { color: var(--green); font-weight: 800; }
+    .c-no { color: #ff7e7e; opacity: .7; }
+    .c-part { color: var(--amber); }
+    .c-note { display: block; font-size: var(--fs-xs); color: var(--muted); margin-top: var(--sp-1); font-weight: 400; }
+    .compare-legend { font-size: 0.72rem; color: var(--muted); margin-top: .8rem; text-align: center; }
+    .compare-foot { font-size: 0.78rem; color: var(--muted); margin-top: 1.2rem; line-height: 1.5; }
+    .compare-foot--center { text-align: center; margin-top: 1.25rem; }
+    .metric-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: .85rem;
+      margin-top: var(--sp-6);
+      display: grid;
+    }
+    .metric-grid div {
+      border: var(--line-width) solid var(--line-subtle);
+      background: var(--surface-2);
+      border-radius: var(--r-lg);
+      gap: var(--sp-3);
+      min-height: calc(var(--sp-9) * 3);
+      padding: var(--sp-6);
+      display: grid;
+    }
+    .metric-grid span { color: var(--muted); font-size: .86rem; }
+    .metric-grid strong { color: var(--green); font-size: var(--fs-2xl); }
+    /* The Public hives tile is an <a> so it can jump to the hive table; give it
+       the same box as the sibling <div> tiles, plus a clickable affordance. */
+    .metric-grid a.stat-jump {
+      border: var(--line-width) solid var(--line-subtle);
+      background: var(--surface-2);
+      border-radius: var(--r-lg);
+      gap: var(--sp-3);
+      min-height: calc(var(--sp-9) * 3);
+      padding: var(--sp-6);
+      display: grid;
+      text-decoration: none;
+      cursor: pointer;
+      transition: border-color var(--duration-fast) ease, background var(--duration-fast) ease;
+    }
+    .metric-grid a.stat-jump:hover { border-color: var(--green); background: var(--surface-3); }
+    /* Muted call-to-action subtext inside a stat tile (e.g. "click to request one"). */
+    .metric-grid a.stat-jump .stat-cta { color: var(--muted); font-size: .7rem; }
+
+    /* ── Loop rail ── */
+    .loop { background: linear-gradient(#0c121900, #121922bf 30%, #12192200); }
+    .loop-rail {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(8rem, 1fr));
+      gap: var(--sp-5);
+      padding-bottom: var(--sp-6);
+      overflow-x: auto;
+    }
+    .loop-step {
+      border: 1px solid var(--line);
+      background: var(--bg-soft);
+      border-radius: .7rem;
+      gap: .8rem;
+      min-height: 7rem;
+      padding: var(--sp-6);
+      display: grid;
+    }
+    .loop-step span { color: var(--amber); font-weight: 900; }
+
+    /* ── Section heading ── */
+    .section-heading { max-width: 54rem; margin-bottom: 2.5rem; }
+
+    /* ── Video / demo section ── */
+    .video-section { text-align: center; }
+    .video-frame {
+      max-width: 62rem; margin: 2.5rem auto 0; border-radius: 14px; overflow: hidden;
+      border: 1px solid var(--line); box-shadow: 0 24px 60px -30px rgba(0,0,0,.55);
+      background: #000;
+    }
+    .video-frame .aspect { position: relative; width: 100%; padding-top: 56.25%; }
+    .video-frame iframe {
+      position: absolute; inset: 0; width: 100%; height: 100%; border: 0;
+    }
+
+    /* ── Proof grid ── */
+    .proof-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--sp-6);
+      display: grid;
+    }
+    .proof-card {
+      box-shadow: var(--shadow);
+      background: linear-gradient(#17212deb, #0c1219eb);
+      border: 1px solid #ffffff1a;
+      border-radius: .85rem;
+      min-height: 12rem;
+      padding: 1.3rem;
+    }
+    .proof-card .tag {
+      color: var(--green);
+      text-transform: uppercase;
+      font-weight: 900;
+      font-size: .78rem;
+      margin-bottom: var(--sp-4);
+    }
+    .proof-card h3 { margin-bottom: var(--sp-4); }
+    .proof-card p { font-size: .9rem; }
+
+    /* ── Get started split ── */
+    .split {
+      display: grid;
+      grid-template-columns: minmax(0, .85fr) minmax(22rem, 1.15fr);
+      align-items: start;
+      gap: clamp(2rem, 5vw, 5rem);
+    }
+    .install-list { gap: var(--sp-6); display: grid; }
+    .install-step {
+      box-shadow: var(--shadow);
+      background: linear-gradient(#17212deb, #0c1219eb);
+      border: 1px solid #ffffff1a;
+      border-radius: .85rem;
+      display: grid;
+      grid-template-columns: 3rem minmax(0, 1fr);
+      gap: var(--sp-6);
+      padding: var(--sp-6);
+    }
+    .install-step > span {
+      width: 3rem; height: 3rem;
+      color: var(--blue);
+      background: #80bfff24;
+      border-radius: .65rem;
+      place-items: center;
+      font-weight: 900;
+      display: grid;
+    }
+
+    /* ── Safety ── */
+    .safety-list {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--sp-6);
+      margin: var(--sp-0);
+      padding: var(--sp-0);
+      list-style: none;
+      display: grid;
+    }
+    .safety-list li {
+      color: #d0e0f0;
+      background: #80bfff0a;
+      border: 1px solid #80bfff32;
+      border-radius: .85rem;
+      min-height: 7rem;
+      padding: 1.15rem;
+      font-weight: 700;
+      line-height: 1.45;
+      font-size: .95rem;
+    }
+
+    /* ── Hive table ── */
+    /* scroll-margin-top clears the sticky .site-header (~4.5rem tall) so an
+       in-page jump (Contributors/Public-hives tiles, leaderboard link) lands
+       with the section's own heading visible, not scrolled up under the nav. */
+    /* Match .section-pad's horizontal geometry (same side padding, no narrower
+       max-width cap) so #hives ("Active Hives") and #leaderboard line up with the
+       full-width sections above them. Previously .section capped at 1200px and
+       centered, so on a wide viewport its left edge sat far right of the
+       edge-to-edge .section-pad sections and the table looked misaligned. */
+    .section { margin: 0 auto; padding: 0 clamp(1rem, 4vw, 4.5rem) 3rem; scroll-margin-top: 5.5rem; }
+    .section > h2 {
+      font-size: var(--fs-2xl);
+      font-weight: 800;
+      margin-bottom: var(--sp-6);
+      display: flex;
+      align-items: center;
+      gap: var(--sp-4);
+    }
+    .hive-table { width: 100%; border-collapse: collapse; font-size: var(--fs-base); margin: 0 auto; }
+    .hive-table th { text-align: center; padding: 10px 12px; color: var(--muted); font-weight: 600; border-bottom: 2px solid var(--line); font-size: var(--fs-sm); white-space: nowrap; text-transform: uppercase; letter-spacing: 0.5px; }
+    .hive-table td { padding: var(--sp-5); border-bottom: 1px solid #ffffff0a; vertical-align: middle; text-align: center; }
+    .hive-table td:first-child { text-align: left; }
+    .hive-table tr:hover td { background: rgba(244,199,95,0.04); }
+    .ai-methods th, .ai-methods td { text-align: left; }
+    .hive-name { font-weight: 600; color: var(--text); }
+    .hive-description { color: var(--muted); font-size: var(--fs-sm); max-width: 32ch; overflow-wrap: anywhere; }
+    .hive-org { color: var(--muted); font-size: var(--fs-sm); }
+    .acmm-badge { --component-status: var(--status-neutral); display: inline-block; padding: var(--badge-pad-y) var(--badge-pad-x); border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 700; white-space: nowrap; cursor: help; background: color-mix(in srgb, var(--component-status) var(--component-tint), transparent); color: var(--component-status); border: var(--line-width) solid color-mix(in srgb, var(--component-status) var(--component-border), transparent); }
+    .acmm-1 { --component-status: var(--acmm-level-1); }
+    .acmm-2 { --component-status: var(--acmm-level-2); }
+    .acmm-3 { --component-status: var(--acmm-level-3); }
+    .acmm-4 { --component-status: var(--acmm-level-4); }
+    .acmm-5 { --component-status: var(--acmm-level-5); }
+    .acmm-6 { --component-status: var(--acmm-level-6); }
+    .mode-badge { --component-status: var(--status-neutral); display: inline-block; padding: var(--badge-pad-y) var(--badge-pad-x); border-radius: var(--r-pill); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; background: color-mix(in srgb, var(--component-status) var(--component-tint), transparent); color: var(--component-status); }
+    .mode-idle { --component-status: var(--status-neutral); }
+    .mode-quiet { --component-status: var(--status-info); }
+    .mode-busy { --component-status: var(--status-warn); }
+    .mode-surge { --component-status: var(--status-error); }
+    .online-dot { width: 8px; height: 8px; min-width: 8px; border-radius: 50%; display: inline-block; margin-right: var(--sp-3); flex-shrink: 0; }
+    .online-dot.on { background: var(--status-ok); box-shadow: 0 0 6px color-mix(in srgb, var(--status-ok) 50%, transparent); }
+    .online-dot.off { background: var(--status-neutral); }
+    .repo-link { font-size: var(--fs-sm); color: var(--blue); }
+
+    /* ── Link grid (references) ── */
+    .link-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+      gap: .8rem;
+    }
+    .link-grid a {
+      border: 1px solid var(--line);
+      background: var(--bg-soft);
+      color: #dbe8f7;
+      border-radius: var(--r-lg);
+      min-height: 5.5rem;
+      padding: var(--sp-6);
+      font-weight: 800;
+    }
+    .link-grid a:hover { color: var(--amber); border-color: #f4c75f9e; }
+    .link-grid a p { font-size: var(--fs-base); margin-top: .4rem; }
+
+    /* ── Ticker ── */
+    .ticker { border-top: 1px solid var(--line); padding: var(--sp-7) var(--sp-0); overflow: hidden; position: relative; }
+    .ticker-track { display: flex; gap: 48px; animation: ticker-scroll 30s linear infinite; width: max-content; }
+    .ticker-track img { height: 36px; width: 36px; border-radius: 50%; opacity: 0.6; transition: opacity 0.2s; }
+    .ticker-track img:hover { opacity: 1; }
+    @keyframes ticker-scroll { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
+
+    /* ── Footer ── */
+    .footer { border-top: 1px solid var(--line); padding: 2rem clamp(1rem, 4vw, 4.5rem); text-align: center; font-size: var(--fs-base); color: var(--muted); }
+    .footer-links { display: flex; justify-content: center; gap: var(--sp-8); margin-bottom: .8rem; }
+    .footer-links a { color: var(--muted); }
+    .footer-links a:hover { color: var(--text); }
+
+    /* ── Sparkline ── */
+    .sparkline { display: inline-block; vertical-align: middle; }
+
+    /* ── Loading ── */
+    .loading { text-align: center; padding: 48px; color: var(--muted); }
+
+    /* ── Responsive ── */
+    @media (max-width: 1100px) {
+      .hero, .split { grid-template-columns: 1fr; }
+      .proof-grid, .safety-list, .stack-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 720px) {
+      .site-header { grid-template-columns: 1fr; position: static; }
+      nav { flex-wrap: wrap; gap: .85rem; }
+      .header-link { justify-self: start; }
+      h1 { font-size: clamp(2.6rem, 12vw, 4rem); }
+      .hero { min-height: auto; }
+      .metric-grid, .proof-grid, .safety-list, .stack-groups { grid-template-columns: 1fr; }
+      .loop-rail { grid-template-columns: repeat(7, minmax(7rem, 1fr)); }
+    }
+    @media (max-width: 480px) {
+      .hero-actions { flex-direction: column; }
+      .link-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ── Header ── -->
+  <header class="site-header">
+    <a href="/" class="brand">
+      <span class="brand-mark">🐝</span>
+      <span>Hive</span>
+    </a>
+    <nav>
+      <a href="/">Hives</a>
+      <a href="#how-it-works">How it works</a>
+      <a href="/learn">Learn</a>
+      <a href="https://docs.hivecommons.dev" target="_blank" rel="noopener noreferrer">Docs</a>
+      <a href="https://hivecommons.dev/benchmarks/" target="_blank" rel="noopener noreferrer" title="Real PR outcomes per model and agent across the fleet">Benchmarks</a>
+      <a href="/reading">Reading</a>
+      <a href="/get-started">Get Started</a>
+      <!-- Skins storefront (RFC #22969 S-45): /skins on the hub redirects to
+           the gallery in hivecommons/docs. -->
+      <a href="/skins" title="Skin marketplace — browse and install skins for your dashboards">Skins</a>
+      <a href="https://hivecommons.dev/discord" target="_blank" rel="noopener">Join our Discord</a>
+      <a href="https://www.twitch.tv/hivecommons" target="_blank" rel="noopener">Live stream (Twitch)</a>
+      <a href="/dashboard" id="nav-dashboard" style="display:none">My Hives</a>
+      <span id="nav-user" style="display:none"></span>
+    </nav>
+    <div class="header-right">
+      <span id="hub-version"></span>
+      <a href="/login" class="header-link" id="nav-login">Sign in</a>
+      <a href="#" class="header-link" id="nav-logout" style="display:none" onclick="fetch('/api/auth/logout',{method:'POST'}).then(function(){location.reload()});return false;">Logout</a>
+    </div>
+  </header>
+
+  <main>
+
+    <!-- ── Hero ── -->
+    <section class="hero section-pad" id="product">
+      <div>
+        <p class="section-label">A co-maintainer that never sleeps</p>
+
+        <!-- ── Rotating hero: one slide per key idea from the plain-language
+             intro at docs.hivecommons.dev/docs/community/what-is-hive-commons,
+             in the same order. The ledes mirror the docs page, but the headlines
+             are this landing page's own copy (keep ledes in sync; no new claims
+             here). Auto-crossfading (JS); the spacer sizes the block to the
+             tallest slide so nothing jumps as slides fade. Auto-rotation is
+             disabled under prefers-reduced-motion. -->
+        <div class="hero-rotator" id="hero-rotator" aria-live="polite">
+          <!-- Spacer (aria-hidden, non-interactive): duplicates the tallest slide
+               so the rotator reserves its height and nothing jumps on crossfade. -->
+          <div class="hero-slide-spacer" aria-hidden="true">
+            <h1>A swarm working on your behalf</h1>
+            <p class="hero-lede">The contributor relay lets anyone who wants to help your project donate their compute and model tokens. They bring their own agent; their API keys and CLI logins stay on their machine. Nobody is added as a collaborator: for each task the hive mints a short-lived, task-scoped GitHub token, then it expires. Contributors work your curated queue under your trust level, filters and gates &mdash; and you still hold every merge decision. <a href="https://docs.hivecommons.dev/docs/community/what-is-hive-commons#contributor-relay-a-swarm-working-on-your-behalf" target="_blank" rel="noopener noreferrer">About the contributor relay</a></p>
+          </div>
+          <div class="hero-slide is-active">
+            <h1>A co-maintainer that never sleeps</h1>
+            <p class="hero-lede">Hive is a co-maintainer system for your GitHub projects. Point it at a repo and it watches the things that pile up &mdash; issues, pull requests, failing CI, CVEs, dependabot alerts &mdash; and sends AI coding agents (Claude, Copilot, Codex, Antigravity, Goose&hellip;) to deal with them: triage, fixes, reviews, releases. You decide how much it is allowed to do. Agents do the chores, while you decide what matters. <a href="https://docs.hivecommons.dev/docs/community/what-is-hive-commons#what-hive-is" target="_blank" rel="noopener noreferrer">What Hive is</a></p>
+          </div>
+          <div class="hero-slide">
+            <h1>More than a terminal agent</h1>
+            <p class="hero-lede">A terminal agent is a power tool: you hold it, aim it, and it stops when you stop. Hive is the workshop that runs the power tools for you, on three rules: <strong>short-lived agents</strong> (every task starts a fresh agent and ends it), <strong>external context</strong> (what the agent needs to know lives in your repo and audit trail, re-injected each time), and <strong>prompts driven by deterministic facts</strong> (templates filled from the issue, the CI log, the diff, the trust level &mdash; not hand-tuned prose). <a href="https://docs.hivecommons.dev/docs/community/what-is-hive-commons#i-already-use-an-agent-how-is-this-different" target="_blank" rel="noopener noreferrer">How it differs</a></p>
+          </div>
+          <div class="hero-slide">
+            <h1>Trust it a little or a lot. You decide.</h1>
+            <p class="hero-lede">Hive picks the work from your real queue, not from a chat prompt, and sets the limits in code. Six trust levels from the AI Codebase Maturity Model (ACMM) &mdash; a framework for how much autonomy a codebase is ready to give agents &mdash; run from L1 advise-only to L6 merge on green CI. Each level gets exactly the GitHub permissions it needs and no more. Start at the bottom; you never have to move up. <a href="https://docs.hivecommons.dev/docs/hive/acmm-policy-matrix" target="_blank" rel="noopener noreferrer">The six levels</a></p>
+          </div>
+          <div class="hero-slide">
+            <h1>Proof, not promises</h1>
+            <p class="hero-lede">Deterministic filters decide what an agent may see; gates (tests, coverage, review, security) decide what may land. The model only makes the judgment calls in between. Every action goes in an audit log, owned by a named human. Deterministic where it can be, a model only where it must be &mdash; that hybrid is what makes the output trustworthy. <a href="https://docs.hivecommons.dev/docs/community/what-is-hive-commons#i-already-use-an-agent-how-is-this-different" target="_blank" rel="noopener noreferrer">Checks and the audit log</a></p>
+          </div>
+          <div class="hero-slide">
+            <h1>Start with one. Manage hundreds.</h1>
+            <p class="hero-lede">A <strong>spoke</strong> is one running Hive, serving your repo(s) &mdash; it is where agents actually work. It runs on your Kubernetes cluster, Podman, or Docker Compose. A <strong>hub</strong> is the control plane for many spokes: it registers, provisions, upgrades and watches them. A spoke works alone. A hub is how you see and manage a fleet of them. <a href="https://docs.hivecommons.dev/docs/community/what-is-hive-commons#hub-and-spoke" target="_blank" rel="noopener noreferrer">Hub and spoke</a></p>
+          </div>
+          <div class="hero-slide">
+            <h1>A swarm working on your behalf</h1>
+            <p class="hero-lede">The contributor relay lets anyone who wants to help your project donate their compute and model tokens. They bring their own agent; their API keys and CLI logins stay on their machine. Nobody is added as a collaborator: for each task the hive mints a short-lived, task-scoped GitHub token, then it expires. Contributors work your curated queue under your trust level, filters and gates &mdash; and you still hold every merge decision. <a href="https://docs.hivecommons.dev/docs/community/what-is-hive-commons#contributor-relay-a-swarm-working-on-your-behalf" target="_blank" rel="noopener noreferrer">About the contributor relay</a></p>
+          </div>
+          <div class="hero-slide">
+            <h1>Self-host it or onboard in minutes</h1>
+            <p class="hero-lede"><strong>Hive the project</strong> is Apache-2.0 code in the hivecommons/hive repository &mdash; run it yourself. <strong>Hive the hosted service</strong> is this site, hive.hivecommons.dev: a hub we operate so you can onboard a spoke without a cluster. Same software, one deployment of it. <a href="https://docs.hivecommons.dev/docs/community/what-is-hive-commons#hive-the-project-vs-the-hosted-service" target="_blank" rel="noopener noreferrer">Project vs hosted service</a> &middot; <a href="https://docs.hivecommons.dev/docs/community/what-is-hive-commons#does-hive-fit-my-project" target="_blank" rel="noopener noreferrer">Does Hive fit my project?</a></p>
+          </div>
+        </div>
+
+        <div class="hero-dots" id="hero-dots" role="tablist" aria-label="Hero highlights"></div>
+
+        <div class="hero-actions">
+          <a class="hv-btn btn-primary button primary" href="/get-started">Request a Hive</a>
+          <a class="hv-btn btn-secondary button secondary" href="#how-it-works">See how it works</a>
+          <a class="hv-btn btn-ghost button tertiary" href="https://arxiv.org/abs/2604.09388" target="_blank">Read the ACMM paper</a>
+          <a class="hv-btn btn-ghost button tertiary" href="https://docs.hivecommons.dev" target="_blank" rel="noopener noreferrer">📖 New to Hive? Getting Started Guide</a>
+        </div>
+        <div class="hero-proof" id="hero-proof">
+          <div>
+            <strong>90%</strong>
+            <span>per-package coverage gate, enforced on every build</span>
+          </div>
+          <div id="proof-prs-merged" hidden>
+            <strong data-stat="prs_merged">—</strong>
+            <span>PRs merged in the last 90 days, fleet-wide</span>
+          </div>
+          <div id="proof-prs-rejected" hidden>
+            <strong data-stat="prs_rejected">—</strong>
+            <span>agent PRs the pipeline rejected before merge (90d)</span>
+          </div>
+          <div id="proof-cves" hidden>
+            <strong data-stat="cves_closed">—</strong>
+            <span>merged PRs referencing a named CVE</span>
+          </div>
+        </div>
+        <p class="hero-proof-note" id="hero-proof-note">The <strong>90% coverage gate</strong> is enforced on Hive's own build. The other figures are <span id="proof-live-label">live</span> across every project Hive manages &mdash; the fleet of <a href="#hives">public hives</a> below &mdash; aggregated over their spokes' contributions. <a href="/learn" target="_blank" rel="noopener">Learn how earned autonomy works</a>.</p>
+        <p class="hero-sub-links">Already running a hive? <a href="/dashboard">Open your dashboard</a> &middot; <a href="/learn">Learn the concepts</a></p>
+      </div>
+
+      <div class="hero-panel">
+        <div class="wb-stage" aria-hidden="true">
+          <svg class="wb-hive" viewBox="0 0 80 92" width="38" height="44">
+            <path d="M40 2 v8" stroke="#8a5a30" stroke-width="3" fill="none"/>
+            <g class="wb-coils">
+              <rect x="30" y="10" width="20" height="9"  rx="4.5"/>
+              <rect x="24" y="18" width="32" height="10" rx="5"/>
+              <rect x="18" y="27" width="44" height="11" rx="5.5"/>
+              <rect x="13" y="37" width="54" height="12" rx="6"/>
+              <rect x="11" y="48" width="58" height="12" rx="6"/>
+              <rect x="13" y="59" width="54" height="12" rx="6"/>
+              <rect x="18" y="70" width="44" height="11" rx="5.5"/>
+              <rect x="26" y="80" width="28" height="10" rx="5"/>
+            </g>
+            <ellipse cx="40" cy="64" rx="7.5" ry="9" fill="#2a1a06"/>
+            <ellipse cx="40" cy="62" rx="7.5" ry="7" fill="#120c04"/>
+          </svg>
+          <div class="wb-flyer"><div class="wb-facing"><div class="wb-trail"><i></i><i></i><i></i></div><div class="wb-bob"><span class="wb-bee">&#x1F41D;</span></div></div></div>
+        </div>
+        <div class="panel-header"><span class="signal"></span> Live fleet status</div>
+        <div class="verdict-card">
+          <span>Hives online</span>
+          <strong id="stat-online">—</strong>
+        </div>
+        <div class="metric-grid">
+          <div><span>Agents running</span><strong id="stat-agents">—</strong></div>
+          <div><span>Managed repos</span><strong id="stat-repos">—</strong></div>
+          <!-- The Contributors tile jumps to the public-hive table (#hives),
+               where the "Want to help?" blurb explains that clicking a hive's
+               Contribute button lends your AI CLI to run its agents via ClankeR.
+               Sending the click straight to the actionable list (rather than the
+               explainer card lower down) is why this points at #hives; the
+               "click to help a hive" CTA names the action, mirroring the
+               "click to request one" Available-hives tile. Same stat-jump
+               affordance/keyboard access as the Public hives tile. -->
+          <a href="#hives" class="stat-jump" title="Help a public hive — lend your CLI to its agents"><span>Contributors</span><strong id="stat-contributors">—</strong><span class="stat-cta">click to help a hive</span></a>
+          <!-- The Public hives tile jumps to the public-hive table below (#hives),
+               since that table IS the list of public hives this count describes.
+               An <a> (not a JS scroll handler) keeps it keyboard-focusable and
+               right-click-openable; the href drives a native smooth scroll via
+               the page's scroll-behavior. -->
+          <a href="#hives" class="stat-jump" title="Jump to the public hives"><span>Public hives</span><strong id="stat-total">—</strong></a>
+          <!-- Available hives = unassigned placeholders a user could claim. The
+               tile links to the Request-a-Hive wizard (/get-started), so seeing
+               "N available" and acting on it is one click. Anchor for the same
+               keyboard/right-click reasons as the Public hives tile. -->
+          <a href="/get-started" class="stat-jump" title="Request one of the available hives"><span>Available hives</span><strong id="stat-available">—</strong><span class="stat-cta">click to request one</span></a>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Works with your stack: SCMs, work sources, sign-in providers ── -->
+    <section class="section-pad" id="integrations">
+      <div class="section-heading">
+        <p class="section-label">Works with your stack</p>
+        <h2>Plug in wherever your work already lives</h2>
+        <p>Hive meets your projects, your backlog, and your identity provider where they are &mdash; no migration required. Point it at the source control you already use, pull work from the trackers your team already fills, and sign in with the accounts you already have.</p>
+      </div>
+      <div class="stack-groups">
+        <div class="stack-group">
+          <p class="stack-group-label">Source control</p>
+          <div class="stack-badges">
+            <span class="stack-badge">GitHub</span>
+            <span class="stack-badge">GitHub Enterprise</span>
+            <span class="stack-badge">GitLab</span>
+            <span class="stack-badge">Gitea</span>
+            <span class="stack-badge">Forgejo</span>
+          </div>
+          <p class="stack-note">GitHub and GitHub Enterprise are the production App path; forge-neutral adapters cover GitLab, Gitea and Forgejo issue and change-request flows as they graduate. Forgejo has its own forge kind on v5, and agent work on a Forgejo-only hive is in progress.</p>
+        </div>
+        <div class="stack-group">
+          <p class="stack-group-label">Work sources</p>
+          <div class="stack-badges">
+            <span class="stack-badge">GitHub Issues</span>
+            <span class="stack-badge">GitHub Projects</span>
+            <span class="stack-badge">Jira Cloud</span>
+            <span class="stack-badge">Jira Data Center</span>
+            <span class="stack-badge">Linear</span>
+            <span class="stack-badge">Spektacular runs</span>
+            <span class="stack-badge">Wavefront graphs</span>
+          </div>
+          <p class="stack-note">Backlog items, long-running run stages, and migration-graph nodes flow into the same governed work queue.</p>
+        </div>
+        <div class="stack-group">
+          <p class="stack-group-label">Sign-in</p>
+          <div class="stack-badges">
+            <span class="stack-badge">Microsoft</span>
+            <span class="stack-badge">GitHub</span>
+            <span class="stack-badge">IBM</span>
+            <span class="stack-badge">Google</span>
+          </div>
+          <p class="stack-note">Plus any other OIDC provider on request &mdash; bring the identity your org already trusts.</p>
+        </div>
+        <div class="stack-group">
+          <p class="stack-group-label">Local AI inference</p>
+          <div class="stack-badges">
+            <a class="stack-badge" href="/contribute#apple-mlx">Apple MLX</a>
+          </div>
+          <p class="stack-note">Optional ClankeR inference on Apple Silicon Macs (macOS 14+), using MLX-LM and the Pi coding agent. You choose the tool-capable model and RAM budget; no automatic weight downloads or cloud fallback. <a href="/contribute#apple-mlx">Install and use with just</a>. Not Apple sign-in or an Apple endorsement.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── How Hive compares ── -->
+    <section class="section-pad" id="compare">
+      <div class="section-heading">
+        <p class="section-label">How Hive compares</p>
+        <h2>The ADLC platform you own outright</h2>
+        <p>A new category is forming around the <strong class="text-default">autonomous development lifecycle (ADLC)</strong> &mdash; agents that triage, code, review, fix, and ship across your repos, continuously. Contenders are everywhere now, from GitHub&rsquo;s own coding agent to Devin to Microsoft Planner to open-source peers like Fullsend. Where Hive stands apart: it makes autonomy something a repo <em>earns</em> as its test coverage grows (the six-level ACMM ladder), enforces what agents can do at the network layer rather than on the honor system, and gives you a live dashboard over the whole fleet &mdash; not just activity buried in GitHub.</p>
+      </div>
+      <div class="compare-wrap">
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th class="cap">Capability</th>
+              <th class="hive-col">Hive</th>
+              <th>Fullsend</th>
+              <th>GitHub Copilot<br>coding agent</th>
+              <th>Devin</th>
+              <th>MS Planner /<br>Jira Rovo</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="cap">Free &amp; open source</td>
+              <td class="hive-col"><span class="c-yes">&#10003;</span><span class="c-note">Apache&#8209;2.0 &middot; Hive Commons</span></td>
+              <td><span class="c-yes">&#10003;</span><span class="c-note">Apache&#8209;2.0</span></td>
+              <td><span class="c-no">&#10007;</span><span class="c-note">Copilot subscription</span></td>
+              <td><span class="c-no">&#10007;</span><span class="c-note">Paid / enterprise</span></td>
+              <td><span class="c-no">&#10007;</span><span class="c-note">M365 / Atlassian license</span></td>
+            </tr>
+            <tr>
+              <td class="cap">Self-hosted / your infra</td>
+              <td class="hive-col"><span class="c-yes">&#10003;</span><span class="c-note">K8s, LXC, Compose, Podman</span></td>
+              <td><span class="c-yes">&#10003;</span><span class="c-note">Self-host supported</span></td>
+              <td><span class="c-no">&#10007;</span><span class="c-note">GitHub-hosted agent</span></td>
+              <td><span class="c-part">Hybrid</span><span class="c-note">Cloud or dedicated deployment</span></td>
+              <td><span class="c-no">&#10007;</span><span class="c-note">Vendor cloud</span></td>
+            </tr>
+            <tr>
+              <td class="cap">Bring your own AI &amp; local models</td>
+              <td class="hive-col"><span class="c-yes">&#10003;</span><span class="c-note">CLI backends + vLLM/llm-d/LiteLLM</span></td>
+              <td><span class="c-part">CLI-based</span><span class="c-note">Model depends on CLI</span></td>
+              <td><span class="c-part">Model picker</span><span class="c-note">Copilot catalog</span></td>
+              <td><span class="c-no">&#10007;</span><span class="c-note">Vendor agent/model</span></td>
+              <td><span class="c-part">Vendor models</span></td>
+            </tr>
+            <tr>
+              <td class="cap">Self-hosted work sources</td>
+              <td class="hive-col"><span class="c-yes">&#10003;</span><span class="c-note">GitHub, Linear, Jira Cloud, Jira Data Center</span></td>
+              <td><span class="c-part">GitHub-native</span></td>
+              <td><span class="c-part">GitHub issues / pull requests + MCP</span></td>
+              <td><span class="c-yes">&#10003;</span><span class="c-note">Jira, Linear, GitHub, GitLab, Bitbucket</span></td>
+              <td><span class="c-part">Planner / Jira cloud</span></td>
+            </tr>
+            <tr>
+              <td class="cap">Multi-agent, specialized roles</td>
+              <td class="hive-col"><span class="c-yes">&#10003;</span><span class="c-note">Scanner, quality, architect, security, ops</span></td>
+              <td><span class="c-yes">&#10003;</span><span class="c-note">Triage&rarr;code&rarr;review&rarr;retro</span></td>
+              <td><span class="c-part">Single coding agent</span><span class="c-note">Extensible via skills/MCP</span></td>
+              <td><span class="c-yes">&#10003;</span><span class="c-note">MultiDevin / subagents</span></td>
+              <td><span class="c-part">Assignable agents</span></td>
+            </tr>
+            <tr>
+              <td class="cap">Cross-hive contribution commons</td>
+              <td class="hive-col"><span class="c-yes">&#10003;</span><span class="c-note">Subscribe, rank, spread, or route to neediest hives</span></td>
+              <td><span class="c-no">&#10007;</span></td>
+              <td><span class="c-no">&#10007;</span></td>
+              <td><span class="c-no">&#10007;</span></td>
+              <td><span class="c-no">&#10007;</span></td>
+            </tr>
+            <tr>
+              <td class="cap">Per-repo swarms &amp; leaderboards</td>
+              <td class="hive-col"><span class="c-yes">&#10003;</span><span class="c-note">Swarm mode, Discord announcements, themes</span></td>
+              <td><span class="c-no">&#10007;</span></td>
+              <td><span class="c-no">&#10007;</span></td>
+              <td><span class="c-part">Parallel sessions</span></td>
+              <td><span class="c-part">Team dashboards</span></td>
+            </tr>
+            <tr>
+              <td class="cap">Spec-driven long-running runs</td>
+              <td class="hive-col"><span class="c-yes">&#10003;</span><span class="c-note">Spektacular spec&rarr;plan&rarr;implement stages</span></td>
+              <td><span class="c-no">&#10007;</span></td>
+              <td><span class="c-part">Plans then codes</span></td>
+              <td><span class="c-yes">&#10003;</span><span class="c-note">Interactive planning</span></td>
+              <td><span class="c-yes">&#10003;</span><span class="c-note">Work breakdown</span></td>
+            </tr>
+            <tr>
+              <td class="cap">Enforced permissions at network layer</td>
+              <td class="hive-col"><span class="c-yes">&#10003;</span><span class="c-note">MITM proxy + scoped tokens</span></td>
+              <td><span class="c-part">Guarded paths</span><span class="c-note">Sandbox / post-steps</span></td>
+              <td><span class="c-part">Branch rules + repo permissions</span></td>
+              <td><span class="c-part">Rule engine / sandbox</span></td>
+              <td><span class="c-part">Graph / Jira ACLs</span></td>
+            </tr>
+            <tr>
+              <td class="cap">Graduated autonomy levels</td>
+              <td class="hive-col"><span class="c-yes">&#10003;</span><span class="c-note">ACMM L1&ndash;L6, advisory&rarr;auto-merge</span></td>
+              <td><span class="c-no">&#10007;</span><span class="c-note">No public maturity ladder</span></td>
+              <td><span class="c-no">&#10007;</span></td>
+              <td><span class="c-part">Ask / approve controls</span></td>
+              <td><span class="c-no">&#10007;</span></td>
+            </tr>
+            <tr>
+              <td class="cap">Transparent AI cost, budgets &amp; local incentives</td>
+              <td class="hive-col"><span class="c-yes">&#10003;</span><span class="c-note">Per-model cost, weekly budget, local-model achievements</span></td>
+              <td><span class="c-part">Metrics repos</span></td>
+              <td><span class="c-part">Quota / premium requests</span></td>
+              <td><span class="c-part">Usage-based ACUs</span></td>
+              <td><span class="c-part">License / app quotas</span></td>
+            </tr>
+            <tr>
+              <td class="cap">Durable work ledger &amp; reviewed DAG plans</td>
+              <td class="hive-col"><span class="c-yes">&#10003;</span><span class="c-note">Git-backed beads + plan review gate</span></td>
+              <td><span class="c-no">&#10007;</span><span class="c-note">GitHub issues / pull requests as state</span></td>
+              <td><span class="c-part">Task plan in PR / issue</span></td>
+              <td><span class="c-yes">&#10003;</span><span class="c-note">Planning workspace</span></td>
+              <td><span class="c-yes">&#10003;</span><span class="c-note">Task lists / work breakdown</span></td>
+            </tr>
+            <tr>
+              <td class="cap">Dashboard &amp; fleet observability</td>
+              <td class="hive-col"><span class="c-yes">&#10003;</span><span class="c-note">Live dashboard, governor, teams, swarm and fleet leaderboards</span></td>
+              <td><span class="c-part">Metrics dashboards</span></td>
+              <td><span class="c-part">Agents panel / GitHub UI</span></td>
+              <td><span class="c-yes">&#10003;</span><span class="c-note">Vendor UI</span></td>
+              <td><span class="c-yes">&#10003;</span><span class="c-note">Planner / Jira UI</span></td>
+            </tr>
+            <tr>
+              <td class="cap">Conversational admin MCP</td>
+              <td class="hive-col"><span class="c-part">Edge</span><span class="c-note">v6 only: /api/admin/mcp + hive-admin-mcp</span></td>
+              <td><span class="c-no">&#10007;</span></td>
+              <td><span class="c-yes">&#10003;</span><span class="c-note">MCP for agent tools</span></td>
+              <td><span class="c-part">API / integrations</span></td>
+              <td><span class="c-part">Copilot / Rovo agents</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="compare-legend"><span class="c-yes">&#10003;</span> yes &nbsp;&middot;&nbsp; <span class="c-part">partial</span> &nbsp;&middot;&nbsp; <span class="c-no">&#10007;</span> no. Competitor rows reflect each vendor&rsquo;s public documentation checked on 2026-09-25; comparisons are our own.</p>
+      <p class="compare-foot">Hive&rsquo;s plan decomposition is now part of the same governed loop as the rest of the product: click <strong>Plan</strong> on an issue (or add the <code>plan</code> label) and Hive creates an ordered sub-task DAG, holds it for human review, and can re-kick the architect when an approved plan stalls. Recent v5 work also expands where work can originate &mdash; including Jira Data Center / Server &mdash; and how contributors route effort across The Commons.</p>
+    </section>
+
+    <!-- ── Watch: latest presentation ── -->
+    <section class="section-pad video-section" id="watch">
+      <div class="section-heading" style="margin-left:auto;margin-right:auto">
+        <p class="section-label">Watch</p>
+        <h2>How Hive works &mdash; and why not build your own</h2>
+        <p>A walkthrough of the agents, the governor, and the guardrails that make Hive safe to leave running &mdash; and why standing up your own agent loop means re-solving problems Hive already handles.</p>
+      </div>
+      <div class="video-frame">
+        <div class="aspect">
+          <iframe src="https://www.youtube-nocookie.com/embed/_5zt6m4qQnI"
+            title="How Hive works — and why to use it instead of building your own"
+            loading="lazy"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            referrerpolicy="strict-origin-when-cross-origin"
+            allowfullscreen></iframe>
+        </div>
+      </div>
+      <p class="compare-foot compare-foot--center">
+        More talks:
+        <a href="https://www.youtube.com/watch?v=TidpxLvNwFU">Maintaining at Agent Speed with Hive Commons</a>
+        &mdash; Andy Anderson, KubeCon NA 2026 lightning talk (6 min)
+        &nbsp;&middot;&nbsp;
+        <a href="https://www.youtube.com/watch?v=bUhCBYi4dys">How Project Bluefin uses Hive</a>
+        &mdash; Jorge Castro, GitHub Universe 2026
+      </p>
+    </section>
+
+    <!-- ── How it works ── -->
+    <section class="loop section-pad" id="how-it-works">
+      <div class="section-heading">
+        <p class="section-label">How it works</p>
+        <h2>Coverage first, then autonomy</h2>
+        <p>Point a hive at your project and start at L1, where agents only advise. Strong test coverage is what earns the confidence to go further &mdash; but the autonomy level never rises on its own. You (the admin) choose to raise it, and only then do agents take on more: filing issues, opening hold-gated pull requests, and eventually merging when checks pass. Coverage tells you when it's safe to level up; the decision is always yours. A governor decides minute by minute how hard they work based on your queue depth. Hive doesn&rsquo;t replace maintainers; it earns its way into the work.</p>
+      </div>
+      <div class="loop-rail">
+        <div class="loop-step"><span>01</span><h3>Issue filed</h3><p style="font-size:.86rem">A bug report, feature request, or dependency alert lands in the work source.</p></div>
+        <div class="loop-step"><span>02</span><h3>Triage</h3><p style="font-size:.86rem">The scanner agent reads, labels, and assigns the issue within minutes.</p></div>
+        <div class="loop-step"><span>03</span><h3>Fix agent</h3><p style="font-size:.86rem">A specialized agent writes the fix in an isolated worktree, opens a pull request or merge request.</p></div>
+        <div class="loop-step"><span>04</span><h3>Coverage gate</h3><p style="font-size:.86rem">The deterministic pipeline gates the merge &mdash; build, lint, and a per-package coverage threshold. Roughly 1 in 7 agent change requests is rejected here.</p></div>
+        <div class="loop-step"><span>05</span><h3>Review</h3><p style="font-size:.86rem">Reviewer agents check post-merge state, GA4 regressions, and invariant drift.</p></div>
+        <div class="loop-step"><span>06</span><h3>Merge</h3><p style="font-size:.86rem">Change requests merge when checks pass at the autonomy level you allow. No human approval needed at L6.</p></div>
+        <div class="loop-step"><span>07</span><h3>Rerun</h3><p style="font-size:.86rem">The loop restarts. Security patches, dep updates, and test fixes happen continuously.</p></div>
+      </div>
+    </section>
+
+    <!-- ── Proof / Options ── -->
+    <section class="section-pad">
+      <div class="section-heading">
+        <p class="section-label">Why Hive</p>
+        <h2>Automate the mundane, reclaim your time</h2>
+        <p>Hive is not about replacing humans. Security patches, dependency updates, test fixes, and issue triage are essential but repetitive. Hive automates them so maintainers can spend time on outreach, adoption, innovation, and strategy &mdash; the things that are often neglected.</p>
+      </div>
+      <div class="proof-grid">
+        <div class="proof-card">
+          <div class="tag">Hosted</div>
+          <h3>Get a hive for your project</h3>
+          <p>Hosted on our infrastructure &mdash; no Kubernetes, no setup. Request one and invite contributors to run the agents.</p>
+          <div class="mt-6"><a class="hv-btn btn-primary button primary" href="/get-started">Request a Hive</a></div>
+          <p style="font-size:.8rem;margin-top:.8rem"><a class="text-info" href="/get-started#self-host">Prefer to self-host? →</a></p>
+        </div>
+        <div class="proof-card" id="contribute-compute">
+          <div class="tag">Community</div>
+          <h3>Contribute compute to a hive</h3>
+          <p>Lend your AI CLI to run agents for a public project via ClankeR, the contributor relay. Pick a public hive from the table below, run the contribute command, and ClankeR hands your CLI tasks to work &mdash; your GitHub username shows up as a live contributor on that hive with the PRs you land, not as a new hive. Earn trust tiers as you complete tasks and climb the leaderboard.</p>
+          <div class="mt-6"><a class="hv-btn btn-secondary button secondary" href="/get-started#contribute">Start contributing</a></div>
+        </div>
+        <div class="proof-card">
+          <div class="tag">Deterministic</div>
+          <h3>A pipeline, not a prompt</h3>
+          <p>Filtering, classification, and merge-gating are shell scripts that run <em>before</em> any LLM sees the work. Agents only get the judgment calls &mdash; and a coverage threshold decides what actually lands.</p>
+          <div class="mt-6"><a class="hv-btn btn-ghost button tertiary" href="/learn">Learn the architecture</a></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Get started ── -->
+    <section class="section-pad" id="get-started">
+      <div class="split">
+        <div class="section-heading">
+          <p class="section-label">Get started</p>
+          <h2>Running in minutes</h2>
+          <p>The recommended path starts with a hosted hive &mdash; no cluster or infrastructure required. Self-hosting is also fully supported.</p>
+          <div style="margin-top:var(--sp-8);display:flex;gap:.8rem;flex-wrap:wrap">
+            <a class="hv-btn btn-primary button primary" href="/get-started">Request a Hive</a>
+            <a class="hv-btn btn-ghost button tertiary" href="/get-started#self-host">Self-host guide</a>
+          </div>
+        </div>
+        <div class="install-list">
+          <div class="install-step">
+            <span>1</span>
+            <div><h3>Login with GitHub</h3><p style="font-size:.88rem">Authenticate so we can provision your hive and connect your work source and provider app.</p></div>
+          </div>
+          <div class="install-step">
+            <span>2</span>
+            <div><h3>Install the Hive App</h3><p style="font-size:.88rem">Grant the Hive provider app access to the projects you want maintained.</p></div>
+          </div>
+          <div class="install-step">
+            <span>3</span>
+            <div><h3>Choose your autonomy level</h3><p style="font-size:.88rem">Pick an ACMM level from L1 Inception to L6 Autonomous. Start conservative, upgrade anytime.</p></div>
+          </div>
+          <div class="install-step">
+            <span>4</span>
+            <div><h3>Connect your AI provider</h3><p style="font-size:.88rem">On each agent card, pick the CLI (Claude Code, Copilot, Codex, Goose, OpenHands, &hellip;) and model, then authenticate &mdash; open the agent's terminal and run the CLI's login command, or use the card's Login button. Prefer local? Point agents at your own models via vLLM or llm-d &mdash; no provider account needed.</p></div>
+          </div>
+          <div class="install-step">
+            <span>5</span>
+            <div><h3>Agents start working</h3><p style="font-size:.88rem">Within minutes, agents begin triaging issues, writing fixes, and opening PRs. Watch from your dashboard.</p></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Safety ── -->
+    <section class="section-pad">
+      <div class="section-heading">
+        <p class="section-label">Safety model</p>
+        <h2>Conservative by default</h2>
+        <p>Every level of autonomy is opt-in. The deterministic pipeline gates every change before any AI or merge touches it.</p>
+      </div>
+      <ul class="safety-list">
+        <li>CI must pass before any PR merges. No exceptions at any ACMM level.</li>
+        <li>Agents cannot push directly to main. All changes go through PRs with full audit trails.</li>
+        <li>You control the autonomy level. Start at L1 Inception and upgrade when you&rsquo;re ready.</li>
+        <li>Deterministic pipeline filters before LLMs. Build, lint, test, and policy checks gate every change.</li>
+        <li>All agent actions are logged. Full transparency in the dashboard and GitHub activity.</li>
+        <li>Hosted hives are isolated. Your code stays in your projects &mdash; the hive reads issues and opens PRs.</li>
+      </ul>
+    </section>
+
+    <!-- ── Supported AI methods ── -->
+    <section class="section-pad" id="methods">
+      <div class="section-heading">
+        <p class="section-label">Bring your own AI</p>
+        <h2>Runs the AI you already have</h2>
+        <p>Each agent picks its own method and model. Use a subscription CLI, an API-key provider, or point agents at your own models &mdash; no provider account required for self-hosted inference.</p>
+      </div>
+      <div style="overflow-x:auto">
+        <table class="hive-table ai-methods">
+          <thead>
+            <tr><th>Method</th><th>Type</th><th>Models</th><th>Authentication</th></tr>
+          </thead>
+          <tbody>
+            <tr><td class="hive-name">Claude Code</td><td>CLI agent · T1 core / T2 local</td><td>Anthropic (Opus, Sonnet, Haiku)</td><td>Anthropic subscription &mdash; dashboard Login button or <code style="background:#17212d;border:1px solid var(--line);padding:1px 5px;border-radius:var(--r-sm);color:var(--amber)">/login</code> in the agent terminal</td></tr>
+            <tr><td class="hive-name">Claude Code via LiteLLM</td><td>CLI agent through gateway · T1 core / T2 local</td><td>Anything behind your LiteLLM endpoint</td><td>LiteLLM endpoint URL + optional API key</td></tr>
+            <tr><td class="hive-name">GitHub Copilot CLI</td><td>CLI agent · T1 core / T2 local</td><td>Copilot catalog (Claude, GPT, Gemini)</td><td>GitHub device-flow login</td></tr>
+            <tr><td class="hive-name">OpenAI Codex CLI</td><td>CLI agent · T1 core / T2 local</td><td>OpenAI</td><td>OpenAI login or API key</td></tr>
+            <tr><td class="hive-name">Goose</td><td>CLI agent · T1 pod / T3 local</td><td>Multi-provider</td><td>Provider API key</td></tr>
+            <tr><td class="hive-name">OpenCode</td><td>CLI agent · T2 deny-listed</td><td>Multi-provider</td><td>Provider credentials</td></tr>
+            <tr><td class="hive-name">Muse Code</td><td>CLI agent · T2 supported</td><td>Meta / multi-provider</td><td>CLI login</td></tr>
+            <tr><td class="hive-name">Google Antigravity</td><td>CLI agent · T3 experimental</td><td>Google</td><td>Google account or API key</td></tr>
+            <tr><td class="hive-name">IBM Bob</td><td>CLI agent · T3 experimental</td><td>IBM</td><td>CLI login or API-key headless setup</td></tr>
+            <tr><td class="hive-name">Pi</td><td>CLI agent · T3 experimental</td><td>Multi-provider</td><td>CLI login / provider credentials</td></tr>
+            <tr><td class="hive-name">Aider</td><td>CLI agent · T3 experimental</td><td>Multi-provider</td><td>Provider API key</td></tr>
+            <tr><td class="hive-name">Kilo Code</td><td>CLI agent · T3 experimental</td><td>Multi-provider</td><td>Provider credentials</td></tr>
+            <tr><td class="hive-name">Oh My Pi</td><td>CLI agent · T3 experimental</td><td>Multi-provider</td><td>Provider credentials</td></tr>
+            <tr><td class="hive-name">OpenHands</td><td>CLI agent · T3 experimental, headless-only</td><td>Multi-provider</td><td>OpenHands CLI credentials</td></tr>
+            <tr><td class="hive-name">Gemini CLI</td><td>CLI agent · Go-side only</td><td>Gemini</td><td>Google account or API key</td></tr>
+            <tr><td class="hive-name">vLLM</td><td>Self-hosted inference gateway</td><td>Your own models, your GPUs</td><td>Endpoint URL; API key optional</td></tr>
+            <tr><td class="hive-name">llm-d</td><td>Distributed inference gateway</td><td>Your own models, your cluster</td><td>Endpoint URL; API key optional</td></tr>
+            <tr><td class="hive-name">LiteLLM</td><td>OpenAI-compatible gateway</td><td>Anything behind your LiteLLM endpoint</td><td>Endpoint URL + API key</td></tr>
+            <tr><td class="hive-name">watsonx.ai</td><td>OpenAI-compatible gateway</td><td>IBM Granite and configured watsonx models</td><td>IBM Cloud API key + project ID</td></tr>
+            <tr><td class="hive-name">OpenRouter</td><td>OpenAI-compatible gateway</td><td>OpenRouter model catalog</td><td>OpenRouter API key</td></tr>
+            <tr><td class="hive-name">Custom OpenAI-compatible</td><td>OpenAI-compatible gateway</td><td>Configured endpoint models</td><td>Endpoint URL + optional API key</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ── Active Hives table ── -->
+    <section class="section" id="hives">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--sp-5)">
+        <h2>Active Hives</h2>
+        <input type="text" id="hive-search" placeholder="Search hives..." oninput="renderHives()" style="padding:8px 14px;background:var(--bg-soft);border:1px solid var(--line);border-radius:var(--r);color:var(--text);font-size:0.85rem;width:250px">
+      </div>
+      <!-- Contribute blurb: the Contributors tile and the "Contribute compute"
+           card both point here, so name the action next to the list it refers to. -->
+      <p style="color:var(--muted);font-size:.85rem;margin:-4px 0 14px;max-width:60ch">Want to help? Pick a public hive below and click its <strong class="text-default">Contribute</strong> button to run its agents through ClankeR and contribute fixes to a hive of your choice. Your work shows up as tasks completed under your GitHub username, on that hive and on the <a class="text-info" href="#leaderboard">leaderboard</a>.</p>
+      <div id="hive-table-container"><div class="loading">Loading hives...</div></div>
+    </section>
+
+    <!-- ── Leaderboard ── -->
+    <section class="section" id="leaderboard">
+      <h2>Cross-Hive Leaderboard</h2>
+      <div id="leaderboard-container"><div class="loading">Loading leaderboard...</div></div>
+    </section>
+
+    <!-- ── References ── -->
+    <section class="section-pad">
+      <div class="section-heading">
+        <p class="section-label">References</p>
+        <h2>Explore the ecosystem</h2>
+      </div>
+      <div class="link-grid">
+        <a href="https://github.com/hivecommons/hive" target="_blank"><span>Source code</span><p>source repository</p></a>
+        <a href="https://arxiv.org/abs/2604.09388" target="_blank"><span>ACMM Paper</span><p>Autonomy framework</p></a>
+        <a href="/learn"><span>Architecture</span><p>How hive works</p></a>
+        <a href="https://hivecommons.dev" target="_blank"><span>Hive Commons</span><p>Project home</p></a>
+        <a href="/get-started"><span>Get started</span><p>Request a hive</p></a>
+        <a href="https://github.com/hivecommons/hive/issues/10625" target="_blank" rel="noopener"><span>gh-aw</span><p>GitHub Agentic Workflows positioning</p></a>
+        <a href="https://github.com/hivecommons/hive/issues/10626" target="_blank" rel="noopener"><span>Symphony</span><p>OpenAI orchestration positioning</p></a>
+        <a href="https://github.com/BloopAI/vibe-kanban" target="_blank" rel="noopener"><span>vibe-kanban</span><p>agent-work coordination UI</p></a>
+        <a href="https://github.com/hivecommons/hive/issues/10627" target="_blank" rel="noopener"><span>Goose / AAIF</span><p>Agentic AI Foundation positioning</p></a>
+      </div>
+    </section>
+
+    <section class="ticker" id="ticker"></section>
+
+    <!-- ── Reading List (dynamic: Hive Commons Substack) ── -->
+    <style>
+      .reading-list { padding: 3rem clamp(1rem, 4vw, 4.5rem) 4rem; border-top: 1px solid var(--line); }
+      .reading-list .rl-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .6rem; margin-bottom: 1.6rem; }
+      .reading-list h2 { font-size: clamp(1.5rem, 3vw, 2rem); margin: var(--sp-0); }
+      .reading-list .rl-sub { color: var(--muted); font-size: .96rem; margin: .35rem 0 0; }
+      .reading-list .rl-meta { color: var(--muted); font-size: var(--fs-base); }
+      .reading-list .rl-meta a { color: var(--blue); }
+      .reading-list .rl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--sp-6); }
+      .reading-list .rl-card { background: var(--bg-soft); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 1.15rem 1.25rem; display: flex; flex-direction: column; gap: var(--sp-4); transition: border-color .15s ease; overflow: hidden; }
+      .reading-list .rl-card:hover { border-color: #80bfff4d; }
+      .reading-list .rl-card a.rl-title { color: var(--blue); font-weight: 600; font-size: 1.02rem; line-height: 1.4; text-decoration: none; }
+      .reading-list .rl-card a.rl-title:hover { text-decoration: underline; }
+      .reading-list .rl-card .rl-by { color: var(--muted); font-size: .85rem; margin-top: auto; }
+      .reading-list .rl-card .rl-date { color: #6b7688; font-size: .8rem; }
+    </style>
+    <section class="reading-list" id="reading-list">
+      <div class="rl-head">
+        <div>
+          <h2>Reading List</h2>
+          <p class="rl-sub">From the Hive Commons Substack.</p>
+        </div>
+        <div class="rl-meta">
+          <span id="rl-updated"></span>
+          <a href="https://substack.com/@hivecommons" target="_blank" rel="noopener">View all on Substack &rarr;</a>
+        </div>
+      </div>
+      <div class="rl-grid" id="rl-grid"></div>
+    </section>
+
+
+    <section class="hv-infra-thanks hv-integration-band" aria-labelledby="integrations-title">
+      <h2 id="integrations-title">Works with the agents and inference engines you already use</h2>
+      <p>Hive can drive the current T1/T2/T3 agent backends, OpenHands included as new experimental, plus Spektacular (Spek) for long-running run planning. This list describes software integrations and does not imply endorsement or partnership unless marked Partner. TypeSafe AI is a Hive Commons partner.</p>
+      <p><a href="https://docs.hivecommons.dev/docs/hive/integrations">See all integrations →</a></p>
+      <div class="hv-integration-groups">
+        <section class="hv-integration-group" aria-labelledby="work-source-title">
+          <h3 id="work-source-title">Work sources</h3>
+          <ul class="hv-infra-logo-row" aria-label="Supported work-source integrations">
+            <li><a class="hv-infra-logo-chip" href="https://github.com/crustify-rs/crustify" aria-label="Crustify C/C++ to Rust migration campaigns">
+              <span><span class="hv-infra-logo-label">Crustify</span><span class="hv-infra-logo-note">C/C++→Rust migration campaigns</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://github.com/crustify-rs/wavefront" aria-label="Wavefront migration graph work source">
+              <span><span class="hv-infra-logo-label">Wavefront</span><span class="hv-infra-logo-note">migration graph work source · governor.work_source.wavefront</span></span>
+            </a></li>
+          </ul>
+        </section>
+
+        <section class="hv-integration-group" aria-labelledby="agent-cli-title">
+          <h3 id="agent-cli-title">Agent CLIs by support tier</h3>
+          <p class="muted">T1 core: claude, litellm, copilot, codex, goose. T2 supported local path: claude/litellm, codex, copilot, muse, opencode. T3 experimental: goose local, agy, bob, pi, aider, kilo, omp, openhands, omnigent, qwen, crush, droid, codewhale, kiro, grok, hermes, openclaw. Gemini is Go-side only.</p>
+          <ul class="hv-infra-logo-row" aria-label="Supported agent CLI backends">
+            <li><a class="hv-infra-logo-chip" href="https://www.anthropic.com/claude-code" aria-label="Claude Code by Anthropic, backend claude">
+              <img src="/static/integrations/claude.svg" alt="Claude Code by Anthropic" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">Claude Code</span><span class="hv-infra-logo-note">Anthropic · backend: claude</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://www.litellm.ai/" aria-label="Claude Code via LiteLLM, backend litellm">
+              <img src="/static/integrations/litellm.png" alt="LiteLLM by BerriAI" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">Claude Code via LiteLLM</span><span class="hv-infra-logo-note">BerriAI proxy · backend: litellm</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://docs.github.com/copilot/reference/copilot-cli-reference" aria-label="GitHub Copilot CLI, backend copilot">
+              <img src="/static/integrations/githubcopilot.svg" alt="GitHub Copilot CLI by GitHub" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">GitHub Copilot CLI</span><span class="hv-infra-logo-note">GitHub · backend: copilot</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://block.github.io/goose/" aria-label="Goose by Block, backend goose">
+              <img src="/static/integrations/goose.png" alt="Goose by Block" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">Goose</span><span class="hv-infra-logo-note">Block / AAIF · backend: goose</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://github.com/openai/codex" aria-label="OpenAI Codex CLI, backend codex">
+              <img src="/static/integrations/openai.svg" alt="OpenAI Codex CLI by OpenAI" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">OpenAI Codex CLI</span><span class="hv-infra-logo-note">OpenAI · backend: codex</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://pi.dev/" aria-label="Pi by Earendil Works, backend pi">
+              <img src="/static/integrations/pi.png" alt="Pi by Earendil Works" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">Pi</span><span class="hv-infra-logo-note">Earendil Works · backend: pi</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://bob.ibm.com/" aria-label="IBM Bob, backend bob">
+              <img src="/static/integrations/ibm.svg" alt="IBM Bob by IBM" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">IBM Bob</span><span class="hv-infra-logo-note">IBM · backend: bob</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://aider.chat/" aria-label="Aider, backend aider">
+              <img src="/static/integrations/aider.png" alt="Aider open source coding agent" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">Aider</span><span class="hv-infra-logo-note">Open source · backend: aider</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://github.com/google-gemini/gemini-cli" aria-label="Gemini CLI by Google, backend gemini">
+              <img src="/static/integrations/googlegemini.svg" alt="Gemini CLI by Google" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">Gemini CLI</span><span class="hv-infra-logo-note">Google · backend: gemini</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://antigravity.google/product/antigravity-cli" aria-label="Google Antigravity CLI, backend agy">
+              <img src="/static/integrations/google.svg" alt="Google Antigravity CLI by Google" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">Google Antigravity CLI</span><span class="hv-infra-logo-note">Google · backend: agy</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://opencode.ai/docs/" aria-label="OpenCode, backend opencode">
+              <img src="/static/integrations/opencode.svg" alt="OpenCode agent CLI" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">OpenCode</span><span class="hv-infra-logo-note">OpenCode · backend: opencode</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://kilo.ai/docs/code-with-ai/platforms/cli" aria-label="Kilo Code, backend kilo">
+              <img src="/static/integrations/kilo.png" alt="Kilo Code agent CLI" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">Kilo Code</span><span class="hv-infra-logo-note">Kilo · backend: kilo</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://musecodes.io/docs/" aria-label="Muse Code, backend muse">
+              <img src="/static/integrations/meta.svg" alt="Muse Code by Meta" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">Muse Code</span><span class="hv-infra-logo-note">Meta · backend: muse</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://github.com/can1357/oh-my-pi" aria-label="Oh My Pi, backend omp">
+              <span><span class="hv-infra-logo-label">Oh My Pi</span><span class="hv-infra-logo-note">Stencil Labs · backend: omp</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://github.com/OpenHands/OpenHands" aria-label="OpenHands CLI, backend openhands, new experimental">
+              <img src="/static/integrations/openhands.svg" alt="OpenHands agent CLI" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">OpenHands</span><span class="hv-infra-logo-note">new experimental · backend: openhands · headless-only</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://github.com/omnigent-ai/omnigent" aria-label="Omnigent CLI, backend omnigent, experimental meta-harness">
+              <span><span class="hv-infra-logo-label">Omnigent</span><span class="hv-infra-logo-note">experimental meta-harness · backend: omnigent</span></span>
+            </a></li>
+          </ul>
+        </section>
+
+        <section class="hv-integration-group" aria-labelledby="planning-title">
+          <h3 id="planning-title">Planning and runs</h3>
+          <ul class="hv-infra-logo-row" aria-label="Supported planning and run integrations">
+            <li><a class="hv-infra-logo-chip" href="https://github.com/hivecommons/spektacular" aria-label="Spektacular, also called Spek, stage runner">
+              <span><span class="hv-infra-logo-label">Spektacular <span aria-hidden="true">(Spek)</span></span><span class="hv-infra-logo-note">creates speks for long-running runs</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://github.com/withastro/flue" aria-label="Flue external-execution pilot, runs.external.flue">
+              <span><span class="hv-infra-logo-label">Flue</span><span class="hv-infra-logo-note">external-execution pilot · runs.external.flue · extwork_flue</span></span>
+            </a></li>
+          </ul>
+        </section>
+        <section class="hv-integration-group" aria-labelledby="inference-title">
+          <h3 id="inference-title">Inference engines</h3>
+          <ul class="hv-infra-logo-row" aria-label="Supported inference engine backends">
+            <li><a class="hv-infra-logo-chip" href="https://www.vllm.ai/" aria-label="vLLM, backend vllm">
+              <img src="/static/integrations/vllm.png" alt="vLLM inference engine" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">vLLM</span><span class="hv-infra-logo-note">vLLM project · backend: vllm</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://llm-d.ai/" aria-label="llm-d, backend llm-d">
+              <img src="/static/integrations/llm-d.png" alt="llm-d inference engine" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">llm-d</span><span class="hv-infra-logo-note">llm-d project · backend: llm-d</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://www.litellm.ai/" aria-label="LiteLLM, backend litellm">
+              <img src="/static/integrations/litellm.png" alt="LiteLLM by BerriAI" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">LiteLLM</span><span class="hv-infra-logo-note">BerriAI · backend: litellm</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://www.ibm.com/products/watsonx-ai" aria-label="IBM watsonx.ai, backend watsonx">
+              <img src="/static/integrations/ibm.svg" alt="IBM watsonx.ai by IBM" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">IBM watsonx.ai</span><span class="hv-infra-logo-note">IBM · backend: watsonx</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://platform.openai.com/docs/api-reference/chat" aria-label="Custom OpenAI-compatible gateway">
+              <span><span class="hv-infra-logo-label">Custom OpenAI-compatible</span><span class="hv-infra-logo-note">gateway kind: custom · /v1/chat/completions</span></span>
+            </a></li>
+          </ul>
+        </section>
+        <section class="hv-integration-group" aria-labelledby="gateway-title">
+          <h3 id="gateway-title">Model gateways and providers</h3>
+          <ul class="hv-infra-logo-row" aria-label="Supported model gateways and providers">
+            <li><a class="hv-infra-logo-chip" href="https://openrouter.ai/" aria-label="OpenRouter, gateway openrouter">
+              <img src="/static/integrations/openrouter.svg" alt="OpenRouter model gateway" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">OpenRouter</span><span class="hv-infra-logo-note">gateway: openrouter</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://docs.typesafe.ai/concepts/system-one" aria-label="Jev by TypeSafe AI, Partner, classifier backend jev">
+              <img src="/static/integrations/typesafe.png" alt="Jev by TypeSafe AI" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">Jev</span><span class="hv-infra-logo-note">TypeSafe AI · partner · v6 classifier.backend: jev</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://www.anthropic.com/" aria-label="Anthropic provider">
+              <img src="/static/integrations/anthropic.svg" alt="Anthropic model provider" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">Anthropic</span><span class="hv-infra-logo-note">provider: anthropic</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://openai.com/" aria-label="OpenAI provider">
+              <img src="/static/integrations/openai.svg" alt="OpenAI model provider" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">OpenAI</span><span class="hv-infra-logo-note">provider: openai</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://www.deepseek.com/" aria-label="DeepSeek provider">
+              <img src="/static/integrations/deepseek.svg" alt="DeepSeek model provider" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">DeepSeek</span><span class="hv-infra-logo-note">provider: deepseek</span></span>
+            </a></li>
+          </ul>
+        </section>
+        <section class="hv-integration-group" aria-labelledby="forges-title">
+          <h3 id="forges-title">Forges</h3>
+          <ul class="hv-infra-logo-row" aria-label="Forge integrations">
+            <li><a class="hv-infra-logo-chip" href="https://forgejo.org/" aria-label="Forgejo forge, partial, in progress">
+              <img src="/static/integrations/forgejo.svg" alt="Forgejo forge" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">Forgejo</span><span class="hv-infra-logo-note">self-hosted or Codeberg · project.forge: forgejo · partial, in progress</span></span>
+            </a></li>
+          </ul>
+          <p class="muted">The forgejo forge kind and its config are on v5. Agent work on a Forgejo-only hive is in progress (<a href="https://github.com/hivecommons/hive/issues/19494">#19494</a>). See <a href="https://github.com/hivecommons/hive/blob/v5/src/docs/integrations/forgejo.md">Forgejo on Hive</a>. Forgejo logo by <a href="https://caesarschinas.com/">Caesar Schinas</a>, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</p>
+        </section>
+        <section class="hv-integration-group" aria-labelledby="isolation-secrets-title">
+          <h3 id="isolation-secrets-title">Isolation and secrets</h3>
+          <ul class="hv-infra-logo-row" aria-label="Agent isolation and secrets integrations">
+            <li><a class="hv-infra-logo-chip" href="https://github.com/NVIDIA/OpenShell" aria-label="OpenShell sandbox runtime, opt-in, in progress">
+              <img src="/static/integrations/openshell.svg" alt="OpenShell sandbox runtime" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">OpenShell</span><span class="hv-infra-logo-note">NVIDIA · sandbox runtime · opt-in, in progress</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://github.com/agent-substrate/substrate" aria-label="Agent Substrate sandbox runtime, opt-in, in progress">
+              <img src="/static/integrations/agent-substrate.png" alt="Agent Substrate sandbox runtime" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">Agent Substrate</span><span class="hv-infra-logo-note">CNCF Sandbox · sandbox runtime · opt-in, in progress</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://openbao.org/" aria-label="OpenBao Transit keystore provider, opt-in">
+              <img src="/static/integrations/openbao.svg" alt="OpenBao keystore" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">OpenBao</span><span class="hv-infra-logo-note">OpenSSF · Transit keystore · opt-in · HIVE_KEYSTORE_PROVIDER=openbao</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://podman.io/" aria-label="Rootless Podman agent sandbox, opt-in">
+              <img src="/static/integrations/podman.svg" alt="Podman agent sandbox" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">Podman</span><span class="hv-infra-logo-note">rootless agent sandbox · opt-in</span></span>
+            </a></li>
+            <li><a class="hv-infra-logo-chip" href="https://kubernetes.io/" aria-label="Kubernetes Job sandbox runtime, opt-in">
+              <img src="/static/integrations/kubernetes.svg" alt="Kubernetes Job sandbox runtime" loading="lazy" decoding="async">
+              <span><span class="hv-infra-logo-label">Kubernetes</span><span class="hv-infra-logo-note">Job sandbox runtime · opt-in</span></span>
+            </a></li>
+          </ul>
+        </section>
+      </div>
+    </section>
+
+
+    <section class="hv-infra-thanks" aria-labelledby="infra-thanks-title">
+      <h2 id="infra-thanks-title">Thanks to the organizations that power Hive Commons</h2>
+      <p><a href="https://docs.hivecommons.dev/docs/hive/integrations#infrastructure-thanks">See all integrations →</a></p>
+      <ul class="hv-infra-logo-row" aria-label="Organizations that power Hive Commons">
+        <li><a class="hv-infra-logo-chip" href="https://www.linode.com/" aria-label="Akamai Linode: Kubernetes infrastructure donated through the CNCF">
+          <img src="/static/infra/akamai.svg" alt="Akamai (Linode) infrastructure provider" loading="lazy" decoding="async">
+          <span><span class="hv-infra-logo-label">Akamai (Linode)</span><span class="hv-infra-logo-note">Kubernetes infrastructure donated through the CNCF</span></span>
+        </a></li>
+        <li><a class="hv-infra-logo-chip" href="https://www.oracle.com/cloud/cloud-native/kubernetes-engine/" aria-label="Oracle Cloud OKE: Kubernetes infrastructure donated through the CNCF">
+          <img src="/static/infra/oracle.svg" alt="Oracle Cloud (OKE) infrastructure provider" loading="lazy" decoding="async">
+          <span><span class="hv-infra-logo-label">Oracle Cloud (OKE)</span><span class="hv-infra-logo-note">Kubernetes infrastructure donated through the CNCF</span></span>
+        </a></li>
+        <li><a class="hv-infra-logo-chip" href="https://www.cloudflare.com/" aria-label="Cloudflare: DNS, edge and tunnels">
+          <img src="/static/infra/cloudflare.svg" alt="Cloudflare DNS edge and tunnels provider" loading="lazy" decoding="async">
+          <span><span class="hv-infra-logo-label">Cloudflare</span><span class="hv-infra-logo-note">DNS, edge and tunnels</span></span>
+        </a></li>
+        <li><a class="hv-infra-logo-chip" href="https://github.com/features/copilot" aria-label="GitHub Copilot: AI inference donated to CNCF projects through the CNCF">
+          <img src="/static/infra/github-copilot.svg" alt="GitHub Copilot AI inference supporter" loading="lazy" decoding="async">
+          <span><span class="hv-infra-logo-label">GitHub Copilot</span><span class="hv-infra-logo-note">AI inference donated to CNCF projects through the CNCF</span></span>
+        </a></li>
+        <li><a class="hv-infra-logo-chip" href="https://www.bluehost.com/" aria-label="Bluehost: domain hosting">
+          <img src="/static/infra/bluehost.svg" alt="Bluehost domain hosting provider" loading="lazy" decoding="async">
+          <span><span class="hv-infra-logo-label">Bluehost</span><span class="hv-infra-logo-note">domain hosting</span></span>
+        </a></li>
+      </ul>
+    </section>
+
+  </main>
+
+  <footer class="footer">
+    <div class="footer-links">
+      <a href="https://hivecommons.dev/discord" target="_blank" rel="noopener">Join our Discord</a>
+      <a href="https://www.twitch.tv/hivecommons" target="_blank" rel="noopener">Live stream (Twitch)</a>
+      <a href="https://github.com/hivecommons/hive">Source Code</a>
+      <a href="https://arxiv.org/abs/2604.09388">ACMM Paper</a>
+      <a href="https://hivecommons.dev">Hive Commons</a>
+    </div>
+    <p style="color:#3a4555">Hive is an open source project by Hive Commons</p>
+    <p class="lf-legal">&copy; Copyright Hive Commons Series of LF Projects, LLC<br>
+    For website terms of use, trademark policy and other project policies please see <a href="https://lfprojects.org/policies/">lfprojects.org/policies/</a>.</p>
+  </footer>
+
+  <script>
+    function esc(s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+    function hiveToast(msg, type) { var t = document.createElement('div'); t.style.cssText = 'position:fixed;top:70px;right:24px;z-index:200;padding:var(--sp-5) var(--sp-7);border-radius:8px;font-size:0.85rem;max-width:400px;color:#fff;background:' + (type === 'error' ? 'color-mix(in srgb, var(--status-error) 90%, transparent)' : type === 'success' ? 'color-mix(in srgb, var(--status-ok) 90%, transparent)' : 'color-mix(in srgb, var(--status-info) 90%, transparent)'); t.textContent = msg; document.body.appendChild(t); setTimeout(function() { t.remove(); }, 4000); }
+
+    function sparkline(points, color, w, h) {
+      if (!points || points.length < 2) return '';
+      var vals = points.map(function(p) { return p.v; });
+      var mn = Math.min.apply(null, vals);
+      var mx = Math.max.apply(null, vals);
+      var range = mx - mn || 1;
+      var sw = w || 60;
+      var sh = h || 16;
+      var step = sw / (vals.length - 1);
+      var pts = vals.map(function(v, i) {
+        return (i * step).toFixed(1) + ',' + (sh - ((v - mn) / range) * sh).toFixed(1);
+      }).join(' ');
+      return '<svg width="' + sw + '" height="' + sh + '" style="vertical-align:middle;margin-right:var(--sp-2)"><polyline points="' + pts + '" fill="none" stroke="' + (color || '#6b7280') + '" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    }
+
+    function acmmBadge(level) {
+      var names = {1:'Inception',2:'Advisory',3:'Quality-Gated',4:'Security-Aware',5:'Semi-Autonomous',6:'Autonomous'};
+      var tips = {
+        1:'L1 Inception — Advisory only. Agents suggest but take no action.',
+        2:'L2 Advisory — Advisory beads only, no provider writes.',
+        3:'L3 Quality-Gated — Quality agent opens hold-gated test PRs. CI gates.',
+        4:'L4 Security-Aware — Agents open issues, sec-check joins. Still hold-gated.',
+        5:'L5 Semi-Autonomous — PRs carry a hold label, batch-reviewed by humans.',
+        6:'L6 Autonomous — auto-merge when checks pass.'
+      };
+      return '<span class="acmm-badge acmm-' + level + '" title="' + esc(tips[level] || '') + '">L' + level + ' ' + esc(names[level] || '') + '</span>';
+    }
+
+    function modeBadge(mode) {
+      var m = (mode || 'idle').toUpperCase();
+      var levels = {IDLE:0, QUIET:1, BUSY:2, SURGE:3};
+      var statuses = {IDLE:'neutral', QUIET:'info', BUSY:'warn', SURGE:'error'};
+      var colors = {IDLE:'var(--status-neutral)', QUIET:'var(--status-info)', BUSY:'var(--status-warn)', SURGE:'var(--status-error)'};
+      var fill = levels[m] !== undefined ? levels[m] : 0;
+      var c = colors[m] || 'var(--status-neutral)';
+      var st = statuses[m] || 'neutral';
+      var bars = '';
+      for (var i = 0; i < 4; i++) {
+        var h = 6 + i * 4;
+        var bc = i <= fill ? c : 'var(--line-strong)';
+        bars += '<rect x="' + (i * 6) + '" y="' + (20 - h) + '" width="4" height="' + h + '" rx="1" fill="' + bc + '"/>';
+      }
+      return '<span class="badge-status" data-status="' + st + '" title="' + m + '" style="display:inline-flex;align-items:center;gap:var(--sp-2)"><svg width="24" height="20" viewBox="0 0 24 20">' + bars + '</svg><span>' + m + '</span></span>';
+    }
+
+    function sparkSvg(values, color) {
+      if (!values || !values.length) return '';
+      var w = 60, h = 20, max = Math.max.apply(null, values) || 1;
+      var pts = values.map(function(v, i) { return (i / (values.length - 1)) * w + ',' + (h - (v / max) * h); }).join(' ');
+      return '<svg class="sparkline" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '"><polyline points="' + pts + '" fill="none" stroke="' + color + '" stroke-width="1.5" /></svg>';
+    }
+
+    async function loadRegistry() {
+      try {
+        var res = await fetch('/api/registry');
+        var data = await res.json();
+        _allMainHives = data.hives || [];
+        renderHives();
+        renderStats(_allMainHives);
+        renderTicker(_allMainHives);
+      } catch (e) {
+        replaceHiveTable('<div class="loading">Unable to load hive registry</div>');
+      }
+    }
+
+    async function loadLeaderboard() {
+      try {
+        var res = await fetch('/api/hub/leaderboard');
+        var data = await res.json();
+        renderLeaderboard(data.leaderboard || []);
+      } catch (e) {
+        document.getElementById('leaderboard-container').innerHTML = '<div class="loading">Unable to load leaderboard</div>';
+      }
+    }
+
+    // Fleet-wide counters, filled in by the /api/fleet-stats poll. They cover
+    // ALL hives; the `hives` array here is the PUBLIC list only, so summing it
+    // described about a third of the fleet (~18 of 51 spokes are public).
+    var _fleetWide = null;
+
+    function renderStats(hives) {
+      var agents = 0, contributors = 0, online = 0, repos = 0;
+      hives.forEach(function(h) { agents += h.agentCount || 0; contributors += h.activeContributors || 0; repos += (h.repos || []).length; if (h.online) online++; });
+      // "Hives online" is HIVES UP / TOTAL ASSIGNED, both fleet-wide:
+      //   • up    = _fleetWide.hives  (online, assigned hives across the fleet)
+      //   • total = _fleetWide.total_hives (all assigned hives, up or not)
+      // Neither is the public-list size — showing online-public/public read
+      // "18/18" (all up) when two-thirds of the fleet is simply not public.
+      // Unassigned placeholders are excluded from both (they're counted under
+      // "Available hives"). Until the fleet-stats poll lands, fall back to the
+      // public list the page can see so it never renders undefined.
+      var f = _fleetWide;
+      var up = (f && typeof f.hives === 'number') ? f.hives : online;
+      var total = (f && typeof f.total_hives === 'number') ? f.total_hives : hives.length;
+      document.getElementById('stat-online').textContent = up + '/' + total;
+      // "Public hives" is deliberately the length of the PUBLIC list — it labels
+      // exactly the table below and is the one counter here that is not fleet-wide.
+      document.getElementById('stat-total').textContent = hives.length;
+      // "Available hives" = unassigned placeholders a user can request (fleet-wide,
+      // anonymous scalar). Em dash until the poll lands.
+      var availEl = document.getElementById('stat-available');
+      if (availEl) {
+        availEl.textContent = (f && typeof f.available_hives === 'number') ? f.available_hives : '—';
+      }
+      // The rest are fleet-wide when the hub has told us, falling back to the
+      // public-list sums so an older hub (or a failed poll) still renders a
+      // number rather than an em dash. (f = _fleetWide, resolved above.)
+      document.getElementById('stat-agents').textContent =
+        f && typeof f.agents_running === 'number' ? f.agents_running : agents;
+      document.getElementById('stat-repos').textContent =
+        f && typeof f.repos_managed === 'number' ? f.repos_managed : repos;
+      // Prefer contributors_total (registered, fleet-wide) over contributors
+      // (currently-active, fleet-wide) — the active count legitimately drops
+      // to 0 whenever nobody happens to be connected at collection time,
+      // which read as "no contributors" on this tile. The registered total
+      // is stable across quiet periods. The public-list active sum remains
+      // the last-resort fallback for an older hub / failed poll.
+      document.getElementById('stat-contributors').textContent =
+        (f && typeof f.contributors_total === 'number') ? f.contributors_total :
+        (f && typeof f.contributors === 'number' ? f.contributors : contributors);
+    }
+
+    var _allMainHives = [];
+    var _isLoggedIn = false;
+    var _mainSortKey = '', _mainSortAsc = true;
+
+    function sortMainHives(key) {
+      if (_mainSortKey === key) { _mainSortAsc = !_mainSortAsc; } else { _mainSortKey = key; _mainSortAsc = true; }
+      renderHives();
+    }
+
+    // contributeBase returns the spoke's real base URL for building /contribute
+    // links. Prefers the heartbeat-reported dashboardUrl (correct for firewalled
+    // spokes like the heartbeat-only cluster, which live on a different domain), and falls back to
+    // the hub-reachable-cluster host pattern only when no dashboardUrl was reported. Accepts
+    // either a hive object or a hive id (looked up in _allMainHives). Previously
+    // these links hardcoded <id>.hive.hivecommons.dev, which was a dead host for
+    // every non-hub-reachable-cluster spoke.
+    //
+    // The fallback derives the parent domain from location.hostname rather than
+    // naming it. This page is served BY the hub, so its own host IS the domain
+    // hosted spokes hang off, and a literal here does not survive a domain move:
+    // after the fleet moved to hive.hivecommons.dev the hardcoded value kept
+    // pointing at a host outside the fleet wildcard certificate, so these links
+    // did not redirect — the browser refused the TLS handshake. Deriving it means
+    // the links follow the hub wherever it is served from. See #5925.
+    function contributeBase(hiveOrId) {
+      var h = (typeof hiveOrId === 'string')
+        ? (_allMainHives || []).find(function(x) { return x.id === hiveOrId; })
+        : hiveOrId;
+      if (h && h.dashboardUrl && h.dashboardUrl.indexOf('localhost') === -1) {
+        return h.dashboardUrl.replace(/\/+$/, '');
+      }
+      var id = h ? h.id : hiveOrId;
+      var host = (location && location.hostname) || '';
+      if (!host || host === 'localhost' || host === '127.0.0.1') return '';
+      return 'https://' + esc(id) + '.' + esc(host);
+    }
+
+    function contributeButton(h) {
+      if (h.hiveType !== 'hosted') return '';
+      var hid = h.id;
+      var access = _userAccessStatus[hid];
+      if (_isLoggedIn && access) {
+        if (access.status === 'accepted') {
+          var cBase = contributeBase(h);
+          if (!cBase) return '';
+          var cUrl = cBase + '/contribute';
+          return '<a href="' + cUrl + '" target="_blank" class="badge-status" data-status="ok" style="text-decoration:none">Contribute Now</a>';
+        }
+        if (access.status === 'pending') {
+          return '<span class="badge-status" data-status="attention">Pending</span>';
+        }
+      }
+      if (_isLoggedIn) {
+        return '<button class="hv-btn btn-secondary btn-sm" onclick="requestAccessInline(\'' + esc(hid) + '\',this)" >Request Access</button>';
+      }
+      return '<button id="contrib-trigger-' + encodeURIComponent(hid) + '" class="hv-btn btn-secondary btn-sm" onclick="openContributeInfo(\'' + esc(h.name || h.id) + '\',\'' + esc(hid) + '\')" >Contribute</button>';
+    }
+
+    async function requestAccessInline(hiveId, btn) {
+      btn.disabled = true;
+      btn.textContent = 'Requesting...';
+      try {
+        var resp = await fetch('/api/saas/hives/' + encodeURIComponent(hiveId) + '/request-access', {method: 'POST'});
+        var data = await resp.json();
+        if (!resp.ok) { hiveToast(data.error || 'Request failed', 'error'); btn.textContent = 'Request Access'; btn.disabled = false; return; }
+        _userAccessStatus[hiveId] = {status: 'pending'};
+        btn.outerHTML = '<span class="badge-status" data-status="attention">Pending</span>';
+        hiveToast('Access request sent!', 'success');
+      } catch(e) { hiveToast('Error: ' + e.message, 'error'); btn.textContent = 'Request Access'; btn.disabled = false; }
+    }
+
+    function isInViewport(el) {
+      var rect = el.getBoundingClientRect();
+      return rect.bottom > 0 && rect.top < window.innerHeight &&
+        rect.right > 0 && rect.left < window.innerWidth;
+    }
+
+    function replaceHiveTable(markup) {
+      var focused = document.activeElement;
+      var focusedId = focused && focused.id;
+      var hadContribFocus = focusedId && focusedId.startsWith('contrib-trigger-');
+      var wasVisible = hadContribFocus && isInViewport(focused);
+      document.getElementById('hive-table-container').innerHTML = markup;
+      if (!hadContribFocus) return;
+      var target = contribFocusTarget(focusedId);
+      var preserveScroll = target.id === focusedId && (!wasVisible || isInViewport(target));
+      target.focus({preventScroll: preserveScroll});
+    }
+
+    function renderHives() {
+      var q = document.getElementById('hive-search').value.toLowerCase();
+      var pub = _allMainHives.filter(function(h) {
+        return h.isPublic !== false && (!q || JSON.stringify(h).toLowerCase().includes(q));
+      });
+      if (_mainSortKey) {
+        pub.sort(function(a, b) {
+          var va = a[_mainSortKey] || '', vb = b[_mainSortKey] || '';
+          if (typeof va === 'number' && typeof vb === 'number') return _mainSortAsc ? va - vb : vb - va;
+          return _mainSortAsc ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
+        });
+      }
+      if (!pub.length) {
+        var message = q ? 'No public hives match your search' : 'No public hives registered yet';
+        replaceHiveTable('<div class="loading">' + message + '</div>');
+        return;
+      }
+      var rows = pub.map(function(h, i) {
+        var dot = '<span class="online-dot ' + (h.online ? 'on' : 'off') + '"></span>';
+        var link = (h.snapshotUrl && h.isPublic) ? '<a href="' + esc(h.snapshotUrl) + '" target="_blank" class="repo-link">↗</a>' : '';
+        var repoPath = h.org && h.primaryRepo ? h.org + '/' + h.primaryRepo : h.primaryRepo || '';
+        var repoLink = repoPath ? '<a href="https://github.com/' + esc(repoPath) + '" target="_blank" class="repo-link">' + esc(h.primaryRepo) + '</a>' : '';
+        var repoCount = (h.repos || []).length;
+        var description = h.description ? '<div class="hive-description">' + esc(h.description) + '</div>' : '';
+        var htype = (h.hiveType || 'local') === 'hosted'
+          ? '<span class="chip-entity" style="display:inline-block" title="Hosted on hive.hivecommons.dev">hosted</span>'
+          : '<span class="chip-entity" style="display:inline-block" title="Self-hosted by the owner">local</span>';
+        return '<tr>' +
+          '<td style="white-space:nowrap">' + contributeButton(h) + '</td>' +
+          '<td style="display:flex;align-items:center;gap:10px"><img src="https://github.com/' + esc(h.org) + '.png" style="width:36px;height:36px;border-radius:var(--r);flex-shrink:0" onerror="this.style.display=\'none\'">' + dot + '<div><span class="hive-name">' + esc(h.name || h.id) + '</span>' + description + '</div></td>' +
+          '<td>' + htype + '</td>' +
+          '<td>' + repoLink + '</td>' +
+          '<td>' + repoCount + '</td>' +
+          '<td>' + acmmBadge(h.acmmLevel) + '</td>' +
+          '<td>' + (h.agentCount || 0) + '</td>' +
+          '<td>' + modeBadge(h.governorMode) + '</td>' +
+          '<td>' + sparkline(h.issueHistory, '#f4c75f', 50, 14) + (h.actionableIssues || 0) + '</td>' +
+          '<td>' + sparkline(h.prHistory, '#80bfff', 50, 14) + (h.actionablePRs || 0) + '</td>' +
+          '<td>' + (h.activeContributors || 0) + '</td>' +
+          '<td>' + link + '</td>' +
+          '</tr>';
+      }).join('');
+      replaceHiveTable(
+        '<table class="hive-table"><thead><tr>' +
+        '<th></th><th onclick="sortMainHives(\'name\')" style="cursor:pointer">Hive ⇅</th><th onclick="sortMainHives(\'hiveType\')" style="cursor:pointer">Type ⇅</th><th>Repo</th><th>Repos</th><th onclick="sortMainHives(\'acmmLevel\')" style="cursor:pointer">ACMM ⇅</th><th onclick="sortMainHives(\'agentCount\')" style="cursor:pointer">Agents ⇅</th><th onclick="sortMainHives(\'governorMode\')" style="cursor:pointer">Mode ⇅</th><th onclick="sortMainHives(\'actionableIssues\')" style="cursor:pointer">Issues ⇅</th><th onclick="sortMainHives(\'actionablePRs\')" style="cursor:pointer">PRs ⇅</th><th onclick="sortMainHives(\'activeContributors\')" style="cursor:pointer">Contributors ⇅</th><th>Preview</th>' +
+        '</tr></thead><tbody>' + rows + '</tbody></table>');
+    }
+
+    // stageCreditText renders the hub-derived stage credit (#8349). The field
+    // is absent when no hive reported stage completions for the contributor
+    // (older spokes), which must read as unknown rather than a zero.
+    function stageCreditText(e) {
+      if (e.stage_credit === null || e.stage_credit === undefined) return '<span style="color:var(--muted)">unknown</span>';
+      return String(e.stage_credit);
+    }
+    /* Clanker MTTR and rework (hivecommons/hive#20604): all-time and last 30
+       days, each with its sample size; n under 5 keeps the value and adds a
+       "low sample" hint. */
+    var CLANKER_LOW_SAMPLE_N = 5;
+    function clankerDuration(sec) {
+      var m = Math.round((sec || 0) / 60);
+      if (m < 60) return m + 'm';
+      var h = m / 60;
+      if (h < 48) return (Math.round(h * 10) / 10) + 'h';
+      return (Math.round(h / 24 * 10) / 10) + 'd';
+    }
+    function clankerWindowText(w, kind) {
+      if (!w) return '\u2014';
+      var n = kind === 'mttr' ? (w.n || 0) : (w.rework_n || 0);
+      if (!n) return '\u2014';
+      var low = n < CLANKER_LOW_SAMPLE_N ? ' (low sample)' : '';
+      if (kind === 'mttr') return clankerDuration(w.mttr_median_s) + ' n=' + n + low + (w.approximate ? ' (approx.)' : '');
+      return 'mean ' + (w.rework_mean || 0) + ' / median ' + (w.rework_median || 0) + ' (CI ' + (w.rework_ci || 0) + ', review ' + (w.rework_review || 0) + ') n=' + n + low;
+    }
+    function clankerStatCell(st, kind) {
+      if (!st || !st.all_time) return '<span class="text-muted fs-sm">\u2014</span>';
+      var all = clankerWindowText(st.all_time, kind);
+      var recent = clankerWindowText(st.last_30d, kind);
+      var closed = kind === 'mttr' && st.all_time.closed ? ' \u00b7 ' + st.all_time.closed + ' closed' : '';
+      var title = 'All-time: ' + all + '\nLast 30 days: ' + recent + (kind !== 'mttr' && /^[0-9TZ:.+-]+$/.test(st.rework_since || '') ? '\nRework tracked since ' + st.rework_since : '');
+      return '<span class="fs-sm" title="' + esc(title) + '">' + esc(all + closed) + '<br><span class="text-muted">30d: ' + esc(recent) + '</span></span>';
+    }
+
+    function renderLeaderboard(entries) {
+      if (!entries.length) { document.getElementById('leaderboard-container').innerHTML = '<div class="loading">No contributors yet</div>'; return; }
+      entries.sort(function(a, b) { return (b.tasks_completed || 0) - (a.tasks_completed || 0); });
+      var rows = entries.map(function(e, i) {
+        var halo = e.active ? 'box-shadow:0 0 0 3px var(--green);' : '';
+        var avatar = e.avatar_url ? '<img src="' + esc(e.avatar_url) + '" width="24" height="24" style="border-radius:50%;vertical-align:middle;margin-right:var(--sp-3);' + halo + '">' : '';
+        var taskText = e.current_task ? '<span class="text-success fs-sm">' + esc(e.current_task) + '</span>' : '<span class="text-muted fs-sm">—</span>';
+        return '<tr>' +
+          '<td style="white-space:nowrap">' + avatar + '<a href="https://github.com/' + esc(e.github_username) + '" target="_blank">' + esc(e.github_username) + '</a></td>' +
+          '<td style="font-size:0.8rem;color:var(--muted)">' + esc(e.hive_name || '') + '</td>' +
+          '<td style="text-align:center">' + (e.tasks_completed || 0) + '</td>' +
+          '<td style="text-align:center" title="Run stage completions credited across public hives (stage_credit); a hive on a release line that does not report stages shows unknown, never 0">' + stageCreditText(e) + '</td>' +
+          '<td style="text-align:center"><span class="acmm-badge acmm-2">' + esc(e.trust_tier || 'newcomer') + '</span></td>' +
+          '<td>' + clankerStatCell(e.clanker_stats, 'mttr') + '</td>' +
+          '<td>' + clankerStatCell(e.clanker_stats, 'rework') + '</td>' +
+          '<td>' + taskText + '</td>' +
+          '</tr>';
+      }).join('');
+      document.getElementById('leaderboard-container').innerHTML =
+        '<table class="hive-table"><thead><tr>' +
+        '<th>Contributor</th><th>Hive</th><th style="text-align:center">Completed</th><th style="text-align:center">Stages</th><th style="text-align:center">Tier</th><th title="Median time from grabbing an issue to the merge of its PR">MTTR</th><th title="Pushes after a red CI or a review kickback, per merged PR">Rework</th><th>Current Task</th>' +
+        '</tr></thead><tbody>' + rows + '</tbody></table>';
+    }
+
+    function renderTicker(hives) {
+      var orgs = [];
+      var seen = {};
+      hives.forEach(function(h) {
+        if (!seen[h.org]) { orgs.push(h.org); seen[h.org] = true; }
+      });
+      if (!orgs.length) return;
+      var imgs = orgs.map(function(o) { return '<img src="https://github.com/' + esc(o) + '.png" alt="' + esc(o) + '" title="' + esc(o) + '">'; });
+      var perSet = Math.max(1, Math.ceil(16 / orgs.length));
+      var oneSet = '';
+      for (var p = 0; p < perSet; p++) oneSet += imgs.join('');
+      document.getElementById('ticker').innerHTML = '<div class="ticker-track">' + oneSet + oneSet + '</div>';
+    }
+
+    loadRegistry();
+    loadLeaderboard();
+    var REGISTRY_POLL_MS = 30000;
+    var LEADERBOARD_POLL_MS = 30000;
+    setInterval(loadRegistry, REGISTRY_POLL_MS);
+    setInterval(loadLeaderboard, LEADERBOARD_POLL_MS);
+    document.addEventListener('visibilitychange', function() {
+      if (!document.hidden) { loadRegistry(); loadLeaderboard(); }
+    });
+    window.addEventListener('focus', function() { loadRegistry(); loadLeaderboard(); });
+
+    // ── Rotating hero: crossfade through the value-statement slides on a timer,
+    // build clickable dot indicators, and pause auto-rotation for users who
+    // prefer reduced motion (they still get working dots to page manually). ──
+    (function heroRotator() {
+      // 6s was not enough to read a headline plus a three-line lede before the
+      // slide changed out from under you. 11s reads comfortably; the dots stay
+      // available to page manually at any time.
+      var HERO_ROTATE_MS = 11000;
+      var rotator = document.getElementById('hero-rotator');
+      var dotsWrap = document.getElementById('hero-dots');
+      if (!rotator || !dotsWrap) return;
+      var slides = Array.prototype.slice.call(rotator.querySelectorAll('.hero-slide'));
+      if (slides.length < 2) return;
+      var idx = 0;
+      var dots = slides.map(function(_, i) {
+        var b = document.createElement('button');
+        b.className = 'hero-dot' + (i === 0 ? ' is-active' : '');
+        b.type = 'button';
+        b.setAttribute('role', 'tab');
+        b.setAttribute('aria-label', 'Show highlight ' + (i + 1));
+        b.setAttribute('aria-selected', i === 0 ? 'true' : 'false');
+        b.addEventListener('click', function() { show(i); restart(); });
+        dotsWrap.appendChild(b);
+        return b;
+      });
+      function show(n) {
+        idx = (n + slides.length) % slides.length;
+        slides.forEach(function(s, i) { s.classList.toggle('is-active', i === idx); });
+        dots.forEach(function(d, i) {
+          var on = i === idx;
+          d.classList.toggle('is-active', on);
+          d.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+      }
+      var timer = null;
+      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      function restart() {
+        if (reduce) return;
+        if (timer) clearInterval(timer);
+        timer = setInterval(function() { show(idx + 1); }, HERO_ROTATE_MS);
+      }
+      restart();
+      // Pause while the tab is hidden so slides don't silently churn offscreen.
+      document.addEventListener('visibilitychange', function() {
+        if (document.hidden) { if (timer) { clearInterval(timer); timer = null; } }
+        else { restart(); }
+      });
+    })();
+
+    // ── Live fleet stats: fetch /api/fleet-stats and fill the hero-proof strip.
+    // Only reveal a stat when the fleet actually reports a positive number — a
+    // zero or missing value keeps the stat HIDDEN rather than showing a fake or
+    // misleading figure. If no live data at all, the strip falls back to just
+    // the static 90% coverage stat plus a qualitative line. ──
+    (function loadFleetStats() {
+      var FLEET_POLL_MS = 60000;
+      var LIVE_STATS = [
+        { key: 'prs_merged', box: 'proof-prs-merged' },
+        { key: 'prs_rejected', box: 'proof-prs-rejected' },
+        { key: 'cves_closed', box: 'proof-cves' }
+      ];
+      function fmt(n) { return n.toLocaleString('en-US'); }
+      // Render "as of" for a stale figure. Same-day collections show a clock
+      // time (the common case — a fleet recollecting for an hour or two);
+      // anything older shows a date, since "as of 14:20" is actively
+      // misleading when 14:20 was last week.
+      function asOfLabel(iso) {
+        if (!iso) return '';
+        var d = new Date(iso);
+        if (isNaN(d.getTime())) return '';
+        var sameDay = d.toDateString() === new Date().toDateString();
+        return sameDay
+          ? d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+          : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      }
+      function apply(data) {
+        // The hub tells us whether enough of the fleet reported for these
+        // totals to be presented as CURRENT. When it says no, it now also
+        // serves the last-known-good figure (stale_data + as_of) instead of
+        // nothing: a total that is honestly labelled stale is far more useful
+        // to a visitor than a blank strip, which reads as "this fleet did
+        // nothing" rather than "we are recollecting". What we must never do is
+        // present stale numbers AS current — hence the caveat line below.
+        // Treat a response without the field (older hub) as trustworthy so an
+        // upgrade skew never blanks a strip that is actually fine.
+        var trustworthy = !data || typeof data.trustworthy !== 'boolean' ? true : data.trustworthy;
+        var stale = !!(data && data.stale_data);
+        // Show a real number whenever we have one.
+        //
+        // These totals are a SUM OF FACTS, not a sample: every hive counts its
+        // own merged PRs and the hub adds them up (repos are deduplicated via a
+        // set). A total from 7 of 18 hives is not a guess at a fleet figure, it
+        // is exactly what those 7 did — correct, merely incomplete. So the
+        // honest presentation is the number plus its coverage, which the
+        // caption below always states.
+        //
+        // Hiding it was strictly worse: a blank strip reads as "this fleet did
+        // nothing", the one reading that is actually false. It stayed blank for
+        // months because the old gate needed >=50% coverage AND its
+        // last-known-good fallback was only ever written while ABOVE that bar,
+        // so on a fleet that never cleared it the fallback was never filled.
+        var showValues = trustworthy || stale;
+        var anyLive = false;
+        (LIVE_STATS || []).forEach(function(s) {
+          var box = document.getElementById(s.box);
+          if (!box) return;
+          var val = data && typeof data[s.key] === 'number' ? data[s.key] : 0;
+          if (showValues && val > 0) {
+            box.querySelector('[data-stat]').textContent = fmt(val);
+            box.hidden = false;
+            anyLive = true;
+          } else {
+            box.hidden = true;
+          }
+        });
+        // Staleness has to be visible in the UI, not just in a server log.
+        // When values came from the cache, caption the strip so the reader
+        // knows these are last-known-good rather than live.
+        if (anyLive && stale) {
+          var when = asOfLabel(data && data.as_of);
+          var note2 = document.getElementById('hero-proof-note');
+          if (note2) {
+            note2.innerHTML = 'The <strong>90% coverage gate</strong> is enforced on Hive\'s own build. Fleet totals above are <strong>last known good</strong>' +
+              (when ? ' (as of ' + esc(when) + ')' : '') +
+              ' while the fleet recollects &mdash; ' + fmt((data && data.reporting) || 0) + ' of ' +
+              fmt((data && data.eligible) || 0) + ' hives reporting right now. ' +
+              '<a href="/learn" target="_blank" rel="noopener">Learn how earned autonomy works</a>.';
+          }
+        }
+        // Values shown and LIVE: state the coverage alongside them. This is the
+        // half that makes an ungated total honest — the number is exactly what
+        // the reporting hives did, and saying how many reported is what stops a
+        // partial total being read as a complete one. Without this line,
+        // removing the coverage gate would trade a misleading blank for a
+        // misleadingly confident number.
+        if (anyLive && !stale) {
+          var noteLive = document.getElementById('hero-proof-note');
+          var rep = (data && data.reporting) || 0;
+          var elig = (data && data.eligible) || 0;
+          if (noteLive && elig > 0) {
+            noteLive.innerHTML = 'The <strong>90% coverage gate</strong> is enforced on Hive\'s own build. Fleet totals above are the sum from <strong>' +
+              fmt(rep) + ' of ' + fmt(elig) + ' hives</strong> reporting' +
+              (rep < elig ? ' &mdash; the rest are still collecting' : '') +
+              '. <a href="/learn" target="_blank" rel="noopener">Learn how earned autonomy works</a>.';
+          }
+        }
+        var note = document.getElementById('hero-proof-note');
+        if (!anyLive && note) {
+          if (!trustworthy && data && data.eligible > 0) {
+            // Degraded AND no last-known-good figure to fall back on (a true
+            // first-boot fleet). Say so plainly instead of letting a blank
+            // strip read as "the fleet did nothing".
+            note.innerHTML = 'The <strong>90% coverage gate</strong> is enforced on Hive\'s own build. Fleet contribution totals are <strong>currently being collected</strong> (' +
+              fmt(data.reporting || 0) + ' of ' + fmt(data.eligible || 0) +
+              ' hives reporting) and appear once the fleet has reported. <a href="/learn" target="_blank" rel="noopener">Learn how earned autonomy works</a>.';
+          } else {
+            // No fleet data yet: don't imply live numbers exist. Swap to a
+            // qualitative line alongside the (always-true) 90% coverage stat.
+            note.innerHTML = 'The <strong>90% coverage gate</strong> is enforced on Hive\'s own build. Spin up a hive and your fleet\'s merged-PR, rejected-PR, and CVE totals appear here, live. <a href="/learn" target="_blank" rel="noopener">Learn how earned autonomy works</a>.';
+          }
+        }
+      }
+      function go() {
+        fetch('/api/fleet-stats')
+          .then(function(r) { return r.json(); })
+          .then(function(d) {
+            // Hand the fleet-wide counters to renderStats, which otherwise sums
+            // the PUBLIC hive list and so undercounts the fleet by ~2/3.
+            _fleetWide = d;
+            if (typeof _allMainHives !== 'undefined' && _allMainHives) {
+              try { renderStats(_allMainHives); } catch (e) {}
+            }
+            apply(d);
+          })
+          .catch(function() { apply(null); });
+      }
+      go();
+      setInterval(go, FLEET_POLL_MS);
+      window.addEventListener('focus', go);
+    })();
+
+    var _userAccessStatus = {};
+
+    fetch('/api/auth/user').then(function(r){return r.json()}).then(function(d){
+      if(d.authenticated){
+        _isLoggedIn = true;
+        document.getElementById('nav-login').style.display='none';
+        document.getElementById('nav-logout').style.display='';
+        var u=document.getElementById('nav-user');
+        u.style.display='';
+        u.innerHTML='<img src="'+esc(d.avatar_url)+'" style="width:24px;height:24px;border-radius:50%;vertical-align:middle">'+' <span style="font-size:0.85rem">'+esc(d.login)+'</span>';
+        return fetch('/api/saas/access-status').then(function(r2){return r2.json()}).then(function(as){
+          _userAccessStatus = as.hives || {};
+          if(d.authenticated) document.getElementById('nav-dashboard').style.display='';
+          renderHives();
+          handleAutoRequestFromUrl();
+        });
+      }
+    }).catch(function(){});
+    async function requestAccess(hiveId) {
+      try {
+        var resp = await fetch('/api/saas/hives/' + encodeURIComponent(hiveId) + '/request-access', {method: 'POST'});
+        var data = await resp.json();
+        if (!resp.ok) { hiveToast(data.error || 'Request failed', 'error'); return; }
+        hiveToast('Access request sent!', 'success');
+      } catch(e) { hiveToast('Error: ' + e.message, 'error'); }
+    }
+
+    var _contribHiveId = '';
+    function setContribPageInert(inert) {
+      document.querySelectorAll('body > header, body > main, body > footer').forEach(function(el) {
+        el.inert = inert;
+      });
+    }
+    function contribFocusTarget(triggerId) {
+      return document.getElementById(triggerId) || document.getElementById('hive-search');
+    }
+    function closeContribModal() {
+      document.getElementById('contrib-modal').style.display = 'none';
+      document.body.style.overflow = '';
+      setContribPageInert(false);
+      // The registry poll can replace the button or remove its hive while the dialog is open.
+      contribFocusTarget('contrib-trigger-' + encodeURIComponent(_contribHiveId)).focus();
+    }
+    var _hubLandingModalSeq = 0;
+    function hubLandingRememberModalOpen(el) {
+      if (!el) return el;
+      _hubLandingModalSeq++;
+      if (!el.dataset) el.dataset = {};
+      el.dataset.hiveModalSequence = String(_hubLandingModalSeq);
+      return el;
+    }
+    function hubLandingDismissTopModal() {
+      var modal = document.getElementById('contrib-modal');
+      if (!modal || modal.style.display !== 'flex') return false;
+      closeContribModal();
+      return true;
+    }
+    function trapContribFocus(e) {
+      var modal = document.getElementById('contrib-modal');
+      if (!modal || modal.style.display !== 'flex' || e.ctrlKey || e.metaKey) return;
+      var controls = Array.from(modal.querySelectorAll('a[href], button:not([disabled])'));
+      var next = controls.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1);
+      // Safari can skip links or buttons in its native Tab order.
+      if (next < 0) next = controls.length - 1;
+      if (next === controls.length) next = 0;
+      e.preventDefault();
+      controls[next].focus();
+    }
+    document.addEventListener('keydown', function(e) {
+      if (e.isComposing) return;
+      if (e.key === 'Tab') { trapContribFocus(e); return; }
+      if (e.key !== 'Escape') return;
+      if (!hubLandingDismissTopModal()) return;
+      e.preventDefault();
+      e.stopPropagation();
+    }, true);
+    async function openContributeInfo(name, id) {
+      _contribHiveId = id;
+      document.getElementById('contrib-modal').style.display = 'flex';
+      hubLandingRememberModalOpen(document.getElementById('contrib-modal'));
+      // Lock the page scroll behind the modal (#4805); restored on close.
+      document.body.style.overflow = 'hidden';
+      document.getElementById('contrib-hive-name').textContent = name;
+      document.getElementById('contrib-hive-id').textContent = id;
+      setContribPageInert(true);
+      document.getElementById('contrib-close').focus();
+      var area = document.getElementById('contrib-access-area');
+
+      if (!_isLoggedIn) {
+        var loginRedirect = '/login?redirect=' + encodeURIComponent('/?request_hive=' + encodeURIComponent(id));
+        area.innerHTML = '<p class="fs-sm text-muted mb-4">Login with GitHub to request access to <strong>' + esc(name) + '</strong>.</p>' +
+          '<a href="' + loginRedirect + '" style="padding:var(--sp-4) var(--sp-6);background:var(--amber);color:#17110a;border-radius:var(--r);font-size:0.85rem;font-weight:600;text-decoration:none;display:inline-block">Login with GitHub</a>';
+        return;
+      }
+
+      var access = _userAccessStatus[id];
+      if (access && access.status === 'accepted') {
+        var cBase2 = contributeBase(id);
+        var roleLine = '<p class="fs-sm text-success mb-4">You have <strong>' + esc(access.role) + '</strong> access to this hive.</p>';
+        if (!cBase2) { area.innerHTML = roleLine; return; }
+        var cUrl = cBase2 + '/contribute';
+        area.innerHTML = roleLine +
+          '<a href="' + cUrl + '" target="_blank" style="padding:var(--sp-4) var(--sp-6);background:var(--green);color:#fff;border-radius:var(--r);font-size:0.85rem;font-weight:600;text-decoration:none;display:inline-block">Open Contribute Page</a>';
+        return;
+      }
+      if (access && access.status === 'pending') {
+        area.innerHTML = '<p class="fs-sm text-brand mb-4">Your access request is pending approval.</p>';
+        return;
+      }
+
+      area.innerHTML = '<p class="fs-sm text-muted mb-4">Request access to view the hive dashboard, agents, and config.</p>' +
+        '<button class="hv-btn btn-secondary" onclick="requestAccessFromModal()" id="contrib-req-btn">Request Access</button>';
+    }
+
+    async function requestAccessFromModal() {
+      var btn = document.getElementById('contrib-req-btn');
+      btn.disabled = true; btn.textContent = 'Requesting...';
+      try {
+        var resp = await fetch('/api/saas/hives/' + encodeURIComponent(_contribHiveId) + '/request-access', {method: 'POST'});
+        var data = await resp.json();
+        if (!resp.ok) { btn.textContent = data.error || 'Failed'; return; }
+        _userAccessStatus[_contribHiveId] = {status: 'pending'};
+        btn.textContent = 'Request sent!';
+        btn.style.background = 'var(--green)';
+        renderHives();
+      } catch(e) { btn.textContent = 'Error'; }
+    }
+
+    async function handleAutoRequestFromUrl() {
+      var params = new URLSearchParams(window.location.search);
+      var hiveId = params.get('request_hive');
+      if (!hiveId || !_isLoggedIn) return;
+      window.history.replaceState({}, '', '/');
+      if (_userAccessStatus[hiveId]) return;
+      try {
+        var resp = await fetch('/api/saas/hives/' + encodeURIComponent(hiveId) + '/request-access', {method: 'POST'});
+        var data = await resp.json();
+        if (resp.ok) {
+          _userAccessStatus[hiveId] = {status: 'pending'};
+          var hiveName = hiveId;
+          (_allMainHives || []).forEach(function(h) { if (h.id === hiveId) hiveName = h.name || h.id; });
+          hiveToast('Access request sent for ' + hiveName + '!', 'success');
+          renderHives();
+        } else {
+          hiveToast(data.error || 'Request failed', 'error');
+        }
+      } catch(e) { hiveToast('Error: ' + e.message, 'error'); }
+    }
+
+    (async function loadHubVersion() {
+      try {
+        var resp = await fetch('/api/hub/version');
+        var data = await resp.json();
+        var el = document.getElementById('hub-version');
+        if (!el || !data.git_hash) return;
+        var isCurrent = data.latest_sha && data.git_hash === data.latest_sha;
+        el.innerHTML = '<span style="font-family:monospace;font-size:0.7rem;color:var(--muted)">' + data.git_hash + '</span>' +
+          (isCurrent ? '<span style="color:var(--green);margin-left:3px" title="hub is on latest">✓</span>' : '<span style="color:var(--red);margin-left:3px" title="hub is behind latest ' + (data.latest_sha || '') + '">↑</span>');
+      } catch(e) {}
+    })();
+
+    // ── Reading List: fetch /api/reading-list, render cards; fall back to an
+    // inline seed copy so the section is never empty on fetch failure. ──
+    (function () {
+      var RL_SEED = [
+        { title: "Hive at v5: The Swarm Grew Up, and It Is Learning to Leave the Dashboard", author: "Hive Commons", url: "https://hivecommons.substack.com/p/hive-at-v5-the-swarm-grew-up-and", dateLabel: "Sep 22, 2026" },
+        { title: "Sage Collar: The Idea Economy Needs a Name for the People Building It", author: "Hive Commons", url: "https://hivecommons.substack.com/p/sage-collar-the-idea-economy-needs", dateLabel: "Sep 22, 2026" },
+        { title: "Hive Hub and Spoke: A Swarm Intelligence Platform for Open Source", author: "Hive Commons", url: "https://hivecommons.substack.com/p/hive-hub-and-spoke-a-swarm-intelligence", dateLabel: "Sep 22, 2026" }
+      ];
+      var RL_MS_PER_MIN = 60000, RL_MS_PER_HOUR = 3600000, RL_MS_PER_DAY = 86400000;
+      function rlRelative(iso) {
+        if (!iso) return '';
+        var then = new Date(iso).getTime();
+        if (isNaN(then)) return '';
+        var d = Date.now() - then;
+        if (d < RL_MS_PER_HOUR) return 'Updated ' + Math.max(1, Math.round(d / RL_MS_PER_MIN)) + 'm ago';
+        if (d < RL_MS_PER_DAY) return 'Updated ' + Math.round(d / RL_MS_PER_HOUR) + 'h ago';
+        return 'Updated ' + Math.round(d / RL_MS_PER_DAY) + 'd ago';
+      }
+      function rlRender(articles, updatedAt) {
+        var grid = document.getElementById('rl-grid');
+        if (!grid) return;
+        grid.innerHTML = (articles || []).map(function (a) {
+          return '<div class="rl-card">' +
+            '<a class="rl-title" href="' + esc(a.url) + '" target="_blank" rel="noopener">' + esc(a.title) + '</a>' +
+            '<span class="rl-date">' + esc(a.dateLabel || '') + '</span>' +
+            '<span class="rl-by">\ud83d\udc1d ' + esc(a.author || '') + '</span>' +
+            '</div>';
+        }).join('');
+        var upd = document.getElementById('rl-updated');
+        if (upd) { var rel = rlRelative(updatedAt); upd.textContent = rel ? rel + ' · ' : ''; }
+      }
+      fetch('/api/reading-list').then(function (r) { return r.json(); }).then(function (d) {
+        var arts = (d && d.articles && d.articles.length) ? d.articles : RL_SEED;
+        rlRender(arts, d && d.updatedAt);
+      }).catch(function () { rlRender(RL_SEED, null); });
+    })();
+  </script>
+
+  <div id="contrib-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:100;align-items:center;justify-content:center;overscroll-behavior:contain;overscroll-behavior-y:contain" onclick="if(event.target===this)closeContribModal()">
+    <div role="dialog" aria-modal="true" aria-labelledby="contrib-modal-title" style="background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:var(--sp-9);max-width:540px;width:90%;max-height:80vh;overflow-y:auto;overscroll-behavior:contain;overscroll-behavior-y:contain">
+      <h2 id="contrib-modal-title" style="font-size:1.3rem;margin-bottom:var(--sp-2);color:var(--amber)">Contribute to <span id="contrib-hive-name"></span></h2>
+      <p style="font-size:0.8rem;color:var(--muted);margin-bottom:var(--sp-6)">Hive ID: <code id="contrib-hive-id" style="font-size:var(--fs-sm);background:#080b0f85;border:1px solid var(--line);padding:var(--sp-1) var(--sp-3);border-radius:var(--r-sm)"></code></p>
+      <p style="color:var(--muted);font-size:0.9rem;line-height:1.6;margin-bottom:var(--sp-7)">Help this project by contributing to open issues and PRs. Login with GitHub to request access &mdash; the hive owner will be notified and can approve your request.</p>
+      <div id="contrib-access-area"></div>
+      <div style="display:flex;justify-content:flex-end;margin-top:var(--sp-5)">
+        <button id="contrib-close" class="hv-btn btn-secondary" onclick="closeContribModal()">Close</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

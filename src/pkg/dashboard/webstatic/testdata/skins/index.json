@@ -1,0 +1,346 @@
+{
+  "skins": [
+    {
+      "id": "hive/basic-view",
+      "version": "1.0.0",
+      "digest": "sha256:172c76a83ccbb16804c7581f33a9557292369c4e3da13454752a62a1cf3c5015",
+      "file": "hive__basic-view.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/blueprint",
+      "version": "1.0.0",
+      "digest": "sha256:abd8d65b5cb8a0c408f5cb2833c396eab2fd776b9a9647208a299852a8d3d4ac",
+      "file": "hive__blueprint.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/boomstick-96",
+      "version": "1.0.0",
+      "digest": "sha256:e523d866df3cbef20709ffefa3fcba8534d5bce9163219ca862b2d92db296d68",
+      "file": "hive__boomstick-96.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/broadcast",
+      "version": "1.0.0",
+      "digest": "sha256:7cd04ad42bbe54c48b4e8806ce38e6e98ae12b96bdac9cd88ed53e8c03f49f41",
+      "file": "hive__broadcast.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/broadsheet",
+      "version": "1.0.0",
+      "digest": "sha256:fcd273baa465a8745e07b8744249f40d953acb4e09894fa525c50c8ba80d4464",
+      "file": "hive__broadsheet.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/calm-hive",
+      "version": "1.0.0",
+      "digest": "sha256:c6c4f614af79730272ae6589cf163cf18e410c6727a2b8e2f564a2546ffe26ba",
+      "file": "hive__calm-hive.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/cartridge",
+      "version": "1.0.0",
+      "digest": "sha256:14b6105544cb4bed5f1e376a6cbab8303d94cd72921a7e5270d90711a5d34a40",
+      "file": "hive__cartridge.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/command",
+      "version": "1.0.0",
+      "digest": "sha256:60eb92b67928dbe5c15dce7a78b52440ae39166c5ada5df507da022e82c2202c",
+      "file": "hive__command.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/contributor-amber-rank",
+      "version": "1.0.0",
+      "digest": "sha256:fb0d26b032fe2831ca9cfa65d3ef0346bbff3f3dec2fd5a90f69c8c322c486c2",
+      "file": "hive__contributor-amber-rank.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/contributor-minimal",
+      "version": "1.0.0",
+      "digest": "sha256:ebceba66b78f45b7a8496c1692df02b8b1ad7b966b427febd67b755ce9628b26",
+      "file": "hive__contributor-minimal.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/contributor-rank-metal",
+      "version": "1.0.0",
+      "digest": "sha256:63e05d3f88e19664de8528968ac1c8a3797396351edb599881f97d0d7d15f794",
+      "file": "hive__contributor-rank-metal.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/contributor-roomy-ranked",
+      "version": "1.0.0",
+      "digest": "sha256:c98a2f300eecfd66f5bc529c15640262dff1f17b5c00220dff85cb4a3c8f2f4d",
+      "file": "hive__contributor-roomy-ranked.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/contributor-rose",
+      "version": "1.0.0",
+      "digest": "sha256:6b403c54bce6bce1b84d70494b3251682b458b50498190d595ea5f12e487917f",
+      "file": "hive__contributor-rose.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/contributor-verdant",
+      "version": "1.0.0",
+      "digest": "sha256:797fba13e3203f162b45b61d48719500c394db889015d0157c97a1fcca9b173c",
+      "file": "hive__contributor-verdant.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/contributor-violet-advisor",
+      "version": "1.0.0",
+      "digest": "sha256:b38fcc57d08a53eae11f41c70460ad4d7100d26e6cbc52c0513e8190c84b4a98",
+      "file": "hive__contributor-violet-advisor.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/cyberpunk",
+      "version": "1.0.0",
+      "digest": "sha256:a5507190a9d28ab5946031a44aeac183551df3ab25644ce5edf6544f6807fd3b",
+      "file": "hive__cyberpunk.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/dungeons-and-dragons",
+      "version": "1.0.0",
+      "digest": "sha256:092adaa690edba224783034d5d8b39a84730aace046c2e6c18ff811714b6159c",
+      "file": "hive__dungeons-and-dragons.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/editorial",
+      "version": "1.0.0",
+      "digest": "sha256:0c0bb9e313329b8d86d6216cad76c6df39141affea71e611f44e69a00c57999a",
+      "file": "hive__editorial.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/first-time",
+      "version": "1.0.0",
+      "digest": "sha256:f59d93ca71f241cf5205f0d0793a73041d7882e602cefac3e8476826f5a622a3",
+      "file": "hive__first-time.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/hive",
+      "version": "1.0.0",
+      "digest": "sha256:9a67a9b4216d5e6a2d037d76925a6f2688b82edb217ab6d9b8e298a1d67fbf89",
+      "file": "hive__hive.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/hive-dark",
+      "version": "1.0.0",
+      "digest": "sha256:bf26fafffaa4f3fa325662caad58f6ae6b738c2b32d463faae242238e828931b",
+      "file": "hive__hive-dark.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/hive-light",
+      "version": "1.0.0",
+      "digest": "sha256:594fbd7f385ac94bfe045b2813be25581f3d1643a9408bab875748b8774204bd",
+      "file": "hive__hive-light.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/honeybee-junior",
+      "version": "1.0.0",
+      "digest": "sha256:d087401675fc0e4738bb5ba23554a5d8227d418fc544ed2ffc1a661fe1eaf1b0",
+      "file": "hive__honeybee-junior.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/insert-coin",
+      "version": "1.0.0",
+      "digest": "sha256:4a9025d29b8a139f53be9f331817ccfd7bee974be855ce11bd571c4daf7587ee",
+      "file": "hive__insert-coin.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/laserdisc-quest",
+      "version": "1.0.0",
+      "digest": "sha256:4a76226b5d934cc6ed14bcf47b411141f02f48cebbc2ea765944c9fee9e34422",
+      "file": "hive__laserdisc-quest.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/mission-control",
+      "version": "1.0.0",
+      "digest": "sha256:a466f410a118ad093d7716a90932a1a653ddc682092547d853b973fc470e70c4",
+      "file": "hive__mission-control.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/mixtape-2000",
+      "version": "1.0.0",
+      "digest": "sha256:2914d9738fc39488c56e6e9752cf7a797b7de905b5986a20cb202a3b7bb6562d",
+      "file": "hive__mixtape-2000.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/neon-coast",
+      "version": "1.0.0",
+      "digest": "sha256:8a42a6febd9d1d3cebcc9394537026a60d9ad1ce39cb2794087f15b0c981ae63",
+      "file": "hive__neon-coast.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/nord",
+      "version": "1.0.0",
+      "digest": "sha256:3226275abab3a3b4cb1c9a559295d2c43acc1735a0693b006c44d89496a7acfa",
+      "file": "hive__nord.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/phosphor",
+      "version": "1.0.0",
+      "digest": "sha256:60619ca11580f58f98089a7a91e0c8395df3e7b6d441bea7a80c39e627be5564",
+      "file": "hive__phosphor.css",
+      "surfaces": [
+        "spoke"
+      ]
+    },
+    {
+      "id": "hive/sandstone",
+      "version": "1.0.0",
+      "digest": "sha256:6103d3f95f75a9236ab0d6968fd8ce6c0794836ab6528f66471a9b69127dd238",
+      "file": "hive__sandstone.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/solarized-dark",
+      "version": "1.0.0",
+      "digest": "sha256:3452d8a2e83900b0ae41104ef4b7a3b585d068ab397bc187669c45749469383a",
+      "file": "hive__solarized-dark.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/star-trek",
+      "version": "1.0.0",
+      "digest": "sha256:4869c6eac9b11f79e5b9e52ead8fe7e506b3ffbf2e4f9bb4aec86f55fc864207",
+      "file": "hive__star-trek.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/star-wars",
+      "version": "1.0.0",
+      "digest": "sha256:14ea17313ef16545dcff8e9f4ef5f613a1a02275065f4d73cb8c464a84e126b1",
+      "file": "hive__star-wars.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/terminal",
+      "version": "1.0.0",
+      "digest": "sha256:ffe9c13551602b1f699923c1cea414c9043d0cee2b690f0eeb0c979f725938fa",
+      "file": "hive__terminal.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
+      "id": "hive/wallboard",
+      "version": "1.0.0",
+      "digest": "sha256:65bc5be91a9b73c8268622f0b7482e3a892f91a6f5e540d4e0ce896e34ecd4e6",
+      "file": "hive__wallboard.css",
+      "surfaces": [
+        "spoke"
+      ]
+    }
+  ]
+}

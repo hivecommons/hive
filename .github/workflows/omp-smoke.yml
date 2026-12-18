@@ -1,0 +1,184 @@
+name: OMP smoke
+
+on:
+  schedule:
+    - cron: '27 3,15 * * *'
+  workflow_dispatch:
+    inputs:
+      lane:
+        description: 'Which lane(s) to run'
+        type: choice
+        options: [both, latest, pinned]
+        default: both
+
+permissions:
+  contents: read
+
+concurrency:
+  group: omp-smoke
+  cancel-in-progress: false
+
+# Build-cache isolation for the self-hosted pool (see
+# .github/scripts/go-cache-guard.sh). `job` gives each job its own GOCACHE
+# under RUNNER_TEMP instead of the cephfs volume every runner pod shares;
+# GOMODCACHE stays shared. Set the repo variable HIVE_GO_BUILD_CACHE=shared
+# to go back to the shared build cache without a code change.
+env:
+  GO_CACHE_GUARD_BUILD_CACHE: ${{ vars.HIVE_GO_BUILD_CACHE || 'job' }}
+
+jobs:
+  smoke:
+    if: github.repository == 'hivecommons/hive'
+    runs-on: ${{ matrix.lane == 'pinned' && 'ubuntu-latest' || fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: >-
+          ${{ (github.event_name == 'workflow_dispatch' && inputs.lane != 'both')
+              && fromJSON(format('["{0}"]', inputs.lane))
+              || fromJSON('["latest","pinned"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Populate the shared node-local Go tool cache under the runner pods'
+      # node-wide lock before setup-go, so parallel jobs on a cold cache (a
+      # src/go.mod bump) stop clobbering each other's rm -rf + copy (#11175,
+      # #10234). Never fails the job.
+      - name: Warm shared Go tool cache (serialize the cold-cache population)
+        if: matrix.lane == 'latest'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.lane == 'latest'
+        with:
+          cache: false
+          go-version-file: src/go.mod
+      - name: Guard shared Go cache (fall back when the runner volume is full)
+        if: matrix.lane == 'latest'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+      # Proves only the in-process extwork omp adapter (handshake + dispatch);
+      # the omp CLI is not started in this lane.
+      - name: extwork omp adapter test (latest)
+        if: matrix.lane == 'latest'
+        working-directory: src
+        run: |
+          mkdir -p ../.hive-smoke-bin
+          go build -tags extwork_omp -o ../.hive-smoke-bin/hive-omp ./cmd/hive
+          go test -tags 'integration extwork_omp' ./test/extwork -run TestOMPSmoke -count=1 \
+            -coverpkg=./pkg/extwork/... -coverprofile=extwork-omp-coverage.out
+      - name: Upload OMP smoke coverprofile
+        if: matrix.lane == 'latest' && always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extwork-omp-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: src/extwork-omp-coverage.out
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Pull contributor image for this release line
+        if: matrix.lane == 'pinned'
+        run: |
+          if ! command -v podman >/dev/null 2>&1; then
+            echo '::error::pinned omp-smoke needs podman to run the contributor image'
+            exit 1
+          fi
+          # Match publish-image-tags.sh. The unqualified :latest tag is from v5.
+          image="ghcr.io/hivecommons/hive-contributor:${GITHUB_REF_NAME//\//-}-latest"
+          podman pull "$image"
+          printf 'OMP_SMOKE_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
+      # Proves the omp binary baked into the contributor image is the version
+      # pinned in src/Dockerfile.contributor and still lists the launch flags
+      # hive passes (manager_launch.go, advisor_omp.go, backend_resume.go).
+      - name: omp binary version and flags (pinned image)
+        if: matrix.lane == 'pinned'
+        run: |
+          want=$(sed -n 's/^ARG OMP_VERSION=//p' src/Dockerfile.contributor | head -n1)
+          if [ -z "$want" ]; then echo '::error::OMP_VERSION not found in src/Dockerfile.contributor'; exit 1; fi
+          got=$(podman run --rm --entrypoint omp "$OMP_SMOKE_IMAGE" --version | tr -d '\r' | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.]+)?' | head -n1)
+          echo "pinned OMP_VERSION=$want, image omp --version=$got"
+          if [ "$got" != "$want" ]; then
+            echo "::error::omp --version ($got) != OMP_VERSION ($want) in $OMP_SMOKE_IMAGE; rebuild the contributor image"
+            exit 1
+          fi
+          help=$(podman run --rm --entrypoint omp "$OMP_SMOKE_IMAGE" --help)
+          missing=0
+          for flag in --approval-mode --thinking --model --resume --extension --config always-ask write yolo; do
+            if ! printf '%s\n' "$help" | grep -qF -- "$flag"; then
+              echo "::error::omp --help no longer lists $flag"
+              missing=1
+            fi
+          done
+          exit "$missing"
+      # Proves a keyless interactive launch still renders the chrome hive's
+      # pane detectors key on (composer corner and status line marker).
+      - name: omp keyless launch chrome (pinned image)
+        if: matrix.lane == 'pinned'
+        run: |
+          # The image runs as the non-root USER dev (uid 1000), which rootless
+          # podman maps to a subuid that cannot write into this runner-owned
+          # bind mount; open it up so the pane capture can be written.
+          mkdir -p omp-chrome
+          chmod 0777 omp-chrome
+          podman run --rm --entrypoint /bin/bash \
+            -v "$GITHUB_WORKSPACE/omp-chrome:/out:Z" \
+            "$OMP_SMOKE_IMAGE" \
+            -lc 'export HOME=$(mktemp -d) OMP_SKIP_SETUP=1 TERM=xterm-256color LANG=C.UTF-8
+              tmux -u new-session -d -s smoke -x 200 -y 50 "omp --approval-mode yolo"
+              # Poll instead of a fixed sleep: a cold start on a busy hosted
+              # runner can leave the pane blank past 8s (#22938).
+              for _ in $(seq 1 60); do
+                sleep 1
+                tmux capture-pane -p -t smoke > /out/omp-pane.txt || break
+                grep -qF -- "╰─" /out/omp-pane.txt && grep -qF -- "▶─" /out/omp-pane.txt && break
+              done
+              tmux kill-server || true'
+          cat omp-chrome/omp-pane.txt
+          fail=0
+          for marker in '╰─' '▶─'; do
+            if ! grep -qF -- "$marker" omp-chrome/omp-pane.txt; then
+              echo "::error::omp pane capture is missing chrome marker $marker"
+              fail=1
+            fi
+          done
+          exit "$fail"
+      - name: Upload omp pane capture
+        if: matrix.lane == 'pinned' && always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: omp-pane-${{ github.run_id }}-${{ github.run_attempt }}
+          path: omp-chrome/omp-pane.txt
+          retention-days: 14
+          if-no-files-found: ignore
+      # Proves the in-process extwork omp adapter test also builds and passes
+      # inside the contributor image; the omp CLI is not started here.
+      - name: extwork omp adapter test (pinned image)
+        if: matrix.lane == 'pinned'
+        run: |
+          podman run --rm --entrypoint /bin/bash \
+            -v "$GITHUB_WORKSPACE:/opt/hive-src:ro,Z" \
+            "$OMP_SMOKE_IMAGE" \
+            -lc 'git config --global --add safe.directory /opt/hive-src && cd /opt/hive-src/src && go build -tags extwork_omp -o /dev/null ./cmd/hive && go test -tags "integration extwork_omp" ./test/extwork -run TestOMPSmoke -count=1'
+
+  create-issue-on-failure:
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 10
+    needs: [smoke]
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {owner: context.repo.owner, repo: context.repo.repo, run_id: context.runId, per_page: 100});
+            const failed = jobs.filter(j => j.name.startsWith('smoke (') && j.conclusion === 'failure').map(j => (j.name.match(/\(([^)]+)\)/) || [,'unknown'])[1]);
+            if (failed.length === 0) return;
+            const existing = await github.rest.issues.listForRepo({owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: 'omp-smoke', per_page: 20});
+            for (const lane of [...new Set(failed)]) {
+              const prefix = `[OMP smoke: ${lane}]`;
+              const dup = existing.data.find(i => i.title.startsWith(prefix));
+              const body = `Scheduled OMP smoke failed on ${context.sha}.\n\nRun: ${runUrl}\n\nLane: ${lane}\n\nPart of #8466 / #8290. Refs #6899.`;
+              if (dup) await github.rest.issues.createComment({owner: context.repo.owner, repo: context.repo.repo, issue_number: dup.number, body});
+              else await github.rest.issues.create({owner: context.repo.owner, repo: context.repo.repo, title: `${prefix} failure on ${context.sha.substring(0, 7)}`, body, labels: ['omp-smoke','ci-failure','kind/bug']});
+            }

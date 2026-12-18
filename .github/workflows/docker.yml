@@ -1,0 +1,2045 @@
+name: Build and Push Docker Image
+
+on:
+  push:
+    # Run on every branch so the required `gate` context attaches to every
+    # push, but only long-lived branches BUILD and PUSH to GHCR — see the
+    # "Push policy" step below. Feature branches used to build all six images
+    # here as a compile gate; that duplicated v2-ci.yml's `docker` job (which
+    # builds every Dockerfile on pull_request) and cost ~20 hosted-runner
+    # minutes per push, starving the shared ubuntu-latest queue so the LAST
+    # check on a PR landed 25-30 minutes after the tests finished. Exclude bot
+    # branches so dependency PRs don't consume image CI; they build on the base
+    # branch when merged.
+    branches:
+      - '**'
+      - '!dependabot/**'
+      - '!copilot/**'
+  # `gate` is the ONLY status context v4 branch protection requires, and a
+  # push-only workflow cannot produce it for a pull request from a FORK: the
+  # push event fires in the contributor's repo, not here, so `gate` never
+  # attaches to the head SHA this repo evaluates and protection blocks the
+  # merge waiting for a check that cannot arrive (#4965). Six green fork PRs
+  # were structurally unmergeable; maintainers never saw it because
+  # enforce_admins is false, so an admin merge silently bypasses the same
+  # missing check.
+  #
+  # This trigger exists to produce that one context. It deliberately runs
+  # NOTHING else on a pull request — every build job below is skipped for this
+  # event — so it adds no image CI. The heavyweight builds stay push-only,
+  # exactly as the comment above describes.
+  #
+  # No `paths:` or `branches:` filter, on purpose. A required context must
+  # attach to EVERY pull request; a filtered one silently never runs on the
+  # changes it does not match, and protection then waits forever. That is also
+  # why the already PR-triggered `build-and-test` is not a drop-in replacement
+  # for `gate` in the required list — v2-ci.yml path-filters it.
+  #
+  # Leaving the filter off also keeps this workflow's `unpinned: '**'` contract
+  # in .github/release-lines.yml intact: that guard requires every `branches:`
+  # filter here to stay a wildcard, so a fixed base-branch list would fail it.
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: >-
+          Exact release commit to build. Tagged Release supplies this after its
+          GITHUB_TOKEN-authenticated merge because that merge cannot fire the
+          push trigger (#6380). Leave empty for an ordinary manual branch build.
+        required: false
+        type: string
+      release_version:
+        description: >-
+          Exact git tag being published for release_sha (for example v5.35.2).
+          Tagged Release supplies this so release images self-report the tag
+          even though the tag is pushed after the image build is dispatched.
+        required: false
+        type: string
+
+# Concurrency. PR builds share a group per PR with cancel-in-progress, so a
+# force-push supersedes the previous build. PUSH builds (release lines and the
+# other long-lived branches) get a group of their own per run, i.e. they are
+# never cancelled and never queued behind each other. The earlier shape — one
+# group per branch with cancel-in-progress:false — was meant to make them
+# "queue and each run to completion", but GitHub's concurrency queue holds at
+# most ONE pending run per group: when a third push arrives, the pending
+# second run is CANCELLED (not queued) in favour of the newest. On a branch
+# merging every few minutes that cancelled most builds (runs 42400016149,
+# 42401056583, 42403292505 on 2026-11-07), so most commits never published
+# images and Tagged Release had nothing to tag. Parallel push builds are safe:
+# each completed build publishes an immutable SHA tag, and
+# publish-image-tags.sh uses a per-tag workflow generation (run number) to
+# advance moving tags without regressing when builds finish out of order.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Read-only by default; the jobs that push to GHCR declare packages: write.
+permissions:
+  contents: read
+
+jobs:
+  # Decide once whether this run pushes images to GHCR, and expose it as an
+  # output every other job consumes (needs.gate.outputs.push). Only long-lived
+  # branches that a hive can be assigned to via the hub's branch switcher push:
+  # the release lines and standing experimental branches. Every OTHER branch
+  # still BUILDS (the image is a per-PR CI gate) but does not push — otherwise a
+  # temporary PR branch leaves an orphaned <branch>-latest tag on GHCR when it
+  # merges and is deleted. workflow_dispatch always pushes so a throwaway branch
+  # can be published for a hive on demand before merge.
+  #
+  # EXCEPTION: `release-gate/*` (#5072). tagged-release.yml pushes its
+  # release commit to a throwaway `release-gate/v<version>` branch to earn a
+  # `gate` check on
+  # that exact SHA before pushing to protected `v4` (see docs/releases.md,
+  # "Satisfying branch protection"). That push uses the job's default
+  # GITHUB_TOKEN, and GitHub's documented recursive-workflow guard means a
+  # GITHUB_TOKEN push never fires another workflow's `push` trigger — so
+  # tagged-release.yml has to fall back to explicitly dispatching this
+  # workflow via `gh workflow run docker.yml --ref release-gate/v<version>`
+  # instead. Without
+  # this exception, that dispatch would hit the `workflow_dispatch` branch
+  # below and force push=true on a branch nothing should ever publish images
+  # for: a full two-platform GHCR push under a one-off scratch branch name,
+  # solely to obtain a status check that only needs `gate` (a five-second job)
+  # to run. `release-gate/*` branches are deliberately never in LONG_LIVED and
+  # are deleted immediately after use (tagged-release.yml's `trap ... EXIT`),
+  # so this
+  # exception cannot leave a stray moving tag behind — it only ever prevents
+  # one from being created in the first place.
+  #
+  # The long-lived branch set is defined ONCE below (LONG_LIVED). To add or
+  # remove one, edit only that list — the whole workflow derives from this job's
+  # output, so nothing else changes.
+  #
+  # It is not a trigger filter, so it hand-writes the release lines a second
+  # time, and going stale here fails GREEN: the image would keep building on a
+  # new release line and never publish its <branch>-latest tag (#4462). The
+  # release-line guard asserts this list against .github/release-lines.yml —
+  # see the `env_lists` entry there and src/docs/release-line-guard.md.
+  #
+  # NOTE (#5339/#5356): do not special-case `release-gate/*` pull requests in
+  # this job. GITHUB_TOKEN-opened release PR runs may be recursion-blocked
+  # before any job starts, and workflow_dispatch check-runs are not associated
+  # with a PR even when dispatched after it exists. tagged-release.yml handles
+  # that release-only gap by mirroring its verified check-run as a SHA-scoped
+  # commit status. Ordinary pull requests still need this job unchanged so
+  # their head SHA receives the required `gate` check-run (#4965).
+  gate:
+    # Required on v5: keep on the self-hosted pool so a GitHub-hosted runner
+    # outage does not make otherwise-mergeable PRs impossible to merge.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    outputs:
+      push: ${{ steps.decide.outputs.push }}
+      sha: ${{ steps.decide.outputs.sha }}
+      release_version: ${{ steps.decide.outputs.release_version }}
+      ref_name: ${{ steps.decide.outputs.ref_name }}
+      release_branch: ${{ steps.decide.outputs.release_branch }}
+      channels: ${{ steps.decide.outputs.channels }}
+      refresh_only: ${{ steps.refresh.outputs.refresh_only }}
+      # true only on a same-repo pull request whose every changed path is
+      # provably outside the Go and image surface (non-code-diff.sh); empty on
+      # any error, which builds.
+      non_code: ${{ steps.noncode.outputs.non_code }}
+      # 'false' only when docker-affected-images.py proved the diff cannot
+      # change that image; empty (error, push, unprovable) means build.
+      build_hive: ${{ steps.noncode.outputs.build_hive }}
+      build_hub: ${{ steps.noncode.outputs.build_hub }}
+      build_contributor: ${{ steps.noncode.outputs.build_contributor }}
+      build_mx: ${{ steps.noncode.outputs.build_mx }}
+      build_relays: ${{ steps.noncode.outputs.build_relays }}
+      build_fakehub: ${{ steps.noncode.outputs.build_fakehub }}
+    # Job-level permissions replace the workflow's: gate pushes nothing, and
+    # the refresh-only check below reads commits and this workflow's runs.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - name: Decide push policy
+        id: decide
+        env:
+          # v5 added (RFC #4000/#4001/#4002 implementation line, branched from v4
+          # HEAD): without it here the '**' trigger above still BUILDS v5 as a CI
+          # gate, but never PUSHES, so v5-latest would never exist on GHCR. This
+          # Channel ownership (#7721 Phase 2): v7 publishes edge, v6 publishes candidate
+          # (stable moves only via promote-stable.yml after soak), v5 keeps :latest
+          # only, older lines are maintenance and publish no channel — see the
+          # RELEASE_BRANCH/CHANNELS args on each publish step below.
+          LONG_LIVED: "v5 mk dd v6 v7"
+          EVENT: ${{ github.event_name }}
+          TARGET_SHA: ${{ inputs.release_sha || github.sha }}
+          RELEASE_VERSION: ${{ inputs.release_version || '' }}
+        run: |
+          set -euo pipefail
+          : "${GITHUB_REF_NAME:?GITHUB_REF_NAME is required}"
+          REF_NAME=$GITHUB_REF_NAME
+          if ! [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::release_sha must be a full 40-character lowercase commit SHA, got '${TARGET_SHA}'" >&2
+            exit 1
+          fi
+          if [ -n "$RELEASE_VERSION" ] && ! [[ "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::release_version must be a v-prefixed semver tag, got '${RELEASE_VERSION}'" >&2
+            exit 1
+          fi
+          push=false
+          case "$REF_NAME" in
+            release-gate/*)
+              # See the EXCEPTION comment above this job: this scratch branch
+              # only ever exists to earn a `gate` check for
+              # tagged-release.yml, never to publish an image, regardless of
+              # trigger event.
+              push=false
+              ;;
+            *)
+              if [ "$EVENT" = "workflow_dispatch" ]; then
+                push=true
+              else
+                for b in $LONG_LIVED; do
+                  if [ "$b" = "$REF_NAME" ]; then push=true; break; fi
+                done
+              fi
+              ;;
+          esac
+          echo "push=$push" >> "$GITHUB_OUTPUT"
+          echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
+          echo "release_version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "ref_name=$REF_NAME" >> "$GITHUB_OUTPUT"
+          # Channel ownership (#7721 Phase 2): each long-lived line owns exactly
+          # one moving channel so a promotion on one line never re-points
+          # another's. edge follows the newest line (v7 = v6+crux); candidate
+          # stays on v6; stable moves only via promote-stable.yml; v5 and the
+          # maintenance lines own no channel. release_branch is the running
+          # branch, so publish-image-tags.sh applies channels only on that
+          # branch's pushes, and the same file stays valid on every line.
+          case "$REF_NAME" in
+            v7) CHANNELS=edge ;;
+            v6) CHANNELS=candidate ;;
+            *)  CHANNELS='' ;;
+          esac
+          echo "release_branch=$REF_NAME" >> "$GITHUB_OUTPUT"
+          echo "channels=$CHANNELS" >> "$GITHUB_OUTPUT"
+          echo "Push to GHCR: $push (branch=$REF_NAME sha=$TARGET_SHA event=$EVENT release_version=${RELEASE_VERSION:-<git describe>})"
+
+      # #6419: well-formed 40-hex is NOT "reachable from this branch". Without
+      # this, any principal with `actions: write` could dispatch
+      # `release_sha=<any commit object in the repo>` — including an
+      # unreviewed PR head — and every job below would build and publish it
+      # under the dispatched branch's moving tags (`<branch>-latest`,
+      # `candidate`, ...), laundered through the normal pipeline with
+      # legitimate provenance labels. tagged-release.yml, the only intended
+      # caller, already runs this exact `git merge-base --is-ancestor` check
+      # before it ever tags a commit (see its "push_v4" step) — the gate job
+      # re-verified nothing on the receiving end. Only fetch full history when
+      # a release_sha was actually supplied; the ordinary push/PR path (99% of
+      # runs) pays nothing extra.
+      - name: Checkout dispatched ref for release_sha ancestry check (#6419)
+        if: inputs.release_sha != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - name: Verify release_sha is an ancestor of the dispatched branch (#6419)
+        if: inputs.release_sha != ''
+        env:
+          TARGET_SHA: ${{ inputs.release_sha }}
+        run: bash src/scripts/check-release-sha-ancestry.sh "$TARGET_SHA" HEAD .
+
+      # Refresh-only heads (src/docs/ci-refresh-only-heads.md): when the new
+      # PR head is nothing but a verified hive App merge of the base whose
+      # three-dot diff is unchanged, this workflow already passed on the
+      # previous head, and every file the base delta brings in is docs or
+      # changelog only, the multi-arch build-* jobs below skip it. `gate`
+      # itself still runs and reports success, so the required context
+      # attaches as before. continue-on-error on both steps: a failure here
+      # leaves refresh_only empty, which means "build everything", and can
+      # never fail the required `gate`.
+      - name: Checkout refresh-only helper
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .refresh-check
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/refresh-only-head.sh
+            .github/scripts/non-code-diff.sh
+            .github/scripts/docker-affected-images.py
+            .github/scripts/docker-multiarch-needed.py
+            /src/Dockerfile*
+            /src/**/*.go
+            /src/**/go.mod
+          sparse-checkout-cone-mode: false
+
+      # Docs, changelog and runner-provisioning-only pull requests build
+      # nothing: the image cannot change, so the multi-arch build-* jobs skip
+      # and `gate` still reports. Same allowlist, kill switch and fail-closed
+      # behaviour as v2-ci.yml's required-context-scope. A PR that edits
+      # non-code-diff.sh matches no allowlist entry, so it cannot widen its
+      # own skip. Any failure leaves non_code empty, which means "build".
+      - name: Classify non-code diff
+        id: noncode
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SELECTION_SWITCH: ${{ vars.HIVE_AFFECTED_TEST_SELECTION }}
+          # Set to `off` to build every PR image again (kill switch for the
+          # multi-arch gate below only).
+          MULTIARCH_GATE: ${{ vars.HIVE_DOCKER_PR_MULTIARCH_GATE }}
+        run: |
+          set -euo pipefail
+          [ "${SELECTION_SWITCH:-}" != off ] || exit 0
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[] | {filename, patch}' > patches.jsonl
+          jq -r .filename patches.jsonl > changed-files.txt
+          if [ "$(bash .refresh-check/.github/scripts/non-code-diff.sh < changed-files.txt)" = non-code ]; then
+            echo "non_code=true" >> "$GITHUB_OUTPUT"
+            echo "Diff touches only non-code paths; the image builds are skipped."
+            exit 0
+          fi
+          # Multi-arch gate: v2-ci.yml's `docker` and `overlayfs-exec-guard`
+          # already build these Dockerfiles on amd64 for every code diff, and
+          # every push to a long-lived branch still builds and publishes all
+          # images, so a pull request pays for the amd64+arm64 build here only
+          # when the diff can differ between architectures or change the image
+          # recipe (docker-multiarch-needed.py; anything unprovable, any error
+          # and any non-pull-request event builds).
+          if [ "${MULTIARCH_GATE:-}" != off ] &&
+             [ "$(cd .refresh-check && DIFF_PATCHES="$GITHUB_WORKSPACE/patches.jsonl" python3 .github/scripts/docker-multiarch-needed.py < "$GITHUB_WORKSPACE/changed-files.txt")" = skip ]; then
+            for i in hive hub contributor mx relays fakehub; do echo "build_$i=false" >> "$GITHUB_OUTPUT"; done
+            echo "Diff cannot change either architecture's image (amd64 is built by v2-ci.yml; pushes build all); the multi-arch builds are skipped."
+            exit 0
+          fi
+          # Go-only diffs: skip each image whose Dockerfile build targets do
+          # not depend on a changed package (see docker-affected-images.py;
+          # anything unprovable answers `all`, which sets nothing and builds).
+          images=$(cd .refresh-check && python3 .github/scripts/docker-affected-images.py < ../changed-files.txt) || images=all
+          echo "Affected images: $images"
+          if [ "$images" != all ]; then
+            for i in hive hub contributor mx; do
+              case " $images " in
+                *" $i "*) echo "build_$i=true" >> "$GITHUB_OUTPUT" ;;
+                *) echo "build_$i=false" >> "$GITHUB_OUTPUT" ;;
+              esac
+            done
+            echo "build_relays=false" >> "$GITHUB_OUTPUT"
+            # fakehub is a Node image reading only bin/fakehub/ and
+            # src/Dockerfile.fakehub — a Go-only diff cannot change it either.
+            echo "build_fakehub=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Detect refresh-only head
+        id: refresh
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_PATH: .github/workflows/docker.yml
+          # Allowlist: skip only when every pulled-in base file is docs or
+          # changelog; any other file in the base delta builds the images.
+          DELTA_POLICY: docs-only
+          GH_TOKEN: ${{ github.token }}
+        run: bash .refresh-check/.github/scripts/refresh-only-head.sh
+
+  # The small hive-relays image (src/Dockerfile.relays, #22883): the four
+  # sandbox relay scripts on a pinned Alpine, a few MB. The hive-relays init
+  # container of every sandboxed kick Job used to pull the full hive image
+  # (several GB) only to `cp` those scripts, and a bandwidth-limited spoke
+  # could not finish that pull within the Job's start grace.
+  #
+  # It runs before `build` and hands it the published digest, which the hive
+  # image bakes in as HIVE_RELAY_IMAGE; src/crux/kubejob/relays.go then uses
+  # it when relay_image is unset. The output is set ONLY when the image was
+  # pushed, tagged and is pullable WITHOUT credentials, so a failed relay
+  # build, a PR build, or a package that is still private leaves it empty and
+  # the hive image keeps today's behaviour (the init container pulls the hive
+  # image). Every step that could fail is continue-on-error for the same
+  # reason: this job must never block or fail the hive image publish.
+  #
+  # One multi-platform build, no per-arch split: the Dockerfile only COPYs, so
+  # arm64 needs no emulation. Tags follow the hive image exactly (<sha7>,
+  # <branch>-latest, the v6 channel) through publish-image-tags.sh.
+  build-relays:
+    needs: gate
+    # Same gate as `build` (see the comments there).
+    if: >-
+      (needs.gate.outputs.push == 'true' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_relays != 'false')) &&
+      !startsWith(github.ref, 'refs/heads/release-gate/')
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    outputs:
+      image: ${{ steps.verify.outputs.image }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+
+      - name: Log in to GHCR
+        if: needs.gate.outputs.push == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve base image registry (mirror.gcr.io with docker.io fallback)
+        uses: ./.github/actions/docker-base-registry
+
+      - name: Build and push relay image by digest
+        id: build
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.relays
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          # Plain manifests, as for every image here (#3760, see `build`).
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-relays,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+
+      # #20622, as for every other image: a mirror.gcr.io 429 during the build
+      # retries once against docker.io/library (same @sha256 pins). Unlike
+      # `build`, any other failure must not fail this job, so the decision is
+      # continue-on-error too.
+      - name: Retry decision (mirror.gcr.io 429 falls back to docker.io)
+        id: build_mirror_retry
+        if: steps.build.outcome == 'failure'
+        continue-on-error: true
+        run: python3 .github/scripts/docker_base_registry_retry.py buildx-history
+
+      - name: Build and push relay image by digest (docker.io retry)
+        id: build_retry
+        if: steps.build_mirror_retry.outputs.retry == 'true'
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.relays
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-relays,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+
+      - name: Publish relay image tags
+        id: publish
+        if: >-
+          needs.gate.outputs.push == 'true' &&
+          (steps.build.outcome == 'success' || steps.build_retry.outcome == 'success')
+        continue-on-error: true
+        env:
+          REF_NAME: ${{ needs.gate.outputs.ref_name }}
+          GATE_SHA: ${{ needs.gate.outputs.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+          DIGEST: ${{ steps.build_retry.outputs.digest || steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/relay-digests
+          touch "/tmp/relay-digests/${DIGEST#sha256:}"
+          src/scripts/publish-image-tags.sh \
+            ghcr.io/${{ github.repository_owner }}/hive-relays /tmp/relay-digests \
+            "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
+      # Bake the digest behind the immutable <sha7> tag (a tagged manifest is
+      # never pruned as untagged), and only once an anonymous client can pull
+      # it: a cluster that pulls the public hive image without a pull secret
+      # must be able to pull this one too, or every kick would fail.
+      - name: Verify the relay image is published and public
+        id: verify
+        if: steps.publish.outcome == 'success'
+        continue-on-error: true
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/hive-relays
+          REPO: ${{ github.repository_owner }}/hive-relays
+          GATE_SHA: ${{ needs.gate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          digest=$(docker buildx imagetools inspect "${IMAGE}:${GATE_SHA:0:7}" --format '{{.Manifest.Digest}}')
+          case "$digest" in
+            sha256:?*) ;;
+            *) echo "::warning::could not resolve ${IMAGE}:${GATE_SHA:0:7}; the hive image keeps pulling itself for the relays"; exit 0 ;;
+          esac
+          token=$(curl -fsS --retry 3 "https://ghcr.io/token?scope=repository:${REPO}:pull" | jq -r '.token // empty')
+          if [ -z "$token" ] || ! curl -fsS --retry 3 -o /dev/null \
+              -H "Authorization: Bearer ${token}" \
+              -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+              "https://ghcr.io/v2/${REPO}/manifests/${digest}"; then
+            echo "::warning::${IMAGE}@${digest} is not anonymously pullable (is the ghcr package public?); the hive image keeps pulling itself for the relays"
+            exit 0
+          fi
+          echo "image=${IMAGE}@${digest}" >> "$GITHUB_OUTPUT"
+          echo "Relay image for this build: ${IMAGE}@${digest}"
+
+  # The hive-fakehub image (src/Dockerfile.fakehub, #24541): the fake hub
+  # and the fake-claude backend published as a versioned test fixture, so
+  # clients built on the relay protocol can test end to end against the REAL
+  # relay without a live hive, a credential or AI quota. Tags follow the hive
+  # build (<sha7>, <branch>-latest, candidate/edge; never stable) through
+  # publish-image-tags.sh, and tagged-release.yml retags vX.Y.Z on every
+  # release — the fixture must speak the protocol of the hive release its tag
+  # names, which is the whole point of publishing it beside the release.
+  #
+  # Unlike build-relays nothing depends on this image at build time, so a
+  # failure is a real red, not a silent degrade: a fixture that stops
+  # publishing strands every client CI that pins its tag.
+  #
+  # One multi-platform build, no per-arch split: node:22-alpine is a
+  # multi-arch base and the image only COPYs plus one npm install of a pure-JS
+  # package, so arm64 needs no emulation.
+  build-fakehub:
+    needs: gate
+    # Same gate as `build` (see the comments there).
+    if: >-
+      (needs.gate.outputs.push == 'true' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_fakehub != 'false')) &&
+      !startsWith(github.ref, 'refs/heads/release-gate/')
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: network=host
+
+      - name: Log in to GHCR
+        if: needs.gate.outputs.push == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve base image registry (mirror.gcr.io with docker.io fallback)
+        uses: ./.github/actions/docker-base-registry
+
+      - name: Build and push fakehub image by digest
+        id: build
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.fakehub
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          # Plain manifests, as for every image here (#3760, see `build`).
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-fakehub,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+
+      # #20622, as for every other image: a mirror.gcr.io 429 during the build
+      # retries once against docker.io/library (same @sha256 pins).
+      - name: Retry decision (mirror.gcr.io 429 falls back to docker.io)
+        id: build_mirror_retry
+        if: steps.build.outcome == 'failure'
+        continue-on-error: true
+        run: python3 .github/scripts/docker_base_registry_retry.py buildx-history
+
+      - name: Build and push fakehub image by digest (docker.io retry)
+        id: build_retry
+        if: steps.build_mirror_retry.outputs.retry == 'true'
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.fakehub
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-fakehub,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+
+      - name: Fail when neither fakehub build succeeded
+        if: steps.build.outcome != 'success' && steps.build_retry.outcome != 'success'
+        run: |
+          echo "::error::the fakehub image build failed (mirror build and any docker.io retry)"
+          exit 1
+
+      - name: Publish fakehub image tags
+        if: >-
+          needs.gate.outputs.push == 'true' &&
+          (steps.build.outcome == 'success' || steps.build_retry.outcome == 'success')
+        env:
+          REF_NAME: ${{ needs.gate.outputs.ref_name }}
+          GATE_SHA: ${{ needs.gate.outputs.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+          DIGEST: ${{ steps.build_retry.outputs.digest || steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/fakehub-digests
+          touch "/tmp/fakehub-digests/${DIGEST#sha256:}"
+          src/scripts/publish-image-tags.sh \
+            ghcr.io/${{ github.repository_owner }}/hive-fakehub /tmp/fakehub-digests \
+            "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
+
+  build:
+    # build-relays only supplies HIVE_RELAY_IMAGE; whatever its result, the
+    # hive image still builds (an empty value keeps the relays on the hive
+    # image), hence !cancelled() and the explicit gate check below.
+    needs: [gate, build-relays]
+    # Runs when `gate` decided push=true, i.e. a long-lived branch or a
+    # workflow_dispatch release, and on same-repo PRs so Dockerfile/platform
+    # changes prove both release architectures before merge. Fork PRs still
+    # get only the required `gate` context here (#4965); they cannot safely use
+    # the self-hosted fleet. Feature-branch pushes are skipped because the PR
+    # event supplies the image compile gate.
+    # `release-gate/*` is excluded for the same reason `merge*` already skips
+    # it (gate forces push=false there): these builds publish NOTHING for the
+    # scratch branch. They are not merely wasted — branch protection evaluates
+    # the whole check SUITE, so while any job in it runs the `gate` context is
+    # not treated as satisfied even though its check-run is already `success`.
+    # The release job's merge waits 120s and a multi-arch build takes ~10min,
+    # so the merge could never win that race (#5339, 8th recurrence).
+    #
+    # No coverage is lost. A release commit modifies CHANGELOG.md and nothing
+    # else — no source, no Dockerfile — so its tree is byte-identical to the v4
+    # tip whose images this workflow already built, published and freshness-
+    # checked minutes earlier. The `gate` job itself still runs on the scratch
+    # branch; that is the whole reason the branch exists.
+    # push=true already implies not release-gate/* (gate forces push=false
+    # there); the explicit clause is kept because test-release-push-retry.sh
+    # asserts it (#5339) and it makes the intent readable.
+    if: >-
+      !cancelled() && needs.gate.result == 'success' &&
+      (needs.gate.outputs.push == 'true' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_hive != 'false')) &&
+      !startsWith(github.ref, 'refs/heads/release-gate/')
+    strategy:
+      matrix:
+        include:
+          - platform: linux/amd64
+            self_hosted: true
+            qemu: false
+            timeout_minutes: 60
+          - platform: linux/arm64
+            self_hosted: true
+            qemu: true
+            timeout_minutes: 75
+    # Public PRs use the same free native ARM64 VM as the Podman arm64 lane.
+    # Explicit ARM64 overrides and all release/push runner selection stay intact.
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ${{ matrix.qemu && fromJSON(vars.HIVE_ARM64_RUNNER || (github.event_name == 'pull_request' && github.event.repository.private == false && '["ubuntu-24.04-arm"]' || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]')) || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest') }}
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          # fetch-depth: 0 brings the full tag history into the .git this job
+          # copies into the image build, so src/Dockerfile's
+          # `git describe --tags` can stamp a real semver (#7092).
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up QEMU for arm64 emulation
+        if: matrix.qemu && runner.arch != 'ARM64'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+
+      # Also logs in on same-repo PR builds so the whisper-builder warm step
+      # can READ the GHCR registry cache below. Fork PRs never reach this job
+      # (see `if:` above), and nothing in a PR build pushes: the image output
+      # has push=false and the registry cache-to is gated on push == 'true'.
+      - name: Log in to GHCR
+        if: >-
+          needs.gate.outputs.push == 'true' ||
+          (github.event_name == 'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Platform slug
+        id: slug
+        run: echo "slug=${PLATFORM//\//-}" >> "$GITHUB_OUTPUT"
+        env:
+          PLATFORM: ${{ matrix.platform }}
+
+      # NOTE on Go compile caching (removed actions/cache transport, #4114):
+      # measurement showed the Go compile in this image is only ~25-50s, and
+      # the inject/extract transport never worked — every extract found the
+      # cache mounts empty (each actions/cache save was 273 bytes), so every
+      # "warm" run was actually cold while paying the transport's fixed cost.
+      # src/Dockerfile keeps its BuildKit cache mounts (free, and a no-op when
+      # empty) so any future runner-local BuildKit state still benefits, but we
+      # no longer round-trip them through actions/cache.
+      #
+      # LAYER CACHE STRATEGY: `no-cache-filters: builder,runtime` (the #3760
+      # stale-binary defense, see below) forces every layer of the builder and
+      # runtime stages to re-execute on every build — so a whole-image
+      # `cache-to: type=gha,mode=max` export bought almost nothing while
+      # costing 2-4 minutes per job to upload multi-GB layer sets. The ONLY
+      # stage that can legitimately be served from cache is `tmux-builder`
+      # (pinned base image + pinned tmux tarball; not listed in
+      # no-cache-filters). Warm exactly that stage: a targeted `--target
+      # tmux-builder` build seeds the builder's local layer cache from a small
+      # dedicated gha scope (and refreshes it with mode=max — cheap, tmux-stage
+      # layers only). The main build then hits those layers locally and does
+      # NO cache export at all. continue-on-error: pure optimization — if the
+      # gha cache service hiccups, the main build just recompiles tmux.
+      - name: Resolve base image registry (mirror.gcr.io with docker.io fallback)
+        uses: ./.github/actions/docker-base-registry
+
+      - name: Warm tmux-builder layer cache
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile
+          platforms: ${{ matrix.platform }}
+          target: tmux-builder
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          provenance: false
+          sbom: false
+          # Materialize the stage into this builder (see the note on the
+          # whisper warm step below); without an output a cache hit stays a
+          # lazy remote reference and the main build recompiles tmux.
+          outputs: type=tar,dest=/dev/null
+          cache-from: type=gha,scope=tmux-${{ steps.slug.outputs.slug }}
+          cache-to: type=gha,scope=tmux-${{ steps.slug.outputs.slug }},mode=max
+
+      # Same reasoning for the built-in Inbox transcription engine:
+      # whisper-builder's inputs are the pinned base image and two pinned,
+      # checksummed tarballs (whisper.cpp, FFmpeg), so its layers are safe to
+      # serve from cache and it is not in no-cache-filters. Compiling it cold
+      # costs several minutes per arch (far more for arm64 under QEMU).
+      #
+      # Its cache lives in a GHCR registry cache, NOT the Actions cache. The
+      # Actions cache sits over its 10 GB cap, so LRU eviction kept dropping
+      # the whisper blobs and every build recompiled whisper.cpp + FFmpeg.
+      # The registry cache is not subject to that cap. It is a dedicated
+      # package (hive-buildcache), never a release image tag, with one tag
+      # per arch so amd64 and arm64 never overwrite each other. Only
+      # push=true builds export it; same-repo PR builds read it only.
+      - name: Warm whisper-builder layer cache
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile
+          platforms: ${{ matrix.platform }}
+          target: whisper-builder
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          provenance: false
+          sbom: false
+          # MATERIALIZE the result. Measured 2026-11-17 on v5: with no output
+          # this step reported every whisper-builder layer CACHED in ~1s, and
+          # the main build below then recompiled FFmpeg + whisper.cpp anyway
+          # (and tmux, same pattern, on runs before that). A warm step that
+          # hits its remote cache without an output never loads the layers
+          # into the builder's local cache, and the main build cannot be
+          # served from a remote cache for these stages: they share their
+          # FROM image with `runtime`, which no-cache-filters marks
+          # ignore-cache. The only builds where the main step showed these
+          # stages CACHED were the ones where the warm step MISSED and
+          # compiled locally. Exporting the stage (to /dev/null, nothing is
+          # kept) forces the layers to be pulled and recorded locally.
+          outputs: type=tar,dest=/dev/null
+          cache-from: type=registry,ref=ghcr.io/${{ github.repository_owner }}/hive-buildcache:whisper-${{ steps.slug.outputs.slug }}
+          cache-to: ${{ needs.gate.outputs.push == 'true' && format('type=registry,ref=ghcr.io/{0}/hive-buildcache:whisper-{1},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true', github.repository_owner, steps.slug.outputs.slug) || '' }}
+
+      - name: Build and push by digest
+        id: build
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+            GIT_HASH=${{ needs.gate.outputs.sha }}
+            GIT_BRANCH=${{ needs.gate.outputs.ref_name }}
+            VERSION=${{ needs.gate.outputs.release_version }}
+            HIVE_RELAY_IMAGE=${{ needs.build-relays.outputs.image }}
+          # Monotonic moving-tag guard metadata (#4804). This config label is
+          # inherited by each platform manifest without changing its media type.
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          # STALE-BINARY FIX (unblocks the #3760 fix in the SHIPPED image).
+          # `no-cache-filters: builder` alone rebuilt
+          # a fresh /hive in the `builder` stage but let BuildKit serve the FINAL
+          # (`runtime`) stage's `COPY --from=builder /hive` layer AND the
+          # subsequent fresh-inode rewrite RUN from that persistent cache — so the
+          # rebuilt binary was thrown away and the OLD binary (e.g. commit
+          # 4d9c11c) shipped even though the manifest digest advanced. Listing the
+          # `runtime` stage too forces those binary-bearing layers to re-run every
+          # build, so the published /usr/local/bin/hive always matches HEAD.
+          no-cache-filters: builder,runtime
+          # #3760: DO NOT attach provenance/SBOM attestations. build-push-action
+          # adds them by DEFAULT, and an attestation can only be carried by an
+          # OCI image *index* — so the per-arch digest we push becomes
+          # application/vnd.oci.image.index.v1+json instead of a plain image
+          # manifest. That is exactly the OCI-index form the reporter measured on
+          # the crash-looping image (his working fork build, same v4 code, is a
+          # plain gzip-layer manifest and execs everywhere). The attestation/OCI-
+          # index build path is what lets a COPY --from layer ship an overlayfs
+          # metacopy redirect for /usr/local/bin/hive, which containerd/k3s and
+          # rootless podman present as non-executable at the image path until
+          # copy-up (a plain `cp` to any other path clears it). Forcing plain
+          # image manifests removes that trigger. See the in-final-stage rewrite
+          # in src/Dockerfile for the belt-and-suspenders defense.
+          provenance: false
+          sbom: false
+          # Push the per-arch digest only for long-lived branches; on a PR
+          # branch build without pushing so the image is still validated (CI
+          # gate) but nothing lands on GHCR.
+          # The image name is owner-derived: GITHUB_TOKEN can only push
+          # packages in the org that hosts the repo.
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+          # tmux-builder layers come from the local cache warmed above; every
+          # other stage is forced to re-execute by no-cache-filters, so there
+          # is nothing worth exporting — deliberately NO cache-to here (the
+          # whole-image mode=max export measured 130-225s per job for ~0 reuse)
+          cache-from: type=gha,scope=tmux-${{ steps.slug.outputs.slug }}
+
+      # #20622: the registry probe above runs once, before the build, so a
+      # mirror.gcr.io 429 that starts later fails the build's own GET. On
+      # exactly that failure, rebuild once with BASE_REGISTRY=docker.io/library
+      # (the @sha256 pins are unchanged); any other failure fails the job here.
+      - name: Retry decision (mirror.gcr.io 429 falls back to docker.io)
+        id: build_mirror_retry
+        if: steps.build.outcome == 'failure'
+        run: python3 .github/scripts/docker_base_registry_retry.py buildx-history
+
+      - name: Build and push by digest (docker.io retry)
+        id: build_retry
+        if: steps.build_mirror_retry.outputs.retry == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+            GIT_HASH=${{ needs.gate.outputs.sha }}
+            GIT_BRANCH=${{ needs.gate.outputs.ref_name }}
+            VERSION=${{ needs.gate.outputs.release_version }}
+            HIVE_RELAY_IMAGE=${{ needs.build-relays.outputs.image }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+          no-cache-filters: builder,runtime
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+          cache-from: type=gha,scope=tmux-${{ steps.slug.outputs.slug }}
+
+      # FRESHNESS ASSERTION (#3760 regression guard): run the image this job
+      # just produced and assert the ldflags-embedded commit equals the commit
+      # being built. `hive --version` prints "hive 3.0.0 (commit <short7>,
+      # branch <b>)" where <short7> is baked from /repo/.git at compile time.
+      #
+      # - push builds: probe the EXACT pushed artifact by digest — the most
+      #   direct possible evidence that what landed on GHCR is fresh.
+      # - PR builds (push=false): nothing is pushed and push-by-digest output
+      #   doesn't load into the local daemon, so re-run the build with --load.
+      #   On this same builder every layer of the forced-fresh build above is
+      #   in local cache, so the rebuild is seconds and yields those exact
+      #   layers. If BuildKit ever resolved a STALE binary layer instead, the
+      #   embedded hash would differ from the validated target SHA and this step fails loudly
+      #   — a stale layer can make this check fail, never silently pass.
+      - name: Assert embedded commit matches build (freshness guard)
+        env:
+          EXPECTED_SHA: ${{ needs.gate.outputs.sha }}
+          REF_NAME: ${{ needs.gate.outputs.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.gate.outputs.push }}" = "true" ]; then
+            IMG="ghcr.io/${{ github.repository_owner }}/hive@${{ steps.build_retry.outputs.digest || steps.build.outputs.digest }}"
+            docker pull "$IMG"
+          else
+            IMG=hive-freshness-probe:local
+            python3 .github/scripts/docker_base_registry_retry.py run -- docker buildx build --load \
+              --platform "${{ matrix.platform }}" \
+              -f src/Dockerfile \
+              --build-arg BASE_REGISTRY="$BASE_REGISTRY" \
+              --build-arg GIT_HASH="$EXPECTED_SHA" \
+              --build-arg GIT_BRANCH="$REF_NAME" \
+              --build-arg VERSION="${{ needs.gate.outputs.release_version }}" \
+              -t "$IMG" .
+          fi
+          ACTUAL=$(docker run --rm --entrypoint /usr/local/bin/hive "$IMG" --version)
+          echo "image reports: $ACTUAL"
+          echo "expected commit: ${EXPECTED_SHA::7} (from $EXPECTED_SHA)"
+          case "$ACTUAL" in
+            *"commit ${EXPECTED_SHA::7}"*)
+              echo "Freshness OK: embedded commit matches the built SHA"
+              ;;
+            *)
+              echo "::error::STALE BINARY: image reports '$ACTUAL' but this build is $EXPECTED_SHA. The published/validated image does not contain the code of this commit."
+              exit 1
+              ;;
+          esac
+
+      # SECURITY (#3866, CWE-250/732): assert the REAL built image ships exactly
+      # one setuid/setgid binary, the su-exec launcher helper.
+      #
+      # src/deploy/test_image_suid_inventory.sh runs this same assertion against
+      # a fixture derived from src/Dockerfile on every PR that touches it (the
+      # image-suid-inventory job in suid-contract.yml). That fixture covers the
+      # base + apt layers, which is where the eleven world-executable
+      # setuid/setgid binaries came from. This copy is the one that sees the
+      # WHOLE image — every npm, pip and COPY layer included — so nothing can
+      # slip a setuid bit in below the layers the fixture reproduces.
+      #
+      # The image is already local here: pushed builds pulled it by digest in
+      # the step above, PR builds loaded it as hive-freshness-probe:local.
+      - name: Assert image SUID/SGID inventory
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.gate.outputs.push }}" = "true" ]; then
+            IMG="ghcr.io/${{ github.repository_owner }}/hive@${{ steps.build_retry.outputs.digest || steps.build.outputs.digest }}"
+          else
+            IMG=hive-freshness-probe:local
+          fi
+          bash src/deploy/test_image_suid_inventory.sh --image "$IMG"
+
+      # The runtime stage distrusts two withdrawn Mozilla roots (see "Layer 1b"
+      # in src/Dockerfile). Prove the built image actually rejects chains that
+      # end in them, for every static-bundle client it ships: curl (system
+      # bundle), node (NODE_OPTIONS=--use-openssl-ca → system bundle) and the
+      # control that the bundle still trusts a normal public site.
+      - name: Assert distrusted CA roots are rejected
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.gate.outputs.push }}" = "true" ]; then
+            IMG="ghcr.io/${{ github.repository_owner }}/hive@${{ steps.build_retry.outputs.digest || steps.build.outputs.digest }}"
+          else
+            IMG=hive-freshness-probe:local
+          fi
+          bash src/deploy/test_image_ca_distrust.sh --image "$IMG"
+
+      - name: Export digest
+        if: needs.gate.outputs.push == 'true'
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build_retry.outputs.digest || steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        if: needs.gate.outputs.push == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digests-${{ steps.slug.outputs.slug }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # The merge job exists only to create and push the <branch>-latest / <sha>
+  # manifest tags, which only happens for long-lived branches. On a PR branch
+  # the build job above still runs (validating the image builds) and this job
+  # is skipped entirely.
+  merge:
+    if: needs.gate.outputs.push == 'true'
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
+    needs: [gate, build]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless cosign signing
+    steps:
+      - name: Checkout tag publisher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: /tmp/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create manifest list and push
+        id: publish
+        env:
+          REF_NAME: ${{ needs.gate.outputs.ref_name }}
+          GATE_SHA: ${{ needs.gate.outputs.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          src/scripts/publish-image-tags.sh \
+            ghcr.io/${{ github.repository_owner }}/hive /tmp/digests \
+            "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
+
+      # Keyless signature of the manifest-list digest behind every tag we just
+      # published, so `cosign verify` works on the tags users actually pull
+      # (not just the per-arch digests). Gated ONLY on the native publish
+      # (`!cancelled()` + steps.publish). cosign stores the signature
+      # as a separate sha256-<digest>.sig object, leaving the image manifest
+      # untouched (#3760). Verify: src/docs/releases.md.
+      # Direct pinned install instead of sigstore/cosign-installer: the
+      # installer's first command shells out to `envsubst` (gettext-base),
+      # which the self-hosted ARC runner image does not ship, so every merge
+      # job failed with exit 127 (#19590). Same convention as the pinned
+      # `just` installs: fixed version + per-arch SHA256 from the release's
+      # cosign_checksums.txt. Installs into RUNNER_TEMP (no sudo needed).
+      - name: Install cosign
+        id: cosign_install
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          COSIGN_VERSION=v3.1.4
+          case "$(uname -m)" in
+            x86_64)
+              COSIGN_ARCH=amd64
+              COSIGN_SHA256=424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
+              ;;
+            aarch64|arm64)
+              COSIGN_ARCH=arm64
+              COSIGN_SHA256=ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2
+              ;;
+            *)
+              echo "::error::unsupported runner arch for cosign: $(uname -m)"
+              exit 1
+              ;;
+          esac
+          bin_dir="${RUNNER_TEMP}/cosign-bin"
+          mkdir -p "$bin_dir"
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o "${bin_dir}/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-${COSIGN_ARCH}"
+          echo "${COSIGN_SHA256}  ${bin_dir}/cosign" | sha256sum -c -
+          chmod 0755 "${bin_dir}/cosign"
+          echo "$bin_dir" >> "$GITHUB_PATH"
+          "${bin_dir}/cosign" version
+
+      - name: Sign published tags with cosign
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' && steps.cosign_install.outcome == 'success' }}
+        env:
+          NATIVE_IMAGE: ghcr.io/${{ github.repository_owner }}/hive
+          BRANCH: ${{ needs.gate.outputs.ref_name }}
+          GIT_SHA: ${{ needs.gate.outputs.sha }}
+          # Mirror publish-image-tags.sh's positional args in the publish step
+          # above — keep in lockstep with that call.
+          SIGN_LATEST_TAG: "false"
+          RELEASE_BRANCH: ${{ needs.gate.outputs.release_branch }}
+          CHANNELS: ${{ needs.gate.outputs.channels }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          pushed=(/tmp/digests/*)
+          if [ "${#pushed[@]}" -eq 0 ]; then
+            echo "no per-arch digests were pushed — nothing to sign"
+            exit 0
+          fi
+          branch_tag="${BRANCH//\//-}"
+          tags=("${GIT_SHA:0:7}" "${branch_tag}-latest")
+          if [ "$SIGN_LATEST_TAG" = "true" ]; then tags+=("latest"); fi
+          if [ "$BRANCH" = "$RELEASE_BRANCH" ] && [ -n "$CHANNELS" ]; then
+            IFS=, read -ra channel_tags <<<"$CHANNELS"
+            for ch in "${channel_tags[@]}"; do [ -n "$ch" ] && tags+=("$ch"); done
+          fi
+          declare -A signed=()
+          for tag in "${tags[@]}"; do
+            if ! digest=$(docker buildx imagetools inspect \
+                "${NATIVE_IMAGE}:${tag}" --format '{{.Manifest.Digest}}' 2>&1); then
+              if grep -Eqi 'manifest unknown|manifest.*not found|not found.*manifest|no such manifest|(^|[[:space:]:])not found$' <<<"$digest"; then
+                echo "native tag ${NATIVE_IMAGE}:${tag} does not exist — nothing to sign for it"
+                continue
+              fi
+              echo "::error::could not inspect ${NATIVE_IMAGE}:${tag}" >&2
+              echo "$digest" >&2
+              exit 1
+            fi
+            # Tags can share a digest; one signature covers them all.
+            [ -n "${signed[$digest]:-}" ] && continue
+            signed[$digest]=1
+            echo "Signing ${NATIVE_IMAGE}@${digest} (${tag})"
+            cosign sign --yes "${NATIVE_IMAGE}@${digest}"
+          done
+
+  build-contributor:
+    needs: gate
+    # Only when gate says push=true, same as `build` above (#4965).
+    # `release-gate/*` is excluded for the same reason `merge*` already skips
+    # it (gate forces push=false there): these builds publish NOTHING for the
+    # scratch branch. They are not merely wasted — branch protection evaluates
+    # the whole check SUITE, so while any job in it runs the `gate` context is
+    # not treated as satisfied even though its check-run is already `success`.
+    # The release job's merge waits 120s and a multi-arch build takes ~10min,
+    # so the merge could never win that race (#5339, 8th recurrence).
+    # push=true already implies not release-gate/* (gate forces push=false
+    # there); the explicit clause is kept because test-release-push-retry.sh
+    # asserts it (#5339) and it makes the intent readable.
+    if: >-
+      (needs.gate.outputs.push == 'true' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_contributor != 'false')) &&
+      !startsWith(github.ref, 'refs/heads/release-gate/')
+    strategy:
+      matrix:
+        include:
+          - platform: linux/amd64
+            self_hosted: true
+            qemu: false
+            timeout_minutes: 60
+          - platform: linux/arm64
+            self_hosted: true
+            qemu: true
+            timeout_minutes: 75
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ${{ matrix.qemu && fromJSON(vars.HIVE_ARM64_RUNNER || (github.event_name == 'pull_request' && github.event.repository.private == false && '["ubuntu-24.04-arm"]' || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]')) || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest') }}
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+
+      - name: Set up QEMU for arm64 emulation
+        if: matrix.qemu && runner.arch != 'ARM64'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+
+      - name: Log in to GHCR
+        if: needs.gate.outputs.push == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Platform slug
+        id: slug
+        run: echo "slug=${PLATFORM//\//-}" >> "$GITHUB_OUTPUT"
+        env:
+          PLATFORM: ${{ matrix.platform }}
+
+      - name: Resolve base image registry (mirror.gcr.io with docker.io fallback)
+        uses: ./.github/actions/docker-base-registry
+
+      - name: Build and push contributor image by digest
+        id: build
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.contributor
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          # #3760: no default provenance/SBOM attestations → plain image
+          # manifests, not an OCI index. See the note on the main build above.
+          provenance: false
+          sbom: false
+          # Owner-derived image name — see the main build step.
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-contributor,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+          # Only push=true builds export: a PR-ref Actions cache entry is only
+          # visible to that same PR, yet it counts against the repo's 10 GB
+          # cap and evicts the long-lived branch entries every PR reads.
+          cache-from: type=gha,scope=contributor-${{ steps.slug.outputs.slug }}
+          cache-to: ${{ needs.gate.outputs.push == 'true' && format('type=gha,scope=contributor-{0},mode=max', steps.slug.outputs.slug) || '' }}
+
+      # #20622: the registry probe above runs once, before the build, so a
+      # mirror.gcr.io 429 that starts later fails the build's own GET. On
+      # exactly that failure, rebuild once with BASE_REGISTRY=docker.io/library
+      # (the @sha256 pins are unchanged); any other failure fails the job here.
+      - name: Retry decision (mirror.gcr.io 429 falls back to docker.io)
+        id: build_mirror_retry
+        if: steps.build.outcome == 'failure'
+        run: python3 .github/scripts/docker_base_registry_retry.py buildx-history
+
+      - name: Build and push contributor image by digest (docker.io retry)
+        id: build_retry
+        if: steps.build_mirror_retry.outputs.retry == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.contributor
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-contributor,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+          cache-from: type=gha,scope=contributor-${{ steps.slug.outputs.slug }}
+          cache-to: ${{ needs.gate.outputs.push == 'true' && format('type=gha,scope=contributor-{0},mode=max', steps.slug.outputs.slug) || '' }}
+
+      - name: Export digest
+        if: needs.gate.outputs.push == 'true'
+        run: |
+          mkdir -p /tmp/contrib-digests
+          digest="${{ steps.build_retry.outputs.digest || steps.build.outputs.digest }}"
+          touch "/tmp/contrib-digests/${digest#sha256:}"
+
+      - name: Upload digest
+        if: needs.gate.outputs.push == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: contrib-digests-${{ steps.slug.outputs.slug }}
+          path: /tmp/contrib-digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge-contributor:
+    if: needs.gate.outputs.push == 'true'
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
+    needs: [gate, build-contributor]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless cosign signing
+    steps:
+      - name: Checkout tag publisher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: /tmp/contrib-digests
+          pattern: contrib-digests-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create contributor manifest list and push
+        id: publish
+        env:
+          REF_NAME: ${{ needs.gate.outputs.ref_name }}
+          GATE_SHA: ${{ needs.gate.outputs.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          src/scripts/publish-image-tags.sh \
+            ghcr.io/${{ github.repository_owner }}/hive-contributor /tmp/contrib-digests \
+            "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
+
+      # Keyless signature of the manifest-list digest behind every tag we just
+      # published, so `cosign verify` works on the tags users actually pull
+      # (not just the per-arch digests). Gated ONLY on the native publish
+      # (`!cancelled()` + steps.publish). cosign stores the signature
+      # as a separate sha256-<digest>.sig object, leaving the image manifest
+      # untouched (#3760). Verify: src/docs/releases.md.
+      # Direct pinned install instead of sigstore/cosign-installer: the
+      # installer's first command shells out to `envsubst` (gettext-base),
+      # which the self-hosted ARC runner image does not ship, so every merge
+      # job failed with exit 127 (#19590). Same convention as the pinned
+      # `just` installs: fixed version + per-arch SHA256 from the release's
+      # cosign_checksums.txt. Installs into RUNNER_TEMP (no sudo needed).
+      - name: Install cosign
+        id: cosign_install
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          COSIGN_VERSION=v3.1.4
+          case "$(uname -m)" in
+            x86_64)
+              COSIGN_ARCH=amd64
+              COSIGN_SHA256=424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
+              ;;
+            aarch64|arm64)
+              COSIGN_ARCH=arm64
+              COSIGN_SHA256=ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2
+              ;;
+            *)
+              echo "::error::unsupported runner arch for cosign: $(uname -m)"
+              exit 1
+              ;;
+          esac
+          bin_dir="${RUNNER_TEMP}/cosign-bin"
+          mkdir -p "$bin_dir"
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o "${bin_dir}/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-${COSIGN_ARCH}"
+          echo "${COSIGN_SHA256}  ${bin_dir}/cosign" | sha256sum -c -
+          chmod 0755 "${bin_dir}/cosign"
+          echo "$bin_dir" >> "$GITHUB_PATH"
+          "${bin_dir}/cosign" version
+
+      - name: Sign published tags with cosign
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' && steps.cosign_install.outcome == 'success' }}
+        env:
+          NATIVE_IMAGE: ghcr.io/${{ github.repository_owner }}/hive-contributor
+          BRANCH: ${{ needs.gate.outputs.ref_name }}
+          GIT_SHA: ${{ needs.gate.outputs.sha }}
+          # Mirror publish-image-tags.sh's positional args in the publish step
+          # above — keep in lockstep with that call.
+          SIGN_LATEST_TAG: "false"
+          RELEASE_BRANCH: ${{ needs.gate.outputs.release_branch }}
+          CHANNELS: ${{ needs.gate.outputs.channels }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          pushed=(/tmp/contrib-digests/*)
+          if [ "${#pushed[@]}" -eq 0 ]; then
+            echo "no per-arch digests were pushed — nothing to sign"
+            exit 0
+          fi
+          branch_tag="${BRANCH//\//-}"
+          tags=("${GIT_SHA:0:7}" "${branch_tag}-latest")
+          if [ "$SIGN_LATEST_TAG" = "true" ]; then tags+=("latest"); fi
+          if [ "$BRANCH" = "$RELEASE_BRANCH" ] && [ -n "$CHANNELS" ]; then
+            IFS=, read -ra channel_tags <<<"$CHANNELS"
+            for ch in "${channel_tags[@]}"; do [ -n "$ch" ] && tags+=("$ch"); done
+          fi
+          declare -A signed=()
+          for tag in "${tags[@]}"; do
+            if ! digest=$(docker buildx imagetools inspect \
+                "${NATIVE_IMAGE}:${tag}" --format '{{.Manifest.Digest}}' 2>&1); then
+              if grep -Eqi 'manifest unknown|manifest.*not found|not found.*manifest|no such manifest|(^|[[:space:]:])not found$' <<<"$digest"; then
+                echo "native tag ${NATIVE_IMAGE}:${tag} does not exist — nothing to sign for it"
+                continue
+              fi
+              echo "::error::could not inspect ${NATIVE_IMAGE}:${tag}" >&2
+              echo "$digest" >&2
+              exit 1
+            fi
+            # Tags can share a digest; one signature covers them all.
+            [ -n "${signed[$digest]:-}" ] && continue
+            signed[$digest]=1
+            echo "Signing ${NATIVE_IMAGE}@${digest} (${tag})"
+            cosign sign --yes "${NATIVE_IMAGE}@${digest}"
+          done
+
+  build-hub:
+    needs: gate
+    # Only when gate says push=true, same as `build` above (#4965).
+    # `release-gate/*` is excluded for the same reason `merge*` already skips
+    # it (gate forces push=false there): these builds publish NOTHING for the
+    # scratch branch. They are not merely wasted — branch protection evaluates
+    # the whole check SUITE, so while any job in it runs the `gate` context is
+    # not treated as satisfied even though its check-run is already `success`.
+    # The release job's merge waits 120s and a multi-arch build takes ~10min,
+    # so the merge could never win that race (#5339, 8th recurrence).
+    # push=true already implies not release-gate/* (gate forces push=false
+    # there); the explicit clause is kept because test-release-push-retry.sh
+    # asserts it (#5339) and it makes the intent readable.
+    if: >-
+      (needs.gate.outputs.push == 'true' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_hub != 'false')) &&
+      !startsWith(github.ref, 'refs/heads/release-gate/')
+    strategy:
+      matrix:
+        include:
+          - platform: linux/amd64
+            self_hosted: true
+            qemu: false
+            timeout_minutes: 60
+          - platform: linux/arm64
+            self_hosted: true
+            qemu: true
+            timeout_minutes: 75
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ${{ matrix.qemu && fromJSON(vars.HIVE_ARM64_RUNNER || (github.event_name == 'pull_request' && github.event.repository.private == false && '["ubuntu-24.04-arm"]' || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]')) || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest') }}
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          # fetch-depth: 0 brings the full tag history into the .git this job
+          # copies into the image build, so src/Dockerfile.hub's
+          # `git describe --tags` can stamp a real semver (#7092).
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up QEMU for arm64 emulation
+        if: matrix.qemu && runner.arch != 'ARM64'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+
+      - name: Log in to GHCR
+        if: needs.gate.outputs.push == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Platform slug
+        id: slug
+        run: echo "slug=${PLATFORM//\//-}" >> "$GITHUB_OUTPUT"
+        env:
+          PLATFORM: ${{ matrix.platform }}
+
+      - name: Resolve base image registry (mirror.gcr.io with docker.io fallback)
+        uses: ./.github/actions/docker-base-registry
+
+      - name: Build and push hub image by digest
+        id: build
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.hub
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+            GIT_HASH=${{ needs.gate.outputs.sha }}
+            GIT_BRANCH=${{ needs.gate.outputs.ref_name }}
+            VERSION=${{ needs.gate.outputs.release_version }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          # STALE-BINARY FIX (see the main build step). The hub image also does
+          # `COPY --from=builder /hive` into a `runtime` final stage, and its GHA
+          # cache scope (hub-<slug>) is likewise branch-persistent — so without
+          # busting `runtime` the hub could ship an old hive that self-upgrades
+          # against the wrong SHA. Bust both binary-bearing stages.
+          no-cache-filters: builder,runtime
+          # #3760: no default provenance/SBOM attestations → plain image
+          # manifests, not an OCI index. See the note on the main build above.
+          provenance: false
+          sbom: false
+          # Owner-derived image name — see the main build step.
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-hub,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+          # No layer cache. src/Dockerfile.hub has exactly two stages, builder
+          # and runtime, and no-cache-filters above forces both to re-execute,
+          # so a cache could never serve a layer here. The old gha mode=max
+          # export only filled the Actions cache (and evicted entries that are
+          # reused, like whisper's) for zero hits.
+
+      # #20622: the registry probe above runs once, before the build, so a
+      # mirror.gcr.io 429 that starts later fails the build's own GET. On
+      # exactly that failure, rebuild once with BASE_REGISTRY=docker.io/library
+      # (the @sha256 pins are unchanged); any other failure fails the job here.
+      - name: Retry decision (mirror.gcr.io 429 falls back to docker.io)
+        id: build_mirror_retry
+        if: steps.build.outcome == 'failure'
+        run: python3 .github/scripts/docker_base_registry_retry.py buildx-history
+
+      - name: Build and push hub image by digest (docker.io retry)
+        id: build_retry
+        if: steps.build_mirror_retry.outputs.retry == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.hub
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+            GIT_HASH=${{ needs.gate.outputs.sha }}
+            GIT_BRANCH=${{ needs.gate.outputs.ref_name }}
+            VERSION=${{ needs.gate.outputs.release_version }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+          no-cache-filters: builder,runtime
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-hub,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+
+      - name: Export digest
+        if: needs.gate.outputs.push == 'true'
+        run: |
+          mkdir -p /tmp/hub-digests
+          digest="${{ steps.build_retry.outputs.digest || steps.build.outputs.digest }}"
+          touch "/tmp/hub-digests/${digest#sha256:}"
+
+      - name: Upload digest
+        if: needs.gate.outputs.push == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hub-digests-${{ steps.slug.outputs.slug }}
+          path: /tmp/hub-digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge-hub:
+    if: needs.gate.outputs.push == 'true'
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
+    needs: [gate, build-hub]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless cosign signing
+    steps:
+      - name: Checkout tag publisher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: /tmp/hub-digests
+          pattern: hub-digests-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create hub manifest list and push
+        id: publish
+        env:
+          REF_NAME: ${{ needs.gate.outputs.ref_name }}
+          GATE_SHA: ${{ needs.gate.outputs.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          src/scripts/publish-image-tags.sh \
+            ghcr.io/${{ github.repository_owner }}/hive-hub /tmp/hub-digests \
+            "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
+
+      # Keyless signature of the manifest-list digest behind every tag we just
+      # published, so `cosign verify` works on the tags users actually pull
+      # (not just the per-arch digests). Gated ONLY on the native publish
+      # (`!cancelled()` + steps.publish). cosign stores the signature
+      # as a separate sha256-<digest>.sig object, leaving the image manifest
+      # untouched (#3760). Verify: src/docs/releases.md.
+      # Direct pinned install instead of sigstore/cosign-installer: the
+      # installer's first command shells out to `envsubst` (gettext-base),
+      # which the self-hosted ARC runner image does not ship, so every merge
+      # job failed with exit 127 (#19590). Same convention as the pinned
+      # `just` installs: fixed version + per-arch SHA256 from the release's
+      # cosign_checksums.txt. Installs into RUNNER_TEMP (no sudo needed).
+      - name: Install cosign
+        id: cosign_install
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          COSIGN_VERSION=v3.1.4
+          case "$(uname -m)" in
+            x86_64)
+              COSIGN_ARCH=amd64
+              COSIGN_SHA256=424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
+              ;;
+            aarch64|arm64)
+              COSIGN_ARCH=arm64
+              COSIGN_SHA256=ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2
+              ;;
+            *)
+              echo "::error::unsupported runner arch for cosign: $(uname -m)"
+              exit 1
+              ;;
+          esac
+          bin_dir="${RUNNER_TEMP}/cosign-bin"
+          mkdir -p "$bin_dir"
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o "${bin_dir}/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-${COSIGN_ARCH}"
+          echo "${COSIGN_SHA256}  ${bin_dir}/cosign" | sha256sum -c -
+          chmod 0755 "${bin_dir}/cosign"
+          echo "$bin_dir" >> "$GITHUB_PATH"
+          "${bin_dir}/cosign" version
+
+      - name: Sign published tags with cosign
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' && steps.cosign_install.outcome == 'success' }}
+        env:
+          NATIVE_IMAGE: ghcr.io/${{ github.repository_owner }}/hive-hub
+          BRANCH: ${{ needs.gate.outputs.ref_name }}
+          GIT_SHA: ${{ needs.gate.outputs.sha }}
+          # Mirror publish-image-tags.sh's positional args in the publish step
+          # above — keep in lockstep with that call.
+          SIGN_LATEST_TAG: "false"
+          RELEASE_BRANCH: ${{ needs.gate.outputs.release_branch }}
+          CHANNELS: ${{ needs.gate.outputs.channels }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          pushed=(/tmp/hub-digests/*)
+          if [ "${#pushed[@]}" -eq 0 ]; then
+            echo "no per-arch digests were pushed — nothing to sign"
+            exit 0
+          fi
+          branch_tag="${BRANCH//\//-}"
+          tags=("${GIT_SHA:0:7}" "${branch_tag}-latest")
+          if [ "$SIGN_LATEST_TAG" = "true" ]; then tags+=("latest"); fi
+          if [ "$BRANCH" = "$RELEASE_BRANCH" ] && [ -n "$CHANNELS" ]; then
+            IFS=, read -ra channel_tags <<<"$CHANNELS"
+            for ch in "${channel_tags[@]}"; do [ -n "$ch" ] && tags+=("$ch"); done
+          fi
+          declare -A signed=()
+          for tag in "${tags[@]}"; do
+            if ! digest=$(docker buildx imagetools inspect \
+                "${NATIVE_IMAGE}:${tag}" --format '{{.Manifest.Digest}}' 2>&1); then
+              if grep -Eqi 'manifest unknown|manifest.*not found|not found.*manifest|no such manifest|(^|[[:space:]:])not found$' <<<"$digest"; then
+                echo "native tag ${NATIVE_IMAGE}:${tag} does not exist — nothing to sign for it"
+                continue
+              fi
+              echo "::error::could not inspect ${NATIVE_IMAGE}:${tag}" >&2
+              echo "$digest" >&2
+              exit 1
+            fi
+            # Tags can share a digest; one signature covers them all.
+            [ -n "${signed[$digest]:-}" ] && continue
+            signed[$digest]=1
+            echo "Signing ${NATIVE_IMAGE}@${digest} (${tag})"
+            cosign sign --yes "${NATIVE_IMAGE}@${digest}"
+          done
+
+  # hive-mx, the receive-only mail receiver (src/Dockerfile.mx, #18395):
+  # the same per-arch build-by-digest + manifest-list publish as the hub
+  # image above, published through publish-image-tags.sh. The comments
+  # copied from the hub jobs apply unchanged; the build-args the hub stamps
+  # are unused by Dockerfile.mx and kept only so the two jobs stay diffable.
+  build-mx:
+    needs: gate
+    # Only when gate says push=true, same as `build` above (#4965).
+    # `release-gate/*` is excluded for the same reason `merge*` already skips
+    # it (gate forces push=false there): these builds publish NOTHING for the
+    # scratch branch. They are not merely wasted — branch protection evaluates
+    # the whole check SUITE, so while any job in it runs the `gate` context is
+    # not treated as satisfied even though its check-run is already `success`.
+    # The release job's merge waits 120s and a multi-arch build takes ~10min,
+    # so the merge could never win that race (#5339, 8th recurrence).
+    # push=true already implies not release-gate/* (gate forces push=false
+    # there); the explicit clause is kept because test-release-push-retry.sh
+    # asserts it (#5339) and it makes the intent readable.
+    if: >-
+      (needs.gate.outputs.push == 'true' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_mx != 'false')) &&
+      !startsWith(github.ref, 'refs/heads/release-gate/')
+    strategy:
+      matrix:
+        include:
+          - platform: linux/amd64
+            self_hosted: true
+            qemu: false
+            timeout_minutes: 60
+          - platform: linux/arm64
+            self_hosted: true
+            qemu: true
+            timeout_minutes: 75
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ${{ matrix.qemu && fromJSON(vars.HIVE_ARM64_RUNNER || (github.event_name == 'pull_request' && github.event.repository.private == false && '["ubuntu-24.04-arm"]' || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]')) || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest') }}
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          # fetch-depth: 0 brings the full tag history into the .git this job
+          # copies into the image build, so src/Dockerfile.hub's
+          # `git describe --tags` can stamp a real semver (#7092).
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up QEMU for arm64 emulation
+        if: matrix.qemu && runner.arch != 'ARM64'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+
+      - name: Log in to GHCR
+        if: needs.gate.outputs.push == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Platform slug
+        id: slug
+        run: echo "slug=${PLATFORM//\//-}" >> "$GITHUB_OUTPUT"
+        env:
+          PLATFORM: ${{ matrix.platform }}
+
+      - name: Resolve base image registry (mirror.gcr.io with docker.io fallback)
+        uses: ./.github/actions/docker-base-registry
+
+      - name: Build and push hive-mx image by digest
+        id: build
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.mx
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+            GIT_HASH=${{ needs.gate.outputs.sha }}
+            GIT_BRANCH=${{ needs.gate.outputs.ref_name }}
+            VERSION=${{ needs.gate.outputs.release_version }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          # STALE-BINARY FIX (see the main build step). The hub image also does
+          # `COPY --from=builder /hive` into a `runtime` final stage, and its GHA
+          # cache scope (hub-<slug>) is likewise branch-persistent — so without
+          # busting `runtime` the hub could ship an old hive that self-upgrades
+          # against the wrong SHA. Bust both binary-bearing stages.
+          no-cache-filters: builder,runtime
+          # #3760: no default provenance/SBOM attestations → plain image
+          # manifests, not an OCI index. See the note on the main build above.
+          provenance: false
+          sbom: false
+          # Owner-derived image name — see the main build step.
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-mx,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+          # No layer cache, for the same reason as the hub build: both stages
+          # of src/Dockerfile.mx (builder, runtime) are in no-cache-filters.
+
+      # #20622: the registry probe above runs once, before the build, so a
+      # mirror.gcr.io 429 that starts later fails the build's own GET. On
+      # exactly that failure, rebuild once with BASE_REGISTRY=docker.io/library
+      # (the @sha256 pins are unchanged); any other failure fails the job here.
+      - name: Retry decision (mirror.gcr.io 429 falls back to docker.io)
+        id: build_mirror_retry
+        if: steps.build.outcome == 'failure'
+        run: python3 .github/scripts/docker_base_registry_retry.py buildx-history
+
+      - name: Build and push hive-mx image by digest (docker.io retry)
+        id: build_retry
+        if: steps.build_mirror_retry.outputs.retry == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.mx
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+            GIT_HASH=${{ needs.gate.outputs.sha }}
+            GIT_BRANCH=${{ needs.gate.outputs.ref_name }}
+            VERSION=${{ needs.gate.outputs.release_version }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+          no-cache-filters: builder,runtime
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-mx,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+
+      - name: Export digest
+        if: needs.gate.outputs.push == 'true'
+        run: |
+          mkdir -p /tmp/mx-digests
+          digest="${{ steps.build_retry.outputs.digest || steps.build.outputs.digest }}"
+          touch "/tmp/mx-digests/${digest#sha256:}"
+
+      - name: Upload digest
+        if: needs.gate.outputs.push == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mx-digests-${{ steps.slug.outputs.slug }}
+          path: /tmp/mx-digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge-mx:
+    if: needs.gate.outputs.push == 'true'
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
+    needs: [gate, build-mx]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless cosign signing
+    steps:
+      - name: Checkout tag publisher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: /tmp/mx-digests
+          pattern: mx-digests-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create hive-mx manifest list and push
+        id: publish
+        env:
+          REF_NAME: ${{ needs.gate.outputs.ref_name }}
+          GATE_SHA: ${{ needs.gate.outputs.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          src/scripts/publish-image-tags.sh \
+            ghcr.io/${{ github.repository_owner }}/hive-mx /tmp/mx-digests \
+            "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
+
+      # Keyless signature of the manifest-list digest behind every tag we just
+      # published, so `cosign verify` works on the tags users actually pull
+      # (not just the per-arch digests). Gated ONLY on the native publish
+      # (`!cancelled()` + steps.publish). cosign stores the signature
+      # as a separate sha256-<digest>.sig object, leaving the image manifest
+      # untouched (#3760). Verify: src/docs/releases.md.
+      # Direct pinned install instead of sigstore/cosign-installer: the
+      # installer's first command shells out to `envsubst` (gettext-base),
+      # which the self-hosted ARC runner image does not ship, so every merge
+      # job failed with exit 127 (#19590). Same convention as the pinned
+      # `just` installs: fixed version + per-arch SHA256 from the release's
+      # cosign_checksums.txt. Installs into RUNNER_TEMP (no sudo needed).
+      - name: Install cosign
+        id: cosign_install
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          COSIGN_VERSION=v3.1.4
+          case "$(uname -m)" in
+            x86_64)
+              COSIGN_ARCH=amd64
+              COSIGN_SHA256=424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
+              ;;
+            aarch64|arm64)
+              COSIGN_ARCH=arm64
+              COSIGN_SHA256=ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2
+              ;;
+            *)
+              echo "::error::unsupported runner arch for cosign: $(uname -m)"
+              exit 1
+              ;;
+          esac
+          bin_dir="${RUNNER_TEMP}/cosign-bin"
+          mkdir -p "$bin_dir"
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o "${bin_dir}/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-${COSIGN_ARCH}"
+          echo "${COSIGN_SHA256}  ${bin_dir}/cosign" | sha256sum -c -
+          chmod 0755 "${bin_dir}/cosign"
+          echo "$bin_dir" >> "$GITHUB_PATH"
+          "${bin_dir}/cosign" version
+
+      - name: Sign published tags with cosign
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' && steps.cosign_install.outcome == 'success' }}
+        env:
+          NATIVE_IMAGE: ghcr.io/${{ github.repository_owner }}/hive-mx
+          BRANCH: ${{ needs.gate.outputs.ref_name }}
+          GIT_SHA: ${{ needs.gate.outputs.sha }}
+          # Mirror publish-image-tags.sh's positional args in the publish step
+          # above — keep in lockstep with that call.
+          SIGN_LATEST_TAG: "false"
+          RELEASE_BRANCH: ${{ needs.gate.outputs.release_branch }}
+          CHANNELS: ${{ needs.gate.outputs.channels }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          pushed=(/tmp/mx-digests/*)
+          if [ "${#pushed[@]}" -eq 0 ]; then
+            echo "no per-arch digests were pushed — nothing to sign"
+            exit 0
+          fi
+          branch_tag="${BRANCH//\//-}"
+          tags=("${GIT_SHA:0:7}" "${branch_tag}-latest")
+          if [ "$SIGN_LATEST_TAG" = "true" ]; then tags+=("latest"); fi
+          if [ "$BRANCH" = "$RELEASE_BRANCH" ] && [ -n "$CHANNELS" ]; then
+            IFS=, read -ra channel_tags <<<"$CHANNELS"
+            for ch in "${channel_tags[@]}"; do [ -n "$ch" ] && tags+=("$ch"); done
+          fi
+          declare -A signed=()
+          for tag in "${tags[@]}"; do
+            if ! digest=$(docker buildx imagetools inspect \
+                "${NATIVE_IMAGE}:${tag}" --format '{{.Manifest.Digest}}' 2>&1); then
+              if grep -Eqi 'manifest unknown|manifest.*not found|not found.*manifest|no such manifest|(^|[[:space:]:])not found$' <<<"$digest"; then
+                echo "native tag ${NATIVE_IMAGE}:${tag} does not exist — nothing to sign for it"
+                continue
+              fi
+              echo "::error::could not inspect ${NATIVE_IMAGE}:${tag}" >&2
+              echo "$digest" >&2
+              exit 1
+            fi
+            # Tags can share a digest; one signature covers them all.
+            [ -n "${signed[$digest]:-}" ] && continue
+            signed[$digest]=1
+            echo "Signing ${NATIVE_IMAGE}@${digest} (${tag})"
+            cosign sign --yes "${NATIVE_IMAGE}@${digest}"
+          done

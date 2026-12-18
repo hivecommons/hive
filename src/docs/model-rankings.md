@@ -1,0 +1,221 @@
+# Model rankings
+
+How Most effective models (Operations on `/contribute`) and PRs by model
+(Governor) rank models. Both pages read the same aggregation, so a model's
+score, sample and columns are identical on each. This file is the reference
+behind each page's "How rankings work" link.
+
+## Verdicts: Good, Mixed, Poor, Not enough data
+
+Governor > PRs by model opens on a verdict summary (#22628) that answers one
+question: which models do good work on this hive, and which do not. The
+detailed table and all of its controls stay one click away under **Detailed
+analysis**, unchanged. The same summary is served by
+`GET /api/governor/pr-models?view=summary`, by
+`GET /api/contribute/effective-models?view=summary` (Operations > Most
+effective models) and by MCP `pr_models_read` with `view=summary`, all from
+one server-side builder, so the three show the same verdicts, reasons and
+numbers for a window.
+
+Each row is one canonical model (#24297), whatever harness, effort or setup
+produced its PRs: the same grain as the detailed table's model buckets
+(`model_rollup: "model_only"`). Each PR is counted once, under the model it
+recorded, and each run once, under the model that ran it. The row's
+`breakdown` lists every run configuration behind it (harness, effort label
+and setup: solo, prewalk, advisor, prewalk + advisor, roles not reported, or
+legacy / unknown) with its PRs and merge rate, unranked and without a
+verdict of its own, so a broken setup stays visible without splitting the
+ranking. Models that name no concrete model (`unknown`,
+`model-source-unknown`, `router-alias-unresolved`, `none`) are one
+**model not recorded** line, always Not enough data. The verdict depends
+on the window only: the summary ignores `sort`, `failures`, `rank_by`,
+`half_life` and the sample overrides, and uses the hive's saved minimum
+sample and model-attributable failures.
+
+The rule:
+
+- **Baseline.** The hive's pooled effectiveness over every attributed row in
+  the window: first-pass merges / merged PRs x (1 - task failures /
+  model-attributable runs) x (1 - nothing-to-ship runs / those runs) x
+  (1 - rework runs that pushed nothing / rework runs whose push is known,
+  #24302). It is served as `baseline`. A row with no recorded runs
+  (hive-agent PRs) is compared with `baseline_first_pass`, the first-pass
+  factor alone, because its own score has no run factors.
+- **Per-repo baseline and one contributor (#24043).** Each row is compared
+  with the pool of the repos it worked in, weighted by its own share of PRs
+  in each (`baseline_scope: "repo"`, the row's `baseline_interval`). A row
+  resting on one contributor, or mostly on one, says so in its reason and is
+  never Good. `contributor_comparison` puts each contributor's models side
+  by side. The full rule is in the repository's `docs/model-rankings.md`.
+- **Confidence.** The row's interval puts every rate at its 95% Wilson
+  bound. The low end is the pessimistic score used for ranking (lower bound
+  of first pass, upper bounds of the failure, nothing-to-ship and rework
+  no-push rates); the high end swaps every bound. It is served as
+  `score_interval`.
+- **Small run samples (#24701).** A run factor enters a score only once it
+  rests on at least 10 runs: the failure and nothing-to-ship factors on 10
+  model-attributable runs, the rework factor on 10 rework runs whose push is
+  known. Below that the factor is left out of the row and of the baseline it
+  is compared with, so one rework run that pushed nothing cannot zero the
+  baseline. The pooled counts behind the baseline are served as
+  `baseline_counts` (`merged`, `first_pass`, `closed`, `runs`, `failed`,
+  `empty`, `rework_known`, `rework_no_push`, `min_rate_denominator`). When a
+  baseline's low bound is still 0 it is unavailable (`baseline_unavailable`
+  for the hive-wide one): no row is Good against it, and the row's reason
+  says so.
+- **Good:** the whole interval is above the baseline. **Poor:** the whole
+  interval is below it. **Mixed:** the interval includes the baseline (an
+  end exactly on the baseline is Mixed).
+- **Not enough data:** fewer merged PRs than
+  `dashboard.effective_models.min_merged_prs` (default 5), fewer runs than
+  `min_runs` when one is set, or no model recorded. Such a row is never Good
+  or Poor, and its reason says how many more it needs.
+
+Rows are grouped Good, Mixed, Poor, Not enough data, and within a group by
+the low end of the interval. Each row carries a one-line `reason` in plain
+words (merge rate, first-pass rate, the split of its runs when at least a
+quarter of runs failed or gave up or a rework run pushed nothing (see
+below), and the typical time to merge) and at most five numbers: merged
+PRs, merge rate (merged over merged + closed unmerged), first-pass rate,
+median time to merge and cost per merged PR. `columns`
+lists only the numbers some row has data for in the window; the dashboard
+hides the rest instead of showing a dash on every row.
+
+## Runs that opened no PR, and rework runs (#24302)
+
+A completed run with no verified pull request is classified by its verdict.
+A run that gave up (`idle`, no verdict, or a PR that did not verify) counts
+against the model, in `nothing_to_ship_runs`. A run that found nothing to do,
+asked a person, was blocked or flagged a wrong base is reported on its own
+count (`no_work_needed_runs`, `needs_decision_runs`, `blocked_runs`,
+`wrong_base_runs`) and not charged. Rework (fix-pr) runs are counted
+too (`rework_runs`, `rework_pushed_runs`, `rework_no_push_runs`), and one that
+pushed nothing is charged by its own factor. The full rule, including how the
+relay reports a push, is in the repository's `docs/model-rankings.md`.
+
+## Model spellings: one model, one row
+
+A model's evidence is counted under one canonical id. On top of case and
+provider prefixes, the folds also drop a trailing full stop (`gpt-6.2-sol.`
+is `gpt-6.2-sol`) and a trailing quantization or file-format suffix, so
+`ornith-1.5-35b-a3b-gguf-q6-k`, `ornith-1.5-35b-a3b-gguf` and a hand-truncated
+`ornith-1.5-35b-a3b-g6-k` are one model for ranking. A spelling that instead
+dropped a parameter-count segment of the id itself (`ornith-1.5-35b`, missing
+`a3b`) is not folded — the segment may be architecture — but when a stronger
+row already carries the fuller name, the weaker row shows
+`probable_duplicate_of` naming it and is not ranked or judged separately; its
+counts stay its own, so nothing is merged on a guess. Only parameter counts
+(`35b`, `1.5b`, `a3b`) count as a dropped segment: `gpt-6.2-sol` and
+`gpt-6.2-sol-pro` are different models and are ranked separately.
+
+## The score
+
+A model row's score is the Wilson 95% lower bound of its first-pass merge
+rate (merged without a review-requested fix round), multiplied by one minus
+the upper Wilson bound of its failure rate and one minus the upper bound of
+its nothing-to-ship rate (completed runs that gave up or named the wrong
+branch: no pull request and no conclusion, see below), and by one minus the
+upper bound of its rework no-push rate (fix-pr runs that pushed nothing, over
+fix-pr runs whose push is known). Wilson bounds are pessimistic on purpose: a
+perfect record over a handful of PRs or runs scores below a near-perfect
+record over many, and the bounds use the same 95% confidence level
+everywhere.
+
+Failure attribution changes which failures enter the failure factor. In the
+default `model` mode only task failures the model earned are charged;
+environment failures (quota, login) and unclassified failures move to the
+setup reliability column. `?failures=all` restores charging every recorded
+failure.
+
+Rows under the minimum sample (`dashboard.effective_models.min_merged_prs`,
+default 5 merged PRs, plus the optional `min_runs`) are listed under "Not
+enough data yet" instead of ranked, and `?sample_basis=runs` can gate on
+recorded runs instead.
+
+## Composite formulas: `?rank_by=`
+
+`rank_by` picks what the score is compared on (#22335). Both
+`/api/contribute/effective-models` and `/api/governor/pr-models` accept it,
+echo it as `rank_by`, and keep the choice in the page URL on both cards.
+
+- `success` (default) is the score above, unchanged.
+- `quality` multiplies the score by (1 - WilsonHigh(maintainer-edit rate))
+  and (1 - WilsonHigh(14-day revert rate)), over each rate's known samples.
+  A rate with no sample is neutral (its factor is 1), never a perfect 0%.
+  Maintainer edits are commits a human other than the PR author pushed to the
+  PR before merge; bot and agent commits are ignored. The revert rate is
+  defined below.
+- `cost` divides the score by tokens per merged PR: the row's total
+  relay-reported token usage over its merged PRs. Token usage is only known
+  when a relay reported per-role usage for the run, so a row with unknown
+  usage stays in the insufficient list for this mode rather than reading as
+  free. Rows report `token_usage` with executor, prewalk and advisor tokens
+  separated, and `tokens_per_merged_pr` (null when unknown, never 0).
+
+## Recency weighting: `?half_life=`
+
+Optional half-life weighting (#22346) so an improved model or harness version
+is not held back by old runs. When set (for example `7d` or `14d`), each
+merged PR and each run contributes weight `0.5^(age/half_life)` to the counts
+behind the score, and the Wilson bounds read the weighted sums as the
+effective sample size, so weighting cannot inflate confidence: an old perfect
+record shrinks toward half a sample per half-life instead of out-ranking a
+smaller fresh one.
+
+Weighting is off by default; without `half_life` every count and score is
+unchanged. The saved default lives at
+`dashboard.effective_models.half_life_days` (0 keeps weighting off), and the
+`?half_life=0` query value turns it off explicitly for one request. The
+half-life composes with the window selector. Rows also carry
+`model_versions`, the distinct provider-reported model versions the relay's
+transcript detection exposed, as information only; rows are never split by
+version.
+
+## The 14-day revert rate
+
+`reverted_14d` and `revert_rate_14d` (#22348) count merged PRs that were
+reverted within 14 days of their merge. A revert is another PR in the hive's
+attributed list whose body references the original ("Reverts #N" or "Reverts
+owner/repo#N") or whose title is GitHub's `Revert "<original title>"` form.
+Merged PRs younger than 14 days stay out of the denominator, so a recent PR
+cannot look clean by default: its revert window has not closed yet
+(`revert_eligible_14d` is the sample behind the rate). Only PR data the hive
+already fetches is used: direct-to-main revert commits and follow-up bug
+issues are a noted limit, not a zero.
+
+## Split rows: `?group_by=`
+
+`group_by=model` (default) is the model-only rollup: one row per canonical
+model, mixing every run configuration. `group_by=model_effort_config` (#22318)
+splits Ranked and Insufficient into one row per model, reasoning effort and
+run configuration, each row carrying its `effort`, `config_id` and a full
+`configuration` label naming the executor, prewalk planner and advisor with
+their efforts. Records with no run configuration land in an explicit
+"configuration unknown" bucket and are never merged into solo. Totals
+reconcile between the split and collapsed views (every PR and run is counted
+once under the same rules), and the min-sample threshold applies per split
+row. On `/api/governor/pr-models` the split view is served as `split_rows`.
+
+## Prewalk and advisor by executor
+
+`executor_comparison` on `/api/contribute/effective-models` (and the same
+rows as `config_comparison` on `/api/governor/pr-models`, plus
+`config_comparison` in the split view) compares each executor model's run
+configurations side by side (#22356): solo, +prewalk, +advisor and both, each
+with its PR count, merge rate with a Wilson interval, average review rounds,
+run count and tokens per merged PR. Each assisted row carries the delta
+against its executor's solo configuration (merge-rate and review-round
+differences, and the token ratio) only when both sides meet the min-sample
+threshold; otherwise the cell reads "not enough data". Legacy or unknown
+configurations are listed but never used as the solo baseline, so the delta
+always measures assistance against an unassisted run of the same executor.
+
+## Evidence, difficulty and tiers
+
+Beyond the raw score, rows carry evidence breadth (distinct contributors,
+repos and run configurations behind them, with single-setup flags above a
+concentration threshold), a difficulty mix (merged PRs as easy / medium /
+hard / unknown) and an adjusted score that scales for how hard the row's mix
+was, plus `sort=adjusted` to order by it. Ranked rows are grouped into tiers
+whose score intervals overlap the tier leader's; differences within a tier
+are not statistically significant.

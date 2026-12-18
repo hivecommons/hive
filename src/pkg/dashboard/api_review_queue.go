@@ -1,0 +1,218 @@
+package dashboard
+
+import (
+	"errors"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/governor"
+	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+const (
+	// reviewQueueDefaultLimit is the page size when ?limit is absent.
+	reviewQueueDefaultLimit = 50
+	// reviewQueueMaxLimit caps one page so a client cannot ask for an
+	// unbounded response; larger queues are walked with ?offset.
+	reviewQueueMaxLimit = 200
+)
+
+type reviewQueueHistoryStore struct {
+	mu      sync.Mutex
+	entries []ReviewQueueHistoryEntry
+}
+
+var reviewQueueHistoryByServer sync.Map
+
+// ReviewQueueHistoryEntry is one priority-split review queue depth sample.
+type ReviewQueueHistoryEntry struct {
+	Timestamp int64 `json:"t"`
+	Total     int   `json:"total"`
+	High      int   `json:"high"`
+	Normal    int   `json:"normal"`
+	Low       int   `json:"low"`
+}
+
+// reviewQueueResponse is one page of the PR review queue.
+type reviewQueueResponse struct {
+	GeneratedAt time.Time `json:"generated_at"`
+	SnapshotAt  time.Time `json:"snapshot_at,omitzero"`
+	Total       int       `json:"total"`
+	Limit       int       `json:"limit"`
+	Offset      int       `json:"offset"`
+	HasMore     bool      `json:"has_more"`
+	// HiveHeld counts PRs past their stage dwell while waiting on the hive
+	// (verdict pending, checks running). Non-zero means the reviewer lane
+	// needs attention (hivecommons/hive#12534).
+	HiveHeld int                       `json:"hive_held"`
+	History  []ReviewQueueHistoryEntry `json:"history"`
+	// Capacity is the reviewer headroom and throttle state, the same object
+	// GET /api/review/capacity serves (hivecommons/hive#24895).
+	Capacity reviewCapacity    `json:"capacity"`
+	Items    []reviewQueueItem `json:"items"`
+}
+
+type reviewQueueItem struct {
+	ghpkg.ReviewQueueEntry
+	governor.FixerQueueStatus
+	// RequiredReviewsSatisfied is true when every required review is recorded
+	// for HeadSHA, the current head. RestackBound is true when the head is
+	// about to be superseded, so a review of it would be wasted.
+	RequiredReviewsSatisfied bool `json:"required_reviews_satisfied"`
+	RestackBound             bool `json:"restack_bound"`
+}
+
+func (s *Server) governorFixerQueue() map[string]governor.FixerQueueStatus {
+	if s == nil || s.deps == nil {
+		return nil
+	}
+	return s.deps.Governor.FixerQueue()
+}
+
+// handleReviewQueue serves GET /api/review/queue?limit=N&offset=M: every open
+// PR in the governed repos, agent- or contributor-authored, in one ranked
+// order (class, then confidence band, then CI, then age) with the reasons for
+// each position (hivecommons/hive#9590). Paged like /api/v1/queue (#6537).
+//
+// It reads only the last enumeration snapshot and the review verdict
+// artifact, so a request never calls GitHub; the rank is recomputed from both
+// on each request so a verdict recorded since the last eval cycle is
+// reflected at once.
+func (s *Server) handleReviewQueue(w http.ResponseWriter, r *http.Request) {
+	limit, offset, err := reviewQueuePaging(r)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	artifact, err := review.LoadArtifact("")
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			jsonError(w, "review verdicts unreadable: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		artifact = review.Artifact{}
+	}
+	dispatch, err := review.LoadDispatchState("")
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			jsonError(w, "review dispatch state unreadable: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		dispatch = review.DispatchState{}
+	}
+	opts := ghpkg.ReviewQueueOptions{
+		Verdicts:     artifact,
+		Dispatch:     dispatch,
+		ChangedPaths: ghpkg.CachedPRChangedPaths,
+		StageStore:   stagelabels.Shared(),
+		Now:          time.Now(),
+	}
+	if s != nil && s.deps != nil && s.deps.Config != nil {
+		opts.Org = s.deps.Config.Project.Org
+		opts.AIAuthor = s.deps.Config.EffectiveAIAuthor()
+		opts.StageDwell = s.deps.Config.Governor.Labels.Stage.DwellOverrides()
+		opts.StageStalledRequireQuiet = s.deps.Config.Governor.Labels.Stage.Stalled.RequireQuiet
+	}
+	actionable := s.lastActionableForPRModels()
+	queue := ghpkg.ReviewQueueFromActionable(actionable, opts)
+	s.annotateSupersededReviewQueue(queue, opts.Org, opts.Now)
+	history := s.recordReviewQueueHistory(queue, opts.Now)
+
+	resp := reviewQueueResponse{
+		GeneratedAt: opts.Now.UTC(),
+		SnapshotAt:  actionable.GeneratedAt,
+		Total:       len(queue),
+		Limit:       limit,
+		Offset:      offset,
+		History:     history,
+		Capacity:    s.reviewCapacityNow(dispatch),
+		Items:       []reviewQueueItem{},
+	}
+	for _, e := range queue {
+		if e.Stage != nil && e.Stage.WaitingOnHive && e.Stage.PastDwell {
+			resp.HiveHeld++
+		}
+	}
+	if offset < len(queue) {
+		end := offset + limit
+		if end > len(queue) {
+			end = len(queue)
+		}
+		fixers := s.governorFixerQueue()
+		for _, entry := range queue[offset:end] {
+			satisfied, restack := reviewQueueItemReadiness(entry)
+			resp.Items = append(resp.Items, reviewQueueItem{
+				ReviewQueueEntry:         entry,
+				FixerQueueStatus:         fixers[ghpkg.ReviewQueueKey(entry.Repo, entry.Number)],
+				RequiredReviewsSatisfied: satisfied,
+				RestackBound:             restack,
+			})
+		}
+	}
+	resp.HasMore = offset+len(resp.Items) < len(queue)
+	jsonResponse(w, resp)
+}
+
+type errReviewQueuePaging string
+
+func (e errReviewQueuePaging) Error() string { return string(e) }
+
+// reviewQueuePaging reads ?limit and ?offset with the same rules as
+// handleAPIv1Queue, plus an upper bound on limit.
+func reviewQueuePaging(r *http.Request) (limit, offset int, err error) {
+	limit = reviewQueueDefaultLimit
+	if v := strings.TrimSpace(r.URL.Query().Get("limit")); v != "" {
+		n, convErr := strconv.Atoi(v)
+		if convErr != nil || n <= 0 || n > reviewQueueMaxLimit {
+			return 0, 0, errReviewQueuePaging("invalid limit: must be an integer between 1 and " + strconv.Itoa(reviewQueueMaxLimit))
+		}
+		limit = n
+	}
+	if v := strings.TrimSpace(r.URL.Query().Get("offset")); v != "" {
+		n, convErr := strconv.Atoi(v)
+		if convErr != nil || n < 0 {
+			return 0, 0, errReviewQueuePaging("invalid offset: must be a non-negative integer")
+		}
+		offset = n
+	}
+	return limit, offset, nil
+}
+
+func (s *Server) recordReviewQueueHistory(queue []ghpkg.ReviewQueueEntry, now time.Time) []ReviewQueueHistoryEntry {
+	if s == nil {
+		return nil
+	}
+	entry := ReviewQueueHistoryEntry{Timestamp: now.UTC().UnixMilli(), Total: len(queue)}
+	for _, item := range queue {
+		switch item.Priority {
+		case ghpkg.ReviewPriorityHigh:
+			entry.High++
+		case ghpkg.ReviewPriorityLow:
+			entry.Low++
+		default:
+			entry.Normal++
+		}
+	}
+
+	storeAny, _ := reviewQueueHistoryByServer.LoadOrStore(s, &reviewQueueHistoryStore{})
+	store := storeAny.(*reviewQueueHistoryStore)
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if n := len(store.entries); n > 0 && entry.Timestamp-store.entries[n-1].Timestamp < trendHistoryMinIntervalMs {
+		store.entries[n-1] = entry
+	} else {
+		store.entries = append(store.entries, entry)
+	}
+	if len(store.entries) > trendHistoryMaxEntries {
+		store.entries = store.entries[len(store.entries)-trendHistoryMaxEntries:]
+	}
+	out := make([]ReviewQueueHistoryEntry, len(store.entries))
+	copy(out, store.entries)
+	return out
+}

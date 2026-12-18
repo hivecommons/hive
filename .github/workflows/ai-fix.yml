@@ -1,0 +1,42 @@
+name: AI Fix with Copilot
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: Issue number to assign to Copilot
+        required: true
+        type: string
+  issues:
+    types: [labeled]
+
+# A caller must grant AT LEAST what the called workflow requests. The pinned
+# reusable workflow declares `contents: write`, `issues: write`, and
+# `pull-requests: write`; this caller granted only `issues: write`, so GitHub
+# refused every run at validation time with `startup_failure` — before any job
+# started, on every trigger. These three now match the callee exactly; widening
+# them further would grant more than it asks for.
+#
+# `pull_request: [opened]` was removed at the same time. Neither job in the
+# reusable workflow can run on it: `trigger-copilot` gates on
+# `issues`/`workflow_dispatch`/`workflow_call`, and `update-issue-on-pr` gates
+# on `pull_request_target`. Every PR opened here burned one guaranteed-failed
+# run for nothing.
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  ai-fix:
+    # SECURITY: pin the cross-repo reusable workflow to an immutable commit SHA,
+    # not the mutable @main. This runs with contents/issues/pull-requests write
+    # and is handed a token, so a mutable ref means anyone who can push to
+    # kubestellar/infra's main could alter what runs here with our credentials.
+    # Bump this SHA deliberately when adopting a reviewed change to the reusable
+    # workflow.
+    uses: hivecommons/infra/.github/workflows/reusable-ai-fix.yml@f1c0b61675386f54e63c04cf07b3aa933cc963eb # hivecommons/infra main as of 2026-09-02
+    with:
+      issue_number: ${{ github.event.inputs.issue_number || '' }}
+    secrets:
+      token: ${{ secrets.GITHUB_TOKEN }}

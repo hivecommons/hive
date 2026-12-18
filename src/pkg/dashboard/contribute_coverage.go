@@ -1,0 +1,374 @@
+package dashboard
+
+import (
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/governor"
+)
+
+// clankerDoctorRole is the role name a Clanker runs to appear as a hive
+// doctor (hivecommons/hive#24939). The section that lists doctors is
+// data-driven: it renders whoever the server reports, and this is the one
+// place the role name is decided.
+const clankerDoctorRole = "hive-doctor"
+
+// clankerAgentRunsLocked lists the live Clanker-run agents. Caller holds
+// h.mu.RLock. Each entry is a CONNECTION (login plus role), never a role name:
+// the hive's own in-process agent of that role is a different runner and must
+// not inherit the label. A connection counts only while its heartbeat is
+// fresh AND the live config still allows the grant, so revocation stops the
+// row on the next build, not at the relay's next reconnect.
+func (h *ContributeWSHub) clankerAgentRunsLocked(now time.Time) []FrontendClankerAgent {
+	var out []FrontendClankerAgent
+	for _, c := range h.connections {
+		if c == nil {
+			continue
+		}
+		c.mu.Lock()
+		role := normalizeAgentRole(c.role)
+		fresh := now.Sub(c.lastPong) <= wsHeartbeatTimeout
+		login := ""
+		if c.profile != nil {
+			login = strings.TrimSpace(c.profile.GitHubUsername)
+		}
+		since := ""
+		if !c.connectedAt.IsZero() {
+			since = c.connectedAt.UTC().Format(time.RFC3339)
+		}
+		clanker := c.clankerAgent
+		c.mu.Unlock()
+		if !clanker || role == "" || !fresh || login == "" {
+			continue
+		}
+		if ok, _ := h.clankerAgentStillAllowed(c); !ok {
+			continue
+		}
+		out = append(out, FrontendClankerAgent{Login: login, Role: role, Since: since})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Role != out[j].Role {
+			return out[i].Role < out[j].Role
+		}
+		return out[i].Login < out[j].Login
+	})
+	return out
+}
+
+// ClankerAgents reports the live Clanker-run agents, keyed by connection.
+func (h *ContributeWSHub) ClankerAgents(now time.Time) []FrontendClankerAgent {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.clankerAgentRunsLocked(now)
+}
+
+// ClankerDoctors reports the hive doctors currently connected: live
+// Clanker-run agents whose role is clankerDoctorRole. Each entry names the
+// authenticated person, so one person can be both an ordinary agent's runner
+// and a doctor without either row impersonating the other.
+func (h *ContributeWSHub) ClankerDoctors(now time.Time) []FrontendDoctor {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	runs := h.clankerAgentRunsLocked(now)
+	h.mu.RUnlock()
+	out := make([]FrontendDoctor, 0, len(runs))
+	for _, run := range runs {
+		if run.Role != clankerDoctorRole {
+			continue
+		}
+		out = append(out, FrontendDoctor{Login: run.Login, Role: run.Role, Since: run.Since})
+	}
+	return out
+}
+
+// RoleCoverage reports which connected contributor relays are acting as which
+// agent role right now, keyed by role, for the governor's contributor-first
+// gate (`agents.<name>.contributor_first`; see pkg/governor/contributor_first.go).
+//
+// A relay counts as covering a role when ALL of these hold:
+//
+//   - its EFFECTIVE role is that role — the owner's "Acting as" assignment
+//     after it has overridden whatever the relay requested, which is what
+//     c.role already holds once the hub admitted the claim;
+//   - its heartbeat is fresh, by the same wsHeartbeatTimeout rule
+//     FleetSnapshot uses to mark a relay stale, so a relay whose socket died
+//     silently cannot keep the resident agent idle;
+//   - it is signed in as a contributor with a GitHub login;
+//   - the operator has not suspended contributions (hub.contribute_suspended).
+//     The suspend switch refuses work to every relay while their sockets stay
+//     up, so a connected relay is then covering nothing; reporting it as
+//     coverage would turn "pause contributors" into "pause the lane";
+//   - it has not declared standby (standby_declare, accepted or not). A
+//     standby relay stays connected but never asks for ordinary work; it only
+//     takes what an owner dispatches to it by hand, so it drains nothing;
+//   - it has not reported a quota hold (quota_hold, capability
+//     quota_hold_v1). A relay whose quota guard is holding withholds `ready`
+//     and declines pushed work, so it is connected and covering nothing.
+//     Observed on 2026-11-08: a relay held at 15% of its weekly window kept
+//     the scanner lane "covered" while nobody worked it. A relay too old to
+//     send quota_hold is still counted, as before;
+//   - it has not reported an expired login (login_hold, capability
+//     login_hold_v1): the CLI refuses every prompt until someone signs in, so
+//     the relay is connected and covering nothing. A relay too old to send
+//     login_hold is still counted, as before;
+//   - it has not reported that it is busy on another hive (busy_elsewhere,
+//     capability busy_elsewhere_v1) while holding no task from this one. A
+//     relay subscribed to several hives works one task at a time; while that
+//     task belongs to another hive it heartbeats and keeps its role here but
+//     asks this hub for nothing. Observed on 2026-11-09: a relay set "Acting
+//     as: scanner" on one hive spent the next seven minutes on another hive's
+//     tasks and sent the first hive no ready. Its next ready here clears the
+//     report (see busyElsewhereLocked). A relay too old to send busy_elsewhere
+//     is still counted, as before;
+//   - it is not in a failure-streak pause: a relay whose runtime keeps dying
+//     is connected but is not doing the lane's work;
+//   - the hub is not holding it for an exhausted provider quota
+//     (contribute_quota_hold.go): task selection hands it nothing until the
+//     quota is back, whether or not the relay reported a quota hold itself;
+//   - its identity has not used up its hourly or daily task allowance
+//     (hub.tier_limits max_per_hour / max_per_day for its trust tier). Task
+//     selection refuses such a relay with hourly_limit / daily_limit until the
+//     window rolls, so it takes nothing in the meantime. The check is
+//     tierRateLimitReached, the same function selection refuses with, so the
+//     two can never disagree about which limits apply or how they are counted;
+//   - its profile is not revoked and its trust tier is not in
+//     hub.disabled_tiers. The check is tierAccessGateReason, the rule a resume
+//     is refused with and whose disabled-tier half (tierDisabled) refuses a
+//     fresh assignment, so a relay the hub will not hand work to is never
+//     reported as working the lane;
+//   - it has not been answered no_matching_work (or repo_unmintable, its
+//     re-scan form, or queue_empty, its empty-queue form) continuously for coverageNoWorkWindow while holding no
+//     task. Such a relay is connected and idle: the queue has nothing it may
+//     take. Observed on 2026-11-08: a relay covered the scanner lane while
+//     every ready it sent was answered no_matching_work. One empty answer
+//     between two tasks does not drop it (see coverageNoWorkWindow). A relay
+//     held out of every queued repository by a push hold
+//     (contribute_repo_push_hold.go) is answered no_matching_work too, so
+//     this rule drops it the same way.
+//
+// A relay that is busy on a task still counts — it is draining the lane,
+// which is the point. That includes a relay working only a fix-pr task, and a
+// relay whose last answer was no_matching_work but which has been handed work
+// since. Standby, quota hold, a used-up allowance and a closed tier do not
+// wait for the task to end: each means the relay will not take the lane's NEXT
+// item, which is what the governor is deciding whether to withhold. (Holding
+// max_concurrent tasks is different: that relay is busy, and counts. So is a
+// relay busy on another hive that this hub has also handed a task or a fix-pr
+// task: it is working this lane too.) Whether
+// the relay is ALLOWED the role (trust tier, grants, the delegatable list) was
+// settled when the hub set c.role. The one exception is a Clanker-run
+// connection: its grant is re-derived here, so a revoked Clanker stops covering
+// a lane on the next coverage sample instead of waiting for its heartbeat.
+func (h *ContributeWSHub) RoleCoverage(now time.Time) map[string]governor.ContributorCoverage {
+	if h == nil || h.contributionsSuspended() {
+		return nil
+	}
+	type candidate struct {
+		role, login, identity, account, tier string
+	}
+	var candidates []candidate
+	h.mu.RLock()
+	for _, c := range h.connections {
+		if c == nil {
+			continue
+		}
+		c.mu.Lock()
+		role := normalizeAgentRole(c.role)
+		fresh := now.Sub(c.lastPong) <= wsHeartbeatTimeout
+		login, tier := "", ""
+		if c.profile != nil {
+			login = strings.TrimSpace(c.profile.GitHubUsername)
+			tier = c.profile.TrustTier
+		}
+		notTakingWork := c.standbyDeclared || len(c.standby) > 0 || c.quotaHeld || c.loginHeld || c.busyElsewhereLocked()
+		queueEmpty := c.noWorkForWindowLocked(now)
+		// clankerAgent is cleared by a dashboard revoke before the connection is
+		// cleaned up; clankerAgentAdmitted survives that so this loop still
+		// applies the Clanker admission instead of treating the demoted
+		// connection as an ordinary relay (which the flag-only check would).
+		admittedClanker := c.clankerAgent || c.clankerAgentAdmitted
+		c.mu.Unlock()
+		if role == "" || !fresh || login == "" || notTakingWork || queueEmpty {
+			continue
+		}
+		// A Clanker-run connection must still hold the grant that admitted it.
+		// The heartbeat re-check usually closes it first; this keeps a coverage
+		// report sampled in that window from counting a revoked Clanker.
+		if admittedClanker {
+			if ok, _ := h.roleClaimAllowedForRunner(c, role, true); !ok {
+				continue
+			}
+		}
+		candidates = append(candidates, candidate{role: role, login: login, identity: identityOf(c), account: accountOf(c), tier: tier})
+	}
+	h.mu.RUnlock()
+
+	// The failure-streak ledger, the quota holds and the assignment-rate
+	// windows each have their own lock (failureStreakMu, quotaHoldMu, rateMu);
+	// they are consulted here with h.mu released. (The hold mutexes are
+	// leaves, taken with nothing else held or wanted, so standby dispatch
+	// may take them under h.mu.RLock; nothing takes h.mu while holding one.)
+	// The rate check is a scan of at most a day of assignment stamps for one
+	// identity, once per candidate per governor evaluation, and never takes
+	// selectMu. The tier gate reads only the config, from the tier copied out
+	// under c.mu above.
+	byRole := make(map[string]map[string]struct{})
+	for _, cand := range candidates {
+		if h.tierAccessGateReason(cand.tier) != "" {
+			continue
+		}
+		if paused, _, _ := h.contributorFailureStreakActive(cand.identity, now); paused {
+			continue
+		}
+		if _, held := h.contributorQuotaHoldActive(cand.identity, now); held {
+			continue
+		}
+		if h.tierRateLimitReached(cand.account, cand.tier, now).Reason != "" {
+			continue
+		}
+		if byRole[cand.role] == nil {
+			byRole[cand.role] = make(map[string]struct{})
+		}
+		byRole[cand.role][cand.login] = struct{}{}
+	}
+	if len(byRole) == 0 {
+		return nil
+	}
+	out := make(map[string]governor.ContributorCoverage, len(byRole))
+	for role, logins := range byRole {
+		list := make([]string, 0, len(logins))
+		for login := range logins {
+			list = append(list, login)
+		}
+		sort.Strings(list)
+		out[role] = governor.ContributorCoverage{Contributors: list}
+	}
+	return out
+}
+
+// coverageNoWorkWindow is how long a relay holding no task must have been
+// answered nothing but no_matching_work / repo_unmintable before RoleCoverage
+// stops counting it.
+//
+// Two minutes, measured from the FIRST answer of the run. An idle relay asks
+// again 30 s after each task_unavailable (TASK_UNAVAILABLE_RETRY_MS in
+// bin/contributor-relay.js), so that is five empty answers in a row: one
+// empty answer between two tasks, with work arriving on the next ask, never
+// reaches it. It is a time, not an answer count, so a relay that asks less
+// often (or stops asking) is judged on how long it has been idle, not on how
+// many times it happened to ask. It does not need to be longer to stop the
+// resident agent flapping: RoleCoverage is sampled once per governor
+// evaluation (governor.eval_interval_s, 300 s by default, sooner on webhook
+// triggers), and a role that drops out of the report is still withheld for
+// contributor_first_grace (10 min by default) before the resident agent is
+// kicked, so a relay that finds work again inside the grace keeps the lane.
+const coverageNoWorkWindow = 2 * time.Minute
+
+// idleRunKey folds the task_unavailable reasons that mean "nothing in the queue
+// for this relay" into one run: the re-scan wrapper in selectTask renames
+// no_matching_work to repo_unmintable when it dropped an unmintable repo on the
+// way, so the two can alternate on consecutive readies with nothing changing.
+// queue_empty (#19093) is no_matching_work split out for a queue with no
+// actionable item at all; it is the same "no work for you" answer, so it
+// continues the run too.
+func idleRunKey(reason string) string {
+	switch reason {
+	case taskUnavailableRepoUnmintable, taskUnavailableQueueEmpty:
+		return taskUnavailableNoMatchingWork
+	}
+	return reason
+}
+
+// noteIdleReasonLocked records reason as the task_unavailable answer just sent
+// to c, starting a new run unless it continues the current one. The caller
+// holds c.mu.
+func (c *ContributorConnection) noteIdleReasonLocked(reason string, now time.Time) {
+	if c.lastIdleReasonSince.IsZero() || idleRunKey(reason) != idleRunKey(c.lastIdleReason) {
+		c.lastIdleReasonSince = now
+	}
+	c.lastIdleReason = reason
+}
+
+// clearIdleReasonLocked ends the idle run: c has been handed work. The caller
+// holds c.mu.
+func (c *ContributorConnection) clearIdleReasonLocked() {
+	c.lastIdleReason = ""
+	c.lastIdleReasonSince = time.Time{}
+}
+
+// noWorkForWindowLocked reports whether c holds no task (primary or fix-pr)
+// and has been answered no_matching_work / repo_unmintable continuously for at
+// least coverageNoWorkWindow at now. The caller holds c.mu.
+func (c *ContributorConnection) noWorkForWindowLocked(now time.Time) bool {
+	if c.currentTask != nil || len(c.fixTasks) > 0 {
+		return false
+	}
+	if c.lastIdleReasonSince.IsZero() || idleRunKey(c.lastIdleReason) != taskUnavailableNoMatchingWork {
+		return false
+	}
+	return now.Sub(c.lastIdleReasonSince) >= coverageNoWorkWindow
+}
+
+// busyElsewhereLocked reports whether c has said it is working another hive's
+// task (busy_elsewhere) and this hub has handed it no task of its own, primary
+// or fix-pr. The caller holds c.mu.
+//
+// There is no wall-clock expiry. The flag is per connection, so a socket close
+// or a relay restart drops it with the connection; the relay clears it when the
+// other task ends, and the relay's next ready here clears it too (handleReady).
+// A timeout would only re-count a relay that is still busy on a long task —
+// the bug this check exists to stop — while a flag left set by mistake errs
+// the safe way: the resident agent works the lane, as it would without
+// contributor_first.
+func (c *ContributorConnection) busyElsewhereLocked() bool {
+	return c.busyElsewhere && c.currentTask == nil && len(c.fixTasks) == 0
+}
+
+// contributionsSuspended mirrors the task-selection gate in
+// contribute_select.go: with hub.contribute_suspended set, no relay is handed
+// work, whatever role it holds.
+func (h *ContributeWSHub) contributionsSuspended() bool {
+	return h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil &&
+		h.server.deps.Config.Hub.ContributeSuspended
+}
+
+// ContributorRoleCoverage is the eval cycle's entry point to RoleCoverage. It
+// is nil-safe on both the server and the hub: a hive without the contribute
+// hub reports no coverage, and the governor treats nil as "nobody is covering
+// anything".
+func (s *Server) ContributorRoleCoverage(now time.Time) map[string]governor.ContributorCoverage {
+	if s == nil || s.contributeHub == nil {
+		return nil
+	}
+	return s.contributeHub.RoleCoverage(now)
+}
+
+// frontendLaneCoverage renders the governor's covered-lane map for the status
+// payload, timestamps as RFC 3339 strings like the other FrontendGovernor
+// times.
+func frontendLaneCoverage(in map[string]governor.LaneCoverage) map[string]FrontendLaneCoverage {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]FrontendLaneCoverage, len(in))
+	for lane, cov := range in {
+		fc := FrontendLaneCoverage{Contributors: append([]string(nil), cov.Contributors...)}
+		if !cov.Since.IsZero() {
+			fc.Since = cov.Since.UTC().Format(time.RFC3339)
+		}
+		if !cov.LastSeen.IsZero() {
+			fc.LastSeen = cov.LastSeen.UTC().Format(time.RFC3339)
+		}
+		if !cov.GraceUntil.IsZero() {
+			fc.GraceUntil = cov.GraceUntil.UTC().Format(time.RFC3339)
+		}
+		out[lane] = fc
+	}
+	return out
+}

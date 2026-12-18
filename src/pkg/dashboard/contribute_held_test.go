@@ -1,0 +1,216 @@
+package dashboard
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/claims"
+)
+
+// hivecommons/hive#23609: the Ready-work queue and the assigner share one
+// definition of "held".
+
+func heldTestConn(hub *ContributeWSHub) *ContributorConnection {
+	c := &ContributorConnection{
+		profile:  &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
+		lastPong: time.Now(),
+	}
+	hub.mu.Lock()
+	hub.connections["conn-worker"] = c
+	hub.mu.Unlock()
+	return c
+}
+
+func humanLabeledIssue(number int, title string) map[string]any {
+	issue := intgIssue(number, title, "someone", []string{"clubanderson"})
+	issue["labels"] = []any{claims.ClaimedByHumanLabel}
+	return issue
+}
+
+// A human-claimed issue (the hive/claimed-by-human label, or a person's claim
+// in the ledger) is withheld from the queue with its hold, never offerable.
+func TestIssueHolds_HumanClaimedIssueNotOfferableInQueue(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 3, Holder: "alice", Kind: claims.KindHuman}); err != nil {
+		t.Fatal(err)
+	}
+	setStatusIssues(s,
+		humanLabeledIssue(1, "a person holds this"),
+		intgIssue(2, "free", "someone", nil),
+		intgIssue(3, "alice claimed this", "someone", nil),
+	)
+
+	snap := hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll)
+	for _, item := range snap.queue {
+		if item.Number == 1 || item.Number == 3 {
+			t.Fatalf("held issue #%d listed in the ready queue: %+v", item.Number, snap.queue)
+		}
+	}
+	if len(snap.queue) != 1 || snap.queue[0].Number != 2 {
+		t.Fatalf("queue = %+v, want only #2", snap.queue)
+	}
+	for number, want := range map[int]string{1: claims.ClaimedByHumanLabel, 3: "alice"} {
+		key := "myorg/repo1#" + itoa(number)
+		item, ok := findWithheld(snap.withheld, key)
+		if !ok || item.Reason != withheldReasonInFlight || !strings.Contains(item.Detail, want) {
+			t.Fatalf("withheld row for %s = %+v (found %v), want in_flight naming %q", key, item, ok, want)
+		}
+	}
+}
+
+// A contributor whose top candidate is human-claimed is handed the next
+// admissible issue on the same ready.
+func TestIssueHolds_SelectTaskSkipsHumanLabeledTopCandidate(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	setStatusIssues(s,
+		humanLabeledIssue(1, "a person holds this"),
+		intgIssue(2, "free", "someone", nil),
+	)
+	c := heldTestConn(hub)
+
+	msg := hub.selectTask(c)
+	if msg == nil || msg.Type != "task_assign" || msg.Number != 2 {
+		t.Fatalf("expected #2 (the issue nobody holds), got %+v", msg)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 1); ok {
+		t.Fatal("human-claimed issue was claimed for the contributor")
+	}
+}
+
+// A claim the ledger refuses at commit (a person's claim the forge shows but
+// the enumerator did not) makes the same ready try the next candidate
+// instead of answering no_matching_work.
+func TestIssueHolds_RefusedAtCommitTriesNextCandidate(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	setStatusIssues(s,
+		intgIssue(1, "assigned on the forge", "someone", nil),
+		intgIssue(2, "free", "someone", nil),
+	)
+	l.SetAdmissionCheck(func(req claims.Request) (string, error) {
+		if req.Kind == claims.KindContributor && req.Repo == "myorg/repo1" && req.Issue == 1 {
+			return claims.HumanClaimAssignedReason("", "clubanderson"), nil
+		}
+		return "", nil
+	})
+	c := heldTestConn(hub)
+
+	msg := hub.selectTask(c)
+	if msg == nil || msg.Type != "task_assign" || msg.Number != 2 {
+		t.Fatalf("expected #2 on the same ready after #1 was refused at commit, got %+v", msg)
+	}
+	if got, ok := l.Lookup("myorg/repo1", 2); !ok || got.HolderID != "c-worker" {
+		t.Fatalf("claim on #2 = %+v (live %v), want the contributor's", got, ok)
+	}
+}
+
+// The person's claim the gate refused a contributor for is recorded in the
+// ledger, so the next ready and the Ready-work queue treat the issue as held
+// rather than offering it again (hivecommons/hive#23614 review).
+func TestIssueHolds_RefusedAtCommitRecordsPersonsClaim(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	setStatusIssues(s,
+		intgIssue(1, "assigned on the forge", "someone", nil),
+		intgIssue(2, "free", "someone", nil),
+	)
+	l.SetAdmissionCheck(func(req claims.Request) (string, error) {
+		if req.Kind == claims.KindContributor && req.Repo == "myorg/repo1" && req.Issue == 1 {
+			return claims.HumanClaimAssignedReason("", "clubanderson"), nil
+		}
+		return "", nil
+	})
+	c := heldTestConn(hub)
+
+	if msg := hub.selectTask(c); msg == nil || msg.Type != "task_assign" || msg.Number != 2 {
+		t.Fatalf("expected #2 after #1 was refused at commit, got %+v", msg)
+	}
+	got, ok := l.Lookup("myorg/repo1", 1)
+	if !ok || got.Kind != claims.KindHuman || got.Holder != "clubanderson" {
+		t.Fatalf("ledger claim on #1 = %+v (live %v), want clubanderson's human claim", got, ok)
+	}
+
+	snap := hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll)
+	for _, item := range snap.queue {
+		if item.Number == 1 {
+			t.Fatalf("person-claimed #1 listed in the ready queue after the refusal: %+v", snap.queue)
+		}
+	}
+	item, found := findWithheld(snap.withheld, "myorg/repo1#1")
+	if !found || item.Reason != withheldReasonInFlight || !strings.Contains(item.Detail, "clubanderson") {
+		t.Fatalf("withheld row for #1 = %+v (found %v), want in_flight naming clubanderson", item, found)
+	}
+	if _, held := hub.issueHolds("c-other", nil, time.Now())["myorg/repo1#1"]; !held {
+		t.Fatal("assigner would still offer #1 to another contributor")
+	}
+}
+
+// The public ?withheld=1 queue names the account holding an in-flight issue,
+// never the relay session label (hivecommons/hive#23614 review).
+func TestIssueHolds_RelayHoldOmitsSessionLabel(t *testing.T) {
+	hub, s, _ := claimsHub(t)
+	c := heldTestConn(hub)
+	c.session = "secret-session"
+	c.currentTask = &WSTaskAssign{TaskID: "ct-held", Repo: "myorg/repo1", Number: 1}
+	setStatusIssues(s, intgIssue(1, "in flight", "someone", nil))
+
+	snap := hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll)
+	item, ok := findWithheld(snap.withheld, "myorg/repo1#1")
+	if !ok || item.Reason != withheldReasonInFlight {
+		t.Fatalf("withheld row = %+v (found %v), want in_flight", item, ok)
+	}
+	if strings.Contains(item.Detail, "secret-session") || !strings.Contains(item.Detail, accountOf(c)) {
+		t.Fatalf("detail = %q, want the account without the session label", item.Detail)
+	}
+}
+
+func TestIssueHolds_QueueNamesKickListing(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	li, ok := l.MarkListed("myorg/repo1", 1, "scanner")
+	if !ok {
+		t.Fatal("could not list issue")
+	}
+	setStatusIssues(s, intgIssue(1, "listed in the kick", "someone", nil))
+
+	snap := hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll)
+	item, found := findWithheld(snap.withheld, "myorg/repo1#1")
+	want := "listed in a kick to scanner until " + li.ExpiresAt.UTC().Format(time.RFC3339)
+	if !found || item.Reason != withheldReasonInFlight || !strings.Contains(item.Detail, want) {
+		t.Fatalf("withheld row = %+v (found %v), want in_flight with %q", item, found, want)
+	}
+	if hold := hub.issueHolds("c-worker", nil, time.Now())["myorg/repo1#1"]; hold != want {
+		t.Fatalf("assigner hold = %q, want %q", hold, want)
+	}
+	if err := l.EndKick("scanner", li.ListedAt, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	snap = hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll)
+	if len(snap.queue) != 1 || snap.queue[0].Number != 1 {
+		t.Fatalf("queue after turn end = %+v, want issue #1", snap.queue)
+	}
+	if msg := hub.selectTask(heldTestConn(hub)); msg == nil || msg.Type != "task_assign" || msg.Number != 1 {
+		t.Fatalf("assignment after turn end = %+v, want issue #1", msg)
+	}
+}
+
+func TestContributorIssueActive(t *testing.T) {
+	hub := &ContributeWSHub{
+		connections: make(map[string]*ContributorConnection),
+		leases:      make(map[string]*taskLease),
+	}
+	now := time.Now()
+	const repo = "myorg/repo1"
+	conn := heldTestConn(hub)
+	conn.mu.Lock()
+	conn.currentTask = &WSTaskAssign{Repo: repo, Number: 1, BundleKeys: []string{claims.Key(repo, 2)}}
+	conn.mu.Unlock()
+	hub.leaseMu.Lock()
+	hub.leases["live"] = &taskLease{key: claims.Key(repo, 3), identity: "relay", expiresAt: now.Add(time.Minute)}
+	hub.leases["expired"] = &taskLease{key: claims.Key(repo, 4), identity: "relay", expiresAt: now.Add(-time.Minute)}
+	hub.leaseMu.Unlock()
+
+	for issue, want := range map[int]bool{1: true, 2: true, 3: true, 4: false, 5: false} {
+		if got := hub.ContributorIssueActive(repo, issue, now); got != want {
+			t.Errorf("issue #%d active = %v, want %v", issue, got, want)
+		}
+	}
+}

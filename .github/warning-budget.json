@@ -1,0 +1,7 @@
+{
+  "repo": "hivecommons/hive",
+  "warnings_by_tool": {
+    "go vet": 0,
+    "staticcheck": 0
+  }
+}

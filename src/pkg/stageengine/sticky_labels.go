@@ -1,0 +1,333 @@
+package stageengine
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Sticky label removal (hivecommons/hive#20979): a whose-turn label a person
+// takes off an item stays off until the item's state changes or a new commit
+// lands. The reconciler remembers, per item, which model labels it saw on the
+// item and under which state; a label that was there and is now gone without
+// the hive having removed it was taken off by someone else, and is recorded as
+// a suppression keyed by (item, label) with that state's fingerprint. The
+// record also carries who removed it (read from the item's timeline by the
+// injected StickyRemovalActor hook, since comparing label reads cannot tell a
+// person from a bot) plus the state and head it was bound to.
+
+const (
+	// StickyLabelFile is the file under the data root that holds the memory.
+	StickyLabelFile = "sticky-label-removals.json"
+	// StickyLabelTTL is how long an item's memory survives without a pass
+	// touching it; older entries are pruned so the file cannot grow forever.
+	StickyLabelTTL = 30 * 24 * time.Hour
+	// stickyLabelMaxItems caps the number of remembered items.
+	stickyLabelMaxItems = 5000
+)
+
+// StickyRemoval is one recorded manual removal.
+//
+// The record answers the four questions a maintainer asks about a removed
+// whose-turn label: who took it off (RemovedBy, or RemovedByBot for an
+// automation identity), when (RemovedAt), under which workflow state (State)
+// and at which head commit (HeadSHA). State and HeadSHA mirror the two facts
+// inside Fingerprint so the record reads on its own; all added fields are
+// optional, so a state file written before them loads unchanged.
+type StickyRemoval struct {
+	Fingerprint string    `json:"fingerprint"`
+	RemovedAt   time.Time `json:"removed_at"`
+	// RemovedBy is the login of the human whose `unlabeled` event took the
+	// label off. Empty when the removal came from automation or could not be
+	// attributed; RemovedByBot tells those two apart.
+	RemovedBy string `json:"removed_by,omitempty"`
+	// RemovedByBot is true when the item's timeline attributes the removal to
+	// a bot or GitHub App rather than a person.
+	RemovedByBot bool `json:"removed_by_bot,omitempty"`
+	// State and HeadSHA are the workflow state and head commit the removal
+	// was bound to, copied out of Fingerprint.
+	State   string `json:"state,omitempty"`
+	HeadSHA string `json:"head_sha,omitempty"`
+}
+
+// StickyPass is the item state a manual removal is bound to.
+type StickyPass struct {
+	// Fingerprint is the opaque key a suppression survives while unchanged.
+	Fingerprint string
+	// State and HeadSHA mirror the workflow state and head commit inside
+	// Fingerprint, for the record.
+	State   string
+	HeadSHA string
+}
+
+// RemovalActor is who an item's label timeline attributes a removal to.
+type RemovalActor struct {
+	// Login is the actor's login; empty when the timeline did not name one.
+	Login string
+	// Bot is true when the actor is an automation identity (a GitHub App or
+	// a `[bot]` account).
+	Bot bool
+}
+
+type stickyItem struct {
+	// Applied maps a lower-cased model label the hive saw on the item to the
+	// fingerprint it was seen under.
+	Applied    map[string]string        `json:"applied,omitempty"`
+	Suppressed map[string]StickyRemoval `json:"suppressed,omitempty"`
+	SeenAt     time.Time                `json:"seen_at"`
+	// WrittenAt is when the hive last wrote this item's labels; facts
+	// observed before it may predate the write and are not evidence.
+	WrittenAt time.Time `json:"written_at,omitempty"`
+}
+
+// StickyLabels persists the manual-removal memory. A nil *StickyLabels is an
+// inert store.
+type StickyLabels struct {
+	path string
+	mu   sync.Mutex
+	// items is keyed by Ref.Key().
+	items map[string]*stickyItem
+}
+
+// OpenStickyLabels loads the memory at path ("" keeps it in memory only). A
+// missing or unreadable file starts empty.
+func OpenStickyLabels(path string) *StickyLabels {
+	s := &StickyLabels{path: path, items: map[string]*stickyItem{}}
+	if path == "" {
+		return s
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return s
+	}
+	var items map[string]*stickyItem
+	if json.Unmarshal(data, &items) == nil && items != nil {
+		s.items = items
+	}
+	return s
+}
+
+// stickyPass is the state a removal is bound to: the head commit and
+// everything the model state is derived from.
+func stickyPass(f Facts, d Decision) StickyPass {
+	head := ""
+	if f.PR != nil {
+		head = f.PR.HeadSHA
+	}
+	return StickyPass{
+		Fingerprint: fmt.Sprintf("%s|%s|%s|%t|%t|%t", head, d.ModelState, d.Stage, f.Open, f.Merged, f.Draft),
+		State:       d.ModelState,
+		HeadSHA:     head,
+	}
+}
+
+// Filter observes one pass for key and returns the labels of want that may be
+// written, the labels it dropped because a person removed them, and the
+// labels it newly recorded as removed this pass (whose actor the caller may
+// still resolve). current is the item's labels as read; pass is the state
+// the removals are bound to.
+func (s *StickyLabels) Filter(key string, merged bool, current, want []string, pass StickyPass, observedAt, now time.Time) (allowed, dropped, recorded []string) {
+	fp := pass.Fingerprint
+	if s == nil {
+		return want, nil, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if merged {
+		delete(s.items, key)
+		s.saveLocked()
+		return want, nil, nil
+	}
+	it := s.items[key]
+	if it == nil {
+		it = &stickyItem{}
+	}
+	present := map[string]bool{}
+	for _, l := range current {
+		present[strings.ToLower(strings.TrimSpace(l))] = true
+	}
+	changed := false
+	if !observedAt.Before(it.WrittenAt) {
+		for l, was := range it.Applied {
+			if !present[l] && was == fp {
+				if it.Suppressed == nil {
+					it.Suppressed = map[string]StickyRemoval{}
+				}
+				it.Suppressed[l] = StickyRemoval{Fingerprint: fp, RemovedAt: now, State: pass.State, HeadSHA: pass.HeadSHA}
+				recorded = append(recorded, l)
+				changed = true
+			}
+		}
+	}
+	for l, sup := range it.Suppressed {
+		if sup.Fingerprint != fp || present[l] {
+			delete(it.Suppressed, l)
+			changed = true
+		}
+	}
+	for _, l := range want {
+		lower := strings.ToLower(strings.TrimSpace(l))
+		if _, ok := it.Suppressed[lower]; ok {
+			dropped = append(dropped, l)
+			continue
+		}
+		allowed = append(allowed, l)
+	}
+	// What the hive may expect to find next pass: wanted labels that are on the
+	// item now. Labels the hive adds are recorded by Wrote.
+	applied := map[string]string{}
+	for _, l := range want {
+		lower := strings.ToLower(strings.TrimSpace(l))
+		if present[lower] {
+			applied[lower] = fp
+		}
+	}
+	if len(applied) != len(it.Applied) {
+		changed = true
+	} else {
+		for l, v := range applied {
+			if it.Applied[l] != v {
+				changed = true
+			}
+		}
+	}
+	it.Applied = applied
+	it.SeenAt = now
+	s.items[key] = it
+	if changed {
+		s.pruneLocked(now)
+		s.saveLocked()
+	}
+	return allowed, dropped, recorded
+}
+
+// RecordRemover fills in who the item's timeline says took label off key. It
+// is called after Filter reports the label as newly recorded, and only
+// updates a suppression still bound to pass, so a pass that already cleared
+// or re-bound it is never touched. A zero actor (the caller could not resolve
+// one) leaves the record as "unknown", which is why it is a no-op.
+func (s *StickyLabels) RecordRemover(key, label string, pass StickyPass, actor RemovalActor) {
+	if s == nil || (actor.Login == "" && !actor.Bot) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it := s.items[key]
+	if it == nil {
+		return
+	}
+	lower := strings.ToLower(strings.TrimSpace(label))
+	sup, ok := it.Suppressed[lower]
+	if !ok || sup.Fingerprint != pass.Fingerprint {
+		return
+	}
+	if actor.Bot {
+		sup.RemovedBy = ""
+		sup.RemovedByBot = true
+	} else {
+		sup.RemovedBy = actor.Login
+		sup.RemovedByBot = false
+	}
+	it.Suppressed[lower] = sup
+	s.saveLocked()
+}
+
+// Wrote records the hive's own write for key: the labels it added are now
+// expected on the item, and facts older than the write are not evidence of a
+// removal. Removals the hive made never create a suppression because they are
+// not in the expected set.
+func (s *StickyLabels) Wrote(key, fp string, added, removed []string, now time.Time) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it := s.items[key]
+	if it == nil {
+		it = &stickyItem{}
+		s.items[key] = it
+	}
+	if it.Applied == nil {
+		it.Applied = map[string]string{}
+	}
+	for _, l := range added {
+		it.Applied[strings.ToLower(strings.TrimSpace(l))] = fp
+	}
+	for _, l := range removed {
+		delete(it.Applied, strings.ToLower(strings.TrimSpace(l)))
+	}
+	it.WrittenAt = now
+	it.SeenAt = now
+	s.saveLocked()
+}
+
+// Suppressed returns the labels currently suppressed on key, for tests and
+// diagnostics.
+func (s *StickyLabels) Suppressed(key string) map[string]StickyRemoval {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string]StickyRemoval{}
+	if it := s.items[key]; it != nil {
+		for l, v := range it.Suppressed {
+			out[l] = v
+		}
+	}
+	return out
+}
+
+// Reset forgets everything, used when the setting is turned off so a later
+// turn-on starts from what the item looks like then.
+func (s *StickyLabels) Reset() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.items) == 0 {
+		return
+	}
+	s.items = map[string]*stickyItem{}
+	s.saveLocked()
+}
+
+func (s *StickyLabels) pruneLocked(now time.Time) {
+	for k, it := range s.items {
+		if now.Sub(it.SeenAt) > StickyLabelTTL {
+			delete(s.items, k)
+		}
+	}
+	for len(s.items) > stickyLabelMaxItems {
+		oldest, oldestAt := "", time.Time{}
+		for k, it := range s.items {
+			if oldest == "" || it.SeenAt.Before(oldestAt) {
+				oldest, oldestAt = k, it.SeenAt
+			}
+		}
+		delete(s.items, oldest)
+	}
+}
+
+func (s *StickyLabels) saveLocked() {
+	if s.path == "" {
+		return
+	}
+	data, err := json.Marshal(s.items)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		return
+	}
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, s.path)
+}

@@ -1,0 +1,272 @@
+#!/bin/sh
+# Fake Spektacular CLI for hivecommons/hive#8303 tests.
+#
+# It speaks the CLI of the pinned release (spektacular.PinnedVersion;
+# recorded examples of its output live in ../status-0.35.0/) from a scripted
+# sequence, so the Hive runner can be exercised end to end through BinaryExec
+# without the real Spektacular repository. Hive never reads this file's
+# state: the counter below is the fake's own bookkeeping, hidden behind the
+# CLI boundary.
+#
+# Contract encoded here (see src/docs/spektacular.md):
+#   spektacular --version
+#     -> spektacular version <SPEK_FAKE_VERSION> (<commit>)
+#   spektacular init <agent> --name <project>       (creates the store)
+#   spektacular <spec|plan> new --data '{"name":"<slug>"}'
+#     -> creates the ID-prefixed artifact (`<timestamp>-<slug>`) and prints
+#        {"error":false,"instruction":"<markdown>","<kind>_name":"<id>",
+#         "<kind>_path":"<relative path>","step":"new"}
+#   spektacular <spec|plan> file list
+#     -> {"error":false,"files":[{"name":"<id>","path":"<relative path>"}]}
+#   spektacular spec file read <id>  /  spektacular plan file read <id> <doc>
+#     -> the document bytes on stdout. A name carrying an extension or a
+#        joined plan path is refused with unexpected_extension; a missing
+#        document is the `not_found` envelope.
+#   spektacular status <name> --format json
+#     -> {"epic":null,"error":false,"requested":"<name>",
+#         "specs":[{"name","state","document_status","current_step",
+#                   "depends_on":[],"plan":{"name","document_status",
+#                   "current_step","progress","tasks":[...]} | null}],
+#         "workflow":{"kind","name","current_step","completed_steps",
+#                     "updated_at"} | null}
+#        The scripted document_status applies to the spec and its plan, so
+#        one scenario drives either stage. Tasks are plantask.ExportTask:
+#        {"id","title","milestone","repo":{"name","location"},"depends_on",
+#         "execution":{"type":"agent"|"human","reason"},"completed"}.
+#        A store (`.spektacular/` in the working directory) makes the answer
+#        store-backed: ids there are timestamped, so a BARE slug is
+#        artifact_not_found and the caller has to resolve the id through
+#        `file list` first; the plan is null until plans/<id>/plan.md exists
+#        and carries tasks only when that document has `Task:` headings.
+#     missing artifact -> exit 1 and the JSON error envelope
+#        {"error":true,"code":"artifact_not_found","message":"...",
+#         "resource":"<name>","next_action":"..."} on stdout
+#   spektacular <spec|plan> status <name>
+#     -> unknown_subcommand: the per-kind verb was removed in 0.25.0
+#
+# Environment:
+#   SPEK_FAKE_SCENARIO  draft-final | final | never-final | final-then-draft |
+#                       final-no-updated-at | stale-plan | superseded |
+#                       archived | missing
+#   SPEK_FAKE_VERSION   version printed by --version (default 0.35.0)
+#   SPEK_FAKE_STATE     path of the per-scenario call counter file
+set -eu
+
+version="${SPEK_FAKE_VERSION:-0.35.0}"
+
+if [ "${1:-}" = "--version" ]; then
+  echo "spektacular version ${version} (0000000000000000000000000000000000000000)"
+  exit 0
+fi
+
+# The real CLI exits 1 on every envelope error.
+EXIT_ERROR=1
+
+envelope() {
+  printf '{"error":true,"code":"%s","message":"%s","resource":"%s","next_action":"%s"}\n' "$1" "$2" "${3:-}" "${4:-}"
+  exit "$EXIT_ERROR"
+}
+
+artifact_not_found() {
+  printf '{"error":true,"code":"artifact_not_found","message":"no epic, spec or plan named \\"%s\\" was found","resource":"%s","next_action":"run `spektacular spec file list` to see what exists"}\n' "$1" "$1"
+  exit "$EXIT_ERROR"
+}
+
+store=".spektacular"
+cmd="${1:-}"
+
+store_dir() {
+  case "$1" in
+    spec) printf '%s/specs' "$store" ;;
+    plan) printf '%s/plans' "$store" ;;
+  esac
+}
+
+# init creates the project store the other verbs read.
+if [ "$cmd" = "init" ]; then
+  agent="${2:-}"; flag="${3:-}"; project="${4:-}"
+  if [ -z "$agent" ] || [ "$flag" != "--name" ] || [ -z "$project" ]; then
+    envelope usage "init requires <agent> --name <project>"
+  fi
+  mkdir -p "$store/specs" "$store/plans"
+  printf '%s\n' "$project" > "$store/project"
+  printf '{"error":false,"kind":"project","name":"%s"}\n' "$project"
+  exit 0
+fi
+
+if [ "$cmd" = "spec" ] || [ "$cmd" = "plan" ]; then
+  kind="$cmd"; verb="${2:-}"
+  dir=$(store_dir "$kind")
+  case "$verb" in
+    status)
+      envelope unknown_subcommand "unknown subcommand \\\"status\\\" for \\\"spektacular $kind\\\"" "" "run one of: file, goto, new, steps"
+      ;;
+    new)
+      flag="${3:-}"; data="${4:-}"
+      if [ "$flag" != "--data" ] || [ -z "$data" ]; then
+        envelope usage "new requires --data"
+      fi
+      slug=$(printf '%s' "$data" | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+      [ -n "$slug" ] || envelope usage "--data needs a name"
+      id="$(date -u +%Y%m%d%H%M%S)-$slug"
+      mkdir -p "$dir"
+      if [ "$kind" = "plan" ]; then
+        mkdir -p "$dir/$id"
+        printf -- '---\ndocument_status: draft\n---\n\n# %s\n' "$id" > "$dir/$id/plan.md"
+        rel="plans/$id/plan.md"
+      else
+        printf -- '---\ndocument_status: draft\n---\n\n# %s\n' "$id" > "$dir/$id.md"
+        rel="specs/$id.md"
+      fi
+      printf '{"error":false,"instruction":"---\\nstep: new\\nnext: interview\\n---\\n","%s_name":"%s","%s_path":"%s","step":"new"}\n' "$kind" "$id" "$kind" "$rel"
+      exit 0
+      ;;
+    file)
+      sub="${3:-}"
+      case "$sub" in
+        list)
+          files=''
+          if [ -d "$dir" ]; then
+            for entry in "$dir"/*; do
+              [ -e "$entry" ] || continue
+              base=${entry##*/}
+              if [ "$kind" = "plan" ]; then
+                [ -f "$entry/plan.md" ] || continue
+                item=$(printf '{"name":"%s","path":"plans/%s"}' "$base" "$base")
+              else
+                case "$base" in *.md) ;; *) continue ;; esac
+                item=$(printf '{"name":"%s","path":"specs/%s"}' "${base%.md}" "$base")
+              fi
+              if [ -z "$files" ]; then files="$item"; else files="$files,$item"; fi
+            done
+          fi
+          printf '{"error":false,"files":[%s]}\n' "$files"
+          exit 0
+          ;;
+        read)
+          name="${4:-}"; doc="${5:-}"
+          [ -n "$name" ] || envelope usage "file read needs a name"
+          case "$name" in
+            *.md|*.json|*.markdown|*/*)
+              envelope unexpected_extension "\\\"$name\\\" carries a file extension or path" "$name" "drop the extension"
+              ;;
+          esac
+          if [ "$kind" = "plan" ]; then
+            [ -n "$doc" ] || envelope document_required "plan \\\"$name\\\" needs a document name" "$name"
+            path="$dir/$name/$doc.md"
+          else
+            path="$dir/$name.md"
+          fi
+          if [ -f "$path" ]; then
+            cat "$path"
+            exit 0
+          fi
+          envelope not_found "$kind \\\"$name\\\" was not found" "$name"
+          ;;
+        *)
+          envelope unknown_subcommand "unknown file verb: $sub"
+          ;;
+      esac
+      ;;
+    *)
+      envelope unknown_subcommand "unknown subcommand \\\"$verb\\\" for \\\"spektacular $kind\\\""
+      ;;
+  esac
+fi
+
+if [ "$cmd" != "status" ]; then
+  envelope unknown_command "unknown command \\\"$cmd\\\" for \\\"spektacular\\\""
+fi
+
+name="${2:-}"; flag="${3:-}"; format="${4:-}"
+# status prints a readable tree unless asked for JSON.
+if [ "$flag" != "--format" ] || [ "$format" != "json" ]; then
+  envelope usage "the fake only prints status --format json"
+fi
+
+# A file address (`<name>.md`, `<name>/plan.md`) is no epic, spec or plan
+# name, which is what the real resolver answers for it.
+case "$name" in
+  *.md|*/*) artifact_not_found "$name" ;;
+esac
+
+# With a store present the answer is store-backed: an id that is not in the
+# store is missing, and the plan exists only once its document does.
+has_plan=1
+has_tasks=1
+if [ -d "$store/specs" ]; then
+  [ -f "$store/specs/$name.md" ] || artifact_not_found "$name"
+  if [ -f "$store/plans/$name/plan.md" ]; then
+    grep -q 'Task:' "$store/plans/$name/plan.md" || has_tasks=0
+  else
+    has_plan=0
+  fi
+fi
+
+scenario="${SPEK_FAKE_SCENARIO:-draft-final}"
+state="${SPEK_FAKE_STATE:?SPEK_FAKE_STATE is required}"
+count=0
+if [ -f "$state" ]; then
+  count=$(cat "$state")
+fi
+count=$((count + 1))
+printf '%s' "$count" > "$state"
+
+workflow=1
+case "$scenario" in
+  missing)
+    artifact_not_found "$name"
+    ;;
+  never-final)
+    status=draft
+    ;;
+  final)
+    # Final from the first call: a plan whose task list is read on a fresh
+    # counter (ExportPlan refuses a plan that is not final, #20858).
+    status=final
+    ;;
+  final-then-draft)
+    if [ "$count" -le 1 ]; then status=final; else status=draft; fi
+    ;;
+  final-no-updated-at)
+    # A closed artifact with no workflow in progress: the workflow block is
+    # null.
+    status=final
+    workflow=0
+    ;;
+  stale-plan)
+    status=stale
+    ;;
+  superseded|archived)
+    status="$scenario"
+    ;;
+  draft-final|*)
+    if [ "$count" -le 2 ]; then status=draft; else status=final; fi
+    ;;
+esac
+
+step='authoring'
+if [ "$status" = "final" ]; then
+  step='finished'
+elif [ "$status" = "stale" ]; then
+  step='stale'
+fi
+
+tasks='[{"id":"8f1c2b7e-0000-4000-8000-000000000001","title":"Add encoding helpers","milestone":1,"repo":{"name":"myorg/repo1","location":"."},"depends_on":[],"execution":{"type":"agent","reason":""},"completed":false},{"id":"8f1c2b7e-0000-4000-8000-000000000002","title":"Wire helpers into the parser","milestone":1,"repo":{"name":"","location":""},"depends_on":["8f1c2b7e-0000-4000-8000-000000000001"],"execution":{"type":"agent","reason":""},"completed":false},{"id":"8f1c2b7e-0000-4000-8000-000000000003","title":"Sign off on the public API","milestone":2,"repo":{"name":"","location":""},"depends_on":["8f1c2b7e-0000-4000-8000-000000000002"],"execution":{"type":"human","reason":"sign-off"},"completed":false}]'
+
+plan='null'
+if [ "$has_plan" -eq 1 ]; then
+  if [ "$has_tasks" -eq 1 ]; then
+    plan=$(printf '{"name":"%s","document_status":"%s","current_step":"%s","progress":{"tasks_completed":0,"tasks_total":3},"tasks":%s}' "$name" "$status" "$step" "$tasks")
+  else
+    plan=$(printf '{"name":"%s","document_status":"%s","current_step":"%s"}' "$name" "$status" "$step")
+  fi
+fi
+
+wf='null'
+if [ "$workflow" -eq 1 ]; then
+  wf=$(printf '{"kind":"spec","name":"%s","current_step":"%s","completed_steps":["interview"],"updated_at":"2026-09-22T13:3%s:00Z"}' "$name" "$step" "$((count % 10))")
+fi
+
+printf '{"epic":null,"error":false,"requested":"%s","specs":[{"name":"%s","state":"specified","document_status":"%s","current_step":"%s","depends_on":[],"ready":true,"blocked_by":[],"sources":[],"published":[],"plan":%s}],"workflow":%s}\n' \
+  "$name" "$name" "$status" "$step" "$plan" "$wf"

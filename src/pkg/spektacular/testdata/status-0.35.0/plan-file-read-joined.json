@@ -1,0 +1,7 @@
+{
+  "error": true,
+  "code": "unexpected_extension",
+  "message": "\"20261201151748-306bfe37-demo/plan.md\" carries a file extension or path; plan documents are addressed as \u003cfeature\u003e \u003cdocument\u003e, two arguments with no extension",
+  "resource": "20261201151748-306bfe37-demo/plan.md",
+  "next_action": "run `spektacular plan file read 20261201151748-306bfe37-demo plan`"
+}

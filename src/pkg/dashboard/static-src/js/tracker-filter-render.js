@@ -1,0 +1,312 @@
+    // The phone-only count line above the list: one button that is the Waiting
+    // on you chip (same hamFilter action). '' when nothing is parked on anyone.
+    // The freshness line below it is driven by the payload's generated_at and
+    // re-stamped by the tracker clock, not a fake timer.
+    function stageTrackerAttentionLineHtml(waiting, attention, on, fresh) {
+      const banner = (!waiting && !attention) ? '' : `<button type="button" class="ham-attn-line" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="${on ? 'true' : 'false'}" title="${on ? 'Show every row again' : 'Show only the rows in your turn'}"><span aria-hidden="true">⚠</span> ${waiting} in your turn · ${attention} need${attention === 1 ? 's' : ''} attention</button>`;
+      return banner + (fresh || '');
+    }
+    // "updated 12s ago" for the phone freshness line. Seconds under a minute,
+    // the shared short words after that.
+    function stageTrackerFreshAgeText(at, nowMs) {
+      if (!at) return '';
+      const ageMs = Math.max(0, (Number(nowMs) || Date.now()) - at);
+      const sec = Math.floor(ageMs / 1000);
+      if (sec < 60) return sec + 's';
+      return typeof stageTrackerShortAgo === 'function' ? stageTrackerShortAgo(ageMs) : '';
+    }
+    function stageTrackerFreshHtml(d, nowMs) {
+      const at = Date.parse((d && d.generated_at) || '') || 0;
+      if (!at) return '';
+      const density = typeof stageTrackerDensity === 'function' ? stageTrackerDensity() : 'compact';
+      const comfortable = density === 'comfortable';
+      return `<div class="ham-fresh"><span class="ham-fresh-age"><span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, nowMs))} ago</span><span class="ham-density" role="group" aria-label="Row density"><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-compact" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" aria-pressed="${comfortable ? 'false' : 'true'}" title="Compact rows (default)">Compact</button><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-comfortable" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" aria-pressed="${comfortable ? 'true' : 'false'}" title="Comfortable rows: larger text and taller actions">Comfortable</button></span><button type="button" class="ham-fresh-pull" data-action="hamFreshRefresh" title="Refresh the activity monitor now">pull to refresh</button></div>`;
+    }
+    function hamFreshRefresh() {
+      if (typeof fetchStageTracker === 'function') fetchStageTracker();
+    }
+    function stageTrackerPagerHtml(page) {
+      if (page.pages <= 1) return '';
+      return `<nav class="ham-pager" aria-label="Tracker pages"><button type="button" class="ham-chip" data-action="hamFilter" data-arg0="page" data-arg1="prev"${page.page <= 1 ? ' disabled' : ''} aria-label="Previous page">‹ Prev</button><span>page ${page.page} of ${page.pages}</span><button type="button" class="ham-chip" data-action="hamFilter" data-arg0="page" data-arg1="next"${page.page >= page.pages ? ' disabled' : ''} aria-label="Next page">Next ›</button></nav>`;
+    }
+
+    // "updated 12s ago · cache" — re-stamped every STAGE_TRACKER_CLOCK_MS
+    // without a fetch; amber once the payload is older than two TTLs or
+    // once the poll itself is failing (pollError = short reason, '' = ok).
+    // A failing poll also demotes "fresh" to "cache": the payload was built
+    // for a request long gone, and the server has not answered since.
+    function stageTrackerUpdatedHtml(d, nowMs, pollError, pollErrorSinceMs) {
+      const at = Date.parse((d && d.generated_at) || '') || 0;
+      if (!at) return '';
+      const ageMs = Math.max(0, nowMs - at);
+      const ttlMs = (Number(d.cache_ttl_s) || 0) * 1000;
+      const failing = !!pollError;
+      const countsStale = d.open_counts_stale_reason;
+      const stale = !!countsStale || failing || (ttlMs > 0 && ageMs > 2 * ttlMs);
+      const source = failing ? 'cache' : (d.source || 'cache');
+      const src = source === 'fresh' ? 'built for this request' : 'from the server cache';
+      const failTip = failing ? '. Polling is failing (' + pollError + (pollErrorSinceMs ? ', since ' + agentNowClockTime(pollErrorSinceMs, nowMs) : '') + '): the dashboard keeps showing this payload until the server answers again' : '';
+      const failTag = failing ? ` · <span class="ham-poll-failing">poll failing (${esc(pollError)})</span>` : '';
+      return `<span class="ham-updated${stale ? ' ham-stale' : ''}" title="${esc('Payload built ' + agentNowClockTime(at, nowMs) + ' ' + src + (ttlMs ? '; the server rebuilds it at most every ' + Math.round(ttlMs / 1000) + 's and makes no GitHub call per request' : '') + failTip + (countsStale ? '. ' + countsStale : ''))}">updated ${esc(stageTrackerShortAgo(ageMs) === 'now' ? Math.floor(ageMs / 1000) + 's' : stageTrackerShortAgo(ageMs))} ago · ${countsStale ? 'counts stale' : esc(source)}${failTag}</span>`;
+    }
+    // The ADR-0025 central stage engine's status strip: mode and admission
+    // anomalies (governor.labels.stage.engine.mode). Hover text on the
+    // items only, per the tracker hover rules.
+    function stageTrackerEngineHtml(d) {
+      const e = d && d.engine;
+      if (!e || !e.mode) return '';
+      const anomalies = Number(e.anomalies) || 0;
+      const modeHelp = { shadow: 'shadow: the engine derives and counts but writes nothing (dry run; stage labels are left as found).', enforce: 'enforce: the engine derives and writes; its admission table counts out-of-order transitions.' }[e.mode] || '';
+      return `<span class="ham-engine" data-mode="${esc(e.mode)}">`
+        + `<span class="ham-engine-mode" title="${esc('Central stage engine (ADR-0025). ' + modeHelp + ' ' + (Number(e.derivations) || 0) + ' derivations since start. Settings → Labels → Central stage engine mode.')}">engine ${esc(e.mode)}</span>`
+        + `<span class="ham-engine-anomaly${anomalies ? ' ham-engine-warn' : ''}" title="${esc('Transition anomalies: stage moves the admission table did not expect (stage_transition_anomaly_total).')}">${esc(anomalies)} anomal${anomalies === 1 ? 'y' : 'ies'}</span>`
+        + '</span>';
+    }
+    function stageTrackerTickClock() {
+      const fresh = document.querySelector('#activity-monitor-attn-line .ham-fresh-age');
+      if (fresh && _stageTracker) {
+        const at = Date.parse(_stageTracker.generated_at || '') || 0;
+        if (at) fresh.innerHTML = `<span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, Date.now()))} ago`;
+      }
+      const el = document.querySelector('#activity-monitor-meta .ham-updated');
+      if (!el || !_stageTracker) return;
+      const wrap = document.createElement('span');
+      wrap.innerHTML = stageTrackerUpdatedHtml(_stageTracker, Date.now(), _stageTrackerPollError, _stageTrackerPollErrorSince);
+      if (wrap.firstChild) el.replaceWith(wrap.firstChild);
+    }
+    function stageTrackerPollFailed(reason) {
+      if (!_stageTrackerPollError) _stageTrackerPollErrorSince = Date.now();
+      _stageTrackerPollError = reason;
+      stageTrackerTickClock();
+    }
+    function stageTrackerPollOk() {
+      _stageTrackerPollError = '';
+      _stageTrackerPollErrorSince = 0;
+    }
+
+    function renderStageTracker(data, countRefresh = false) {
+      if (data && typeof data === 'object') { _stageTracker = data; stageTrackerReconcileMerges(data); stageTrackerNoteOpened(data); stageTrackerNoteMoves(data); }
+      if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
+      // Row-action feedback rides the payload: a result toast leaves and a
+      // row stops "acting" once the item it targets reads a new state.
+      if (data && typeof data === 'object' && typeof stageTrackerResultToastsSync === 'function') { stageTrackerNoteEvents(data); stageTrackerResultToastsSync(data); stageTrackerPendingExpire(data); }
+      const el = document.getElementById('activity-monitor-panel');
+      if (!el) return;
+      const nowMs = Date.now();
+      // Rows under a "Merging" hold the payload already dropped ride along (#15245).
+      const held = typeof stageTrackerMergingHoldView === 'function' ? stageTrackerMergingHoldView(_stageTracker, _stageTrackerMergingHold, nowMs) : _stageTracker;
+      const d = typeof stageTrackerTerminalView === 'function' ? stageTrackerTerminalView(held, nowMs) : held;
+      if (!d || d.status === 'initializing' || !Array.isArray(d.items)) {
+        if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(null, [], [], [], nowMs);
+        if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(null, [], nowMs, '');
+        if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(null, nowMs);
+        stageTrackerSidebarCountsUnknown();
+        const waitReason = typeof githubReachabilityWaitReason === 'function' ? githubReachabilityWaitReason() : '';
+        setIfChanged(el, '<div class="ham-empty">' + (waitReason ? escapeHtml(waitReason) : 'Waiting for the first scan…') + '</div>');
+        return;
+      }
+      const f = _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
+      if (typeof stageTrackerTerminalEvents === 'function') stageTrackerTerminalEvents(nowMs);
+      const stages = d.stages || [];
+      const repos = Array.from(new Set(d.items.map(it => it.repo).filter(Boolean))).sort();
+      const sel = document.getElementById('activity-monitor-repo');
+      if (sel) {
+        const want = '<option value="">All repos</option>' + repos.map(r => `<option value="${esc(r)}"${r === f.repo ? ' selected' : ''}>${esc(r)}</option>`).join('');
+        if (sel.innerHTML !== want) sel.innerHTML = want;
+      }
+      const viewerLogin = window._hiveGitHubLogin || '';
+      const filer = document.getElementById('activity-monitor-filed-by');
+      if (filer) {
+        const want = stageTrackerFiledByOptions(d.items, f.filedBy, viewerLogin);
+        if (filer.innerHTML !== want) filer.innerHTML = want;
+        if (f.filedBy === '@me' && !viewerLogin) filer.selectedIndex = -1;
+      }
+      const sortCols = document.getElementById('activity-monitor-sort-columns');
+      if (sortCols && typeof stageTrackerSortColumnOptions === 'function') {
+        const want = stageTrackerSortColumnOptions(stages, d.workflows).map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('');
+        if (sortCols.innerHTML !== want) sortCols.innerHTML = want;
+      }
+      stageTrackerSyncToolbar(f);
+      const ctx = { nowMs, stages, moves: _stageTrackerMoves, viewerLogin };
+      // Workflow-model columns for bound repositories (hivecommons/hive#17620).
+      ctx.workflows = d.workflows || null;
+      ctx.workers = stageTrackerWorkers(window._lastStatus);
+      ctx.events = _stageTrackerEvents;
+      ctx.noteTuck = stageTrackerNoteTuckSetting();
+      ctx.sharedPRs = stageTrackerSharedPRs(d.items);
+      ctx.items = d.items;
+      // Repo chips ride the setting against how many repos the payload spans.
+      if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
+      const visible = stageTrackerVisible(d.items, f, ctx);
+      const sorted = stageTrackerTrainContiguous(stageTrackerSort(visible, stages, f, { phone: stageTrackerPhone(), workflows: ctx.workflows }));
+      const prepared = typeof stageTrackerPreparationOrderRows === 'function' ? stageTrackerPreparationOrderRows(d, sorted, stages) : sorted;
+      // Shared-PR groups last, so a secondary issue always sits right after
+      // its primary whatever the lead sort or train put between them; the
+      // groups a viewer folded leave their secondaries out of the list.
+      // Guarded: test harnesses lift renderStageTracker without tracker-words-core.
+      const sharing = typeof stageTrackerSharedPRContiguous === 'function';
+      ctx.shared = sharing ? Object.assign(stageTrackerSharedPRGroups(prepared, stages), { collapsed: _stageTrackerSharedCollapsed }) : null;
+      const ordered = sharing ? stageTrackerSharedPRContiguous(prepared, stages, _stageTrackerSharedCollapsed) : prepared;
+      const foldedShared = prepared.length - ordered.length;
+      // A TV display (display=1&density=tv) shows the rows that fit the
+      // screen, ungrouped, with "+N more" in place of the pager.
+      const tv = typeof stageTrackerDisplayTv === 'function' && stageTrackerDisplayTv();
+      // Group → Contributor (hivecommons/hive#22383, off by default) pages
+      // like the repo grouping, one header per person.
+      const byPerson = _stageTrackerGroup === 'contributor' && typeof stageTrackerPersonGroups === 'function';
+      const grouping = (_stageTrackerGroup === 'repo' || byPerson) && !tv;
+      const page = tv
+        ? stageTrackerDisplayCapPage(ordered, stageTrackerDisplayTvCap())
+        : grouping
+          ? stageTrackerGroupPage(byPerson ? stageTrackerPersonGroups(ordered, { collapsed: _stageTrackerCollapsed }) : stageTrackerGroups(ordered, { primary: stageTrackerPrimaryRepo(), collapsed: _stageTrackerCollapsed, stages }), f)
+          : stageTrackerPage(ordered, f);
+      if (!tv && page.page !== f.page) f.page = page.page;
+      // Rows bound to a workflow model wear its columns (tracker-workflows.js),
+      // so the header over them must be that model's too (hivecommons/hive#18002:
+      // hive-default names over cncf-techdocs chevrons). Ungrouped, the
+      // page is partitioned by model (stable, first-seen order) with a
+      // header per run; grouped, a group header carries its own columns
+      // when the sticky header is another model's. The sticky header is
+      // the lead row's. A hive with no binding resolves one run, no model.
+      const wfRuns = !grouping && ctx.workflows && typeof stageTrackerWorkflowRuns === 'function' ? stageTrackerWorkflowRuns(page.rows, ctx) : null;
+      if (wfRuns && wfRuns.length > 1) page.rows = wfRuns.reduce((all, run) => all.concat(run.rows), []);
+      const leadRepo = page.rows.length ? (grouping ? (byPerson ? ((page.rows[0].group.rows[0] || {}).repo || '') : page.rows[0].group.repo) : page.rows[0].repo) : '';
+      ctx.leadWorkflow = typeof stageTrackerWorkflowOf === 'function' ? stageTrackerWorkflowOf(ctx, leadRepo) : null;
+      // A folded secondary is not filtered out: it counts toward the total.
+      if (foldedShared > 0) page.total += foldedShared;
+      // The rows this render draws (this page, group headers aside), for
+      // stageTrackerPRListedOwnRow: a covered issue defers to its PR's row
+      // only when that row is actually on screen. Kept beside the payload,
+      // not on it — the payload object stays the server's.
+      _stageTrackerRows = page.rows.map(e => grouping ? e.item : e).filter(Boolean);
+      if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(d, ordered, page.rows, stages, nowMs);
+      if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(d, page.rows, nowMs, f.repo);
+      if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(d, nowMs);
+      // Attention is counted over the filtered set, nested PRs included.
+      const filteredAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerMatches(it, f, ctx));
+      const attention = filteredAll.filter(stageTrackerNeedsAttention).length;
+      // "N filtered out" and the sidebar pill count against the default
+      // view's rows (stageTrackerRowCount), so drawing a PR on its issue's
+      // row is never reported as a filter and the pill holds still while
+      // the kind tabs or chips narrow the list.
+      const allRows = stageTrackerFilterActive(f) ? stageTrackerRowCount(d.items, ctx) : visible.length;
+      // The sidebar pill, the header lead and the "of N" line come out of
+      // one stageTrackerCountsText call per render, so they cannot
+      // disagree: the pill is the default view's row count (owner: rows,
+      // not items — a covering PR shares its issue's row); needs-attention
+      // is the warn-coloured header suffix and the pill's tooltip, counted
+      // over every item regardless of filter. The same count lands on the
+      // monitor header's own pill, the one chrome-less views can see.
+      const attentionAll = d.items.filter(it => !stageTrackerIsStandingMeta(it) && stageTrackerNeedsAttention(it)).length;
+      const counts = stageTrackerCountsText(page, allRows, attention, stageTrackerOpenCounts(d), attentionAll, stageTrackerFoldedCount(d.items, ctx), stageTrackerStandingCount(d.items));
+      const countsStale = d.open_counts_stale_reason;
+      setSectionSummary('activity-monitor-section', (countsStale ? '<span class="text-warn">Counts stale</span> · ' : '') + counts.header.replace(/(\d+) needs? attention/, m => `<span class="text-warn">${m}</span>`));
+      navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, countsStale ? `Counts stale: ${countsStale} ${counts.badgeTitle}` : counts.badgeTitle, !countsStale && (!!data || countRefresh));
+      stageTrackerRenderWaiting(d, nowMs, !!data || countRefresh);
+      const attnLine = document.getElementById('activity-monitor-attn-line');
+      if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerYourTurn(d).count || 0, attentionAll, f.waitingOnYou, stageTrackerFreshHtml(d, nowMs)));
+      if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
+      if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
+      const labelsEl = document.getElementById('activity-monitor-labels');
+      if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f, stageTrackerYourTurn(d).count)));
+      stageTrackerRenderLabelDialog();
+      const meta = document.getElementById('activity-monitor-meta');
+      if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}`);
+      const foot = document.getElementById('activity-monitor-meta-foot');
+      if (foot) setIfChanged(foot, tv ? stageTrackerDisplayMoreHtml(page.more) : page.pages > 1 ? `<span class="ham-count">${esc(counts.showing)}</span>${stageTrackerPagerHtml(page)}` : '');
+      let effect = stageTrackerMotionEffect(stageTrackerMotionSetting(), stageTrackerReducedMotion());
+      if (typeof stageTrackerDisplayEffect === 'function') effect = stageTrackerDisplayEffect(effect);
+      if (!visible.length && !Object.keys(_stageTrackerCelebrating).length) {
+        _stageTrackerMoves = {};
+        stageTrackerSelectionSync(el, []);
+        const emptyHtml = (typeof stageTrackerPreparationMissingRows === 'function' ? stageTrackerPreparationMissingRows().map(row => row.html).join('') : '') + `<div class="ham-empty">${d.items.length ? 'Nothing matches the current filters.' : esc(countsStale || 'Nothing open is being tracked right now.')}</div>`;
+        // The counter goes back to its toolbar home before the header
+        // (and its slot) leaves with the rows.
+        if (el.querySelector('[data-ham-key]')) {
+          stageTrackerReconcile(el, [], { effect, hidden: document.hidden });
+          // Departing rows collapse first; the empty line follows them out.
+          if (el.querySelector('.ham-leaving')) { setTimeout(() => { if (!el.querySelector('[data-ham-key]')) setIfChanged(el, emptyHtml); }, STAGE_TRACKER_EXIT_MS * 1.5); return; }
+        }
+        setIfChanged(el, emptyHtml);
+        return;
+      }
+      // Grouped: header rows keyed group:owner/repo sit between the item
+      // rows; the reconcile treats them like any keyed row (kept while
+      // unchanged, collapsed out with their last row).
+      // A row celebrating its merge is pinned past the payload that
+      // dropped it (stageTrackerPinnedRows) until its moment is over.
+      // A merge train's rows carry a header line and a rail (#15117); the
+      // row renderer sees its neighbours to close the rail on the last one.
+      const pageItems = stageTrackerAdoptOrphanPRs(page.rows.map(e => grouping ? e.item : e));
+      // Every train on the page, so a queue word can name its train when
+      // there is more than one and each train's rows share a rail accent.
+      const trains = typeof stageTrackerTrainIndex === 'function' ? stageTrackerTrainIndex(pageItems) : { count: 0, index: {} };
+      const itemRow = (it, i) => {
+        const near = Object.assign({}, ctx, { prevRow: i > 0 && pageItems[i - 1] ? pageItems[i - 1] : null, nextRow: pageItems[i + 1] ? pageItems[i + 1] : null, trains: trains.count, trainIndex: trains.index });
+        return { key: stageTrackerItemKey(it), html: stageTrackerRowHtml(it, stages, near) };
+      };
+      const rowOf = (e, i) => grouping && !e.item
+        ? { key: e.group.key, html: byPerson ? stageTrackerPersonGroupHeaderHtml(e.group, d) : stageTrackerGroupHeaderHtml(e.group, stages, ctx) }
+        : itemRow(pageItems[i], i);
+      const trainRows = stageTrackerTrainRows(page.rows, rowOf, typeof stageTrackerTrainWhere === 'function' ? stageTrackerTrainWhere(ordered, d.items) : null);
+      const inlineRows = typeof stageTrackerPreparationInlineRows === 'function' ? stageTrackerPreparationInlineRows(trainRows, pageItems, stages) : trainRows;
+      const runRows = wfRuns && wfRuns.length > 1 ? stageTrackerWorkflowRunHeaderRows(inlineRows, wfRuns, stages) : inlineRows;
+      const headHtml = typeof stageTrackerColumnsHeaderHtml === 'function' ? stageTrackerColumnsHeaderHtml(ctx.leadWorkflow, stages) : stageTrackerHeaderHtml(stages);
+      const rows = stageTrackerPinnedRows(el, [{ key: STAGE_TRACKER_HEADER_KEY, html: headHtml }].concat(runRows), nowMs, it => stageTrackerRowHtml(it, stages, ctx));
+      const rec = stageTrackerReconcile(el, rows, { effect, hidden: document.hidden });
+      if (rec.deferred) stageTrackerScheduleSettle();
+      // Selection is keyed on the row, never baked into its HTML, so a kept
+      // node stays selected across the refresh and a departed row leaves it.
+      stageTrackerSelectionSync(el, rows.map(r => r.key));
+      if (typeof stageTrackerHeaderSortSync === 'function') stageTrackerHeaderSortSync(el, f);
+      if (typeof stageTrackerPendingSync === 'function') stageTrackerPendingSync(el);
+      stageTrackerCueAgeSync(el, nowMs);
+      stageTrackerCueTick();
+      if (tv) stageTrackerDisplayMeasureRows(el);
+      // Moves play once, on the render that follows the payload; a filter
+      // or paging re-render of the same payload does not replay them.
+      if (Object.keys(_stageTrackerMoves).length) { stageTrackerAnimateMoves(el); _stageTrackerMoves = {}; }
+    }
+
+    // Stateful: reduce the payload to columns, diff against the previous
+    // one, and keep the moves for the render that follows.
+    function stageTrackerNoteMoves(d) {
+      const next = stageTrackerColMap(d && d.items, d && d.stages);
+      _stageTrackerMoves = stageTrackerColMoves(_stageTrackerCols, next);
+      _stageTrackerCols = next;
+    }
+
+    // The endpoint is served from a server-side cache with an ETag; a poll
+    // that matches it costs one 304 and no re-render. The filter/sort state
+    // is restored from storage on the first fetch.
+    // SSE nudges arrive once per status publish and once per webhook
+    // delivery, uncoalesced: a busy hive sent ~36 a minute, each a refetch
+    // and a reconcile of the list. The first nudge in a window fetches at
+    // once; the rest collapse into one trailing fetch when the window ends.
+    // A nudge that lands while the tab is hidden is remembered and served
+    // on the next visibilitychange instead.
+    const STAGE_TRACKER_NUDGE_COALESCE_MS = 2000;
+    let _stageTrackerNudgeTimer = null;
+    let _stageTrackerNudgeAt = 0;
+    let _stageTrackerNudgeSkipped = false;
+    function stageTrackerNudge(now) {
+      now = typeof now === 'number' ? now : Date.now();
+      if (document.hidden) { _stageTrackerNudgeSkipped = true; return false; }
+      const wait = _stageTrackerNudgeAt + STAGE_TRACKER_NUDGE_COALESCE_MS - now;
+      if (wait <= 0) { _stageTrackerNudgeAt = now; fetchStageTracker(); return true; }
+      if (!_stageTrackerNudgeTimer) {
+        _stageTrackerNudgeTimer = setTimeout(() => {
+          _stageTrackerNudgeTimer = null;
+          _stageTrackerNudgeAt = Date.now();
+          if (document.hidden) { _stageTrackerNudgeSkipped = true; return; }
+          fetchStageTracker();
+        }, wait);
+      }
+      return false;
+    }
+    function stageTrackerResumeIfSkipped() {
+      if (!_stageTrackerNudgeSkipped) return;
+      _stageTrackerNudgeSkipped = false;
+      _stageTrackerNudgeAt = Date.now();
+      fetchStageTracker();
+    }

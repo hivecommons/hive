@@ -1,0 +1,15 @@
+{
+  "changes": [
+    {
+      "name": "add-dark-mode",
+      "completedTasks": 1,
+      "totalTasks": 3,
+      "lastModified": "2026-12-09T20:45:30.459Z",
+      "status": "in-progress"
+    }
+  ],
+  "root": {
+    "path": "/private/tmp/openspec-test/demo",
+    "source": "nearest"
+  }
+}

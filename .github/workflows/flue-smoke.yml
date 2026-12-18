@@ -1,0 +1,113 @@
+name: Flue smoke
+
+on:
+  schedule:
+    - cron: '17 3,15 * * *'
+  workflow_dispatch:
+    inputs:
+      lane:
+        description: 'Which lane(s) to run'
+        type: choice
+        options: [both, latest, pinned]
+        default: both
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flue-smoke
+  cancel-in-progress: false
+
+# Build-cache isolation for the self-hosted pool (see
+# .github/scripts/go-cache-guard.sh). `job` gives each job its own GOCACHE
+# under RUNNER_TEMP instead of the cephfs volume every runner pod shares;
+# GOMODCACHE stays shared. Set the repo variable HIVE_GO_BUILD_CACHE=shared
+# to go back to the shared build cache without a code change.
+env:
+  GO_CACHE_GUARD_BUILD_CACHE: ${{ vars.HIVE_GO_BUILD_CACHE || 'job' }}
+
+jobs:
+  smoke:
+    if: github.repository == 'hivecommons/hive'
+    runs-on: ${{ matrix.lane == 'pinned' && 'ubuntu-latest' || fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: >-
+          ${{ (github.event_name == 'workflow_dispatch' && inputs.lane != 'both')
+              && fromJSON(format('["{0}"]', inputs.lane))
+              || fromJSON('["latest","pinned"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Populate the shared node-local Go tool cache under the runner pods'
+      # node-wide lock before setup-go, so parallel jobs on a cold cache (a
+      # src/go.mod bump) stop clobbering each other's rm -rf + copy (#11175,
+      # #10234). Never fails the job.
+      - name: Warm shared Go tool cache (serialize the cold-cache population)
+        if: matrix.lane == 'latest'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.lane == 'latest'
+        with:
+          cache: false
+          go-version-file: src/go.mod
+      - name: Guard shared Go cache (fall back when the runner volume is full)
+        if: matrix.lane == 'latest'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+      - name: Flue smoke (latest)
+        if: matrix.lane == 'latest'
+        working-directory: src
+        run: |
+          mkdir -p ../.hive-smoke-bin
+          go build -tags extwork_flue -o ../.hive-smoke-bin/hive-flue ./cmd/hive
+          go test -tags 'integration extwork_flue' ./test/extwork -run TestFlueSmoke -count=1 \
+            -coverpkg=./pkg/extwork/... -coverprofile=extwork-flue-coverage.out
+      - name: Upload Flue smoke coverprofile
+        if: matrix.lane == 'latest' && always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extwork-flue-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: src/extwork-flue-coverage.out
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Require container engine
+        if: matrix.lane == 'pinned'
+        run: |
+          if command -v podman >/dev/null 2>&1; then podman --version; exit 0; fi
+          echo '::error::pinned flue-smoke needs podman to run inside ghcr.io/hivecommons/hive-contributor:latest'
+          exit 1
+      - name: Flue smoke (pinned image)
+        if: matrix.lane == 'pinned'
+        run: |
+          podman pull ghcr.io/hivecommons/hive-contributor:latest
+          podman run --rm --entrypoint /bin/bash \
+            -v "$GITHUB_WORKSPACE:/opt/hive-src:ro,Z" \
+            ghcr.io/hivecommons/hive-contributor:latest \
+            -lc 'git config --global --add safe.directory /opt/hive-src && cd /opt/hive-src/src && go build -tags extwork_flue -o /dev/null ./cmd/hive && go test -tags "integration extwork_flue" ./test/extwork -run TestFlueSmoke -count=1'
+
+  create-issue-on-failure:
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 10
+    needs: [smoke]
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {owner: context.repo.owner, repo: context.repo.repo, run_id: context.runId, per_page: 100});
+            const failed = jobs.filter(j => j.name.startsWith('smoke (') && j.conclusion === 'failure').map(j => (j.name.match(/\(([^)]+)\)/) || [,'unknown'])[1]);
+            if (failed.length === 0) return;
+            const existing = await github.rest.issues.listForRepo({owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: 'flue-smoke', per_page: 20});
+            for (const lane of [...new Set(failed)]) {
+              const prefix = `[Flue smoke: ${lane}]`;
+              const dup = existing.data.find(i => i.title.startsWith(prefix));
+              const body = `Scheduled Flue smoke failed on ${context.sha}.\n\nRun: ${runUrl}\n\nLane: ${lane}\n\nPart of #8466 / #8290.`;
+              if (dup) await github.rest.issues.createComment({owner: context.repo.owner, repo: context.repo.repo, issue_number: dup.number, body});
+              else await github.rest.issues.create({owner: context.repo.owner, repo: context.repo.repo, title: `${prefix} failure on ${context.sha.substring(0, 7)}`, body, labels: ['flue-smoke','ci-failure','kind/bug']});
+            }

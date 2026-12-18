@@ -1,0 +1,620 @@
+name: Post-merge DCO trailer check
+
+on:
+  push:
+    branches:
+      - v5
+      - v6
+      - v7
+  # The checker itself is in scope, not just the history it checks. Until this
+  # filter was added, src/scripts/test-check-dco-trailers.sh existed but no
+  # workflow ever ran it — a change to the checker (or to the waiver logic that
+  # decides which protected-branch history is accepted) shipped with nothing
+  # exercising it. Same reasoning as the Dashboard Lint workflow's #5388 note.
+  pull_request:
+    paths:
+      - 'src/scripts/check-dco-trailers.sh'
+      - 'src/scripts/lib-dco-identity.sh'
+      - 'src/scripts/test-check-dco-trailers.sh'
+      - '.github/scripts/test-dco-waiver-integrity.py'
+      - '.github/workflows/dco-post-merge.yml'
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      commit_limit:
+        description: Number of recent commits to inspect on each branch
+        required: false
+        default: '50'
+
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Nothing at the workflow level; each job asks for exactly what it uses.
+permissions: {}
+
+env:
+  DCO_COMMIT_LIMIT: ${{ inputs.commit_limit || '50' }}
+  # Empty by default on purpose: the normal rule is that Signed-off-by must use
+  # the commit author's email. Add maintainer override emails here only when the
+  # project has explicitly accepted that identity as a post-merge DCO exception.
+  #
+  # raul.mturrubiates@gmail.com: @mendezr signs off with this address while
+  # GitHub records the author as mendezr@users.noreply.github.com (privacy
+  # email). Same person; accepted by maintainer disposition in #6554.
+  #
+  # shelkeonka@gmail.com: @onkar717 signs off with this address while GitHub
+  # records the author as 144542684+onkar717@users.noreply.github.com
+  # (privacy email). Same person, mismatched identities — the checker cannot
+  # map a personal sign-off address to a GitHub login. Reported by the
+  # monitor for the squash of #9168 (commit 8ea18ef) and again for the
+  # squash of #9176 (commit bdf1088) in #9250; two occurrences from the same
+  # contributor make this a standing identity rather than a one-off, so it is
+  # accepted here (same class as raul.mturrubiates in #6554) rather than
+  # waived per-commit.
+  #
+  # berths-purger-0g@icloud.com: @Danathar signs off every branch commit with
+  # this address, but GitHub attributed the squash of #17464 (commit 76b20ebe)
+  # to the account's primary email, doug.baggett@gmail.com. Same person,
+  # alternate address; accepted by maintainer disposition in #17501 as a
+  # standing identity (same class as raul.mturrubiates in #6554) so future
+  # commits from it do not page again.
+  DCO_ALLOWLIST_EMAILS: 'raul.mturrubiates@gmail.com shelkeonka@gmail.com berths-purger-0g@icloud.com'
+  # Per-commit maintainer DCO dispositions, by FULL SHA. This is the record
+  # src/docs/v5-sync-policy.md asks for — "listing every affected SHA and the
+  # reason the override is acceptable" — and the only instrument that can clear
+  # a commit with NO trailer at all, which no email allowlist can reach.
+  #
+  # A waived commit is still printed on every run (WAIVED, not hidden), and a
+  # waiver whose commit starts passing is reported as STALE-WAIVER so it gets
+  # removed. Unlike DCO_ALLOWLIST_EMAILS, a SHA cannot widen: it names history
+  # that already exists, so it can never pre-approve a future commit.
+  #
+  # b798382a4d98ada28b0cb813644a595db0c58b08 — "fix: update
+  # src/pkg/terminalassert/terminal_key_fallback_test.go for issue #6552",
+  # authored by Aditya Waghamare, landed on v4 with no Signed-off-by trailer
+  # at all. No email rule can reach it. It cannot be repaired: rewriting a
+  # contributor's commit or adding a sign-off on their behalf is forbidden by
+  # #6329 and v5-sync-policy.md, and the branch is protected. Accepted by
+  # maintainer disposition in #6576.
+  #
+  # 7e01fee4a2c1a37f4a4072bf2d17e76e27113d01 — "📖 Revise security
+  # self-assessment after CNCF TAG-Security review" (#6692). Same person,
+  # two addresses: authored as andy@clubanderson.com, signed off as
+  # clubanderson@gmail.com (both the maintainer's own). Unlike the noreply
+  # cases below, a plain gmail address carries no structural proof that it
+  # belongs to the authoring account, so the checker cannot and should not
+  # infer the link — this one stays a maintainer disposition. The branch is
+  # protected, so the trailer cannot be repaired in place. Accepted in #6703.
+  #
+  # WHAT WAS REMOVED HERE, AND WHY IT WILL NOT COME BACK (#6770)
+  #
+  # This list previously carried five more SHAs — 8fe6bb34, 5cd49b22,
+  # 65b9c673, cfaf4988 and 4601f926. None of them was ever actually wrong:
+  #
+  #   • 8fe6bb34 had a correct Signed-off-by that `git interpret-trailers
+  #     --parse` could not see, because a blank line separated it from a
+  #     trailing Co-authored-by and that helper reads only the last paragraph.
+  #     check-dco-trailers.sh now scans every line of the body (#6606), which
+  #     is also the rule the pre-merge DCO app applies.
+  #   • 5cd49b22, 65b9c673, cfaf4988 and 4601f926 were each signed off from
+  #     the GitHub noreply address of the very account that authored them.
+  #     #6721/#6735 taught the checker that a <login>@users.noreply.github.com
+  #     sign-off matches that login, so all four now pass on their own merits.
+  #
+  # The monitor reported the last three as STALE-WAIVER in #6770. The other
+  # two had already aged past the DCO_COMMIT_LIMIT window, so the monitor
+  # could not flag them and they would have sat here forever — which is why
+  # this cleanup was done by re-running the checker over deep history with an
+  # empty waiver list rather than by transcribing the STALE-WAIVER lines.
+  #
+  # That is the convergence #6721 promised: the list is a record of history
+  # that genuinely cannot be repaired, not a running tally of checker bugs.
+  # Before adding an entry, confirm the commit is wrong rather than the
+  # checker being stricter than the pre-merge DCO app — six of the eight
+  # entries this list ever held turned out to be the latter.
+  #
+  # d8f376e8e95f7b0c7d48d2b05b3a2a07ac9ee69b — the squash of #6796, reported
+  # by the monitor in #6798. A NEW class, not another noreply mismatch: branch
+  # commit f222e73e was authored AND signed off by Copilot, which is internally
+  # consistent and which DCO_SKIP_BOT_AUTHORS skips. GitHub's squash merge then
+  # wrote the landing commit with the pull request's author — a human — while
+  # keeping the bot's Signed-off-by, producing author=Andy Anderson
+  # <andy@clubanderson.com> signed-off-by=223556219+copilot@users.noreply.
+  # github.com. The mismatch was created BY the merge, so it could not have been
+  # caught on the branch by any check we had, and v4 is protected so it cannot
+  # be repaired now.
+  #
+  # Unlike the noreply entries removed above, this one is a real mismatch and a
+  # waiver is the correct instrument. It should also be the LAST of its kind:
+  # dco-squash-attribution.yml now fails a human-authored pull request whose
+  # commits sign off as a bot, at PR time, while the branch is still writable.
+  # If this list ever gains a second d8f376e8-shaped entry, that gate regressed.
+  #
+  # 4b9261183378a1a02a921cd0cc9df31e6f37993b — the squash of #7069, reported by
+  # the monitor in #7070. Structurally the same failure as d8f376e8 but a new
+  # SUB-CLASS, and not a regression of the gate above. Branch commit 9dcaa17a
+  # was authored as clubanderson@gmail.com and was internally consistent; the
+  # squash then wrote the landing commit with the pull request author's
+  # profile-primary identity, Andy Anderson <andy@clubanderson.com>, while
+  # keeping the branch's Signed-off-by: clubanderson <clubanderson@gmail.com>.
+  # Both identities belong to the same maintainer, so nothing about the
+  # certification is in doubt — only the two addresses differ.
+  #
+  # The d8f376e8 note says that entry should be the last of its kind because
+  # dco-squash-attribution.yml fails a human-authored PR signing off as a BOT.
+  # That gate did not regress: this sign-off is not a bot, it is the same
+  # human's second address, which the gate never claimed to cover. Like
+  # d8f376e8 the mismatch was created BY the merge, so no branch-time check
+  # could have caught it, and v4 is protected so it cannot be repaired.
+
+  # 01bd2469e7a4022fff3fc04c42226c4d90c2f410 — the squash of #6970, on v5 only,
+  # reported by the monitor in #7089, and previously in #6971. A DIFFERENT CLASS from the three above and
+  # it should be read as such: this is not one person's two addresses and not a
+  # bot, it is TWO PEOPLE. The landing commit is authored Andy Anderson
+  # <andy@clubanderson.com> while the trailer carried through from the branch is
+  # Danathar <Danathar@users.noreply.github.com>. GitHub's squash wrote the
+  # pull request author's identity over a branch signed off by its committer.
+  #
+  # What is not in doubt: both are hive maintainers and the change went through
+  # the normal review and merge gate. What IS strictly true is that the author
+  # of record did not themselves sign off, which is the condition the checker
+  # exists to surface, so it is reported here rather than quietly normalised.
+  # The commit sits on protected v5 and cannot be repaired in place.
+  #
+  # Like d8f376e8, this should be the LAST of ITS kind: check-squash-signoff-
+  # attribution.sh now fails ANY sign-off that does not name the PR author,
+  # human or bot — that generalisation is what #6971 fixed, and it closes the
+  # gap this commit fell through (the old rule was bot-only, and Danathar's
+  # noreply address is not a bot, so there was nothing for it to catch). A
+  # SECOND different-human entry below would therefore mean that generalised
+  # pre-merge gate regressed, exactly as a second bot-signoff entry would mean
+  # the original one did.
+  #
+  # Maintainers: if you would rather this be re-signed or handled some other
+  # way than a waiver, remove this entry — it is a disposition, not a
+  # precedent, and it deliberately does not widen to "any two maintainers".
+
+  # e29343efbb6e0721ca665ed8bd587d08997325e2 — the squash of #8769, on v5,
+  # reported by the monitor in #8776. A FOURTH class: missing-signoff, not a
+  # mismatch. #8769 and #8770 were duplicate knowledge-coverage PRs opened by
+  # two automation sessions acting for the maintainer; #8769's branch commit
+  # was written without -s and the PR was admin-merged while the duplicate was
+  # being reconciled, so the PR-time DCO gate was bypassed rather than
+  # regressed. The change is test-only, authored by the maintainer's own
+  # identity (Andy Anderson <andy@clubanderson.com>), and sits on protected v5,
+  # so it cannot be re-signed in place. The maintainer certifies it here.
+  # Admin merges must still land only DCO-signed commits; this is a
+  # disposition, not a precedent.
+
+  # a8104b0cbeee1c4ac41034ac3f9951e6b5ac1200 — the squash of #10744, on v5,
+  # reported by the monitor in #10746. This is a missing-signoff caused by the
+  # admin squash template dropping the trailer: PR #10744's branch commit was
+  # DCO-signed, and the PR author, squash merger, and landing author are the
+  # same maintainer identity, clubanderson (Andy Anderson
+  # <andy@clubanderson.com>). Protected v5 history cannot be rewritten to add
+  # the lost trailer, so the correct instrument is this per-commit waiver.
+  # Accepted by maintainer disposition from clubanderson in #10746.
+
+  # 692d068ffa198895ab91bd7ad663971f2b8ad358 — the squash of #10745, on v5,
+  # reported by the monitor in #10767. This is a missing-signoff caused by the
+  # admin squash template dropping the trailer: PR #10745's branch commit was
+  # DCO-signed, and the PR author, squash merger, and landing author are the
+  # same maintainer identity, clubanderson (Andy Anderson
+  # <andy@clubanderson.com>). Protected v5 history cannot be rewritten to add
+  # the lost trailer, so the correct instrument is this per-commit waiver.
+  # This is the third such admin-squash trailer drop in one evening (#10744,
+  # #10745, #10749); admin merges must still land only DCO-signed commits —
+  # a disposition, not a precedent. Accepted by maintainer disposition from
+  # clubanderson in #10767.
+
+  # b893b01c90e6ffff951523d20b19e9dfbfa80184 — the squash of #10749, on v5,
+  # reported by the monitor in #10767. This is a missing-signoff caused by the
+  # admin squash template dropping the trailer: PR #10749's branch commit was
+  # DCO-signed, and the PR author, squash merger, and landing author are the
+  # same maintainer identity, clubanderson (Andy Anderson
+  # <andy@clubanderson.com>). Protected v5 history cannot be rewritten to add
+  # the lost trailer, so the correct instrument is this per-commit waiver.
+  # Accepted by maintainer disposition from clubanderson in #10767.
+
+  # a0de3f920ded7e0cfc287bb5009d542e5a14f014 — the squash of #11407 (goose
+  # pin bump), on v5, reported by the monitor in #11412. The d8f376e8 CLASS: a
+  # bot sign-off created BY the squash. cli-pin-bump.yml committed as
+  # hive-release[bot] <hive-release@hive.kubestellar.io> with `git commit -s` —
+  # internally consistent — but opened the PR with TOPUP_PUSH_TOKEN, a human
+  # maintainer's PAT, so the PR author was clubanderson. The squash wrote
+  # author=Andy Anderson <andy@clubanderson.com> over the bot's lone
+  # Signed-off-by. Earlier bumps opened with github.token squashed to
+  # github-actions[bot] and were skipped as bot-authored; the PAT changed that.
+  #
+  # The d8f376e8 note says a second entry of its shape means
+  # dco-squash-attribution.yml regressed. It did not: it is a COVERAGE GAP for
+  # this one address. hive-release@hive.kubestellar.io is not a GitHub account,
+  # so the commits API returns no author login, the gate takes its degraded
+  # path (fail only an unambiguous bot sign-off), and is_bot_identity did not
+  # recognise the address — run 38047850766 on #11407 passed. #11412 closes the
+  # gap (the address and any `[bot]`-named self-signer are now bot identities)
+  # and fixes the cause: cli-pin-bump.yml adds a second Signed-off-by naming
+  # the PAT owner whenever that PAT opens the PR, the shape hand-applied to
+  # #11409 (d00254b, which passes). This should therefore be the last of its
+  # kind. Protected v5 history cannot be re-signed in place. Accepted by
+  # maintainer disposition in #11412: the maintainer merging the PR that adds
+  # this entry IS that disposition.
+  #
+  # c6c78c3a26c33c6d1530996df20ead0a6b699dda — the squash of #11408 (claude
+  # pin bump), on v5. The IDENTICAL defect to a0de3f92 above, from the same
+  # workflow run shape: author=Andy Anderson <andy@clubanderson.com>, only
+  # sign-off hive-release@hive.kubestellar.io. Waived pre-emptively in the same
+  # change because the monitor's next run would report it, and the cause, the
+  # gate's blind spot and the fix are exactly those described for a0de3f92.
+  # Accepted by maintainer disposition in #11412: the maintainer merging the PR
+  # that adds this entry IS that disposition.
+
+  # a9200f3d278fcdbf6291f37f921845113814686e — the squash of #12707 (closes
+  # #12690), on v5. author=James Reilly <jreilly1821@gmail.com>, but the squash
+  # retained only the scanner <scanner@hive.kubestellar.io> Signed-off-by
+  # instead of the author's. #12707 was maintainer-reviewed and merged. v5
+  # history is protected and is not rewritten. Accepted by maintainer
+  # disposition in #12727 (@clubanderson): per-commit waiver for this exact SHA.
+
+  # fb153585e6dab7b6f6808cb328e706d691f9be79 — the squash of #13548 (review:
+  # decision agent reconciles review heads, part 2; Refs #13542), on v5,
+  # reported by the monitor in #13607. Missing-signoff caused by the squash
+  # template dropping the trailer: both branch commits (70ebdae5, 3a109af4)
+  # carried `Signed-off-by: Gregory Hunt <greg@on-board.ai>` matching the
+  # author, and the PR was reviewed and squash-merged by maintainer
+  # clubanderson. Protected v5 history cannot be rewritten to restore the
+  # trailer, so the correct instrument is this per-commit waiver. Accepted by
+  # maintainer disposition from clubanderson in #13607: the maintainer merging
+  # the PR that adds this entry IS that disposition.
+
+  # 00070300002c88fda6850278edaea2498e8ca941 — the squash of #13794 (review:
+  # one review kick in flight per agent; count load in kicks), on v5, reported
+  # by the monitor in #13903. Missing-signoff caused by the trailer being
+  # dropped when the squash message was edited: both branch commits
+  # (a99e07712, 8ff464a98) carried `Signed-off-by: Gregory Hunt
+  # <greg@on-board.ai>` matching the author, and the PR was reviewed and
+  # squash-merged by maintainer clubanderson. Protected v5 history cannot be
+  # rewritten to restore the trailer, so the correct instrument is this
+  # per-commit waiver. Accepted by maintainer disposition from clubanderson in
+  # #13904, which added the SHA to DCO_WAIVED_COMMITS; this entry completes the
+  # rationale block the waiver integrity self-test requires.
+
+  # 511027d8174be02b1dd77c25e9f8d5265f7fb7d4 — the squash of #13997 (fix:
+  # preserve diagnostic and CI fields in process snapshots), on v5, reported
+  # by the monitor in #14064. Missing-signoff caused by the squash body being
+  # dropped at merge time: the single branch commit (b101cd0e) carried
+  # `Signed-off-by: thatguywob <thatguywob@users.noreply.github.com>`
+  # matching its author, the PR was reviewed (51/51 checks, DCO yes) and
+  # squash-merged by maintainer clubanderson with a subject-only message.
+  # Every App-merged PR in the same window kept its trailer, so this is a
+  # one-off from the human merge path, not a hive defect. Protected v5
+  # history cannot be rewritten to restore the trailer, so the correct
+  # instrument is this per-commit waiver. Accepted by maintainer disposition
+  # from clubanderson in #14064: the maintainer merging the PR that adds
+  # this entry IS that disposition.
+
+  # 687c3cb006d7559135f5f2fb0db13476d1af2a43 — the squash of #15315 (fix: stop
+  # filing the pre-restart kick-undeliverable warning as a fleet issue), on
+  # v5, reported by the monitor in #15401. mismatched-signoff of a NEW shape:
+  # same person: author uses GitHub noreply (id 91499691, @odttlnt), sign-off
+  # uses verified work email; pre-merge DCO passed (#15315). GitHub's squash
+  # wrote the PR author's private-email identity, Sachin Naik
+  # <91499691+odttlnt@users.noreply.github.com>, over a branch commit
+  # (97a705ca) authored AND signed off as SACHIN NAIK <sachin.naik@ibm.com>;
+  # probot DCO and the squash-attribution gate both accepted it because the
+  # commits API resolves that address to @odttlnt. The checker now accepts
+  # this shape on its own (same-person-noreply, #15401) when v5 history
+  # carries local evidence of the link; for this first commit from the
+  # contributor there is none on v5 yet (the only prior commit under the work
+  # address is the PR branch commit itself), so it is waived. Protected v5
+  # history cannot be re-signed in place. Accepted by maintainer disposition
+  # in #15401: the maintainer merging the PR that adds this entry IS that
+  # disposition. Expect STALE-WAIVER once the contributor's next commit lands
+  # under the work address; remove the entry then.
+
+  # 003144299b952e53290088e7637ac12f6d5d20e9 — v5 squash with the same
+  # mismatched-signoff shape and the same person as 687c3cb0 above: author
+  # Sachin Naik <91499691+odttlnt@users.noreply.github.com>, sign-off
+  # sachin.naik@ibm.com. Reported by the monitor in #15542. Protected v5
+  # history cannot be re-signed in place and no sign-off is added on the
+  # contributor's behalf, so it is waived per commit. Accepted by maintainer
+  # disposition in #15542: the maintainer merging the PR that adds this entry
+  # IS that disposition. Reversible: remove the entry.
+
+  # 8eb7267d3302bb3f68e718f4caf57826efb88ae3 — same shape, person and
+  # disposition as 003144299b above (#15542). Reversible: remove the entry.
+
+  # 3fedd0f3cbf5703a306157411a7136ecff738f5c — same shape, person and
+  # disposition as 003144299b above (#15542). Reversible: remove the entry.
+
+  # 76b20ebe56639360ff27e15ed3751afc96c04785 — the squash of #17464, on v6,
+  # with the mismatched-signoff shape created by the squash: the branch
+  # commits were authored AND signed off as Danathar
+  # <berths-purger-0g@icloud.com>, an Apple iCloud "Hide My Email" relay
+  # address, so the PR was internally consistent; GitHub's squash then wrote
+  # the PR author's profile-primary identity, Danathar
+  # <doug.baggett@gmail.com>, over it while keeping that sign-off. Same class
+  # as 7e01fee4a2c1a37f4a4072bf2d17e76e27113d01 and
+  # 4b9261183378a1a02a921cd0cc9df31e6f37993b: one maintainer, two addresses,
+  # nothing about the certification in doubt. The checker should not infer the
+  # link: a gmail or relay address carries no structural proof that it belongs
+  # to the authoring account (same reasoning as 7e01fee), so this is a
+  # per-commit waiver and not a DCO_ALLOWLIST_EMAILS entry. Protected v6
+  # history cannot be re-signed in place and no sign-off is rewritten on
+  # another person's behalf. Reported by the monitor in #17558. Accepted by
+  # maintainer disposition in #17558: the maintainer merging the PR that adds
+  # this entry IS that disposition. Reversible: remove the entry. To stop the
+  # squash producing this shape, the contributor can set the relay address as
+  # their GitHub profile-primary email, or sign off with the primary address.
+
+  # 64f4815a9220ce8d7278db256b4b6fd7428cd01c — the squash of #19386 (fix:
+  # make TestListenBackoffStopsOnContext deterministic), on v6, reported by
+  # the monitor in #19477. The 687c3cb0 shape: the single branch commit
+  # (3c7de542) was authored AND signed off as RiccardoBifulco
+  # <riccardoxxbif@gmail.com>, so the PR was internally consistent and passed
+  # the pre-merge DCO checks; GitHub's squash then wrote the PR author's
+  # private-email identity, Riccardo Bifulco
+  # <154237075+RiccardoBifulco@users.noreply.github.com>, over it while
+  # keeping that sign-off. Same person, two addresses. v6 history carries no
+  # same-person-noreply evidence for the link (no commit under the gmail
+  # address, and the branch name "RiccardoBifulco" differs from the landing
+  # name), so the checker cannot accept it on its own. Protected v6 history
+  # cannot be re-signed in place and no sign-off is added on the
+  # contributor's behalf, so it is waived per commit. Accepted by maintainer
+  # disposition in #19477: the maintainer merging the PR that adds this entry
+  # IS that disposition. Reversible: remove the entry. To stop the squash
+  # producing this shape, the contributor can sign off with their noreply
+  # address, which the checker matches to the authoring login.
+
+  # a2bbc805a2369b50778f632be0dc6f00d1ee1785 — the squash of #19387 (fix:
+  # reset stageBaseRedMemory at start of TestStageBaseRedRemembered), on v6,
+  # reported by the monitor in #19477. Same shape, person and disposition as
+  # 64f4815a above (branch commit 93724f91). Reversible: remove the entry.
+
+  # ddc543d7de9045a491cb4952b8e1630607450419 — the squash of #19389 (test:
+  # drop stale release-line-lag provider in collectors boot helper), on v6,
+  # reported by the monitor in #19483. Same shape, person and disposition as
+  # 64f4815a above (branch commit fb78af2f). It merged after #19478 waived
+  # the first two, so it was not in that PR's window. Accepted by maintainer
+  # disposition in #19483: the maintainer merging the PR that adds this entry
+  # IS that disposition. Reversible: remove the entry.
+
+  # 50df3121a1b6beade562a23af4bbabaa9e248c51 — the squash of #19637
+  # (dashboard: honor startup options when creating agents), on v5, reported
+  # by the monitor in #19646. The 687c3cb0 / 64f4815a shape: the single
+  # branch commit (9ce6d34d) was authored AND signed off as Fayez Bast
+  # <fayezbast15@gmail.com>, so the PR was internally consistent and passed
+  # the pre-merge DCO checks; GitHub's squash then wrote the PR author's
+  # private-email identity, Fayez Bast
+  # <96446332+FayezBast@users.noreply.github.com>, over it while keeping that
+  # sign-off. Same person, two addresses. This is the contributor's first
+  # commit on v5, so v5 history carries no same-person-noreply evidence for
+  # the link and the checker cannot accept it on its own. Protected v5
+  # history cannot be re-signed in place and no sign-off is added on the
+  # contributor's behalf, so it is waived per commit. Accepted by maintainer
+  # disposition in #19646: the maintainer merging the PR that adds this entry
+  # IS that disposition. Reversible: remove the entry. Expect STALE-WAIVER
+  # once the contributor's next commit lands under the gmail address; remove
+  # the entry then.
+
+  # 3d98b8fe1bde54bf43c81d19b04001a34b2a6c67 — the squash of #21104
+  # (refuse a second breakdown of a parent that still has open children), on
+  # v5, reported by the monitor in #21119. The PR was opened under
+  # clubanderson (the hive commits remote work as the owner account) and its
+  # branch commit 3aa361df was authored AND signed off as Karibhou
+  # <157208370+Karibhou@users.noreply.github.com>, so the squash landed
+  # author=Andy Anderson <andy@clubanderson.com> signed off as Karibhou:
+  # protected v5 history cannot be re-signed in place. This is NOT a new
+  # shape the pre-merge gate cannot see — check-squash-signoff-attribution.sh
+  # flags exactly this at PR time (it does so when run against the same
+  # commits). It passed because the gate's commit author-login lookup ran
+  # tokenless in CI, was rate-limited, and degraded to a pass. #21119 fixes
+  # that: the step now passes GITHUB_TOKEN and lib-dco-identity.sh derives
+  # the login from a noreply author address when the API cannot answer.
+  # Accepted by maintainer disposition in #21119: the maintainer merging the
+  # PR that adds this entry IS that disposition. Reversible: remove it.
+
+  # KNOWN FAILING COMMITS THAT ARE DELIBERATELY *NOT* WAIVED
+  #
+  # Deep history carries further genuine mismatches — 8b536911 and, on v5
+  # only, 461fce53, e34209f2, 8e533b65, 18e7dcd7 and 653f8c58. Every one is
+  # more than 150 commits behind the branch tip and receding, so the default
+  # DCO_COMMIT_LIMIT window never reaches them and the monitor does not page
+  # on them. They are listed here so that anyone who raises commit_limit on a
+  # manual run recognises the output as known history rather than a
+  # regression. They are intentionally left unwaived: pre-approving them would
+  # grow this list for commits that are not actually being reported, which is
+  # the exact failure mode #6770 was filed about.
+  DCO_WAIVED_COMMITS: 'b798382a4d98ada28b0cb813644a595db0c58b08 7e01fee4a2c1a37f4a4072bf2d17e76e27113d01 d8f376e8e95f7b0c7d48d2b05b3a2a07ac9ee69b 4b9261183378a1a02a921cd0cc9df31e6f37993b 01bd2469e7a4022fff3fc04c42226c4d90c2f410 e29343efbb6e0721ca665ed8bd587d08997325e2 a8104b0cbeee1c4ac41034ac3f9951e6b5ac1200 692d068ffa198895ab91bd7ad663971f2b8ad358 b893b01c90e6ffff951523d20b19e9dfbfa80184 a0de3f920ded7e0cfc287bb5009d542e5a14f014 c6c78c3a26c33c6d1530996df20ead0a6b699dda a9200f3d278fcdbf6291f37f921845113814686e fb153585e6dab7b6f6808cb328e706d691f9be79 00070300002c88fda6850278edaea2498e8ca941 511027d8174be02b1dd77c25e9f8d5265f7fb7d4 687c3cb006d7559135f5f2fb0db13476d1af2a43 003144299b952e53290088e7637ac12f6d5d20e9 8eb7267d3302bb3f68e718f4caf57826efb88ae3 3fedd0f3cbf5703a306157411a7136ecff738f5c 76b20ebe56639360ff27e15ed3751afc96c04785 64f4815a9220ce8d7278db256b4b6fd7428cd01c a2bbc805a2369b50778f632be0dc6f00d1ee1785 ddc543d7de9045a491cb4952b8e1630607450419 50df3121a1b6beade562a23af4bbabaa9e248c51 3d98b8fe1bde54bf43c81d19b04001a34b2a6c67'
+  # Tide/tagged-release failures discussed in #6276 came from human squash
+  # commits and release metadata, not bot-authored commits. Skip bots here so
+  # release automation is not paged for bracketed bot-address edge cases that
+  # the separate pre-merge DCO/probot checks already cover.
+  #
+  # The skip is the identity MATCH only: a bot-authored commit with no
+  # Signed-off-by at all is still reported as missing-signoff. Skipping those
+  # too is how f33758f5a (the hive's squash of #18079, trailer dropped by the
+  # squash body) sat unseen on v5 until a forward merge failed DCO (#18203).
+  DCO_SKIP_BOT_AUTHORS: 'true'
+
+jobs:
+  # Exercises check-dco-trailers.sh against a throwaway repository with good,
+  # missing-trailer, mismatched-trailer and waived commits. This gates the
+  # instrument that decides which protected-branch history is accepted, so it
+  # runs on every PR that touches the checker, its tests, or this workflow.
+  checker-selftest:
+    name: Self-test the DCO checker
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    # Checkout only; the self-tests run against a throwaway local repository.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run check-dco-trailers self-tests
+        run: bash src/scripts/test-check-dco-trailers.sh
+      - name: Run DCO waiver integrity self-test
+        run: python3 .github/scripts/test-dco-waiver-integrity.py
+
+  dco-post-merge:
+    name: Check ${{ matrix.branch }} recent commits
+    # A pull_request run is checking the CHECKER, not protected-branch history
+    # (the PR's own commits are covered by the pre-merge DCO check), so the
+    # monitor half sits out and only the self-test above runs.
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    # contents: read covers the full-history checkout and the commits API
+    # author-login lookup in lib-dco-identity.sh; issues: write covers the
+    # ci-dco label lookup/creation and opening or commenting on the monitor
+    # issue in "Create or update DCO issue"; pull-requests: read covers the
+    # PR-evidence lookup check-dco-trailers.sh makes for a squash commit's
+    # source PR (#19660), which fails closed without it.
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: [v4, v5, v6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name != 'push' || github.ref == format('refs/heads/{0}', matrix.branch)
+        with:
+          ref: ${{ matrix.branch }}
+          fetch-depth: 0
+
+      - name: Check recent DCO trailers
+        id: dco
+        if: github.event_name != 'push' || github.ref == format('refs/heads/{0}', matrix.branch)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          src/scripts/check-dco-trailers.sh "${DCO_COMMIT_LIMIT}" HEAD > dco-report.txt 2>&1
+          rc=$?
+          cat dco-report.txt
+          measured_sha=$(git rev-parse HEAD)
+          {
+            if [ "$rc" -eq 0 ]; then
+              echo 'failed=false'
+            else
+              echo 'failed=true'
+            fi
+            echo "measured_sha=${measured_sha}"
+            echo 'report<<EOF'
+            cat dco-report.txt
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Create or update DCO issue
+        if: (github.event_name != 'push' || github.ref == format('refs/heads/{0}', matrix.branch)) && steps.dco.outputs.failed == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const branch = '${{ matrix.branch }}';
+            const measuredSha = '${{ steps.dco.outputs.measured_sha }}';
+            const shortSha = measuredSha.substring(0, 7);
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const report = fs.readFileSync('dco-report.txt', 'utf8').trim();
+            const title = `[DCO] post-merge trailer failures on ${branch}`;
+            const label = 'ci-dco';
+
+            try {
+              await github.rest.issues.getLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                name: label,
+              });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              await github.rest.issues.createLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                name: label,
+                color: 'b60205',
+                description: 'Post-merge DCO trailer monitor',
+              });
+            }
+
+            const body = `## Post-merge DCO trailer check failed\n\n`
+              + `- **Branch:** \`${branch}\`\n`
+              + `- **Measured:** \`${measuredSha}\`\n`
+              + `- **Run:** ${runUrl}\n`
+              + `- **Commit window:** last ${process.env.DCO_COMMIT_LIMIT} commits\n\n`
+              + `The protected branch contains non-merge commits whose \`Signed-off-by:\` trailer is missing or whose email does not match the commit author email. `
+              + `This usually means a squash merge template dropped the trailer or retained a trailer for a different identity.\n\n`
+              + `### Offending commits\n\n\`\`\`\n${report}\n\`\`\`\n\n`
+              + `Close this issue after the offending protected-branch history has an accepted maintainer DCO disposition and the monitor is green again.`;
+
+            const existing = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: label,
+              per_page: 20,
+            });
+            const dup = existing.data.find(i => i.title === title);
+            if (dup) {
+              // The monitor runs hourly AND on every push to a protected
+              // branch, so an unfixable failure used to add a comment every
+              // time it fired — #6554 collected six identical bot comments in
+              // 35 minutes, burying the maintainer triage that was the only
+              // useful content on the thread. Comment only when the SET OF
+              // FAILING COMMITS CHANGES, which is the only event a human needs
+              // to see: a NEW failure appearing, or one clearing. Repeats of a
+              // known state are silent (the run still fails, so the signal is
+              // not lost — it is just not re-narrated).
+              const failingSet = (body) => (body || '')
+                .split('\n')
+                .filter(l => l.startsWith('FAIL '))
+                .map(l => l.split(/\s+/)[1])
+                .sort()
+                .join(',');
+              const current = failingSet(report);
+
+              const comments = await github.rest.issues.listComments({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: dup.number,
+                per_page: 100,
+              });
+              // Walk backwards to the most recent monitor comment; maintainer
+              // triage comments in between carry no FAIL lines and must not be
+              // mistaken for the last reported state.
+              const marker = 'DCO monitor still failing on';
+              const last = [...comments.data].reverse()
+                .find(c => (c.body || '').includes(marker));
+              const previous = last ? failingSet(last.body) : failingSet(dup.body);
+
+              if (previous === current) {
+                core.info(`DCO failure set unchanged (${current}); not adding a duplicate comment.`);
+                return;
+              }
+
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: dup.number,
+                body: `DCO monitor still failing on \`${branch}\` @ \`${shortSha}\`, with a CHANGED failure set: ${runUrl}\n\n\`\`\`\n${report}\n\`\`\``,
+              });
+              return;
+            }
+
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title,
+              body,
+              labels: [label],
+            });
+
+      - name: Fail when DCO trailers are invalid
+        if: (github.event_name != 'push' || github.ref == format('refs/heads/{0}', matrix.branch)) && steps.dco.outputs.failed == 'true'
+        run: exit 1

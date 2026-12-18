@@ -1,0 +1,37 @@
+{
+  "epic": null,
+  "error": false,
+  "requested": "20261201151748-306bfe37-demo",
+  "specs": [
+    {
+      "name": "20261201151748-306bfe37-demo",
+      "state": "specified",
+      "document_status": "draft",
+      "current_step": "new",
+      "depends_on": [],
+      "ready": true,
+      "blocked_by": [],
+      "sources": [],
+      "published": [],
+      "plan": null,
+      "run": {
+        "plan": {
+          "state": "ready"
+        },
+        "implement": {
+          "state": "blocked",
+          "waiting_on": [
+            "20261201151748-306bfe37-demo"
+          ]
+        }
+      }
+    }
+  ],
+  "workflow": {
+    "kind": "spec",
+    "name": "20261201151748-306bfe37-demo",
+    "current_step": "new",
+    "completed_steps": [],
+    "updated_at": "2026-12-01T15:17:48Z"
+  }
+}

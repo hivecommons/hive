@@ -1,0 +1,278 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hive
+  namespace: hive
+  labels:
+    app.kubernetes.io/name: hive
+    app.kubernetes.io/component: controller
+spec:
+  replicas: 1
+  # Keep two old ReplicaSets (enough for kubectl rollout undo) instead of the
+  # apps/v1 default of ten; retired ReplicaSets keep stale image references
+  # visible to cluster security scanners.
+  revisionHistoryLimit: 2
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hive
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hive
+        app.kubernetes.io/component: controller
+    spec:
+      serviceAccountName: hive
+      # SECURITY (audit N5, CWE-732/522): fsGroup pins the supplementary group
+      # Kubernetes applies to mounted volumes. Paired with `defaultMode: 0440` on
+      # the secrets projection below, it makes the GitHub App PEMs readable by
+      # `dev` (a member of hive-launch, GID 1002 — pinned in src/Dockerfile) while
+      # excluding the agent UIDs (2001+).
+      #
+      # Mode alone cannot achieve that: `dev`'s PRIMARY group is `node`, which
+      # every agent UID also shares, so 0440 root:node would still hand the org
+      # App key to any prompt-injected agent. 0400 would be root-only and lock
+      # out `dev` itself. A dedicated group is the only split that works — the
+      # same reasoning the C6 su-exec fix used for `chmod 4750 root:hive-launch`.
+      securityContext:
+        fsGroup: 1002
+        # fsGroupChangePolicy caps the blast radius of the fsGroup above.
+        #
+        # The default, `Always`, makes kubelet recursively re-group the WHOLE
+        # /data PVC to 1002 on EVERY mount. The permissions watcher wants those
+        # trees in `node` (GID 1000, agent.NodeGID) and runs as uid 1001 with no
+        # CAP_CHOWN after the entrypoint's privilege drop, so it cannot chgrp
+        # anything an agent UID owns. It then retries every PermissionFixInterval
+        # (10s) and warns per path — on a pod with one ~27k-path agent checkout
+        # that measured ~1,300 WARN lines/s, ~58 GB/day of log volume (#7087).
+        #
+        # `OnRootMismatch` re-groups only when the volume ROOT's ownership is
+        # already wrong, which is exactly the "first mount / freshly provisioned
+        # PVC" case the fsGroup is there for. The secrets projection still gets
+        # its group via `defaultMode: 0440` + fsGroup on that volume, so the
+        # CWE-732/522 property above is unchanged.
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: hive
+          # Tracks the "stable" release channel rather than the mutable
+          # `:latest` tag. Channels (stable/canary/etc.) are hub-managed and
+          # get retagged to a new, reviewed digest as releases roll out — see
+          # src/pkg/hub auto-upgrade logic — so pointing at the channel name is
+          # the operator-blessed default. A hard @sha256 digest here would go
+          # stale the moment the channel advances, since nothing on this
+          # manifest re-resolves it. Self-hosted users who want a harder pin
+          # than the channel tag can replace this with a specific
+          # ghcr.io/hivecommons/hive@sha256:<digest> of a release they've
+          # reviewed and are willing to manage upgrades for manually.
+          image: ghcr.io/hivecommons/hive:stable
+          # `stable` is a moving tag: without Always, Kubernetes defaults to
+          # IfNotPresent and a node with the tag cached keeps the old build on
+          # restart. Spoke self-upgrade (pkg/hub/spoke/self_upgrade.go) relies
+          # on the re-pull (#9332).
+          imagePullPolicy: Always
+          # SECURITY: drop the ambient root capability set down to only what the
+          # runtime actually needs, and pin the default seccomp profile. This
+          # container CANNOT run fully unprivileged: it starts as root to set up
+          # the ACMM MITM proxy's iptables (NET_ADMIN) and to switch each agent to
+          # its own UID via su-exec (SETUID/SETGID/SETPCAP), and it writes agent
+          # scratch state to /tmp, /run and /home — so runAsNonRoot and
+          # readOnlyRootFilesystem are intentionally NOT set (they would break
+          # agent launch). Everything else is dropped.
+          #
+          # allowPrivilegeEscalation is deliberately NOT set to false (C6): the
+          # agent-UID switch runs through the SUID su-exec helper, and
+          # `allowPrivilegeEscalation: false` sets the kernel no_new_privs bit,
+          # which DISABLES all SUID binaries — it would break agent launch
+          # outright. C6 is instead mitigated in the image (src/Dockerfile): the
+          # su-exec source is pinned by commit SHA + SHA256-verified, and the
+          # helper is chmod 4750 root:hive-launch (launcher-group-only, not
+          # world-exec 4755), so only the `dev` launcher — not agent UIDs — can
+          # exec it. Fully removing SUID (dev switches UIDs via CAP_SETUID
+          # instead) is not viable here: it needs ambient/inheritable caps that
+          # the hub's netadmin_reconcile would wipe when it JSON-Patch-replaces
+          # the whole securityContext with {NET_ADMIN} on drift. See PR body.
+          #
+          # Because no_new_privs therefore stays OFF, every OTHER setuid binary
+          # in the image stays live too — and the base image shipped eleven of
+          # them, all world-executable, so any agent UID could exec them into a
+          # bounding set that still holds SETUID/SETGID/DAC_OVERRIDE. #3866
+          # removes them in the image instead: src/Dockerfile strips every
+          # setuid/setgid bit but su-exec's and fails the build if the inventory
+          # is anything else. Boot-level proof:
+          # ../test_image_suid_inventory.sh.
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+            # COVERAGE (#4379): this exact drop/add list is BOOTED by
+            # ../test_manifest_caps_runtime.sh. That job derives the set from
+            # this file (it keeps no copy of its own), runs the whole privilege
+            # chain under it — entrypoint root->dev drop, su-exec hop to a
+            # per-agent UID, per-agent chown, ACMM egress gate — and then removes
+            # each capability in turn to prove every one is load-bearing.
+            # Tightening the list here while that job stays green is what #3895
+            # did; the pod broke at runtime and CI never noticed.
+            capabilities:
+              drop:
+                - ALL
+              # OpenShift: NO stock SCC (including `anyuid`) permits adding
+              # these capabilities, so on OpenShift this pod is rejected at
+              # admission unless a cluster-admin has applied the optional
+              # ../kustomize/overlays/openshift-netadmin overlay (dedicated
+              # `hive-netadmin` SCC + RoleBinding). If the cluster cannot grant
+              # NET_ADMIN at all, the deliberate degraded-mode alternative is
+              # HIVE_PROXY_ADVISORY_OK=true (forced proxy egress becomes
+              # advisory) — see ../kustomize/overlays/standalone/
+              # patch-advisory-mode.yaml and src/docs/net-admin-requirement.md.
+              add:
+                - NET_ADMIN # ACMM proxy iptables redirect of outbound :443
+                - SETUID # su-exec dev->per-agent UID switch
+                - SETGID
+                - SETPCAP
+                - CHOWN # chown per-agent dirs/beads to the agent UID
+                - DAC_OVERRIDE
+                # FOWNER + FSETID: the entrypoint's /data/home permission
+                # repair ("[entrypoint] Fixing /data/home perms...") runs
+                # `chmod -R g+rwX` and `chmod g+s` over a tree it has already
+                # chowned to dev (1001). The container is uid 0, but chmod on an
+                # inode you do not OWN needs CAP_FOWNER, and keeping the setgid
+                # bit on a directory whose group you are not in needs
+                # CAP_FSETID (without it the kernel silently clears S_ISGID).
+                # Without FOWNER the chmod fails, the entrypoint's `set -e`
+                # exits 1 right after that log line, and the pod crash-loops
+                # on every fresh RWO PVC with no error text.
+                - FOWNER
+                - FSETID
+          args:
+            - "--config"
+            - "/etc/hive/hive.yaml"
+          ports:
+            # ONE named port: the dashboard UI and /api/* are the same :3002
+            # listener. Declaring it twice (`dashboard` + `api`) only warns
+            # here but makes the matching Service (service.yaml) a hard
+            # admission error (duplicate port 3002), so both declare exactly
+            # `dashboard` and the probes below target it by that name.
+            - name: dashboard
+              containerPort: 3002
+              protocol: TCP
+            # ttyd (:7681) is loopback-only inside the pod (reached via the
+            # authenticating /terminal proxy), so it is not declared as a
+            # containerPort — nothing should target it directly.
+          env:
+            - name: HIVE_GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hive-secrets
+                  key: HIVE_GITHUB_TOKEN
+                  optional: true
+            - name: HIVE_DASHBOARD_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hive-secrets
+                  key: HIVE_DASHBOARD_TOKEN
+                  optional: true
+            - name: DASHBOARD_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hive-secrets
+                  key: dashboard-token
+                  optional: true
+            - name: HIVE_METRICS_ENABLED
+              valueFrom:
+                secretKeyRef:
+                  name: hive-secrets
+                  key: HIVE_METRICS_ENABLED
+                  optional: true
+            # Dedicated Secret so the scraper (ServiceMonitor) can be granted read
+            # access to the token alone, never to hive-secrets. Optional: a missing
+            # Secret makes /metrics fail closed with 403 instead of crash-looping.
+            - name: HIVE_METRICS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: hive-metrics-token
+                  key: HIVE_METRICS_TOKEN
+                  optional: true
+            - name: HIVE_LLMD_ENDPOINT
+              value: "http://hive-llm-d-epp.hive-inference.svc.cluster.local:8000"
+            - name: HIVE_VLLM_MODELS
+              value: "qwen2.5-0.5b-instruct"
+            - name: HIVE_LLMD_MODELS
+              value: "qwen2.5-0.5b-instruct"
+          volumeMounts:
+            - name: config
+              mountPath: /etc/hive
+              readOnly: true
+            - name: secrets
+              mountPath: /secrets
+              readOnly: true
+            - name: data
+              mountPath: /data
+          # startupProbe holds the liveness clock off until the process has
+          # finished booting, so a slow start can never race the liveness
+          # timer into a restart loop. failureThreshold x periodSeconds
+          # plus initialDelaySeconds (10s + 118 x 5s = 600s) matches
+          # spoke.HostedStartupBudget; keep in sync with its probe constants.
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: dashboard
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 118
+          livenessProbe:
+            # /api/livez checks that the HTTP server responds AND that the
+            # heartbeat loop is still *attempting* sends — i.e. it only fails
+            # when the process is genuinely wedged, which a restart fixes.
+            # It deliberately does NOT fail on a stale heartbeat: an
+            # unreachable hub is a connectivity problem no restart can fix,
+            # and gating liveness on it crash-loops healthy pods on
+            # firewalled clusters. That signal lives in /api/health/deep.
+            # See pkg/dashboard/server.go handleLivez.
+            httpGet:
+              path: /api/livez
+              port: dashboard
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            # /api/readyz, NOT /api/health: health answers as soon as the
+            # HTTP server is wired, which is mid-boot. Readiness must report
+            # whether the hive can serve real requests, or a rolling update
+            # retires the old pod while the new one is still starting up.
+            # See pkg/dashboard/readiness.go.
+            httpGet:
+              path: /api/readyz
+              port: dashboard
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+      volumes:
+        - name: config
+          configMap:
+            name: hive-config
+        - name: secrets
+          secret:
+            secretName: hive-secrets
+            optional: true
+            # SECURITY (audit N5, CWE-732/522): without defaultMode Kubernetes
+            # projects Secret files 0644 — world-readable to every UID in the
+            # pod, so any agent (2001+) could read the org GitHub App private
+            # key. app_id + installation_id + key_file is all it takes to mint a
+            # full installation token (see bin/gh-app-token.sh), so this was a
+            # direct privilege escalation.
+            #
+            # The entrypoint's compensating `chmod 600 /secrets/*.pem` CANNOT
+            # fix it: /secrets is a read-only tmpfs projection, so chmod returns
+            # EROFS and the `2>/dev/null || true` swallows both the error and
+            # the exit code — it fails silently and the 0644 mode survives.
+            # 0440 + the pod-level fsGroup above is the enforcement.
+            defaultMode: 0440
+        - name: data
+          persistentVolumeClaim:
+            claimName: hive-data

@@ -1,0 +1,59 @@
+name: gh-aw on-ramp
+on:
+  pull_request:
+    paths:
+      - src/deploy/gh-aw/**
+      - bin/issue-classifier.sh
+      - .github/workflows/gh-aw-compile.yml
+  push:
+    branches: [v5, v7]
+    paths:
+      - src/deploy/gh-aw/**
+      - bin/issue-classifier.sh
+      - .github/workflows/gh-aw-compile.yml
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install classifier dependency
+        run: python3 -m pip install PyYAML==6.0.3
+      - name: Admission and classifier regression tests
+        run: python3 -m unittest discover -s src/deploy/gh-aw -p 'test_*.py'
+      - name: Install pinned gh-aw compiler
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh extension install github/gh-aw --pin v1.0.1
+      - name: Compile sample without engine secrets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp src/deploy/gh-aw/hive.md .github/workflows/hive.md
+          gh aw compile hive
+      - name: Check admission precedes engine in generated workflow
+        run: |
+          python3 - <<'PY'
+          import yaml
+          with open('.github/workflows/hive.lock.yml') as stream:
+              workflow = yaml.safe_load(stream)
+          jobs = list(workflow['jobs'].values())
+          agent = next(job for job in jobs if any(
+              step.get('name') == 'Admit and classify the issue before model judgment'
+              for step in job.get('steps', [])))
+          steps = agent['steps']
+          admission = next(i for i, step in enumerate(steps) if step.get('name') ==
+                           'Admit and classify the issue before model judgment')
+          engine = next(i for i, step in enumerate(steps)
+                        if step.get('id') == 'agentic_execution')
+          assert admission < engine
+          assert not steps[admission].get('continue-on-error', False)
+          condition = str(steps[engine].get('if', ''))
+          assert 'always()' not in condition and 'failure()' not in condition
+          PY

@@ -1,0 +1,14 @@
+name: Label Helper
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  label-helper:
+    uses: hivecommons/infra/.github/workflows/reusable-label-helper.yml@f1c0b61675386f54e63c04cf07b3aa933cc963eb # hivecommons/infra main as of 2026-09-02

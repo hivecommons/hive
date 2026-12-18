@@ -1,0 +1,630 @@
+openapi: 3.0.3
+info:
+  title: Hive Hub API
+  description: REST API for the Hive Hub at hive.hivecommons.dev — AI agent orchestration for GitHub repositories.
+  version: 2.0.0
+  contact:
+    url: https://github.com/hivecommons/hive
+  license:
+    name: Apache 2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+
+servers:
+  - url: https://hive.hivecommons.dev
+    description: Production hub
+
+tags:
+  - name: Public
+    description: Unauthenticated endpoints for viewing hive data
+  - name: Auth
+    description: GitHub OAuth authentication
+  - name: Dashboard
+    description: Authenticated user's hive management
+  - name: Hosted
+    description: Hosted hive provisioning and management
+  - name: Access
+    description: Role-based access control for hosted hives
+  - name: Admin
+    description: Hub administrator endpoints (clubanderson only)
+  - name: Spoke
+    description: Endpoints used by hive spoke instances
+
+paths:
+  /api/registry:
+    get:
+      tags: [Public]
+      summary: List all public hives
+      description: Returns all public hive instances with status, agents, ACMM level, governor mode, and contributor counts. Stale offline entries with hosted duplicates are filtered.
+      responses:
+        '200':
+          description: Registry data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  hives:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RegistryEntry'
+                  updatedAt:
+                    type: string
+                    format: date-time
+
+  /api/hub/leaderboard:
+    get:
+      tags: [Public]
+      summary: Cross-hive contributor leaderboard
+      description: Merges contributors across all public hives, deduplicates by GitHub username. Includes active status, current task, and hive name.
+      responses:
+        '200':
+          description: Leaderboard entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  leaderboard:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LeaderboardEntry'
+
+  /api/hub/stats:
+    get:
+      tags: [Public]
+      summary: Aggregate hub stats
+      description: Total hives online, agents running, active contributors, issues, PRs.
+      responses:
+        '200':
+          description: Aggregate stats
+
+  /login:
+    get:
+      tags: [Auth]
+      summary: GitHub OAuth login
+      description: Redirects to GitHub OAuth authorization. Scope is read:user,repo.
+      parameters:
+        - name: redirect
+          in: query
+          description: URL to return to after login
+          schema:
+            type: string
+
+  /api/auth/user:
+    get:
+      tags: [Auth]
+      summary: Current user info
+      description: Returns authenticated user info from cookie.
+      responses:
+        '200':
+          description: User info
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authenticated:
+                    type: boolean
+                  login:
+                    type: string
+                  avatar_url:
+                    type: string
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Logout
+      description: Clears the authentication cookie.
+
+  /api/saas/my-hives:
+    get:
+      tags: [Dashboard]
+      summary: List user's hives
+      description: Returns hives the authenticated user owns or has access to. Includes local (matched by heartbeat owner) and hosted (from metadata).
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: User's hives with quota info
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  hives:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MyHiveEntry'
+                  saas_quota:
+                    type: integer
+                    description: "-1 = unlimited, 0 = no access, >0 = limit"
+                  saas_used:
+                    type: integer
+                  is_admin:
+                    type: boolean
+
+  /api/hub/widget:
+    get:
+      tags: [Dashboard]
+      summary: Fleet summary for the iPhone widget
+      description: Every hive the authenticated user can see (hub admins see all; others see hives they own or hold a role on; pool placeholders are excluded), sorted by act_issues + act_prs descending, with fleet totals and the fleet's actionable-work history. Accepts the hub session or a GitHub token as Authorization Bearer.
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Fleet widget summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  generated_at:
+                    type: string
+                    format: date-time
+                  totals:
+                    type: object
+                    properties:
+                      hives:
+                        type: integer
+                      online:
+                        type: integer
+                      need_you:
+                        type: integer
+                        description: Hives with at least one actionable issue or PR
+                      issues:
+                        type: integer
+                      prs:
+                        type: integer
+                      act_issues:
+                        type: integer
+                      act_prs:
+                        type: integer
+                      agents_running:
+                        type: integer
+                      agents_total:
+                        type: integer
+                  hives:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        project:
+                          type: string
+                        url:
+                          type: string
+                        online:
+                          type: boolean
+                        acmm_level:
+                          type: integer
+                        issues:
+                          type: integer
+                        prs:
+                          type: integer
+                        act_issues:
+                          type: integer
+                        act_prs:
+                          type: integer
+                        agents_running:
+                          type: integer
+                        agents_total:
+                          type: integer
+                        last_heartbeat:
+                          type: string
+                          format: date-time
+                  history:
+                    type: array
+                    description: Fleet actionable issues and PRs per 15-minute bucket, at most 48 points
+                    items:
+                      type: object
+                      properties:
+                        t:
+                          type: integer
+                          description: Unix seconds
+                        act_issues:
+                          type: integer
+                        act_prs:
+                          type: integer
+        '401':
+          description: Not authenticated
+
+  /api/saas/hives:
+    post:
+      tags: [Hosted]
+      summary: Create a hosted hive
+      description: Provisions a new hosted hive on the OKE cluster. Validates quota, creates K8s namespace, deployment, service, and ingress.
+      security:
+        - cookieAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [org, repos]
+              properties:
+                org:
+                  type: string
+                  description: GitHub organization
+                repos:
+                  type: string
+                  description: Comma-separated repository names
+                primary_repo:
+                  type: string
+                project_name:
+                  type: string
+                acmm_level:
+                  type: integer
+                  minimum: 1
+                  maximum: 6
+                auth_method:
+                  type: string
+                  enum: [pat, app]
+                github_token:
+                  type: string
+                  description: Personal Access Token (when auth_method=pat)
+                app_id:
+                  type: string
+                  description: GitHub App ID (when auth_method=app)
+                installation_id:
+                  type: string
+                installation_key:
+                  type: string
+                  description: PEM private key
+
+  /api/saas/hives/{id}:
+    delete:
+      tags: [Hosted]
+      summary: Delete a hosted hive
+      description: Removes K8s namespace, metadata, and user mappings. Owner or admin only.
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+
+  /api/saas/hives/{id}/agents/{agent}/restarts/reset:
+    post:
+      tags: [Hosted]
+      summary: Reset an agent restart counter
+      description: Owner/admin endpoint used by the fleet page to mark an agent restart counter reset and deliver a reset instruction on the next heartbeat.
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agent
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Reset marker recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  agent:
+                    type: string
+                  reset_at:
+                    type: string
+                  by:
+                    type: string
+
+  /api/saas/hives/{id}/access:
+    get:
+      tags: [Access]
+      summary: List hive access
+      description: Lists all users with access to a hosted hive and their roles.
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+    post:
+      tags: [Access]
+      summary: Grant access
+      description: >
+        Add a user with a role, or update an existing grant. Cannot have zero
+        owners. An optional expires_at bounds the grant in time: after that
+        instant the role is revoked automatically. Omitting expires_at
+        preserves an existing expiry; sending an empty string clears it
+        (permanent).
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, role]
+              properties:
+                username:
+                  type: string
+                role:
+                  type: string
+                  enum: [read, read-write, owner]
+                expires_at:
+                  type: string
+                  description: >
+                    Optional expiry as YYYY-MM-DD (valid through that day, UTC)
+                    or RFC3339. Empty string clears the expiry; omitted
+                    preserves any existing expiry.
+
+  /api/saas/hives/{id}/access/{username}:
+    delete:
+      tags: [Access]
+      summary: Revoke access
+      description: Remove a user's access. Cannot remove the last owner.
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+
+  /api/saas/admin/users:
+    get:
+      tags: [Admin]
+      summary: List all hub users
+      description: Returns all users with profiles, quotas, hive mappings, and blocked status.
+      security:
+        - cookieAuth: []
+
+  /api/saas/admin/users/{username}:
+    put:
+      tags: [Admin]
+      summary: Update user quota or blocked status
+      description: "Set quota: -1 = unlimited, 0 = no access, >0 = limit."
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: username
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                saas_quota:
+                  type: integer
+                blocked:
+                  type: boolean
+
+  /api/heartbeat:
+    post:
+      tags: [Spoke]
+      summary: Spoke heartbeat
+      description: Hive spokes push status every eval cycle. Includes hive ID, org, repos, ACMM level, agents, governor, contributors, leaderboard.
+
+  /api/task-status:
+    post:
+      tags: [Spoke]
+      summary: Task status update
+      description: Lightweight update every 30s with contributor and leaderboard data.
+
+  /api/saas/user-token:
+    post:
+      tags: [Spoke]
+      summary: Request user's OAuth token
+      description: Spoke requests decrypted token for GitHub API calls. Validates user has access to the hive. Token is AES-256-GCM encrypted at rest.
+      security:
+        - cookieAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hive_id, username]
+              properties:
+                hive_id:
+                  type: string
+                username:
+                  type: string
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: hive_hub_user
+
+  schemas:
+    RegistryEntry:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        org:
+          type: string
+        repos:
+          type: array
+          items:
+            type: string
+        primaryRepo:
+          type: string
+        dashboardUrl:
+          type: string
+        snapshotUrl:
+          type: string
+        acmmLevel:
+          type: integer
+        agentCount:
+          type: integer
+        governorMode:
+          type: string
+          enum: [IDLE, QUIET, BUSY, SURGE]
+        actionableIssues:
+          type: integer
+        actionablePRs:
+          type: integer
+        openIssues:
+          type: integer
+          description: All open issues across the hive's repos, from the heartbeat. Omitted when the spoke does not report it.
+        openPRs:
+          type: integer
+          description: All open PRs across the hive's repos, from the heartbeat. Omitted when the spoke does not report it.
+        contributorCount:
+          type: integer
+        activeContributors:
+          type: integer
+        owner:
+          type: string
+        hiveType:
+          type: string
+          enum: [local, hosted]
+        isPublic:
+          type: boolean
+        online:
+          type: boolean
+        gitHash:
+          type: string
+        agents:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentSummary'
+
+    AgentSummary:
+      type: object
+      properties:
+        name:
+          type: string
+        state:
+          type: string
+        restarts:
+          $ref: '#/components/schemas/AgentRestartTelemetry'
+
+    AgentRestartTelemetry:
+      type: object
+      properties:
+        total:
+          type: integer
+        last_24h:
+          type: integer
+        last_restart_at:
+          type: string
+        last_reason:
+          type: string
+        pod_restarts:
+          type: integer
+        reset_at:
+          type: string
+        reset_by:
+          type: string
+
+    LeaderboardEntry:
+      type: object
+      properties:
+        github_username:
+          type: string
+        avatar_url:
+          type: string
+        trust_tier:
+          type: string
+        tasks_completed:
+          type: integer
+        tasks_failed:
+          type: integer
+        abandoned:
+          type: integer
+          description: Abandoned PR count summed per GitHub username across public spokes. Older spokes that omit this field contribute zero.
+        active:
+          type: boolean
+        current_task:
+          type: string
+        hive_name:
+          type: string
+        clanker_stats:
+          $ref: '#/components/schemas/ClankerStats'
+
+    ClankerStats:
+      type: object
+      description: The clanker's MTTR (median grab-to-merge time) and rework (pushes after a red CI or a review kickback) over all-time and the last 30 days. Absent until a PR of theirs merged or closed.
+      properties:
+        all_time:
+          $ref: '#/components/schemas/ClankerStatsWindow'
+        last_30d:
+          $ref: '#/components/schemas/ClankerStatsWindow'
+        rework_since:
+          type: string
+          description: When rework tracking began (RFC3339); earlier pushes were never observed.
+
+    ClankerStatsWindow:
+      type: object
+      properties:
+        n:
+          type: integer
+          description: Merged PRs, the MTTR sample size.
+        mttr_median_s:
+          type: integer
+        low_sample:
+          type: boolean
+          description: n is under 5; the value is shown with a low-sample hint.
+        rework_n:
+          type: integer
+          description: Merged PRs whose pushes were tracked, the rework sample size.
+        rework_median:
+          type: number
+        rework_mean:
+          type: number
+        rework_ci_mean:
+          type: number
+        rework_review_mean:
+          type: number
+        rework_ci:
+          type: integer
+        rework_review:
+          type: integer
+        rework_low_sample:
+          type: boolean
+        closed:
+          type: integer
+          description: PRs closed without merging or adopted by the hive; never part of the median.
+        approximate:
+          type: boolean
+          description: The window combines several hives; the median is the n-weighted mean of their medians.
+
+    MyHiveEntry:
+      allOf:
+        - $ref: '#/components/schemas/RegistryEntry'
+        - type: object
+          properties:
+            role:
+              type: string
+              enum: [owner, read-write, read]
+            provStatus:
+              type: string
+            provError:
+              type: string

@@ -1,0 +1,77 @@
+name: Hive action smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number to receive the manual status smoke comment (mentioning the App handle) or OIDC dispatch context.
+        required: true
+        type: number
+      prompt:
+        description: Optional prompt text after status.
+        required: false
+        type: string
+        default: manual smoke from workflow_dispatch
+      transport:
+        description: Dispatch transport.
+        required: false
+        type: choice
+        default: comment
+        options:
+          - comment
+          - oidc
+      hive_url:
+        description: Hive dashboard URL for transport=oidc (the spoke serving /api/contribute/actions/dispatch, not the hub).
+        required: false
+        type: string
+      audience:
+        description: OIDC audience for transport=oidc.
+        required: false
+        type: string
+        default: hive
+      mention_login:
+        description: >-
+          Login of the hive's GitHub App that the comment relay @-mentions (for example
+          hivecommons-hive). Empty uses the HIVE_APP_HANDLE repository or organization
+          variable, then "hivecommons-hive".
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  id-token: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  status:
+    name: Relay hive status
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Dispatch manual hive status
+        id: hive
+        uses: ./.github/actions/hive
+        with:
+          command: status
+          issue: ${{ inputs.issue }}
+          prompt: ${{ inputs.prompt }}
+          transport: ${{ inputs.transport }}
+          hive_url: ${{ inputs.hive_url }}
+          audience: ${{ inputs.audience }}
+          mention_login: ${{ inputs.mention_login || vars.HIVE_APP_HANDLE }}
+
+      - name: Assert OIDC receipt output
+        if: ${{ inputs.transport == 'oidc' }}
+        shell: bash
+        env:
+          HIVE_RECEIPT: ${{ steps.hive.outputs.receipt }}
+        run: |
+          test -n "${HIVE_RECEIPT}"
+          python3 - <<'PY'
+          import json, os
+          receipt = json.loads(os.environ["HIVE_RECEIPT"])
+          assert receipt["kind"] == "stage_receipt"
+          assert receipt["stage_receipt"]["schema_version"] == "stage-receipt/v1"
+          PY

@@ -1,0 +1,1892 @@
+# Hive v2 Configuration
+# All values support ${ENV_VAR} interpolation for secrets.
+# Copy this file to hive.yaml and customize for your setup.
+#
+# Dynamic overrides: place a config.env file next to hive.yaml (or at
+# /etc/hive/config.env) with KEY=VALUE lines. These override yaml values.
+# Precedence: hive.yaml < config.env < explicit env vars.
+
+project:
+  # Replace your-org, repo-*, and your-bot-user before use.
+  org: your-org                          # GitHub organization
+  repos:                                 # Repositories to manage
+    - repo-one
+    - repo-two
+  ai_author: your-bot-user               # Login agents author as. Leave unset on App-authenticated hives (the App bot is used). Never a maintainer's own login: Hive treats this account as itself and ignores its /hive commands.
+  primary_repo: repo-one                 # Main repo for priority routing
+  # plain_text_agent_footer: true       # Omit emoji from agent attribution footers (default: false)
+  # agent_issue_decision_policy: resolve # resolve (default) lets Hive-authored issues stay actionable for non-risk engineering choices; escalate parks every --needs-decision request
+  # Optional: host-local directory holding one checkout per repo, as
+  # <checkouts_dir>/<repo name>. Supplies the repo root Hive reads AGENTS.md
+  # from at kick time (src/docs/agents-md.md). Hive agents work over the API and
+  # keep no clones, so without this AGENTS.md injection stays a no-op — which is
+  # the default. An absent directory or a repo with no AGENTS.md is also a no-op.
+  # checkouts_dir: /data/checkouts
+  # Optional: hive-wide house style — a short how-to-change rule list that
+  # opens every kick on every backend (src/docs/house-style.md). A repo's root
+  # HIVE_STYLE.md (read from checkouts_dir) overrides it; unset both and the
+  # built-in text applies. `style` (inline) wins over `style_file`.
+  # style: |
+  #   - Prefer table-driven tests.
+  # style_file: /etc/hive/HIVE_STYLE.md
+  # style_max_bytes: 4096                # min 512; oversize candidates are skipped, not clipped
+  # Optional: quiet ONE repo without stopping the hive (src/docs/repo-pause.md).
+  # A paused repo stays in `repos` above — it keeps its dashboard card and its
+  # ACMM eval — but agents cannot write to it and are handed no work on it. Only
+  # `repo` is required; `by`/`at`/`reason` are the provenance the dashboard and
+  # POST /api/repos/pause fill in, and are what stops an unexplained quiet repo
+  # from becoming a support ticket a week later. Absent = nothing paused.
+  # paused_repos:
+  #   - repo: repo-two
+  #     by: your-github-login
+  #     reason: release freeze until Friday
+  # Optional: repos OUTSIDE the project that agents may study but not work
+  # (src/docs/agent-configuration.md#reference-repos-what-agents-may-study-projectreference_repos).
+  # Always owner/name; never also in `repos`. No queue, ACMM or work items.
+  # String form = read-only: clone/fetch and API GETs, sent unauthenticated
+  # (the hive token is stripped, so private repos are unreadable); every
+  # non-GET is refused with a 403 naming reference_repos. `write` opts in to
+  # ONLY: open an issue, open a PR / push a topic branch, comment on the hive's
+  # own issue/PR — never merge, default-branch push, labels, assignees, reviews
+  # or closing others' items. Writes use the App installed on that org (minted
+  # for the one repo) or write_token_file; boot exits 22 with neither. Kicks
+  # list them as 📚 REFERENCE REPOS; the dashboard shows a `reference · <tier>` chip.
+  # reference_repos:
+  #   - hivecommons/docs                          # read-only
+  #   - repo: hivecommons/hive
+  #     write: [issues, prs]                      # issues, prs, or both
+  #     write_token_file: /data/secrets/ref-pat   # optional; only with write
+
+# Optional opt-in "clanker-requested" policy, under project.issue_filter.reporter_trust.
+# Off by default. It acts on PRs from authors the hive has not approved that did not
+# come through the contributor relay: park (label, hold, one notice), close (one
+# notice, then close; at most 60 per repository per hour) or report (audit only,
+# no change on GitHub). Bots, the hive's own identities and relay PRs are exempt.
+# Roll out with report first, then close. On a hub-managed hive, upgrade the hub
+# first. See docs/contributor-relay.md#steering-outside-prs-to-the-relay-clanker_requested.
+# project:
+#   issue_filter:
+#     reporter_trust:
+#       clanker_requested: true                       # default: false (hive-wide switch)
+#       clanker_requested_label: clanker-requested    # default: clanker-requested; must not be blank
+#       clanker_requested_addendum: ""                # optional free text, max 1000 bytes
+#       clanker_requested_action: park                # park (default) | close | report
+#       clanker_requested_approved_tiers: [trusted, merger, advisor]  # the default; verified, non-revoked only
+#       clanker_requested_approved_users:             # optional; matched on the account ID
+#         - id: 1234567
+#           login: someone
+#       clanker_requested_close_message: ""           # empty = built-in wording; {linked_issues}, {relay_setup_url}; max 4000 bytes
+#       clanker_requested_park_message: ""            # empty = built-in wording; same placeholders and limit
+#   repo_policies:
+#     - repo: owner/name
+#       clanker_requested_action: report              # off | park | close | report; omit to inherit
+#       clanker_requested_approved_tiers: [trusted]   # replaces the hive-wide set; [] = no tier approves
+#       clanker_requested_approved_users: []          # adds to the hive-wide list
+
+# Agent-filed strategist and outreach proposals are held by default until
+# acknowledged. Set this to {} to disable, or configure marker lists; see
+# docs/agent-configuration.md#agent-filed-direction-proposals.
+# project:
+#   issue_filter:
+#     agent_proposal: {}
+
+# PR-contents merge gate posted by the hive as commit statuses (default off;
+# see docs/github-app-setup.md). shadow posts only "verify PR contents (hive)".
+# auto_merge:
+#   pr_gate:
+#     mode: shadow
+#     repos: [your-org/your-repo]
+
+# Optional merge-request safety exceptions. Hive now merges into any protected
+# or unprotected base branch the App can write, while still refusing a PR with
+# zero statuses + zero check runs + zero workflow runs. `allow_unprotected_base`
+# is accepted as a deprecated no-op for old configs; list only repos that
+# intentionally have no CI in `no_ci_ok`.
+# auto_merge:
+#   allow_unprotected_base:
+#     - legacy-entry-no-longer-needed
+#   no_ci_ok:
+#     - your-org/docs-only-repo
+#   # One human step per agent PR at ACMM L5 (src/docs/hive-merge.md): a trusted
+#   # merger's Approve review on the current head plus removing the level hold
+#   # queues the PR for auto-merge. Per repo, off by default.
+#   queue_on_approve_and_unhold:
+#     - your-org/your-repo
+#   # Contributor-lane tier (src/docs/hive-merge.md#contributor-lane-auto-merge):
+#   # merges a green, soaked, reviewer-approved PR from a contributor the
+#   # operator trusts. The author is admitted either by holding a require_tiers
+#   # tier on their contributor-registry profile (registry_tiers_sufficient,
+#   # default true) or by closing an issue that carries this hive's verified
+#   # hive:claim marker for them.
+#   contributor_lane:
+#     enabled: true
+#     soak_minutes: 120
+#     require_reviewer_verdict: true
+#     require_tiers: [trusted, merger]
+#     registry_tiers_sufficient: true
+
+# Optional suspicious-activity alerts. Default: enabled, `sentinel-alert` is a
+# hard block for untrusted authors, and trusted authors (Hive App, owner-tier
+# authorized users, allow-listed bots) receive informational notices only.
+# sentinel:
+#   trusted_authors_block: false  # set true to block trusted authors too
+#   auto_refine:                  # opt-in, default off (#22248)
+#     enabled: false              # refine a (path, shape) after N releases at distinct heads
+#     min_releases: 3             # N; re-releases of one head count once
+#     max_shapes: 5               # hard cap on auto-refined pairs (ceiling 20)
+
+# Optional observe-only session taint recorder (docs/design/session-taint.md).
+# Default: off, and nothing is recorded. When enabled it keeps a bounded,
+# in-memory record of coarse labels per agent session and logs and audits which
+# rule WOULD have held a later relay write. It never blocks, holds or changes
+# anything and stores labels, counts and ids only. Takes effect at restart.
+# session_taint:
+#   enabled: false
+#   max_sessions: 256
+#   max_labels_per_session: 32
+#   max_decisions: 128
+
+# Hive-curated `good first issue` advertising (default ON; `enabled: false`
+# opts out). A periodic sweep scores open, unclaimed issues; the few that qualify get
+# GitHub's canonical `good first issue` + `help wanted` labels and ONE welcome
+# comment that pitches the issue to contributors bringing their own coding
+# agent and links this hive's relay page (<dashboard.public_url>/contribute?
+# issue=<owner/repo>#<n>). Not a hold: when a hive agent starts the issue the
+# label comes off and the comment is marked superseded. Needs
+# dashboard.public_url (or a hub-assigned dashboard URL).
+# See docs/good-first-issue.md.
+# good_first_issue:
+#   enabled: true           # default; false opts out
+#   interval: 15m           # sweep cadence (short: the scanner claims fresh issues within minutes)
+#   max_per_repo: 5         # issues wearing the label per repo, including hand-labelled
+#   max_per_sweep: 2        # new selections per repo per pass
+#   min_age: 1h             # never advertise an issue younger than this
+#   min_body_chars: 80
+#   max_body_chars: 4000
+#   max_packages: 2         # source directories an issue may mention
+#   min_score: 2            # positive signals required
+#   reselect_cooldown: 168h # a released issue stays out this long
+#   exclude_labels: [kind/epic, epic, meta, security]  # replaces the built-in list
+#   repos: []               # empty = every watched repo
+#   docs_url: https://github.com/hivecommons/hive/blob/v5/src/docs
+#   comment_template: ""    # text/template over gfi.Vars; must contain {{ .Marker }}
+
+# Code scanning issues (default OFF): file a repo's open GitHub code scanning
+# alerts (CodeQL, OSSF Scorecard, Trivy, ...) as grouped issues sized for one
+# PR, and close them when every alert is fixed or dismissed. Needs the App
+# permission "Code scanning alerts: Read-only". See docs/code-scanning.md.
+# code_scanning:
+#   interval: 1h              # pass cadence (at least 10m)
+#   min_severity: high        # critical | high | medium | low | note
+#   include_tools: []         # empty = every tool, e.g. [CodeQL, Trivy]
+#   exclude_rules: []         # added to the default Scorecard posture list; "!SASTID" re-includes
+#   max_new_issues_per_run: 5 # new issues per repo per pass
+#   repos:
+#     acme/widget:
+#       enabled: true
+
+# Optional contributor help/community links. Shown on /contribute Onboarding,
+# Operations, and printed by relays when they connect. Empty/omitted defaults to
+# Hive's contributor docs and issue tracker. URLs must be absolute http(s).
+# Prefer discord.gg invites over discord.com/channels URLs for new contributors.
+# contribute:
+#   # Registration tokens: mandatory lifetime; optional inactivity cutoff.
+#   # Env overrides: HIVE_CONTRIBUTE_TOKEN_MAX_AGE / HIVE_CONTRIBUTE_TOKEN_IDLE_MAX.
+#   token_max_age: 2160h # 90 days (Go durations do not accept days)
+#   token_idle_max: 0s # off
+#   help_links:
+#     - label: Contributor docs
+#       url: https://github.com/hivecommons/hive/blob/v5/src/docs/contributor-relay.md
+#     - label: Chat with other contributors
+#       url: https://hivecommons.dev/discord
+#   # Stage-072 fix budget (hivecommons/hive#12436): how many red-PR fix-pr
+#   # sub-sessions one contributor's relay may run beside its primary session
+#   # (the relay advertises its own count; the hub clamps to this). 1 forces
+#   # preempt mode. Queued fixes are served before new work.
+#   max_parallel_fixes: 2
+#   # Preempt mode: minimum uninterrupted run time of a resumed primary task
+#   # before the hub may preempt that contributor again.
+#   min_focus_window: 30m
+#   # Longest, in seconds, a contributor relay may hold a paused task
+#   # (task_pause_v1, hivecommons/hive#24537). The lease, claim and issue hold
+#   # stay while paused; past this the task is released with no failure
+#   # booked. 0 refuses pauses. Default 3600, capped at 14400 (4 hours).
+#   pause_max_hold_s: 3600
+
+# GitHub App / PR policy. The #5117 self-authorization hold defaults on through
+# ACMM L5 and off at ACMM L6 (Autonomous). App-authored PRs whose only
+# tracked rationale is an unacknowledged hive-filed issue receive `hold` until a
+# human signs off on the direction. Set true to keep that hold at L6; set false
+# below L6 only for hives that are allowed to act on their own findings.
+# github:
+#   self_authorization_hold: true
+#
+# Issue lifecycle automation. Defaults shown: after a hive/trusted fix PR
+# merges, Hive posts a close marker and closes the fixed issue as completed
+# itself, because GitHub only auto-closes keyword-linked PRs that target the
+# repository default branch. Add `hive: needs-confirmation` to a specific
+# issue, or set reporter_confirmation: true globally, only when human-filed
+# bug issues must wait for reporter verification before closing.
+# issues:
+#   close_on_merge: true
+#   close_on_merge_backfill_interval: 1h
+#   reporter_confirmation: false
+#   # Non-exempt reporters' SHA-less bugs get this soft label, not `hold` (#12002).
+#   # Owners/maintainers, hive accounts, issues naming repo paths and waived issues are exempt (#18866).
+#   sha_hold_trusted_label: needs-sha
+#   # Recheck hive-applied hold/blocked; a named blocker must settle before blocked lifts.
+#   lift_hive_hard_suppress: true
+#   hard_suppress_reconcile_interval: 30m
+#   # Comment once on new RFC/feature issues with the existing settings that
+#   # may already cover them; never labels or closes (#13575). Default off.
+#   rfc_existing_check:
+#     enabled: false
+#     post_when_nothing_found: false
+#     labels: [rfc, enhancement, kind/feature]
+#     max_matches: 5
+#     max_age: 168h
+#   # Write the work items agents file for contributors so the weakest
+#   # model contributors used in the last 30 days can finish them on the
+#   # first try: the filing kicks list those models with their run counts
+#   # and rates, plus a writing checklist, and new work items get a marker
+#   # naming the models and a missing-parts note. The relay always files
+#   # the issue. Changes how issues are written, never who may take one.
+#   # Default off.
+#   write_for_floor_tier: false
+#
+# Optional per-repo override for the same policy. Omit a repo entry (or omit
+# self_authorization_hold in it) to inherit github.self_authorization_hold, then
+# the live ACMM-level default when the hive-wide setting is also unset.
+# project:
+#   repo_policies:
+#     - repo: console
+#       self_authorization_hold: false
+#     - repo: sensitive-repo
+#       auto_merge: false  # PRs may be opened, but Hive will not merge them.
+#     - repo: serialized-repo
+#       # How Hive merges here: direct (default) or hive-serialized. It decides
+#       # how, never whether — auto-merge level, auto_merge, pauses and holds
+#       # still apply. An unrecognised value is a config error and Hive will
+#       # not merge into that repo. Unrelated to knowledge.primer.merge_strategy.
+#       # Downgrading to a Hive without this key silently ignores it, and the
+#       # repo goes back to direct.
+#       merge_strategy: hive-serialized
+#     - repo: busy-repo
+#       # Cap on open hive PRs still waiting on a human (#13645). At the cap
+#       # hive-open-pr refuses new PRs here; issue filing is unaffected. 0 means
+#       # the default of 12; omit the key for no cap.
+#       max_open_held_prs: 0
+  # Optional: how the issues and PRs your agents file should read. Rendered as
+  # ${WRITING_GUIDE} in every default policy that files an issue or PR, right
+  # before the body template the agent fills in — next to the template, which
+  # is where a style rule has to sit to be followed (a rule in AGENTS.md
+  # arrives as background and loses to the template). Also carried into the
+  # contributor relay's task prompt, so PRs a contributor opens for your repos
+  # read the same way your own agents' do. Empty (the default) renders nothing.
+  # See src/docs/agent-configuration.md.
+  # writing_guide: |
+  #   A person who was not in your head will read this. Write for them.
+  #   Open with two or three short sentences: what changed, why, and what
+  #   to look at. Short sentences. One idea per bullet. Put evidence under a
+  #   <details> block and keep it to about 300 words outside that block.
+
+# Optional upstream watch for forked repos (src/docs/upstream-watch.md). Off by
+# default. Keys under repos must be listed in project.repos. If `upstream` is
+# omitted it is resolved from the GitHub fork parent at runtime.
+# upstream_watch:
+#   enabled: true
+#   interval: 6h                       # default 6h
+#   repos:
+#     repo-one:
+#       upstream: origin-owner/thing   # optional owner/repo
+#       sources: [releases, prs]       # default: both
+#       pr_labels: [bug, security]     # empty = all merged PRs
+#       exclude_paths: [macos/**]      # upstream files this fork keeps but does not support
+#       max_issues_per_run: 5          # omit = no cap
+#       label: upstream/port           # default upstream/port
+#       candidates: true               # label merged fork fixes upstream still needs as upstream-candidate
+#       candidates_since: 2026-01-01   # optional merge date to scan from; default start_from, else the fork point
+
+ioscan:
+  enabled: true                           # default: true; scans untrusted text before agent kicks
+  fail_mode: open                         # default: open at L1–L4, closed at ACMM L5–L6 (packs); open redacts, closed blocks Critical injection kicks and canary leaks
+  canaries: true                          # default: true (nil == on); set false to opt out. Plants per-kick exfiltration canaries and scans agent egress
+  classifier:
+    enabled: false                        # default: false; optional LLM judge for semantic plain-English injections
+    model: ""                             # empty uses governor.litellm default_model, then gpt-4o-mini
+    backend: ""                           # empty = HTTP endpoint; "claude" runs the classifier through the tool-less CLI (copilot/codex/gemini refused at boot)
+    reasoning_effort: ""                  # model endpoint only: optional OpenAI reasoning_effort (e.g. "none" to disable thinking within the 180-token cap); empty omits it
+    cli_budget_per_eval: 8                # CLI backend only: classifier calls per scheduler pass
+    cli_daily_quota: 500                  # CLI backend only: classifier calls per UTC day
+    warn_threshold: 0.55                  # advisory bead/audit threshold
+    block_threshold: 0.85                 # open=redact, closed=block kick
+
+# Spoke-wide backend allow/deny list (optional). Deny wins; an empty allow
+# means every backend is allowed. ACMM pack apply never places an agent on a
+# disallowed backend (it falls back to the first allowed entry, else the hive
+# default, and moves pack-owned agents off it), and
+# PUT /api/config/agent/{name}/models rejects such a placement with 400.
+# backends:
+#   allow: [claude, codex]
+#   deny: [copilot]
+
+# Agent CLAUDE.md policies from a git config repo (optional).
+# Uncomment and set to your own policy repo if you have custom agent prompts.
+# policies:
+#   repo: https://github.com/your-org/hive-config
+#   path: agents/
+#   local_dir: /data/policies
+#   poll_interval: 5m
+
+# Agent definitions — each agent runs as a child process.
+# All behavior metadata (color, sort, keywords, etc.) is optional and auto-populated
+# for known agent names. New/custom agents should set these fields explicitly.
+agents:
+  # github_api_hourly_cap: 300            # Per-agent charged GitHub API responses/hour through the proxy; 0 disables.
+  # cli_memory:                           # Fleet CLI auto-memory policy; each agent may override it with its own cli_memory block
+  #   drain_to_knowledge: false           # Drain each CLI memory fact into a draft knowledge entry (kick, Claude SessionEnd hook)
+  #   drain_on_write: false               # Also drain a Claude memory file as soon as it is written (PostToolUse hook); needs drain_to_knowledge
+  scanner:
+    # id: scan-01                         # Stable internal key (defaults to YAML key)
+    enabled: true
+    backend: claude                       # claude | copilot | gemini | goose | bob | pi | codex | aider | vllm | llm-d | litellm | watsonx
+    model: claude-sonnet-4-6
+    # caveman_mode: lite                  # optional, experimental: lite | full | ultra | wenyan; omit to disable
+    # jev_mode: assist                    # optional: give the agent the Jev typed-decision tool (off | assist); omit to disable
+    beads_dir: /data/beads/scanner
+    # replicas: 3                         # Optional pool: scanner, scanner-2, scanner-3 (max 5)
+    clear_on_kick: true                   # Send /clear before each kick to reset context
+    display_name: Code Scanner
+    description: Triages GitHub issues and PRs — dispatches fix agents, enforces SLA
+    role: scanner                         # Semantic role for behavioral dispatch
+    sort_order: 20                        # Sidebar ordering (lower = higher)
+    emoji: "🔍"                           # Discord identity
+    color: "#3498db"                      # Dashboard color (hex)
+    aliases: ["sc"]                       # Discord shortcodes
+    lane_keywords: ["bug", "triage", "typo", "fix"]  # Issue classification routing
+    detect_keywords: ["scanner", "triage", "issue", "bug"]  # Token session detection
+    kick_template: scanner-CLAUDE.md      # Prompt template filename (or omit for convention)
+    include_repos: true                   # Append repos section to kicks (prompt text only —
+                                          #   authorizes repos, does not clone them)
+    # task_mcp:
+    #   drop_stuffed_context: false       # When this agent has the hive-task MCP server
+                                          #   (Claude Code launches only), render
+                                          #   ISSUE_LIST/PR_LIST/MERGE_ELIGIBLE as
+                                          #   repo#N refs only; default false.
+    # repos: [repo-one]                   # WHICH repos this agent serves. Omit (the default)
+                                          #   for the whole hive. Naming repos makes the agent
+                                          #   a specialist: handed work only on these, its
+    # github_api_hourly_cap: 200          # Optional per-agent override; 0 disables this agent's cap.
+                                          #   $HIVE_REPO/$HIVE_REPOS follow, and writes to any
+                                          #   other repo are REFUSED by the proxy and the
+                                          #   hive-open-pr / hive-merge / hive-open-issue
+                                          #   relays. See src/docs/per-repo-agents.md.
+    bead_role: worker                     # "supervisor" or "worker"
+    # stats_display:                      # Custom stats for sidebar (omit for defaults)
+    #   - key: actionable
+    #     label: Actionable
+    #     source: status
+    #     field: actionableCount
+    #     style: spark
+    #     trend_field: actionable
+    # channels:                             # Trigger channels (omit = governor kicks only)
+    #   - type: kick                        # Keep governor timer kicks
+    #   - type: webhook                     # Also trigger on GitHub events
+    #     events: ["issues.opened", "issues.labeled"]
+    #   - type: bead                        # Trigger on matching bead metadata
+    #     match: { nudge_target: scanner }
+    # tools:                                # Declarative tool permissions (overrides mode)
+    #   preset: full                        # advisory | issues-only | issues-prs | full
+    #   rules:
+    #     - pattern: "mcp__github__delete_*"
+    #       action: deny
+    #       reason: "scanners should not delete repos"
+    # connections:                           # External service integrations
+    #   - name: github-mcp
+    #     type: mcp
+    #     uri: "stdio:///usr/local/bin/mcp-github"
+    #   - name: jira
+    #     type: api
+    #     uri: "https://jira.example.com/rest/api/2"
+    #     auth:
+    #       type: env
+    #       env_var: JIRA_TOKEN
+    #     env_name: JIRA_BASE_URL
+  reviewer:
+    enabled: true
+    backend: copilot
+    model: claude-fable-5
+    role: reviewer
+    mode: ADVISORY
+    converse: true
+    kick_template: reviewer-queue.md
+    include_repos: true
+    clear_on_kick: true
+    review_models:
+      pool:
+        - {backend: copilot, model: gpt-5.6-terra}
+        - {backend: copilot, model: gemini-3.7-flash}
+        - {backend: copilot, model: claude-opus-4-6}
+      exclude_author_model: true     # default true; never review with the author model
+      exclude_author_family: false   # default false; true also skips same vendor prefix
+      fallback: pinned               # pinned | skip | requires_human
+  ci-maintainer:
+    enabled: true
+    backend: claude
+    model: claude-sonnet-4-6
+    beads_dir: /data/beads/ci-maintainer
+    clear_on_kick: true
+    display_name: CI Maintainer
+    description: Post-merge quality gate — monitors CI health, coverage, GA4 errors
+    sort_order: 30
+  quality:
+    enabled: true
+    backend: claude
+    model: claude-sonnet-4-6
+    beads_dir: /data/beads/quality
+    clear_on_kick: true
+    display_name: Quality
+    description: Runs automated test suites — coverage gates and regression checks
+    role: quality
+    sort_order: 35
+    # Standby contributors (RFC #7629): when this lane is paused for BUDGET,
+    # offer its queue to approved standby contributors whose model
+    # configuration clears the lane's floor. Manual dispatch uses this block;
+    # auto_dispatch additionally opts the lane into automatic attempts while
+    # it is paused. See src/docs/design/standby-contributors.md.
+    #
+    #   min_model_capability  T1 | T2 | T3, defaulting to T1 — the STRONGEST
+    #                         floor, so adopting the block without thinking
+    #                         about it gets the safe answer. "unknown" is
+    #                         rejected at load: it is the ABSENCE of a tier,
+    #                         not a weak one, and a lane floored at unknown is
+    #                         a lane anything clears. The floor is READ-ONLY on
+    #                         every surface — lowering it is an edit to this
+    #                         file, never a control, and nothing Hive renders
+    #                         proposes it.
+    #   daily_cap_per_contributor
+    #                         0 (the default) means NOTHING is dispatched,
+    #                         which is what makes the block safe to adopt
+    #                         before the dispatch path exists.
+    #   enabled: true         REQUIRES a non-empty hub.standby_contributors
+    #                         list below, or the hive fails to load: a lane
+    #                         that is on with nobody approved is a
+    #                         misconfiguration, not a silently inert setting.
+    #   auto_dispatch: false  default off; when true, Hive may dispatch from
+    #                         this lane automatically while the governor has
+    #                         paused it for budget.
+    # standby:
+    #   enabled: false
+    #   auto_dispatch: false
+    #   min_model_capability: T1
+    #   daily_cap_per_contributor: 0
+    # Contributor-first lane: make a connected contributor relay that is
+    # "Acting as" this role the lane's PRIMARY worker. While one is connected
+    # (fresh heartbeat, not failure-paused) the governor withholds this
+    # agent's kicks, so the hive's own inference budget is not spent on work a
+    # contributor is already covering — the opposite order from standby, which
+    # offers paused BUDGET work. Kicks resume on the normal cadence once no
+    # relay has covered the role for contributor_first_grace. The role must be
+    # delegatable (hub.contribute_delegatable_roles, or the default scanner /
+    # quality / outreach) or the hive fails to load. See
+    # src/docs/agent-configuration.md#contributor-first-lanes-contributor_first.
+    # contributor_first: false
+    # contributor_first_grace: 10m
+  architect:
+    enabled: false                        # Disabled by default — enable for design work
+    backend: claude
+    model: claude-sonnet-4-6
+    beads_dir: /data/beads/architect
+    clear_on_kick: false
+    display_name: Architect
+    description: Designs RFCs for cross-cutting changes
+    sort_order: 40
+  supervisor:
+    enabled: true
+    backend: claude
+    model: claude-sonnet-4-6
+    beads_dir: /data/beads/supervisor
+    clear_on_kick: true
+    display_name: Supervisor
+    description: Orchestrates all agents — sweeps, enforces cadence, monitors health
+    sort_order: 10
+    bead_role: supervisor
+  outreach:
+    enabled: false
+    backend: claude
+    model: claude-sonnet-4-6
+    beads_dir: /data/beads/outreach
+    clear_on_kick: false
+    display_name: Outreach
+    description: Drives CNCF ecosystem engagement — ADOPTERS, ACMM badges, community PRs
+    sort_order: 50
+    include_repos: false                  # Outreach targets external repos
+  sec-check:
+    enabled: false
+    backend: claude
+    model: claude-sonnet-4-6
+    beads_dir: /data/beads/sec-check
+    clear_on_kick: true
+    display_name: Security
+    description: Audits dependencies, container images, secrets exposure
+    sort_order: 60
+  guide:
+    enabled: false
+    backend: copilot
+    model: claude-sonnet-4-6
+    beads_dir: /data/beads/guide
+    clear_on_kick: true
+    display_name: Guide
+    description: Documentation and architecture guide — explains, documents, and files doc work
+    role: guide
+    sort_order: 15
+    emoji: "🧭"
+    color: "#8e44ad"
+    kick_template: guide-advisory.md
+    include_repos: true
+  strategist:
+    enabled: false
+    backend: copilot
+    model: claude-sonnet-4-6
+    beads_dir: /data/beads/strategist
+    clear_on_kick: true
+    display_name: Strategist
+    description: Roadmap alignment, experiments, and cross-agent trend analysis
+    role: strategist
+    sort_order: 70
+    emoji: "🧠"
+    color: "#f39c12"
+    kick_template: strategist-holdgated.md
+    include_repos: false
+  brainstorm:
+    enabled: false
+    backend: copilot
+    model: claude-sonnet-4-6
+    beads_dir: /data/beads/brainstorm
+    clear_on_kick: true
+    display_name: Brainstorm
+    description: On-demand inception and ideation agent
+    role: brainstorm
+    sort_order: 5
+    emoji: "💡"
+    color: "#f39c12"
+    kick_template: brainstorm-advisory.md
+    include_repos: false
+    on_demand: true
+    stale_timeout: 7200
+
+# Repeat-failure check (#14550): notice an agent running the same failing shell
+# command again and again. Monitor only — it never pauses the agent. Off by
+# default; while off Hive collects no command records and adds nothing to an
+# agent's environment or home. While on, fresh-bash backends launch with
+# BASH_ENV (a Hive-owned recording script) and SHELL=/bin/bash, so bob runs its
+# commands in bash instead of dash. Values shown are the defaults.
+# repeat_failure:
+#   enabled: false
+#   threshold: 5          # same command, same result, this many times...
+#   window_s: 600         # ...within this many seconds raises a note
+#   no_data_after_s: 900  # shell activity but no record this long = "not receiving data"
+#   exclude:              # command prefixes that fail by design while waiting
+#     - gh pr checks
+#     - gh run watch
+
+# Hub — hive-wide contributor settings. Shown here only for the standby keys
+# (RFC #7629); the contribute admission filters live on the dashboard's
+# Operations tab and are written back here.
+# hub:
+#   # The APPROVED standby list. Approval is durable and lives here; a relay
+#   # declaring standby is volunteering, and volunteering grants nothing. A
+#   # login here grants nothing else either — not a trust tier, not a role, not
+#   # a credential. An approved standby contributor receives the full task
+#   # context for any repository the lane serves, including private ones if you
+#   # have enabled that below: approve only people you would give read access to.
+#   standby_contributors: [alice, bob]
+#
+#   # Which contributor model configurations count as which capability tier.
+#   # OWNER-AUTHORED, and Hive ships NO defaults: an unmapped configuration is
+#   # unknown, and unknown never clears any floor — so a hive that has not
+#   # written this mapping reports "0 qualify" rather than admitting a model
+#   # nobody assessed. The WHOLE configuration is the key, so the same model at
+#   # a different reasoning effort is a different entry; two entries for one
+#   # configuration are a load error rather than last-one-wins.
+#   standby_model_tiers:
+#     - { backend: claude, model: claude-opus-5,  reasoning_effort: high, tier: T1 }
+#     - { backend: codex,  model: gpt-5.6-terra,  reasoning_effort: high, tier: T2 }
+#
+#   # Which classes of WORK ITEM may be offered to standby, and at what tier.
+#   # OWNER-AUTHORED and AUTHORITATIVE. Hive's classifier can propose a tier
+#   # for an item; a proposal never adds an entry here and never widens one.
+#   #
+#   # It SHIPS EMPTY, and empty means item-tier matching is not in force at
+#   # all: the lane floor decides alone and nothing changes until you opt in.
+#   # Once there is one entry, an item matching none of them is unknown, and an
+#   # unknown item is not standby-eligible. Matching then needs BOTH bars: a T1
+#   # configuration may take a T3 item, a T3 configuration may not take a T1
+#   # item. An entry is keyed on (repo, label); omit repo to apply it to every
+#   # repository the lane serves, and duplicate tuples are a load error.
+#   #
+#   # A T3 entry MUST name its signal, because that is what T3 eligibility
+#   # means here:
+#   #
+#   #   An item is T3-eligible only if its correctness is established by an
+#   #   automated signal a reviewer can read without reconstructing the change.
+#   #
+#   # Explicitly NOT T3: anything whose acceptance rests on taste, naming,
+#   # prose quality or "does this belong here" — including changelog entries
+#   # and doc rewrites, which look small and review expensively.
+#   standby_item_tiers:
+#     - { repo: my-org/repo-a, label: dependencies, tier: T3, signal: "the lockfile diff plus green CI" }
+#     - { repo: my-org/repo-a, label: broken-link,  tier: T3, signal: "the link checker" }
+#     - { label: kind/security, tier: T1 }
+#
+#   # Private repositories are OFF by default. Task context for a private repo
+#   # is read access in substance.
+#   standby_allow_private_repos: false
+
+# Governor — adaptive scheduler that adjusts agent cadences based on queue depth
+governor:
+  # GitHub's "Approve and run workflows" gate (#16603). Approval starts CI
+  # only; writeback, hold, review and merge gates still apply.
+  # ci:
+  #   auto_approve_workflows: true
+  #   auto_approve_workflow_actors: ['dependabot[bot]', 'renovate[bot]']
+  # An explicit [] trusts only this hive's App and heads a person admitted
+  # from the dashboard (Approve); the automerge label alone never counts.
+  # Approving uses the App token: the App needs Actions: Read and write.
+  eval_interval_s: 300                    # Seconds between governor evaluations
+  eval_interval_max_s: 1800               # Cap when API budget mode stretches evals
+  eval_interval_webhook_s: 900            # Base interval while GitHub webhooks are healthy (see /api/webhook/github)
+  webhook_wake_debounce_s: 10             # Quiet period after an invalidating webhook before the early eval cycle
+  webhook_wake_min_gap_s: 30              # Minimum gap between webhook-triggered eval cycles
+  conserve_interval_multiplier: 2         # Eval interval multiplier in API budget conserve mode
+  optional_sweep_every_n_cycles: 1        # Run optional sweeps every Nth normal cycle (1 = every cycle)
+  # api_budget_pacing: true               # Off by default. Lengthen the eval and sweep intervals when the current GitHub call rate
+  #                                       # would use up the budget (above github.api_reserve) before the rate-limit window resets
+
+  # Prow merge-gate self-satisfaction (P0-1). On a Prow-managed repo Tide
+  # merges only with `lgtm` + `approved`. After the soak this pass applies both
+  # labels to a green, conflict-free, non-draft PR by author/hive or
+  # role/trusted, so a
+  # human no longer has to. It never merges; Tide does. PRs carrying a hold,
+  # needs-human, 045/085 decision, conflicts-with-open-pr or WIP label, and
+  # ADOPTERS/llm-d PRs, are left alone.
+  # merge_gate_self_satisfy_enabled: true # default on; false is the kill switch
+  # merge_gate_self_satisfy_soak: 15m     # PR and current head age; 0 disables the pass
+  # merge_gate_self_satisfy_max_per_pass: 3
+  # merge_gate_self_satisfy_stage_050: false # default off; true also labels PRs parked at stage/050-review-pending
+
+  # Stacked PRs (docs/stacked-prs.md, hivecommons/hive#22615). A PR another
+  # open PR carries (its head commit is one of the stack PR's commits, or the
+  # stack's body says `Carries #N`) gets no fix-pr, CI repair or re-run,
+  # automerge or stale-draft handling while the stack is open; the work view
+  # lists it as "Carried in #N". GitHub native stacks are read when GitHub
+  # offers them. On by default.
+  # stacked_prs:
+  #   enabled: true
+  #   head_containment: true
+  #   body_convention: true
+  #   on_stack_merged: off     # off | label | close the constituents a merged stack landed
+  #   per_repo:
+  #     owner/repo: { on_stack_merged: label }
+  # ci:
+  #   rerun_queue_limit: 20    # queued runs at which the hive's own CI re-runs wait; 0 = off
+
+  # First-time contributor welcome (see docs/good-first-issue.md#welcoming-first-time-contributors).
+  # When a human whose GitHub author_association is FIRST_TIME_CONTRIBUTOR /
+  # FIRST_TIMER opens a PR, post one comment (per author per repo, marker
+  # <!-- hive:first-timer-welcome -->) inviting them to run their own hive.
+  # Needs dashboard.public_url (or a hub-assigned dashboard URL).
+  # first_timer_welcome:
+  #   enabled: true           # default; false opts out
+  #   template_path: ""       # optional text/template file over firsttimer.Vars; must contain {{ .Marker }}
+
+  # Self-merge review gate (#12592). Immediately before the hive merges its
+  # own (App-authored) PR, read the swarm review verdict for the head SHA:
+  # no-review-bundle / awaiting-review-approval / changes-requested:<perspectives>
+  # hold the merge in enforce mode; shadow (default) only records what the gate
+  # would have held in the evidence bundle and merges as today. The effective
+  # mode is the strictest of this knob, review.require_approval (enforce) and
+  # review.shadow (shadow); all three are re-read on every evaluation.
+  # review_gate:
+  #   mode: shadow            # off | shadow | enforce
+
+  # Kick prompt list caps (#7368). Every issue list and every PR list in a
+  # kick is cut at these counts, with an explicit "… and N more" line, so a
+  # large backlog cannot balloon the prompt (302 open PRs once produced a
+  # 69.5 KiB kick that took ~3 minutes to type into the agent). Zero/absent
+  # means the default; there is no "uncapped".
+  # kick_limits:
+  #   max_issues: 100
+  #   max_prs: 50
+
+  # No-progress kick ledger (#22337). A model that answers the SAME prompt
+  # against the SAME head with the SAME non-progressing outcome (no-op or
+  # question) is re-kicked at the 30-minute backoff cap forever. After
+  # escalate_after identical outcomes in a row the agent's item is labelled
+  # needs-human with one comment, and an identical kick is withheld until the
+  # prompt or head changes. A new head, a new prompt or a progressing outcome
+  # resets the run. Default on; the ring is in memory and a restart forgets it.
+  # kick_no_progress:
+  #   enabled: true
+  #   escalate_after: 3
+
+  # Agent self-healing watchdog (RFC #4665): k8s-style liveness/readiness
+  # reconciliation. Observes the tmux pane (not the state echo), restarts dead
+  # agents with exponential backoff, escalates crash loops to pause + alert,
+  # and publishes Ready/Authenticated/Producing conditions per agent. The whole
+  # block is optional — omitted fields use the defaults shown.
+  # watchdog:
+  #   # mode: how much authority the watchdog has.
+  #   #   observe (default) — classify, publish conditions, raise alerts and
+  #   #                       record what it WOULD have done. Takes no action.
+  #   #   heal            — additionally restart dead agents and pause crash loops.
+  #   #   off             — do not run at all.
+  #   # Start in observe, read the audit log, then promote to heal.
+  #   # HIVE_WATCHDOG_PAUSE=true on the deployment downgrades heal to observe
+  #   # fleet-wide without editing any hive's config.
+  #   mode: observe
+  #   probe_interval_s: 300               # Minimum seconds between sweeps
+  #   liveness:
+  #     stuck_overlay_after: 10m          # Unanswered modal older than this -> restart
+  #     shell_prompt_after: 5m            # Bare shell / silent pane grace before restart
+  #   restart:
+  #     backoff: [1m, 2m, 4m, 8m, 16m]    # Per-consecutive-failure delay; last entry is the cap
+  #     crash_loop_after: 5               # Consecutive failures before pause + alert
+  #     healthy_reset: 30m                # Continuous-ready window that clears the counter
+  #   readiness:
+  #     no_production_for: 6h             # Zero production evidence -> Producing=False + warning
+  #                                       # (only when work is actually queued; an
+  #                                       #  idle agent with an empty queue is correct)
+  #   auth_probe: true                    # Per-provider credential probes (rotation machinery)
+
+  # Optional provider rotation (RFC #5698 phase 1): move agents away from a
+  # provider whose measured usage crosses the threshold. This surfaces existing
+  # headroom probes only; capacity normalization, placement, pacing, and tier
+  # floors remain outside this block.
+  # rotation:
+  #   enabled: false                      # Opt in; default false
+  #   threshold_pct: 85                   # Exhausted at this usage percentage (1-100)
+  #   high_volume_cadence_s: 1800         # Agents at/below this cadence avoid subscription providers
+  #   providers:
+  #     github:
+  #       class: subscription             # subscription or metered
+  #       backends: [copilot]             # Backend IDs from GET /api/config/backends
+  #       monthly_allowance: 1000         # Optional entitlement when APIs report usage only
+  #     anthropic:
+  #       class: metered
+  #       backends: [claude]
+  #   agents:
+  #     planner: T2                       # Capability tier: T1, T2, or T3
+  #     ci-maintainer: T1
+  #   fallback_ladder:                    # Tried in order before stranding an agent when no probed provider has headroom
+  #     - backend: opencode
+  #       model: ""                       # Empty clears the agent's model override
+  #   fallback_hold_s: 3600               # Minimum time on the ladder, and since the own backend was last seen exhausted, before restore
+  #                                       # A hive restart forgets the ladder move: the agent stays on the target until changed by hand
+  #   auth_failover:                      # Validated at boot; does not switch any agent yet
+  #     enabled: false
+  #     grace_s: 600
+  #     recovery_cooldown_s: 1800
+  #     agents:
+  #       planner:                        # Must be a configured agent
+  #         - backend: opencode           # Must differ from the agent's configured backend
+
+  labels:
+    automerge: lgtm                     # Label applied by merger queue; default is lgtm
+    # exempt: [do-not-merge]             # Labels that hide issues/PRs from agent queues
+    # ready_for_review: ready-for-review # Gate label the hive applies instead of `hold` when its PR waits on review (#18468)
+    # decision_needed: decision-needed   # Gate label the hive applies instead of `hold` when it needs a human decision
+    # priority_order:                   # Rank human-filed actionable issues by these labels, highest first, then oldest first (#21461); [] = off; ignored (with a boot warning) when priority is set (#22215)
+    #   - priority/critical-urgent
+    #   - priority/important-soon
+    # priority:                         # Label-to-priority mapping on the normalised scale (urgent/high/medium/low/none) shared with Jira and Projects (#22215).
+    #   - label: priority/critical-urgent  # Mapped labels are the tier-0 membership; inside tier 0 issues rank by priority (urgent first), then table order, then oldest first
+    #     priority: urgent                 # none keeps a label in tier 0 unranked; [] turns the ranking off (membership keeps its legacy source)
+    #   - label: priority/important-soon   # Absent: seeded from HIVE_ACTIONABLE_PRIORITY_LABELS (membership) and priority_order (ranking), so nothing changes unless configured
+    #     priority: high                   # Scanner beads for issues with a mapped label get the mapped priority deterministically (urgent=0 through low=3)
+    #   - label: kind/bug
+    #     priority: none
+    stage:                              # Hive-owned stage/NN-* pipeline labels (docs/labels-and-control-signals.md)
+      enabled: true                     # One stage label per open issue/PR, plus author/* and the stage/stalled marker
+      # stalled:                        # stage/stalled = "no activity"; never applied while the item waits on the hive (#12534)
+      #   require_quiet: true           # measure dwell from the last outside activity (push/comment/review/CI); false = from stage entry
+      # dwell:                          # Per-stage "stalled" thresholds by slug; 0 = never
+      #   review-pending: 1h
+      #   needs-author: 24h            # stage/071: human-authored red PR, the author must act
+      #   returned-to-contributor: 24h  # stage/072: clanker red PR handed back to its hive
+      #   awaiting-merge-admission: 30m  # a stall here = the lane, not the author; the hive comments the last skip reason
+      # contributor_nudge:              # stage/072: one @-mention comment per head + relay fix-pr interrupt (#12436)
+      #   enabled: true
+      #   renudge_interval: 24h         # second (and last) nudge; default = the stage dwell
+      #   ci_failure_cooldown: 6h       # a new head red on a different check set inside this window folds into the one nudge comment (#17328)
+      # presence_window: 15m            # relay heartbeat this fresh = contributor online → relay interrupt, else comment only
+      # contributor_grace_online: 2h    # nudge unanswered this long (online author) → stage/074 adoption
+      # contributor_grace_offline: 15m  # same for offline / external authors (comment-only nudge)
+      # adoption:                       # stage/074-adopted-by-hive: repair a still-red contributor PR
+      #   enabled: true                 # default true; false leaves the PR in stage/072
+      #   in_place: true                # default true; push to the original branch when GitHub permits
+      #                                 # otherwise supersede with an App PR retaining the author's commits
+      #   strict_attribution: true      # default true; changed in-place heads keep ownership only when
+      #                                 # GitHub links their commits to the App bot (fail closed)
+      #   after_offline: 15m            # default 15m; registered relay offline, measured from the later
+      #                                 # of its last heartbeat and the first stage/072 nudge
+      #   after_unregistered: 15m       # default 15m; no contributor profile, wait after the nudge with no new head
+      #   rebase_attempt_timeout: 15m   # default 15m; a fixer rebase attempt with no push by then (counted from the
+      #                                 # fixer kick that carried it) counts as failed;
+      #                                 # once attempts are spent an in-place adoption re-homes to a superseding PR
+      #   supersede:
+      #     close_first: true           # default true; close the original (hive/superseded, one note naming the
+      #                                 # copy) in the pass that opens the copy; reopened if the copy fails.
+      #                                 # false: original stays stage/074 and closes when the copy merges
+      #   person_after: 24h             # default off; opt-in timer for a person's PR (author/human, or a hive owner's
+      #                                 # agent PR) sent back to 071/072 for a conflict, a failed check or a review
+      #                                 # bot's change request: idle this long → one notice; ACMM L6 only (#19395)
+      #   person_grace: 24h             # default 24h (0/empty = 24h); after the notice with no push, comment, review
+      #                                 # or hold/do-not-merge/needs-human/hive/keep-open label → Adopt now path
+      #   person_repos: [your-org/repo] # default empty; repositories where it applies to owners' agent PRs
+      #   person_human_repos: []        # default empty; repositories where it applies to author/human PRs
+
+  # Optional: read actionable work from Linear instead of GitHub Issues.
+  # Secrets should come from env interpolation, not literal values.
+  # work_source:
+  #   type: linear
+  #   linear:
+  #     api_key: ${LINEAR_API_KEY}
+  #     hold_labels: [hold]              # additive; GitHub's hold defaults still apply
+  #     teams:
+  #       - key: ENG
+  #         repo: your-org/default-repo
+  #         states: [Todo, In Progress]
+  #         cycles: current              # optional; only issues in the active cycle
+  #         projects:                    # optional; when present, only these projects enumerate
+  #           - name: Platform
+  #             repo: your-org/platform
+  #           - name: Mobile             # no repo => team.repo fallback
+
+  # Optional: read actionable work from a GitHub Projects v2 board instead of
+  # bare repo issues. Uses the same GitHub token as the rest of the hive
+  # (needs the read:project scope). See docs/work-sources.md.
+  # work_source:
+  #   type: github_projects
+  #   github_projects:
+  #     project_number: 7                # required — the number in the project URL
+  #     org: your-org                    # optional — defaults to project.org
+  #     states: [Todo, In Progress]      # optional — Status field values; empty = all
+  #     priority_field: Priority         # optional — single-select priority field name
+  #     iteration_field: Sprint          # optional — only current-iteration items when set
+  #     default_repo: your-org/repo      # optional — fallback when an item's repo is unknown
+
+  # Optional: read actionable work from Jira Cloud instead of GitHub Issues.
+  # Read-only. Secrets should come from env interpolation, not literal values.
+  # See docs/work-sources.md.
+  # work_source:
+  #   type: jira
+  #   jira:
+  #     base_url: https://your-org.atlassian.net   # required
+  #     email: bot@your-org.com                     # required — Atlassian account email
+  #     api_token: ${JIRA_API_TOKEN}                 # required — Atlassian API token, not password
+  #     project_keys: [ENG, OPS]                      # used to build the default JQL
+  #     # jql: "project in (ENG) AND statusCategory != Done"  # optional full override
+  #     repo: your-org/default-repo                   # required — repo agents clone for these issues
+  #     hold_labels: [hold, blocked]                   # optional — Jira labels that gate an issue
+
+  modes:
+    surge:
+      threshold: 20                       # Queue depth >= 20 triggers SURGE
+      scanner: 15m
+      ci-maintainer: pause                # "pause" means don't kick this agent
+      quality: pause                      # coverage isn't urgent during fire-fighting
+      architect: pause
+      guide: pause
+      strategist: pause
+      # brainstorm is on_demand and is not kicked by the governor
+    busy:
+      threshold: 10
+      scanner: 15m
+      ci-maintainer: 1h
+      quality: 2h
+      architect: pause
+      guide: 4h
+      strategist: pause
+    quiet:
+      threshold: 2
+      scanner: 15m
+      ci-maintainer: 45m
+      quality: 45m
+      architect: pause
+      guide: 4h
+      strategist: 4h
+    idle:
+      threshold: 0
+      scanner: 15m
+      ci-maintainer: 15m
+      quality: 30m                        # most active when nothing else is happening
+      architect: 30m
+      guide: 4h
+      strategist: 4h
+
+  # Time-of-day cadences are available anywhere an interval appears above.
+  # Each entry must use exactly one of: interval string (e.g. 4h/pause),
+  # times+tz, or cron+tz. Do not mix interval, times, and cron in one value.
+  # examples:
+  #   guide:
+  #     times: ["09:00", "17:00"]        # wall-clock local times
+  #     days: [mon, tue, wed, thu, fri]   # optional; omit for every day
+  #     tz: America/New_York              # required for times/cron
+  #   strategist:
+  #     cron: "30 8 * * mon-fri"          # five-field cron expression
+  #     tz: UTC
+
+  # Advisory digest (see docs/advisory.md). A multi-repo hive keeps one
+  # Hive Advisory Report in project.primary_repo that covers every repo.
+  # advisory:
+  #   per_repo: false                    # true: each monitored repo also gets its own
+  #                                      # report (HIVE_ADVISORY_PER_REPO sets the default)
+
+  # Trajectory review lane — periodic second-model review of running agents.
+  # Enabled by default; it no-ops until endpoint+model resolve here or via litellm.
+  trajectory:
+    enabled: true
+    # endpoint: https://litellm.example.com
+    # api_key_env: HIVE_LITELLM_API_KEY
+    # api_key_file: /secrets/litellm_api_key
+    # interval_s: 300
+    # model: gpt-4o-mini
+    # transcript_lines: 200
+    # on_divergence: pause               # pause | alert
+    # exempt_agents: [outreach]
+
+  # How the one-shot reviewer turns (Let hive decide's model step, grounded
+  # chat answers) reach a model: auto (the endpoint above when one resolves,
+  # else the Claude CLI on the hive's Claude login, run with every tool off),
+  # http (endpoint only) or claude-cli (always the CLI).
+  # reviewer_backend: auto
+
+  # LiteLLM inference backend (optional) — route agents through an
+  # OpenAI-compatible LiteLLM proxy. Agents using backend "litellm" launch
+  # the claude CLI in bare mode and reach the endpoint through the hive's
+  # inference translator (the MITM proxy stays in the path).
+  # SECURITY: never put the API key VALUE here — hive.yaml is rewritten by
+  # the dashboard with env vars expanded. Store only the env var NAME or a
+  # key file path; the key is resolved at use time.
+  # litellm:
+  #   endpoint: https://litellm.example.com   # base URL (HIVE_LITELLM_ENDPOINT overrides)
+  #   api_key_env: HIVE_LITELLM_API_KEY       # env var NAME holding the key (default)
+  #   api_key_file: /secrets/litellm_api_key  # or a mounted key file (default path)
+  #   default_model: gpt-4o                   # model used when an agent has none selected
+  #   ca_bundle: /secrets/litellm-ca.pem      # optional PEM for a private CA
+  #   local_proxy: false                      # run the bundled litellm binary locally
+  #                                           # (config at /data/litellm/config.yaml)
+
+  # Named Model Gateways (optional) — configure one or more OpenAI-compatible
+  # gateways at once (e.g. OpenRouter for public models plus a private LiteLLM
+  # proxy for internal ones); each agent picks one by naming it as its
+  # backend. When this list is empty, a single implicit gateway named
+  # "litellm" is synthesized from the litellm block above, so existing hives
+  # keep working with zero config change.
+  # gateways:
+  #   - name: openrouter                        # unique gateway id; agents set backend: <name>
+  #     kind: openrouter                        # openrouter | litellm | vllm | llm-d | watsonx | custom
+  #     endpoint: https://openrouter.ai/api/v1  # OpenAI-compatible base URL
+  #     api_key_env: OPENROUTER_API_KEY         # env var NAME holding the key (or use api_key_file)
+  #     default_model: deepseek/deepseek-chat   # model used when an agent has none selected
+  #     key_name: openrouter-prod-key           # optional: human LABEL for the configured key,
+  #                                             # shown in the dashboard as "Using key: <name>"
+  #                                             # (or "(unnamed)"); safe-to-show, NOT a secret
+
+  # IBM bobshell ("bob") backend credentials. REQUIRED for agents with
+  # backend: bob — bob's default IBMid/W3ID auth opens a browser and waits on a
+  # localhost callback, which no pod can satisfy, so it fails after a 3-minute
+  # timeout. With a key, hive launches bob with --auth-method api-key and it
+  # authenticates headlessly (interactive tmux use still works). If Bob returns
+  # HTTP 401 / "API Key verification failed: Invalid or expired API Key", Hive
+  # reports the agents as needing login/credential refresh instead of restart.
+  # SECURITY: store only the env var NAME or a key file path, never the value.
+  # Both defaults below are consulted automatically, so if you mount the key at
+  # /secrets/bob_api_key or set HIVE_BOB_API_KEY, this block can stay commented.
+  # bob:
+  #   api_key_env: HIVE_BOB_API_KEY       # env var NAME holding the key (default)
+  #   api_key_file: /secrets/bob_api_key  # or a mounted key file (default path)
+  #   key_name: bob-shared-key            # optional: human LABEL for the configured key,
+  #                                       # shown in the dashboard as "Using key: <name>"
+  #                                       # (or "(unnamed)"); safe-to-show, NOT a secret
+
+# Retro lane — post-completion analysis. Disabled by default;
+# when enabled it scans recently completed beads with closed/merged PR metadata
+# and files rule-based findings as local advisory beads (no GitHub posts).
+# Optional analysis_model enables bounded LLM root-cause/improvement analysis
+# via governor.litellm and feeds generalized lessons into the knowledge graph.
+# retro:
+#   enabled: false
+#   scan_interval_s: 3600
+#   max_fix_attempts: 3
+#   max_kicks: 5
+#   long_stall_days: 7
+#   recent_closed_window_s: 604800
+#   analysis_model: ""   # empty disables all LLM calls (default)
+#   lesson_confidence_step: 0.05   # confidence added per recorded repeat of a retro lesson
+#   lesson_confidence_cap: 0.9     # repeats never raise a lesson above this
+
+# Planning intelligence — the `plan`/`epic` issue-label trigger that auto-mints
+# an epic bead and requests architect decomposition (see docs/planning-intelligence.md).
+# Only gates the label trigger; the dashboard's "Plan this issue" button is always
+# available regardless of this block. OFF by default: the label path pipes a raw
+# issue body into the architect's kick prompt with no per-kick review, so this
+# must be explicitly opted into. Even when true, it is a no-op below ACMM L5 —
+# the decomposing architect only has a cadence at L5+.
+# planning:
+#   plan_from_label: false
+#   # Route approved plan children into worker stores so their own `bd ready`
+#   # can claim them (the plan-child governor sweep). ON at ACMM L5+; setting
+#   # this to false is the durable kill switch (HIVE_PLAN_CHILD_ROUTING=off is
+#   # the no-config-write emergency lever).
+#   child_routing: true
+
+# Optional formal-verification capability for the quality lane. OFF by default
+# and effective only at ACMM L5/L6. When enabled, quality may author
+# Spin/Promela models for protocol-shaped code under formal/<subsystem>/, add a
+# path-gated reporting-only CI job, and maintain one deduplicated issue per
+# violated property. See docs/formal-verification.md for the artifact contract.
+# quality:
+#   formal: false
+
+# Long-running runs triage (#8450). OFF by default. When enabled, the
+# scheduler classifies each actionable issue as direct-fix, spec-run, or
+# needs-clarification before dispatch. Spec verdicts require the Spektacular
+# runner too, because that runner advances spec/plan stage leases.
+# runs:
+#   triage:
+#     enabled: false
+#     spec_labels: [kind/feature, Epic, architecture discussion]
+#     fix_labels: [kind/bug, good first issue]
+#     min_body_chars: 80
+#     clarify_comment: true
+#     clarity_gate:          # park unclear human-filed issues with needs-spec and ask the author (#13577)
+#       enabled: false
+#       threshold: 60        # clarity score 0-100 an issue needs to stay in the agent queue
+#   spektacular:
+#     enabled: false
+#     binary: spektacular
+#     poll_interval_s: 30
+#     interview: human # human (default) pauses for dashboard answers; auto preserves headless self-answering.
+#     recheck:
+#       enabled: false
+#       default_interval: 168h
+#       max_delta_tasks: 50
+#       discovery:
+#         enabled: false
+#         timeout: 30s
+#         max_total_items: 100
+#         sources:
+#           - {kind: upstream_release, name: kubernetes, url_or_repo: kubernetes/kubernetes, max_items: 10}
+#           - {kind: repo_activity, name: competitor-runtime, url_or_repo: example/runtime, allow_prerelease: true}
+#           - {kind: standards_feed, name: ietf-http, url_or_repo: https://www.ietf.org/archive/id/atom.xml}
+#           - {kind: landscape, name: project-landscape, max_items: 20}
+#       # Exact-document sources are read only through discovery_proxy (no direct
+#       # or NO_PROXY fallback) and must be hosts in egress_allowlist.
+#       discovery_proxy: http://relay:18443
+#       egress_allowlist: [api.github.com]
+#       sources:
+#         - {name: upstream-release-doc, kind: release, url: https://api.github.com/repos/jumppad-labs/spektacular/releases/latest}
+#   checkpoints:
+#     spec: true        # false records finalized spec checkpoints as auto-approved by actor "auto".
+#     plan: true        # false auto-approves imported plans and records config_source in audit/timeline history.
+#     implement: true   # false may auto-approve only at ACMM L5+; lower ACMM levels keep this checkpoint blocking.
+#   wait_timeout_seconds: 3600
+#   wait_severity: decision
+#   max_stage_retries: 2 # generations (agent launches) one hub-executed stage may spend before a decision escalation
+#   max_worktrees: 8
+
+# Report-only external-execution binding pilot (#8361; Gate 0 decision in
+# docs/design/external-workflow-admission.md). OFF by default. `enabled: true`
+# with no mode runs in shadow: admissions are persisted on the task lease and
+# observed, but no external run is started and nothing external is mutated.
+# `mode: report-only` dispatches one bounded Flue generation workflow to the
+# runtime at `endpoint`, pinned to `workflow_version`; the engine never receives
+# a repository write credential, a dashboard token, or a publication tool. The
+# adapter is compiled in only with the `extwork_flue` build tag; without it the
+# toggle is inert and the Features panel says so.
+# runs:
+#   external:
+#     flue:
+#       enabled: false
+#       mode: shadow                  # or report-only
+#       endpoint: http://127.0.0.1:8585
+#       workflow_version: flue-fixture/1.0.0
+
+# Private-spoke Claude Managed Agents hosted-execution prototype (#14124).
+# OFF by default. The adapter is linked only with the
+# `extwork_claude_managed_agents` build tag; enabled with no mode is shadow,
+# and only explicit report-only dispatches. The environment must be
+# self_hosted behind forced egress or proxy-only, direct GitHub writes are
+# refused, and the durable ledger caps the spoke at USD 25 per UTC day.
+# API key settings below are references, never key values.
+# runs:
+#   external:
+#     claude_managed_agents:
+#       enabled: false
+#       mode: shadow
+#       endpoint: https://api.anthropic.com
+#       workflow_version: claude-managed/2026-04-01
+#       agent_id: agt_private
+#       agent_version: 1
+#       toolset_version: hive-tools/1
+#       environment_id: env_private
+#       environment_type: self_hosted
+#       network_policy: forced-egress
+#       api_key_env: ANTHROPIC_API_KEY
+#       model: claude-sonnet-4-6
+#       state_dir: /data/extwork/claude-managed-agents
+#       daily_budget_cents: 2500
+#       github_write_path: none
+
+# CEL-based agent triggers — declarative rules that kick an agent directly off
+# a normalized source-control event (issue opened, PR opened, a label applied,
+# a comment posted), evaluated with CEL against the `event` variable. This is
+# additive: it runs alongside the existing label/governor triggering above, not
+# instead of it, and an absent/empty list is byte-identical to today's behavior.
+# The evaluator fails closed — a malformed rule is rejected at config load, and
+# a runtime evaluation error is treated as "no match", never a crash.
+# See docs/cel-triggers.md for the full `event.*` field reference and worked
+# examples.
+# triggers:
+#   - name: bug-triage
+#     expr: event.kind == "issue.opened" && hasLabel(event.labels, "bug")
+#     agent: triager
+#     priority: 10
+#   - name: ready-pr-review
+#     expr: event.kind == "pr.opened" && !event.is_draft && event.base_branch == "main"
+#     agent: reviewer
+
+# State-triggered hooks — optional vetted actions on durable hive transitions.
+# Default is absent/empty (no hooks fire). These examples hand run stages to
+# their next owner without adding a scheduler; rate limits still apply.
+# hooks:
+#   - name: run-plan-owner
+#     on: stage_completed
+#     action: kick
+#     when: t.stage_to == "plan"
+#     params:
+#       agent: architect
+#       reason: plan stage is ready
+#   - name: run-implement-owner
+#     on: stage_completed
+#     action: kick
+#     when: t.stage_to == "implement"
+#     params:
+#       agent: quality
+#       reason: implement stage is ready
+
+# Review swarm merge gate — optional structured multi-perspective PR review.
+# Default is false to preserve existing merge eligibility behavior; when true,
+# merge-eligible.json requires an aggregate approve in review-verdicts.json.
+# review:
+#   require_approval: false
+#   shadow: false       # evaluate the approval gate without enforcing it; records
+#                       # shadow.review_gate.would_have_held on the evidence bundle (#12104)
+#   fan_out: false
+#   max_parallel_reviews: 5
+#   reviewer_agents: [] # optional explicit list; otherwise agents with review role/keywords are used
+#   analysis_factcheck:  # independent fact-check pass for analysis/report PRs (#19074); off by default
+#     enabled: false
+#     author_agents: []  # agents whose PRs qualify, e.g. [quality]; a PR also qualifies by labels
+#     labels: []         # PR labels that qualify a PR an agent opened
+#     reviewer_agents: [] # who may run the pass; default review.reviewer_agents, else role: reviewer. The author never qualifies
+#     reviewer_model: ""  # optional model the review is pinned to (judged for independence)
+#     independence: model # agent | model | family: how different the reviewer must be from the author
+#     max_rounds: 3       # author/reviewer rounds per PR, 1-10; then a person is asked once
+#     ready_policy: human # human (default) leaves draft-to-ready to a person | hive marks ready after a pass
+#     revision_wait: 6h   # how long the author has to push a revision after findings
+#     authoritative_files: [] # source of truth for people and roles; default MAINTAINERS, OWNERS, CODEOWNERS, .project/maintainers.yaml, GOVERNANCE.md
+#     rubric: ""          # extra domain guidance for the reviewer (where the scoring rubric lives, etc.)
+#   reviewers:
+#     autoscale:        # size the reviewer lane to its backlog (#14685); off by default
+#       enabled: false
+#       agent: ""       # base reviewer to scale; must be an agent the swarm dispatches reviews to.
+#                       # Default: the first reviewer_agents entry, else the first "review" keyword match
+#       min: 1          # floor of active replicas (the base agent is never retired)
+#       max: 4          # ceiling; capped at the agents.<name>.replicas limit (5)
+#       target_backlog_per_reviewer: 2 # PRs waiting per reviewer before the lane is "behind"
+#       scale_up_cycles: 2   # consecutive behind cycles before adding a reviewer
+#       scale_down_cycles: 5 # consecutive idle cycles before draining the top replica
+#       cooldown: 5m         # minimum gap between scaling actions
+#       cpu_per_reviewer: 1.0     # cgroup CPU (cores) reserved per added reviewer
+#       mem_per_reviewer_mb: 2048 # cgroup memory (MiB) reserved per added reviewer
+#   combined_perspectives: true # RECOMMENDED (#12126): one session + one comment covering every
+#                               # perspective; shared review boilerplate is sent once instead of once
+#                               # per perspective. Verdicts stay per-perspective. Default false.
+#   perspectives_source:  # optional; live-link the perspective names + focus text to a
+#     owner: my-org       # kind: ReviewPerspectives file in GitHub (#17975). When it resolves it
+#     repo: my-repo       # wins over perspectives/perspective_prompts, which stay the fallback.
+#     path: .hive/review-perspectives.yaml
+#     ref: main           # optional; default branch otherwise
+#                         # The repo must be on variables.security.github_prompt_allowlist (seed-only).
+#                         # File: "kind: ReviewPerspectives" + "perspectives: [{name, focus}]". Names and
+#                         # focus only; combined_perspectives, plan_match and max_perspectives_per_pr stay
+#                         # here. Format: src/docs/review-swarm.md, "Live-linked perspectives".
+#   preflight:           # facts gathered for the reviewer before it starts (#19069); per-repo
+#                       # overrides under repos.<repo>.review_preflight. src/docs/review-swarm.md,
+#                       # "Review preflight", lists every key and exactly what leaves the hive.
+#     rule_docs: true   # default on: start from README/CONTRIBUTING/agent files and follow
+#                       # the documents they link to; rule_doc_paths: [...] overrides discovery
+#     rules: []         # named operator rules: [{id, text, severity}]
+#     dependencies: false # default OFF: advisory and release-age lookups send package names
+#                       # and versions to OSV and the package registries
+#     offline: false    # or HIVE_REVIEW_PREFLIGHT_OFFLINE=true: no lookups, "could not check: offline"
+#     min_release_age_days: 0 # 0 = no policy: publish dates are reported as facts, no verdict
+#     block_severity: high
+#     ignore: []        # accepted risks: [{id, package, reason, expires}]
+#   fixer_agent: ""     # optional override; defaults to the PR lane, then scanner
+#   fixer_fallback_agents: [] # opt-in ordered repair lanes, e.g. [fixer, scanner-2]
+#   fixer_fallback_after_undeliverable: 3 # consecutive refusals before rerouting;
+#                       # 0 defaults to 3 only when the fallback list is non-empty.
+#                       # A busy fixer silent past its busy_no_activity_threshold
+#                       # (default 30m) also yields. No turn is interrupted.
+#   pending_ttl: 45m    # re-dispatch a review whose kick posted no verdict after this long
+#                       # (Go duration; default 45m; negative disables expiry)
+#   spare_ci_pending: always # spare reviewer slots on PR heads whose CI is still running:
+#                       # always (default) | never | {when_headroom_above: 20}, which spends
+#                       # them only while the lowest provider headroom is above 20%
+#                       # (no headroom reading = withheld)
+#   pending_fix_ttl: 2h # dispatch the next bounded fix attempt when a fixer turn has
+#                       # pushed no new head after this long (Go duration; default 2h;
+#                       # negative disables expiry)
+#   max_redispatch: 3   # expiries per PR head before the planner stops re-kicking and
+#                       # records a requires_human hold (review-dispatch-exhausted)
+#   out_of_scope_backlog_disabled: false # true opts out of review-filed backlog issues
+#   max_out_of_scope_backlog_issues: 3   # cap per PR; 0 uses the default
+#   severity:                 # blocking line (#11088); Settings -> Features -> Review Gate
+#     block_at: P2            # P1 (ship fast: P0-P1 block) | P2 (strict: P0-P2) | P3 (everything); unset = unchanged
+#     comment_below: true     # post findings below the line as non-blocking comments (default true)
+#     backlog_below: true     # file findings below the line to review.backlog (default true)
+#   backlog:
+#     destination: github_issue # github_issue | github_project | linear | jira (last three need that governor.work_source.type)
+#     project_column_id: ""     # required for github_project: Projects v2 status option id
+#     linear_state: ""          # linear: workflow state; blank = team default
+#     jira_status: ""           # jira: status; blank = project initial status
+#     labels: [origin/review]   # provenance label; legacy from-review is mapped to it
+#     max_per_pr_per_day: 10    # 0/unset = 10
+
+# Compliance control mapping (#11078) — optional. Selects the framework
+# profiles (src/pkg/compliance/profiles) whose controls GET /api/compliance/status
+# evaluates against this config. Read-only: each control points at an existing
+# setting. Not a certification — see src/docs/compliance.md. Default: none.
+# compliance:
+#   frameworks: [soc2-type2]   # also: fedramp-moderate, iso27001-annex-a
+#   posture_checks:
+#     interval: 1h        # 5m..168h; 0/unset = 1h. Posture checks (#11079) run
+#                         # on this cadence; GET /api/compliance/posture.
+#     window_days: 30     # merged-PR look-back, 1..90; 0/unset = 30
+#     history_days: 365   # posture-history retention, 30..1095; 0/unset = 365
+
+# External review-bot threads on hive-authored PRs (#7360) — optional. When a
+# bot named here leaves inline review threads on a PR the hive opened, the
+# governor lists the unresolved ones in /var/run/hive-metrics/review-threads.json,
+# the agent that opened the PR gets them as fix-before-new work on its next
+# kick, and it replies in-thread / resolves them through the review relay
+# (hive-review --thread / --resolve-thread). The watcher refuses to touch any
+# thread a human opened. The same key may live in hive-project.yaml instead
+# (hive.yaml wins when both name a login). Absent or empty logins = off.
+# Logins match case-insensitively; either spelling with or without [bot] works.
+# classification:
+#   review_bots:
+#     logins:
+#       - "chatgpt-codex-connector[bot]"
+#       - "Copilot"
+#     min_priority: P1            # optional: P0/P1 and unknown badges only; unset falls back to review.severity.block_at
+#     max_attempts_per_thread: 1   # hive replies per thread before a human takes over
+#     resolve_after_fix: true      # false: reply but leave the thread open
+
+# GitHub authentication — use ONE of these methods
+# PAT scopes and GitHub App permissions per ACMM level: docs/github-app-setup.md
+github:
+  # Option 1: Personal access token (simplest)
+  token: ${HIVE_GITHUB_TOKEN}
+  # Reuse per-PR detail GETs while list head.sha/updated_at still match.
+  pr_detail_ttl_s: 1800
+  # Memory for the conditional-request (ETag / 304) response cache, in MiB of
+  # gzip-compressed bodies (default 128, max 2048), and its entry cap (default
+  # 8192). A cache that fills within hours evicts bodies other pollers are
+  # about to revalidate and charged fetches climb; raise it. Env overrides:
+  # HIVE_GITHUB_ETAG_CACHE_MAX_MB / HIVE_GITHUB_ETAG_CACHE_MAX_ENTRIES.
+  etag_cache_max_mb: 128
+  etag_cache_max_entries: 8192
+  # Consecutive failed governor ticks before the dashboard reports GitHub as
+  # unreachable (egress/network problem). Override: HIVE_GITHUB_UNREACHABLE_THRESHOLD.
+  unreachable_threshold: 3
+  # Batch open PR detail and CI rollups with GraphQL during scans (default true).
+  graphql_pr_batch: true
+  graphql_pr_batch_page_size: 50
+  # Set webhooks.polling_only: true only when this hive cannot receive
+  # webhooks at all (behind NAT, on a private tailnet, ...): polling is then
+  # the intended mode, so the dashboard raises neither webhook banner and
+  # /api/status reports mode_reason_code owner_chose_polling. Leave unset to
+  # keep the missing/dead-webhook warning banners (#23188). A hive that never
+  # had a delivery and whose dashboard.public_url names a private, tailnet or
+  # local host is detected without this key (not_reachable, #23269).
+  # webhooks:
+  #   polling_only: true
+
+  # Option 2: GitHub App (recommended for production)
+  # app_id: 12345
+  # installation_id: 67890
+  # key_file: /secrets/gh-app-key.pem
+  # mentions:
+  #   enabled: true
+  # actions:
+  #   enabled: false
+  #   source_label: action
+  #   allowed_commands: [status, review]
+  #   allow_apply: false
+  #   identity_map:
+  #     octo-ci-bot: alice
+  #   oidc:
+  #     enabled: false
+  #     audience: hive-prod
+  # Opt in on shared-UID deployments (e.g. OpenShift restricted-v2).
+  # Gives agents read-only App caches; agents can read each other's caches.
+  # Writes still use the relays. Requires App auth; default false. Restart to apply.
+  # shared_uid_read_token: true
+  # agent_reserve_floor: 400              # Keep this many core requests reserved for daemon scan/merge paths.
+
+  # Shared GitHub App/PAT core API budget floors. When remaining core quota
+  # drops below reserve, Hive skips optional sweeps; below critical it sheds
+  # more work and stretches the governor eval interval further.
+  api_reserve: 800
+  api_critical: 250
+
+# Optional: OIDC token mint — issues short-lived scoped JWTs alongside the
+# GitHub App token, for in-process agent-credential consumers. Disabled by
+# default (absent block == byte-identical to enabled: false). SECURITY-
+# SENSITIVE — read docs/token-mint.md and docs/adr/0007-token-mint.md before
+# enabling: the signing key at key_path must never be readable outside the
+# hive process, and there is no rotation automation.
+# mint:
+#   enabled: true
+#   key_path: /data/mint-signing-key.pem   # auto-generated (0600) if absent; must be on persistent storage
+#   issuer: https://your-hive.example.com  # iss claim; treat as immutable once anything trusts it
+#   max_ttl_seconds: 900                    # default 900 (15m); silently clamped to a 3600s (1h) hard cap
+
+# Notifications — configure one or more channels. See docs/notifications.md.
+notifications:
+  ntfy:
+    server: https://ntfy.sh
+    topic: my-hive-alerts
+  # slack:
+  #   webhook: ${SLACK_WEBHOOK_URL}
+  # discord:
+  #   webhook: ${DISCORD_WEBHOOK_URL}
+  #   # Optional Discord bot integration; separate from webhook notifications.
+  #   bot_token: ${DISCORD_BOT_TOKEN}
+  #   channel_id: "1234567890"
+
+# OpenTelemetry trace export (optional, off by default). When enabled, Hive
+# exports governor eval cycles, agent kicks, and recorded lifecycle
+# events as OTLP/HTTP spans with GenAI semantic convention attributes for model/backend usage.
+# otel:
+#   enabled: false
+#   endpoint: https://otel-collector.example.com/v1/traces
+#   service_name: hive
+#   insecure: false
+#   headers:
+#     authorization: Bearer ${OTEL_EXPORTER_TOKEN}
+
+# Dashboard — embedded web UI with SSE live updates
+# Security headers (CSP, X-Frame-Options, etc.) are always active.
+# Set auth_token to require Bearer auth on /api/* endpoints (except /api/health).
+dashboard:
+  port: 3001
+  # Exact HTTPS origins allowed to embed /snapshot; empty denies all framing.
+  # snapshot_frame_ancestors:
+  #   - https://status.example.com
+  auth_token: ${HIVE_DASHBOARD_TOKEN}     # Optional — omit to allow unauthenticated access
+  # authorized_users: [owner, reviewer:read, maintainer:read-write]
+  # hub_proxied: false                    # True when trusted hub nginx injects identity headers
+  # agent_poll_interval_s: 5
+  # kick_failure_threshold: 3             # Consecutive failed deliveries before agent health fails
+  # attribute_label_actions: true       # comment naming the dashboard user when a hold/triage/approval label change is made for them (GitHub shows the Hive App as actor)
+  # sessions:                           # Inception (spek): interactive named CLI terminals in the dashboard (default on)
+  #   enabled: true                     # set false to hide Inception (spek); env HIVE_SESSIONS_ENABLED overrides; owner/read-write only, no bypass-permissions flags
+  #   max_sessions: 12                  # live sessions per spoke (env HIVE_SESSIONS_MAX)
+  #   max_per_user: 4                   # live sessions per creator (env HIVE_SESSIONS_MAX_PER_USER)
+  #   idle_ttl_hours: 72                # close after this idle time (env HIVE_SESSIONS_IDLE_TTL_HOURS)
+  #   workspace_repo: org/repo          # shared checkout sessions open in; default project.org/primary_repo (env HIVE_SESSIONS_WORKSPACE_REPO)
+  #   autostart: true                   # answer the CLI's startup screens (first-run notice, folder trust) so the first request runs unattended; never permission prompts or sign-in (env HIVE_SESSIONS_AUTOSTART)
+  #   publish: false                    # let the hive publish a session's work on the person's behalf (issues in the session's own workspace repo, push of its own hive-session/<id> branch); off by default; the session never holds a hive credential (env HIVE_SESSIONS_PUBLISH)
+  # stage_tracker:
+  #   cache_ttl_s: 300                    # Hive activity monitor payload cache; default = governor.eval_interval_s
+  # theme: hive                         # Built-in theme id from /api/themes (for example hive, hive-dark, hive-light, star-wars, dungeons-and-dragons, star-trek, cyberpunk, terminal, solarized-dark, nord, sandstone); or custom
+  # theme_overrides:
+  #   tokens: { "--accent": "#e0a33a" } # CSS variables from the dashboard :root allow-list
+  #   light_tokens: { "--surface-0": "#fdfaf3" } # same allow-list, light mode only (layered on the preset's light palette)
+  #   background:
+  #     image: https://example.org/bg.svg # https or data: URI (inlined data capped at 256 KiB)
+  #     opacity: 0.08
+  #     attachment: fixed
+  #   custom_css: |                       # owner-only; capped at 32 KiB and sanitized
+  #     .panel { border-radius: 2px; }
+
+# Hub/spoke metadata — normally written by hosted-hive provisioning.
+# Standalone operators usually leave this disabled.
+# hub:
+#   enabled: false
+#   url: https://hive-hub.example.com
+#   cluster_id: my-cluster
+#   dashboard_url: https://hive.example.com
+#   snapshot_url: https://hive.example.com/snapshot
+#   is_public: false
+#   auto_snapshot: true
+#   auto_upgrade: true
+#   upgrade_drain_timeout_s: 2700  # self-upgrade waits up to this long for in-flight agent kicks (new kicks withheld); 0/unset = 45 min, negative disables; a kick unsettled past its agent's continuous_turn_ceiling (default 45m) is treated as wedged and does not hold the drain
+#   task_status_push: true  # HIVE_HUB_TASK_STATUS_PUSH overrides; false stops only the separate task-status loop (restart required)
+#   contribute_labels_mode: deny
+#   contribute_deny_labels: [hold, wontfix]
+#   contribute_repo_filters:
+#     owner/repo:
+#       labels_mode: allow
+#       deny_labels: [good-first-issue]
+#       titles_mode: deny
+#       deny_titles: ["WIP*"]
+#       authors_mode: deny
+#       deny_authors: [dependabot[bot]]
+#   # Umbrella / tracker / owner-only issues are never handed to a contributor relay
+#   # (they stay actionable for the owner and the hive, and stay closable). All keys
+#   # are optional; per_repo fields left out inherit the hive-wide value.
+#   contribute_umbrella:
+#     enabled: true
+#     labels: [umbrella, tracker, epic, meta-tracker]
+#     title_prefixes: ["[Tracking]", "[Epic]", "[Umbrella]", "[Tracker]"]
+#     task_list_min: 2                  # issue or PR references in a checklist
+#     human_only_labels: [needs-human, human-only]
+#     withdraw_advertisement: true      # drop help wanted / good first issue from an umbrella on the next sweep
+#     per_repo:
+#       owner/repo:
+#         labels: [umbrella, program]
+#         withdraw_advertisement: false
+#   contribute_needs_decision_label: needs-decision  # label relays apply for no_work_needed — decision: ...; empty disables
+#   # Relay audit level this hive ASKS contributors to share (lifecycle |
+#   # commands | reasoning), shown on auth_ok and /contribute. A request only:
+#   # nothing is uploaded without the contributor's `--share-audit` opt-in, and
+#   # admission never depends on it. Empty (default) requests nothing.
+#   contribute_audit_share_request: ""
+#   # Contributor queue: "already done" no_work_needed verdicts are commented
+#   # and labeled so the issue stays out of re-offer until a maintainer removes
+#   # the label. Verified merged-PR evidence runs the normal completed close path.
+#   contribute_already_done_label: hive/already-done
+#   contribute_close_already_done: false  # deprecated compatibility key
+#   contribute_already_done_hold_days: 30
+#
+# hive_id: my-hive
+# acmm_level: 2
+
+# Variable resolvers — env-only interpolation is the default. Script/http and
+# GitHub prompt sources are trusted-seed features and are denied unless enabled.
+# variables:
+#   security:
+#     allow_exec: false
+#     allow_http: false
+#     http_allowlist: []
+#     allow_github_prompt: false
+#     github_prompt_allowlist: []
+#     # Owner-approved managed repos, written by Settings -> Security -> Prompt
+#     # sources (owner-only). Not needed in a hand-written seed.
+#     owner_github_prompt_repos: []
+#   defs:
+#     EXAMPLE_TOKEN:
+#       type: env
+#       env: EXAMPLE_TOKEN
+#       scope: config
+
+# Experiment Lab (Nous) — repo-only controlled experiment framework for
+# your repositories' code (tests, CI config, automation scripts).
+# Formerly the Strategy Lab. The dashboard section is hidden by default; show
+# it with `dashboard.experiment_lab: true` (the old `dashboard.strategy_lab`
+# key is a deprecated alias for one release).
+# There is intentionally NO `nous:` block here: Nous has no YAML config
+# surface. It is configured entirely at runtime through the dashboard
+# (Experiment Lab panel, ACMM level 4+) or the /api/nous/* endpoints.
+# See docs/experiment-lab.md for the experiment lifecycle, trust modes,
+# fast-fail bounds, schedule, and gate-decision flow.
+
+# Hive-self experiments — background-only scheduler for experiments on Hive
+# itself (not the Experiment Lab above; never shown there and never touches
+# governor config). Default off. The tick runs only with enabled: true AND
+# mode: background; it judges each unresolved experiment in the local ledger
+# and durably reverts fast-failed or finished treatments.
+# Experiments are registered by the hub/relay, which is not yet wired, so the
+# ledger (/data/nous/self-experiments.json) stays empty until then.
+# self_experiments:
+#   scheduler:
+#     enabled: false
+#     mode: background   # the only mode that runs
+#     interval_s: 300
+
+# ForgeState — per-repo GitHub issue/PR state cache (#13373). Default off.
+# Three writers keep it current: a slow ETag-conditional full reconcile
+# (authoritative; on failure the last good snapshot is kept and marked
+# stale instead of going empty), webhook patches that re-fetch only the
+# named item, and write-through of the hive's own label/comment/merge/close/
+# claim mutations. Irreversible actions re-read items older than
+# freshness_bound_s and never act on a stale snapshot. With it enabled the
+# governor work source lists each repo's open issues/PRs from the cache
+# (#13375): the store's reconcile is the only full list, webhook wakes
+# decide from the cached snapshot, and the first decision pass waits for
+# the first successful reconcile of every repo.
+# forgestate:
+#   enabled: false
+#   reconcile_interval_s: 900   # full list per repo; shortened while drift is high
+#   freshness_bound_s: 60       # max item age before merge/close/claim/kick re-reads
+#   drift_threshold: 0.05       # fraction of items a reconcile may find wrong in the cache
+#   search_budget: 20           # GitHub search calls per minute (GitHub allows 30)
+
+# Knowledge — 4-layer wiki system powered by llm-wiki (geronimo-iia/llm-wiki)
+# Facts are primed into agent kicks automatically — agents never query the wiki.
+# Personal layer stays on your machine; project layer lives in the repo.
+knowledge:
+  enabled: false                             # Set to true to activate knowledge priming
+  engine: llm-wiki
+  # contributor_export_max_facts: 80        # Contributor registration-token downloads of
+                                             # /api/knowledge/export are startup summaries,
+                                             # not full backups. Spokes read the matching
+                                             # HIVE_CONTRIBUTOR_KNOWLEDGE_EXPORT_MAX_FACTS env var.
+  # contributor_context_token_budget: 12000  # Contributor CLIs with small/ancestor-scanned startup
+                                             # contexts (currently pi) should inline only this
+                                             # approximate token count and fetch the full export
+                                             # on demand. Relay containers read the matching
+                                             # HIVE_CONTRIBUTOR_KNOWLEDGE_TOKEN_BUDGET env var.
+  layers:
+    - type: personal
+      path: ~/.hive/wiki                     # Private, local-only, highest precedence
+      shared: false
+    - type: project
+      path: .hive/wiki                       # Same visibility as the repo
+      shared: true
+    # - type: org
+    #   url: https://wiki.your-org.dev/mcp   # Team-scoped, hosted llm-wiki instance
+    #   shared: true
+    # - type: community
+    #   url: https://wiki.hive.dev/mcp       # Public, read-only
+    #   shared: true
+  curator:
+    # enabled: true                          # OPT-IN. Absent or false = scheduled
+                                             # auto-promotion never runs, even with a
+                                             # schedule set below. Auto-promotion copies
+                                             # facts into a higher layer with NO human
+                                             # review, so it is off unless you ask for it.
+    schedule: daily                          # Cadence for the promotion sweep once
+                                             # enabled: true. Accepts daily or hourly.
+                                             # Ignored entirely while disabled.
+    extract_from:
+      - pr_comments
+      - ci_failures
+      - review_comments
+    auto_promote_threshold: 0.9              # Confidence to auto-promote project→org
+    # promote_from: project                  # Source layer (default: project)
+    # promote_to: org                        # Target layer (default: org)
+  # publish:                                 # One-way mirror of curator-promoted facts
+  #   connector: team-docs                   # A knowledge.connectors entry that can publish (sharepoint)
+  #   layers: [org, project]                 # project | org | community — personal is never published
+  #   root: Hive/Knowledge                   # Folder/page to publish under
+  #   include_types: [decision, gotcha]      # Optional; empty = every type
+  #   dry_run: false                         # true = compute + audit only, write nothing
+  #   propose_via: https://github.com/your-org/knowledge-base   # Shown in each page footer
+  git_sources:                               # Remote git repos indexed as knowledge
+    # - name: dakota-skills                  # Display name for this source
+    #   url: https://github.com/projectbluefin/dakota
+    #   branch: main                         # Default: main
+    #   subpath: docs/skills                 # Only index this subdirectory
+    #   layer: project                       # Which layer: personal, project, org, community
+    # - name: k8s-patterns
+    #   url: https://github.com/your-org/knowledge-base
+    #   subpath: patterns
+    #   layer: org
+  vaults:                                    # Local Obsidian vaults auto-connected at boot
+    # - name: team-notes                     # Display name (also the vault name in the API)
+    #   path: /data/vaults/team-notes        # git-inited and seeded on first boot
+    #   auto_index: true                     # Parsed but unactioned — indexing always
+    #                                        # happens on connect regardless of this value
+    #   git_sync: true                       # Pull + reindex every 60s (Obsidian Git)
+  documents:                                 # PDFs/URLs/files imported as knowledge at boot
+    # - name: style-guide
+    #   url: https://example.com/style-guide.pdf   # Or file_path: /data/docs/guide.pdf
+    #   layer: project                       # personal, project, org, or community
+  connectors:                                # Scheduled external sources → vault facts
+                                             # (docs/knowledge-curator.md, docs/knowledge-connectors.md).
+                                             # Secrets only via auth.env / auth.file, never inline.
+    # - name: repo-knowledge                 # Repository-carried knowledge: .hive/wiki/*.md
+    #   type: repo-wiki                      # from each repo's reviewed history
+    #   layer: project
+    #   scope:
+    #     repos: your-org/app, your-org/docs
+    #     branch: main                       # Default: main
+    #     dir: .hive/wiki                    # Default: .hive/wiki
+    # - name: eng-wiki                       # Unique: lowercase letters, digits, dashes
+    #   type: confluence                     # Cloud + Data Center
+    #   layer: org
+    #   interval: 1h                         # Default 15m, minimum 1m
+    #   scope:
+    #     base_url: https://acme.atlassian.net/wiki
+    #     email: hive-bot@acme.com           # Cloud only (Basic auth with the API token)
+    #     spaces: ENG, OPS                   # And/or root_page_ids: 12345, 67890
+    #   auth:
+    #     env: CONFLUENCE_API_TOKEN          # Data Center: a personal access token
+    # - name: product-notes
+    #   type: notion                         # Share pages with the integration first
+    #   layer: project
+    #   scope:
+    #     root_page_ids: 1a2b3c4d5e6f47a8b9c0d1e2f3a4b5c6   # Optional; default: all shared pages
+    #   auth:
+    #     file: /var/run/secrets/notion/token
+  bead_synthesizer:                          # Bead→wiki synthesis. ON BY DEFAULT — runs
+                                             # hourly even when knowledge.enabled is false.
+    # enabled: false                         # The only way to turn it off
+    schedule: hourly                         # hourly (default) or daily; anything else
+                                             # falls back to hourly
+    min_confidence: 0.0                      # Drop classified facts below this confidence
+                                             # (heuristic classifier emits 0.5–0.8)
+    target_layer: personal                   # Layer facts are primed at (default: personal)
+    max_facts_per_cycle: 0                   # 0 = unlimited
+    max_api_calls_per_cycle: 40              # Cap on charged GitHub PR GETs per cycle (default 40);
+                                             # HIVE_BEAD_SYNTH_MAX_API_CALLS overrides. 304s are not charged.
+    vault_path: /data/vaults/bead-synth-wiki # Auto-created and auto-connected
+    retention_policy:                        # Bead lifecycle management (always active)
+      max_beads: 5000                        # Archive down to 80% of this when exceeded
+      archive_after_synth_days: 7            # Archive synthesized beads after N days
+      high_priority_retain_days: 30          # P0/P1 beads kept at least this long
+      preserve_with_deps: true               # Never archive beads with open dependents.
+                                             # Defaults to true when retention_policy is
+                                             # ABSENT, but false when the block is present
+                                             # without this key — set it explicitly.
+    # publish:                               # Publish facts to a repo via PR (OFF by default)
+    #   enabled: false                       # The block does nothing until true
+    #   repo: ""                             # owner/name; empty = project.primary_repo
+    #   path: docs/knowledge/                # Or .hive/knowledge/; relative, no ".."
+    #   base_branch: ""                      # Empty = the repo's default branch
+    #   mode: pr                             # pr (default) | commit. ACMM L<=4 hives publish via
+    #                                        # PR only; commit is not honored and opens a PR
+    #   cadence: per_run                     # per_run (default) | daily
+  # code_maps:                               # Generated repository code maps (#11106).
+  #   enabled: true                          # OPT-IN; absent or false = never generated
+  #   schedule: hourly                       # HEAD check cadence: hourly (default) or daily
+  #   vault_path: /data/vaults/code-maps     # Auto-created and auto-connected
+  #   layer: project                         # Layer recorded on each map (default project)
+  #   max_bytes: 16384                       # Hard cap on each rendered map
+  #   repos:
+  #     - name: hivecommons/hive             # Becomes the repo:<name> scope tag
+  #       path: /workspace/hive              # Existing checkout, or:
+  #     # url: https://github.com/org/repo   # cloned (https only, like git_sources)
+  #     # branch: main
+  primer:
+    max_facts: 25                            # Max facts injected per agent kick
+    priority:                                # Fact types, highest priority first
+      - regression
+      - gotcha
+      - test_scaffold
+      - pattern
+      - decision
+    merge_strategy: precedence               # personal > project > org > community
+    # MMR diversification weight (0 < λ <= 1; 0 means the default 0.7).
+    # 1 ranks by relevance alone; lower values prefer a different source over
+    # a restatement. Near-duplicates always collapse before selection.
+    mmr_lambda: 0.7
+    # Knowledge aging (#23961): an approved entry whose provenance
+    # (verified_at, a source date, or the page's update time) is older than
+    # this many days is carried in kicks marked stale with its date and
+    # ranked after fresh entries, not injected as plain fact. 0 = default
+    # (180, the freshness bucket the confidence scoring uses); a very large
+    # value disables aging.
+    max_age_days: 180
+
+# Write-back containment — what the platform may say on GitHub unasked.
+# Applies to comments/labels/reviews on PRs and issues hive did not open and
+# nobody opted in on (platform sweeps: sentinel, hold-gate notices, stage
+# labels, supersession, duplicate-fix, reporter-trust …). Never gates hive's
+# own PRs/issues, /hive command replies or dashboard-triggered work.
+# See docs/acmm-policy-matrix.md "What hive will say on GitHub at each level".
+# writeback:
+#   unsolicited:
+#     min_level: 5            # raises every per-kind floor below; never lowers one
+#     require_labels: true    # foreign PRs also need review.require_labels (fallback hive-review)
+#     backfill: false         # never touch items created before hive first saw / could write to the repo
+#   per_repo:
+#     torch-spyre/torch-spyre: { mode: issues-only }   # off | issues-only | labels-only | full
+#   kinds:                    # per-kind overrides; defaults in docs/acmm-policy-matrix.md
+#     sentinel: { min_level: 5, require_label: true, unlabeled_min_level: 6 }
+#     hold_gate_notice: { min_level: 4 }               # hive-authored PRs only, always
+#   dedupe:                   # content-aware suppression of duplicate / burst comments (comment kinds with a body only)
+#     enabled: true
+#     same_item_ttl: 24h      # identical body on the same item is held this long
+#     burst_items: 2          # distinct items that may get one body inside burst_window; the rest are held
+#     burst_window: 60s
+#     hourly_cap: 60          # comments per repo per kind per hour; merge-path kinds exempt; -1 disables
+
+# Token accounting (ADR-0027). Every block is off by default.
+# tokens:
+#   # Append one metadata-only row per inference request the proxy carries, to
+#   # <data.metrics_dir>/wire-usage/ledger.jsonl. No prompt, header, URL or
+#   # credential is recorded, no policy decision changes, and no usage total
+#   # changes: the token collector does not read this file in phase P1. A write
+#   # failure is logged and never affects the proxied request. Env override:
+#   # HIVE_WIRE_USAGE_LEDGER. See docs/operator-reference/runtime-and-quota.md.
+#   wire_ledger:
+#     enabled: false
+
+# Data directories — all persistent state
+data:
+  metrics_dir: /data/metrics
+  logs_dir: /data/logs
+  claude_sessions_dir: /data/home/.claude/projects
+  copilot_sessions_dir: /data/home/.copilot/session-state
+  agents_dir: /data/agent-configs
+  # Durable root for Nous (Experiment Lab) state; HIVE_NOUS_DATA_DIR overrides.
+  nous_dir: /data/nous
+  # /data janitor (docs/data-janitor.md). Every key is optional; the values
+  # shown are the defaults. A retention of 0 turns that rule off.
+  # janitor:
+  #   enabled: true
+  #   dry_run: false                  # report what would be freed, delete nothing
+  #   interval_minutes: 360
+  #   worktree_retention_days: 7      # worktrees of merged or deleted branches
+  #   cache_retention_days: 14        # go-build, pip, npm, Go, uv and copilot CLI caches
+  #   tmp_retention_days: 3           # /data/tmp, /data/home/tmp
+  #   log_retention_days: 14          # rotated logs only; the active file is kept
+  #   transcript_retention_days: 30   # CLI transcripts (*.jsonl)
+  #   orphan_agent_retention_days: 14 # dirs of agents no longer configured
+  #   node_modules_retention_days: 14 # node_modules of idle projects with a lockfile
+  #   codex_session_retention_days: 30 # Codex session *.jsonl (never auth.json)
+  #   idle_clone_retention_days: 0    # opt-in: remove idle, clean, pushed per-agent clones
+  #   agent_node_modules_retention_h: 24 # deps of an idle agent (node_modules, web/.next, .cache); hours
+  #   orphan_max_fraction_percent: 50 # refuse to remove more agent dirs than this in one run
+  #   size_guard_percent: 80          # run now and warn when /data passes this; 0 disables
+  #   size_guard_files: 150000        # file count that trips the guard (pod starts relabel every file); 0 disables
+  #   emergency_cache_retention_days: 1  # cache retention in a guard-triggered run
+  #   delete_batch_files: 100         # pause after this many removed files ...
+  #   delete_pause_ms: 200            # ... for this long (0 = no throttling)
+  #   size_guard_check_minutes: 15
+  #   size_guard_cooldown_minutes: 60
+  #   capacity_bytes: 0               # 0 reads CephFS quota, then statfs (not on bind-mounted subdirectories; set this to enable the byte guard)
+  #   extra_cache_dirs: []
+  #   extra_tmp_dirs: []
+  #   extra_protected_paths: []
+
+# Nous (Experiment Lab) runtime knobs. Durable state lives under data.nous_dir.
+nous:
+  # How often the hive checks <data.nous_dir>/gates/pending.json for a gate
+  # the experiment agent is waiting on (RFC #11585 part 3, #11696). The
+  # dashboard also checks on every GET /api/nous/gate-pending, so this only
+  # bounds the owner-ping latency. HIVE_NOUS_GATE_POLL_INTERVAL overrides.
+  gate_poll_seconds: 15
+  # How Nous drives model calls (RFC #11585 part 5, #11698). `inline` (the
+  # default) runs the campaign loop in-process through bin/nous-runner.sh;
+  # `sdk` is the legacy agent-SDK mode and stays selectable. Existing configs
+  # without this key get `inline`. HIVE_NOUS_DISPATCHER overrides.
+  dispatcher: inline
+  # Optional GitHub artifact repository (RFC #11585 part 8, #11701). Unset
+  # keeps the mirror off. When set, the hive pushes each finished campaign
+  # folder under data.nous_dir to this repository as a PR using its own App
+  # identity (never the agent, never the owner token), after a filename
+  # denylist, secret scrubbing and size caps. HIVE_NOUS_ARTIFACT_REPO /
+  # _BRANCH / _PATH / _SYNC_INTERVAL override.
+  # artifact_repo:
+  #   repo: my-org/nous-artifacts
+  #   branch: main            # default: the repository's default branch
+  #   path: campaigns
+  #   sync_interval_seconds: 300   # minimum 30
+  # Hive-state observations (#12654). Off by default. When enabled, the
+  # detectors run once per eval cycle over the snapshot series and file at
+  # most max_per_week new observations per rolling 7 days (minimum 1) through
+  # the hub self-report relay. Nothing is filed while a self-upgrade drain is
+  # open. The budget is persisted under data.nous_dir.
+  # observations:
+  #   enabled: false
+  #   max_per_week: 5
+
+# Experimenter role (RFC #11585 part 5). An agent whose name or `role` is
+# `experimenter` runs self-improvement campaigns through an engine implementing
+# pkg/nousengine; `engine` defaults to `nous` and is only valid on this role.
+# The strategist is unchanged and nothing is promoted automatically.
+#
+# agents:
+#   experimenter:
+#     role: experimenter
+#     engine: nous
+#     interval: 24h
+
+# Workflow models (hivecommons/hive#17620, docs/design/workflow-models.md).
+# Repositories are bound to a model on Settings → Repos (project.workflow_bindings).
+# A binding always changes the Activity Monitor's columns for that repository;
+# `enabled` decides whether the bound model's rules also derive its stages and
+# whether the model's labels are provisioned in the repository. Owners can flip
+# it from Settings → Workflows → Library (PUT /api/workflows/enabled) without
+# editing this file; the change applies on the next derivation pass.
+# workflow:
+#   enabled: false           # false (default): bindings are columns only
+#   label_gc: true           # delete labels a previous binding provisioned once nothing wears them
+#   sticky_label_removal: true  # a whose-turn label a person removes stays off until the item's state changes or a new commit lands (Settings → Repos; applied live)
+#   dispatch:                # hand model states to agents (docs/design/workflow-models.md#agent-dispatch)
+#     enabled: true          # default; also needs enabled: true above
+#     profiles:
+#       techdocs-drafter:
+#         agent: writer      # default: an agent named after the profile, else role writer, docs, feature
+#         prompt_template: ""  # default: the built-in dispatch prompt
+#       techdocs-verifier:
+#         disabled: false    # true: never dispatch automatically (Send to … still works)
+
+# Customers (docs/design/customers.md): one profile per person, built from
+# what the hive already holds. Dashboard users and people added by hand are
+# customers; anyone else the hive has seen is only a suggestion until someone
+# accepts them. Stored in /data/customers and /data/graph; nothing leaves the
+# hive except enrichment lookups (customers.enrichment below; devstats sends
+# GitHub logins by default on CNCF-project hives). Default on.
+# customers:
+#   enabled: true            # false (or env HIVE_CUSTOMERS_ENABLED=false) opens no store and hides the section
+#   inference:
+#     enabled: false         # true (or env HIVE_CUSTOMERS_INFERENCE_ENABLED=true) suggests goals and satisfaction with the meetings model; default off
+#   avatars:
+#     enabled: true          # false (or env HIVE_CUSTOMERS_AVATARS_ENABLED=false) shows initials and makes no browser request to github.com for pictures; default on
+#   mention_search:
+#     enabled: false         # true (or env HIVE_CUSTOMERS_MENTION_SEARCH_ENABLED=true) runs one budgeted GitHub search for mentions and comments when an owner accepts a suggested GitHub login; default off
+#     max_requests_per_hour: 10  # search requests all accepts may spend together per hour (default 10, at most 60); each accept spends at most 2
+#   profile_fill:
+#     enabled: false         # true (or env HIVE_CUSTOMERS_PROFILE_FILL_ENABLED=true) fills empty real name, organization, location and country from each confirmed customer's public GitHub, GitHub Enterprise, GitLab or Gitea/Forgejo profile (and Linear member name); default off
+#     max_requests_per_hour: 60  # forge requests the fill may spend per hour across backfill, refresh, accepts and "Refresh from profiles" (default 60, at most 300)
+#   store: colony            # colony is the only store (#20150): /data/customers/colony.db; colony-only means the same; json and shadow are retired (logged at startup, colony used). A hive that ran on another mode imports people.json and enrichment.json on its first start, verifies, and renames them *.migrated (never deleted); hive colony export --format hive-people-json writes them back out
+#   enrichment:                # public affiliation and activity for confirmed customers (docs/customers-enrichment.md)
+#     enabled: true            # default on with Customers; false (or env HIVE_CUSTOMERS_ENRICHMENT_ENABLED=false) turns every source off
+#     gitdm:
+#       enabled: true          # default on; downloads public cncf/gitdm files and sends nothing about a person
+#     devstats:
+#       enabled: false         # unset = on only when a managed repo belongs to a CNCF project, off otherwise; true/false (or env HIVE_CUSTOMERS_ENRICHMENT_DEVSTATS_ENABLED) forces it. On sends a confirmed customer's GitHub login to devstats.cncf.io
+#     auto_accept: off       # off (default) | gitdm_high (or env HIVE_CUSTOMERS_ENRICHMENT_AUTO_ACCEPT): gitdm_high fills an empty or automatic organization from a current gitdm match by GitHub login; never a hand-set or hub value
+
+
+# Sandbox Job GitHub read relay (docs/sandbox-isolation.md): lets sandbox Jobs
+# make authenticated, read-only GitHub reads without ever holding a credential.
+# On by default where configured (#24715): setting listen_addr and endpoint
+# enrolls every Job; enabled: false is the explicit opt-out. There is NO
+# default bind, so a hive with no listen_addr runs without a relay (Jobs are
+# told so in their prompt). endpoint must be https:// (hive serves TLS with a
+# certificate from its proxy CA for the endpoint host). Hive-wide only; a
+# per-agent job block cannot enable, opt out of or repoint it. Pair it with a
+# NetworkPolicy. Reads are cached and revalidated with ETags, and each Job has
+# a request budget so the shared REST limit is not burned.
+# agent_sandbox:
+#   job:
+#     github_read_proxy:
+#       # enabled: false                           # opt out; omit to enroll every Job
+#       listen_addr: ":8443"                       # no default; setting it (with endpoint) turns the relay on
+#       endpoint: https://hive.hive-system.svc:8443  # how Job pods reach hive; https only
+#       no_proxy: []                               # optional extra hosts Jobs reach directly
+#       requests_per_hour: 600                     # per-Job api.github.com budget; 0 = 600, negative = no cap
+
+# Sandbox Job inference listener (docs/sandbox-isolation.md, #19619): lets
+# Job kicks on a model gateway backend reach hive's inference translator with
+# a per-kick key, so the gateway key never enters the Job. Default off; the
+# same rules as github_read_proxy (no default bind, https endpoint only,
+# hive-wide only). Pair it with a Service and a NetworkPolicy.
+# agent_sandbox:
+#   job:
+#     inference_proxy:
+#       enabled: false
+#       listen_addr: ":18446"                                   # required when enabled; no default
+#       endpoint: https://hive-inference.hive-system.svc:18446  # how Job pods reach hive; required when enabled

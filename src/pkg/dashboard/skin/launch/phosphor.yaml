@@ -1,0 +1,145 @@
+# Phosphor - a green-on-black glass terminal. Monospace everywhere, dense,
+# border-first with 1px rules and no rounded corners, a single column of
+# activity, agents and runs, and a faint CRT scanline wash. Original art only.
+apiVersion: skins.hivecommons.dev/v1
+kind: Skin
+metadata:
+  id: hive/phosphor
+  name: Phosphor
+  version: "1.0.0"
+  description: Green-on-black glass terminal. Monospace everywhere, dense 1px rules, no rounded corners, a single activity column and a faint CRT wash.
+  author: Hive contributors
+  license: CC-BY-4.0
+  tags: [terminal, mono, dense, crt, launch]
+  surfaces: [spoke]
+spec:
+  theme:
+    id: phosphor
+    name: Phosphor
+    description: Green phosphor on black glass with a faint scanline wash.
+    author: Hive contributors
+    scopes: [dashboard]
+    dark: true
+    tokens:
+      --font-ui: "'SF Mono', 'Cascadia Code', ui-monospace, Menlo, monospace"
+      --font-mono: "'SF Mono', 'Cascadia Code', ui-monospace, Menlo, monospace"
+      --surface-0: '#000000'
+      --surface-1: '#031006'
+      --surface-2: '#061a0a'
+      --surface-3: '#0a2410'
+      --surface-terminal: '#000000'
+      --line-subtle: '#0f3d16'
+      --line-strong: '#2bd42b'
+      --text: '#b8ffb8'
+      --text-muted: '#6fcf6f'
+      --text-faint: '#4c9c4c'
+      --brand: '#33ff66'
+      --accent: '#66ffcc'
+      --status-ok: '#33ff66'
+      --status-warn: '#ccff33'
+      --status-attention: '#ffcc33'
+      --status-error: '#ff5d5d'
+      --status-info: '#66ffcc'
+      --acmm-level-2: '#66ffcc'
+      --acmm-level-5: '#99ff99'
+      --chart-1: '#33ff66'
+      --chart-2: '#66ffcc'
+      --chart-3: '#ccff33'
+      --chart-4: '#6fcf6f'
+      --shadow-card: 'none'
+      --shadow-raised: 'none'
+      --shadow-modal: 'none'
+    fonts:
+      ui: "'SF Mono', 'Cascadia Code', ui-monospace, Menlo, monospace"
+      mono: "'SF Mono', 'Cascadia Code', ui-monospace, Menlo, monospace"
+    custom_css: |
+      /* A glass terminal: phosphor bloom under faint horizontal scanlines. */
+      body {
+        background:
+          repeating-linear-gradient(180deg, rgba(51, 255, 102, 0.045) 0px, rgba(51, 255, 102, 0.045) 1px, transparent 1px, transparent 3px),
+          radial-gradient(ellipse at 50% 0%, #061a0a 0%, #000000 65%);
+      }
+      /* Hard square corners, overriding the sharp feel's 2px/4px steps. */
+      :root {
+        --r-sm: 0px;
+        --r: 0px;
+        --r-lg: 0px;
+        --r-pill: 0px;
+        --fs-2xs: 0.55rem;
+        --fs-base: 0.82rem;
+      }
+      /* Border-first: every surface is a 1px rule, never a card. */
+      .overview-card, .prt-card, .advisory-subsection-card {
+        background: var(--surface-0);
+        border: 1px solid var(--line-strong);
+        border-radius: 0;
+        box-shadow: none;
+      }
+      /* Shell labels: dim prompt text over the bright mono body. */
+      .section-label, .dash-card-subtitle {
+        font-family: var(--font-mono);
+        font-size: var(--fs-2xs);
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        color: var(--text-muted);
+      }
+      .overview-header {
+        font-family: var(--font-mono);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .hv-btn {
+        border: 1px solid var(--line-strong);
+        border-radius: 0;
+        font-family: var(--font-mono);
+        text-transform: uppercase;
+        box-shadow: none;
+      }
+  feel:
+    density: compact
+    corners: sharp
+    shadows: flat
+    motion: none
+    type_scale: 0.9
+  layouts:
+    spoke:
+      base:
+        only: true
+        order: [activity-monitor-section, agents-section, runs-section, overview-section]
+        widgets:
+          overview.kpis:
+            chart: number
+            tiles: [agents-active, prs-open]
+      phone:
+        order: [runs-section, activity-monitor-section, agents-section, overview-section]
+      tablet:
+        order: [activity-monitor-section, runs-section, agents-section, overview-section]
+      desktop:
+        order: [activity-monitor-section, agents-section, runs-section, overview-section]
+        spans:
+          activity-monitor-section: full
+          agents-section: full
+          runs-section: full
+          overview-section: full
+      wide:
+        order: [activity-monitor-section, agents-section, runs-section, overview-section]
+        spans:
+          activity-monitor-section: full
+          agents-section: full
+          runs-section: full
+          overview-section: full
+      tv:
+        order: [activity-monitor-section, agents-section, runs-section, overview-section]
+        spans:
+          activity-monitor-section: full
+          agents-section: full
+          runs-section: full
+          overview-section: full
+  charts:
+    defaults:
+      series: sparkline
+      gauge: number
+      distribution: heat-strip
+    palette: [--chart-1, --chart-2]
+    gridlines: none
+    curve: step

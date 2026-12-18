@@ -1,0 +1,216 @@
+package dashboard
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/hivecommons/hive/pkg/config"
+)
+
+// review.external_verdicts is the grant that lets a reviewer outside the hive
+// record a verdict. Before this surface an operator had to hand-edit hive.yaml
+// on the hive; these tests pin the API contract that replaces that edit.
+
+func externalVerdictsPutBody(login, role string, repos []string) map[string]any {
+	return map[string]any{
+		"external_verdicts": map[string]any{
+			"enabled": true,
+			"grants": []any{
+				map[string]any{"login": login, "role": role, "repos": repos},
+			},
+		},
+	}
+}
+
+func TestReviewExternalVerdictsPutRoundTrip(t *testing.T) {
+	s := covApiServer(t)
+	body := externalVerdictsPutBody("octocat", config.ExternalVerdictRoleReviewer, []string{"acme/widgets", "acme/gadgets"})
+	if rec := doPut(s, "/api/config/review", body); rec.Code != http.StatusOK {
+		t.Fatalf("PUT: %d %s", rec.Code, rec.Body.String())
+	}
+
+	ev := s.deps.Config.Review.ExternalVerdicts
+	if !ev.Enabled || len(ev.Grants) != 1 {
+		t.Fatalf("external verdicts not applied: %+v", ev)
+	}
+	grant := ev.Grants[0]
+	if grant.Login != "octocat" || grant.Role != config.ExternalVerdictRoleReviewer || len(grant.Repos) != 2 || grant.Repos[0] != "acme/widgets" {
+		t.Fatalf("grant did not round-trip: %+v", grant)
+	}
+	if ok, reason := ev.Allowed("octocat", "acme/widgets"); !ok {
+		t.Fatalf("the saved grant does not admit its login: %s", reason)
+	}
+
+	// The GET carries the block back so the Features tab can prefill the
+	// switch and the grant editor.
+	rec := doGet(s, "/api/config/review")
+	var got struct {
+		ExternalVerdicts config.ExternalVerdictsConfig `json:"external_verdicts"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+		t.Fatalf("decode GET: %v", err)
+	}
+	if !got.ExternalVerdicts.Enabled || len(got.ExternalVerdicts.Grants) != 1 || got.ExternalVerdicts.Grants[0].Login != "octocat" {
+		t.Fatalf("GET did not render the block: %+v", got.ExternalVerdicts)
+	}
+}
+
+// The loader and Allowed compare the login and role case-insensitively, so a
+// hand-edited grant stored as OctoCat/Reviewer still works and must remain
+// editable from the dashboard. The API normalizes it rather than refusing it,
+// which also makes the important operation, turning the switch off, available.
+func TestReviewExternalVerdictsPutNormalizesStoredCaseAndCanDisable(t *testing.T) {
+	s := covApiServer(t)
+	// The shape a hand-edited hive.yaml can hold after the loader accepted it.
+	s.deps.Config.Review.ExternalVerdicts = config.ExternalVerdictsConfig{
+		Enabled: true,
+		Grants: []config.ExternalVerdictGrant{{
+			Login: "OctoCat", Role: "Reviewer", Repos: []string{"acme/widgets"},
+		}},
+	}
+	if rec := doPut(s, "/api/config/review", externalVerdictsPutBody("OctoCat", "Reviewer", []string{"acme/widgets"})); rec.Code != http.StatusOK {
+		t.Fatalf("mixed-case stored grant is not editable: %d %s", rec.Code, rec.Body.String())
+	}
+	ev := s.deps.Config.Review.ExternalVerdicts
+	if len(ev.Grants) != 1 || ev.Grants[0].Login != "octocat" || ev.Grants[0].Role != config.ExternalVerdictRoleReviewer {
+		t.Fatalf("grant was not normalized: %+v", ev.Grants)
+	}
+	if ok, reason := ev.Allowed("OctoCat", "acme/widgets"); !ok {
+		t.Fatalf("normalized grant no longer admits the case-insensitive login: %s", reason)
+	}
+
+	// Turning it off is the operation the dashboard exists to make reachable.
+	if rec := doPut(s, "/api/config/review", map[string]any{
+		"external_verdicts": map[string]any{"enabled": false, "grants": ev.Grants},
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("disabling a stored mixed-case grant: %d %s", rec.Code, rec.Body.String())
+	}
+	if s.deps.Config.Review.ExternalVerdicts.Enabled {
+		t.Fatal("the switch-off PUT did not disable the route")
+	}
+}
+
+// The loader accepts any repo containing a slash, so a hand-edited grant can
+// hold owner/name/extra. The stricter enabled-path check refuses that shape for
+// a NEW grant, but it must never block the switch that turns the route off.
+func TestReviewExternalVerdictsPutCanDisableALoaderAcceptedGrant(t *testing.T) {
+	s := covApiServer(t)
+	s.deps.Config.Review.ExternalVerdicts = config.ExternalVerdictsConfig{
+		Enabled: true,
+		Grants: []config.ExternalVerdictGrant{{
+			Login: "octocat", Role: config.ExternalVerdictRoleReviewer, Repos: []string{"acme/widgets/extra"},
+		}},
+	}
+	if rec := doPut(s, "/api/config/review", map[string]any{
+		"external_verdicts": map[string]any{"enabled": false, "grants": []any{
+			map[string]any{"login": "octocat", "role": "reviewer", "repos": []string{"acme/widgets/extra"}},
+		}},
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("disabling a loader-accepted grant: %d %s", rec.Code, rec.Body.String())
+	}
+	if s.deps.Config.Review.ExternalVerdicts.Enabled {
+		t.Fatal("the switch-off PUT did not disable the route")
+	}
+}
+
+func TestReviewExternalVerdictsGetRendersTheBlockWhileOff(t *testing.T) {
+	s := covApiServer(t)
+	rec := doGet(s, "/api/config/review")
+	var raw map[string]json.RawMessage
+	if err := json.NewDecoder(rec.Body).Decode(&raw); err != nil {
+		t.Fatalf("decode GET: %v", err)
+	}
+	block, ok := raw["external_verdicts"]
+	if !ok {
+		t.Fatal("GET /api/config/review omits external_verdicts, so the dialog has no switch to turn it on")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(block, &fields); err != nil {
+		t.Fatalf("decode external_verdicts: %v", err)
+	}
+	if got := string(fields["enabled"]); got != "false" {
+		t.Fatalf("off block enabled = %s, want an explicit false", got)
+	}
+	if got := string(fields["grants"]); got != "[]" {
+		t.Fatalf("off block grants = %s, want an explicit empty list", got)
+	}
+}
+
+func TestReviewExternalVerdictsPutRefusesBadGrants(t *testing.T) {
+	s := covApiServer(t)
+	if rec := doPut(s, "/api/config/review", externalVerdictsPutBody("octocat", config.ExternalVerdictRoleReviewer, []string{"acme/widgets"})); rec.Code != http.StatusOK {
+		t.Fatalf("seed PUT: %d %s", rec.Code, rec.Body.String())
+	}
+	before := s.deps.Config.Review.ExternalVerdicts
+
+	cases := []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{
+			name: "enabled with no grants",
+			body: map[string]any{"external_verdicts": map[string]any{"enabled": true, "grants": []any{}}},
+			want: "no grants are listed",
+		},
+		{
+			name: "empty repo list",
+			body: externalVerdictsPutBody("octocat", config.ExternalVerdictRoleReviewer, nil),
+			want: "repos is required",
+		},
+		{
+			name: "wrong role",
+			body: externalVerdictsPutBody("octocat", "owner", []string{"acme/widgets"}),
+			want: "owner",
+		},
+		{
+			name: "bare repo name",
+			body: externalVerdictsPutBody("octocat", config.ExternalVerdictRoleReviewer, []string{"widgets"}),
+			want: "widgets",
+		},
+		{
+			name: "nested repo path",
+			body: externalVerdictsPutBody("octocat", config.ExternalVerdictRoleReviewer, []string{"acme/widgets/extra"}),
+			want: "acme/widgets/extra",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := doPut(s, "/api/config/review", tc.body)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("PUT = %d, want 400: %s", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), tc.want) {
+				t.Fatalf("refusal does not name %q: %s", tc.want, rec.Body.String())
+			}
+			if got := s.deps.Config.Review.ExternalVerdicts; got.Enabled != before.Enabled || len(got.Grants) != len(before.Grants) {
+				t.Fatalf("a refused PUT changed the block: %+v", got)
+			}
+		})
+	}
+}
+
+func TestReviewExternalVerdictsPutRefusesNonOwner(t *testing.T) {
+	s := covApiServer(t)
+	raw := `{"external_verdicts":{"enabled":true,"grants":[{"login":"octocat","role":"reviewer","repos":["acme/widgets"]}]}}`
+	if rec := doPutNoRole(s, "/api/config/review", raw); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-owner PUT = %d, want 403: %s", rec.Code, rec.Body.String())
+	}
+	if s.deps.Config.Review.ExternalVerdicts.Enabled {
+		t.Fatal("a refused non-owner PUT enabled external verdicts")
+	}
+}
+
+// An enabled block with nobody on the grant list must admit nobody. The API
+// refuses to save that shape, but a hand-edited hive.yaml can still hold it,
+// so the runtime decision is pinned too.
+func TestReviewExternalVerdictsEnabledWithNoGrantsAdmitsNobody(t *testing.T) {
+	ev := config.ExternalVerdictsConfig{Enabled: true}
+	if ok, reason := ev.Allowed("octocat", "acme/widgets"); ok {
+		t.Fatal("enabled with no grants admitted a login")
+	} else if !strings.Contains(reason, "no external review verdict grant") {
+		t.Fatalf("refusal does not explain the missing grant: %q", reason)
+	}
+}

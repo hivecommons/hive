@@ -1,0 +1,1577 @@
+    /* Hive activity monitor (#12599): a pizza-tracker strip per issue / PR.
+       One shared pipeline for issues and PRs; only the current chevron is
+       coloured (amber; green once merged), every other chevron is a
+       low-contrast shape with a grey glyph. Detour stages (070/072/074 on
+       Review, 085/090 on Merge gate) light the chevron they branch from in
+       their own words, so every strip is the same width. An issue parked on
+       a person (045) lights Actionable with the decision word. */
+    /* The sticky chip bar's height (the header strip sticks beneath it):
+       the Merged pill (--ham-merged-bee tall, no taller than its
+       neighbouring chips) plus the bar's own vertical padding. */
+    #activity-monitor-section { --ham-sticky-bar-h: 36px; }
+    /* Layers for the merge flight glyph and the merged-toast stack. Both are
+       appended to document.body, not to #activity-monitor-section, so these must be
+       :root-scoped — scoped to the section they resolved to nothing, the
+       stack fell back to z-index:auto and the chat FAB (9000) covered the
+       lowest toast's close × and text. Above the FAB and the modal chrome. */
+    :root { --z-cue-flight: 10000; --z-merge-banner: 10001; }
+    /* The merge glyph's size (hivecommons/hive#15398: at --fs-lg the bee
+       was "so small i can't see what it is") and the halo that lifts an
+       emoji off either theme's panel: a soft shadow in the text colour, so
+       it is a light glow on dark and a dark shadow on light. */
+    :root { --cue-flight-size: var(--fs-3xl); --cue-flight-halo: drop-shadow(0 0 2px color-mix(in srgb, var(--text) 45%, transparent)) drop-shadow(0 1px 2px color-mix(in srgb, var(--surface-0) 40%, transparent)); }
+    .ham-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); margin-bottom: var(--sp-5); font-size: var(--fs-sm); color: var(--muted); }
+    .ham-toolbar label { display: inline-flex; align-items: center; gap: var(--sp-2); }
+    .ham-repo-filter { position: static; flex: 0 1 auto; gap: 0; min-width: 0; white-space: nowrap; }
+    .ham-select { appearance: auto; box-sizing: border-box; height: auto; min-height: 0; min-width: 0; max-width: 16em; margin: 0 0 0 var(--sp-2); border: var(--line-width) solid var(--line); outline: none; box-shadow: none; background: transparent; color: var(--muted); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-3); font: inherit; font-size: var(--fs-xs); line-height: inherit; cursor: pointer; }
+    .ham-select:hover { color: var(--text); border-color: var(--line-strong); }
+    .ham-select:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; }
+    .ham-select option { color: var(--text); background: var(--panel); }
+    .ham-chips { display: inline-flex; gap: var(--sp-1); }
+    .ham-chip { border: var(--line-width) solid var(--line); background: transparent; color: var(--muted); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-4); font-size: var(--fs-xs); cursor: pointer; }
+    .ham-chip[aria-pressed="true"] { background: var(--panel-strong); color: var(--text); border-color: var(--line-strong); }
+    .ham-chip--waiting[aria-pressed="true"] { color: var(--status-attention); border-color: var(--status-attention); }
+    .ham-chip:hover { color: var(--text); border-color: var(--line-strong); }
+    .ham-chip[hidden] { display: none; }
+    .ham-chip .ham-chip-n { color: var(--text-faint); margin-left: var(--sp-1); }
+    .ham-input { flex: 0 1 18em; min-width: 8em; padding: var(--sp-1) var(--sp-3); background: var(--bg); color: var(--text); border: var(--line-width) solid var(--line); border-radius: var(--r-pill); font-size: var(--fs-sm); outline: none; }
+    .ham-input:focus { border-color: var(--line-strong); }
+    .ham-dir { padding: var(--sp-1) var(--sp-2); min-width: 2em; }
+    /* Sound toggle (merge zap + new-item buzz): a speaker chip at the toolbar's far end; pressed = on. */
+    .ham-sound { margin-left: auto; padding: var(--sp-1) var(--sp-2); min-width: 2em; line-height: 1; }
+    .ham-sound[aria-pressed="true"] { color: var(--green); border-color: var(--green); }
+    /* Sound on but the browser holds audio back until a click/key on the page (autoplay policy). */
+    .ham-sound.ham-sound-blocked, .ham-sound[aria-pressed="true"].ham-sound-blocked { color: var(--amber); border-color: var(--amber); }
+    /* Settings modal rows: one per sound — label, current clip, actions. */
+    .ham-sound-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--border); font-size: var(--fs-xs); }
+    .ham-sound-row-label { color: var(--text); font-weight: 600; flex: 1 1 14rem; }
+    .ham-sound-name { color: var(--muted); max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ham-sound-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-left: auto; }
+    .hv-btn.is-playing { color: var(--accent, var(--text)); font-style: italic; }
+    .ham-sound-file { position: relative; overflow: hidden; cursor: pointer; }
+    .ham-sound-file input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+    .ham-sound-help { font-size: var(--fs-xs); margin: var(--sp-0); }
+    .ham-sound-volume-value { color: var(--text); font-variant-numeric: tabular-nums; }
+    /* Phone compact filter bar + Filters sheet (#17159). .ham-compact lives
+       on the sticky bar and is shown only in responsive.css's phone tier;
+       the sheet receives the toolbar and label chips as-is (same ids and
+       hamFilter actions), one control per line at tap height. Desktop
+       never shows either. */
+    .ham-compact { display: none; }
+    .ham-filter-sheet-body { white-space: normal; }
+    .ham-filter-sheet .ham-toolbar { flex-direction: column; align-items: stretch; gap: var(--sp-3); margin: 0; }
+    .ham-filter-sheet .ham-toolbar .ham-chips { display: flex; }
+    .ham-filter-sheet .ham-toolbar .ham-chips .ham-chip { flex: 1 1 0; }
+    .ham-filter-sheet .ham-chip { min-height: var(--tap-target); font-size: var(--fs-sm); }
+    .ham-filter-sheet .ham-repo-filter { display: flex; justify-content: space-between; gap: var(--sp-3); min-height: var(--tap-target); white-space: nowrap; }
+    .ham-filter-sheet .ham-select { flex: 1 1 auto; max-width: none; min-height: var(--tap-target); font-size: var(--fs-touch); }
+    .ham-filter-sheet .ham-input { flex: none; width: 100%; box-sizing: border-box; min-height: var(--tap-target); font-size: var(--fs-touch); }
+    .ham-filter-sheet .ham-dir { min-width: var(--tap-target); }
+    .ham-filter-sheet .ham-sound { margin-left: 0; }
+    .ham-filter-sheet .ham-labels { margin: var(--sp-3) 0 0; gap: var(--sp-2); }
+    .ham-labels { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-bottom: var(--sp-3); }
+    .ham-labels:empty { display: none; }
+    .ham-label-chip { font-family: var(--font-mono); }
+    .ham-labels-more { color: var(--text-faint); border-style: dashed; }
+    /* Synthetic "Needs human" facet: first in the row, attention-coloured so it reads as a verdict, not a label. */
+    .ham-needs-human-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
+    .ham-needs-human-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
+    /* Your turn: one chip and one vocabulary of sub-filters on every
+       surface (hivecommons/hive#24141 P0-3). */
+    .ham-your-turn-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
+    .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
+    .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
+    .ham-yourturn-filters .ham-yourturn-filter[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
+    .ham-on-hold-chip { color: var(--text-muted); font-weight: 600; }
+    .ham-on-hold-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--text-muted) 16%, transparent); color: var(--text); }
+    .ham-label-dialog-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+    .ham-label-dialog-tools .ham-input { flex: 1 1 14rem; }
+    .ham-label-dialog .ham-labels { margin-bottom: var(--sp-2); }
+    .ham-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-4); font-size: var(--fs-xs); color: var(--text-faint); margin-bottom: var(--sp-3); }
+    .ham-meta-foot { margin: var(--sp-3) 0 0; }
+    .ham-meta:empty { display: none; }
+    .ham-meta .ham-count { color: var(--muted); }
+    .ham-meta .ham-updated.ham-stale { color: var(--amber); }
+    .ham-meta .ham-updated .ham-poll-failing { font-weight: 600; }
+    .ham-engine { display: inline-flex; align-items: center; gap: var(--sp-2); font-family: var(--font-mono); }
+    .ham-engine > span { padding: 0 var(--sp-1); border: var(--line-width) solid var(--line-subtle); border-radius: var(--radius-sm); }
+    .ham-engine .ham-engine-mode { color: var(--muted); }
+    .ham-engine[data-mode="enforce"] .ham-engine-mode { color: var(--status-ok); }
+    .ham-engine .ham-engine-warn { color: var(--status-error); border-color: var(--status-error); }
+    .ham-pager { display: inline-flex; align-items: center; gap: var(--sp-2); }
+    .ham-pager .ham-chip:disabled { opacity: 0.4; cursor: default; }
+    .ham-cols { position: sticky; top: calc(var(--navbar-sticky-height) + var(--ham-sticky-bar-h)); z-index: var(--z-sticky); background: var(--panel); padding: 0 var(--sp-2) var(--sp-2); border-bottom: var(--line-width) solid var(--line-subtle); margin-bottom: var(--sp-2); }
+    .ham-cols .ham-strip { height: auto; }
+    .ham-cols .ham-seg { background: transparent; clip-path: none; color: var(--text-faint); font-size: var(--fs-xs); justify-content: center; }
+    .ham-cols .ham-since { color: var(--text-faint); font-family: inherit; }
+    /* Sortable column headers (stageTrackerHeaderSortSync): the active one
+       reads in full text colour with its direction arrow. */
+    .ham-cols .ham-sortable { cursor: pointer; }
+    .ham-cols .ham-sortable:hover { color: var(--text-muted); }
+    .ham-cols .ham-sortable:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; }
+    .ham-cols .ham-sorted { color: var(--text); font-weight: var(--fw-semibold); }
+    .ham-cols .ham-sorted[data-ham-sort-dir="desc"]::after { content: '\2193'; margin-left: var(--sp-1); }
+    .ham-cols .ham-sorted[data-ham-sort-dir="asc"]::after { content: '\2191'; margin-left: var(--sp-1); }
+    /* The counter's row above the column names: blank spacers keep the
+       grid, the slot takes the Merge gate column plus the ✓ cap and
+       right-aligns the chip over the gate. It never wraps with the
+       filter bar, so the chip stays put whatever the toolbar does. */
+    .ham-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); padding: var(--sp-4) var(--sp-2); }
+    /* Each entry is fenced by a hairline above it and lights up as a whole
+       on hover, so a tall row (wrapped title, ↳ PR line) still reads as one
+       block: its chip and age can only belong to the strip they sit beside. */
+    .ham-row + .ham-row { border-top: var(--line-width) solid var(--line-subtle); }
+    .ham-row:hover { background: color-mix(in srgb, var(--text) 4%, transparent); border-radius: var(--r-sm); }
+    /* Title line = a ghost strip with the same column widths as the chevrons
+       below: a lead cell spanning Open..Claimed carries the number + title, a
+       PR cell spanning PR in progress..Merge gate carries "[icon] #N title"
+       with the modifier chips / action buttons right-anchored on that same
+       line (margin-left: auto), wrapping under the PR metadata only when
+       there is no room. No separate toolbar line: the chevrons sit directly
+       under the title line. The since column is an empty spacer (the time on
+       step rides the strip row's since cell).
+       Explicit grid spans share the chevrons' tracks, including the two
+       concurrent CI/Review tracks, without content changing their widths. */
+    .ham-row-head { position: relative; display: flex; align-items: flex-start; gap: var(--sp-3); font-size: var(--fs-sm); min-width: 0; line-height: 1.3; }
+    .ham-strip-row.ham-head-cols { flex: 1 1 auto; min-width: 0; min-height: 1.3em; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: var(--sp-3); row-gap: var(--sp-1); }
+    .ham-head-cols > .ham-strip { grid-column: 1; grid-row: 1; }
+    .ham-head-cols > .ham-since { grid-column: 2; grid-row: 1; }
+    .ham-head-cols .ham-strip { height: auto; }
+    .ham-head-cols .ham-seg { background: transparent; clip-path: none; align-items: flex-start; justify-content: flex-start; padding: 0 var(--sp-2) 0 var(--sp-4); white-space: normal; }
+    .ham-head-cols .ham-seg.ham-head-lead { grid-column: 1 / var(--ham-pr-start); grid-row: 1; padding: 0 var(--sp-6) 0 0; flex-wrap: wrap; column-gap: var(--sp-2); row-gap: var(--sp-1); }
+    .ham-head-cols .ham-seg.ham-head-pr { grid-column: var(--ham-pr-start) / -2; grid-row: 1; flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; overflow: visible; padding: 0; }
+    .ham-head-cols .ham-seg.ham-head-pr > .ham-linked-ico { flex: 0 0 auto; }
+    .ham-head-cols .ham-seg.ham-head-pr > .ham-lineage, .ham-head-cols .ham-seg.ham-head-pr > .ham-adopted-from { flex: 0 1 auto; min-width: 0; max-width: 100%; flex-wrap: wrap; }
+    .ham-head-cols .ham-seg.ham-head-pr > .ham-lineage > .ham-author-ico { vertical-align: text-bottom; margin-right: var(--sp-1); }
+    /* The PR ref shares the first line with the right-anchored pills: it
+       grows into the free space but keeps a readable floor, so pills wrap
+       under it only when the line is genuinely full. */
+    .ham-head-cols .ham-seg.ham-head-pr > .ham-pr-ref, .ham-head-cols .ham-seg.ham-head-pr > .ham-pr-line { flex: 1 1 0; min-width: min(100%, 20em); }
+    /* The PR's #N and title keep a real minimum width. With min-width 0, a
+       repo chip and base pill that filled the 20em line left the title a
+       sliver, and overflow-wrap: anywhere drew it one letter per line
+       (iPad Chrome, utah-packages#1212 under #1123). Now #N and the title
+       move to the next line of the PR line instead. */
+    .ham-head-cols .ham-seg.ham-head-pr > .ham-pr-line > .ham-pr-ref { flex: 1 1 0; min-width: min(100%, 12em); }
+    .ham-head-cols .ham-seg.ham-head-pr > .ham-badges { position: static; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; min-width: 0; max-width: 100%; }
+    .ham-head-cols .ham-seg.ham-head-pr > .ham-badges:empty { display: none; }
+    .ham-head-cols .ham-seg.ham-head-tools { align-items: flex-start; }
+    .ham-head-cols .ham-seg.ham-head-tools:has(> .ham-badges:empty) { display: none; }
+    .ham-head-cols .ham-badges > :is(button, a) { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+    /* The short needs-human popover pill stays one line: breaking "needs
+       human decision" mid-pill grows a nested-PR row by a text line and a
+       landscape phone loses its second row (hivecommons/hive#17453). */
+    .ham-head-cols .ham-badges > .ham-badge-mod.ham-mod-needs-decision { white-space: nowrap; }
+    .ham-badge-mod.ham-mod-ask { position: relative; }
+    .ham-badge-mod .ham-mod-ico { vertical-align: text-bottom; margin-right: var(--sp-1); }
+    .ham-head-cols .ham-badge { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+    .ham-head-main { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: var(--sp-3); min-width: 0; }
+    .ham-head-main > .ham-badge { flex: 0 1 auto; }
+    /* A PR row's lead cell holds the issue slot plus one "Issue #N ⋯" chip
+       per open linked issue (#16012). On a nowrap flex line six chips took
+       the whole width and squeezed the slot title to one character per line
+       (hivecommons/hive#22500). The lead wraps (flex-wrap on the
+       .ham-head-lead rule above), the slot keeps a 20em floor
+       (or the full cell when narrower), and each chip stays one unbroken
+       line with its ⋯ beside the number, wrapping below the title instead. */
+    .ham-head-cols .ham-seg.ham-head-lead > .ham-head-main { min-width: min(100%, 20em); }
+    .ham-head-cols .ham-seg.ham-head-lead > .ham-badge { flex: 0 0 auto; white-space: nowrap; overflow-wrap: normal; }
+    /* The item's title rides its own full-width line under the chip row
+       (owner, hivecommons/hive#23972): a crowded chip cluster used to leave
+       it a narrow sliver and break-anywhere split words mid-word
+       ("reques/ts", "reposi/tory"). The line is one fixed-height row with
+       an ellipsis; the full text stays in the title span's title= tooltip,
+       so the list never reflows with the title. */
+    .ham-row-title { grid-column: 1 / -1; grid-row: 2; display: block; min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; line-height: 1.3; }
+    /* The title span is inline inside the truncating block, not a flex item,
+       so no sibling chip can shrink it and no break-anywhere rule applies. */
+    .ham-row-title > .ham-title { display: inline; flex: none; min-width: 0; max-width: none; white-space: nowrap; overflow: visible; text-overflow: clip; overflow-wrap: normal; word-break: normal; }
+    .ham-row-title > .ham-title-tag { margin-right: var(--sp-2); }
+    /* A residual inline title (linked-issue tools and legacy callers) stays
+       one line and ellipsises; it must never break a word. */
+    .ham-head-main > .ham-title { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; }
+    .ham-head-pr .ham-pr-title { flex: 1 1 0; min-width: min(100%, 8em); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; }
+    .ham-head-pr .ham-pr-ref, .ham-head-pr .ham-pr-line { flex-wrap: wrap; overflow: visible; }
+    .ham-pr-ref { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; overflow: hidden; color: var(--muted); text-decoration: none; font-size: var(--fs-xs); }
+    .ham-pr-ref:hover { color: var(--text); }
+    .ham-linked-ico { color: var(--text-faint); font-size: var(--fs-xs); margin-right: var(--sp-1); }
+    .ham-pr-ref:hover .ham-pr-num { text-decoration: underline; }
+    .ham-pr-num { flex: 0 0 auto; white-space: nowrap; }
+    .ham-pr-title { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-faint); }
+    /* Author kind is the one coloured legend: hive blue / clanker purple
+       (the author/* label colours), human teal. */
+    .ham-author-ico { width: 13px; height: 13px; flex: 0 0 auto; color: var(--text-faint); }
+    .ham-author-ico.ham-author-hive { color: var(--blue); }
+    .ham-author-ico.ham-author-clanker { color: var(--purple); }
+    .ham-author-ico.ham-author-human { color: var(--cyan); }
+    /* Producer chip: who produced the item, a person or a relay session under
+       the same contributor id (actor_kind). Unknown is deliberately quiet and
+       outlined, never one of the two colours, so it can't read as a guess. */
+    .ham-producer { display: inline-flex; align-items: center; gap: var(--sp-1); flex: 0 0 auto; }
+    .ham-producer-ico { width: 12px; height: 12px; flex: 0 0 auto; color: var(--text-faint); }
+    .ham-producer-human .ham-producer-ico { color: var(--cyan); }
+    .ham-producer-clanker .ham-producer-ico { color: var(--purple); }
+    .ham-producer-unknown { opacity: 0.55; }
+    .ham-producer-session { font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
+    .ham-strip-row { display: flex; align-items: center; gap: var(--sp-3); }
+    .ham-since { flex: 0 0 auto; width: 4em; text-align: right; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
+    .ham-since.ham-stalled { color: var(--red); }
+    .ham-kind-ico { flex: 0 0 auto; width: 12px; height: 12px; color: var(--text-faint); }
+    .ham-repo { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--text-faint); }
+    .ham-ref { flex: 0 0 auto; color: var(--muted); text-decoration: none; white-space: nowrap; }
+    .ham-ref:hover { text-decoration: underline; color: var(--text); }
+    .ham-title { flex: 0 1 auto; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; overflow-wrap: normal; word-break: normal; }
+    /* Issue slot of a PR row that has no open issue: muted placeholder. */
+    .ham-no-issue .ham-kind-ico { opacity: 0.55; }
+    .ham-no-issue-t { color: var(--text-faint); font-style: italic; }
+    /* Issue slot naming a closed issue (a superseded PR's `Fixes #N`): muted, struck through, under a "closed" chip. */
+    .ham-issue-closed .ham-kind-ico { opacity: 0.55; }
+    .ham-issue-closed .ham-ref, .ham-issue-closed .ham-title { color: var(--text-faint); text-decoration: line-through; }
+    .ham-issue-closed .ham-no-issue-t { text-decoration: none; }
+    .ham-issue-closed-chip { flex: 0 0 auto; margin-left: var(--sp-1); }
+    /* The closed issue's chip may link to the merged PR that closed it ("closed by #N"); a not-planned close adds an italic "may be moot" chip. */
+    .ham-issue-closed a.ham-issue-closed-chip { color: var(--text-faint); text-decoration: none; }
+    .ham-issue-closed a.ham-issue-closed-chip:hover { color: var(--text); }
+    .ham-issue-closed .ham-closed-not-planned { color: var(--text-faint); font-style: italic; }
+    /* Issue slot naming an issue the PR only refers to (`Refs #N`, a `(#N, part 1)` title): a muted "refs" chip tells it from a closing link. */
+    .ham-issue-refs-chip { flex: 0 0 auto; margin-left: var(--sp-1); font-style: italic; }
+    .ham-title-tag { flex: 0 0 auto; font-family: var(--font-mono); }
+    /* Role credit badges (hivecommons/hive#23629): one per role, in order,
+       separated by a quiet dot; the glyph tells the roles apart. */
+    .ham-credits { flex: 0 0 auto; display: inline-flex; align-items: baseline; white-space: nowrap; }
+    .ham-credit { font-family: var(--font-mono); }
+    .ham-credit-ico { margin-right: 0.25em; }
+    .ham-credit-sep { color: var(--text-muted); }
+    /* Repo chip before the number: monospace, tinted per repo from the
+       --ham-repo-tint-N palette (slot = string hash), muted for the primary
+       repo; a button that sets the Repo filter. Owner/repo rides its title. */
+    .ham-repo-chip { flex: 0 0 auto; display: inline-block; font: inherit; font-family: var(--font-mono); font-size: var(--fs-2xs); line-height: 1.5; padding: 0 var(--sp-2); border-radius: var(--r-sm); border: var(--line-width) solid color-mix(in srgb, var(--ham-repo-tint) 45%, transparent); background: color-mix(in srgb, var(--ham-repo-tint) 12%, transparent); color: var(--ham-repo-tint); cursor: pointer; white-space: nowrap; max-width: 9em; overflow: hidden; text-overflow: ellipsis; vertical-align: baseline; }
+    .ham-repo-chip:hover, .ham-repo-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--ham-repo-tint) 26%, transparent); color: var(--text); }
+    .ham-repo-chip:focus-visible { outline: var(--focus-ring-width) solid var(--ham-repo-tint); outline-offset: 1px; }
+    .ham-repo-tint-0 { --ham-repo-tint: var(--ham-repo-tint-0); }
+    .ham-repo-tint-1 { --ham-repo-tint: var(--ham-repo-tint-1); }
+    .ham-repo-tint-2 { --ham-repo-tint: var(--ham-repo-tint-2); }
+    .ham-repo-tint-3 { --ham-repo-tint: var(--ham-repo-tint-3); }
+    .ham-repo-tint-4 { --ham-repo-tint: var(--ham-repo-tint-4); }
+    .ham-repo-tint-5 { --ham-repo-tint: var(--ham-repo-tint-5); }
+    .ham-repo-chip.ham-repo-primary { --ham-repo-tint: var(--text-muted); }
+    /* The PR's base branch: same height and type as the repo chip it follows, muted border, no tint. */
+    .ham-base-pill { flex: 0 0 auto; display: inline-block; font: inherit; font-family: var(--font-mono); font-size: var(--fs-2xs); line-height: 1.5; padding: 0 var(--sp-2); border-radius: var(--r-sm); border: var(--line-width) solid var(--line-subtle); color: var(--text-faint); white-space: nowrap; max-width: 9em; overflow: hidden; text-overflow: ellipsis; vertical-align: baseline; }
+    .ham-pr-line { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; overflow: hidden; }
+    /* Group-by-repo header row: sticky under the column header while its
+       rows scroll, caret toggle, chip, owner/repo, counts, and a mini
+       per-column distribution (bar height steps ham-gd-1..4 from the group's
+       busiest column). */
+    .ham-group { position: sticky; top: 0; z-index: var(--z-sticky); display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-2); margin-top: var(--sp-3); border-top: var(--line-width) solid var(--line-subtle); border-bottom: var(--line-width) solid var(--line-subtle); background: var(--panel); font-size: var(--fs-sm); color: var(--text); min-width: 0; }
+    .ham-cols + .ham-group { margin-top: 0; border-top: 0; }
+    /* Merge train (hivecommons/hive issue 15117): members sit contiguous in merge
+       order under one header line, joined by a thin rail on the left. Muted,
+       hairline weights: the rail says "these move together", nothing more. */
+    .ham-train-head { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-2) 0 var(--sp-5); margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); min-width: 0; position: relative; }
+    /* One rail colour per train (--ham-train-accent, cycled by .ham-train-k0..k3
+       from stageTrackerTrainIndex) runs from the header through every member
+       row, so two trains on one page tell apart at a glance. */
+    .ham-train-head, .ham-row.ham-train { --ham-train-accent: var(--line-strong); }
+    .ham-train-head.ham-train-k0, .ham-row.ham-train.ham-train-k0 { --ham-train-accent: var(--blue); }
+    .ham-train-head.ham-train-k1, .ham-row.ham-train.ham-train-k1 { --ham-train-accent: var(--purple); }
+    .ham-train-head.ham-train-k2, .ham-row.ham-train.ham-train-k2 { --ham-train-accent: var(--cyan); }
+    .ham-train-head.ham-train-k3, .ham-row.ham-train.ham-train-k3 { --ham-train-accent: var(--amber); }
+    .ham-train-head::before { content: ''; position: absolute; left: calc(var(--sp-2) + 2px); top: 50%; bottom: 0; border-left: var(--line-width) solid var(--ham-train-accent); }
+    .ham-train-chip { display: inline-flex; align-items: center; gap: 0.4em; padding: 0 0.6em; border: var(--line-width) solid var(--ham-train-accent, var(--line-strong)); border-radius: var(--r-pill); line-height: 1.6; color: var(--text); font-size: var(--fs-xs); white-space: nowrap; }
+    /* The train icon (hivecommons/hive issue 15395): 14px, currentColor, so it reads at chip size. */
+    .ham-train-icon { width: 14px; height: 14px; flex: 0 0 auto; vertical-align: -2px; }
+    .ham-seg-t .ham-col-ico { display: inline-block; margin-right: 0.3em; }
+    .ham-train-files { color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ham-row.ham-train { padding-left: var(--sp-5); position: relative; }
+    .ham-row.ham-train::before { content: ''; position: absolute; left: calc(var(--sp-2) + 2px); top: 0; bottom: 0; border-left: var(--line-width) solid var(--ham-train-accent); }
+    .ham-row.ham-train-last::before { bottom: 50%; }
+    .ham-row.ham-train::after { content: ''; position: absolute; left: calc(var(--sp-2) - 1px); top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent); }
+    .ham-row.ham-train-front::after { background: var(--text); }
+    .ham-train-head + .ham-row.ham-train { border-top: 0; }
+    .ham-preparation-head { flex-wrap: wrap; }
+    .ham-row.ham-preparation-member::before { top: calc(-1 * var(--line-width)); }
+    .ham-row.ham-preparation-member.ham-train-last::before { bottom: 0; }
+    .ham-row.ham-preparation-member::after { display: none; }
+    .ham-preparation-head .ham-train-chip { white-space: normal; }
+    .ham-preparation-head .ham-preparation-help { background: none; border-color: var(--ham-train-accent); color: var(--muted); }
+    .ham-preparation-help::before { content: '?'; }
+    .config-info.ham-preparation-node { position: absolute; left: calc(var(--sp-2) - 2px); top: 50%; transform: translateY(-50%); width: calc(var(--sp-2) * 2); height: calc(var(--sp-2) * 2); margin: 0; padding: 0; border: 0; background: transparent; z-index: 1; }
+    .ham-row.ham-preparation-member > .ham-strip-row > .ham-preparation-node { left: calc(var(--sp-2) - var(--sp-5) - 2px); }
+    .ham-preparation-node::before { content: none; }
+    .ham-preparation-node::after { content: ''; position: absolute; left: 1px; top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent); }
+    .ham-train-front > .ham-strip-row > .ham-preparation-node::after { background: var(--text); }
+    .ham-preparation-node:focus-visible { outline: var(--focus-ring-width) solid var(--ham-train-accent); outline-offset: var(--sp-1); }
+    .ham-row.ham-preparation-gap::before, .ham-sub.ham-preparation-member.ham-preparation-gap::before { border-left-style: dashed; }
+    .ham-preparation-unverified > .ham-strip-row > .ham-preparation-node::after { background: var(--bg); box-shadow: 0 0 0 var(--line-width) var(--ham-train-accent); }
+    .cue-event.ham-preparation-comment { animation: none; }
+    .cue-event.ham-human-context { animation: none; }
+    /* Mixed issue trees keep their existing children; only actual prep PRs
+       receive a rail, at the original gutter offset minus the parent inset. */
+    .ham-row > .ham-preparation-head { margin-left: calc(-1 * var(--sp-2)); }
+    .ham-sub.ham-preparation-member { position: relative; --ham-train-accent: var(--amber); }
+    .ham-sub.ham-preparation-member::before { content: ''; position: absolute; left: 2px; top: calc(-1 * var(--sp-3) - var(--sp-2)); bottom: 0; border-left: var(--line-width) solid var(--ham-train-accent); }
+    .ham-sub.ham-preparation-member.ham-train-last::before { bottom: 0; }
+    .ham-sub .config-info.ham-preparation-node { left: calc(-1 * var(--sp-1)); }
+    .ham-sub .ham-preparation-node::after { left: 3px; }
+    .ham-group-toggle { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 1.4em; height: 1.4em; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+    .ham-group-toggle:hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+    .ham-group-toggle:focus-visible { outline: var(--focus-ring-width) solid var(--line-strong); outline-offset: 1px; }
+    .ham-group-name { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .ham-group-n, .ham-group-attn { flex: 0 0 auto; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; }
+    .ham-group-attn { color: var(--amber); }
+    .ham-group-collapsed .ham-group-name { color: var(--muted); }
+    /* Workflow-model columns (RFC 17620): the model badge on a
+       bound repository's group header, its own column header, and the
+       "Not covered" chevron for a stage the model has no state for. */
+    .ham-wf-badge { flex: 0 0 auto; font-family: var(--font-mono); font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; color: var(--indigo); background: color-mix(in srgb, var(--indigo) 12%, transparent); border: 1px solid color-mix(in srgb, var(--indigo) 40%, transparent); }
+    .ham-wf-cols { position: static; }
+    .ham-wf-cols .ham-wf-col { color: var(--indigo); }
+    /* Model chevrons wear the column's stage icon (hivecommons/hive issue 18033):
+       alone and dimmed in a done / todo step, leading the word in the lit
+       one. An emoji override is sized to the SVG glyph so the row keeps
+       its height. */
+    .ham-seg.ham-wf-seg .ham-stage-ico { flex: 0 0 auto; }
+    .ham-seg.ham-wf-seg.active .ham-stage-ico { margin-right: var(--sp-1); }
+    .ham-seg.ham-wf-seg.done .ham-stage-ico { opacity: 0.6; }
+    .ham-emoji-ico { display: inline-block; width: 12px; height: 12px; font-size: var(--fs-xs); line-height: 12px; text-align: center; font-style: normal; }
+    .ham-seg.ham-wf-uncovered { background: color-mix(in srgb, var(--amber) 18%, transparent); color: var(--amber); outline: 1px dashed var(--amber); }
+    /* A model-owned row whose profile no hive agent fills (hivecommons/hive issue 18690). */
+    .ham-badge-wf-gap { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); }
+    .ham-group-dist { flex: 0 0 auto; margin-left: auto; margin-right: calc(4em + var(--sp-3)); display: inline-flex; align-items: flex-end; gap: var(--sp-1); height: 0.9em; }
+    .ham-gd { display: inline-block; width: 0.45em; height: 15%; border-radius: var(--sp-1); background: color-mix(in srgb, var(--text-faint) 35%, transparent); }
+    .ham-gd-1 { height: 35%; background: color-mix(in srgb, var(--amber) 55%, transparent); }
+    .ham-gd-2 { height: 55%; background: color-mix(in srgb, var(--amber) 70%, transparent); }
+    .ham-gd-3 { height: 80%; background: color-mix(in srgb, var(--amber) 85%, transparent); }
+    .ham-gd-4 { height: 100%; background: var(--amber); }
+    .ham-badges { position: absolute; right: calc(4em + var(--sp-3)); top: 0; display: inline-flex; gap: var(--sp-2); }
+    .ham-badge { display: inline-block; font-size: var(--fs-xs); line-height: 1.4; padding: 0 var(--sp-3); border-radius: var(--r-pill); border: var(--line-width) solid var(--line-subtle); color: var(--text-faint); white-space: nowrap; }
+    a.ham-badge-mod { color: var(--text-faint); text-decoration: none; }
+    a.ham-badge-mod:hover { text-decoration: underline; }
+    .ham-badge-mod.ham-mod-stalled, .ham-badge-mod.ham-mod-regressed { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
+    /* A regression the hive is already working through: muted, never red. */
+    .ham-badge-mod.ham-mod-regressed.ham-mod-handled { color: var(--text-muted); border-color: var(--line-subtle); border-style: dashed; }
+    .ham-badge-mod.ham-mod-needs-triage { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
+    .ham-badge.ham-finisher-person { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
+    /* hive:unauthorized — the App lacks a permission for the next step; muted, never red: a person must take the step. */
+    .ham-badge-mod.ham-mod-unauthorized { color: var(--text-muted); border-color: var(--line-subtle); border-style: dashed; }
+    .ham-badge-mod.ham-mod-possible-dupe { color: var(--purple); border-color: color-mix(in srgb, var(--purple) 45%, transparent); }
+    /* "Did I act on this?" badge (operator_actions.go): the history mark
+       (clock + counter-clockwise arrow) with the count of recorded actions,
+       a filled neutral pill once an action is recorded — never the green
+       "ok" ✓, which read as "done", nor the brand amber, which is the stuck
+       state — amber when the row has not moved since, red when the action
+       failed, dotted while the hive is still deciding. It rides the
+       shared .config-info tooltip portal, so the circle recipe is undone
+       here in favour of the pill. */
+    .config-info.ham-acted { width: auto; height: auto; min-width: 1.6em; border-radius: var(--r-pill); margin-left: 0; padding: 0 var(--sp-2); display: inline-flex; align-items: center; gap: var(--sp-1); background: var(--panel-strong); border-color: var(--line-subtle); color: var(--text); font-size: var(--fs-xs); font-weight: 600; cursor: help; }
+    .config-info.ham-acted:hover, .config-info.ham-acted:focus-visible { background: var(--text); border-color: var(--text); color: var(--bg); }
+    .config-info.ham-acted .ham-history-ico { width: 11px; height: 11px; stroke-width: 1.8; }
+    .ham-acted-n { font-variant-numeric: tabular-nums; line-height: 1; }
+    /* Unmerged cap chevron and the column header: the muted outline says
+       "history lives here" without claiming anything passed. */
+    .ham-seg.cap.todo .ham-history-ico { opacity: 0.9; }
+    .ham-history-head { cursor: help; }
+    .config-info.ham-acted.ham-acted-stuck { background: color-mix(in srgb, var(--yellow) 16%, transparent); border-color: color-mix(in srgb, var(--yellow) 60%, transparent); color: var(--yellow); }
+    .config-info.ham-acted.ham-acted-stuck:hover, .config-info.ham-acted.ham-acted-stuck:focus-visible { background: var(--yellow); border-color: var(--yellow); color: var(--bg); }
+    .config-info.ham-acted.ham-acted-failed { background: color-mix(in srgb, var(--red) 14%, transparent); border-color: color-mix(in srgb, var(--red) 55%, transparent); color: var(--red); }
+    .config-info.ham-acted.ham-acted-failed:hover, .config-info.ham-acted.ham-acted-failed:focus-visible { background: var(--red); border-color: var(--red); color: var(--bg); }
+    .config-info.ham-acted.ham-acted-pending { border-style: dotted; color: var(--text-muted); background: transparent; }
+    /* executing: decided, the worker is carrying it out (hivecommons/hive#15188) — dotted
+       green; blocked: a capability gap holds it — dashed amber. */
+    .config-info.ham-acted.ham-acted-executing { border-style: dotted; }
+    .config-info.ham-acted.ham-acted-blocked { border-style: dashed; background: color-mix(in srgb, var(--yellow) 16%, transparent); border-color: color-mix(in srgb, var(--yellow) 60%, transparent); color: var(--yellow); }
+    .config-info.ham-acted.ham-acted-blocked:hover, .config-info.ham-acted.ham-acted-blocked:focus-visible { background: var(--yellow); border-color: var(--yellow); color: var(--bg); }
+    .ham-acted-tip { white-space: normal; text-align: left; font-weight: 400; }
+    /* Sentinel-flagged PR, #13535 follow-up: the chip beside needs rebase /
+       regressed, and the human-decision chevron itself when its word
+       reads "Sentinel alert · needs human". Danger-tinted from the
+       status token the sentinel pill on the repo card already uses. */
+    .ham-badge-sentinel { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
+    .ham-badge-sentinel.ham-sentinel-notice { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
+    /* 072 adoption chip (maintainer-policy, hive PR 14524): "waiting on @author (maintainer, offline 26h) — adopt?" */
+    .ham-badge-adoption { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); }
+    /* "supersedes N": the closed original a live PR replaced (hive PR 15135 follow-up). Muted — a trace, not a call to act. */
+    .ham-badge-supersedes { color: var(--text-faint); border-color: var(--line-subtle); text-decoration: none; }
+    .ham-badge-supersedes:hover { color: var(--text-muted); }
+    .ham-badge-overlap { color: var(--text-faint); border-color: var(--line-subtle); }
+    /* Waiting-on pill without an adoption clock (071, 072 before the nudge, a human's PR): muted, hive PR 15051. */
+    .ham-badge-waiting { color: var(--text-faint); border-color: var(--line-subtle); }
+    /* Push progress on the waiting-on pill (hive PR 15784): the wait's age
+       rides last; past dashboard.stage_tracker.waiting_push_stale_h it takes
+       the muted warning tone. "@zoe pushed abc1234 · 2m" links to the commit. */
+    .ham-push-stale { color: color-mix(in srgb, var(--status-warn) 70%, var(--text-faint)); }
+    .ham-badge-sha-hold { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); }
+    .ham-badge-sha-hold.ham-sha-waived { color: var(--text-muted); border-color: color-mix(in srgb, var(--text-muted) 45%, transparent); }
+    /* "end user": the issue's author is a person the hive classifies as an
+       end user (customers `end-user` tag), and the row is ordered ahead of
+       ordinary work. Non-interactive, so the phone tap-target rules leave it
+       alone; the words carry the meaning, the tint only reinforces it. */
+    .ham-badge.ham-badge-customer { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
+    .ham-badge-push { text-decoration: none; }
+    .ham-badge-push:hover { color: var(--text-muted); }
+    /* Presence indicator on a waiting-on pill (hive PR 15051): who the row
+       waits on, drawn as the same glyphs the stage chevrons use — a person
+       for a human (nothing more: a human has no presence to report) or the
+       clanker's robot head with a small state dot beside it: online (filled
+       dot, --cue-decision: the hive waits), offline (filled square,
+       --status-error: adoption is the likely next move) or not registered
+       here (hollow ring, faint). Shape carries the state, not colour alone;
+       the aria-label says it in words. Online breathes softly; nothing
+       moves under prefers-reduced-motion. */
+    .ham-presence { display: inline-flex; align-items: center; gap: 2px; margin-right: var(--sp-1); vertical-align: middle; flex: none; }
+    .ham-presence-ico { stroke-width: 2; }
+    .ham-presence-dot { display: inline-block; width: 6px; height: 6px; box-sizing: border-box; flex: none; background: var(--ham-presence-color); }
+    .ham-presence-online { --ham-presence-color: var(--cue-decision); }
+    .ham-presence-online .ham-presence-dot { border-radius: var(--r-pill); animation: ham-presence-breathe 2.4s ease-in-out infinite; }
+    .ham-presence-offline { --ham-presence-color: var(--status-error); }
+    .ham-presence-unknown .ham-presence-dot { border-radius: var(--r-pill); border: var(--line-width) solid var(--text-faint); background: transparent; }
+    @keyframes ham-presence-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+    @media (prefers-reduced-motion: reduce) { .ham-presence-online .ham-presence-dot { animation: none; } }
+    .ham-decision-presence { font-size: var(--fs-xs); color: var(--muted); }
+    /* Reroute pill (hive PR 15038): "● rerouted → @x"; the dot is
+       the target clanker's presence (online = the ready status token). */
+    .ham-badge-reroute { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); display: inline-flex; align-items: center; gap: var(--sp-1); }
+    .ham-badge-reroute .ham-presence-dot { width: 0.5em; height: 0.5em; border-radius: var(--r-pill); background: var(--text-faint); flex: 0 0 auto; }
+    .ham-badge-reroute.ham-reroute-online .ham-presence-dot { background: var(--status-ok); }
+    .ham-strip { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--ham-visible-columns), minmax(0, 1fr)) 4em; gap: var(--sp-1); min-height: 18px; flex: 1 1 auto; min-width: 0; font-size: var(--fs-xs); --ham-notch: 8px; --ham-visible-columns: 7; --ham-chevron-text-lines: 1; --ham-chevron-line-height: 1.3; }
+    .ham-seg { position: relative; flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 0 var(--sp-4) 0 var(--sp-5); font-size: var(--fs-xs); font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; clip-path: polygon(0 0, calc(100% - var(--ham-notch)) 0, 100% 50%, calc(100% - var(--ham-notch)) 100%, 0 100%, var(--ham-notch) 50%); }
+    /* The concurrent CI / Review lanes are chevrons like every other stage
+       (same clip-path, padding and height — the boxed card opt-out of
+       #16384 is gone); their lane state reads through fill, tint and text
+       colour exactly as done / todo / active do, never a border or ring,
+       which the notched polygon would clip anyway. */
+    .ham-track-state a { color: inherit; }
+    .ham-seg:first-child { clip-path: polygon(0 0, calc(100% - var(--ham-notch)) 0, 100% 50%, calc(100% - var(--ham-notch)) 100%, 0 100%); }
+    .ham-seg.cap { flex: 0 0 4em; }
+    .ham-seg.active.merged { background: var(--green); color: var(--surface-0); animation: none; }
+    .ham-seg.active.merged .ham-ico { stroke-width: 2.5; }
+    .ham-seg-t { white-space: normal; overflow-wrap: anywhere; }
+    .ham-holder { font-weight: normal; }
+    /* The holder's offline / not-registered state is muted: a flag, not an alarm. */
+    .ham-holder-presence { margin-right: 0; color: var(--text-faint); font-weight: normal; }
+    .ham-holder-presence.ham-presence-offline { --ham-presence-color: var(--text-faint); }
+    .ham-ico { width: 12px; height: 12px; flex: 0 0 auto; }
+    .ham-actor-ico { margin-left: var(--sp-1); stroke-width: 2; }
+    .ham-seg.done { background: var(--panel-strong); color: var(--text-faint); }
+    /* Evidence-based remediation on the PR in progress chevron: a red PR
+       nobody has picked up is bright and still; a head the hive deferred
+       is plain amber, a decision rather than an absence (hivecommons/hive#17347);
+       a pushed fix head is a done-style step that keeps its word
+       (stage_tracker_remediation.go). */
+    .ham-seg.active.ham-remediation-unassigned { background: color-mix(in srgb, var(--amber) 70%, var(--red)); }
+    .ham-seg.active.ham-remediation-deferred { background: var(--amber); }
+    /* The shared-CI incident a deferral waits on is a link in the word (hivecommons/hive#17500). */
+    .ham-seg.active.ham-remediation-deferred .ham-incident-link { color: inherit; text-decoration: underline; text-underline-offset: 0.15em; }
+    .ham-seg.done.ham-fix-pushed { color: var(--green); }
+/* A done decision column that still names the blocker a person must
+   clear while a covering PR drives the strip (hivecommons/docs#612). */
+.ham-seg.done.ham-blocker-note { color: var(--amber); opacity: 1; }
+/* The "needs human" pill is a button: click scrolls to the Needs human line. */
+.ham-needs-human-pill { cursor: pointer; font: inherit; }
+.ham-needs-human-pill:hover, .ham-needs-human-pill:focus-visible { text-decoration: underline; }
+    .ham-seg.todo { background: transparent; color: var(--text-faint); box-shadow: inset 0 0 0 var(--line-width) var(--line-subtle); opacity: 0.5; }
+    .ham-seg.blank { visibility: hidden; }
+    .ham-sub { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--sp-2); margin-top: var(--sp-3); position: relative; }
+    /* Only the two moving buckets animate (see stageTrackerMotion): the hive
+       acting = gentle pulse; waiting on a person = slower amber→red breathe.
+       A lit step with no data-motion (Open, Open · hold, Claimed, …) is a
+       steady fill. The pulse lives on a ::before overlay that animates only
+       opacity, so it runs on the compositor thread; animating filter /
+       background on the segment itself forced a main-thread style+paint+
+       layerize pass of the page every vsync (#13764). ::after is the
+       movement effects' (flash / ripple / wash). */
+    .ham-seg.active { background: var(--amber); color: var(--surface-0); }
+    /* A CI / Review track wears its own state on the current head
+       (hivecommons/hive#16484): in progress = the full .active fill, done =
+       .done, a finding (red CI, changes requested) = .failing in the error
+       colour, not started = .todo with the glyph alone. No muted
+       "current-phase" tint: the operator reads the words, not the shade.
+       Only fresh observed work earns the pulse. */
+    .ham-activity-track.ham-current { opacity: 1; box-shadow: none; }
+    /* A FILLED chevron means "this is where the item is / what moves now"
+       (hivecommons/hive#16540). A CI / Review track is filled only while it
+       runs (.active, amber). Every other state is words on the muted field
+       with the semantic colour on text and glyph only: green for passed /
+       approved, red for a finding, muted for pending, decided or not started. */
+    .ham-seg.ham-activity-track.done { background: var(--panel-strong); color: var(--green); box-shadow: none; opacity: 1; }
+    .ham-seg.ham-activity-track.failing { background: var(--panel-strong); color: var(--status-error); box-shadow: none; opacity: 1; }
+    .ham-seg.ham-activity-track.failing .ham-ico { stroke-width: 2; }
+    /* A not-yet-run track in the current phase (CI unknown on a 050 row,
+       Review queued beside running CI) keeps the same muted field as its
+       done / failing neighbours — the glyph alone, neutral — so the current
+       phase stays a visibly filled location (hivecommons/hive#16599). */
+    .ham-seg.ham-activity-track.todo.ham-current { background: var(--panel-strong); color: var(--muted); box-shadow: none; opacity: 1; }
+    /* Words without motion (checks not reported, unknown evidence, a row
+       parked on a person): current-phase text on a muted field, never amber. */
+    .ham-seg.ham-activity-track.pending { background: var(--panel-strong); color: var(--muted); box-shadow: none; opacity: 1; animation: none; }
+    /* The stage chevron while both tracks run: bright words, no amber, no pulse. */
+    .ham-seg.active.ham-settled-current { background: var(--surface-3); color: var(--text); animation: none; }
+    .ham-seg.active.ham-settled-current::before { display: none; }
+    .ham-seg.ham-activity-track.done.decided { background: var(--panel-strong); color: var(--muted); box-shadow: none; opacity: 1; animation: none; }
+    /* A stalled blocker track (nothing moves; the row waits on a person
+       or a late check) is ACTIVE like any other text-bearing track: the one
+       bright amber fill (hivecommons/hive#16643 — "an active chevron has
+       exactly one fill"). It is still, not pulsing; the person glyph and
+       the tooltip say why.
+       Active-track fill invariant: no rule sets a background on
+       .ham-activity-track.active beyond .ham-seg.active. */
+    .ham-seg.ham-activity-track.active.ham-stalled { animation: none; }
+    .ham-seg.ham-activity-track.active.ham-stalled::before { display: none; }
+    .ham-seg.ham-activity-track.ham-stalled .ham-actor-ico { margin-left: var(--sp-1); flex: 0 0 auto; }
+    /* A track that would light but is not the row's lead (Review while CI
+       runs on a freshly pushed head, hivecommons/hive#17335) stays dim —
+       the muted field, the ring alone — with a small queued note; never a
+       second amber chevron. Exactly one lit stage per row. */
+    .ham-seg.ham-activity-track.ham-track-queued { background: var(--panel-strong); color: var(--muted); box-shadow: none; opacity: 1; animation: none; }
+    .ham-seg.ham-activity-track .ham-track-note { margin-left: var(--sp-1); font-size: var(--fs-2xs); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* The CI / Review glyph is a ring of steps (checks / perspectives,
+       hivecommons/hive#16599): filled clockwise from twelve — done in the
+       track's colour, failed red, the rest the muted track. While the
+       track runs the next step pulses. Tokens only; the SVG has no colour. */
+    .ham-ring { width: 14px; height: 14px; }
+    .ham-ring .ham-ring-seg, .ham-ring .ham-ring-track { stroke: var(--line-strong); }
+    .ham-ring .ham-ring-rest { stroke: color-mix(in srgb, currentColor 28%, transparent); }
+    .ham-ring .ham-ring-done { stroke: var(--green); }
+    .ham-ring-fail .ham-ring-done { stroke: var(--status-error); }
+    .ham-ring-live .ham-ring-done { stroke: var(--amber); }
+    .ham-ring-decided .ham-ring-done { stroke: var(--muted); }
+    .ham-ring .ham-ring-failed { stroke: var(--status-error); }
+    .ham-seg.active .ham-ring .ham-ring-done, .ham-seg.active .ham-ring .ham-ring-failed { stroke: var(--surface-0); }
+    .ham-seg.active .ham-ring .ham-ring-rest { stroke: color-mix(in srgb, var(--surface-0) 35%, transparent); }
+    .ham-ring .ham-ring-pulse { stroke: currentColor; animation: ham-ring-step 1.2s ease-in-out infinite; }
+    @keyframes ham-ring-step { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { .ham-ring .ham-ring-pulse { animation: none; opacity: 0.7; } }
+    /* The count words stay on one line and ellipsize instead of wrapping. */
+    .ham-chevron-copy.ham-track-state .ham-ico { vertical-align: -2px; margin-right: 3px; }
+    /* A settled verdict is the glyph alone (green passed / approved, red
+       failed / changes requested — the .done / .failing colours above);
+       the words live in the tooltip. Same box, same height: only the
+       trailing gap goes and the stroke firms up so the colour reads. */
+    .ham-chevron-copy.ham-track-verdict .ham-ico { margin-right: 0; stroke-width: 2; }
+    .ham-seg.active[data-motion]::before { content: ''; position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+    .ham-seg.active[data-motion="active"]::before { background: white; animation: ham-pulse 1.6s ease-in-out infinite; }
+    .ham-seg.active[data-motion="needs-human"]::before { background: var(--red); animation: ham-breathe-human 2.8s ease-in-out infinite; }
+    .ham-seg.active.ham-open-hold { background: var(--yellow); color: var(--surface-0); }
+    /* A 090 row a sentinel alert or hold label gates (hivecommons/hive#17327):
+       the Merge queue cell wears the pill amber — held, not queued, not red. */
+    /* A 085 PR a person acts on lights its real stage — the CI / Review
+       track — and that track wears an amber marker; the gate itself is the
+       needs-human pill beside the row (hivecommons/hive#17453). */
+    .ham-seg.active.ham-human-gated { outline: var(--focus-ring-width) solid var(--amber); outline-offset: calc(-1 * var(--focus-ring-width)); }
+    .ham-seg.active.ham-open-hold .ham-seg-t::before { content: '⏸'; margin-right: var(--sp-1); }
+    .ham-seg.active.ham-open-blocked { background: var(--yellow); color: var(--surface-0); }
+    .ham-seg.active.ham-open-blocked .ham-seg-t::before { content: '⛔'; margin-right: var(--sp-1); }
+    .ham-seg.active.ham-open-draft { background: var(--band-draft); color: var(--surface-0); }
+    .ham-seg.active.ham-open-draft .ham-seg-t::before { content: '✎'; margin-right: var(--sp-1); }
+    /* 000-new: open, nothing placed it yet; blue says "fresh, nobody owes
+       it a move but the next pass" (hivecommons/hive#15094). */
+    .ham-seg.active.ham-open-new { background: var(--blue); color: var(--surface-0); }
+    .ham-seg.active.ham-open-new .ham-seg-t::before { content: '✦'; margin-right: var(--sp-1); }
+    /* Advisory (hivecommons/hive#15381): a note for maintainers, not
+       work — muted, never stale-tinted, read then close. */
+    .ham-seg.active.ham-open-advisory { background: var(--surface-2); color: var(--muted); }
+    .ham-seg.active.ham-open-advisory .ham-seg-t::before { content: 'ⓘ'; margin-right: var(--sp-1); }
+    /* Needs human (an Open issue only a person can move, such as one with
+       an owner-action blocker): calm attention tint, not red, and the later
+       stages are not applicable rather than a stalled strip. */
+    .ham-seg.active.ham-open-needs-human { background: color-mix(in srgb, var(--status-attention) 22%, var(--surface-2)); color: var(--text); }
+    .ham-seg.active.ham-open-needs-human .ham-seg-t::before { content: '\1F64B'; margin-right: var(--sp-1); }
+    .ham-seg.ham-na { background: transparent; color: var(--text-faint); box-shadow: inset 0 0 0 var(--line-width) var(--line-subtle); opacity: 0.35; }
+    .ham-seg.active.ham-open-stale { background: color-mix(in srgb, var(--amber) 65%, var(--red)); }
+    /* While a CI / Review track runs, the stage chevron is settled-current:
+       the neutral still location, icon only (rule 2, hivecommons/hive#16643).
+       That fill wins over the Open word tints above (draft slate, blocked
+       yellow, New blue, stale amber-red) and the held-gate amber, which are
+       declared later at equal specificity and would otherwise paint a second
+       coloured chevron beside the running track (hivecommons/hive#17461:
+       a draft PR with no stage read as slate Open + amber CI). */
+    .ham-seg.ham-seg.active.ham-settled-current { background: var(--surface-3); color: var(--text); }
+    .ham-detour { white-space: normal; overflow-wrap: anywhere; }
+    .ham-current-stage { display: none; margin: 0; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+    .ham-current-stage.ham-review-conversation-blocker { display: block; }
+    .ham-active-ico { display: none; }
+    .cue-working .ham-seg.active:not(.cap) .ham-active-ico { display: inline-block; margin-right: var(--sp-1); }
+    .ham-active-ico-wrap { display: contents; }
+    /* Merge-gate cue (#15073): the leading glyph every row on the gate
+       wears — spinning while hive's sweep / merge is on it, a clock while
+       it waits; its title + aria-label say so in words. The live detail
+       after the word ("next sweep in 42s", "7m left") is muted. */
+    .ham-gate-ico { display: inline-flex; align-items: center; margin-right: var(--sp-1); cursor: help; }
+    .ham-gate-ico .ham-ico { width: 12px; height: 12px; }
+    .ham-gate-detail { font-weight: normal; opacity: 0.85; font-variant-numeric: tabular-nums; }
+    /* Every physical chevron is one caption line tall (--ham-chevron-text-lines:
+       1, the clamp below ellipsises the rest): the strip rides directly under
+       the title line as a ~20px band, the density the tracker had before
+       hivecommons/hive#16454 doubled it with a two-line budget and sp-2
+       vertical padding. The grid row sizes to content with that one-line
+       floor so icon-only cells and siblings share the row's height, never a
+       fixed box. The portal tooltip is outside the clipped polygon; keyboard
+       focus exposes the same full text. */
+    .ham-strip[aria-label="Pipeline progress"] { grid-auto-rows: minmax(calc(var(--ham-chevron-line-height) * 1em + 2 * var(--sp-1) + 2 * var(--line-width)), auto); }
+    .ham-strip[aria-label="Pipeline progress"] > .ham-seg { box-sizing: border-box; align-self: stretch; line-height: var(--ham-chevron-line-height); padding: var(--sp-1) calc(var(--ham-notch) + var(--sp-2)); }
+    /* min-height: 0 and no ::before ring: on phones / coarse pointers
+       responsive.css turns every .config-info into a --tap-target (40px)
+       square with a drawn ring; the chevron's info wrapper is not that
+       icon, and its 40px floor made every chevron a 44px box. */
+    .ham-chevron-info.config-info, .ham-chevron-info.ham-chevron-decision { display: flex; align-items: center; justify-content: center; gap: var(--sp-1); width: 100%; height: 100%; min-width: 0; min-height: 0; flex-shrink: 1; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: inherit; position: static; }
+    .ham-chevron-info.config-info::before { content: none; }
+    .ham-chevron-info.config-info:hover { background: transparent; border: 0; color: inherit; }
+    .ham-chevron-info:focus-visible, .ham-chevron-decision:focus-within { outline: var(--line-width) solid currentColor; outline-offset: var(--sp-1); }
+    /* The copy shrink-wraps its text (flex 0 1 auto) so the words, with
+       their icons, sit centred in the chevron as before; a wrapped second
+       line is centred under the first rather than ragged-left. */
+    .ham-chevron-copy { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-chevron-text-lines); line-clamp: var(--ham-chevron-text-lines); max-height: calc(var(--ham-chevron-text-lines) * var(--ham-chevron-line-height) * 1em); flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: normal; overflow-wrap: anywhere; text-align: center; }
+    .ham-chevron-copy :is(.ham-seg-t, .ham-detour, .ham-holder, .ham-gate-detail) { display: inline; white-space: normal; overflow-wrap: anywhere; }
+    .ham-chevron-copy > .ham-decision-trigger { min-height: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-chevron-text-lines); line-clamp: var(--ham-chevron-text-lines); max-width: 100%; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
+    .config-tooltip.ham-chevron-tip { overflow-wrap: anywhere; max-width: calc(100vw - var(--sp-8)); max-height: calc(100vh - var(--sp-8)); overflow-y: auto; pointer-events: auto; }
+    @keyframes ham-pulse { 0%, 100% { opacity: 0; } 50% { opacity: 0.3; } }
+    /* ---- tracker-cues: the Activity Monitor's shared cue vocabulary ------
+       Owner request: a viewer must always read where an item stands,
+       whether work is happening on it, what it waits on, when it moves,
+       when it is set back and when it is done — without clicking. Three
+       cue types and no more may draw the eye on a row:
+         state pill   .ham-seg.active            where it is (always on)
+         working      .cue-working / .cue-acting work is happening right now
+                        cue-working: a hive agent is on this item (from the
+                        status payload's lastAction, current round only);
+                        cue-acting: the owner's row action is in flight
+         decision     .cue-decision              what people and the hive
+                        decided (badge; sibling PR)
+       Plus three calm, non-blinking marks: .cue-event (one short line
+       under the strip: the latest thing that happened, fades),
+       .cue-setback (the row fell back a stage) and .cue-merged (it reached
+       the end; see celebrateRow). A chevron with no working cue is
+       waiting; its tooltip says on what. Enterprise-calm: 150–300 ms
+       transitions, tokens only; keep the names stable so the sibling PRs
+       compose. The colour tokens --cue-state / --cue-work / --cue-decision
+       are declared once on .ham-row in the needs-human popover block
+       below; this block only adds the motion and marks. */
+    /* Owner (2026-10-28): "i dont like the status symbols rotating —
+       remove them from all chevrons". The working glyph and the gate's
+       sweep glyph stay as static icons (their tooltips still say what the
+       hive is doing); nothing on a chevron or pill rotates. The classes
+       stay so the sibling cue code and tests compose on them. */
+    .cue-working .ham-seg.active:not(.cap) .ham-active-ico, .cue-spin { animation: none; }
+    .cue-acting-spin { color: var(--cue-work); animation: none; border-color: currentColor; }
+    .cue-acting > .ham-strip-row .ham-seg.active { background-image: repeating-linear-gradient(-45deg, transparent 0 6px, color-mix(in srgb, var(--surface-0) 28%, transparent) 6px 12px); background-size: 34px 100%; animation: cue-acting-stripes 1.1s linear infinite; }
+    .ham-sub-superseded { opacity: .55; }
+    .ham-sub-superseded .ham-row-head { min-height: 0; }
+    .ham-superseded-note { color: var(--muted); font-size: var(--fs-xs); flex: 0 0 auto; white-space: nowrap; }
+    .ham-review-notes { color: var(--muted); font-size: var(--fs-xs); margin-top: var(--sp-1); }
+    .ham-review-notes a { color: inherit; }
+    /* ---- Maintainer notes (CSS) — see the JS block of the same name.
+       Tokens only (ADR-0018); the phone tier below lifts the button and
+       the composer to --tap-target. */
+    .ham-notes-btn { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-pill); background: var(--panel); color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1.5; cursor: pointer; }
+    .ham-notes-btn:hover, .ham-notes-btn:focus-visible, .ham-notes-btn[aria-expanded="true"] { color: var(--text); border-color: var(--accent); }
+    .ham-notes-btn.ham-notes-has { color: var(--text); }
+    .ham-notes-count { font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+    .ham-notes { margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: var(--line-width) solid var(--line); border-radius: var(--r-sm); background: var(--panel); font-size: var(--fs-xs); color: var(--text); }
+    .ham-notes-head, .ham-notes-empty { margin: 0 0 var(--sp-2); color: var(--muted); }
+    .ham-notes-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+    .ham-note-meta { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+    .ham-note-avatar { width: var(--sp-4); height: var(--sp-4); border-radius: var(--r-pill); flex: 0 0 auto; }
+    .ham-note-author { font-weight: var(--fw-semibold); }
+    .ham-note-when { color: var(--muted); }
+    .ham-note-del { margin-left: auto; padding: 0 var(--sp-2); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+    .ham-note-del:hover, .ham-note-del:focus-visible { color: var(--red); background: var(--panel-strong); }
+    .ham-note-text { margin-top: var(--sp-1); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .ham-notes-add { display: flex; align-items: flex-start; gap: var(--sp-2); margin-top: var(--sp-2); }
+    .ham-notes-input { flex: 1 1 auto; min-width: 0; resize: vertical; padding: var(--sp-1) var(--sp-2); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-xs); }
+    .ham-notes-submit { flex: 0 0 auto; white-space: nowrap; }
+    .ham-adopted-from { color: var(--muted); text-decoration: none; }
+    /* The Let hive decide preview. One decision, readable in three seconds
+       (operator feedback on the dialog, issue 15397): subject line,
+       eyebrow, one bold sentence, one muted why, a short "then" list; the
+       rest lives under a collapsed Details. */
+    .ham-plan-dialog .hive-dialog-title { margin-bottom: var(--sp-2); }
+    .ham-plan-subject { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--sp-6); }
+    .ham-plan-chip { display: inline-flex; align-items: center; padding: var(--sp-1) var(--sp-4); border: var(--line-width) solid color-mix(in srgb, var(--status-error) 45%, transparent); border-radius: var(--r-pill); background: color-mix(in srgb, var(--status-error) 12%, transparent); color: var(--status-error); font-size: var(--fs-xs); font-weight: var(--fw-semibold); white-space: nowrap; }
+    .ham-plan-body { white-space: normal; font-size: var(--fs-base); color: var(--text); margin-bottom: var(--sp-5); }
+    .ham-plan-decision + .ham-plan-decision { margin-top: var(--sp-6); padding-top: var(--sp-5); border-top: var(--line-width) solid var(--line-subtle); }
+    .ham-plan-ref { color: var(--muted); font-size: var(--fs-sm); margin-bottom: var(--sp-2); }
+    .ham-plan-eyebrow, .ham-plan-label { color: var(--text-faint); font-size: var(--fs-xs); font-weight: var(--fw-semibold); letter-spacing: .04em; text-transform: uppercase; }
+    .ham-plan-sentence { margin: var(--sp-1) 0 var(--sp-4); font-size: var(--fs-md); font-weight: var(--fw-semibold); line-height: 1.4; color: var(--text); }
+    .ham-plan-why { margin: 0 0 var(--sp-4); color: var(--muted); }
+    .ham-plan-why .ham-plan-label { margin-right: var(--sp-2); }
+    .ham-plan-next { margin: var(--sp-1) 0 0; padding-left: 1.4em; color: var(--muted); }
+    .ham-plan-next li + li { margin-top: var(--sp-1); }
+    .ham-plan-details { margin-bottom: var(--sp-6); font-size: var(--fs-sm); color: var(--muted); }
+    .ham-plan-details > summary { cursor: pointer; color: var(--text-faint); font-size: var(--fs-sm); }
+    .ham-plan-details > summary:hover { color: var(--text); }
+    .ham-plan-details > :not(summary) { margin: var(--sp-3) 0 0; }
+    .ham-plan-details .ham-plan-label { margin-top: var(--sp-4); }
+    .ham-plan-finding { color: var(--status-error); white-space: pre-line; }
+    .ham-plan-ruled-out { padding-left: 1.4em; }
+    /* What hive saw: one fact per line, marked by its effect on the item. */
+    .ham-plan-saw { list-style: none; margin: var(--sp-1) 0 0; padding: 0; }
+    .ham-plan-fact + .ham-plan-fact { margin-top: var(--sp-1); }
+    .ham-plan-fact-mark { display: inline-block; width: 1.2em; text-align: center; font-weight: var(--fw-semibold); }
+    .ham-plan-fact[data-state="ok"] .ham-plan-fact-mark { color: var(--status-ok); }
+    .ham-plan-fact[data-state="blocks"] .ham-plan-fact-mark { color: var(--status-error); }
+    .ham-plan-fact-label { color: var(--text); font-weight: var(--fw-semibold); margin-right: var(--sp-2); }
+    .ham-plan-rule .ham-plan-label { margin-right: var(--sp-2); }
+    .ham-plan-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .ham-plan-rationale { color: var(--muted); }
+    .ham-plan-rails { font-size: var(--fs-xs); color: var(--text-faint); }
+    /* The preview opens as a skeleton while the plan is gathered
+       (hivecommons/hive 15773): placeholder lines breathe gently, and stand
+       still under prefers-reduced-motion. */
+    .ham-plan-loading { margin: var(--sp-1) 0 var(--sp-4); color: var(--muted); }
+    .ham-plan-skeleton-line { display: block; height: .75em; margin: var(--sp-3) 0; border-radius: var(--r-pill); background: var(--panel-strong); animation: ham-plan-skeleton-pulse 1.4s ease-in-out infinite; }
+    .ham-plan-skeleton-line:nth-of-type(2) { width: 82%; }
+    .ham-plan-skeleton-line:nth-of-type(3) { width: 64%; }
+    @keyframes ham-plan-skeleton-pulse { 50% { opacity: .55; } }
+    @media (prefers-reduced-motion: reduce) { .ham-plan-skeleton-line { animation: none; } }
+    .ham-plan-error { margin: 0 0 var(--sp-4); color: var(--status-error); }
+    .ham-plan-error-why { margin: 0 0 var(--sp-4); color: var(--muted); }
+    .ham-plan-error-rails { margin: 0 0 var(--sp-4); font-size: var(--fs-xs); color: var(--text-faint); }
+    .ham-plan-merge[hidden] { display: none; }
+    /* On a phone the preview is the full-screen sheet (its content is the
+       .modal-scroll body): the title sits in that body, so it keeps clear
+       of the sheet's ✕ itself. */
+    .ham-plan-dialog.modal-sheet .ham-plan-content > .hive-dialog-title { padding-right: var(--modal-sheet-close-size); }
+    /* A covered issue's "decision pending on #N" chip goes to the PR's row. */
+    .ham-decision-pending { font-family: inherit; font-size: var(--fs-xs); background: transparent; cursor: pointer; }
+    .ham-decision-pending:hover, .ham-decision-pending:focus-visible { color: var(--text); }
+    /* "PR in progress · PR N needs a decision": what the person is wanted for. */
+    .ham-human-reason { font-weight: normal; }
+    .ham-lineage { color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; gap: var(--sp-1); }
+    .ham-lineage:hover { color: var(--text); }
+    .ham-also-closes { color: var(--muted); }
+    .ham-also-closes a { color: inherit; text-decoration: none; }
+    .ham-also-closes a:hover { color: var(--text); text-decoration: underline; }
+    /* Shared-PR group (one PR closing several listed issues): the secondary
+       issues a PR also closes sit right under their primary, indented, on
+       a rail that runs from the primary's pill to the last child's elbow.
+       The primary's "also closes" pill carries the fold caret. Tokens only. */
+    .ham-row.ham-shared-child { position: relative; padding-left: var(--sp-6); }
+    .ham-row.ham-shared-child::before { content: ''; position: absolute; left: var(--sp-3); top: 0; bottom: 0; border-left: var(--line-width) solid var(--line-strong); pointer-events: none; }
+    .ham-row.ham-shared-child.ham-shared-last::before { bottom: 50%; }
+    .ham-row.ham-shared-child::after { content: ''; position: absolute; left: var(--sp-3); top: 50%; width: var(--sp-3); border-top: var(--line-width) solid var(--line-strong); pointer-events: none; }
+    .ham-row.ham-shared-child + .ham-row.ham-shared-child { border-top-color: transparent; }
+    .ham-row.ham-shared-head + .ham-row.ham-shared-child { border-top-color: transparent; }
+    .ham-row.ham-shared-head { position: relative; }
+    .ham-row.ham-shared-head::before { content: ''; position: absolute; left: var(--sp-3); top: 50%; bottom: 0; border-left: var(--line-width) solid var(--line-strong); pointer-events: none; }
+    .ham-shared-toggle { appearance: none; background: none; border: 0; padding: 0 var(--sp-1) 0 0; margin: 0; font: inherit; color: inherit; cursor: pointer; line-height: 1; vertical-align: baseline; }
+    .ham-shared-toggle:hover .ham-group-caret, .ham-shared-toggle:focus-visible .ham-group-caret { color: var(--text); }
+    .ham-shared-toggle:focus-visible { outline: var(--line-width) solid var(--line-strong); outline-offset: 1px; border-radius: var(--r-sm); }
+    .ham-shared-count { color: var(--text); }
+    .ham-plan-body, .ham-plan-note { white-space: pre-wrap; }
+    .ham-plan-note { color: var(--muted); font-size: var(--fs-xs); }
+    .ham-seg.active .cue-acting-cap { margin-left: var(--sp-2); }
+    .cue-acting-cap { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+    .cue-acting-spin { width: 10px; height: 10px; margin-right: 0; }
+    /* Action in flight on a lit chevron (merge gate, decision, hold,
+       re-run — any step): the progress caption REPLACES the stage word.
+       Owner screenshot (dark theme): "Queuing for merge…" sat in muted grey
+       on top of the amber stripes, unreadable, while "Ready for human merge
+       · untrusted author" still showed beside it and wrapped to four lines.
+       Now the word, its glyphs and the gate detail hide for the duration;
+       what stays is one caption on an opaque plate (page surface under
+       page text: ≥ 15:1 in both themes, see the contrast test) above the
+       stripes and the pulse overlay, on one line with an ellipsis. */
+    .cue-acting > .ham-strip-row > .ham-strip > .ham-seg.active:not(.cap) > :not(.cue-acting-cap) { display: none; }
+    .ham-seg.active > .cue-acting-cap { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-chevron-text-lines); line-clamp: var(--ham-chevron-text-lines); position: relative; z-index: 1; margin-left: 0; max-width: 100%; min-width: 0; box-sizing: border-box; padding: 0 var(--sp-2); border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); font-weight: var(--fw-medium); line-height: var(--ham-chevron-line-height); overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
+    .ham-seg.active > .cue-acting-cap > .cue-acting-spin { vertical-align: -1px; margin-right: var(--sp-2); }
+    .cue-event { display: flex; align-items: baseline; gap: var(--sp-2); margin: 0; padding-left: var(--sp-5); font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; animation: cue-event-in 0.4s ease-out; }
+    .cue-event-who { font-weight: var(--fw-medium); color: var(--text); }
+    .cue-event-age { color: var(--text-faint); white-space: nowrap; }
+    .cue-event.cue-event-fading { opacity: 0.55; }
+    .cue-setback .cue-event-who { color: var(--status-error); }
+    .cue-merged .cue-event-who { color: var(--green); }
+    /* Hive note, show then tuck: with auto-collapse on the line is
+       [icon][body]; tucking wipes the body away from its right edge
+       (clip-path) while the text slides a few px left and fades, so it
+       reads as sliding into the ⬡-i icon. The line keeps one fixed height
+       either way so the chevrons above never shift. The icon is the only
+       click target; hover shows its tooltip (the whole note and its age).
+       Reduced motion: an instant toggle. */
+    .cue-event.cue-event-tuckable { display: flex; align-items: center; gap: 0; height: 1.6em; line-height: 1.6em; overflow: hidden; }
+    .cue-event-ico { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 1.6em; height: 1.6em; margin: 0 var(--sp-1) 0 0; padding: 0; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--muted); cursor: pointer; transition: color 200ms ease-in-out, background 200ms ease-in-out; }
+    .cue-event-ico:hover, .cue-event-ico:focus-visible { color: var(--text); background: color-mix(in srgb, var(--text) 10%, transparent); }
+    .cue-event-ico:focus-visible { outline: var(--focus-ring-width) solid var(--accent); outline-offset: 1px; }
+    .cue-event-ico-svg { width: 1em; height: 1em; }
+    .cue-event-tucked .cue-event-ico { color: var(--text); }
+    .cue-event-body { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: 1; transform: none; clip-path: inset(0 0 0 0); transition: clip-path 400ms ease-in-out, opacity 350ms ease-in-out, transform 400ms ease-in-out; }
+    .cue-event-tucked .cue-event-body { opacity: 0; transform: translateX(-8px); clip-path: inset(0 100% 0 0); pointer-events: none; }
+    .cue-event-tuckable .cue-event-who { margin-right: var(--sp-1); }
+    @media (prefers-reduced-motion: reduce) { .cue-event-body, .cue-event-ico { transition: none; } }
+    .ham-rm-preview .cue-event-body { transition: none; }
+    @keyframes cue-acting-stripes { to { background-position: 34px 0; } }
+    @keyframes cue-event-in { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: none; } }
+    /* Merged: the row is pinned for a moment, its ✓ cell glows, a small
+       glyph (a bee, or "+1") rises out of the cell towards the top of the
+       viewport — when the sticky "Merged" chip is in view it lands there
+       and the count bumps with a soft pop; when it is not, the glyph
+       leaves through the top edge and the count bumps as it goes. The
+       flight is positioned by custom properties the JS measures
+       (--cue-dx/--cue-dy: its travel). A banner at the bottom right says
+       what merged and stays until dismissed (or 30 s). Reduced motion:
+       the glyph fades in place, the count still pops.
+       Owner (2026-10-28): the glyph rose too fast — it now takes
+       STAGE_TRACKER_CELEBRATE_FLY_MS (2 s, was 0.9 s) on an ease-out, and
+       the numbers roll like a mileage odometer instead of swapping: an
+       aria-hidden overlay of digit columns (.ham-odo) covers the real text
+       while each digit that rose slides up through the digits it passes
+       (.ham-odo-strip, --odo-shift) for STAGE_TRACKER_ODOMETER_MS, then
+       the overlay goes and the plain text shows. Static characters and
+       digits that fell (the day rollover) just sit. The text underneath is
+       the real width (tabular-nums), so the pill never jiggles; reduced
+       motion or the first draw sets the text outright.
+       Owner (2026-10-29, issue 15398): the glyph is drawn at
+       --cue-flight-size with --cue-flight-halo (see the tokens above), and
+       the rightmost wheel spins a full turn (a longer strip, same
+       transition) so a +1 reads as a roll, not a nudge. */
+    .cue-merged .ham-seg.cap { color: var(--amber); animation: cue-cap-glow 1.6s ease-out both; }
+    .cue-merged { background: color-mix(in srgb, var(--amber) 8%, transparent); transition: background 300ms ease; }
+    .cue-flight { position: fixed; z-index: var(--z-cue-flight); font-size: var(--cue-flight-size); line-height: 1; color: var(--amber); font-weight: var(--fw-semibold); filter: var(--cue-flight-halo); pointer-events: none; user-select: none; animation: cue-flight var(--cue-fly-ms, 2000ms) cubic-bezier(0.22, 0.61, 0.36, 1) both; }
+    .cue-flight.cue-flight-fade { animation: cue-flight-fade var(--cue-fly-ms, 2000ms) ease-out both; }
+    .ham-sticky { position: sticky; top: var(--navbar-sticky-height); z-index: calc(var(--z-sticky) + 1); display: flex; justify-content: flex-end; align-items: center; min-height: var(--ham-sticky-bar-h); box-sizing: border-box; padding: var(--sp-1) var(--sp-2); background: var(--panel); }
+    .ham-sticky-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    /* The Merged pill (hivecommons/hive issue 15398 follow-up — "where is my
+       odometer look and feel?"): the all-time count is a drum of wheels at
+       rest, always — a .ham-odo-col per digit — and a wheel that changes
+       (.ham-odo-roll) slides its strip through the digits it passes
+       (--odo-shift) over --odo-ms; reduced motion swaps instantly (no
+       transition; the strip is drawn at its end).
+       Owner (2026-10-29, issue 15543): "the odometer is too big of font.
+       the animation is perfect though." The first drum drew 18 px bold
+       monospace digits in per-digit near-black cells with bevels and inner
+       shadows, taller than every other chip in the bar. The roll is
+       untouched; the drum is now a quiet metric: digits at the chip's own
+       type size (--fs-xs), semibold, --text, tabular-nums, spaced by
+       letter-spacing, on ONE shallow inset track (a few per cent of black
+       over the panel, a --line-subtle hairline, --r corners) with faint
+       dividers; no glow, no bevel; the pill is the chips' height. The bee
+       keeps its 28 px hit area (--ham-merged-bee) but draws the dashboard's
+       bee glyph (the version card's oc-version-bee-* parts) at the chip's
+       icon weight instead of a filled hexagon. */
+    :root { --ham-merged-bee: 28px; --ham-odo-digit: var(--fs-xs); --ham-odo-track: color-mix(in srgb, var(--panel) 95%, black); --ham-odo-divider: color-mix(in srgb, var(--text) 10%, transparent); }
+    .ham-merged-count { position: relative; display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--ham-merged-bee); box-sizing: border-box; padding-top: 0; padding-bottom: 0; color: var(--text); cursor: pointer; }
+    .ham-merged-count:hover { border-color: var(--line-strong); }
+    .ham-merged-count .ham-merged-ico { flex: 0 0 auto; width: var(--ham-merged-bee); height: calc(var(--ham-merged-bee) - 2 * var(--line-width)); padding: calc(var(--ham-merged-bee) / 6) calc(var(--ham-merged-bee) / 10); box-sizing: border-box; color: var(--accent); overflow: visible; }
+    .ham-merged-count .ham-merged-ico .oc-version-bee-body { fill: var(--accent); stroke: var(--panel); }
+    .ham-merged-count .ham-merged-ico .oc-version-bee-wing { fill: color-mix(in srgb, var(--text) 35%, transparent); stroke: var(--panel); }
+    .ham-merged-count .ham-merged-ico .oc-version-bee-stripe { stroke: var(--panel); }
+    .ham-merged-count .ham-merged-ico .oc-version-bee-head { fill: var(--text-muted); }
+    .ham-merged-count .ham-merged-n { font-variant-numeric: tabular-nums; font-weight: var(--fw-semibold); font-size: var(--ham-odo-digit); color: var(--text); }
+    .ham-merged-count .ham-merged-sub { color: var(--text-muted); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); }
+    /* Merge velocity: a compact rate beside the odometer, never a wheel.
+       Its window and definition ride in the span's own tooltip; the chip
+       itself stays the server's count. Hidden (old hive / no payload) is
+       the element's hidden attribute, so nothing shifts until a value
+       arrives. */
+    .ham-merged-count .ham-merged-vel { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); white-space: nowrap; }
+
+    /* Projections: week/year extrapolations from the hourly velocity.
+       Same visual treatment as velocity -- faint, tabular, separated by a hairline.
+       Hidden when velocity is null (older hive); shown (including 0) when present. */
+    .ham-merged-count .ham-merged-proj { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); white-space: nowrap; }
+
+    /* Sparkline: inline 24-hour merge velocity trend.
+       Uses the existing .spark vocabulary; minimal height to fit in the chip.
+       Hidden when no series exists (older hive or no data in window). */
+    .ham-merged-count .ham-merged-spark { display: inline-flex; align-items: center; padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); vertical-align: middle; }
+    .ham-merged-count .ham-merged-spark svg { height: 14px; width: 60px; }
+    .ham-merged-count.cue-tick { animation: cue-count-pop 320ms ease-out; }
+    .ham-merged-count .ham-merged-n, .ham-merged-count .ham-merged-sub { position: relative; display: inline-flex; align-items: center; }
+    /* The drum: one wrap of columns per counter, laid out inline (it is the
+       element's only content, so it sets the width). */
+    .ham-odo { display: inline-flex; align-items: stretch; white-space: pre; pointer-events: none; }
+    .ham-odo-static, .ham-odo-col, .ham-odo-d { display: block; height: 1.25em; line-height: 1.25; }
+    .ham-odo-static { align-self: center; }
+    .ham-odo-col { overflow: hidden; }
+    .ham-odo-d { text-align: center; }
+    .ham-odo-strip { display: block; transform: translateY(var(--odo-shift, 0%)); }
+    .ham-odo-run .ham-odo-roll .ham-odo-strip { transition: transform var(--odo-ms, 900ms) cubic-bezier(0.22, 0.61, 0.36, 1); }
+    .ham-odo:not(.ham-odo-run) .ham-odo-roll .ham-odo-strip { transform: translateY(0); }
+    /* The all-time count's track: one shallow inset behind every wheel,
+       a hairline round it, faint dividers between digits, the digits
+       spaced a little wider than the label's letters. Light mode is the
+       same rule — the track and divider tokens mix from the theme. */
+    .ham-merged-count .ham-merged-n .ham-odo { gap: 0; padding: 0 var(--sp-1); border-radius: var(--r); border: var(--line-width) solid var(--line-subtle); background: var(--ham-odo-track); }
+    .ham-merged-count .ham-merged-n .ham-odo-col { position: relative; min-width: 0.8em; height: 1.5em; line-height: 1.5; padding: 0 0.04em; letter-spacing: 0; color: var(--text); }
+    .ham-merged-count .ham-merged-n .ham-odo-col + .ham-odo-col { border-left: var(--line-width) solid var(--ham-odo-divider); }
+    .ham-merged-count .ham-merged-n .ham-odo-col .ham-odo-d { height: 1.5em; line-height: 1.5; }
+    body.light-mode .ham-merged-count .ham-merged-n .ham-odo-col { color: var(--text); }
+    body.light-mode .ham-merged-count .ham-merged-n .ham-odo { --ham-odo-track: color-mix(in srgb, var(--panel) 96%, black); }
+    /* Recent merges: a 52rem card (was capped at 34rem) so PR titles read
+       instead of ellipsising at ~40 chars; the title column is the only
+       flexible one, so the width goes to it. Right-anchored under the pill
+       it grows leftward, capped to the viewport and to the sticky bar it
+       sits in (which clips its overflow). The phone tier is a separate
+       .ham-pop-sheet dialog and is not affected. */
+    .ham-merged-pop { position: absolute; right: var(--sp-2); top: calc(var(--full-size) - var(--sp-1)); width: 52rem; max-width: min(calc(100vw - 2rem), calc(100% - 2 * var(--sp-2))); max-height: 60vh; overflow: auto; padding: var(--sp-4) var(--sp-5); border: var(--line-width) solid var(--line); border-radius: var(--r-lg); background: var(--panel-strong); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); z-index: var(--z-cue-flight); }
+    .ham-merged-pop-head { display: flex; justify-content: space-between; gap: var(--sp-4); margin-bottom: var(--sp-3); font-weight: var(--fw-semibold); }
+    .ham-merged-pop-head .ham-merged-pop-sum { color: var(--text-faint); font-weight: var(--fw-medium); }
+    .ham-merged-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+    .ham-merged-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-3); align-items: baseline; }
+    .ham-merged-list .ham-merged-num { color: var(--amber); font-variant-numeric: tabular-nums; font-weight: var(--fw-medium); white-space: nowrap; }
+    .ham-merged-list .ham-merged-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ham-merged-list .ham-merged-meta { color: var(--text-faint); white-space: nowrap; font-size: var(--fs-xs); }
+    .ham-merged-list .ham-merged-hist { margin-left: var(--sp-2); padding: 0; border: 0; background: none; color: var(--accent); font-size: var(--fs-xs); cursor: pointer; text-decoration: underline; }
+    .ham-merged-pop .ham-empty { padding: var(--sp-2) 0; }
+    .ham-queue-pop { width: auto; min-width: 22rem; max-width: 34rem; }
+    .ham-merged-pop-foot { margin-top: var(--sp-3); color: var(--text-faint); font-size: var(--fs-xs); }
+    .ham-merged-filter { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: calc(-1 * var(--sp-1)) 0 var(--sp-3); }
+    .ham-merged-filter select { min-width: 0; max-width: 100%; font-size: var(--fs-xs); }
+    .ham-merged-list .ham-merged-repo { display: none; }
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
+      .ham-pop-sheet .ham-merged-pop-head > span:first-child { display: none; }
+      .ham-pop-sheet .ham-merged-pop-head { margin-bottom: var(--sp-3); }
+      .ham-pop-sheet .ham-merged-list li { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "title title title" "num repo meta"; align-items: center; row-gap: var(--sp-1); min-height: var(--tap-target); padding: var(--sp-2) var(--sp-0); border-bottom: var(--line-width) solid var(--line); }
+      .ham-pop-sheet .ham-merged-list .ham-merged-title { grid-area: title; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+      .ham-pop-sheet .ham-merged-list .ham-merged-num { grid-area: num; }
+      .ham-pop-sheet .ham-merged-list .ham-merged-meta { grid-area: meta; font-size: var(--fs-sm); }
+      .ham-pop-sheet .ham-merged-list .ham-merged-repo { grid-area: repo; display: inline-block; justify-self: start; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: var(--sp-0) var(--sp-2); border: var(--line-width) solid var(--line); border-radius: var(--r-lg); color: var(--text-faint); font-size: var(--fs-xs); }
+      .ham-pop-sheet .ham-merged-list a { display: inline-flex; align-items: center; min-height: var(--tap-target); }
+      .ham-pop-sheet .ham-merged-pop-foot { padding-bottom: var(--safe-area-bottom); }
+    }
+    /* Merge queue chip + popover (hivecommons/hive issue 15395): the train in merge order. */
+    .ham-queue-chip .ham-queue-n { margin-left: var(--sp-1); font-variant-numeric: tabular-nums; }
+    .ham-queue-train { margin: var(--sp-3) 0 var(--sp-2); font-weight: var(--fw-semibold); }
+    .ham-queue-train:first-of-type { margin-top: 0; }
+    .ham-queue-stalled { color: var(--yellow); }
+    .ham-preparation-list li { grid-template-columns: auto minmax(0, 1fr); }
+    .ham-preparation-list .ham-merged-meta { white-space: normal; overflow-wrap: anywhere; }
+    /* Inside a lit chevron the word keeps the chevron's ink: ochre on the
+       amber fill was invisible, so a stalled train's chevrons read empty
+       (just the ⟳ and the actor glyph). */
+    .ham-seg.active .ham-seg-t.ham-queue-stalled { color: inherit; }
+    .merge-banners { position: fixed; right: var(--sp-6); bottom: var(--sp-6); z-index: var(--z-merge-banner); display: flex; flex-direction: column; gap: var(--sp-3); max-width: min(26rem, calc(100vw - 2 * var(--sp-6))); pointer-events: none; }
+    .merge-banner { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-4); align-items: start; padding: var(--sp-4) var(--sp-5); border: var(--line-width) solid var(--line); border-left: 3px solid var(--green); border-radius: var(--r); background: var(--panel-strong); color: var(--text); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); pointer-events: auto; position: relative; overflow: hidden; cursor: pointer; animation: merge-banner-in 220ms ease-out both; }
+    .merge-banner .toast-bar { background: color-mix(in srgb, var(--green) 40%, transparent); }
+    .merge-banner.merge-banner-out { animation: merge-banner-out 180ms ease-in both; }
+    .merge-banner-ico { color: var(--green); font-weight: var(--fw-bold); }
+    .merge-banner-head { font-weight: var(--fw-semibold); }
+    .merge-banner-head .merge-banner-num { color: var(--amber); font-variant-numeric: tabular-nums; }
+    .merge-banner-head .merge-banner-by { font-weight: 500; }
+    .merge-banner-head .merge-banner-when { color: var(--muted); font-weight: normal; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .merge-banner-text { margin-top: var(--sp-1); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .merge-banner-links { margin-top: var(--sp-2); display: flex; gap: var(--sp-4); font-size: var(--fs-xs); }
+    .merge-banner-links button, .merge-banner-links a { border: 0; padding: 0; background: transparent; color: var(--accent); cursor: pointer; font: inherit; text-decoration: none; }
+    .merge-banner-links button:hover, .merge-banner-links a:hover { text-decoration: underline; }
+    .merge-banner-close { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: var(--fs-md); line-height: 1; padding: 0 var(--sp-1); }
+    .merge-banner-close:hover { color: var(--text); }
+    /* The title and its "(lane, by, hh:mm)" tail are separate spans so the
+       phone layout below can stack them; on a desktop they read as one line. */
+    .merge-banner-more { display: none; }
+    .merge-banner[hidden] { display: none; }
+    @keyframes merge-banner-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+    @keyframes merge-banner-out { from { opacity: 1; } to { opacity: 0; transform: translateY(6px); } }
+    /* Phone (hivecommons/hive: "the formatting for merged toasts on mobile
+       is terrible"): the stack spans the width above the home indicator,
+       the title wraps to two lines instead of an ellipsis at ~30 chars, the
+       lane/merger/time tail drops to its own small mono line, the three
+       links sit in one row, and the ≤768px `button { min-height: 44px }`
+       tap-target rule is undone for the inline repo chip and text links
+       (it drew the chip as a 33×44 block and dropped "Open on GitHub"
+       — an <a>, so exempt — out of line with its button neighbours).
+       Only the newest STAGE_TRACKER_MERGE_BANNER_PHONE_MAX banners show;
+       the rest sit behind a "+N more" pill that opens the Merged list.
+       A tap anywhere on a banner (outside its links) dismisses it. */
+    @media (max-width: 480px) {
+      .merge-banners { left: var(--sp-4); right: var(--sp-4); bottom: calc(var(--sp-4) + var(--safe-area-bottom)); max-width: none; gap: var(--sp-2); }
+      .merge-banner { gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); }
+      .merge-banner-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
+      .merge-banner .ham-repo-chip { min-height: 0; height: auto; line-height: 1.5; }
+      .merge-banner-text { white-space: normal; text-overflow: clip; }
+      .merge-banner-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+      .merge-banner-meta { display: block; margin-top: var(--sp-1); color: var(--text-faint); font-family: var(--font-mono); font-size: var(--fs-2xs); }
+      .merge-banner-links { flex-wrap: nowrap; gap: var(--sp-5); min-width: 0; }
+      .merge-banner-links button, .merge-banner-links a { min-height: 0; height: auto; display: inline-flex; align-items: center; padding: var(--sp-2) 0; white-space: nowrap; }
+      .merge-banner-close { min-height: 0; height: auto; width: var(--tap-target); min-width: var(--tap-target); margin: calc(-1 * var(--sp-2)) calc(-1 * var(--sp-2)) 0 0; display: inline-flex; align-items: center; justify-content: center; }
+      .merge-banner-more { display: inline-flex; align-self: flex-end; align-items: center; justify-content: center; min-height: 0; height: auto; padding: var(--sp-1) var(--sp-3); border: var(--line-width) solid var(--line); border-radius: var(--r-pill); background: var(--panel-strong); color: var(--muted); font: inherit; font-size: var(--fs-xs); box-shadow: var(--shadow-raised); cursor: pointer; pointer-events: auto; }
+      .merge-banner-more[hidden] { display: none; }
+    }
+    @keyframes cue-cap-glow { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--amber) 55%, transparent); } 35% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--amber) 35%, transparent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+    @keyframes cue-flight { 0% { opacity: 0; transform: translate(0, 0) scale(0.9); } 12% { opacity: 1; transform: translate(calc(var(--cue-dx, 0px) * 0.08), calc(var(--cue-dy, 0px) * 0.1)) scale(1.1); } 55% { opacity: 1; transform: translate(calc(var(--cue-dx, 0px) * 0.45 + 10px), calc(var(--cue-dy, 0px) * 0.62)) scale(1.05); } 100% { opacity: var(--cue-end-opacity, 0.25); transform: translate(var(--cue-dx, 0px), var(--cue-dy, 0px)) scale(0.7); } }
+    @keyframes cue-flight-fade { 0% { opacity: 0; } 25% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes cue-count-pop { 0% { transform: scale(1); } 40% { transform: scale(1.18); } 100% { transform: scale(1); } }
+    @media (prefers-reduced-motion: reduce) { .cue-flight { animation-name: cue-flight-fade; } .ham-merged-count.cue-tick { animation: none; } .ham-odo-strip { transition: none !important; } .cue-merged .ham-seg.cap { animation-duration: 0.01ms; } .merge-banner, .merge-banner.merge-banner-out { animation: none; } }
+    .ham-rm-preview .cue-flight { animation-name: cue-flight-fade; }
+    @media (prefers-reduced-motion: reduce) { .cue-working .ham-seg.active .ham-active-ico, .cue-spin, .cue-acting .ham-seg.active, .cue-event { animation: none; } }
+    @keyframes ham-breathe-human { 0%, 100% { opacity: 0; } 50% { opacity: 0.55; } }
+    .ham-empty { color: var(--muted); font-size: var(--fs-sm); padding: var(--sp-4) 0; }
+    /* Row actions: a left gutter holds the select checkbox and the ⋯ kebab.
+       The gutter is part of every selectable row's markup and is always
+       visible: dimmed at rest (--ham-tool-rest-opacity), full emphasis on
+       the hovered / focused row and on every row while a selection or the
+       context menu is open. Nothing is tied to viewport position, row
+       index or the pointer's history — a hover-only reveal left rows
+       "randomly" with and without their gutter as the 1 Hz reconcile
+       swapped nodes under a still pointer. The context menu is a fixed,
+       viewport-clamped menu; the selection bar sits above the list.
+       Tokens only (ADR-0018). */
+    #activity-monitor-panel { position: relative; padding-left: var(--ham-gutter); }
+    .ham-row { position: relative; }
+    .ham-row:focus-visible { outline: var(--focus-ring-width) solid var(--accent); outline-offset: calc(-1 * var(--focus-ring-width)); border-radius: var(--r-sm); }
+    .ham-row.ham-selected { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset var(--sp-1) 0 0 var(--accent); border-radius: var(--r-sm); }
+    .ham-row-tools { position: absolute; left: calc(-1 * var(--ham-gutter)); top: var(--sp-4); width: var(--ham-gutter); display: flex; flex-direction: column; align-items: center; gap: var(--sp-1); }
+    /* A nested PR sub-row carries its own gutter (checkbox + ⋯), so each
+       PR under an issue is selected and acted on by itself (two PRs under
+       one issue, one decision each — the owner's 2026-10-28 report). The
+       row's horizontal padding is what the sub-row's gutter reaches back
+       over to sit in the same column as its parent's. */
+    .ham-sub.ham-selected { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset var(--sp-1) 0 0 var(--accent); border-radius: var(--r-sm); }
+    .ham-sub > .ham-row-tools { top: 0; left: calc(-1 * var(--ham-gutter) - var(--sp-2)); }
+    .ham-sub.ham-selected .ham-sel, .ham-sub.ham-selected .ham-kebab, .ham-sub:hover .ham-sel, .ham-sub:hover .ham-kebab, .ham-sub:focus-within .ham-sel, .ham-sub:focus-within .ham-kebab { opacity: 1; }
+    .ham-sel, .ham-kebab { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--panel); color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
+    .ham-row:hover .ham-sel, .ham-row:hover .ham-kebab, .ham-row:focus-within .ham-sel, .ham-row:focus-within .ham-kebab, .ham-row.ham-selected .ham-sel, .ham-row.ham-selected .ham-kebab, .ham-has-sel .ham-sel, .ham-has-sel .ham-kebab, .ham-menu-open .ham-sel, .ham-menu-open .ham-kebab { opacity: 1; }
+    @media (hover: none) { .ham-sel, .ham-kebab { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { .ham-sel, .ham-kebab { transition: none; } }
+    .ham-sel:hover, .ham-kebab:hover { color: var(--text); border-color: var(--accent); }
+    .ham-sel[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface-0); }
+    .ham-sel[aria-checked="true"]::before { content: '✓'; font-weight: var(--fw-bold); }
+    .ham-menu { position: fixed; z-index: 9000; min-width: 14em; max-width: min(22em, calc(100vw - 2 * var(--sp-3))); padding: var(--sp-1); margin: 0; background: var(--panel); border: var(--line-width) solid var(--line-strong); border-radius: var(--r); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); }
+    .ham-menu-head { padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ham-menu-sep { height: var(--line-width); margin: var(--sp-1) 0; background: var(--line-subtle); }
+    .ham-menu-item { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); width: 100%; padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; white-space: nowrap; }
+    .ham-menu-item:hover, .ham-menu-item:focus-visible { background: var(--panel-strong); outline: none; }
+    .ham-menu-item[aria-disabled="true"] { color: var(--text-faint); cursor: default; }
+    .ham-menu-item[aria-disabled="true"]:hover { background: transparent; }
+    .ham-menu-item.ham-menu-danger { color: var(--red); }
+    .ham-menu-item .ham-menu-more { color: var(--text-faint); }
+    /* A menu whose items carry a consequence hint ("merges #N into v5 now
+       via hive's identity…") grows wider and stacks label over hint; the
+       hint wraps, so no hint length can run past the menu border
+       (see the fixed-row-menu-hint-wrap changelog fragment). */
+    .ham-menu.ham-menu-hinted { max-width: min(45em, calc(100vw - 2 * var(--sp-3))); }
+    .ham-menu-item.ham-menu-item-hinted { flex-direction: column; align-items: flex-start; gap: var(--sp-1); white-space: normal; }
+    .ham-menu-item .ham-menu-hint { display: block; color: var(--text-faint); font-size: var(--fs-xs); white-space: normal; overflow-wrap: anywhere; }
+    .ham-menu-text { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+    .ham-menu-note { font-size: var(--fs-xs); color: var(--text-faint); white-space: normal; }
+    .ham-submenu { display: none; margin: 0 0 0 var(--sp-3); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); }
+    .ham-menu-item[aria-expanded="true"] + .ham-submenu { display: block; }
+    /* tracker-cues: the Activity Monitor's shared cue vocabulary (owner,
+       2026-10-28: a row must always read as working / waiting on X / set
+       back by Y / merged, professionally — no game theming). Three cue
+       kinds and no more, so the PRs building on it compose: --cue-state
+       (what the row waits on: the state pill, this decision popover),
+       --cue-work (the hive is working right now: the chevron spin),
+       --cue-decision (what people and the hive decided: the history badge).
+       Nothing else blinks; motion stays in the 150–300ms range. */
+    .ham-row, .ham-decision-pop {
+      --cue-state: var(--status-attention);
+      --cue-work: var(--status-info);
+      --cue-decision: var(--status-ok);
+    }
+    /* "Needs human" decision popover (cue-state): the chevron word / pill
+       is a button inheriting the chevron's text; the popover is a raised
+       panel in the context menu's tokens, ordered WHAT it waits on → WHAT
+       you can do → WHO asked, when. */
+    button.ham-decision-trigger { cursor: pointer; display: inline; margin: 0; padding: 0; border: 0; background: transparent; font: inherit; color: inherit; line-height: inherit; text-align: inherit; }
+    button.ham-decision-trigger.ham-badge { display: inline-block; padding: 0 var(--sp-3); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-pill); font-size: var(--fs-xs); line-height: 1.4; color: var(--text-faint); }
+    .ham-decision-trigger:focus-visible, .ham-decision-trigger[aria-expanded="true"] { outline: var(--line-width) solid var(--accent); outline-offset: var(--sp-1); border-radius: var(--r-sm); }
+    .ham-decision-pop { position: fixed; z-index: 9000; min-width: 18em; max-width: min(28em, calc(100vw - 2 * var(--sp-3))); padding: var(--sp-2) var(--sp-3) var(--sp-3); margin: 0; background: var(--panel); border: var(--line-width) solid var(--line-strong); border-left: var(--sp-1) solid var(--cue-state); border-radius: var(--r); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); color: var(--text); }
+    .ham-decision-pop:focus { outline: none; }
+    .ham-decision-pop p { margin: var(--sp-1) 0 0; overflow-wrap: anywhere; }
+    .ham-decision-head { font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* One fixed layout for every needs-human row (hivecommons/hive#24141):
+       the two named headings, the main action first, Details folded. */
+    .ham-decision-h { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-faint); text-transform: uppercase; }
+    .ham-decision-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-1) var(--sp-2); margin: var(--sp-1) 0 0; font-size: var(--fs-xs); }
+    .ham-decision-facts dt { color: var(--text-faint); }
+    .ham-decision-facts dd { margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
+    .ham-decision-q { font-weight: var(--fw-semibold); color: var(--text); }
+    /* A row's #N link opens GitHub: the same ↗ mark as its actions, drawn as
+       a pseudo-element so the row's visible text stays the ref alone
+       (hivecommons/hive#24141 P0-2). */
+    .ham-ref::after { content: " ↗"; font-size: var(--fs-xs); color: var(--text-faint); }
+    .ham-decision-redundant { margin: 0; }
+    .ham-decision-blocker { font-size: var(--fs-xs); color: var(--text-muted); }
+    .ham-capability-gap { color: var(--amber); }
+    .ham-decision-meta { font-size: var(--fs-xs); color: var(--text-faint); }
+    .ham-decision-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-3) 0 var(--sp-2); }
+    .ham-decision-act { padding: var(--sp-1) var(--sp-3); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-pill); background: transparent; color: var(--text); font: inherit; font-size: var(--fs-xs); cursor: pointer; white-space: nowrap; }
+    .ham-decision-act:hover, .ham-decision-act:focus-visible { background: var(--panel-strong); outline: none; border-color: var(--line-strong); }
+    .ham-decision-act.ham-decision-lead { border-color: var(--cue-state); color: var(--cue-state); font-weight: var(--fw-semibold); }
+    .ham-decision-act.ham-menu-danger { color: var(--red); }
+    .ham-decision-act[aria-disabled="true"] { color: var(--text-faint); border-style: dashed; cursor: default; opacity: 0.6; }
+    .ham-decision-act[aria-disabled="true"]:hover { background: transparent; border-color: var(--line-subtle); }
+    .ham-decision-act.ham-decision-more { color: var(--text-muted); }
+    /* The row's inline action pills (the ⋯ menu's lead entry, and "Let hive
+       decide" beside it on a row parked on a human decision): real buttons
+       that must not pass for the record pills in the same slot ("adopted
+       from #N", the base branch — muted outlines, no hover). So: a filled
+       chip, a trailing ▸ glyph, pointer cursor, hover lift and focus ring.
+       Primary (the lead) fills amber; secondary (delegate) fills neutral;
+       danger (a server-led close) fills red. Dashed, faint and glyph-less
+       with its reason when the viewer may not take it. A pill that opens
+       GitHub (ham-act-github, "Grant the App permission") shows ↗ in its
+       text instead of ▸, which means "acts in Hive" (#24141). */
+    .ham-lead-act { --ham-act-fill: var(--amber); --ham-act-ink: var(--bg); display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-3); border: var(--line-width) solid var(--ham-act-fill); border-radius: var(--r-pill); background: var(--ham-act-fill); color: var(--ham-act-ink); font: inherit; font-size: var(--fs-xs); font-weight: var(--fw-semibold); line-height: 1.5; cursor: pointer; white-space: nowrap; transition: filter 120ms ease, box-shadow 120ms ease; }
+    .ham-lead-act::after { content: '▸'; opacity: 0.85; }
+    .ham-lead-act.ham-act-github::after { content: none; }
+    .ham-lead-act.ham-act-secondary { --ham-act-fill: var(--panel-strong); --ham-act-ink: var(--text); border-color: var(--line-strong); }
+    .ham-lead-act.ham-menu-danger { --ham-act-fill: var(--red); --ham-act-ink: var(--bg); }
+    .ham-lead-act:hover, .ham-lead-act:focus-visible { filter: brightness(1.12); outline: none; box-shadow: 0 0 0 var(--line-width) var(--bg), 0 0 0 calc(var(--line-width) * 3) var(--ham-act-fill); }
+    .ham-lead-act[aria-disabled="true"] { --ham-act-fill: transparent; --ham-act-ink: var(--text-faint); border-color: var(--line-subtle); border-style: dashed; background: transparent; cursor: default; opacity: 0.7; filter: none; box-shadow: none; }
+    .ham-lead-act[aria-disabled="true"]::after { content: none; }
+    /* Busy (Let hive decide gathering its preview) also sets aria-disabled, so this
+       compound rule sits after the disabled one and wins: the working colour, not faint/dashed. */
+    .ham-lead-act[aria-busy="true"][aria-disabled="true"] { cursor: progress; opacity: 1; border-style: solid; border-color: var(--cue-work); background: color-mix(in srgb, var(--cue-work) 10%, transparent); color: var(--cue-work); }
+    /* One human-gate control per gated row: a segmented pill whose left
+       segment names the reasons (👤 Needs human · review, sentinel) and whose
+       right segments are the verbs those reasons determine. Replaces the
+       scattered sentinel chip + Approve + Let hive decide + needs-human pill. */
+    .ham-human-gate { display: inline-flex; align-items: stretch; max-width: 100%; overflow: hidden; border: var(--line-width) solid color-mix(in srgb, var(--amber) 60%, var(--line-subtle)); border-radius: var(--r-pill); background: color-mix(in srgb, var(--amber) 8%, var(--panel)); font-size: var(--fs-xs); line-height: 1.5; vertical-align: middle; }
+    .ham-human-gate > .ham-gate-status { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; padding: 0 var(--sp-2) 0 var(--sp-3); border: 0; background: transparent; color: var(--amber); font: inherit; font-weight: var(--fw-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ham-human-gate > .ham-gate-status > .ham-mod-word { overflow: hidden; text-overflow: ellipsis; }
+    .ham-human-gate > button.ham-gate-status { cursor: pointer; }
+    .ham-human-gate > button.ham-gate-status:hover, .ham-human-gate > button.ham-gate-status:focus-visible { text-decoration: underline; outline: none; }
+    .ham-human-gate > .ham-gate-act, .ham-human-gate .ham-gate-more { --ham-gate-seg-radius: 0; border-radius: var(--ham-gate-seg-radius); border-top: 0; border-bottom: 0; border-right: 0; border-left-color: color-mix(in srgb, var(--amber) 35%, transparent); margin: 0; }
+    .ham-human-gate > .ham-gate-act.ham-act-secondary, .ham-human-gate .ham-gate-more { --ham-act-fill: transparent; --ham-act-ink: var(--text); }
+        .ham-human-gate > .ham-gate-act:hover, .ham-human-gate > .ham-gate-act:focus-visible, .ham-human-gate .ham-gate-more:hover, .ham-human-gate .ham-gate-more:focus-visible { box-shadow: none; background: color-mix(in srgb, var(--amber) 22%, transparent); filter: none; }
+    .ham-human-gate > .ham-gate-act.ham-act-primary:hover, .ham-human-gate > .ham-gate-act.ham-act-primary:focus-visible { filter: brightness(1.12); }
+    .ham-human-gate .ham-gate-more { padding-inline: var(--sp-2); }
+    .ham-human-gate .ham-gate-more::after { content: none; }
+    .ham-human-gate .ham-gate-more[aria-expanded="true"] { background: color-mix(in srgb, var(--amber) 22%, transparent); }
+    .ham-human-gate.ham-gate-settling { opacity: 0.75; border-style: dashed; }
+    .ham-human-gate.ham-gate-settling > .ham-gate-status { color: var(--cue-work); }
+    .ham-human-gate > .ham-gate-wait { display: inline-flex; align-items: center; min-width: 0; padding: 0 var(--sp-2); color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ham-gate-menu[hidden] { display: none; }
+    /* The passive "decision pending on #N" chip is a link to the primary row. */
+    .ham-decision-pending[data-ham-scroll-to] { text-decoration: underline dotted; text-underline-offset: var(--sp-1); }
+    /* The technical background folds behind one collapsed Details. */
+    .ham-decision-details { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); color: var(--text-muted); }
+    .ham-decision-details > summary { cursor: pointer; color: var(--text-faint); }
+    .ham-decision-details > summary:focus-visible { outline: var(--line-width) solid var(--accent); outline-offset: var(--sp-1); border-radius: var(--r-sm); }
+    .ham-decision-details[open] > summary { color: var(--text-muted); }
+    .ham-selbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-2); padding: var(--sp-2) var(--sp-3); border: var(--line-width) solid color-mix(in srgb, var(--accent) 45%, var(--line-subtle)); border-radius: var(--r-sm); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); font-size: var(--fs-xs); }
+    .ham-selbar[hidden] { display: none; }
+    .ham-selbar .ham-sel-count { font-weight: var(--fw-semibold); color: var(--text); margin-right: var(--sp-2); }
+    .ham-selbar .ham-chip[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
+    /* Reduced motion: no animation at all — the pulse overlay is removed and
+       a needs-human step keeps a steady red tint so it still stands out. */
+    @media (prefers-reduced-motion: reduce) { .ham-seg.active { animation: none; box-shadow: inset 0 0 0 2px var(--surface-0); } .ham-seg.active[data-motion]::before { display: none; } .ham-seg.active[data-motion="needs-human"] { background: color-mix(in srgb, var(--amber) 45%, var(--red)); } }
+    @media (max-width: 1100px) {
+      /* Stack headers, but keep the same two-line progress text budget. */
+      .ham-cols .ham-seg-t { display: none; }
+      .ham-cols .ham-track-head .ham-seg-t { display: inline; }
+      .ham-active-ico { display: block; }
+      .ham-row .ham-actor-ico { display: none; }
+      .ham-current-stage { display: block; }
+      .ham-strip-row.ham-head-cols { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-3); }
+      .ham-head-cols > .ham-strip { display: contents; }
+      .ham-head-cols .ham-strip > .ham-seg { grid-column: 1 / -1; grid-row: auto; padding: 0; }
+      .ham-head-cols > .ham-row-title { grid-column: 1 / -1; grid-row: auto; }
+      .ham-head-cols .ham-head-lead:empty { display: none; }
+      .ham-head-cols > .ham-since { display: none; }
+      /* Stacked head: the ask pill is its person icon alone (#17453). */
+      .ham-head-cols .ham-badges > .ham-badge-mod.ham-mod-ask > .ham-mod-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      .ham-head-cols .ham-badges > .ham-badge-mod.ham-mod-ask > .ham-mod-ico { margin-right: 0; }
+      .ham-head-cols .ham-human-gate > .ham-gate-status > .ham-mod-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      .ham-head-cols .ham-human-gate > .ham-gate-status { position: relative; padding-right: var(--sp-2); }
+      /* The one verb the stacked head keeps inline must never crowd the …
+         out of the pill: it is the way to every other action on a narrow
+         screen (hivecommons/hive#24141), and the status icon beside it
+         opens the same actions as a popover. */
+      .ham-head-cols .ham-human-gate > .ham-gate-status { flex: 0 1 auto; }
+      .ham-head-cols .ham-human-gate .ham-gate-more-wrap { flex: 0 0 auto; }
+      .ham-row .ham-seg { padding: 0 var(--sp-2) 0 var(--sp-3); }
+      .ham-row .ham-seg.cap { flex-basis: 2em; }
+      .ham-since { width: 3em; }
+      .ham-cols .ham-seg { padding: 0 var(--sp-2) 0 var(--sp-3); }
+      .ham-cols .ham-seg.cap { flex-basis: 2em; }
+    }
+    /* Phone progress pill (hivecommons/hive#17160). Outside the phone tier
+       the pill does not exist for layout: the strip, its anim layer and the
+       sticky column header are exactly what they are at 1280. Inside it the
+       chevron strip, the since-age and .ham-cols are hidden and the pill
+       ("Step 7/9 · Merge queue · 2h", stage-coloured, ≥ --tap-target tall)
+       stands in; tapping it opens the full strip in a modal sheet. */
+    .ham-pill { display: none; }
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
+      .ham-cols { display: none; }
+      .ham-row > .ham-strip-row > .ham-strip, .ham-sub > .ham-strip-row > .ham-strip,
+      .ham-row > .ham-strip-row > .ham-since, .ham-sub > .ham-strip-row > .ham-since,
+      .ham-row > .ham-strip-row > .ham-anim-layer, .ham-sub > .ham-strip-row > .ham-anim-layer { display: none; }
+      .ham-row > .ham-strip-row, .ham-sub > .ham-strip-row { overflow: hidden; min-width: 0; }
+      .ham-pill { display: inline-flex; position: relative; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--control-compact-min-h); padding: var(--sp-1) var(--sp-3); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); line-height: 1.2; text-align: left; cursor: pointer; background: var(--amber); color: var(--surface-0); -webkit-tap-highlight-color: transparent; }
+      /* The box stays at the compact control height so a nested-PR row fits a 667px phone; the hit
+         area is padded out to the tap target. */
+      .ham-pill::before { content: ""; position: absolute; inset: calc((var(--control-compact-min-h) - var(--tap-target)) / 2 - var(--sp-1)) 0; }
+      .ham-pill > span { min-width: 0; white-space: nowrap; }
+      .ham-pill .ham-pill-step { flex: 0 0 auto; opacity: .85; font-variant-numeric: tabular-nums; }
+      .ham-pill .ham-pill-label { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+      .ham-pill .ham-pill-since { flex: 0 0 auto; opacity: .85; font-variant-numeric: tabular-nums; }
+      .ham-pill .ham-pill-label::before, .ham-pill .ham-pill-since::before { content: "· "; opacity: .7; }
+      .ham-pill[data-motion="static"] { background: color-mix(in srgb, var(--amber) 70%, var(--panel)); }
+      .ham-pill[data-motion="needs-human"] { background: color-mix(in srgb, var(--amber) 45%, var(--red)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 55%, transparent); }
+      .ham-pill[data-motion="merged"] { background: var(--green); }
+      .ham-pill:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
+      .ham-pill.ham-pill-moved { animation: ham-pill-moved .45s ease-out 1; }
+    }
+    @keyframes ham-pill-moved { 0% { transform: scale(.94); filter: brightness(1.6); } 100% { transform: none; filter: none; } }
+    /* The sheet opened from the pill carries a copy of the row's strip; the
+       phone rules above hide a strip that sits in a row, so this one is put
+       back and scrolls sideways when eight chevrons outgrow the sheet. */
+    .ham-pill-sheet .ham-pill-sheet-strip { overflow-x: auto; padding-bottom: var(--sp-2); }
+    .ham-pill-sheet .ham-strip-row { display: flex; align-items: center; gap: var(--sp-2); min-width: 32em; overflow: visible; }
+    .ham-pill-sheet .ham-strip-row > .ham-strip, .ham-pill-sheet .ham-strip-row > .ham-since { display: flex; }
+    .ham-pill-sheet .ham-strip-row > .ham-strip { display: grid; }
+    .ham-pill-sheet .ham-pill-sheet-title { margin: 0 0 var(--sp-3); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; }
+    .ham-pill-sheet .ham-pill-sheet-note { margin: var(--sp-3) 0 0; font-size: var(--fs-sm); color: var(--amber); }
+    .ham-pill-sheet .ham-pill-sheet-caption { margin: var(--sp-3) 0 0; font-size: var(--fs-sm); color: var(--text); }
+    .ham-pill-sheet .ham-pill-sheet-tip { margin: var(--sp-2) 0 0; font-size: var(--fs-sm); color: var(--text-muted); white-space: pre-line; }
+    @media (prefers-reduced-motion: reduce) { .ham-pill.ham-pill-moved { animation: none; } }
+    /* Phone card per row (hivecommons/hive#17161). Same markup as 1280; the
+       phone tier re-flows it. the your-turn checkbox and ⋯ already sit tap-sized in the card's
+       top right (#17163); the head drops the tap target's height so they
+       overhang the card's top padding and the pill starts where they end.
+       The head is a wrapping flex line: the issue slot (kind icon · repo
+       chip · #ref · title) and the PR reference are each a box clamped to
+       two lines — on a PR-only row the slot is just icon + chip and the PR
+       text hangs beside it; on an issue row that also names its PR the PR
+       gets one line below — while badges and the lead action wrap onto a
+       line of their own, never clipped by the clamp. "no linked issue" is
+       dropped and the caption keeps its lead clause on one line. The pill
+       sheet carries the full title and the needs-human note. */
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
+      #activity-monitor-section .ham-row { padding-block: var(--sp-3); }
+      #activity-monitor-section .ham-row > .ham-row-head.ham-row-head, #activity-monitor-section .ham-sub > .ham-row-head.ham-row-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-2); row-gap: var(--sp-1); min-height: 0; line-height: var(--lh-control); }
+      .ham-strip-row.ham-head-cols, .ham-head-cols > .ham-strip, .ham-head-cols .ham-seg.ham-head-lead, .ham-head-cols .ham-seg.ham-head-pr, .ham-head-cols .ham-pr-line { display: contents; }
+      #activity-monitor-section .ham-row-head .ham-row-title { flex: 1 0 100%; }
+      #activity-monitor-section .ham-row-head .ham-head-main, #activity-monitor-section .ham-row-head .ham-pr-ref { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; flex: 1 1 auto; min-width: 0; max-width: 100%; gap: 0; }
+      #activity-monitor-section .ham-row-head .ham-head-main:has(> .ham-no-issue-t) { flex: 0 0 auto; }
+      #activity-monitor-section .ham-row-head .ham-pr-ref { flex-basis: 10em; font-size: inherit; }
+      #activity-monitor-section .ham-row-head:has(.ham-head-main > .ham-title:not(.ham-no-issue-t)) .ham-pr-ref { -webkit-line-clamp: 1; flex-basis: 100%; }
+      /* A row carrying a lead action or badge gives the title's second line
+         to that badge line so the card keeps its height. */
+      #activity-monitor-section .ham-row-head:has(.ham-badges:not(:empty)) :is(.ham-head-main, .ham-pr-ref) { -webkit-line-clamp: 1; }
+      .ham-row-head .ham-kind-ico, .ham-row-head .ham-active-ico { display: inline-block; vertical-align: calc(-1 * var(--sp-1)); }
+      /* Chips and the lead action render inline so no line box grows past
+         the head's line height; borders paint on the inline box and the
+         ::before / ::after hit areas pad the tap target back out. */
+      #activity-monitor-section .ham-row-head :is(.ham-repo-chip, .ham-base-pill, .ham-badge, .ham-lead-act) { position: relative; display: inline; min-height: 0; min-width: 0; height: auto; padding-block: 0; line-height: inherit; vertical-align: baseline; white-space: nowrap; }
+      .ham-row-head .ham-repo-chip::after, .ham-row-head .ham-lead-act::before { content: ""; position: absolute; inset: calc(-1 * var(--sp-6)) 0; }
+      .ham-row-head .ham-ref, .ham-row-head .ham-title, .ham-row-head .ham-pr-ref > *, .ham-row-head .ham-lineage, .ham-row-head .ham-adopted-from { display: inline; white-space: normal; overflow: visible; max-width: none; }
+      .ham-row-head .ham-ref, .ham-row-head .ham-pr-num, .ham-row-head .ham-repo-chip { margin-right: var(--sp-2); }
+      .ham-row-head .ham-title { color: var(--text); }
+      .ham-row-head .ham-no-issue-t, .ham-row-head .ham-linked-ico { display: none; }
+      .ham-row-head .ham-badges { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); flex: 0 1 auto; max-width: 100%; }
+      .ham-row-head .ham-badges:empty { display: none; }
+      .ham-row-head .ham-badges > .ham-badge { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+      /* The pill starts on the tools' bottom edge, so it stops short of
+         their column; its label ellipsises and the sheet has the rest. */
+      .ham-row > .ham-strip-row > .ham-pill, .ham-sub > .ham-strip-row > .ham-pill { max-width: calc(100% - 2 * var(--tap-target) - var(--sp-2) - var(--sp-3)); }
+      .ham-row > .ham-current-stage, .ham-sub > .ham-current-stage { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    }
+    /* Movement animation: when an item's lit chevron changes column between
+       two refreshes, the chosen effect (settings gear → Movement animation)
+       plays once on that row. Overlays live in .ham-anim-layer, an absolute
+       canvas over the <ol> (never an extra <li>, which would reflow the
+       strip); each effect is a self-contained block below. Colours and
+       timing come from --ham-move-* (tokens.css); the duration scales by
+       --ham-anim-scale so the settings preview can slow it down. Reduced
+       motion collapses every effect to .ham-rm-fade on the destination.
+       Every move runs flash → move → land: the origin chevron first pulses
+       the active highlight --ham-move-flash-count times (each pulse
+       --ham-move-flash-ms lit, --ham-move-flash-gap-ms dark) while the
+       destination waits dimmed (.ham-pending); the effect then travels and
+       the destination lands lit. */
+    .ham-strip-row { position: relative; --ham-anim-scale: 1; --ham-move-dur: calc(var(--ham-move-ms) * var(--ham-anim-scale)); --ham-flash-dur: calc((var(--ham-move-flash-ms) + var(--ham-move-flash-gap-ms)) * var(--ham-anim-scale)); }
+    .ham-seg.ham-flash::after { content: ''; position: absolute; inset: 0; background: var(--amber); opacity: 0; animation: ham-flash var(--ham-flash-dur) ease-in-out var(--ham-flash-count, var(--ham-move-flash-count)) both; pointer-events: none; }
+    .ham-seg.ham-flash.soft::after { --ham-flash-peak: 0.45; }
+    @keyframes ham-flash { 0% { opacity: 0; } 12% { opacity: var(--ham-flash-peak, 0.85); } 52% { opacity: var(--ham-flash-peak, 0.85); } 64%, 100% { opacity: 0; } }
+    .ham-seg.active.ham-pending { opacity: 0.3; animation: none; transition: opacity calc(var(--ham-move-dur) * 0.3) ease-out; }
+    .ham-anim-layer { position: absolute; inset: 0; pointer-events: none; overflow: visible; --ham-notch: 8px; }
+    .ham-anim-ghost { position: absolute; top: 0; height: 18px; clip-path: polygon(0 0, calc(100% - var(--ham-notch)) 0, 100% 50%, calc(100% - var(--ham-notch)) 100%, 0 100%, var(--ham-notch) 50%); }
+    .ham-anim-ghost.first { clip-path: polygon(0 0, calc(100% - var(--ham-notch)) 0, 100% 50%, calc(100% - var(--ham-notch)) 100%, 0 100%); }
+    .ham-anim-ghost.to-merged, .ham-comet.to-merged { --ham-move-color: var(--green); }
+    .ham-anim-layer { --ham-move-color: var(--amber); }
+    .ham-seg.ham-rm-fade { animation: ham-rm-fade var(--ham-move-dur) ease-out !important; }
+    @keyframes ham-rm-fade { from { opacity: 0.35; } to { opacity: 1; } }
+    /* A: sliding puck — a ghost chevron glides old → new; the destination
+       waits at low opacity and lights fully when the puck lands. */
+    .ham-puck { background: var(--ham-move-color); opacity: 0.55; transition: left var(--ham-move-dur) var(--ham-move-ease), width var(--ham-move-dur) var(--ham-move-ease), opacity calc(var(--ham-move-dur) * 0.4) ease-out; }
+    .ham-puck.landed { opacity: 0; }
+    .ham-seg.active.ham-arriving { opacity: 0.3; animation: none; transition: opacity calc(var(--ham-move-dur) * 0.4) ease-out; }
+    /* B: ripple — each chevron between old and new flashes a faint tint in turn. */
+    .ham-seg.ham-ripple::after { content: ''; position: absolute; inset: 0; background: var(--ham-move-tint); opacity: 0; animation: ham-ripple calc(var(--ham-move-dur) * 0.6) ease-out var(--ham-ripple-delay, 0ms) both; pointer-events: none; }
+    @keyframes ham-ripple { 0% { opacity: 0; } 35% { opacity: 1; } 100% { opacity: 0; } }
+    /* C: ghost crossfade — the old highlight drifts a few pixels in the
+       travel direction while fading; the new one fades in from upstream. */
+    .ham-ghost-old { background: var(--ham-move-color); opacity: 0.7; animation: ham-ghost-out var(--ham-move-dur) var(--ham-move-ease) forwards; }
+    @keyframes ham-ghost-out { to { opacity: 0; transform: translateX(calc(var(--ham-dir, 1) * 10px)); } }
+    .ham-seg.active.ham-ghost-in { animation: ham-ghost-in var(--ham-move-dur) var(--ham-move-ease) both; }
+    @keyframes ham-ghost-in { from { opacity: 0.15; transform: translateX(calc(var(--ham-dir, 1) * -10px)); } to { opacity: 1; transform: none; } }
+    /* D: comet — a gradient streak with a soft glow travels the strip's
+       centre line from the old chevron's centre to the new one's, tail
+       behind it; the head flares and the destination brightens on arrival. */
+    .ham-comet { position: absolute; top: 50%; height: 3px; width: 64px; margin-top: -1.5px; border-radius: var(--r-pill); background: linear-gradient(to right, transparent, color-mix(in srgb, var(--ham-move-color) 55%, transparent) 60%, var(--ham-move-color)); box-shadow: 0 0 6px 1px color-mix(in srgb, var(--ham-move-color) 45%, transparent); opacity: 0.95; transition: transform var(--ham-move-dur) var(--ham-move-ease), opacity calc(var(--ham-move-dur) * 0.35) ease-out; }
+    .ham-comet::after { content: ''; position: absolute; top: 50%; right: 0; width: 7px; height: 7px; margin-top: -3.5px; border-radius: var(--r-pill); background: var(--ham-move-color); box-shadow: 0 0 8px 2px color-mix(in srgb, var(--ham-move-color) 70%, transparent); }
+    .ham-comet.rev { background: linear-gradient(to left, transparent, color-mix(in srgb, var(--ham-move-color) 55%, transparent) 60%, var(--ham-move-color)); }
+    .ham-comet.rev::after { right: auto; left: 0; }
+    .ham-comet.landed { opacity: 0; }
+    .ham-seg.active.ham-comet-hit { animation: ham-comet-hit calc(var(--ham-move-dur) * 0.7) ease-out; }
+    @keyframes ham-comet-hit { 0% { filter: brightness(1.7); box-shadow: 0 0 0 2px var(--ham-move-tint); } 100% { filter: brightness(1); box-shadow: none; } }
+    /* E: destination bump — the new chevron scales up ~6% and settles; a
+       small arrow glyph rises from it and fades. */
+    .ham-seg.active.ham-bump { animation: ham-bump calc(var(--ham-move-dur) * 0.8) var(--ham-move-ease); transform-origin: center; }
+    @keyframes ham-bump { 0% { transform: scale(1); } 40% { transform: scale(1.06); } 100% { transform: scale(1); } }
+    .ham-arrow { position: absolute; top: 50%; font-size: var(--fs-sm); font-weight: var(--fw-bold); color: var(--ham-move-color); line-height: 1; transform: translate(-50%, -50%); opacity: 0; animation: ham-arrow var(--ham-move-dur) ease-out forwards; }
+    @keyframes ham-arrow { 0% { opacity: 0; transform: translate(calc(-50% + var(--ham-dir, 1) * -8px), -50%); } 30% { opacity: 0.9; } 100% { opacity: 0; transform: translate(calc(-50% + var(--ham-dir, 1) * 10px), calc(-50% - 10px)); } }
+    /* F: colour wash — a soft band sweeps across every chevron from old to
+       new, clipped to each chevron's shape (the ::after rides inside the
+       overflow:hidden + clip-path <li>); per-chevron delays chain into one
+       continuous wash, and the destination holds a brief warm afterglow. */
+    .ham-seg.ham-wash::after { content: ''; position: absolute; top: 0; bottom: 0; left: -45%; width: 45%; background: linear-gradient(to right, transparent, var(--ham-move-tint-soft) 35%, var(--ham-move-tint) 50%, var(--ham-move-tint-soft) 65%, transparent); animation: ham-wash var(--ham-wash-ms, 220ms) linear var(--ham-wash-delay, 0ms) both; pointer-events: none; }
+    .ham-seg.ham-wash.rev::after { animation-name: ham-wash-rev; left: auto; right: -45%; }
+    @keyframes ham-wash { to { transform: translateX(325%); } }
+    @keyframes ham-wash-rev { to { transform: translateX(-325%); } }
+    .ham-seg.active.ham-wash-glow { animation: ham-wash-glow calc(var(--ham-move-dur) * 0.9) ease-out var(--ham-wash-glow-delay, 0ms) both; }
+    @keyframes ham-wash-glow { 0% { filter: brightness(1.45) saturate(1.2); } 100% { filter: brightness(1) saturate(1); } }
+    @media (prefers-reduced-motion: reduce) { .ham-anim-layer { display: none; } }
+    .ham-rm-preview .ham-anim-layer { display: none; }
+    /* Rows leaving the list (merged, closed, filtered away) collapse and
+       fade over --ham-move-exit-ms from their measured height (--ham-row-h,
+       set by stageTrackerRowExit); new rows fade in over --ham-move-enter-ms.
+       Reduced motion keeps only the fade. */
+    .ham-row.ham-leaving { overflow: hidden; pointer-events: none; animation: ham-row-exit var(--ham-move-exit-ms) var(--ham-move-ease) both; }
+    @keyframes ham-row-exit { 0% { opacity: 1; max-height: var(--ham-row-h); } 55% { opacity: 0; } 100% { opacity: 0; max-height: 0; padding-top: 0; padding-bottom: 0; } }
+    @keyframes ham-row-exit-rm { from { opacity: 1; } to { opacity: 0; } }
+    .ham-row.ham-entering { animation: ham-row-enter var(--ham-move-enter-ms) ease-out both; }
+    @keyframes ham-row-enter { from { opacity: 0; transform: translateY(calc(-1 * var(--sp-1))); } to { opacity: 1; transform: none; } }
+    @media (prefers-reduced-motion: reduce) { .ham-row.ham-leaving { animation-name: ham-row-exit-rm; } .ham-row.ham-entering { animation: none; } }
+    .ham-rm-preview .ham-row.ham-leaving { animation-name: ham-row-exit-rm; }
+    .ham-rm-preview .ham-row.ham-entering { animation: none; }
+    /* Group-by-repo headers depart and arrive like rows (a header whose
+       last row leaves collapses out beside it). */
+    .ham-group.ham-leaving { overflow: hidden; pointer-events: none; position: static; animation: ham-row-exit var(--ham-move-exit-ms) var(--ham-move-ease) both; }
+    .ham-group.ham-entering { animation: ham-row-enter var(--ham-move-enter-ms) ease-out both; }
+    @media (prefers-reduced-motion: reduce) { .ham-group.ham-leaving { animation-name: ham-row-exit-rm; } .ham-group.ham-entering { animation: none; } }
+    .ham-rm-preview .ham-group.ham-leaving { animation-name: ham-row-exit-rm; }
+    .ham-rm-preview .ham-group.ham-entering { animation: none; }
+    /* Settings modal (gear on the card header): the Movement animation
+       section reuses the Overview settings section styles and adds a radio
+       list with one Preview button each plus a sample row the previews play on. */
+    .sts-hint { color: var(--muted); font-size: var(--fs-xs); margin: 0; }
+    .sts-row { display: flex; align-items: center; gap: var(--sp-3); color: var(--muted); font-size: var(--fs-xs); flex-wrap: wrap; }
+    .sts-timing-input { width: 6em; }
+    .sts-timing-unit { color: var(--muted); }
+    .sts-motion-list { display: grid; gap: var(--sp-2); margin: 0; padding: 0; list-style: none; }
+    .sts-motion-item { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-sm); color: var(--muted); font-size: var(--fs-sm); }
+    .sts-motion-item:has(input:checked) { border-color: var(--line-strong); background: var(--panel-strong); color: var(--text); }
+    .sts-motion-item input { accent-color: var(--accent); margin: 0; }
+    .sts-motion-label { display: grid; gap: var(--sp-1); cursor: pointer; }
+    .sts-motion-key { font-family: var(--font-mono); color: var(--amber); margin-right: var(--sp-2); }
+    .sts-motion-desc { color: var(--text-faint); font-size: var(--fs-xs); }
+    .sts-sample { padding: var(--sp-3) var(--sp-2) 0; }
+    .sts-sample .ham-row { padding: var(--sp-2); }
+    .sts-sample .ham-cols { padding-top: 0; }
+
+    /* Phone count line (hivecommons/hive#17162): one tap target that toggles
+       the Waiting on you filter; absent at desktop widths. */
+    .ham-attn-wrap { display: none; }
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
+      .ham-attn-wrap { display: block; position: sticky; top: calc(var(--navbar-sticky-height) + var(--ham-sticky-bar-h)); z-index: calc(var(--z-sticky) + 1); background: var(--panel); }
+      .ham-attn-wrap:empty { display: none; }
+      /* The column header sticks below the count line, not under it. */
+      .ham-attn-wrap:not(:empty) ~ #activity-monitor-panel .ham-cols { top: calc(var(--navbar-sticky-height) + var(--ham-sticky-bar-h) + var(--tap-target) + var(--line-width)); }
+      .ham-attn-line { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-height: var(--tap-target); padding: 0 var(--sp-3); border: 0; border-bottom: var(--line-width) solid var(--border); background: transparent; color: var(--status-attention); font-size: var(--fs-touch); font-weight: 600; text-align: left; }
+      .ham-attn-line[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 12%, transparent); }
+    }
+
+    /* Phone ergonomics (#17163, part of #17158): in the .modal-sheet tier
+       (the query responsive.css uses for full-screen dialogs) every control
+       in the activity monitor meets the coarse-pointer floor. --tap-target is
+       remapped to --tap-target-touch for this section only, so the grip, ?,
+       ⚙ and the ⧉ ⛶ 📺 header tools (responsive.css sizes them from the same
+       token) grow with the chips, selects, search box, Merged / queue chips
+       and label chips. The select checkbox and ⋯ kebab leave the left gutter
+       (12px wide on touch, hover-revealed on desktop) for the top-right
+       corner of the row header, always visible and tap-sized; the header
+       reserves their width so the title wraps beside them. The kebab menu
+       itself is a .hive-dialog.modal-sheet (tracker-actions.js adds
+       .ham-menu-sheet) with tap-sized items and the sheet's safe-area pad.
+       Desktop (and the popout, kiosk, TV / display modes at desktop widths)
+       does not match the query and is unchanged. Tokens only (ADR-0018). */
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
+      #activity-monitor-section { --tap-target: var(--tap-target-touch); }
+      #activity-monitor-section .ham-toolbar .ham-chip, #activity-monitor-section .ham-labels .ham-chip, #activity-monitor-section .ham-selbar .ham-chip, #activity-monitor-section .ham-compact .ham-chip,
+      #activity-monitor-section .ham-select, #activity-monitor-section .ham-input,
+      #activity-monitor-section .ham-merged-count, #activity-monitor-section .ham-queue-chip,
+      #activity-monitor-section .ham-repo-chip, #activity-monitor-section .cue-event-ico, #activity-monitor-section .ham-lead-act, #activity-monitor-section .ham-badge-mod[data-action],
+      #activity-monitor-section .ham-notes-btn, #activity-monitor-section .ham-note-del, #activity-monitor-section .ham-notes-submit, #activity-monitor-section .ham-notes-input {
+        box-sizing: border-box; min-height: var(--tap-target); min-width: var(--tap-target);
+      }
+      #activity-monitor-section .ham-notes-btn { font-size: var(--tap-glyph); padding-top: var(--sp-2); padding-bottom: var(--sp-2); }
+      /* A needs-human / hold pill that opens the decision popover keeps its
+         one-line box so a card row stays under the #17161 height budget; the
+         hit area is padded out to the tap target like .ham-pill (#17453). */
+      #activity-monitor-section .ham-badge-mod.ham-decision-trigger { position: relative; }
+      /* Gate segments keep the one-line pill (the #17161 card budget) and
+         pad their hit area out to the tap target with a ::before. The pill
+         used to clip that slop with overflow: hidden (it rounds the segment
+         fills), so the … took taps on its 16px painted line only. The pill
+         no longer clips; its end segments carry the pill radius instead. The
+         slop reaches --sp-1 above the pill and the rest of the tap target
+         below it, into the strip line beside the step pill, so it never
+         covers the title link above; z-index lifts it over the strip line,
+         which paints later. The step pill itself is lifted one layer higher
+         (hivecommons/hive#22816): the slop reaches ~28px down and used to
+         cover the pill below a Decide row, so a tap on the visible pill
+         started a decision. The strip row clips the pill and its own hit
+         pad, so lifting it claims only the strip row's box: the gap between
+         the gate and the strip row stays the gate's. The … sits --sp-4
+         (8px) clear of the verb before it, so a near miss on … never lands
+         on Approve. */
+      #activity-monitor-section .ham-row > .ham-strip-row > .ham-pill, #activity-monitor-section .ham-sub > .ham-strip-row > .ham-pill { z-index: 2; }
+      #activity-monitor-section .ham-human-gate { display: inline-flex; overflow: visible; line-height: inherit; vertical-align: baseline; }
+      #activity-monitor-section .ham-human-gate > .ham-gate-act, #activity-monitor-section .ham-human-gate .ham-gate-more, #activity-monitor-section .ham-human-gate > button.ham-gate-status { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap-target); min-height: 0; height: auto; padding-block: 0; line-height: inherit; }
+      #activity-monitor-section .ham-human-gate > .ham-gate-act::before, #activity-monitor-section .ham-human-gate .ham-gate-more::before, #activity-monitor-section .ham-human-gate > button.ham-gate-status::before { content: ""; position: absolute; left: 0; right: 0; top: calc(-1 * var(--sp-1)); bottom: calc(100% + var(--sp-1) - var(--tap-target)); }
+      #activity-monitor-section .ham-human-gate > :first-child { border-radius: var(--r-pill) 0 0 var(--r-pill); }
+      #activity-monitor-section .ham-human-gate > .ham-gate-act:last-child, #activity-monitor-section .ham-human-gate .ham-gate-more { --ham-gate-seg-radius: 0 var(--r-pill) var(--r-pill) 0; }
+      #activity-monitor-section .ham-human-gate .ham-gate-more-wrap { display: inline-flex; align-items: stretch; margin-left: var(--sp-4); }
+      #activity-monitor-section .ham-human-gate .ham-gate-more:focus-visible, #activity-monitor-section .ham-kebab:focus-visible { outline: calc(var(--line-width) * 2) solid var(--accent); outline-offset: calc(var(--line-width) * -2); }
+      #activity-monitor-section .ham-badge-mod.ham-decision-trigger::before { content: ""; position: absolute; inset: calc((1lh - var(--tap-target)) / 2) calc((100% - var(--tap-target)) / 2); }
+      /* A card keeps its two-line head and its density (#17161): the 🗒
+         shows on a phone only once the item has notes; the row's ⋯ menu
+         carries "Maintainer notes…" for the rest. */
+      #activity-monitor-section .ham-notes-btn:not(.ham-notes-has) { display: none; }
+      #activity-monitor-section .ham-notes-add { flex-wrap: wrap; }
+      #activity-monitor-section .ham-toolbar .ham-chip, #activity-monitor-section .ham-labels .ham-chip, #activity-monitor-section .ham-selbar .ham-chip, #activity-monitor-section .ham-repo-chip, #activity-monitor-section .ham-lead-act { padding-top: var(--sp-2); padding-bottom: var(--sp-2); }
+      #activity-monitor-section .ham-select, #activity-monitor-section .ham-input { height: var(--tap-target); padding-top: 0; padding-bottom: 0; }
+      #activity-monitor-section .ham-repo-filter { min-height: var(--tap-target); align-items: center; }
+      #activity-monitor-section .ham-header-tool { width: var(--tap-target); min-width: var(--tap-target); height: var(--tap-target); min-height: var(--tap-target); padding: 0; font-size: var(--tap-glyph); }
+      #activity-monitor-panel { padding-left: 0; }
+      #activity-monitor-section .ham-row > .ham-row-tools, #activity-monitor-section .ham-sub > .ham-row-tools { left: auto; right: 0; top: 0; width: auto; flex-direction: row; align-items: flex-start; gap: var(--sp-4); z-index: 1; }
+      #activity-monitor-section .ham-row > .ham-row-head, #activity-monitor-section .ham-sub > .ham-row-head { padding-right: calc(2 * var(--tap-target) + var(--sp-4) + var(--sp-4)); min-height: var(--tap-target); }
+      /* The decision popover's "More ⋯" (and its sibling verbs) is a sheet
+         on a phone, hosted outside the section: tap-sized and 8px apart. */
+      .ham-decision-acts { gap: var(--sp-4); }
+      .ham-decision-act { min-height: var(--tap-target-touch); min-width: var(--tap-target-touch); padding: var(--sp-3) var(--sp-4); font-size: var(--fs-touch); white-space: normal; overflow-wrap: anywhere; }
+      #activity-monitor-section .ham-sel, #activity-monitor-section .ham-kebab { width: var(--tap-target); height: var(--tap-target); min-width: var(--tap-target); min-height: var(--tap-target); font-size: var(--tap-glyph); opacity: 1; }
+      .ham-menu.ham-menu-sheet { position: static; min-width: 0; max-width: none; padding: 0; border: 0; box-shadow: none; background: transparent; font-size: var(--fs-touch); }
+      .ham-menu-sheet .ham-menu-head { display: none; }
+      .ham-menu-sheet .ham-menu-item { min-height: var(--tap-target-touch); padding: var(--sp-3) var(--sp-4); white-space: normal; overflow-wrap: anywhere; }
+      .ham-menu-sheet .ham-menu-hint, .ham-menu-sheet .ham-menu-note { font-size: var(--fs-sm); }
+      .ham-menu-sheet .ham-menu-sep { margin: var(--sp-2) 0; }
+      .ham-sheet .ham-sheet-body { padding-bottom: var(--safe-area-bottom); }
+    }
+    /* Phone header (hivecommons/hive#22815): at 390px the title row held
+       the title, ?, gear and the ⧉ ⛶ 📺 tools (all --tap-target squares) in
+       one nowrap line 452px wide inside a 340px header, so ⛶ and 📺 sat off
+       screen behind the body's overflow clip. Below 480px the title text takes
+       its own line (ellipsized if it is still too long) and the controls wrap
+       onto the line under it at their full tap size, so every one of them
+       stays inside the card; the empty badge / action spans drop out so their
+       flex gaps do not push 📺 to a third line at 360px. The floating usage gauges hide at the same width
+       (usage-mini.css), so they no longer paint over the controls. */
+    @media (max-width: 480px) {
+      #activity-monitor-section .dash-card-title { flex: 1 1 auto; flex-wrap: wrap; row-gap: var(--sp-1); }
+      #activity-monitor-section .dash-card-header > :is(.dash-card-badges, .dash-card-actions):empty { display: none; }
+      #activity-monitor-section .dash-card-title-text { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: var(--lh-control); }
+    }
+
+    /* ---- Phone activity monitor (<=480px, hivecommons/hive#22814) --------
+       The approved stacked row. Every rule here either scopes to
+       .ham-row-phone, which tracker-row-phone.js emits only under this
+       query, or to a phone-only control (freshness, density), so desktop is
+       unchanged. Tokens only (ADR-0018); the 80% pill scale, the 26px action
+       bar, its 44px tap slop and the density pair live in tokens.css. */
+    /* The freshness line exists in the DOM at every width; the base rule
+       hides it so desktop stays exactly as it was. */
+    .ham-fresh { display: none; }
+    @media (max-width: 480px) {
+      /* The row padding out-specifies the phone tier's generic .ham-row
+         padding-block so Compact / Comfortable really own the row height. */
+      #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: column; gap: var(--ham-phone-row-gap); padding: var(--ham-phone-row-pad-y) var(--sp-4); }
+      .ham-phone-title { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+      .ham-phone-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--ham-phone-chip-fs); color: var(--ham-phone-meta-ink); }
+      .ham-phone-line .ham-repo-chip, .ham-phone-line .ham-base-pill { font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); color: var(--ham-phone-soft-ink); }
+      .ham-phone-num { font-family: var(--font-mono); font-size: var(--ham-phone-chip-fs); color: var(--text); }
+      .ham-phone-title-text { appearance: none; -webkit-appearance: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-phone-title-clamp); line-clamp: var(--ham-phone-title-clamp); margin: 0; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: var(--ham-phone-title-fs); font-weight: var(--fw-semibold); line-height: var(--ham-phone-title-lh); text-align: left; overflow: hidden; overflow-wrap: anywhere; cursor: pointer; }
+      .ham-phone-title-text.ham-title-expanded { display: block; -webkit-line-clamp: unset; line-clamp: unset; }
+      .ham-phone-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); min-width: 0; font-size: var(--ham-phone-chip-fs); }
+      .ham-phone-person { display: inline-flex; align-items: center; justify-content: center; padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: var(--line-width) solid var(--ham-phone-soft-line); border-radius: var(--r-pill); background: var(--ham-phone-soft-bg); color: var(--ham-phone-soft-ink); }
+      .ham-phone-person .ham-person-ico { width: var(--fs-base); height: var(--fs-base); }
+      /* The end-user mark rides the state line, at the phone pill scale and
+         never wider than the line; non-interactive, so it adds no target. */
+      .ham-phone-state .ham-badge-customer { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
+      .ham-phone-strip { display: inline-flex; align-items: center; min-width: 0; }
+      .ham-phone-strip > .ham-strip { display: none; }
+      .ham-phone-state .ham-pill { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--ham-phone-action-h); height: var(--ham-phone-action-h); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--ham-phone-chip-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; }
+      .ham-phone-state .ham-pill::before { content: ""; position: absolute; left: 0; right: 0; top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); }
+      .ham-phone-state .ham-pill .ham-pill-step, .ham-phone-state .ham-pill .ham-pill-label { min-width: 0; white-space: nowrap; }
+      .ham-phone-state .ham-pill .ham-pill-label { overflow: hidden; text-overflow: ellipsis; }
+      .ham-phone-state .ham-pill .ham-pill-since { display: none; }
+      .ham-phone-age { color: var(--ham-phone-age-ink); font-size: var(--ham-phone-chip-fs); font-variant-numeric: tabular-nums; }
+      .ham-phone-claim { display: inline-flex; align-items: center; gap: var(--sp-1); max-width: 100%; padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-pill); color: var(--ham-phone-meta-ink); font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .ham-phone-claim.ham-claim-stale { border-color: var(--ham-phone-warn-line); background: var(--ham-phone-warn-bg); color: var(--ham-phone-warn-ink); }
+      .ham-phone-claim b { font-family: var(--font-mono); font-weight: var(--fw-semibold); color: var(--text); }
+      .ham-phone-claim .ham-claim-ico { width: var(--fs-xs); height: var(--fs-xs); flex: 0 0 auto; }
+      .ham-phone-claim .ham-claim-age { opacity: 0.8; font-variant-numeric: tabular-nums; }
+      .ham-phone-actions { display: flex; align-items: center; gap: var(--ham-phone-action-gap); margin-top: var(--ham-phone-state-action-gap); min-height: var(--tap-target-touch); }
+      .ham-phone-actions .ham-lead-act { position: relative; flex: 1 1 0; min-width: 0; min-height: var(--ham-phone-action-h); justify-content: center; border-radius: var(--r-lg); padding: 0 var(--sp-3); font-size: var(--ham-phone-act-fs); font-weight: var(--fw-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      /* The phone tier's generic tap-target floor sets .ham-lead-act to 44px;
+         the approved row paints at 26px and re-adds the 44px target with the
+         transparent slop below. */
+      #activity-monitor-section .ham-phone-actions .ham-lead-act { height: var(--ham-phone-action-h); min-height: var(--ham-phone-action-h); max-height: var(--ham-phone-action-h); min-width: 0; }
+      .ham-phone-actions .ham-lead-act::after { content: none; }
+      .ham-phone-actions .ham-lead-act.ham-act-primary { background: var(--ham-phone-soft-bg); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
+      .ham-phone-actions .ham-lead-act.ham-act-secondary { background: var(--panel); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
+      .ham-phone-actions .ham-lead-act[aria-disabled="true"] { flex: 1 1 100%; background: var(--panel-strong); border-color: var(--line-strong); color: var(--ham-phone-meta-ink); opacity: var(--opacity-disabled); }
+      /* The painted action is 26px; ::before carries a transparent 44px
+         target. The slop stays inside the action row's own vertical gap, so
+         it never reaches the state line above (the stage pill also keeps
+         z-index 2, the #22816 regression) or the meta line below. */
+      .ham-phone-actions .ham-lead-act::before { content: ""; position: absolute; left: 0; right: 0; top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); }
+      .ham-phone-actions .ham-row-tools { position: static; left: auto; right: auto; top: auto; width: auto; flex: 0 0 auto; display: inline-flex; flex-direction: row; align-items: center; gap: var(--ham-phone-action-gap); }
+      .ham-phone-actions .ham-row-tools .ham-sel { display: none; }
+      .ham-select-mode .ham-phone-actions .ham-row-tools .ham-sel { display: inline-flex; }
+      .ham-phone-meta { margin-top: var(--ham-phone-row-gap); color: var(--ham-phone-meta-ink); font-size: var(--ham-phone-body-fs); line-height: var(--lh-control); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      /* Comfortable density grows body text, row padding and the action bar
+         together; Compact is the default and leaves the tokens above. */
+      #activity-monitor-section[data-ham-density="comfortable"] { --ham-phone-action-h: var(--ham-phone-action-h-comfortable); --ham-phone-body-fs: var(--ham-phone-body-fs-comfortable); }
+      #activity-monitor-section[data-ham-density="comfortable"] .ham-row-phone { padding-top: var(--ham-phone-row-pad-y-comfortable); padding-bottom: var(--ham-phone-row-pad-y-comfortable); }
+      #activity-monitor-section[data-ham-density="comfortable"] .ham-phone-title-text { font-size: var(--ham-phone-title-fs-comfortable); }
+      .ham-density { display: inline-flex; align-items: center; gap: var(--sp-1); }
+      .ham-fresh .ham-density { display: inline-flex; align-items: center; gap: var(--sp-1); }
+      .ham-fresh .ham-density-opt { min-height: var(--tap-target-touch); padding: 0 var(--sp-3); font-size: var(--ham-phone-chip-fs); }
+      .ham-density .ham-density-opt[aria-pressed="true"] { background: var(--ham-phone-soft-bg); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
+      /* Freshness under the attention banner: driven by the payload's own
+         generated_at, re-stamped by the tracker clock, never a timer. */
+      .ham-fresh { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1) var(--sp-2); width: 100%; min-height: var(--tap-target-touch); padding: 0 var(--sp-3); border-bottom: var(--line-width) solid var(--line); background: var(--panel); color: var(--ham-phone-age-ink); font-size: var(--ham-phone-chip-fs); }
+      .ham-fresh .ham-fresh-age { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+      .ham-fresh .ham-fresh-dot { color: var(--status-ok); }
+      .ham-fresh .ham-fresh-pull { appearance: none; -webkit-appearance: none; margin: 0; padding: var(--sp-1) var(--sp-2); min-height: var(--tap-target-touch); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ham-phone-meta-ink); font: inherit; font-size: var(--ham-phone-chip-fs); cursor: pointer; white-space: nowrap; }
+      .ham-fresh .ham-fresh-pull:hover, .ham-fresh .ham-fresh-pull:focus-visible { background: var(--panel-strong); color: var(--text); }
+    }
+    /* ---- Portrait phone rows: two lines, not six (#22814) --------------
+       At 390x844 the stacked row rendered six lines (head, two-line title,
+       state, actions, caption, an event line and the current-stage caption),
+       a 346px median against the #17161 96px budget, so barely two rows fit
+       a screen. A portrait phone row is now two lines: the head (kind icon,
+       repo chip, #ref and a one-line title that taps open in place) and one
+       action line (stage pill, age, the gate's verbs and the kebab). The
+       claim, person and extra caption lines move into the pill / kebab
+       sheets, which already carry them in full; a row parked on a person
+       keeps its caption line so the ask's reason stays visible. The
+       shared-PR connector line and the desktop tail are dropped: on a phone
+       the covering PR is named in the head, so the vertical rule pointed at
+       nothing. Overrides only, so every desktop and card-tier rule stands. */
+    @media (max-width: 480px) {
+      #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: var(--sp-2); row-gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); }
+      #activity-monitor-section .ham-phone-title { flex: 1 1 100%; flex-direction: row; align-items: center; gap: var(--sp-2); min-height: var(--tap-target); }
+      #activity-monitor-section .ham-phone-line { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; }
+      #activity-monitor-section .ham-phone-line .ham-repo-chip { position: relative; min-height: 0; height: auto; padding: var(--sp-1) var(--sp-2); }
+      #activity-monitor-section .ham-phone-line .ham-repo-chip::after { content: ""; position: absolute; left: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); top: 50%; height: var(--tap-target); transform: translateY(-50%); }
+      #activity-monitor-section .ham-phone-num { display: inline-flex; align-items: center; min-height: var(--tap-target); }
+      #activity-monitor-section .ham-phone-title-text { display: block; flex: 1 1 0; min-width: 0; max-height: var(--tap-target); -webkit-line-clamp: 1; line-height: var(--tap-target); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; white-space: normal; overflow: visible; }
+      #activity-monitor-section .ham-phone-state { display: contents; }
+      #activity-monitor-section .ham-phone-person, #activity-monitor-section .ham-phone-claim { display: none; }
+      #activity-monitor-section .ham-phone-strip { order: 2; flex: 0 1 auto; min-width: 0; }
+      #activity-monitor-section .ham-phone-age { order: 3; }
+      #activity-monitor-section .ham-phone-actions { order: 4; flex: 1 1 auto; min-width: 0; margin-top: 0; }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] { flex: 1 1 auto; }
+      #activity-monitor-section .ham-phone-meta { display: none; }
+      #activity-monitor-section .ham-row-phone:has(.ham-phone-person) .ham-phone-meta { display: block; order: 5; flex: 1 1 100%; margin-top: 0; }
+      #activity-monitor-section .ham-row-phone > .cue-event, #activity-monitor-section .ham-row-phone > .ham-current-stage { display: none; }
+      #activity-monitor-section .ham-row-phone.ham-shared-child { padding-left: var(--sp-3); }
+      #activity-monitor-section .ham-row-phone.ham-shared-child::before, #activity-monitor-section .ham-row-phone.ham-shared-child::after, #activity-monitor-section .ham-row-phone.ham-shared-head::before { content: none; }
+    }

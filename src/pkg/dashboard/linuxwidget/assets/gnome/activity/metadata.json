@@ -1,0 +1,16 @@
+{
+  "uuid": "hive-activity@hivecommons.org",
+  "name": "Hive Activity",
+  "description": "Merges observed (any author), PRs and issues the hive opened, over the trailing day, with a per-hour merge sparkline and the latest runs. Read-only.",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "url": "https://github.com/hivecommons/hive",
+  "settings-schema": "org.gnome.shell.extensions.hive-activity",
+  "version": 1
+}

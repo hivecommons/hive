@@ -1,0 +1,312 @@
+#!/usr/bin/env bash
+# Asserts that supply-chain-sensitive versions stay PINNED.
+#
+# Why this exists: the PI_VERSION pin (#3443, commit 2011739b) was landed and
+# then silently LOST. The commit is an ancestor of v4, but a sync/v2-into-v4-*
+# merge resolved the conflict in favour of the older v2 side and restored
+# `ARG PI_VERSION=latest`. Nothing failed, so nobody noticed. The same class of
+# regression hit audit findings F14 and F18.
+#
+# So this does NOT test behaviour — it tests the INVARIANT. A floating tag means
+# any malicious npm publish or image push lands automatically in the next build,
+# and for watchtower (which mounts /var/run/docker.sock) that is full host
+# control. Re-introducing `=latest`, or dropping the watchtower digest, must
+# fail the PR rather than quietly ship.
+#
+# Run: bash src/deploy/test_supply_chain_pins.sh
+set -euo pipefail
+
+PASS=0
+FAIL=0
+
+V2_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+DOCKERFILE="$V2_DIR/Dockerfile"
+DOCKERFILE_CONTRIB="$V2_DIR/Dockerfile.contributor"
+COMPOSE="$V2_DIR/docker-compose.yaml"
+
+pass() {
+  echo "  PASS: $1"
+  PASS=$((PASS + 1))
+}
+
+fail() {
+  echo "  FAIL: $1"
+  [ $# -gt 1 ] && echo "        $2"
+  FAIL=$((FAIL + 1))
+}
+
+echo "=== supply-chain pin tests ==="
+
+# --- 1. No ARG *_VERSION=latest in any v2 Dockerfile -------------------------
+# Matches optional whitespace and quoting so `ARG X_VERSION = "latest"` and
+# `ARG X_VERSION=LATEST` cannot slip through the guard.
+for df in "$DOCKERFILE" "$DOCKERFILE_CONTRIB"; do
+  rel="${df#"$(dirname "$V2_DIR")"/}"
+  if [ ! -f "$df" ]; then
+    fail "$rel exists" "file not found — guard cannot verify pins"
+    continue
+  fi
+
+  floating="$(grep -inE '^[[:space:]]*ARG[[:space:]]+[A-Z0-9_]*VERSION[[:space:]]*=[[:space:]]*"?'"'"'?latest' "$df" || true)"
+  if [ -n "$floating" ]; then
+    fail "$rel has no floating ARG *_VERSION=latest" \
+         "found: $(echo "$floating" | tr '\n' ' ')"
+  else
+    pass "$rel has no floating ARG *_VERSION=latest"
+  fi
+
+  # Every ARG *_VERSION must carry a non-empty value; `ARG FOO_VERSION` with no
+  # default lets the builder inject anything via --build-arg at build time.
+  valueless="$(grep -inE '^[[:space:]]*ARG[[:space:]]+[A-Z0-9_]*VERSION[[:space:]]*$' "$df" || true)"
+  if [ -n "$valueless" ]; then
+    fail "$rel has no valueless ARG *_VERSION" \
+         "found: $(echo "$valueless" | tr '\n' ' ')"
+  else
+    pass "$rel has no valueless ARG *_VERSION"
+  fi
+done
+
+# --- 2. Specific pins that have regressed before ------------------------------
+# Named explicitly so that deleting the line (rather than setting it to
+# `latest`) also trips the guard.
+check_pinned_arg() {
+  local name="$1" file="$2"
+  local line
+  line="$(grep -E "^[[:space:]]*ARG[[:space:]]+${name}[[:space:]]*=" "$file" | head -1 || true)"
+  if [ -z "$line" ]; then
+    fail "$name is present and pinned" "no ARG $name found in $file"
+    return
+  fi
+  local value="${line#*=}"
+  value="$(echo "$value" | tr -d ' "'"'"'')"
+  if [ -z "$value" ] || [ "$value" = "latest" ]; then
+    fail "$name is pinned to a concrete version" "got: '$value'"
+  else
+    pass "$name is pinned ($value)"
+  fi
+}
+
+check_pinned_arg CLAUDE_CODE_VERSION "$DOCKERFILE"
+check_pinned_arg PI_VERSION "$DOCKERFILE"
+check_pinned_arg COPILOT_VERSION "$DOCKERFILE"
+check_pinned_arg CODEX_VERSION "$DOCKERFILE"
+
+# --- 3. watchtower must be pinned BY DIGEST ----------------------------------
+# A tag alone is mutable: containrrr could re-push 1.7.1. Since this container
+# mounts the Docker socket, the digest is the only thing that actually binds
+# the running code to what was reviewed.
+if [ ! -f "$COMPOSE" ]; then
+  fail "docker-compose.yaml exists" "file not found at $COMPOSE"
+else
+  wt_line="$(grep -E '^[[:space:]]*image:[[:space:]]*containrrr/watchtower' "$COMPOSE" | head -1 || true)"
+  if [ -z "$wt_line" ]; then
+    fail "watchtower image line found" "no containrrr/watchtower image: line in docker-compose.yaml"
+  elif echo "$wt_line" | grep -qE '@sha256:[0-9a-f]{64}'; then
+    pass "watchtower is pinned by @sha256 digest"
+  else
+    fail "watchtower is pinned by @sha256 digest" "got: $(echo "$wt_line" | xargs)"
+  fi
+fi
+
+# --- 4. No floating :latest image tags anywhere in compose -------------------
+latest_images="$(grep -inE '^[[:space:]]*image:[[:space:]]*[^#]*:latest[[:space:]]*$' "$COMPOSE" || true)"
+if [ -n "$latest_images" ]; then
+  fail "no compose service uses a :latest image tag" \
+       "found: $(echo "$latest_images" | tr '\n' ' ')"
+else
+  pass "no compose service uses a :latest image tag"
+fi
+
+# --- 5. NodeSource GPG key must be pinned by SHA-256 before use --------------
+# issue #3821: the key used to be curl | gpg --dearmor with no verification, so
+# a compromised deb.nodesource.com or a build-network MITM could swap in a
+# trusted signing key silently. Guard both that the ARG is a real 64-hex-char
+# digest (not blank/placeholder) and that the RUN step actually verifies it
+# with sha256sum -c before dearmoring -- pinning the ARG alone without wiring
+# the check into the RUN would regress silently back to "trust on first use".
+nodesource_arg="$(grep -E '^[[:space:]]*ARG[[:space:]]+NODESOURCE_KEY_SHA256[[:space:]]*=' "$DOCKERFILE_CONTRIB" | head -1 || true)"
+if [ -z "$nodesource_arg" ]; then
+  fail "NODESOURCE_KEY_SHA256 is present and pinned" "no ARG NODESOURCE_KEY_SHA256 found in $DOCKERFILE_CONTRIB"
+else
+  nodesource_value="$(echo "${nodesource_arg#*=}" | tr -d ' "'"'"'')"
+  if echo "$nodesource_value" | grep -qE '^[0-9a-f]{64}$'; then
+    pass "NODESOURCE_KEY_SHA256 is pinned to a 64-hex-char digest"
+  else
+    fail "NODESOURCE_KEY_SHA256 is pinned to a 64-hex-char digest" "got: '$nodesource_value'"
+  fi
+fi
+
+if grep -A2 'NODESOURCE_KEY_SHA256}  /tmp/nodesource.key' "$DOCKERFILE_CONTRIB" | grep -q 'sha256sum -c'; then
+  pass "nodesource key fetch is verified with sha256sum -c before dearmoring"
+else
+  fail "nodesource key fetch is verified with sha256sum -c before dearmoring" \
+       "expected an 'echo \"\$NODESOURCE_KEY_SHA256  /tmp/nodesource.key\" | sha256sum -c -' step in $DOCKERFILE_CONTRIB"
+fi
+
+# --- 6. Every FROM must be digest-pinned (#3843) ------------------------------
+# A tag is mutable. `alpine:3.24` was the last tag-only base here, and Alpine
+# re-pushes patch tags on every CVE respin — so the hub image's whole trusted
+# computing base could change with no diff in this repo.
+#
+# This is written as a SWEEP over every FROM in every v2 Dockerfile rather than
+# a named check for alpine, deliberately: a named check would pass forever while
+# a NEW tag-pinned base was added next to it. The failure mode being guarded is
+# "someone adds an unpinned FROM", which only a sweep catches.
+#
+# `FROM x AS y` and `COPY --from=<stage>` refer to build STAGES, not registry
+# images, and have no digest — so stage names defined earlier in the same file
+# are excluded from the requirement.
+for df in "$DOCKERFILE" "$DOCKERFILE_CONTRIB" "$V2_DIR/Dockerfile.hub"; do
+  rel="${df#"$(dirname "$V2_DIR")"/}"
+  if [ ! -f "$df" ]; then
+    fail "$rel exists for FROM digest sweep" "file not found"
+    continue
+  fi
+
+  # Collect stage aliases (the `AS <name>` on each FROM) so intra-file stage
+  # references are not mistaken for unpinned registry images.
+  stages="$(grep -iE '^[[:space:]]*FROM[[:space:]]' "$df" \
+            | sed -nE 's/.*[[:space:]][aA][sS][[:space:]]+([A-Za-z0-9_.-]+).*/\1/p')"
+
+  unpinned=""
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    # Image reference is the first token after FROM, skipping --platform=... flags.
+    img="$(printf '%s\n' "$line" | sed -E 's/^[[:space:]]*[fF][rR][oO][mA-Za-z]*[[:space:]]+//; s/^(--[a-z-]+(=[^ ]+)?[[:space:]]+)*//' | awk '{print $1}')"
+    [ -z "$img" ] && continue
+    # Skip references to a stage declared in this same file.
+    if printf '%s\n' "$stages" | grep -qxF "$img"; then continue; fi
+    # Skip scratch, which has no digest by definition.
+    [ "$img" = "scratch" ] && continue
+    if ! printf '%s\n' "$img" | grep -qE '@sha256:[0-9a-f]{64}$'; then
+      unpinned="${unpinned}${img} "
+    fi
+  done <<EOF
+$(grep -iE '^[[:space:]]*FROM[[:space:]]' "$df")
+EOF
+
+  if [ -n "$unpinned" ]; then
+    fail "$rel: every FROM is digest-pinned" "tag-pinned (mutable): $unpinned"
+  else
+    pass "$rel: every FROM is digest-pinned"
+  fi
+done
+
+# --- 7. Nous must install from a pinned COMMIT, not a branch (#3843) ---------
+# The Nous framework is `git clone`d and pip-installed with `-e`. Cloning
+# without a checkout would track the default branch, so the content behind a
+# fixed Dockerfile line could change on any upstream push — a supply-chain
+# injection with no diff here. Guard BOTH halves: the ARG must be a full 40-hex
+# commit SHA (a branch name or short SHA is not good enough — a short SHA is
+# ambiguous and a branch moves), AND the RUN must actually `git checkout` it.
+# Pinning the ARG without wiring the checkout would regress silently to
+# "whatever the default branch says", which is exactly the shape of the
+# PI_VERSION regression this file was written for.
+nous_arg="$(grep -E '^[[:space:]]*ARG[[:space:]]+NOUS_COMMIT[[:space:]]*=' "$DOCKERFILE" | head -1 || true)"
+if [ -z "$nous_arg" ]; then
+  fail "NOUS_COMMIT is present and pinned" "no ARG NOUS_COMMIT found in $DOCKERFILE"
+else
+  nous_value="$(echo "${nous_arg#*=}" | tr -d ' "'"'"'')"
+  if echo "$nous_value" | grep -qE '^[0-9a-f]{40}$'; then
+    pass "NOUS_COMMIT is pinned to a full 40-hex commit SHA"
+  else
+    fail "NOUS_COMMIT is pinned to a full 40-hex commit SHA" "got: '$nous_value'"
+  fi
+fi
+
+if grep -qE 'git -C /opt/nous checkout "\$\{NOUS_COMMIT\}"' "$DOCKERFILE"; then
+  pass "nous clone is checked out at the pinned NOUS_COMMIT"
+else
+  fail "nous clone is checked out at the pinned NOUS_COMMIT" \
+       "expected a 'git -C /opt/nous checkout \"\${NOUS_COMMIT}\"' step in $DOCKERFILE"
+fi
+
+# --- 8. Nous runtime fetches go through `hive nous-setup` only (#11700) -------
+# RFC #11585 part 7: a campaign's dependencies are declared with full pins and
+# fetched by `hive nous-setup` from allowlisted hosts, with the resolved
+# versions recorded under /data/nous. bin/nous-runner.sh must therefore run
+# the setup step BEFORE run_campaign.py and must not fetch anything itself —
+# a bare curl/wget/pip/git-clone there would bypass the allowlist and leave
+# no record. bin/nous-install.sh must keep its own full-SHA pin and refuse to
+# pip-install when the checkout does not match it.
+REPO_ROOT="$(cd "$V2_DIR/.." && pwd)"
+NOUS_RUNNER="$REPO_ROOT/bin/nous-runner.sh"
+NOUS_INSTALL="$REPO_ROOT/bin/nous-install.sh"
+
+if [ ! -f "$NOUS_RUNNER" ]; then
+  fail "bin/nous-runner.sh exists" "file not found — guard cannot verify the setup step"
+else
+  runner_fetch="$(grep -nE '^[[:space:]]*(curl|wget|pip3?[[:space:]]+install|uv[[:space:]]+pip|git[[:space:]]+(clone|fetch|pull))\b' "$NOUS_RUNNER" || true)"
+  if [ -n "$runner_fetch" ]; then
+    fail "bin/nous-runner.sh performs no fetch of its own" "found: $(echo "$runner_fetch" | tr '\n' ' ')"
+  else
+    pass "bin/nous-runner.sh performs no fetch of its own"
+  fi
+
+  setup_line="$(grep -nE '"\$HIVE_BIN" nous-setup ' "$NOUS_RUNNER" | head -1 | cut -d: -f1 || true)"
+  run_line="$(grep -n 'run_campaign.py' "$NOUS_RUNNER" | head -1 | cut -d: -f1 || true)"
+  if [ -n "$setup_line" ] && [ -n "$run_line" ] && [ "$setup_line" -lt "$run_line" ]; then
+    pass "bin/nous-runner.sh runs 'hive nous-setup' before run_campaign.py"
+  else
+    fail "bin/nous-runner.sh runs 'hive nous-setup' before run_campaign.py" \
+         "setup at line '${setup_line:-none}', run_campaign.py at line '${run_line:-none}'"
+  fi
+fi
+
+if [ ! -f "$NOUS_INSTALL" ]; then
+  fail "bin/nous-install.sh exists" "file not found — guard cannot verify the install pin"
+else
+  install_pin="$(grep -E '^NOUS_PIN_SHA="\$\{HIVE_NOUS_PIN:-[^}]+\}"' "$NOUS_INSTALL" | sed -E 's/.*:-([^}]+)\}.*/\1/' | head -1 || true)"
+  if echo "$install_pin" | grep -qE '^[0-9a-f]{40}$'; then
+    pass "bin/nous-install.sh NOUS_PIN_SHA default is a full 40-hex commit SHA"
+  else
+    fail "bin/nous-install.sh NOUS_PIN_SHA default is a full 40-hex commit SHA" "got: '$install_pin'"
+  fi
+  if grep -q 'refusing to install Nous' "$NOUS_INSTALL" && grep -q 'git checkout --detach FETCH_HEAD' "$NOUS_INSTALL"; then
+    pass "bin/nous-install.sh verifies the checkout matches the pin before pip install"
+  else
+    fail "bin/nous-install.sh verifies the checkout matches the pin before pip install"
+  fi
+fi
+
+# --- 9. Cline must install from the committed lockfile (#24912) ---------------
+# `npm install cline@X` re-resolves cline's whole dependency tree on every
+# build, so a dependency publish (ai@7.1.12/7.1.13 on 2026-12-17) that npm
+# advertises before every registry replica serves its tarball failed image
+# builds for unrelated PRs — twice, outlasting the #16667 retry window. Both
+# Dockerfiles must `npm ci` from src/deploy/cline/package-lock.json instead
+# (which resolves nothing), and must not resolve cline fresh. The lockfile
+# contents, its CLINE_VERSION drift guard and the retry behaviour are checked
+# in detail by test_cline_install_retry.py below.
+for df in "$DOCKERFILE" "$DOCKERFILE_CONTRIB"; do
+  rel="${df#"$(dirname "$V2_DIR")"/}"
+  floating_cline="$(grep -nE '^[[:space:]]*RUN .*npm install [^#]*cline@' "$df" || true)"
+  if [ -n "$floating_cline" ]; then
+    fail "$rel installs cline via fresh npm install resolution" \
+         "found: $floating_cline"
+  else
+    pass "$rel installs cline without fresh npm install resolution"
+  fi
+
+  if grep -q 'COPY src/deploy/cline/package.json src/deploy/cline/package-lock.json /opt/hive/cline/' "$df" \
+     && grep -q 'npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/cline' "$df"; then
+    pass "$rel installs cline from the committed lockfile"
+  else
+    fail "$rel installs cline from the committed lockfile" \
+         "expected the COPY of src/deploy/cline/* and 'npm ci --prefix /opt/hive/cline'"
+  fi
+done
+
+# Execute the real Cline install RUN bodies with mocked npm/links/sleep. This
+# keeps the bounded retry covered by the existing supply-chain CI step, and
+# (#24912) proves the locked install survives a registry propagation window
+# that fails every fresh `npm install` resolution.
+if python3 "$V2_DIR/deploy/test_cline_install_retry.py"; then
+  pass "Cline installs tolerate transient registry failures and fail closed"
+else
+  fail "Cline install retry behavior"
+fi
+
+echo
+echo "=== $PASS passed, $FAIL failed ==="
+[ "$FAIL" -eq 0 ] || exit 1
