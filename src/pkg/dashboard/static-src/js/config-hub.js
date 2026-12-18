@@ -33,6 +33,10 @@
       const clankerRoles = (hub.clanker_agent_roles || []).map(function(r) { return String(r || '').toLowerCase(); });
       const clankerGrants = Array.isArray(hub.clanker_agent_grants) ? hub.clanker_agent_grants : [];
       const clankerAvailable = (hub.clanker_agent_roles_available || []);
+      // Which roles have work a ClankeR can actually be handed (a review or
+      // issue lane) and which have none, with the server's reason. A role with
+      // no lane is marked so an operator does not grant a role that sits idle.
+      const clankerLanes = (hub.clanker_agent_role_lanes || {});
       const helpLinksText = (hub.contribute_help_links || []).map(function(l) { return (l.label || '') + ' | ' + (l.url || ''); }).join('\n');
       const privilegedDelegatableRoles = ['ci-maintainer', 'sec-check', 'architect'];
       // Filter modes: 'allow' = only matching pass; 'deny' (default) = matching skipped.
@@ -162,7 +166,12 @@
           <div class="clanker-settings" id="hub-clanker-agent-roles">
             ${clankerAvailable.length === 0 ? '<span class="fs-xs text-muted">No selectable agent roles are configured.</span>' : clankerAvailable.map(function(r) {
               const checked = clankerRoles.includes(String(r).toLowerCase());
-              return '<label class="clanker-role-option"><input type="checkbox" data-ux-tier="advanced" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">may be run by a ClankeR (still needs a grant)</span></label>';
+              const lane = clankerLanes[r] || {};
+              const hasLane = lane.lane === 'review_queue' || lane.lane === 'issue_lane';
+              const note = hasLane
+                ? ('work lane: ' + (lane.lane === 'review_queue' ? 'review queue' : 'issue lane') + ' (still needs a grant)')
+                : ('no work lane - ' + esc(String(lane.reason || 'a ClankeR holding this role would sit idle')));
+              return '<label class="clanker-role-option' + (hasLane ? '' : ' clanker-role-nolane') + '"><input type="checkbox" data-ux-tier="advanced" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">' + note + '</span></label>';
             }).join('')}
           </div>
         </div>

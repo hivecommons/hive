@@ -11,6 +11,55 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.298.1)
+
+### Fixed
+
+- The dashboard's one-click ACMM gap filing (and the admin MCP batch that shares it) now reuses a matching open Linear issue instead of creating a duplicate, and a reused issue is audited as `hive_issue_reused` instead of `hive_issue_created`, so the issue-created counts and the audit log no longer record a reuse as a new issue (#25074).
+
+## 2026-12-18 (v6.298.0)
+
+### Added
+
+- "Release to the fix queue" is the operator's alternative to a forced takeover: a PR parked on a dead or claimed lane can now go unclaimed instead of being adopted, so any relay, hive lane or person may pick it up. Offered on the same surfaces as Adopt (the row menu, the takeover actions and the decision park) under the same eligibility gate, it clears the `adoption/supersede` request label, a queued Adopt now and a pending reroute, then enqueues the PR as a holder-less fix-queue item whose prompt tells the taking lane whose PR it is and to carry the author's commits and sign-off (#25040).
+
+### Fixed
+
+- Model rankings no longer trust the relay's self-report for whether a rework run pushed: the hub checks GitHub when the run ends, only checked runs (`fix_push_checked`) enter the rework factor, and the factor waits for 10 known runs and then charges the lower Wilson bound, so one rework run can no longer zero a model's score ([#25017](https://github.com/hivecommons/hive/issues/25017)).
+
+## 2026-12-18 (v6.297.0)
+
+### Added
+
+- Operators can now enable `review.external_verdicts` and manage its reviewer grants from Settings, Features, Review Gate instead of hand-editing `hive.yaml`: the owner-only switch and grant editor save through `PUT /api/config/review`, normalize login and role case the way the loader does, refuse an empty grant list, a role other than reviewer, a duplicate login, and, when enabling, a repository that is not `owner/name`, and the copy states that a granted login may record a verdict only for its named repositories, that the hive never approves or merges, that the grant requires the reviewer role, and that this route does not check a contributor tier ([#24977](https://github.com/hivecommons/hive/issues/24977)).
+
+## 2026-12-18 (v6.296.1)
+
+### Fixed
+
+- The ioscan classifier — and the trajectory reviewer, knowledge advisor and intent verdicts that share its endpoint resolution — now presents the key of the named model gateway that serves its endpoint in preference to the legacy governor.litellm key (the trajectory block's own api_key_file/api_key_env still wins), so a key renewed in Settings → Model Gateways actually reaches the classifier instead of the endpoint answering 401/403 on every call and, under fail-open, untrusted text passing on unclassified (hivecommons/hive#25071).
+
+## 2026-12-18 (v6.296.0)
+
+### Added
+
+- Every hive agent role now has an explicit, data-driven work lane a ClankeR can actually take: the reviewer keeps its ranked review queue, scanner and the other issue lanes are served by the lane's own filters instead of a wildcard, and roles with no separable stream are marked "no lane" with a reason in the ClankeR role list so an operator cannot grant a role that would sit idle. `GET /api/contribute/role-work?role=NAME` (plus claim, renew and release) is one surface over one claim record shape for every role, guarded by the existing `hub.clanker_agent_roles` and `hub.clanker_agent_grants` gate; a scanner ClankeR is no longer offered ordinary issues, and an issue outside its lane is refused by name.
+
+### Fixed
+
+- A hive whose hive.yaml spells a Clanker role in mixed case, or pads a grant login with spaces, now loads and normalizes those values instead of refusing to start over a cosmetic spelling, while the Settings and contributor-card write paths still answer a mixed-case value with a 400 naming it.
+
+## 2026-12-18 (v6.295.0)
+
+### Added
+
+- `decisions.fix_loop.redispatch: true` (opt-in, default off, needs `stall_after`) makes the fix-loop stall detector kick the stalled red PR's agent once per stalled head and record a `fix_loop_redispatched` audit event, so a dead fix loop restarts without a human noticing ([#24842](https://github.com/hivecommons/hive/issues/24842)).
+- `hivectl hives waiting [<name>] [-o json]` lists the questions and review requests waiting on you, one list per hive (every saved hive when no name is given), using each hive's registration token against `GET /api/v1/contributor/me/waiting`; a hive whose hub has no such endpoint is shown as `unsupported` (not an error unless it is the only hive named), and `hivectl capabilities` advertises `hives.waiting` ([#25003](https://github.com/hivecommons/hive/issues/25003), part of #24846 H17).
+
+### Fixed
+
+- Rework is offered only to relays whose contributor can push to the PR's head branch, so a hand-out is never wasted on a run GitHub would refuse; a relay is offered the rework it can push even when a PR it cannot is first in the queue, a PR nobody connected can push to keeps its hand-outs and waits, and one contributor's refused push no longer removes the repository's fixes from every other relay's queue ([#25016](https://github.com/hivecommons/hive/issues/25016)).
+
 ## 2026-12-18 (v6.294.0)
 
 ### Added
