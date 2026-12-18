@@ -72717,8 +72717,13 @@ function burnAreaChart() {
         return summary + '<div>Online contributor names unavailable</div>';
       }
       if (!logins.length) return summary + '<div>No contributors online</div>';
+      // Guarded: test harnesses lift this function by name without the row
+      // renderer, and a plain login line is the correct degraded output.
+      const row = typeof contributorsOnlineRow === 'function'
+        ? (login) => contributorsOnlineRow(login, pool)
+        : (login) => '<li>@' + esc(login) + '</li>';
       return summary + '<div>Online contributors</div><ul class="contributor-online-ids">' +
-        logins.map(login => contributorsOnlineRow(login, pool)).join('') + '</ul>';
+        logins.map(row).join('') + '</ul>';
     }
 
     // One online contributor in the left menu's hover: face, login, relay id,
