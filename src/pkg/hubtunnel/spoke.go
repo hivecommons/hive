@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/hivecommons/hive/pkg/askai"
 )
 
 // SpokeOptions configure the outbound tunnel.
@@ -45,7 +46,8 @@ var connected atomic.Bool
 func Connected() bool { return connected.Load() }
 
 // AskActorHeader is internal to the tunnel, not an HTTP client credential.
-const AskActorHeader = "X-Hive-Tunnel-Ask-Actor"
+// It is defined in askai so pkg/dashboard reads it without importing hubtunnel.
+const AskActorHeader = askai.TunnelActorHeader
 
 // IsAskRequest restricts the Ask exception to the shared panel's API.
 func IsAskRequest(method, path string) bool {

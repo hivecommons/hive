@@ -605,8 +605,14 @@
         // The backend answers with one JSON document, not a stream, so the
         // busy state holds until the whole answer lands.
         var pending = request('POST', '', body, controller ? controller.signal : undefined).then(function (resp) {
-          if (!resp.ok && resp.status !== 502) throw new Error('HTTP ' + resp.status);
-          return resp.json();
+          if (resp.ok) return resp.json();
+          if (resp.status !== 502) throw new Error('HTTP ' + resp.status);
+          // The hub's Ask tunnel answers 502 with an upstream_error Result
+          // naming the unreachable hive; any other 502 is a plain failure.
+          return resp.json().then(function (result) {
+            if (result && result.outcome === 'upstream_error') return result;
+            throw new Error('HTTP 502');
+          });
         });
         Promise.race([pending, deadline]).then(function (result) {
           var view = askViewModel(result);

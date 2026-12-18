@@ -13,7 +13,6 @@ import (
 	"github.com/hivecommons/hive/pkg/askai"
 	"github.com/hivecommons/hive/pkg/config"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
-	"github.com/hivecommons/hive/pkg/hubtunnel"
 )
 
 // Ask AI help on a hive dashboard (phase 4, #19183; design
@@ -275,7 +274,7 @@ func (s *Server) TunnelAskHandler() http.Handler {
 	mux.HandleFunc("POST /api/ask", s.handleAsk)
 	handler := s.roleEnforcement(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		actor := r.Header.Get(hubtunnel.AskActorHeader)
+		actor := r.Header.Get(askai.TunnelActorHeader)
 		if actor == "" {
 			jsonError(w, "sign in to use Ask", http.StatusUnauthorized)
 			return

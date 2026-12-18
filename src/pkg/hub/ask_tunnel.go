@@ -69,9 +69,20 @@ func (s *HubServer) handleAskTunnel(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid Ask request body")
 		return
 	}
+	// The spoke URL is a literal, never built from the request path: the host
+	// is a placeholder and the dial below always goes over this hive's tunnel.
+	var target string
+	switch path {
+	case "/api/ask/status":
+		target = "http://spoke/api/ask/status"
+	case "/api/ask/consent":
+		target = "http://spoke/api/ask/consent"
+	default: // "/api/ask", the only other path IsAskRequest admits
+		target = "http://spoke/api/ask"
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
 	defer cancel()
-	out, err := http.NewRequestWithContext(ctx, r.Method, "http://spoke"+path, bytes.NewReader(data))
+	out, err := http.NewRequestWithContext(ctx, r.Method, target, bytes.NewReader(data))
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid Ask request")
 		return
@@ -116,6 +127,6 @@ func (s *HubServer) handleAskTunnelPage(w http.ResponseWriter, r *http.Request) 
 <body><main><p><a href="/fleet">Back to My Hives</a></p><h1>Ask Hive: %s</h1>
 <p id="ask-fallback">Ask must be enabled on this hive, and your account must have access.</p>
 <span id="hive-ask-slot"></span></main>
-<script src="/ask-panel.js" defer data-ask-slot="hive-ask-slot" data-ask-base="/h/%s/api/ask" data-ask-fallback="ask-fallback"></script>
-</body></html>`, r.PathValue("hiveID"), r.PathValue("hiveID"))
+<script src="/ask-panel.js" defer data-ask-slot="hive-ask-slot" data-ask-base="/h/%s/api/ask" data-ask-docs="%s" data-ask-fallback="ask-fallback"></script>
+</body></html>`, r.PathValue("hiveID"), r.PathValue("hiveID"), askai.DocsHomeURL)
 }

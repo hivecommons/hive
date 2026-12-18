@@ -93,7 +93,9 @@ func TestAskThroughSpokeTunnel(t *testing.T) {
 	}); w.Code != http.StatusForbidden {
 		t.Fatalf("cross-origin Ask = %d, want 403", w.Code)
 	}
-	if w := ask(http.MethodGet, "/h/"+id+"/ask", "alice"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `data-ask-base="`+base+`"`) {
+	if w := ask(http.MethodGet, "/h/"+id+"/ask", "alice"); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), `data-ask-base="`+base+`"`) ||
+		!strings.Contains(w.Body.String(), `data-ask-docs="https://docs.hivecommons.dev/"`) {
 		t.Fatalf("Ask page = %d %s", w.Code, w.Body)
 	}
 	w := askDo(s, http.MethodPost, base, `{"question":"Where is pause?"}`, "alice", func(r *http.Request) {

@@ -24,6 +24,10 @@ const (
 	RelayPath = "/api/hub/ask/relay"
 	// RelayHiveIDHeader names the hive the bearer is bound to.
 	RelayHiveIDHeader = "X-Hive-ID"
+	// TunnelActorHeader carries the hub-verified Ask actor over a self-hosted
+	// hive's spoke tunnel (#25116). The hub sets it only on its own Ask
+	// routes and strips it from every generically proxied request.
+	TunnelActorHeader = "X-Hive-Tunnel-Ask-Actor"
 	// maxRelayResponseBytes caps what a hive reads back from the hub.
 	maxRelayResponseBytes = 64 << 10
 )
