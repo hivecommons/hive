@@ -483,6 +483,20 @@ pick another item; inside one cycle the PR is still listed and claimable, so
 the claimant must re-check `head_sha` and the checks before pushing. A fork PR the hive's token cannot
 push, and whose author did not allow maintainer edits, is not listed at all.
 
+The lane also keeps off a red the hive has already triaged as not fixable by a
+push, so no session is spent where no commit can help: a head whose checks are
+still running, a failure triaged as external to the repository or as
+transient (the fix is a re-run), a red deferred to an open `[shared-ci]`
+incident, and a PR whose every failing check is also red on its base branch.
+A PR the hive's own fix dispatcher already holds a pending fix on is withheld
+too, and a claim on it is refused, so a ClankeR and the hive never push
+competing fixes to one branch; when the hive has merely queued its fix and not
+yet kicked it, the item is still offered and carries `fixer_queue_position`
+and `fixer_queue_ahead` so the worker knows the hive also intends to take it.
+Hold-gated PRs are on the lane like any other red PR and carry `held: true`:
+their red can be repaired, but the hold is a person's gate the worker must
+not lift.
+
 How many CI ClankeRs can run at once: the safe ceiling is **one ClankeR per
 distinct red or unstable PR**, never more. Two workers on one PR cannot both
 hold it (the second claim is refused by name), so parallelism comes only from

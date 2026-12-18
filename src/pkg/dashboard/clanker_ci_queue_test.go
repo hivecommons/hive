@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 )
 
 // CI Clanker lane tests (clankerLaneCIQueue). Each test drives the real
@@ -60,7 +62,20 @@ func ciQueueTestServer(t *testing.T, prs ...ghpkg.PullRequest) *Server {
 		GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted",
 	})
 	s.deps.Scheduler = metricsSchedulerStub{actionable: ciQueueActionable(prs...)}
+	// The lane reads the fix dispatcher's record; point it at an empty temp
+	// file so a developer's real hive state never leaks into the test.
+	orig := review.ReviewDispatchStatePath
+	t.Cleanup(func() { review.ReviewDispatchStatePath = orig })
+	review.ReviewDispatchStatePath = filepath.Join(t.TempDir(), "review-dispatch-state.json")
 	return s
+}
+
+// ciQueueWriteDispatch records the hive fix dispatcher's state the lane reads.
+func ciQueueWriteDispatch(t *testing.T, state review.DispatchState) {
+	t.Helper()
+	if err := review.WriteDispatchState(review.ReviewDispatchStatePath, state); err != nil {
+		t.Fatalf("write dispatch state: %v", err)
+	}
 }
 
 func ciQueueList(t *testing.T, s *Server, user string) clankerRoleWorkResponse {
@@ -262,5 +277,141 @@ func TestCIQueueRedToGreenRaceRefused(t *testing.T) {
 	// No claim was recorded: the item is green and absent, so nothing is held.
 	if _, held := s.clankerLaneClaims().liveClaim("ci-maintainer", "myorg/repo1", 1); held {
 		t.Fatal("a claim was recorded for a PR that had already gone green")
+	}
+}
+
+// TestCIQueueTriagedRedExcluded pins, one case per predicate, that a red the
+// hive has already decided cannot be fixed by a push is not handed out: still
+// running, triaged external, triaged transient, deferred to a shared-ci
+// incident, or red only because the base branch is. Each would otherwise
+// spend a worker's session on a PR where no commit can help.
+func TestCIQueueTriagedRedExcluded(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*ghpkg.PullRequest)
+		want   string
+	}{
+		{"checks still running", func(pr *ghpkg.PullRequest) { pr.CIChecksRunning = true }, clankerCIExcludedChecksRunning},
+		{"external ci", func(pr *ghpkg.PullRequest) { pr.ExternalCIDeferred = true }, clankerCIExcludedExternal},
+		{"transient ci", func(pr *ghpkg.PullRequest) { pr.TransientCITriaged = true }, clankerCIExcludedTransient},
+		{"shared ci incident", func(pr *ghpkg.PullRequest) { pr.SharedCIIncident = 42 }, clankerCIExcludedSharedIncident},
+		{"base branch red", func(pr *ghpkg.PullRequest) { pr.BaseRedChecks = []string{"build", "unit"} }, clankerCIExcludedBaseRed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			excluded := ciQueueRedPR(2, now.Add(-time.Hour))
+			tc.mutate(&excluded)
+			if got := clankerCIQueueExclusion(excluded); got != tc.want {
+				t.Fatalf("exclusion = %q, want %q", got, tc.want)
+			}
+			s := ciQueueTestServer(t, ciQueueRedPR(1, now.Add(-2*time.Hour)), excluded)
+			resp := ciQueueList(t, s, "alice")
+			if resp.Total != 1 || len(resp.Items) != 1 || resp.Items[0].Number != 1 {
+				t.Fatalf("items = %+v, want only the plain red #1", resp.Items)
+			}
+			// The claim-time re-read refuses it too.
+			rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+				map[string]any{"role": "ci-maintainer", "repo": "myorg/repo1", "number": 2})
+			if rec.Code != http.StatusConflict {
+				t.Fatalf("claim of excluded PR = %d %s, want 409", rec.Code, rec.Body.String())
+			}
+		})
+	}
+	// A base-red reading only partly covering the failures is still this
+	// PR's red and stays on the lane.
+	partial := ciQueueRedPR(3, time.Now())
+	partial.BaseRedChecks = []string{"build"}
+	if got := clankerCIQueueExclusion(partial); got != "" {
+		t.Fatalf("partial base red excluded as %q, want offered", got)
+	}
+}
+
+// TestCIQueueHiveFixerActiveSkipped pins that a PR the hive's own fix
+// dispatcher holds a pending fix on is neither listed nor claimable: the claim
+// store keeps two Clankers apart, but only the lane can keep a Clanker and the
+// hive fixer from pushing competing fixes to one branch.
+func TestCIQueueHiveFixerActiveSkipped(t *testing.T) {
+	now := time.Now()
+	s := ciQueueTestServer(t, ciQueueRedPR(1, now.Add(-2*time.Hour)), ciQueueRedPR(2, now.Add(-time.Hour)))
+	if resp := ciQueueList(t, s, "alice"); resp.Total != 2 {
+		t.Fatalf("precondition: want both PRs listed, got %+v", resp.Items)
+	}
+	ciQueueWriteDispatch(t, review.DispatchState{Fixes: []review.PendingFix{{
+		Repo: "myorg/repo1", Number: 2, HeadSHA: "head2", Agent: "fixer-1", Attempts: 1, Dispatched: now,
+	}}})
+	resp := ciQueueList(t, s, "alice")
+	if resp.Total != 1 || len(resp.Items) != 1 || resp.Items[0].Number != 1 {
+		t.Fatalf("items = %+v, want #2 withheld while the hive fixer is on it", resp.Items)
+	}
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "ci-maintainer", "repo": "myorg/repo1", "number": 2})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("claim with hive fixer active = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	if _, held := s.clankerLaneClaims().liveClaim("ci-maintainer", "myorg/repo1", 2); held {
+		t.Fatal("a claim was recorded on a PR the hive fixer holds")
+	}
+	// A pending fix on an OLDER head does not withhold the current one: the
+	// hive's fix is for a head that no longer exists.
+	ciQueueWriteDispatch(t, review.DispatchState{Fixes: []review.PendingFix{{
+		Repo: "myorg/repo1", Number: 2, HeadSHA: "stale-head", Agent: "fixer-1", Attempts: 1, Dispatched: now,
+	}}})
+	if resp := ciQueueList(t, s, "alice"); resp.Total != 2 {
+		t.Fatalf("stale-head fix withheld the PR: %+v", resp.Items)
+	}
+}
+
+// TestCIQueueFixerQueueStatusCarried pins that an item the hive has queued its
+// own fix for, but not yet kicked, is still offered and says so, the way the
+// review queue reports fixer_queue_position.
+func TestCIQueueFixerQueueStatusCarried(t *testing.T) {
+	now := time.Now()
+	s := ciQueueTestServer(t, ciQueueRedPR(1, now.Add(-2*time.Hour)), ciQueueRedPR(2, now.Add(-time.Hour)))
+	s.deps.Governor.RecordFixKickDeferred("myorg/repo1#1", now.Add(-time.Minute))
+	s.deps.Governor.RecordFixKickDeferred("myorg/repo1#2", now)
+
+	resp := ciQueueList(t, s, "alice")
+	if len(resp.Items) != 2 {
+		t.Fatalf("items = %+v, want both offered", resp.Items)
+	}
+	byNumber := map[int]clankerRoleWorkItem{}
+	for _, it := range resp.Items {
+		byNumber[it.Number] = it
+	}
+	if byNumber[1].FixerQueuePosition != 1 || byNumber[1].FixerQueueAhead == nil || *byNumber[1].FixerQueueAhead != 0 {
+		t.Fatalf("#1 fixer queue = %+v, want position 1 with none ahead", byNumber[1].FixerQueueStatus)
+	}
+	if byNumber[2].FixerQueuePosition != 2 || byNumber[2].FixerQueueAhead == nil || *byNumber[2].FixerQueueAhead != 1 {
+		t.Fatalf("#2 fixer queue = %+v, want position 2 with one ahead", byNumber[2].FixerQueueStatus)
+	}
+}
+
+// TestCIQueueHeldPRsOffered pins that a red PR on the snapshot's held list is
+// on the lane and marked held: the hold removed it from Items before CI was
+// enriched, but Held keeps the full PR so its red can still be repaired
+// (hivecommons/hive#7438).
+func TestCIQueueHeldPRsOffered(t *testing.T) {
+	now := time.Now()
+	s := ciQueueTestServer(t, ciQueueRedPR(1, now.Add(-2*time.Hour)))
+	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{PRs: ghpkg.PRResult{
+		Items: []ghpkg.PullRequest{ciQueueRedPR(1, now.Add(-2*time.Hour))},
+		Held:  []ghpkg.PullRequest{ciQueueRedPR(2, now.Add(-time.Hour)), ciQueueGreenPR(3, now)},
+	}}}
+
+	resp := ciQueueList(t, s, "alice")
+	if resp.Total != 2 || len(resp.Items) != 2 {
+		t.Fatalf("items = %+v, want the red item and the red held PR", resp.Items)
+	}
+	if resp.Items[0].Number != 2 || !resp.Items[0].Held {
+		t.Fatalf("newest = %+v, want held #2 marked held", resp.Items[0])
+	}
+	if resp.Items[1].Number != 1 || resp.Items[1].Held {
+		t.Fatalf("second = %+v, want unheld #1", resp.Items[1])
+	}
+	rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "ci-maintainer", "repo": "myorg/repo1", "number": 2})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("claim of held PR = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 }

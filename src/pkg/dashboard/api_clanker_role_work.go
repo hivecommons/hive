@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -98,6 +99,15 @@ type clankerRoleWorkItem struct {
 	ChecksURL          string   `json:"checks_url,omitempty"`
 	Labels             []string `json:"labels,omitempty"`
 	Stage              string   `json:"stage,omitempty"`
+	// Held marks a CI item that is hold-gated (it came from the snapshot's
+	// held list, hivecommons/hive#7438): its red can be repaired, but the
+	// hold itself is a person's gate the worker must not lift.
+	Held bool `json:"held,omitempty"`
+	// FixerQueueStatus is the hive fix dispatcher's standing on a CI item:
+	// the position and count ahead when the hive has queued its own fix but
+	// not yet kicked it, so a worker knows the hive also intends to take it.
+	// A PR the hive fixer is ALREADY on is not offered at all.
+	governor.FixerQueueStatus
 	// ClaimedBy / ClaimExpiresAt are set only while another worker holds a
 	// live claim; the item is then not offered to this caller.
 	ClaimedBy      string    `json:"claimed_by,omitempty"`
@@ -629,7 +639,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 			// Name the most likely cause, so a worker that loses a
 			// red-to-green race knows to pick another item instead of
 			// retrying this one.
-			reason = "item is not currently in the CI queue: its checks may have gone green since it was listed"
+			reason = "item is not currently in the CI queue: its checks may have gone green, or a hive fixer may have taken it, since it was listed"
 		}
 		writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
 			"role": role, "repo": req.Repo, "number": req.Number,

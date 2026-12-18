@@ -5,6 +5,8 @@ import (
 	"sort"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/governor"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -64,6 +66,52 @@ func clankerCIQueuePRState(pr ghpkg.PullRequest) string {
 	return ""
 }
 
+// Why a red or unstable PR is kept OFF the CI lane even though a check is
+// failing. These are the hive's own "this red is not worth a repair session"
+// readings (overview_card_rules.go cardDependencyBotRedCI, cmd/hive
+// fixLoopStallSettledRed, PullRequest.AllFailuresBaseRed): a worker who took
+// such a PR would spend the session and push nothing, the same waste the fork
+// exclusion prevents (hivecommons/hive#7386).
+const (
+	// clankerCIExcludedChecksRunning: CI has not settled; the remaining shards
+	// may still turn the head green or change which checks are red.
+	clankerCIExcludedChecksRunning = "checks_running"
+	// clankerCIExcludedExternal: every failing check was triaged as external
+	// to the repository; no change on this branch can fix it.
+	clankerCIExcludedExternal = "external_ci"
+	// clankerCIExcludedTransient: every failing check was triaged as
+	// transient; the fix is a re-run, not a commit.
+	clankerCIExcludedTransient = "transient_ci"
+	// clankerCIExcludedSharedIncident: the red is deferred to an open
+	// [shared-ci] incident the repository is already tracking.
+	clankerCIExcludedSharedIncident = "shared_ci_incident"
+	// clankerCIExcludedBaseRed: every failing check is also red on the base
+	// branch; the red is the base branch's, not this PR's.
+	clankerCIExcludedBaseRed = "base_branch_red"
+	// clankerCIExcludedHiveFixer: the hive's own fix dispatcher holds a
+	// pending fix on this head. A Clanker and the hive fixer must not push
+	// competing fixes to one branch.
+	clankerCIExcludedHiveFixer = "hive_fixer_active"
+)
+
+// clankerCIQueueExclusion names why pr, although red or unstable, is not CI
+// work the lane should hand out; "" when it is.
+func clankerCIQueueExclusion(pr ghpkg.PullRequest) string {
+	switch {
+	case pr.CIChecksRunning:
+		return clankerCIExcludedChecksRunning
+	case pr.ExternalCIDeferred:
+		return clankerCIExcludedExternal
+	case pr.TransientCITriaged:
+		return clankerCIExcludedTransient
+	case pr.SharedCIIncident != 0:
+		return clankerCIExcludedSharedIncident
+	case pr.AllFailuresBaseRed():
+		return clankerCIExcludedBaseRed
+	}
+	return ""
+}
+
 // clankerCIChecksURL is the log link carried on a CI item. It prefers the
 // per-head checks page, which is stable even when no run id was kept, and
 // falls back to the PR's checks page when the head is unknown.
@@ -86,6 +134,23 @@ type clankerCIQueueCandidate struct {
 	pr    ghpkg.PullRequest
 	repo  string
 	state string
+	// held is true when the PR came from the snapshot's held list (a
+	// hold-gated PR whose CI was still enriched, hivecommons/hive#7438).
+	held bool
+	// fixer is the hive fix dispatcher's standing on this PR: queued behind
+	// other fixes (position and count ahead) but not yet kicked.
+	fixer governor.FixerQueueStatus
+}
+
+// clankerCIDispatchState is the fix dispatcher's record, read best-effort: a
+// missing or unreadable file reads as "no fix pending", which only means the
+// lane cannot see a hive fixer and the claim store alone keeps workers apart.
+func clankerCIDispatchState() review.DispatchState {
+	state, err := review.LoadDispatchState("")
+	if err != nil {
+		return review.DispatchState{}
+	}
+	return state
 }
 
 // clankerCIQueueCandidates reads the actionable snapshot the review queue also
@@ -105,27 +170,52 @@ func (s *Server) clankerCIQueueCandidates() []clankerCIQueueCandidate {
 	if s.deps != nil && s.deps.Config != nil {
 		org = s.deps.Config.Project.Org
 	}
-	for _, pr := range actionable.PRs.Items {
-		if pr.Number <= 0 {
-			continue
+	dispatch := clankerCIDispatchState()
+	fixers := s.governorFixerQueue()
+	// Items and Held together: a hold-gated PR keeps its CI enrichment on
+	// Held precisely so a red held PR can still be repaired
+	// (hivecommons/hive#7438), and every other CI-repair consumer reads both.
+	consider := func(prs []ghpkg.PullRequest, held bool) {
+		for _, pr := range prs {
+			if pr.Number <= 0 {
+				continue
+			}
+			state := clankerCIQueuePRState(pr)
+			if state == "" {
+				continue
+			}
+			// A fork head the hive's App token cannot push, and whose author
+			// did not allow maintainer edits, is not repairable here. Listing
+			// it would spend a worker's whole session on an unpushable branch
+			// (hivecommons/hive#7386).
+			if pr.FromFork && !pr.MaintainerCanModify {
+				continue
+			}
+			// A red the hive has already triaged as not fixable by a push
+			// (still running, external, transient, shared incident, base
+			// branch red) is the same session waste.
+			if clankerCIQueueExclusion(pr) != "" {
+				continue
+			}
+			repo := ghpkg.ReviewQueueFullRepo(pr.Repo, org)
+			// The hive's own fixer already holds a pending fix on this head:
+			// offering it would let a Clanker and the hive push competing
+			// fixes to one branch. The claim store cannot see the hive
+			// fixer, so the lane must.
+			if review.FixDispatchStatusFor(dispatch, repo, pr.Number, pr.HeadSHA).Active {
+				continue
+			}
+			out = append(out, clankerCIQueueCandidate{
+				pr:    pr,
+				repo:  repo,
+				state: state,
+				held:  held,
+				fixer: fixers[ghpkg.ReviewQueueKey(repo, pr.Number)],
+			})
 		}
-		state := clankerCIQueuePRState(pr)
-		if state == "" {
-			continue
-		}
-		// A fork head the hive's App token cannot push, and whose author did
-		// not allow maintainer edits, is not repairable here. Listing it
-		// would spend a worker's whole session on an unpushable branch
-		// (hivecommons/hive#7386).
-		if pr.FromFork && !pr.MaintainerCanModify {
-			continue
-		}
-		out = append(out, clankerCIQueueCandidate{
-			pr:    pr,
-			repo:  ghpkg.ReviewQueueFullRepo(pr.Repo, org),
-			state: state,
-		})
 	}
+	consider(actionable.PRs.Items, false)
+	consider(actionable.PRs.Held, true)
 	// Newest first, then a stable repo/number tie-break so two listings of an
 	// unchanged snapshot agree.
 	sort.SliceStable(out, func(i, j int) bool {
@@ -182,6 +272,8 @@ func (s *Server) clankerCIQueueItems(role string, limit int) ([]clankerRoleWorkI
 			ChecksURL:          clankerCIChecksURL(c.repo, c.pr.HeadSHA, c.pr.Number),
 			Labels:             c.pr.Labels,
 			Stage:              clankerCIQueueStage(c.repo, c.pr.Number),
+			Held:               c.held,
+			FixerQueueStatus:   c.fixer,
 		}
 		if claims != nil {
 			if claim, held := claims.liveClaim(role, c.repo, c.pr.Number); held {
