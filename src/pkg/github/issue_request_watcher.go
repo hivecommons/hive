@@ -2419,10 +2419,12 @@ func (c *Client) planOrCreateIssue(ctx context.Context, req CreateIssueRequest, 
 	}
 
 	// Idempotency: list recent open issues and reuse an exact-title match.
-	// Issues.ListByRepo is strongly consistent (unlike the Search API, whose
-	// index can lag minutes on GHE — useless against a 10s retry loop). The
-	// same scan also looks for an open App-bot twin over the same file set,
-	// so consolidation costs no extra API calls.
+	// Issues.ListByRepo is far fresher than the Search API (whose index can
+	// lag minutes on GHE — useless against a 10s retry loop), but it can
+	// still trail a create by seconds, so issues this process just created
+	// are checked ahead of the listing (#25187). The same scan also looks
+	// for an open App-bot twin over the same file set, so consolidation
+	// costs no extra API calls.
 	var wantFiles map[string]bool
 	if consolidateOpen {
 		if len(c.hiveBotLogins()) > 0 {
@@ -2698,6 +2700,7 @@ func (c *Client) planOrCreateIssue(ctx context.Context, req CreateIssueRequest, 
 	}
 	c.logger.Info("CreateIssue: issue created as the App bot",
 		slog.String("repo", repoName), slog.Int("number", issue.GetNumber()))
+	c.rememberCreatedIssue(owner, repoName, issue, title, body, usable, issueCreateNow())
 	return CreateIssueResult{Number: issue.GetNumber(), URL: issue.GetHTMLURL(), ID: issue.GetID(), SameFileAs: sameFileAs, SameFilePath: sameFilePath, LabelsMissing: missing}, nil
 }
 
@@ -3028,6 +3031,66 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 	// Under a scan scope (#25075) the pages come from the context's shared
 	// listing, so a batch of lookups over one repository lists it once.
 	scope := issueScanScopeFrom(ctx)
+	// Issues this process created moments ago are examined first: they are
+	// the newest entries the listing will show once it catches up, and a
+	// request in the same watcher pass as its twin must fold into it, not
+	// create a duplicate (#25187). A number seen here is skipped when the
+	// listing does show it, so no issue is counted twice.
+	seen := map[int]bool{}
+	// consider examines one open issue newest-first; it reports an exact
+	// title match, which ends the scan.
+	consider := func(is *gh.Issue) (exact bool) {
+		if is.IsPullRequest() {
+			return false
+		}
+		if n := is.GetNumber(); n != 0 {
+			if seen[n] {
+				return false
+			}
+			seen[n] = true
+		}
+		candidate := strings.TrimSpace(is.GetTitle())
+		// Exact match ignores the leading `[<agent>]` tag so an issue
+		// filed before titles carried the filer still dedupes its
+		// prefixed re-filing instead of gaining a twin.
+		if exactIssueTitleMatch(candidate, title) {
+			return true
+		}
+		// Pages arrive newest-first, so overwriting leaves the oldest
+		// match in hand once the scan finishes.
+		if wantCanonical != "" && canonicalIssueSubject(candidate) == wantCanonical {
+			found.subject = is
+		}
+		if len(wantFiles) > 0 && c.foldTargetEligible(is, originLabel) {
+			have := issueFileRefSet(candidate + "\n" + is.GetBody())
+			// Human-filed issues are fold targets for an exact file-set
+			// match (#11576), but never count toward the high-confidence
+			// pair or the component stream threshold, which measure
+			// bot-filed variants.
+			if equalFileRefSets(wantFiles, have) {
+				found.fileSet = is
+			}
+			if !isHiveBotLogin(botLogins, is.GetUser().GetLogin()) {
+				return false
+			}
+			if wantPrimary != "" && have[wantPrimary] && primaryFileRef(candidate+"\n"+is.GetBody(), have) == wantPrimary &&
+				subjectTokensOverlap(wantTokens, issueSubjectTokens(candidate)) {
+				pairOldest = is
+			}
+			for p := range have {
+				if wantFiles[p] && !isUbiquitousFileRef(p) {
+					componentCounts[p]++
+					componentOldest[p] = is
+				}
+			}
+		}
+		return false
+	}
+	for _, is := range c.recentIssueCreates.recent(owner, repo, issueCreateNow()) {
+		if consider(is) {
+			return openIssueMatches{subject: is}, nil
+		}
+	}
 	for page := 1; page <= scanOpenIssuesMaxPages; page++ {
 		opts.ListOptions.Page = page
 		issues, more, err := c.listOpenIssuePage(ctx, owner, repo, opts, scope)
@@ -3035,43 +3098,8 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 			return openIssueMatches{}, err
 		}
 		for _, is := range issues {
-			if is.IsPullRequest() {
-				continue
-			}
-			candidate := strings.TrimSpace(is.GetTitle())
-			// Exact match ignores the leading `[<agent>]` tag so an issue
-			// filed before titles carried the filer still dedupes its
-			// prefixed re-filing instead of gaining a twin.
-			if exactIssueTitleMatch(candidate, title) {
+			if consider(is) {
 				return openIssueMatches{subject: is}, nil
-			}
-			// Pages arrive newest-first, so overwriting leaves the oldest
-			// match in hand once the scan finishes.
-			if wantCanonical != "" && canonicalIssueSubject(candidate) == wantCanonical {
-				found.subject = is
-			}
-			if len(wantFiles) > 0 && c.foldTargetEligible(is, originLabel) {
-				have := issueFileRefSet(candidate + "\n" + is.GetBody())
-				// Human-filed issues are fold targets for an exact file-set
-				// match (#11576), but never count toward the high-confidence
-				// pair or the component stream threshold, which measure
-				// bot-filed variants.
-				if equalFileRefSets(wantFiles, have) {
-					found.fileSet = is
-				}
-				if !isHiveBotLogin(botLogins, is.GetUser().GetLogin()) {
-					continue
-				}
-				if wantPrimary != "" && have[wantPrimary] && primaryFileRef(candidate+"\n"+is.GetBody(), have) == wantPrimary &&
-					subjectTokensOverlap(wantTokens, issueSubjectTokens(candidate)) {
-					pairOldest = is
-				}
-				for p := range have {
-					if wantFiles[p] && !isUbiquitousFileRef(p) {
-						componentCounts[p]++
-						componentOldest[p] = is
-					}
-				}
 			}
 		}
 		if !more {

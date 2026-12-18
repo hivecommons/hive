@@ -1,0 +1,1 @@
+- The issue-request watcher now folds a finding into the twin it created moments earlier in the same pass instead of filing a duplicate: the open-issue listing can trail a create by seconds, so the consolidator remembers what it just created and checks that ahead of the listing (#25187).

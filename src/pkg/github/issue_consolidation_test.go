@@ -1207,3 +1207,90 @@ func TestIssueRequestWatcher_AdditionalBotLoginsAndEmptyIdentity(t *testing.T) {
 		}
 	})
 }
+
+// readIssueResult parses the result file the watcher wrote beside reqPath.
+func readIssueResult(t *testing.T, reqPath string) IssueResponse {
+	t.Helper()
+	var res IssueResponse
+	b, err := os.ReadFile(strings.TrimSuffix(reqPath, ".json") + ".result.json")
+	if err != nil {
+		t.Fatalf("result file missing: %v", err)
+	}
+	if err := json.Unmarshal(b, &res); err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+// The #25187 failure: a twin and its fold request written seconds apart land
+// in one watcher pass. The first creates; the second's open-issue listing
+// does not show that issue yet (the mock listing never does, the way GitHub's
+// lags a create by seconds), so it created a duplicate. The second request
+// must fold into the issue the pass just created.
+func TestIssueRequestWatcher_FoldsIntoTwinCreatedInSamePass(t *testing.T) {
+	m := &consolidationMock{}
+	srv := consolidationMockServer(t, nil, m)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	c.appBotLogin = testBot
+	dir := withIssueDir(t)
+
+	twinPath, err := WriteIssueRequest(dir, IssueRequest{
+		Repo: "o/r", Agent: "scanner",
+		Title: "[scanner] flaky retry assertion in client_test.go",
+		Body:  "TestRetry at pkg/foo/client_test.go:120 races the ticker",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Distinct nanosecond timestamps keep the directory order twin-first.
+	time.Sleep(time.Millisecond)
+	foldPath, err := WriteIssueRequest(dir, IssueRequest{
+		Repo: "o/r", Agent: "scanner",
+		Title: "[scanner] missing cleanup leaks goroutines in client_test.go",
+		Body:  "TestDial at pkg/foo/client_test.go:310 never cancels its context",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c.ProcessIssueRequestsOnce(context.Background())
+
+	twin := readIssueResult(t, twinPath)
+	if !twin.OK || twin.Consolidated || twin.Number != 99 {
+		t.Fatalf("twin result = %+v, want a plain create of #99", twin)
+	}
+	fold := readIssueResult(t, foldPath)
+	if m.created != 1 {
+		t.Fatalf("created %d issues, want 1 — the second request belongs on the issue the pass just created", m.created)
+	}
+	if len(m.commentedOn) != 1 || m.commentedOn[0] != 99 {
+		t.Fatalf("comments posted on %v, want exactly one on #99", m.commentedOn)
+	}
+	if !fold.OK || !fold.Consolidated || fold.ConsolidatedReason != "file_set" || fold.Number != 99 {
+		t.Errorf("fold result = %+v, want ok/consolidated(file_set) naming #99", fold)
+	}
+	if _, err := os.Stat(foldPath); !os.IsNotExist(err) {
+		t.Error("consolidated request must be consumed")
+	}
+}
+
+// Remembered creates age out: a lookup after recentIssueCreateTTL relies on
+// the listing alone, and a bounded set never grows past recentIssueCreateMax.
+func TestRecentIssueCreateSet_AgesOutAndBounds(t *testing.T) {
+	var s recentIssueCreateSet
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	for i := 1; i <= recentIssueCreateMax+5; i++ {
+		s.add("O", "R", &gh.Issue{Number: gh.Ptr(i)}, now.Add(time.Duration(i)*time.Second))
+	}
+	got := s.recent("o", "r", now.Add(time.Duration(recentIssueCreateMax+5)*time.Second))
+	if len(got) != recentIssueCreateMax {
+		t.Fatalf("remembered %d creates, want the bound %d", len(got), recentIssueCreateMax)
+	}
+	if got[0].GetNumber() != recentIssueCreateMax+5 || got[len(got)-1].GetNumber() != 6 {
+		t.Fatalf("order = #%d..#%d, want newest first and the oldest 5 dropped", got[0].GetNumber(), got[len(got)-1].GetNumber())
+	}
+	if got := s.recent("o", "r", now.Add(time.Duration(recentIssueCreateMax+5)*time.Second+recentIssueCreateTTL)); len(got) != 0 {
+		t.Fatalf("after the TTL %d creates still remembered, want 0", len(got))
+	}
+}
