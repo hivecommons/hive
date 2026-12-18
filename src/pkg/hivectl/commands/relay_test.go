@@ -605,3 +605,140 @@ func TestRelaySuperviseRejectsInvalidTargetsAndLaunchers(t *testing.T) {
 		t.Fatalf("supervise error = %v, want %v", err, hivectl.ErrRelayLauncherMissing)
 	}
 }
+
+// ── the built-in checkout-free launcher (#24866) ────────────────────────────
+
+// TestRelayStartWithoutACheckoutUsesTheBuiltinLauncher pins the checkout-free
+// path: with no Justfile above the working directory and no just on PATH,
+// start still launches, through the supervisor, with no launcher at all.
+func TestRelayStartWithoutACheckoutUsesTheBuiltinLauncher(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+	got := withRelayStart(t, true, nil)
+	// withRelayStart pins a fake checkout's Justfile; clear it, so the
+	// resolution walks up from an empty working directory and finds nothing.
+	t.Setenv(hivectl.RelayLauncherEnv, "")
+	relayLookPath = func(string) (string, error) { return "", os.ErrNotExist }
+	t.Chdir(t.TempDir())
+
+	if err := h.run(t, "", "relay", "start", "acme-opus", "-o", "json"); err != nil {
+		t.Fatalf("relay start: %v", err)
+	}
+	if got.Launcher != "" {
+		t.Fatalf("launcher = %q, want the built-in one", got.Launcher)
+	}
+	if got.Name != "acme-opus" {
+		t.Fatalf("started %+v", got)
+	}
+	if res := decodeOneResult(t, h.out.String()); !res.OK || !res.Changed {
+		t.Fatalf("start result = %+v", res)
+	}
+	if !strings.Contains(h.errs.String(), "Relay launcher: builtin") {
+		t.Errorf("start did not say which launcher it chose:\n%s", h.errs.String())
+	}
+}
+
+// TestRelaySuperviseRunsTheBuiltinLauncher pins the supervisor's self-exec:
+// with the builtin launcher chosen, supervise runs `hivectl relay launch
+// <name>` as its launcher child, not a Justfile.
+func TestRelaySuperviseRunsTheBuiltinLauncher(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+
+	bin := t.TempDir()
+	exe := filepath.Join(bin, "hivectl")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	prevExe := relayExecutable
+	relayExecutable = func() (string, error) { return exe, nil }
+	t.Setenv(hivectl.RelayLauncherBuiltinEnv, "builtin")
+	t.Setenv("HIVECTL_RELAY_SUPERVISOR_LOCK_FD", "")
+	t.Cleanup(func() { relayExecutable = prevExe })
+
+	instance := h.store.InstanceStore("acme-opus")
+	if err := h.run(t, "", "relay", "supervise", "ACME-OPUS"); err != nil {
+		t.Fatalf("relay supervise: %v", err)
+	}
+	if got, want := h.out.String(), strings.Join([]string{"relay", "launch", "acme-opus", ""}, "\n"); got != want {
+		t.Fatalf("launcher arguments = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(instance.RelaySupervisorPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("supervisor record still present after exit: %v", err)
+	}
+}
+
+// TestRelaySuperviseFallsBackToTheBuiltinLauncher: run by hand with no
+// Justfile anywhere above, supervise still launches (no error, no just).
+func TestRelaySuperviseFallsBackToTheBuiltinLauncher(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+
+	bin := t.TempDir()
+	exe := filepath.Join(bin, "hivectl")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	prevExe := relayExecutable
+	relayExecutable = func() (string, error) { return exe, nil }
+	t.Setenv(hivectl.RelayLauncherEnv, "")
+	t.Setenv("HIVECTL_RELAY_SUPERVISOR_LOCK_FD", "")
+	t.Chdir(t.TempDir())
+	t.Cleanup(func() { relayExecutable = prevExe })
+
+	if err := h.run(t, "", "relay", "supervise", "acme-opus"); err != nil {
+		t.Fatalf("relay supervise: %v", err)
+	}
+	if got, want := h.out.String(), strings.Join([]string{"relay", "launch", "acme-opus", ""}, "\n"); got != want {
+		t.Fatalf("launcher arguments = %q, want %q", got, want)
+	}
+}
+
+// TestRelayLaunchRunsTheCheckoutFreeLauncher pins the hidden verb's wiring:
+// the saved relay's name, the root store (for the projection) and the
+// instance directory all reach LaunchRelayContainer.
+func TestRelayLaunchRunsTheCheckoutFreeLauncher(t *testing.T) {
+	h := newHivesHarness(t)
+	h.seed(t, twoHivesWithRelay())
+
+	type launchCall struct {
+		name     string
+		root     string
+		instance string
+	}
+	calls := make(chan launchCall, 4)
+	prev := relayInstanceLaunch
+	relayInstanceLaunch = func(ctx context.Context, cfg hivectl.RelayLaunchConfig) error {
+		calls <- launchCall{cfg.Name, filepath.Dir(cfg.Root.Path()), filepath.Dir(cfg.Instance.Path())}
+		return nil
+	}
+	t.Cleanup(func() { relayInstanceLaunch = prev })
+
+	if err := h.run(t, "", "relay", "launch", "acme-opus"); err != nil {
+		t.Fatalf("relay launch: %v", err)
+	}
+	select {
+	case call := <-calls:
+		if call.name != "acme-opus" || call.root != h.dir || call.instance != filepath.Join(h.dir, "instances", "acme-opus") {
+			t.Fatalf("launch config = %+v", call)
+		}
+	default:
+		t.Fatal("the checkout-free launcher never ran")
+	}
+
+	// A launcher failure is reported, a signalled stop is not a failure of
+	// the launch itself.
+	relayInstanceLaunch = func(ctx context.Context, cfg hivectl.RelayLaunchConfig) error {
+		return hivectl.ErrRelayLaunchSignalled
+	}
+	if err := h.run(t, "", "relay", "launch", "acme-opus"); err == nil || !errors.Is(err, hivectl.ErrRelayLaunchSignalled) {
+		t.Fatalf("signalled err = %v, want the signalled stop verbatim", err)
+	}
+	relayInstanceLaunch = func(ctx context.Context, cfg hivectl.RelayLaunchConfig) error {
+		return errors.New("the container exited during startup")
+	}
+	err := h.run(t, "", "relay", "launch", "acme-opus")
+	if err == nil || !strings.Contains(err.Error(), "launch relay acme-opus") {
+		t.Fatalf("err = %v, want the failure wrapped with the relay's name", err)
+	}
+}
