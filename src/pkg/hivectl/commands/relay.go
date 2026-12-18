@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -18,7 +19,9 @@ import (
 )
 
 // `hivectl relay` (#24535) reads and controls a saved relay. The start verb
-// runs a detached supervisor that uses the launcher from a hive checkout (#24866).
+// runs a detached supervisor that launches the relay from a hive checkout's
+// Justfile when one resolves, or with the built-in checkout-free launcher
+// otherwise (#24866).
 
 // Seams for tests; production reads the real instance directory.
 var (
@@ -32,6 +35,7 @@ var (
 	relayInstancePermit   = hivectl.PermitRelayInstance
 	relayInstanceIntake   = hivectl.IntakeRelayInstance
 	relayInstanceTask     = hivectl.ControlRelayTask
+	relayInstanceLaunch   = hivectl.LaunchRelayContainer
 	relayWatchInterval    = time.Second
 	// relayExecutable is the hivectl the supervisor runs as.
 	relayExecutable = os.Executable
@@ -61,6 +65,7 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
 	cmd.AddCommand(newRelayStatusCommand(env))
 	cmd.AddCommand(reportsResult(env, newRelayStartCommand(env)))
 	cmd.AddCommand(newRelaySuperviseCommand(env))
+	cmd.AddCommand(newRelayLaunchCommand(env))
 	cmd.AddCommand(reportsResult(env, newRelayStopCommand(env)))
 	cmd.AddCommand(reportsResult(env, newRelayDrainCommand(env)))
 	cmd.AddCommand(reportsResult(env, newRelayPauseCommand(env)))
@@ -185,8 +190,11 @@ func newRelayStartCommand(env *commandEnv) *cobra.Command {
 			"relay that is already running, or already starting, waits for it and reports no change.\n\n" +
 			"--quota-reserve sets this run's quota reserve (the percentage left that holds new work), over the " +
 			"one saved with the relay; relay status reports it as quota.reserve_percent.\n\n" +
-			"The supervisor launches the relay with the launcher of a hive checkout: the Justfile named by " +
-			"$" + hivectl.RelayLauncherEnv + ", or the nearest one above the working directory, with just on PATH.",
+			"The supervisor launches the relay with the launcher of a hive checkout when one resolves — the " +
+			"Justfile named by $" + hivectl.RelayLauncherEnv + ", or the nearest one above the working directory, " +
+			"with just on PATH — and otherwise with hivectl's own built-in launcher, which runs the contributor " +
+			"container from " + hivectl.ContributorImageRef() + " with the same staging and cleanup rules, needing " +
+			"no checkout, no just and no node. krun and native (local) relays still need a checkout's launcher.",
 		Args: argsExact(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return env.runRelayStart(cmd, args[0], quotaReserve, wait)
@@ -208,6 +216,25 @@ func newRelaySuperviseCommand(env *commandEnv) *cobra.Command {
 		Args: argsExact(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return env.runRelaySupervise(cmd, args[0])
+		},
+	}
+}
+
+// newRelayLaunchCommand is the built-in checkout-free launcher (#24866):
+// the Go twin of the Justfile's contribute-hive container branch. Hidden —
+// `relay supervise` runs it; a human reading the launch log can re-run it.
+func newRelayLaunchCommand(env *commandEnv) *cobra.Command {
+	return &cobra.Command{
+		Use:    "launch <name>",
+		Short:  "Run a relay's contributor container without a hive checkout (run by 'relay supervise')",
+		Hidden: true,
+		Long: "Project the relay's instance, stage the backend's CLI config into ephemeral directories, run the " +
+			"contributor container from " + hivectl.ContributorImageRef() + " and stay until it exits, running the " +
+			"credential sync-backs and deleting every staging dir on the way out. `relay supervise` runs this when " +
+			"no hive checkout's Justfile resolves; krun and native (local) relays still need a checkout's launcher.",
+		Args: argsExact(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return env.runRelayLaunch(cmd, args[0])
 		},
 	}
 }
@@ -359,12 +386,18 @@ func (e *commandEnv) runRelayStart(cmd *cobra.Command, name, quotaReserve string
 	if err != nil {
 		return fmt.Errorf("start relay %s: %w", display, err)
 	}
-	if _, err := relayLookPath("just"); err != nil {
-		return fmt.Errorf("start relay %s: the relay launcher needs just on PATH: %w", display, err)
+	if launcher != "" {
+		if _, err := relayLookPath("just"); err != nil {
+			return fmt.Errorf("start relay %s: the relay launcher needs just on PATH: %w", display, err)
+		}
+		// Named before spawning, so a start that fails still says which
+		// Justfile it ran; stdout stays the status alone.
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Relay launcher:", launcher)
+	} else {
+		// No Justfile resolved: hivectl's own launcher runs the container
+		// (#24866); no checkout, no just, no node needed.
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Relay launcher: builtin (contributor image "+hivectl.ContributorImageRef()+")")
 	}
-	// Named before spawning, so a start that fails still says which Justfile
-	// it ran; stdout stays the status alone.
-	_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Relay launcher:", launcher)
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
@@ -380,15 +413,12 @@ func (e *commandEnv) runRelayStart(cmd *cobra.Command, name, quotaReserve string
 	return e.reportRelayStatus(cmd, status)
 }
 
-// runRelaySupervise runs `just contribute-hive-instance <name>` from the
-// launcher `relay start` resolved, and supervises it until it exits.
+// runRelaySupervise runs the launcher `relay start` resolved — `just
+// contribute-hive-instance <name>` from a hive checkout, or hivectl's own
+// built-in launcher when no Justfile resolves (#24866) — and supervises it
+// until it exits.
 func (e *commandEnv) runRelaySupervise(cmd *cobra.Command, name string) error {
 	display, _, instance, err := e.relayTarget(cmd, name)
-	if err != nil {
-		return err
-	}
-	cwd, _ := os.Getwd()
-	launcher, err := hivectl.ResolveRelayLauncher(cwd)
 	if err != nil {
 		return err
 	}
@@ -396,16 +426,80 @@ func (e *commandEnv) runRelaySupervise(cmd *cobra.Command, name string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	// Fixed binary, argv only, no shell: the Justfile is the operator's own
-	// checkout and the name resolved to a saved relay or hive above.
-	launch := exec.Command("just", "--justfile", launcher, "--working-directory", filepath.Dir(launcher), // #nosec G204 -- operator-local Justfile and a saved relay name
-		"contribute-hive-instance", display)
+	var launch *exec.Cmd
+	if os.Getenv(hivectl.RelayLauncherBuiltinEnv) == "builtin" {
+		launch, err = e.builtinRelayLauncher(cmd, display)
+		if err != nil {
+			return err
+		}
+	} else {
+		cwd, _ := os.Getwd()
+		launcher, err := hivectl.ResolveRelayLauncher(cwd)
+		if err != nil {
+			return err
+		}
+		if launcher == "" {
+			launch, err = e.builtinRelayLauncher(cmd, display)
+			if err != nil {
+				return err
+			}
+		} else {
+			// Fixed binary, argv only, no shell: the Justfile is the
+			// operator's own checkout and the name resolved to a saved relay
+			// or hive above.
+			launch = exec.Command("just", "--justfile", launcher, "--working-directory", filepath.Dir(launcher), // #nosec G204 -- operator-local Justfile and a saved relay name
+				"contribute-hive-instance", display)
+		}
+	}
 	launch.Stdout, launch.Stderr = cmd.OutOrStdout(), cmd.ErrOrStderr()
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	defer signal.Stop(stop)
 	if err := hivectl.SuperviseRelay(ctx, instance, launch, stop); err != nil {
 		return fmt.Errorf("relay %s: %w", display, err)
+	}
+	return nil
+}
+
+// builtinRelayLauncher self-executes the built-in checkout-free launcher
+// (#24866): the supervisor keeps one machinery for both launchers — the
+// launcher is a child process group it can signal and wait for.
+func (e *commandEnv) builtinRelayLauncher(cmd *cobra.Command, display string) (*exec.Cmd, error) {
+	exe, err := relayExecutable()
+	if err != nil {
+		return nil, fmt.Errorf("locate hivectl for the relay launcher: %w", err)
+	}
+	// Fixed argv, no shell: this binary and a name that resolved to a saved
+	// relay or hive above.
+	return exec.Command(exe, "relay", "launch", display), nil // #nosec G204 -- this binary, validated relay name
+}
+
+// runRelayLaunch runs the built-in checkout-free launcher in the foreground:
+// project, stage, run the contributor container, wait, clean up (#24866).
+func (e *commandEnv) runRelayLaunch(cmd *cobra.Command, name string) error {
+	display, _, instance, err := e.relayTarget(cmd, name)
+	if err != nil {
+		return err
+	}
+	deps, err := e.hivesDeps()
+	if err != nil {
+		return err
+	}
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := relayInstanceLaunch(ctx, hivectl.RelayLaunchConfig{
+		Name: display, Root: deps.store, Instance: instance,
+		Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(),
+	}); err != nil {
+		if errors.Is(err, hivectl.ErrRelayLaunchSignalled) {
+			// The launcher was stopped by a signal and cleaned up after
+			// itself, as the Justfile's stop_container_on_signal does; its
+			// exit status is the stop, not a failure.
+			return err
+		}
+		return fmt.Errorf("launch relay %s: %w", display, err)
 	}
 	return nil
 }
