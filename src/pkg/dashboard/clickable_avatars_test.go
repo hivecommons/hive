@@ -44,6 +44,13 @@ func TestAvatarSitesUseSharedHelper(t *testing.T) {
 		// tile, no fabricated github.com link) — same split as the access tab.
 		{"audit log actor", "face = linkedAvatar(actor, AUDIT_AVATAR_PX, actor, '', 'margin-right:4px');"},
 		{"audit log OIDC actor", "face = accessRowAvatar(actor, actorLabel, AUDIT_AVATAR_PX);"},
+		// The activity monitor's clanker faces go through clankerFace, which
+		// carries its own error fallback (back to the actor glyph) because the
+		// image is decorative-inline, not a profile link.
+		{"activity monitor PR/issue link", "clankerFace(ak, author, authorCls, who)"},
+		{"activity monitor chevron actor", "clankerFace(actorKind, actorLogin, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind)"},
+		{"activity monitor chevron holder", "clankerFace(holderKind, claimant.login, 'ham-ico ham-actor-ico'"},
+		{"activity monitor PR progress worker", "clankerFace(progressActor.kind, progressLogin, 'ham-ico ham-actor-ico', progressLabel)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -93,6 +100,8 @@ func TestAvatarHelpersPresent(t *testing.T) {
 		"const CONTRIBUTOR_AVATAR_PX = 28;",
 		"const ACCESS_LIST_AVATAR_PX = 20;",
 		"const AUDIT_AVATAR_PX = 16;",
+		"const CLANKER_FACE_PX = 13;",
+		"function clankerFace(kind, login, cls, label, px)",
 	} {
 		if !strings.Contains(html, snippet) {
 			t.Errorf("index.html is missing %q", snippet)
