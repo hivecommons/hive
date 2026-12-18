@@ -428,6 +428,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/notes", s.handleMaintainerNotesList)
 	s.mux.HandleFunc("POST /api/notes", s.handleMaintainerNotesAdd)
 	s.mux.HandleFunc("DELETE /api/notes/{id}", s.handleMaintainerNotesDelete)
+	// Per-user Activity Monitor stars (api_stars.go); never written to GitHub.
+	s.mux.HandleFunc("GET /api/stars", s.handleStarsList)
+	s.mux.HandleFunc("PUT /api/stars", s.handleStarsSet)
 	s.mux.HandleFunc("POST /api/repos/{owner}/{repo}/items/{number}/decide-delegated", s.recordOperatorAction(s.handleRepoItemDecideDelegated))
 	s.mux.HandleFunc("POST /api/repos/{owner}/{repo}/issues/{number}/release", s.recordOperatorAction(s.handleRepoIssueRelease))
 	s.mux.HandleFunc("GET /api/repos/{owner}/{repo}/items/{number}/decide-delegated", s.handleRepoItemDecideDelegatedStatus)
