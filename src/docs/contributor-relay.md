@@ -3089,6 +3089,25 @@ negotiated: a relay or a hub without them behaves exactly as before.
   `abandoned_release`, and the Operations tab's decisions as `handed_back`;
   neither counts as a failure.
 
+**Parking** (`task_park_v1`, #24846 H14). A relay that froze its task may park it, so the same relay is handed new work while the parked agent stays frozen on the contributor's machine:
+
+```jsonc
+// relay -> hub
+{ "type": "task_park", "task_id": "ct-...", "task_gen": 7 }
+// hub -> relay
+{ "type": "task_parked", "task_id": "ct-..." }
+{ "type": "task_park_refused", "task_id": "ct-...", "reason": "not_held | unsupported" }
+// later, when the relay has no task
+{ "type": "task_unpark", "task_id": "ct-...", "task_gen": 7 }
+{ "type": "task_unparked", "task_id": "ct-..." }
+{ "type": "task_unpark_refused", "task_id": "ct-...", "reason": "busy | not_parked" }
+```
+
+- The hub advertises `task_park_v1` exactly when it advertises `task_pause_v1`. A relay never sends `task_park` to a hub that does not, and an older hub is never sent one.
+- A parked task leaves the connection's one task slot but keeps its lease on the pause clock and its issue claim renewed, to `contribute.pause_max_hold_s`; the same item is never offered twice. It reports no progress. Past the hold the hub releases it as a hand-back (no failure, no cooldown) and sends `task_revoke` with `pause_hold_expired`.
+- `task_unpark` puts the task back in the slot when it is free, takes its lease off the pause clock and re-mints its credential on the next heartbeat. `task_release` on a parked task hands it back.
+- A parked task does not survive its connection: the hub forgets the slot on a reconnect (the lease runs out at the hold), and the relay drops its frozen agent then.
+
 Compare an unsolicited `ready` while holding a task, which the hub still books
 as `abandoned_handback` with a failure cooldown, and `task_failed`, which counts
 toward the issue's quarantine.

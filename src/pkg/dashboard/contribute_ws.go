@@ -198,6 +198,10 @@ type ContributorConnection struct {
 	pausedTaskID        string
 	pausedAt            time.Time
 	pauseClaimRenewedAt time.Time
+	// parked are the tasks the relay parked (task_park, capability
+	// task_park_v1, hivecommons/hive#24846 H14): frozen on the relay and held
+	// on the pause clock while currentTask is free for new work.
+	parked map[string]*parkedSlot
 
 	prewalk      prewalkInfo // omp prewalk's planner and executor (#21253); display only
 	role         string      // empty = task-driven mode, "scanner"/"reviewer"/etc. = role mode
@@ -3671,6 +3675,10 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 			s.handleTaskResumed(msg)
 		case "task_release":
 			s.handleTaskRelease(msg)
+		case "task_park":
+			s.handleTaskPark(msg)
+		case "task_unpark":
+			s.handleTaskUnpark(msg)
 		case "busy_elsewhere":
 			s.handleBusyElsewhere(msg)
 		case "knowledge_state":
@@ -7360,6 +7368,7 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// "connected but wedged" case the issue describes; this releases its task
 	// through the SAME cooldown+generation-bump path a manual requeue uses.
 	h.sweepPausedTasks(now)
+	h.sweepParkedTasks(now)
 	h.reclaimExpiredLeases(now)
 
 	// hivecommons/hive#24607: release fix dispatch leases that expired while
