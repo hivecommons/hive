@@ -316,7 +316,7 @@ func replyFor(f Filed, existed bool) string {
 func oneLine(err error) string {
 	msg := strings.TrimSpace(err.Error())
 	if i := strings.IndexByte(msg, '\n'); i >= 0 {
-		msg = msg[:i]
+		msg = strings.TrimSpace(msg[:i])
 	}
 	if !strings.HasSuffix(msg, ".") {
 		msg += "."
