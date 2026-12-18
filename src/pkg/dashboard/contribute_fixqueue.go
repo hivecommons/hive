@@ -578,6 +578,9 @@ func nudgeFixRepo(n automerge.ContributorNudge) string {
 }
 
 // Resolve implements automerge.ContributorNudgeSink: the PR left stage 072.
+// It keeps the PR's rework requeue budget: the budget is per head, and a PR
+// that leaves 072 and comes back on the same head must not get a fresh one
+// (hivecommons/hive#25169).
 func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number int) {
 	full := owner + "/" + repo
 	key := fixqueue.Key(full, number)
@@ -589,7 +592,6 @@ func (h *ContributeWSHub) Resolve(_ context.Context, owner, repo string, number 
 			owners[user] = true
 		}
 	}
-	h.forgetFixRecoveryLocked(key)
 	h.fixQueueMu.Unlock()
 	if sched == nil || len(owners) == 0 {
 		return
