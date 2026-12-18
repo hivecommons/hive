@@ -63435,7 +63435,20 @@ function burnAreaChart() {
       await fetchInbox();
     }
     function inboxEmailApprove(id) { return inboxEmailAct(id, 'approve'); }
-    function inboxEmailDecline(id) { return inboxEmailAct(id, 'decline'); }
+    // Decline deletes the mailed-in file. Ask first, naming the item, so a
+    // stray click or key press cannot erase what arrived without approval.
+    async function inboxEmailDecline(id) {
+      const it = typeof inboxFind === 'function' ? inboxFind('email', id) : null;
+      const name = (it && (it.title || it.display_name)) || 'this mailed-in item';
+      const ok = await hiveConfirm({
+        title: 'Decline this mailed-in item?',
+        message: 'This deletes "' + name + '" and the file it brought from this hive. This cannot be undone.',
+        confirmLabel: 'Decline and delete',
+        danger: true
+      });
+      if (!ok) return;
+      return inboxEmailAct(id, 'decline');
+    }
 
     async function inboxDismiss(src, id) {
       try { const d = await inboxPostDismiss([{ source: src, item_id: id }], false); showToast(d && d.waiting_transcript ? 'Transcribing, then → Knowledge' : 'Kept as a Knowledge fact only', 'success'); await fetchInbox(); }
@@ -65152,7 +65165,9 @@ function burnAreaChart() {
           kept ? n(kept, 'Knowledge fact', 'Knowledge facts') + ' of synced sources ' + (kept === 1 ? 'is' : 'are') + ' kept: the sync maintains ' + (kept === 1 ? 'it' : 'them') + '.' : ''
         ];
       }
-      parts.push(list.map(it => '• ' + (it.title || inboxItemKey(it))).join('\n'), inboxDeleteSharesText(shares), 'This cannot be undone.');
+      // Name each item by title and source so the confirmation says exactly
+      // what goes, not just how many rows.
+      parts.push(list.map(it => '• ' + (it.title || inboxItemKey(it)) + ' (' + (it.source || 'unknown source') + ')').join('\n'), inboxDeleteSharesText(shares), 'This cannot be undone.');
       return {
         title: list.length === 1 ? 'Delete this item?' : 'Delete ' + list.length + ' items?',
         message: parts.filter(Boolean).join('\n\n'),
@@ -66334,7 +66349,24 @@ function burnAreaChart() {
       if (typeof fetchInbox === 'function') await fetchInbox();
     }
     function inboxMailLogApprove(ids) { return inboxMailLogAct(ids, 'approve'); }
-    function inboxMailLogDecline(ids) { return inboxMailLogAct(ids, 'decline'); }
+    // Decline deletes every item a held mail brought. Ask first, with the
+    // count and the names this hive knows, so a bulk action cannot erase
+    // files in one click.
+    async function inboxMailLogDecline(ids) {
+      const list = String(ids || '').split(',').filter(Boolean);
+      const found = list.map(id => (typeof inboxFind === 'function' ? inboxFind('email', id) : null)).filter(Boolean);
+      const names = found.map(it => it.title || it.display_name || it.id);
+      const sample = names.length ? names.map(n => '• ' + n).join('\n') + '\n\n' : '';
+      const ok = await hiveConfirm({
+        title: list.length === 1 ? 'Decline this mailed-in item?' : 'Decline ' + list.length + ' mailed-in items?',
+        message: 'This deletes the ' + (list.length === 1 ? 'file this held mail brought' : list.length + ' files these held mails brought') +
+          ' from this hive, and ' + (list.length === 1 ? 'its Inbox item' : 'their Inbox items') + '.\n\n' + sample + 'This cannot be undone.',
+        confirmLabel: 'Decline and delete',
+        danger: true
+      });
+      if (!ok) return;
+      return inboxMailLogAct(ids, 'decline');
+    }
     function inboxMailLogHtml(data) {
       const events = (data && Array.isArray(data.events)) ? data.events : [];
       if (!events.length) return '';
@@ -78301,20 +78333,53 @@ function burnAreaChart() {
     function hiveWireDialog(overlay, resolve, cancelValue, okSelector, cancelSelector, submit, submitOnEnter = true) {
       let done = false;
       const focusableSelector = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+      // Remember the control that opened the dialog so Escape or Cancel puts
+      // the keyboard user back where they were instead of at the top of the
+      // page. A destructive action re-renders its list on confirm, so the
+      // trigger may be detached by then; focus only moves when it still is.
+      const trigger = typeof document !== 'undefined' ? document.activeElement : null;
+      const okButton = okSelector ? overlay.querySelector(okSelector) : null;
+      const cancelButton = cancelSelector ? overlay.querySelector(cancelSelector) : null;
+      // Reads a class whether classList is a DOMTokenList (the browser) or the
+      // plain array the node dialog harness builds.
+      const hasClass = (el, name) => {
+        if (!el) return false;
+        if (el.classList && typeof el.classList.contains === 'function') return el.classList.contains(name);
+        return String(el.className || '').split(/\s+/).indexOf(name) >= 0;
+      };
+      const danger = hasClass(okButton, 'btn-danger');
       const close = (val) => {
         if (done) return;
         done = true;
         document.removeEventListener('keydown', onKey, true);
         for (const el of overlay.querySelectorAll('.modal-scroll')) el.hiveModalScrollCleanup?.();
         overlay.remove();
+        if (trigger && trigger !== document.body && typeof trigger.focus === 'function' &&
+            (typeof document.contains !== 'function' || document.contains(trigger))) {
+          try { trigger.focus(); } catch (e) { /* focus is a courtesy, never a failure */ }
+        }
         resolve(val);
       };
       overlay.hiveDialogClose = () => close(cancelValue);
       const onKey = (e) => {
-        if (e.key === 'Escape') { e.preventDefault(); close(cancelValue); return; }
+        if (e.key === 'Escape') {
+          // The dialog owns Escape while it is open: keep the same guard the
+          // inline rename editor uses so the reading pane (or another overlay)
+          // behind this one does not also close (#18694 follow-up).
+          e.preventDefault();
+          e.stopPropagation();
+          close(cancelValue);
+          return;
+        }
         if (e.key === 'Enter' && submitOnEnter) {
           const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
-          if (tag !== 'textarea') { e.preventDefault(); submit(close); }
+          if (tag === 'textarea') return;
+          // Never let Enter confirm a destructive action unless the danger
+          // button itself holds focus. Enter on Cancel cancels; Enter on the
+          // dialog body does nothing, so a stray key press cannot delete.
+          if (danger && document.activeElement !== okButton) return;
+          e.preventDefault();
+          submit(close);
           return;
         }
         if (e.key !== 'Tab') return;
@@ -78326,13 +78391,13 @@ function burnAreaChart() {
         else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       };
       overlay.addEventListener('click', (e) => { if (e.target === overlay) close(cancelValue); });
-      const ok = overlay.querySelector(okSelector);
-      const cancel = cancelSelector ? overlay.querySelector(cancelSelector) : null;
-      if (ok) ok.addEventListener('click', () => submit(close));
-      if (cancel) cancel.addEventListener('click', () => close(cancelValue));
+      if (okButton) okButton.addEventListener('click', () => submit(close));
+      if (cancelButton) cancelButton.addEventListener('click', () => close(cancelValue));
       document.addEventListener('keydown', onKey, true);
       if (typeof hiveModalSheetDecorate === 'function') hiveModalSheetDecorate(overlay, () => close(cancelValue));
-      const initial = overlay.querySelector('[data-initial-focus]') || ok || cancel;
+      // A destructive dialog starts on Cancel, not on the red button, so a
+      // stray Enter immediately after it opens cancels instead of deleting.
+      const initial = overlay.querySelector('[data-initial-focus]') || (danger ? cancelButton : okButton) || okButton || cancelButton;
       if (initial) setTimeout(() => { initial.focus(); if (initial.select) initial.select(); }, 0);
       return close;
     }

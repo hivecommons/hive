@@ -435,7 +435,7 @@ test('bulk delete starts at the scrollable target list and cleans up on close', 
   assert.strictEqual(observers, 2);
   onKey({ key: 'Enter', target: message, preventDefault() {} });
   assert.ok(!overlay.removed);
-  onKey({ key: 'Escape', preventDefault() {} });
+  onKey({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
   assert.strictEqual(await pending, false);
   assert.strictEqual(resizeListeners.size, 0);
   assert.strictEqual(observers, 0);
