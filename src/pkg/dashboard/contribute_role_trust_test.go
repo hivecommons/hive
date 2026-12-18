@@ -1,7 +1,9 @@
 package dashboard
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -395,5 +397,34 @@ func TestRoleTrustIdentifiedJunkRoleIsInvalid(t *testing.T) {
 	}
 	if rows[0].User != "alice" || rows[0].Detail != "role=invalid, reason=unknown agent role: refusing" {
 		t.Fatalf("audit row = %q %q", rows[0].User, rows[0].Detail)
+	}
+}
+
+// hivecommons/hive#25104: a refusal is the gate deciding, not a hub fault, so
+// it logs at Info and stays out of the slog feed's
+// unclassified_error_repeated self-report; only a missing hive config logs at
+// Warn. The refusal is still audited either way.
+func TestClankerGateRefusalLogLevel(t *testing.T) {
+	s := localClankerTestServer(t)
+	resetClankerRefusalGate(t)
+	var buf bytes.Buffer
+	s.logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	roleTrustRequest(t, s, "reviewer", "")
+	out := buf.String()
+	if !strings.Contains(out, "local Clanker role trust refused") || !strings.Contains(out, "level=INFO") {
+		t.Fatalf("anonymous refusal log = %q, want it at INFO", out)
+	}
+	if strings.Contains(out, "level=WARN") {
+		t.Fatalf("anonymous refusal logged at WARN: %q", out)
+	}
+	if rows := clankerRefusalAuditRows(s); len(rows) != 1 {
+		t.Fatalf("got %d refusal audit rows, want 1", len(rows))
+	}
+
+	buf.Reset()
+	s.recordClankerGateRefusal("alice", "reviewer", clankerConfigUnavailableReason)
+	if out := buf.String(); !strings.Contains(out, "level=WARN") {
+		t.Fatalf("config-unavailable refusal log = %q, want it at WARN", out)
 	}
 }

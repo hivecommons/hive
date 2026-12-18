@@ -1,0 +1,1 @@
+- Local Clanker role-trust refusals (an anonymous probe, no contributor profile, no grant) now log at Info instead of Warn, so they no longer file `unclassified_error_repeated` self-reports; they are still audited, and a missing hive configuration still logs at Warn.
