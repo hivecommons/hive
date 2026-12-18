@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 // waitOutcome reads the addressed send's outcome or fails the test.
@@ -121,10 +123,7 @@ func TestDispatchFanOutUnchanged(t *testing.T) {
 
 	d.Dispatch(Event{Severity: SeverityDecision, Title: "fan out"})
 
-	deadline := time.Now().Add(2 * time.Second)
-	for low.count() != 1 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
+	testutil.Eventually(t, 2*time.Second, func() bool { return low.count() == 1 }, "ntfy delivery")
 	if got := low.count(); got != 1 {
 		t.Fatalf("ntfy deliveries = %d, want 1", got)
 	}
