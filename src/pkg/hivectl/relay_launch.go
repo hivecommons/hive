@@ -66,10 +66,12 @@ const (
 	// H27's constraint), while staying outside the config directory the
 	// container mounts read-write (H6).
 	relayStageRootName = "relay-stage"
-	// relayStartupGrace is how long the container entrypoint gets before
-	// its liveness is checked (the Justfile's STARTUP_GRACE_SECONDS).
-	relayStartupGrace = 3 * time.Second
 )
+
+// relayStartupGrace is how long the container entrypoint gets before its
+// liveness is checked (the Justfile's STARTUP_GRACE_SECONDS). A var so tests
+// can shorten it.
+var relayStartupGrace = 3 * time.Second
 
 // relayLocalOnlyBackends run only in local mode: the contributor image does
 // not install them, so a container launch would fail later with "CLI not
@@ -1490,7 +1492,9 @@ func (p *relayLaunchPlan) startOmpSyncTimer(st *relayLaunchStaging) context.Canc
 	seconds := relayPositiveEnvSeconds(p.env.value("HIVE_OMP_CREDENTIAL_SYNC_SECONDS"), 300)
 	timerCtx, cancel := context.WithCancel(context.Background())
 	ompDir := filepath.Join(p.home, ".omp")
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		ticker := time.NewTicker(time.Duration(seconds) * time.Second)
 		defer ticker.Stop()
 		for {
@@ -1509,7 +1513,17 @@ func (p *relayLaunchPlan) startOmpSyncTimer(st *relayLaunchStaging) context.Canc
 			}
 		}
 	}()
-	return cancel
+	return relayStopTimer(cancel, done)
+}
+
+// relayStopTimer cancels a staging timer and waits for its goroutine: a pass
+// already in flight finishes before the caller removes the staging tree it
+// reads.
+func relayStopTimer(cancel context.CancelFunc, done <-chan struct{}) context.CancelFunc {
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 // startClaudeRestageTimer re-stages a newer host Claude access token into the
@@ -1518,7 +1532,9 @@ func (p *relayLaunchPlan) startOmpSyncTimer(st *relayLaunchStaging) context.Canc
 func (p *relayLaunchPlan) startClaudeRestageTimer(st *relayLaunchStaging, interval, warn time.Duration) context.CancelFunc {
 	timerCtx, cancel := context.WithCancel(context.Background())
 	hostCreds := filepath.Join(p.home, ".claude")
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -1537,7 +1553,7 @@ func (p *relayLaunchPlan) startClaudeRestageTimer(st *relayLaunchStaging, interv
 			}
 		}
 	}()
-	return cancel
+	return relayStopTimer(cancel, done)
 }
 
 // cleanup is the launch's EXIT trap (the Justfile's cleanup_container):
