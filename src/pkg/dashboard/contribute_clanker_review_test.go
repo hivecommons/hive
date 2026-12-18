@@ -1,0 +1,239 @@
+package dashboard
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
+)
+
+func reviewerGrantConfig(cfg *config.Config) {
+	cfg.Agents["reviewer"] = config.AgentConfig{Role: "reviewer", Enabled: true}
+	cfg.Hub.ClankerAgentRoles = []string{"reviewer"}
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}}
+	cfg.Review.ExternalVerdicts = config.ExternalVerdictsConfig{Enabled: true, Grants: []config.ExternalVerdictGrant{{Login: "alice", Role: "reviewer", Repos: []string{"myorg/repo1"}}}}
+}
+
+func reviewRelay() *ContributorConnection {
+	return &ContributorConnection{
+		profile: &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"},
+		role:    "reviewer", clankerAgent: true,
+		capabilities: &ContributorCapabilities{RelayCapabilities: []string{"clanker_review_v1"}},
+	}
+}
+
+func TestAssignableRolesIncludeReviewerOnlyWhenClankerRole(t *testing.T) {
+	cfg := &config.Config{}
+	if slices.Contains(contributorAgentRoleAssignableRoles(cfg), "reviewer") {
+		t.Fatal("reviewer listed without ClankeR role")
+	}
+	cfg.Hub.ClankerAgentRoles = []string{"reviewer"}
+	if !slices.Contains(contributorAgentRoleAssignableRoles(cfg), "reviewer") {
+		t.Fatal("reviewer missing")
+	}
+}
+
+func TestOwnerAssignReviewerRequiresClankerGrant(t *testing.T) {
+	setupContributeEnv(t)
+	if err := saveContributorProfile(reviewRelay().profile); err != nil {
+		t.Fatal(err)
+	}
+	s, deps := apiServer(t)
+	t.Cleanup(s.CloseContributeHub)
+	reviewerGrantConfig(deps.Config)
+	deps.Config.Hub.ClankerAgentGrants = nil
+	if rec := putAssignedRole(t, s, "c-alice", "reviewer"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("ungranted: %d %s", rec.Code, rec.Body)
+	}
+	reviewerGrantConfig(deps.Config)
+	if rec := putAssignedRole(t, s, "c-alice", "reviewer"); rec.Code != http.StatusOK {
+		t.Fatalf("granted: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestOwnerAssignReviewerSetsClankerOnLiveConnection(t *testing.T) {
+	h, s := clankerTestHub(t)
+	reviewerGrantConfig(s.deps.Config)
+	c := reviewRelay()
+	c.role, c.clankerAgent = "", false
+	h.connections["alice"] = c
+	h.SetAssignedAgentRole("c-alice", "reviewer", nil)
+	if !c.clankerAgent || !c.clankerAgentAdmitted || !c.clankerAgentByOwner {
+		t.Fatal("owner assignment did not admit connection")
+	}
+	h.SetAssignedAgentRole("c-alice", "none", nil)
+	if c.clankerAgent || c.clankerAgentByOwner || c.role != "" {
+		t.Fatal("clearing owner assignment did not return to general work")
+	}
+}
+
+func TestOwnerAssignedReviewerWithoutGrantFallsBackOnConnect(t *testing.T) {
+	setupContributeEnv(t)
+	p := reviewRelay().profile
+	p.AssignedAgentRole = "reviewer"
+	token := "tok-" + randomHex(8)
+	p.RegistrationToken = sha256Hex(token)
+	if err := saveContributorProfile(p); err != nil {
+		t.Fatal(err)
+	}
+	s, deps := apiServer(t)
+	t.Cleanup(s.CloseContributeHub)
+	reviewerGrantConfig(deps.Config)
+	deps.Config.Hub.ClankerAgentGrants = nil
+	ts := httptest.NewServer(s.mux)
+	defer ts.Close()
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL(ts), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if msg := readMsg(t, conn); msg.Type != "auth_challenge" {
+		t.Fatalf("challenge: %+v", msg)
+	}
+	if err := conn.WriteJSON(WSMessage{Type: "auth_response", RegistrationToken: token, CLIBackend: "claude", Model: "sonnet"}); err != nil {
+		t.Fatal(err)
+	}
+	if msg := readMsg(t, conn); msg.Type != "auth_ok" || msg.Role != "" {
+		t.Fatalf("auth: %+v", msg)
+	}
+	s.contributeHub.mu.RLock()
+	defer s.contributeHub.mu.RUnlock()
+	for _, c := range s.contributeHub.connections {
+		c.mu.Lock()
+		clanker := c.clankerAgent
+		c.mu.Unlock()
+		if clanker {
+			t.Fatal("ungranted reviewer connected as ClankeR")
+		}
+	}
+}
+
+func reviewEntry(n int) ghpkg.ReviewQueueEntry {
+	return ghpkg.ReviewQueueEntry{Repo: "myorg/repo1", Number: n, HeadSHA: strings.Repeat("a", 40), Author: "bob", Title: "fix"}
+}
+
+func TestClankerReviewerGetsReviewQueueOffer(t *testing.T) {
+	h, s := clankerTestHub(t)
+	reviewerGrantConfig(s.deps.Config)
+	old, oldDispatch, oldLegacy := review.ReviewVerdictsPath, review.ReviewDispatchStatePath, review.LegacyReviewDispatchStatePath
+	dir := t.TempDir()
+	review.ReviewVerdictsPath = filepath.Join(dir, "verdicts.json")
+	review.ReviewDispatchStatePath = filepath.Join(dir, "dispatch.json")
+	review.LegacyReviewDispatchStatePath = filepath.Join(dir, "legacy-dispatch.json")
+	t.Cleanup(func() {
+		review.ReviewVerdictsPath, review.ReviewDispatchStatePath, review.LegacyReviewDispatchStatePath = old, oldDispatch, oldLegacy
+	})
+	now := time.Now()
+	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{GeneratedAt: now, PRs: ghpkg.PRResult{Items: []ghpkg.PullRequest{
+		{Repo: "myorg/repo1", Number: 1, HeadSHA: reviewEntry(1).HeadSHA, Author: "bob", Title: "fix", CreatedAt: now.Add(-time.Hour)},
+		{Repo: "myorg/repo1", Number: 2, HeadSHA: reviewEntry(2).HeadSHA, Author: "bob", Title: "fix", CreatedAt: now},
+	}}}}
+	msg := h.selectTaskOrEval(reviewRelay())
+	if msg.Type != clankerReviewAssignType || msg.Number != 1 || msg.HeadSHA != reviewEntry(1).HeadSHA || msg.Prompt == "" {
+		t.Fatalf("offer: %+v", msg)
+	}
+	if claim, ok := s.clankerLaneClaims().liveClaim("reviewer", msg.Repo, msg.Number); !ok || claim.Holder != "alice" {
+		t.Fatalf("claim: %+v", claim)
+	}
+}
+
+func TestClankerReviewerSkipsClaimedAuthoredAndUngranted(t *testing.T) {
+	h, s := clankerTestHub(t)
+	reviewerGrantConfig(s.deps.Config)
+	entries := []ghpkg.ReviewQueueEntry{reviewEntry(1), reviewEntry(2), reviewEntry(3), reviewEntry(4), reviewEntry(5), reviewEntry(6)}
+	s.clankerLaneClaims().Claim("reviewer", entries[0].Repo, 1, string(clankerLaneReviewQueue), "bob")
+	entries[1].Author = "ALICE"
+	entries[2].Reviewed = true
+	entries[3].PendingSince = time.Now()
+	entries[4].Repo = "other/repo"
+	entries[5].Held = true
+	msg := h.claimClankerReview(reviewRelay(), entries, time.Now())
+	if msg.Type != "task_unavailable" || msg.Reason != taskUnavailableNoMatchingWork {
+		t.Fatalf("unexpected offer: %+v", msg)
+	}
+}
+
+func TestClankerReviewerWithoutRelayCapabilityIsToldWhy(t *testing.T) {
+	h, s := clankerTestHub(t)
+	reviewerGrantConfig(s.deps.Config)
+	c := reviewRelay()
+	c.capabilities = nil
+	msg := h.selectTaskOrEval(c)
+	if msg.Type != "task_unavailable" || !strings.Contains(msg.Message, "too old to review") {
+		t.Fatalf("offer: %+v", msg)
+	}
+}
+
+func TestOrdinaryRelayNeverGetsClankerReview(t *testing.T) {
+	h, _ := clankerTestHub(t)
+	c := reviewRelay()
+	c.role, c.clankerAgent = "scanner", false
+	h.evalSelectProduction = func(*ContributorConnection) *WSMessage { return h.taskUnavailable(taskUnavailableNoMatchingWork) }
+	if msg := h.selectTaskOrEval(c); msg.Type == clankerReviewAssignType {
+		t.Fatalf("ordinary relay got review: %+v", msg)
+	}
+}
+
+func reviewResultFixture(t *testing.T) (*ContributeWSHub, *wsSession, WSMessage) {
+	h, s := clankerTestHub(t)
+	reviewerGrantConfig(s.deps.Config)
+	c := reviewRelay()
+	offer := h.claimClankerReview(c, []ghpkg.ReviewQueueEntry{reviewEntry(1)}, time.Now())
+	return h, &wsSession{h: h, contributor: c}, WSMessage{TaskID: offer.TaskID, Repo: offer.Repo, Number: offer.Number, HeadSHA: offer.HeadSHA, Result: "completed", ReviewReport: `{"perspective":"correctness"}`, ReviewBody: "review text"}
+}
+
+func TestClankerReviewResultSubmitsAsConnectionLogin(t *testing.T) {
+	h, session, msg := reviewResultFixture(t)
+	requests := make(chan ghpkg.ExternalVerdictRequest, 1)
+	h.clankerReviewSubmit = func(_ context.Context, req ghpkg.ExternalVerdictRequest) (ghpkg.ExternalVerdictResult, error) {
+		requests <- req
+		return ghpkg.ExternalVerdictResult{OK: true}, nil
+	}
+	session.handleClankerReviewResult(msg)
+	select {
+	case req := <-requests:
+		if req.Login != "alice" || req.Repo != msg.Repo || req.Number != msg.Number || req.HeadSHA != msg.HeadSHA || req.Report != msg.ReviewReport || req.Body != msg.ReviewBody {
+			t.Fatalf("request: %+v", req)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no submission")
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := h.server.clankerLaneClaims().liveClaim("reviewer", msg.Repo, msg.Number); !ok {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("claim not released")
+}
+
+func TestClankerReviewResultFromWrongContributorIsRefused(t *testing.T) {
+	h, session, msg := reviewResultFixture(t)
+	session.contributor.profile.GitHubUsername = "mallory"
+	session.handleClankerReviewResult(msg)
+	if offer, ok := h.clankerReviewOffers[msg.TaskID]; !ok || offer.Submitting {
+		t.Fatal("wrong contributor consumed offer")
+	}
+}
+
+func TestClankerReviewFailedResultSkipsHead(t *testing.T) {
+	h, session, msg := reviewResultFixture(t)
+	msg.Result = "failed"
+	session.handleClankerReviewResult(msg)
+	if _, ok := h.server.clankerLaneClaims().liveClaim("reviewer", msg.Repo, msg.Number); ok {
+		t.Fatal("claim retained")
+	}
+	if next := h.claimClankerReview(session.contributor, []ghpkg.ReviewQueueEntry{reviewEntry(1)}, time.Now()); next.Type != "task_unavailable" {
+		t.Fatalf("failed head offered again: %+v", next)
+	}
+}

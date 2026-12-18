@@ -76,20 +76,7 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		jsonError(w, "review verdict recording is not available on this hive", http.StatusServiceUnavailable)
 		return
 	}
-	// Install the grant resolver from the live config on every request, so a
-	// grant added or removed in the dashboard applies without a hive restart.
-	// A missing config fails closed.
-	cfg := s.deps.Config
-	s.deps.GHClient.SetExternalReviewerFunc(func(login, repo string) (bool, string) {
-		if cfg == nil {
-			return false, "no hive config loaded; external review verdicts are refused"
-		}
-		return cfg.Review.ExternalVerdicts.Allowed(login, repo)
-	})
-	// The owner exemption to the self-review rule is installed from the live
-	// config too, so an owner added or removed applies without a restart. A
-	// missing config fails closed (nobody is an owner).
-	s.deps.GHClient.SetExternalVerdictOwnerFunc(s.isOwnerLogin)
+	s.installExternalReviewerGrant()
 
 	out, _ := s.deps.GHClient.SubmitExternalVerdict(r.Context(), ghpkg.ExternalVerdictRequest{
 		Repo:    req.Repo,
@@ -143,4 +130,25 @@ func writeJSONStatus(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// installExternalReviewerGrant applies the current external-verdict policy.
+func (s *Server) installExternalReviewerGrant() {
+	if s.deps == nil || s.deps.GHClient == nil {
+		return
+	}
+	// Install the grant resolver from the live config on every request, so a
+	// grant added or removed in the dashboard applies without a hive restart.
+	// A missing config fails closed.
+	cfg := s.deps.Config
+	s.deps.GHClient.SetExternalReviewerFunc(func(login, repo string) (bool, string) {
+		if cfg == nil {
+			return false, "no hive config loaded; external review verdicts are refused"
+		}
+		return cfg.Review.ExternalVerdicts.Allowed(login, repo)
+	})
+	// The owner exemption to the self-review rule is installed from the live
+	// config too, so an owner added or removed applies without a restart. A
+	// missing config fails closed (nobody is an owner).
+	s.deps.GHClient.SetExternalVerdictOwnerFunc(s.isOwnerLogin)
 }

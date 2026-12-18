@@ -412,7 +412,7 @@ func (s *Server) handleContributorAgentRole(w http.ResponseWriter, r *http.Reque
 		if s.contributeHub == nil {
 			s.contributeHub = NewContributeWSHub(s.logger, s)
 		}
-		if ok, reason := s.contributeHub.roleClaimAllowed(probe, role); !ok {
+		if ok, reason := s.contributeHub.roleClaimAllowedForRunner(probe, role, ownerAssignableClankerRoles[role]); !ok {
 			jsonError(w, reason, http.StatusBadRequest)
 			return
 		}

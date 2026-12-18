@@ -36,7 +36,7 @@ const RELAY_PATH = path.join(__dirname, 'contributor-relay.js');
 // bash and no WebSocket are ever touched.
 // ---------------------------------------------------------------------------
 
-function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, newSessionFails = false, gitStatus = '', ghIssueEditFailures = 0, subIssuesSummary = null, mlxPreflightError = null, forgejoResponse = null } = {}) {
+function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, newSessionFails = false, gitStatus = '', gitHead = '', ghIssueEditFailures = 0, subIssuesSummary = null, mlxPreflightError = null, forgejoResponse = null } = {}) {
   const commands = [];
   // #7924: how many `gh issue edit` calls fail before one succeeds — models a
   // label the repository does not define (the first add fails, the relay
@@ -286,6 +286,7 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
       if (commands.length < MAX_RECORDED_COMMANDS) commands.push(`git ${args.join(' ')}`);
       if (gitStatus instanceof Error) throw gitStatus;
       if (args.includes('status')) return gitStatus;
+      if (args.includes('rev-parse')) return gitHead;
       return '';
     }
     if (bin === 'tmux') {
@@ -24665,6 +24666,74 @@ function evalAssign(relay, hub, over) {
     base_sha: 'cafe1234',
   }, over || {})), hub);
 }
+
+test('clanker review: relay_capabilities declares clanker_review_v1', () => {
+  const relay = loadRelay();
+  try {
+    assert.ok(relay.RELAY_CAPABILITIES.includes('clanker_review_v1'));
+  } finally { teardown(relay); }
+});
+
+function reviewAssign(relay, hub) {
+  relay.handleMessage(JSON.stringify({
+    type: 'clanker_review_assign', task_id: 'crv-0123456789abcdef',
+    kind: 'clanker-review', repo: 'foo/bar', number: 5,
+    head_sha: 'a'.repeat(40), prompt: 'Review the change.',
+  }), hub);
+}
+
+test('clanker review: clanker_review_assign is declined while a real task is active', () => {
+  const relay = loadRelay();
+  try {
+    relay.setCurrentTask({ task_id: 'real', kind: 'issue', repo: 'foo/bar', number: 6 });
+    reviewAssign(relay, relay.getHubs()[0]);
+    assert.equal(relay.__sent.find(m => m.type === 'task_declined').reason, 'review_while_task_active');
+    assert.equal(relay.getCurrentTask().task_id, 'real');
+  } finally { teardown(relay); }
+});
+
+test('clanker review: the review agent environment has no GitHub token', () => {
+  const relay = loadRelay({ mode: 'headless', gitHead: 'a'.repeat(40),
+    execFileResult: { defer: true } });
+  const keys = ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_PAT'];
+  const previous = keys.map(key => process.env[key]);
+  try {
+    for (const key of keys) process.env[key] = 'dummy';
+    reviewAssign(relay, relay.getHubs()[0]);
+    const run = relay.__execFileCalls.find(c => c.opts && c.opts.cwd && c.opts.cwd.endsWith('review-checkout'));
+    assert.ok(run, 'review agent launched');
+    for (const key of keys) assert.ok(!(key in run.opts.env), key);
+    relay.__completeDeferredExecFile(null);
+  } finally {
+    keys.forEach((key, i) => {
+      if (previous[i] === undefined) delete process.env[key];
+      else process.env[key] = previous[i];
+    });
+    teardown(relay);
+  }
+});
+
+test('clanker review: result frame carries the verdict and comment files', () => {
+  for (const writeVerdict of [true, false]) {
+    const relay = loadRelay({ mode: 'headless', gitHead: 'a'.repeat(40), execFileResult: { defer: true } });
+    try {
+      reviewAssign(relay, relay.getHubs()[0]);
+      const run = relay.__execFileCalls.find(c => c.opts && c.opts.cwd && c.opts.cwd.endsWith('review-checkout'));
+      assert.ok(run, 'review agent launched');
+      const scratch = path.dirname(run.opts.cwd);
+      if (writeVerdict) fs.writeFileSync(path.join(scratch, 'hive-review-verdict.json'), '{"perspective":"correctness"}');
+      fs.writeFileSync(path.join(scratch, 'hive-review-comment.md'), 'Review comment');
+      relay.__completeDeferredExecFile(null);
+      const result = relay.__sent.find(m => m.type === 'clanker_review_result');
+      assert.ok(result);
+      assert.equal(result.result, writeVerdict ? 'completed' : 'failed');
+      if (writeVerdict) {
+        assert.equal(result.review_report, '{"perspective":"correctness"}');
+        assert.equal(result.review_body, 'Review comment');
+      }
+    } finally { teardown(relay); }
+  }
+});
 
 test('eval: eval_assign is declined without opt-in (#22338)', () => {
   const relay = loadRelay({ backend: 'copilot' });
