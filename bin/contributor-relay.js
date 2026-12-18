@@ -10862,6 +10862,7 @@ function clankerReviewEnv(scratchRoot) {
       delete env[key];
     }
   }
+  delete env.SSH_AUTH_SOCK;
   env.GH_CONFIG_DIR = path.join(scratchRoot, 'gh-config');
   env.GH_PROMPT_DISABLED = '1';
   env.GIT_CONFIG_GLOBAL = '/dev/null';
@@ -10903,8 +10904,31 @@ function runClankerReviewTask(task, hub) {
   let verdictFile;
   let commentFile;
   function readReviewFile(file) {
-    if (!file || !fs.existsSync(file)) return '';
-    return redactTokens(fs.readFileSync(file).slice(0, 65536).toString('utf8'));
+    if (!file) return '';
+    const maxBytes = 65536;
+    let fd;
+    try {
+      fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    } catch (e) {
+      if (e.code === 'ENOENT') return '';
+      throw e;
+    }
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile()) throw new Error('review artifact must be a regular file');
+      if (stat.size > maxBytes) throw new Error('review artifact exceeds 65536 bytes');
+      const buf = Buffer.alloc(maxBytes + 1);
+      let used = 0;
+      while (used < buf.length) {
+        const n = fs.readSync(fd, buf, used, buf.length - used, null);
+        if (n === 0) break;
+        used += n;
+      }
+      if (used > maxBytes) throw new Error('review artifact exceeds 65536 bytes');
+      return redactTokens(buf.subarray(0, used).toString('utf8'));
+    } finally {
+      fs.closeSync(fd);
+    }
   }
   function finish(reason) {
     if (settled) return;
@@ -10921,6 +10945,8 @@ function runClankerReviewTask(task, hub) {
       verdictText = readReviewFile(verdictFile);
       commentText = readReviewFile(commentFile);
     } catch (e) {
+      verdictText = '';
+      commentText = '';
       reason ||= `cannot read review files: ${e.message}`;
     }
     if (!verdictText.trim()) reason ||= 'review verdict file missing';
