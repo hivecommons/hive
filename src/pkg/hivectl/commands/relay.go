@@ -98,13 +98,17 @@ func newRelayTaskCommand(env *commandEnv) *cobra.Command {
 			"task or one of its parallel fix sessions. Each verb returns once the relay has applied it (within " +
 			"15 seconds); a relay older than this hivectl ignores it. pause needs the task's hive to support " +
 			"task_pause_v1 and hand-back task_release_v1. A task paused by the relay-wide pause is resumed " +
-			"with 'hivectl relay resume'.",
-		Example: "  hivectl relay task pause acme-opus 3f9c1d\n  hivectl relay task resume acme-opus 3f9c1d\n  hivectl relay task hand-back acme-opus 3f9c1d",
+			"with 'hivectl relay resume'. park (headless relays, hive with task_park_v1) freezes the task, hands " +
+			"the relay's slot to new work and keeps the task on the hive's pause clock; unpark needs a free slot. " +
+			"Parked tasks live in the relay's memory: a relay restart or a hive reconnect ends them.",
+		Example: "  hivectl relay task park acme-opus 3f9c1d\n  hivectl relay task unpark acme-opus 3f9c1d\n  hivectl relay task pause acme-opus 3f9c1d\n  hivectl relay task resume acme-opus 3f9c1d\n  hivectl relay task hand-back acme-opus 3f9c1d",
 	}
 	for _, v := range []struct{ use, action, short string }{
 		{"pause", hivectl.RelayTaskPause, "Freeze one task's agent and tell its hive the task is paused"},
 		{"resume", hivectl.RelayTaskResume, "Thaw one paused task"},
 		{"hand-back", hivectl.RelayTaskHandBack, "Release one task to the hive for another contributor"},
+		{"park", hivectl.RelayTaskPark, "Freeze a headless task and free the relay's slot for new work (#24846 H14)"},
+		{"unpark", hivectl.RelayTaskUnpark, "Bring a parked task back; the relay's slot must be free"},
 	} {
 		cmd.AddCommand(reportsResult(env, &cobra.Command{
 			Use:   v.use + " <name> <task-id>",

@@ -12,7 +12,7 @@ import (
 
 // Per-task control (#24846 H13).
 //
-// `hivectl relay task pause|resume|hand-back <name> <task-id>` writes
+// `hivectl relay task pause|resume|hand-back|park|unpark <name> <task-id>` writes
 // relay-task-control.json beside relay-control.json: a file of its own, so it
 // never replaces a relay-wide drain, pause or hand-back. The relay applies it
 // to the one task named, which is its primary task or a parallel fix session,
@@ -28,6 +28,8 @@ const (
 	RelayTaskPause    = "pause"
 	RelayTaskResume   = "resume"
 	RelayTaskHandBack = "hand_back"
+	RelayTaskPark     = "park"
+	RelayTaskUnpark   = "unpark"
 )
 
 // relayTaskControlWait bounds how long the verb waits for the relay to take
@@ -41,6 +43,8 @@ var (
 	ErrRelayTaskUnsupported = errors.New("the task's hive does not support that action")
 	// ErrRelayTaskPauseHeld reports a task paused by the relay-wide pause.
 	ErrRelayTaskPauseHeld = errors.New("the task is held by the relay-wide pause; lift it with 'hivectl relay resume'")
+	// ErrRelayTaskSlotBusy reports an unpark while the relay's task slot is taken.
+	ErrRelayTaskSlotBusy = errors.New("the relay is running another task; wait for it to finish or park it first")
 )
 
 type relayTaskControlFile struct {
@@ -91,9 +95,17 @@ func ControlRelayTask(ctx context.Context, instance *ProfileStore, taskID, actio
 			return false, nil
 		}
 		outcome = s.TaskControl.State
+		// park and unpark are answered by the hive after the relay sends the
+		// request, so "sent" is not yet an outcome.
+		if outcome == "sent" && (action == RelayTaskPark || action == RelayTaskUnpark) {
+			return false, nil
+		}
 		return true, nil
 	})
 	if errors.Is(err, errRelayWaitTimeout) {
+		if action == RelayTaskPark || action == RelayTaskUnpark {
+			return true, fmt.Errorf("the hive has not answered the %s request within %s; check 'hivectl relay status'", action, relayTaskControlWait)
+		}
 		return true, fmt.Errorf("the relay has not applied the request within %s (a relay older than this hivectl ignores it); "+
 			"the request stands and is applied when the relay next reads it", relayTaskControlWait)
 	}
@@ -105,6 +117,8 @@ func ControlRelayTask(ctx context.Context, instance *ProfileStore, taskID, actio
 		return false, fmt.Errorf("%w: %s", ErrRelayTaskNotFound, taskID)
 	case "unsupported":
 		return false, ErrRelayTaskUnsupported
+	case "slot_busy":
+		return false, ErrRelayTaskSlotBusy
 	case "relay_pause_holds":
 		return false, ErrRelayTaskPauseHeld
 	case "agent_not_found":
