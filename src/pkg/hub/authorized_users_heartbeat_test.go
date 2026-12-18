@@ -2,6 +2,8 @@ package hub
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -197,5 +199,79 @@ func TestHeartbeatOmitsAuthorizedUsersWhenRecordUnreadable(t *testing.T) {
 	resp = decodeHeartbeatResponse(t, s, `{"hive_id":"`+id+`","org":"acme"}`)
 	if resp.AuthorizedUsers != nil {
 		t.Fatalf("unreadable record: authorized_users = %v, want none delivered", resp.AuthorizedUsers)
+	}
+}
+
+// setupSaaSUsersDirOnly points saasUsersDir at a fresh temp dir for one test.
+func setupSaaSUsersDirOnly(t *testing.T) {
+	t.Helper()
+	origUsers := saasUsersDir
+	saasUsersDir = filepath.Join(t.TempDir(), "users")
+	if err := os.MkdirAll(saasUsersDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { saasUsersDir = origUsers })
+}
+
+// TestListAllSaaSUsersComplete_UnreadableLegacyRecordIsIncomplete: a legacy
+// "<login>.json" that exists but cannot be read must make the scan incomplete,
+// not count as a deletion. Loading it by identity tries the canonical
+// "github.<login>.json" first; that path is absent (ENOENT), and before the
+// fix its error masked the real one on the legacy file, so the scan called an
+// unreadable record removed and the list went out one login short
+// (hivecommons/hive#25018). A directory named carol.json gives EISDIR on read,
+// which holds even when the tests run as root.
+func TestListAllSaaSUsersComplete_UnreadableLegacyRecordIsIncomplete(t *testing.T) {
+	setupSaaSUsersDirOnly(t)
+
+	u := ensureSaaSUser("bob")
+	u.GitHubUsername = "bob"
+	if err := saveSaaSUser(u); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(saasUsersDir, "carol.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := captureDefaultLog(t)
+
+	if _, complete := listAllSaaSUsersComplete(); complete {
+		t.Error("an unreadable legacy record (EISDIR) must make the scan incomplete, not count as removed")
+	}
+	if out := log.String(); !strings.Contains(out, "carol") {
+		t.Errorf("no WARN naming the unreadable record:\n%s", out)
+	}
+
+	// readSaaSUserFile must surface the legacy file's real error too, not the
+	// canonical path's ENOENT.
+	if _, err := readSaaSUserFile("carol"); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("readSaaSUserFile(carol) error = %v, want the legacy file's non-ErrNotExist error", err)
+	}
+}
+
+// TestListAllSaaSUsersComplete_PermissionDeniedLegacyRecordIsIncomplete is the
+// same case with a mode-000 legacy file (EACCES). Root reads it regardless, so
+// the test is skipped there; the EISDIR test above covers root.
+func TestListAllSaaSUsersComplete_PermissionDeniedLegacyRecordIsIncomplete(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses file permissions; EISDIR variant covers this case")
+	}
+	setupSaaSUsersDirOnly(t)
+
+	u := ensureSaaSUser("bob")
+	u.GitHubUsername = "bob"
+	if err := saveSaaSUser(u); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(saasUsersDir, "carol.json")
+	if err := os.WriteFile(p, []byte(`{"github_username":"carol"}`), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p, 0o644) })
+
+	if _, complete := listAllSaaSUsersComplete(); complete {
+		t.Error("an unreadable legacy record (EACCES) must make the scan incomplete, not count as removed")
+	}
+	if _, err := readSaaSUserFile("carol"); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("readSaaSUserFile(carol) error = %v, want the legacy file's permission error", err)
 	}
 }

@@ -90,21 +90,33 @@ func saaSUserFilePaths(username string) []string {
 
 // readSaaSUserFile reads a user's JSON, trying the canonical filename then the
 // legacy fallback (see saaSUserFilePaths). Returns the first file that reads.
+// When none reads, the error is the first one that is not fs.ErrNotExist, so a
+// legacy record that exists but cannot be read (EACCES, EIO, EISDIR) is not
+// reported as missing just because the canonical path, tried first, is absent
+// (hivecommons/hive#25018). Only when every candidate is missing is the error
+// fs.ErrNotExist.
 func readSaaSUserFile(username string) ([]byte, error) {
-	var firstErr error
+	var notExistErr, otherErr error
 	for _, p := range saaSUserFilePaths(username) {
 		data, err := os.ReadFile(p)
 		if err == nil {
 			return data, nil
 		}
-		if firstErr == nil {
-			firstErr = err
+		if errors.Is(err, fs.ErrNotExist) {
+			if notExistErr == nil {
+				notExistErr = err
+			}
+		} else if otherErr == nil {
+			otherErr = err
 		}
 	}
-	if firstErr == nil {
-		firstErr = os.ErrNotExist
+	if otherErr != nil {
+		return nil, otherErr
 	}
-	return nil, firstErr
+	if notExistErr == nil {
+		notExistErr = os.ErrNotExist
+	}
+	return nil, notExistErr
 }
 
 // saveSaaSUserPath returns the file path a user record is written to. A GitHub
@@ -144,6 +156,15 @@ func loadSaaSUserErr(username string) (*SaaSUser, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseSaaSUserRecord(data)
+}
+
+// parseSaaSUserRecord decodes a user record's JSON and applies the read-time
+// normalisation every load does (nil Hives map, LoginCount floor, expired-grant
+// prune, CRM overlay). Shared by loadSaaSUserErr, which finds the file by
+// identity, and listAllSaaSUsersComplete, which reads the exact file the
+// directory listing named.
+func parseSaaSUserRecord(data []byte) (*SaaSUser, error) {
 	var u SaaSUser
 	if err := json.Unmarshal(data, &u); err != nil {
 		return nil, err
@@ -341,12 +362,21 @@ func listAllSaaSUsersComplete() (users []SaaSUser, complete bool) {
 		}
 		stem := strings.TrimSuffix(e.Name(), ".json")
 		// A canonical filename ("google.1078", "github.foo") decodes to its wire
-		// id; a legacy filename ("foo") does not — load it as the bare login.
+		// id; a legacy filename ("foo") does not — log it as the bare login.
 		key := stem
 		if id, ok := decodeUserFilename(stem); ok {
 			key = id
 		}
-		u, err := loadSaaSUserErr(key)
+		// Read the exact file the listing named, not the identity's candidate
+		// paths: loading a legacy "carol.json" by identity tries the canonical
+		// "github.carol.json" first, and that absent canonical file must not
+		// turn an unreadable legacy file into "missing". Here fs.ErrNotExist
+		// can only mean this very file is gone.
+		data, err := os.ReadFile(filepath.Join(saasUsersDir, e.Name()))
+		var u *SaaSUser
+		if err == nil {
+			u, err = parseSaaSUserRecord(data)
+		}
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				// The user was deleted between the directory read and this

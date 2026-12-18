@@ -1171,7 +1171,10 @@ func (b *boot) wireBootClosures() {
 			auditJournal = boundary.Executor.Journal
 		}
 		return &dashboard.Dependencies{
-			Config:            b.cfg,
+			Config: b.cfg,
+			// The delegated-decision PR context asks the same grace-aware
+			// owner question as the stage-label policy (hivecommons/hive#25018).
+			OwnerLogin:        dashboardOwnerLogin(b.cfg),
 			WorkflowStore:     wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
 			SkinLibrary:       skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
 			WorkflowRepoFiles: workflowRepoFiles(func() *github.Client { return b.ghClient }),
