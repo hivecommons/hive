@@ -25160,17 +25160,22 @@ test('clanker review: clanker_review_assign is declined while a real task is act
   } finally { teardown(relay); }
 });
 
-test('clanker review: the review agent environment has no GitHub token', () => {
+test('clanker review: the review agent environment excludes GitHub and relay credentials', () => {
   const relay = loadRelay({ mode: 'headless', gitHead: 'a'.repeat(40),
     execFileResult: { defer: true } });
-  const keys = ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_PAT'];
+  const keys = ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_PAT',
+    'HIVE_REGISTRATION_TOKEN', 'HIVE_LITELLM_API_KEY', 'HIVE_TEST_SECRET', 'AGENT_ROUTER_USAGE_KEY',
+    'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'];
   const previous = keys.map(key => process.env[key]);
   try {
     for (const key of keys) process.env[key] = 'dummy';
     reviewAssign(relay, relay.getHubs()[0]);
     const run = relay.__execFileCalls.find(c => c.opts && c.opts.cwd && c.opts.cwd.endsWith('review-checkout'));
     assert.ok(run, 'review agent launched');
-    for (const key of keys) assert.ok(!(key in run.opts.env), key);
+    for (const key of keys) {
+      assert.ok(!(key in run.opts.env), key);
+      assert.equal(process.env[key], 'dummy', 'relay still retains ' + key);
+    }
     relay.__completeDeferredExecFile(null);
   } finally {
     keys.forEach((key, i) => {

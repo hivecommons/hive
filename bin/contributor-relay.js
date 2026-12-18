@@ -11020,7 +11020,11 @@ function cleanupEvalScratch(scratchRoot) {
 function clankerReviewEnv(scratchRoot) {
   const env = evalChildEnv(path.join(scratchRoot, 'shim'));
   for (const key of Object.keys(env)) {
-    if (key.startsWith('GIT_CONFIG_')) delete env[key];
+    // A review reads untrusted PR content. Keep the relay's own credentials
+    // out of the subprocess even when the provider login is needed.
+    if (key.startsWith('GIT_CONFIG_') || /^HIVE_.*(TOKEN|SECRET|KEY)/.test(key) || key === 'AGENT_ROUTER_USAGE_KEY') {
+      delete env[key];
+    }
   }
   env.GH_CONFIG_DIR = path.join(scratchRoot, 'gh-config');
   env.GH_PROMPT_DISABLED = '1';
