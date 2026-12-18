@@ -121,6 +121,10 @@ test('it starts collapsed, with the counts and the last pass on one line', () =>
   assert.match(out, /role="button" tabindex="0" aria-expanded="false"/);
   assert.match(out, new RegExp('aria-controls="' + api.MEETINGS_IMPROVE_BODY_ID + '"'));
   assert.match(out, /class="dash-card-header section-header-toggle"[^>]*data-ux-tier="beginner"[^>]*data-action="meetingsImproveToggle"/);
+  // The delegated keydown dispatcher only passes the event when the element
+  // declares data-arg-types="e"; without it the key handler is called with
+  // no argument and Enter/Space/Escape silently do nothing.
+  assert.match(out, /data-keydown-action="meetingsImproveSectionKey" data-arg-types="e" data-keys="\*"/);
   assert.match(out, /class="section-chevron collapsed"/);
   assert.match(out, /id="meetings-improve-summary"/);
   assert.match(out, /3 open · 12 signals · 1 filed · 1 measured · last pass Dec 18, 2:00 PM/);

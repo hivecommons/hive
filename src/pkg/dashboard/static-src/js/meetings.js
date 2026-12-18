@@ -743,7 +743,7 @@
         '<div class="dash-card-header section-header-toggle" id="' + MEETINGS_IMPROVE_HEADER_ID + '"' +
         ' role="button" tabindex="0" aria-expanded="' + (collapsed ? 'false' : 'true') + '"' +
         ' aria-controls="' + bodyId + '" data-ux-tier="beginner"' +
-        ' data-action="meetingsImproveToggle" data-keydown-action="meetingsImproveSectionKey" data-keys="*"' +
+        ' data-action="meetingsImproveToggle" data-keydown-action="meetingsImproveSectionKey" data-arg-types="e" data-keys="*"' +
         ' title="Collapse or expand the Betty improvement details">' +
         '<span class="section-chevron' + (collapsed ? ' collapsed' : '') + '" aria-hidden="true">▼</span>' +
         '<span class="dash-card-title"><span class="dash-card-title-text">🐝 Betty improvement</span></span>' +
