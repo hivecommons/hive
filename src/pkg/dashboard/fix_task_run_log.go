@@ -156,7 +156,7 @@ func (h *ContributeWSHub) recordFixTaskRun(c *ContributorConnection, taskID stri
 // now, while the connection still describes the run; the GitHub reads and
 // the append run on their own goroutine so a slow GitHub never stalls the
 // contributor's frame handling. settle maps GitHub's answer to the push
-// state to record. Tests wait on fixPushChecks.
+// state to record. Close waits on fixPushChecks, as do tests.
 func (h *ContributeWSHub) recordFixTaskRunAfterPushCheck(c *ContributorConnection, login, taskID string, prs []WSFixPR, dispatchedAt time.Time, res fixRunResult, settle func(push string, checked bool) (string, bool)) {
 	rec, ok := h.fixTaskRunRecord(c, taskID, prs, dispatchedAt, res)
 	if !ok {

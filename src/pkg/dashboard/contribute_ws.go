@@ -7436,6 +7436,9 @@ func (h *ContributeWSHub) Close() {
 	if h.standbyReconcileDone != nil {
 		<-h.standbyReconcileDone
 	}
+	// Let rework records still waiting on their GitHub push check (#25017)
+	// land before the hub, and its data directory, go away.
+	h.fixPushChecks.Wait()
 	h.flushRelayRejected()
 	if h.server != nil {
 		if stopper, ok := h.server.StageExecutor().(interface{ Stop() }); ok {
