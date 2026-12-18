@@ -284,6 +284,21 @@
       kbNextPage: function () { kbChangePage(1); },
       gh18: function (event, A) { kbRemoveGitSource(A[0],A[1]); },
       gh19: function (event, A) { this.style.display='none'; },
+      /* A tracker row's clanker face that cannot load becomes the actor's own
+         glyph rather than a hole: the row must still say WHO is on it. The
+         image carries the glyph's class, kind and label (clankerFace), so the
+         fallback is byte-identical to a row that knows no login. */
+      hamFaceFallback: function () {
+        const svg = typeof stageTrackerIcon === 'function'
+          ? stageTrackerIcon(this.getAttribute('data-face-kind') || 'clanker',
+            this.getAttribute('data-face-class') || 'ham-ico ham-actor-ico',
+            this.getAttribute('data-face-label') || '')
+          : '';
+        if (!svg) { this.style.display = 'none'; return; }
+        const holder = document.createElement('span');
+        holder.innerHTML = svg;
+        this.replaceWith(holder.firstChild || holder);
+      },
       gh20: function (event, A) { this.style.borderColor='var(--blue)'; },
       gh21: function (event, A) { this.style.borderColor='var(--border)'; },
       gh22: function (event, A) { this.style.borderColor='var(--muted)'; },
