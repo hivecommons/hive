@@ -72463,7 +72463,7 @@ function burnAreaChart() {
       login = String(login || '').trim().toLowerCase();
       if (!login) return;
       const body = document.getElementById(contributorClankerRolesBodyID(login));
-      const btn = document.querySelector('[data-action="toggleContributorClankerRoles"][data-arg0="' + login + '"]');
+      const btn = document.querySelector('.contrib-clanker-toggle[data-arg0="' + login + '"]');
       const open = !(btn && btn.getAttribute('aria-expanded') === 'true');
       if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
       const caret = btn && btn.querySelector ? btn.querySelector('.contrib-clanker-caret') : null;
