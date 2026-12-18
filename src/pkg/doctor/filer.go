@@ -14,14 +14,12 @@ import (
 // somebody will silently raise, so both live here and both are rendered into
 // the policy and the kick from these values.
 const (
-	// MaxWritesPerRun bounds how many issues or comments one doctor run may
-	// add. A run that finds four distinct problems reports the three it can
-	// act on and names the fourth in its output for a person to file.
+	// MaxWritesPerRun is a courtesy limit for one diagnosis session. Filer
+	// enforces it in memory; separate CLI invocations do not share this count.
 	MaxWritesPerRun = 3
-	// MaxWritesPerDay bounds one hive's accepted doctor writes in a UTC day,
-	// across every run. A doctor run by a different contributor on the same
-	// hive shares this budget because the issue tracker is the resource being
-	// protected, not the contributor.
+	// MaxWritesPerDay bounds writes against one hive per local ledger in
+	// a UTC day. Different contributors, machines or ledger paths have
+	// independent budgets; neither hive identity nor path is hub-verified.
 	MaxWritesPerDay = 10
 )
 
@@ -69,9 +67,9 @@ type Outcome struct {
 
 // Filer applies the duplicate rule and the two volume caps around a Sink.
 //
-// A Filer is per hive: the daily budget it enforces is the hive's, so one
-// Filer must not be shared between hives. A run is one diagnosis session; call
-// BeginRun before each.
+// A Filer is scoped to one hive and one local ledger. A run is one diagnosis
+// session; call BeginRun before each. Separate processes share only the
+// daily ledger, if they use the same path and hive ID.
 type Filer struct {
 	sink   Sink
 	now    func() time.Time

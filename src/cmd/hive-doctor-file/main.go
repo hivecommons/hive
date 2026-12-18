@@ -137,6 +137,8 @@ func run(args []string, stdout, stderr io.Writer, cmdRunner runner) int {
 	sink := cliSink{runner: cmdRunner, repo: opts.repo}
 	ledger := doctor.FileLedger{HiveID: payload.HiveID, Path: opts.ledgerPath}
 	filer := doctor.NewFilerWithLedger(sink, time.Now, ledger)
+	// One CLI invocation files at most one report. The session-wide courtesy
+	// limit is in the role policy; only the day ledger spans invocations.
 	filer.BeginRun()
 	outcome, err := filer.File(context.Background(), payload)
 	fmt.Fprintln(stdout, outcome.Reason)

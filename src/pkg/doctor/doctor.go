@@ -7,9 +7,10 @@
 // against someone else's hive. A relay that can only take work cannot say
 // "this hive is unhealthy, here is why". The doctor is that voice, and the
 // whole design is shaped by the obvious failure mode: an agent with write
-// credentials pointed at a hive, filing the same issue every hour. Every
-// filing therefore goes through Filer, which refuses duplicates, refuses past
-// a per-run cap and refuses past a per-day cap (hivecommons/hive#24939).
+// credentials pointed at a hive, filing the same issue every hour. The filing
+// helper uses Filer to search for duplicates and enforce a local daily
+// ledger. The session limit is a courtesy rule across CLI invocations
+// (hivecommons/hive#24939).
 package doctor
 
 // Role is the agent role name. It is the value of AgentConfig.Role that routes

@@ -134,3 +134,22 @@ func TestSignalKeyCannotBeRedirected(t *testing.T) {
 		t.Fatalf("marker %q has more than one separator", p.Marker())
 	}
 }
+
+func TestPayloadRedactsCredentialsInPublicReport(t *testing.T) {
+	payload := validPayload("status")
+	token := "ghp_" + strings.Repeat("a", 36)
+	bearer := strings.Repeat("b", 24)
+	legacy := strings.Repeat("c", 40)
+	t.Setenv("GH_TOKEN", legacy)
+	payload.Summary = "request failed with " + token
+	payload.Checked = []string{"status: " + token + " " + legacy}
+	payload.Repro = "curl -H 'Authorization: Bearer " + bearer + "' /api/status"
+	for _, rendered := range []string{payload.Title(), payload.Body()} {
+		if strings.Contains(rendered, token) || strings.Contains(rendered, bearer) || strings.Contains(rendered, legacy) {
+			t.Fatal("rendered report contains credential material")
+		}
+		if !strings.Contains(rendered, "[REDACTED]") {
+			t.Fatal("rendered report does not indicate redaction")
+		}
+	}
+}

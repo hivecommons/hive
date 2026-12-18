@@ -216,7 +216,8 @@ func (c *Config) ValidateClankerAgentSettings(roles []string, grants []ClankerAg
 		if role == ClankerRoleSupervisor {
 			return fmt.Errorf("hub.clanker_agent_roles: supervisor is never runnable by a Clanker; remove it")
 		}
-		if !c.AgentRoleConfigured(role) {
+		// hive-doctor is an external diagnostic role that needs no resident agent.
+		if !c.AgentRoleConfigured(role) && role != "hive-doctor" {
 			return fmt.Errorf("hub.clanker_agent_roles: %q is not a configured agent role", role)
 		}
 	}

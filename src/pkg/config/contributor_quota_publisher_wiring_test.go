@@ -87,3 +87,25 @@ func TestV6JustfileDefaultsContributorImageToCandidate(t *testing.T) {
 		t.Fatalf("Justfile must default hive_image to the :candidate channel v6 publishes, keeping the HIVE_CONTRIBUTOR_IMAGE override; want line %q (hivecommons/hive#23985)", want)
 	}
 }
+
+func TestContributorShipsDoctorFiler(t *testing.T) {
+	for file, want := range map[string][]string{
+		"src/Dockerfile.contributor": {
+			"go build -o /hive-doctor-file ./cmd/hive-doctor-file",
+			"COPY --from=quota-publisher-builder /hive-doctor-file /usr/local/bin/hive-doctor-file",
+			"RUN test -x /usr/local/bin/hive-doctor-file",
+		},
+		"Justfile": {
+			"go build -o \"$DOCTOR_BIN_DIR/hive-doctor-file\" ./cmd/hive-doctor-file",
+			`export PATH="$DOCTOR_BIN_DIR:$PATH"`,
+			`-e "PATH=$PATH"`,
+		},
+	} {
+		body := readRepoFile(t, file)
+		for _, clause := range want {
+			if !strings.Contains(body, clause) {
+				t.Errorf("%s does not ship the doctor filer: missing %q", file, clause)
+			}
+		}
+	}
+}

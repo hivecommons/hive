@@ -2,6 +2,8 @@ package dashboard
 
 import (
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -88,8 +90,32 @@ func TestHiveDoctorClankerClaimUsesClankerGrant(t *testing.T) {
 		t.Fatal("a contribute-delegation grant must not authorize a Clanker-run hive-doctor")
 	}
 
-	cfg.Hub.ClankerAgentRoles = []string{scheduler.RoleHiveDoctor}
-	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "doc", Role: scheduler.RoleHiveDoctor}}
+	path := filepath.Join(t.TempDir(), "hive.yaml")
+	data := `project:
+  org: acme
+  repos: [widgets]
+github:
+  token: ghp_test
+agents:
+  bot:
+    backend: claude
+hub:
+  clanker_agent_roles: [hive-doctor]
+  clanker_agent_grants:
+    - login: doc
+      role: hive-doctor
+`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.LoadWithOverrides(path, "-")
+	if err != nil {
+		t.Fatalf("load ClankeR doctor config: %v", err)
+	}
+	if _, exists := loaded.Agents[scheduler.RoleHiveDoctor]; exists {
+		t.Fatal("doctor grant must not create a resident doctor")
+	}
+	s.deps.Config = loaded
 	if ok, reason := hub.roleClaimAllowedForRunner(conn, scheduler.RoleHiveDoctor, true); !ok {
 		t.Fatalf("granted Clanker-run hive-doctor was refused: %s", reason)
 	}

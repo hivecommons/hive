@@ -2,9 +2,11 @@ package doctor
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/fleetreport"
 )
 
@@ -208,6 +210,7 @@ func safeKeyPart(s string) string {
 // "|" would break the table, and a value carrying "<" could otherwise plant an
 // HTML comment (including a second dedupe marker) that a later search reads.
 func markdownCell(s string) string {
+	s = redactReportText(s)
 	s = strings.ReplaceAll(s, "\r", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
 	s = strings.ReplaceAll(s, "|", "\\|")
@@ -220,9 +223,21 @@ func markdownCell(s string) string {
 
 // singleLine reduces a title fragment to one line without table escaping.
 func singleLine(s string) string {
+	s = redactReportText(s)
 	s = strings.ReplaceAll(s, "\r", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
 	s = strings.ReplaceAll(s, "<", "&lt;")
 	s = strings.ReplaceAll(s, ">", "&gt;")
 	return strings.TrimSpace(strings.Join(strings.Fields(s), " "))
+}
+
+// redactReportText scrubs recognized credential shapes and the GitHub tokens
+// available to the current relay, including legacy tokens without a prefix.
+func redactReportText(s string) string {
+	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"} {
+		if value := os.Getenv(name); value != "" {
+			s = strings.ReplaceAll(s, value, "[REDACTED]")
+		}
+	}
+	return logscrub.ScrubString(s)
 }

@@ -55,35 +55,19 @@ func TestHiveDoctorRoleRoutesByRoleNotName(t *testing.T) {
 		"merge",
 		"change-config",
 		"upgrade",
-		"duplicate",
-		doctor.TitlePrefix,
+		"resident agent inside the hive",
+		"Never include credentials",
+		"Do not use hive-doctor-file",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("doctor kick is missing %q:\n%s", want, msg)
 		}
 	}
-	// The caps in the kick come from the same constants the filer enforces.
-	for _, want := range []string{"3 writes per run", "10 per UTC day"} {
-		if !strings.Contains(msg, want) {
-			t.Errorf("doctor kick is missing the volume rule %q:\n%s", want, msg)
-		}
+	if !strings.Contains(msg, s.cfg.Project.WritingGuide) {
+		t.Errorf("doctor kick must include the writing guide:\n%s", msg)
 	}
-	// The doctor is a guest with no hive App credential. It must be told the
-	// one command that enforces dedupe and the caps, and it must not be handed
-	// the resident agent's App-token write contract.
-	if !strings.Contains(msg, "hive-doctor-file") {
-		t.Errorf("doctor kick must name hive-doctor-file as its only write path:\n%s", msg)
-	}
-	guide := strings.Index(msg, s.cfg.Project.WritingGuide)
-	filing := strings.Index(msg, "hive-doctor-file --repo")
-	if guide < 0 || filing < 0 || guide > filing {
-		t.Errorf("doctor kick must put the writing guide before the filing command:\n%s", msg)
-	}
-	if strings.Contains(msg, "## Project Authentication") {
-		t.Errorf("doctor kick must not carry the App-token write contract:\n%s", msg)
-	}
-	if !strings.Contains(msg, "Do not use `gh issue create`") {
-		t.Errorf("doctor kick must forbid every write path except hive-doctor-file:\n%s", msg)
+	if strings.Contains(msg, "## Project Authentication") || strings.Contains(msg, "hive-doctor-file --repo") {
+		t.Errorf("resident doctor kick must not provide an issue-write contract:\n%s", msg)
 	}
 }
 

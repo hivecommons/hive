@@ -13,7 +13,8 @@ import (
 // is already spent. Filer turns it into a refusal that names the cap.
 var ErrDailyCapExceeded = errors.New("hive doctor daily write cap reached")
 
-// DayLedger is the cross-run record of one hive's accepted doctor writes.
+// DayLedger records accepted doctor writes across runs sharing one local
+// ledger for a hive ID.
 //
 // Reserve is the enforcement point, not Save-after-the-fact: a caller that
 // reserves first and writes second cannot overrun the cap by crashing between

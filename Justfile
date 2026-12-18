@@ -1620,6 +1620,20 @@ contribute-hive backend="" mode="docker": check-version
         exit 1
       fi
 
+      # Install the doctor filing helper for native relays before launching the
+      # agent so both interactive and headless agents inherit its PATH.
+      if ! command -v hive-doctor-file >/dev/null 2>&1; then
+        DOCTOR_BIN_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}/hive/bin"
+        if command -v go >/dev/null 2>&1 && mkdir -p "$DOCTOR_BIN_DIR" && \
+            (cd "$(dirname "$SCRIPT_DIR")/src" && go build -o "$DOCTOR_BIN_DIR/hive-doctor-file" ./cmd/hive-doctor-file); then
+          export PATH="$DOCTOR_BIN_DIR:$PATH"
+        elif [[ -x "$DOCTOR_BIN_DIR/hive-doctor-file" ]]; then
+          export PATH="$DOCTOR_BIN_DIR:$PATH"
+        else
+          echo "NOTE: hive-doctor-file is unavailable; doctor reports must stay in run output. Install it with Go or use the contributor image." >&2
+        fi
+      fi
+
       # The hub's assignment prompt tells the agent to clone into
       # "$HIVE_WORKSPACE_DIR/<owner>/<repo>" (buildTaskPrompt in
       # src/pkg/dashboard/contribute_ws.go). Only the CONTAINER entrypoint
@@ -1954,7 +1968,7 @@ contribute-hive backend="" mode="docker": check-version
       # "=name" targets match exactly ("=name:" for pane commands). A bare name
       # falls back to a prefix match, so hive-acme could hit hive-acme-2.
       tmux kill-session -t "=$TMUX_SESSION" 2>/dev/null || true
-      tmux new-session -d -s "$TMUX_SESSION" -x 200 -y 50 -c "$HIVE_WORKSPACE_DIR"
+      tmux new-session -d -s "$TMUX_SESSION" -x 200 -y 50 -c "$HIVE_WORKSPACE_DIR" -e "PATH=$PATH"
       tmux send-keys -t "=${TMUX_SESSION}:" "cd $(printf %q "$HIVE_AGENT_CWD") && $AGENT_LAUNCH_CMD" Enter
 
       # Surface a poisoned tmux server rather than letting the backend die a

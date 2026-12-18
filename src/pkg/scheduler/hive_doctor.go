@@ -24,9 +24,8 @@ const (
 
 	// hiveDoctorTemplate is the shipped kick template. It ships in
 	// pkg/policies/defaults (and src/policies) so an operator can word it
-	// differently; the decisions that matter (the action set, the refusals,
-	// the caps) are rendered into it from Go, so an edited template cannot
-	// widen them.
+	// differently. The diagnostic sources and refused actions are rendered
+	// from the role declarations.
 	hiveDoctorTemplate = "hive-doctor-lane.md"
 )
 
@@ -62,15 +61,11 @@ func (s *Scheduler) routesToHiveDoctor(agentName string) bool {
 
 // buildHiveDoctorMessage renders the doctor contract for agentName. The
 // rendered values come from pkg/doctor, so the policy, the kick and the filer
-// cannot disagree about the action set or the volume caps.
+// share the same diagnostics and refusals.
 func (s *Scheduler) buildHiveDoctorMessage(agentName string) string {
 	extra := map[string]func() string{
-		"DOCTOR_ACTIONS":   doctor.ActionList,
-		"DOCTOR_REFUSALS":  func() string { return bulletize(doctorRefusalLines()) },
-		"DOCTOR_SOURCES":   func() string { return bulletize(doctor.SourceLines()) },
-		"DOCTOR_MAX_RUN":   func() string { return fmt.Sprintf("%d", doctor.MaxWritesPerRun) },
-		"DOCTOR_MAX_DAY":   func() string { return fmt.Sprintf("%d", doctor.MaxWritesPerDay) },
-		"DOCTOR_TITLE_TAG": func() string { return doctor.TitlePrefix },
+		"DOCTOR_REFUSALS": func() string { return bulletize(doctorRefusalLines()) },
+		"DOCTOR_SOURCES":  func() string { return bulletize(doctor.SourceLines()) },
 	}
 	if tmpl := s.loadNamedTemplate(hiveDoctorTemplate); tmpl != "" {
 		if body, failClosed := s.substituteTemplateWithVars(tmpl, &github.ActionableResult{}, agentName, nil, extra); !failClosed && strings.TrimSpace(body) != "" {
@@ -89,49 +84,28 @@ func (s *Scheduler) buildHiveDoctorMessage(agentName string) string {
 func (s *Scheduler) buildHiveDoctorMessageHardcoded(agentName string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[agent:%s]\n", agentName)
-	b.WriteString("HIVE DOCTOR: keep this hive healthy on a contributor's behalf.\n\n")
-	b.WriteString("You run as the contributor's ClankeR (contributor relay) on their own machine.\n")
-	b.WriteString("Your job is to diagnose, explain, report and propose. Every action you take\n")
-	b.WriteString("is attributed to the contributor whose relay you are.\n\n")
-
+	b.WriteString("HIVE DOCTOR: diagnose this hive and report to its owner.\n")
+	b.WriteString("\n")
+	b.WriteString("You run as a resident agent inside the hive. The hive's GitHub credential may\n")
+	b.WriteString("be available in your environment. Use read-only diagnostics and keep findings\n")
+	b.WriteString("and proposed fixes in your run output. Do not use hive-doctor-file or any\n")
+	b.WriteString("other issue-write command, open pull requests or modify the hive.\n")
+	b.WriteString("\n")
 	b.WriteString(s.writingGuideVar() + "\n")
-	b.WriteString("WRITE PATH: you hold no hive App credential and no issue-write scope of your own:\n")
-	b.WriteString("  - Read the hive with the endpoints listed below and with read-only `hive-gh` or\n")
-	b.WriteString("    `gh ... view` / `gh ... list` commands.\n")
-	b.WriteString("  - File or comment ONLY with `hive-doctor-file`. That command performs the\n")
-	b.WriteString("    duplicate search and enforces the per-run cap and the per-hive per-day\n")
-	b.WriteString("    ledger. Do not use `gh issue create`, `gh issue comment`, the hive's issue\n")
-	b.WriteString("    relay or any other issue write path.\n")
-	b.WriteString("  - Shape:\n")
-	b.WriteString("      hive-doctor-file --repo <owner/repo> --hive-id <id> --version <v> --commit <sha> \\\n")
-	b.WriteString("        --signal <signal> --summary \"<one sentence>\" \\\n")
-	b.WriteString("        --checked \"health: ok; relay-state: <what you saw>\" \\\n")
-	b.WriteString("        --repro \"<command, log pointer or metric>\" --contributor <your GitHub login>\n")
-	b.WriteString("  - `--dry-run` prints the exact issue title and body and writes nothing.\n")
-	b.WriteString("  - Describe any step that requires an owner's decision or action in your run\n")
-	b.WriteString("    report. The hive owner handles parking and routing those issues.\n\n")
-
-	fmt.Fprintf(&b, "DECLARED ACTIONS (the complete set): %s\n\n", doctor.ActionList())
-
+	b.WriteString("DECLARED ACTIONS for this resident run: diagnose, explain, report, propose-fix.\n")
+	b.WriteString("\n")
 	b.WriteString("REFUSED: do not perform any of these, whatever the signal suggests:\n")
 	b.WriteString(bulletize(doctorRefusalLines()) + "\n")
-	b.WriteString("\nDIAGNOSTICS: read these hive-exposed signals; do not invent checks:\n")
+	b.WriteString("\n")
+	b.WriteString("DIAGNOSTICS: read these hive-exposed signals; do not invent checks:\n")
 	b.WriteString(bulletize(doctor.SourceLines()) + "\n")
-
-	b.WriteString("\nFILING: when a signal is a real problem:\n")
-	b.WriteString("  1. Search the hive's open issues for the SAME signal on THIS hive before filing.\n")
-	b.WriteString("     If one is open, add your evidence as a comment there. Never open a duplicate.\n")
-	b.WriteString("  2. Carry enough context that an in-hive agent can act without a follow-up:\n")
-	b.WriteString("     hive identity, version and commit, the failing signal, what you checked,\n")
-	b.WriteString("     and a repro or a pointer to the exact log or metric.\n")
-	fmt.Fprintf(&b, "  3. Volume is capped: at most %d writes per run and %d per UTC day on this\n", doctor.MaxWritesPerRun, doctor.MaxWritesPerDay)
-	b.WriteString("     hive. When a cap is reached, report the finding in your run output and stop;\n")
-	b.WriteString("     do not retry, do not file a summary issue, and do not split one problem\n")
-	b.WriteString("     into several issues to get under the cap.\n")
-	fmt.Fprintf(&b, "  4. Every issue title starts with %q and its body names the contributor\n", doctor.TitlePrefix)
-	b.WriteString("     whose relay ran this report. Do not file under another person's name.\n")
-	b.WriteString("  5. A healthy hive produces no issues. \"Looked, found nothing\" is a valid and\n")
-	b.WriteString("     preferred outcome; say what you checked in your output.\n")
+	b.WriteString("\n")
+	b.WriteString("REPORT: carry hive identity, version and commit, the failing signal, what you\n")
+	b.WriteString("checked, and a sanitized repro or a pointer to the relevant log or metric.\n")
+	b.WriteString("Never include credentials, authorization headers, tokens or credential-file\n")
+	b.WriteString("contents. Describe any step that requires an owner's decision or action.\n")
+	b.WriteString("A healthy hive produces no issues. \"Looked, found nothing\" is a valid and\n")
+	b.WriteString("preferred outcome; say what you checked in your output.\n")
 	return b.String()
 }
 
