@@ -98,7 +98,7 @@ func TestContributorShipsDoctorFiler(t *testing.T) {
 		"Justfile": {
 			"go build -o \"$DOCTOR_BIN_DIR/hive-doctor-file\" ./cmd/hive-doctor-file",
 			`export PATH="$DOCTOR_BIN_DIR:$PATH"`,
-			`-e "PATH=$PATH"`,
+			`BUILD_CACHE_ENV="$BUILD_CACHE_ENV PATH=$(printf %q "$PATH")"`,
 		},
 	} {
 		body := readRepoFile(t, file)
@@ -106,6 +106,15 @@ func TestContributorShipsDoctorFiler(t *testing.T) {
 			if !strings.Contains(body, clause) {
 				t.Errorf("%s does not ship the doctor filer: missing %q", file, clause)
 			}
+		}
+	}
+	// PATH reaches the pane on the launch line, never through
+	// `tmux new-session -e`, which tmux before 3.2 rejects (and the recipe
+	// runs under set -e, so every native launch would abort).
+	for _, line := range strings.Split(readRepoFile(t, "Justfile"), "\n") {
+		code := strings.TrimSpace(line)
+		if !strings.HasPrefix(code, "#") && strings.Contains(code, "tmux new-session") && strings.Contains(code, " -e ") {
+			t.Errorf("Justfile passes environment with tmux new-session -e (tmux 3.2+ only): %s", code)
 		}
 	}
 }

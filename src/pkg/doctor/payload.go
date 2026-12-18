@@ -231,12 +231,25 @@ func singleLine(s string) string {
 	return strings.TrimSpace(strings.Join(strings.Fields(s), " "))
 }
 
-// redactReportText scrubs recognized credential shapes and the GitHub tokens
-// available to the current relay, including legacy tokens without a prefix.
+// redactedEnvTokens names the environment variables whose literal values are
+// scrubbed from a report: the GitHub tokens available to the current relay,
+// including legacy tokens without a prefix, and the hive tokens the relay
+// exports to its agent. HIVE_REGISTRATION_TOKEN carries one token per hub,
+// comma-separated, and none has a shape logscrub recognises.
+var redactedEnvTokens = []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "HIVE_REGISTRATION_TOKEN", "HIVE_TOKEN"}
+
+// minRedactedTokenLen keeps a stray short value (a placeholder, a single
+// character) from blanking ordinary words throughout a report.
+const minRedactedTokenLen = 8
+
+// redactReportText scrubs recognized credential shapes and the literal values
+// of redactedEnvTokens.
 func redactReportText(s string) string {
-	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"} {
-		if value := os.Getenv(name); value != "" {
-			s = strings.ReplaceAll(s, value, "[REDACTED]")
+	for _, name := range redactedEnvTokens {
+		for _, value := range strings.Split(os.Getenv(name), ",") {
+			if value = strings.TrimSpace(value); len(value) >= minRedactedTokenLen {
+				s = strings.ReplaceAll(s, value, "[REDACTED]")
+			}
 		}
 	}
 	return logscrub.ScrubString(s)

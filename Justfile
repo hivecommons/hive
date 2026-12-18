@@ -1901,6 +1901,11 @@ contribute-hive backend="" mode="docker": check-version
       # exports it and starts that container's own tmux server in the same
       # process.
       BUILD_CACHE_ENV="HIVE_WORKSPACE_DIR=$(printf %q "$HIVE_WORKSPACE_DIR")"
+      # PATH travels on the launch line for the same reason, so the agent finds
+      # hive-doctor-file when the recipe put its cache dir on PATH above. Not
+      # `tmux new-session -e`: that needs tmux 3.2, and under `set -e` an older
+      # tmux (Debian 11, RHEL 8) would abort every native launch.
+      BUILD_CACHE_ENV="$BUILD_CACHE_ENV PATH=$(printf %q "$PATH")"
       BUILD_CACHE_ENV="$BUILD_CACHE_ENV GOCACHE=$(printf %q "$HIVE_AGENT_CACHE_DIR/go-build")"
       BUILD_CACHE_ENV="$BUILD_CACHE_ENV GOMODCACHE=$(printf %q "$HIVE_AGENT_CACHE_DIR/go-mod")"
       BUILD_CACHE_ENV="$BUILD_CACHE_ENV GOTMPDIR=$(printf %q "$HIVE_AGENT_CACHE_DIR/tmp")"
@@ -1968,7 +1973,7 @@ contribute-hive backend="" mode="docker": check-version
       # "=name" targets match exactly ("=name:" for pane commands). A bare name
       # falls back to a prefix match, so hive-acme could hit hive-acme-2.
       tmux kill-session -t "=$TMUX_SESSION" 2>/dev/null || true
-      tmux new-session -d -s "$TMUX_SESSION" -x 200 -y 50 -c "$HIVE_WORKSPACE_DIR" -e "PATH=$PATH"
+      tmux new-session -d -s "$TMUX_SESSION" -x 200 -y 50 -c "$HIVE_WORKSPACE_DIR"
       tmux send-keys -t "=${TMUX_SESSION}:" "cd $(printf %q "$HIVE_AGENT_CWD") && $AGENT_LAUNCH_CMD" Enter
 
       # Surface a poisoned tmux server rather than letting the backend die a

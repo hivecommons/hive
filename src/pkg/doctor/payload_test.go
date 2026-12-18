@@ -143,8 +143,16 @@ func TestPayloadRedactsCredentialsInPublicReport(t *testing.T) {
 	t.Setenv("GH_TOKEN", legacy)
 	payload.Summary = "request failed with " + token
 	payload.Checked = []string{"status: " + token + " " + legacy}
-	payload.Repro = "curl -H 'Authorization: Bearer " + bearer + "' /api/status"
+	// The relay exports the hub registration tokens (one per hub,
+	// comma-separated) to its agent; neither has a recognisable shape.
+	regA, regB := "reg"+strings.Repeat("d", 29), "reg"+strings.Repeat("e", 29)
+	t.Setenv("HIVE_REGISTRATION_TOKEN", regA+", "+regB)
+	payload.Repro = "curl -H 'Authorization: Bearer " + bearer + "' -H 'X-Hive-Token: " + regA + "' /api/status"
+	payload.Checked = append(payload.Checked, "hub token "+regB)
 	for _, rendered := range []string{payload.Title(), payload.Body()} {
+		if strings.Contains(rendered, regA) || strings.Contains(rendered, regB) {
+			t.Fatal("rendered report contains a hub registration token")
+		}
 		if strings.Contains(rendered, token) || strings.Contains(rendered, bearer) || strings.Contains(rendered, legacy) {
 			t.Fatal("rendered report contains credential material")
 		}
