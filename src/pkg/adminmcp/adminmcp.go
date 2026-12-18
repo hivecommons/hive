@@ -379,6 +379,7 @@ func toolDefs(writesEnabled bool, unavailableReason string) []map[string]any {
 		{ToolEffectiveModelsRead, effectiveModelsReadDescription},
 		{ToolContributorOutcomesRead, contributorOutcomesReadDescription},
 		{ToolGitHubAPIUsage, gitHubAPIUsageDescription},
+		{ToolBudgetPaceRead, budgetPaceReadDescription},
 		{ToolContributorsList, "Read the capped list of contributors known to this hive."},
 		{ToolKnowledgeRead, "Read knowledge-system health and statistics."},
 		{ToolHiveAdvisor, "Read hive advisor recommendations."},
@@ -423,7 +424,7 @@ func AllowedTool(name string) bool {
 	case ToolLaunchCostRead, ToolMergedPRsRead, ToolACMMEvaluation:
 		return true
 	case ToolHiveStatus, ToolFleetStatus, ToolVersionRead, ToolClaudeAuthStatus, ToolAgentsList, ToolRunsList, ToolLeasesList, ToolClaimsList,
-		ToolPlansList, ToolAuditLog, ToolItemHistoryRead, ToolSettingsRead, ToolAutonomyReadiness, ToolSpendRead, ToolPRModelsRead, ToolContributorModelStatsRead, ToolEffectiveModelsRead, ToolContributorOutcomesRead, ToolGitHubAPIUsage,
+		ToolPlansList, ToolAuditLog, ToolItemHistoryRead, ToolSettingsRead, ToolAutonomyReadiness, ToolSpendRead, ToolPRModelsRead, ToolContributorModelStatsRead, ToolEffectiveModelsRead, ToolContributorOutcomesRead, ToolGitHubAPIUsage, ToolBudgetPaceRead,
 		ToolContributorsList, ToolKnowledgeRead, ToolHiveAdvisor, ToolAdvisorRecords, ToolAgentNudgeStatus,
 		ToolIssuesByBand, ToolPrsByBand, ToolReviewQueue, ToolContributorQueue, ToolStageTrackerRead, ToolDelegatedDecisionStatus, ToolGovernorSetup, ToolLogRead, ToolLogSources, ToolWritePreview, ToolWriteConfirm,
 		ToolSkinsList, ToolSkinsGet, ToolSkinsValidate,
@@ -527,7 +528,7 @@ func inputSchema(name string) map[string]any {
 			"repo":    map[string]any{"type": "string", "description": "One evaluated repository, as name or owner/name."},
 			"refresh": map[string]any{"type": "boolean", "description": "Request a dashboard refresh, subject to debounce and API budget."},
 		}
-	case ToolGovernorSetup, ToolLogSources, ToolClaudeAuthStatus:
+	case ToolGovernorSetup, ToolLogSources, ToolClaudeAuthStatus, ToolBudgetPaceRead:
 		props = map[string]any{}
 	case ToolSkinsList:
 		props["surface"] = map[string]any{"type": "string", "description": "Only skins that apply to this surface (spoke, hub, contributor, widget); unset lists every surface's skins."}
@@ -910,6 +911,8 @@ func ReadPath(tool string, limit int) (string, bool) {
 		return "/api/config/governor", true
 	case ToolAutonomyReadiness:
 		return "/api/nous/status", true
+	case ToolBudgetPaceRead:
+		return budgetPacePath, true
 	case ToolLaunchCostRead:
 		// With arguments it goes through LaunchCostReadPath, which checks
 		// offset and ref; this is its first page.

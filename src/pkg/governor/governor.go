@@ -320,6 +320,13 @@ type Governor struct {
 	// contributor relays are covering (contributor_first.go). Fed by
 	// SetContributorCoverage once per eval tick; lazily allocated.
 	coverage map[string]coverageRecord
+
+	// paceRoster is the contributor roster the budget pace offload policy
+	// picks from (budget_pace_status.go), set by SetPaceOffloadRoster once
+	// per eval tick. paceLastRecommendation is the last recommendation
+	// ObservePaceOffload logged, so each change is logged once.
+	paceRoster             []PaceContributor
+	paceLastRecommendation string
 }
 
 func New(cfg config.GovernorConfig, agents map[string]config.AgentConfig, logger *slog.Logger) *Governor {
