@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.298.3)
+
+### Fixed
+
+- A local reviewer-farm worker can now deliver a review from an operator's laptop: the worker prompt points at `bin/hive-review-verdict.sh` and the external verdict route instead of the pod-only `hive-review.sh`, `HIVE_URL` is exported so the client targets the hive the farm gated against, and `HIVE_REVIEWER_FARM_REPOS` keeps a single-repository farm from claiming work its grant does not cover (#25102).
+
 ## 2026-12-18 (v6.298.2)
 
 ### Fixed
