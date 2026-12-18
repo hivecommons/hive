@@ -158,7 +158,8 @@ func TestRelayHelperArgv(t *testing.T) {
 		args:    []string{"/usr/local/bin/omp-backend.js", "--stage"},
 	}
 	want := []string{
-		"podman", "run", "--rm", "--userns=keep-id:uid=1000,gid=1000",
+		"podman", "run", "--rm", "--network=none", "--security-opt=no-new-privileges", "--cap-drop=ALL",
+		"--userns=keep-id:uid=1000,gid=1000",
 		"-v=/host/omp:/host-omp:ro,Z", "-v=/cache/stage:/stage:Z",
 		"-e=HIVE_HUB=wss://hub", "--entrypoint", "node", "img:tag",
 		"/usr/local/bin/omp-backend.js", "--stage",
@@ -169,7 +170,8 @@ func TestRelayHelperArgv(t *testing.T) {
 
 	spec.runtime, spec.rootless = "docker", false
 	want = []string{
-		"docker", "run", "--rm", "--user", "501:20",
+		"docker", "run", "--rm", "--network=none", "--security-opt=no-new-privileges", "--cap-drop=ALL",
+		"--user", "501:20",
 		"-v=/host/omp:/host-omp:ro", "-v=/cache/stage:/stage",
 		"-e=HIVE_HUB=wss://hub", "--entrypoint", "node", "img:tag",
 		"/usr/local/bin/omp-backend.js", "--stage",
@@ -180,13 +182,27 @@ func TestRelayHelperArgv(t *testing.T) {
 
 	spec.rootless = true
 	want = []string{
-		"docker", "run", "--rm", "--user", "0:0",
+		"docker", "run", "--rm", "--network=none", "--security-opt=no-new-privileges", "--cap-drop=ALL",
+		"--user", "0:0",
 		"-v=/host/omp:/host-omp:ro", "-v=/cache/stage:/stage",
 		"-e=HIVE_HUB=wss://hub", "--entrypoint", "node", "img:tag",
 		"/usr/local/bin/omp-backend.js", "--stage",
 	}
 	if got := relayHelperArgv(spec); !equalStrings(got, want) {
 		t.Fatalf("rootless docker helper argv = %v\nwant %v", got, want)
+	}
+
+	// The chown helper is the only one that keeps capabilities, and only
+	// the three chown -R needs; the rest of the hardening stays.
+	spec.capAdd = relayHelperCapsChown
+	got := relayHelperArgv(spec)
+	for _, want := range []string{"--cap-drop=ALL", "--cap-add=CHOWN", "--cap-add=DAC_OVERRIDE", "--cap-add=DAC_READ_SEARCH", "--network=none", "--security-opt=no-new-privileges"} {
+		if !contains(got, want) {
+			t.Errorf("chown helper argv lacks %q: %v", want, got)
+		}
+	}
+	if contains(got, "--cap-add=SYS_ADMIN") {
+		t.Errorf("chown helper argv grants more than chown needs: %v", got)
 	}
 }
 

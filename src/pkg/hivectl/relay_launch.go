@@ -411,7 +411,21 @@ func readClaudeCredentialFile(path string) (claudeCredentialFile, bool) {
 // regular files, directories and symlinks; sockets and devices are skipped).
 // Failures are non-fatal, like the Justfile's `|| true` stage_copy: a missing
 // or unreadable source yields a fresh config.
+//
+// The top-level source is resolved through any symlink first: a contributor
+// whose ~/.codex is a symlink into a dotfiles checkout must get a COPY of
+// that tree, not a staged symlink the runtime would resolve on the host and
+// bind-mount read-write (the H6 copy boundary). Symlinks INSIDE the tree are
+// preserved as cp -a does; inside the container they resolve against the
+// staged copy, never the host.
 func relayStageCopy(src, dst string) error {
+	if resolved, err := filepath.EvalSymlinks(src); err == nil {
+		src = resolved
+	}
+	return relayStageCopyTree(src, dst)
+}
+
+func relayStageCopyTree(src, dst string) error {
 	info, err := os.Lstat(src) // #nosec G703 -- src is the contributor's own CLI config dir (or an entry inside it), never remote input
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -429,7 +443,7 @@ func relayStageCopy(src, dst string) error {
 			return nil //nolint:nilerr // best-effort copy, as the Justfile's
 		}
 		for _, entry := range entries {
-			if err := relayStageCopy(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())); err != nil {
+			if err := relayStageCopyTree(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())); err != nil {
 				return err
 			}
 		}
@@ -680,8 +694,17 @@ type relayHelperSpec struct {
 	entrypoint string
 	envArgs    []string // explicit NAME=VALUE (non-secret) args
 	mounts     []relayHelperMount
-	args       []string
+	// capAdd lists the capabilities a helper keeps after --cap-drop=ALL;
+	// only the rootless-Docker chown helper needs any.
+	capAdd []string
+	args   []string
 }
+
+// relayHelperCapsChown is what `chown -R` from container root needs across a
+// staging tree whose files already belong to another uid: CHOWN to change
+// the owner, DAC_OVERRIDE and DAC_READ_SEARCH to descend into 0700 dirs it
+// no longer owns.
+var relayHelperCapsChown = []string{"CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH"}
 
 // relayHelperArgv builds the one-shot helper invocation. Identity, per
 // runtime, is the host user:
@@ -696,10 +719,18 @@ type relayHelperSpec struct {
 //     writes into the staging tree land host-owned and the contributor
 //     container can use them whatever the host's uid is.
 //
+// Every helper is a file-to-file transform over bind mounts that may carry
+// a host credential (the Claude access token, the omp auth table), so it
+// runs with no network, no new privileges and every capability dropped
+// (spec.capAdd re-adds the few the chown helper needs).
+//
 // Mount labels follow the Justfile's convention: podman gets the private
 // label (:Z, :ro,Z), docker none.
 func relayHelperArgv(spec relayHelperSpec) []string {
-	argv := []string{spec.runtime, "run", "--rm"}
+	argv := []string{spec.runtime, "run", "--rm", "--network=none", "--security-opt=no-new-privileges", "--cap-drop=ALL"}
+	for _, c := range spec.capAdd {
+		argv = append(argv, "--cap-add="+c)
+	}
 	switch {
 	case spec.runtime == "podman":
 		argv = append(argv, "--userns=keep-id:uid=1000,gid=1000")
@@ -731,10 +762,16 @@ func relayHelperArgv(spec relayHelperSpec) []string {
 // runImageHelper runs one helper from the contributor image against host
 // directories and returns its combined output.
 func (p *relayLaunchPlan) runImageHelper(ctx context.Context, entrypoint string, envArgs []string, mounts []relayHelperMount, args ...string) (string, error) {
+	return p.runImageHelperCaps(ctx, entrypoint, envArgs, mounts, nil, args...)
+}
+
+// runImageHelperCaps is runImageHelper for the one helper that keeps
+// capabilities (chownStages).
+func (p *relayLaunchPlan) runImageHelperCaps(ctx context.Context, entrypoint string, envArgs []string, mounts []relayHelperMount, capAdd []string, args ...string) (string, error) {
 	argv := relayHelperArgv(relayHelperSpec{
 		runtime: p.runtime, rootless: p.rootless, image: p.image,
 		uid: os.Getuid(), gid: os.Getgid(),
-		entrypoint: entrypoint, envArgs: envArgs, mounts: mounts, args: args,
+		entrypoint: entrypoint, envArgs: envArgs, mounts: mounts, capAdd: capAdd, args: args,
 	})
 	return relayRuntimeOutput(ctx, p.env.environ(), argv...)
 }
@@ -941,8 +978,11 @@ func (p *relayLaunchPlan) stageClaude(ctx context.Context, st *relayLaunchStagin
 		// claude_refreshless_login, from the image: the claudeAiOauth block
 		// with the access token only, atomically and 0600, never through a
 		// symlink at the target (#22403/#22436 — the helper's own rules).
+		// Only the credential FILE is mounted, never ~/.claude: the helper
+		// runs with the host's refresh token in reach, so it sees nothing
+		// else of the directory (transcripts, memory, settings).
 		mounts := helperMountsFor(
-			relayHelperMount{host: src, container: "/host-claude", readonly: true},
+			relayHelperMount{host: creds, container: "/host-claude/.credentials.json", readonly: true},
 			relayHelperMount{host: st.cliStage, container: "/stage"},
 		)
 		if _, err := p.runImageHelper(ctx, "bash", nil, mounts,
@@ -1531,7 +1571,7 @@ func relayStopTimer(cancel context.CancelFunc, done <-chan struct{}) context.Can
 // token material) streamed to the launch log.
 func (p *relayLaunchPlan) startClaudeRestageTimer(st *relayLaunchStaging, interval, warn time.Duration) context.CancelFunc {
 	timerCtx, cancel := context.WithCancel(context.Background())
-	hostCreds := filepath.Join(p.home, ".claude")
+	hostCreds := filepath.Join(p.home, ".claude", ".credentials.json")
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -1543,7 +1583,7 @@ func (p *relayLaunchPlan) startClaudeRestageTimer(st *relayLaunchStaging, interv
 				return
 			case <-ticker.C:
 				mounts := helperMountsFor(
-					relayHelperMount{host: hostCreds, container: "/host-claude", readonly: true},
+					relayHelperMount{host: hostCreds, container: "/host-claude/.credentials.json", readonly: true},
 					relayHelperMount{host: st.cliStage, container: "/stage"},
 				)
 				_ = p.runImageHelperStream(timerCtx, "bash", nil, mounts,
@@ -1619,7 +1659,7 @@ func (p *relayLaunchPlan) chownStages(ctx context.Context, owner string, dirs []
 		paths = append(paths, "/stage/"+strconv.Itoa(i))
 	}
 	args := append([]string{"-R", owner}, paths...)
-	_, err := p.runImageHelper(ctx, "chown", nil, mounts, args...)
+	_, err := p.runImageHelperCaps(ctx, "chown", nil, mounts, relayHelperCapsChown, args...)
 	return err
 }
 

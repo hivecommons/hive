@@ -288,6 +288,24 @@ func TestRelayStageCopyTree(t *testing.T) {
 		t.Errorf("a missing source stages nothing: %v", err)
 	}
 
+	// A top-level symlink (~/.codex -> dotfiles/codex) is staged as a COPY of
+	// its target, never as a symlink the runtime would bind-mount through to
+	// the real host directory read-write.
+	linked := filepath.Join(t.TempDir(), ".codex")
+	if err := os.Symlink(src, linked); err != nil {
+		t.Fatal(err)
+	}
+	linkedDst := filepath.Join(t.TempDir(), "linked")
+	if err := relayStageCopy(linked, linkedDst); err != nil {
+		t.Fatalf("relayStageCopy via top-level symlink: %v", err)
+	}
+	if info, err := os.Lstat(linkedDst); err != nil || !info.IsDir() {
+		t.Fatalf("top-level symlink source must be staged as a real directory: %v %v", info, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(linkedDst, "sub", "b.txt")); err != nil || string(data) != "b" {
+		t.Errorf("symlinked tree not copied: %q %v", data, err)
+	}
+
 	if relayStageCopyFile(filepath.Join(src, "missing"), filepath.Join(dst, "x")) {
 		t.Error("relayStageCopyFile of a missing file reports success")
 	}
