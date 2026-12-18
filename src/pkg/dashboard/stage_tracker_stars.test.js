@@ -68,3 +68,49 @@ test('starred chip hides at zero unless on', () => {
   assert.match(chip, /★ Starred/);
   assert.match(chip, />2</);
 });
+
+test('row tools render without browser globals and use the same canonical star key', () => {
+  const rowTools = new Function('window', '_hamStars', [
+    fnSrc('stageTrackerRefOf'), fnSrc('stageTrackerRowToolsHtml'),
+    'const esc = s => String(s); return stageTrackerRowToolsHtml;',
+  ].join('\n'));
+  const item = { repo: 'Owner/Repo', number: 7 };
+  const signedOut = rowTools(undefined, undefined)(item);
+  assert.match(signedOut, /class="ham-sel"/);
+  assert.doesNotMatch(signedOut, /class="ham-star"/);
+  const signedIn = rowTools({ _hiveUser: 'viewer' }, new Set([h.hamStarKey(item)]))(item);
+  assert.match(signedIn, /data-ham-star-key="owner\/repo#7" aria-pressed="true"/);
+});
+
+test('star queue keeps working after a render or toast throws', async () => {
+  let renders = 0;
+  let writes = 0;
+  const errors = [];
+  const render = () => {
+    renders++;
+    if (renders === 1 || renders === 3) throw new Error('render failed');
+  };
+  const fetch = async (url, opts) => {
+    writes++;
+    const { key, starred } = JSON.parse(opts.body);
+    return { ok: true, json: async () => ({ stars: starred ? [key] : [] }) };
+  };
+  const toggle = new Function('renderStageTracker', 'fetch', 'showToast', 'console', [
+    'var _hamStars = new Set(); var _hamStarsPending = Promise.resolve();',
+    fnSrc('hamStarToggle'),
+    'return { toggle: hamStarToggle, pending: () => _hamStarsPending, stars: () => [..._hamStars] };',
+  ].join('\n'))(render, fetch, () => { throw new Error('toast failed'); }, { error: (...args) => errors.push(args) });
+  const key = 'a/b#1';
+  const button = { closest: () => ({ getAttribute: () => key }) };
+  toggle.toggle(null, button);
+  await toggle.pending();
+  assert.deepStrictEqual(toggle.stars(), [], 'failed optimistic render rolls back');
+  toggle.toggle(null, button);
+  await toggle.pending();
+  assert.deepStrictEqual(toggle.stars(), [key], 'successful save survives a failed final render');
+  toggle.toggle(null, button);
+  await toggle.pending();
+  assert.deepStrictEqual(toggle.stars(), []);
+  assert.strictEqual(writes, 2, 'subsequent toggles reached the server');
+  assert.strictEqual(errors.length, 2);
+});
