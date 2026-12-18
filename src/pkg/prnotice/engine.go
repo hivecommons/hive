@@ -98,10 +98,11 @@ const DefaultBurstPeriod = 2 * time.Minute
 
 // Engine is the notice store, the rules and the transport.
 type Engine struct {
-	mu    sync.Mutex
-	store *Store
-	opts  Options
-	clock Clock
+	mu     sync.Mutex
+	store  *Store
+	opts   Options
+	clock  Clock
+	sender Sender
 
 	startedAt time.Time
 	// lastStagePass is the newest stage pass the hive reported. Flush
@@ -133,6 +134,7 @@ func New(opts Options) (*Engine, error) {
 		store:     OpenStore(opts.Path, opts.Logger),
 		opts:      opts,
 		clock:     opts.Clock,
+		sender:    opts.Sender,
 		startedAt: opts.Clock.Now(),
 	}
 	for _, entry := range e.store.PromotedInFlight() {
