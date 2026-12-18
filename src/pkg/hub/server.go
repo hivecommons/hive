@@ -396,7 +396,8 @@ type RegistryEntry struct {
 	// SpokeAutoUpgrade is the spoke's own latest heartbeat payload.AutoUpgrade
 	// (its ConfigMap auto_upgrade), shown on a self-hosted hive's My Hives
 	// entry (#24914). In-memory only: the next heartbeat restores it.
-	SpokeAutoUpgrade bool `json:"-"`
+	SpokeAutoUpgrade   bool                            `json:"-"`
+	SelfServiceUpgrade *spoke.SelfServiceUpgradeReport `json:"-"`
 	// UpgradeFailed records that the spoke reported an upgrade it could not
 	// complete, with the cause. Distinct from Upgrading: "failed" is a terminal
 	// state a human must see, not an in-flight one.
@@ -2576,6 +2577,9 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 
 	entry.SpokeReportedUpgrading = payload.Upgrading
 	entry.SpokeAutoUpgrade = payload.AutoUpgrade
+	if IsSelfServiceHiveID(payload.HiveID) {
+		entry.SelfServiceUpgrade = sanitizeSelfServiceUpgrade(payload.SelfServiceUpgrade)
+	}
 	if payload.Upgrading {
 		entry.Upgrading = true
 	}
@@ -2662,6 +2666,9 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			// reports its synthetic "available-<id>" org), and the old
 			// tenant's repos must never survive it.
 			if payload.Upgrading || payload.StatsStale || payload.UpgradeFailed || payload.UpgradePendingRestart {
+				if entry.SelfServiceUpgrade == nil {
+					entry.SelfServiceUpgrade = h.SelfServiceUpgrade
+				}
 				if entry.DashboardURL == "" && h.DashboardURL != "" {
 					entry.DashboardURL = h.DashboardURL
 				}

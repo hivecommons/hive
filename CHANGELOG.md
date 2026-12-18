@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.286.0)
+
+### Added
+
+- A reviewer running outside the hive (a ClankeR on an operator's laptop, such as a local reviewer farm worker) can now deliver its structured verdict to `POST /api/contribute/review-verdict`, authenticated with a proven GitHub identity that holds the reviewer role for that repository in the new empty-by-default, repo-scoped `review.external_verdicts` grant. The hive refuses a report whose own head_sha is not the live PR head, records through the same path a resident verdict uses so the Activity Monitor's perspective counter advances, and posts a COMMENT-only review under the hive's App identity with the body, summary, decision question and findings neutralised; `bin/hive-review-verdict.sh` is the client.
+
+## 2026-12-18 (v6.285.0)
+
+### Added
+
+- `hivectl relay intake --stop|--resume [--hive <hive>]` stops a running relay taking new tasks, rework included, for every hive or named hives, without a restart or a change to profiles.yml (#24846 H9).
+- Operators can start several background reviewer workers on their own machine with `bin/reviewer-farm.sh`, which authenticates as the operator, refuses to start unless the hive explicitly grants that identity the reviewer role in its contributor settings, pulls the gated review queue, and claims each PR atomically so no two workers review the same PR. Workers run in detached tmux sessions with per-worker logs, use COMMENT-only reviews, and never merge, push to PR branches or change labels.
+
+### Changed
+
+- The review planner no longer queues a head that is already settled for merge, and a push no longer costs a full five-perspective re-review when the change provably touches nothing the code perspectives judge. A head that carries its head-bound merge approval (the configured `governor.labels.automerge`, `lgtm` by default, or `reviewer-passed` with the escalation ledger's matching SHA) is left out of the review queue unless a held head, a sentinel alert, a maintainer's open change request or a non-approve hive verdict says otherwise; `approved` alone no longer settles a head, because it survives a push and is the shape the stale-approval detector reports. A docs-only delta under a merge-eligible approve reviews only the two perspectives a docs change moves and records the three code perspectives it carries, excluding policy, repository-configuration, injected-knowledge, agent-instruction (`AGENTS.md`, `CLAUDE.md` and peers) and governance (`SECURITY.md`, `GOVERNANCE.md`, owners and maintainers) markdown and treating a rename as a change to both paths, and the activity monitor stops rendering a queued head as `0/5` when the aggregate already recorded part of its set ([#24989](https://github.com/hivecommons/hive/pull/24989)).
+
 ## 2026-12-18 (v6.284.0)
 
 ### Added

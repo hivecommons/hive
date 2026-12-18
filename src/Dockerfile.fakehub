@@ -1,0 +1,70 @@
+# hive-fakehub: the fake hub and fake AI tool as a versioned test fixture
+# (hivecommons/hive#24541).
+#
+# A client that drives the contributor relay must prove its load-bearing
+# guarantees (no task started past a limit, no task left held after pause or
+# quit) against the REAL relay, on every pull request. Until this image, each
+# client copied the inline fake hub from bin/test_backend_smoke.sh and tracked
+# hive's protocol by hand; and any end-to-end test spent real AI quota.
+#
+# The image carries:
+#   * /usr/local/bin/fakehub       — bin/fakehub/fakehub.js, the fake hub
+#     (relay WebSocket protocol + the HTTP endpoints clients read + the
+#     /_fake/state inspection endpoint);
+#   * /usr/local/bin/fake-claude   — the fake AI tool, claude-shaped at the
+#     relay's seams (one-shot -p, HIVE_VERDICT sentinel, login wall, quota
+#     refusal). Select it with the backend setting: AGENT_BACKEND=fakeclaude
+#     (see config/backends.conf), never by shadowing the real claude binary;
+#   * /usr/local/share/hive/fakehub/fixture.example.json — a documented
+#     example fixture, and FAKEHUB_FIXTURE points at it. To script your own
+#     tasks and faults, mount a fixture (e.g. at /fixture.json) AND set
+#     FAKEHUB_FIXTURE=/fixture.json — mounting alone changes nothing.
+#
+# Tags follow the hive image's docker.yml build (<sha7>, <branch>-latest, the
+# line's build channel — candidate on v6, edge on v7 — and vX.Y.Z on every
+# tagged release; never stable, which promote-stable.yml keeps to the runtime
+# images) because the fixture must speak
+# the protocol of the hive release it ships beside — a client pins the tag
+# matching the hive it tests against.
+#
+# Node (not Alpine+nodejs) because the server is the same Node code the
+# smoke test and the contributor image run, and the one dependency (`ws`) is
+# npm-installed exactly as src/Dockerfile.contributor installs it for the
+# relay. Pinned to the node:22-alpine multi-arch index digest to prevent
+# floating-tag supply-chain risk (same technique as src/Dockerfile.hub's
+# golang pin: resolve via auth.docker.io token + HEAD manifest for repo
+# library/node, tag 22-alpine; update tag and digest together).
+# BASE_REGISTRY defaults to mirror.gcr.io/library; CI falls back to
+# docker.io/library when the mirror throttles (see src/Dockerfile).
+ARG BASE_REGISTRY=mirror.gcr.io/library
+FROM ${BASE_REGISTRY}/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
+
+# bash for fake-claude's shebang (Alpine ships only sh); awk is busybox's,
+# already present. The fixture CLI is a bash script like every other bin/
+# script, not a rewrite in POSIX sh — one dialect, one set of quirks.
+RUN apk add --no-cache bash
+
+# The relay's `ws` version (src/Dockerfile.contributor pins ws@8.18.0): the
+# fake hub must resolve the same package the relay protocol rides on.
+RUN mkdir -p /opt/hive/fakehub/node_modules /usr/local/share/hive/fakehub \
+    && cd /opt/hive/fakehub \
+    && npm install --no-fund --no-audit ws@8.18.0 \
+    && npm cache clean --force
+
+COPY --chmod=0755 bin/fakehub/fakehub.js /usr/local/bin/fakehub
+COPY --chmod=0755 bin/fakehub/fake-claude /usr/local/bin/fake-claude
+COPY --chmod=0644 bin/fakehub/fixture.example.json /usr/local/share/hive/fakehub/fixture.example.json
+
+ENV NODE_PATH=/opt/hive/fakehub/node_modules \
+    FAKEHUB_FIXTURE=/usr/local/share/hive/fakehub/fixture.example.json \
+    FAKEHUB_PORT=8080
+
+# The server defaults to container loopback. Off-container access requires
+# setting FAKEHUB_HOST explicitly on a trusted test network.
+EXPOSE 8080
+
+# Non-root, like every runtime image here: the fixture is driven from another
+# container or a CI step and writes nothing but its own port file.
+USER 65534:65534
+
+CMD ["node", "/usr/local/bin/fakehub"]

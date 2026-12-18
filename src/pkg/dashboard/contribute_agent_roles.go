@@ -200,7 +200,10 @@ func (h *ContributeWSHub) RevalidateClankerAgents() {
 		closeWithReason(c.ws, websocket.ClosePolicyViolation, "Clanker grant revoked")
 		// Demote immediately as well as closing: between the close and the read
 		// loop's cleanup the socket is still registered, and nothing may keep
-		// reporting or serving it as Clanker-run in that window.
+		// reporting or serving it as Clanker-run in that window. The separate
+		// clankerAgentAdmitted marker survives this so RoleCoverage can still
+		// re-check the grant instead of mistaking the demoted connection for an
+		// ordinary relay.
 		c.mu.Lock()
 		c.clankerAgent = false
 		c.mu.Unlock()

@@ -983,6 +983,7 @@ type HeartbeatPayload struct {
 	// SHA — and the hub's orphan sweep abandons the attempt before the drain
 	// can ever end. Nil when no drain is open.
 	UpgradeDrain            *UpgradeDrainReport           `json:"upgrade_drain,omitempty"`
+	SelfServiceUpgrade      *SelfServiceUpgradeReport     `json:"self_service_upgrade,omitempty"`
 	PendingGitHubAppInstall bool                          `json:"pending_github_app_install,omitempty"`
 	ClusterHealth           *HeartbeatClusterHealthReport `json:"cluster_health,omitempty"`
 	// Fleet contribution counts — the spoke's AI-author PR activity across its
@@ -3207,6 +3208,7 @@ type HeartbeatResponse struct {
 	// owner in dashboard.authorized_users.
 	OwnerAction *OwnerAction `json:"owner_action,omitempty"`
 }
+
 // OwnerAction is a management action queued by the owner of a self-service
 // (byo-) hive. The hub delivers it exactly once via the heartbeat response;
 // the spoke acknowledges it on the next heartbeat so a dropped reply does not
@@ -3242,6 +3244,7 @@ func isOwnerActionAllowed(action *OwnerAction) bool {
 		return false
 	}
 }
+
 // HeartbeatSkinUpdate is one available skin update. Keep the JSON tags in
 // step with hub.HeartbeatSkinUpdate, which is what the hub marshals.
 type HeartbeatSkinUpdate struct {
