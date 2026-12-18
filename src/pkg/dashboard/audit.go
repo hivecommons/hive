@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -454,8 +455,8 @@ func (a *AuditLog) logRecordAt(timestamp, user, action, detail, agent, repo stri
 			a.chain = auditchain.Link{Seq: entry.Seq, Hash: entry.RowHash}
 		}
 	}
-	onMerged := append([]func(AuditEntry){}, a.onPRMerged...)
-	onClosed := append([]func(AuditEntry){}, a.onPRClosed...)
+	onMerged := slices.Clone(a.onPRMerged)
+	onClosed := slices.Clone(a.onPRClosed)
 	a.mu.Unlock()
 	if entry.Action == github.AuditActionPRClosed {
 		firePRHooks(entry.Action, onClosed, entry)
