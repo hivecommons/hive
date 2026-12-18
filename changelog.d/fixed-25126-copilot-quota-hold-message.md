@@ -1,1 +1,0 @@
-- A Copilot contributor relay held as `quota_unmeasurable` now says why: Copilot has no built-in quota reader. The startup warning names the three ways out (a capped `pay_per_use` budget, a reading file, or `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit`). Fixes hivecommons/hive#25126.

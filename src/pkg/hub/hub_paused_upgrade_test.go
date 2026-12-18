@@ -5,8 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 func writeFakeKubectl(t *testing.T, script string) string {
@@ -78,6 +81,7 @@ func TestRolloutHubToSHASingleWatcher(t *testing.T) {
 	t.Cleanup(func() { hubImageExists = old })
 
 	s := bulkTestHub(t)
+	watchers := stubHubRolloutWatch(t, s)
 	if err := s.rolloutHubToSHA("abc1234"); err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +94,45 @@ func TestRolloutHubToSHASingleWatcher(t *testing.T) {
 	if !running {
 		t.Fatal("first trigger should have started a watcher")
 	}
-	// The watcher's first probe happens after hubRolloutPollInterval (15s), so
-	// no rollout-status call can have happened yet; the flag is the guard.
+	// Wait for the goroutine to enter the watcher, then make sure the second
+	// trigger did not start another one.
+	testutil.Eventually(t, 5*time.Second, func() bool { return watchers() > 0 }, "the rollout watcher never started")
+	if n := watchers(); n != 1 {
+		t.Fatalf("watchers started = %d, want 1", n)
+	}
+}
+
+// stubHubRolloutWatch replaces the rollout watcher for one test so it cannot
+// outlive the test (#25121). Each started watcher blocks until the test ends;
+// cleanup then releases it and waits for hubWatcherRunning to drop, so no
+// goroutine from this test touches package state after it returns. The
+// returned func reports how many watchers were started.
+func stubHubRolloutWatch(t *testing.T, s *HubServer) func() int {
+	t.Helper()
+	release := make(chan struct{})
+	var mu sync.Mutex
+	started := 0
+	old := hubRolloutWatch
+	hubRolloutWatch = func(*HubServer, string, string) {
+		mu.Lock()
+		started++
+		mu.Unlock()
+		<-release
+	}
+	// Cleanups run last-registered-first: this one runs after the wait below,
+	// so the real watcher comes back even when the wait fails the test.
+	t.Cleanup(func() { hubRolloutWatch = old })
+	t.Cleanup(func() {
+		close(release)
+		testutil.Eventually(t, 5*time.Second, func() bool {
+			s.hubUpgradeMu.Lock()
+			defer s.hubUpgradeMu.Unlock()
+			return !s.hubWatcherRunning
+		}, "rollout watcher still running after the test ended")
+	})
+	return func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return started
+	}
 }
