@@ -39,7 +39,7 @@ func TestRoleLaneMappingIsExhaustiveOverConfiguredRoles(t *testing.T) {
 	for _, role := range shippedRoles {
 		lane := resolveClankerLane(cfg, role)
 		switch lane.Kind {
-		case clankerLaneReviewQueue, clankerLaneIssues:
+		case clankerLaneReviewQueue, clankerLaneCIQueue, clankerLaneIssues:
 			if strings.TrimSpace(lane.Source) == "" {
 				t.Errorf("%s: supported lane has no source: %+v", role, lane)
 			}
