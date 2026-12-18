@@ -57774,8 +57774,11 @@ function burnAreaChart() {
 
     // Skip innerHTML assignment when content hasn't changed — prevents
     // DOM reflow that causes scroll position to jump on SSE updates.
+    // Returns whether it wrote, so callers can skip post-render DOM work.
     function setIfChanged(el, html) {
-      if (el.innerHTML !== html) el.innerHTML = html;
+      if (el.innerHTML === html) return false;
+      el.innerHTML = html;
+      return true;
     }
     // ── Experiment Lab (Nous) rendering ──────────────────────────────────────
     let _nousCache = null;
@@ -67740,6 +67743,13 @@ function burnAreaChart() {
     // Open candidates drawn per page while expanded. "Show more" adds another
     // page, so a list that keeps growing never renders unbounded into the page.
     const MEETINGS_IMPROVE_PAGE = 5;
+    // The inline style toggleSection() leaves on an expanded body (CSSOM
+    // serialisation of body.style.maxHeight = SECTION_EXPANDED_MAX_HEIGHT).
+    const MEETINGS_IMPROVE_OPEN_BODY_STYLE = 'max-height: none;';
+    // How long the section fold animation runs (sections.js
+    // SECTION_TRANSITION_MS); after it the folded body drops its inline
+    // max-height so the DOM matches the folded markup again.
+    const MEETINGS_IMPROVE_FOLD_MS = 200;
     let _meetingsImprove = null;
     let _meetingsImproveError = '';
     // In memory only. Every page load starts collapsed and no key is written.
@@ -67836,8 +67846,14 @@ function burnAreaChart() {
         '<span class="dash-card-badges"></span><span class="dash-card-actions"></span>' +
         '<span class="dash-card-summary" id="' + MEETINGS_IMPROVE_SUMMARY_ID + '">' + escapeHtml(meetingsImproveSummaryText(v)) + '</span>' +
         '</div>' +
+        // The body ships byte-for-byte as the live DOM serialises it after
+        // toggleSection() has drawn the same state: inert="" (a bare `inert`
+        // round-trips with the empty value) while folded, and the inline
+        // max-height: none the expanded path writes while open. That is
+        // what lets setIfChanged() skip a poll that changed nothing.
         '<div class="dash-card-body section-body' + (collapsed ? ' collapsed' : '') + '" id="' + bodyId + '"' +
-        (collapsed ? ' inert' : '') + '>' + meetingsImproveBodyHtml(v, shown) + '</div></div>';
+        (collapsed ? ' inert=""' : ' style="' + MEETINGS_IMPROVE_OPEN_BODY_STYLE + '"') + '>' +
+        meetingsImproveBodyHtml(v, shown) + '</div></div>';
     }
 
     // With no candidates, nothing filed and nothing measured there is nothing
@@ -67872,14 +67888,30 @@ function burnAreaChart() {
       } else if (body.classList) {
         body.classList.toggle('collapsed', !_meetingsImproveOpen);
       }
-      if (_meetingsImproveOpen) body.removeAttribute('inert'); else body.setAttribute('inert', '');
+      if (_meetingsImproveOpen) { body.removeAttribute('inert'); return; }
+      body.setAttribute('inert', '');
+      // An animated fold leaves max-height: <px> inline; .collapsed wins with
+      // !important, so clearing it after the transition is invisible and keeps
+      // the next poll a no-op (the folded markup carries no style attribute).
+      const clearFoldStyle = () => {
+        if (!_meetingsImproveOpen && document.getElementById(MEETINGS_IMPROVE_BODY_ID) === body) body.removeAttribute('style');
+      };
+      if (animate === true) setTimeout(clearFoldStyle, MEETINGS_IMPROVE_FOLD_MS); else clearFoldStyle();
     }
 
     function meetingsImproveToggle() {
+      if (!_meetingsImproveOpen) {
+        // Re-opening starts at the first page again, so the fold always shows
+        // the top candidates rather than wherever a previous session stopped.
+        // The first page is redrawn under the still-folded card, so that is
+        // what unfolds; the header keeps focus across the redraw.
+        _meetingsImproveShown = MEETINGS_IMPROVE_PAGE;
+        if (renderMeetingsImprove()) {
+          const header = document.getElementById(MEETINGS_IMPROVE_HEADER_ID);
+          if (header && typeof header.focus === 'function') header.focus();
+        }
+      }
       _meetingsImproveOpen = !_meetingsImproveOpen;
-      // Re-opening starts at the first page again, so the fold always shows
-      // the top candidates rather than wherever a previous session stopped.
-      if (_meetingsImproveOpen) _meetingsImproveShown = MEETINGS_IMPROVE_PAGE;
       meetingsImproveApplyOpenState(true);
     }
 
@@ -67911,14 +67943,21 @@ function burnAreaChart() {
       if (target && typeof target.focus === 'function') target.focus();
     }
 
+    // renderMeetingsImprove draws the card and reports whether it wrote. A
+    // poll that changes nothing keeps the DOM (and any focus in it): the
+    // markup already ships in the current open state, so the open-state pass
+    // runs only after a real write, where it would otherwise leave inline
+    // style the markup never emits and make every later poll look changed.
     function renderMeetingsImprove() {
       const host = document.getElementById(MEETINGS_IMPROVE_SECTION_ID);
-      if (!host) return;
-      if (!meetingsIsOwner()) { host.innerHTML = ''; return; }
+      if (!host) return false;
+      if (!meetingsIsOwner()) { host.innerHTML = ''; return true; }
       const html = meetingsImproveMarkup(_meetingsImprove, _meetingsImproveError, _meetingsImproveOpen, _meetingsImproveShown);
-      // A poll that changes nothing keeps the DOM (and any focus in it).
-      if (typeof setIfChanged === 'function') setIfChanged(host, html); else host.innerHTML = html;
-      meetingsImproveApplyOpenState(false);
+      let wrote = true;
+      if (typeof setIfChanged === 'function') wrote = setIfChanged(host, html) !== false;
+      else host.innerHTML = html;
+      if (wrote) meetingsImproveApplyOpenState(false);
+      return wrote;
     }
 
     async function loadMeetingsImprove() {

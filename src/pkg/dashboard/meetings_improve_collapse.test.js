@@ -20,7 +20,7 @@ function pick(re, what) {
 }
 
 const block = pick(
-  /const MEETINGS_IMPROVE_SECTION_ID = [\s\S]*?(?=\n    async function loadMeetingsImprove)/,
+  /const MEETINGS_IMPROVE_SECTION_ID = [\s\S]*?\n    async function loadMeetingsImprove\(\) \{[\s\S]*?\n    \}\n/,
   'Betty improvement block');
 
 // The block keeps its state in module-local lets; export every entry point the
@@ -31,15 +31,17 @@ const src = block + '\nmodule.exports = {' +
   ' meetingsImproveSummaryText, meetingsImproveBodyHtml, meetingsImproveCardHtml,' +
   ' meetingsImproveEmptyLineHtml, meetingsImproveMarkup, meetingsImproveApplyOpenState,' +
   ' meetingsImproveToggle, meetingsImproveSectionKey, meetingsImproveShowMore,' +
-  ' renderMeetingsImprove };';
+  ' renderMeetingsImprove, loadMeetingsImprove };';
 
 function escapeHtml(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function load() {
+// load wires the block to stubs. `fetchView` is what /api/meetings/improve
+// answers, so loadMeetingsImprove() can seed the module-local state.
+function load(fetchView) {
   const mod = { exports: {} };
-  const calls = { toggle: [], focus: [], getById: [] };
+  const calls = { toggle: [], focus: [], getById: [], writes: 0 };
   const elements = {};
   const documentStub = {
     getElementById(id) {
@@ -48,11 +50,19 @@ function load() {
     },
   };
   const toggleSection = (id, opts) => calls.toggle.push({ id, opts });
-  const setIfChanged = (el, out) => { el.innerHTML = out; };
+  // The shipped setIfChanged contract: skip and report false when the DOM
+  // already holds the markup, otherwise write and report true.
+  const setIfChanged = (el, out) => {
+    if (el.innerHTML === out) return false;
+    el.innerHTML = out;
+    calls.writes++;
+    return true;
+  };
+  const fetch = async () => ({ status: 200, ok: true, json: async () => fetchView });
   new Function('module', 'document', 'toggleSection', 'setIfChanged', 'escapeHtml',
-    'meetingsFormatTime', 'meetingsIsOwner', src)(
+    'meetingsFormatTime', 'meetingsIsOwner', 'fetch', src)(
     mod, documentStub, toggleSection, setIfChanged, escapeHtml,
-    iso => (iso ? 'Dec 18, 2:00 PM' : ''), () => true);
+    iso => (iso ? 'Dec 18, 2:00 PM' : ''), () => true, fetch);
   return { api: mod.exports, calls, elements };
 }
 
@@ -62,6 +72,18 @@ function hostEl() {
     setAttribute() {},
     removeAttribute() {},
   };
+}
+
+// bodyFromHost mirrors what the browser hands back for the body after a
+// write: the element the host's markup now contains. The stub only tracks
+// the attributes the open-state pass touches.
+function bodyFromHost(host) {
+  const body = hostEl();
+  body.attrs = {};
+  body.setAttribute = (k, v) => { body.attrs[k] = v; };
+  body.removeAttribute = (k) => { delete body.attrs[k]; };
+  body.host = host;
+  return body;
 }
 
 const view = {
@@ -102,8 +124,11 @@ test('it starts collapsed, with the counts and the last pass on one line', () =>
   assert.match(out, /class="section-chevron collapsed"/);
   assert.match(out, /id="meetings-improve-summary"/);
   assert.match(out, /3 open · 12 signals · 1 filed · 1 measured · last pass Dec 18, 2:00 PM/);
-  // The folded body is out of the tab order, not merely max-height: 0.
-  assert.match(out, new RegExp('class="dash-card-body section-body collapsed" id="' + api.MEETINGS_IMPROVE_BODY_ID + '" inert'));
+  // The folded body is out of the tab order, not merely max-height: 0. The
+  // attribute is written as inert="" because that is how innerHTML serialises
+  // it back; a bare `inert` would never compare equal on a no-op poll.
+  assert.match(out, new RegExp('class="dash-card-body section-body collapsed" id="' + api.MEETINGS_IMPROVE_BODY_ID + '" inert="">'));
+  assert.doesNotMatch(out, /style="/);
 });
 
 test('expanded markup ships open, with the body focusable again', () => {
@@ -112,6 +137,9 @@ test('expanded markup ships open, with the body focusable again', () => {
   assert.doesNotMatch(out, /dash-card collapsed/);
   assert.match(out, /aria-expanded="true"/);
   assert.doesNotMatch(out, /inert/);
+  // toggleSection() leaves max-height: none inline on an expanded body; the
+  // markup ships the same so a later poll compares equal.
+  assert.match(out, new RegExp('id="' + api.MEETINGS_IMPROVE_BODY_ID + '" style="max-height: none;">'));
   assert.doesNotMatch(out, /section-chevron collapsed/);
   assert.match(out, /Open candidates/);
   assert.match(out, /Why did the build fail\?/);
@@ -251,8 +279,8 @@ test('a key typed on a nested control does not toggle the section', () => {
   assert.strictEqual(calls.toggle.length, before);
 });
 
-test('show more keeps the section open and restores focus', () => {
-  const { api, calls, elements } = load();
+test('show more keeps the section open and restores focus', async () => {
+  const { api, calls, elements } = load({ ...view, open_candidates: manyCandidates(12) });
   elements[api.MEETINGS_IMPROVE_SECTION_ID] = hostEl();
   elements[api.MEETINGS_IMPROVE_BODY_ID] = hostEl();
   const more = hostEl();
@@ -260,6 +288,7 @@ test('show more keeps the section open and restores focus', () => {
   more.focus = () => { focused++; };
   elements[api.MEETINGS_IMPROVE_MORE_ID] = more;
 
+  await api.loadMeetingsImprove();
   api.meetingsImproveToggle(); // open
   const openCalls = calls.toggle.length;
   api.meetingsImproveShowMore();
@@ -268,5 +297,92 @@ test('show more keeps the section open and restores focus', () => {
   const applied = calls.toggle[calls.toggle.length - 1];
   assert.ok(calls.toggle.length > openCalls);
   assert.strictEqual(applied.opts.collapsed, false);
+  assert.strictEqual(focused, 1);
+});
+
+test('a poll that changes nothing neither rewrites the card nor re-applies the fold', async () => {
+  const { api, calls, elements } = load(view);
+  const host = hostEl();
+  elements[api.MEETINGS_IMPROVE_SECTION_ID] = host;
+  elements[api.MEETINGS_IMPROVE_BODY_ID] = bodyFromHost(host);
+
+  await api.loadMeetingsImprove();
+  assert.strictEqual(calls.writes, 1);
+  const togglesAfterFirst = calls.toggle.length;
+  assert.ok(togglesAfterFirst > 0);
+  const firstHtml = host.innerHTML;
+
+  // Same payload again: the markup matches what is in the DOM, so nothing
+  // is written and the open-state pass (which would touch the body) is
+  // skipped. Focus inside the card survives.
+  await api.loadMeetingsImprove();
+  assert.strictEqual(calls.writes, 1);
+  assert.strictEqual(calls.toggle.length, togglesAfterFirst);
+  assert.strictEqual(host.innerHTML, firstHtml);
+  assert.strictEqual(api.renderMeetingsImprove(), false);
+
+  // The same holds for the expanded card.
+  api.meetingsImproveToggle();
+  api.renderMeetingsImprove();
+  const openWrites = calls.writes;
+  const openToggles = calls.toggle.length;
+  await api.loadMeetingsImprove();
+  assert.strictEqual(calls.writes, openWrites);
+  assert.strictEqual(calls.toggle.length, openToggles);
+  assert.strictEqual(api.renderMeetingsImprove(), false);
+});
+
+test('folding clears the inline max-height the animation leaves, so the next poll is a no-op', async () => {
+  const { api, elements } = load(view);
+  const host = hostEl();
+  const body = bodyFromHost(host);
+  elements[api.MEETINGS_IMPROVE_SECTION_ID] = host;
+  elements[api.MEETINGS_IMPROVE_BODY_ID] = body;
+  await api.loadMeetingsImprove();
+
+  api.meetingsImproveToggle(); // open
+  body.attrs.style = 'max-height: 240px;'; // what an animated fold leaves behind
+  api.meetingsImproveToggle(); // fold, animated
+  assert.strictEqual(body.attrs.inert, '');
+  await new Promise(r => setTimeout(r, 250));
+  assert.strictEqual(body.attrs.style, undefined);
+});
+
+test('re-opening redraws the first page at once rather than waiting for the next poll', async () => {
+  const page = 5;
+  const big = { ...view, open_candidates: manyCandidates(12) };
+  const { api, calls, elements } = load(big);
+  const host = hostEl();
+  elements[api.MEETINGS_IMPROVE_SECTION_ID] = host;
+  elements[api.MEETINGS_IMPROVE_BODY_ID] = bodyFromHost(host);
+  const header = hostEl();
+  let focused = 0;
+  header.focus = () => { focused++; };
+  elements[api.MEETINGS_IMPROVE_HEADER_ID] = header;
+  // Show-more focuses its own button, never the header.
+  elements[api.MEETINGS_IMPROVE_MORE_ID] = { focus() {} };
+  const count = out => (out.match(/class="meetings-improve-candidate"/g) || []).length;
+
+  await api.loadMeetingsImprove();
+  api.meetingsImproveToggle(); // open
+  api.meetingsImproveShowMore();
+  api.meetingsImproveShowMore();
+  assert.strictEqual(count(host.innerHTML), 12);
+
+  api.meetingsImproveToggle(); // fold: the DOM still holds the long slice
+  assert.strictEqual(count(host.innerHTML), 12);
+
+  api.meetingsImproveToggle(); // re-open
+  assert.strictEqual(count(host.innerHTML), page);
+  assert.match(host.innerHTML, /Show more \(7 more\)/);
+  // The redraw replaced the header the operator activated; focus comes back
+  // to the new one, and the fold still animates open from the folded card.
+  assert.strictEqual(focused, 1);
+  const last = calls.toggle[calls.toggle.length - 1];
+  assert.deepStrictEqual(last.opts, { collapsed: false, persist: false, animate: true });
+
+  // Re-opening when the first page was already shown touches nothing.
+  api.meetingsImproveToggle();
+  api.meetingsImproveToggle();
   assert.strictEqual(focused, 1);
 });
