@@ -20452,6 +20452,26 @@ test('auto-update: same-sha loop guard stops a second re-exec', () => {
   teardown(relay);
 });
 
+// Test: the re-exec decision replaces the process in place. The launcher
+// (`just contribute-hive <backend> local`, or a wrapper that exec'd it) owns
+// THIS pid: it `wait`s on it in the foreground, so the terminal tab keeps its
+// relay only if the update hands over to a successor that this process
+// forwards for. A detached successor (the old spawn-then-exit handoff) turns
+// up under PPID 1 and the tab drops to a dead prompt while the relay keeps
+// running - exactly what the takeover contract forbids for a launcher-owned
+// re-exec. The handoff itself spawns a real node process, so the test pins the
+// decision the handoff is built on.
+test('auto-update: the re-exec takeover decision replaces the process in place', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const plan = relay.planReexec(relay.REEXEC_REASON_AUTO_UPDATE);
+  assert.strictEqual(plan.mode, relay.REEXEC_MODE_REPLACE_IN_PLACE,
+    'the auto-update re-exec must replace the process in place, not spawn a detached successor');
+  assert.strictEqual(plan.reason, relay.REEXEC_REASON_AUTO_UPDATE);
+  assert.notStrictEqual(relay.REEXEC_MODE_REPLACE_IN_PLACE, relay.REEXEC_MODE_SPAWN_DETACHED,
+    'replace-in-place and spawn-detached must stay distinct modes');
+  teardown(relay);
+});
+
 (async () => {
   for (const [name, fn] of only ? tests.filter(([n]) => n.includes(only)) : tests) {
     try {

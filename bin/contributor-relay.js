@@ -863,9 +863,15 @@ const AUTO_UPDATE_FETCH_TIMEOUT_MS = Number(process.env.HIVE_RELAY_AUTO_UPDATE_F
 // Loop guard: remember the SHA we last updated to, so a re-exec that finds
 // itself still behind on the same SHA stops trying rather than looping.
 let autoUpdateLastAppliedSha = null;
-// Track whether we are currently in an auto-update re-exec (set by the
-// re-exec path before exec-ing the new process).
-let autoUpdateReexecing = false;
+// Track whether we are currently in an auto-update re-exec. The forwarding
+// parent sets HIVE_RELAY_AUTO_UPDATE_REEXEC before spawning the new build, so
+// a fresh relay starts knowing it was re-execed; the re-exec path also sets
+// this flag in-process while handing over.
+let autoUpdateReexecing = process.env.HIVE_RELAY_AUTO_UPDATE_REEXEC === '1';
+// The relay watch-log mirror (bin/lib/contributor-relay-log.js), kept so the
+// auto-update handoff can stop it: the re-execed build opens - and truncates -
+// the same file, and the forwarding parent must not keep writing into it.
+let relayLogMirror = null;
 
 // After the hub sends an explicit task_unavailable negative-ack (no admissible
 // work, a disabled tier, a concurrency limit, or a token-mint failure — see
@@ -4979,8 +4985,10 @@ function chooseHubForNextTask(reason) {
 }
 
 function sendReadyForNextTask(reason) {
-  // Task boundary: periodic auto-update check
-  checkAndApplyUpdate({ isPeriodic: true });
+  // Task boundary: periodic auto-update check. On a re-exec this process has
+  // become the forwarding parent for the new build, and must not ask for work
+  // the new build will take.
+  if (checkAndApplyUpdate({ isPeriodic: true })) return;
   const hub = chooseHubForNextTask(reason);
   if (hub) requestWork(hub, reason);
 }
@@ -11772,43 +11780,158 @@ function performUpdate(repoRoot, branch, fromSha, toSha) {
   }
 }
 
-// Re-exec the current process with the same arguments.
-// Sets a marker env var so the new process knows it was re-execed.
+// ── Re-exec takeover contract ─────────────────────────────────────────────
+//
+// A re-exec must REPLACE this process in place, from the launcher's point of
+// view. The launcher (`just contribute-hive <backend> local`, or any wrapper
+// that exec'd it) started THIS pid in the foreground and `wait`s on it: the
+// terminal tab owns exactly this process, and Ctrl-C or `just contribute-stop`
+// signal exactly this pid. A handoff that spawns a successor and then exits
+// leaves that successor parentless (PPID 1) and returns the launcher's `wait`,
+// so the tab drops to a dead prompt while the relay keeps running detached -
+// the defect this contract exists to prevent.
+//
+// Node has no execve binding, so a same-pid exec is impossible from
+// JavaScript. "Replace in place" is therefore implemented by reexecRelay() as
+// a forwarding parent: this process stops doing relay work, spawns the new
+// build as its child, forwards the launcher's signals to it, and exits with
+// its status. The launcher's `wait` keeps referring to a live child - THIS
+// pid - for as long as the relay runs, so the tab keeps its relay and stop
+// still reaches it.
+const REEXEC_REASON_AUTO_UPDATE = 'auto-update';
+const REEXEC_MODE_REPLACE_IN_PLACE = 'replace-in-place';
+const REEXEC_MODE_SPAWN_DETACHED = 'spawn-detached';
+
+// planReexec decides how a re-exec of the given reason takes over from the
+// running relay. The auto-update path is launcher-owned - the update happens
+// to a relay an operator started in a tab - so it must replace the process in
+// place. 'spawn-detached' (an orphaned successor) is the explicit non-default,
+// kept so the mapping is legible and pinnable by tests; no current reason
+// selects it, and a future one that wants it must say so here, in the open.
+function planReexec(reason) {
+  return {
+    reason,
+    mode: reason === REEXEC_REASON_AUTO_UPDATE ? REEXEC_MODE_REPLACE_IN_PLACE : REEXEC_MODE_SPAWN_DETACHED,
+  };
+}
+
+// Re-exec the current process with the same arguments, replacing it in place
+// (see the takeover contract above). Sets a marker env var so the new process
+// knows it was re-execed. Returns true when the handoff happened: this
+// process is then only the forwarding parent for the new build, and callers
+// must not continue relay work. Returns false when the new build could not be
+// started, leaving the current build running exactly as it was.
+let reexecForwarding = false;
 function reexecRelay() {
+  const plan = planReexec(REEXEC_REASON_AUTO_UPDATE);
+  if (plan.mode !== REEXEC_MODE_REPLACE_IN_PLACE) {
+    // Unreachable today - auto-update is the only re-exec reason - but a
+    // future reason must not be able to silently reintroduce the detached
+    // relay, so the takeover mode is refused rather than assumed.
+    console.error(`Auto-update: refusing to re-exec as ${plan.mode}; continuing on current build`);
+    return false;
+  }
   autoUpdateReexecing = true;
+  reexecForwarding = true;
+  // process.argv.slice(1) is [script, ...args]: the child's argv must match
+  // the parent's exactly, or a positional such as --check-admission shifts.
   const args = process.argv.slice(1);
   const env = { ...process.env, HIVE_RELAY_AUTO_UPDATE_REEXEC: '1' };
-  console.log(`Auto-update: re-execing relay (pid ${process.pid}) with args: ${args.join(' ')}`);
+  console.log(`Auto-update: re-execing relay in place (pid ${process.pid} becomes the forwarding parent for the new build) with args: ${args.join(' ')}`);
+  let child;
   try {
-    // spawn with detached: false so we wait for the child to take over
-    // Actually, we want to replace the current process. Use execFileSync
-    // but that doesn't work for node. We'll use spawn and exit.
-    const child = spawn(process.execPath, [process.argv[1], ...args], {
+    child = spawn(process.execPath, args, {
       stdio: 'inherit',
       env,
       cwd: process.cwd(),
     });
-    child.on('exit', (code) => {
-      process.exit(code ?? 0);
-    });
-    child.on('error', (err) => {
-      console.error(`Auto-update: re-exec failed: ${err.message}`);
-      autoUpdateReexecing = false;
-    });
-    // The parent should exit, the child continues
-    process.exit(0);
   } catch (e) {
     console.error(`Auto-update: re-exec spawn failed: ${e.message}`);
     autoUpdateReexecing = false;
+    reexecForwarding = false;
     return false;
   }
-  return true; // never reached, but keeps linter happy
+  // In-place handoff. Everything below is synchronous, so a signal that
+  // arrives mid-handoff is delivered only after the new handlers are in
+  // place; there is no window where the old shutdown handler could exit this
+  // process and orphan the child.
+  // 1. Stop accepting work: nothing new may start against a process that is
+  //    about to stop being the relay.
+  shuttingDown = true;
+  // 2. Stop mirroring output to the watch log: the new build opens (and
+  //    truncates) the same file, and this parent must not keep writing its
+  //    own fd into the truncated file.
+  if (relayLogMirror) { relayLogMirror.stop(); relayLogMirror = null; }
+  // 3. Drop the hub connections; the new build reconnects on its own.
+  hubs.forEach(hub => stopHub(hub, 'auto-update re-exec'));
+  // 4. Release everything the new build re-claims at startup - the instance
+  //    pid record above all: its claim would otherwise see this still-live
+  //    process holding the record and refuse to start.
+  cleanup();
+  // 5. Forward the launcher's signals to the new build and exit with its
+  //    status, so the launcher's `wait` tracks the relay for its whole life.
+  //    The old shutdown handlers are replaced: their cleanup-and-exit would
+  //    kill the forwarding parent (and detach the child) on the first Ctrl-C.
+  process.removeAllListeners('SIGTERM');
+  process.removeAllListeners('SIGINT');
+  const forwardSignal = (signal) => { try { child.kill(signal); } catch (_) {} };
+  process.on('SIGTERM', () => forwardSignal('SIGTERM'));
+  process.on('SIGINT', () => forwardSignal('SIGINT'));
+  child.on('error', (err) => {
+    console.error(`Auto-update: re-exec child failed: ${err.message}`);
+    exitProcess(1);
+  });
+  child.on('exit', (code, signal) => {
+    if (signal) {
+      // Die by the same signal, so the launcher sees a signal death rather
+      // than a clean exit it would misread as the relay stopping on purpose.
+      process.removeAllListeners('SIGTERM');
+      process.removeAllListeners('SIGINT');
+      process.kill(process.pid, signal);
+    }
+    exitProcess(code ?? 0);
+  });
+  return true;
+}
+
+// Bounded wait for the auto-update handoff, seen from the new build's side.
+// The forwarding parent that reexecRelay() leaves behind holds this instance's pid
+// record until its teardown finishes, and it releases the record immediately
+// after spawning the new build - but under load (several relays, agents
+// saturating the host) that release can lag the new build's claim by more
+// than the instant it normally takes, and the claim would see a live relay
+// (the parent) holding the record and refuse to start, turning the update
+// into a dead relay. Only a process actually spawned as a re-exec waits, and
+// only while the record still names its own parent.
+const REEXEC_HANDOFF_WAIT_MS = 5000;
+const REEXEC_HANDOFF_POLL_MS = 50;
+function reexecPredecessorHoldsRecord() {
+  let raw = null;
+  try { raw = fs.readFileSync(RELAY_PID_FILE, 'utf8'); } catch (_) { return false; }
+  let existing = null;
+  try { existing = JSON.parse(raw); } catch (_) { return false; }
+  return !!existing && existing.pid === process.ppid;
+}
+function waitForReexecHandoff() {
+  if (process.env.HIVE_RELAY_AUTO_UPDATE_REEXEC !== '1') return;
+  const deadline = Date.now() + REEXEC_HANDOFF_WAIT_MS;
+  while (reexecPredecessorHoldsRecord()) {
+    if (Date.now() >= deadline) {
+      console.warn(`Auto-update: the previous relay (pid ${process.ppid}) still holds this instance's record after ${REEXEC_HANDOFF_WAIT_MS}ms; trying to claim it anyway`);
+      return;
+    }
+    sleepMs(REEXEC_HANDOFF_POLL_MS);
+  }
 }
 
 // Check for updates and apply if behind. Returns true if updated and re-execed.
 function checkAndApplyUpdate(opts = {}) {
   const { isLaunch = false, isPeriodic = false } = opts;
   if (!AUTO_UPDATE_ENABLED) return false;
+
+  // Already handed off: this process is only the forwarding parent for a
+  // re-execed build and must neither update nor spawn again.
+  if (reexecForwarding) return false;
 
   const repoRoot = getRepoRoot();
   if (!repoRoot) {
@@ -11823,6 +11946,14 @@ function checkAndApplyUpdate(opts = {}) {
       console.log(`Auto-update: re-execed but still at ${currentSha.slice(0, 8)} (same as last applied), stopping retry loop`);
       return false;
     }
+  }
+
+  // Never hand off mid-task: the forwarding parent's teardown must not
+  // interrupt a live agent. The periodic checks arm only between tasks, but
+  // the launch-time and task-boundary paths must not assume that.
+  if (currentTask) {
+    console.log('Auto-update: a task is in flight; deferring the update to the next task boundary');
+    return false;
   }
 
   if (hasLocalModifications(repoRoot)) {
@@ -18388,13 +18519,19 @@ if (CHECK_ADMISSION) {
     checkAndApplyUpdate,
     armAutoUpdatePeriodicCheck,
     disarmAutoUpdatePeriodicCheck,
+    // Re-exec takeover contract: the decision is unit-testable without
+    // spawning anything (the handoff itself cannot be, in-process).
+    planReexec,
+    REEXEC_REASON_AUTO_UPDATE,
+    REEXEC_MODE_REPLACE_IN_PLACE,
+    REEXEC_MODE_SPAWN_DETACHED,
     __setAutoUpdateLastAppliedSha: (sha) => { autoUpdateLastAppliedSha = sha; },
     __getAutoUpdateLastAppliedSha: () => autoUpdateLastAppliedSha,
     __setAutoUpdateReexecing: (v) => { autoUpdateReexecing = v; },
   };
 } else {
   if (process.env.HIVE_RELAY_LOG_FILE && !process.env.HIVE_CONTAINER_NAME) {
-    require('./lib/contributor-relay-log.js').mirrorRelayOutput(process.env.HIVE_RELAY_LOG_FILE);
+    relayLogMirror = require('./lib/contributor-relay-log.js').mirrorRelayOutput(process.env.HIVE_RELAY_LOG_FILE);
   }
   // #22606: opt-in, sanitized console diagnostics spool, local and container
   // modes alike. A no-op unless HIVE_CONSOLE_DIAGNOSTICS opts a hive in.
@@ -18440,12 +18577,19 @@ if (CHECK_ADMISSION) {
   logBatchConfig();
   // Claim this instance's pid record before anything else writes it (or starts
   // an agent): a second process on the same record is refused here, and only
-  // here, so two relays can never fight over one record (#14833).
+  // here, so two relays can never fight over one record (#14833). When this
+  // relay was spawned by an auto-update re-exec, the forwarding parent it
+  // replaces still holds the record for the instant its teardown takes; the
+  // bounded wait just above covers that handoff so the claim never refuses
+  // against our own predecessor.
+  waitForReexecHandoff();
   if (!claimRelayPidRecord()) process.exit(1);
   writeRelayPidFile();
   writeRelayStatus();
-  // Launch-time auto-update check
-  checkAndApplyUpdate({ isLaunch: true });
+  // Launch-time auto-update check. On a re-exec this process becomes the
+  // forwarding parent for the new build; connecting and arming the periodic
+  // check belong to that build alone.
+  if (checkAndApplyUpdate({ isLaunch: true })) return;
   connect();
   // Arm periodic auto-update check at task boundaries
   armAutoUpdatePeriodicCheck();

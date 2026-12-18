@@ -2004,7 +2004,15 @@ contribute-hive backend="" mode="docker": check-version
         echo "      See src/docs/contributor-relay.md → 'How the reading reaches the guard'."
       fi
 
-      export HIVE_RELAY_LOG_FILE="{{config_dir}}/contributor-relay.log"
+      # Per-instance relay watch log: the relay mirrors its output to
+      # HIVE_RELAY_LOG_FILE, and the mirror TRUNCATES the file on open, so two
+      # instances sharing one path would interleave into one file and each
+      # restart would wipe it. A value already in the environment wins (a
+      # launcher running several relays exports one path per instance); the
+      # default is the per-instance name that pairs with the pid record handed
+      # to the relay above: contributor-relay.log for the default instance,
+      # contributor-relay.<instance>.log for a named one.
+      export HIVE_RELAY_LOG_FILE="$(hive_relay_log_file)"
       node "$RELAY" &
       RELAY_PID=$!
       {
