@@ -86,6 +86,10 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		}
 		return cfg.Review.ExternalVerdicts.Allowed(login, repo)
 	})
+	// The owner exemption to the self-review rule is installed from the live
+	// config too, so an owner added or removed applies without a restart. A
+	// missing config fails closed (nobody is an owner).
+	s.deps.GHClient.SetExternalVerdictOwnerFunc(s.isOwnerLogin)
 
 	out, _ := s.deps.GHClient.SubmitExternalVerdict(r.Context(), ghpkg.ExternalVerdictRequest{
 		Repo:    req.Repo,

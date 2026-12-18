@@ -49,6 +49,14 @@ const (
 	ExternalVerdictFailedRecord        ExternalVerdictStatus = "record_failed"
 )
 
+// externalVerdictOwnerSelfReviewAudit is the audit state recorded when a
+// verdict on a PR the reviewer authored is admitted under the owner
+// exemption. The resident relay records every verdict it adjudicates as
+// agent_pr_reviewed; this row follows that same shape, and its state says the
+// self-review rule was applied and waived for the hive owner, while the
+// author/author_is_owner pairs name why.
+const externalVerdictOwnerSelfReviewAudit = "external_verdict_owner_self_review"
+
 // Rate limits. They are deliberately small enough to make an abusive client
 // expensive to run and large enough for a normal reviewer farm working a
 // queue: one review is one verdict, and a worker cannot legitimately submit
@@ -92,6 +100,12 @@ type ExternalVerdictResult struct {
 type externalVerdictState struct {
 	mu       sync.RWMutex
 	reviewer func(login, repo string) (bool, string)
+	// owner reports whether login holds the hive's dashboard owner role. It
+	// is the explicit owner check the self-review exemption uses; nil means
+	// nobody is an owner, so the exemption is unavailable (fail closed).
+	// Trust tier and merge rights are deliberately not consulted: a merger
+	// who is not an owner is refused exactly like any other reviewer.
+	owner func(login string) bool
 	// post posts the comment-only review. Nil uses the hive's App identity.
 	// Tests replace it to capture the request without a forge.
 	post func(ctx context.Context, repo string, number int, review *gh.PullRequestReviewRequest) error
@@ -130,6 +144,40 @@ func (c *Client) SetExternalReviewerFunc(fn func(login, repo string) (bool, stri
 	state.mu.Lock()
 	state.reviewer = fn
 	state.mu.Unlock()
+}
+
+// SetExternalVerdictOwnerFunc installs the owner identity check the
+// self-review exemption uses (the operator's decision: the owner's reviews
+// come from a different session and a different agent run than the authoring
+// work, so reviewing the owner's own PR is not a conflict of interest). It is
+// an explicit owner check, never the reviewer grant or a trust tier: a merger
+// who is not an owner is still refused as author_self_review. nil fails
+// closed, so no login is treated as an owner.
+func (c *Client) SetExternalVerdictOwnerFunc(fn func(login string) bool) {
+	state := c.externalVerdictState()
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	state.owner = fn
+	state.mu.Unlock()
+}
+
+// externalVerdictOwner reports whether login is a hive owner. A nil resolver
+// is not an owner, so the exemption stays unavailable until the dashboard
+// wires the real one.
+func (c *Client) externalVerdictOwner(login string) bool {
+	state := c.externalVerdictState()
+	if state == nil {
+		return false
+	}
+	state.mu.RLock()
+	fn := state.owner
+	state.mu.RUnlock()
+	if fn == nil {
+		return false
+	}
+	return fn(login)
 }
 
 func (c *Client) externalReviewerAllowed(login, repo string) (bool, string) {
@@ -223,8 +271,19 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	if currentHead == "" {
 		return result(ExternalVerdictRefusedStaleHead, "the PR reports no head SHA, so the verdict cannot be bound to a revision")
 	}
+	// A reviewer may not review its own work: the refusal below is the rule
+	// and stays exactly as it is for everyone else. The hive owner is the one
+	// explicit exemption, and only because the owner's review arrives from a
+	// different session and a different agent run than the authoring work, so
+	// it is not a conflict of interest. The check is ownership itself, not
+	// the reviewer grant or a trust tier: a merger who is not an owner is
+	// refused here like any other author.
+	ownerSelfReview := false
 	if author := strings.TrimSpace(pr.Author); author != "" && strings.EqualFold(author, login) {
-		return result(ExternalVerdictRefusedAuthor, "the reviewer authored this PR; a reviewer may not review its own work")
+		if !c.externalVerdictOwner(login) {
+			return result(ExternalVerdictRefusedAuthor, "the reviewer authored this PR; a reviewer may not review its own work")
+		}
+		ownerSelfReview = true
 	}
 	// The head the verdict is recorded against must be the head the verdict
 	// itself judged. A separate request-level head_sha is never the source of
@@ -344,6 +403,22 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		one.Report = string(single)
 		if _, unread := c.unreadableReviewRequest(one, time.Now().UTC()); unread {
 			return result(ExternalVerdictRefusedShape, "the verdict reports no readable review of this head; nothing was posted or recorded")
+		}
+	}
+
+	// Each admitted owner self-review perspective leaves the same
+	// agent_pr_reviewed audit record as a resident verdict. Write these
+	// after every admission check and before posting, so a failed post
+	// cannot hide that the self-review rule was waived for the owner.
+	if ownerSelfReview {
+		for _, report := range reports {
+			c.recordWriteAudit(AuditActionPRReviewed, c.attributionMeta(login),
+				WriteTarget{Repo: repo, Number: req.Number},
+				"state", externalVerdictOwnerSelfReviewAudit,
+				"author", login,
+				"author_is_owner", "true",
+				"perspective", string(report.Perspective),
+				"head", currentHead)
 		}
 	}
 
