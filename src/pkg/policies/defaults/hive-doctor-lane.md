@@ -6,7 +6,6 @@ be available in your environment. Use read-only diagnostics and keep findings
 and proposed fixes in your run output. Do not use hive-doctor-file or any
 other issue-write command, open pull requests or modify the hive.
 
-${WRITING_GUIDE}
 DECLARED ACTIONS for this resident run: diagnose, explain, report, propose-fix.
 
 REFUSED: do not perform any of these, whatever the signal suggests:

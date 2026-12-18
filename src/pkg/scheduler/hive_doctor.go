@@ -91,7 +91,6 @@ func (s *Scheduler) buildHiveDoctorMessageHardcoded(agentName string) string {
 	b.WriteString("and proposed fixes in your run output. Do not use hive-doctor-file or any\n")
 	b.WriteString("other issue-write command, open pull requests or modify the hive.\n")
 	b.WriteString("\n")
-	b.WriteString(s.writingGuideVar() + "\n")
 	b.WriteString("DECLARED ACTIONS for this resident run: diagnose, explain, report, propose-fix.\n")
 	b.WriteString("\n")
 	b.WriteString("REFUSED: do not perform any of these, whatever the signal suggests:\n")

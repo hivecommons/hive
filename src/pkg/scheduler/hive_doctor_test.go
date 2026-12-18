@@ -63,8 +63,10 @@ func TestHiveDoctorRoleRoutesByRoleNotName(t *testing.T) {
 			t.Errorf("doctor kick is missing %q:\n%s", want, msg)
 		}
 	}
-	if !strings.Contains(msg, s.cfg.Project.WritingGuide) {
-		t.Errorf("doctor kick must include the writing guide:\n%s", msg)
+	// The resident run files nothing, so the issue/PR writing guide has no
+	// body template to govern (pkg/policies writing_guide_test.go).
+	if strings.Contains(msg, s.cfg.Project.WritingGuide) {
+		t.Errorf("resident doctor kick files no issue or PR and must not carry the writing guide:\n%s", msg)
 	}
 	if strings.Contains(msg, "## Project Authentication") || strings.Contains(msg, "hive-doctor-file --repo") {
 		t.Errorf("resident doctor kick must not provide an issue-write contract:\n%s", msg)
