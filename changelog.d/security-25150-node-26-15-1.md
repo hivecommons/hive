@@ -1,1 +1,0 @@
-- The hive image's Node.js base moves from 26.12.0 to 26.15.1, which fixes CVE-2026-143945, a critical remote-code-execution flaw in `JSON.parse()`; rebuild and restart hives to pick it up ([#25150](https://github.com/hivecommons/hive/issues/25150)).
