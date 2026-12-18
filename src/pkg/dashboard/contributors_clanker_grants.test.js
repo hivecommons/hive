@@ -48,9 +48,11 @@ function load(role) {
     var _clankerAgent = null;
     var _clankerGrantsByLogin = new Map();
     const CONTRIB_CLANKER_TIER_RANK = { newcomer: 0, advisor: 0, contributor: 1, trusted: 2, merger: 3 };
+    const _clankerRolesOpen = new Set();
     ${fn('contributorCanGrantClankerRole')}
     ${fn('contributorClankerGranted')}
     ${fn('contributorClankerInputID')}
+    ${fn('contributorClankerRolesBodyID')}
     ${fn('contributorClankerSection')}
     ${fn('contributorClankerWrite')}
     ${fn('setContributorClankerGrant')}
