@@ -2688,14 +2688,14 @@ func logPRClaimLinkError(logger *slog.Logger, message, repo string, issue, pr in
 	return limited || interrupted
 }
 
-// logPRClaimLabelError treats GitHub backoff as expected while preserving
+// logPRClaimLabelError treats GitHub backoff and context interruption as expected while preserving
 // warnings for permission failures and other reconciliation errors.
 func logPRClaimLabelError(logger *slog.Logger, message string, err error, args ...any) {
 	if logger == nil {
 		return
 	}
 	args = append(args, "error", err)
-	if isRateLimitErr(err) {
+	if isRateLimitErr(err) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		logger.Info(message, args...)
 	} else {
 		logger.Warn(message, args...)
