@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -60,8 +61,16 @@ func TestDecisionParkOffersReleaseWithAdopt(t *testing.T) {
 	}
 	adoptable := base
 	adoptable.Adoptable = true
-	if d := decisionForPR(adoptable, nil, "sentinel", false); !hasRelease(d) {
+	d := decisionForPR(adoptable, nil, "sentinel", false)
+	if !hasRelease(d) {
 		t.Fatalf("an adoptable 085 PR must offer the release next to adopt: %+v", d)
+	}
+	// Next to adopt means the slot right after it, not merely somewhere
+	// later in the list.
+	ai := slices.IndexFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionAdoptNow })
+	ri := slices.IndexFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionReleaseQueue })
+	if ai < 0 || ri != ai+1 {
+		t.Fatalf("the release must sit right after Adopt (adopt=%d release=%d): %+v", ai, ri, d.Options)
 	}
 	if d := decisionForPR(base, nil, "sentinel", false); hasRelease(d) {
 		t.Fatalf("a non-adoptable 085 PR must not offer the release: %+v", d)

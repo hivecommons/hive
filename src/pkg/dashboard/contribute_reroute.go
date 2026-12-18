@@ -251,6 +251,25 @@ func (h *ContributeWSHub) CancelReroute(user, repo string, number int) {
 	h.forgetFixOwner(user, fixqueue.Key(repo, number))
 }
 
+// FixInFlight reports whether a fix dispatch currently running on any lane
+// carries repo#number: the lane holds the rework, so nothing may take the
+// PR over mid-work. The release handler re-checks the offering gate's
+// in-flight leg with it (hivecommons/hive#25040).
+func (h *ContributeWSHub) FixInFlight(repo string, number int) bool {
+	if h == nil || repo == "" || number <= 0 {
+		return false
+	}
+	key := fixqueue.Key(h.canonicalRepoKey(repo), number)
+	for _, d := range h.fixQueue().InFlight("") {
+		for _, it := range d.Items {
+			if it.Key() == key {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ReleaseToQueue is the operator's alternative to a forced takeover
 // (hivecommons/hive#25040): it clears every claim a lane holds on the PR and
 // enqueues it as a holder-less item no relay is addressed with, so any
@@ -259,9 +278,11 @@ func (h *ContributeWSHub) CancelReroute(user, repo string, number int) {
 // how to carry the original commits and sign-off (the reroute's carrying
 // rule, worded for unclaimed work).
 //
-// A dispatch already in flight is left to report on its own: a row whose
-// rework its lane holds does not offer the release, and recalling mid-run
-// work would hand the same PR to a second lane.
+// A dispatch already in flight is left to report on its own: the queued-copy
+// removal skips the in-flight set (the running lane keeps its task), and a
+// release whose item went in flight between the handler's gate check and
+// this call refreshes that dispatch in place rather than queueing a second
+// copy — recalling mid-run work would hand the same PR to a second lane.
 func (h *ContributeWSHub) ReleaseToQueue(req RerouteRequest) fixqueue.Item {
 	// One canonical owner/name key, so a bare configured name cannot queue
 	// the same PR twice or slip past the queued-copy removal.
@@ -283,7 +304,11 @@ func (h *ContributeWSHub) ReleaseToQueue(req RerouteRequest) fixqueue.Item {
 	if sched == nil {
 		sched = h.fixQueue()
 	}
-	sched.RemoveFor("", req.Repo, req.Number, fixRemoveReleasedToQueue)
+	// Queued copies only: an in-flight dispatch keeps its items and settles
+	// on its own, so the removal never recalls mid-run work. An item that
+	// went in flight after the handler's gate check is refreshed in place
+	// by the Enqueue below (same key, same dispatch), not duplicated.
+	sched.RemoveQueuedFor("", req.Repo, req.Number, fixRemoveReleasedToQueue)
 	for user := range owners {
 		h.forgetFixOwner(user, key)
 	}

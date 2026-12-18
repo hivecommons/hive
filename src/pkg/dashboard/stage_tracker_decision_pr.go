@@ -345,8 +345,10 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		d.Options = slices.Insert(d.Options, 2, adopt)
 	}
 	if it.Adoptable && !held && !slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionReleaseQueue }) {
-		// Right after Adopt, its takeover-free alternative.
-		at := 2 + slices.IndexFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionAdoptNow })
+		// Right after Adopt, its takeover-free alternative: one slot past
+		// wherever Adopt sits (index 2 when the block above just inserted
+		// it there).
+		at := 1 + slices.IndexFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionAdoptNow })
 		release := decisionOption(decisionActionReleaseQueue, "Release to the fix queue", true, "")
 		release.Consequence = "puts the PR in the unclaimed fix queue: any relay, hive lane or person may pick it up; the author keeps the PR and their commits"
 		d.Options = slices.Insert(d.Options, at, release)

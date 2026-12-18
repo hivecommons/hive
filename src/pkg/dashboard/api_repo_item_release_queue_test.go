@@ -124,6 +124,89 @@ func TestRepoItemReleaseQueueOfferableToAnotherLane(t *testing.T) {
 	}
 }
 
+// A dispatch already in flight keeps its claim: the handler re-checks the
+// offering gate's in-flight leg server-side, so a row rendered before the
+// dispatch started, a second operator or a direct POST cannot recall
+// mid-run work and hand the same PR to a second lane.
+func TestRepoItemReleaseQueueRefusedWhileFixInFlight(t *testing.T) {
+	mock := &repoItemDecisionMock{prForeign: true}
+	srv, store := takeoverServer(t, mock)
+	hub := srv.contributeHub
+	key := stagelabels.Key("testorg/testrepo", 8)
+	store.Observe(key, stagelabels.ReturnedToContributor, "check-failing:lint")
+	// bee2 is online and fix-pr-capable; the author ("someone") is not.
+	bee2 := fixConn(hub, "bee2", fixCaps(capFixPRInterrupt), time.Now())
+	got := captureFixDispatch(hub)
+	// Release once, then let a lane take the item.
+	if w := postRepoItemDecision(t, srv, 8, "writer", `{"decision":"release-queue","type":"pr"}`); w.Code != http.StatusOK {
+		t.Fatalf("release: code=%d body=%s", w.Code, w.Body.String())
+	}
+	hub.dispatchFixes([]*ContributorConnection{bee2}, false)
+	if len(*got) != 1 || len((*got)[0].FixPRs) != 1 || (*got)[0].FixPRs[0].Number != 8 {
+		t.Fatalf("dispatched = %+v", *got)
+	}
+	// The second release is refused while the dispatch runs, and nothing
+	// is written: no note, and the running lane keeps its task.
+	notes := len(mock.comments)
+	w := postRepoItemDecision(t, srv, 8, "writer", `{"decision":"release-queue","type":"pr"}`)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("in-flight release: code=%d body=%s", w.Code, w.Body.String())
+	}
+	if len(mock.comments) != notes {
+		t.Fatalf("a refused release still posted a note: %q", mock.comments)
+	}
+	inflight := hub.fixQueue().InFlight("")
+	if len(inflight) != 1 || len(inflight[0].Items) != 1 || inflight[0].Items[0].Number != 8 {
+		t.Fatalf("in-flight dispatch after the refusal = %+v", inflight)
+	}
+	// The refusal queued no second copy for another lane to take.
+	if queued := hub.fixQueue().Queued(""); len(queued) != 0 {
+		t.Fatalf("the refusal left a queued copy: %+v", queued)
+	}
+}
+
+// A failed note post clears nothing: the claims a retry must release are
+// still standing, so a failed attempt stays retryable rather than leaving
+// the PR in a limbo nothing re-offers.
+func TestRepoItemReleaseQueueFailedNoteKeepsClaims(t *testing.T) {
+	mock := &repoItemDecisionMock{prForeign: true, prLabels: []string{delegatedecision.LabelAdoptSupersede}, commentError: http.StatusBadGateway}
+	srv, store := takeoverServer(t, mock)
+	hub := srv.contributeHub
+	now := time.Now()
+	key := stagelabels.Key("testorg/testrepo", 8)
+	head := "feedfacefeedfacefeedfacefeedfacefeedface"
+	store.Observe(key, stagelabels.ReturnedToContributor, "check-failing:lint")
+	store.NoteAdoptionForced(key, "writer", now)
+	store.NoteReroute(key, head, "bee2", "writer", "prior reason", now.Add(time.Minute))
+
+	if w := postRepoItemDecision(t, srv, 8, "writer", `{"decision":"release-queue","type":"pr"}`); w.Code != http.StatusBadGateway {
+		t.Fatalf("failed note: code=%d body=%s", w.Code, w.Body.String())
+	}
+	// The adoption request label, the queued Adopt now and the pending
+	// reroute all survive the failed attempt.
+	rec, _ := store.Get(key)
+	if _, forced := rec.AdoptionForced(); !forced {
+		t.Fatalf("a failed note post still cleared the forced mark: %+v", rec)
+	}
+	if rec.Rerouted(head) != "bee2" {
+		t.Fatalf("a failed note post still cleared the reroute: %+v", rec)
+	}
+	if len(mock.removed) != 0 {
+		t.Fatalf("a failed note post still removed labels: %v", mock.removed)
+	}
+	if queued := hub.fixQueue().Queued(""); len(queued) != 0 {
+		t.Fatalf("a failed note post still enqueued: %+v", queued)
+	}
+	// The marker names the operator when there is one and omits the by=
+	// leg when there is not, rather than posting an empty value.
+	if got := renderRepoItemReleaseQueueComment("someone", " writer ", ""); !strings.HasPrefix(got, repoItemReleaseQueueMarker+" by=writer -->") {
+		t.Fatalf("marker = %q", got)
+	}
+	if got := renderRepoItemReleaseQueueComment("someone", "", ""); !strings.HasPrefix(got, repoItemReleaseQueueMarker+" -->") || !strings.Contains(got, "an operator has released") {
+		t.Fatalf("anonymous note = %q", got)
+	}
+}
+
 func TestRepoItemReleaseQueueGuards(t *testing.T) {
 	// A reader cannot release.
 	srv, _ := takeoverServer(t, &repoItemDecisionMock{prForeign: true})

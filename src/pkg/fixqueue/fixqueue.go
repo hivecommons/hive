@@ -416,6 +416,28 @@ func (s *Scheduler) RemoveQueued(user string, checked Item, reason string) bool 
 	return false
 }
 
+// RemoveQueuedFor is RemoveFor that touches the pending queue only: an
+// in-flight dispatch carrying repo#number keeps its items and settles on its
+// own, so a caller withdrawing queued work (an operator's release to the
+// unclaimed queue, hivecommons/hive#25040) never recalls mid-run work. It
+// returns true when a queued item was removed.
+func (s *Scheduler) RemoveQueuedFor(user, repo string, number int, reason string) bool {
+	if reason = strings.TrimSpace(reason); reason == "" {
+		reason = ReasonUnspecified
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := Key(repo, number)
+	for i, q := range s.queue {
+		if q.Key() == key {
+			s.queue = append(s.queue[:i], s.queue[i+1:]...)
+			s.log("remove", "", Dispatch{Items: []Item{q}, Reason: reason}, len(s.queue))
+			return true
+		}
+	}
+	return false
+}
+
 // RemoveFor is Remove with the cause logged on the "remove" line (and on the
 // "dequeue" line when it empties a dispatch), so no removal is silent.
 func (s *Scheduler) RemoveFor(user, repo string, number int, reason string) bool {
