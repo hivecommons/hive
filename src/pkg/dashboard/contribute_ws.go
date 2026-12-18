@@ -121,11 +121,11 @@ type ContributorConnection struct {
 	// sanitized at auth and refreshed on task_progress so a mid-session
 	// change reaches the hub. Display metadata, never routing authority.
 	reasoningEffortSource string
-	// modelSource / resolvedModel are the provenance of model and, for a
-	// router_alias, the upstream model the CLI recorded (#23359). Sanitized at
-	// auth and refreshed on task_progress. Display metadata only.
-	modelSource   string
-	resolvedModel string
+	// Model provenance and the upstream evidence for a router alias.
+	// Sanitized on auth and refreshed by subsequent model reports.
+	modelSource         string
+	resolvedModel       string
+	resolvedModelSource string
 	// modelPendingSince is when this relay was admitted without a model under
 	// contribute_reject_unknown_models (#24113); zero once it reported an
 	// accepted one, or when it was never pending. No work is assigned while
@@ -203,8 +203,22 @@ type ContributorConnection struct {
 	role         string      // empty = task-driven mode, "scanner"/"reviewer"/etc. = role mode
 	clientRole   string      // relay-requested HIVE_AGENT_ROLE; owner assignment may override it
 	assignedRole string      // owner-selected role; "none" forces general work
-	connectedAt  time.Time
-	currentTask  *WSTaskAssign
+	// clankerAgent is true only when THIS connection was admitted through the
+	// Clanker-run agent path (roleClaimAllowedForRunner with clankerAgent=true):
+	// the role was on hub.clanker_agent_roles and the authenticated profile
+	// held an explicit per-identity grant for it. It is the server's record of
+	// how the agent runs, never the relay's claim; the status payload's runner
+	// field is derived from it, and a relay that did not clear the grant gate
+	// never sets it (see ClankerAgentRoles).
+	clankerAgent bool
+	// clankerAgentAdmitted records the same admission permanently. clankerAgent
+	// is cleared by RevalidateClankerAgents when a grant is revoked, so a
+	// reader that must re-check the live grant (RoleCoverage) needs a marker
+	// that survives the demotion and distinguishes this connection from an
+	// ordinary relay, for which the Clanker admission does not apply.
+	clankerAgentAdmitted bool
+	connectedAt          time.Time
+	currentTask          *WSTaskAssign
 	// fixTasks are the fix-pr tasks in flight on this connection, keyed by
 	// task id (hivecommons/hive#12436). They never replace currentTask: a
 	// spawned fix runs beside the primary task and a preempting one parks it.
@@ -775,8 +789,9 @@ type WSMessage struct {
 	// upstream model a router alias resolved to, kept only for router_alias.
 	// Optional and additive; absent or unrecognized is unknown and the hub
 	// never derives an upstream from the alias string.
-	ModelSource   string `json:"model_source,omitempty"`
-	ResolvedModel string `json:"resolved_model,omitempty"`
+	ModelSource         string `json:"model_source,omitempty"`
+	ResolvedModel       string `json:"resolved_model,omitempty"`
+	ResolvedModelSource string `json:"resolved_model_source,omitempty"`
 	// AdvisorModel / AdvisorReasoningEffort are the relay's report of a second,
 	// reviewing model (hivecommons/hive#7760): omp's --advisor. Additive and
 	// optional on auth_response and task_progress; a relay without an advisor
@@ -944,7 +959,16 @@ type WSMessage struct {
 	HiveName  string                      `json:"hive_name,omitempty"`
 	HelpLinks []config.ContributeHelpLink `json:"help_links,omitempty"`
 	Role      string                      `json:"role,omitempty"`
-	Standby   *WSStandby                  `json:"standby,omitempty"`
+	// ClankerAgent is the relay's REQUEST, on auth_response, to run the role
+	// named by Role as a hive agent inside its Clanker rather than as an
+	// ordinary contributor task. It is a request, never an assertion: the hub
+	// admits it only when the role is on hub.clanker_agent_roles AND the
+	// authenticated profile holds an explicit hub.clanker_agent_grants entry
+	// for that role, and the resulting runner identity is recorded on the
+	// server side. A relay that sets it without a grant is refused; one that
+	// does not set it keeps the historical contributor-relay behavior.
+	ClankerAgent bool       `json:"clanker_agent,omitempty"`
+	Standby      *WSStandby `json:"standby,omitempty"`
 	// WorkbenchVersion and Incarnation are optional on auth_response for an
 	// external-execution workbench peer; ext_* frames below are routed to the
 	// attached peer after auth_ok.
@@ -1322,8 +1346,9 @@ type ActivityEntry struct {
 	EffortSource string `json:"effort_source,omitempty"`
 	// ModelSource / ResolvedModel: provenance of Model and a router alias's
 	// upstream model (hivecommons/hive#23359).
-	ModelSource   string `json:"model_source,omitempty"`
-	ResolvedModel string `json:"resolved_model,omitempty"`
+	ModelSource         string `json:"model_source,omitempty"`
+	ResolvedModel       string `json:"resolved_model,omitempty"`
+	ResolvedModelSource string `json:"resolved_model_source,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model that reviewed the work
 	// (hivecommons/hive#7760), when the connection reported one.
 	AdvisorModel  string `json:"advisor_model,omitempty"`
@@ -1394,8 +1419,9 @@ type advisorInfo struct {
 	Prewalk prewalkInfo
 	// ModelSource / ResolvedModel ride along so every call site that passes
 	// c.advisor() also records the model's provenance (#23359).
-	ModelSource   string
-	ResolvedModel string
+	ModelSource         string
+	ResolvedModel       string
+	ResolvedModelSource string
 }
 
 // prewalkInfo is omp prewalk's planner and executor, each with its effort
@@ -1652,7 +1678,7 @@ func (c *ContributorConnection) advisor() advisorInfo {
 	// otherwise carry the previous task's phase.
 	pw := c.prewalk
 	pw.Phase = ""
-	return advisorInfo{Model: c.advisorModel, Effort: c.advisorEffort, State: c.advisorState, Prewalk: pw, ModelSource: c.modelSource, ResolvedModel: c.resolvedModel}
+	return advisorInfo{Model: c.advisorModel, Effort: c.advisorEffort, State: c.advisorState, Prewalk: pw, ModelSource: c.modelSource, ResolvedModel: c.resolvedModel, ResolvedModelSource: c.resolvedModelSource}
 }
 
 // modelSourceInfo carries only the model's provenance (hivecommons/hive#23794)
@@ -1662,7 +1688,7 @@ func (c *ContributorConnection) modelSourceInfo() advisorInfo {
 	if c == nil {
 		return advisorInfo{}
 	}
-	return advisorInfo{ModelSource: c.modelSource, ResolvedModel: c.resolvedModel}
+	return advisorInfo{ModelSource: c.modelSource, ResolvedModel: c.resolvedModel, ResolvedModelSource: c.resolvedModelSource}
 }
 
 type ContributeWSHub struct {
@@ -2451,6 +2477,7 @@ func (h *ContributeWSHub) addActivityEntry(reason, verifiedPR, username, action,
 	if adv.ModelSource != "" {
 		entry.ModelSource = sanitizeModelSource(adv.ModelSource)
 		entry.ResolvedModel = sanitizeResolvedModel(entry.ModelSource, adv.ResolvedModel)
+		entry.ResolvedModelSource = sanitizeResolvedModelSource(entry.ResolvedModel, adv.ResolvedModelSource)
 	}
 	entry.PrewalkPlannerModel, entry.PrewalkPlannerEffort = adv.Prewalk.PlannerModel, adv.Prewalk.PlannerEffort
 	entry.PrewalkExecutorModel, entry.PrewalkExecutorEffort = adv.Prewalk.ExecutorModel, adv.Prewalk.ExecutorEffort
@@ -2854,27 +2881,28 @@ func (h *ContributeWSHub) appendAbandonedRun(c *ContributorConnection, task *WST
 		provider, _, _ = strings.Cut(c.model, "/")
 	}
 	rec := TaskRunRecord{
-		TaskID:         task.TaskID,
-		Repo:           task.Repo,
-		Number:         task.Number,
-		Username:       c.profile.GitHubUsername,
-		Backend:        c.cliBackend,
-		HarnessName:    c.cliBackend,
-		HarnessVersion: contributorHarnessVersion(c),
-		HiveVersion:    taskRunHiveVersion(),
-		IssueQuality:   task.IssueQuality,
-		Provider:       provider,
-		Model:          c.model,
-		Effort:         c.reasoningEffort,
-		EffortSource:   c.reasoningEffortSource,
-		ModelSource:    c.modelSource,
-		ResolvedModel:  c.resolvedModel,
-		AdvisorModel:   c.advisorModel,
-		AdvisorEffort:  c.advisorEffort,
-		Role:           c.role,
-		Outcome:        outcomeAbandoned,
-		AbandonCause:   cause,
-		Reason:         abandonReason(cause),
+		TaskID:              task.TaskID,
+		Repo:                task.Repo,
+		Number:              task.Number,
+		Username:            c.profile.GitHubUsername,
+		Backend:             c.cliBackend,
+		HarnessName:         c.cliBackend,
+		HarnessVersion:      contributorHarnessVersion(c),
+		HiveVersion:         taskRunHiveVersion(),
+		IssueQuality:        task.IssueQuality,
+		Provider:            provider,
+		Model:               c.model,
+		Effort:              c.reasoningEffort,
+		EffortSource:        c.reasoningEffortSource,
+		ModelSource:         c.modelSource,
+		ResolvedModel:       c.resolvedModel,
+		ResolvedModelSource: c.resolvedModelSource,
+		AdvisorModel:        c.advisorModel,
+		AdvisorEffort:       c.advisorEffort,
+		Role:                c.role,
+		Outcome:             outcomeAbandoned,
+		AbandonCause:        cause,
+		Reason:              abandonReason(cause),
 	}
 	// Zero when the task's start is unknown: a task adopted on the resume
 	// path from a lease written before leases recorded their assignment
@@ -3367,9 +3395,24 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 			c.profile.AssignedAgentRole = assignedRole
 			c.profile.AgentRoleGrants = append([]string(nil), grants...)
 		}
+		wasClanker := c.clankerAgent
+		oldRole := c.role
 		c.assignedRole = assignedRole
 		c.role = effectiveRole
 		c.mu.Unlock()
+		// A live Clanker cannot be re-pointed at a role its grant does not
+		// name: the admission gate runs again for the NEW role, and a refusal
+		// leaves the connection on the role it was admitted for.
+		if wasClanker {
+			if ok, reason := h.roleClaimAllowedForRunner(c, effectiveRole, true); !ok {
+				c.mu.Lock()
+				c.role = oldRole
+				c.mu.Unlock()
+				h.logger.Warn("[contribute-ws] refusing live Clanker role change",
+					"id", c.connID, "username", identityOf(c), "role", effectiveRole, "reason", reason)
+				continue
+			}
+		}
 		label := effectiveRole
 		if label == "" {
 			label = "general work"
@@ -4050,9 +4093,14 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	if hasOwnerAgentRoleAssignment(profile) {
 		requestedRole = effectiveAssignedAgentRole(assignedRole)
 	}
+	// clankerAgent is the relay's request to run this role as a hive agent in
+	// its Clanker. It only selects the stricter gate; admission and the runner
+	// identity that follows are decided here, on the server, from the
+	// authenticated profile and the live config.
+	clankerAgent := msg.ClankerAgent
 	probeContributor := &ContributorConnection{profile: profile}
-	if requestedRole != "" {
-		if ok, reason := h.roleClaimAllowed(probeContributor, requestedRole); !ok {
+	if requestedRole != "" || clankerAgent {
+		if ok, reason := h.roleClaimAllowedForRunner(probeContributor, requestedRole, clankerAgent); !ok {
 			_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, Role: requestedRole})
 			h.logRoleClaimRejected(profile.GitHubUsername, profile.TrustTier, requestedRole, reason)
 			h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "role_claim_rejected")
@@ -4079,6 +4127,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// kept only for a router_alias.
 	profile.ModelSource = sanitizeModelSource(msg.ModelSource)
 	profile.ResolvedModel = sanitizeResolvedModel(profile.ModelSource, msg.ResolvedModel)
+	profile.ResolvedModelSource = sanitizeResolvedModelSource(profile.ResolvedModel, msg.ResolvedModelSource)
 	knowledgeLoaded := msg.KnowledgeLoaded
 	knowledgeError := ""
 	if knowledgeLoaded != nil {
@@ -4182,6 +4231,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		reasoningEffortSource: sanitizeReasoningEffortSource(msg.ReasoningEffortSource),
 		modelSource:           profile.ModelSource,
 		resolvedModel:         profile.ResolvedModel,
+		resolvedModelSource:   profile.ResolvedModelSource,
 		knowledgeLoaded:       knowledgeLoaded,
 		knowledgeError:        knowledgeError,
 		advisorModel:          advisorModel,
@@ -4192,6 +4242,8 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		role:                  requestedRole,
 		clientRole:            clientRole,
 		assignedRole:          assignedRole,
+		clankerAgent:          clankerAgent,
+		clankerAgentAdmitted:  clankerAgent,
 		connectedAt:           time.Now(),
 		lastPong:              time.Now(),
 		capabilities:          caps,
@@ -4306,7 +4358,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		"cli", msg.CLIBackend,
 		"role", requestedRole,
 	)
-	h.addActivity(profile.GitHubUsername, "joined", requestedRole, msg.CLIBackend, msg.Model, msg.ReasoningEffort, sanitizeReasoningEffortSource(msg.ReasoningEffortSource), "", advisorInfo{Model: advisorModel, Effort: advisorEffort, State: adv.State, Prewalk: prewalk, ModelSource: profile.ModelSource, ResolvedModel: profile.ResolvedModel})
+	h.addActivity(profile.GitHubUsername, "joined", requestedRole, msg.CLIBackend, msg.Model, msg.ReasoningEffort, sanitizeReasoningEffortSource(msg.ReasoningEffortSource), "", advisorInfo{Model: advisorModel, Effort: advisorEffort, State: adv.State, Prewalk: prewalk, ModelSource: profile.ModelSource, ResolvedModel: profile.ResolvedModel, ResolvedModelSource: profile.ResolvedModelSource})
 
 	select {
 	case s.authDone <- s.contributor:
@@ -5016,6 +5068,16 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		// so a contributor that handed eleven tasks back in two hours showed
 		// a single row, and run-stats reported one failure for the session.
 		h.appendAbandonedRun(s.contributor, abandoned, abandonCauseHandback, abandonedAt)
+	}
+	// Apply refreshed LiteLLM metadata after accounting for any previous
+	// task. A fix-only poll can run alongside a primary task.
+	if !keepTask && msg.Model != "" && msg.ModelSource != "" {
+		c := s.contributor
+		c.mu.Lock()
+		if c.cliBackend == "litellm" && c.model == msg.Model {
+			c.setModelProvenanceLocked(msg)
+		}
+		c.mu.Unlock()
 	}
 	h.logger.Info("[contribute-ws] ready for work",
 		"username", s.contributor.profile.GitHubUsername,
@@ -5818,12 +5880,7 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			s.contributor.profile.ReasoningEffortSource = reportedEffortSource
 		}
 		// #23359: a mid-session model change carries its provenance with it.
-		reportedModelSource := sanitizeModelSource(msg.ModelSource)
-		reportedResolvedModel := sanitizeResolvedModel(reportedModelSource, msg.ResolvedModel)
-		s.contributor.modelSource, s.contributor.resolvedModel = reportedModelSource, reportedResolvedModel
-		if s.contributor.profile != nil {
-			s.contributor.profile.ModelSource, s.contributor.profile.ResolvedModel = reportedModelSource, reportedResolvedModel
-		}
+		s.contributor.setModelProvenanceLocked(msg)
 		// #21934: the phase of the held task. With no task the running model
 		// is only a selection, not evidence that a role did any work. The
 		// first executor report for a task is the handoff, booked once per
@@ -5923,9 +5980,9 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 // handler, but guarded: a frame that names no source (an older relay)
 // keeps the contributor's existing state instead of wiping it to unknown,
 // and a frame that names the current source but no resolved_model (a relay
-// with no upstream known yet) keeps the resolved model an earlier progress
-// frame recorded instead of blanking it. Display metadata only, exactly
-// like the progress values it mirrors.
+// with no upstream known yet) preserves prior response evidence. Proxy
+// configuration can change or disappear, so an omitted proxy resolution
+// clears it.
 //
 // Callers must apply it only for a frame the hub has accepted for this
 // connection: after the eval-task refusal and, on the primary path, after
@@ -5950,14 +6007,25 @@ func (s *wsSession) applyTerminalModelSourceLocked(msg WSMessage) {
 	if s.contributor == nil || msg.ModelSource == "" {
 		return
 	}
+	c := s.contributor
 	source := sanitizeModelSource(msg.ModelSource)
-	resolved := sanitizeResolvedModel(source, msg.ResolvedModel)
-	if resolved == "" && source == s.contributor.modelSource {
-		resolved = s.contributor.resolvedModel
+	if sanitizeResolvedModel(source, msg.ResolvedModel) == "" && source == c.modelSource &&
+		c.resolvedModelSource != resolvedModelSourceProxyConfig {
+		// Preserve recorded response evidence when a terminal frame omits it.
+		// Proxy configuration can expire or become ambiguous at a new lookup.
+		return
 	}
-	s.contributor.modelSource, s.contributor.resolvedModel = source, resolved
-	if s.contributor.profile != nil {
-		s.contributor.profile.ModelSource, s.contributor.profile.ResolvedModel = source, resolved
+	c.setModelProvenanceLocked(msg)
+}
+
+func (c *ContributorConnection) setModelProvenanceLocked(msg WSMessage) {
+	c.modelSource = sanitizeModelSource(msg.ModelSource)
+	c.resolvedModel = sanitizeResolvedModel(c.modelSource, msg.ResolvedModel)
+	c.resolvedModelSource = sanitizeResolvedModelSource(c.resolvedModel, msg.ResolvedModelSource)
+	if c.profile != nil {
+		c.profile.ModelSource = c.modelSource
+		c.profile.ResolvedModel = c.resolvedModel
+		c.profile.ResolvedModelSource = c.resolvedModelSource
 	}
 }
 
@@ -6446,6 +6514,7 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				EffortSource:        s.contributor.reasoningEffortSource,
 				ModelSource:         s.contributor.modelSource,
 				ResolvedModel:       s.contributor.resolvedModel,
+				ResolvedModelSource: s.contributor.resolvedModelSource,
 				AdvisorModel:        s.contributor.advisorModel,
 				AdvisorEffort:       s.contributor.advisorEffort,
 				RunConfig:           completedRunConfig,
@@ -6831,25 +6900,26 @@ func (s *wsSession) handleTaskFailed(msg WSMessage) {
 			// frame's role-keyed usage map once, here.
 			failedUsage := runUsageFromEvalRoles(msg.EvalUsage)
 			runRec := TaskRunRecord{
-				TaskID:        msg.TaskID,
-				TaskGen:       msg.TaskGen,
-				Username:      s.contributor.profile.GitHubUsername,
-				Backend:       s.contributor.cliBackend,
-				Provider:      provider,
-				Model:         s.contributor.model,
-				ModelSource:   s.contributor.modelSource,
-				ResolvedModel: s.contributor.resolvedModel,
-				Effort:        s.contributor.reasoningEffort,
-				AdvisorModel:  s.contributor.advisorModel,
-				AdvisorEffort: s.contributor.advisorEffort,
-				RunConfig:     failedRunConfig,
-				Usage:         failedUsage,
-				Role:          s.contributor.role,
-				Outcome:       "failed",
-				FailureKind:   failureKind,
-				FailureReason: failureReason,
-				Reason:        msg.Reason,
-				Permanent:     msg.Permanent,
+				TaskID:              msg.TaskID,
+				TaskGen:             msg.TaskGen,
+				Username:            s.contributor.profile.GitHubUsername,
+				Backend:             s.contributor.cliBackend,
+				Provider:            provider,
+				Model:               s.contributor.model,
+				ModelSource:         s.contributor.modelSource,
+				ResolvedModel:       s.contributor.resolvedModel,
+				ResolvedModelSource: s.contributor.resolvedModelSource,
+				Effort:              s.contributor.reasoningEffort,
+				AdvisorModel:        s.contributor.advisorModel,
+				AdvisorEffort:       s.contributor.advisorEffort,
+				RunConfig:           failedRunConfig,
+				Usage:               failedUsage,
+				Role:                s.contributor.role,
+				Outcome:             "failed",
+				FailureKind:         failureKind,
+				FailureReason:       failureReason,
+				Reason:              msg.Reason,
+				Permanent:           msg.Permanent,
 				// #7317 item 3: the pane at the moment of failure. The relay
 				// captures it BEFORE stopping the agent precisely so this
 				// report carries the evidence (see failCurrentTask); until now
@@ -6968,6 +7038,17 @@ func (h *ContributeWSHub) heartbeatLoopWithTicks(c *ContributorConnection, ticks
 		if !h.registrationTokenSessionValid(c) {
 			_ = c.send(WSMessage{Type: "auth_failed", Reason: contributorTokenExpired})
 			closeWithReason(c.ws, websocket.ClosePolicyViolation, "registration token expired or revoked")
+			return
+		}
+		// Re-apply the Clanker grant against the live config on every heartbeat:
+		// a role or grant removed outside the dashboard (or by a save that raced
+		// this connection) must stop the Clanker within one heartbeat window.
+		if ok, reason := h.clankerAgentStillAllowed(c); !ok {
+			h.logger.Info("[contribute-ws] Clanker grant revoked; closing",
+				"id", c.connID, "username", identityOf(c), "reason", reason)
+			c.setAuditCloseReason("clanker_grant_revoked")
+			_ = c.send(WSMessage{Type: "auth_failed", Reason: "Clanker grant revoked: " + reason})
+			closeWithReason(c.ws, websocket.ClosePolicyViolation, "Clanker grant revoked")
 			return
 		}
 		h.maybeRefreshToken(c)

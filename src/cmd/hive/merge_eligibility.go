@@ -125,6 +125,7 @@ func contributorLanePolicyFunc(cfg *config.Config) func() automerge.ContributorL
 			HiveID:                             cfg.HiveID,
 			Soak:                               time.Duration(p.EffectiveSoakMinutes()) * time.Minute,
 			RequireReviewerVerdict:             p.EffectiveRequireReviewerVerdict(),
+			TrustedApprovalSatisfies:           cfg.Review.TrustedApprovalSatisfies,
 			Repos:                              p.RepoSet(),
 			ExcludeLabels:                      p.ExcludeLabelSet(),
 			RequireTiers:                       p.RequireTierSet(),
@@ -230,7 +231,9 @@ func stageLabelPolicyFunc(cfg *config.Config) func() automerge.StageLabelPolicy 
 
 // dashboardOwnerLogin answers StageLabelPolicy.OwnerAuthor from
 // dashboard.authorized_users: an owner's PR is a person's, never adopted
-// (hivecommons/hive#15202).
+// (hivecommons/hive#15202). A login the hub's list dropped within
+// ownerGraceWindow still counts (hivecommons/hive#25018), so one short
+// heartbeat cannot hand a person's PR to the hive.
 func dashboardOwnerLogin(cfg *config.Config) func(login string) bool {
 	return func(login string) bool {
 		login = strings.TrimSpace(strings.TrimPrefix(login, "@"))
@@ -242,7 +245,7 @@ func dashboardOwnerLogin(cfg *config.Config) func(login string) bool {
 				return true
 			}
 		}
-		return false
+		return hiveOwnerGrace.recent(login, ownerGraceClock())
 	}
 }
 
@@ -934,6 +937,12 @@ type mergeGates struct {
 	shadowReview          bool
 	reviewArtifact        review.Artifact
 	reviewLoaded          bool
+	// trustedApprovalMerger is set only while review.trusted_approval_satisfies
+	// is on (trustedApprovalSatisfiesMerger): a trusted merger's APPROVED
+	// review on the head then stands in for a missing or incomplete swarm
+	// verdict (trustedApprovalStandsIn, hivecommons/hive#24888). nil keeps
+	// the review gate as it was.
+	trustedApprovalMerger automerge.MergerAuthorizer
 	requiredChecks        map[string]bool
 	// adopted marks a contributor PR the hive adopted in place (stage 074):
 	// the hive's fix lane owns its branch, so merge-only blocks such as the
@@ -1123,7 +1132,8 @@ func classifyMergeEligibility(pr github.PullRequest, held bool, fullRepo string,
 		if !g.reviewLoaded {
 			return mergeBucketSkip, blockedOrOutstanding("review approval required, but review-verdicts.json is unavailable"), ""
 		}
-		if !g.reviewArtifact.HasAggregateApproval(fullRepo, pr.Number, pr.HeadSHA) {
+		_, standsIn := trustedApprovalStandsIn(g.reviewArtifact, fullRepo, pr, g.trustedApprovalMerger)
+		if !standsIn && !g.reviewArtifact.HasAggregateApproval(fullRepo, pr.Number, pr.HeadSHA) {
 			// A head the hive's review returned for changes is not
 			// "awaiting" anything from the review, and its reason says so
 			// (the flag is set for it above, whatever gate fails first).
@@ -1322,6 +1332,53 @@ func reviewChangesRequestedHead(g mergeGates, fullRepo string, pr github.PullReq
 	}
 	agg, ok := g.reviewArtifact.AggregateFor(fullRepo, pr.Number, pr.HeadSHA)
 	return ok && agg.Verdict == review.VerdictChangesRequested && !agg.RequiresHuman
+}
+
+// trustedApprovalSatisfiesMerger is the authorizer the review gate and the
+// review planner use for review.trusted_approval_satisfies
+// (hivecommons/hive#24888): trustedMergerFunc while the setting is on, nil
+// (the setting's off state) otherwise. The setting is read on every call so
+// a config reload applies on the next tick.
+func trustedApprovalSatisfiesMerger(cfg *config.Config) automerge.MergerAuthorizer {
+	if cfg == nil || !cfg.Review.TrustedApprovalSatisfies {
+		return nil
+	}
+	return trustedMergerFunc(cfg)
+}
+
+// trustedApprovalStandsIn reports the trusted merger whose APPROVED review
+// on pr's current head stands in for the swarm verdict under
+// review.trusted_approval_satisfies (hivecommons/hive#24888). It reads the
+// newest trusted human review the PR enumeration already gathered
+// (ProtectionFacts.LatestHumanReview*), so it costs no API call: a later
+// change request from any trusted person replaces that review and stops the
+// approval counting. It stands in only where the swarm has written no
+// verdict for the head or an incomplete one; a changes_requested, reject or
+// requires_human aggregate on the head still decides. The author's own
+// approval never counts. trusted nil (the setting off) stands in for nothing.
+func trustedApprovalStandsIn(artifact review.Artifact, fullRepo string, pr github.PullRequest, trusted automerge.MergerAuthorizer) (string, bool) {
+	head := strings.TrimSpace(pr.HeadSHA)
+	if trusted == nil || head == "" || pr.Protection == nil {
+		return "", false
+	}
+	p := pr.Protection
+	if p.LatestHumanReviewState != github.ReviewDecisionApproved || !review.SameHeadSHA(p.LatestHumanReviewCommit, head) {
+		return "", false
+	}
+	by := strings.TrimSpace(p.LatestHumanReviewBy)
+	if by == "" || strings.EqualFold(by, strings.TrimSpace(pr.Author)) || !trusted(by) {
+		return "", false
+	}
+	if agg, ok := artifact.AggregateFor(fullRepo, pr.Number, head); ok {
+		switch agg.Verdict {
+		case review.VerdictChangesRequested, review.VerdictReject, review.VerdictRequiresHuman:
+			return "", false
+		}
+		if agg.RequiresHuman || agg.DecisionRequested {
+			return "", false
+		}
+	}
+	return by, true
 }
 
 // hiveMergeQueueBases is the one merge-queue base memory the sweep engines
@@ -1996,6 +2053,7 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 		shadowReview:          cfg != nil && cfg.Review.Shadow && !requireReviewApproval,
 		reviewArtifact:        reviewArtifact,
 		reviewLoaded:          reviewLoaded,
+		trustedApprovalMerger: trustedApprovalSatisfiesMerger(cfg),
 		requiredChecks:        requiredChecks,
 		humanMergeRule:        humanMergeRuleFor(cfg),
 	}
@@ -2076,6 +2134,11 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 		}
 		if bucket == mergeBucketEligible {
 			now := time.Now()
+			if prGates.requireReviewApproval && !prGates.reviewArtifact.HasAggregateApproval(fullRepo, pr.Number, pr.HeadSHA) {
+				if approver, ok := trustedApprovalStandsIn(prGates.reviewArtifact, fullRepo, pr, prGates.trustedApprovalMerger); ok {
+					logger.Info("review gate satisfied by a trusted approval on the head (review.trusted_approval_satisfies)", "repo", fullRepo, "number", pr.Number, "head", pr.HeadSHA, "approver", approver)
+				}
+			}
 			recordReviewShadow(cfg, logger, pr, fullRepo, prGates, now)
 			recordIntentShadow(cfg, logger, enforceIntent, intentVerdicts, pr, fullRepo, now)
 		}

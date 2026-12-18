@@ -106,6 +106,72 @@
     }
   ],
   "paths": {
+    "/api/selfreport/outbox": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Self-reports queued locally",
+        "description": "Lists self-reports this hive could not deliver upstream (fail-open outbox). Bodies are scrubbed. Requires owner role.",
+        "responses": {
+          "200": {
+            "description": "Queued reports",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "count": {
+                      "type": "integer"
+                    },
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "fingerprint": {
+                            "type": "string"
+                          },
+                          "class": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "body": {
+                            "type": "string"
+                          },
+                          "labels": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "queued_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "last_attempt_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "attempts": {
+                            "type": "integer"
+                          },
+                          "last_error": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/task-workflows/settings": {
       "get": {
         "tags": [
@@ -25315,6 +25381,160 @@
         }
       }
     },
+    "/api/contribute/role-trust": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Check local Clanker agent role trust",
+        "description": "Resolves the caller using a dashboard session or a validated GitHub token. Allowed is true only if the role is configured and enabled, listed in hub.clanker_agent_roles, explicitly granted to the caller in hub.clanker_agent_grants, and the caller meets the role's trust floor. Unknown identities and denied roles return 200 with allowed false. The runner must refuse to start unless allowed is true.",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Hive agent role to check, for example reviewer or scanner."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Role admission decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "role",
+                    "allowed"
+                  ],
+                  "properties": {
+                    "role": {
+                      "type": "string"
+                    },
+                    "allowed": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Reason for refusing the role when allowed is false."
+                    },
+                    "github_username": {
+                      "type": "string",
+                      "description": "Present when the caller's GitHub identity is verified."
+                    },
+                    "trust_tier": {
+                      "type": "string",
+                      "description": "Present when a contributor profile is resolved."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/contribute/review-queue": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Ranked PR review queue for a local Clanker reviewer",
+        "description": "Returns the same ranked, paged queue as GET /api/review/queue. Requires a verified GitHub identity from a dashboard session or a validated GitHub token. Re-checks the configured reviewer role, explicit Clanker reviewer grant and trust floor on every request.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "description": "Page size."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            },
+            "description": "Number of ranked entries to skip."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the review queue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "snapshot_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "type": "integer"
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    },
+                    "capacity": {
+                      "$ref": "#/components/schemas/ReviewCapacity"
+                    },
+                    "items": {
+                      "type": "array",
+                      "description": "Each item also carries required_reviews_satisfied (every required review recorded for head_sha) and restack_bound (head is about to be superseded).",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "required_reviews_satisfied": {
+                            "type": "boolean"
+                          },
+                          "restack_bound": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid limit or offset"
+          },
+          "401": {
+            "description": "Verified GitHub identity required"
+          },
+          "403": {
+            "description": "Clanker reviewer role refused"
+          },
+          "500": {
+            "description": "Review verdicts or dispatch state unreadable"
+          }
+        }
+      }
+    },
     "/api/contribute/rework": {
       "get": {
         "tags": [
@@ -26491,6 +26711,74 @@
           },
           "503": {
             "description": "Contributor registration is full (max 500)"
+          }
+        }
+      }
+    },
+    "/api/contribute/review-verdict": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Record an external reviewer's verdict",
+        "description": "Admits one perspective verdict from a reviewer running outside the hive (a ClankeR on an operator's laptop) and records it through the same path the resident review relay uses, so the Activity Monitor's perspective counter advances. The caller authenticates with a dashboard session that carries a proven GitHub login link, or a GitHub token validated against the API, and must hold the reviewer role for this repository in review.external_verdicts.grants, which names the repositories it covers. One verdict per pull request, head and perspective; a repeat, a stale head and a self-review are refused. The verdict report's own head_sha must equal the live PR head, and a request-level head_sha can only confirm it. The review is posted as a COMMENT under the hive's App identity with a footer naming the contributor, never as an approval. Slash commands, the dashboard approval shape and hive markers in the body, summary, decision question and findings are neutralised first.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string",
+                    "description": "owner/name"
+                  },
+                  "number": {
+                    "type": "integer"
+                  },
+                  "head_sha": {
+                    "type": "string",
+                    "description": "Optional confirmation of the report's head_sha; it cannot rebind the verdict to another commit"
+                  },
+                  "body": {
+                    "type": "string",
+                    "description": "Review comment text; neutralised before posting"
+                  },
+                  "report": {
+                    "type": "object",
+                    "description": "One structured review verdict for one perspective"
+                  }
+                },
+                "required": [
+                  "repo",
+                  "number",
+                  "report"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Verdict recorded and the comment-only review posted"
+          },
+          "401": {
+            "description": "No server-verified GitHub identity"
+          },
+          "403": {
+            "description": "No reviewer grant, or the caller authored the PR"
+          },
+          "409": {
+            "description": "A verdict for this PR, head and perspective is already recorded"
+          },
+          "422": {
+            "description": "Malformed verdict, stale head or invalid request"
+          },
+          "429": {
+            "description": "Per-reviewer or per-PR rate limit reached"
+          },
+          "502": {
+            "description": "The review post or the verdict recording failed"
           }
         }
       }
@@ -32526,6 +32814,88 @@
         }
       }
     },
+    "/api/acmm/issues": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Preview ACMM gap issues",
+        "description": "Previews gap issues on the configured tracker without filing them. Requires owner role.",
+        "parameters": [
+          {
+            "name": "selection",
+            "in": "query",
+            "required": true,
+            "description": "JSON-encoded selection. Choose exactly one of a nonempty criterion_ids list or all_recommended=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["repo"],
+                  "properties": {
+                    "repo": {"type": "string", "description": "Managed repository name or owner/name."},
+                    "criterion_ids": {"type": "array", "items": {"type": "string"}},
+                    "all_recommended": {"type": "boolean"},
+                    "levels": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 6}}
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preview with an owner-bound, expiring preview_id",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ACMMIssueBatch"}
+              }
+            }
+          },
+          "400": {"description": "Invalid selection or repository"},
+          "403": {"description": "Owner access required"},
+          "404": {"description": "Repository not in the evaluation"},
+          "500": {"description": "Preview could not be saved or issue tracker is unavailable"},
+          "503": {"description": "Evaluation unavailable or stale"}
+        }
+      },
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "File previewed ACMM gap issues",
+        "description": "Requires owner role. Files approved gap issues on the previewed tracker using a single-use, unexpired preview issued to the same owner.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["preview_id"],
+                "properties": {
+                  "preview_id": {"type": "string", "minLength": 1}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Batch with per-criterion filing outcomes",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ACMMIssueBatch"}
+              }
+            }
+          },
+          "400": {"description": "Invalid request or repository no longer managed"},
+          "403": {"description": "Owner access required"},
+          "409": {"description": "Preview cannot be used by this owner or the issue tracker changed; preview the batch again"},
+          "500": {"description": "Preview store or issue tracker unavailable"}
+        }
+      }
+    },
     "/api/backup/status": {
       "get": {
         "tags": [
@@ -35310,10 +35680,22 @@
                     "has_more": {
                       "type": "boolean"
                     },
+                    "capacity": {
+                      "$ref": "#/components/schemas/ReviewCapacity"
+                    },
                     "items": {
                       "type": "array",
+                      "description": "Each item also carries required_reviews_satisfied (every required review recorded for head_sha) and restack_bound (head is about to be superseded).",
                       "items": {
-                        "type": "object"
+                        "type": "object",
+                        "properties": {
+                          "required_reviews_satisfied": {
+                            "type": "boolean"
+                          },
+                          "restack_bound": {
+                            "type": "boolean"
+                          }
+                        }
                       }
                     }
                   }
@@ -35326,6 +35708,30 @@
           },
           "500": {
             "description": "Review verdicts unreadable"
+          }
+        }
+      }
+    },
+    "/api/review/capacity": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Reviewer headroom and throttle state",
+        "description": "Read-only, aggregates only. The lowest provider headroom against the 10% dispatch floor, whether new reviews are throttled and why, and the free reviewer slots. The same object is served as capacity on GET /api/review/queue. Never calls GitHub or a provider.",
+        "responses": {
+          "200": {
+            "description": "Reviewer capacity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewCapacity"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Review dispatch state unreadable"
           }
         }
       }
@@ -40025,6 +40431,46 @@
                       "type": "object",
                       "additionalProperties": {
                         "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/doctors/identity": {
+      "get": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Identity rows for the Hive Doctors panel",
+        "description": "Returns this hive's self-report identity table (hive, hive name, spoke link, anonymous instance, owner(s), version, commit and the like), built by the same function that renders the identity block of the hive's own filed reports, so the panel and the report cannot drift in fields or labels (#24939). Owners are omitted when the fleet report is configured not to include them. Fetched on demand when a doctor row is opened in the left menu rather than carried in the agent-status payload. Any authenticated dashboard viewer. Read-only.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The identity rows, in report order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "description": "Row label, as the self-report shows it."
+                          },
+                          "value": {
+                            "type": "string",
+                            "description": "Row value, as the self-report shows it."
+                          }
+                        }
                       }
                     }
                   }
@@ -61940,6 +62386,99 @@
   },
   "components": {
     "schemas": {
+      "ReviewCapacity": {
+        "type": "object",
+        "description": "Reviewer headroom and throttle state (hivecommons/hive#24895). Aggregates only: no provider account, token or per-user data.",
+        "properties": {
+          "headroom_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Lowest remaining provider quota with a reading; null when no provider has one."
+          },
+          "headroom_floor_pct": {
+            "type": "number",
+            "description": "autoscale.MinProviderHeadroomPct (10): below it no new reviews are dispatched."
+          },
+          "throttled": {
+            "type": "boolean"
+          },
+          "throttle_reason": {
+            "type": "string",
+            "description": "provider-headroom or provider-budget while throttled, else empty."
+          },
+          "total_reviewer_slots": {
+            "type": "integer",
+            "description": "review.max_parallel_reviews (default 5)."
+          },
+          "free_reviewer_slots": {
+            "type": "integer",
+            "description": "total_reviewer_slots minus in_flight_reviews, never negative."
+          },
+          "in_flight_reviews": {
+            "type": "integer",
+            "description": "PR heads with a review dispatched and not yet settled."
+          },
+          "perspectives_per_head": {
+            "type": "integer",
+            "description": "Perspectives a head needs (default 5)."
+          },
+          "reviewer_autoscale": {
+            "type": "object",
+            "description": "Reviewer lane replica band; absent when the autoscaler is off.",
+            "properties": {
+              "min": {
+                "type": "integer"
+              },
+              "max": {
+                "type": "integer"
+              },
+              "current": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "required": [
+          "headroom_pct",
+          "headroom_floor_pct",
+          "throttled",
+          "throttle_reason",
+          "total_reviewer_slots",
+          "free_reviewer_slots",
+          "in_flight_reviews",
+          "perspectives_per_head"
+        ]
+      },
+      "ACMMIssueBatch": {
+        "type": "object",
+        "required": ["repo", "tracker", "items"],
+        "properties": {
+          "repo": {"type": "string"},
+          "tracker": {"type": "string", "enum": ["github", "linear"]},
+          "team": {"type": "string"},
+          "preview_id": {"type": "string", "description": "Returned only by the preview operation."},
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["criterion_id", "level", "action"],
+              "properties": {
+                "criterion_id": {"type": "string"},
+                "level": {"type": "integer"},
+                "action": {"type": "string"},
+                "title": {"type": "string"},
+                "reason": {"type": "string"},
+                "issue_number": {"type": "integer"},
+                "issue_url": {"type": "string"},
+                "identifier": {"type": "string"},
+                "error": {"type": "string"}
+              }
+            }
+          }
+        }
+      },
       "WidgetPalette": {
         "type": "object",
         "description": "Flat colour slots for one mode, resolved from a skin's theme tokens (RFC #22969 S-51). Values are literal CSS colours, never token references, so a widget outside the browser can inline them.",

@@ -111,7 +111,7 @@ var exclusions = []Exclusion{
 	{Operation: "access.update", Kind: RefusalKindMechanical, Reason: "The admin MCP has no operation that changes who may sign in to a hive, or with what role. On a hub-linked hive that list is stored on the hub, whose Manage Access endpoints accept only a signed-in hub user who owns the hive, not the hive itself; the hive holds a copy that the hub sends by heartbeat, so change access on the hub's Manage Access screen (the settings_read section authorized_users returns the link in manage_access_url). On a standalone hive the list is the hive's own dashboard.authorized_users, which an owner changes under Access allowlist in the dashboard settings.", WhatWouldNeedToChange: "For a hub-linked hive, a hub route that accepts an access change from the hive on behalf of an owner the hive verified, or a hub-issued credential scoped to access changes on one hive. For a standalone hive, a registered admin MCP write operation for dashboard.authorized_users. Any of these must cap grants at merger and leave owner grants, changes to the caller's own role and removal of the last owner to the screens above."},
 	{Operation: "fan-out across hives", Kind: RefusalKindMechanical, Reason: "Exactly one hive is active at a time by design, so an all-hives mode would contradict the surface rather than extend it.", WhatWouldNeedToChange: "Replace the single-active-hive model with an explicit multi-hive design."},
 	{Operation: "POST /api/prs/{owner}/{repo}/{number}/queue-automerge", Kind: RefusalKindCategorical, Reason: "The only available action that directly causes a merge into real code, and the one a preview cannot meaningfully soften.", DoNotApproximate: doNotApproximate, Tracker: judgementTracker},
-	{Operation: "POST /api/repos/{owner}/{repo}/items/{number}/decision with merge-now or queue-merge", Kind: RefusalKindCategorical, Reason: "The Activity monitor's \"Merge now as maintainer\" and \"Approve and let hive merge\" answers are the queue-automerge exclusion in another form: one merges at once, the other queues the merge. repository.item_decision refuses both, and repository.item_delegate sends no_merge so a delegated approval never queues one either.", DoNotApproximate: doNotApproximate, Tracker: judgementTracker},
+	{Operation: "POST /api/repos/{owner}/{repo}/items/{number}/decision with merge-now or queue-merge", Kind: RefusalKindCategorical, Reason: "The Activity monitor's \"Merge PR…\" and \"Approve and let hive merge\" answers are the queue-automerge exclusion in another form: one merges at once, the other queues the merge. repository.item_decision refuses both, and repository.item_delegate sends no_merge so a delegated approval never queues one either.", DoNotApproximate: doNotApproximate, Tracker: judgementTracker},
 	{Operation: "PUT /api/config/agent/{name}/prompt", Kind: RefusalKindCategorical, Reason: "Kick text reaches the CLI once and is confirmed verbatim for that reason. A prompt reaches it on *every* future kick, and Hive does not scan that path either. Verbatim confirmation is a reasonable guard for one string and a weak one for a standing instruction.", DoNotApproximate: doNotApproximate, Tracker: judgementTracker},
 	{Operation: "POST /api/release-channel", Kind: RefusalKindCategorical, Reason: "Changes which code the hive runs at its next upgrade. The effect is deferred and invisible at the moment of the change, so a preview can say nothing useful about it.", DoNotApproximate: doNotApproximate, Tracker: judgementTracker},
 	{Operation: "knowledge writes", Kind: RefusalKindCategorical, Reason: "Agents read knowledge when they are handed work, so a write changes fleet behaviour with nothing in any fleet or agent view showing that it happened. Knowledge **reads** are in scope.", DoNotApproximate: doNotApproximate, Tracker: judgementTracker},
@@ -370,6 +370,7 @@ func toolDefs(writesEnabled bool, unavailableReason string) []map[string]any {
 		{ToolSettingsRead, settingsReadDescription()},
 		{ToolClaudeAuthStatus, "Read which Claude auth mode is active through the existing /api/claude-auth/status endpoint: mode is \"long-lived token\" (an operator-supplied claude setup-token token) or \"dashboard sign-in\", with logged_in. Never returns token material. Read-only."},
 		{ToolAutonomyReadiness, "Read autonomy/readiness status through the existing Nous status endpoint."},
+		{ToolACMMEvaluation, "Read the dashboard's ACMM evaluation by repository, with criterion IDs, levels, pass status and recommend/skip reasons. Filter by repo, or set refresh=true to request a refresh subject to the dashboard's debounce and API budget."},
 		{ToolSpendRead, spendReadDescription},
 		{ToolMergedPRsRead, mergedPRsReadDescription},
 		{ToolLaunchCostRead, launchCostReadDescription},
@@ -419,7 +420,7 @@ func AllowedTool(name string) bool {
 		return true
 	}
 	switch name {
-	case ToolLaunchCostRead, ToolMergedPRsRead:
+	case ToolLaunchCostRead, ToolMergedPRsRead, ToolACMMEvaluation:
 		return true
 	case ToolHiveStatus, ToolFleetStatus, ToolVersionRead, ToolClaudeAuthStatus, ToolAgentsList, ToolRunsList, ToolLeasesList, ToolClaimsList,
 		ToolPlansList, ToolAuditLog, ToolItemHistoryRead, ToolSettingsRead, ToolAutonomyReadiness, ToolSpendRead, ToolPRModelsRead, ToolContributorModelStatsRead, ToolEffectiveModelsRead, ToolContributorOutcomesRead, ToolGitHubAPIUsage,
@@ -517,6 +518,11 @@ func inputSchema(name string) map[string]any {
 		required = s["required"].([]string)
 	case ToolSettingsRead:
 		props = settingsReadSchema()
+	case ToolACMMEvaluation:
+		props = map[string]any{
+			"repo":    map[string]any{"type": "string", "description": "One evaluated repository, as name or owner/name."},
+			"refresh": map[string]any{"type": "boolean", "description": "Request a dashboard refresh, subject to debounce and API budget."},
+		}
 	case ToolGovernorSetup, ToolLogSources, ToolClaudeAuthStatus:
 		props = map[string]any{}
 	case ToolSkinsList:

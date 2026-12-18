@@ -866,6 +866,9 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	for _, warning := range config.WriteSurfaceWarnings(b.cfg) {
 		b.logger.Warn("write surface allowlist", "issue", warning)
 	}
+	for _, warning := range fixerConfigWarnings(b.cfg) {
+		b.logger.Warn("review fixer config", "issue", warning)
+	}
 	for _, warning := range config.ReviewHeadsWarnings(b.cfg) {
 		b.logger.Warn("review heads config", "issue", warning)
 	}
@@ -1168,7 +1171,10 @@ func (b *boot) wireBootClosures() {
 			auditJournal = boundary.Executor.Journal
 		}
 		return &dashboard.Dependencies{
-			Config:            b.cfg,
+			Config: b.cfg,
+			// The delegated-decision PR context asks the same grace-aware
+			// owner question as the stage-label policy (hivecommons/hive#25018).
+			OwnerLogin:        dashboardOwnerLogin(b.cfg),
 			WorkflowStore:     wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
 			SkinLibrary:       skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
 			WorkflowRepoFiles: workflowRepoFiles(func() *github.Client { return b.ghClient }),
@@ -5826,6 +5832,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				OpenFDs:     spoke.TimedSection("open_fds", spoke.OpenFDCount),
 				FDSoftLimit: spoke.FDSoftLimit(),
 				DataVolume:  b.dataVolumeForHeartbeat(),
+				// Outbound-tunnel state (#24407): the hub cannot reach a
+				// tailnet-only hive except over the tunnel, so a down tunnel
+				// must be visible next to the heartbeat that still arrives.
+				HubTunnel: b.hubTunnelHeartbeat(),
 				// Reporter names THIS process (the pod) so the hub can tell two
 				// instances reporting as one hive apart — the pod name is the
 				// hostname inside the container.
@@ -5980,9 +5990,15 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				GitHubAppErrorClass:      ghAppErrorClass,
 				GitHubAppHTTPStatus:      ghAppHTTPStatus,
 				PendingGitHubAppInstall:  b.dashSrv.IsPendingGitHubAppInstall(),
-				AutoUpgrade:              b.cfg.Hub.AutoUpgrade,
-				UpgradeDrainUntil:        upgradeDrainUntilForHeartbeat(selfUpgradeDrainNow()),
-				UpgradeDrain:             selfUpgradeDrain.Report(selfUpgradeDrainNow()),
+				SelfServiceUpgrade: func() *spoke.SelfServiceUpgradeReport {
+					if !hub.IsSelfServiceHiveID(b.cfg.HiveID) {
+						return nil
+					}
+					return dashboard.SelfServiceUpgradeHeartbeat(b.cfg)
+				}(),
+				AutoUpgrade:       b.cfg.Hub.AutoUpgrade,
+				UpgradeDrainUntil: upgradeDrainUntilForHeartbeat(selfUpgradeDrainNow()),
+				UpgradeDrain:      selfUpgradeDrain.Report(selfUpgradeDrainNow()),
 				ClusterHealth: spoke.TimedSection("cluster_health", func() *spoke.HeartbeatClusterHealthReport {
 					if !shouldCollectHeartbeatClusterHealth(b.cfg.Hub.ClusterID) {
 						return nil
@@ -6307,10 +6323,15 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						// public-directory row (no repo link) and rendering the
 						// hive name as "org/". Both values are plain config reads,
 						// exactly as cheap as Org above.
-						Repos:                   b.cfg.Project.Repos,
-						PrimaryRepo:             b.cfg.Project.PrimaryRepo,
-						ProjectName:             b.cfg.Project.Name,
-						Description:             new(b.cfg.Project.Description),
+						Repos:       b.cfg.Project.Repos,
+						PrimaryRepo: b.cfg.Project.PrimaryRepo,
+						ProjectName: b.cfg.Project.Name,
+						Description: new(b.cfg.Project.Description),
+						// Same verbatim-rebuild rule as the identity fields
+						// above: the tunnel state is two cheap reads, so even
+						// this minimal beat carries it rather than blanking it
+						// (#24407).
+						HubTunnel:               b.hubTunnelHeartbeat(),
 						ACMMLevel:               acmmLvl,
 						Agents:                  agents,
 						GitHash:                 gitShort,
@@ -6787,8 +6808,16 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// dashboard chat has its own running authorization map. Update both so
 				// grants and revocations take effect without a restart.
 				if !sameStringSlice(b.cfg.Dashboard.AuthorizedUsers, users) {
+					added, removed := authorizedUsersDelta(b.cfg.Dashboard.AuthorizedUsers, users)
 					b.logger.Info("authorized users updated from hub heartbeat",
-						"was", len(b.cfg.Dashboard.AuthorizedUsers), "now", len(users))
+						"was", len(b.cfg.Dashboard.AuthorizedUsers), "now", len(users),
+						"added", added, "removed", removed)
+					// Remember who left BEFORE the list is replaced, so the owner
+					// check's grace window keeps protecting their PRs across a list
+					// that came back short (hivecommons/hive#25018).
+					hiveOwnerGrace.noteChange(
+						authorizedUserLogins(b.cfg.Dashboard.AuthorizedUsers),
+						authorizedUserLogins(users), time.Now())
 					b.cfg.Dashboard.AuthorizedUsers = users
 				}
 				if b.dashChat != nil {
@@ -7043,12 +7072,16 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 					outputFreshnessHeartbeatFields(acmmLvl, govState, agents)
 				openIssues, openPRs := b.gov.LatestRepoTotals()
 				return &spoke.HeartbeatPayload{
-					HiveID:                  b.cfg.HiveID,
-					Org:                     b.cfg.Project.Org,
-					Repos:                   b.cfg.Project.Repos,
-					PrimaryRepo:             b.cfg.Project.PrimaryRepo,
-					ProjectName:             b.cfg.Project.Name,
-					Description:             new(b.cfg.Project.Description),
+					HiveID:      b.cfg.HiveID,
+					Org:         b.cfg.Project.Org,
+					Repos:       b.cfg.Project.Repos,
+					PrimaryRepo: b.cfg.Project.PrimaryRepo,
+					ProjectName: b.cfg.Project.Name,
+					Description: new(b.cfg.Project.Description),
+					// The hub rebuilds the registry entry from each payload
+					// verbatim, so the fresh overlay carries the tunnel state
+					// too rather than blanking it (#24407).
+					HubTunnel:               b.hubTunnelHeartbeat(),
 					ACMMLevel:               acmmLvl,
 					Agents:                  agents,
 					Governor:                spoke.GovernorSummary{Mode: string(govState.Mode), Issues: govState.QueueIssues, PRs: govState.QueuePRs, OpenIssues: openIssues, OpenPRs: openPRs},
@@ -8646,6 +8679,8 @@ func dispatchSubcommand(args []string, stdout, stderr io.Writer) (bool, int) {
 		return true, 0
 	case "validate", "--config-check":
 		return true, runConfigCheck(args[1:], stdout, stderr)
+	case "doctor":
+		return true, runDoctor(args[1:], stdout, stderr)
 	case "agy-turn":
 		// Run from inside a headless agy agent's pane, one per kick; see
 		// pkg/agent/agy_turn.go.

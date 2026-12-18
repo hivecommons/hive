@@ -411,6 +411,9 @@ jobs:
     - name: hive-review helper tests
       working-directory: .
       run: bash bin/test_hive_review.sh
+    - name: local reviewer farm trust gate and claim tests
+      working-directory: .
+      run: bash bin/reviewer-farm.test.sh
     - name: hive-topic helper tests
       working-directory: .
       run: bash bin/test_hive_topic.sh
@@ -426,6 +429,9 @@ jobs:
     - name: Every bin/ test suite is wired into something (#4363)
       working-directory: .
       run: bash bin/test_bin_suites_wired.sh
+    - name: Every bin/ node test suite is wired into a workflow (#24949)
+      working-directory: .
+      run: bash bin/test_bin_js_suites_wired.sh
   runtime-tests:
     needs: required-context-scope
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-ci == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
@@ -478,6 +484,7 @@ jobs:
       run: |
         bash bin/contributor-agent.test.sh
         node --check bin/contributor-relay.js
+        node --check bin/fakehub/fakehub.js
         node --check bin/lib/pane-classifier.js
         node --check bin/lib/relay-audit.js
         node --check bin/lib/relay-audit-shim.js
@@ -485,6 +492,12 @@ jobs:
         node bin/contributor-relay.test.js
         node --test bin/mlx-backend.test.js
         node --test bin/model-rotation.test.js
+        # bin/lib suites (#24949): the agent-pane guard's own test from
+        # #24886 shipped unwired; no workflow ran it, so a regression in
+        # the node side of the guard would have merged green. Glob the
+        # whole directory so the next bin/lib test cannot be missed the
+        # same way; bin/test_bin_js_suites_wired.sh fails if one ever is.
+        node --test bin/lib/*.test.js
     - name: vibe-kanban mirror tests
       working-directory: .
       run: |
@@ -502,6 +515,9 @@ jobs:
     - name: Backend smoke (keyless subset)
       working-directory: .
       run: bash bin/test_backend_smoke.sh
+    - name: Fake-hub fixture contract (#24541)
+      working-directory: .
+      run: bash bin/test_fakehub_fixture.sh
     - name: Install just
       run: |
         set -euo pipefail

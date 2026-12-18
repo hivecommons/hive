@@ -22,6 +22,11 @@ func TestTokenTierForRole_ReviewerGetsCommentCapableTier(t *testing.T) {
 	if got := TokenTierForRole(ModeAdvisory, "scanner"); got != "advisor" {
 		t.Errorf("ADVISORY scanner minted %q, want %q — only the reviewer role is refined", got, "advisor")
 	}
+	// One spelling means one thing: a mixed-case or padded role must mint the
+	// same tier the lane and review admission route on.
+	if got := TokenTierForRole(ModeAdvisory, " Reviewer "); got != "reviewer" {
+		t.Errorf("ADVISORY ' Reviewer ' minted %q, want %q", got, "reviewer")
+	}
 }
 
 // The refinement is scoped to ADVISORY. A reviewer-named agent at a higher mode

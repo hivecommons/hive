@@ -282,30 +282,52 @@
       flush();
       return html;
     }
-    function inboxGroupedItemsHtml(items) {
+    // Date groups split into the leading heading and the rest: the first
+    // heading belongs to the list header (inboxListHtml), so the item list
+    // and the reading pane start from the same grid row without the layout
+    // assuming a heading height. The rest of the headings stay between
+    // items, exactly where they were.
+    function inboxGroupedItemsHtmlParts(items) {
       const order = inboxSortEffective();
       const list = items || [];
-      if (order !== INBOX_SORT_NEWEST && order !== INBOX_SORT_OLDEST) return inboxThreadWrap(list);
-      let html = '', label = null, group = [];
+      if (order !== INBOX_SORT_NEWEST && order !== INBOX_SORT_OLDEST) return { lead: '', items: inboxThreadWrap(list) };
+      let lead = '', html = '', label = null, group = [];
       const flushGroup = () => { html += inboxThreadWrap(group); group = []; };
       for (const it of list) {
         const l = inboxDateGroupLabel(it.recorded_at);
-        if (l !== label) { flushGroup(); label = l; html += '<div class="inbox-date-group" role="heading" aria-level="3">' + escapeHtml(l) + '</div>'; }
+        if (l !== label) {
+          flushGroup(); label = l;
+          const heading = '<div class="inbox-date-group" role="heading" aria-level="3">' + escapeHtml(l) + '</div>';
+          if (lead) html += heading; else lead = heading;
+        }
         group.push(it);
       }
       flushGroup();
-      return html;
+      return { lead, items: html };
+    }
+    function inboxGroupedItemsHtml(items) {
+      const parts = inboxGroupedItemsHtmlParts(items);
+      return parts.lead + parts.items;
     }
     // The message list for whichever folder is selected, in the chosen
     // order, with date groups and the sort control (or the search results
-    // header, while a search is active) on top.
+    // header, while a search is active) on top. The controls and the first
+    // date group heading share one header block; the item list follows it as
+    // the second child, which is what lets the reading pane align with the
+    // first item.
     function inboxListHtml(shown) {
       const searching = typeof inboxMailSearchActive === 'function' && inboxMailSearchActive();
       if (!shown.length && !searching) return '';
       const head = searching && typeof inboxMailSearchHeadHtml === 'function'
         ? inboxMailSearchHeadHtml()
         : '<div class="inbox-list-head">' + inboxSortControlHtml() + (typeof inboxMailSearchBoxHtml === 'function' ? inboxMailSearchBoxHtml() : '') + '<span class="muted-xs inbox-list-count">' + shown.length + ' item' + (shown.length === 1 ? '' : 's') + '</span></div>';
-      return head + '<div class="kb-fact-list inbox-list">' + (shown.length ? inboxGroupedItemsHtml(shown) : '<div class="muted-note">No results.</div>') + '</div>';
+      // A filtered empty state keeps the header (and the controls) so the
+      // reading pane aligns with the top of the list body, where the first
+      // item would be.
+      if (!shown.length) return '<div class="inbox-list-header">' + head + '</div><div class="kb-fact-list inbox-list"><div class="muted-note">No results.</div></div>';
+      const grouped = inboxGroupedItemsHtmlParts(shown);
+      return '<div class="inbox-list-header' + (grouped.lead ? ' has-lead' : '') + '">' + head + grouped.lead + '</div>' +
+        '<div class="kb-fact-list inbox-list">' + grouped.items + '</div>';
     }
     function inboxEmptyMessage(hasItems) {
       if (inboxFoldersEnabled() && _inboxFolderSel) return 'This folder is empty. Drag items onto it, or use Move to folder on an item, to file them here.';

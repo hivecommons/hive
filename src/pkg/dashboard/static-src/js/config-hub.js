@@ -27,6 +27,12 @@
       const effortLadder = hub.contribute_reasoning_effort_ladder || ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
       const effortFloorOptions = contributeEffortFloorOptions(effortLadder, minEffort);
       const delegatableRoles = (hub.contribute_delegatable_roles || ['scanner','quality','outreach']).map(function(r) { return String(r || '').toLowerCase(); });
+      // Clanker-run hive agents: a separate, stricter path that ships empty.
+      // The choice list comes from the server (every configured agent role
+      // except supervisor), never from a hardcoded set here.
+      const clankerRoles = (hub.clanker_agent_roles || []).map(function(r) { return String(r || '').toLowerCase(); });
+      const clankerGrants = Array.isArray(hub.clanker_agent_grants) ? hub.clanker_agent_grants : [];
+      const clankerAvailable = (hub.clanker_agent_roles_available || []);
       const helpLinksText = (hub.contribute_help_links || []).map(function(l) { return (l.label || '') + ' | ' + (l.url || ''); }).join('\n');
       const privilegedDelegatableRoles = ['ci-maintainer', 'sec-check', 'architect'];
       // Filter modes: 'allow' = only matching pass; 'deny' (default) = matching skipped.
@@ -147,6 +153,32 @@
               return '<label style="display:flex;align-items:center;gap:var(--sp-4);font-size:0.78rem"><input type="checkbox" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleDelegatableAgentRole" data-arg0="' + r + '" data-arg-types="s,c"> ' + r + ' <span style="font-size:0.65rem;color:var(--muted)">Delegatable to contributors</span></label>';
             }).join('')}
           </div>
+        </div>
+
+        <div class="config-field">
+          <label>ClankeR-run hive agent roles ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run hive agent roles', `Which hive agent roles a contributor may run inside their ClankeR, so the hive reports that agent as running in the ClankeR rather than in the hive. This is a SEPARATE, STRICTER path than Contributor Agent Roles above: being delegatable to a contributor relay never makes a role runnable by a ClankeR, and scanner is refused here by default even though it is delegatable there. Both this list and the grants below ship EMPTY, so no contributor and no role is permitted until you tick one here and add a grant for that same role below. supervisor is never runnable by a ClankeR.`)}</label>
+          <span hidden data-setting-keys="hub.clanker_agent_roles[] hub.clanker_agent_grants[].login hub.clanker_agent_grants[].role"></span>
+          <div class="config-help clanker-help">Empty is the safe default: nothing is permitted. Ticking a role makes it available, not granted. Agents not marked as ClankeR-run in the left menu run in the hive.</div>
+          <div class="clanker-settings" id="hub-clanker-agent-roles">
+            ${clankerAvailable.length === 0 ? '<span class="fs-xs text-muted">No selectable agent roles are configured.</span>' : clankerAvailable.map(function(r) {
+              const checked = clankerRoles.includes(String(r).toLowerCase());
+              return '<label class="clanker-role-option"><input type="checkbox" data-ux-tier="advanced" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">may be run by a ClankeR (still needs a grant)</span></label>';
+            }).join('')}
+          </div>
+        </div>
+
+        <div class="config-field">
+          <label>ClankeR-run grants ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run grants', `An explicit permission for one contributor identity (GitHub login) to run one hive agent role in their ClankeR. Each grant is one identity and one role: a grant for scanner does not admit reviewer, and one contributor's grant says nothing about another. With no grant nobody may run any role, whatever the role list above says. A grant is necessary but not sufficient: the identity must also meet the role's own trust floor, which is contributor for scanner, quality and outreach and trusted for reviewer and the privileged roles. Removing a grant or a role closes affected live ClankeR connections at once and is re-checked on every heartbeat, without a restart.`)}</label>
+          ${clankerGrants.length === 0
+            ? '<div class="config-help clanker-help">No grants. No contributor may run a hive agent in a ClankeR. This is the default.</div>'
+            : '<div class="clanker-grants">' + clankerGrants.map(function(g) {
+                const login = esc(String((g && g.login) || ''));
+                const role = esc(String((g && g.role) || ''));
+                return '<span class="clanker-grant-chip">' + login + ' <span class="clanker-grant-as">as</span> ' + role + ' <span class="clanker-grant-remove" data-ux-tier="advanced" data-action="removeClankerAgentGrant" data-arg0="' + login + '" data-arg1="' + role + '" role="button" tabindex="0" aria-label="Remove grant for ' + login + ' as ' + role + '">✕</span></span>';
+              }).join('') + '</div>'}
+          ${clankerRoles.length === 0
+            ? '<div class="config-help clanker-help">Tick at least one role above before adding a grant; a grant for a role that is not permitted could never take effect.</div>'
+            : '<div class="clanker-grant-form"><input class="clanker-grant-login" type="text" id="hub-clanker-grant-login" placeholder="GitHub login" aria-label="Contributor GitHub login for the grant"><select id="hub-clanker-grant-role" aria-label="Role for the grant">' + clankerRoles.map(function(r) { return '<option value="' + esc(r) + '">' + esc(r) + '</option>'; }).join('') + '</select><button class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="addClankerAgentGrant">Add grant</button></div>'}
         </div>
 
         <div class="config-field">
@@ -553,6 +585,68 @@
       roles.sort();
       hub.contribute_delegatable_roles = roles;
       markDirty('hub', 'contribute_delegatable_roles', roles);
+    }
+
+    // Clanker-run hive agents (Settings -> Hub -> Contributor Relay). The
+    // role tick list and the grant list are two separate, empty-by-default
+    // dimensions of one permission: a role must be ticked AND a matching
+    // identity grant must exist. Clearing a role also drops any grant for it,
+    // so the panel never shows a grant that the server would discard.
+    function toggleClankerAgentRole(role, enabled) {
+      var hub = (_configState.data && _configState.data.hub) || (_configState.data.hub = {});
+      role = String(role || '').toLowerCase();
+      var roles = (hub.clanker_agent_roles || []).map(function(r) { return String(r || '').toLowerCase(); });
+      roles = roles.filter(function(r) { return r && r !== role; });
+      if (enabled && role) roles.push(role);
+      roles.sort();
+      hub.clanker_agent_roles = roles;
+      markDirty('hub', 'clanker_agent_roles', roles);
+      var grants = (hub.clanker_agent_grants || []).filter(function(g) {
+        return roles.indexOf(String((g && g.role) || '').toLowerCase()) !== -1;
+      });
+      if (grants.length !== (hub.clanker_agent_grants || []).length) {
+        hub.clanker_agent_grants = grants;
+        markDirty('hub', 'clanker_agent_grants', grants);
+      }
+      renderConfigTab('Hub');
+    }
+
+    function addClankerAgentGrant() {
+      var hub = (_configState.data && _configState.data.hub) || (_configState.data.hub = {});
+      var loginEl = document.getElementById('hub-clanker-grant-login');
+      var roleEl = document.getElementById('hub-clanker-grant-role');
+      var login = String((loginEl && loginEl.value) || '').trim().toLowerCase();
+      var role = String((roleEl && roleEl.value) || '').trim().toLowerCase();
+      if (!login || !role) return;
+      var roles = (hub.clanker_agent_roles || []).map(function(r) { return String(r || '').toLowerCase(); });
+      if (roles.indexOf(role) === -1) return;
+      var grants = Array.isArray(hub.clanker_agent_grants) ? hub.clanker_agent_grants.slice() : [];
+      var exists = grants.some(function(g) {
+        return String((g && g.login) || '').toLowerCase() === login && String((g && g.role) || '').toLowerCase() === role;
+      });
+      if (!exists) {
+        grants.push({ login: login, role: role });
+        grants.sort(function(a, b) {
+          if (a.role !== b.role) return a.role < b.role ? -1 : 1;
+          return a.login < b.login ? -1 : (a.login > b.login ? 1 : 0);
+        });
+        hub.clanker_agent_grants = grants;
+        markDirty('hub', 'clanker_agent_grants', grants);
+      }
+      if (loginEl) loginEl.value = '';
+      renderConfigTab('Hub');
+    }
+
+    function removeClankerAgentGrant(login, role) {
+      var hub = (_configState.data && _configState.data.hub) || {};
+      login = String(login || '').toLowerCase();
+      role = String(role || '').toLowerCase();
+      var grants = (hub.clanker_agent_grants || []).filter(function(g) {
+        return !(String((g && g.login) || '').toLowerCase() === login && String((g && g.role) || '').toLowerCase() === role);
+      });
+      hub.clanker_agent_grants = grants;
+      markDirty('hub', 'clanker_agent_grants', grants);
+      renderConfigTab('Hub');
     }
 
     // renderFilterWithMode renders one contribute filter as a mode toggle

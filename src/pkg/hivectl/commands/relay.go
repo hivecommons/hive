@@ -14,15 +14,19 @@ import (
 
 // `hivectl relay` (#24535): read and control a saved relay with only the
 // installed hivectl — no hive checkout and no `just`. Status, stop, drain and
-// resume are here; start, pause and hand-back follow.
+// resume, pause and hand-back are here; start follows.
 
 // Seams for tests; production reads the real instance directory.
 var (
-	relayInstanceStatus = hivectl.InstanceRelayStatus
-	relayInstanceStop   = hivectl.StopRelayInstance
-	relayInstanceDrain  = hivectl.DrainRelayInstance
-	relayInstanceResume = hivectl.ResumeRelayInstance
-	relayWatchInterval  = time.Second
+	relayInstanceStatus   = hivectl.InstanceRelayStatus
+	relayInstanceStop     = hivectl.StopRelayInstance
+	relayInstanceDrain    = hivectl.DrainRelayInstance
+	relayInstanceResume   = hivectl.ResumeRelayInstance
+	relayInstancePause    = hivectl.PauseRelayInstance
+	relayInstanceHandBack = hivectl.HandBackRelayInstance
+	relayInstancePermit   = hivectl.PermitRelayInstance
+	relayInstanceIntake   = hivectl.IntakeRelayInstance
+	relayWatchInterval    = time.Second
 )
 
 func newRelayCommand(env *commandEnv) *cobra.Command {
@@ -33,18 +37,72 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
 			"through the files it keeps in its instance directory, ~/.config/hive/instances/<name>, and the " +
 			"container runtime its PID record names. No hive checkout or just is needed.\n\n" +
 			"'-o json' prints the versioned status object (schema " + hivectl.RelayStatusSchemaV1 + "); readers must " +
-			"ignore fields they do not know. stop, drain and resume print one " + resultSchema + " object with the " +
+			"ignore fields they do not know. stop, drain, pause, hand-back and resume print one " + resultSchema + " object with the " +
 			"relay's status as its data.",
 		Example: `  hivectl relay status acme-opus
   hivectl relay status acme-opus -o json --watch
   hivectl relay drain acme-opus
+  hivectl relay pause acme-opus
+  hivectl relay hand-back acme-opus
   hivectl relay resume acme-opus
   hivectl relay stop acme-opus -o json`,
 	}
 	cmd.AddCommand(newRelayStatusCommand(env))
 	cmd.AddCommand(reportsResult(env, newRelayStopCommand(env)))
 	cmd.AddCommand(reportsResult(env, newRelayDrainCommand(env)))
+	cmd.AddCommand(reportsResult(env, newRelayPauseCommand(env)))
+	cmd.AddCommand(reportsResult(env, newRelayHandBackCommand(env)))
 	cmd.AddCommand(reportsResult(env, newRelayResumeCommand(env)))
+	cmd.AddCommand(reportsResult(env, newRelayPermitCommand(env)))
+	cmd.AddCommand(reportsResult(env, newRelayIntakeCommand(env)))
+	return cmd
+}
+
+func newRelayPermitCommand(env *commandEnv) *cobra.Command {
+	return &cobra.Command{
+		Use:   "permit <name>",
+		Short: "Let a running relay take one more new task past its cap",
+		Long: "A relay started with HIVE_MAX_NEW_TASKS stops asking for work after that many new tasks, and " +
+			"HIVE_FIX_ONLY starts it in that state; 'hivectl relay status' shows the cap as batch. Permit lets the " +
+			"running relay take one more new task without a restart: it asks for work again, and returns once the " +
+			"relay has taken the permit (within 15 seconds). Each permit allows one task, and permits do not carry " +
+			"over a restart. A relay with no cap has nothing to permit, and permit says so. A drain, pause or " +
+			"hand-back in force still holds the relay.",
+		Args: argsExact(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return env.runRelayControl(cmd, args[0], "permit", relayInstancePermit)
+		},
+	}
+}
+
+func newRelayIntakeCommand(env *commandEnv) *cobra.Command {
+	var stop, resume bool
+	var hives []string
+	cmd := &cobra.Command{
+		Use:   "intake <name> (--stop | --resume) [--hive <hive>]...",
+		Short: "Take no new tasks, rework included, from every hive or from named hives (#24846 H9)",
+		Long: "Stops a running relay taking new tasks without a restart and without touching profiles.yml. " +
+			"While stopped it asks the hive for nothing and declines what the hive pushes anyway, fix-pr rework " +
+			"included; a task already running continues. Without --hive it applies to every hive the relay " +
+			"serves; --hive (a host or hive URL, repeatable) limits it to those hives. --resume lifts it again, " +
+			"and a restart also takes work again. 'hivectl relay status' shows the stop as intake. Unlike drain, " +
+			"it can be set per hive and it refuses rework. The command returns once the relay reports it " +
+			"(within 15 seconds); a relay older than this hivectl ignores it.",
+		Example: "  hivectl relay intake acme-opus --stop\n  hivectl relay intake acme-opus --stop --hive hive.example\n  hivectl relay intake acme-opus --resume",
+		Args:    argsExact(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if stop == resume {
+				return &usageError{message: "pass exactly one of --stop or --resume"}
+			}
+			act := func(ctx context.Context, instance *hivectl.ProfileStore) (bool, error) {
+				return relayInstanceIntake(ctx, instance, stop, hives)
+			}
+			return env.runRelayControl(cmd, args[0], "intake", act)
+		},
+	}
+	cmd.Flags().BoolVar(&stop, "stop", false, "take no new tasks, rework included")
+	cmd.Flags().BoolVar(&resume, "resume", false, "take new tasks again")
+	cmd.Flags().StringArrayVar(&hives, "hive", nil, "limit to this hive (host or URL); repeatable")
 	return cmd
 }
 
@@ -94,12 +152,45 @@ func newRelayDrainCommand(env *commandEnv) *cobra.Command {
 	}
 }
 
+func newRelayPauseCommand(env *commandEnv) *cobra.Command {
+	return &cobra.Command{
+		Use:   "pause <name>",
+		Short: "Freeze the current task's agent; the relay takes no new work",
+		Long: "Ask the running relay to freeze its current task's agent and take no new work, and return once the " +
+			"agent has stopped (within 15 seconds). Where the hive supports it the task is reported paused, so the " +
+			"hive keeps it for this relay up to its maximum hold (the status's hold_deadline) and then releases it " +
+			"to others. 'hivectl relay resume' thaws the agent and the same task continues. A relay with no task " +
+			"is paused too, taking no new work. Pausing a paused relay succeeds.",
+		Args: argsExact(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return env.runRelayControl(cmd, args[0], "pause", relayInstancePause)
+		},
+	}
+}
+
+func newRelayHandBackCommand(env *commandEnv) *cobra.Command {
+	return &cobra.Command{
+		Use:   "hand-back <name>",
+		Short: "Give the current task back to the hive; the relay stays connected",
+		Long: "Ask the running relay to give its current task back to the hive at once, stop its agent, and stay " +
+			"connected without taking new work until 'hivectl relay resume'. The hive books no failure and can " +
+			"offer the issue to another contributor straight away. Returns once the hive has acknowledged the " +
+			"release, or after 15 seconds; the status's hand_back says where it stands. Handing back again " +
+			"before a resume succeeds and changes nothing.",
+		Args: argsExact(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return env.runRelayControl(cmd, args[0], "hand back", relayInstanceHandBack)
+		},
+	}
+}
+
 func newRelayResumeCommand(env *commandEnv) *cobra.Command {
 	return &cobra.Command{
 		Use:   "resume <name>",
-		Short: "Undo a drain; the relay asks for work again",
-		Long:  "Withdraw a drain request, so the relay asks for work again. Resuming a relay that is not drained succeeds.",
-		Args:  argsExact(1),
+		Short: "Undo a drain, pause or hand-back; the relay carries on",
+		Long: "Withdraw a drain, pause or hand-back request. A paused relay thaws its agent and the same task " +
+			"continues; a drained or handed-back relay asks for work again. Resuming a relay with no request succeeds.",
+		Args: argsExact(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return env.runRelayControl(cmd, args[0], "resume", relayInstanceResume)
 		},
@@ -176,7 +267,8 @@ func (e *commandEnv) runRelayStop(cmd *cobra.Command, name string) error {
 	return e.reportRelayStatus(cmd, relayInstanceStatus(ctx, display, hive, instance))
 }
 
-// runRelayControl runs drain or resume and reports the resulting status.
+// runRelayControl runs drain, pause, hand-back or resume and reports the
+// resulting status.
 func (e *commandEnv) runRelayControl(cmd *cobra.Command, name, verb string, act func(context.Context, *hivectl.ProfileStore) (bool, error)) error {
 	display, hive, instance, err := e.relayTarget(cmd, name)
 	if err != nil {

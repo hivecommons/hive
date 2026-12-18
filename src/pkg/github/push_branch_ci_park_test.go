@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,8 @@ import (
 // nor check runs, so the package's tests run with a park lookup that sees no
 // PR; the tests below replace it.
 func init() {
+	// Pacing is off for the older tests, which push the same branch repeatedly.
+	os.Setenv(pushBranchMinIntervalEnv, "0")
 	pushBranchRunCheck = func(*Client, context.Context, string, string, string) (pushBranchRunState, error) {
 		return pushBranchRunState{}, nil
 	}
@@ -253,5 +256,66 @@ func TestPushBranchRunLookup(t *testing.T) {
 	}
 	if st.PR != 7 || len(st.InFlight) != 0 || len(st.Failed) != 0 {
 		t.Errorf("unknown required set: st = %+v, want PR 7 with nothing in flight", st)
+	}
+}
+
+// A second push to a PR branch inside the pacing window is parked, not
+// performed, and goes out once the window has passed (one head per window).
+func TestPushBranchPace_ParksSecondPushInsideWindow(t *testing.T) {
+	t.Setenv(pushBranchMinIntervalEnv, "10m")
+	pushBranchLastPush = sync.Map{}
+	c := pushTestClient(t, "http://127.0.0.1:1")
+	calls := withPushExec(t, "cafe1234", nil, "")
+	withPushRunCheck(t, nil, pushBranchRunState{PR: 7, HeadSHA: "abcdef0123456789"})
+	dir := withPushDir(t)
+	t0 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	now := t0
+	nowFn := func() time.Time { return now }
+	write := func() string {
+		p, err := WritePushBranchRequest(dir, PushBranchRequest{Repo: "o/r", Branch: "scanner/fix-7", Dir: t.TempDir(), Agent: "scanner"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	write()
+	c.processPushBranchRequests(context.Background(), nowFn)
+	if n := pushedCount(calls); n != 1 {
+		t.Fatalf("first push: %d pushes, want 1", n)
+	}
+
+	now = t0.Add(3 * time.Minute)
+	second := write()
+	c.processPushBranchRequests(context.Background(), nowFn)
+	if n := pushedCount(calls); n != 1 {
+		t.Fatalf("second push inside the window was performed (%d pushes)", n)
+	}
+	if resp := readPushBranchResult(t, second); !resp.Parked || resp.OK || resp.Attempts != 0 {
+		t.Fatalf("result = %+v, want parked with no attempt spent", resp)
+	}
+
+	now = t0.Add(11 * time.Minute)
+	c.processPushBranchRequests(context.Background(), nowFn)
+	if n := pushedCount(calls); n != 2 {
+		t.Fatalf("after the window: %d pushes, want 2", n)
+	}
+}
+
+// A push that answers a failed required check is never paced.
+func TestPushBranchPace_FailedRequiredCheckIsNotPaced(t *testing.T) {
+	t.Setenv(pushBranchMinIntervalEnv, "10m")
+	pushBranchLastPush = sync.Map{}
+	recordPushBranchPushed("o/r", "scanner/fix-7", time.Now())
+	c := pushTestClient(t, "http://127.0.0.1:1")
+	calls := withPushExec(t, "cafe1234", nil, "")
+	withPushRunCheck(t, nil, pushBranchRunState{PR: 7, HeadSHA: "abcdef0123456789", Failed: []string{"lint"}})
+	dir := withPushDir(t)
+	if _, err := WritePushBranchRequest(dir, PushBranchRequest{Repo: "o/r", Branch: "scanner/fix-7", Dir: t.TempDir(), Agent: "scanner"}); err != nil {
+		t.Fatal(err)
+	}
+	c.ProcessPushBranchRequestsOnce(context.Background())
+	if n := pushedCount(calls); n != 1 {
+		t.Fatalf("%d pushes, want 1 (answers a failed check)", n)
 	}
 }

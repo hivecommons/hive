@@ -373,7 +373,7 @@ func delegatedStuckOptions(in delegatedecision.Input, d delegatedecision.Decisio
 	if why == delegatedecision.GlossaryParkLabelStuck {
 		opts = append(opts,
 			StageTrackerDecisionOption{Action: decisionActionApprove, Label: "Lift the park (remove " + stagelabels.IssueNeedsDecision.Label() + ")", Enabled: true},
-			StageTrackerDecisionOption{Action: decisionActionRetry, Label: "Re-evaluate now", Enabled: true})
+			StageTrackerDecisionOption{Action: decisionActionRetry, Label: "Refresh from GitHub", Enabled: true})
 	}
 	if in.Kind == delegatedecision.KindPR && d.Verdict != delegatedecision.VerdictCloseDuplicate && d.Verdict != delegatedecision.VerdictCloseSuperseded {
 		o := decisionOption(decisionActionMergeNow, decisionMergeNowLabel, mergerRole, decisionWhyMergerRole)

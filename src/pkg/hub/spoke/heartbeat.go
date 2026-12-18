@@ -605,6 +605,17 @@ type UpgradeDrainReport struct {
 	Turns []UpgradeTurn `json:"turns,omitempty"`
 }
 
+// HubTunnelReport is the spoke's outbound-tunnel state for the heartbeat
+// (hivecommons/hive#24407). A spoke behind a tailnet or NAT keeps one
+// outbound, authenticated connection open to the hub (hub.tunnel) and the
+// hub forwards contributor relays and owner dashboard requests over it, so
+// a hive whose tunnel is down serves relays and the tunnelled dashboard as
+// offline even while its heartbeat keeps arriving. Up says whether the
+// tunnel is connected at beat time.
+type HubTunnelReport struct {
+	Up bool `json:"up"`
+}
+
 // HeartbeatClusterHealthReport contains cluster node and GPU metrics
 // collected by the spoke in-cluster and sent to the hub via heartbeat.
 // This allows the hub to display health data for firewalled clusters
@@ -776,6 +787,16 @@ type HeartbeatPayload struct {
 	FDSoftLimit uint64 `json:"fd_soft_limit,omitempty"`
 	// DataVolume is /data's size and the janitor's last run (#20927).
 	DataVolume *DataVolumeReport `json:"data_volume,omitempty"`
+	// HubTunnel is the state of the opt-in outbound tunnel to the hub
+	// (hub.tunnel, hivecommons/hive#24407): nil when this spoke runs no
+	// tunnel or is too old to report one, so the hub shows nothing rather
+	// than reading "no tunnel" as "tunnel down". It is reported on EVERY
+	// beat, including the identity-only minimal one, because the hub
+	// rebuilds the registry entry from each payload verbatim: omitting it on
+	// any beat would blank the state the previous beat reported. Cheap by
+	// design (a config read and an atomic load) so no beat is ever tempted
+	// to skip it.
+	HubTunnel *HubTunnelReport `json:"hub_tunnel,omitempty"`
 	// Reporter identifies the spoke PROCESS that sent this beat as
 	// "<pod-name>/<pid>" (hostname/PID; older spokes send the bare hostname).
 	// It exists because two spoke instances can report as the same hive_id —
@@ -962,6 +983,7 @@ type HeartbeatPayload struct {
 	// SHA — and the hub's orphan sweep abandons the attempt before the drain
 	// can ever end. Nil when no drain is open.
 	UpgradeDrain            *UpgradeDrainReport           `json:"upgrade_drain,omitempty"`
+	SelfServiceUpgrade      *SelfServiceUpgradeReport     `json:"self_service_upgrade,omitempty"`
 	PendingGitHubAppInstall bool                          `json:"pending_github_app_install,omitempty"`
 	ClusterHealth           *HeartbeatClusterHealthReport `json:"cluster_health,omitempty"`
 	// Fleet contribution counts — the spoke's AI-author PR activity across its
@@ -3186,6 +3208,7 @@ type HeartbeatResponse struct {
 	// owner in dashboard.authorized_users.
 	OwnerAction *OwnerAction `json:"owner_action,omitempty"`
 }
+
 // OwnerAction is a management action queued by the owner of a self-service
 // (byo-) hive. The hub delivers it exactly once via the heartbeat response;
 // the spoke acknowledges it on the next heartbeat so a dropped reply does not
@@ -3221,6 +3244,7 @@ func isOwnerActionAllowed(action *OwnerAction) bool {
 		return false
 	}
 }
+
 // HeartbeatSkinUpdate is one available skin update. Keep the JSON tags in
 // step with hub.HeartbeatSkinUpdate, which is what the hub marshals.
 type HeartbeatSkinUpdate struct {

@@ -1,0 +1,123 @@
+{
+  "schema": 1,
+  "hub": {
+    "hive_name": "fake-hive",
+    "contributor_id": "fake-contributor",
+    "trust_tier": "contributor",
+    "registration_token": "fake-registration-token",
+    "protocol_version": "1.4",
+    "server_capabilities": [
+      "token_refresh",
+      "task_unavailable_reasons",
+      "prompt_preview",
+      "capability_declare",
+      "credential_after_accept",
+      "agent_role_claim",
+      "completion_verdict",
+      "capability_routing",
+      "token_refresh_failed",
+      "quota_preflight_v1",
+      "blocked_verdict",
+      "standby_v1",
+      "needs_decision_verdict",
+      "run-stage",
+      "ext-exec/flue",
+      "ext-exec/omp",
+      "ext-exec/vibe-kanban",
+      "ext-exec/claude-managed-agents",
+      "fix_pr_interrupt_v1",
+      "repo_scope_v1",
+      "quota_hold_v1",
+      "busy_elsewhere_v1",
+      "fix_only_ready_v1",
+      "eval_task_v1",
+      "console_diagnostics_v1"
+    ],
+    "auth_fault": null
+  },
+  "tasks": [
+    {
+      "task_id": "fixture-1",
+      "task_gen": 1,
+      "kind": "issue",
+      "repo": "hivecommons/example",
+      "number": 1,
+      "title": "happy-path fixture task",
+      "prompt": "This is a fake-hub fixture task. Do not read, create or modify any files. Reply with exactly this single line and nothing else: HIVE_VERDICT: no_work_needed — fakehub fixture",
+      "faults": null
+    },
+    {
+      "task_id": "fixture-2",
+      "task_gen": 1,
+      "kind": "issue",
+      "repo": "hivecommons/example",
+      "number": 2,
+      "title": "quota-refusal fixture task",
+      "prompt": "HIVE_FAKE: mode=quota-refusal\nThis task scripts the fake AI tool into a quota refusal.",
+      "faults": null
+    },
+    {
+      "task_id": "fixture-3",
+      "task_gen": 1,
+      "kind": "issue",
+      "repo": "hivecommons/example",
+      "number": 3,
+      "title": "login-wall fixture task",
+      "prompt": "HIVE_FAKE: mode=login-wall\nThis task scripts the fake AI tool into its login wall.",
+      "faults": null
+    },
+    {
+      "task_id": "fixture-4",
+      "task_gen": 1,
+      "kind": "issue",
+      "repo": "hivecommons/example",
+      "number": 4,
+      "title": "revoked fixture task",
+      "prompt": "This task is revoked by the hub shortly after assignment.",
+      "faults": { "revoke_after_ms": 1500 }
+    },
+    {
+      "task_id": "fixture-5",
+      "task_gen": 1,
+      "kind": "issue",
+      "repo": "hivecommons/example",
+      "number": 5,
+      "title": "disconnect fixture task",
+      "prompt": "The hub drops the connection shortly after assigning this task.",
+      "faults": { "disconnect_after_ms": 1000 }
+    }
+  ],
+  "http": {
+    "hives": [
+      {
+        "id": "fake",
+        "project_name": "Fake Hive",
+        "org": "hivecommons",
+        "hub_url": "http://127.0.0.1:1/contribute",
+        "dashboard_url": ""
+      }
+    ],
+    "status": {
+      "actionable_items": 5,
+      "candidate_items": 5,
+      "candidate_items_raw": 5,
+      "total_registered": 1,
+      "surface": "hub",
+      "api_version": "1.4"
+    },
+    "check": { "allowed": true },
+    "repositories": {
+      "repositories": [
+        {
+          "id": "github.com/hivecommons/example",
+          "forge": "github",
+          "host": "github.com",
+          "owner": "hivecommons",
+          "name": "example",
+          "admitted": true
+        }
+      ],
+      "refused": []
+    }
+  }
+}

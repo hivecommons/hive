@@ -127,6 +127,7 @@ func stageTrackerTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		}
 	}
 	held := stageTrackerTakeoverAdoptNow(out, it, rec, hasRec, clock)
+	offerHeld := stageTrackerAdoptOfferHeld(it)
 	forkRefused := hasRec && stageTrackerForkRehomeRefused(it, rec)
 	var cands []RerouteCandidate
 	if candidates != nil {
@@ -138,6 +139,10 @@ func stageTrackerTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		out.RerouteReason = RerouteNoneOnlineReason
 	case held:
 		out.RerouteReason = takeoverAdoptNowDisabledHold
+	case offerHeld != "":
+		// While CI runs on the pushed head nothing may be taken over, by the
+		// hive or by another clanker (stageTrackerAdoptOfferHeld).
+		out.RerouteReason = offerHeld
 	default:
 		out.Reroute = true
 	}
@@ -208,17 +213,22 @@ func stageTrackerTakeover(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 }
 
 // stageTrackerTakeoverAdoptNow sets AdoptNow / AdoptNowReason on out from
-// the hold, a queued Adopt now and the adoption switch; it reports whether
-// the row is held.
+// the hold, the offering gate, a queued Adopt now and the adoption switch;
+// it reports whether the row is held.
 func stageTrackerTakeoverAdoptNow(out *StageTrackerTakeover, it StageTrackerItem, rec stagelabels.Record, hasRec bool, clock stageTrackerAdoptionClock) bool {
 	held := slices.Contains(it.Modifiers, modHold)
 	forkRefused := hasRec && stageTrackerForkRehomeRefused(it, rec)
 	_, forcedPending := rec.AdoptionForced()
 	forcedPending = forcedPending && hasRec && !forkRefused
+	offerHeld := stageTrackerAdoptOfferHeld(it)
 	switch {
 	case held:
 		// The engine stops at a hold without consuming a queued Adopt now.
 		out.AdoptNowReason = takeoverAdoptNowDisabledHold
+	case offerHeld != "":
+		// The hive's own PR, or a pushed head whose CI still runs: the row
+		// shows its owner and state instead of an offering.
+		out.AdoptNowReason = offerHeld
 	case forkRefused:
 		out.AdoptNowReason = takeoverAdoptNowDisabledFork
 	case forcedPending:

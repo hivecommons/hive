@@ -81,6 +81,9 @@ func TestCapabilitiesAdvertiseOnlyCommandsThatExist(t *testing.T) {
 	commandFor := map[string][]string{
 		hivectl.FeatureProfilesPreserveUnknown: {"hives", "list"},
 		hivectl.FeatureAILoginClaude:           {"ai-login", "claude"},
+		hivectl.FeatureAILoginStatus:           {"ai-login", "status"},
+		hivectl.FeatureBackendsCheck:           {"backends", "check"},
+		hivectl.FeatureHivesRelayBackend:       {"hives", "relay", "edit"},
 		hivectl.FeatureGitHubSignInStdin:       {"contribute", "github-sign-in"},
 		hivectl.FeatureResult:                  {"hives", "use"},
 		hivectl.FeatureRelayStatus:             {"relay", "status"},
@@ -94,6 +97,14 @@ func TestCapabilitiesAdvertiseOnlyCommandsThatExist(t *testing.T) {
 		hivectl.FeatureHivesShares:             {"hives", "strategy"},
 		hivectl.FeatureHivesJSON:               {"hives", "repos"},
 		hivectl.FeatureHivesRelayEdit:          {"hives", "relay", "edit"},
+		hivectl.FeatureHivesAuditJSON:          {"hives", "audit"},
+		hivectl.FeatureHivesAuditCost:          {"hives", "audit"},
+		hivectl.FeatureRelayPause:              {"relay", "pause"},
+		hivectl.FeatureRelayHandBack:           {"relay", "hand-back"},
+		hivectl.FeatureRelayStatusHolds:        {"relay", "status"},
+		hivectl.FeatureRelayIntake:             {"relay", "intake"},
+		hivectl.FeatureRelayStatusTasks:        {"relay", "status"},
+		hivectl.FeatureRelayPermit:             {"relay", "permit"},
 	}
 	root := NewRootCommand(strings.NewReader(""), &strings.Builder{}, &strings.Builder{})
 	for _, feature := range hivectl.Features() {

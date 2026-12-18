@@ -349,3 +349,97 @@ func TestFoldedFindingCommentsDropFiledForHelpMarker(t *testing.T) {
 		}
 	}
 }
+
+// hivecommons/hive#24890: a filer that already has the fix on a pushed branch
+// files with ReadyBranch. The issue carries the ready-branch marker and no
+// filed-for-help marker, so the filer's later claim is admitted.
+func TestIssueRequestWatcher_CreateWithReadyBranchOmitsFiledForHelp(t *testing.T) {
+	f := &createClaimFake{}
+	srv := f.server(t)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	dir := withIssueDir(t)
+
+	if _, err := WriteIssueRequest(dir, IssueRequest{
+		Repo: "o/r", Title: "[quality] coverage gap", Body: "tests are written - additional report details", Agent: "quality", ReadyBranch: "quality/cover-gap",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.ProcessIssueRequestsOnce(context.Background())
+
+	if f.created != 1 {
+		t.Fatalf("expected 1 issue created, got %d", f.created)
+	}
+	if strings.Contains(f.createdBody, "hive:filed-for-help") {
+		t.Fatalf("a ready-branch create must not carry the filed-for-help marker: %q", f.createdBody)
+	}
+	if !strings.Contains(f.createdBody, "<!-- hive:ready-branch quality/cover-gap -->") {
+		t.Fatalf("a ready-branch create must carry the ready-branch marker: %q", f.createdBody)
+	}
+}
+
+// Without ReadyBranch the issue is still filed for outside help.
+func TestIssueRequestWatcher_CreateWithoutReadyBranchKeepsFiledForHelp(t *testing.T) {
+	f := &createClaimFake{}
+	srv := f.server(t)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	dir := withIssueDir(t)
+
+	if _, err := WriteIssueRequest(dir, IssueRequest{
+		Repo: "o/r", Title: "[quality] product bug", Body: "a bug the lane will not fix - additional report details", Agent: "quality",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.ProcessIssueRequestsOnce(context.Background())
+
+	if !strings.Contains(f.createdBody, "hive:filed-for-help quality") || strings.Contains(f.createdBody, "hive:ready-branch") {
+		t.Fatalf("expected the filed-for-help marker and no ready-branch marker: %q", f.createdBody)
+	}
+}
+
+// A ready-branch marker the agent wrote into its own body counts the same as
+// the request field: the issue is not filed for help, so the filer can claim.
+func TestIssueRequestWatcher_CreateWithBodyMarkerOmitsFiledForHelp(t *testing.T) {
+	f := &createClaimFake{}
+	srv := f.server(t)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	dir := withIssueDir(t)
+
+	if _, err := WriteIssueRequest(dir, IssueRequest{
+		Repo: "o/r", Title: "[quality] coverage gap", Agent: "quality",
+		Body: "tests are written - additional report details\n\n<!-- hive:ready-branch quality/in-body -->",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.ProcessIssueRequestsOnce(context.Background())
+
+	if f.created != 1 || strings.Contains(f.createdBody, "hive:filed-for-help") {
+		t.Fatalf("a body marker must not leave the filed-for-help marker: created=%d %q", f.created, f.createdBody)
+	}
+}
+
+// An invalid non-empty ready_branch is refused with an error, not filed for help.
+func TestIssueRequestWatcher_InvalidReadyBranchIsRefused(t *testing.T) {
+	f := &createClaimFake{}
+	srv := f.server(t)
+	defer srv.Close()
+	c := issueTestClient(t, srv.URL)
+	dir := withIssueDir(t)
+
+	reqPath, err := WriteIssueRequest(dir, IssueRequest{
+		Repo: "o/r", Title: "[quality] coverage gap", Body: "tests are written - additional report details", Agent: "quality", ReadyBranch: "fix thing",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ProcessIssueRequestsOnce(context.Background())
+
+	if f.created != 0 {
+		t.Fatalf("an invalid ready_branch must not create an issue, got %d", f.created)
+	}
+	if res := readIssueResult(t, reqPath); res.OK || !strings.Contains(res.Error, "ready_branch") {
+		t.Fatalf("expected a ready_branch error in the result, got %+v", res)
+	}
+}

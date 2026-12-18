@@ -26,15 +26,17 @@ import (
 // fields they do not know; fields are only ever added within a major version.
 const RelayStatusSchemaV1 = "hive.relay.status/v1"
 
-// Relay states. The issue's full set also names "paused"; that state needs the
-// relay-owned control channel and is not reported yet.
+// Relay states.
 const (
 	RelayStateWorking  = "working"
 	RelayStateIdle     = "idle"
 	RelayStateDraining = "draining"
-	RelayStateHeld     = "held"
-	RelayStateStopped  = "stopped"
-	RelayStateError    = "error"
+	// RelayStatePaused is a relay `hivectl relay pause` holds: its task's
+	// agent is frozen, or it holds no task, and it takes no new work.
+	RelayStatePaused  = "paused"
+	RelayStateHeld    = "held"
+	RelayStateStopped = "stopped"
+	RelayStateError   = "error"
 )
 
 // RelayStatusV1 is the machine-readable, credential-free status of one relay.
@@ -52,6 +54,21 @@ type RelayStatusV1 struct {
 	// Quota is the reading the relay's quota guard decides on (#24846 H6).
 	// Absent when the relay predates it.
 	Quota *RelayQuotaV1 `json:"quota,omitempty" yaml:"quota,omitempty"`
+	// HandBack is the relay's last `hivectl relay hand-back`, while that
+	// request stands.
+	HandBack *RelayHandBackV1 `json:"hand_back,omitempty" yaml:"hand_back,omitempty"`
+	// Batch is the relay's task cap (HIVE_MAX_NEW_TASKS, HIVE_FIX_ONLY) and
+	// how much of it is used (#24846 H21). Absent when the relay has no cap.
+	Batch *RelayBatchV1 `json:"batch,omitempty" yaml:"batch,omitempty"`
+	// Hives lists each hive the relay serves with the longest it holds a
+	// paused task for this relay (#24846 H12).
+	Hives []RelayHiveV1 `json:"hives,omitempty" yaml:"hives,omitempty"`
+	// Tasks lists every task the relay holds, keyed by id: the primary task
+	// and each parallel fix session (#24846 H13). Task stays the primary.
+	Tasks []RelayHeldTaskV1 `json:"tasks,omitempty" yaml:"tasks,omitempty"`
+	// Intake is set while the relay takes no new tasks, rework included, from
+	// every hive or from the named ones (#24846 H9).
+	Intake *RelayIntakeV1 `json:"intake,omitempty" yaml:"intake,omitempty"`
 	// UpdatedAt is when the relay last wrote its status file, when known.
 	UpdatedAt string `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
 }
@@ -78,6 +95,54 @@ type RelayTaskV1 struct {
 	Repo      string `json:"repo,omitempty" yaml:"repo,omitempty"`
 	Number    *int   `json:"number,omitempty" yaml:"number,omitempty"`
 	StartedAt string `json:"started_at,omitempty" yaml:"started_at,omitempty"`
+	// PausedAt is when the relay froze the task's agent; HoldDeadline is when
+	// the hive releases a task paused that long, when the hive said.
+	PausedAt     string `json:"paused_at,omitempty" yaml:"paused_at,omitempty"`
+	HoldDeadline string `json:"hold_deadline,omitempty" yaml:"hold_deadline,omitempty"`
+}
+
+// RelayHeldTaskV1 is one row of the relay's task table. Role is "primary" or
+// "parallel_fix"; State is "running" or "paused".
+type RelayHeldTaskV1 struct {
+	ID           string `json:"id" yaml:"id"`
+	Role         string `json:"role" yaml:"role"`
+	Hive         string `json:"hive,omitempty" yaml:"hive,omitempty"`
+	Repo         string `json:"repo,omitempty" yaml:"repo,omitempty"`
+	Number       *int   `json:"number,omitempty" yaml:"number,omitempty"`
+	StartedAt    string `json:"started_at,omitempty" yaml:"started_at,omitempty"`
+	State        string `json:"state" yaml:"state"`
+	PausedAt     string `json:"paused_at,omitempty" yaml:"paused_at,omitempty"`
+	HoldDeadline string `json:"hold_deadline,omitempty" yaml:"hold_deadline,omitempty"`
+}
+
+// RelayHiveV1 is one hive a relay serves. PauseMaxHoldS is the hive's
+// advertised maximum hold of a paused task in seconds; 0 means the hive
+// refuses pauses (or is not connected), so a pause would be refused.
+type RelayHiveV1 struct {
+	Hive          string `json:"hive" yaml:"hive"`
+	PauseMaxHoldS int    `json:"pause_max_hold_s" yaml:"pause_max_hold_s"`
+}
+
+// RelayHandBackV1 is where a hand-back stands: "sent" (the relay released the
+// task and stopped its agent; the hub has not answered yet), "released" (the
+// hub acknowledged), "no_task" (there was nothing to hand back) or
+// "unsupported" (the hub is not connected or does not take the frame).
+type RelayHandBackV1 struct {
+	TaskID     string `json:"task_id,omitempty" yaml:"task_id,omitempty"`
+	State      string `json:"state" yaml:"state"`
+	ReleasedAt string `json:"released_at,omitempty" yaml:"released_at,omitempty"`
+}
+
+// RelayBatchV1 is a relay's task cap. MaxNewTasks is HIVE_MAX_NEW_TASKS (0
+// when only HIVE_FIX_ONLY is set); EffectiveMaxNewTasks adds the permits
+// granted since the relay started. FixOnly is true while the relay asks for no
+// new work.
+type RelayBatchV1 struct {
+	MaxNewTasks          int  `json:"max_new_tasks" yaml:"max_new_tasks"`
+	EffectiveMaxNewTasks int  `json:"effective_max_new_tasks" yaml:"effective_max_new_tasks"`
+	NewTasks             int  `json:"new_tasks" yaml:"new_tasks"`
+	Permits              int  `json:"permits" yaml:"permits"`
+	FixOnly              bool `json:"fix_only" yaml:"fix_only"`
 }
 
 // relayStatusSnapshot is the subset of relay-status.json the v1 projection
@@ -87,15 +152,30 @@ type relayStatusSnapshot struct {
 	PID           int    `json:"pid"`
 	StartedAt     string `json:"started_at"`
 	Subscriptions []struct {
-		Readiness string `json:"readiness"`
+		Hive          string `json:"hive"`
+		Readiness     string `json:"readiness"`
+		PauseMaxHoldS *int   `json:"pause_max_hold_s"`
 	} `json:"subscriptions"`
 	CurrentTask *struct {
-		Repository *string `json:"repository"`
-		TaskID     *string `json:"task_id"`
-		Issue      *int    `json:"issue"`
-		StartedAt  string  `json:"started_at"`
-		Draining   bool    `json:"draining"`
+		Repository   *string `json:"repository"`
+		TaskID       *string `json:"task_id"`
+		Issue        *int    `json:"issue"`
+		StartedAt    string  `json:"started_at"`
+		Draining     bool    `json:"draining"`
+		PausedAt     *string `json:"paused_at"`
+		HoldDeadline *string `json:"hold_deadline"`
 	} `json:"current_task"`
+	Tasks []struct {
+		ID           string  `json:"task_id"`
+		Role         string  `json:"role"`
+		Hive         *string `json:"hive"`
+		Repository   *string `json:"repository"`
+		Issue        *int    `json:"issue"`
+		StartedAt    string  `json:"started_at"`
+		State        string  `json:"state"`
+		PausedAt     *string `json:"paused_at"`
+		HoldDeadline *string `json:"hold_deadline"`
+	} `json:"tasks"`
 	Quota *RelayQuotaV1 `json:"quota"`
 	// QuotaHoldReason is the relay's own name for why its quota guard holds,
 	// e.g. "quota_unmeasurable" when no reading is available.
@@ -109,6 +189,32 @@ type relayStatusSnapshot struct {
 	CLIReason  *string `json:"cli_reason"`
 	// Drain is true while the relay honours a `hivectl relay drain` request.
 	Drain bool `json:"drain"`
+	// Control is the directive the relay honours ("drain", "pause",
+	// "hand_back"); relays older than pause do not write it.
+	Control *string `json:"control"`
+	// Batch is the relay's task cap; permit_id names the last permit it took.
+	Batch *struct {
+		MaxNewTasks          int     `json:"max_new_tasks"`
+		EffectiveMaxNewTasks int     `json:"effective_max_new_tasks"`
+		NewTasks             int     `json:"new_tasks"`
+		Permits              int     `json:"permits"`
+		PermitID             *string `json:"permit_id"`
+		FixOnly              bool    `json:"fix_only"`
+	} `json:"batch"`
+	// Intake is the runtime no-new-tasks state; ID names the last request taken.
+	Intake *struct {
+		ID    *string  `json:"id"`
+		All   bool     `json:"all"`
+		Hives []string `json:"hives"`
+	} `json:"intake"`
+	// PauseError says why the relay could not freeze its agent.
+	PauseError *string `json:"pause_error"`
+	HandBack   *struct {
+		RequestedAt string  `json:"requested_at"`
+		TaskID      *string `json:"task_id"`
+		State       string  `json:"state"`
+		ReleasedAt  *string `json:"released_at"`
+	} `json:"hand_back"`
 }
 
 // InstanceRelayStatus reports the v1 status of the relay whose instance
@@ -153,6 +259,47 @@ func InstanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 		status.UpdatedAt = info.ModTime().UTC().Format(time.RFC3339)
 	}
 	status.Quota = snap.Quota
+	if b := snap.Batch; b != nil {
+		status.Batch = &RelayBatchV1{MaxNewTasks: b.MaxNewTasks, EffectiveMaxNewTasks: b.EffectiveMaxNewTasks,
+			NewTasks: b.NewTasks, Permits: b.Permits, FixOnly: b.FixOnly}
+	}
+	for _, sub := range snap.Subscriptions {
+		if sub.PauseMaxHoldS != nil {
+			status.Hives = append(status.Hives, RelayHiveV1{Hive: sub.Hive, PauseMaxHoldS: *sub.PauseMaxHoldS})
+		}
+	}
+	for _, t := range snap.Tasks {
+		row := RelayHeldTaskV1{ID: t.ID, Role: t.Role, Number: t.Issue, StartedAt: t.StartedAt, State: t.State}
+		if t.Hive != nil {
+			row.Hive = *t.Hive
+		}
+		if t.Repository != nil {
+			row.Repo = shortRepository(*t.Repository)
+		}
+		if t.PausedAt != nil {
+			row.PausedAt = *t.PausedAt
+		}
+		if t.HoldDeadline != nil {
+			row.HoldDeadline = *t.HoldDeadline
+		}
+		status.Tasks = append(status.Tasks, row)
+	}
+	if in := snap.Intake; in != nil && (in.All || len(in.Hives) > 0) {
+		status.Intake = &RelayIntakeV1{All: in.All, Hives: in.Hives}
+	}
+	control := ""
+	if snap.Control != nil {
+		control = *snap.Control
+	}
+	if hb := snap.HandBack; hb != nil && control == relayDirectiveHandBack {
+		status.HandBack = &RelayHandBackV1{State: hb.State}
+		if hb.TaskID != nil {
+			status.HandBack.TaskID = *hb.TaskID
+		}
+		if hb.ReleasedAt != nil {
+			status.HandBack.ReleasedAt = *hb.ReleasedAt
+		}
+	}
 	if task := snap.CurrentTask; task != nil {
 		status.Task = &RelayTaskV1{Number: task.Issue, StartedAt: task.StartedAt}
 		if task.TaskID != nil {
@@ -161,8 +308,26 @@ func InstanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 		if task.Repository != nil {
 			status.Task.Repo = shortRepository(*task.Repository)
 		}
+		if task.PausedAt != nil {
+			status.Task.PausedAt = *task.PausedAt
+		}
+		if task.HoldDeadline != nil {
+			status.Task.HoldDeadline = *task.HoldDeadline
+		}
 		status.State = RelayStateWorking
 		switch {
+		case control == relayDirectivePause && task.PausedAt != nil:
+			status.State, status.Reason = RelayStatePaused, "pause_requested"
+		case control == relayDirectivePause:
+			status.Reason = "pause_pending"
+			if snap.PauseError != nil && *snap.PauseError != "" {
+				status.Reason = "pause_" + *snap.PauseError
+			}
+		case control == relayDirectiveHandBack:
+			status.Reason = "hand_back_pending"
+			if status.HandBack != nil && status.HandBack.State == "unsupported" {
+				status.Reason = "hand_back_unsupported"
+			}
 		case snap.Drain:
 			status.State, status.Reason = RelayStateDraining, "drain_requested"
 		case task.Draining:
@@ -170,7 +335,14 @@ func InstanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 		}
 		return status
 	}
-	if snap.Drain {
+	switch {
+	case control == relayDirectivePause:
+		status.State, status.Reason = RelayStatePaused, "pause_requested"
+		return status
+	case control == relayDirectiveHandBack:
+		status.State, status.Reason = RelayStateIdle, "handed_back"
+		return status
+	case snap.Drain:
 		status.State, status.Reason = RelayStateIdle, "drained"
 		return status
 	}

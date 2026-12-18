@@ -258,3 +258,31 @@ test('First pass leads the rendered numeric columns when present', () => {
   assert.match(header, /First pass[\s\S]*Merge rate[\s\S]*Merged PRs/);
   assert.deepStrictEqual(metricCells('opus').map(m => m[1]), ['First pass', 'Merge rate', 'Merged PRs']);
 });
+
+test('each row says why it got its verdict, before the numbers summary, in its tooltip and accessible text (#24950)', () => {
+  const whys = [
+    ['good', { code: 'good', text: 'Clearly better than this hive\'s baseline for its repos: even its lowest likely score beats the baseline\'s lowest.', data: 'lowest likely score 0.52 above baseline lowest 0.41 for its repos · 5 contributors · 40 merged PRs' }],
+    ['mixed', { code: 'mixed_overlap', text: 'Not clearly better or worse than the baseline yet: its likely range overlaps the baseline\'s. More PRs narrow the range.', data: 'score 0.24–0.71 vs baseline 0.41–0.69 for its repos · 52 merged PRs' }],
+    ['mixed', { code: 'mixed_concentrated', would_be_good: true, text: 'Cannot be Good: most of its PRs come from one person, so this mostly measures that person. Its numbers alone would be Good.', data: '82% of PRs from 1 of 2 contributors · lowest likely score 0.52 above baseline lowest 0.41 for its repos · 52 merged PRs' }],
+    ['poor', { code: 'poor', text: 'Clearly worse than this hive\'s baseline for its repos: even its highest likely score is below the baseline\'s lowest.', data: 'highest likely score 0.35 below baseline lowest 0.41 for its repos · 30 merged PRs' }],
+    ['not_enough_data', { code: 'not_enough_data', text: 'Not judged yet: 4 merged PRs of the 10 needed.', data: '4 of 10 merged PRs' }],
+    ['mixed', { code: 'baseline_unavailable', text: 'Not judged against a baseline: the hive\'s baseline is unavailable this window.', data: 'score 0.00–0.31 · baseline low bound 0 for this hive · 12 merged PRs' }],
+  ];
+  const rows = whys.map(([verdict, why], i) => ({ model: `m${i}`, setup: 'solo', verdict, reason: `numbers of m${i}`, merged_prs: 12, verdict_why: why }));
+  lifted.set({ ...summary, rows });
+  const out = lifted.html();
+  whys.forEach(([verdict, why], i) => {
+    const button = out.match(new RegExp(`<button[^>]*data-arg0="m${i}" title="([^"]*)">([\\s\\S]*?)</button>`));
+    assert.ok(button, `row m${i}`);
+    const label = { good: 'Good', mixed: 'Mixed', poor: 'Poor', not_enough_data: 'Not enough data' }[verdict];
+    assert.ok(button[1].includes(lifted.escapeHtml(`\n${why.text}\n${why.data}\n${label}: numbers of m${i}`)), `${why.code} tooltip: ${button[1]}`);
+    assert.ok(button[2].includes(`<div class="gov-pr-model-sub gov-pr-verdict-reason"><span class="gov-pr-verdict-sr-only">${lifted.escapeHtml(`${why.text} ${why.data}`)} </span>numbers of m${i}</div>`), `${why.code} accessible text`);
+  });
+});
+
+test('a row without verdict_why keeps the old tooltip', () => {
+  lifted.set(summary);
+  const out = lifted.html();
+  assert.match(out, /title="opus \(unknown\) · prewalk \+ advisor\n\nGood: Merged 69% of its PRs/);
+  assert.doesNotMatch(out, /gov-pr-verdict-reason"><span/);
+});

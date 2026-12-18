@@ -383,7 +383,18 @@ detect_cli() {
       if copilot --version &>/dev/null; then echo "OK"; else echo "NOT_AUTHED"; fi
       ;;
     bob)
-      if bob --version &>/dev/null; then echo "OK"; else echo "NOT_AUTHED"; fi
+      # `bob --version` exits 0 with no key at all, so probing the binary
+      # alone would report OK for a CLI the entrypoint then refuses to start
+      # (backend_bob_prepare_env requires the key). Probe the credential bob
+      # documents: the BOB_API_KEY env (BOBSHELL_API_KEY is the 1.x alias
+      # the entrypoint fills in both directions).
+      if ! bob --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${BOB_API_KEY:-}" || -n "${BOBSHELL_API_KEY:-}" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
       ;;
     goose)
       if goose --version &>/dev/null; then echo "OK"; else echo "NOT_AUTHED"; fi
@@ -838,8 +849,14 @@ esac
 CRED
 chmod +x "$CRED_HELPER"
 git config --global credential.helper "$CRED_HELPER"
-git config --global user.email "${HIVE_CONTRIBUTOR_USERNAME:-contributor}@users.noreply.github.com"
-git config --global user.name "${HIVE_CONTRIBUTOR_USERNAME:-Hive Contributor}"
+# Commit identity: the authenticated account's GitHub noreply address, as in
+# local mode. Never the "unknown" placeholder above: GitHub credits that to an
+# unrelated real account, and the sign-off gate then fails the PR
+# (hivecommons/hive#24909). With no real identity the container still starts
+# (GH_TOKEN may legitimately be empty here), but git refuses to commit.
+# shellcheck source=lib/git-identity.sh
+source "${SCRIPT_DIR}/lib/git-identity.sh"
+configure_container_git_identity "${CONTRIBUTOR_USERNAME:-}" || true
 
 # Disable Claude auto-updates inside container (no npm write permission)
 if [[ "$AGENT_BACKEND" == "claude" ]] && [[ -f "${HOME}/.claude.json" ]]; then

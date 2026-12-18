@@ -548,6 +548,11 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .run-task{color:var(--text);font-weight:600;overflow-wrap:anywhere}
 .run-task a{color:inherit;text-decoration:none}
 .run-task a:hover{text-decoration:underline}
+/* #24967: whose PR a rework run was for, after the PR link — muted, so it
+   reads as context for the link and not a second subject. */
+.run-pr-author{color:var(--text-muted);font-weight:400;font-size:var(--fs-xs)}
+.run-pr-author a{color:inherit;text-decoration:none}
+.run-pr-author a:hover{text-decoration:underline}
 .run-meta{margin-left:auto;color:var(--text-muted);font-size:.72rem;overflow-wrap:anywhere;max-width:100%%}
 .run-reason{margin-top:var(--sp-2);font-size:.74rem;color:var(--text);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
 .run-pane-note{padding:10px 20px;font-size:.74rem;color:var(--text-faint);border-bottom:1px solid var(--line-subtle)}
@@ -3587,7 +3592,7 @@ function effectiveUsageCost(split){
 }
 function effectiveCloseReasons(x){
   var r=x.closed_unmerged_reasons||{};
-  return Number(x.closed_unmerged||0)+' closed: '+Number(r.superseded||0)+' superseded · '+Number(r.duplicate||0)+' duplicate · '+Number(r.other||0)+' other';
+  return Number(x.closed_unmerged||0)+' closed: '+Number(r.superseded||0)+' superseded · '+Number(r.duplicate||0)+' duplicate · '+Number(r.other||0)+' other'+(Number(r.moved||0)>0?' · '+Number(r.moved)+' moved into a replacement PR':'');
 }
 function loadEffectiveModelsIfOpen(){
   if(effectiveModelsRequested||ccOpsSectionRead('effective-models-card'))return;
@@ -6305,7 +6310,7 @@ function clankerCardHTML(c){
     var efSrc=ccEffortWithSource(c),efVal=String(c.reasoning_effort||'').trim();
     modelBit=ccModelWithSource(c)+(efSrc?(' (<span title="'+'reasoning effort: '+efSrc+'. observed, explicit_override and inferred_default describe where the reasoning effort came from, not the identity of the model'+'">'+(efVal?esc(efVal):efSrc)+'</span>)'):'');
   }
-  var sub=[c.cli_backend?esc(c.cli_backend):'',modelBit].filter(Boolean).concat(pwLabel?[ccPrewalkActiveLabel(c),pwLabel].filter(Boolean):[]).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
+  var sub=[c.cli_backend&&!(modelBit&&c.resolved_model_source==='proxy_config')?esc(c.cli_backend):'',modelBit].filter(Boolean).concat(pwLabel?[ccPrewalkActiveLabel(c),pwLabel].filter(Boolean):[]).concat(ccAdvisorLabel(c)?[ccAdvisorLabel(c)]:[]).concat(c.role?[esc(c.role)]:[]).join(' &middot; ');
   // Small tier badge from this clanker's REAL trust_tier (defaults to newcomer).
   var tierPill=tierBadge(c.trust_tier,'tier-inline');
   var trustedBadge=c.eligible_for_trusted?'<span class="clanker-status reviewing" title="20+ PR tasks; use the tier dropdown to grant trusted">eligible for trusted</span>':'';
@@ -6931,15 +6936,48 @@ function ccModelEvidenceFailTip(me){
   }
   return lines.join('\n');
 }
+// ccAuthorLink (#24967) is a login's GitHub profile link, as the rework row's
+// author note shows it.
+function ccAuthorLink(login){
+  return '<a href="https://github.com/'+esc(login)+'" target="_blank" rel="noopener noreferrer">@'+esc(login)+'</a>';
+}
+// ccPRAuthorNote (#24967) is the muted note after a rework row's PR link:
+// whose PR the run reworked. A rerouted fix says where it came from; the
+// history's own contributor gets "(own PR)"; another author is linked; a
+// record with no author for that PR (written before the field existed, or a
+// PR whose author the hive never learned) shows nothing extra.
+function ccPRAuthorNote(r,idx,user){
+  var from=(r.pr_rerouted_from||[])[idx];
+  if(from)return ' <span class="run-pr-author">&middot; rerouted from '+ccAuthorLink(from)+'</span>';
+  var a=(r.pr_authors||[])[idx];
+  if(!a)return '';
+  if(user&&a.toLowerCase()===user.toLowerCase())return ' <span class="run-pr-author">(own PR)</span>';
+  return ' <span class="run-pr-author">&middot; PR by '+ccAuthorLink(a)+'</span>';
+}
 function ccRenderRuns(user,data,target){
   // target: the person panel (#24414) renders the same rows into its own list.
   var el=target||document.getElementById('runs-list'),cnt=target?null:document.getElementById('runs-count');
   if(!el)return;
   var runs=(data&&data.runs)||[];
   var days=data&&typeof data.window_days==='number'?data.window_days:7;
-  var reworkCount=runs.filter(function(r){return r.kind==='fix-pr';}).length;
+  var reworkRows=runs.filter(function(r){return r.kind==='fix-pr';});
+  var reworkCount=reworkRows.length;
+  // #24967: split the rework count by whose PRs the runs reworked. A run is
+  // own only when every PR with a known author is the history's own
+  // contributor; runs whose records predate the field count in neither
+  // bucket, and the split is left off when no run has a known author.
+  var ownCount=0,otherCount=0;
+  reworkRows.forEach(function(r){
+    var known=(r.pr_authors||[]).filter(function(a){return a;});
+    if(!known.length)return;
+    var own=true;
+    for(var i=0;i<known.length;i++){if(known[i].toLowerCase()!==(user||'').toLowerCase()){own=false;break;}}
+    if(own)ownCount++;else otherCount++;
+  });
+  var reworkLabel=reworkCount+' rework';
+  if(ownCount||otherCount)reworkLabel+=' ('+ownCount+' own PR'+(ownCount===1?'':'s')+', '+otherCount+' for others)';
   if(cnt)cnt.textContent=runs.length+' run'+(runs.length===1?'':'s')+' \u00b7 '+(days?days+'d':'all available')+
-    ' ('+(runs.length-reworkCount)+' issue, '+reworkCount+' rework)';
+    ' ('+(runs.length-reworkCount)+' issue, '+reworkLabel+')';
   var html='<div class="run-pane-note">Rework from before this hive started recording it is not included.</div>';
   if(!runs.length){el.innerHTML=html+'<div class="ops-empty">No runs recorded for <b>'+esc(user)+'</b>'+(days?' in the last '+esc(days)+' days':'')+'.</div>';return;}
   // Only say the pane is withheld when there is something it would have shown
@@ -6956,9 +6994,9 @@ function ccRenderRuns(user,data,target){
     if(r.no_result){ocLabel='no result';ocClass='noresult';}
     var rework=r.kind==='fix-pr',taskHtml;
     if(rework){
-      taskHtml=(r.fix_prs||[]).map(function(ref){
+      taskHtml=(r.fix_prs||[]).map(function(ref,idx){
         var m=/^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$/.exec(ref);
-        return m?('<a href="https://github.com/'+esc(m[1])+'/pull/'+esc(m[2])+'" target="_blank" rel="noopener noreferrer">'+esc(ref)+'</a>'):esc(ref);
+        return (m?('<a href="https://github.com/'+esc(m[1])+'/pull/'+esc(m[2])+'" target="_blank" rel="noopener noreferrer">'+esc(ref)+'</a>'):esc(ref))+ccPRAuthorNote(r,idx,user);
       }).join(', ')||esc(r.task_id||'');
     }else{
       var taskTxt=r.repo?(esc(r.repo)+(r.number?'#'+esc(r.number):'')):esc(r.task_id||'');
@@ -8501,6 +8539,15 @@ function ccModelWithSource(o,model){
   if(src&&src!=='observed'&&src!=='configured'&&src!=='router_alias')return esc(m)+' &middot; model source unknown';
   if(src!=='router_alias')return esc(m);
   var rm=String(o.resolved_model||'').trim();
+  if(rm&&o.resolved_model_source==='proxy_config'){
+    // Dashed version numbers read as dotted (claude-opus-4-5 -> 4.5); only a
+    // 1-2 digit pair joins, and a date stamp (2024-08-06, 20250929) is
+    // matched first and kept whole. The configured alias and the backend the
+    // card and feed line no longer print stay in the tooltip.
+    var upstream=rm.split('/').pop().replace(/\d{4}-\d{2}-\d{2}|\d{8}|(^|\D)(\d{1,2})-(?=\d{1,2}(?!\d))/g,function(s,pre,ver){return ver===undefined?s:pre+ver+'.';});
+    var be=String(o.cli_backend||o.cli||o.backend||'').trim();
+    return '<span title="LiteLLM alias '+esc(m)+', resolved to '+esc(rm)+' from the proxy configuration'+(be?' (backend '+esc(be)+')':'')+'">'+esc(upstream)+' via LiteLLM</span>';
+  }
   if(rm)return esc(m)+' &rarr; '+esc(rm);
   return esc(m)+' &middot; router alias (upstream unknown)';
 }
@@ -8518,7 +8565,7 @@ function ccFormatLoadout(e,cls){
   var pw=ccPrewalkLabel(e);
   if(pw)text+=' with '+pw;
   else{
-    if(m)text+=' with '+m;
+    if(m)text=e.resolved_model_source==='proxy_config'?m:text+' with '+m;
     if(ef)text+=' ('+ef+')';
   }
   // #7760: the reviewing model, when the CLI ran one, after the primary.

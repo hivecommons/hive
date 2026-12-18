@@ -146,21 +146,22 @@ func (h *ContributeWSHub) recordFixTaskRun(c *ContributorConnection, taskID stri
 	harnessVersion := contributorHarnessVersion(c)
 	c.mu.Lock()
 	rec := TaskRunRecord{
-		TaskID:         taskID,
-		Kind:           taskKindFixPR,
-		Username:       c.profile.GitHubUsername,
-		Backend:        c.cliBackend,
-		Model:          c.model,
-		Effort:         c.reasoningEffort,
-		EffortSource:   c.reasoningEffortSource,
-		ModelSource:    c.modelSource,
-		ResolvedModel:  c.resolvedModel,
-		AdvisorModel:   c.advisorModel,
-		AdvisorEffort:  c.advisorEffort,
-		RunConfig:      h.runConfigLocked(c, taskID, res.Outcome == outcomeCompleted),
-		Role:           c.role,
-		HarnessName:    c.cliBackend,
-		HarnessVersion: harnessVersion,
+		TaskID:              taskID,
+		Kind:                taskKindFixPR,
+		Username:            c.profile.GitHubUsername,
+		Backend:             c.cliBackend,
+		Model:               c.model,
+		Effort:              c.reasoningEffort,
+		EffortSource:        c.reasoningEffortSource,
+		ModelSource:         c.modelSource,
+		ResolvedModel:       c.resolvedModel,
+		ResolvedModelSource: c.resolvedModelSource,
+		AdvisorModel:        c.advisorModel,
+		AdvisorEffort:       c.advisorEffort,
+		RunConfig:           h.runConfigLocked(c, taskID, res.Outcome == outcomeCompleted),
+		Role:                c.role,
+		HarnessName:         c.cliBackend,
+		HarnessVersion:      harnessVersion,
 	}
 	c.mu.Unlock()
 	if rec.Backend == "pi" {
@@ -179,6 +180,11 @@ func (h *ContributeWSHub) recordFixTaskRun(c *ContributorConnection, taskID stri
 	for _, pr := range prs {
 		rec.FixPRs = append(rec.FixPRs, fixPRRef(pr.Repo, pr.Number))
 	}
+	// #24967: whose PR each rework was for, parallel to FixPRs. Omitted when
+	// no PR has a known author, so older readers and older records see no
+	// change.
+	rec.FixPRAuthors = fixPRFieldPerPR(prs, func(pr WSFixPR) string { return pr.Author })
+	rec.FixPRRerouteFrom = fixPRFieldPerPR(prs, func(pr WSFixPR) string { return pr.RerouteFrom })
 	if len(prs) > 0 {
 		rec.Repo, rec.Number = prs[0].Repo, prs[0].Number
 	}
@@ -190,6 +196,28 @@ func (h *ContributeWSHub) recordFixTaskRun(c *ContributorConnection, taskID stri
 
 func fixPRRef(repo string, number int) string {
 	return strings.TrimSpace(repo) + "#" + strconv.Itoa(number)
+}
+
+// fixPRFieldPerPR reads one per-PR field of a fix-pr task's PRs as a slice
+// parallel to the FixPRs refs: the value of PR i sits at index i, empty when
+// that PR has none. Nil when no PR has a value, so a record where nothing is
+// known omits the field entirely (hivecommons/hive#24967).
+func fixPRFieldPerPR(prs []WSFixPR, get func(WSFixPR) string) []string {
+	known := false
+	for _, pr := range prs {
+		if strings.TrimSpace(get(pr)) != "" {
+			known = true
+			break
+		}
+	}
+	if !known {
+		return nil
+	}
+	out := make([]string, len(prs))
+	for i, pr := range prs {
+		out[i] = strings.TrimSpace(get(pr))
+	}
+	return out
 }
 
 // appendFixTaskRun stamps and appends one rework record to the rework log,

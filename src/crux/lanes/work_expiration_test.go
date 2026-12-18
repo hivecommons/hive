@@ -71,7 +71,15 @@ func TestAbsentForeignOwnerRecoveryReleasesCapacityWithAndWithoutUnreadGap(t *te
 				t.Fatal(err)
 			}
 			defer atlas.Close()
+			// The replay must find the stored response, not race the restart:
+			// on a loaded runner the shutdown, restart and reopen above can take
+			// longer than AckRetention, after which the broker rightly reports
+			// the recovery as stale. Pin the clock to the recovery instant for
+			// the replay so the check exercises persistence, not wall time.
+			realNow := atlas.now
+			atlas.now = func() time.Time { return out.RecoveredAt }
 			replayed, err := atlas.RecoverGroup(ctx, "atlas", "shared", "workers", in)
+			atlas.now = realNow
 			if err != nil || !reflect.DeepEqual(out, replayed) {
 				t.Fatalf("lost response after service/broker restart: %+v %v", replayed, err)
 			}

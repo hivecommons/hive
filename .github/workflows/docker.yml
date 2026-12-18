@@ -149,6 +149,7 @@ jobs:
       build_contributor: ${{ steps.noncode.outputs.build_contributor }}
       build_mx: ${{ steps.noncode.outputs.build_mx }}
       build_relays: ${{ steps.noncode.outputs.build_relays }}
+      build_fakehub: ${{ steps.noncode.outputs.build_fakehub }}
     # Job-level permissions replace the workflow's: gate pushes nothing, and
     # the refresh-only check below reads commits and this workflow's runs.
     permissions:
@@ -308,7 +309,7 @@ jobs:
           # and any non-pull-request event builds).
           if [ "${MULTIARCH_GATE:-}" != off ] &&
              [ "$(cd .refresh-check && DIFF_PATCHES="$GITHUB_WORKSPACE/patches.jsonl" python3 .github/scripts/docker-multiarch-needed.py < "$GITHUB_WORKSPACE/changed-files.txt")" = skip ]; then
-            for i in hive hub contributor mx relays; do echo "build_$i=false" >> "$GITHUB_OUTPUT"; done
+            for i in hive hub contributor mx relays fakehub; do echo "build_$i=false" >> "$GITHUB_OUTPUT"; done
             echo "Diff cannot change either architecture's image (amd64 is built by v2-ci.yml; pushes build all); the multi-arch builds are skipped."
             exit 0
           fi
@@ -325,6 +326,9 @@ jobs:
               esac
             done
             echo "build_relays=false" >> "$GITHUB_OUTPUT"
+            # fakehub is a Node image reading only bin/fakehub/ and
+            # src/Dockerfile.fakehub — a Go-only diff cannot change it either.
+            echo "build_fakehub=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Detect refresh-only head
@@ -506,6 +510,130 @@ jobs:
           fi
           echo "image=${IMAGE}@${digest}" >> "$GITHUB_OUTPUT"
           echo "Relay image for this build: ${IMAGE}@${digest}"
+
+  # The hive-fakehub image (src/Dockerfile.fakehub, #24541): the fake hub
+  # and the fake-claude backend published as a versioned test fixture, so
+  # clients built on the relay protocol can test end to end against the REAL
+  # relay without a live hive, a credential or AI quota. Tags follow the hive
+  # build (<sha7>, <branch>-latest, candidate/edge; never stable) through
+  # publish-image-tags.sh, and tagged-release.yml retags vX.Y.Z on every
+  # release — the fixture must speak the protocol of the hive release its tag
+  # names, which is the whole point of publishing it beside the release.
+  #
+  # Unlike build-relays nothing depends on this image at build time, so a
+  # failure is a real red, not a silent degrade: a fixture that stops
+  # publishing strands every client CI that pins its tag.
+  #
+  # One multi-platform build, no per-arch split: node:22-alpine is a
+  # multi-arch base and the image only COPYs plus one npm install of a pure-JS
+  # package, so arm64 needs no emulation.
+  build-fakehub:
+    needs: gate
+    # Same gate as `build` (see the comments there).
+    if: >-
+      (needs.gate.outputs.push == 'true' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_fakehub != 'false')) &&
+      !startsWith(github.ref, 'refs/heads/release-gate/')
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: network=host
+
+      - name: Log in to GHCR
+        if: needs.gate.outputs.push == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve base image registry (mirror.gcr.io with docker.io fallback)
+        uses: ./.github/actions/docker-base-registry
+
+      - name: Build and push fakehub image by digest
+        id: build
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.fakehub
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          # Plain manifests, as for every image here (#3760, see `build`).
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-fakehub,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+
+      # #20622, as for every other image: a mirror.gcr.io 429 during the build
+      # retries once against docker.io/library (same @sha256 pins).
+      - name: Retry decision (mirror.gcr.io 429 falls back to docker.io)
+        id: build_mirror_retry
+        if: steps.build.outcome == 'failure'
+        continue-on-error: true
+        run: python3 .github/scripts/docker_base_registry_retry.py buildx-history
+
+      - name: Build and push fakehub image by digest (docker.io retry)
+        id: build_retry
+        if: steps.build_mirror_retry.outputs.retry == 'true'
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.fakehub
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-fakehub,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+
+      - name: Fail when neither fakehub build succeeded
+        if: steps.build.outcome != 'success' && steps.build_retry.outcome != 'success'
+        run: |
+          echo "::error::the fakehub image build failed (mirror build and any docker.io retry)"
+          exit 1
+
+      - name: Publish fakehub image tags
+        if: >-
+          needs.gate.outputs.push == 'true' &&
+          (steps.build.outcome == 'success' || steps.build_retry.outcome == 'success')
+        env:
+          REF_NAME: ${{ needs.gate.outputs.ref_name }}
+          GATE_SHA: ${{ needs.gate.outputs.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+          DIGEST: ${{ steps.build_retry.outputs.digest || steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/fakehub-digests
+          touch "/tmp/fakehub-digests/${DIGEST#sha256:}"
+          src/scripts/publish-image-tags.sh \
+            ghcr.io/${{ github.repository_owner }}/hive-fakehub /tmp/fakehub-digests \
+            "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
 
   build:
     # build-relays only supplies HIVE_RELAY_IMAGE; whatever its result, the

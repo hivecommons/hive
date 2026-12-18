@@ -186,12 +186,14 @@ Documentation for the current Hive line (branch `v5`; the code and docs live und
 - [Contributor console diagnostics](contributor-console-diagnostics.md) - **v6:** opt-in sharing of the launcher and relay console output with a hive: capture scope, consent, redaction limits, routing, retention, the offline limitation, and readback through MCP `log_read` and the dashboard.
 - [Hive-curated good first issues](good-first-issue.md) — find or configure contributor-friendly work, welcome comments, relay links, and qualification rules.
 - [Backend smoke](backend-smoke.md) — **CI-maintainer reference, not an operator task:** interpret CLI integration canaries and their failure reports.
+- [Fake-hub test fixture](fakehub-fixture.md) — the published fake hub and `fake-claude` backend (`ghcr.io/hivecommons/hive-fakehub`, tagged with each hive release) for clients that need end-to-end relay tests without a live hive, credentials or AI quota: fixture schema, scripted faults, and the `/_fake/state` inspection endpoint.
 - [CLI pins and the automated pin bump](cli-pins.md) — **Maintainer:** update pinned CLI versions/digests through tested, labelled PRs.
 - [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md) — newcomer/contributor/trusted/merger/advisor semantics, **Acting as**, grants, and delegatable roles.
 - [Credly badges](credly-badges.md) — planned integration design; currently a placeholder mapping only.
 - [Battle Log and Hive of the Week](hive-of-the-week.md) — the public showpiece feed for leaderboard pages: scrubbed activity feed, the featured project with embed snippets, and the Gource log.
 - [Contributor social cards](social-cards.md) — public cacheable 1200×630 SVG cards and share landing pages for players, achievements, and leaderboards.
 - [Contributor registration token expiry and rotation](contributor-token-policy.md) - the issued, expiry and last-used fields on registration tokens and how rotation works.
+- [Sign-off and authorship on multi-author and agent PRs](dco-multi-author-signoff.md) - which human Signed-off-by the "Sign-off survives the squash" check accepts when several people and agents push to one PR.
 - [Hub login token](hub-login-token.md) - audit of the token the hub's GitHub OAuth sign-in yields: what it is used for, how long it lives, and what the empty-scope request guarantees.
 - [Model rankings](model-rankings.md) - how Most effective models (`/contribute`) and PRs by model rank models from one shared aggregation.
 

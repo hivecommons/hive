@@ -383,6 +383,9 @@ func Score(c Candidate, p Policy, now time.Time) Decision {
 	if why, ok := OpsTrackingReason(c.Title, c.Body); ok {
 		return skip(d, SkipOpsTracking+":"+why)
 	}
+	if ReadyBranch(c.Body) != "" {
+		return skip(d, SkipReadyBranch)
+	}
 	if _, ok := ParseRecheckAfter(c.Body); ok {
 		return skip(d, SkipTimeGated)
 	}
@@ -1088,6 +1091,8 @@ func WithdrawnComment(c Candidate, reason string, l Links, at time.Time) string 
 		why = "it needs a person, not a contributor (" + UmbrellaReasonText(strings.TrimPrefix(reason, SkipHumanOnly+":")) + ")"
 	case strings.HasPrefix(reason, SkipOpsTracking):
 		why = "it is a maintainer's operations checklist, not a code change"
+	case reason == SkipReadyBranch:
+		why = "its filer has already pushed a branch with the fix and will open the pull request itself"
 	case reason == SkipRemainderCovered:
 		why = "every item it tracks is delivered by an open or merged pull request, so there is no work left for a contributor"
 	case reason == SkipTimeGated:

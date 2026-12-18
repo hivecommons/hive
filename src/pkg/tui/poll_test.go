@@ -13,6 +13,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/tui/client"
 	"github.com/hivecommons/hive/pkg/tui/panes"
 )
@@ -86,7 +87,10 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv(client.TtydCredentialEnv, ""); err != nil {
 		panic(err)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	// Finish the agent-pane guard: probe the run and remove its private
+	// TMUX_TMPDIR (hivecommons/hive#24949).
+	os.Exit(testutil.FinishTmuxProbe(code))
 }
 
 // pinDashboard points the client at url for the duration of the test, and

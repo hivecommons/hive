@@ -157,6 +157,10 @@
       /* An open item takes over the single pane; Esc or ✕ returns to the
          list. Every control in it keeps the 44px minimum. */
       .inbox-mail.has-reading .inbox-mail-main { display: none; }
+      /* The reading pane takes the single pane in full width, rather than a
+         squeezed grid column beside the hidden list. The id qualifier wins
+         over the two-row mail grid declared below. */
+      #inbox-section .inbox-mail.has-reading .inbox-reading { grid-column: 1 / -1; grid-row: 1; }
       .inbox-reading-close { min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
       .inbox-reading { border-top: 3px solid var(--accent); }
     }
@@ -170,12 +174,31 @@
        a mailboxes rail (collapsible group, per-row unread/total count,
        selected state, drop target), a dense message list with date groups,
        and the sort control on top of it. */
-    .inbox-mail { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--sp-5); align-items: start; }
+    /* The list column and the reading column share the grid's second row, so
+       the reading pane's top edge is the first item card's top edge. Row 1
+       holds the list's header (the sort/search controls plus the first date
+       group heading, inboxListHtml); it spans only the list column and grows
+       with wrapping or with a date heading of any height. The list column
+       carries those two rows through subgrid, so no offset constant is
+       involved and an absent date heading simply shrinks the header. */
+    .inbox-mail { display: grid; grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: var(--sp-5); row-gap: 0; align-items: start; }
     /* Three panes: rail, message list, reading pane (rail drops without a
        folder payload; the reading pane appears for the opened item). */
     .inbox-mail.no-rail { grid-template-columns: minmax(0, 1fr); }
     .inbox-mail.has-reading { grid-template-columns: 200px minmax(0, 1.1fr) minmax(0, 1fr); }
     .inbox-mail.no-rail.has-reading { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+    .inbox-folders-rail { grid-column: 1; grid-row: 1 / span 2; }
+    .inbox-mail-main { display: grid; grid-template-rows: subgrid; grid-column: 2; grid-row: 1 / span 2; min-width: 0; }
+    .inbox-mail.no-rail .inbox-mail-main { grid-column: 1; }
+    /* Header: the controls row plus the first date group heading, one block
+       above the item list in the list column only. */
+    .inbox-list-header { min-width: 0; }
+    .inbox-list-header .inbox-date-group { margin-bottom: var(--sp-3); }
+    .inbox-list-header.has-lead + .inbox-list > .kb-fact-item:first-child { border-top: 0; }
+    /* The reading pane starts where the first item does: the list column's
+       second row, not the controls row. */
+    .inbox-mail.has-reading .inbox-reading { grid-column: 3; grid-row: 2; }
+    .inbox-mail.no-rail.has-reading .inbox-reading { grid-column: 2; }
     .inbox-reading { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); }
     .inbox-reading-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
     .inbox-reading-title-label { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }

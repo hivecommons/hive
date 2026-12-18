@@ -489,10 +489,11 @@ type ContributorProfile struct {
 	ReasoningEffortSource string `json:"reasoning_effort_source,omitempty"`
 	// ModelSource / ResolvedModel: provenance of the last-reported model and a
 	// router alias's upstream model (hivecommons/hive#23359). Display only.
-	ModelSource     string `json:"model_source,omitempty"`
-	ResolvedModel   string `json:"resolved_model,omitempty"`
-	KnowledgeLoaded *bool  `json:"knowledge_loaded,omitempty"`
-	KnowledgeError  string `json:"knowledge_error,omitempty"`
+	ModelSource         string `json:"model_source,omitempty"`
+	ResolvedModel       string `json:"resolved_model,omitempty"`
+	ResolvedModelSource string `json:"resolved_model_source,omitempty"`
+	KnowledgeLoaded     *bool  `json:"knowledge_loaded,omitempty"`
+	KnowledgeError      string `json:"knowledge_error,omitempty"`
 	// AdvisorModel / AdvisorEffort: the last-reported second model that
 	// reviewed this contributor's work (hivecommons/hive#7760). Display only.
 	AdvisorModel  string `json:"advisor_model,omitempty"`

@@ -124,8 +124,19 @@ type TaskRunRecord struct {
 	Kind    string   `json:"kind,omitempty"`
 	FixPush string   `json:"fix_push,omitempty"`
 	FixPRs  []string `json:"fix_prs,omitempty"`
-	Repo    string   `json:"repo,omitempty"`
-	Number  int      `json:"number,omitempty"`
+	// FixPRAuthors is the author login of each PR in FixPRs, parallel by
+	// index (hivecommons/hive#24967): since the fix queue became a shared
+	// pool (#24702), a relay reworks other people's PRs as well as its own,
+	// and the contributor run history says whose PR each rework run was for.
+	// An empty entry means that PR's author is unknown; the whole field is
+	// omitted on records written before it existed or where no PR had a
+	// known author, and those render as before. FixPRRerouteFrom is the
+	// reroute source per PR (contribute_reroute.go), set when an operator
+	// rerouted another author's PR to this contributor.
+	FixPRAuthors     []string `json:"pr_authors,omitempty"`
+	FixPRRerouteFrom []string `json:"pr_rerouted_from,omitempty"`
+	Repo             string   `json:"repo,omitempty"`
+	Number           int      `json:"number,omitempty"`
 	// RepeatOfferCount is the number of earlier logged runs for the same issue.
 	// Zero means this log has not seen the issue offered before.
 	RepeatOfferCount int    `json:"repeat_offer_count,omitempty"`
@@ -144,8 +155,9 @@ type TaskRunRecord struct {
 	// router_alias, the upstream model the CLI recorded (hivecommons/hive#23359).
 	// Empty on records written before the fields existed; resolved_model is
 	// kept only for router_alias.
-	ModelSource   string `json:"model_source,omitempty"`
-	ResolvedModel string `json:"resolved_model,omitempty"`
+	ModelSource         string `json:"model_source,omitempty"`
+	ResolvedModel       string `json:"resolved_model,omitempty"`
+	ResolvedModelSource string `json:"resolved_model_source,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model that reviewed the work
 	// and its effort (hivecommons/hive#7760), when the relay reported one.
 	AdvisorModel  string `json:"advisor_model,omitempty"`

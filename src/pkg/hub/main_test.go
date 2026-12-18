@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"os"
 	"testing"
+
+	"github.com/hivecommons/hive/internal/testutil"
 )
 
 // realFetchCommitCompareStatus preserves the production compare fetcher so its
@@ -96,5 +98,8 @@ func TestMain(m *testing.M) {
 	}
 	commitOrderMu.Unlock()
 
-	os.Exit(m.Run())
+	code := m.Run()
+	// Finish the agent-pane guard: probe the run and remove its private
+	// TMUX_TMPDIR (hivecommons/hive#24949).
+	os.Exit(testutil.FinishTmuxProbe(code))
 }

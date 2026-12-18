@@ -694,6 +694,9 @@ func TestEveryRuntimeClassTriggerAndNonTriggerThresholds(t *testing.T) {
 		{class: ClassCruxRuntimeUnavailable, message: "crux runtime unavailable: crux server unreachable at /run/hive/crux.sock"},
 		{class: ClassSandboxJobNeverStarted, message: "the kick pod on node p1-worker-93 did not start its sandbox within 5m0s: phase=Pending;ready_to_start_containers=false;waiting=ContainerCreating"},
 		{class: ClassSandboxJobStartStalled, message: "the kick pod on node p1-worker-77 was still pulling its images and had not started its sandbox within 20m0s (4x the start grace): phase=Pending;waiting=ImagePullBackOff"},
+		{class: ClassSandboxJobDeadlineExceeded, message: "sandbox job deadline exceeded: the Job was terminated at its deadline"},
+		{class: ClassSandboxVerifyFailed, message: "sandbox publish verify failed: the verify command exited non-zero"},
+		{class: ClassSandboxRelayRefused, message: "sandbox read relay: refused Job request"},
 		{class: ClassGFILabellingForbidden, message: "gfi: labelling forbidden: the App installation lacks access to ibm/ado, so GFI invitations cannot be posted there; install the hive App on the repository or drop it from the project's repos"},
 	}
 	seen := map[string]bool{}

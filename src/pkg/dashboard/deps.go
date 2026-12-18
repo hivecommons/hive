@@ -64,6 +64,12 @@ type ChatPoll struct {
 
 type Dependencies struct {
 	Config *config.Config
+	// OwnerLogin reports whether a login is one of this hive's owners for the
+	// delegated-decision PR context (Input.OwnerAuthor). The composition root
+	// wires the same grace-aware check the stage-label policy uses, so a login
+	// the hub's list dropped moments ago still counts as an owner
+	// (hivecommons/hive#25018). Nil falls back to dashboard.authorized_users.
+	OwnerLogin func(login string) bool
 	// WorkflowStore serves the workflow-model library (hivecommons/hive#17620).
 	// Nil disables the /api/workflows endpoints.
 	WorkflowStore *wfstore.Store

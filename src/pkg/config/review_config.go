@@ -165,7 +165,17 @@ type ReviewConfig struct {
 	// shadow.review_gate.would_have_held on the evidence bundle. It never
 	// blocks a merge and never weakens an enabled require_approval.
 	Shadow bool `yaml:"shadow,omitempty" json:"shadow,omitempty"`
-	FanOut bool `yaml:"fan_out,omitempty" json:"fan_out,omitempty"`
+	// TrustedApprovalSatisfies lets a trusted merger's APPROVED review on a
+	// PR's current head stand in for the swarm verdict when the swarm has
+	// none for that head yet, or only an incomplete one
+	// (hivecommons/hive#24888). It covers the self-merge classifier and the
+	// contributor lane; every other merge gate still applies. The author's
+	// own approval never counts, a swarm changes_requested, reject or
+	// requires_human on the head still wins, and a new push needs a new
+	// approval. The review planner stops asking the swarm about such a head.
+	// Off by default.
+	TrustedApprovalSatisfies bool `yaml:"trusted_approval_satisfies,omitempty" json:"trusted_approval_satisfies,omitempty"`
+	FanOut                   bool `yaml:"fan_out,omitempty" json:"fan_out,omitempty"`
 	// fanOutImplied records that applyDefaults turned fan-out on because
 	// require_approval was on. It is process-local and never serialised: the
 	// resolved config carries FanOut=true, so every consumer agrees without
@@ -519,6 +529,10 @@ type ReviewConfig struct {
 	// Reviewers configures the reviewer agents themselves; see
 	// ReviewersConfig and review.reviewers.autoscale (hivecommons/hive#14685).
 	Reviewers ReviewersConfig `yaml:"reviewers,omitempty" json:"reviewers,omitzero"`
+	// ExternalVerdicts admits review verdicts submitted by a reviewer that
+	// runs outside the hive (a ClankeR on an operator's laptop). Disabled
+	// and empty by default; see review_external_verdicts.go.
+	ExternalVerdicts ExternalVerdictsConfig `yaml:"external_verdicts,omitempty" json:"external_verdicts,omitzero"`
 }
 
 // LinkedPerspectives is a review perspective set resolved from

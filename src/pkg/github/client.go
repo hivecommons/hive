@@ -294,7 +294,8 @@ type Client struct {
 	// agentBase maps a lane to its base agent (config.AgentConfig.BaseName),
 	// so the self-approval guard treats a base and its replicas as one
 	// author. nil compares exact lane names.
-	agentBase func(agent string) string
+	agentBase        func(agent string) string
+	externalVerdicts *externalVerdictState // external reviewer grant, poster and limits; nil fails closed
 	// relayKnown reports that a login has a contributor profile on this
 	// hive (runs a relay that targets it), so a PR under that login is an
 	// agent's, not a person's — see SetRelayKnownFunc.
@@ -1247,6 +1248,11 @@ type Issue struct {
 	OwnerStep     *IssueOwnerStep `json:"owner_step,omitempty"`
 	Author        string          `json:"author"`
 	AuthorIsHuman bool            `json:"author_is_human,omitempty"`
+	// EndUser is true when the author is a person the hive classifies as an
+	// end user (the customers `end-user` tag) and the author is human. It
+	// outranks ordinary work in RankActionableIssues and is shown on the
+	// kick row and the activity monitor.
+	EndUser bool `json:"end_user,omitempty"`
 	// AuthorTrusted is issueAuthorTrusted's verdict at enumeration: the
 	// author is one of this hive's own accounts, or an author the
 	// reporter-trust predicate trusts (another bot only by trusted_logins).
@@ -2806,6 +2812,7 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 			OwnerStep:         c.issueOwnerStepForSnapshot(repo, issue),
 			Author:            safeGetLogin(issue.GetUser()),
 			AuthorIsHuman:     authorIsHuman,
+			EndUser:           authorIsHuman && EndUserAuthor(safeGetLogin(issue.GetUser())),
 			AuthorTrusted:     c.issueAuthorTrusted(issue),
 			AuthorAssociation: strings.TrimSpace(issue.GetAuthorAssociation()),
 			HumanAcknowledged: acknowledged,
@@ -6460,6 +6467,8 @@ type RepoWorkIssue struct {
 	Author    string          `json:"author,omitempty"`
 	// AuthorIsHuman carries the same reporter classification as Issue.
 	AuthorIsHuman bool `json:"author_is_human,omitempty"`
+	// EndUser mirrors Issue.EndUser: the author is an end-user customer.
+	EndUser bool `json:"end_user,omitempty"`
 	// AuthorTrusted mirrors Issue.AuthorTrusted.
 	AuthorTrusted bool     `json:"author_trusted,omitempty"`
 	Labels        []string `json:"labels,omitempty"`
@@ -6598,6 +6607,7 @@ func (c *Client) workIssue(repo string, issue *gh.Issue, labels []string, bucket
 	out.ReporterConfirmationGate = c.reporterConfirmationGateApplies(issue)
 	if issue != nil {
 		out.AuthorIsHuman = c.isHumanAuthor(issue.GetUser())
+		out.EndUser = out.AuthorIsHuman && EndUserAuthor(safeGetLogin(issue.GetUser()))
 	}
 	return out
 }
@@ -6822,15 +6832,26 @@ func actionableIssuePriorityRank(issue Issue, order []string) int {
 }
 
 // RankActionableIssues orders the actionable issue snapshot for kick
-// presentation only: human-filed work first, hive-filed work with cheap human
-// acknowledgement next, and the remaining hive-filed backlog last. Inside
-// tier 0 issues are ordered by governor.labels.priority_order (#21461) or,
-// when governor.labels.priority is set, by mapped priority (#22215).
-// Counts are unchanged; oldest-first order is preserved otherwise.
+// presentation only: an end-user customer's issue first, then human-filed
+// work, hive-filed work with cheap human acknowledgement next, and the
+// remaining hive-filed backlog last. Inside tier 0 issues are ordered by
+// governor.labels.priority_order (#21461) or, when governor.labels.priority
+// is set, by mapped priority (#22215). Counts are unchanged; oldest-first
+// order is preserved otherwise.
+//
+// An end-user issue leads every other row, whatever its labels: a person
+// outside the project reporting a problem is the case the priority chain
+// exists for, and the ordering the kick, the contribute queue and the
+// activity monitor all read. Age-first still decides among the end-user
+// issues themselves and among every remaining row, so the SLA order is
+// unchanged outside the one class that is deliberately front-loaded.
 func RankActionableIssues(issues []Issue) {
 	priorityLabels := effectivePriorityLabels()
 	order := effectivePriorityOrder()
 	sort.SliceStable(issues, func(i, j int) bool {
+		if issues[i].EndUser != issues[j].EndUser {
+			return issues[i].EndUser
+		}
 		leftTier := actionableIssueRankTier(issues[i], priorityLabels)
 		rightTier := actionableIssueRankTier(issues[j], priorityLabels)
 		if leftTier != rightTier {

@@ -830,6 +830,17 @@ func TestIssueRequestWatcher_SameComponentBelowThresholdFiles(t *testing.T) {
 			},
 			body: "go.mod and pkg/d.go affected",
 		},
+		{
+			// #24892: findings about different files that all cite the
+			// coverage command must not fold into one tracker.
+			name: "only shared command path shared",
+			open: []openTwin{
+				{number: 63, author: testBot, title: "[scanner] a", body: "scripts/coverage.sh and pkg/a.go"},
+				{number: 61, author: testBot, title: "[scanner] b", body: "scripts/coverage.sh and pkg/b.go"},
+				{number: 58, author: testBot, title: "[scanner] c", body: "scripts/coverage.sh and pkg/c.go"},
+			},
+			body: "scripts/coverage.sh and pkg/d.go affected",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

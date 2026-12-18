@@ -36,8 +36,9 @@
 # A dependency bot's branch (a renovate/ head ref or a dependency-bot author)
 # is never merged into: the bot rebases it itself and stops for good once
 # another identity commits to it (projectbluefin/utah#1471, a scanner
-# MERGE_BASE onto a Renovate branch). Where the verdict would be MERGE_BASE,
-# such a PR gets BOT_REBASE instead.
+# MERGE_BASE onto a Renovate branch). A behind branch such a bot owns gets
+# BOT_REBASE whatever its drift, before the merge-base threshold is applied
+# (hivecommons/hive#24958).
 
 set -u -o pipefail
 
@@ -78,7 +79,10 @@ Actions (also in --json as "action"):
   DEFER_TO_INCIDENT  shared: one repository incident, not one failure per PR
   DEFER_EXTERNAL     red upstream too: nothing in this repository can fix it;
                      comment once with the evidence and the external_marker
-  MERGE_BASE         the branch is behind the default branch; merge it first
+  MERGE_BASE         the branch is far behind the default branch (at least
+                     HIVE_BASELINE_MERGE_BASE_MIN_BEHIND commits, default 10,
+                     for a PR-local red); merge it first. A smaller drift is
+                     FIX_DIFF: do not merge base just to retry
   BOT_REBASE         behind, but a dependency bot owns the branch and rebases
                      it itself; never merge the default branch in or push,
                      leave the rebase to the bot (if the branch stalls the
@@ -165,9 +169,16 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# How far behind base a PR-local red must be before base is merged. 0 or 1
+# merges on any drift, as before (#20654).
+MERGE_BASE_MIN_BEHIND="${HIVE_BASELINE_MERGE_BASE_MIN_BEHIND:-10}"
 [[ "$REPO" =~ ^[^/[:space:]]+/[^/[:space:]]+$ ]] || error "repository must be owner/name"
 [[ -n "$CHECK_NAME" ]] || error "check name must not be empty"
 [[ "$THRESHOLD" =~ ^[1-9][0-9]*$ ]] || error "threshold must be a positive integer"
+# Invalid knobs are refused, never silently swapped for the default: a typo
+# used to coerce to 10 and quietly change which PRs merge base.
+[[ "$MERGE_BASE_MIN_BEHIND" =~ ^[0-9]+$ ]] ||
+  error "HIVE_BASELINE_MERGE_BASE_MIN_BEHIND must be a non-negative integer"
 [[ "$MAX_AGE_HOURS" =~ ^[0-9]+$ ]] || error "max baseline age must be a non-negative integer (hours)"
 [[ "$DRIFT_SAMPLE" =~ ^[0-9]+$ ]] || error "HIVE_BASELINE_DRIFT_SAMPLE must be a non-negative integer"
 [[ "$VERDICT_SAMPLE" =~ ^[0-9]+$ ]] || error "HIVE_BASELINE_VERDICT_SAMPLE must be a non-negative integer"
@@ -187,6 +198,9 @@ fi
 # the default branch. A PR on another release line compared with the default
 # branch reads hundreds of commits behind and gets MERGE_BASE, which would
 # push a cross-line merge. With no PR given, the default branch is the base.
+# An isolated red on a PR behind base by fewer commits than
+# MERGE_BASE_MIN_BEHIND is the PR's own (FIX_DIFF); merging base would only
+# restart CI.
 PR_FORK=false
 PR_DEPENDENCY_BOT=false
 PR_BEHIND_BY="unknown"
@@ -476,23 +490,35 @@ elif (( SIBLING_COUNT >= THRESHOLD )); then
   fi
 fi
 # The PR under triage refines a PR-local verdict: an unreachable fork head
-# is never something to push to, and a branch behind base gets base merged
-# before its diff is diagnosed.
+# is never something to push to, a behind branch owned by a dependency bot is
+# left to the bot, and any other branch behind base gets base merged before
+# its diff is diagnosed.
 if [[ "$EXIT" -eq 1 && -n "$PR_NUMBER" ]]; then
   if [[ "$PR_FORK" == true ]]; then
     ACTION="NOT_REACHABLE_FORK"
-  elif [[ "$PR_BEHIND_BY" != "unknown" && "$PR_BEHIND_BY" != "0" ]]; then
-    ACTION="MERGE_BASE"
+  elif [[ "$PR_DEPENDENCY_BOT" == true && "$PR_BEHIND_BY" != "unknown" && "$PR_BEHIND_BY" != "0" ]]; then
+    # A dependency bot rebases its own branch, and stops doing that for good
+    # once another identity commits to it: never send an agent to merge base,
+    # however far behind the branch is. This arm sits above the behind-by
+    # split below on purpose. Bot ownership is a property of the branch, not
+    # of the drift, so any threshold or drift arm inserted under it can only
+    # answer FIX_DIFF for the same branch and lose the guard (#1471,
+    # projectbluefin/utah, #24958).
+    ACTION="BOT_REBASE"
     [[ "$REASON" == "isolated" ]] && REASON="stale-branch"
+  elif [[ "$PR_BEHIND_BY" != "unknown" && "$PR_BEHIND_BY" != "0" ]]; then
+    if [[ "$REASON" == "isolated" && "$PR_BEHIND_BY" =~ ^[0-9]+$ ]] && (( PR_BEHIND_BY < MERGE_BASE_MIN_BEHIND )); then
+      # Every base merge is a new head and a full CI run: a branch only a few
+      # commits behind keeps its own red as its own.
+      ACTION="FIX_DIFF"
+    else
+      ACTION="MERGE_BASE"
+      [[ "$REASON" == "isolated" ]] && REASON="stale-branch"
+    fi
   elif [[ "$REASON" == "no-baseline" && "$PR_BEHIND_BY" == "0" ]]; then
     # Already up to date with base: merging it changes nothing, the red is
     # this PR's own.
     ACTION="FIX_DIFF"
-  fi
-  # A dependency bot rebases its own branch, and stops doing that for good
-  # once another identity commits to it: never send an agent to merge base.
-  if [[ "$ACTION" == "MERGE_BASE" && "$PR_DEPENDENCY_BOT" == true ]]; then
-    ACTION="BOT_REBASE"
   fi
 fi
 # Red upstream outranks every local verdict but one: a fresh green on this
@@ -619,8 +645,16 @@ else
         "$PR_NUMBER" "$PR_BEHIND_BY" "$BASE_BRANCH" "$MERGE_FIRST"
       ;;
     *)
-      printf 'ISOLATED (%s): check "%s" is %s on %s default branch "%s" and red on %s open sibling PR(s) (threshold %s).\n' \
-        "$ACTION" "$CHECK_NAME" "$BASE_CONCLUSION" "$REPO" "$BASE_BRANCH" "$SIBLING_COUNT" "$THRESHOLD"
+      if [[ "$ACTION" == "FIX_DIFF" && "$PR_BEHIND_BY" =~ ^[0-9]+$ ]] && (( PR_BEHIND_BY > 0 )); then
+        # Say how far behind the branch is: the reader needs the number to
+        # see why base was not merged (fewer than the threshold commits).
+        printf 'ISOLATED (%s): check "%s" is %s on %s default branch "%s" and red on %s open sibling PR(s) (threshold %s). PR #%s is %s commit(s) behind "%s", under the %s needed to merge it; diagnose the diff on the branch instead.\n' \
+          "$ACTION" "$CHECK_NAME" "$BASE_CONCLUSION" "$REPO" "$BASE_BRANCH" "$SIBLING_COUNT" "$THRESHOLD" \
+          "$PR_NUMBER" "$PR_BEHIND_BY" "$BASE_BRANCH" "$MERGE_BASE_MIN_BEHIND"
+      else
+        printf 'ISOLATED (%s): check "%s" is %s on %s default branch "%s" and red on %s open sibling PR(s) (threshold %s).\n' \
+          "$ACTION" "$CHECK_NAME" "$BASE_CONCLUSION" "$REPO" "$BASE_BRANCH" "$SIBLING_COUNT" "$THRESHOLD"
+      fi
       ;;
   esac
   if [[ "$ACTION" == "NOT_REACHABLE_FORK" ]]; then

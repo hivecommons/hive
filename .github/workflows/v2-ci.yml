@@ -1026,6 +1026,10 @@ jobs:
         working-directory: .
         run: bash bin/test_hive_review.sh
 
+      - name: local reviewer farm trust gate and claim tests
+        working-directory: .
+        run: bash bin/reviewer-farm.test.sh
+
       - name: hive-topic helper tests
         working-directory: .
         run: bash bin/test_hive_topic.sh
@@ -1049,6 +1053,14 @@ jobs:
       - name: Every bin/ test suite is wired into something (#4363)
         working-directory: .
         run: bash bin/test_bin_suites_wired.sh
+
+      # The node half of the same rule (#24949): every bin/**/*.test.js must
+      # be run by a workflow. The agent-pane guard's own node test from
+      # #24886 was not, and only a guard could notice — nothing fails when a
+      # test file is simply never named.
+      - name: Every bin/ node test suite is wired into a workflow (#24949)
+        working-directory: .
+        run: bash bin/test_bin_js_suites_wired.sh
 
   runtime-tests:
     needs: required-context-scope
@@ -1122,6 +1134,7 @@ jobs:
         run: |
           bash bin/contributor-agent.test.sh
           node --check bin/contributor-relay.js
+          node --check bin/fakehub/fakehub.js
           node --check bin/lib/pane-classifier.js
           node --check bin/lib/relay-audit.js
           node --check bin/lib/relay-audit-shim.js
@@ -1129,6 +1142,12 @@ jobs:
           node bin/contributor-relay.test.js
           node --test bin/mlx-backend.test.js
           node --test bin/model-rotation.test.js
+          # bin/lib suites (#24949): the agent-pane guard's own test from
+          # #24886 shipped unwired; no workflow ran it, so a regression in
+          # the node side of the guard would have merged green. Glob the
+          # whole directory so the next bin/lib test cannot be missed the
+          # same way; bin/test_bin_js_suites_wired.sh fails if one ever is.
+          node --test bin/lib/*.test.js
 
       # bin/vibe-kanban-mirror.js (#10641): report-only hive → vibe-kanban
       # mirror, exercised against a fake MCP stdio server.
@@ -1174,6 +1193,13 @@ jobs:
       - name: Backend smoke (keyless subset)
         working-directory: .
         run: bash bin/test_backend_smoke.sh
+
+      # The published fake-hub fixture's own contract (#24541): the fake hub
+      # + fake-claude + the REAL relay end to end, asserted through
+      # /_fake/state. Keyless, no AI quota, localhost only.
+      - name: Fake-hub fixture contract (#24541)
+        working-directory: .
+        run: bash bin/test_fakehub_fixture.sh
 
       # `just contribute-k8s` now emits a runnable contributor workload (#2549):
       # a headless Deployment (#2660) with a status-file probe. This runs the
