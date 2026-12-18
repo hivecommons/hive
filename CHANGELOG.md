@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.291.0)
+
+### Added
+
+- `hivectl relay task park|unpark <name> <task-id>` (feature `relay.task_park`) lets a headless relay set a task aside and take a new one: the parked agent stays frozen in its own checkout directory on the hive's pause clock until it is unparked, handed back, or the hold runs out. Needs a hive that advertises `task_park_v1`; parked tasks end if the relay restarts or reconnects (#24846 H14).
+- The hub keeps a durable wait record for each question or review that needs a contributor and serves it at `GET /api/v1/contributor/me/waiting` (schema `hive.contributor.waiting/v1`, registration token, scoped to the caller, open items by default, `?include_answered=1&since=<RFC 3339>` for history), so a client no longer scrapes GitHub to learn what is waiting on someone; answered records are kept 90 days and carry the link and kind only, never issue text ([#25003](https://github.com/hivecommons/hive/issues/25003), part of #24846 H17).
+
+### Changed
+
+- The pkg/dashboard shuffle lane (five shards, about 43 runner-minutes per merged PR) no longer runs on pull requests whose only dashboard-adjacent changes are under `src/internal/` or `.github/scripts/`; it still runs for any dashboard Go or testdata change, module files and this workflow, and every push, merge-queue and scheduled run shuffles in full.
+- Mutation (advisory) now stops a run whose PR head has been replaced instead of finishing it, ending the step successfully (not cancelled, so Tide is unaffected) and skipping the stale comment. A watcher polls the PR head once a minute; the mutation process runs without the token. ([#24960](https://github.com/hivecommons/hive/issues/24960))
+
 ## 2026-12-18 (v6.290.0)
 
 ### Added
