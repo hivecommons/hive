@@ -1,0 +1,1 @@
+- `just contribute-hive` now passes `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED`, `HIVE_CONTRIBUTOR_BUDGET_KIND` and `HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD` into the contributor container, so the ways out of a `quota_unmeasurable` hold that the relay names (for example on a Copilot relay) actually reach the relay (#25164).

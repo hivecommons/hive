@@ -3129,6 +3129,9 @@ contribute-hive backend="" mode="docker": check-version
         ${AGENT_REASONING_EFFORT:+-e AGENT_REASONING_EFFORT="${AGENT_REASONING_EFFORT}"} \
         ${HIVE_AGENT_ROLE:+-e HIVE_AGENT_ROLE="${HIVE_AGENT_ROLE}"} \
         ${HIVE_CONTRIBUTOR_QUOTA_GUARD:+-e HIVE_CONTRIBUTOR_QUOTA_GUARD="${HIVE_CONTRIBUTOR_QUOTA_GUARD}"} \
+        ${HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED:+-e HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED="${HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED}"} \
+        ${HIVE_CONTRIBUTOR_BUDGET_KIND:+-e HIVE_CONTRIBUTOR_BUDGET_KIND="${HIVE_CONTRIBUTOR_BUDGET_KIND}"} \
+        ${HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD:+-e HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD="${HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD}"} \
         "${QUOTA_RESERVE_ARGS[@]}" \
         "${MODEL_SERVER_ARGS[@]}" \
         "${QUOTA_POOL_ARGS[@]}" \
@@ -3148,8 +3151,9 @@ contribute-hive backend="" mode="docker": check-version
       #   forwarded here: contributor-agent.sh sources contributor.env without
       #   exporting it, so neither a shell export nor a contributor.env line
       #   would otherwise reach the relay. The hub still checks the role.
-      # ^ HIVE_CONTRIBUTOR_QUOTA_GUARD is forwarded for the same reason: the
-      #   guard banner tells the operator to set it at launch to opt out.
+      # ^ HIVE_CONTRIBUTOR_QUOTA_GUARD, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED and
+      #   HIVE_CONTRIBUTOR_BUDGET_{KIND,MONTHLY_CAP_USD} are forwarded for the
+      #   same reason: the guard banner tells the operator to set them at launch.
       # ^ HIVE_MAX_NEW_TASKS / HIVE_FIX_ONLY / HIVE_BATCH_* bound one run to a
       #   batch of new tasks plus their fix-pr rework (hivecommons/hive#22785);
       #   they are launch-time options, forwarded for the same reason.
