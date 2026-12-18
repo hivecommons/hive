@@ -25381,6 +25381,160 @@
         }
       }
     },
+    "/api/contribute/role-trust": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Check local Clanker agent role trust",
+        "description": "Resolves the caller using a dashboard session or a validated GitHub token. Allowed is true only if the role is configured and enabled, listed in hub.clanker_agent_roles, explicitly granted to the caller in hub.clanker_agent_grants, and the caller meets the role's trust floor. Unknown identities and denied roles return 200 with allowed false. The runner must refuse to start unless allowed is true.",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Hive agent role to check, for example reviewer or scanner."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Role admission decision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "role",
+                    "allowed"
+                  ],
+                  "properties": {
+                    "role": {
+                      "type": "string"
+                    },
+                    "allowed": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Reason for refusing the role when allowed is false."
+                    },
+                    "github_username": {
+                      "type": "string",
+                      "description": "Present when the caller's GitHub identity is verified."
+                    },
+                    "trust_tier": {
+                      "type": "string",
+                      "description": "Present when a contributor profile is resolved."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/contribute/review-queue": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Ranked PR review queue for a local Clanker reviewer",
+        "description": "Returns the same ranked, paged queue as GET /api/review/queue. Requires a verified GitHub identity from a dashboard session or a validated GitHub token. Re-checks the configured reviewer role, explicit Clanker reviewer grant and trust floor on every request.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "description": "Page size."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            },
+            "description": "Number of ranked entries to skip."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the review queue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "snapshot_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "type": "integer"
+                    },
+                    "has_more": {
+                      "type": "boolean"
+                    },
+                    "capacity": {
+                      "$ref": "#/components/schemas/ReviewCapacity"
+                    },
+                    "items": {
+                      "type": "array",
+                      "description": "Each item also carries required_reviews_satisfied (every required review recorded for head_sha) and restack_bound (head is about to be superseded).",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "required_reviews_satisfied": {
+                            "type": "boolean"
+                          },
+                          "restack_bound": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid limit or offset"
+          },
+          "401": {
+            "description": "Verified GitHub identity required"
+          },
+          "403": {
+            "description": "Clanker reviewer role refused"
+          },
+          "500": {
+            "description": "Review verdicts or dispatch state unreadable"
+          }
+        }
+      }
+    },
     "/api/contribute/rework": {
       "get": {
         "tags": [
