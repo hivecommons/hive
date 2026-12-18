@@ -192,6 +192,9 @@ type PendingItem struct {
 	MergedBy  string `json:"merged_by,omitempty"`
 	MergePath string `json:"merge_path,omitempty"`
 	ClosedBy  string `json:"closed_by,omitempty"`
+	// Channels carries the hook's channel restriction across the settle
+	// window so flush delivers on the same channels Handle would have.
+	Channels []string `json:"channels,omitempty"`
 }
 
 // PRKey is the "repo#number" form used for watches and terminal records.
@@ -224,6 +227,10 @@ type Notice struct {
 	MergedBy  string
 	MergePath string
 	ClosedBy  string
+
+	// Channels is the hook's channel restriction (see Attrs.Channels);
+	// empty means no restriction.
+	Channels []string
 }
 
 // PRKey is the notice's "repo#number" key.
@@ -802,6 +809,29 @@ func (s *Store) AddDigest(user string, item DigestItem) error {
 	}
 	s.doc.Digest[user] = append(s.doc.Digest[user], item)
 	return s.saveLocked()
+}
+
+// DigestOperators returns, sorted, the operators whose email digest is on:
+// at least one enabled event preference asks for the digest. The email
+// sender asks only these operators for items, so an operator who turned the
+// digest off is not mailed what is still queued for them (#25214).
+func (s *Store) DigestOperators() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var users []string
+	for user, prefs := range s.doc.Users {
+		if prefs == nil {
+			continue
+		}
+		for _, pref := range prefs.Events {
+			if pref != nil && pref.Enabled && pref.Digest {
+				users = append(users, user)
+				break
+			}
+		}
+	}
+	sort.Strings(users)
+	return users
 }
 
 // DigestItems returns an operator's digest items, oldest first.

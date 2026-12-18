@@ -77,9 +77,37 @@ const (
 	// its own; the per-PR results ride delegatedDecisionJob.Items.
 	rowActionDecidedEach = "decided-each"
 	rowActionNoEffect    = "no-effect"
+	// rowActionWatched / rowActionUnwatched: the caller's own PR follow list
+	// changed (hivecommons/hive#25219). A watch is per operator, unlike the
+	// repo-wide hold, so the announcement names the viewer's list, never the
+	// item's state.
+	rowActionWatched     = "watched"
+	rowActionUnwatched   = "unwatched"
 	rowActionTargetIssue = "issue"
 	rowActionTargetPR    = "pr"
 )
+
+// rowActionFollowResult is the POST /api/pr-follow answer in the shared row
+// result shape: whether the caller now watches the PR and what that means for
+// their notices. The watch itself is already recorded in the operator-action
+// ledger by recordOperatorAction.
+func rowActionFollowResult(res FollowResult) RowActionResult {
+	target := rowActionTarget(res.Repo, rowActionTargetPR, res.Number)
+	if res.Watching {
+		return RowActionResult{
+			Action:  rowActionWatched,
+			Target:  target,
+			Outcome: "Watching `" + res.PR + "`.",
+			Next:    "Hive sends you its enabled PR notices for this pull request until it merges or closes.",
+		}
+	}
+	return RowActionResult{
+		Action:  rowActionUnwatched,
+		Target:  target,
+		Outcome: "Stopped watching `" + res.PR + "`.",
+		Next:    "You hear about this pull request again only when it matches your notification filters.",
+	}
+}
 
 func rowActionTarget(repo, kind string, number int) RowActionTarget {
 	if kind != rowActionTargetPR {

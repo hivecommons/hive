@@ -11,6 +11,75 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.315.0)
+
+### Added
+
+- The admin MCP can now read and change the operator PR notification settings: `settings_read` section `pr_notifications` returns the hive-wide switch, your own per-event preferences and your watched PRs (a part your role cannot read is omitted with a note), and the new preview/confirm operations `pr_events_set` (owner only), `pr_prefs_set` and `pr_follow_set` change them through the dashboard's own endpoints, so a confirmed change matches the panel's and a stale preview is refused. `audit_log` with `action: "notify_pr_*"` lists the notices sent and suppressed with their reasons (#25217, part of #25209).
+
+## 2026-12-18 (v6.314.0)
+
+### Added
+
+- An operator with read-write access can now watch or unwatch a pull request from its Activity monitor row and sees an eye badge on the PRs they watch, so Hive's enabled PR notices reach them for the pull requests they care about without adding anyone else's watches to the shared tracker payload ([#25219](https://github.com/hivecommons/hive/issues/25219)).
+
+## 2026-12-18 (v6.313.0)
+
+### Added
+
+- Add the Operator PR notices panel to Settings → Notifications: an owner-only hive-wide block for the `notifications.pr_events` switch, settle window, burst limits and channel allowlist, plus per-operator per-event channel and repo/stage/author/author-kind filters, an email-digest opt-in, a copy-to-all-events shortcut, the operator's watched PRs with Unwatch, and the recent `notify_pr_sent`/`notify_pr_suppressed` audit rows that say why a notice was sent or held back ([#25218](https://github.com/hivecommons/hive/issues/25218)).
+
+## 2026-12-18 (v6.312.0)
+
+### Added
+
+- Wire the operator PR notice route, settle flusher and `notifications.pr_events` settings, so an operator can be told over their chosen channel when a watched PR merges, closes, is sent back, stalls, needs a decision or is ready to merge ([#25215](https://github.com/hivecommons/hive/issues/25215)).
+- Add dashboard APIs for operator PR notices: an owner-only hive-wide `notifications.pr_events` switch, each operator's own per-event preferences, and per-viewer PR watches, all validated by one shared service ([#25216](https://github.com/hivecommons/hive/issues/25216)).
+
+### Fixed
+
+- Source ratchets in `src/internal/testutil` now skip dot-directories and ignore entries deleted mid-walk, so lane tests removing their `.lane-fixture-*` directories no longer cause spurious CI failures ([#25132](https://github.com/hivecommons/hive/issues/25132)).
+- Where the self-authorization hold is off (ACMM L6, or a repository override), the hive now admits unacknowledged strategist and outreach proposals to the work queue; before, they were filtered from every lane yet never shown as the operator's turn, so a proposal its filing lane could not finish sat untouched (#25240).
+- Isolated Compose contributors (`src/examples/contributor-isolated`) signed in to Claude with `claude auth login` in their own `/home/dev` volume no longer stall in the contributor quota guard's `unknown` hold once the access token expires: the compose file now sets `HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=true`, and `bin/contributor-agent.sh` marks that container-owned login as one `hive-quota-publisher` may refresh. A login reached through a symlink or owned by another user, and a host `~/.claude` in `just contribute-hive claude local` mode, are still never refreshed ([#25243](https://github.com/hivecommons/hive/issues/25243)).
+- The scanner and reviewer autoscalers, and the spare pending-CI review floor, now read the quota headroom of the provider their lane actually runs on, so an exhausted provider that no agent uses no longer pins both lanes at one replica ([#25260](https://github.com/hivecommons/hive/issues/25260)).
+- Allowlist pkg/prnotice for the dashboard settings routes (#25216) (#25268)
+
+## 2026-12-18 (v6.311.1)
+
+### Security
+
+- The hive image's Node.js base moves from 26.12.0 to 26.15.1, which fixes CVE-2026-143945, a critical remote-code-execution flaw in `JSON.parse()`; rebuild and restart hives to pick it up ([#25150](https://github.com/hivecommons/hive/issues/25150)).
+
+## 2026-12-18 (v6.311.0)
+
+### Added
+
+- Operator PR notifications now receive one `pr_merged` per deduped merge (naming the merger and the sweep, queue, relay, forge, dashboard or external path) and one `pr_closed` per close without a merge, with the PR's title, URL and author filled from the stage tracker when the audit entry carries none (#25212).
+- PR notices can now be delivered to one chosen channel. `notify.SendTo` sends to only the named ntfy, Slack or Discord channel and reports sent, rate-limited or failed; `escalate.Dispatcher.DispatchTo` reaches one registered push sink and reports its outcome; and the email digest folds in each operator's PR notices read back from the durable store, clearing them only after a successful send so they survive a restart. Existing fan-out notifications and escalations are unchanged (#25214, part of #25209).
+
+### Fixed
+
+- A claim's stage write no longer shares one 15s GitHub budget with its claimed-by label write: each step of the stage-and-label unit (label writes, stage write, rollback) now gets a budget of its own, so a slow label write under paced GitHub traffic no longer runs the stage write out of time on every retry, which left the claimed issue at stage/010-actionable and logged `issue-claims: GitHub side effect failed` with `context deadline exceeded` (hivecommons/hive#25226).
+
+## 2026-12-18 (v6.310.0)
+
+### Added
+
+- Hives now emit the `pr_stage_changed` hook transition from the real observation points: the stage pass reports each stage move and stalled-flag flip, and an operator reroute reports its move to returned-to-contributor. Events fire before and independently of the gated GitHub label write, so they work with stage write-back off, and the first pass after a restart stays silent. See #25211.
+
+## 2026-12-18 (v6.309.0)
+
+### Added
+
+- The hive can now file a GitHub issue from a chat message. Inbound issue intake (#25186) is off by default and fails closed: only the Discord user ids in `intake.discord.operators` may file, and only in channels bound by `intake.discord.channels`, each entry naming the repository (or the hive project, whose primary repo it files into) with no syntax needed in the message. The first line becomes the issue title with a type indicator (a Conventional Commits prefix maps to its emoji, anything else gets `intake.discord.title_prefix`, default `✨`), the rest becomes the body plus provenance (transport, channel, message id, timestamp, sender, permalink, project), and the issue carries `origin/intake` and the label set a fresh owner-filed issue has (`triage/accepted`, `help wanted`, `stage/010-actionable` by default) so it enters the actionable queue instead of parking as untriaged. A `repo: owner/name` first line files into a different repository. A message id files at most once: a ledger makes a retried delivery a no-op, on top of the exact-title reuse. The bot starts a thread on the message and posts the issue link in it. The Discord transport reuses the Ask front-end's gateway client and unprivileged intents (mention trigger); a channel bound with `all_messages: true` files every operator message and needs the Message Content intent. See `src/docs/issue-intake.md` for setup.
+- Hooks can now attach to three pull-request transitions — `pr_stage_changed`, `pr_merged` and `pr_closed` — with CEL `when:` predicates over the PR's repo, number, title, URL, author and author kind, the from/to stages, the merger and merge path, or whoever closed it, so an operator can notify on PR progress without polling the dashboard. `pr_stage_changed` is emitted raw and unsettled; the operator-notice route applies the settle window. See #25210.
+- Add the operator PR notice foundation (`pkg/prnotice`): a durable, versioned `/data` store for per-operator preferences, watches, pending settle items, the at-most-once delivery ledger, burst windows and email digest items, plus a clock- and sender-injected engine that applies the settle window, de-duplicates each transition occurrence per channel, coalesces bursts into one summary per channel, and audits every send and suppression. No hooks, routes or emitters are wired yet (#25213, part of #25209).
+
+### Fixed
+
+- Record GitHub write denials on contributor rework as blocked, including a denial on the PR's fork branch, and keep blocked runs out of the model and run-configuration stats. Rework on that PR is no longer offered to the refused contributor, while other relays can still take it and the contributor's other PRs in the repository are not withheld ([#24966](https://github.com/hivecommons/hive/issues/24966)).
+- `just contribute-hive` now passes `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED`, `HIVE_CONTRIBUTOR_BUDGET_KIND` and `HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD` into the contributor container, so the ways out of a `quota_unmeasurable` hold that the relay names (for example on a Copilot relay) actually reach the relay (#25164).
+
 ## 2026-12-18 (v6.308.1)
 
 ### Fixed

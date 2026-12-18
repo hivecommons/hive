@@ -2769,9 +2769,9 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 				ackSource = ackSourceForParent(parentNum)
 			}
 		}
-		// A known non-human author's proposal needs a human acknowledgement,
-		// including acknowledgement inherited from a relay-linked parent.
-		if !acknowledged && c.isKnownNonHumanAuthor(issue.GetUser()) {
+		// A known non-human author's proposal needs a human acknowledgement
+		// while the #5117 self-authorization hold is on (#25240).
+		if !acknowledged && c.isKnownNonHumanAuthor(issue.GetUser()) && c.selfAuthorizationHoldActive(repo) {
 			if gate, ok := issueFilter.(AgentProposalGate); ok && gate.IsAgentProposal(labels, issue.GetTitle()) {
 				breakdown.Filtered++
 				details = append(details, c.workIssue(repo, issue, labels, "filtered", agentProposalFilterReason))

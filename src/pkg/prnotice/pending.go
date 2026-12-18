@@ -76,6 +76,7 @@ func newPending(n Notice, entered time.Time, settle time.Duration) PendingItem {
 		MergedBy:   n.MergedBy,
 		MergePath:  n.MergePath,
 		ClosedBy:   n.ClosedBy,
+		Channels:   append([]string(nil), n.Channels...),
 	}
 }
 
@@ -98,6 +99,7 @@ func noticeFromPending(p PendingItem) Notice {
 		MergedBy:   p.MergedBy,
 		MergePath:  p.MergePath,
 		ClosedBy:   p.ClosedBy,
+		Channels:   append([]string(nil), p.Channels...),
 	}
 }
 
