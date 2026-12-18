@@ -284,6 +284,29 @@ assert_file_contains "${fixture}/stderr" "you overrode the image with test-image
 assert_file_contains "${fixture}/stderr" "HIVECTL_BOOTSTRAP_IMAGE=" "skew refusal names image override escape hatch"
 assert_file_contains "${fixture}/stderr" "HIVECTL=/path/to/hivectl" "skew refusal names explicit binary escape hatch"
 
+CASE="test-only-change-is-not-skew"
+: >"$CALL_LOG"; : >"$RUN_LOG"
+fixture="$(make_fixture)"
+init_fixture_git "$fixture"
+binary_commit="$(git -C "$fixture" rev-parse HEAD)"
+mkdir -p "${fixture}/src/pkg/hivectl/commands/testdata"
+printf 'package commands\n' >"${fixture}/src/pkg/hivectl/agentpane_guard_test.go"
+printf 'package commands\n' >"${fixture}/src/pkg/hivectl/commands/tui_test.go"
+printf '// Node test\n' >"${fixture}/src/pkg/hivectl/commands/hives_web_tree.test.js"
+printf 'fixture\n' >"${fixture}/src/pkg/hivectl/commands/testdata/golden.txt"
+git -C "$fixture" add src
+git -C "$fixture" commit -q -m "add hivectl tests"
+FAKE_BINARY_COMMIT="$binary_commit" run_bootstrap "$fixture" hives list >"${fixture}/stdout" 2>"${fixture}/stderr"
+status=$?
+if [[ "$status" -eq 0 ]]; then pass "test-only hivectl change runs the staged binary"; else fail "test-only change exited ${status}, want 0"; fi
+assert_not_contains "$(cat "${fixture}/stderr")" "refusing to run a skewed hivectl" "test-only change is not reported as skew"
+assert_file_contains "$RUN_LOG" "staged hives list" "staged binary handles command after test-only change"
+advance_fixture_hivectl "$fixture"
+FAKE_BINARY_COMMIT="$binary_commit" run_bootstrap "$fixture" hives list >"${fixture}/stdout" 2>"${fixture}/stderr"
+status=$?
+if [[ "$status" -eq 66 ]]; then pass "production change after test-only change still refuses"; else fail "production change exited ${status}, want 66"; fi
+assert_file_contains "${fixture}/stderr" "build hivectl from this checkout" "skew refusal explains building from the checkout"
+
 CASE="old-source-record-refuses"
 : >"$CALL_LOG"; : >"$RUN_LOG"
 fixture="$(make_fixture)"
@@ -348,6 +371,18 @@ status=$?
 if [[ "$status" -eq 0 ]]; then pass "branch channel checkout bootstraps successfully"; else fail "branch channel checkout exited ${status}"; fi
 assert_file_contains "${fixture}/bin/.hivectl.source" "image=ghcr.io/hivecommons/hive:stable" "v5 branch falls back to stable channel"
 assert_file_contains "$RUN_LOG" "staged hives list" "stable-channel binary handles command"
+
+CASE="v6-branch-uses-candidate-channel"
+: >"$CALL_LOG"; : >"$RUN_LOG"
+fixture="$(make_fixture)"
+init_fixture_git "$fixture"
+git -C "$fixture" checkout -q -b v6
+head_commit="$(git -C "$fixture" rev-parse HEAD)"
+HIVECTL_BOOTSTRAP_IMAGE="" FAKE_BINARY_COMMIT="$head_commit" run_bootstrap "$fixture" hives list >"${fixture}/stdout" 2>"${fixture}/stderr"
+status=$?
+if [[ "$status" -eq 0 ]]; then pass "v6 branch checkout bootstraps successfully"; else fail "v6 branch checkout exited ${status}"; fi
+assert_file_contains "${fixture}/bin/.hivectl.source" "image=ghcr.io/hivecommons/hive:candidate" "v6 branch falls back to candidate channel"
+assert_not_contains "$(cat "$CALL_LOG")" "ghcr.io/hivecommons/hive:edge" "v6 branch never selects v7's edge channel"
 
 CASE="image-override-wins"
 : >"$CALL_LOG"; : >"$RUN_LOG"

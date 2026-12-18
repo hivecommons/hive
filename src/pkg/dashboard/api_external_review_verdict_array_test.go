@@ -1,0 +1,235 @@
+package dashboard
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
+)
+
+const externalVerdictRouteHead = "0123456789abcdef0123456789abcdef01234567"
+
+// externalVerdictFixedPRReader makes the route read the reviewed PR without a
+// forge, so a handler test exercises admission and delivery rather than HTTP
+// plumbing to GitHub.
+type externalVerdictFixedPRReader struct {
+	pr ghpkg.ReviewedPR
+}
+
+func (r externalVerdictFixedPRReader) ReviewedPR(context.Context, string, int) (ghpkg.ReviewedPR, error) {
+	return r.pr, nil
+}
+
+// newExternalVerdictRouteServer builds a Server that authenticates one linked
+// GitHub reviewer, grants it the reviewer role on o/r, and records the one
+// minute the route spends writing verdict state in temp dirs. reviewsPosted
+// counts the reviews the route POSTs to the fake forge.
+func newExternalVerdictRouteServer(t *testing.T, reviewsPosted *int) *Server {
+	t.Helper()
+
+	oldReportDir := review.DefaultReportDir
+	oldDispatchPath := review.ReviewDispatchStatePath
+	review.DefaultReportDir = t.TempDir()
+	review.ReviewDispatchStatePath = filepath.Join(t.TempDir(), "dispatch.json")
+	t.Cleanup(func() {
+		review.DefaultReportDir = oldReportDir
+		review.ReviewDispatchStatePath = oldDispatchPath
+	})
+
+	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/reviews") {
+			*reviewsPosted++
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":1}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(forge.Close)
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := ghpkg.NewClientForTest(forge.URL, "o", []string{"r"}, logger)
+	client.SetReviewedPRReader(externalVerdictFixedPRReader{pr: ghpkg.ReviewedPR{
+		HeadSHA: externalVerdictRouteHead,
+		Author:  "someone",
+	}})
+
+	cfg := &config.Config{}
+	cfg.Review.ExternalVerdicts = config.ExternalVerdictsConfig{
+		Enabled: true,
+		Grants: []config.ExternalVerdictGrant{{
+			Login: "granted",
+			Role:  "reviewer",
+			Repos: []string{"o/r"},
+		}},
+	}
+
+	return &Server{
+		deps: &Dependencies{Config: cfg, GHClient: client},
+		userSessions: map[string]*userSession{
+			"session-1": {
+				Username:        "granted",
+				ExpiresAt:       time.Now().Add(time.Hour),
+				GitHubLogin:     "granted",
+				GitHubLinkSetAt: time.Now(),
+			},
+		},
+	}
+}
+
+func externalVerdictRouteReport(repo string, number int, perspective string) map[string]any {
+	return map[string]any{
+		"lane":        "review-swarm",
+		"kind":        "review",
+		"findings":    []any{},
+		"prs_opened":  []any{},
+		"beads_filed": []any{},
+		"summary":     "judged " + perspective,
+		"perspective": perspective,
+		"verdict":     "approve",
+		"repo":        repo,
+		"number":      number,
+		"head_sha":    externalVerdictRouteHead,
+	}
+}
+
+func externalVerdictRouteBody(t *testing.T, repo string, number int, report any) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"repo":     repo,
+		"number":   number,
+		"head_sha": externalVerdictRouteHead,
+		"body":     "Reviewed the change.",
+		"report":   report,
+	})
+	if err != nil {
+		t.Fatalf("marshal request: %v", err)
+	}
+	return string(raw)
+}
+
+func postExternalVerdictAsReviewer(srv *Server, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/api/contribute/review-verdict", strings.NewReader(body))
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "session-1"})
+	w := httptest.NewRecorder()
+	srv.handleContributeReviewVerdict(w, req)
+	return w
+}
+
+func decodeExternalVerdictResponse(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response %q: %v", w.Body.String(), err)
+	}
+	return resp
+}
+
+// A fan-out reviewer submits an array of perspective reports and the route
+// accepts it, records both perspectives, and posts exactly ONE review.
+func TestExternalReviewVerdictAcceptsArrayAndPostsOneReview(t *testing.T) {
+	posted := 0
+	srv := newExternalVerdictRouteServer(t, &posted)
+	body := externalVerdictRouteBody(t, "o/r", 50, []any{
+		externalVerdictRouteReport("o/r", 50, "correctness"),
+		externalVerdictRouteReport("o/r", 50, "security"),
+	})
+
+	w := postExternalVerdictAsReviewer(srv, body)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("array status = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
+	}
+	resp := decodeExternalVerdictResponse(t, w)
+	if resp["ok"] != true || resp["recorded"] != true {
+		t.Fatalf("array response = %v, want ok and recorded", resp)
+	}
+	perspectives, ok := resp["perspectives"].([]any)
+	if !ok || len(perspectives) != 2 {
+		t.Fatalf("response perspectives = %v, want two entries", resp["perspectives"])
+	}
+	if posted != 1 {
+		t.Fatalf("posted %d reviews, want exactly 1 for the whole array", posted)
+	}
+}
+
+// Mixed validity refuses the array: nothing is posted and nothing recorded.
+func TestExternalReviewVerdictArrayRefusesMixedValidity(t *testing.T) {
+	posted := 0
+	srv := newExternalVerdictRouteServer(t, &posted)
+	body := externalVerdictRouteBody(t, "o/r", 51, []any{
+		externalVerdictRouteReport("o/r", 51, "correctness"),
+		map[string]any{"not": "a verdict"},
+	})
+
+	w := postExternalVerdictAsReviewer(srv, body)
+
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("mixed array status = %d, want %d; body=%s", w.Code, http.StatusUnprocessableEntity, w.Body.String())
+	}
+	resp := decodeExternalVerdictResponse(t, w)
+	if resp["ok"] != false {
+		t.Fatalf("mixed array response = %v, want a refusal", resp)
+	}
+	if posted != 0 {
+		t.Fatalf("mixed array posted %d reviews, want 0", posted)
+	}
+}
+
+// A repeated perspective in the array is refused before anything is posted.
+func TestExternalReviewVerdictArrayRefusesDuplicatePerspective(t *testing.T) {
+	posted := 0
+	srv := newExternalVerdictRouteServer(t, &posted)
+	body := externalVerdictRouteBody(t, "o/r", 52, []any{
+		externalVerdictRouteReport("o/r", 52, "correctness"),
+		externalVerdictRouteReport("o/r", 52, "correctness"),
+	})
+
+	w := postExternalVerdictAsReviewer(srv, body)
+
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("duplicate array status = %d, want %d; body=%s", w.Code, http.StatusUnprocessableEntity, w.Body.String())
+	}
+	resp := decodeExternalVerdictResponse(t, w)
+	if reason, _ := resp["reason"].(string); !strings.Contains(reason, "appears more than once") {
+		t.Fatalf("duplicate refusal reason = %q, want the duplicate named", reason)
+	}
+	if posted != 0 {
+		t.Fatalf("duplicate array posted %d reviews, want 0", posted)
+	}
+}
+
+// The single-object path is unchanged: one perspective field, no perspective
+// set, and one review.
+func TestExternalReviewVerdictSingleObjectPathUnchanged(t *testing.T) {
+	posted := 0
+	srv := newExternalVerdictRouteServer(t, &posted)
+	body := externalVerdictRouteBody(t, "o/r", 53, externalVerdictRouteReport("o/r", 53, "correctness"))
+
+	w := postExternalVerdictAsReviewer(srv, body)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("single status = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
+	}
+	resp := decodeExternalVerdictResponse(t, w)
+	if resp["ok"] != true || resp["perspective"] != "correctness" {
+		t.Fatalf("single response = %v, want ok with perspective correctness", resp)
+	}
+	if _, present := resp["perspectives"]; present {
+		t.Fatalf("single response carries a perspectives set: %v", resp)
+	}
+	if posted != 1 {
+		t.Fatalf("posted %d reviews, want 1", posted)
+	}
+}

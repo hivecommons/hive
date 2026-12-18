@@ -11,6 +11,30 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.304.0)
+
+### Added
+
+- The Activity Monitor now shows whose Clanker is acting instead of only a robot glyph: a contributor's GitHub avatar stands in the PR/issue link's author slot and in the status chevron wherever a clanker is the next mover, the claim holder ("Held by:"), or the worker on a lit PR in progress, so an operator can tell at a glance which relay is on an item without hovering. A row that knows no login keeps the existing glyph, and a face that fails to load falls back to that same glyph rather than leaving a hole in the row. Extends the per-person clanker display added in #22383.
+
+## 2026-12-18 (v6.303.2)
+
+### Fixed
+
+- `hivectl` bootstrap no longer refuses a staged binary because of test-only changes under `src/pkg/hivectl`, falls back to `:candidate` (not v7's `:edge`) on a v6 checkout, and explains how to build `hivectl` from the checkout when no matching image is published.
+
+## 2026-12-18 (v6.303.1)
+
+### Fixed
+
+- Stop hub rollout-watcher goroutines leaking out of tests (#25123)
+
+## 2026-12-18 (v6.303.0)
+
+### Added
+
+- Added the `hive-doctor` role for contributor relays to diagnose a hive using its existing health, status, version, provider-quota, relay, queue and CI signals and report findings with hive identity and version. The role requires an explicit per-contributor grant, appears in the existing Hive Doctors section when run by a ClankeR, and uses a filing helper shipped in the contributor image and available in native mode, with duplicate searches and local courtesy write limits ([#24939](https://github.com/hivecommons/hive/issues/24939)).
+
 ## 2026-12-18 (v6.302.0)
 
 ### Added
