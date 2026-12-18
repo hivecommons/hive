@@ -5987,9 +5987,15 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				GitHubAppErrorClass:      ghAppErrorClass,
 				GitHubAppHTTPStatus:      ghAppHTTPStatus,
 				PendingGitHubAppInstall:  b.dashSrv.IsPendingGitHubAppInstall(),
-				AutoUpgrade:              b.cfg.Hub.AutoUpgrade,
-				UpgradeDrainUntil:        upgradeDrainUntilForHeartbeat(selfUpgradeDrainNow()),
-				UpgradeDrain:             selfUpgradeDrain.Report(selfUpgradeDrainNow()),
+				SelfServiceUpgrade: func() *spoke.SelfServiceUpgradeReport {
+					if !hub.IsSelfServiceHiveID(b.cfg.HiveID) {
+						return nil
+					}
+					return dashboard.SelfServiceUpgradeHeartbeat(b.cfg)
+				}(),
+				AutoUpgrade:       b.cfg.Hub.AutoUpgrade,
+				UpgradeDrainUntil: upgradeDrainUntilForHeartbeat(selfUpgradeDrainNow()),
+				UpgradeDrain:      selfUpgradeDrain.Report(selfUpgradeDrainNow()),
 				ClusterHealth: spoke.TimedSection("cluster_health", func() *spoke.HeartbeatClusterHealthReport {
 					if !shouldCollectHeartbeatClusterHealth(b.cfg.Hub.ClusterID) {
 						return nil
