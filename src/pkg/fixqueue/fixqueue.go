@@ -90,6 +90,12 @@ type Item struct {
 	// when the enqueueing path did not know it; the dispatch then fills it
 	// from the stage record, whose Author field the lane maintains.
 	Author string
+	// ReleasedToQueue is set when the item entered the queue through an
+	// operator's release rather than a nudge or a targeted reroute: no lane
+	// is addressed, and any fix-capable relay may take it. The dispatch
+	// prompt then words the hand-off as unclaimed work instead of work
+	// addressed to the taking relay.
+	ReleasedToQueue bool
 	// Closeness is how close the PR is to merging; it orders and admits the
 	// item while its repo's CI is saturated (#22651).
 	Closeness cipressure.Closeness
@@ -406,6 +412,28 @@ func (s *Scheduler) RemoveQueued(user string, checked Item, reason string) bool 
 		s.queue = slices.Delete(s.queue, i, i+1)
 		s.log("remove", "", Dispatch{Items: []Item{checked}, Reason: reason}, len(s.queue))
 		return true
+	}
+	return false
+}
+
+// RemoveQueuedFor is RemoveFor that touches the pending queue only: an
+// in-flight dispatch carrying repo#number keeps its items and settles on its
+// own, so a caller withdrawing queued work (an operator's release to the
+// unclaimed queue, hivecommons/hive#25040) never recalls mid-run work. It
+// returns true when a queued item was removed.
+func (s *Scheduler) RemoveQueuedFor(user, repo string, number int, reason string) bool {
+	if reason = strings.TrimSpace(reason); reason == "" {
+		reason = ReasonUnspecified
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := Key(repo, number)
+	for i, q := range s.queue {
+		if q.Key() == key {
+			s.queue = append(s.queue[:i], s.queue[i+1:]...)
+			s.log("remove", "", Dispatch{Items: []Item{q}, Reason: reason}, len(s.queue))
+			return true
+		}
 	}
 	return false
 }

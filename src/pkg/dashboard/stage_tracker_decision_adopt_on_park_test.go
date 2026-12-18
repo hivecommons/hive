@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -39,6 +40,45 @@ func TestDecisionParkOffersAdoptWhenAdoptable(t *testing.T) {
 	held.Adoptable, held.Modifiers = true, []string{modHold}
 	if d := decisionForPR(held, nil, "sentinel", true); hasAdopt(d) {
 		t.Fatalf("a held PR must not offer an enabled adopt: %+v", d)
+	}
+}
+
+// The unclaimed-queue release (hivecommons/hive#25040) rides the park's
+// adopt gate: offered wherever the adopt action is, never where it is not.
+func TestDecisionParkOffersReleaseWithAdopt(t *testing.T) {
+	base := StageTrackerItem{Kind: "pr", Repo: "hivecommons/hive", Number: 24094,
+		Stage: stagelabels.NeedsDecision.Number(), StageSlug: stagelabels.NeedsDecision.Slug(), Head: "abc123"}
+	hasRelease := func(d *StageTrackerDecision) bool {
+		if d == nil {
+			return false
+		}
+		for _, o := range d.Options {
+			if o.Action == decisionActionReleaseQueue && o.Enabled {
+				return true
+			}
+		}
+		return false
+	}
+	adoptable := base
+	adoptable.Adoptable = true
+	d := decisionForPR(adoptable, nil, "sentinel", false)
+	if !hasRelease(d) {
+		t.Fatalf("an adoptable 085 PR must offer the release next to adopt: %+v", d)
+	}
+	// Next to adopt means the slot right after it, not merely somewhere
+	// later in the list.
+	ai := slices.IndexFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionAdoptNow })
+	ri := slices.IndexFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionReleaseQueue })
+	if ai < 0 || ri != ai+1 {
+		t.Fatalf("the release must sit right after Adopt (adopt=%d release=%d): %+v", ai, ri, d.Options)
+	}
+	if d := decisionForPR(base, nil, "sentinel", false); hasRelease(d) {
+		t.Fatalf("a non-adoptable 085 PR must not offer the release: %+v", d)
+	}
+	held := adoptable
+	held.Adoptable, held.Modifiers = true, []string{modHold}
+	if d := decisionForPR(held, nil, "sentinel", true); hasRelease(d) {
+		t.Fatalf("a held PR must not offer an enabled release: %+v", d)
 	}
 }
 
