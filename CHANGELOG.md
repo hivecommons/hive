@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.293.1)
+
+### Changed
+
+- Mutation (advisory) drops its in-step head watcher: the workflow concurrency cancel that landed with [#25060](https://github.com/hivecommons/hive/pull/25060) already stops superseded heads the moment a new push enters the group, so the mutation step is back to the plain report invocation and no longer holds a token to poll the PR head. ([#25068](https://github.com/hivecommons/hive/issues/25068))
+
+### Fixed
+
+- A PR the hive adopted in place on its own initiative is now handed back to its author when the PR reads as a person's again on the same head (for example after a short hub access list): the adoption is lifted, the abandoned-PR mark is removed from the author's profile and the clanker ledger entry reopens, with a note on the PR (#25037, step 4 of #25018).
+- The contributor relay's auto-update re-exec no longer detaches local relays from their terminal tabs ([#25042](https://github.com/hivecommons/hive/issues/25042)). The re-exec used to spawn the new build and immediately exit, orphaning it under PPID 1 and returning the launcher's `wait`, so a tab running `just contribute-hive <backend> local` dropped to a dead prompt at every update while the relay kept running; `just contribute-stop` then signalled a pid that was no longer the relay. The re-exec now replaces the process in place, as far as the launcher can tell: the original pid stops doing relay work, forwards the launcher's signals to the new build, and exits with its status, so the tab keeps its relay for its whole life; later updates hand back to that same parent, which starts the next build, so a relay never runs behind more than one forwarding parent however often it updates (the re-execed child also gets its positional arguments back - the script path was passed twice, shifting argv). The relay watch log is per instance again, too: the recipe pinned one shared `contributor-relay.log` for every instance of a contributor, and the mirror truncates that file on open, so several local relays interleaved into one file and each restart wiped it; a launcher's explicit `HIVE_RELAY_LOG_FILE` now wins, and the default pairs with the per-instance pid record (`contributor-relay.<instance>.log` for a named instance).
+- Sandbox publish verify failures that end in a test runner's own failure summary (for example pytest's `short test summary info`) are no longer self-reported as `sandbox_verify_failed`, since the repo's own tests failing is an agent outcome and not a sandbox fault ([#25070](https://github.com/hivecommons/hive/issues/25070)).
+- Inbox deletion now always asks in the hive's own dialog before it acts: single item, bulk selection, and the held-mail Decline path name what will be deleted, Escape returns focus to the trigger instead of closing the reading pane behind it, and Enter cannot confirm from the Cancel button (#18694).
+
 ## 2026-12-18 (v6.293.0)
 
 ### Added
