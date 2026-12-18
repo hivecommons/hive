@@ -1,1 +1,0 @@
-- Add dashboard APIs for operator PR notices: an owner-only hive-wide `notifications.pr_events` switch, each operator's own per-event preferences, and per-viewer PR watches, all validated by one shared service ([#25216](https://github.com/hivecommons/hive/issues/25216)).

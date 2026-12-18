@@ -11,6 +11,27 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.313.0)
+
+### Added
+
+- Add the Operator PR notices panel to Settings → Notifications: an owner-only hive-wide block for the `notifications.pr_events` switch, settle window, burst limits and channel allowlist, plus per-operator per-event channel and repo/stage/author/author-kind filters, an email-digest opt-in, a copy-to-all-events shortcut, the operator's watched PRs with Unwatch, and the recent `notify_pr_sent`/`notify_pr_suppressed` audit rows that say why a notice was sent or held back ([#25218](https://github.com/hivecommons/hive/issues/25218)).
+
+## 2026-12-18 (v6.312.0)
+
+### Added
+
+- Wire the operator PR notice route, settle flusher and `notifications.pr_events` settings, so an operator can be told over their chosen channel when a watched PR merges, closes, is sent back, stalls, needs a decision or is ready to merge ([#25215](https://github.com/hivecommons/hive/issues/25215)).
+- Add dashboard APIs for operator PR notices: an owner-only hive-wide `notifications.pr_events` switch, each operator's own per-event preferences, and per-viewer PR watches, all validated by one shared service ([#25216](https://github.com/hivecommons/hive/issues/25216)).
+
+### Fixed
+
+- Source ratchets in `src/internal/testutil` now skip dot-directories and ignore entries deleted mid-walk, so lane tests removing their `.lane-fixture-*` directories no longer cause spurious CI failures ([#25132](https://github.com/hivecommons/hive/issues/25132)).
+- Where the self-authorization hold is off (ACMM L6, or a repository override), the hive now admits unacknowledged strategist and outreach proposals to the work queue; before, they were filtered from every lane yet never shown as the operator's turn, so a proposal its filing lane could not finish sat untouched (#25240).
+- Isolated Compose contributors (`src/examples/contributor-isolated`) signed in to Claude with `claude auth login` in their own `/home/dev` volume no longer stall in the contributor quota guard's `unknown` hold once the access token expires: the compose file now sets `HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=true`, and `bin/contributor-agent.sh` marks that container-owned login as one `hive-quota-publisher` may refresh. A login reached through a symlink or owned by another user, and a host `~/.claude` in `just contribute-hive claude local` mode, are still never refreshed ([#25243](https://github.com/hivecommons/hive/issues/25243)).
+- The scanner and reviewer autoscalers, and the spare pending-CI review floor, now read the quota headroom of the provider their lane actually runs on, so an exhausted provider that no agent uses no longer pins both lanes at one replica ([#25260](https://github.com/hivecommons/hive/issues/25260)).
+- Allowlist pkg/prnotice for the dashboard settings routes (#25216) (#25268)
+
 ## 2026-12-18 (v6.311.1)
 
 ### Security
