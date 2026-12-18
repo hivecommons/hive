@@ -133,6 +133,50 @@ func TestReviewExternalVerdictsPutRefusesInvalidLimits(t *testing.T) {
 	}
 }
 
+// A hive that never set review.perspectives still reviews with the five
+// built-ins, so the cross-check must count those rather than skip: before
+// this a default hive could save reviewer_limit_per_hour: 2 and never fully
+// review a PR again. Covered for the stored selection being empty and for a
+// PUT that clears the selection in the same body.
+func TestReviewExternalVerdictsPutChecksLimitsAgainstBuiltinsOnDefaultHive(t *testing.T) {
+	cases := []struct {
+		name string
+		body map[string]any
+	}{
+		{name: "stored selection empty", body: map[string]any{
+			"external_verdicts": map[string]any{"reviewer_limit_per_hour": 2},
+		}},
+		{name: "incoming selection cleared", body: map[string]any{
+			"perspectives":      []string{},
+			"external_verdicts": map[string]any{"reviewer_limit_per_hour": 2},
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := covApiServer(t)
+			s.deps.Config.Review.Perspectives = nil
+			rec := doPut(s, "/api/config/review", tc.body)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("PUT = %d, want 400: %s", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), "below the 5 configured review perspectives") {
+				t.Fatalf("refusal does not name the built-in perspective count: %s", rec.Body.String())
+			}
+			if got := s.deps.Config.Review.ExternalVerdicts.ReviewerLimitPerHour; got != nil {
+				t.Fatalf("refused limit was stored: %d", *got)
+			}
+		})
+	}
+	s := covApiServer(t)
+	s.deps.Config.Review.Perspectives = nil
+	rec := doPut(s, "/api/config/review", map[string]any{
+		"external_verdicts": map[string]any{"reviewer_limit_per_hour": 5},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a limit equal to the built-in count was refused: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 // The loader and Allowed compare the login and role case-insensitively, so a
 // hand-edited grant stored as OctoCat/Reviewer still works and must remain
 // editable from the dashboard. The API normalizes it rather than refusing it,

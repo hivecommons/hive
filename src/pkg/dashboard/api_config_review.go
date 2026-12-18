@@ -834,23 +834,20 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 
 // reviewPerspectiveCountForLimits returns how many review perspectives the
 // external verdict limits are checked against: the set this same PUT is
-// writing when it carries one, otherwise the hive's effective set. Zero is
-// valid and means no cross-check, which is what an unconfigured hive sees.
+// writing when it carries one, otherwise the hive's effective set. An empty
+// selection, incoming or stored, is not zero perspectives: the swarm reviews
+// with the built-in set then (review.NewPerspectiveSet), so the count falls
+// back to config.DefaultReviewPerspectiveCount the same way
+// ReviewConfig.EffectivePerspectiveCount does. Otherwise a default hive could
+// save reviewer_limit_per_hour: 2 and never fully review a PR again.
 func reviewPerspectiveCountForLimits(cfg *config.Config, incoming *[]string) int {
 	if incoming != nil {
-		count := 0
-		for _, name := range *incoming {
-			if strings.TrimSpace(name) != "" {
-				count++
-			}
-		}
-		return count
+		return config.ReviewConfig{Perspectives: *incoming}.EffectivePerspectiveCount()
 	}
 	if cfg == nil {
-		return 0
+		return config.DefaultReviewPerspectiveCount
 	}
-	names, _ := cfg.Review.EffectivePerspectives()
-	return len(names)
+	return cfg.Review.EffectivePerspectiveCount()
 }
 
 // normalizeExternalVerdictsBody validates a review.external_verdicts value

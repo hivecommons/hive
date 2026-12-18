@@ -159,3 +159,41 @@ func TestExternalVerdictsLimitsAcceptExactlyThePerspectiveCount(t *testing.T) {
 		t.Fatalf("a limit equal to the perspective count was refused: %v", err)
 	}
 }
+
+// An unconfigured hive has an empty review.perspectives list but still
+// reviews with the built-in set (review.NewPerspectiveSet), so the count the
+// limits are checked against is never zero. Without this a default hive could
+// load reviewer_limit_per_hour: 2 and never fully review a PR again.
+func TestReviewEffectivePerspectiveCountFallsBackToBuiltins(t *testing.T) {
+	cases := []struct {
+		name string
+		rc   ReviewConfig
+		want int
+	}{
+		{name: "unset", rc: ReviewConfig{}, want: DefaultReviewPerspectiveCount},
+		{name: "blank entries only", rc: ReviewConfig{Perspectives: []string{"", "  "}}, want: DefaultReviewPerspectiveCount},
+		{name: "explicit list", rc: ReviewConfig{Perspectives: []string{"correctness", "security", "tests"}}, want: 3},
+		{name: "linked list wins", rc: ReviewConfig{
+			Perspectives:       []string{"correctness"},
+			PerspectivesSource: &DefinitionSourceConfig{Owner: "o", Repo: "r", Path: "p.yaml"},
+			LinkedPerspectives: &LinkedPerspectives{Names: []string{"a", "b"}},
+		}, want: 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.rc.EffectivePerspectiveCount(); got != tc.want {
+				t.Fatalf("EffectivePerspectiveCount() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+
+	var c Config
+	c.Review.ExternalVerdicts.ReviewerLimitPerHour = intPtr(2)
+	err := c.Review.ExternalVerdicts.ValidateLimits(c.Review.EffectivePerspectiveCount())
+	if err == nil {
+		t.Fatal("reviewer_limit_per_hour: 2 was accepted on a hive with no review.perspectives")
+	}
+	if !strings.Contains(err.Error(), "below the 5 configured review perspectives") {
+		t.Fatalf("refusal does not name the built-in perspective count: %v", err)
+	}
+}

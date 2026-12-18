@@ -163,8 +163,45 @@ func (c ExternalVerdictsConfig) Allowed(login, repo string) (bool, string) {
 	return false, fmt.Sprintf("contributor %q has no external review verdict grant; add review.external_verdicts.grants login=%q role=%q repos=[%q]", login, login, ExternalVerdictRoleReviewer, repo)
 }
 
+// DefaultReviewPerspectiveCount is how many perspectives a hive that never
+// set review.perspectives actually reviews with: review.DefaultPerspectives
+// (correctness, security, intent-alignment, style, docs-currency). The review
+// package imports this one, so the number lives here and
+// review.TestDefaultPerspectiveCountMatchesConfig pins the two together.
+const DefaultReviewPerspectiveCount = 5
+
+// EffectivePerspectiveCount is how many perspectives a PR on this hive is
+// reviewed with, which is what the external verdict admission limits are
+// checked against. An empty perspective list does not mean none: the review
+// swarm runs the built-in set when nothing is configured
+// (review.NewPerspectiveSet), so an unconfigured hive counts those. A hive
+// that also defines perspectives purely by focus text runs more than this
+// reports, so the cross-check is lenient there, never stricter than reality.
+func (r ReviewConfig) EffectivePerspectiveCount() int {
+	names, _ := r.EffectivePerspectives()
+	return perspectiveCountOrDefault(names)
+}
+
+// perspectiveCountOrDefault counts the non-blank names in a perspective
+// selection, or returns DefaultReviewPerspectiveCount when the selection is
+// empty, mirroring how review.NewPerspectiveSet treats an empty list.
+func perspectiveCountOrDefault(names []string) int {
+	count := 0
+	for _, name := range names {
+		if strings.TrimSpace(name) != "" {
+			count++
+		}
+	}
+	if count == 0 {
+		return DefaultReviewPerspectiveCount
+	}
+	return count
+}
+
 // ValidateLimits refuses an admission limit that is not a positive whole
-// number, and a reviewer limit below perspectiveCount. Every perspective
+// number, and a reviewer limit below perspectiveCount. Callers pass
+// ReviewConfig.EffectivePerspectiveCount so an unconfigured hive is checked
+// against the built-in set it really runs, not against zero. Every perspective
 // verdict is one admission (see externalVerdictLimiter.admit), so a reviewer
 // limit below the perspective count would make a fully reviewed PR
 // impossible and the hive would look broken for reasons the operator could
