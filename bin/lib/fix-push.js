@@ -9,6 +9,8 @@ const { randomUUID } = require('crypto');
 const PREFIX = 'hive-fix-push-';
 const REPO = /^[a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+$/i;
 const SHA = /^[a-f0-9]{40}$/i;
+// The assignment supplies the forge's bare hostname, including Enterprise hosts.
+const HOST = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i;
 // What git prints when GitHub itself refuses the push. Anything else (DNS,
 // TLS, a dropped connection, the timeout, an expired key, missing objects in
 // a shallow checkout) says nothing about the PR and is retryable.
@@ -47,7 +49,8 @@ function writeJSON(file, value) {
 }
 
 function validRecord(record) {
-  return record && record.host === 'github.com' && REPO.test(record.repo) && REPO.test(record.head_repo) &&
+  return record && typeof record.host === 'string' && HOST.test(record.host) &&
+    REPO.test(record.repo) && REPO.test(record.head_repo) &&
     !/\/\.{1,2}$/.test(record.head_repo) && Number.isSafeInteger(record.number) && record.number > 0 &&
     SHA.test(record.head_sha) && typeof record.head_ref === 'string' && record.head_ref &&
     typeof record.token === 'string' && /^[a-z0-9_]+$/i.test(record.token) &&

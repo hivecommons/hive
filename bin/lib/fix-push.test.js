@@ -57,6 +57,10 @@ test('lent push records are private, task-scoped, and removable', t => {
   persist({ expires_at: new Date(0).toISOString() });
   const [file] = fs.readdirSync(dir);
   assert.equal(fs.statSync(path.join(dir, file)).mode & 0o777, 0o600);
+  const record = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+  for (const host of [undefined, '', 'https://github.ibm.com', 'github.com@other.example', 'github.com/path', 'github.com:443']) {
+    assert.equal(writeRecord(dir, { ...record, host }), false, `invalid forge host: ${host}`);
+  }
   assert.equal(run({}, 'base/project#43').status, 3);
   assert.equal(run().status, 4);
   deleteRecord(dir, taskID);
@@ -105,7 +109,7 @@ if (args[0] !== 'push') {
 }
 const url = execFileSync(real, ['ls-remote', '--get-url', args[1]], { encoding: 'utf8' }).trim();
 const password = execFileSync(real, ['credential', 'fill'], {
-  input: 'protocol=https\\nhost=github.com\\n\\n', encoding: 'utf8',
+  input: 'protocol=https\\nhost=' + new URL(url).host + '\\n\\n', encoding: 'utf8',
 });
 fs.writeFileSync(${JSON.stringify(path.join(root, 'observed.json'))}, JSON.stringify({
   args, url, lent: password.includes('password=' + process.env.HIVE_FIX_PUSH_TOKEN),
@@ -122,12 +126,17 @@ if (process.env.PUSH_ERROR) {
   assert.equal(refused.status, 8);
   assert.ok(!refused.stderr.includes(token));
   assert.deepEqual(readResult(dir, taskID), { lent_push_result: 'refused', lent_push_detail: 'remote: Permission to fork/project.git denied to ***.' });
-  const pushed = run();
-  assert.equal(pushed.status, 0, pushed.stderr);
-  assert.ok(pushed.stdout.includes(head));
-  const observed = JSON.parse(fs.readFileSync(path.join(root, 'observed.json'), 'utf8'));
-  assert.deepEqual(observed, { args: ['push', url, 'HEAD:refs/heads/fix/branch'], url, lent: true });
-  assert.deepEqual(readResult(dir, taskID), { lent_push_result: 'pushed', lent_push_detail: '' });
+  for (const host of ['github.com', 'github.ibm.com']) {
+    deleteRecord(dir, taskID);
+    persist({ host });
+    const pushURL = `https://${host}/fork/project.git`;
+    const pushed = run();
+    assert.equal(pushed.status, 0, pushed.stderr);
+    assert.ok(pushed.stdout.includes(head));
+    const observed = JSON.parse(fs.readFileSync(path.join(root, 'observed.json'), 'utf8'));
+    assert.deepEqual(observed, { args: ['push', pushURL, 'HEAD:refs/heads/fix/branch'], url: pushURL, lent: true });
+    assert.deepEqual(readResult(dir, taskID), { lent_push_result: 'pushed', lent_push_detail: '' });
+  }
 });
 
 test('lent push reports refused only for a GitHub refusal; other failures are retryable', t => {
