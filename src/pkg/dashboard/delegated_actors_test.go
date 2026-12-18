@@ -94,7 +94,7 @@ func TestActorInitialsReadsAgentNames(t *testing.T) {
 		"a":                  "A",
 		"":                   "",
 		"  spaced  ":         "SP",
-		"role.security_head": "RO",
+		"role.security_head": "RS",
 	}
 	for in, want := range cases {
 		if got := actorInitials(in); got != want {

@@ -162,15 +162,6 @@ func mergeDelegatedActors(events []delegatedActorEvent) []delegatedActor {
 	return out
 }
 
-// shortHead is the 7-character head a hover can carry.
-func shortHead(head string) string {
-	head = strings.TrimSpace(head)
-	if len(head) > 7 {
-		return head[:7]
-	}
-	return head
-}
-
 // delegatedActorEvents gathers the four record sets for one item. Every source
 // is optional: a hive with no review artifact, no rework log or no claim ledger
 // simply contributes fewer events, never an error.
@@ -273,15 +264,6 @@ func (s *Server) delegatedActorsFor(repo string, number int, art review.Artifact
 	return actors
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 // fixPRRefRepo / fixPRRefNumber split the "owner/repo#N" reference the rework
 // log stores. A malformed reference yields "" / 0 and therefore matches nothing.
 func fixPRRefRepo(ref string) string {
@@ -294,7 +276,7 @@ func fixPRRefRepo(ref string) string {
 
 func fixPRRefNumber(ref string) int {
 	i := strings.LastIndex(ref, "#")
-	if i < 0 || i+1 >= len(ref) {
+	if i <= 0 || i+1 >= len(ref) {
 		return 0
 	}
 	n := 0
