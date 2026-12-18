@@ -1770,6 +1770,10 @@ only.
   repository, so the preview sends only the repositories that change; the
   hive-wide scope is never changed. A hive too old to take it says so, and
   the preview is refused.
+- **One repository's required checks:**
+  `{"repo_required_checks": {"org/a": ["build-and-test"]}}` gives `org/a`
+  its own non-empty check list. Send `null` for that repository to restore
+  the hive-wide `required_checks`. The preview sends only changed repositories.
 - **Entries you do not name are kept.** The endpoint replaces each list and
   map it is sent, so the preview reads the current settings and sends the
   merged whole value. It shows every change before and after.
