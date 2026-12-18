@@ -155,8 +155,80 @@ var (
 	forkPushNamedForkRE = regexp.MustCompile(`(?i)\bfork\s+(?:of\s+)?([\w.-]+)/([\w.-]+)`)
 	// forkPushUpstreamGateRE is a refusal by the upstream repository's branch
 	// protection instead.
-	forkPushUpstreamGateRE = regexp.MustCompile(`(?i)\bbranch protection\b|\bprotected branch\b`)
+	forkPushUpstreamGateRE    = regexp.MustCompile(`(?i)\bbranch protection\b|\bprotected branch\b`)
+	fixPushPermissionDeniedRE = regexp.MustCompile(`(?i)\bpermission to ([\w.-]+/[\w.-]+\.git) denied to [\w-]+`)
+	fixPushGitHubForbiddenRE  = regexp.MustCompile(`(?i)unable to access 'https://github\.com/([\w.-]+/[\w.-]+)/?': the requested URL returned error: 403\b`)
+	fixPushForbiddenContextRE = regexp.MustCompile(`(?i)\bgit push\b|\bpush (?:was )?(?:refused|denied|failed|rejected)\b|\b(?:refused|denied|failed to|could not) (?:the )?push\b`)
 )
+
+// recordFixPRPushDenials books holds for PRs whose rework pushes were refused.
+// It reports whether a matching PR is now held for this contributor.
+func (h *ContributeWSHub) recordFixPRPushDenials(c *ContributorConnection, taskID string, prs []WSFixPR, reason string) bool {
+	repos := fixPushPermissionDeniedRE.FindAllStringSubmatch(reason, -1)
+	directEvidence := len(repos) > 0
+	if len(repos) == 0 {
+		lower := strings.ToLower(reason)
+		writeDenied := strings.Contains(lower, "write access to repository not granted")
+		directEvidence = writeDenied
+		repos = fixPushGitHubForbiddenRE.FindAllStringSubmatch(reason, -1)
+		if !writeDenied && (len(repos) == 0 || !fixPushForbiddenContextRE.MatchString(reason)) {
+			return false
+		}
+	}
+	// A denial that names no repository can only be attributed when the
+	// task's PRs all live in one. Fix tasks coalesce on check and signature,
+	// not repository, so one task may carry PRs from two repositories; a
+	// denial printed for one of them says nothing about the other.
+	if len(repos) == 0 && !h.fixPRsShareOneRepo(prs) {
+		return false
+	}
+	blocked := false
+	for _, pr := range prs {
+		repo := h.canonicalRepoKey(pr.Repo)
+		if repo == "" || pr.Number <= 0 {
+			continue
+		}
+		// A fork head is refused under the fork's name, so the PR's head
+		// repository counts as well as its base (hivecommons/hive#24966).
+		headRepo := h.fixPRHeadRepo(repo, pr.Number)
+		matches := len(repos) == 0
+		for _, match := range repos {
+			denied := strings.TrimSuffix(strings.ToLower(match[1]), ".git")
+			if strings.EqualFold(denied, repo) || (headRepo != "" && strings.EqualFold(denied, headRepo)) {
+				matches = true
+				break
+			}
+		}
+		if !matches {
+			continue
+		}
+		hold, outcome := h.recordContributorPushFailure(c, repo, pr.Number, reason, directEvidence, time.Now())
+		if outcome == repoPushHoldBooked || outcome == repoPushHoldBookedOnSecond {
+			h.recordDecision(decisionUsername(c), decisionRefused, taskID, repo, pr.Number,
+				"GitHub refused the relay's push; rework on this PR is held for this contributor until "+hold.Until.UTC().Format(time.RFC3339))
+		}
+		blocked = blocked || outcome == repoPushHoldBooked || outcome == repoPushHoldBookedOnSecond || outcome == repoPushInsideHold
+	}
+	return blocked
+}
+
+// fixPRsShareOneRepo reports whether every PR with a usable repository and
+// number lives in the same canonical repository.
+func (h *ContributeWSHub) fixPRsShareOneRepo(prs []WSFixPR) bool {
+	shared := ""
+	for _, pr := range prs {
+		repo := h.canonicalRepoKey(pr.Repo)
+		if repo == "" || pr.Number <= 0 {
+			continue
+		}
+		if shared == "" {
+			shared = repo
+		} else if !strings.EqualFold(shared, repo) {
+			return false
+		}
+	}
+	return true
+}
 
 // forkPushEvidence is how strongly a reason says the contributor could not
 // push to their fork.
@@ -249,6 +321,7 @@ type contributorRepoPushHold struct {
 	ContributorID string `json:"contributor_id,omitempty"`
 	Username      string `json:"username,omitempty"`
 	Repo          string `json:"repo"`
+	PRNumber      int    `json:"pr_number,omitempty"` // zero for a repository-wide hold
 	// Count is how many holds this contributor has had from this repository
 	// without a verified pull request in between; it picks the duration.
 	Count  int       `json:"count"`
@@ -337,6 +410,15 @@ func contributorRepoPushHoldKey(identity, repo string) string {
 	return identity + "\x00" + repo
 }
 
+// contributorPushHoldKey uses PR number zero for a repository-wide hold.
+func contributorPushHoldKey(identity, repo string, prNumber int) string {
+	key := contributorRepoPushHoldKey(identity, repo)
+	if key != "" && prNumber > 0 {
+		key += "#" + strconv.Itoa(prNumber)
+	}
+	return key
+}
+
 // normalizePushHoldReason prepares the relay's reason for the ledger, as the
 // idle-completion ledger does: token redacted, one line, capped.
 func normalizePushHoldReason(reason string) string {
@@ -353,15 +435,19 @@ func (h *ContributeWSHub) bookContributorRepoPushHold(c *ContributorConnection, 
 	return rec, outcome == repoPushHoldBooked
 }
 
-// recordContributorRepoPushFailure applies one reported fork push failure of
+// recordContributorRepoPushFailure applies one reported repository-wide fork push failure of
 // c's contributor in repo at now. With scope-backed evidence it books the
 // hold at once. Without, the first report is a strike that books nothing and
 // the second inside contributorRepoPushStrikeWindow books the hold. A report
 // inside a standing hold changes nothing in the ledger (repoPushInsideHold).
 // It returns the record as it now stands and what happened.
 func (h *ContributeWSHub) recordContributorRepoPushFailure(c *ContributorConnection, repo, reason string, scopeBacked bool, now time.Time) (contributorRepoPushHold, repoPushFailureOutcome) {
+	return h.recordContributorPushFailure(c, repo, 0, reason, scopeBacked, now)
+}
+
+func (h *ContributeWSHub) recordContributorPushFailure(c *ContributorConnection, repo string, prNumber int, reason string, directEvidence bool, now time.Time) (contributorRepoPushHold, repoPushFailureOutcome) {
 	identity := contributorFlapIdentity(c)
-	key := contributorRepoPushHoldKey(identity, repo)
+	key := contributorPushHoldKey(identity, repo, prNumber)
 	if h == nil || key == "" {
 		return contributorRepoPushHold{}, repoPushNothing
 	}
@@ -382,9 +468,10 @@ func (h *ContributeWSHub) recordContributorRepoPushFailure(c *ContributorConnect
 	rec.ContributorID = c.profile.ContributorID
 	rec.Username = c.profile.GitHubUsername
 	rec.Repo = strings.TrimSpace(repo)
+	rec.PRNumber = prNumber
 	outcome := repoPushStrike
 	switch {
-	case scopeBacked:
+	case directEvidence:
 		outcome = repoPushHoldBooked
 	case secondStrike:
 		outcome = repoPushHoldBookedOnSecond
@@ -435,10 +522,8 @@ func (h *ContributeWSHub) pruneContributorRepoPushHoldsLocked(now time.Time) {
 	}
 }
 
-// clearContributorRepoPushHold forgets identity's hold from repo and its
-// count, and reports whether there was a record. Called when the hub has
-// verified a pull request by that contributor in that repository: the push
-// works.
+// clearContributorRepoPushHold clears the repository-wide fork push hold.
+// A verified issue PR does not establish access to a rework PR's head.
 func (h *ContributeWSHub) clearContributorRepoPushHold(identity, repo string) bool {
 	key := contributorRepoPushHoldKey(identity, repo)
 	if h == nil || key == "" {
@@ -477,6 +562,12 @@ func (h *ContributeWSHub) contributorRepoPushHoldActive(identity, repo string, n
 // account (contributorFlapIdentity) and records its login, so any active
 // hold of that login on repo answers.
 func (h *ContributeWSHub) contributorRepoPushHeldLogin(login, repo string, now time.Time) (contributorRepoPushHold, bool) {
+	return h.contributorPushHeldLogin(login, repo, 0, now)
+}
+
+// contributorPushHeldLogin checks the hold for login on a specific PR.
+// PR number zero checks the repository-wide hold.
+func (h *ContributeWSHub) contributorPushHeldLogin(login, repo string, prNumber int, now time.Time) (contributorRepoPushHold, bool) {
 	login, repo = strings.TrimSpace(login), strings.TrimSpace(repo)
 	if h == nil || login == "" || repo == "" {
 		return contributorRepoPushHold{}, false
@@ -484,7 +575,7 @@ func (h *ContributeWSHub) contributorRepoPushHeldLogin(login, repo string, now t
 	h.pushHoldMu.Lock()
 	defer h.pushHoldMu.Unlock()
 	for _, rec := range h.repoPushHolds {
-		if rec.Count > 0 && now.Before(rec.Until) && strings.EqualFold(rec.Username, login) && strings.EqualFold(rec.Repo, repo) {
+		if rec.PRNumber == prNumber && rec.Count > 0 && now.Before(rec.Until) && strings.EqualFold(rec.Username, login) && strings.EqualFold(rec.Repo, repo) {
 			return rec, true
 		}
 	}
@@ -682,11 +773,12 @@ func pushHoldLetGo(fix bool) string {
 // ContributorRepoPushHoldView is one active hold as GET /api/contributors
 // shows it, on the contributor it belongs to.
 type ContributorRepoPushHoldView struct {
-	Repo   string `json:"repo"`
-	Reason string `json:"reason,omitempty"`
-	Count  int    `json:"count"`
-	HeldAt string `json:"held_at"`
-	Until  string `json:"until"`
+	Repo     string `json:"repo"`
+	PRNumber int    `json:"pr_number,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Count    int    `json:"count"`
+	HeldAt   string `json:"held_at"`
+	Until    string `json:"until"`
 }
 
 // RepoPushHolds returns the holds active at now, keyed by ContributorID and
@@ -702,16 +794,22 @@ func (h *ContributeWSHub) RepoPushHolds(now time.Time) map[string][]ContributorR
 			continue
 		}
 		out[rec.ContributorID] = append(out[rec.ContributorID], ContributorRepoPushHoldView{
-			Repo:   rec.Repo,
-			Reason: rec.Reason,
-			Count:  rec.Count,
-			HeldAt: rec.HeldAt.UTC().Format(time.RFC3339),
-			Until:  rec.Until.UTC().Format(time.RFC3339),
+			Repo:     rec.Repo,
+			PRNumber: rec.PRNumber,
+			Reason:   rec.Reason,
+			Count:    rec.Count,
+			HeldAt:   rec.HeldAt.UTC().Format(time.RFC3339),
+			Until:    rec.Until.UTC().Format(time.RFC3339),
 		})
 	}
 	h.pushHoldMu.Unlock()
 	for _, views := range out {
-		sort.Slice(views, func(i, j int) bool { return views[i].Repo < views[j].Repo })
+		sort.Slice(views, func(i, j int) bool {
+			if views[i].Repo == views[j].Repo {
+				return views[i].PRNumber < views[j].PRNumber
+			}
+			return views[i].Repo < views[j].Repo
+		})
 	}
 	return out
 }
@@ -741,7 +839,7 @@ func (h *ContributeWSHub) loadContributorRepoPushHolds() {
 	}
 	now := time.Now()
 	for _, rec := range records {
-		key := contributorRepoPushHoldKey(rec.Identity, rec.Repo)
+		key := contributorPushHoldKey(rec.Identity, rec.Repo, rec.PRNumber)
 		if key == "" || rec.forgotten(now) {
 			continue
 		}

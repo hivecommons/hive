@@ -11,6 +11,37 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.309.0)
+
+### Added
+
+- The hive can now file a GitHub issue from a chat message. Inbound issue intake (#25186) is off by default and fails closed: only the Discord user ids in `intake.discord.operators` may file, and only in channels bound by `intake.discord.channels`, each entry naming the repository (or the hive project, whose primary repo it files into) with no syntax needed in the message. The first line becomes the issue title with a type indicator (a Conventional Commits prefix maps to its emoji, anything else gets `intake.discord.title_prefix`, default `✨`), the rest becomes the body plus provenance (transport, channel, message id, timestamp, sender, permalink, project), and the issue carries `origin/intake` and the label set a fresh owner-filed issue has (`triage/accepted`, `help wanted`, `stage/010-actionable` by default) so it enters the actionable queue instead of parking as untriaged. A `repo: owner/name` first line files into a different repository. A message id files at most once: a ledger makes a retried delivery a no-op, on top of the exact-title reuse. The bot starts a thread on the message and posts the issue link in it. The Discord transport reuses the Ask front-end's gateway client and unprivileged intents (mention trigger); a channel bound with `all_messages: true` files every operator message and needs the Message Content intent. See `src/docs/issue-intake.md` for setup.
+- Hooks can now attach to three pull-request transitions — `pr_stage_changed`, `pr_merged` and `pr_closed` — with CEL `when:` predicates over the PR's repo, number, title, URL, author and author kind, the from/to stages, the merger and merge path, or whoever closed it, so an operator can notify on PR progress without polling the dashboard. `pr_stage_changed` is emitted raw and unsettled; the operator-notice route applies the settle window. See #25210.
+- Add the operator PR notice foundation (`pkg/prnotice`): a durable, versioned `/data` store for per-operator preferences, watches, pending settle items, the at-most-once delivery ledger, burst windows and email digest items, plus a clock- and sender-injected engine that applies the settle window, de-duplicates each transition occurrence per channel, coalesces bursts into one summary per channel, and audits every send and suppression. No hooks, routes or emitters are wired yet (#25213, part of #25209).
+
+### Fixed
+
+- Record GitHub write denials on contributor rework as blocked, including a denial on the PR's fork branch, and keep blocked runs out of the model and run-configuration stats. Rework on that PR is no longer offered to the refused contributor, while other relays can still take it and the contributor's other PRs in the repository are not withheld ([#24966](https://github.com/hivecommons/hive/issues/24966)).
+- `just contribute-hive` now passes `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED`, `HIVE_CONTRIBUTOR_BUDGET_KIND` and `HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD` into the contributor container, so the ways out of a `quota_unmeasurable` hold that the relay names (for example on a Copilot relay) actually reach the relay (#25164).
+
+## 2026-12-18 (v6.308.1)
+
+### Fixed
+
+- A delivered work bundle is now visible where an operator looks for it: every render of a kick logs one `work bundle:` lane-log line per package, renewals of an already-held bundle included, naming the root, the children, the joined delta, the reason and whether the package was `delivered` in that kick or `withheld` as a ledger-only renewal; and prompt history keeps the head and the tail of an oversized prompt around the truncation marker instead of the head alone, so the actionable list and its WORK PACKAGE block at the end of a kick survive in the stored entry (hivecommons/hive#25196).
+- The Prow merge-gate self-satisfaction pass now takes the recorded review aggregate as its approval evidence, so an approving verdict written by the swarm applies `lgtm` and `approved` without waiting for a person to add them by hand (#25151, #25149, #25080). The pass previously read only the stage label and the author's trust tier, so a head the swarm had approved stayed unlabelled whenever the stage engine had not yet moved the PR to 080/095/100. A verdict that arrived through the external Clanker route reaches this decision exactly as a resident one does, because both record through the same `recordReviewVerdict` path and the same `review-verdicts.json` artifact. The labels are refused for a partial perspective set, any withholding perspective (`requires_human`, `changes_requested`, `reject`), an aggregate recorded for an older head or for a PR body that has since been edited, a stage that records a non-review refusal (060 gated, 070-074 sent back to an author, 085 parked on a decision, 090 a person's merge), and every existing human gate: `needs-human` and other hold labels, oversize changes, the author trust tier, a sentinel alert, and an open change request. Each write is audited with `evidence=aggregate`, the aggregate's verdict and head, and the perspectives that approved.
+
+## 2026-12-18 (v6.308.0)
+
+### Added
+
+- The Hive activity monitor's **Repo** filter now names how much each option would show — `hivecommons/forager (12)`, `All repos (37)` — so a glance at the menu tells you which project holds the work instead of opening each one in turn. A number is the rows that option would draw under the other filters in force (kind, search, Since, Author, Filed by, Decisions, Needs attention / Your turn / On hold and the label chips), counted with the same row rule as the list, so a PR drawn on its issue's row counts once. The figures move when those filters change and hold still when the Repo filter itself is what changed, and a repository with nothing matching still lists at `(0)` so an idle project stays visible.
+
+### Fixed
+
+- An external verdict array no longer loses new work when one of its perspectives is already recorded. `POST /api/contribute/review-verdict` now records and posts the new perspectives in one comment-only review and reports the recorded set in `perspectives` and the already-recorded set in `skipped`. This is the normal case on a hive whose single-perspective Clanker turns have already reviewed the head, where the whole array used to be refused as `duplicate` and nothing landed. An array whose perspectives are all already recorded is still refused as `duplicate`, and the single-object form is unchanged.
+- The Hive activity monitor is usable on a phone or tablet again. The Merged odometer keeps its "N today · N this week · R/hr" counts as a readable second line instead of hiding them; the row verbs carry a full 44px tap target around their 26px painted pill; preparation-train and PR-connector rows draw the compact phone layout instead of falling back to the desktop grid; the title, grip and chevron share one header line with all five tools behind a single ⋯ control; the freshness line moves into the sticky bar so more rows fit above the fold; a cold load paints the last cached payload or a skeleton instead of a 0 badge and "Waiting for the first scan…"; titles clamp at two lines; the repo chip no longer clips; the fixed Ask Hive button gets a reserved bottom gutter; and 768px tablets and landscape phones get the same compact rows, full odometer text and no blank selection boxes.
+
 ## 2026-12-18 (v6.307.2)
 
 ### Fixed
