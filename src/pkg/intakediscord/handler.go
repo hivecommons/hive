@@ -195,6 +195,9 @@ func (h *Handler) selfID() string {
 	return h.self
 }
 
+// mentions reports a message addressed to the bot: Discord lists the user in
+// the mentions array, and the content carries the <@id> (or <@!id>) token,
+// so either is accepted.
 func mentions(m Message, self string) bool {
 	if self == "" {
 		return false
@@ -204,7 +207,7 @@ func mentions(m Message, self string) bool {
 			return true
 		}
 	}
-	return false
+	return strings.Contains(m.Content, "<@"+self+">") || strings.Contains(m.Content, "<@!"+self+">")
 }
 
 // CleanText drops mentions and mention-shaped noise and trims.

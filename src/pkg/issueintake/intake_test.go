@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hivecommons/hive/pkg/github"
 )
@@ -321,7 +322,8 @@ func TestBuildTitle(t *testing.T) {
 func TestBuildTitleTruncates(t *testing.T) {
 	long := strings.Repeat("a", 300)
 	got := BuildTitle(long, "✨")
-	if got != "✨ "+strings.Repeat("a", titleMaxRunes) {
-		t.Errorf("title not truncated to %d runes", titleMaxRunes)
+	// The cap is on the whole title, prefix included.
+	if want := "✨ " + strings.Repeat("a", titleMaxRunes-2); got != want {
+		t.Errorf("title not truncated to %d runes: got %d", titleMaxRunes, utf8.RuneCountInString(got))
 	}
 }
