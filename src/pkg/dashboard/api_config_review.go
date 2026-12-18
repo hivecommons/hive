@@ -63,6 +63,21 @@ type reviewSection struct {
 	// linked means the resolver will refuse to fetch it, so the dialog says so
 	// and points at Settings, Security, Prompt sources (#18797).
 	PerspectivesSourceApproved bool `json:"perspectives_source_approved"`
+	// ExternalVerdicts shadows the embedded review.external_verdicts block so
+	// the Features tab always receives it. The embedded field carries
+	// omitzero, which would drop the block while it is off and empty and left
+	// the dialog with no switch to turn it on. The view carries an explicit
+	// off shape: the config fields themselves are omitempty, so marshalling
+	// them directly would render {} rather than enabled:false plus an empty
+	// grant list, and a client could not tell off from absent.
+	ExternalVerdicts externalVerdictsSection `json:"external_verdicts"`
+}
+
+// externalVerdictsSection is the review.external_verdicts block as the
+// dashboard always sees it. Both keys are always present so "off" is explicit.
+type externalVerdictsSection struct {
+	Enabled bool                          `json:"enabled"`
+	Grants  []config.ExternalVerdictGrant `json:"grants"`
 }
 
 // perspectivesSourceStatusUnresolved marks a set source with no resolved set.
@@ -120,6 +135,12 @@ func reviewSectionResponse(cfg *config.Config) reviewSection {
 		rc = cfg.Review
 	}
 	out := reviewSection{ReviewConfig: rc, BuiltinPerspectives: builtin, ReviewerCandidates: reviewerCandidates(cfg), ReviewerAutoscale: reviewerAutoscaleResolution(cfg)}
+	// The embedded block carries omitzero, so copy it to the always-rendered
+	// shadow field the Features dialog reads (see reviewSection.ExternalVerdicts).
+	out.ExternalVerdicts = externalVerdictsSection{Enabled: rc.ExternalVerdicts.Enabled, Grants: rc.ExternalVerdicts.Grants}
+	if out.ExternalVerdicts.Grants == nil {
+		out.ExternalVerdicts.Grants = []config.ExternalVerdictGrant{}
+	}
 	out.LinkedPerspectiveNames, out.LinkedPerspectivePrompts = rc.EffectivePerspectives()
 	if src := rc.PerspectivesSource; src.IsSet() {
 		out.PerspectivesLinked = true
@@ -251,6 +272,11 @@ type reviewConfigPutBody struct {
 	// dialog always sends the full sub-object it rendered. Absent key
 	// still leaves the block untouched, matching the contract above.
 	Recommendations *config.RecommendationsConfig `json:"recommendations"`
+	// ExternalVerdicts replaces review.external_verdicts whole: the enable
+	// switch and the grant list only mean something together, so a per-key
+	// write could leave an enabled block that admits nobody. An absent key
+	// leaves the block untouched (hivecommons/hive#24977).
+	ExternalVerdicts *config.ExternalVerdictsConfig `json:"external_verdicts"`
 	// ReviewBots carries the one editable classification.review_bots
 	// field (#10481). Logins are deliberately not accepted: adding one
 	// grants thread-resolution rights and stays a config-file edit.
@@ -308,6 +334,18 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	if err := decodeBody(r, &body); err != nil {
 		jsonError(w, "invalid body", http.StatusBadRequest)
 		return
+	}
+
+	// external_verdicts is validated before anything is mutated, so a bad
+	// grant rejects the whole request rather than saving a partial block.
+	var externalVerdicts *config.ExternalVerdictsConfig
+	if body.ExternalVerdicts != nil {
+		normalized, err := normalizeExternalVerdictsBody(*body.ExternalVerdicts)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		externalVerdicts = &normalized
 	}
 
 	// perspectives_source is parsed and gated before anything is mutated.
@@ -753,6 +791,9 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 		}
 		cfg.Review.Recommendations = rec
 	}
+	if externalVerdicts != nil {
+		cfg.Review.ExternalVerdicts = *externalVerdicts
+	}
 
 	cfg.Review.Severity = severity
 	cfg.Review.Backlog = backlog
@@ -778,6 +819,88 @@ func (s *Server) handleReviewConfigPut(w http.ResponseWriter, r *http.Request) {
 	}
 	s.refreshAndPersist()
 	okResponse(w, map[string]string{"status": "updated"})
+}
+
+// normalizeExternalVerdictsBody validates a review.external_verdicts value
+// with the config package's own rules and returns the trimmed, normalized
+// copy to store. Login and role are lower-cased the way the loader and
+// ExternalVerdictsConfig.Allowed compare them, so a grant stored as OctoCat or
+// Reviewer remains editable and can still be switched off from the dashboard;
+// rejecting the case instead would strand a hand-edited hive.yaml value behind
+// a 400. Enabled with no grants is refused outright: it would admit nobody
+// while looking like a grant.
+func normalizeExternalVerdictsBody(in config.ExternalVerdictsConfig) (config.ExternalVerdictsConfig, error) {
+	out := config.ExternalVerdictsConfig{Enabled: in.Enabled}
+	out.Grants = make([]config.ExternalVerdictGrant, 0, len(in.Grants))
+	// Turning the switch off must always be possible from the dashboard, even
+	// when the stored grants use shapes the stricter enabled-path checks below
+	// would refuse (the YAML loader accepts more than they do). A disabled
+	// block authorizes nothing, so it is normalized and stored without those
+	// checks; the structural checks apply only to the enabled state they
+	// govern.
+	if !in.Enabled {
+		for _, grant := range in.Grants {
+			out.Grants = append(out.Grants, config.ExternalVerdictGrant{
+				Login: strings.ToLower(strings.TrimSpace(grant.Login)),
+				Role:  strings.ToLower(strings.TrimSpace(grant.Role)),
+				Repos: trimmedExternalVerdictRepos(grant.Repos),
+			})
+		}
+		return out, nil
+	}
+	if len(in.Grants) == 0 {
+		return out, fmt.Errorf("review.external_verdicts.enabled is on but no grants are listed; an empty grant list admits nobody, so add a grant or turn the switch off")
+	}
+	for i, grant := range in.Grants {
+		login := strings.ToLower(strings.TrimSpace(grant.Login))
+		if login == "" {
+			return out, fmt.Errorf("review.external_verdicts.grants[%d].login is required", i)
+		}
+		role := strings.ToLower(strings.TrimSpace(grant.Role))
+		if role != config.ExternalVerdictRoleReviewer {
+			return out, fmt.Errorf("review.external_verdicts.grants[%d].role %q must be %q", i, grant.Role, config.ExternalVerdictRoleReviewer)
+		}
+		repos := trimmedExternalVerdictRepos(grant.Repos)
+		if len(repos) == 0 {
+			return out, fmt.Errorf("review.external_verdicts.grants[%d].repos is required; a grant must name the repositories it covers", i)
+		}
+		for j, repo := range repos {
+			if !externalVerdictRepoShape(repo) {
+				return out, fmt.Errorf("review.external_verdicts.grants[%d].repos[%d] %q must be owner/name", i, j, repo)
+			}
+		}
+		out.Grants = append(out.Grants, config.ExternalVerdictGrant{Login: login, Role: role, Repos: repos})
+	}
+	// The loader's validators catch duplicate grants and anything else the
+	// config package must agree on.
+	if err := out.Validate(); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// trimmedExternalVerdictRepos trims the repository names without changing
+// their shape, so an off block saves whatever the loader accepted.
+func trimmedExternalVerdictRepos(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, repo := range in {
+		if repo = strings.TrimSpace(repo); repo != "" {
+			out = append(out, repo)
+		}
+	}
+	return out
+}
+
+// externalVerdictRepoShape reports whether repo is exactly owner/name: one
+// slash with a non-empty segment on each side. The loader accepts any value
+// containing a slash, which also lets owner/name/extra through; the API names
+// that as not owner/name instead of storing it.
+func externalVerdictRepoShape(repo string) bool {
+	if strings.Count(repo, "/") != 1 {
+		return false
+	}
+	owner, name, _ := strings.Cut(repo, "/")
+	return owner != "" && name != ""
 }
 
 // perspectivesSourceError is a refusal from parsePerspectivesSourceBody.

@@ -393,6 +393,137 @@
       }
     }
 
+    // ── Review Gate → External review verdicts (review.external_verdicts) ──
+    // The route by which a reviewer outside the hive records a verdict. The
+    // block is owner-only and off by default; an empty grant list admits nobody
+    // even while it is on. The grant editor stages the whole block (enabled
+    // plus every grant) because the server replaces it whole on each PUT.
+    function externalVerdictsNormalized(value) {
+      const ev = value || {};
+      const grants = Array.isArray(ev.grants) ? ev.grants : [];
+      return {
+        enabled: ev.enabled === true,
+        grants: grants.filter(g => g && typeof g === 'object').map(g => ({
+          login: String(g.login || '').trim(),
+          role: 'reviewer',
+          repos: (Array.isArray(g.repos) ? g.repos : []).map(r => String(r == null ? '' : r).trim()).filter(Boolean)
+        }))
+      };
+    }
+
+    // externalVerdictRepoName returns the trimmed owner/name repository, or ''
+    // when the value is not exactly one slash with a segment on each side.
+    function externalVerdictRepoName(value) {
+      const repo = String(value || '').trim();
+      return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? repo : '';
+    }
+
+    function externalVerdictsWithGrant(value, login, repos) {
+      const ev = externalVerdictsNormalized(value);
+      ev.grants.push({ login: String(login || '').trim(), role: 'reviewer', repos: (Array.isArray(repos) ? repos : []).map(r => String(r || '').trim()).filter(Boolean) });
+      return ev;
+    }
+
+    function externalVerdictsWithoutGrant(value, index) {
+      const ev = externalVerdictsNormalized(value);
+      if (index >= 0 && index < ev.grants.length) ev.grants.splice(index, 1);
+      return ev;
+    }
+
+    // externalVerdictsWithRepo returns null when repo is not owner/name, so the
+    // caller can say so instead of staging an ungrantable value.
+    function externalVerdictsWithRepo(value, index, repo) {
+      const ev = externalVerdictsNormalized(value);
+      const name = externalVerdictRepoName(repo);
+      if (!name || !ev.grants[index]) return null;
+      if (!ev.grants[index].repos.some(r => r.toLowerCase() === name.toLowerCase())) ev.grants[index].repos.push(name);
+      return ev;
+    }
+
+    function externalVerdictsWithoutRepo(value, index, repo) {
+      const ev = externalVerdictsNormalized(value);
+      if (!ev.grants[index]) return ev;
+      const key = String(repo || '').trim().toLowerCase();
+      ev.grants[index].repos = ev.grants[index].repos.filter(r => r.toLowerCase() !== key);
+      return ev;
+    }
+
+    function externalVerdictsCurrent() {
+      const staged = ((_configState.dirty || {}).review || {}).external_verdicts;
+      if (staged) return externalVerdictsNormalized(staged);
+      return externalVerdictsNormalized((((_configState.data || {}).review) || {}).external_verdicts);
+    }
+
+    function externalVerdictsFromDOM() {
+      const sw = document.getElementById('rv-external-verdicts-switch');
+      const grants = Array.from(document.querySelectorAll('#rv-external-verdicts .ev-grant-row')).map(row => ({
+        login: (row.querySelector('.ev-grant-login') || {}).value || '',
+        role: 'reviewer',
+        repos: Array.from(row.querySelectorAll('.ev-repo-chip')).map(chip => chip.dataset.repo || '')
+      }));
+      return externalVerdictsNormalized({ enabled: !!(sw && sw.classList.contains('on')), grants });
+    }
+
+    function externalVerdictsStage(next, opts) {
+      markDirty('review', 'external_verdicts', externalVerdictsNormalized(next));
+      const host = document.getElementById('rv-external-verdicts');
+      if (host) {
+        const holder = document.createElement('div');
+        holder.innerHTML = renderExternalVerdictsSection({ external_verdicts: next }, true);
+        const replacement = holder.firstElementChild;
+        if (replacement) host.replaceWith(replacement);
+      }
+      if (opts && opts.focus) {
+        const el = document.querySelector(opts.focus);
+        if (el) el.focus();
+      }
+    }
+
+    function externalVerdictRepoChipHtml(repo, index) {
+      return `<span class="ev-repo-chip" data-repo="${esc(repo)}"><code>${esc(repo)}</code><button type="button" class="ev-repo-chip-x" data-ux-tier="advanced" data-action="gh109" data-arg0="${esc(String(index))}" data-arg1="${esc(repo)}" data-arg-types="s,s" aria-label="Remove repository ${esc(repo)} from this grant">&times;</button></span>`;
+    }
+
+    function externalVerdictGrantRowHtml(grant, index) {
+      const g = grant || {};
+      const repos = Array.isArray(g.repos) ? g.repos : [];
+      return `<tr class="ev-grant-row" data-index="${esc(String(index))}">
+              <td><input type="text" class="ev-grant-login" data-ux-tier="advanced" value="${esc(g.login || '')}" placeholder="lower-case GitHub login" spellcheck="false" autocomplete="off" aria-label="Granted GitHub login, lower-case" data-change-action="gh107"></td>
+              <td><div class="ev-repo-chips">${repos.map(r => externalVerdictRepoChipHtml(r, index)).join('')}</div>
+                <div class="ev-repo-add">
+                  <input type="text" id="ev-grant-repo-${esc(String(index))}" class="ev-grant-repo-input" data-ux-tier="advanced" placeholder="owner/name" spellcheck="false" autocomplete="off" aria-label="Add a repository to this grant, as owner/name" data-keydown-action="gh111" data-keys="Enter" data-prevent="1" data-arg0="${esc(String(index))}" data-arg-types="s">
+                  <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-ux-tier="advanced" data-action="gh111" data-arg0="${esc(String(index))}" data-arg-types="s">add repo</button>
+                </div></td>
+              <td><code>reviewer</code></td>
+              <td><button type="button" class="hv-btn btn-secondary btn-sm btn-small btn-primary" data-ux-tier="advanced" data-action="gh108" data-arg0="${esc(String(index))}" data-arg-types="s" aria-label="Remove the grant for ${esc(g.login || 'this row')}">remove</button></td>
+            </tr>`;
+    }
+
+    // renderExternalVerdictsSection renders the owner-only switch and grant
+    // editor. A non-owner gets nothing: the PUT is owner-gated server-side, so
+    // showing the controls would only invite a refused save.
+    function renderExternalVerdictsSection(rv, canEdit) {
+      if (!canEdit) return '';
+      const saved = (rv && rv.external_verdicts) || {};
+      const staged = ((_configState.dirty || {}).review || {}).external_verdicts;
+      const ev = externalVerdictsNormalized(staged || saved);
+      const rows = ev.grants.map((g, i) => externalVerdictGrantRowHtml(g, i)).join('');
+      return `<div class="settings-subsection" id="rv-external-verdicts">
+          <div class="settings-subsection-title">External review verdicts ${yamlHint('review.external_verdicts.enabled')} ${settingHelpMark('review-swarm', 'configuration', 'External review verdicts', `Lets a reviewer that runs outside the hive record a review verdict, so the Review n/5 counter can advance for it. Off by default. A granted login may record a verdict only for the repositories named on its grant.`)}</div>
+          <div class="config-toggle">
+            <div class="config-toggle-switch ${ev.enabled ? 'on' : ''}" id="rv-external-verdicts-switch" data-ux-tier="advanced" data-action="gh106" role="switch" aria-checked="${ev.enabled ? 'true' : 'false'}"></div>
+            <span class="config-toggle-label">Allow granted outside reviewers to record a verdict ${settingHelpMark('review-swarm', 'configuration', 'Allow granted outside reviewers to record a verdict', `Turn on to let a login on the grant list record a review verdict. The default stays off, and an empty grant list admits nobody even while this is on.`)}</span>
+          </div>
+          <p class="config-help" id="rv-external-verdicts-copy">A granted login may record a review verdict for the named repositories only. The hive posts the review as a comment under its own App identity, with a footer naming that contributor. It never approves and never merges. The route refuses an ungranted login, an out-of-grant repository, a pull request the login authored, and a stale head. The grant requires the reviewer role. The hive does not check a contributor tier on this route, so grant only a login you already trust. An empty grant list admits nobody even while the switch is on.</p>
+          <table class="ev-grant-table" aria-describedby="rv-external-verdicts-copy">
+            <thead><tr><th scope="col">Login ${yamlHint('review.external_verdicts.grants[].login')}</th><th scope="col">Repositories ${yamlHint('review.external_verdicts.grants[].repos[]')}</th><th scope="col">Role ${yamlHint('review.external_verdicts.grants[].role')}</th><th scope="col">Actions</th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="4" class="text-muted">No grants. Add one to name a reviewer.</td></tr>'}</tbody>
+          </table>
+          <div class="config-field mt-3">
+            <button type="button" class="hv-btn btn-secondary btn-sm btn-small" data-ux-tier="advanced" data-action="gh110">Add grant</button>
+          </div>
+        </div>`;
+    }
+
     // renderGovFeatures renders operational features that are not security posture
     // controls. ioscan moved to Security/Input Defense; OpenTelemetry and retro
     // stay here as observability/quality-loop settings. The tab is organised
@@ -1098,6 +1229,7 @@
             <div id="review-outcomes-summary" style="font-size:0.72rem;color:var(--muted);margin-top:var(--sp-3)"></div>
           </div>
         </div>
+        ${renderExternalVerdictsSection(rv, rvCanEdit)}
         <div class="settings-subsection">
           <div class="settings-subsection-title">Reviewer-stated rules ${yamlHint('review_feedback.rules')} ${settingHelpMark('settings', 'features', 'Reviewer-stated rules', `When a person reviewing one of the hive's own PRs states a rule or a source of truth, the hive records it in its knowledge (the review-rules channel), replies on the PR with the rule id, and gives it to the authoring agent on its next run. Choose which phrases count and whose rules are recorded at once; others are queued for you.`)}</div>
           <div id="cfg-review-rules-host"><div class="fs-sm text-muted">Loading…</div></div>
