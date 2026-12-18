@@ -229,6 +229,129 @@ func TestParseMessage_TypeIndicator(t *testing.T) {
 	}
 }
 
+func TestParseMessage_Errors(t *testing.T) {
+	for name, text := range map[string]string{
+		"empty":        "",
+		"blank lines":  "\n \n",
+		"prefix only":  "feat(scope)!:",
+		"mark only":    "🐛",
+		"over the cap": strings.Repeat("é", TitleMaxRunes+1),
+	} {
+		if _, _, err := ParseMessage(text); err == nil {
+			t.Errorf("%s: ParseMessage(%q) = nil error", name, text)
+		}
+	}
+	if _, _, err := ParseMessage(strings.Repeat("é", TitleMaxRunes)); err != nil {
+		t.Errorf("a title of exactly %d runes must parse; got %v", TitleMaxRunes, err)
+	}
+}
+
+func TestHandle_MessageWithoutIDIsRejected(t *testing.T) {
+	filer := &fakeFiler{}
+	s := newTestService(t, filer)
+	msg := ownerMessage("  ", "feat: no id")
+	res := s.Handle(context.Background(), msg)
+	if res.Outcome != OutcomeRejected || len(filer.drafts) != 0 {
+		t.Fatalf("outcome=%s filed=%d; a message without an id must be rejected unfiled", res.Outcome, len(filer.drafts))
+	}
+	if !strings.Contains(res.Reply, "no id") {
+		t.Errorf("reply = %q, want the missing-id reason", res.Reply)
+	}
+}
+
+func TestHandle_ProvenanceFallsBackToReceiveTimeAndBareSender(t *testing.T) {
+	filer := &fakeFiler{}
+	s := newTestService(t, filer)
+	msg := Message{Transport: " Discord ", ChannelID: "chan-1", ID: "m8", SenderID: "owner-1", Text: "feat: bare"}
+	if res := s.Handle(context.Background(), msg); res.Outcome != OutcomeFiled {
+		t.Fatalf("outcome = %s (%v)", res.Outcome, res.Err)
+	}
+	body := filer.drafts[0].Body
+	if !strings.Contains(body, "Filed from discord by owner-1 at 2026-12-18T16:00:00Z") {
+		t.Errorf("body lacks the receive-time, bare-sender provenance:\n%s", body)
+	}
+}
+
+func TestHandle_EmptyTransportKeysAsUnknown(t *testing.T) {
+	filer := &fakeFiler{}
+	s := newTestService(t, filer)
+	msg := ownerMessage("m9", "feat: x")
+	msg.Transport = ""
+	if res := s.Handle(context.Background(), msg); res.Outcome != OutcomeFiled {
+		t.Fatalf("outcome = %s (%v)", res.Outcome, res.Err)
+	}
+	if !strings.Contains(filer.drafts[0].Body, ProvenanceMarkerPrefix+"transport=unknown ") {
+		t.Errorf("body = %q, want transport=unknown", filer.drafts[0].Body)
+	}
+}
+
+func TestHandle_ReplyUsesNumberWhenFilerHasNoURL(t *testing.T) {
+	filer := &fakeFiler{}
+	s := newTestService(t, filer)
+	msg := ownerMessage("m10", "feat: x")
+	s.seen.Record("discord:m10", Filed{Number: 12})
+	res := s.Handle(context.Background(), msg)
+	if res.Outcome != OutcomeReplayed || res.Reply != "Already filed as #12" {
+		t.Fatalf("outcome=%s reply=%q", res.Outcome, res.Reply)
+	}
+	if replyFor(Filed{Number: 3}, false) != "Filed #3" {
+		t.Errorf("replyFor = %q", replyFor(Filed{Number: 3}, false))
+	}
+}
+
+func TestHandle_InflightClaimReportsReplayed(t *testing.T) {
+	filer := &fakeFiler{}
+	s := newTestService(t, filer)
+	if !s.claim("discord:m11") {
+		t.Fatal("first claim must succeed")
+	}
+	res := s.Handle(context.Background(), ownerMessage("m11", "feat: busy"))
+	if res.Outcome != OutcomeReplayed || len(filer.drafts) != 0 {
+		t.Fatalf("outcome=%s filed=%d; an in-flight id must not file again", res.Outcome, len(filer.drafts))
+	}
+	s.release("discord:m11")
+	if res := s.Handle(context.Background(), ownerMessage("m11", "feat: busy")); res.Outcome != OutcomeFiled {
+		t.Fatalf("after release the message must file; got %s", res.Outcome)
+	}
+}
+
+func TestNewService_NormalizesBindingsAndChannels(t *testing.T) {
+	s, err := NewService(Config{
+		Bindings: map[string]Binding{" chan-1 ": {Repo: " acme/widgets "}, "": {Repo: "dropped/empty"}},
+		Filer:    &fakeFiler{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chans := s.Channels()
+	if len(chans) != 1 || chans[0] != "chan-1" {
+		t.Fatalf("Channels() = %v, want [chan-1]", chans)
+	}
+	if s.bindings["chan-1"].Repo != "acme/widgets" {
+		t.Errorf("repo = %q, want trimmed", s.bindings["chan-1"].Repo)
+	}
+	if s.seen == nil || s.logger == nil || s.now == nil {
+		t.Error("nil Seen/Logger/Now must get defaults")
+	}
+}
+
+func TestOutcome_String(t *testing.T) {
+	for o, want := range map[Outcome]string{OutcomeFiled: "filed", OutcomeReplayed: "replayed", OutcomeRefused: "refused", OutcomeRejected: "rejected", OutcomeFailed: "failed", Outcome(99): "outcome(99)"} {
+		if got := o.String(); got != want {
+			t.Errorf("Outcome(%d).String() = %q, want %q", int(o), got, want)
+		}
+	}
+}
+
+func TestOneLine_AppendsPeriod(t *testing.T) {
+	if got := oneLine(errors.New("already ends.")); got != "already ends." {
+		t.Errorf("oneLine = %q", got)
+	}
+	if got := oneLine(errors.New("  bare \nrest")); got != "bare." {
+		t.Errorf("oneLine = %q", got)
+	}
+}
+
 func TestNewService_RequiresFiler(t *testing.T) {
 	if _, err := NewService(Config{}); !errors.Is(err, ErrNoFiler) {
 		t.Fatalf("err = %v, want ErrNoFiler", err)
