@@ -29,6 +29,9 @@ func resetChannelRevisionCache(t *testing.T) {
 func stubChannelRevisions(t *testing.T, byTag map[string]string) *int32 {
 	t.Helper()
 	resetChannelRevisionCache(t)
+	// Any floor remembered from a previous test's channel→SHA table is stale by
+	// construction; drop it with the table it was derived from.
+	resetChannelTargetFloorsForTest()
 	var calls int32
 	orig := ghcrTagRevision
 	ghcrTagRevision = func(repo, tag string, _ *slog.Logger) string {
@@ -62,6 +65,10 @@ func stubBranchHead(t *testing.T, branch, sha string) {
 
 func stubChannelImageSelection(t *testing.T, commits []branchSHAInfo, exists map[string]bool, verified bool) {
 	t.Helper()
+	// The monotonic target floor is package state keyed by branch|channel, so a
+	// target remembered under one test's stubbed commit list would otherwise
+	// constrain the next test's.
+	resetChannelTargetFloorsForTest()
 	origList := listChannelBranchCommits
 	origExists := channelSpokeImageTagExists
 	listChannelBranchCommits = func(string, *slog.Logger) []branchSHAInfo {
@@ -81,6 +88,7 @@ func stubChannelImageSelection(t *testing.T, commits []branchSHAInfo, exists map
 
 func stubChannelImageVerificationUnavailable(t *testing.T) {
 	t.Helper()
+	resetChannelTargetFloorsForTest()
 	origList := listChannelBranchCommits
 	listChannelBranchCommits = func(string, *slog.Logger) []branchSHAInfo { return nil }
 	t.Cleanup(func() { listChannelBranchCommits = origList })
@@ -565,6 +573,9 @@ func TestHeartbeatTargetsTheSpokesChannelNotBranchHead(t *testing.T) {
 	resetCommitOrderState(t)
 	stubBranchHead(t, "v2", "526ef71")
 	stubChannelRevisions(t, map[string]string{"stable": "77ba848"})
+	// An instruction is gated on the target being PROVEN newer than the running
+	// build, so the ancestry answer has to be known for the beat to deliver.
+	seedCommitOrder("old1111", "77ba848", false)
 	srv := newHubServerForTest(t)
 	srv.setHubSecret("")
 
@@ -787,6 +798,9 @@ func TestHeartbeatReaimsHubManagedTargetAtTheSpokesChannel(t *testing.T) {
 	resetCommitOrderState(t)
 	stubBranchHead(t, "v2", "0056109")
 	stubChannelRevisions(t, map[string]string{"stable": "55bd2bc"})
+	// The re-aim is gated on the channel's commit being proven newer than what
+	// the hive runs, so seed that answer.
+	seedCommitOrder("df9b867", "55bd2bc", false)
 	srv := newHubServerForTest(t)
 	srv.setHubSecret("")
 	armHubManagedUpgrade(t, srv, "behind", "df9b867", "0056109")

@@ -67,6 +67,15 @@ const (
 	// a cold node pulling large images or a registry auth/back-off cycle, not a
 	// silent node. Keyed like ClassSandboxJobNeverStarted.
 	ClassSandboxJobStartStalled = "sandbox_job_start_stalled"
+	// ClassSandboxJobDeadlineExceeded: a sandbox Job (a kick or its publish
+	// verify Job) ran into its deadline and was terminated. Keyed per
+	// (repo, phase) with no agent or pod name, so every agent and every hive
+	// that hits the same wall files under one fingerprint.
+	ClassSandboxJobDeadlineExceeded = "sandbox_job_deadline_exceeded"
+	// ClassSandboxVerifyFailed: the publish.verify commands failed in the
+	// sandbox on repeated kicks, so no PR is published. Usually an environment
+	// fault (relay, proxy, dependency install), not the agent's change.
+	ClassSandboxVerifyFailed = "sandbox_verify_failed"
 	// ClassRuntimeUnavailable is raised by the HOST, not the runtime: a
 	// sidecar host whose runtime API stopped answering (hivecommons/hive#14138
 	// stage 4). The runtime cannot report its own absence.

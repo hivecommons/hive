@@ -43,9 +43,9 @@
       'open:filed-for-help-setting': 'Release such issues after a wait…',
       'wf-dispatch': 'Send to agent',
       'decide:adopt': 'Adopt (hive takes over)',
-      'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge now as maintainer',
+      'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge PR…',
       'decide:adopt-now': 'Adopt now — hive takes it over', 'decide:reroute': 'Reroute to another clanker',
-      hold: 'Hold', release: 'Release hold', retry: 'Re-evaluate now', 'accept-triage': 'Accept triage', 'needs-human': 'Mark needs-human',
+      hold: 'Hold', release: 'Release hold', retry: 'Refresh from GitHub', 'accept-triage': 'Accept triage', 'needs-human': 'Mark needs-human',
       open: 'Open on GitHub', copy: 'Copy link',
       // A PR at 090 renders its diff for the person who merges it
       // (hivecommons/hive#24141 P0-2): the row had only the generic item.
@@ -86,7 +86,7 @@
     }
     // Actions that end with a commit on the base branch — the lead
     // "Approve and let hive merge" (the hive's sweep merges on its next
-    // tick once CI is green) and the secondary "Merge now as maintainer":
+    // tick once CI is green) and the secondary "Merge PR…":
     // merger or owner only, like POST .../queue-automerge.
     const STAGE_TRACKER_MERGE_ACTIONS = ['decide:queue-merge', 'decide:merge-now'];
     // Generic items every row has; a server-named decision option with one
@@ -277,10 +277,19 @@
       if (!item || item.kind === 'pr') return [];
       return (Array.isArray(item.linked_prs) ? item.linked_prs : []).filter(lp => lp && stageTrackerPRParked(lp) && (!!lp.superseded || stageTrackerLinkedPROpen(lp, item))).map(lp => stageTrackerLinkedPRItem(item, lp));
     }
+    // Pure: whether the server's decision_needed lists an enabled merge option.
+    function stageTrackerOffersMerge(it) {
+      const d = it && it.decision_needed;
+      return !!d && Array.isArray(d.options) && d.options.some(o => !!o && !!o.enabled && (o.action === 'decide:merge-now' || o.action === 'decide:queue-merge'));
+    }
     function stageTrackerDecisionTarget(item) {
       if (!item) return null;
       const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
-      if (item.kind === 'pr') return stageTrackerPRParked(item) ? item : null;
+      // A PR whose server decision_needed offers an enabled merge option is
+      // a decision target even when the client's park signals miss it, so the
+      // enabled Merge now click never answers "nothing to act on"
+      // (hivecommons/hive#24924).
+      if (item.kind === 'pr') return stageTrackerPRParked(item) || stageTrackerOffersMerge(item) ? item : null;
       // Exactly one parked nested PR: the issue row decides it. Two or more
       // is ambiguous — each sub-row has its own menu, and the issue row
       // offers "Let hive decide — all N PRs" (hivecommons/hive#15009).
@@ -616,7 +625,7 @@
       if (shaHold) out.push(shaHold.state === 'waived'
         ? { id: 'sha-restore', label: 'Restore SHA requirement', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE }
         : { id: 'sha-waive', label: 'Waive SHA requirement', hint: 'hive works it without a SHA', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE });
-      out.push({ id: 'retry', label: 'Re-evaluate now', hint: 'rescan', enabled: true, why: '' });
+      out.push({ id: 'retry', label: 'Refresh from GitHub', hint: 'hive-wide read-only rescan, never starts work', enabled: true, why: '' });
       // A model-bound row whose state the model hands to an agent profile
       // (cncf/techdocs#395): the owner can send it now.
       const wfDispatch = typeof stageTrackerWorkflowDispatchAction === 'function' && typeof _stageTracker !== 'undefined' && _stageTracker ? stageTrackerWorkflowDispatchAction(item, _stageTracker.workflows, ctx) : null;
@@ -2018,7 +2027,7 @@
     // "then" items; everything else — the sentinel finding, the rails, the
     // rungs ruled out — behind a single collapsed Details. Two buttons,
     // [Cancel] [Let hive do that]; the merge button — "Approve and let hive
-    // merge" (queue-merge), or "Merge now as maintainer" when the hive
+    // merge" (queue-merge), or "Merge PR…" when the hive
     // would approve anyway — only when the plan says the head is mergeable
     // as it is.
     const STAGE_TRACKER_PLAN_BUTTON_DELEGATE = 'Let hive do that';
@@ -2150,7 +2159,7 @@
     }
     // Pure: the merge alternative every plan shares — the lead queue-merge
     // ("Approve and let hive merge") when each plan lists it, else merge-now
-    // ("Merge now as maintainer", the one left when the hive would approve
+    // ("Merge PR…", the one left when the hive would approve
     // anyway); '' when the plans disagree or list neither.
     function stageTrackerDelegatePlanMergeAction(plans) {
       for (const action of STAGE_TRACKER_PLAN_MERGE_ACTIONS) {
@@ -2580,13 +2589,13 @@
           if (items.some(stageTrackerNeedsRebase)) {
             return (await stageTrackerAsk(id, 'confirm', { title: STAGE_TRACKER_REBASE_MERGE_LABEL, message: preface + refs + ' is behind ' + base + ' (needs a rebase), so GitHub would refuse a plain merge. Record your approval as ' + who + ' and have the hive rebase it onto ' + base + ', wait for CI, then merge it with your approval on record? You get a toast when it lands or if the rebase conflicts.' + stageTrackerDCOCaveat(items), confirmLabel: 'Approve & rebase-merge', danger: true })) ? {} : null;
           }
-          return (await stageTrackerAsk(id, 'confirm', { title: 'Merge now as maintainer', message: preface + 'Merge ' + refs + ' into ' + base + ' now, credited to ' + who + '? Hive left this merge to a person; this is you taking that call yourself instead of letting hive merge on its next tick. The version you see is the one that merges.' + stageTrackerDCOCaveat(items), confirmLabel: 'Merge now', danger: true })) ? {} : null;
+          return (await stageTrackerAsk(id, 'confirm', { title: 'Merge PR…', message: preface + 'Merge ' + refs + ' into ' + base + ' now, credited to ' + who + '? Hive left this merge to a person; this is you taking that call yourself instead of letting hive merge on its next tick. The version you see is the one that merges.' + stageTrackerDCOCaveat(items), confirmLabel: 'Merge now', danger: true })) ? {} : null;
         }
         case 'decide:queue-merge':
           return (await stageTrackerAsk(id, 'confirm', { title: 'Approve and let hive merge', message: preface + 'Approve ' + refs + ' as ' + who + '? Your approval stands in for the author\'s trust on this version: hive merges it as-is through its own App on the next tick once CI is green, and will not adopt or re-author it.' + stageTrackerDCOCaveat(items), confirmLabel: 'Approve' })) ? {} : null;
         case 'decide:adopt': {
           const why = items.map(it => stageTrackerAdoptionTip(it)).filter(Boolean).join('\n');
-          return (await hiveConfirm({ title: 'Adopt pull request' + (items.length > 1 ? 's' : ''), message: (why ? why + '\n\n' : '') + 'Have the hive adopt ' + refs + ' as ' + who + '? The author\'s commits and sign-off are kept; the hive rebases and fixes CI (in place when GitHub allows, else on a superseding hive PR that closes this one when it merges). Recorded as your decision on the PR.', confirmLabel: 'Adopt' })) ? {} : null;
+          return (await hiveConfirm({ title: 'Adopt pull request' + (items.length > 1 ? 's' : ''), message: (why ? why + '\n\n' : '') + 'Have the hive adopt ' + refs + '? The author\'s commits and sign-off are kept; the hive rebases and fixes CI (in place when GitHub allows, else on a superseding hive PR that closes this one when it merges). The hive takes the PR over, not you; only the decision is recorded as yours on the PR.', confirmLabel: 'Adopt' })) ? {} : null;
         }
         case 'needs-human': {
           const v = await stageTrackerAsk(id, 'prompt', { title: 'Mark needs-human', label: 'Why does ' + refs + ' need a human? (optional)', placeholder: 'Reason', confirmLabel: 'Mark' });
@@ -2594,7 +2603,7 @@
         }
         case 'decide:adopt-now': {
           const online = items.some(it => { const tk = stageTrackerTakeoverOf(it); return tk && tk.author_online; });
-          return (await stageTrackerAsk(id, 'confirm', stageTrackerAdoptNowConfirm(refs, who, online, preface))) ? {} : null;
+          return (await stageTrackerAsk(id, 'confirm', stageTrackerAdoptNowConfirm(refs, online, preface))) ? {} : null;
         }
         case 'decide:reroute': {
           // No target yet (the Needs-human popover's option): ask for one —
@@ -2618,10 +2627,12 @@
       }
       return {};
     }
-    // Pure: the Adopt now confirm — the consequence line is the message.
-    function stageTrackerAdoptNowConfirm(refs, who, authorOnline, preface) {
+    // Pure: the Adopt now confirm — the consequence line is the message. The
+    // hive is the one taking the PR over; the operator only decides, so no
+    // login is interpolated into the wording.
+    function stageTrackerAdoptNowConfirm(refs, authorOnline, preface) {
       const tail = authorOnline ? ' The author\'s clanker is online: the adoption comment tells it, politely, that the maintainer took the PR over.' : '';
-      return { title: 'Adopt now', message: (preface || '') + 'Have the hive adopt ' + refs + ' now as ' + who + ', without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '.' + tail, confirmLabel: 'Adopt now', danger: true };
+      return { title: 'Adopt now', message: (preface || '') + 'Have the hive adopt ' + refs + ' now, without waiting for the offline grace window or the maintainer policy? This ' + STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE + '. The hive takes the PR over, not you; only the decision is recorded as yours on the PR.' + tail, confirmLabel: 'Adopt now', danger: true };
     }
     function stageTrackerRerouteConfirm(refs, who, target, tk) {
       const any = !target || target === STAGE_TRACKER_REROUTE_ANY;

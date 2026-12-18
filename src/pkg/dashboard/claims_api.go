@@ -293,7 +293,6 @@ func (h *ContributeWSHub) rerecordClaimForLease(identity, repo string, number in
 	if conn == nil {
 		return
 	}
-	h.logger.Warn("[claims] contributor claim missing for live lease; re-recording", "issue", key, "holder_id", identity)
 	// Readmit: the lease proves the relay was admitted, so the re-record
 	// takes the renewal path; the fresh-dispatch gate would refuse the
 	// relay's own open PR on every progress tick.
@@ -302,6 +301,9 @@ func (h *ContributeWSHub) rerecordClaimForLease(identity, repo string, number in
 		// recordContributorClaim logged the failure naming the issue; the
 		// next renewal retries.
 		return
+	}
+	if res.Outcome == claims.OutcomeClaimed || res.Outcome == claims.OutcomeTakenOver {
+		h.logger.Info("[claims] contributor claim restored for live lease", "issue", key, "holder_id", identity)
 	}
 	holder := ""
 	if conn.profile != nil {

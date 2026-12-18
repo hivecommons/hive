@@ -84,6 +84,12 @@ type Item struct {
 	// author's relay alone (hivecommons/hive#24343) even in the global
 	// queue.
 	Owner string
+	// Author is the PR author's login, as the enqueueing path knew it
+	// (hivecommons/hive#24967): the rework run record keeps it so the
+	// contributor run history can say whose PR each rework reworked. Empty
+	// when the enqueueing path did not know it; the dispatch then fills it
+	// from the stage record, whose Author field the lane maintains.
+	Author string
 	// Closeness is how close the PR is to merging; it orders and admits the
 	// item while its repo's CI is saturated (#22651).
 	Closeness cipressure.Closeness

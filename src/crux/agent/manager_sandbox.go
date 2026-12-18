@@ -609,7 +609,7 @@ func (m *Manager) runSandboxKick(ctx context.Context, agent *AgentProcess, gen i
 			}
 			m.auditSandbox(name, auditSandboxTimeout, detail)
 		}
-		m.auditSandbox(name, "sandbox_failed", err.Error())
+		m.auditSandboxFailed(name, err, res.TimedOut, res.TimeoutPhase, spec.Org+"/"+spec.Repo)
 		if res.Broker != nil && res.Broker.Error != "" {
 			m.auditSandbox(name, "sandbox_broker_rejected", res.Broker.Error)
 		}

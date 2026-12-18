@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -19,10 +18,14 @@ import (
 // Relays in the Hives overlay, the app half (#24315).
 //
 // Relay entries live in profiles.yml and are mutated through pkg/hivectl like
-// every other hive edit. Starting, stopping and watching a relay go through the
-// same commands an operator types — `just contribute-hive-instance <name>`,
-// `just contribute-stop <name>` and the watch view `contribute-watch <name>`
-// opens — so the overlay adds no second launcher.
+// every other hive edit. Stopping and watching a relay go through the same
+// controls an operator types — `hivectl relay stop <name>` (in-process, the
+// same code the command runs, #24535) and the watch view `contribute-watch
+// <name>` opens — so the overlay adds no second stopper. Starting still runs
+// `just contribute-hive-instance <name>` (#24315) until `hivectl relay start`
+// exists: the launch recipe (runtime detection, image pin, mounts, staging)
+// is not yet in hivectl, and a second launcher that drifts from it is what
+// #24535 exists to remove.
 
 const (
 	// relayStatusTimeout bounds one PID-record read (it may ask docker).
@@ -31,7 +34,8 @@ const (
 	// relayStartPolls how many times before the overlay stops waiting.
 	relayStartPoll  = 2 * time.Second
 	relayStartPolls = 90
-	// relayStopTimeout bounds `just contribute-stop <name>`.
+	// relayStopTimeout bounds one relay stop (SIGTERM, then SIGKILL after the
+	// 10-second grace, per live PID record).
 	relayStopTimeout = 60 * time.Second
 )
 
@@ -103,9 +107,13 @@ func defaultRelayEnv(env *hivesEnv, store *hivectl.ProfileStore) {
 		return startRelayLauncher(store.InstanceDir(name), name)
 	}
 	env.stopRelay = func(ctx context.Context, name string) error {
-		out, err := justCommand(ctx, "contribute-stop", name).CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("just contribute-stop %s: %w: %s", name, err, strings.TrimSpace(string(out)))
+		// The same code `hivectl relay stop <name>` runs (#24535): the
+		// instance's PID records drive the stop, so a container relay ends
+		// through its recorded runtime (krun containers are removed) and a
+		// native relay gets SIGTERM then SIGKILL, with no checkout and no
+		// just on this path.
+		if _, err := hivectl.StopRelayInstance(ctx, store.InstanceStore(name)); err != nil {
+			return fmt.Errorf("stop relay %s: %w", name, err)
 		}
 		return nil
 	}

@@ -1,3 +1,5 @@
+// hivecommons/hive#24860: refuse inside an agent pane, isolate tmux.
+require('./lib/test-agent-pane-guard.js');
 // Tests for bin/contributor-relay.js.
 //
 // Regression coverage for kubestellar/hive#2203 — "Contributor agent stuck in
@@ -5675,6 +5677,22 @@ test('#13293 a completed task appends one success record; a replayed completion 
     if (process.platform !== 'win32') {
       assert.strictEqual(fs.statSync(relay.RELAY_ACTIVITY_FILE).mode & 0o777, 0o600);
     }
+  } finally { console.log = log; teardown(relay); }
+});
+
+test('#24846 H18 the terminal row carries the frame\'s token counts and model, never a price', () => {
+  const relay = loadRelay({ env: MULTI_HUB_ENV });
+  const log = console.log; console.log = () => {};
+  try {
+    const { hubs } = attachHubSinks(relay);
+    relay.setCliReady(true);
+    relay.handleMessage(JSON.stringify({ type: 'auth_ok', contributor_id: 'c1' }), hubs[0]);
+    relay.handleMessage(JSON.stringify(ACTIVITY_TASK), hubs[0]);
+    relay.sendTo(hubs[0], { type: 'task_complete', task_id: 'act-1', task_gen: 3, result: 'completed', model: 'claude-opus-4-6', usage: { executor: { input_tokens: 10, output_tokens: 5 } } });
+    const [r] = readActivity(relay);
+    assert.strictEqual(r.model, 'claude-opus-4-6');
+    assert.deepStrictEqual(r.usage, { executor: { input_tokens: 10, output_tokens: 5 } });
+    assert.ok(!('cost_usd' in r) && !('cost' in r));
   } finally { console.log = log; teardown(relay); }
 });
 
@@ -18298,6 +18316,31 @@ test('#6953 an override never bypasses an unknown/blind reading (fail closed)', 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('#24846 H10 HIVE_QUOTA_POOL_MAX_CONCURRENT lets a second relay run on one pool', () => {
+  const dir = poolDir6953();
+  const env = { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: dir, HIVE_CONTRIBUTOR_QUOTA_READING_JSON: HEALTHY_6953, HIVE_QUOTA_POOL_MAX_CONCURRENT: '2' };
+  const relayA = loadRelay({ backend: 'copilot', env });
+  relayA.reserveQuotaPool();
+  const relayB = loadRelay({ backend: 'copilot', env });
+  assert.strictEqual(relayB.evaluateContributorQuota({ title: 'x', complexity: 'medium' }).admit, true, 'one peer is under a cap of two');
+  relayB.reserveQuotaPool();
+  const relayC = loadRelay({ backend: 'copilot', env });
+  assert.strictEqual(relayC.evaluateContributorQuota({ title: 'x', complexity: 'medium' }).reason, 'pool_reserved', 'two peers reach the cap');
+  [relayA, relayB, relayC].forEach(teardown);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('#24846 H10 a per-hive reserve raises the reserve for that hive only', () => {
+  const reading = JSON.stringify({ state: 'available', limits: [{ id: 'w', kind: 'weekly', pct_remaining: 30 }] });
+  const relay = loadRelay({ env: { HIVE_CONTRIBUTOR_QUOTA_READING_JSON: reading, HIVE_CONTRIBUTOR_QUOTA_HIVE_RESERVES: '{"strict.example":50}' } });
+  const task = { title: 'x', complexity: 'medium' };
+  const strict = relay.evaluateContributorQuota(task, undefined, { hub: { url: 'wss://strict.example/api/contribute/ws' } });
+  assert.strictEqual(strict.admit, false);
+  assert.strictEqual(strict.required_reserve_pct, 50);
+  assert.strictEqual(relay.evaluateContributorQuota(task, undefined, { hub: { url: 'wss://other.example/api/contribute/ws' } }).admit, true);
+  teardown(relay);
+});
+
 test('#6953 two relays on one pool cannot independently oversubscribe the reserve', () => {
   const dir = poolDir6953();
   // Relay A takes a task and claims its share of the shared pool.
@@ -19868,6 +19911,27 @@ test('#22785 batch: task N switches to fix-only exactly once; PRs clear on merge
   assert.strictEqual(prCleared(null), false, 'an unreadable PR still waits');
 });
 
+test('#24846 H21 batch: a permit lifts the cap by one task and the run hits it again', () => {
+  const b = contributorBatch.createBatch(contributorBatch.parseBatchConfig({ HIVE_MAX_NEW_TASKS: '1' }));
+  assert.strictEqual(b.noteNewTask(), true);
+  assert.strictEqual(b.fixOnly(), true);
+  assert.strictEqual(b.grantPermit(), true);
+  assert.strictEqual(b.fixOnly(), false, 'the permit lets the relay ask for work again');
+  assert.strictEqual(b.effectiveMax(), 2);
+  assert.strictEqual(b.noteNewTask(), true, 'the permitted task reaches the raised cap');
+  assert.strictEqual(b.fixOnly(), true);
+  assert.strictEqual(b.permitCount(), 1);
+
+  const fixOnly = contributorBatch.createBatch(contributorBatch.parseBatchConfig({ HIVE_FIX_ONLY: '1' }));
+  assert.strictEqual(fixOnly.grantPermit(), true);
+  assert.strictEqual(fixOnly.fixOnly(), false);
+  assert.strictEqual(fixOnly.noteNewTask(), true, 'a fix-only run takes exactly one task per permit');
+  assert.strictEqual(fixOnly.fixOnly(), true);
+
+  const unbounded = contributorBatch.createBatch(contributorBatch.parseBatchConfig({}));
+  assert.strictEqual(unbounded.grantPermit(), false, 'a run with no bound has nothing to lift');
+});
+
 test('#22785 relay: once the cap is reached no ready is sent, new work is declined, fix-pr rework is taken', () => {
   const relay = loadRelay({ env: { HIVE_MAX_NEW_TASKS: '1', HIVE_MAX_PARALLEL_FIXES: '0', HIVE_CONTRIBUTOR_QUOTA_GUARD: 'off' } });
   const log = console.log; console.log = () => {};
@@ -20661,6 +20725,141 @@ test('#7863 default harness (session present) never recreates the tmux session',
   } finally {
     teardown(relay);
   }
+});
+
+// ── hivecommons/hive#24847: tmux is gone when a task exit relaunches the CLI ──
+//
+// relaunchCLI() typed the launch with `tmux send-keys`, which throws when the
+// server is gone, BEFORE it armed the readiness poll — the only place the
+// #7863 recreate lives. stopAgentForTaskExit() caught the throw and set
+// cliReadyFailed, so the relay stayed connected with no tmux, no CLI, no poll
+// and no `ready` until a person restarted it.
+
+// Runs fn with setTimeout captured instead of scheduled, and returns the
+// captured callbacks, so a test can drive the readiness poll one tick at a time.
+function withCapturedTimers24847(fn) {
+  const real = global.setTimeout;
+  const captured = [];
+  global.setTimeout = (cb) => { captured.push(cb); return { unref() {}, ref() {} }; };
+  try { fn(); } finally { global.setTimeout = real; }
+  return captured;
+}
+// The readiness poll's own tick is the closure waitForCLI() names `check`.
+// It is matched by that name, so renaming the closure leaves these tests with
+// no polls to drive; the callers assert they found at least one.
+const readinessPolls24847 = timers => timers.filter(cb => cb.name === 'check');
+
+async function revokeWithTmuxGone24847(newSessionFails) {
+  let gone = false;
+  let goneAt = 0;
+  let relay = null;
+  // Gone from the moment the test says so until a `new-session` succeeds
+  // (never, with newSessionFails) or the test brings it back by hand.
+  const sessionMissing = () => gone && (newSessionFails
+    || !relay.__commands.slice(goneAt).some(c => /tmux new-session/.test(c)));
+  // The default 'ready' fixture renders a Copilot prompt; Claude needs its own footer.
+  relay = loadRelay({ backend: 'claude', paneText: '⏵⏵ bypass permissions on (shift+tab to cycle)\n',
+    sessionMissing, newSessionFails });
+  await drainMicrotasks();
+  const hub = relay.getHubs()[0];
+  hub.authenticated = true;
+  relay.setCliReady(true);
+  assignTask(relay, 't-24847');
+  gone = true;
+  goneAt = relay.__commands.length;
+  relay.__sent.length = 0;
+  const realErr = console.error; const realLog = console.log;
+  const errors = [];
+  console.error = (...a) => errors.push(a.join(' '));
+  console.log = (...a) => errors.push(a.join(' '));
+  let timers;
+  try {
+    timers = withCapturedTimers24847(() => {
+      relay.handleMessage(JSON.stringify({ type: 'task_revoke', task_id: 't-24847', reason: 'no active lease for this task' }));
+    });
+  } finally { console.error = realErr; console.log = realLog; }
+  return { relay, hub, timers, errors, goneAt, bringBack: () => { gone = false; } };
+}
+
+test('#24847 a task revoke with the tmux server gone recreates the session, relaunches, and advertises ready', async () => {
+  const { relay, hub, timers, errors, goneAt } = await revokeWithTmuxGone24847(false);
+  try {
+    assert.ok(!errors.some(l => /Failed to stop and relaunch/.test(l)),
+      `the relaunch must not be reported as failed: ${JSON.stringify(errors)}`);
+    const after = relay.__commands.slice(goneAt);
+    const newIdx = after.findIndex(c => /tmux new-session -d -s contributor/.test(c));
+    assert.ok(newIdx >= 0, `the session was never recreated: ${JSON.stringify(after)}`);
+    const launchIdx = after.findIndex((c, i) => i > newIdx && /tmux send-keys/.test(c) && /\bclaude\b/.test(c) && /Enter\b/.test(c));
+    assert.ok(launchIdx > newIdx, `the claude launch was not typed into the recreated session: ${JSON.stringify(after.slice(newIdx))}`);
+    const polls = readinessPolls24847(timers);
+    assert.ok(polls.length >= 1, 'no readiness poll was armed after the relaunch');
+
+    // The next poll tick sees the CLI at its prompt: the relay advertises.
+    hub.readyOutstanding = false;
+    withCapturedTimers24847(() => polls.forEach(cb => cb()));
+    await drainMicrotasks();
+    assert.strictEqual(relay.getCliReady(), true, 'readiness was confirmed but cliReady stayed false');
+    assert.strictEqual(relay.getCliReadyFailed(), false, 'cliReadyFailed must not outlive a confirmed-ready CLI');
+    assert.ok(relay.__sent.some(m => m.type === 'ready'),
+      `the recovered relay never sent ready: ${JSON.stringify(relay.__sent.map(m => m.type))}`);
+  } finally { teardown(relay); }
+});
+
+test('#24847 when the session cannot be recreated either, the poll keeps retrying and picks up a session recreated by hand', async () => {
+  const { relay, hub, timers, goneAt, bringBack } = await revokeWithTmuxGone24847(true);
+  const realErr = console.error; console.error = () => {};
+  try {
+    assert.ok(relay.__commands.slice(goneAt).some(c => /tmux new-session/.test(c)),
+      'the relaunch never tried to recreate the session');
+    let polls = readinessPolls24847(timers);
+    assert.ok(polls.length >= 1, 'no readiness poll is armed: cliReadyFailed would be permanent');
+    assert.strictEqual(relay.__sent.filter(m => m.type === 'ready').length, 0,
+      'a relay with no tmux session must not advertise ready');
+
+    // Still gone: the poll tries again and stays armed.
+    const before = relay.__commands.length;
+    polls = readinessPolls24847(withCapturedTimers24847(() => polls.forEach(cb => cb())));
+    assert.ok(relay.__commands.slice(before).some(c => /tmux new-session/.test(c)), 'the poll stopped retrying the recreate');
+    assert.ok(polls.length >= 1, 'the poll was not re-armed after another failed recreate');
+
+    // An operator recreates the session (and the CLI) by hand.
+    bringBack();
+    hub.readyOutstanding = false;
+    withCapturedTimers24847(() => polls.forEach(cb => cb()));
+    await drainMicrotasks();
+    assert.strictEqual(relay.getCliReady(), true);
+    assert.strictEqual(relay.getCliReadyFailed(), false);
+    assert.ok(relay.__sent.some(m => m.type === 'ready'),
+      `the relay never advertised after the session came back: ${JSON.stringify(relay.__sent.map(m => m.type))}`);
+  } finally { console.error = realErr; teardown(relay); }
+});
+
+// #24851 review: a task exit that still holds currentTask (failCurrentTask from
+// the idle-timeout or prompt-lost path) must not have the readiness poll's
+// synchronous first check fail the same task again from inside the relaunch.
+test('#24851 failCurrentTask with tmux gone and unrecoverable fails the task once and does not recurse', async () => {
+  let gone = false;
+  const relay = loadRelay({ backend: 'claude', paneText: '⏵⏵ bypass permissions on (shift+tab to cycle)\n',
+    sessionMissing: () => gone, newSessionFails: true });
+  await drainMicrotasks();
+  relay.getHubs()[0].authenticated = true;
+  relay.setCliReady(true);
+  assignTask(relay, 't-24851');
+  gone = true;
+  relay.__sent.length = 0;
+  const realErr = console.error; const realLog = console.log;
+  console.error = () => {}; console.log = () => {};
+  let timers;
+  try {
+    timers = withCapturedTimers24847(() => {
+      relay.failCurrentTask('agent idle past the limit', { kind: 'agent' });
+    });
+    assert.strictEqual(relay.getCurrentTask(), null, 'the failed task must be released');
+    const failed = relay.__sent.filter(m => m.type === 'task_failed');
+    assert.strictEqual(failed.length, 1, `expected one task_failed, got ${JSON.stringify(failed)}`);
+    assert.strictEqual(failed[0].task_id, 't-24851');
+    assert.ok(readinessPolls24847(timers).length >= 1, 'no readiness poll was armed after the relaunch');
+  } finally { console.error = realErr; console.log = realLog; teardown(relay); }
 });
 
 // --- #7861: both HIVE_VERDICT lines on the pane ------------------------------

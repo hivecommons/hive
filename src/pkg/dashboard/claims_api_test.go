@@ -1,9 +1,11 @@
 package dashboard
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -573,6 +575,40 @@ func TestClaims_RenewLeaseReRecordsMissingClaim(t *testing.T) {
 	c, ok := l.Lookup("myorg/repo1", 1)
 	if !ok || c.HolderID != identity || c.Kind != claims.KindContributor || c.Holder != "worker" {
 		t.Fatalf("missing claim not re-recorded for the live lease: %+v (live %v)", c, ok)
+	}
+}
+
+func TestClaims_MissingClaimRecoveryLogsOutcome(t *testing.T) {
+	const repo = "myorg/repo1"
+	const issue = 1
+	l, err := claims.New(filepath.Join(t.TempDir(), "claims.json"), claims.DefaultPolicy(), claims.Hooks{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := &ContributorConnection{
+		profile:     &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker"},
+		session:     "a",
+		currentTask: &WSTaskAssign{Repo: repo, Number: issue},
+	}
+	var logs bytes.Buffer
+	hub := &ContributeWSHub{
+		server:      &Server{deps: &Dependencies{IssueClaims: l}},
+		connections: map[string]*ContributorConnection{"conn-a": conn},
+		logger:      slog.New(slog.NewTextHandler(&logs, nil)),
+	}
+	l.SetAdmissionCheck(func(claims.Request) (string, error) { return "", errRateLimited })
+	hub.renewClaimForLease(identityOf(conn), repo, issue)
+	if got := logs.String(); !strings.Contains(got, `level=WARN msg="[claims] contributor claim not recorded"`) ||
+		strings.Count(got, "level=WARN") != 1 || strings.Contains(got, "claim restored") {
+		t.Fatalf("failed recovery should emit only its failure warning, got %s", got)
+	}
+
+	logs.Reset()
+	l.SetAdmissionCheck(nil)
+	hub.renewClaimForLease(identityOf(conn), repo, issue)
+	if got := logs.String(); !strings.Contains(got, `level=INFO msg="[claims] contributor claim restored for live lease"`) ||
+		strings.Contains(got, "level=WARN") {
+		t.Fatalf("successful recovery should emit an INFO log, got %s", got)
 	}
 }
 

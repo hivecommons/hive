@@ -28,6 +28,15 @@ func fakeLinearForACMM(t *testing.T, created *atomic.Int32, lastInput *map[strin
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case strings.Contains(req.Query, "issues(filter"):
+			if req.Variables["key"] != "OPS" || req.Variables["marker"] != "**Repository:** `myorg/repo1`" {
+				t.Errorf("unexpected lookup scope: %v", req.Variables)
+			}
+			if created.Load() > 0 && (*lastInput)["title"] == req.Variables["title"] {
+				_, _ = w.Write([]byte(`{"data":{"issues":{"nodes":[{"id":"iss","number":7,"identifier":"ENG-7","url":"https://linear.app/acme/issue/ENG-7"}]}}}`))
+			} else {
+				_, _ = w.Write([]byte(`{"data":{"issues":{"nodes":[]}}}`))
+			}
 		case strings.Contains(req.Query, "teams(filter"):
 			key, _ := req.Variables["key"].(string)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -36,9 +45,9 @@ func fakeLinearForACMM(t *testing.T, created *atomic.Int32, lastInput *map[strin
 				}},
 			})
 		case strings.Contains(req.Query, "issueCreate"):
-			created.Add(1)
 			input, _ := req.Variables["input"].(map[string]interface{})
 			*lastInput = input
+			created.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"data": map[string]interface{}{"issueCreate": map[string]interface{}{
 					"success": true,

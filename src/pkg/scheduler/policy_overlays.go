@@ -981,6 +981,13 @@ func heldPRReviewState(pr github.PullRequest) string {
 	}
 }
 
+// independentReviewSection is emitted only for an agent with a review_models
+// pool. Model independence is a review_models property, not a role property: an
+// operator-created reviewer with no pool gets no sub-agent/model instruction.
+// It still reviews, on its own configured backend and model, and the author
+// split is enforced separately by reviewersForPR (it is never offered its own
+// PR). To give a new reviewer cross-model independence, set
+// agents.<name>.review_models.
 func (s *Scheduler) independentReviewSection(agentName string) string {
 	baseName := s.cfg.BaseAgentName(agentName)
 	agentCfg, ok := s.cfg.Agents[baseName]

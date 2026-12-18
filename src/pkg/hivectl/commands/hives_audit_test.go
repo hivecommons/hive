@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/hivectl"
 )
 
 const auditCommandFixture = `{"v":1,"key":"k1","hub":"wss://acme.example/contribute","repository":"github/github.com/org/repo","task_id":"t1","outcome":"success","started_at":"2026-10-01T10:00:00Z","ended_at":"2026-10-01T10:05:00Z"}
@@ -32,6 +34,9 @@ func TestHivesAuditUnavailable(t *testing.T) {
 	}
 	if view.Available || view.Rows == nil || len(view.Rows) != 0 {
 		t.Fatalf("json must report unavailable with empty rows: %+v", view)
+	}
+	if view.Schema != "hive.audit/v1" || hivectl.AuditSchemaV1 != hivectl.AuditSchema+"/v1" {
+		t.Fatalf("schema = %q, want hive.audit/v1", view.Schema)
 	}
 }
 

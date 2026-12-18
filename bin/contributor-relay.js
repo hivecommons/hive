@@ -349,6 +349,10 @@ const relayStartedAt = new Date().toISOString();
 const RELAY_CONTROL_FILE = process.env.HIVE_RELAY_CONTROL_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-control.json');
 const RELAY_CONTROL_SCHEMA = 'hive.relay.control/v1';
 const RELAY_CONTROL_POLL_MS = 2000;
+// `hivectl relay permit` (#24846 H21) writes this file beside the control
+// file: a one-task permit that lifts HIVE_MAX_NEW_TASKS once for a running relay.
+const RELAY_PERMIT_FILE = process.env.HIVE_RELAY_PERMIT_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-permit.json');
+const RELAY_PERMIT_SCHEMA = 'hive.relay.permit/v1';
 const HUBS_SEEN_MIN_WRITE_MS = 60000;
 let hubsSeenWriteTimer = null;
 let hubsSeenDirty = false;
@@ -1186,6 +1190,15 @@ const QUOTA_GUARD_WEEKLY_RESERVE = parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QU
 // but above 0%, admit while a fresh reading shows a provider reset credit.
 // Read only from the local env; hub prompts and assignments cannot enable it.
 const QUOTA_AUTO_USE_BANKED_RESET = parseQuotaBoolEnv('HIVE_CODEX_AUTO_USE_BANKED_RESET');
+// Per-hive reserves (hivecommons/hive#24846 H10): a JSON object of hive host or
+// public URL to a percentage, raising the reserve for tasks from that hive. It
+// can only raise the window reserve, never lower it, so one hive cannot spend
+// into the margin another hive's contributor configured.
+const QUOTA_HIVE_RESERVES = parseHiveReservesEnv('HIVE_CONTRIBUTOR_QUOTA_HIVE_RESERVES');
+// How many relays may hold a reservation on one shared pool at once. 1 is the
+// historical rule: any peer reservation holds. Higher values let tasks run
+// concurrently while the reading stays above the reserve.
+const QUOTA_POOL_MAX_CONCURRENT = parsePoolMaxConcurrentEnv('HIVE_QUOTA_POOL_MAX_CONCURRENT');
 const QUOTA_GUARD_TIER_RESERVES = {
   simple: parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_SIMPLE_MIN_REMAINING_PCT'),
   medium: parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_MEDIUM_MIN_REMAINING_PCT'),
@@ -1471,7 +1484,7 @@ function releaseQuotaPoolReservation() {
 
 function quotaPoolHasPeerReservation() {
   if (!quotaPoolActive()) return false;
-  return quotaPoolStore.activePeerReservations(quotaPool, QUOTA_RELAY_ID).length > 0;
+  return quotaPoolStore.activePeerReservations(quotaPool, QUOTA_RELAY_ID).length >= QUOTA_POOL_MAX_CONCURRENT;
 }
 
 
@@ -1488,6 +1501,45 @@ function parseQuotaPctEnv(name, fallback) {
     process.exit(1);
   }
   return n;
+}
+
+function parseHiveReservesEnv(name) {
+  const raw = (process.env[name] || '').trim();
+  if (raw === '') return {};
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch (_) { parsed = null; }
+  const ok = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    && Object.values(parsed).every((v) => Number.isInteger(v) && v >= 0 && v <= 100);
+  if (!ok) {
+    console.error(`FATAL: ${name} must be a JSON object of hive host or URL to a percentage from 0 to 100`);
+    process.exit(1);
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(parsed)) out[k.trim().toLowerCase().replace(/\/+$/, '')] = v;
+  return out;
+}
+
+function parsePoolMaxConcurrentEnv(name) {
+  const raw = (process.env[name] || '').trim();
+  if (raw === '') return 1;
+  if (!/^[1-9]\d{0,2}$/.test(raw)) {
+    console.error(`FATAL: ${name} must be a positive whole number (got ${JSON.stringify(process.env[name])})`);
+    process.exit(1);
+  }
+  return Number(raw);
+}
+
+// hiveQuotaReserve is the extra reserve configured for the hive a task came
+// from, or null. A hive matches by host or by its public URL.
+function hiveQuotaReserve(hub) {
+  if (!hub || Object.keys(QUOTA_HIVE_RESERVES).length === 0) return null;
+  const raw = hub.sourceURL || hub.url;
+  if (!raw) return null;
+  const keys = [];
+  try { keys.push(new URL(raw).host.toLowerCase()); } catch (_) {}
+  try { keys.push(hubPublicURL(raw).toLowerCase().replace(/\/+$/, '')); } catch (_) {}
+  for (const k of keys) if (Object.prototype.hasOwnProperty.call(QUOTA_HIVE_RESERVES, k)) return QUOTA_HIVE_RESERVES[k];
+  return null;
 }
 
 function parseQuotaBoolEnv(name) {
@@ -1771,7 +1823,9 @@ function evaluateContributorQuota(task, reading = readContributorQuotaReading(),
     // this cannot cause spurious pauses.
     const remaining = Number(window.pct_remaining ?? window.remaining_pct);
     if (!Number.isFinite(remaining)) return { admit: false, wait: true, reason: 'unknown' };
-    const required = opts.baseReserveOnly ? quotaWindowReserve(kind) : quotaRequiredReserve(window, complexity);
+    let required = opts.baseReserveOnly ? quotaWindowReserve(kind) : quotaRequiredReserve(window, complexity);
+    const hiveReserve = hiveQuotaReserve(opts.hub);
+    if (hiveReserve !== null) required = Math.max(required, hiveReserve);
     if (remaining <= required) {
       // Relaxes the weekly reserve only; 0% weekly still holds, and short-term
       // windows are never relaxed.
@@ -2947,10 +3001,28 @@ function noteTaskReleased(taskID) {
   writeRelayStatus();
 }
 
+// checkRelayPermit takes a one-task permit the operator wrote for this run
+// (same pid and started_at as the control file) exactly once, keyed by its id.
+let relayPermitHandledId = null;
+function checkRelayPermit() {
+  let permit;
+  try { permit = JSON.parse(fs.readFileSync(RELAY_PERMIT_FILE, 'utf8')); } catch (_) { return false; }
+  if (!permit || permit.schema !== RELAY_PERMIT_SCHEMA) return false;
+  if (permit.pid !== process.pid || permit.started_at !== relayStartedAt) return false;
+  if (typeof permit.id !== 'string' || !permit.id || permit.id === relayPermitHandledId) return false;
+  relayPermitHandledId = permit.id;
+  if (!batch.grantPermit()) {
+    console.log('Permit ignored: this run has no HIVE_MAX_NEW_TASKS cap or HIVE_FIX_ONLY to lift.');
+    return true;
+  }
+  console.log(`Permit: one more new task allowed (cap now ${batch.effectiveMax()}); asking for work again.`);
+  return true;
+}
+
 function checkRelayControl() {
   const request = readRelayControlRequest();
   const directive = request && RELAY_CONTROL_HOLDING.has(request.directive) ? request.directive : null;
-  let changed = false;
+  let changed = checkRelayPermit();
   // A pause outlives nothing: a task that ended or changed takes it along.
   if (pausedTask && !pausedTaskIsCurrent()) { thawAgent(); changed = true; }
   const drained = directive !== null;
@@ -3060,6 +3132,9 @@ function writeRelayStatus() {
           filtered: hub.noWorkState ? (hub.noWorkFiltered || null) : null,
           actionable_items: hubActionableItems(hub),
           share: hub.share,
+          // #24846 H12: the longest the hive holds a paused task for this relay,
+          // in seconds. 0 means the hive refuses pauses or is not connected.
+          pause_max_hold_s: hubAdvertises(hub, 'task_pause_v1') && Number.isSafeInteger(hub.taskPauseMaxHoldS) ? hub.taskPauseMaxHoldS : 0,
         };
       }),
       current_task: currentTask && !currentTask.synthetic ? {
@@ -3083,6 +3158,14 @@ function writeRelayStatus() {
       control: relayControlDirective,
       pause_error: pauseError,
       hand_back: relayHandBack ? { ...relayHandBack } : null,
+      batch: batch.enabled() ? {
+        max_new_tasks: BATCH_CONFIG.maxNewTasks,
+        effective_max_new_tasks: batch.effectiveMax(),
+        new_tasks: batch.newTaskCount(),
+        permits: batch.permitCount(),
+        permit_id: relayPermitHandledId,
+        fix_only: batch.fixOnly(),
+      } : null,
       cli_reason: cliNotReadyReason,
       queue_state: relayQueueState(),
     };
@@ -5301,6 +5384,10 @@ function recordActivityForFrame(msg) {
   if (!facts) return;
   activityAttempts.delete(key);
   endCommandAudit(facts);
+  // The terminal frame's token counts and model go on the row so `hivectl
+  // hives audit` can price the task (#24846 H18); counts only, never a price.
+  if (msg.usage && typeof msg.usage === 'object') facts.usage = msg.usage;
+  if (typeof msg.model === 'string' && msg.model) facts.model = msg.model;
   appendTaskActivity(facts, msg.type === 'task_complete' ? 'success' : 'failure');
 }
 
@@ -5370,7 +5457,8 @@ function appendTaskActivity(facts, outcome, now = Date.now()) {
     started_at: facts.started_at || new Date(now).toISOString(),
     ended_at: new Date(now).toISOString(),
     backend: BACKEND,
-    model: MODEL || undefined,
+    model: MODEL || facts.model || undefined,
+    usage: facts.usage || undefined,
   };
   try {
     const existing = readActivityRecords();
@@ -9755,7 +9843,7 @@ function trackBatchFixPRs(task) {
 // primary task. fix-pr rework is never counted against the cap.
 function noteBatchAssignment(task) {
   if (!batch.enabled() || !task || task.kind === FIX_PR_KIND) return;
-  const max = BATCH_CONFIG.maxNewTasks;
+  const max = batch.effectiveMax();
   if (batch.noteNewTask()) {
     console.log(`Batch: new task ${batch.newTaskCount()}/${max} assigned — fix-only from now on: no new work is requested; ` +
       'fix-pr rework for this run\'s PRs is still taken, and the relay exits once those PRs no longer wait on you');
@@ -10866,21 +10954,27 @@ function renderBoxedBanner(lines) {
 // here is reported and retried on the next poll rather than thrown.
 const TMUX_SESSION_GEOMETRY = '-x 200 -y 50';
 
-function tmuxSessionMissing() {
+// 'present', 'gone', or 'unresponsive' (the probe itself timed out, so a
+// hung tmux server cannot be told apart from a dead one by its exit status).
+function probeTmuxSession() {
   if (PANE_HOST === 'herdr') {
     try {
       herdrPaneExec(['get', herdrPaneId()]);
-      return false;
+      return 'present';
     } catch (_) {
-      return true;
+      return 'gone';
     }
   }
   try {
     execSync(`tmux has-session -t ${TMUX_SESSION} 2>/dev/null`, { timeout: TMUX_COMMAND_TIMEOUT_MS });
-    return false;
-  } catch (_) {
-    return true;
+    return 'present';
+  } catch (e) {
+    return (e && (e.code === 'ETIMEDOUT' || e.signal === 'SIGTERM')) ? 'unresponsive' : 'gone';
   }
+}
+
+function tmuxSessionMissing() {
+  return probeTmuxSession() !== 'present';
 }
 
 function recreateTmuxSession() {
@@ -11048,6 +11142,11 @@ function handleClaudeExitedAtConsent() {
   return 'relaunched';
 }
 
+// >0 while stopAgentForTaskExit() is on the stack: the caller owns the task
+// exit, so the readiness poll's synchronous first check must not fail the task
+// itself (#24851).
+let taskExitDepth = 0;
+
 function waitForCLI() {
   let loginMessageShown = false;
   let dismissAttempts = 0;
@@ -11056,6 +11155,7 @@ function waitForCLI() {
   let unrecognisedDialogTicks = 0;
   return new Promise((resolve, reject) => {
     const start = Date.now();
+    // Tests find this poll by its name (readinessPolls24847); keep it `check`.
     const check = () => {
       // #7863: a missing SESSION is a hard condition, not `starting`. Handle it
       // before classifying the (necessarily empty) capture.
@@ -11068,7 +11168,14 @@ function waitForCLI() {
           } catch (e) {
             console.error(`Recreated tmux session '${TMUX_SESSION}' but could not type the ${BACKEND} launch: ${e && e.message ? e.message : e}`);
           }
-        } else if (currentTask) {
+        } else if (currentTask && taskExitDepth === 0) {
+          // taskExitDepth: when this check runs synchronously from inside a
+          // task exit (relaunchCLI() arming the poll from stopAgentForTaskExit),
+          // that exit already owns the task. Failing it here would re-enter
+          // failCurrentTask() with currentTask still set and recurse without
+          // bound, or null currentTask under finishCurrentTask() (#24851).
+          // The next tick runs after the exit has unwound.
+          //
           // The task cannot be worked on this host right now; hand it back at
           // once instead of holding its lease for CLI_READY_TIMEOUT_MS. The
           // poll keeps going so a session an operator recreates by hand — or
@@ -13379,11 +13486,31 @@ function relaunchCLI() {
   // The pane may be wedged in bash PS2 continuation; clear it or the relaunch
   // command is swallowed as more continuation text and never runs.
   recoverWedgedShell();
-  const launchCmd = typeLaunchCommand();
   // The CLI is NOT up yet. cliReady must stay false until the readiness
   // classifier positively confirms it, or a task prompt sent in the meantime
   // is typed as literal keystrokes into a bare shell (issue #2203, bug 2).
   cliReady = false;
+  let launchCmd;
+  try {
+    launchCmd = typeLaunchCommand();
+  } catch (e) {
+    // #24847: a throw here (tmux server gone) must still arm the readiness
+    // poll, which holds the #7863 session recovery. Check the session first:
+    // the poll's first, synchronous check recreates it and relaunches.
+    const probe = probeTmuxSession();
+    const sessionGone = probe === 'gone';
+    if (sessionGone) {
+      console.error(`tmux session '${TMUX_SESSION}' is gone at relaunch: handing the relaunch to the readiness poll, which recreates it (#7863, #24847).`);
+    } else if (probe === 'unresponsive') {
+      // Not reported as gone: a hung server is a failure the operator must see.
+      console.error(`tmux server is unresponsive at relaunch (has-session timed out); the readiness poll keeps retrying (#24847).`);
+    }
+    armCLIReadyWait();
+    if (sessionGone) {
+      return `(tmux session '${TMUX_SESSION}' was gone; the readiness poll recreates it and launches ${BACKEND})`;
+    }
+    throw e;
+  }
   // Same recovery contract as the startup path: a relaunch that never reaches
   // a prompt must hand its task back rather than sit on it silently.
   armCLIReadyWait();
@@ -13557,6 +13684,15 @@ function preserveTaskLeftovers(task, reason) {
 // exit path, and a relaunch that lands badly is recovered by the
 // armCLIReadyWait() contract.
 function stopAgentForTaskExit(opts) {
+  taskExitDepth++;
+  try {
+    stopAgentForTaskExitInner(opts);
+  } finally {
+    taskExitDepth--;
+  }
+}
+
+function stopAgentForTaskExitInner(opts) {
   const skipCLI = !!(opts && opts.skipCLI);
   const noRelaunch = !!(opts && opts.noRelaunch);
   const reason = (opts && opts.reason) || 'a task exit';
@@ -13598,6 +13734,8 @@ function stopAgentForTaskExit(opts) {
   try {
     console.log(`Relaunching ${BACKEND} after ${reason}: ${relaunchCLI()}`);
   } catch (e) {
+    // Not permanent: relaunchCLI() arms the readiness poll even when it
+    // throws (#24847), and that poll clears cliReadyFailed once the CLI is up.
     cliReadyFailed = true;
     console.error(`Failed to stop and relaunch ${BACKEND} after ${reason}: ${e.message}`);
   }
@@ -16525,7 +16663,7 @@ function handleMessage(data, hub) {
         sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_daily_cap' });
         break;
       }
-      if (quotaHoldActive() || loginHoldActive() || !evaluateContributorQuota(msg).admit) {
+      if (quotaHoldActive() || loginHoldActive() || !evaluateContributorQuota(msg, undefined, { hub }).admit) {
         console.log(`Declining eval task ${taskKey(msg)} - local capacity guard (quota or login hold)`);
         sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'eval_local_hold' });
         break;
@@ -16686,7 +16824,7 @@ function handleMessage(data, hub) {
         break;
       }
       loginWallTicks = 0;
-      const quotaDecision = evaluateContributorQuota(msg);
+      const quotaDecision = evaluateContributorQuota(msg, undefined, { hub });
       if (!quotaDecision.admit) {
         logContributorQuotaDecision(msg, quotaDecision);
         if (hubSupportsQuotaPreflight(hub)) {

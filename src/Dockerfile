@@ -455,17 +455,29 @@ RUN timeout -k 15s 180s npm install -g --ignore-scripts --no-fund --no-audit \
 # static list, and non-codex backends are unaffected.
 ARG CODEX_VERSION=0.177.4
 ARG CLINE_VERSION=3.0.74
-# npm can briefly advertise AWS SDK versions before all registry replicas serve
-# them. Wait at most three minutes between attempts and revalidate metadata.
+# --- Layer 5: Cline CLI (pinned WITH a committed lockfile; #24912) ---
+# `npm install cline@X` re-resolves cline's whole dependency tree on every
+# build, so a fresh publish of any transitive dependency (ai@7.1.12 and
+# ai@7.1.13 on 2026-12-17) can make npm advertise a version before every
+# registry replica serves its tarball — an ETARGET/404 that outlasted the
+# #16667 retry window twice and reddened unrelated PRs. Install from the
+# committed lockfile (src/deploy/cline/package-lock.json) instead: `npm ci`
+# resolves nothing, so a new publish of any dependency can neither change
+# nor break the build. Bumping cline is now an explicit lockfile + ARG
+# change, like the other CLI pins; the drift check below fails the build if
+# the two are bumped apart. The #16667 retry loop stays for transient
+# tarball-fetch failures. Keep in sync with src/Dockerfile.contributor.
+COPY src/deploy/cline/package.json src/deploy/cline/package-lock.json /opt/hive/cline/
+RUN node -e 'const lock=require("/opt/hive/cline/package-lock.json"); const pinned=lock.packages["node_modules/cline"].version; if(pinned!==process.env.CLINE_VERSION){console.error("src/deploy/cline lockfile pins cline@"+pinned+" but CLINE_VERSION="+process.env.CLINE_VERSION+" - bump them together"); process.exit(1)}'
 RUN attempt=1; \
-    until npm install -g --ignore-scripts --no-fund --no-audit --prefer-online cline@${CLINE_VERSION}; do \
+    until npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/cline; do \
       status=$?; \
       if [ "$attempt" -ge 4 ]; then exit "$status"; fi; \
       echo "Cline install failed (attempt $attempt/4); retrying in 60s" >&2; \
       sleep 60; \
       attempt=$((attempt + 1)); \
     done \
-    && ln -sf "$(npm root -g)/cline/bin/cline" /usr/local/bin/cline \
+    && ln -sf /opt/hive/cline/node_modules/cline/bin/cline /usr/local/bin/cline \
     && cline --version
 RUN npm install -g --ignore-scripts --no-fund --no-audit @openai/codex@${CODEX_VERSION} && npm cache clean --force || \
     echo "WARN: OpenAI Codex CLI install failed — skipping"

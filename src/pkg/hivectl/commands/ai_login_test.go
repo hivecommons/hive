@@ -336,3 +336,44 @@ func TestAILoginClaudeStatusTable(t *testing.T) {
 		})
 	}
 }
+
+func TestAILoginStatusAllTools(t *testing.T) {
+	server := httptest.NewServer(nil)
+	defer server.Close()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, name := range []string{"OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY"} {
+		t.Setenv(name, "")
+	}
+	newClaudeLogin = func() (*ailogin.ClaudeLogin, error) {
+		return &ailogin.ClaudeLogin{
+			CredentialsPath: filepath.Join(home, "credentials.json"),
+			AccountPath:     filepath.Join(home, "claude.json"),
+			Now:             func() time.Time { return time.UnixMilli(1_700_000_000_000) },
+		}, nil
+	}
+	t.Cleanup(func() { newClaudeLogin = defaultNewClaudeLogin })
+
+	stdout, _, err := execute(t, server, "", "ai-login", "status", "-o", "json")
+	if err != nil {
+		t.Fatalf("ai-login status -o json = %v", err)
+	}
+	var report ailogin.StatusReport
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+		t.Fatalf("stdout is not JSON: %q (%v)", stdout, err)
+	}
+	if len(report.Tools) != 3 {
+		t.Fatalf("tools = %+v, want claude, codex and gemini", report.Tools)
+	}
+
+	table, _, err := execute(t, server, "", "ai-login", "status", "-o", "table")
+	if err != nil {
+		t.Fatalf("ai-login status -o table = %v", err)
+	}
+	for _, tool := range []string{"claude", "codex", "gemini"} {
+		if !strings.Contains(table, tool) {
+			t.Errorf("table %q does not list %s", table, tool)
+		}
+	}
+}

@@ -786,6 +786,8 @@ The PR review queue (`GET /api/review/queue`) shows this state on unreviewed ite
 
 When an aggregate verdict is `changes_requested`, Hive builds a review-fix kick containing the aggregate findings and sends it to `review.fixer_agent`, the classified PR lane, or `scanner`.
 
+Only an agent whose mode can push contents (`ISSUES_AND_PRS` or above) can repair a PR branch. When the PR owner, `review.fixer_agent`, `review.fixer_fallback_agents` and the built-in lanes (`quality`, `ci-maintainer`) all cannot push, Hive falls back to any other enabled, kick-driven agent in a push-capable mode. If there is none, it escalates at once, and the comment names the owner and its mode, lists each fixer considered and why it was refused, shows the YAML to set (for example `review: {fixer_agent: quality}` with `agents.quality.mode: ISSUES_AND_PRS`), and offers any draft fix branch another agent pushed. Hive logs the same gap at startup as `review fixer config`.
+
 A maintainer's answer on a hive-authored PR's head — a `CHANGES_REQUESTED` review or `/hive decision <instruction>` — supersedes the swarm's verdict on that head and goes to the author agent as a fix kick quoting the instruction, one kick per head. This happens even when `review.require_approval` or `review.fan_out` is off: the planner then plans only the answered heads (no reviews, and every other PR's dispatch state is left as it was), because the decision reply tells the owner the author agent will push a new head ([Danathar/dns-failover#155](https://github.com/Danathar/dns-failover/pull/155) sat at `stage/070-fixing` with no fix kick on a hive without `require_approval`). A bare `/hive decision approve` is not an instruction and kicks nothing.
 
 With review dispatch off the planner does not kick a fix for the swarm's own verdict on a head nobody answered. A hive-authored PR that then stalls at 070 with nothing else in the hive moving it is put on the owner's turn (`hive_pr_fix_stalled`, see the dashboard's ownership table) rather than left reading as the hive's.
@@ -1082,6 +1084,24 @@ Read it from:
 - **`/metrics`** — `hive_review_outcome_prs{reviewed,outcome}` and `hive_review_outcome_median_hours_to_merge{reviewed}` over the 30-day window.
 
 Read the numbers with care: the cohorts are not randomised. The reviewer reaches PRs in queue order, so early on the reviewed cohort skews towards whatever it got to first. The comparison becomes meaningful once both cohorts have dozens of resolved PRs; until then treat it as directional.
+
+## Reviewer capacity and throttle state (API)
+
+`GET /api/review/capacity` publishes the reviewer headroom and throttle state read-only, and the same object is the `capacity` field of `GET /api/review/queue` ([#24895](https://github.com/hivecommons/hive/issues/24895)). Queue tools such as Buzzsaw read it instead of re-deriving the provider floor from `/api/providers/headroom`, which needs write access. It carries aggregates only: no provider account, token or per-user data, and a request never calls GitHub or a provider.
+
+| Field | Meaning |
+|---|---|
+| `headroom_pct` | Lowest remaining provider quota with a reading; `null` when no provider has one. A failed probe is no reading. |
+| `headroom_floor_pct` | `10` (`autoscale.MinProviderHeadroomPct`). Below it new reviews are held, logged as `provider headroom 7% < 10%`. |
+| `throttled`, `throttle_reason` | True with `provider-headroom` under the floor, or `provider-budget` while the inference budget latch is set. Reason is empty otherwise. |
+| `total_reviewer_slots` | `review.max_parallel_reviews` (default 5). |
+| `free_reviewer_slots`, `in_flight_reviews` | Total minus the PR heads with a review dispatched and not yet settled (never below 0). |
+| `perspectives_per_head` | Perspectives a head needs; 5 by default. |
+| `reviewer_autoscale` | `{min, max, current}` of the reviewer lane (`review.reviewers.autoscale`, default min 1, max 5); absent when the autoscaler is off. |
+
+Each `GET /api/review/queue` item also carries `required_reviews_satisfied` (every required review is recorded for the item's current `head_sha`; a verdict for an older head never counts) and `restack_bound` (the head is in the supersession grace window and about to be replaced, so spending a review on it is wasted).
+
+Auth follows the dashboard API conventions: a session, or the dashboard token as a bearer for programmatic clients. The endpoint needs no write role.
 
 ## Event-driven dispatch
 

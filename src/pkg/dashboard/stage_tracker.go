@@ -426,6 +426,11 @@ type StageTrackerItem struct {
 	// from the author's contributor-hub registration ("registry").
 	AuthorKind       string `json:"author_kind,omitempty"`
 	AuthorKindSource string `json:"author_kind_source,omitempty"`
+	// EndUserIssue marks an issue whose author is a person the hive
+	// classifies as an end user (the customers `end-user` tag). The row
+	// shows a chip for it and the payload orders it ahead of ordinary work
+	// within the same stage and attention tier. It is never set on a PR.
+	EndUserIssue bool `json:"end_user_issue,omitempty"`
 	// FromFork / MaintainerCanModify are the PR's head facts: a fork head is
 	// adoptable only when its author allowed maintainer edits. Adoptable is
 	// true for a red contributor PR parked at 085 that the stage-074 adoption
@@ -646,6 +651,21 @@ type StageTrackerItem struct {
 	// ciChecking is a real check observed running on this snapshot's head
 	// with no failing checks, not a pending reviewer or meta check.
 	ciChecking bool
+	// ciUnsettled is the listing's "CI has not settled" (pr.CIChecksRunning):
+	// at least one non-meta check on the head still runs, including when
+	// another already failed. Unexported: the adopt offering gate reads it,
+	// so a run that has not settled cannot be taken over mid-run
+	// (hivecommons/hive#24922).
+	ciUnsettled bool
+	// hiveAuthored is true when the PR is one of this hive's own posting
+	// identities (the App bot, the configured ai_author), not only what the
+	// author/<kind> label says. Unexported: the adopt offering gate reads it;
+	// the row's kind, lane and actor stay as derived.
+	hiveAuthored bool
+	// linkedIssueNotPlanned is true when a closing issue of the PR is closed
+	// as not planned, so the PR may be moot. Unexported: the adopt offering
+	// gate reads it and points at closing the PR instead.
+	linkedIssueNotPlanned bool
 	// ciReportingStalled is the your-turn decision's instruction for a PR
 	// whose required check GitHub still reports unfinished after its job
 	// finished (ownership_ci_reporting.go), and ciReportingStalledHead the

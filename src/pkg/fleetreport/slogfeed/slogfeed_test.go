@@ -2192,17 +2192,21 @@ func TestStageLabelGitHubDNSFailureFeedClass(t *testing.T) {
 	}
 }
 
-// #22042: a DNS SERVFAIL while the un-park sweep lists one repository's open
-// issues is a transient GitHub fetch; any other listing failure still reports.
-func TestUnparkListingGitHubDNSFailureFeedClass(t *testing.T) {
+func TestUnparkListingGitHubFailureFeedClass(t *testing.T) {
 	const msg = "unpark sweep: listing open issues failed, continuing with the next repository"
 	const dns = `listing open issues for hanthor/tuna-installer-xfce: Get "https://api.github.com/repos/hanthor/tuna-installer-xfce/issues?per_page=100&state=open": dial tcp: lookup api.github.com on 10.89.0.1:53: server misbehaving`
+	const tlsTimeout = `listing open issues for o/r: Get "https://api.github.com/repos/o/r/issues?per_page=100&state=open": net/http: TLS handshake timeout`
 	for _, tc := range []struct {
 		name, msg, err, class string
 		bound                 bool
 	}{
 		{"dns servfail", msg, dns, fleetreport.ClassGitHubFetchTransient, false},
 		{"bound error", msg, dns, fleetreport.ClassGitHubFetchTransient, true},
+		{"tls handshake timeout", msg, tlsTimeout, fleetreport.ClassGitHubFetchTransient, false},
+		{"bound tls handshake timeout", msg, tlsTimeout, fleetreport.ClassGitHubFetchTransient, true},
+		{"tls timeout on other host", msg, strings.Replace(tlsTimeout, "api.github.com", "example.com", 1), fleetreport.ClassUnclassifiedRepeated, false},
+		{"tls timeout in other warning", "other failure", tlsTimeout, fleetreport.ClassUnclassifiedRepeated, false},
+		{"tls certificate error", msg, strings.Replace(tlsTimeout, "net/http: TLS handshake timeout", "tls: failed to verify certificate: x509: certificate signed by unknown authority", 1), fleetreport.ClassUnclassifiedRepeated, false},
 		{"other message", "other failure", dns, fleetreport.ClassUnclassifiedRepeated, false},
 		{"other host", msg, strings.ReplaceAll(dns, "api.github.com", "example.com"), fleetreport.ClassUnclassifiedRepeated, false},
 		{"other dns failure", msg, strings.Replace(dns, "server misbehaving", "no such host", 1), fleetreport.ClassUnclassifiedRepeated, false},

@@ -440,6 +440,15 @@ The first-task route ends above. The following sections cover custom launch sett
 
 Operators can publish a short **Help & community** list with `contribute.help_links` (Governor → Hub and `/contribute` Management). Onboarding and Operations show it, and `auth_ok` sends it for the relay to print once. Use joinable community links: Discord `https://discord.com/channels/<server>/<channel>` URLs require existing server membership; `https://hivecommons.dev/discord` lets newcomers join.
 
+### ClankeR-run hive agents
+
+A contributor's ClankeR can run a hive agent role itself, so the hive reports that role as running in the ClankeR, as its own row naming the role and the person, rather than relabelling the hive's own agent of that role. This is a separate, stricter path than `hub.contribute_delegatable_roles`: a role being delegatable to a contributor relay never makes it runnable by a ClankeR, and neither list inherits from the other. Two settings in the contributor relay section of the Settings dialog control it, and both ship empty, so nothing is permitted until an operator writes it down:
+
+- `hub.clanker_agent_roles` lists the roles a ClankeR may run at all. `supervisor` is never runnable and is dropped if listed.
+- `hub.clanker_agent_grants` lists explicit grants, each one contributor `login` and one `role`. A grant for one role does not admit another, and one login's grant says nothing about another's. A grant for a role that `hub.clanker_agent_roles` does not list is refused at load, because it could never take effect.
+
+A contributor may run a role only when the role is listed and they hold a grant for that same role; the hive's ordinary identity, trust-tier and agent-enabled checks still apply. Removing a role or a grant closes any live ClankeR connection it no longer allows at the next config save and, for changes made outside the dashboard, within one heartbeat window; task requests re-check the grant too. No restart is needed.
+
 ## Optional local spend and egress view
 
 Because the relay runs outside any hive's proxy, a contributor who wants their own per-request spend and egress view on that machine can follow [Cortex alongside a ClankeR](integrations/clanker-cortex.md), a third-party tool Hive does not ship or require and that changes nothing about admission, task credentials or completion reporting.
@@ -1424,6 +1433,8 @@ Each level includes everything below it. Set it per hive with `hivectl hives set
 - **Redaction.** Every free-text field is redacted before the row is built, at every level: `--token` values, `Authorization:` headers, `GH_TOKEN=`/`GITHUB_TOKEN=` assignments, `x-access-token:` and other credentialed URLs, `gh secret set --body` values and the relay's secret patterns become `[redacted]`. Prompts, task payloads, pane text, tokens, MCP config and registration tokens are never written at any level.
 - **Caps.** Each row class is pruned separately so a chatty task cannot evict lifecycle history: terminal rows keep `HIVE_RELAY_ACTIVITY_MAX_ENTRIES` (default 1000), lifecycle rows `HIVE_RELAY_AUDIT_LIFECYCLE_MAX_ENTRIES` (default 10000) and command rows at most `HIVE_RELAY_AUDIT_COMMANDS_MAX_BYTES` (default 4 MiB), all within `HIVE_RELAY_ACTIVITY_RETENTION_DAYS`.
 - **Reading and clearing.** `hivectl hives audit [--since 24h|7d|<RFC 3339>] [--task <id>] [--level <level>] [--json]` prints the stream in file order; `--task` gives the per-task story (lifecycle, then each command with its exit and reason). `hivectl hives audit --clear --level reasoning` removes only the `reason`/`reason_source` column and keeps every row; `hivectl hives activity --clear` still deletes the whole file.
+
+- **Cost.** A terminal row also carries the `model` and the per-role token counts (`usage`) from the task's closing frame; never a price. `hivectl hives audit` prices them when it reads the row, with the same list-price table the hub uses, so each terminal row shows `cost_usd` with `cost_status` `priced` (exact model price) or `estimated` (a coarse tier price for a model the table lacks) and `cost_price_source`; or `cost_status: "unknown"` with `cost_reason`: `no_usage` (the backend has no usage reader, or reported no counts), `no_model`, `model_unpriced` or `multi_role_usage` (prewalk or advisor tokens, which may run another model the row does not name). These are list prices, not billed amounts: subscription plans and local models differ ([#24846](https://github.com/hivecommons/hive/issues/24846) H18).
 
 The first `hivectl hives` command on a machine that still has a positional `contributor.env` migrates it in place — entries named after their hub host, the first hub still active — and leaves `contributor.env` untouched until a later command actually changes your hives. A legacy file whose three lists disagree in length is refused rather than guessed at.
 

@@ -32,6 +32,18 @@ const (
 	// reported separately by `hivectl capabilities` as feature availability.
 	FeatureAILoginClaude = "ai_login.claude"
 
+	// FeatureAILoginStatus means this hivectl has `hivectl ai-login status`
+	// (#24846 H25): the sign-in state and kind (subscription or API key) of
+	// every AI tool on the host, schema hive.ai_login.status/v1.
+	FeatureAILoginStatus = "ai_login.status"
+
+	// FeatureBackendsCheck means `hivectl backends check|list` (#24846 H24): a
+	// checkout-free backend check that records the backend for relays.
+	FeatureBackendsCheck = "backends.check"
+
+	// FeatureHivesRelayBackend means `hives relay edit --backend`.
+	FeatureHivesRelayBackend = "hives.relay_backend"
+
 	// FeatureGitHubSignInStdin means this hivectl has
 	// `hivectl contribute github-sign-in --stdin` (#24539): a GitHub sign-in
 	// handed over on stdin and stored 0600, with `github-sign-out` to clear it.
@@ -53,8 +65,16 @@ const (
 	// relay.pause and relay.hand_back mean this hivectl has the verbs
 	// (#24535). The relay acts on them only from the release that added them;
 	// an older relay ignores the request, and the verb says so.
-	FeatureRelayPause    = "relay.pause"
-	FeatureRelayHandBack = "relay.hand_back"
+	FeatureRelayPause = "relay.pause"
+
+	// FeatureRelayStatusHolds means `relay status` lists each hive's
+	// advertised maximum pause hold (#24846 H12).
+	FeatureRelayStatusHolds = "relay.status_holds"
+	FeatureRelayHandBack    = "relay.hand_back"
+	// FeatureRelayPermit means `hivectl relay permit` lets a running relay
+	// take one more new task past HIVE_MAX_NEW_TASKS (#24846 H21), and `relay
+	// status` carries the cap as batch.
+	FeatureRelayPermit = "relay.permit"
 	// FeatureRelayLoginHold means `relay status` reports an expired login as
 	// state "held", reason "login_expired", with login "ai_tool" or "github"
 	// (#24538).
@@ -85,6 +105,22 @@ const (
 	// a saved relay's model and effort (#24846 H11).
 	FeatureHivesRelayEdit = "hives.relay_edit"
 
+	// FeatureHivesAuditJSON means `hivectl hives audit --json` prints a
+	// versioned object: schema "hive.audit/v1" beside available, path,
+	// retention and rows (#24846 H16).
+	FeatureHivesAuditJSON = "hives.audit_json"
+
+	// AuditSchema is the schema name of `hivectl hives audit --json`; its
+	// version is AuditVersion (AuditSchemaV1 spells both).
+	AuditSchema   = "hive.audit"
+	AuditVersion  = 1
+	AuditSchemaV1 = "hive.audit/v1"
+
+	// FeatureHivesAuditCost means the terminal rows of `hivectl hives audit
+	// --json` carry cost_usd, cost_status (priced, estimated or unknown),
+	// cost_price_source and, when unknown, cost_reason (#24846 H18).
+	FeatureHivesAuditCost = "hives.audit_cost"
+
 	// ResultSchema is the schema name of the result object state-changing
 	// commands print; its version is ResultVersion.
 	ResultSchema  = "hive.result"
@@ -113,8 +149,8 @@ func Features() []string {
 		FeatureProfilesPreserveUnknown, FeatureAILoginClaude, FeatureGitHubSignInStdin, FeatureResult,
 		FeatureRelayStatus, FeatureRelayStop, FeatureRelayDrain, FeatureRelayResume, FeatureRelayStatusQuota,
 		FeatureRelayLoginHold, FeatureRelayLoginHoldGitHub, FeatureRelayQuotaUnmeasurable,
-		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit,
-		FeatureRelayPause, FeatureRelayHandBack,
+		FeatureHivesShares, FeatureHivesJSON, FeatureHivesRelayEdit, FeatureHivesAuditJSON, FeatureHivesAuditCost,
+		FeatureRelayPause, FeatureRelayHandBack, FeatureRelayPermit, FeatureAILoginStatus, FeatureBackendsCheck, FeatureHivesRelayBackend, FeatureRelayStatusHolds,
 	}
 	sort.Strings(features)
 	return features
@@ -130,6 +166,7 @@ func CurrentCapabilities(ctx context.Context) Capabilities {
 			ProfilesSchema:    ProfilesVersion,
 			ResultSchema:      ResultVersion,
 			RelayStatusSchema: RelayStatusVersion,
+			AuditSchema:       AuditVersion,
 		},
 		Features: Features(),
 

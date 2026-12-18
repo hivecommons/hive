@@ -39,6 +39,18 @@ type dcoStats struct {
 	unsignedHive     int
 	unsignedOther    int
 	squashUnsafeHive int
+	// squashUnsafeOther counts signed commits the PR author did not
+	// certify but their own author did: a maintainer's fix pushed onto
+	// someone else's PR (hivecommons/hive#24908). A squash would land them
+	// under the PR author's name with someone else's sign-off — the
+	// attribution gate's foreign-signoff — and only a merge commit keeps
+	// their attribution. The hive's own commits are counted in
+	// squashUnsafeHive instead.
+	squashUnsafeOther int
+	// mismatchedSignoff counts signed commits certified by nobody involved:
+	// not the PR author, not the commit's own author. No merge method
+	// repairs that shape, so it never elects one.
+	mismatchedSignoff int
 }
 
 // dcoCommitStats counts the non-merge commits and those without a trailer.
@@ -87,6 +99,16 @@ func dcoCommitStatsForHive(commits []*gh.RepositoryCommit, appLogin, prAuthor st
 			}
 		} else if !selfSquash && dcoCommitOwnedByHive(rc, appLogin, isHive) && !commitHasPRAuthorSignoff(rc, prAuthor) {
 			stats.squashUnsafeHive++
+		} else if !selfSquash && !dcoCommitOwnedByHive(rc, appLogin, isHive) && !commitHasPRAuthorSignoff(rc, prAuthor) {
+			// Signed, not the hive's, and not certified by the PR author:
+			// either the commit's own author signed it (a squash would
+			// misattribute it — merge-commit material, hivecommons/hive#24908)
+			// or nobody involved did (no merge method repairs it).
+			if commitHasAuthorSignoff(rc) {
+				stats.squashUnsafeOther++
+			} else {
+				stats.mismatchedSignoff++
+			}
 		}
 	}
 	return stats
@@ -132,7 +154,8 @@ func dcoCommitOwnedByHive(commit *gh.RepositoryCommit, appLogin string, isHive f
 // stageDCO returns the commit check for the observation's head, reading the
 // commits only when the store has no result for this head (the caller
 // caches the result, including how many unsigned commits are the App's own,
-// with Store.NoteDCO once the record exists). A read
+// with Store.NoteDCO — and the sign-off attribution split with
+// Store.NoteDCOSignoff — once the record exists). A read
 // failure leaves the state unknown (labels untouched, stage unchanged) and
 // is reported, never fatal.
 func (c *Engine) stageDCO(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, policy StageLabelPolicy) (dcoStats, error) {
@@ -148,13 +171,18 @@ func (c *Engine) stageDCO(ctx context.Context, store *stagelabels.Store, key str
 		if t, u, cached := rec.DCOFor(obs.HeadSHA); cached {
 			// Records cached before the ownership split existed carry
 			// none; an in-place adoption decides repair-vs-rehome on it,
-			// so read the commits once more for that case only.
-			if (u > 0 || rec.DCOSquashUnsafeKnown) && (u == 0 || rec.DCOSplitKnown(obs.HeadSHA) || !rec.AdoptedInPlace()) {
+			// so read the commits once more for that case only. The same
+			// for the sign-off attribution split (#24908): a record cached
+			// before it existed reads as unknown, never as zero, so the
+			// maintainer-fix election is not silently skipped. A self-squash
+			// head never uses that split, so it needs no re-read.
+			other, mismatched, signoffCached := rec.DCOSignoffFor(obs.HeadSHA)
+			if (u > 0 || rec.DCOSquashUnsafeKnown) && (u == 0 || rec.DCOSplitKnown(obs.HeadSHA) || !rec.AdoptedInPlace()) && (signoffCached || selfSquash) {
 				unsafe := rec.DCOSquashUnsafeHive
 				if selfSquash {
-					unsafe = 0
+					unsafe, other, mismatched = 0, 0, 0
 				}
-				return dcoStats{total: t, unsigned: u, unsignedHive: rec.DCOUnsignedHive, unsignedOther: u - rec.DCOUnsignedHive, squashUnsafeHive: unsafe}, nil
+				return dcoStats{total: t, unsigned: u, unsignedHive: rec.DCOUnsignedHive, unsignedOther: u - rec.DCOUnsignedHive, squashUnsafeHive: unsafe, squashUnsafeOther: other, mismatchedSignoff: mismatched}, nil
 			}
 		}
 	}

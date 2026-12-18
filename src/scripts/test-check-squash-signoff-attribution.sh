@@ -25,6 +25,11 @@ git init -q -b main .
 git config user.name "Base"
 git config user.email "base@example.com"
 git config commit.gpgsign false
+# A machine-wide core.hooksPath (corporate pre-commit scanners) must not
+# run inside the throwaway repository: the self-test commits fixture data
+# only, and an interactive hook would hang the suite. An empty value turns
+# hooks off the same way commit.gpgsign false turns signing off.
+git config core.hooksPath ''
 
 echo base > base.txt
 git add base.txt
@@ -315,14 +320,18 @@ GIT_AUTHOR_NAME='Karibhou' GIT_AUTHOR_EMAIL='157208370+Karibhou@users.noreply.gi
   -m "Signed-off-by: Karibhou <157208370+Karibhou@users.noreply.github.com>"
 noreplyforeign_sha=$(git rev-parse HEAD)
 
+# Multi-author PRs: the same shape is now legitimate. Karibhou authored and
+# signed this commit; GitHub's squash adds a Co-authored-by for Karibhou under
+# the owner's PR, so the sign-off is represented. The address names its account
+# structurally, so this holds with the lookup API down too.
 set +e
 output=$(DCO_GITHUB_API_URL='http://127.0.0.1:1' bash "$CHECKER" "$base_sha" noreplyforeign clubanderson 2>&1)
 rc=$?
 set -e
-if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -q "^FAIL ${noreplyforeign_sha} foreign-signoff"; then
-  pass "a noreply author's foreign sign-off is caught even when the lookup API is down (the #21104 shape)"
+if [ "$rc" -eq 0 ]; then
+  pass "a contributor's own-signed commit on an owner-authored PR passes (the #21104 shape, now multi-author)"
 else
-  bad "an unreachable API silently passed a different person's noreply sign-off (rc=${rc})"
+  bad "a contributor's own-signed commit on another human's PR was rejected (rc=${rc})"
   printf '%s\n' "$output" | sed 's/^/      | /'
 fi
 
@@ -580,6 +589,203 @@ if [ "$rc" -eq 1 ]; then
   pass "PR_MERGE_METHOD=squash keeps the squash rule"
 else
   bad "a non-merge method value relaxed the gate (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
+# --- multi-author and agent PRs ----------------------------------------------
+#
+# Several humans and hive agents push to one PR. GitHub's squash credits every
+# commit author other than the PR author with a Co-authored-by trailer, so a
+# human sign-off is fine when that human is the PR author, a commit author, or a
+# Co-authored-by human, and only then (impersonation guard).
+mk_commit() { # mk_commit <file> <author-name> <author-email> <message paragraphs...>
+  mc_file="$1"; mc_name="$2"; mc_email="$3"; shift 3
+  echo "$mc_file" > "$mc_file.txt"
+  git add "$mc_file.txt"
+  mc_args=()
+  for mc_msg in "$@"; do mc_args+=(-m "$mc_msg"); done
+  GIT_AUTHOR_NAME="$mc_name" GIT_AUTHOR_EMAIL="$mc_email" \
+    git commit -q -m "change $mc_file" "${mc_args[@]}"
+}
+expect_pass() { # expect_pass <desc>
+  if [ "$rc" -eq 0 ]; then pass "$1"; else
+    bad "$1 (rc=${rc})"; printf '%s\n' "$output" | sed 's/^/      | /'; fi
+}
+expect_fail() { # expect_fail <desc> <pattern>
+  if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -q "$2"; then pass "$1"; else
+    bad "$1 (rc=${rc})"; printf '%s\n' "$output" | sed 's/^/      | /'; fi
+}
+
+DANA='Dana <9001+danathar@users.noreply.github.com>'
+BOT='hivecommons-hive[bot]'
+BOT_EMAIL='123+hivecommons-hive[bot]@users.noreply.github.com'
+
+# Two humans, one PR (#24886 shape): Alice opens it, Dana pushes her own signed commit.
+git checkout -q -b twohumans "$base_sha"
+mk_commit ma1 Alice alice@example.com "Signed-off-by: Alice <alice@example.com>"
+ma1_sha=$(git rev-parse HEAD)
+mk_commit ma2 Danathar 9001+danathar@users.noreply.github.com "Signed-off-by: $DANA"
+ma2_sha=$(git rev-parse HEAD)
+ma_map="${ma1_sha}=alice,${ma2_sha}=danathar"
+run_map twohumans alice "$ma_map"
+expect_pass "two humans pushing signed commits to one PR passes"
+run_map twohumans alice ""
+expect_pass "two humans pass without a login map (noreply names the account)"
+
+# An agent commit signed by the human who owns it, with an Assisted-by trailer.
+git checkout -q -b agentowned "$base_sha"
+mk_commit ag1 "$BOT" "$BOT_EMAIL" "Signed-off-by: Alice <alice@example.com>" \
+  "Assisted-by: hive agent" "Co-authored-by: hivecommons-hive[bot] <$BOT_EMAIL>"
+ag1_sha=$(git rev-parse HEAD)
+ag_fixtures="$TMP/api-fixtures"
+mkdir -p "$ag_fixtures"
+printf '%s' '[{"author":{"login":"alice"},"commit":{"author":{"email":"alice@example.com"}}}]' \
+  > "$ag_fixtures/repos_hive_test_commits_author_alice_per_page_10.json"
+set +e
+output=$(DCO_AUTHOR_LOGIN_MAP="${ag1_sha}=hivecommons-hive[bot]" DCO_GITHUB_REPOSITORY=hive/test \
+  DCO_GITHUB_API_FIXTURES="$ag_fixtures" bash "$CHECKER" "$base_sha" agentowned alice 2>&1)
+rc=$?
+set -e
+expect_pass "an agent commit signed by the PR author (address known from their repo history), with agent trailers, passes"
+
+run_map agentowned alice "${ag1_sha}=hivecommons-hive[bot]"
+expect_fail "an agent commit signed with an address tied to nobody in the PR is rejected" "^FAIL ${ag1_sha} foreign-signoff"
+
+# Owner is a Co-authored-by human, not the PR author.
+git checkout -q -b agentcoauthor "$base_sha"
+mk_commit ag2 "$BOT" "$BOT_EMAIL" "Signed-off-by: Bob <bob@example.com>" \
+  "Co-authored-by: Bob <bob@example.com>"
+ag2_sha=$(git rev-parse HEAD)
+run_map agentcoauthor alice "${ag2_sha}=hivecommons-hive[bot]"
+expect_pass "an agent commit signed by a listed Co-authored-by human passes"
+
+# A bot's own sign-off cannot stand in for a human, even beside a human's commit.
+git checkout -q -b twohumansbot "$base_sha"
+mk_commit mb1 Alice alice@example.com "Signed-off-by: Alice <alice@example.com>"
+mb1_sha=$(git rev-parse HEAD)
+mk_commit mb2 "$BOT" "$BOT_EMAIL" "Signed-off-by: $BOT <$BOT_EMAIL>"
+mb2_sha=$(git rev-parse HEAD)
+run_map twohumansbot alice "${mb1_sha}=alice,${mb2_sha}=hivecommons-hive[bot]"
+expect_fail "a bot's own sign-off on an agent commit is rejected on a multi-author PR" "^FAIL ${mb2_sha} bot-signoff"
+
+# Impersonation guard: sign-off by a human tied to nobody in the PR.
+git checkout -q -b foreignmulti "$base_sha"
+mk_commit fm1 Alice alice@example.com "Signed-off-by: Alice <alice@example.com>"
+fm1_sha=$(git rev-parse HEAD)
+mk_commit fm2 Bob bob@example.com "Signed-off-by: Mallory <mallory@example.com>"
+fm2_sha=$(git rev-parse HEAD)
+run_map foreignmulti alice "${fm1_sha}=alice,${fm2_sha}=bob"
+expect_fail "a foreign human sign-off with no co-author trailer is rejected" "^FAIL ${fm2_sha} foreign-signoff"
+
+git checkout -q -b noreplyimpersonation "$base_sha"
+mk_commit ni1 Bob bob@example.com "Signed-off-by: Mallory <555+mallory@users.noreply.github.com>"
+ni1_sha=$(git rev-parse HEAD)
+run_map noreplyimpersonation alice "${ni1_sha}=bob"
+expect_fail "a GitHub noreply sign-off for an account not in the PR is rejected" "^FAIL ${ni1_sha} foreign-signoff"
+
+# ...but a Co-authored-by trailer ties that account to the squash and fixes it.
+git checkout -q -b noreplycoauthored "$base_sha"
+mk_commit nc1 Bob bob@example.com "Signed-off-by: Dana <9001+danathar@users.noreply.github.com>" \
+  "Co-authored-by: Dana <9001+danathar@users.noreply.github.com>"
+nc1_sha=$(git rev-parse HEAD)
+run_map noreplycoauthored alice "${nc1_sha}=bob"
+expect_pass "a sign-off for a human named in a Co-authored-by trailer passes"
+
+# A Co-authored-by BOT never represents anyone as a signer.
+git checkout -q -b botcoauthorsigner "$base_sha"
+mk_commit bc1 Bob bob@example.com "Signed-off-by: Copilot <223556219+Copilot@users.noreply.github.com>" \
+  "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+bc1_sha=$(git rev-parse HEAD)
+run_map botcoauthorsigner alice "${bc1_sha}=bob"
+expect_fail "a bot named in Co-authored-by cannot sign off for a human" "^FAIL ${bc1_sha} bot-signoff"
+
+# Release commit exemption is unchanged on a multi-author base.
+set +e
+output=$(bash "$CHECKER" "$release_base_sha" releasecommit clubanderson 2>&1); rc=$?
+set -e
+expect_pass "the release commit exemption is unchanged"
+
+# --- #24908: a maintainer's self-signed fix on someone else's PR ------------
+#
+# A maintainer reviewed a contributor's PR, pushed a fix commit authored and
+# signed off as themselves. The squash represents the maintainer as a
+# co-author; under merge-method/merge their commit instead lands unchanged.
+
+# The plain shape: person B's commit, self-signed with B's own address, on
+# person A's pull request.
+git checkout -q -b maintainerfix "$base_sha"
+echo mf > mf.txt
+git add mf.txt
+GIT_AUTHOR_NAME='Maintainer' GIT_AUTHOR_EMAIL='maintainer@example.com' \
+  git commit -q -m "review fix: tighten the guard" \
+  -m "Signed-off-by: Maintainer <maintainer@example.com>"
+maintainerfix_sha=$(git rev-parse HEAD)
+
+# Without the label the maintainer is represented in the squash, so the
+# ordinary multi-author rule accepts the sign-off without the exemption.
+set +e
+output=$(DCO_AUTHOR_LOGIN_MAP="${maintainerfix_sha}=maintainer" bash "$CHECKER" "$base_sha" maintainerfix alice 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 0 ] && ! printf '%s\n' "$output" | grep -q "^Skipping ${maintainerfix_sha}:"; then
+  pass "without the label a maintainer's self-signed fix passes the multi-author squash rule"
+else
+  bad "the unlabelled maintainer fix did not pass the squash rule (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
+# With the label it passes: a merge commit lands it as it is.
+set +e
+output=$(DCO_AUTHOR_LOGIN_MAP="${maintainerfix_sha}=maintainer" PR_MERGE_METHOD=merge bash "$CHECKER" "$base_sha" maintainerfix alice 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 0 ] && printf '%s\n' "$output" | grep -q "^Skipping ${maintainerfix_sha}: authored and self-signed"; then
+  pass "with merge-method/merge a maintainer's self-signed fix on another person's PR passes"
+else
+  bad "the labelled maintainer fix was rejected (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
+# The noreply shape the evidence printed: authored with a plain address,
+# signed off as the same account's GitHub noreply. Resolving the commit
+# author's login (map here, commits API in CI) is what recognises it.
+git checkout -q -b maintainerfixnoreply "$base_sha"
+echo mfn > mfn.txt
+git add mfn.txt
+GIT_AUTHOR_NAME='Maintainer' GIT_AUTHOR_EMAIL='maintainer@example.com' \
+  git commit -q -m "review fix: cover the noreply shape" \
+  -m "Signed-off-by: Maintainer <407614+maintainer@users.noreply.github.com>"
+maintainerfixnoreply_sha=$(git rev-parse HEAD)
+
+set +e
+output=$(DCO_AUTHOR_LOGIN_MAP="${maintainerfixnoreply_sha}=maintainer" PR_MERGE_METHOD=merge bash "$CHECKER" "$base_sha" maintainerfixnoreply alice 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 0 ] && printf '%s\n' "$output" | grep -q "^Skipping ${maintainerfixnoreply_sha}: authored and self-signed"; then
+  pass "with merge-method/merge the maintainer's own noreply sign-off passes"
+else
+  bad "the labelled maintainer noreply fix was rejected (rc=${rc})"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+
+# The exemption never grows past the commit's own author: B's commit signed
+# off as C still fails under the label.
+git checkout -q -b maintainerforeign "$base_sha"
+echo mfo > mfo.txt
+git add mfo.txt
+GIT_AUTHOR_NAME='Maintainer' GIT_AUTHOR_EMAIL='maintainer@example.com' \
+  git commit -q -m "review fix signed off by someone else" \
+  -m "Signed-off-by: Someone Else <someone@example.com>"
+maintainerforeign_sha=$(git rev-parse HEAD)
+
+set +e
+output=$(DCO_AUTHOR_LOGIN_MAP="${maintainerforeign_sha}=maintainer" PR_MERGE_METHOD=merge bash "$CHECKER" "$base_sha" maintainerforeign alice 2>&1)
+rc=$?
+set -e
+if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -q "^FAIL ${maintainerforeign_sha} foreign-signoff"; then
+  pass "with merge-method/merge a commit authored by B but signed off by C is still rejected"
+else
+  bad "the label excused a different person's sign-off on the maintainer's commit (rc=${rc})"
   printf '%s\n' "$output" | sed 's/^/      | /'
 fi
 

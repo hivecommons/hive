@@ -25,8 +25,9 @@ const reviewerAutoscaleNoLaneReason = "no enabled agent takes the review swarm's
 //  1. review.reviewers.autoscale.agent when it qualifies; a name that does
 //     not qualify resolves to nothing rather than to some other agent.
 //  2. The first entry of review.reviewer_agents that qualifies.
-//  3. With no reviewer list, the first name-sorted agent that qualifies
-//     under the swarm's keyword rule.
+//  3. With no reviewer list, the agent keyed "reviewer" when it qualifies
+//     (the pack's lane, so a second reviewer cannot silently take the lane
+//     over), else the first name-sorted agent that qualifies.
 //
 // An agent qualifies when reviewerAutoscaleIneligible finds nothing against
 // it.
@@ -44,6 +45,15 @@ func (c *Config) ReviewerAutoscaleLane() (agent, reason string) {
 		if name = strings.TrimSpace(name); name != "" && c.reviewerAutoscaleIneligible(name) == "" {
 			return name, ""
 		}
+	}
+	// Prefer the agent keyed "reviewer" (every pack's lane) before any
+	// name-sorted fallback. Without this, adding a second reviewer whose name
+	// sorts earlier silently relocated the autoscaled lane and retired the
+	// existing lane's replicas. The key must still qualify, so an explicit
+	// review.reviewer_agents that leaves "reviewer" out still wins above and a
+	// disabled or on-demand "reviewer" still falls through.
+	if c.reviewerAutoscaleIneligible("reviewer") == "" {
+		return "reviewer", ""
 	}
 	names := make([]string, 0, len(c.Agents))
 	for name := range c.Agents {
@@ -92,7 +102,7 @@ func (c *Config) reviewerAutoscaleIneligible(name string) string {
 	case len(c.Review.ReviewerAgents) > 0:
 		return "is not in review.reviewer_agents, " + neverDispatched
 	default:
-		return `has no "review" in its name, role, aliases or keywords, ` + neverDispatched
+		return `is not a reviewer: its configured role is not a review role, and with no distinct role its name, aliases or keywords carry no "review", ` + neverDispatched
 	}
 }
 

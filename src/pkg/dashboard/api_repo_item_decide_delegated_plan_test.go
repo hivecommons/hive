@@ -223,8 +223,8 @@ func TestOperatorActionFromBodyRecordsChosenButton(t *testing.T) {
 	if !ok || req.Action != operatorActionLetHiveDecide || req.Note != "Let hive do that · previewed adopt-supersede" {
 		t.Fatalf("%+v %v", req, ok)
 	}
-	req, ok = operatorActionFromBody("decision", []byte(`{"decision":"merge-now","chosen":"Merge now as maintainer · hive would have adopt-supersede"}`))
-	if !ok || req.Action != operatorActionMergeNow || req.Note != "Merge now as maintainer · hive would have adopt-supersede" {
+	req, ok = operatorActionFromBody("decision", []byte(`{"decision":"merge-now","chosen":"Merge PR… · hive would have adopt-supersede"}`))
+	if !ok || req.Action != operatorActionMergeNow || req.Note != "Merge PR… · hive would have adopt-supersede" {
 		t.Fatalf("%+v %v", req, ok)
 	}
 }

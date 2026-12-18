@@ -410,7 +410,7 @@ func resolveRedPRFixerWith(cfg *config.Config, owner string, available func(stri
 	if !blocked {
 		return ""
 	}
-	for _, c := range review.PushCapableFixerFallbacks {
+	for _, c := range append(append([]string(nil), review.PushCapableFixerFallbacks...), extraPushCapableFixerLanes(cfg)...) {
 		if !pushCapableBuilderLane(cfg, c) {
 			continue
 		}
@@ -419,6 +419,122 @@ func resolveRedPRFixerWith(cfg *config.Config, owner string, available func(stri
 		}
 	}
 	return ""
+}
+
+// extraPushCapableFixerLanes lists, sorted, the configured push-capable agents
+// beyond the built-in fallback lanes. When the owner and every configured
+// fixer cannot push, the hive uses one of these rather than stopping, so a
+// hive whose builders have custom names still repairs its red PRs
+// (hivecommons/hive#24923).
+func extraPushCapableFixerLanes(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	var out []string
+	for name := range cfg.Agents {
+		if slices.Contains(review.PushCapableFixerFallbacks, name) || !pushCapableBuilderLane(cfg, name) {
+			continue
+		}
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// noPusherDetail explains why no fixer could take a PR owned by owner: the
+// owner and its mode, each candidate and why it was refused, and the agent to
+// name as review.fixer_agent.
+func noPusherDetail(cfg *config.Config, owner string) *escalation.NoPusherDetail {
+	if cfg == nil {
+		return nil
+	}
+	owner = redPRFixOwner(owner)
+	d := &escalation.NoPusherDetail{Owner: owner, OwnerMode: cfg.AgentInteractionMode(owner).String()}
+	names := []string{owner, strings.TrimSpace(cfg.Review.FixerAgent), review.DefaultFixerAgent}
+	names = append(names, cfg.Review.EffectiveFixerFallbackAgents()...)
+	names = append(names, review.PushCapableFixerFallbacks...)
+	seen := map[string]bool{}
+	for _, name := range names {
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		c := escalation.FixerCandidate{Name: name}
+		switch ac, ok := cfg.Agents[name]; {
+		case !ok:
+			c.Reason = "not configured in this hive"
+		case !ac.Enabled:
+			c.Reason = "disabled"
+		case ac.Paused:
+			c.Reason = "paused"
+		case ac.OnDemand || !ac.UsesGovernorKick():
+			c.Reason = "not kick-driven, so it cannot receive a fix kick"
+		default:
+			c.Mode = cfg.AgentInteractionMode(name).String()
+			if cfg.AgentPushBlocked(name) {
+				c.Reason = "its credential cannot push contents in this mode"
+			} else {
+				c.Reason = "push-capable"
+			}
+		}
+		d.Candidates = append(d.Candidates, c)
+	}
+	// Prefer an agent that already pushes; otherwise raise the mode of the
+	// first configured kick-driven builder.
+	var raise string
+	var agentNames []string
+	for name := range cfg.Agents {
+		agentNames = append(agentNames, name)
+	}
+	sort.Strings(agentNames)
+	for _, name := range agentNames {
+		if !configuredFixerAgent(cfg, name) {
+			continue
+		}
+		if cfg.AgentInteractionMode(name).CanPush() {
+			d.Suggested, d.SuggestedMode = name, ""
+			return d
+		}
+		if raise == "" && cfg.AgentInteractionMode(name).CanCreateIssues() {
+			raise = name
+		}
+	}
+	if raise != "" {
+		d.Suggested, d.SuggestedMode = raise, "ISSUES_AND_PRS"
+	}
+	return d
+}
+
+// fixerConfigWarnings names every enabled agent whose red PRs the hive could
+// not repair: its mode cannot push and no fixer resolves for it. It lets an
+// operator learn at startup, not when a PR is already escalated.
+func fixerConfigWarnings(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	var out []string
+	var names []string
+	for name, ac := range cfg.Agents {
+		if ac.Enabled {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if noPushCapableRedPRFixer(cfg, name) {
+			out = append(out, fmt.Sprintf("red PRs owned by agent %q cannot be repaired: its mode %s cannot push and no push-capable fixer is configured; set review.fixer_agent to an enabled agent in mode ISSUES_AND_PRS or above", name, cfg.AgentInteractionMode(name)))
+		}
+	}
+	return out
+}
+
+// draftFixesFor converts the draft fix branches recorded for a PR.
+func draftFixesFor(repo string, number int) []escalation.DraftFix {
+	var out []escalation.DraftFix
+	for _, d := range github.DraftFixesFor(repo, number) {
+		out = append(out, escalation.DraftFix{Branch: d.Branch})
+	}
+	return out
 }
 
 // configuredFixerAgent reports whether name is an agent of this hive that a
@@ -835,6 +951,7 @@ func runEscalationSweep(
 
 	type prMeta struct{ checks []string }
 	meta := map[string]prMeta{}
+	prByKey := map[string]*github.PullRequest{}
 	owners := auditPRAgents(cfg.Project.Org, time.Now().Add(-auditPRAttributionWindow), "")
 	all := allEscalationObservations(cfg, actionable, owners)
 	itemCount := len(actionable.PRs.Items)
@@ -860,6 +977,7 @@ func runEscalationSweep(
 		o.NoPushCapableFixer = o.Red && noPushCapableRedPRFixer(cfg, prFixAgent(*pr, o.Agent))
 		obs = append(obs, o)
 		meta[escalation.Key(o.Repo, o.Number)] = prMeta{checks: o.FailingChecks}
+		prByKey[escalation.Key(o.Repo, o.Number)] = pr
 	}
 	for i := range obs {
 		confirmRequiredGreenLabelProvenance(ctx, writer, &obs[i], logger)
@@ -916,7 +1034,11 @@ func runEscalationSweep(
 			Exhausted:     r.Exhausted,
 			ReEngagements: r.ReEngagements,
 			NoPusher:      r.NoPusher,
+			DraftFixes:    draftFixesFor(o.Repo, o.Number),
 			AgentNote:     agentNoteOn(o),
+		}
+		if r.NoPusher {
+			ev.NoPusherDetail = noPusherDetail(cfg, prFixAgent(*prByKey[key], o.Agent))
 		}
 		body := escalation.CommentBody(ev)
 		afterReviewerPass := false
@@ -3481,6 +3603,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 		WorkflowsLanes:       cfg.WorkflowsCapableLanes,
 		FixerPushBlocked:     cfg.AgentPushBlocked,
 		FixerLanePushCapable: func(name string) bool { return pushCapableBuilderLane(cfg, name) },
+		FixerExtraLanes:      extraPushCapableFixerLanes(cfg),
 		PostComments:         cfg.Review.PostComments,
 		WritingGuideSection:  cfg.Project.WritingGuideSection(),
 		FixHumanPRs:          cfg.Review.FixHumanPRsEnabled(),
