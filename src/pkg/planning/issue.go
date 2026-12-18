@@ -13,6 +13,7 @@ package planning
 // cycle. It never touches the agent-manager launch path.
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -226,6 +227,73 @@ func EpicFromIssue(store *beads.Store, issue github.Issue, body string) (*beads.
 // knows there is still work to hand off.
 func DecomposePending(epic *beads.Bead) bool {
 	return epic != nil && epic.Meta(MetaDecomposePending) == "true"
+}
+
+// decomposeClaimPrefix is the value decompose_pending holds while one writer
+// is materializing the plan: "claimed:<RFC3339 time>". It is neither "true"
+// (so a second writer finds nothing to claim) nor absent (so a crash leaves a
+// visible, reclaimable trace instead of a silently un-pending epic).
+const decomposeClaimPrefix = "claimed:"
+
+// DecomposeClaimStaleAfter is how long a materialization claim is honoured. A
+// plan is turned into children in milliseconds; a claim older than this came
+// from a writer that died mid-way and may be taken over.
+const DecomposeClaimStaleAfter = 5 * time.Minute
+
+// ErrDecomposeNotPending is returned by ClaimDecompose when the epic is no
+// longer decompose_pending: another writer (the daemon ingest or a `bd
+// decompose` run) has materialized the plan, or is doing so right now.
+var ErrDecomposeNotPending = errors.New("planning: epic is not decompose_pending: already decomposed or being decomposed")
+
+// ErrAlreadyDecomposed is returned when an epic still marked pending already
+// has plan children, so materializing a plan again would duplicate them.
+var ErrAlreadyDecomposed = errors.New("planning: epic already has plan children")
+
+// ClaimDecompose atomically takes the right to materialize epicID's plan. The
+// check that the epic is still "true"-pending and the switch to the claim value
+// run inside one locked, cross-process-refreshed store update, so of the daemon
+// ingest and a concurrent `bd decompose` exactly one proceeds and the other
+// gets ErrDecomposeNotPending (hivecommons/hive#25168). A claim older than
+// DecomposeClaimStaleAfter is treated as abandoned and taken over.
+func ClaimDecompose(store *beads.Store, epicID string) error {
+	now := decomposeNow()
+	return store.UpdateIf(epicID, func(b *beads.Bead) error {
+		v := metaString(b, MetaDecomposePending)
+		switch {
+		case v == "true":
+		case strings.HasPrefix(v, decomposeClaimPrefix):
+			at, err := time.Parse(time.RFC3339, strings.TrimPrefix(v, decomposeClaimPrefix))
+			if err == nil && now.Sub(at) < DecomposeClaimStaleAfter {
+				return ErrDecomposeNotPending
+			}
+		default:
+			return ErrDecomposeNotPending
+		}
+		if b.Metadata == nil {
+			b.Metadata = map[string]interface{}{}
+		}
+		b.Metadata[MetaDecomposePending] = decomposeClaimPrefix + now.UTC().Format(time.RFC3339)
+		return nil
+	})
+}
+
+// ReleaseDecomposeClaim hands a claimed epic back to the pending queue after a
+// materialization failed, so the re-kick throttle and attempt cap see it
+// again. It only touches an epic that still carries a claim value.
+func ReleaseDecomposeClaim(store *beads.Store, epicID string) error {
+	return store.UpdateIf(epicID, func(b *beads.Bead) error {
+		if !strings.HasPrefix(metaString(b, MetaDecomposePending), decomposeClaimPrefix) {
+			return nil
+		}
+		b.Metadata[MetaDecomposePending] = "true"
+		return nil
+	})
+}
+
+// DecomposeClaimed reports whether a writer currently holds the
+// materialization claim on epic (see ClaimDecompose).
+func DecomposeClaimed(epic *beads.Bead) bool {
+	return epic != nil && strings.HasPrefix(epic.Meta(MetaDecomposePending), decomposeClaimPrefix)
 }
 
 // ClearDecomposePending removes the pending marker once the architect has

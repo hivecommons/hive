@@ -162,7 +162,7 @@ func TestClearDecomposePending_DropsThrottleMarkers(t *testing.T) {
 	}
 }
 
-func TestBuildPrompt_TellsArchitectToRunBdDecompose(t *testing.T) {
+func TestBuildPrompt_TellsArchitectToWriteThePlanFile(t *testing.T) {
 	store := newStore(t)
 	epic, err := EpicFromIssue(store, github.Issue{Repo: "a/b", Number: 7, Title: "Big thing", URL: "https://github.com/a/b/issues/7", Labels: []string{"hive-plan"}}, "")
 	if err != nil {
@@ -173,7 +173,8 @@ func TestBuildPrompt_TellsArchitectToRunBdDecompose(t *testing.T) {
 		"EPIC ID: " + epic.ID,
 		"ISSUE: https://github.com/a/b/issues/7",
 		"gh issue view",
-		"bd decompose " + epic.ID + " --plan <file>",
+		PlanFilePrompt(epic.ID),
+		"`mv`",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt missing %q\n---\n%s", want, p)
@@ -182,12 +183,17 @@ func TestBuildPrompt_TellsArchitectToRunBdDecompose(t *testing.T) {
 	if strings.Contains(p, "output only the plan") {
 		t.Error("prompt still tells the architect to only output the plan — the loop is not closed")
 	}
+	// hivecommons/hive#25168: the daemon ingests the file; asking for `bd
+	// decompose` too would invite a second child set.
+	if strings.Contains(p, "also run") || strings.Contains(p, "bd decompose "+epic.ID) {
+		t.Errorf("prompt still asks the architect to run bd decompose alongside the plan file\n---\n%s", p)
+	}
 	// A bd-created epic with no issue gets no ISSUE line or read-first step.
 	bare := BuildPrompt(&beads.Bead{ID: "e9", Title: "Local epic", Type: beads.TypeEpic})
 	if strings.Contains(bare, "ISSUE:") || strings.Contains(bare, "gh issue view") {
 		t.Error("bare epic prompt should not reference an issue")
 	}
-	if !strings.Contains(bare, "bd decompose e9 --plan <file>") {
-		t.Error("bare epic prompt must still close the loop via bd decompose")
+	if !strings.Contains(bare, PlanFilePrompt("e9")) {
+		t.Error("bare epic prompt must still close the loop via the plan file")
 	}
 }

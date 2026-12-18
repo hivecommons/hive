@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/github"
@@ -27,6 +28,11 @@ func TestIngestArchitectPlans_MaterializesPlanFileWithoutCLI(t *testing.T) {
 	}
 	plan := "1. [T1] first [agent_suitable]\n2. [T2] second (depends: T1) [agent_suitable]\n3. [T3] third (depends: T2) [human_required]\n"
 	if err := os.WriteFile(path, []byte(plan), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	// The architect finished writing a while ago (past the settle window).
+	settled := time.Now().Add(-2 * planning.PlanFileSettleAfter)
+	if err := os.Chtimes(path, settled, settled); err != nil {
 		t.Fatal(err)
 	}
 

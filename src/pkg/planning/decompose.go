@@ -197,17 +197,18 @@ func BuildPrompt(epic *beads.Bead) string {
 	// Closing the loop (hivecommons/hive#8010, #25156): the architect writes
 	// the plan to a fixed file under its own store (BD_DIR), and the daemon's
 	// IngestPendingPlans turns it into child beads on its next eval cycle, so
-	// the plan lands even when the model never runs the CLI. `bd decompose`
-	// still works and does the same thing immediately.
+	// the plan lands even when the model never runs the CLI. The prompt no
+	// longer also asks for `bd decompose`: with the daemon ingesting the same
+	// file, a second writer could only duplicate the children
+	// (hivecommons/hive#25168). The write goes through a temp file and rename
+	// so the ingest never reads a half-written plan.
 	b.WriteString("  6. When the plan is final, write it to this exact file:\n")
 	b.WriteString("       ")
 	b.WriteString(PlanFilePrompt(epic.ID))
 	b.WriteString("\n")
-	b.WriteString("     Hive reads that file and creates the child tasks itself. To do it immediately, also run:\n")
-	b.WriteString("       bd decompose ")
-	b.WriteString(epic.ID)
-	b.WriteString(" --plan <file>\n")
-	b.WriteString("     Until one of these happens, the plan does not exist.\n")
+	b.WriteString("     Write it to a temporary name in the same directory first, then `mv` it to that path, so it appears complete in one step.\n")
+	b.WriteString("     Hive reads that file on its next cycle and creates the child tasks itself. Do NOT run `bd decompose` as well; the file is the hand-off.\n")
+	b.WriteString("     Until the file exists, the plan does not exist.\n")
 	b.WriteString("  7. Where you can, tag each sub-task with \"[verify:<check>]\" (no spaces) naming the test or check that fails before it lands and passes after. It must observe the changed behaviour; a golden or drift test that compares an output with itself does not prove the step landed.\n\n")
 
 	b.WriteString("FORMAT (one task per line, nothing else in the file):\n")
@@ -268,6 +269,13 @@ func Decompose(ctx context.Context, store *beads.Store, epic *beads.Bead, planne
 //  5. mark the epic plan_status=draft (Phase 2 readiness convention).
 //
 // It returns an error if the epic is invalid or the output yields no tasks.
+//
+// For an epic that is decompose_pending the materialization is exclusive: the
+// pending marker is claimed atomically (ClaimDecompose) before any child is
+// created, so the daemon ingest and a concurrent `bd decompose` of the same
+// plan cannot both build a child set (hivecommons/hive#25168). The loser gets
+// ErrDecomposeNotPending; a pending epic that already has plan children gets
+// ErrAlreadyDecomposed. Either way the store is left as it was found.
 func DecomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, opts Options) (*Result, error) {
 	if err := validateEpic(store, epic); err != nil {
 		return nil, err
@@ -278,6 +286,53 @@ func DecomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, op
 		return nil, fmt.Errorf("planning: planner output produced no tasks")
 	}
 
+	// The caller's epic may be a stale snapshot; the claim decides against the
+	// refreshed on-disk state, so a pointer that still says "true" after another
+	// writer finished is refused here rather than duplicating its children.
+	claimed := false
+	if epic.Meta(MetaDecomposePending) != "" {
+		if err := ClaimDecompose(store, epic.ID); err != nil {
+			return nil, err
+		}
+		claimed = true
+		if hasPlanChildren(store, epic.ID) {
+			_ = ReleaseDecomposeClaim(store, epic.ID)
+			return nil, ErrAlreadyDecomposed
+		}
+	}
+	result, err := materializeTasks(store, epic, tasks, opts)
+	if err != nil {
+		if claimed {
+			_ = ReleaseDecomposeClaim(store, epic.ID)
+		}
+		return nil, err
+	}
+	// Children now exist: clear the decompose_pending marker (and the claim) set
+	// when the epic was minted from an issue (Phase 4), so the queued request no
+	// longer shows as "waiting on the architect". Best-effort — the marker is
+	// advisory.
+	if claimed {
+		_ = ClearDecomposePending(store, epic.ID)
+	}
+	return result, nil
+}
+
+// hasPlanChildren reports whether epicID already has plan children of its own
+// (routed copies, which carry origin_bead, do not count).
+func hasPlanChildren(store *beads.Store, epicID string) bool {
+	found := false
+	store.ReadEach(beads.ListFilter{}, func(b *beads.Bead) {
+		if b.Meta(MetaParentEpic) == epicID && b.Meta(MetaOriginBead) == "" {
+			found = true
+		}
+	})
+	return found
+}
+
+// materializeTasks creates one child bead per task, wires dependencies and
+// wave barriers, and sets the epic's plan_status. It does not touch the
+// decompose_pending marker; DecomposeFromOutput owns that.
+func materializeTasks(store *beads.Store, epic *beads.Bead, tasks []agentparse.Task, opts Options) (*Result, error) {
 	actor := opts.Actor
 	if actor == "" {
 		actor = deriveActor(epic)
@@ -367,13 +422,6 @@ func DecomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, op
 	}
 	if err := store.SetMetadata(epic.ID, MetaPlanStatus, planStatus); err != nil {
 		return nil, fmt.Errorf("planning: setting plan_status on epic %s: %w", epic.ID, err)
-	}
-
-	// Children now exist: clear any decompose_pending marker set when the epic was
-	// minted from an issue (Phase 4), so the queued request no longer shows as
-	// "waiting on the architect". Best-effort — the marker is advisory.
-	if epic.Meta(MetaDecomposePending) == "true" {
-		_ = ClearDecomposePending(store, epic.ID)
 	}
 
 	for i, child := range children {

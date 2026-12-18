@@ -57,15 +57,19 @@ issue pill. On the next eval cycle Hive:
 
 The architect's kick prompt names the epic and issue URL, asks it to read the
 issue, and write the task list to `$BD_DIR/plans/<epic-id>.plan` (the `plans/`
-directory of the bead store that holds the epic). Hive ingests that file on the
-next eval cycle: it creates the child beads, clears `decompose_pending`, and
-renames the file to `.plan.ingested`, so the plan lands even if the architect
-never runs a command. A file that yields no tasks is renamed to `.plan.rejected`
-and the parser error is recorded on the epic as `decompose_failed_reason`.
-Ingest only touches epics still pending with no children, so a re-run never
-duplicates them. Operators and the architect can still run
-`bd decompose <epic-id> --plan <file>` to do the same thing immediately. Once
-the children exist, the plan appears in the plan-review view for your approval.
+directory of the bead store that holds the epic), via a temp file and rename so
+it appears whole. Hive ingests that file on the next eval cycle once it has been
+unmodified for `planning.PlanFileSettleAfter`: it creates the child beads,
+clears `decompose_pending`, and renames the file to `.plan.ingested`, so the
+plan lands even if the architect never runs a command. A file that yields no
+tasks is renamed to `.plan.rejected` and the parser error is recorded on the
+epic as `decompose_failed_reason`, which the plan list badge and the plan
+review panel show. Ingest only touches epics still pending with no children,
+and the switch out of pending is an atomic claim on the epic, so a re-run or a
+concurrent `bd decompose <epic-id> --plan <file>` never duplicates them. The
+prompt no longer asks the architect to run `bd decompose`; operators can still
+run it to materialize a plan file immediately. Once the children exist, the
+plan appears in the plan-review view for your approval.
 
 The label trigger does **not** kick the architect every cycle. A pending epic is
 kicked once, then left alone for 30 minutes (`planning.DecomposeRekickAfter`)

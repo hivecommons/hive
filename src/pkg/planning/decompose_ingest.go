@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/beads"
 )
@@ -35,6 +36,21 @@ const (
 	maxPlanFileBytes     = 1 << 20
 	planFilePromptPrefix = "$BD_DIR/" + PlanFileDirName + "/"
 )
+
+// PlanFileSettleAfter is how long a plan file must have been unmodified before
+// the ingest reads it. The architect's write is not known to be atomic, and a
+// file caught mid-write parses as a shorter (or empty) plan; waiting until the
+// mtime has stopped moving means the writer has finished (hivecommons/hive#25168).
+// The prompt also asks for a temp-file-and-rename write, which makes the
+// window moot for a compliant architect.
+const PlanFileSettleAfter = 30 * time.Second
+
+// errPlanFileSettling is returned by readPlanFile for a file modified less than
+// PlanFileSettleAfter ago; the ingest leaves it for a later cycle.
+var errPlanFileSettling = errors.New("plan file still being written")
+
+// planFileNow is the clock the settle check reads; tests override it.
+var planFileNow = time.Now
 
 // PlanFilePrompt is the plan-file path as the architect is told it: relative
 // to its BD_DIR, which is the directory of the store that holds the epic.
@@ -69,10 +85,14 @@ type PlanIngestResult struct {
 }
 
 // IngestPendingPlans materializes every pending epic in store whose plan file
-// exists. It is idempotent: an epic is only ingested while decompose_pending
-// is set and it has no children, and a successful ingest clears the marker, so
-// running it again on the same epic adds nothing. Epics still in the design
-// gate are skipped. opts is passed to DecomposeFromOutput.
+// exists and has settled (unmodified for PlanFileSettleAfter). It is
+// idempotent: an epic is only ingested while decompose_pending is set and it
+// has no children, and a successful ingest clears the marker, so running it
+// again on the same epic adds nothing. The pending check and the switch out of
+// pending happen atomically inside DecomposeFromOutput (ClaimDecompose), so a
+// `bd decompose` racing this pass for the same epic leaves exactly one child
+// set. Epics still in the design gate are skipped. opts is passed to
+// DecomposeFromOutput.
 func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 	var res PlanIngestResult
 	if store == nil || store.Dir() == "" {
@@ -105,7 +125,7 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 	for _, id := range pending {
 		path := PlanFilePath(store, id)
 		output, err := readPlanFile(path)
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errPlanFileSettling) {
 			continue
 		}
 		epic, getErr := store.Get(id)
@@ -120,6 +140,14 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 		}
 		if err == nil {
 			_, err = DecomposeFromOutput(store, epic, output, opts)
+		}
+		if errors.Is(err, ErrDecomposeNotPending) || errors.Is(err, ErrAlreadyDecomposed) {
+			// Another writer (a `bd decompose` run) got there between the
+			// snapshot above and the claim. Its children are the plan; keep
+			// the file for audit rather than rejecting it.
+			_ = os.Rename(path, path+planIngestedSuffix)
+			res.AlreadyDecomposed = append(res.AlreadyDecomposed, id)
+			continue
 		}
 		if err != nil {
 			reason := fmt.Sprintf("plan file %s rejected: %v", filepath.Base(path), err)
@@ -136,7 +164,8 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 
 // readPlanFile reads a plan file, refusing anything but a regular file (a
 // symlink could otherwise point the daemon at a file the architect cannot
-// read itself) and anything larger than maxPlanFileBytes.
+// read itself), anything larger than maxPlanFileBytes, and (with
+// errPlanFileSettling) anything modified within PlanFileSettleAfter.
 func readPlanFile(path string) (string, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -144,6 +173,9 @@ func readPlanFile(path string) (string, error) {
 	}
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("not a regular file")
+	}
+	if planFileNow().Sub(info.ModTime()) < PlanFileSettleAfter {
+		return "", errPlanFileSettling
 	}
 	if info.Size() > maxPlanFileBytes {
 		return "", fmt.Errorf("larger than %d bytes", maxPlanFileBytes)

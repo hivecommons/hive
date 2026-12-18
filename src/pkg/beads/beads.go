@@ -450,6 +450,15 @@ func (s *Store) Update(id string, fn func(b *Bead)) error {
 	return s.update(id, func(b *Bead) error { fn(b); return nil })
 }
 
+// UpdateIf is Update with a guard: fn may return an error to abort the write,
+// and it sees the bead after the cross-process refresh, under the lock. The
+// check and the write are one atomic step against other processes sharing the
+// store (see ClaimOpen), so a caller can turn a metadata value into a claim
+// token that exactly one of several racing writers obtains.
+func (s *Store) UpdateIf(id string, fn func(b *Bead) error) error {
+	return s.update(id, fn)
+}
+
 // update is Update with a guard: fn may return an error to abort the write,
 // and it sees the bead after the cross-process refresh, under the lock.
 func (s *Store) update(id string, fn func(b *Bead) error) error {
