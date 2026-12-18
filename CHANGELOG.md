@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.293.0)
+
+### Added
+
+- Added `hivectl hives stats <name> [-o json]`, which shows your own tasks completed, PRs opened and merged, trust tier with what the next tier needs, and leaderboard rank from the hive, advertised as the `hives.stats` feature of `hivectl capabilities`; a hive without the stats endpoint reports "this hive does not offer stats" and the command exits non-zero ([#25051](https://github.com/hivecommons/hive/issues/25051)).
+
 ## 2026-12-18 (v6.292.0)
 
 ### Added
