@@ -350,6 +350,18 @@
     .qe-resolves { color: var(--green); }
     .qe-gates { color: var(--blue); }
     .qe-paused, .qe-none { color: var(--muted); }
+    .oc-runner-badge { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); font-size: var(--fs-2xs); line-height: 1.4; border: 1px solid currentColor; color: var(--blue); }
+    .oc-clanker-agent-list { display: flex; flex-direction: column; gap: var(--sp-1); }
+    .oc-clanker-agent { cursor: default; }
+    .oc-clanker-owner { color: var(--muted); font-size: var(--fs-2xs); }
+    .oc-doctor-row { width: 100%; text-align: left; background: transparent; border: 0; cursor: pointer; font: inherit; }
+    .oc-doctor-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .oc-doctor-empty { padding: var(--sp-2) var(--sp-4); color: var(--muted); font-size: var(--fs-2xs); }
+    .oc-doctor-idle .oc-tree-label { opacity: 0.7; }
+    .oc-doctor-detail { padding: var(--sp-2) var(--sp-6) var(--sp-3); font-size: var(--fs-2xs); color: var(--text); }
+    .oc-doctor-identity { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-1) var(--sp-3); margin: var(--sp-0); }
+    .oc-doctor-identity dt { color: var(--muted); }
+    .oc-doctor-identity dd { margin: var(--sp-0); overflow-wrap: anywhere; }
     .oc-nav-item[hidden] { display: none; }
     .oc-nav-live { margin-left: auto; order: 1; flex: none; display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--green); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
     .oc-nav-live[hidden] { display: none; }
@@ -5048,6 +5060,18 @@
     .hub-exc-intro { margin-bottom: var(--sp-2); }
     .hub-exc-check { display: flex; align-items: center; gap: var(--sp-2); font-weight: 400; margin-top: var(--sp-2); }
     .hub-exc-error { color: var(--red); }
+
+    .clanker-help { margin-bottom: var(--sp-3); }
+    .clanker-settings { display: flex; flex-direction: column; gap: var(--sp-3); }
+    .clanker-role-option { display: flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-sm); }
+    .clanker-role-note { font-size: var(--fs-2xs); color: var(--muted); }
+    .clanker-grants { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+    .clanker-grant-chip { display: inline-flex; align-items: center; gap: var(--sp-4); padding: var(--sp-1) var(--sp-4); border-radius: var(--r-pill); font-size: var(--fs-2xs); background: var(--bg-soft); color: var(--green); border: var(--line-width) solid var(--border); align-self: flex-start; }
+    .clanker-grant-as { opacity: 0.8; }
+    .clanker-grant-remove { cursor: pointer; opacity: 0.7; }
+    .clanker-grant-remove:hover, .clanker-grant-remove:focus-visible { opacity: 1; }
+    .clanker-grant-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+    .clanker-grant-login { max-width: 16rem; }
     .gov-bulk-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-5); }
     .gov-bulk-all { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
     .gov-bulk-filter { padding: var(--sp-2) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font-size: var(--fs-sm); }
@@ -11155,6 +11179,18 @@ html[data-ff="phone"] .hive-row-menu {
         <div class="oc-agent-actions" aria-label="Agent actions">
           <button type="button" class="hv-btn btn-primary btn-sm oc-agent-add-btn" data-action="openAddAgentDialog" title="Add a new agent from a template or from scratch">＋ Add agent</button>
           <button type="button" class="hv-btn btn-secondary btn-sm oc-agent-group-btn" data-action="ocAddSidebarGroup" title="Create a sidebar group for organizing agents">＋ Group</button>
+        </div>
+      </div>
+      <!-- Hive Doctors (#24939): its own collapsible section AFTER All agents,
+           inside the Agents group so it follows the group's order and
+           visibility without introducing a second reorderable group. -->
+      <div class="oc-tree-toggle" id="oc-doctor-tree-toggle" data-ux-tier="advanced" data-action="ocToggleDoctorTree" data-arg-types="t">
+        <span class="oc-tree-arrow" aria-hidden="true">▼</span> <span class="oc-tree-label">Hive Doctors <span id="oc-doctor-tree-count" class="oc-tree-count">(0)</span></span>
+      </div>
+      <div class="oc-tree-children" id="oc-doctor-tree-body">
+        <div id="oc-doctor-tree">
+          <!-- Doctor rows rendered dynamically by ocUpdateSidebarDoctors(). -->
+          <div class="oc-nav-item oc-doctor-empty">none connected</div>
         </div>
       </div>
     </div>
@@ -19943,8 +19979,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!tree) return;
       const agents = _sidebarAgents();
       // "All agents (n)": the live count beside the collapsible agent list.
+      // A doctor is listed in its own section below, so it is not repeated
+      // among the Clanker-run agent rows.
+      const doctorKeys = new Set((window._lastDoctors || []).map(function(d) { return String((d && d.role) || '') + ':' + String((d && d.login) || ''); }));
+      const clankerAgents = (Array.isArray(window._lastClankerAgents) ? window._lastClankerAgents : [])
+        .filter(function(a) { return !doctorKeys.has(String((a && a.role) || '') + ':' + String((a && a.login) || '')); });
       const count = document.getElementById('oc-agent-tree-count');
-      if (count) count.textContent = '(' + agents.length + ')';
+      if (count) count.textContent = '(' + (agents.length + clankerAgents.length) + ')';
       const agentMap = {};
       agents.forEach(a => { agentMap[a.name] = a; });
       const groups = _sidebarBuildGroups(agents);
@@ -19971,6 +20012,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }
       }
 
+      // Clanker-run agents are their own rows, keyed by connection (role plus
+      // the person running it), never a relabel of the hive's in-process
+      // agent of that role. An in-hive agent row therefore stays unmarked.
+      if (clankerAgents.length) {
+        html += '<div class="oc-clanker-agent-list" role="group" aria-label="Hive agents running in a ClankeR">' +
+          clankerAgents.map(function(a) {
+            const login = String((a && a.login) || '');
+            const role = String((a && a.role) || '');
+            return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '" title="' + esc(role + ' is running in ' + login + "'s ClankeR") + '">' +
+              '<span class="oc-nav-emoji" aria-hidden="true">🤖</span>' +
+              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">' + esc(login) + '</span></span>' +
+              '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span></div>';
+          }).join('') + '</div>';
+      }
       tree.innerHTML = html;
       // Queue-effect chips (Producers / Drainers / Checkers / Paused) filter
       // the rows in place; hidden rows keep their DOM for drag ordering.
@@ -19990,8 +20045,115 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // Refresh Drain mode state (throttled) so an automatic expiry release is
       // reflected here without its own poller.
       ocRefreshDrainState(false);
+      ocUpdateSidebarDoctors();
       if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
     }
+
+    // ── Hive Doctors (hivecommons/hive#24939) ──────────────────────────────
+    // A doctor is a PERSON running a Clanker as the hive-doctor role, so the
+    // row's text is their login, not a synthetic agent name. The section
+    // reuses the All agents collapsible mechanics and persists its own state
+    // under a separate key. Opening a row (click or keyboard on the real
+    // button, or hover) shows the same self-report identity rows the hive
+    // files; they are fetched once, lazily, and never block the sidebar.
+    let _doctorIdentityRows = null;
+    // Detail panels the reader PINNED open by click. The agent-status frame
+    // re-renders this list every few seconds, so an open panel has to be
+    // restored or it would slam shut while being read.
+    const _doctorOpen = new Set();
+
+    function _doctorKey(login) {
+      return String(login || '').replace(/[^A-Za-z0-9_-]/g, '_');
+    }
+
+    function _doctorDetailHtml(rows) {
+      if (!rows || !rows.length) return '<div class="oc-doctor-empty">identity unavailable</div>';
+      return '<dl class="oc-doctor-identity">' + rows.map(function(r) {
+        return '<dt>' + esc(String((r && r.label) || '')) + '</dt><dd>' + esc(String((r && r.value) || '')) + '</dd>';
+      }).join('') + '</dl>';
+    }
+
+    async function _doctorIdentityRowsOnce() {
+      if (_doctorIdentityRows) return _doctorIdentityRows;
+      _doctorIdentityRows = fetch('/api/doctors/identity', { headers: { 'Accept': 'application/json' } })
+        .then(function(r) { return r.ok ? r.json() : { rows: [] }; })
+        .then(function(d) { return (d && d.rows) || []; })
+        .catch(function() { return []; });
+      return _doctorIdentityRows;
+    }
+
+    async function ocShowDoctorDetail(login, pin) {
+      if (pin) _doctorOpen.add(login);
+      const el = document.getElementById('oc-doctor-detail-' + _doctorKey(login));
+      if (!el) return;
+      el.hidden = false;
+      const btn = el.previousElementSibling;
+      if (btn && btn.getAttribute) btn.setAttribute('aria-expanded', 'true');
+      if (el.dataset.loaded === '1') return;
+      el.textContent = 'Loading…';
+      const rows = await _doctorIdentityRowsOnce();
+      el.innerHTML = _doctorDetailHtml(rows);
+      el.dataset.loaded = '1';
+    }
+
+    function ocToggleDoctorDetail(login) {
+      const el = document.getElementById('oc-doctor-detail-' + _doctorKey(login));
+      if (!el) return;
+      if (el.hidden) { ocShowDoctorDetail(login, true); return; }
+      _doctorOpen.delete(login);
+      el.hidden = true;
+      const btn = el.previousElementSibling;
+      if (btn && btn.getAttribute) btn.setAttribute('aria-expanded', 'false');
+    }
+
+    function ocToggleDoctorTree(el) {
+      el.classList.toggle('collapsed');
+      const children = el.nextElementSibling;
+      if (children) children.classList.toggle('collapsed');
+      try { localStorage.setItem('hive-doctor-tree-collapsed', el.classList.contains('collapsed') ? '1' : '0'); } catch (_) {}
+    }
+
+    function ocUpdateSidebarDoctors() {
+      const tree = document.getElementById('oc-doctor-tree');
+      if (!tree) return;
+      const doctors = Array.isArray(window._lastDoctors) ? window._lastDoctors : [];
+      const count = document.getElementById('oc-doctor-tree-count');
+      if (count) count.textContent = '(' + doctors.length + ')';
+      const toggle = document.getElementById('oc-doctor-tree-toggle');
+      if (toggle) toggle.classList.toggle('oc-doctor-idle', doctors.length === 0);
+      if (!doctors.length) {
+        tree.innerHTML = '<div class="oc-nav-item oc-doctor-empty">none connected</div>';
+        return;
+      }
+      tree.innerHTML = doctors.map(function(d) {
+        const login = String((d && d.login) || '');
+        const role = String((d && d.role) || '');
+        const key = _doctorKey(login);
+        const open = _doctorOpen.has(login);
+        return '<button type="button" class="oc-nav-item oc-doctor-row" data-ux-tier="advanced" data-doctor="' + esc(login) + '" data-action="ocToggleDoctorDetail" data-arg0="' + esc(login) + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="oc-doctor-detail-' + key + '" title="' + esc(login + ' — hive doctor' + (role ? ' (' + role + ')' : '') + ' running in a ClankeR. Open for this hive\'s self-report identity.') + '">' +
+          '<span class="oc-nav-emoji" aria-hidden="true">🩺</span><span class="oc-nav-text">' + esc(login) + '</span>' +
+          '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span></button>' +
+          '<div class="oc-doctor-detail" id="oc-doctor-detail-' + key + '"' + (open ? '' : ' hidden') + '></div>';
+      }).join('');
+      tree.querySelectorAll('.oc-doctor-row').forEach(function(btn) {
+        // Hover reveals without pinning; click (or Enter/Space on the button)
+        // pins it open across re-renders.
+        btn.addEventListener('mouseenter', function() { ocShowDoctorDetail(btn.dataset.doctor, false); });
+      });
+      _doctorOpen.forEach(function(login) {
+        if (doctors.some(function(d) { return String((d && d.login) || '') === login; })) ocShowDoctorDetail(login, false);
+        else _doctorOpen.delete(login);
+      });
+    }
+
+    (function() {
+      try {
+        if (localStorage.getItem('hive-doctor-tree-collapsed') === '1') {
+          const t = document.getElementById('oc-doctor-tree-toggle');
+          if (t) { t.classList.add('collapsed'); const c = t.nextElementSibling; if (c) c.classList.add('collapsed'); }
+        }
+      } catch (_) {}
+    })();
 
     // ── Drain mode (#22459) ────────────────────────────────────────────────
     let _drainStateFetchedAt = 0;
@@ -27525,7 +27687,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_ACTED_LABELS = {
       approve: 'Approve', 'give-direction': 'Give direction', 'close-superseded': 'Close as superseded', wontfix: "Close as won't-fix", 'close-read': 'Closed', 'close-issue': 'Close issue', 'release-filed-for-help': 'Let the filer work on it',
       'let-hive-decide': 'Let hive decide', hold: 'Hold', release: 'Release hold', 'accept-triage': 'Accept triage', 'mark-needs-human': 'Mark needs-human',
-      'queue-merge': 'Approve and let hive merge', 'merge-now': 'Merge now as maintainer',
+      'queue-merge': 'Approve and let hive merge', 'merge-now': 'Merge PR…',
       adopt: 'Adopt', 'adopt-now': 'Adopt now', reroute: 'Reroute to another clanker', 'confirm-sentinel': 'Confirm safe',
       // Historical ledger entries only: the hive now re-authors its own
       // exhausted PRs itself and a person's rewrite of a contributor PR is adopt.
@@ -32536,7 +32698,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "approve": {"kind": "action", "plain": "approved for merge", "detail": "The hive approved it; the merge queue merges it once every check passes.", "issue_plain": "approved to proceed — an agent may claim it", "issue_detail": "The hive approved the direction; the issue leaves Needs decision and an agent may claim it. Nothing is merged."},
       "approve-review": {"kind": "action", "plain": "approved for merge", "detail": "The hive approved it; the merge queue merges it once every check passes.", "issue_plain": "approved to proceed — an agent may claim it", "issue_detail": "The hive approved the direction; the issue leaves Needs decision and an agent may claim it. Nothing is merged."},
       "approved": {"kind": "action", "plain": "approved for merge", "detail": "The hive approved it; the merge queue merges it once every check passes.", "issue_plain": "approved to proceed — an agent may claim it", "issue_detail": "The hive approved the direction; the issue leaves Needs decision and an agent may claim it. Nothing is merged."},
-      "author-association": {"kind": "reason", "plain": "no merge lane vouches for this PR's author; a maintainer merges", "detail": "The PR is ready, but its author is not a collaborator and holds no trusted or merger tier, so no merge lane vouches for them and the hive never merges it unattended. A maintainer approves it (Approve and let hive merge — hive merges on the next tick once CI is green — or Merge now as maintainer), or trusts the author under 👥 Contributors."},
+      "author-association": {"kind": "reason", "plain": "no merge lane vouches for this PR's author; a maintainer merges", "detail": "The PR is ready, but its author is not a collaborator and holds no trusted or merger tier, so no merge lane vouches for them and the hive never merges it unattended. A maintainer approves it (Approve and let hive merge — hive merges on the next tick once CI is green — or Merge PR…), or trusts the author under 👥 Contributors."},
       "author-online": {"kind": "reason", "plain": "the author's clanker or hive is connected, so hive won't take the PR over", "detail": "Adoption is for authors whose clanker or hive has gone offline; this author's is connected, so the hive leaves the PR with them."},
       "behind": {"kind": "reason", "plain": "the branch is behind the base branch", "detail": "The branch is behind the base branch and must be updated before it can merge."},
       "blocker": {"kind": "reason", "plain": "the hive can't do this itself", "detail": "The item is blocked on something the hive cannot do: a permission the GitHub App lacks, or a step only a person may take. No decision clears it; grant the permission (and re-check) or do the step by hand (hivecommons/hive#15099)."},
@@ -32560,7 +32722,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "comment-decision": {"kind": "action", "plain": "recorded the decision on GitHub", "detail": "The hive posted the decision as a `/hive decision` comment, the way a maintainer would."},
       "conflict": {"kind": "reason", "plain": "the branch conflicts with the base branch", "detail": "The branch has merge conflicts with the base branch; it needs a rebase before anything can merge."},
       "conflicting": {"kind": "reason", "plain": "the branch conflicts with the base branch", "detail": "The branch has merge conflicts with the base branch; it needs a rebase before anything can merge."},
-      "contributor-lane:author-association": {"kind": "reason", "plain": "no merge lane vouches for this PR's author; a maintainer merges", "detail": "The PR is ready, but its author is not a collaborator and holds no trusted or merger tier, so no merge lane vouches for them and the hive never merges it unattended. A maintainer approves it (Approve and let hive merge — hive merges on the next tick once CI is green — or Merge now as maintainer), or trusts the author under 👥 Contributors."},
+      "contributor-lane:author-association": {"kind": "reason", "plain": "no merge lane vouches for this PR's author; a maintainer merges", "detail": "The PR is ready, but its author is not a collaborator and holds no trusted or merger tier, so no merge lane vouches for them and the hive never merges it unattended. A maintainer approves it (Approve and let hive merge — hive merges on the next tick once CI is green — or Merge PR…), or trusts the author under 👥 Contributors."},
       "contributor-lane:changes-requested": {"kind": "reason", "plain": "a reviewer asked for changes; a new commit is needed", "detail": "A reviewer asked for changes on this branch. Approving cannot override that: only a new commit, or a maintainer merging by hand, moves it."},
       "contributor-lane:sentinel-blocked": {"kind": "reason", "plain": "security-sensitive files changed; a maintainer must approve", "detail": "Security-sensitive files changed. The hive never merges until a maintainer reviews and removes the sentinel label."},
       "contributor-lane:workflow-path": {"kind": "reason", "plain": "the PR edits .github/workflows; the hive's App lacks the `workflows` permission, so it cannot adopt it", "detail": "The PR changes files under .github/workflows. The hive's GitHub App has no `workflows` permission, so the adoption fence refuses to publish those edits from the hive. Grant the App the `workflows` permission and re-run the decision, or have a person rebase and merge it on GitHub, or close it as superseded."},
@@ -32584,7 +32746,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "hive-policy": {"kind": "rule", "plain": "this changes the hive's own rules", "detail": "This changes the hive's own settings, governance or security posture; the hive only recommends and the owner confirms."},
       "hold": {"kind": "reason", "plain": "on hold; the hive does nothing until it is released", "detail": "The PR is on hold. The hive does nothing with it until a person releases the hold.", "issue_detail": "The issue is on hold. No agent claims it until a person releases the hold."},
       "human-changes-requested": {"kind": "reason", "plain": "a reviewer asked for changes; a new commit is needed", "detail": "A reviewer asked for changes on this branch. Approving cannot override that: only a new commit, or a maintainer merging by hand, moves it."},
-      "human-merge": {"kind": "reason", "plain": "no merge lane vouches for this PR's author; a maintainer merges", "detail": "The PR is ready, but its author is not a collaborator and holds no trusted or merger tier, so no merge lane vouches for them and the hive never merges it unattended. A maintainer approves it (Approve and let hive merge — hive merges on the next tick once CI is green — or Merge now as maintainer), or trusts the author under 👥 Contributors."},
+      "human-merge": {"kind": "reason", "plain": "no merge lane vouches for this PR's author; a maintainer merges", "detail": "The PR is ready, but its author is not a collaborator and holds no trusted or merger tier, so no merge lane vouches for them and the hive never merges it unattended. A maintainer approves it (Approve and let hive merge — hive merges on the next tick once CI is green — or Merge PR…), or trusts the author under 👥 Contributors."},
       "human-only": {"kind": "reason", "plain": "the hive can't do this itself", "detail": "The item is blocked on something the hive cannot do: a permission the GitHub App lacks, or a step only a person may take. No decision clears it; grant the permission (and re-check) or do the step by hand (hivecommons/hive#15099)."},
       "label:needs-human": {"kind": "reason", "plain": "marked needs-human; a person must remove the label", "detail": "The item is marked needs-human: automated fixes ran out or a person flagged it. The hive waits until the label is removed."},
       "labels-add": {"kind": "action", "plain": "added labels", "detail": "The hive added labels to the item."},
@@ -32606,14 +32768,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "operator-action": {"kind": "action", "plain": "told the spoke owner what to do; nothing for an agent here", "detail": "The hive named the spoke owner and the one action they take (for example re-authenticate the provider). The item stays parked, gets no approved-direction, and clears when the report stops recurring."},
       "owner-only": {"kind": "rule", "plain": "only the hive owner can do this", "detail": "This needs a secret, token or organization permission that only the hive owner holds; the hive cannot do it for you."},
       "owner_only": {"kind": "rule", "plain": "only the hive owner can do this", "detail": "This needs a secret, token or organization permission that only the hive owner holds; the hive cannot do it for you."},
-      "park-label-stuck": {"kind": "reason", "plain": "stage/045-needs-decision is still on the issue; the scanner skips it until that label clears", "detail": "The hive approved the issue and applied approved-direction, but the stage/045-needs-decision park label was never removed, so the scanner still skips the issue. Lift the park (it removes the label through the hive's audited label path) or re-evaluate the issue so the stage engine re-reads it."},
+      "park-label-stuck": {"kind": "reason", "plain": "waiting for your decision; the park label is still on the issue", "detail": "The hive approved the issue and applied approved-direction, but the stage/045-needs-decision park label was never removed, so the scanner still skips the issue. Lift the park (it removes the label through the hive's audited label path) or re-evaluate the issue so the stage engine re-reads it."},
       "person-only": {"kind": "rule", "plain": "only a person can answer this; the hive keeps it parked for the owner", "detail": "The ask is a person's alone: a security review routed the change to a person, or the issue carries the human-only marker or label. A default approve would hand it to an agent that cannot act on it, so the hive labels it needs-owner and leaves it parked until a person decides or closes it."},
       "prefer-contributor": {"kind": "rule", "plain": "a contributor's PR and a hive PR do the same work", "detail": "A contributor's PR and a hive-authored PR cover the same work; the hive prefers the contributor's when it is mergeable and current."},
       "proposal-approve-evidence": {"kind": "rule", "plain": "a proposal backed by an incident or a repeated class; approved", "detail": "The hive-filed proposal names an incident it would have prevented, or prior instances of the same class fixed one at a time, so its cost is justified and it is approved as proposed."},
       "proposal-not-now": {"kind": "rule", "plain": "a hive-filed proposal with no incident or recurrence behind it; declined for now", "detail": "The proposal shows neither an incident it would have prevented nor a repeated class it would end, so its value is speculative. The hive declines it for now and closes it as not planned; re-propose with evidence."},
       "quarantine-flaky": {"kind": "action", "plain": "quarantined the flaky test", "detail": "The flaky test is quarantined with a retry and a deflake task is filed."},
       "rail-hold": {"kind": "rule", "plain": "the item is on hold", "detail": "The item carries the hold label; the hive never acts on a held item until a person releases the hold."},
-      "ready-for-human-merge": {"kind": "reason", "plain": "no merge lane vouches for this PR's author; a maintainer merges", "detail": "The PR is ready, but its author is not a collaborator and holds no trusted or merger tier, so no merge lane vouches for them and the hive never merges it unattended. A maintainer approves it (Approve and let hive merge — hive merges on the next tick once CI is green — or Merge now as maintainer), or trusts the author under 👥 Contributors."},
+      "ready-for-human-merge": {"kind": "reason", "plain": "no merge lane vouches for this PR's author; a maintainer merges", "detail": "The PR is ready, but its author is not a collaborator and holds no trusted or merger tier, so no merge lane vouches for them and the hive never merges it unattended. A maintainer approves it (Approve and let hive merge — hive merges on the next tick once CI is green — or Merge PR…), or trusts the author under 👥 Contributors."},
       "rebase-then-merge": {"kind": "rule", "plain": "only conflicts block it; a rebase then merge", "detail": "Conflicts are the only blocker. The unattended rebase-then-merge path lands with hivecommons/hive#15104; until then the ladder records this rung and moves on."},
       "recommend-only": {"kind": "action", "plain": "recommended only; a person confirms", "detail": "The hive only recommended; the item stays parked until a person confirms."},
       "recommended": {"kind": "action", "plain": "recommended only; a person confirms", "detail": "The hive only recommended; the item stays parked until a person confirms."},
@@ -32638,7 +32800,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "supersede": {"kind": "action", "plain": "close this PR and open a fresh hive-authored PR with the same commits", "detail": "Supersede means the hive closes this PR and opens a fresh hive-authored PR carrying the same commits and sign-off, then finishes it itself."},
       "supersede-now": {"kind": "action", "plain": "close this PR and open a fresh hive-authored PR with the same commits", "detail": "Supersede means the hive closes this PR and opens a fresh hive-authored PR carrying the same commits and sign-off, then finishes it itself."},
       "superseded": {"kind": "action", "plain": "closed because another PR carries the work", "detail": "Closed because another PR carries the same work; the author is credited there.", "issue_plain": "closed because another issue carries the work", "issue_detail": "Closed because another issue already tracks the same work; the discussion continues there."},
-      "untrusted-author": {"kind": "reason", "plain": "no merge lane vouches for this PR's author; a maintainer merges", "detail": "The PR is ready, but its author is not a collaborator and holds no trusted or merger tier, so no merge lane vouches for them and the hive never merges it unattended. A maintainer approves it (Approve and let hive merge — hive merges on the next tick once CI is green — or Merge now as maintainer), or trusts the author under 👥 Contributors."},
+      "untrusted-author": {"kind": "reason", "plain": "no merge lane vouches for this PR's author; a maintainer merges", "detail": "The PR is ready, but its author is not a collaborator and holds no trusted or merger tier, so no merge lane vouches for them and the hive never merges it unattended. A maintainer approves it (Approve and let hive merge — hive merges on the next tick once CI is green — or Merge PR…), or trusts the author under 👥 Contributors."},
       "workflow-path": {"kind": "reason", "plain": "the PR edits .github/workflows; the hive's App lacks the `workflows` permission, so it cannot adopt it", "detail": "The PR changes files under .github/workflows. The hive's GitHub App has no `workflows` permission, so the adoption fence refuses to publish those edits from the hive. Grant the App the `workflows` permission and re-run the decision, or have a person rebase and merge it on GitHub, or close it as superseded."},
     };
     // Pure: plain words for a glossary slug ("supersede" → "close this PR and
@@ -32686,9 +32848,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       'open:filed-for-help-setting': 'Release such issues after a wait…',
       'wf-dispatch': 'Send to agent',
       'decide:adopt': 'Adopt (hive takes over)',
-      'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge now as maintainer',
+      'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge PR…',
       'decide:adopt-now': 'Adopt now — hive takes it over', 'decide:reroute': 'Reroute to another clanker',
-      hold: 'Hold', release: 'Release hold', retry: 'Re-evaluate now', 'accept-triage': 'Accept triage', 'needs-human': 'Mark needs-human',
+      hold: 'Hold', release: 'Release hold', retry: 'Refresh from GitHub', 'accept-triage': 'Accept triage', 'needs-human': 'Mark needs-human',
       open: 'Open on GitHub', copy: 'Copy link',
       // A PR at 090 renders its diff for the person who merges it
       // (hivecommons/hive#24141 P0-2): the row had only the generic item.
@@ -32729,7 +32891,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     // Actions that end with a commit on the base branch — the lead
     // "Approve and let hive merge" (the hive's sweep merges on its next
-    // tick once CI is green) and the secondary "Merge now as maintainer":
+    // tick once CI is green) and the secondary "Merge PR…":
     // merger or owner only, like POST .../queue-automerge.
     const STAGE_TRACKER_MERGE_ACTIONS = ['decide:queue-merge', 'decide:merge-now'];
     // Generic items every row has; a server-named decision option with one
@@ -32920,10 +33082,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!item || item.kind === 'pr') return [];
       return (Array.isArray(item.linked_prs) ? item.linked_prs : []).filter(lp => lp && stageTrackerPRParked(lp) && (!!lp.superseded || stageTrackerLinkedPROpen(lp, item))).map(lp => stageTrackerLinkedPRItem(item, lp));
     }
+    // Pure: whether the server's decision_needed lists an enabled merge option.
+    function stageTrackerOffersMerge(it) {
+      const d = it && it.decision_needed;
+      return !!d && Array.isArray(d.options) && d.options.some(o => !!o && !!o.enabled && (o.action === 'decide:merge-now' || o.action === 'decide:queue-merge'));
+    }
     function stageTrackerDecisionTarget(item) {
       if (!item) return null;
       const mods = Array.isArray(item.modifiers) ? item.modifiers : [];
-      if (item.kind === 'pr') return stageTrackerPRParked(item) ? item : null;
+      // A PR whose server decision_needed offers an enabled merge option is
+      // a decision target even when the client's park signals miss it, so the
+      // enabled Merge now click never answers "nothing to act on"
+      // (hivecommons/hive#24924).
+      if (item.kind === 'pr') return stageTrackerPRParked(item) || stageTrackerOffersMerge(item) ? item : null;
       // Exactly one parked nested PR: the issue row decides it. Two or more
       // is ambiguous — each sub-row has its own menu, and the issue row
       // offers "Let hive decide — all N PRs" (hivecommons/hive#15009).
@@ -33259,7 +33430,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (shaHold) out.push(shaHold.state === 'waived'
         ? { id: 'sha-restore', label: 'Restore SHA requirement', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE }
         : { id: 'sha-waive', label: 'Waive SHA requirement', hint: 'hive works it without a SHA', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE });
-      out.push({ id: 'retry', label: 'Re-evaluate now', hint: 'rescan', enabled: true, why: '' });
+      out.push({ id: 'retry', label: 'Refresh from GitHub', hint: 'hive-wide read-only rescan, never starts work', enabled: true, why: '' });
       // A model-bound row whose state the model hands to an agent profile
       // (cncf/techdocs#395): the owner can send it now.
       const wfDispatch = typeof stageTrackerWorkflowDispatchAction === 'function' && typeof _stageTracker !== 'undefined' && _stageTracker ? stageTrackerWorkflowDispatchAction(item, _stageTracker.workflows, ctx) : null;
@@ -34661,7 +34832,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // "then" items; everything else — the sentinel finding, the rails, the
     // rungs ruled out — behind a single collapsed Details. Two buttons,
     // [Cancel] [Let hive do that]; the merge button — "Approve and let hive
-    // merge" (queue-merge), or "Merge now as maintainer" when the hive
+    // merge" (queue-merge), or "Merge PR…" when the hive
     // would approve anyway — only when the plan says the head is mergeable
     // as it is.
     const STAGE_TRACKER_PLAN_BUTTON_DELEGATE = 'Let hive do that';
@@ -34793,7 +34964,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     // Pure: the merge alternative every plan shares — the lead queue-merge
     // ("Approve and let hive merge") when each plan lists it, else merge-now
-    // ("Merge now as maintainer", the one left when the hive would approve
+    // ("Merge PR…", the one left when the hive would approve
     // anyway); '' when the plans disagree or list neither.
     function stageTrackerDelegatePlanMergeAction(plans) {
       for (const action of STAGE_TRACKER_PLAN_MERGE_ACTIONS) {
@@ -35223,7 +35394,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           if (items.some(stageTrackerNeedsRebase)) {
             return (await stageTrackerAsk(id, 'confirm', { title: STAGE_TRACKER_REBASE_MERGE_LABEL, message: preface + refs + ' is behind ' + base + ' (needs a rebase), so GitHub would refuse a plain merge. Record your approval as ' + who + ' and have the hive rebase it onto ' + base + ', wait for CI, then merge it with your approval on record? You get a toast when it lands or if the rebase conflicts.' + stageTrackerDCOCaveat(items), confirmLabel: 'Approve & rebase-merge', danger: true })) ? {} : null;
           }
-          return (await stageTrackerAsk(id, 'confirm', { title: 'Merge now as maintainer', message: preface + 'Merge ' + refs + ' into ' + base + ' now, credited to ' + who + '? Hive left this merge to a person; this is you taking that call yourself instead of letting hive merge on its next tick. The version you see is the one that merges.' + stageTrackerDCOCaveat(items), confirmLabel: 'Merge now', danger: true })) ? {} : null;
+          return (await stageTrackerAsk(id, 'confirm', { title: 'Merge PR…', message: preface + 'Merge ' + refs + ' into ' + base + ' now, credited to ' + who + '? Hive left this merge to a person; this is you taking that call yourself instead of letting hive merge on its next tick. The version you see is the one that merges.' + stageTrackerDCOCaveat(items), confirmLabel: 'Merge now', danger: true })) ? {} : null;
         }
         case 'decide:queue-merge':
           return (await stageTrackerAsk(id, 'confirm', { title: 'Approve and let hive merge', message: preface + 'Approve ' + refs + ' as ' + who + '? Your approval stands in for the author\'s trust on this version: hive merges it as-is through its own App on the next tick once CI is green, and will not adopt or re-author it.' + stageTrackerDCOCaveat(items), confirmLabel: 'Approve' })) ? {} : null;
@@ -82902,6 +83073,8 @@ function burnAreaChart() {
           const payload = JSON.parse(e.data);
           noteAgentNowUpdate(payload.timestamp);
           window._lastAgents = payload.agents || [];
+          window._lastDoctors = payload.doctors || [];
+          window._lastClankerAgents = payload.clankerAgents || [];
           window._configuredAgents = payload.configuredAgents || window._configuredAgents || [];
           if (window._lastStatus) {
             window._lastStatus.agents = payload.agents || [];
@@ -89233,6 +89406,12 @@ function burnAreaChart() {
       const effortLadder = hub.contribute_reasoning_effort_ladder || ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
       const effortFloorOptions = contributeEffortFloorOptions(effortLadder, minEffort);
       const delegatableRoles = (hub.contribute_delegatable_roles || ['scanner','quality','outreach']).map(function(r) { return String(r || '').toLowerCase(); });
+      // Clanker-run hive agents: a separate, stricter path that ships empty.
+      // The choice list comes from the server (every configured agent role
+      // except supervisor), never from a hardcoded set here.
+      const clankerRoles = (hub.clanker_agent_roles || []).map(function(r) { return String(r || '').toLowerCase(); });
+      const clankerGrants = Array.isArray(hub.clanker_agent_grants) ? hub.clanker_agent_grants : [];
+      const clankerAvailable = (hub.clanker_agent_roles_available || []);
       const helpLinksText = (hub.contribute_help_links || []).map(function(l) { return (l.label || '') + ' | ' + (l.url || ''); }).join('\n');
       const privilegedDelegatableRoles = ['ci-maintainer', 'sec-check', 'architect'];
       // Filter modes: 'allow' = only matching pass; 'deny' (default) = matching skipped.
@@ -89353,6 +89532,32 @@ function burnAreaChart() {
               return '<label style="display:flex;align-items:center;gap:var(--sp-4);font-size:0.78rem"><input type="checkbox" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleDelegatableAgentRole" data-arg0="' + r + '" data-arg-types="s,c"> ' + r + ' <span style="font-size:0.65rem;color:var(--muted)">Delegatable to contributors</span></label>';
             }).join('')}
           </div>
+        </div>
+
+        <div class="config-field">
+          <label>ClankeR-run hive agent roles ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run hive agent roles', `Which hive agent roles a contributor may run inside their ClankeR, so the hive reports that agent as running in the ClankeR rather than in the hive. This is a SEPARATE, STRICTER path than Contributor Agent Roles above: being delegatable to a contributor relay never makes a role runnable by a ClankeR, and scanner is refused here by default even though it is delegatable there. Both this list and the grants below ship EMPTY, so no contributor and no role is permitted until you tick one here and add a grant for that same role below. supervisor is never runnable by a ClankeR.`)}</label>
+          <span hidden data-setting-keys="hub.clanker_agent_roles[] hub.clanker_agent_grants[].login hub.clanker_agent_grants[].role"></span>
+          <div class="config-help clanker-help">Empty is the safe default: nothing is permitted. Ticking a role makes it available, not granted. Agents not marked as ClankeR-run in the left menu run in the hive.</div>
+          <div class="clanker-settings" id="hub-clanker-agent-roles">
+            ${clankerAvailable.length === 0 ? '<span class="fs-xs text-muted">No selectable agent roles are configured.</span>' : clankerAvailable.map(function(r) {
+              const checked = clankerRoles.includes(String(r).toLowerCase());
+              return '<label class="clanker-role-option"><input type="checkbox" data-ux-tier="advanced" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">may be run by a ClankeR (still needs a grant)</span></label>';
+            }).join('')}
+          </div>
+        </div>
+
+        <div class="config-field">
+          <label>ClankeR-run grants ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run grants', `An explicit permission for one contributor identity (GitHub login) to run one hive agent role in their ClankeR. Each grant is one identity and one role: a grant for scanner does not admit reviewer, and one contributor's grant says nothing about another. With no grant nobody may run any role, whatever the role list above says. Grants require the trusted trust tier or higher, like every role claim. Removing a grant or a role closes affected live ClankeR connections at once and is re-checked on every heartbeat, without a restart.`)}</label>
+          ${clankerGrants.length === 0
+            ? '<div class="config-help clanker-help">No grants. No contributor may run a hive agent in a ClankeR. This is the default.</div>'
+            : '<div class="clanker-grants">' + clankerGrants.map(function(g) {
+                const login = esc(String((g && g.login) || ''));
+                const role = esc(String((g && g.role) || ''));
+                return '<span class="clanker-grant-chip">' + login + ' <span class="clanker-grant-as">as</span> ' + role + ' <span class="clanker-grant-remove" data-ux-tier="advanced" data-action="removeClankerAgentGrant" data-arg0="' + login + '" data-arg1="' + role + '" role="button" tabindex="0" aria-label="Remove grant for ' + login + ' as ' + role + '">✕</span></span>';
+              }).join('') + '</div>'}
+          ${clankerRoles.length === 0
+            ? '<div class="config-help clanker-help">Tick at least one role above before adding a grant; a grant for a role that is not permitted could never take effect.</div>'
+            : '<div class="clanker-grant-form"><input class="clanker-grant-login" type="text" id="hub-clanker-grant-login" placeholder="GitHub login" aria-label="Contributor GitHub login for the grant"><select id="hub-clanker-grant-role" aria-label="Role for the grant">' + clankerRoles.map(function(r) { return '<option value="' + esc(r) + '">' + esc(r) + '</option>'; }).join('') + '</select><button class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="addClankerAgentGrant">Add grant</button></div>'}
         </div>
 
         <div class="config-field">
@@ -89759,6 +89964,68 @@ function burnAreaChart() {
       roles.sort();
       hub.contribute_delegatable_roles = roles;
       markDirty('hub', 'contribute_delegatable_roles', roles);
+    }
+
+    // Clanker-run hive agents (Settings -> Hub -> Contributor Relay). The
+    // role tick list and the grant list are two separate, empty-by-default
+    // dimensions of one permission: a role must be ticked AND a matching
+    // identity grant must exist. Clearing a role also drops any grant for it,
+    // so the panel never shows a grant that the server would discard.
+    function toggleClankerAgentRole(role, enabled) {
+      var hub = (_configState.data && _configState.data.hub) || (_configState.data.hub = {});
+      role = String(role || '').toLowerCase();
+      var roles = (hub.clanker_agent_roles || []).map(function(r) { return String(r || '').toLowerCase(); });
+      roles = roles.filter(function(r) { return r && r !== role; });
+      if (enabled && role) roles.push(role);
+      roles.sort();
+      hub.clanker_agent_roles = roles;
+      markDirty('hub', 'clanker_agent_roles', roles);
+      var grants = (hub.clanker_agent_grants || []).filter(function(g) {
+        return roles.indexOf(String((g && g.role) || '').toLowerCase()) !== -1;
+      });
+      if (grants.length !== (hub.clanker_agent_grants || []).length) {
+        hub.clanker_agent_grants = grants;
+        markDirty('hub', 'clanker_agent_grants', grants);
+      }
+      renderConfigTab('Hub');
+    }
+
+    function addClankerAgentGrant() {
+      var hub = (_configState.data && _configState.data.hub) || (_configState.data.hub = {});
+      var loginEl = document.getElementById('hub-clanker-grant-login');
+      var roleEl = document.getElementById('hub-clanker-grant-role');
+      var login = String((loginEl && loginEl.value) || '').trim().toLowerCase();
+      var role = String((roleEl && roleEl.value) || '').trim().toLowerCase();
+      if (!login || !role) return;
+      var roles = (hub.clanker_agent_roles || []).map(function(r) { return String(r || '').toLowerCase(); });
+      if (roles.indexOf(role) === -1) return;
+      var grants = Array.isArray(hub.clanker_agent_grants) ? hub.clanker_agent_grants.slice() : [];
+      var exists = grants.some(function(g) {
+        return String((g && g.login) || '').toLowerCase() === login && String((g && g.role) || '').toLowerCase() === role;
+      });
+      if (!exists) {
+        grants.push({ login: login, role: role });
+        grants.sort(function(a, b) {
+          if (a.role !== b.role) return a.role < b.role ? -1 : 1;
+          return a.login < b.login ? -1 : (a.login > b.login ? 1 : 0);
+        });
+        hub.clanker_agent_grants = grants;
+        markDirty('hub', 'clanker_agent_grants', grants);
+      }
+      if (loginEl) loginEl.value = '';
+      renderConfigTab('Hub');
+    }
+
+    function removeClankerAgentGrant(login, role) {
+      var hub = (_configState.data && _configState.data.hub) || {};
+      login = String(login || '').toLowerCase();
+      role = String(role || '').toLowerCase();
+      var grants = (hub.clanker_agent_grants || []).filter(function(g) {
+        return !(String((g && g.login) || '').toLowerCase() === login && String((g && g.role) || '').toLowerCase() === role);
+      });
+      hub.clanker_agent_grants = grants;
+      markDirty('hub', 'clanker_agent_grants', grants);
+      renderConfigTab('Hub');
     }
 
     // renderFilterWithMode renders one contribute filter as a mode toggle

@@ -26561,6 +26561,74 @@
         }
       }
     },
+    "/api/contribute/review-verdict": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Record an external reviewer's verdict",
+        "description": "Admits one perspective verdict from a reviewer running outside the hive (a ClankeR on an operator's laptop) and records it through the same path the resident review relay uses, so the Activity Monitor's perspective counter advances. The caller authenticates with a dashboard session that carries a proven GitHub login link, or a GitHub token validated against the API, and must hold the reviewer role for this repository in review.external_verdicts.grants, which names the repositories it covers. One verdict per pull request, head and perspective; a repeat, a stale head and a self-review are refused. The verdict report's own head_sha must equal the live PR head, and a request-level head_sha can only confirm it. The review is posted as a COMMENT under the hive's App identity with a footer naming the contributor, never as an approval. Slash commands, the dashboard approval shape and hive markers in the body, summary, decision question and findings are neutralised first.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string",
+                    "description": "owner/name"
+                  },
+                  "number": {
+                    "type": "integer"
+                  },
+                  "head_sha": {
+                    "type": "string",
+                    "description": "Optional confirmation of the report's head_sha; it cannot rebind the verdict to another commit"
+                  },
+                  "body": {
+                    "type": "string",
+                    "description": "Review comment text; neutralised before posting"
+                  },
+                  "report": {
+                    "type": "object",
+                    "description": "One structured review verdict for one perspective"
+                  }
+                },
+                "required": [
+                  "repo",
+                  "number",
+                  "report"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Verdict recorded and the comment-only review posted"
+          },
+          "401": {
+            "description": "No server-verified GitHub identity"
+          },
+          "403": {
+            "description": "No reviewer grant, or the caller authored the PR"
+          },
+          "409": {
+            "description": "A verdict for this PR, head and perspective is already recorded"
+          },
+          "422": {
+            "description": "Malformed verdict, stale head or invalid request"
+          },
+          "429": {
+            "description": "Per-reviewer or per-PR rate limit reached"
+          },
+          "502": {
+            "description": "The review post or the verdict recording failed"
+          }
+        }
+      }
+    },
     "/api/contribute/reissue-token": {
       "post": {
         "tags": [
@@ -32589,6 +32657,88 @@
           "500": {
             "description": "Config not loaded / org not configured"
           }
+        }
+      }
+    },
+    "/api/acmm/issues": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Preview ACMM gap issues",
+        "description": "Previews gap issues on the configured tracker without filing them. Requires owner role.",
+        "parameters": [
+          {
+            "name": "selection",
+            "in": "query",
+            "required": true,
+            "description": "JSON-encoded selection. Choose exactly one of a nonempty criterion_ids list or all_recommended=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["repo"],
+                  "properties": {
+                    "repo": {"type": "string", "description": "Managed repository name or owner/name."},
+                    "criterion_ids": {"type": "array", "items": {"type": "string"}},
+                    "all_recommended": {"type": "boolean"},
+                    "levels": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 6}}
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preview with an owner-bound, expiring preview_id",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ACMMIssueBatch"}
+              }
+            }
+          },
+          "400": {"description": "Invalid selection or repository"},
+          "403": {"description": "Owner access required"},
+          "404": {"description": "Repository not in the evaluation"},
+          "500": {"description": "Preview could not be saved or issue tracker is unavailable"},
+          "503": {"description": "Evaluation unavailable or stale"}
+        }
+      },
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "File previewed ACMM gap issues",
+        "description": "Requires owner role. Files approved gap issues on the previewed tracker using a single-use, unexpired preview issued to the same owner.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["preview_id"],
+                "properties": {
+                  "preview_id": {"type": "string", "minLength": 1}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Batch with per-criterion filing outcomes",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ACMMIssueBatch"}
+              }
+            }
+          },
+          "400": {"description": "Invalid request or repository no longer managed"},
+          "403": {"description": "Owner access required"},
+          "409": {"description": "Preview cannot be used by this owner or the issue tracker changed; preview the batch again"},
+          "500": {"description": "Preview store or issue tracker unavailable"}
         }
       }
     },
@@ -40127,6 +40277,46 @@
                       "type": "object",
                       "additionalProperties": {
                         "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/doctors/identity": {
+      "get": {
+        "tags": [
+          "Agents"
+        ],
+        "summary": "Identity rows for the Hive Doctors panel",
+        "description": "Returns this hive's self-report identity table (hive, hive name, spoke link, anonymous instance, owner(s), version, commit and the like), built by the same function that renders the identity block of the hive's own filed reports, so the panel and the report cannot drift in fields or labels (#24939). Owners are omitted when the fleet report is configured not to include them. Fetched on demand when a doctor row is opened in the left menu rather than carried in the agent-status payload. Any authenticated dashboard viewer. Read-only.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The identity rows, in report order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "description": "Row label, as the self-report shows it."
+                          },
+                          "value": {
+                            "type": "string",
+                            "description": "Row value, as the self-report shows it."
+                          }
+                        }
                       }
                     }
                   }
@@ -61855,6 +62045,34 @@
           "in_flight_reviews",
           "perspectives_per_head"
         ]
+      },
+      "ACMMIssueBatch": {
+        "type": "object",
+        "required": ["repo", "tracker", "items"],
+        "properties": {
+          "repo": {"type": "string"},
+          "tracker": {"type": "string", "enum": ["github", "linear"]},
+          "team": {"type": "string"},
+          "preview_id": {"type": "string", "description": "Returned only by the preview operation."},
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["criterion_id", "level", "action"],
+              "properties": {
+                "criterion_id": {"type": "string"},
+                "level": {"type": "integer"},
+                "action": {"type": "string"},
+                "title": {"type": "string"},
+                "reason": {"type": "string"},
+                "issue_number": {"type": "integer"},
+                "issue_url": {"type": "string"},
+                "identifier": {"type": "string"},
+                "error": {"type": "string"}
+              }
+            }
+          }
+        }
       },
       "WidgetPalette": {
         "type": "object",

@@ -60,6 +60,12 @@ type RelayStatusV1 struct {
 	// Batch is the relay's task cap (HIVE_MAX_NEW_TASKS, HIVE_FIX_ONLY) and
 	// how much of it is used (#24846 H21). Absent when the relay has no cap.
 	Batch *RelayBatchV1 `json:"batch,omitempty" yaml:"batch,omitempty"`
+	// Hives lists each hive the relay serves with the longest it holds a
+	// paused task for this relay (#24846 H12).
+	Hives []RelayHiveV1 `json:"hives,omitempty" yaml:"hives,omitempty"`
+	// Intake is set while the relay takes no new tasks, rework included, from
+	// every hive or from the named ones (#24846 H9).
+	Intake *RelayIntakeV1 `json:"intake,omitempty" yaml:"intake,omitempty"`
 	// UpdatedAt is when the relay last wrote its status file, when known.
 	UpdatedAt string `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
 }
@@ -92,6 +98,14 @@ type RelayTaskV1 struct {
 	HoldDeadline string `json:"hold_deadline,omitempty" yaml:"hold_deadline,omitempty"`
 }
 
+// RelayHiveV1 is one hive a relay serves. PauseMaxHoldS is the hive's
+// advertised maximum hold of a paused task in seconds; 0 means the hive
+// refuses pauses (or is not connected), so a pause would be refused.
+type RelayHiveV1 struct {
+	Hive          string `json:"hive" yaml:"hive"`
+	PauseMaxHoldS int    `json:"pause_max_hold_s" yaml:"pause_max_hold_s"`
+}
+
 // RelayHandBackV1 is where a hand-back stands: "sent" (the relay released the
 // task and stopped its agent; the hub has not answered yet), "released" (the
 // hub acknowledged), "no_task" (there was nothing to hand back) or
@@ -121,7 +135,9 @@ type relayStatusSnapshot struct {
 	PID           int    `json:"pid"`
 	StartedAt     string `json:"started_at"`
 	Subscriptions []struct {
-		Readiness string `json:"readiness"`
+		Hive          string `json:"hive"`
+		Readiness     string `json:"readiness"`
+		PauseMaxHoldS *int   `json:"pause_max_hold_s"`
 	} `json:"subscriptions"`
 	CurrentTask *struct {
 		Repository   *string `json:"repository"`
@@ -157,6 +173,12 @@ type relayStatusSnapshot struct {
 		PermitID             *string `json:"permit_id"`
 		FixOnly              bool    `json:"fix_only"`
 	} `json:"batch"`
+	// Intake is the runtime no-new-tasks state; ID names the last request taken.
+	Intake *struct {
+		ID    *string  `json:"id"`
+		All   bool     `json:"all"`
+		Hives []string `json:"hives"`
+	} `json:"intake"`
 	// PauseError says why the relay could not freeze its agent.
 	PauseError *string `json:"pause_error"`
 	HandBack   *struct {
@@ -212,6 +234,14 @@ func InstanceRelayStatus(ctx context.Context, name, hive string, instance *Profi
 	if b := snap.Batch; b != nil {
 		status.Batch = &RelayBatchV1{MaxNewTasks: b.MaxNewTasks, EffectiveMaxNewTasks: b.EffectiveMaxNewTasks,
 			NewTasks: b.NewTasks, Permits: b.Permits, FixOnly: b.FixOnly}
+	}
+	for _, sub := range snap.Subscriptions {
+		if sub.PauseMaxHoldS != nil {
+			status.Hives = append(status.Hives, RelayHiveV1{Hive: sub.Hive, PauseMaxHoldS: *sub.PauseMaxHoldS})
+		}
+	}
+	if in := snap.Intake; in != nil && (in.All || len(in.Hives) > 0) {
+		status.Intake = &RelayIntakeV1{All: in.All, Hives: in.Hives}
 	}
 	control := ""
 	if snap.Control != nil {

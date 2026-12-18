@@ -2,13 +2,11 @@ package dashboard
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	pathpkg "path"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,7 +17,6 @@ import (
 	"github.com/hivecommons/hive/pkg/knowledge"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/reviewrules"
-	"github.com/hivecommons/hive/pkg/worksource"
 )
 
 const acmmEvalTTL = time.Hour
@@ -257,6 +254,15 @@ type ACMMIssueRequest struct {
 }
 
 func (s *Server) handleACMMEvaluation(w http.ResponseWriter, r *http.Request) {
+	eval := s.acmmEvaluation(r.URL.Query().Get("refresh") == "1")
+	if r.URL.Query().Get("view") == "criteria" {
+		s.respondACMMCriteria(w, eval, r.URL.Query().Get("repo"))
+		return
+	}
+	jsonResponse(w, eval)
+}
+
+func (s *Server) acmmEvaluation(refresh bool) ACMMEvaluation {
 	opsLevel := s.detectCurrentLevel()
 	opsName := acmmLevelNames[opsLevel]
 	if opsName == "" {
@@ -269,7 +275,7 @@ func (s *Server) handleACMMEvaluation(w http.ResponseWriter, r *http.Request) {
 	// the request is served from cache when the entry is younger than the
 	// debounce window, so a forced refresh is rate-limited server-side.
 	ttl := acmmEvalTTL
-	if r.URL.Query().Get("refresh") == "1" {
+	if refresh {
 		ttl = acmmRefreshDebounce
 	}
 
@@ -284,8 +290,7 @@ func (s *Server) handleACMMEvaluation(w http.ResponseWriter, r *http.Request) {
 		result.OperationalName = opsName
 		result.OverallLevel = minInt(result.CodebaseLevel, opsLevel)
 		s.stampACMMIssueTracker(&result)
-		jsonResponse(w, result)
-		return
+		return result
 	}
 
 	s.acmmEvalMu.Lock()
@@ -297,8 +302,7 @@ func (s *Server) handleACMMEvaluation(w http.ResponseWriter, r *http.Request) {
 		result.OperationalName = opsName
 		result.OverallLevel = minInt(result.CodebaseLevel, opsLevel)
 		s.stampACMMIssueTracker(&result)
-		jsonResponse(w, result)
-		return
+		return result
 	}
 
 	// The evaluation is an optional dashboard read worth ~10-40 GitHub calls
@@ -319,8 +323,7 @@ func (s *Server) handleACMMEvaluation(w http.ResponseWriter, r *http.Request) {
 		result.OperationalName = opsName
 		result.OverallLevel = minInt(result.CodebaseLevel, opsLevel)
 		s.stampACMMIssueTracker(&result)
-		jsonResponse(w, result)
-		return
+		return result
 	}
 
 	eval := s.evaluateAllRepos()
@@ -332,7 +335,7 @@ func (s *Server) handleACMMEvaluation(w http.ResponseWriter, r *http.Request) {
 	s.acmmEvalCachedAt = time.Now()
 
 	s.stampACMMIssueTracker(&eval)
-	jsonResponse(w, eval)
+	return eval
 }
 
 // acmmAPIBudgetMode reads the hive's GitHub API budget mode; a var so tests
@@ -366,139 +369,6 @@ func (s *Server) stampACMMIssueTracker(eval *ACMMEvaluation) {
 	eval.IssueTracker = s.acmmIssueDestination(s.deps.Config.Governor.ACMM.EffectiveIssueTracker())
 }
 
-// handleACMMCreateIssue files an issue for a failed ACMM criterion — on
-// GitHub (the default) or, when governor.acmm.issue_tracker is work_source
-// and the backlog is Linear, on the Linear team mapped to the repo. The
-// request's `tracker` field overrides the config for one click.
-func (s *Server) handleACMMCreateIssue(w http.ResponseWriter, r *http.Request) {
-	if !requireOwnerRole(w, r) {
-		return
-	}
-
-	var req ACMMIssueRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid request body", http.StatusBadRequest)
-		return
-	}
-
-	if req.Repo == "" || req.CriterionID == "" {
-		http.Error(w, "repo and criterion_id are required", http.StatusBadRequest)
-		return
-	}
-
-	var criterion *ACMMCriterion
-	for i := range universalCriteria {
-		if universalCriteria[i].ID == req.CriterionID {
-			criterion = &universalCriteria[i]
-			break
-		}
-	}
-	if criterion == nil {
-		http.Error(w, "unknown criterion", http.StatusBadRequest)
-		return
-	}
-
-	if s.deps == nil || s.deps.Config == nil {
-		http.Error(w, "config not loaded", http.StatusInternalServerError)
-		return
-	}
-	// Per-click override beats the configured default; an unknown value is
-	// the caller's mistake, not a reason to fall back to GitHub.
-	tracker, err := s.deps.Config.Governor.ACMM.ResolveACMMIssueTracker(req.Tracker)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	owner := s.deps.Config.Project.Org
-	if owner == "" {
-		http.Error(w, "org not configured", http.StatusInternalServerError)
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), acmmEvalTimeout)
-	defer cancel()
-
-	title, body := acmmIssueContentFor(criterion, s.deps.Config, owner+"/"+req.Repo)
-	// A personal-account repo cannot turn on GitHub's merge queue, so its
-	// merge-queue ticket explains the serialized merge lane instead. Only this
-	// criterion pays for the owner lookup; organization repos keep today's
-	// ticket, as does any repo whose owner type cannot be read.
-	personalMergeQueue := criterion.ID == acmmMergeQueueID && s.acmmRepoOwnedByUser(ctx, owner, req.Repo)
-	if personalMergeQueue {
-		title, body = acmmMergeQueuePersonalIssueContent(criterion, req.Repo)
-	}
-
-	// Invocation-attribution trail: this issue is created by the hive on an
-	// operator's dashboard action — stamp the (config-gated) visible trailer
-	// and, after creation, record the (unconditional) audit entry: the same
-	// two layers the PR-request watcher applies (see pkg/github/attribution.go).
-	meta := github.InvocationMeta{Agent: github.AttributionAgentDashboard}
-	if s.deps.Config.Governor.AttributionTrailerEnabled() {
-		body = github.AppendTrailer(body, meta)
-	}
-
-	if s.acmmIssueDestination(tracker) == acmmIssueDestinationLinear {
-		s.createACMMLinearIssue(ctx, w, r, req.Repo, title, body, meta)
-		return
-	}
-
-	if s.deps.GHClient == nil {
-		http.Error(w, "GitHub client not available", http.StatusInternalServerError)
-		return
-	}
-	ghClient := s.deps.GHClient.GoGitHub()
-	if ghClient == nil {
-		http.Error(w, "GitHub client not initialized", http.StatusInternalServerError)
-		return
-	}
-
-	_, _, labelErr := ghClient.Issues.CreateLabel(ctx, owner, req.Repo, &gh.Label{
-		Name:        gh.Ptr(acmmIssueLabelName),
-		Description: gh.Ptr(acmmIssueLabelDesc),
-		Color:       gh.Ptr(acmmIssueLabelColor),
-	})
-	labelExists := labelErr == nil || strings.Contains(labelErr.Error(), "already_exists")
-
-	var labels []string
-	if labelExists {
-		labels = acmmIssueLabels(personalMergeQueue)
-	}
-
-	// The consolidating create reuses an open issue with the same subject or
-	// file set instead of filing a duplicate gap issue (#11578).
-	issue, err := s.deps.GHClient.CreateIssue(ctx, github.CreateIssueRequest{
-		Repo: owner + "/" + req.Repo, Title: title, Body: body, Labels: labels,
-		Origin: config.OriginSourceDashboard, ConsolidateOpen: true,
-	})
-	if err != nil {
-		if s.logger != nil {
-			s.logger.Warn("ACMM gap issue create failed",
-				"repo", owner+"/"+req.Repo, "criterion", criterion.ID, "error", err)
-		}
-		http.Error(w, fmt.Sprintf("failed to create issue: %v", err), http.StatusInternalServerError)
-		return
-	}
-	// Unconditional audit entry — written even with the trailer toggled off.
-	s.auditFromRequest(r, github.AuditActionHiveIssueCreated,
-		meta.AuditDetail(
-			"repo", owner+"/"+req.Repo,
-			"number", strconv.Itoa(issue.Number),
-			"url", issue.URL,
-			"tracker", acmmIssueDestinationGitHub,
-			"flow", "acmm-eval"), "")
-
-	jsonResponse(w, map[string]interface{}{
-		"tracker":      acmmIssueDestinationGitHub,
-		"issue_number": issue.Number,
-		"issue_url":    issue.URL,
-		"labels":       labels,
-	})
-}
-
-// Where an ACMM gap issue actually lands, after resolving
-// config.ACMMIssueTrackerWorkSource against the hive's work source. These
-// are the values of the `tracker` field in the /api/acmm/issue response and
-// of ACMMEvaluation.IssueTracker.
 const (
 	acmmIssueDestinationGitHub = "github"
 	acmmIssueDestinationLinear = "linear"
@@ -514,68 +384,6 @@ func (s *Server) acmmIssueDestination(tracker string) string {
 		return acmmIssueDestinationLinear
 	}
 	return acmmIssueDestinationGitHub
-}
-
-// acmmLinearSource builds a Linear adapter from the hive's work_source
-// config for the issueCreate write. It is constructed per request — the
-// config can be edited live from the dashboard and the adapter is a thin
-// HTTP wrapper, so there is nothing worth caching.
-func (s *Server) acmmLinearSource() (*worksource.LinearSource, error) {
-	lc := s.deps.Config.Governor.WorkSource.Linear
-	if strings.TrimSpace(lc.APIKey) == "" {
-		return nil, fmt.Errorf("work_source.linear.api_key not configured")
-	}
-	if len(lc.Teams) == 0 {
-		return nil, fmt.Errorf("work_source.linear.teams is empty")
-	}
-	teams := make([]worksource.LinearTeamConfig, len(lc.Teams))
-	for i, t := range lc.Teams {
-		teams[i] = worksource.LinearTeamConfig{Key: t.Key, Repo: t.Repo}
-	}
-	return worksource.NewLinearSource(worksource.LinearConfig{
-		APIKey:  lc.APIKey,
-		Teams:   teams,
-		BaseURL: s.acmmLinearBaseURL,
-		Logger:  s.logger,
-	}, nil), nil
-}
-
-// createACMMLinearIssue files the gap issue on the Linear team mapped to
-// repo (see LinearSource.TeamForRepo) and writes the same audit entry the
-// GitHub path does, with tracker=linear so the trail says where it went.
-func (s *Server) createACMMLinearIssue(ctx context.Context, w http.ResponseWriter, r *http.Request, repo, title, body string, meta github.InvocationMeta) {
-	src, err := s.acmmLinearSource()
-	if err != nil {
-		http.Error(w, fmt.Sprintf("Linear issue tracker not available: %v", err), http.StatusInternalServerError)
-		return
-	}
-	team, ok := src.TeamForRepo(repo)
-	if !ok {
-		http.Error(w, "Linear issue tracker not available: no teams configured", http.StatusInternalServerError)
-		return
-	}
-	issue, err := src.CreateIssue(ctx, team.Key, title, body)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to create issue: %v", err), http.StatusInternalServerError)
-		return
-	}
-	s.auditFromRequest(r, github.AuditActionHiveIssueCreated,
-		meta.AuditDetail(
-			"repo", s.deps.Config.Project.Org+"/"+repo,
-			"number", strconv.Itoa(issue.Number),
-			"identifier", issue.Identifier,
-			"url", issue.URL,
-			"tracker", acmmIssueDestinationLinear,
-			"team", team.Key,
-			"flow", "acmm-eval"), "")
-
-	jsonResponse(w, map[string]interface{}{
-		"tracker":      acmmIssueDestinationLinear,
-		"issue_number": issue.Number,
-		"identifier":   issue.Identifier,
-		"issue_url":    issue.URL,
-		"team":         team.Key,
-	})
 }
 
 // acmmIssueContent renders the title and Markdown body of a gap issue for

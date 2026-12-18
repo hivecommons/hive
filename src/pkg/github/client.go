@@ -294,7 +294,8 @@ type Client struct {
 	// agentBase maps a lane to its base agent (config.AgentConfig.BaseName),
 	// so the self-approval guard treats a base and its replicas as one
 	// author. nil compares exact lane names.
-	agentBase func(agent string) string
+	agentBase        func(agent string) string
+	externalVerdicts *externalVerdictState // external reviewer grant, poster and limits; nil fails closed
 	// relayKnown reports that a login has a contributor profile on this
 	// hive (runs a relay that targets it), so a PR under that login is an
 	// agent's, not a person's — see SetRelayKnownFunc.

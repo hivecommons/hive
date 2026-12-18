@@ -422,6 +422,27 @@ type HubConfig struct {
 	// (ci-maintainer, sec-check, architect) must be explicitly listed here AND
 	// granted on the contributor profile; supervisor is never delegatable.
 	ContributeDelegatableRoles []string `yaml:"contribute_delegatable_roles,omitempty"`
+	// ClankerAgentRoles lists which hive agent roles a contributor's Clanker
+	// may RUN, that is, take over as the hive agent itself rather than merely
+	// working a contributor task under the contributor's identity. It is a
+	// SEPARATE and STRICTER path than ContributeDelegatableRoles: being
+	// delegatable to a contributor relay never implies being runnable by a
+	// Clanker, and scanner is refused here even though it is delegatable
+	// there. EMPTY IS THE DEFAULT AND MEANS NONE: with no entry no role may
+	// be run by a Clanker. And a role being listed is necessary but not
+	// sufficient: the contributor also needs an explicit grant in
+	// ClankerAgentGrants for that same role. supervisor is never runnable by
+	// a Clanker and is dropped if listed. Resolve through
+	// ClankerAgentRoleSet/ClankerAgentAllowed.
+	ClankerAgentRoles []string `yaml:"clanker_agent_roles,omitempty" json:"clanker_agent_roles,omitempty"`
+	// ClankerAgentGrants names the contributor identities allowed to run a
+	// given hive agent role in their Clanker. EACH GRANT IS ONE IDENTITY AND
+	// ONE ROLE: a grant for scanner does not admit reviewer, and a grant for
+	// one login says nothing about another. EMPTY IS THE DEFAULT AND MEANS
+	// NOBODY. A grant for a role that ClankerAgentRoles does not list is
+	// refused at load, because it could never take effect. Resolve through
+	// HasClankerAgentGrant/ClankerAgentAllowed.
+	ClankerAgentGrants []ClankerAgentGrant `yaml:"clanker_agent_grants,omitempty" json:"clanker_agent_grants,omitempty"`
 	// StandbyContributors is the hive-wide approved list for standby
 	// (RFC #7629): the GitHub logins whose relays may be offered work from a
 	// lane paused for budget. Approval is durable and lives here; a relay

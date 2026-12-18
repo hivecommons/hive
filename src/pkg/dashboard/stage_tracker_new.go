@@ -284,7 +284,7 @@ const stageTrackerAutoMergeOffGateText = "auto-merge is off for this repo (its a
 // next_mover is the maintainer only when the verdict is a hand merge
 // (outstanding: GitHub would take the merge and only the repo switch, or a
 // hive-side gate on top of it, holds it); the row then carries a decision
-// whose lead is Merge now as maintainer (decisionForAutoMergeOffNew). Any
+// whose lead is Merge PR… (decisionForAutoMergeOffNew). Any
 // other PR is still in CI / review, and the hive stays the next mover as
 // before, without the false promise of a stage pass, except a person's or a
 // contributor agent's PR whose head the hive's review returned for changes

@@ -108,7 +108,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"github.(*Client).PostIssueAttention":                    {Class: NotificationClassAttention},
 	"github.(*Client).appendFoldedFinding":                   {Class: NotificationClassAttention},
 	"github.(*Client).commentOnHumanFiledTwin":               {Class: NotificationClassAttention},
-	"github.(*Client).createIssue":                           {Class: NotificationClassAttention},
+	"github.(*Client).planOrCreateIssue":                     {Class: NotificationClassAttention},
 	"github.(*Client).handleOneIssueRequestFrom":             {Class: NotificationClassAttention},
 	"github.(*Client).noteDuplicateGuardOnIssues":            {Class: NotificationClassAttention},
 	"github.(*Client).parkClankerPR":                         {Class: NotificationClassAttention},
@@ -145,6 +145,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	// required_review: a review submission or request a merge depends on.
 	"github.(*Client).QueuePRAutoMergeWithNoteResultAtHead": {Class: NotificationClassRequiredReview},
 	"github.(*Client).handleOneReviewRequest":               {Class: NotificationClassRequiredReview},
+	"github.(*Client).postCommentOnlyReview":                {Class: NotificationClassRequiredReview},
 	"github.(*Client).rerequestReview":                      {Class: NotificationClassRequiredReview},
 	"main.reviewFeedbackSweep.rerequestAddressedReviews":    {Class: NotificationClassRequiredReview},
 	"main.reviewFeedbackSweep.rerequestStaleApprovals":      {Class: NotificationClassRequiredReview},

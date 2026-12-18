@@ -42,7 +42,7 @@ func decisionForParked(it StageTrackerItem, held bool) *StageTrackerDecision {
 	if held {
 		d.Blocker += " " + decisionHeldBlocker(it.Hold)
 	}
-	retry := decisionOption(decisionActionRetry, "Re-evaluate now", true, "")
+	retry := decisionOption(decisionActionRetry, "Refresh from GitHub", true, "")
 	retry.Consequence = "Re-reads GitHub and recomputes the stage"
 	d.Options = []StageTrackerDecisionOption{retry, decisionDelegateOption(held, "Hive explains what it can do here"), decisionHoldOption(held)}
 	if !slices.Contains(it.Modifiers, modNeedsHuman) {
@@ -71,7 +71,7 @@ func decisionForUnauthorized(it StageTrackerItem, held bool) *StageTrackerDecisi
 	if held {
 		d.Blocker += " " + decisionHeldBlocker(it.Hold)
 	}
-	retry := decisionOption(decisionActionRetry, "Re-evaluate now", true, "")
+	retry := decisionOption(decisionActionRetry, "Refresh from GitHub", true, "")
 	retry.Consequence = "Re-reads GitHub; hive resumes once the step is done"
 	d.Options = []StageTrackerDecisionOption{retry, decisionDelegateOption(held, "Hive explains which step it may not take"), decisionHoldOption(held)}
 	if !slices.Contains(it.Modifiers, modNeedsHuman) {

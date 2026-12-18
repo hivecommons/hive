@@ -111,7 +111,7 @@ function page(phone) {
     },
     stageTrackerSentinelAlertChipHtml: f => '<span class="ham-plan-chip" title="' + f + '">⚠ Sentinel</span>',
     STAGE_TRACKER_SENTINEL_TIP: 'Sentinel flagged security-relevant changes',
-    STAGE_TRACKER_ACTION_LABELS: { 'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge now as maintainer' },
+    STAGE_TRACKER_ACTION_LABELS: { 'decide:queue-merge': 'Approve and let hive merge', 'decide:merge-now': 'Merge PR…' },
     location: { host: 'hive.example' },
   });
   vm.runInContext(PLAN_CONSTS.map(n => constLine(actions, n)).join('\n') + '\n' + PLAN_FUNCS.map(n => fn(actions, n)).join('\n') +

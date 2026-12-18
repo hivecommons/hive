@@ -89,6 +89,37 @@ func newAILoginCommand(env *commandEnv) *cobra.Command {
 		return runClaudeLoginStream(env, cmd, login)
 	}
 	aiLogin.AddCommand(claude)
+	aiLogin.AddCommand(&cobra.Command{
+		Use:   "status",
+		Short: "Report the sign-in state and kind of every AI tool on this host",
+		Long: "Report, for Claude Code, Codex and Gemini CLI, whether this host has a\n" +
+			"login and which kind: a subscription (the tool's own account) or an API\n" +
+			"key billed per use (schema hive.ai_login.status/v1). Only presence and\n" +
+			"kind are read; no token or key is printed. Codex and Gemini report\n" +
+			"state unknown, not signed_out, when nothing is found, because they can\n" +
+			"keep a login in an OS keyring that hivectl cannot see.",
+		Args:    argsNone(),
+		Example: "  hivectl ai-login status -o json",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			claude, err := newClaudeLogin()
+			if err != nil {
+				return err
+			}
+			host, err := ailogin.DefaultHost(claude)
+			if err != nil {
+				return err
+			}
+			report := host.Report()
+			if env.options.output != "table" {
+				return env.print(cmd, report)
+			}
+			out := cmd.OutOrStdout()
+			for _, tool := range report.Tools {
+				fmt.Fprintf(out, "%-7s %-11s %s\n", tool.Tool, tool.State, tool.Kind)
+			}
+			return nil
+		},
+	})
 	return aiLogin
 }
 

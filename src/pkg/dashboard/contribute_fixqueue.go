@@ -107,6 +107,10 @@ type WSFixPR struct {
 	RerouteFrom   string `json:"rerouted_from,omitempty"`
 	RerouteBy     string `json:"rerouted_by,omitempty"`
 	RerouteReason string `json:"reroute_reason,omitempty"`
+	// Author is the PR author's login (hivecommons/hive#24967): the rework
+	// run record keeps it so the contributor run history can say whose PR
+	// each rework run was for. Empty when the hive never learned it.
+	Author string `json:"author,omitempty"`
 	// BaseRef is the branch the PR targets, and QueueGated says a merge
 	// queue gates it: the prompt then says not to sync the base
 	// (hivecommons/hive#22647). Both are empty when no queue-gate check is
@@ -215,6 +219,24 @@ func shortSHA(sha string) string {
 		return sha[:12]
 	}
 	return sha
+}
+
+// fixPRAuthor is the author of repo#number as the stage record holds it
+// (hivecommons/hive#24967), for a queued item whose enqueueing path did not
+// know the author. The stage lane maintains Record.Author precisely so the
+// hub can answer author questions from the store alone, with no GitHub call
+// (hivecommons/hive#12502). Empty when there is no record or no author: the
+// rework row then renders without one, as before.
+func (h *ContributeWSHub) fixPRAuthor(repo string, number int) string {
+	if h == nil || number <= 0 || strings.TrimSpace(repo) == "" {
+		return ""
+	}
+	store := h.stageStoreOrShared()
+	if store == nil {
+		return ""
+	}
+	rec, _ := store.Get(stagelabels.Key(h.canonicalRepoKey(repo), number))
+	return strings.TrimSpace(rec.Author)
 }
 
 // fixQueue returns the hub's scheduler, creating it lazily so tests that build
@@ -401,6 +423,8 @@ func (h *ContributeWSHub) Nudge(_ context.Context, n automerge.ContributorNudge)
 		OpenedAt: n.OpenedAt, HumanChangesRequested: n.HumanChangesRequested,
 		Cause:   fixqueue.Cause{Check: firstOf(n.FailingChecks), Signature: n.Reason},
 		Summary: strings.Join(append(append([]string(nil), n.FailingChecks...), n.ReviewAsks...), "; "),
+		// The nudge's author is the PR's author (#24967).
+		Author: author,
 	}
 	sched := h.fixQueue()
 	// Enqueue to global queue (user parameter is ignored in global queue).
@@ -843,7 +867,12 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, d *fixqueue.Disp
 	prs := make([]WSFixPR, 0, len(d.Items))
 	for _, it := range d.Items {
 		pr := WSFixPR{Repo: it.Repo, Number: it.Number, URL: it.URL, HeadSHA: it.HeadSHA, Title: it.Title, Reason: it.Cause.Signature,
-			RerouteFrom: it.RerouteFrom, RerouteBy: it.RerouteBy, RerouteReason: it.RerouteReason}
+			RerouteFrom: it.RerouteFrom, RerouteBy: it.RerouteBy, RerouteReason: it.RerouteReason,
+			// #24967: a rerouted item's RerouteFrom is the PR's author; any
+			// other item carries the author its enqueueing path knew, or the
+			// stage record's, so the rework run record can name whose PR this
+			// dispatch reworked.
+			Author: nonEmpty(it.Author, it.RerouteFrom)}
 		if it.Cause.Check != "" {
 			pr.FailingChecks = []string{it.Cause.Check}
 		}
@@ -856,6 +885,11 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, d *fixqueue.Disp
 			// has nudged one. Fill what is missing from the PR as it reads now.
 			title, url, head := h.fixPRMeta(context.Background(), it.Repo, it.Number)
 			pr.Title, pr.URL, pr.HeadSHA = nonEmpty(pr.Title, title), nonEmpty(pr.URL, url), nonEmpty(pr.HeadSHA, head)
+		}
+		if pr.Author == "" {
+			// An item queued before #24967, or by a path that did not know
+			// the author: the stage record keeps it (stagelabels.Record.Author).
+			pr.Author = h.fixPRAuthor(it.Repo, it.Number)
 		}
 		if github.QueueGatedBaseCheckInstalled() {
 			// Read the base only when an answer could change the prompt.
@@ -1115,7 +1149,7 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		}
 		dispatchedAt = d.At
 		for _, it := range d.Items {
-			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number})
+			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number, Author: nonEmpty(it.Author, it.RerouteFrom), RerouteFrom: it.RerouteFrom})
 		}
 	}
 	h.recordFixTaskFinished(c, taskID, prs, dispatchedAt)
@@ -1374,7 +1408,7 @@ func (h *ContributeWSHub) declineFixTask(c *ContributorConnection, msg WSMessage
 		for _, pr := range assign.FixPRs {
 			if strings.EqualFold(pr.Repo, msg.Repo) && pr.Number == msg.Number {
 				target = &fixqueue.Item{Repo: pr.Repo, Number: pr.Number, HeadSHA: pr.HeadSHA,
-					Cause: fixqueue.Cause{Check: firstOf(pr.FailingChecks), Signature: pr.Reason}}
+					Cause: fixqueue.Cause{Check: firstOf(pr.FailingChecks), Signature: pr.Reason}, Author: pr.Author}
 				break
 			}
 		}

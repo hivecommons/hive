@@ -16,7 +16,7 @@ import (
 // repository.item_* write ops are the monitor's row actions, each the same
 // request the dashboard's button sends (tracker-actions.js
 // stageTrackerActionRequest). The merge actions ("Approve and let hive merge",
-// "Merge now as maintainer") are not offered: they are the queue-automerge
+// "Merge PR…") are not offered: they are the queue-automerge
 // exclusion in another form.
 const (
 	ToolStageTrackerRead         = "stage_tracker_read"
@@ -438,7 +438,7 @@ func previewItemKind(args map[string]any, item map[string]any, provider Provider
 
 func (repositoryRescanOp) Name() string { return WriteOpRepositoryRescan }
 func (repositoryRescanOp) Description() string {
-	return "Re-evaluate now: ask the hive to rescan its repositories through POST /api/repos/rescan (the Activity monitor's \"Re-evaluate now\")."
+	return "Refresh from GitHub: ask the hive to rescan its repositories through POST /api/repos/rescan (the Activity monitor's \"Refresh from GitHub\")."
 }
 func (repositoryRescanOp) InputSchema() map[string]any { return emptySchema() }
 func (repositoryRescanOp) Preview(_ context.Context, _ map[string]any) (WritePreview, error) {

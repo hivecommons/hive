@@ -54,6 +54,7 @@ const src = [
   fn('stageTrackerLinkedPROpen', 'lp, issue'),
   fn('stageTrackerNestedOpenPRs', 'issue'),
   fn('stageTrackerPRParked', 'it'),
+  fn('stageTrackerOffersMerge', 'it'),
   fn('stageTrackerParkedNestedPRs', 'item'),
   fn('stageTrackerDecisionTarget', 'item'),
   fn('stageTrackerDelegateTargets', 'item'),
