@@ -49,8 +49,13 @@ func (h *ContributeWSHub) clankerAgentRunsLocked(now time.Time) []FrontendClanke
 			since = c.connectedAt.UTC().Format(time.RFC3339)
 		}
 		clanker := c.clankerAgent
+		// RevalidateClankerAgents clears clankerAgent on a revoked Clanker and
+		// leaves the socket registered until cleanup. clankerAgentAdmitted
+		// survives that, so a demoted connection is a revoked Clanker, never an
+		// ordinary relay role holder, and must not be listed as one.
+		demoted := c.clankerAgentAdmitted && !c.clankerAgent
 		c.mu.Unlock()
-		if role == "" || !fresh || login == "" {
+		if role == "" || !fresh || login == "" || demoted {
 			continue
 		}
 		// No-op for a connection that never took the granted-agent path; a

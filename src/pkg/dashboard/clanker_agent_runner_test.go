@@ -236,6 +236,36 @@ func TestClankerRevocationDropsLiveConnection(t *testing.T) {
 	}
 }
 
+// TestRevokedClankerIsNotRelistedAsOrdinaryRelay: RevalidateClankerAgents
+// demotes a revoked Clanker (clankerAgent = false) before its socket is cleaned
+// up. The All agents and Doctors lists must not show that connection again as
+// an unadmitted relay role holder in that window.
+func TestRevokedClankerIsNotRelistedAsOrdinaryRelay(t *testing.T) {
+	hub, s := clankerTestHub(t)
+	s.deps.Config.Hub.ClankerAgentRoles = []string{"scanner"}
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "scanner"}}
+	now := time.Now()
+	conn := &ContributorConnection{
+		profile:              &ContributorProfile{GitHubUsername: "alice", TrustTier: "trusted", ContributorID: "c-alice"},
+		role:                 "scanner",
+		clankerAgent:         true,
+		clankerAgentAdmitted: true,
+		lastPong:             now,
+	}
+	hub.mu.Lock()
+	hub.connections["c-alice"] = conn
+	hub.mu.Unlock()
+	if got := hub.ClankerAgents(now); len(got) != 1 || !got[0].Admitted {
+		t.Fatalf("precondition: ClankerAgents = %+v, want admitted alice", got)
+	}
+
+	s.deps.Config.Hub.ClankerAgentGrants = nil
+	hub.RevalidateClankerAgents()
+	if got := hub.ClankerAgents(now); len(got) != 0 {
+		t.Fatalf("a revoked Clanker was re-listed as an ordinary relay: %+v", got)
+	}
+}
+
 func TestGrantedReviewerClankerReceivesReviewerWork(t *testing.T) {
 	hub, s := clankerTestHub(t)
 	cfg := s.deps.Config
