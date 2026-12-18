@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,8 +68,9 @@ func (h HubConfig) EffectiveEvalJudgeMaxPerDay() int {
 // in [0, 365], a contribute_already_done_label no longer than a GitHub label,
 // snapshot_interval_min of 0 or in [5, 1440], upgrade_drain_timeout_s at most
 // one day (negative disables draining), and an announcement expires_at that is
-// RFC3339. Unset (zero) fields pass, so callers can validate just the keys
-// they edit.
+// RFC3339, and the lent push key mode and tier (hivecommons/hive#25022)
+// among their accepted values. Unset (zero) fields pass, so callers can
+// validate just the keys they edit.
 func ValidateHubSettings(h HubConfig) error {
 	if d := h.ContributeWallRetentionDays; d < 0 || d > MaxContributeWallRetentionDays {
 		return fmt.Errorf("hub.contribute_wall_retention_days must be between 0 and %d", MaxContributeWallRetentionDays)
@@ -95,6 +97,12 @@ func ValidateHubSettings(h HubConfig) error {
 	}
 	if h.EvalJudgeMaxPerDay < 0 || h.EvalJudgeMaxPerDay > MaxEvalJudgePerDay {
 		return fmt.Errorf("hub.eval_judge_max_per_day must be between 0 and %d (0 disables the judge)", MaxEvalJudgePerDay)
+	}
+	if v := strings.ToLower(strings.TrimSpace(h.ContributeFixLentPush)); v != "" && !slices.Contains(FixLentPushModes, v) {
+		return fmt.Errorf("hub.contribute_fix_lent_push must be one of %s", strings.Join(FixLentPushModes, ", "))
+	}
+	if v := strings.ToLower(strings.TrimSpace(h.ContributeFixLentPushMinTier)); v != "" && !slices.Contains(FixLentPushMinTiers, v) {
+		return fmt.Errorf("hub.contribute_fix_lent_push_min_tier must be one of %s", strings.Join(FixLentPushMinTiers, ", "))
 	}
 	return nil
 }

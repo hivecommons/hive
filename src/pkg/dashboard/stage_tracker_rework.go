@@ -81,6 +81,9 @@ type StageTrackerRework struct {
 	// states (and from older servers, which the dashboard reads from the
 	// activities instead).
 	OwedBy string `json:"owed_by,omitempty"`
+	// LentPush: the in-progress rework pushes with a key the hive lent the
+	// task (hivecommons/hive#25022).
+	LentPush bool `json:"lent_push,omitempty"`
 }
 
 // Who owes the next move on a pushed head.
@@ -147,6 +150,9 @@ type StageTrackerFixWork struct {
 	// waits for someone who can (hivecommons/hive#25016). Set for a queued
 	// PR and for a 072 PR that is in no queue.
 	NoPusher bool
+	// LentPush: the in-flight task was lent a push key
+	// (hivecommons/hive#25022).
+	LentPush bool
 }
 
 // stageTrackerFixWorkLookup is the live fix-queue lookup the tracker uses:
@@ -223,6 +229,7 @@ func stageTrackerReworkFor(it StageTrackerItem, login string, stage stagelabels.
 			}
 			if w.InFlight {
 				out.State, out.Evidence, out.Actor, out.Mode = reworkStateInProgress, reworkEvidenceClaim, actor, w.Mode
+				out.LentPush = w.LentPush
 				if !w.DispatchedAt.IsZero() {
 					d := w.DispatchedAt
 					out.Since = &d

@@ -1,0 +1,563 @@
+package dashboard
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/fixqueue"
+)
+
+// A push key the hive lends to one rework task (hivecommons/hive#25022).
+//
+// Since #25016 a PR's rework goes only to a relay whose contributor can push
+// to the PR's branch. On a hive with few writers that leaves a PR waiting for
+// its author. With hub.contribute_fix_lent_push on, the hive may give such a
+// PR to a relay above newcomer and lend that one task a short-lived,
+// one-repository installation key: the same key a new issue's task gets. The
+// relay's push command adds the contributor's commits on top of the PR's own
+// branch with it. The key is minted only after the relay accepts the task,
+// never rides in task_assign, is renewed with the heartbeat and is revoked
+// when the task ends. No key is ever logged.
+
+const (
+	// capFixLentPush: the relay keeps a lent key apart from its primary
+	// task's key and pushes with it ($HIVE_FIX_PUSH).
+	capFixLentPush = "fix_lent_push_v1"
+	// fixLentPushWait is how long a PR waits for a relay that can push with
+	// its own login before fallback mode lends it.
+	fixLentPushWait = time.Hour
+	// fixPushRevokeTimeout bounds revoking one task's keys.
+	fixPushRevokeTimeout = 10 * time.Second
+	// fixLentPushMintFailed is the task_revoke reason when the key could
+	// not be minted.
+	fixLentPushMintFailed = "the hive could not mint the push key"
+	// fixLentPushDetailMax bounds the relay's refusal detail.
+	fixLentPushDetailMax = 300
+)
+
+// Lent push results a relay reports on task_complete / task_failed.
+const (
+	fixLentPushPushed  = "pushed"
+	fixLentPushRefused = "refused"
+)
+
+// fixTake is how a relay may take one queued PR.
+type fixTake int
+
+const (
+	fixTakeNo   fixTake = iota
+	fixTakeOwn          // the contributor can push with their own login
+	fixTakeLent         // the hive lends the key
+)
+
+// fixLentPushTierRank ranks the three tiers a key may be lent to. It is not
+// tierRankValue: that ranks advisor above merger, and an advisor key cannot
+// push.
+var fixLentPushTierRank = map[string]int{"contributor": 1, "trusted": 2, "merger": 3}
+
+// fixPushKey is one lent task's key bookkeeping, keyed by task id on the
+// hub. tokens holds every key minted for the task, kept only to revoke
+// them; it is empty until the relay accepts the task.
+type fixPushKey struct {
+	login, repo string
+	number      int
+	tier        string
+	head        string
+	headRepo    string
+	headRef     string
+	mintedAt    time.Time
+	tokens      []string
+}
+
+func relaySupportsFixLentPush(c *ContributorConnection) bool {
+	return c != nil && c.capabilities != nil && c.capabilities.DeclaresCapability(capFixLentPush)
+}
+
+// fixLentPushSettings returns the resolved mode and minimum tier.
+func (h *ContributeWSHub) fixLentPushSettings() (mode, minTier string) {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return config.DefaultFixLentPushMode, config.DefaultFixLentPushMinTier
+	}
+	hub := h.server.deps.Config.Hub
+	return hub.FixLentPushMode(), hub.FixLentPushMinTier()
+}
+
+// fixLentPushCanMint reports whether the hive can mint a key for repo: the
+// repository is on GitHub and the hive has App auth.
+func (h *ContributeWSHub) fixLentPushCanMint(repo string) bool {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return false
+	}
+	if !h.server.deps.Config.RepoOnGitHub(repo) {
+		return false
+	}
+	return h.fixPushMintHook != nil || h.server.deps.GHAppAuth != nil
+}
+
+// fixLentPushRefusal says why c's relay may not be lent a push key for
+// repo#number. "" means it may. It reads the config, the connection, the
+// stage store and the caches #25016 fills. It never calls GitHub. The
+// caller has already found c's contributor denied (fixAccessDenied).
+func (h *ContributeWSHub) fixLentPushRefusal(c *ContributorConnection, repo string, number int, now time.Time) string {
+	mode, minTier := h.fixLentPushSettings()
+	if mode == config.FixLentPushOff {
+		return "off"
+	}
+	repo = h.canonicalRepoKey(strings.TrimSpace(repo))
+	if !h.fixLentPushCanMint(repo) {
+		return "no-key"
+	}
+	if !relaySupportsFixLentPush(c) {
+		return "relay-too-old"
+	}
+	c.mu.Lock()
+	login, tier := "", ""
+	if c.profile != nil {
+		login, tier = c.profile.GitHubUsername, c.profile.TrustTier
+	}
+	c.mu.Unlock()
+	rank := fixLentPushTierRank[strings.ToLower(strings.TrimSpace(tier))]
+	if rank == 0 || rank < fixLentPushTierRank[minTier] {
+		return "tier"
+	}
+	facts, level, ok := h.fixLentPushFacts(login, repo, number)
+	if !ok {
+		return "no-facts"
+	}
+	if level == "none" {
+		return "no-read-access"
+	}
+	if facts.gone {
+		return "pr-closed"
+	}
+	if facts.headRepo == "" {
+		return "fork-deleted"
+	}
+	if !strings.EqualFold(facts.headRepo, repo) && !facts.maintainerCanModify {
+		return "fork-no-maintainer-edits"
+	}
+	rec, hasRec := h.stageStoreOrShared().Get(fixqueue.Key(repo, number))
+	if hasRec && rec.LentPushRefusedHead != "" && strings.EqualFold(rec.LentPushRefusedHead, facts.headSHA) {
+		return "refused-at-head"
+	}
+	if mode == config.FixLentPushFallback && !h.fixNoPusher(repo, number) {
+		if !hasRec || rec.EnteredAt.IsZero() || now.Sub(rec.EnteredAt) < fixLentPushWait {
+			return "waiting-for-pusher"
+		}
+	}
+	return ""
+}
+
+// fixLentPushFacts reads the cached PR facts and login's permission level
+// on repo. ok is false when either is missing or stale. The repository
+// owner is admin without a cache entry.
+func (h *ContributeWSHub) fixLentPushFacts(login, repo string, number int) (facts fixPushFactsEntry, level string, ok bool) {
+	if login == "" || repo == "" || number <= 0 {
+		return facts, "", false
+	}
+	h.fixPushFactsMu.Lock()
+	facts, hit := h.fixPushFacts[fixqueue.Key(repo, number)]
+	h.fixPushFactsMu.Unlock()
+	if !hit || time.Since(facts.at) >= fixPushAccessCacheTTL {
+		return fixPushFactsEntry{}, "", false
+	}
+	if owner, _, cut := strings.Cut(repo, "/"); cut && strings.EqualFold(owner, login) {
+		return facts, "admin", true
+	}
+	h.fixPushLevelsMu.Lock()
+	e, hit := h.fixPushLevels[strings.ToLower(repo)+"\x00"+strings.ToLower(login)]
+	h.fixPushLevelsMu.Unlock()
+	if !hit || time.Since(e.at) >= fixPushAccessCacheTTL {
+		return fixPushFactsEntry{}, "", false
+	}
+	return facts, e.level, true
+}
+
+// fixTakeFor says how c's relay (login) may take repo#number. author is the
+// PR's author from the stage record (may be empty). It may read GitHub, so
+// it never runs under the scheduler's lock. A nil c is never lent a key.
+func (h *ContributeWSHub) fixTakeFor(ctx context.Context, c *ContributorConnection, login, repo string, number int, author string) fixTake {
+	switch h.fixPushAccessFor(ctx, login, repo, number) {
+	case fixAccessDenied:
+		if c != nil && h.fixLendable(c, login, repo, number) {
+			return fixTakeLent
+		}
+		return fixTakeNo
+	case fixAccessUnknown:
+		// GitHub is unreadable: only the author is offered it this time,
+		// and an unknown answer is never a lent case.
+		if author != "" && strings.EqualFold(author, login) {
+			return fixTakeOwn
+		}
+		return fixTakeNo
+	}
+	return fixTakeOwn // allowed, or unchecked
+}
+
+// fixLendable reports whether the hive would lend c's relay a key for
+// repo#number, which login is denied. It warms the permission cache rule 5
+// of fixLentPushRefusal reads, so it may call GitHub; the cheap checks come
+// first so a hive with the option off reads nothing more.
+func (h *ContributeWSHub) fixLendable(c *ContributorConnection, login, repo string, number int) bool {
+	now := time.Now()
+	switch h.fixLentPushRefusal(c, repo, number, now) {
+	case "":
+		return true
+	case "no-facts":
+	default:
+		return false
+	}
+	if h.fixPushAccessHook != nil {
+		// Tests answer access directly and seed the caches themselves.
+		return false
+	}
+	h.fixPushLevel(h.canonicalRepoKey(repo), login)
+	return h.fixLentPushRefusal(c, repo, number, now) == ""
+}
+
+// firstLentFix returns the key of the first queued PR, in queue order, the
+// relay would be lent a key for, or "".
+func firstLentFix(queued []fixqueue.Item, takeable map[string]fixTake) string {
+	for _, it := range queued {
+		if takeable[it.Key()] == fixTakeLent {
+			return it.Key()
+		}
+	}
+	return ""
+}
+
+// markFixTaskLent fills a lent dispatch's PR from the cached PR facts and
+// opens the task's key entry; the key is minted after task_accepted.
+func (h *ContributeWSHub) markFixTaskLent(c *ContributorConnection, taskID string, pr *WSFixPR) {
+	repo := h.canonicalRepoKey(pr.Repo)
+	h.fixPushFactsMu.Lock()
+	facts := h.fixPushFacts[fixqueue.Key(repo, pr.Number)]
+	h.fixPushFactsMu.Unlock()
+	pr.LentPush = true
+	pr.HeadRepo, pr.HeadRef = facts.headRepo, facts.headRef
+	pr.HeadSHA = nonEmptyString(pr.HeadSHA, facts.headSHA)
+	login, tier := "", ""
+	c.mu.Lock()
+	if c.profile != nil {
+		login, tier = c.profile.GitHubUsername, c.profile.TrustTier
+	}
+	c.mu.Unlock()
+	h.fixPushKeysMu.Lock()
+	defer h.fixPushKeysMu.Unlock()
+	if h.fixPushKeys == nil {
+		h.fixPushKeys = map[string]*fixPushKey{}
+	}
+	h.fixPushKeys[taskID] = &fixPushKey{
+		login: login, repo: repo, number: pr.Number, tier: tier,
+		head: pr.HeadSHA, headRepo: pr.HeadRepo, headRef: pr.HeadRef,
+	}
+	h.logger.Info("[contribute-ws] fix-pr task lent a push key",
+		"username", login, "task", taskID, "pr", fixqueue.Key(repo, pr.Number), "tier", tier)
+}
+
+// fixPushKeyOf returns a copy of taskID's key entry, without its keys, or
+// nil when the task was not lent one.
+func (h *ContributeWSHub) fixPushKeyOf(taskID string) *fixPushKey {
+	h.fixPushKeysMu.Lock()
+	defer h.fixPushKeysMu.Unlock()
+	k, ok := h.fixPushKeys[taskID]
+	if !ok {
+		return nil
+	}
+	cp := *k
+	cp.tokens = nil
+	return &cp
+}
+
+// fixTaskLent reports whether taskID was lent a push key.
+func (h *ContributeWSHub) fixTaskLent(taskID string) bool {
+	return h.fixPushKeyOf(taskID) != nil
+}
+
+// fillLentFixPR fills a rebuilt fix PR (adoptInFlightFixTask) from taskID's
+// key entry, so a lent task keeps saying so on a new socket.
+func (h *ContributeWSHub) fillLentFixPR(taskID string, pr *WSFixPR) {
+	k := h.fixPushKeyOf(taskID)
+	if k == nil {
+		return
+	}
+	pr.LentPush = true
+	pr.HeadRepo, pr.HeadRef = k.headRepo, k.headRef
+	pr.HeadSHA = nonEmptyString(pr.HeadSHA, k.head)
+}
+
+// mintFixPushKey mints one lent key for repo at tier.
+func (h *ContributeWSHub) mintFixPushKey(tier, repo, login string) (string, error) {
+	if h.fixPushMintHook != nil {
+		return h.fixPushMintHook(tier, repo)
+	}
+	return h.mintTaskToken(config.ForgeGitHub, tier, repo, login)
+}
+
+// deliverFixPushKey mints and sends the key of a lent fix-pr task once its
+// relay accepted it. It returns at once unless taskID is a fix task on c
+// with exactly one PR, that PR is lent, and no key was minted for it yet.
+// A failed or empty mint withdraws the task without counting an attempt.
+func (h *ContributeWSHub) deliverFixPushKey(c *ContributorConnection, taskID string) {
+	if h == nil || c == nil || taskID == "" {
+		return
+	}
+	c.mu.Lock()
+	assign, ok := c.fixTasks[taskID]
+	gen := c.fixTaskGens[taskID]
+	login, tier := "", ""
+	if c.profile != nil {
+		login, tier = c.profile.GitHubUsername, c.profile.TrustTier
+	}
+	c.mu.Unlock()
+	if !ok || assign == nil || len(assign.FixPRs) != 1 || !assign.FixPRs[0].LentPush || login == "" {
+		return
+	}
+	h.fixPushKeysMu.Lock()
+	k, has := h.fixPushKeys[taskID]
+	pending := has && len(k.tokens) == 0
+	h.fixPushKeysMu.Unlock()
+	if !pending {
+		return
+	}
+	repo := k.repo
+	tok, err := h.mintFixPushKey(tier, repo, login)
+	if err != nil || tok == "" {
+		h.logger.Warn("[contribute-ws] lent push key: mint failed; withdrawing the fix-pr task",
+			"username", login, "task", taskID, "pr", fixqueue.Key(repo, k.number), "tier", tier, "error", err)
+		h.withdrawLentFixTask(c, taskID, login)
+		return
+	}
+	expiresAt, err := h.sendFixPushKey(c, taskID, gen, repo, k.number, tok)
+	if !h.addFixPushToken(taskID, tok) {
+		// The task ended while the key was being minted.
+		h.revokeFixPushTokens([]string{tok})
+		return
+	}
+	if err != nil {
+		h.logger.Info("[contribute-ws] lent push key: send failed; will resend on the next heartbeat",
+			"username", login, "task", taskID, "error", err)
+		h.fixPushKeysMu.Lock()
+		if e, ok := h.fixPushKeys[taskID]; ok {
+			e.mintedAt = time.Time{}
+		}
+		h.fixPushKeysMu.Unlock()
+		return
+	}
+	h.auditTokenMinted(c, &WSTaskAssign{TaskID: taskID, Kind: taskKindFixPR, Repo: repo, Number: k.number}, expiresAt)
+	h.logger.Info("[contribute-ws] lent push key delivered",
+		"username", login, "task", taskID, "pr", fixqueue.Key(repo, k.number), "tier", tier)
+}
+
+// addFixPushToken records tok as minted for taskID now. It reports false
+// when the task has no key entry any more.
+func (h *ContributeWSHub) addFixPushToken(taskID, tok string) bool {
+	h.fixPushKeysMu.Lock()
+	defer h.fixPushKeysMu.Unlock()
+	k, ok := h.fixPushKeys[taskID]
+	if !ok {
+		return false
+	}
+	k.tokens = append(k.tokens, tok)
+	k.mintedAt = time.Now()
+	return true
+}
+
+// sendFixPushKey sends one fix_push_credential frame and returns the expiry
+// it named.
+func (h *ContributeWSHub) sendFixPushKey(c *ContributorConnection, taskID string, gen uint64, repo string, number int, tok string) (string, error) {
+	expiresAt := time.Now().Add(wsTokenTTL).UTC().Format(time.RFC3339)
+	msg := WSMessage{
+		Type: "fix_push_credential", Seq: h.nextSeq(), TaskID: taskID, TaskGen: gen,
+		Repo: repo, Number: number, GitHubToken: tok, TokenExpiresAt: expiresAt,
+	}
+	if h.fixDispatched != nil {
+		h.fixDispatched(c, msg)
+	}
+	if c.ws == nil {
+		return expiresAt, nil
+	}
+	return expiresAt, c.send(msg)
+}
+
+// withdrawLentFixTask takes a lent fix task whose key could not be minted
+// off c, puts its PR back with the retry backoff (no attempt counted) and
+// tells the relay to stop.
+func (h *ContributeWSHub) withdrawLentFixTask(c *ContributorConnection, taskID, login string) {
+	c.mu.Lock()
+	if _, ok := c.fixTasks[taskID]; ok {
+		c.dropFixTaskLocked(taskID)
+	}
+	c.mu.Unlock()
+	h.endFixPushKey(taskID)
+	h.fixQueue().Return(login, taskID, fixTaskRetryBackoff)
+	msg := WSMessage{Type: "task_revoke", Seq: h.nextSeq(), TaskID: taskID, Reason: fixLentPushMintFailed}
+	if h.fixDispatched != nil {
+		h.fixDispatched(c, msg)
+	}
+	if c.ws != nil {
+		_ = c.send(msg)
+	}
+}
+
+// maybeRefreshFixPushKeys renews, from the heartbeat, every lent key of c's
+// contributor that is at least wsTokenRefreshPeriod old (or whose last send
+// failed) and whose task c holds. A failed mint is retried on the next
+// heartbeat.
+func (h *ContributeWSHub) maybeRefreshFixPushKeys(c *ContributorConnection) {
+	if h == nil || c == nil {
+		return
+	}
+	c.mu.Lock()
+	login, tier := "", ""
+	if c.profile != nil {
+		login, tier = c.profile.GitHubUsername, c.profile.TrustTier
+	}
+	held := map[string]uint64{}
+	for id := range c.fixTasks {
+		held[id] = c.fixTaskGens[id]
+	}
+	c.mu.Unlock()
+	if login == "" || len(held) == 0 {
+		return
+	}
+	type due struct {
+		taskID, repo string
+		number       int
+	}
+	var todo []due
+	now := time.Now()
+	h.fixPushKeysMu.Lock()
+	for id, k := range h.fixPushKeys {
+		if _, ok := held[id]; !ok || !strings.EqualFold(k.login, login) || len(k.tokens) == 0 {
+			continue
+		}
+		if now.Sub(k.mintedAt) >= wsTokenRefreshPeriod {
+			todo = append(todo, due{taskID: id, repo: k.repo, number: k.number})
+		}
+	}
+	h.fixPushKeysMu.Unlock()
+	for _, d := range todo {
+		tok, err := h.mintFixPushKey(tier, d.repo, login)
+		if err != nil || tok == "" {
+			h.logger.Warn("[contribute-ws] lent push key: renewal mint failed, will retry next heartbeat",
+				"username", login, "task", d.taskID, "tier", tier, "error", err)
+			continue
+		}
+		if !h.addFixPushToken(d.taskID, tok) {
+			h.revokeFixPushTokens([]string{tok})
+			continue
+		}
+		expiresAt, err := h.sendFixPushKey(c, d.taskID, held[d.taskID], d.repo, d.number, tok)
+		if err != nil {
+			h.logger.Info("[contribute-ws] lent push key: renewal send failed", "username", login, "task", d.taskID, "error", err)
+			continue
+		}
+		h.auditTokenMinted(c, &WSTaskAssign{TaskID: d.taskID, Kind: taskKindFixPR, Repo: d.repo, Number: d.number}, expiresAt)
+		h.logger.Info("[contribute-ws] lent push key renewed", "username", login, "task", d.taskID, "tier", tier)
+	}
+}
+
+// endFixPushKey removes taskID's key entry and revokes every key minted for
+// it, in the background. A task with no entry is a no-op.
+func (h *ContributeWSHub) endFixPushKey(taskID string) {
+	if h == nil || taskID == "" {
+		return
+	}
+	h.fixPushKeysMu.Lock()
+	k, ok := h.fixPushKeys[taskID]
+	if ok {
+		delete(h.fixPushKeys, taskID)
+	}
+	h.fixPushKeysMu.Unlock()
+	if !ok {
+		return
+	}
+	if len(k.tokens) > 0 {
+		h.logger.Info("[contribute-ws] lent push key ended", "username", k.login, "task", taskID, "keys", len(k.tokens))
+	}
+	h.revokeFixPushTokens(k.tokens)
+}
+
+// endStaleFixPushKeys ends every key entry whose dispatch is no longer in
+// flight.
+func (h *ContributeWSHub) endStaleFixPushKeys(sched *fixqueue.Scheduler) {
+	h.fixPushKeysMu.Lock()
+	n := len(h.fixPushKeys)
+	h.fixPushKeysMu.Unlock()
+	if n == 0 || sched == nil {
+		return
+	}
+	inFlight := map[string]bool{}
+	for _, d := range sched.InFlight("") {
+		inFlight[d.ID] = true
+	}
+	h.fixSendMu.Lock()
+	for id := range h.fixSending {
+		inFlight[id] = true
+	}
+	h.fixSendMu.Unlock()
+	var stale []string
+	h.fixPushKeysMu.Lock()
+	for id := range h.fixPushKeys {
+		if !inFlight[id] {
+			stale = append(stale, id)
+		}
+	}
+	h.fixPushKeysMu.Unlock()
+	for _, id := range stale {
+		h.endFixPushKey(id)
+	}
+}
+
+// revokeFixPushTokens revokes tokens in the background within
+// fixPushRevokeTimeout. Failures are logged without the key.
+func (h *ContributeWSHub) revokeFixPushTokens(tokens []string) {
+	if len(tokens) == 0 {
+		return
+	}
+	revoke := h.fixPushRevokeHook
+	if revoke == nil {
+		if h.server == nil || h.server.deps == nil || h.server.deps.GHAppAuth == nil {
+			return
+		}
+		auth := h.server.deps.GHAppAuth
+		revoke = func(tok string) error {
+			ctx, cancel := context.WithTimeout(context.Background(), fixPushRevokeTimeout)
+			defer cancel()
+			return auth.RevokeToken(ctx, tok)
+		}
+	}
+	h.fixPushRevokes.Add(1)
+	go func() {
+		defer h.fixPushRevokes.Done()
+		for _, tok := range tokens {
+			if err := revoke(tok); err != nil {
+				h.logger.Warn("[contribute-ws] lent push key: revoke failed; GitHub expires it within the hour", "error", err)
+			}
+		}
+	}()
+}
+
+// noteLentPushRefused reads a lent task's terminal frame. A refused push
+// saves the head on the PR's stage record, so the PR is not lent again until
+// its head changes, and reports true: the caller returns the PR without
+// counting an attempt and books no push hold.
+func (h *ContributeWSHub) noteLentPushRefused(user, taskID string, k *fixPushKey, msg WSMessage) bool {
+	if k == nil || !strings.EqualFold(strings.TrimSpace(msg.LentPushResult), fixLentPushRefused) {
+		return false
+	}
+	detail := strings.TrimSpace(msg.LentPushDetail)
+	if r := []rune(detail); len(r) > fixLentPushDetailMax {
+		detail = string(r[:fixLentPushDetailMax])
+	}
+	key := fixqueue.Key(k.repo, k.number)
+	if store := h.stageStoreOrShared(); store != nil && k.head != "" {
+		store.SetLentPushRefusedHead(key, k.head)
+	}
+	h.logger.Info("[contribute-ws] lent push refused; returned without counting an attempt",
+		"username", user, "task", taskID, "pr", key, "head", shortSHA(k.head), "detail", detail)
+	return true
+}
