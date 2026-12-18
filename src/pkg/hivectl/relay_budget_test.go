@@ -2,6 +2,7 @@ package hivectl
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -135,5 +136,57 @@ func TestBudgetSpendAndHold(t *testing.T) {
 		if got := BudgetHeld(RelayBudget{Kind: BudgetKindPayPerUse, MonthlyCapUSD: tc.cap}, spend); got != tc.want {
 			t.Fatalf("BudgetHeld(cap %v) = %v, want %v", tc.cap, got, tc.want)
 		}
+	}
+}
+
+func TestRefreshBudgetStateAndStatus(t *testing.T) {
+	now := time.Now()
+	dir := t.TempDir()
+	store := NewProfileStore(dir)
+	row := `{"task_id":"7","outcome":"merged","ended_at":"` + now.UTC().Format(time.RFC3339) + `","local_model":true}` + "\n"
+	if err := os.WriteFile(store.RelayActivityPath(), []byte(row), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	capped := RelayBudget{Kind: BudgetKindPayPerUse, MonthlyCapUSD: 5}
+	state, err := store.RefreshBudgetState(capped, now)
+	if err != nil || state.Held || state.CapUSD != 5 || state.SpendUSD != 0 {
+		t.Fatalf("state = %+v, err %v", state, err)
+	}
+	data, err := os.ReadFile(store.BudgetStatePath())
+	if err != nil || !strings.Contains(string(data), `"cap_usd":5`) {
+		t.Fatalf("budget-state.json = %q, err %v", data, err)
+	}
+	if _, err := store.RefreshBudgetState(RelayBudget{Kind: BudgetKindPayPerUse}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(store.BudgetStatePath()); !os.IsNotExist(err) {
+		t.Fatalf("state file kept without a cap: %v", err)
+	}
+	if err := os.Remove(store.RelayActivityPath()); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := store.RefreshBudgetState(capped, now); err != nil || state.SpendUSD != 0 {
+		t.Fatalf("no audit file: %+v, %v", state, err)
+	}
+
+	if got := instanceBudgetStatus(store, now); got != nil {
+		t.Fatalf("no env file gave %+v", got)
+	}
+	env := "HIVE_CONTRIBUTOR_BUDGET_KIND=pay_per_use\nHIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD=5\n"
+	if err := os.WriteFile(filepath.Join(dir, contributorEnvFileName), []byte(env), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := instanceBudgetStatus(store, now)
+	if got == nil || got.Kind != BudgetKindPayPerUse || got.CapUSD != 5 {
+		t.Fatalf("status = %+v", got)
+	}
+	if got := budgetCapEnv(capped); got != "5" {
+		t.Fatalf("budgetCapEnv = %q", got)
+	}
+	if got := budgetCapEnv(RelayBudget{}); got != "" {
+		t.Fatalf("budgetCapEnv(none) = %q", got)
+	}
+	if b := budgetFromEnv(nil); !b.IsZero() {
+		t.Fatalf("budgetFromEnv(nil) = %+v", b)
 	}
 }
