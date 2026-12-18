@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/knowledge/connector"
 )
 
 // The date chain: an item's own recorded time, then its fact's synthesis
@@ -176,3 +177,25 @@ func TestStampUndatedFillsOnlyMissingDates(t *testing.T) {
 
 // plaudTypeName keeps the test readable without repeating the constant.
 const plaudTypeName = PlaudType
+
+// A direct Plaud listing whose payload carries no timestamp at all is dated
+// by the first time this hive listed it, and the date stays put across polls.
+func TestPlaudSourceDatesUndatedByFirstSeen(t *testing.T) {
+	fp := &fakePlaud{recs: []connector.PlaudRecording{{ID: "rec-x", Title: "Renamed note"}}}
+	src := &PlaudSource{Name: "plaud", Reader: fp}
+	ctx := context.Background()
+	first, err := src.List(ctx)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("items = %+v, err = %v", first, err)
+	}
+	if first[0].RecordedAt.IsZero() || first[0].DateSource != DateSourceIngest {
+		t.Fatalf("item = %+v, want the first seen time marked ingest", first[0])
+	}
+	second, err := src.List(ctx)
+	if err != nil || len(second) != 1 {
+		t.Fatalf("second items = %+v, err = %v", second, err)
+	}
+	if !second[0].RecordedAt.Equal(first[0].RecordedAt) {
+		t.Fatalf("the ingest date moved between polls: %v then %v", first[0].RecordedAt, second[0].RecordedAt)
+	}
+}
