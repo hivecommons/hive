@@ -268,6 +268,18 @@ func (h *ContributeWSHub) rememberFixPushFacts(key string, e fixPushFactsEntry) 
 	h.fixPushFacts[key] = e
 }
 
+// fixPRHeadRepo is repo#number's head repository (owner/name) from the
+// push-facts cache, or "" when the hub never read it. Age is ignored: a PR's
+// head repository does not change.
+func (h *ContributeWSHub) fixPRHeadRepo(repo string, number int) string {
+	if h == nil {
+		return ""
+	}
+	h.fixPushFactsMu.Lock()
+	defer h.fixPushFactsMu.Unlock()
+	return h.fixPushFacts[fixqueue.Key(repo, number)].headRepo
+}
+
 // fixPushLevel reports whether login holds write or admin on repo, from the
 // cache when a successful read is fresh. known is false when the answer could
 // not be read; such answers are never cached. The repository owner always

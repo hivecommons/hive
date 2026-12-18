@@ -74,6 +74,37 @@ func TestFixPushHold_GitHubWriteDenialBlocksOnlyTheRefusedPR(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#24966: a PR hold keeps the PR off its author's relay only.
+// A nudge for the PR still queues it (nothing was queued before), the
+// author's relay is sent nothing, and another relay takes it.
+func TestFixPushHold_PRHoldStillQueuesTheNudgeForOtherRelays(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	got := captureFixDispatch(hub)
+	hub.fixAckGrace = time.Millisecond
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	if _, out := hub.recordContributorPushFailure(alice, hub.canonicalRepoKey("org/r"), 1, "Permission to org/r.git denied to alice.", true, time.Now()); out != repoPushHoldBooked {
+		t.Fatalf("setup: hold outcome = %v", out)
+	}
+
+	out := hub.Nudge(context.Background(), fixNudge("r", 1, "build"))
+	if !out.PRPushHeld || out.PushHeld {
+		t.Fatalf("nudge = %+v, want PRPushHeld only", out)
+	}
+	if out.Mode != "queued" {
+		t.Fatalf("nudge mode = %q, want queued", out.Mode)
+	}
+	if len(*got) != 0 {
+		t.Fatalf("alice's relay was sent %+v, want nothing", *got)
+	}
+	if msg := hub.selectFixTask(alice); msg != nil {
+		t.Fatalf("alice's ready got the held PR: %+v", msg)
+	}
+	bob := fixConn(hub, "bob", fixCaps(capFixPRInterrupt), time.Now())
+	if msg := hub.selectFixTask(bob); msg == nil || msg.Number != 1 {
+		t.Fatalf("bob's ready = %+v, want PR 1", msg)
+	}
+}
+
 func TestFixPushHold_CoalescedCompletionWithPushAndRefusal(t *testing.T) {
 	hub, _ := covK2Hub(t)
 	hub.taskRunLogFile = filepath.Join(t.TempDir(), taskRunLogFileName)
@@ -163,6 +194,45 @@ func TestFixPushHold_Unrelated403DoesNotBlockRework(t *testing.T) {
 		if hub.recordFixPRPushDenials(alice, "fix-test", prs, reason) {
 			t.Errorf("unrelated denial treated as a blocked push: %s", reason)
 		}
+	}
+}
+
+// hivecommons/hive#24966: a rework push to a fork head is refused under the
+// fork's name. The hub matches it through the head repository it cached when
+// it let the relay take the PR, and holds that PR for the relay.
+func TestFixPushHold_ForkHeadDenialBlocksThePR(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	repo := hub.canonicalRepoKey("org/r")
+	hub.rememberFixPushFacts(fixqueue.Key(repo, 1), fixPushFactsEntry{
+		author: "carol", headRepo: "carol/r", headOwner: "carol", maintainerCanModify: true, at: time.Now(),
+	})
+	const denial = "remote: Permission to carol/r.git denied to alice."
+	if !hub.recordFixPRPushDenials(alice, "fix-fork", []WSFixPR{{Repo: "org/r", Number: 1}}, denial) {
+		t.Fatal("a denial naming the PR's fork head must block the run")
+	}
+	if _, held := hub.contributorPushHeldLogin("alice", repo, 1, time.Now()); !held {
+		t.Error("the fork-head denial must hold PR 1 for alice")
+	}
+	if hub.recordFixPRPushDenials(alice, "fix-fork-2", []WSFixPR{{Repo: "org/r", Number: 2}}, denial) {
+		t.Error("a fork denial must not block a PR whose head repository is unknown or different")
+	}
+}
+
+// hivecommons/hive#24966: a blocked rework run is GitHub refusing the relay's
+// push, not the model's work. The wall rollups leave it out, as
+// readTaskRunStats does, and no empty scenario bucket appears.
+func TestFixPushHold_BlockedRunsStayOutOfWallStats(t *testing.T) {
+	recs := []TaskRunRecord{
+		{Model: "claude", Outcome: outcomeCompleted, CompletionSignal: completionSignalVerdict},
+		{Model: "claude", Outcome: outcomeBlocked},
+	}
+	row := aggregateWallStatsBy(recs, taskRunModelKey)["claude"]
+	if row.Runs != 1 {
+		t.Fatalf("runs = %d, want 1 with the blocked run left out: %+v", row.Runs, row)
+	}
+	if _, ok := row.Scenarios[""]; ok {
+		t.Fatalf("scenarios = %v, want no empty bucket", row.Scenarios)
 	}
 }
 

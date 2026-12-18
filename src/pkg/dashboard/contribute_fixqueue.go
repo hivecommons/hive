@@ -518,10 +518,11 @@ func (h *ContributeWSHub) Nudge(_ context.Context, n automerge.ContributorNudge)
 		return out
 	}
 	repo := h.canonicalRepoKey(nudgeFixRepo(n))
-	if _, held := h.contributorPushHeldLogin(author, repo, n.Number, now); held {
-		out.PRPushHeld = true
-		return out
-	}
+	// hivecommons/hive#24966: a hold on this one PR keeps it off the author's
+	// relay only (takeableFixes). The PR is still queued, so any other relay
+	// can take its new head.
+	_, prHeld := h.contributorPushHeldLogin(author, repo, n.Number, now)
+	out.PRPushHeld = prHeld
 	if hold, held := h.contributorRepoPushHeldLogin(author, repo, now); held {
 		// hivecommons/hive#23927: the author's relay cannot push to this
 		// repository, so a fix-pr would only be refused again or worked
@@ -545,7 +546,7 @@ func (h *ContributeWSHub) Nudge(_ context.Context, n automerge.ContributorNudge)
 	sched.Enqueue(author, item)
 	h.rememberFixOwner(author, item.Key())
 	out.Mode = "queued"
-	if online {
+	if online && !prHeld {
 		failed := h.beginFixWait()
 		defer h.endFixWait()
 		if msg := h.dispatchFixes(conns, false); msg != nil {

@@ -181,9 +181,13 @@ func (h *ContributeWSHub) recordFixPRPushDenials(c *ContributorConnection, taskI
 		if repo == "" || pr.Number <= 0 {
 			continue
 		}
+		// A fork head is refused under the fork's name, so the PR's head
+		// repository counts as well as its base (hivecommons/hive#24966).
+		headRepo := h.fixPRHeadRepo(repo, pr.Number)
 		matches := len(repos) == 0
 		for _, match := range repos {
-			if strings.EqualFold(strings.TrimSuffix(strings.ToLower(match[1]), ".git"), repo) {
+			denied := strings.TrimSuffix(strings.ToLower(match[1]), ".git")
+			if strings.EqualFold(denied, repo) || (headRepo != "" && strings.EqualFold(denied, headRepo)) {
 				matches = true
 				break
 			}
