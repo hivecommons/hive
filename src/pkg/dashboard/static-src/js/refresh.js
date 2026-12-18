@@ -418,7 +418,7 @@
     // Remember the topmost visible section and the reader's offset within it,
     // so a repaint that resizes content above doesn't move them elsewhere.
     function captureScrollAnchor() {
-      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0 };
+      const anchor = { el: null, top: 0, scrollY: window.scrollY, cardKey: '', cardTop: 0, rowKey: '', rowTop: 0 };
       // A sidebar navigation is settling: pin the section the reader asked
       // for, not whichever section above it still peeks out under the
       // sticky navbar — otherwise a repaint that resizes that neighbour
@@ -448,10 +448,43 @@
           if (rect.bottom > 0 && rect.height > 0) { anchor.cardKey = cards[i].getAttribute('data-agent'); anchor.cardTop = rect.top; break; }
         }
       }
+      // The Activity Monitor is a single tall section whose own top edge is
+      // far above the viewport while the reader is inside the list, so a
+      // section-level anchor cannot see rows inserted or removed above them:
+      // native scroll anchoring corrects the shift and this anchor then
+      // reverses it, moving the reader on every refresh. Anchor on the first
+      // visible keyed row instead; the row is kept across the keyed reconcile
+      // (stageTrackerReconcile) whenever it is still in the payload.
+      if (anchor.el && anchor.top < 0 && !anchor.cardKey) {
+        const rows = anchor.el.querySelectorAll('.ham-row[data-ham-key]');
+        for (let i = 0; i < rows.length; i++) {
+          const rect = rows[i].getBoundingClientRect();
+          if (rect.bottom > 0 && rect.height > 0) { anchor.rowKey = rows[i].getAttribute('data-ham-key'); anchor.rowTop = rect.top; break; }
+        }
+      }
       return anchor;
     }
 
     function restoreScrollAnchor(anchor) {
+      // A sidebar or agent navigation is settling: ocSettleScroll owns the
+      // scroll until its window ends, recomputing the target's document Y on
+      // every frame. An anchor captured before the click measures the
+      // in-flight scroll as drift, so applying it yanks the reader backwards;
+      // on Safari, which has no native scroll anchoring to mask the move, that
+      // is the visible "dashboard jumps upward" on an agent click. Chrome hides
+      // it behind native anchoring, which is why it reads as Safari-only.
+      // Row anchoring (#24050) is unaffected: an in-section refresh never holds
+      // a navigation, so it still restores against the keyed row below.
+      if (typeof ocScrollSettleActive === 'function' && ocScrollSettleActive()) return;
+      if (anchor.rowKey && anchor.el && anchor.el.isConnected) {
+        const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.rowKey) : String(anchor.rowKey).replace(/["\\]/g, '\\$&');
+        const row = anchor.el.querySelector(`.ham-row[data-ham-key="${safeKey}"]`);
+        if (row && row.getClientRects().length) {
+          const delta = row.getBoundingClientRect().top - anchor.rowTop;
+          if (delta) window.scrollBy(0, delta);
+          return;
+        }
+      }
       if (anchor.cardKey && anchor.el && anchor.el.isConnected) {
         const safeKey = (window.CSS && CSS.escape) ? CSS.escape(anchor.cardKey) : String(anchor.cardKey).replace(/["\\]/g, '\\$&');
         const card = anchor.el.querySelector(`.agent-card[data-agent="${safeKey}"]`);
@@ -620,6 +653,7 @@
       renderGitHubAppBanner(data);
       renderRepoTargetBanner(data);
       renderPRGateBanner(data);
+      renderClankerRequestedBanner(data);
       renderGitHubReachabilityBanner(data);
       renderOnboardingGuideChip(data);
       renderIssuesDisabledBanner(data);

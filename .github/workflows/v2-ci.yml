@@ -10,7 +10,8 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    branches: [v5, v6, v7]
+    # buzzsaw/queue/** are the merge queue's disposable batch branches; they need the same CI as v6.
+    branches: [v5, v6, v7, 'buzzsaw/queue/**']
     # bin/** is in scope because the gh wrapper is a SECURITY boundary (it is the
     # merge gate behind the proxy hard-deny) and previously matched no path
     # filter at all — a change to it triggered no CI whatsoever.
@@ -25,7 +26,7 @@ on:
     # release PRs touch only these; the required contexts must report — #10795
     paths: ['CHANGELOG.md', 'changelog.d/**', 'src/**', 'bin/**', 'config/**', 'README.md', 'docs/**', '.github/scripts/**', '.github/workflows/**', '.github/integration-candidate.template.yml']
   pull_request:
-    branches: [v5, v6, v7]
+    branches: [v5, v6, v7, 'buzzsaw/queue/**']
     # Required contexts from this workflow must appear on every PR head. Keep
     # the trigger unfiltered and let required-context-scope below skip the
     # expensive build for out-of-scope diffs.
@@ -63,16 +64,38 @@ env:
 jobs:
   required-context-scope:
     name: required context scope
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       run-ci: ${{ steps.scope.outputs.run-ci }}
+      # Non-code diff classification: true only on a pull request whose every
+      # changed path is provably outside the Go and runtime surface (see
+      # .github/scripts/non-code-diff.sh). build-go, the docker matrix and
+      # overlayfs-exec-guard read this to report success without running; the
+      # contract and runtime lanes never read it (they police the docs and
+      # deploy surface this classification is allowed to skip over).
+      non-code-diff: ${{ steps.scope.outputs.non-code-diff }}
     steps:
+      # Sparse checkout of just the classifier so the scope verdict comes from
+      # one shared script instead of per-workflow copies of the allowlist.
+      # PRs only: every other event exits the scope step before the diff is
+      # consulted. A PR that edits the script changes a .github/scripts/**
+      # path, which the allowlist does not match, so its own verdict flips to
+      # code and the heavy lanes run — the classification cannot widen its
+      # own skip.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: ${{ !inputs.integration_candidate }}
+          sparse-checkout: |
+            .github/scripts/non-code-diff.sh
+          fetch-depth: 1
       - name: Decide whether build-and-test needs the real CI lane
         id: scope
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          SELECTION_SWITCH: ${{ vars.HIVE_AFFECTED_TEST_SELECTION }}
         run: |
           set -euo pipefail
           if [ "${{ inputs.integration_candidate }}" = true ] &&
@@ -82,6 +105,7 @@ jobs:
           fi
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "run-ci=true" >> "$GITHUB_OUTPUT"
+            echo "non-code-diff=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           : > changed-files.txt
@@ -114,8 +138,21 @@ jobs:
             esac
           done < changed-files.txt
           echo "run-ci=${run}" >> "$GITHUB_OUTPUT"
+          # Non-code diff classification. HIVE_AFFECTED_TEST_SELECTION=off is
+          # the same kill switch the affected-package selection honors: it
+          # forces the full suite, so it also disables this narrowing.
+          non_code=false
+          if [ "${SELECTION_SWITCH:-}" != off ] &&
+             [ "$(bash "$GITHUB_WORKSPACE/.github/scripts/non-code-diff.sh" < changed-files.txt)" = non-code ]; then
+            non_code=true
+          fi
+          echo "non-code-diff=${non_code}" >> "$GITHUB_OUTPUT"
           if [ "$run" = true ]; then
-            echo "v2 build-and-test will run."
+            if [ "$non_code" = true ]; then
+              echo "Diff touches only non-code paths; build-go, the docker matrix and overlayfs-exec-guard will report success without running. Push and scheduled runs test it in full."
+            else
+              echo "v2 build-and-test will run."
+            fi
           else
             echo "No v2 CI paths changed; build-and-test will be reported as skipped/success."
           fi
@@ -126,16 +163,38 @@ jobs:
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-ci == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
     # Required on v5: keep on the self-hosted pool so a GitHub-hosted runner
     # outage does not make otherwise-mergeable PRs impossible to merge.
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 50
     defaults:
       run:
         working-directory: src
     steps:
+      # Non-code diff classification: when a PR's every changed path is
+      # provably outside the Go and runtime surface (.github/scripts/
+      # non-code-diff.sh), this lane still runs and reports success — the
+      # required `build-go` context can never go missing — but every step
+      # below is skipped. Push and scheduled runs test it in full. Anything
+      # the classifier cannot reason about runs the lane (fail toward
+      # building).
+      - name: Non-code diff selection
+        id: select
+        working-directory: .
+        env:
+          NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
+        run: |
+          if [ "$NON_CODE" = true ]; then
+            echo "Non-code diff: the Go tree is not affected by this diff; reporting success without building. Push and scheduled runs test it in full."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.select.outputs.run == 'true'
         with:
           persist-credentials: ${{ !inputs.integration_candidate }}
       - name: Ensure PyYAML on self-hosted runners
+        if: steps.select.outputs.run == 'true'
         working-directory: .
         run: |
           python3 -c "import yaml" 2>/dev/null && exit 0
@@ -147,6 +206,7 @@ jobs:
             || { curl -sS https://bootstrap.pypa.io/get-pip.py | python3 - --user -q --break-system-packages && python3 -m pip install --user -q --break-system-packages pyyaml; }
 
       - name: Check readonly candidate CI generation
+        if: steps.select.outputs.run == 'true'
         working-directory: .
         run: |
           python3 .github/scripts/generate-integration-ci.py --check
@@ -157,17 +217,34 @@ jobs:
       # src/go.mod bump) stop clobbering each other's rm -rf + copy (#11175,
       # #10234). Never fails the job.
       - name: Warm shared Go tool cache (serialize the cold-cache population)
+        if: steps.select.outputs.run == 'true'
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.select.outputs.run == 'true'
         with:
           cache: false
           go-version-file: src/go.mod
       - name: Guard shared Go cache (fall back when the runner volume is full)
+        if: steps.select.outputs.run == 'true'
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+      # Opt-in remote Go build cache (HIVE_GOCACHEPROG, default off): read-only here,
+      # local GOCACHE fallback when the backend is unreachable. See .github/actions/gocacheprog.
+      - name: Remote Go build cache (read-only, flag-gated)
+        if: steps.select.outputs.run == 'true'
+        uses: ./.github/actions/gocacheprog
+        with:
+          mode: read
+          flavor: plain
+          enabled: ${{ vars.HIVE_GOCACHEPROG }}
+          endpoint: ${{ vars.HIVE_GOCACHEPROG_ENDPOINT }}
+          access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+          access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+          head-repo: ${{ github.event.pull_request.head.repo.full_name }}
       # Fill GOMODCACHE up front with bounded retries so a transient
       # proxy.golang.org stream reset (INTERNAL_ERROR, #14976) cannot fail the
       # job's first module-fetching step; see .github/actions/go-mod-download-retry.
       - name: Download Go modules (retry transient proxy resets)
+        if: steps.select.outputs.run == 'true'
         uses: ./.github/actions/go-mod-download-retry
 
       # Warm compile cache (#7480 follow-up): the warm-build-cache job on every
@@ -176,7 +253,7 @@ jobs:
       # turning the ~2-minute per-job -race recompile into an incremental one.
       # Restore-only in PR jobs: balance/miss costs seconds, never correctness.
       - name: Restore warm Go build cache
-        if: ${{ !contains(vars.HIVE_RUNNER_LABELS, 'hive-runners') }}
+        if: ${{ steps.select.outputs.run == 'true' && (!contains(vars.HIVE_RUNNER_LABELS, 'hive-runners')) }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
@@ -185,51 +262,94 @@ jobs:
             hive-go-build-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build
+        if: steps.select.outputs.run == 'true'
         run: go build ./cmd/hive/
 
-      # The crux binary and the durable Crux lane now come from the external
-      # module github.com/hivecommons/crux (that module's own CI owns their
-      # tests). This line still builds the root-module host and exercises the
-      # Hive participant against the published module.
-      - name: Build crux host and durable participant
+      # The crux binary builds twice (#14138): the root-module host
+      # (./cmd/crux, Hive's hive.yaml loader) and the nested module's own
+      # ./crux/cmd/crux, which must build with GOWORK=off so a checkout of
+      # src/crux alone (or a downstream repo consuming the module) can
+      # `go build ./cmd/crux` without the workspace or the root module.
+      - name: Build crux (root host and standalone module)
+        if: steps.select.outputs.run == 'true'
         run: |
           go build -o /dev/null ./cmd/crux
-          go test -race -timeout 3m ./pkg/laneparticipant
+          (cd crux && GOWORK=off go build -o /dev/null ./cmd/crux)
+
+      # Real embedded JetStream only: no live broker, cluster or deployment.
+      # Keep the standalone module boundary honest as well as the Hive adapter.
+      # Normal v2-tests shards also collect coverage for these packages.
+      - name: Durable Crux lane and Hive participant integration
+        if: steps.select.outputs.run == 'true'
+        run: |
+          (cd crux && GOWORK=off go test -race -timeout 3m ./lanes ./api ./serve)
+          GOWORK=off go test -race -timeout 3m ./pkg/laneparticipant
+
+      # crux/scripts/smoke.sh (`make -C crux smoke` locally; the self-hosted
+      # runners have no make) starts `crux serve` on a private unix socket
+      # with an empty runtime, drives it with `crux --server … ps` and GET
+      # /v1/health, then stops it. No agents or tmux involved; it fails the
+      # PR if the server stops starting, listening or shutting down cleanly.
+      - name: Crux module smoke (crux serve over a unix socket)
+        if: steps.select.outputs.run == 'true'
+        working-directory: src/crux
+        run: GOWORK=off bash scripts/smoke.sh
 
       - name: CI install tool apt cache tests
+        if: steps.select.outputs.run == 'true'
         working-directory: .
         run: bash .github/scripts/test-ci-install-tool-apt-cache.sh
 
       - name: Go cache guard tests
+        if: steps.select.outputs.run == 'true'
         working-directory: .
         run: bash .github/scripts/test-go-cache-guard.sh
 
       - name: Go tool cache guard tests
+        if: steps.select.outputs.run == 'true'
         working-directory: .
         run: bash .github/scripts/test-go-toolcache-guard.sh
 
       - name: Runner cache prune tests
+        if: steps.select.outputs.run == 'true'
         working-directory: .
         run: python3 .github/scripts/test-runner-cache-prune.py
 
       - name: Patch coverage script tests
+        if: steps.select.outputs.run == 'true'
         working-directory: .
         run: bash .github/scripts/test-patch-coverage.sh
 
       # Runner-infra classifier, rerun-once guard and rate alert (#9664):
       # hermetic, real 2026-09-29 log excerpts as fixtures, about a second.
       - name: CI infra classifier tests
+        if: steps.select.outputs.run == 'true'
         working-directory: .
         run: python3 .github/scripts/test-ci-infra.py
 
       # mirror.gcr.io 429 build retry decision (#20622): hermetic, buildx
       # output excerpts from real 2026-11-30 failures, under a second.
       - name: Docker base registry retry tests
+        if: steps.select.outputs.run == 'true'
         working-directory: .
         run: python3 .github/scripts/test-docker-base-registry-retry.py
 
+      - name: Docker affected-image selector tests
+        if: steps.select.outputs.run == 'true'
+        working-directory: .
+        run: python3 .github/scripts/test-docker-affected-images.py
+
+      # test-rest selector and non-code diff classification (#23910
+      # follow-up): hermetic bash, exercises the shard skip logic and the
+      # non-code allowlist against the real path shapes of #23896/#23898.
+      - name: Test selection script tests
+        if: steps.select.outputs.run == 'true'
+        working-directory: .
+        run: bash .github/scripts/test-rest-selector.sh
+
       - name: Vet
-        run: go vet ./...
+        if: steps.select.outputs.run == 'true'
+        run: go vet ./... ./crux/...
 
       # The model list-price table behind /api/cost is refreshed weekly by
       # price-table-refresh.yml (which also re-dates it after 30 quiet days).
@@ -237,12 +357,13 @@ jobs:
       # so a table older than 60 days fails here: merge the open
       # bot/price-table-refresh PR, or run `go run ./internal/tools/pricetable`.
       - name: Price table staleness guard
+        if: steps.select.outputs.run == 'true'
         run: go run ./internal/tools/pricetable --check-age 60
 
   contract-tests:
     needs: required-context-scope
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-ci == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -420,6 +541,14 @@ jobs:
       - name: Release push retry/deferral state machine (#5142)
         run: bash scripts/test-release-push-retry.sh
 
+      # #24045: the release merge writes a commit into protected history, so its
+      # sign-off can only be supplied by the merge call and only verified by
+      # reading the commit back. Pin both halves here instead of discovering a
+      # regression a day later on the next v6 -> v7 forward merge, where the
+      # commits are already unrepairable.
+      - name: Release merge commit carries a sign-off (#24045)
+        run: bash scripts/test-tagged-release-signoff.sh
+
       # #6419: docker.yml's `gate` job calls this helper to refuse a dispatched
       # `release_sha` that is well-formed hex but not actually reachable from
       # the branch being built — otherwise any `actions: write` principal could
@@ -441,6 +570,14 @@ jobs:
       # derive-release-version.sh from no-release to a minor release.
       - name: Changelog fragment compiler properties (#5675)
         run: bash scripts/test-compile-changelog.sh
+
+      # #24596: changelog-fragment-guard.yml's autofix creates exactly the file
+      # the guard names from the PR title and branch, so pin the naming (title,
+      # then branch, then `changed`), the slug sanitising that keeps a hostile
+      # branch inside changelog.d/, and that only a missing fragment produces a
+      # suggestion.
+      - name: Changelog fragment guard names the fragment (#24596)
+        run: bash scripts/test-check-changelog-fragment.sh
 
       # #5934: a hand-rescued v4.8.0 tag had no GitHub Release, and v4.9.0's
       # dated changelog heading was empty while generated release notes still
@@ -889,6 +1026,10 @@ jobs:
         working-directory: .
         run: bash bin/test_hive_review.sh
 
+      - name: local reviewer farm trust gate and claim tests
+        working-directory: .
+        run: bash bin/reviewer-farm.test.sh
+
       - name: hive-topic helper tests
         working-directory: .
         run: bash bin/test_hive_topic.sh
@@ -896,6 +1037,10 @@ jobs:
       - name: hive-step-done helper tests
         working-directory: .
         run: bash bin/test_hive_step_done.sh
+
+      - name: hive-step-progress helper tests
+        working-directory: .
+        run: bash bin/test_hive_step_progress.sh
 
       - name: Shared CI baseline classifier tests
         working-directory: .
@@ -909,10 +1054,18 @@ jobs:
         working-directory: .
         run: bash bin/test_bin_suites_wired.sh
 
+      # The node half of the same rule (#24949): every bin/**/*.test.js must
+      # be run by a workflow. The agent-pane guard's own node test from
+      # #24886 was not, and only a guard could notice — nothing fails when a
+      # test file is simply never named.
+      - name: Every bin/ node test suite is wired into a workflow (#24949)
+        working-directory: .
+        run: bash bin/test_bin_js_suites_wired.sh
+
   runtime-tests:
     needs: required-context-scope
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-ci == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -981,12 +1134,20 @@ jobs:
         run: |
           bash bin/contributor-agent.test.sh
           node --check bin/contributor-relay.js
+          node --check bin/fakehub/fakehub.js
           node --check bin/lib/pane-classifier.js
           node --check bin/lib/relay-audit.js
           node --check bin/lib/relay-audit-shim.js
           bash -n bin/contributor-relay.sh
           node bin/contributor-relay.test.js
           node --test bin/mlx-backend.test.js
+          node --test bin/model-rotation.test.js
+          # bin/lib suites (#24949): the agent-pane guard's own test from
+          # #24886 shipped unwired; no workflow ran it, so a regression in
+          # the node side of the guard would have merged green. Glob the
+          # whole directory so the next bin/lib test cannot be missed the
+          # same way; bin/test_bin_js_suites_wired.sh fails if one ever is.
+          node --test bin/lib/*.test.js
 
       # bin/vibe-kanban-mirror.js (#10641): report-only hive → vibe-kanban
       # mirror, exercised against a fake MCP stdio server.
@@ -1033,6 +1194,13 @@ jobs:
         working-directory: .
         run: bash bin/test_backend_smoke.sh
 
+      # The published fake-hub fixture's own contract (#24541): the fake hub
+      # + fake-claude + the REAL relay end to end, asserted through
+      # /_fake/state. Keyless, no AI quota, localhost only.
+      - name: Fake-hub fixture contract (#24541)
+        working-directory: .
+        run: bash bin/test_fakehub_fixture.sh
+
       # `just contribute-k8s` now emits a runnable contributor workload (#2549):
       # a headless Deployment (#2660) with a status-file probe. This runs the
       # real recipe and asserts the workload it produces, so a regression (a
@@ -1058,6 +1226,10 @@ jobs:
           tar -xzf /tmp/just.tgz -C /tmp just
           sudo install -m 0755 /tmp/just /usr/local/bin/just
           just --version
+      - name: Contributor launch admission
+        working-directory: .
+        run: node --test bin/contributor-admission.test.js
+
       - name: Contributor K8s Workload Generation
         working-directory: .
         env:
@@ -1092,6 +1264,23 @@ jobs:
         working-directory: .
         run: bash src/deploy/test_ttyd_url_arg.sh
 
+      # #23978 decided the ttyd transport in the entrypoint and exported it as
+      # HIVE_TTYD_TRANSPORT — without assigning it, so the value was empty. The
+      # Go dashboard and the Node proxy then dialed TCP :7681 while ttyd was on
+      # its Unix socket, and every /terminal/ answered 502 "Terminal
+      # unavailable". This runs the real decision block in a child bash and
+      # asserts on the environment that child inherits, for the socket branch
+      # and both TCP paths. The variable name is read out of
+      # src/pkg/dashboard/terminal_proxy.go, so the two cannot drift apart.
+      - name: ttyd transport decision reaches child processes (#23978)
+        working-directory: .
+        run: bash src/deploy/test_ttyd_transport_export.sh
+
+      - name: ttyd attach scrubs the environment before su-exec (GHSA-4gvf-ww8h-xwq9)
+        working-directory: .
+        run: bash src/deploy/test_ttyd_attach_env_scrub.sh
+
+
       # The browser terminal's attach helper falls back to the DEFAULT tmux
       # socket when agents share one UID. It assumed that socket lived under
       # dev's passwd uid (/tmp/tmux-1001), but under OpenShift's restricted
@@ -1104,6 +1293,18 @@ jobs:
       - name: ttyd finds the default tmux socket under an arbitrary container UID
         working-directory: .
         run: bash src/deploy/test_ttyd_default_socket_uid.sh
+
+      # The browser terminal's attach helper resolved a session by walking
+      # every tmux socket directory and trusting whichever socket carried the
+      # session name, so with per-agent UIDs one agent could plant a socket
+      # named for another agent and have the operator's terminal attach to a
+      # server it controls. The uid map now ties a socket's owner uid to one
+      # agent name and the helper refuses anything else (and fails closed
+      # when the map cannot be read). The cross-uid attach also runs with a
+      # scrubbed environment. Skips where tmux or python3 is absent.
+      - name: ttyd refuses a tmux socket another agent planted
+        working-directory: .
+        run: bash src/deploy/test_ttyd_socket_owner_trust.sh
 
       - name: ttyd refuses a user-session attach without its per-session token
         working-directory: .
@@ -1172,6 +1373,20 @@ jobs:
           # suite stopped asserting — that must be red, not a silent exit 0.
           HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
         run: bash src/deploy/test_changelog_reminder.sh
+
+      # #24037: the crux port reminder is built on the changelog reminder's
+      # #4440 lesson and promises the same two things — always succeeds, never
+      # blocks a merge — plus one of its own: a PR touching src/crux must be
+      # detected (a missed file is a false all-clear, the one failure mode a
+      # reminder cannot have). This runs the real step scripts against a stub
+      # gh, detection included. Registered individually, like every deploy
+      # test above: an unregistered test silently never runs.
+      - name: Crux port reminder never blocks a merge (#24037)
+        working-directory: .
+        env:
+          # Same #5388 guarantee as the changelog reminder suite above.
+          HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+        run: bash src/deploy/test_crux_port_reminder.sh
 
       # #4408: `just contribute-move` relocates an already-registered
       # contributor identity to a new machine. The properties that matter are
@@ -1273,6 +1488,11 @@ jobs:
         env:
           HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
         run: bash src/deploy/test_contributor_copilot_staging.sh
+      - name: Contributor containers stage env files, not the host's sourced config
+        working-directory: .
+        env:
+          HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+        run: bash src/deploy/test_contributor_config_staging.sh
 
       # #5388 item 3: the guard on the skip discipline itself.
       #
@@ -1388,7 +1608,7 @@ jobs:
   build-and-test:
     needs: [required-context-scope, build-go, contract-tests, runtime-tests]
     if: ${{ always() && !cancelled() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-ci == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - name: Require every build and contract lane
@@ -1407,7 +1627,7 @@ jobs:
 
   create-issue-on-failure:
     if: "!inputs.integration_candidate && failure() && github.event_name == 'push' && github.ref == 'refs/heads/v2'"
-    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 10
     needs: build-and-test
     permissions:
@@ -1474,8 +1694,11 @@ jobs:
     name: docker (${{ matrix.name }})
     needs: required-context-scope
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-ci == 'true') }}
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
@@ -1483,17 +1706,43 @@ jobs:
           - name: hive
             file: src/Dockerfile
             smoke: "true"
+            cache_from: |
+              type=gha,scope=tmux-linux-amd64
+              type=registry,ref=ghcr.io/${{ github.repository_owner }}/hive-buildcache:whisper-linux-amd64
           - name: hub
             file: src/Dockerfile.hub
             smoke: "false"
+            cache_from: ""
           - name: contributor
             file: src/Dockerfile.contributor
             smoke: "false"
+            cache_from: type=gha,scope=contributor-linux-amd64
           - name: mx
             file: src/Dockerfile.mx
             smoke: "false"
+            cache_from: ""
     steps:
+      # Non-code diff classification: when a PR's every changed path is
+      # provably outside the Go and runtime surface (.github/scripts/
+      # non-code-diff.sh), every leg of this matrix still runs and reports
+      # success — the required `docker (contributor)` context can never go
+      # missing — but no image is built. Push and scheduled runs build in
+      # full. Anything the classifier cannot reason about builds (fail toward
+      # building).
+      - name: Non-code diff selection
+        id: select
+        env:
+          NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
+        run: |
+          if [ "$NON_CODE" = true ]; then
+            echo "Non-code diff: no image source is affected by this diff; reporting success without building images. Push and scheduled runs test it in full."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.select.outputs.run == 'true'
         with:
           persist-credentials: ${{ !inputs.integration_candidate }}
           # Dockerfile.hub does `COPY .git` to stamp the build with a git
@@ -1504,22 +1753,80 @@ jobs:
         if: "!inputs.integration_candidate && github.event_name != 'pull_request' && matrix.name != 'hive'"
         run: echo "skip=true" >> "$GITHUB_ENV"
 
+      # Go-only diffs: skip the legs whose Dockerfile build targets do not
+      # depend on a changed package (docker-affected-images.py). The leg still
+      # reports success, so every required `docker (...)` context is kept.
+      # Anything unprovable, any error and every non-pull-request run builds.
+      - name: Skip images this diff cannot change
+        if: steps.select.outputs.run == 'true' && !inputs.integration_candidate && github.event_name == 'pull_request' && vars.HIVE_AFFECTED_TEST_SELECTION != 'off'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          LEG: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' > "$RUNNER_TEMP/changed-files.txt"
+          images=$(python3 .github/scripts/docker-affected-images.py < "$RUNNER_TEMP/changed-files.txt")
+          echo "Affected images: $images"
+          if [ "$images" != all ]; then
+            case " $images " in
+              *" $LEG "*) ;;
+              *) echo "skip=true" >> "$GITHUB_ENV"; echo "No dependency of the $LEG image changed; reporting success without building it." ;;
+            esac
+          fi
+
       - name: Set up Docker Buildx
-        if: env.skip != 'true'
+        if: env.skip != 'true' && steps.select.outputs.run == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver-opts: network=host
 
       - name: Resolve base image registry (mirror.gcr.io with docker.io fallback)
-        if: env.skip != 'true'
+        if: env.skip != 'true' && steps.select.outputs.run == 'true'
         uses: ./.github/actions/docker-base-registry
 
+      # Read-only layer caches, same refs overlayfs-exec-guard and docker.yml
+      # use: contributor reads docker.yml's push-written gha scope, hive reads
+      # the tmux gha scope and the whisper registry cache. A miss just builds
+      # the layer; nothing is exported from a pull request.
       - name: Build Docker image
-        if: env.skip != 'true'
-        run: python3 .github/scripts/docker_base_registry_retry.py run -- docker buildx build --load --network host --build-arg BASE_REGISTRY="$BASE_REGISTRY" -f "${{ matrix.file }}" -t "hive-ci-${{ matrix.name }}:test" .
+        id: build
+        if: env.skip != 'true' && steps.select.outputs.run == 'true'
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          load: true
+          network: host
+          tags: hive-ci-${{ matrix.name }}:test
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          cache-from: ${{ matrix.cache_from }}
+
+      # #20622: a mirror.gcr.io 429 after the registry probe fails the build's
+      # own GET; rebuild once with docker.io, any other failure fails the job.
+      - name: Retry decision (mirror.gcr.io 429 falls back to docker.io)
+        id: build_mirror_retry
+        if: steps.build.outcome == 'failure'
+        run: python3 .github/scripts/docker_base_registry_retry.py buildx-history
+
+      - name: Build Docker image (docker.io retry)
+        if: steps.build_mirror_retry.outputs.retry == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          load: true
+          network: host
+          tags: hive-ci-${{ matrix.name }}:test
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          cache-from: ${{ matrix.cache_from }}
 
       - name: Smoke test
-        if: env.skip != 'true' && matrix.smoke == 'true'
+        if: env.skip != 'true' && steps.select.outputs.run == 'true' && matrix.smoke == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -1573,11 +1880,52 @@ jobs:
     timeout-minutes: 20
     # No `needs: build-and-test` — see the note above the `docker` job.
     steps:
+      # Non-code diff classification: same trade as the `docker` matrix above.
+      # This lane is hosted-runner minutes, so a docs-only PR skipping it is
+      # the biggest per-PR saving in this workflow; it still runs and reports
+      # success so its check context never goes missing.
+      - name: Non-code diff selection
+        id: select
+        env:
+          NON_CODE: ${{ needs.required-context-scope.outputs.non-code-diff }}
+        run: |
+          if [ "$NON_CODE" = true ]; then
+            echo "Non-code diff: no image source is affected by this diff; reporting success without building images. Push and scheduled runs test it in full."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.select.outputs.run == 'true'
         with:
           persist-credentials: ${{ !inputs.integration_candidate }}
 
+      # Same Go-only-diff trade as the `docker (hive)` leg (docker-affected-
+      # images.py): this guard builds src/Dockerfile, so when no dependency of
+      # that image changed the build is byte-identical and the guard reports
+      # success without rebuilding. Anything unprovable, any error and every
+      # non-pull-request run builds.
+      - name: Skip when the hive image cannot change
+        if: steps.select.outputs.run == 'true' && !inputs.integration_candidate && github.event_name == 'pull_request' && vars.HIVE_AFFECTED_TEST_SELECTION != 'off'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[].filename' > "$RUNNER_TEMP/changed-files.txt"
+          images=$(python3 .github/scripts/docker-affected-images.py < "$RUNNER_TEMP/changed-files.txt")
+          echo "Affected images: $images"
+          if [ "$images" != all ]; then
+            case " $images " in
+              *" hive "*) ;;
+              *) echo "skip=true" >> "$GITHUB_ENV"; echo "No dependency of the hive image changed; reporting success without rebuilding it." ;;
+            esac
+          fi
+
       - name: Set up Docker Buildx
+        if: env.skip != 'true' && steps.select.outputs.run == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           # Ephemeral hosted runner: tearing the builder container down in the
@@ -1611,16 +1959,19 @@ jobs:
       # is anonymous; a miss or an unreadable ref just recompiles whisper.
       - name: Resolve runner ref name
         id: ref_name
+        if: env.skip != 'true' && steps.select.outputs.run == 'true'
         run: |
           set -euo pipefail
           : "${GITHUB_REF_NAME:?GITHUB_REF_NAME is required}"
           echo "value=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Resolve base image registry (mirror.gcr.io with docker.io fallback)
+        if: env.skip != 'true' && steps.select.outputs.run == 'true'
         uses: ./.github/actions/docker-base-registry
 
       - name: Build image via buildx (OCI archive, no attestations)
         id: build
+        if: env.skip != 'true' && steps.select.outputs.run == 'true'
         continue-on-error: true
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -1667,6 +2018,7 @@ jobs:
             GIT_BRANCH=${{ steps.ref_name.outputs.value }}
 
       - name: Run under containerd/overlayfs and assert in-place exec
+        if: env.skip != 'true' && steps.select.outputs.run == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -1742,7 +2094,7 @@ jobs:
 
   nightly-release:
     if: "!inputs.integration_candidate && github.event_name == 'push' && github.ref == 'refs/heads/v2'"
-    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 60
     needs: [build-and-test, docker]
     permissions:

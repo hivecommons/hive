@@ -142,6 +142,7 @@ agents.<key>.sandbox.job.github_read_proxy.enabled # TODO #18865
 agents.<key>.sandbox.job.github_read_proxy.endpoint # TODO #18865
 agents.<key>.sandbox.job.github_read_proxy.listen_addr # TODO #18865
 agents.<key>.sandbox.job.github_read_proxy.no_proxy[] # TODO #18865
+agents.<key>.sandbox.job.github_read_proxy.requests_per_hour # TODO #18865
 agents.<key>.sandbox.job.inference_proxy.enabled # TODO #19619
 agents.<key>.sandbox.job.inference_proxy.endpoint # TODO #19619
 agents.<key>.sandbox.job.inference_proxy.listen_addr # TODO #19619
@@ -225,6 +226,16 @@ auto_merge.human_merge_labels[] # needs-owner-merge PRs wait for a human; yaml-o
 auto_merge.decision_gate.enabled # credential-path PRs wait for a person's decision; yaml-only
 auto_merge.decision_gate.paths[] # credential-path PRs wait for a person's decision; yaml-only
 auto_merge.decision_gate.sentinel # sentinel-flagged PRs wait for a person's decision; yaml-only
+auto_merge.fork_prs.ok_to_test.app_own # the App's own fork PRs get ok-to-test too (#24266); yaml-only
+auto_merge.ci_awareness.enabled # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
+auto_merge.ci_awareness.lookback_runs # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
+auto_merge.ci_awareness.percentile # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
+auto_merge.ci_awareness.margin_minutes # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
+auto_merge.ci_awareness.max_soak_minutes # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
+auto_merge.ci_awareness.block_on_failed_runs # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
+auto_merge.ci_awareness.ignore_workflows[] # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
+auto_merge.ci_awareness.hold_labels[] # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
+auto_merge.ci_awareness.hold_title_markers[] # merge step waits for every workflow run on the head (escape-hatch#261); yaml-only
 auto_merge.merge_forward_trusted_human[] # TODO #11854
 auto_merge.native_merge_queue.enabled # native merge queue hand-off opt-in (#15198); yaml-only
 auto_merge.native_merge_queue.probe_ttl # merge-queue probe cache TTL (#15198); yaml-only
@@ -348,6 +359,15 @@ governor.budget.coins.<key>.budget # TODO #11854
 governor.budget.coins.<key>.label # TODO #11854
 governor.budget.coins.<key>.tokens_per_coin # TODO #11854
 governor.budget.coins.<key>.usd_per_coin # TODO #11854
+governor.budget.pace_offload # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.lower_ratio # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.max_roles # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.min_elapsed_pct # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.min_step_minutes # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.never_offload[] # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.role_cooldown_steps # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.stopped # TODO #24945 (pace offload Settings/governor-card controls pending)
+governor.budget.pace_offload_policy.upper_ratio # TODO #24945 (pace offload Settings/governor-card controls pending)
 governor.ci_failure_kick_cooldown_s # webhook CI-failure kick cooldown (#15291); yaml-only
 governor.ci_failure_webhook_kick # webhook CI-failure kick flag (#15291); yaml-only
 governor.ci_pressure.mode # CI pressure signal mode, off|observe|enforce (#22649); yaml-only
@@ -369,9 +389,6 @@ governor.inference_resilience.retry_enabled # inference translator timeouts and 
 governor.inference_resilience.retry_max_delay_s # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.inference_resilience.retry_max_retries # inference translator timeouts and retry (#19057); yaml and HIVE_INFERENCE_* env only
 governor.inference_resilience.tool_result_max_bytes # tool_result cap and spill (#22342); yaml and HIVE_INFERENCE_TOOL_RESULT_MAX_BYTES only
-governor.merge_gate_self_satisfy_enabled # Prow merge-gate self-satisfaction kill switch (P0-1); yaml-only
-governor.merge_gate_self_satisfy_max_per_pass # Prow merge-gate self-satisfaction per-pass cap (P0-1); yaml-only
-governor.merge_gate_self_satisfy_soak # Prow merge-gate self-satisfaction soak (P0-1); yaml-only
 governor.release_feeds.agents.<key>.cooldown_s # release-feed watcher (#18494); yaml-only
 governor.release_feeds.agents.<key>.sources[].auth_var # release-feed watcher (#18494); yaml-only
 governor.release_feeds.agents.<key>.sources[].kind # release-feed watcher (#18494); yaml-only
@@ -467,6 +484,9 @@ governor.work_source.jira.jql # TODO #11854
 governor.work_source.jira.password # TODO #11854
 governor.work_source.jira.project_keys[] # TODO #11854
 governor.work_source.jira.repo # TODO #11854
+governor.work_source.jira.repos[].component # TODO #11854
+governor.work_source.jira.repos[].label # TODO #11854
+governor.work_source.jira.repos[].repo # TODO #11854
 governor.work_source.jira.username # TODO #11854
 governor.work_source.linear.api_key # TODO #11854
 governor.work_source.linear.assigned_only # TODO #11854
@@ -499,6 +519,7 @@ hub.contribute_delegatable_roles[] # TODO #11854
 hub.contribute_deny_authors[] # TODO #11854
 hub.contribute_deny_labels[] # TODO #11854
 hub.contribute_deny_titles[] # TODO #11854
+hub.contribute_min_relay_version # TODO #24713 (relay release floor; Settings control pending)
 hub.contribute_queue_hold[] # TODO #11854
 hub.contribute_queue_hold_reasons.<key> # TODO #11854
 hub.contribute_queue_order[] # TODO #11854
@@ -609,10 +630,15 @@ notifications.discord.rfc_backlink_comment # opt-in rich RFC notify gates; yaml-
 notifications.discord.rfc_format # opt-in rich RFC notify gates; yaml-only, documented in docs/notifications.md (#15926)
 notifications.discord.rfc_include_private # opt-in rich RFC notify gates; yaml-only, documented in docs/notifications.md (#15926)
 notifications.discord.rfc_threads # opt-in rich RFC notify gates; yaml-only, documented in docs/notifications.md (#15926)
+notifications.pr_events.allowed_channels[] # PR notice channel allowlist; yaml-only until the Settings PR events panel lands (#25215, #25218)
+notifications.pr_events.burst_period # PR notice coalescing window; yaml-only until the Settings PR events panel lands (#25215, #25218)
+notifications.pr_events.burst_threshold # PR notice coalescing threshold; yaml-only until the Settings PR events panel lands (#25215, #25218)
+notifications.pr_events.settle_window # PR notice settle window; yaml-only until the Settings PR events panel lands (#25215, #25218)
 planning.design_labels[] # TODO #11854
 planning.plan_labels[] # TODO #11854
 project.agent_issue_decision_policy # TODO #12851
 project.agents_md_max_bytes # TODO #11854
+project.agents_md_pin # TODO #24005 (remote AGENTS.md pin; edited in hive.yaml, Settings control pending)
 project.checkouts_dir # TODO #11854
 project.style_max_bytes # TODO #14575
 project.issue_filter.agent_proposal.labels[] # agent proposal gate; yaml-only (#15329)
@@ -666,6 +692,7 @@ repeat_failure.exclude[] # yaml-only until the check reaches the dashboard (#145
 repeat_failure.threshold # yaml-only until the check reaches the dashboard (#14550)
 repeat_failure.window_s # yaml-only until the check reaches the dashboard (#14550)
 repos.<key>.agents_md_max_bytes # TODO #18495 (per-repo AGENTS.md cap; Settings control pending)
+repos.<key>.agents_md_pin # TODO #24005 (per-repo remote AGENTS.md pin; Settings control pending)
 retro.lesson_confidence_cap # TODO #11854
 retro.lesson_confidence_step # TODO #11854
 repos.<key>.review_preflight.block_severity # TODO #19069 (review preflight; Settings control pending)
@@ -951,11 +978,9 @@ project.repo_policies[].red_main_cancelled_is_red # yaml-only (#22658)
 project.repo_policies[].red_main_settled_lookback # yaml-only (#22658)
 project.repo_policies[].red_main_threshold # TODO #11854
 project.repo_policies[].release_on_approve # TODO #11854
-runs.spektacular.hub_executor.backend # TODO #11854
 runs.spektacular.hub_executor.enabled # TODO #11854
 runs.spektacular.hub_executor.identity # TODO #11854
 runs.spektacular.hub_executor.max_concurrent # TODO #11854
-runs.spektacular.hub_executor.model # TODO #11854
 runs.spektacular.hub_executor.timeout_seconds # TODO #11854
 runs.spektacular.interview # TODO #11854
 task_mcp.launch_token_ttl # TODO #11854
@@ -1039,6 +1064,11 @@ meetings.persona.weather_slot_s # config/env-only: how long a weather question w
 meetings.persona.design_context_turns # config/env-only: how many recent turns a design conversation sees (HIVE_MEETINGS_PERSONA_DESIGN_CONTEXT_TURNS); edited in hive.yaml, not a Settings control yet
 meetings.persona.design_thread_idle_s # config/env-only: how long after a design turn the thread still counts as active (HIVE_MEETINGS_PERSONA_DESIGN_THREAD_IDLE_S); edited in hive.yaml, not a Settings control yet
 decisions.owner_action_nudge_interval # yaml-only nudge cadence for one-shot owner writes (#21368)
+decisions.gate_proposal.stale_after # yaml-only age gate for the stale gate-proposal sweep (#24267); default off
+decisions.filed_for_help.release_on_close # yaml-only switch for the filed-for-help close-release sweep (#24307); default off
+decisions.infra_retest.enabled # yaml-only switch for the one /retest on diagnosed infra-outage reds (#24307); default off
+decisions.fix_loop.redispatch # yaml-only opt-in kick of a stalled fix loop's agent (#24842); default off
+decisions.fix_loop.stall_after # yaml-only age gate for the fix-loop stall detector (#24842); default off
 evidence.complexity.refactor_beads # TODO #11854
 evidence.complexity.refactor_beads_weekly_cap # TODO #11854
 agent_sandbox.max_concurrent # TODO #21499 (sandbox workspace backpressure; edited in hive.yaml, Settings control pending)
@@ -1054,5 +1084,20 @@ ask.discord.channel_ids[] # TODO #22099 (Ask on Discord; edited in hive.yaml, Se
 ask.discord.channel_per_hour # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)
 ask.discord.enabled # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)
 ask.discord.escalation_channel_id # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)
+intake.discord.bot_token_file # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.channels[].all_messages # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.channels[].channel_id # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.channels[].labels[] # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.channels[].project # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.channels[].repo # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.enabled # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.labels[] # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.operators[] # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.store_file # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.title_prefix # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
 governor.flow_balance.enabled # TODO #22459 (deterministic auto-balancer; the suggestion and Apply live in the alert banner and Drain mode in the sidebar, so the yaml-only on/off switch has no Settings control yet)
 governor.flow_balance.interval_s # see governor.flow_balance.enabled
+hub.owner_actions[] # opt-in owner-action allowlist for self-service hives; yaml-only on the spoke hub config, no Settings control yet (#24408 follow-up)
+hub.owner_action_public_key # owner approval key enrolled locally in the spoke's YAML, not managed by the hub
+hub.tunnel # outbound spoke tunnel opt-in; yaml-only, see register-self-hosted-hive.md (#24407)
+hub.tunnel_dashboard # owner-dashboard proxy over the tunnel; yaml-only, see register-self-hosted-hive.md (#24407)

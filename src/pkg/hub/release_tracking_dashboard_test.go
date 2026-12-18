@@ -53,7 +53,7 @@ func TestDashboardReleaseTrackingOff(t *testing.T) {
 		"var hubLatestUnknown = !hubBranchLatest && !_releaseTrackingDisabled;",
 		"var hubStatusIcon = (_releaseTrackingDisabled && !hubBranchLatest)",
 		// Hub header: no auto checkbox.
-		"if (!_releaseTrackingDisabled) hubAutoCheck = ' <label",
+		"showAuto: !!_isAdmin && !_releaseTrackingDisabled",
 		// Per-hive rows: no spinner and no dimmed Upgrade.
 		"var status = (_releaseTrackingDisabled && !branchLatest)",
 		"} else if (latestUnknown && !_releaseTrackingDisabled && isHosted && h.role === 'owner') {",

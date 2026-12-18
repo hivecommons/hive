@@ -251,18 +251,34 @@ func TestDashboardSpokePointer(t *testing.T) {
 		"LS_SPOKE_POINTER_PREFIX",
 		"localStorage.setItem(spokePointerKey(",
 		// The callout's hive link reuses the row's href decision (hiveOpenURL).
-		"ssoDisplayLink(dh, openUrl && rb ? rb : '', text, cls)",
+		"ssoDisplayLink(dh, openUrl && rb ? rb : '', text, cls, extraCls)",
 		// Row affordances: the ↗ glyph on the bold hive-name link, and the
 		// ⋮ hint naming what the row menu manages.
 		`class="open-glyph"`,
 		"Manage: permissions, pause, funding, delete…",
 		`title="' + HIVE_MENU_HINT + '"`,
-		// Copy the incident turned on: where the Guide actually is.
-		"live inside the hive",
+		// Copy the incident turned on: where the Guide actually is. The
+		// "The hub only lists hives..." sentence was removed from the callout,
+		// so the fix line is now the only place that says the problem lives
+		// inside the hive.
+		"needs fixing inside your hive:",
 		"Install the Forge App",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("dashboardHTML is missing %q", want)
+		}
+	}
+	// The removed sentence must not come back into MARKUP. Assert on the
+	// rendered literal (with its closing tag), not the bare phrase: the CSS
+	// comment above #spoke-pointer still explains the same fact in prose, and
+	// an assertion satisfied by a comment is an accidental pass.
+	for _, gone := range []string{
+		"SPOKE_POINTER_LIST_LINE",
+		"The hub only <b>lists</b> hives.",
+		"live inside the hive.</div>",
+	} {
+		if strings.Contains(html, gone) {
+			t.Errorf("the removed callout sentence must stay out of the rendered page (%q present)", gone)
 		}
 	}
 	// Admin viewers never see the callout: their My Hives is the fleet.

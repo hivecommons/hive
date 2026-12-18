@@ -76,6 +76,33 @@ const (
 	// config reload posts the one-shot notice that derived reference repos
 	// are served read-only (reference_repo_request.go, hivecommons/hive#18158).
 	AuditActionReferenceRepoReadOnlyNoticed = "reference_repos_read_only_noticed"
+	// AuditActionClankerRequestedParked is recorded when the
+	// clanker-requested policy parks a PR (label plus one notice). The
+	// pre-existing hive_label_applied reason=clanker_requested row is kept
+	// for compatibility (hivecommons/hive#23935).
+	AuditActionClankerRequestedParked = "clanker_requested_parked"
+	// AuditActionClankerRequestedClosed is recorded when the policy closes
+	// a PR from an author not approved for that repository.
+	AuditActionClankerRequestedClosed = "clanker_requested_closed"
+	// AuditActionClankerRequestedReclosed is recorded when the policy
+	// silently re-closes a PR its author reopened.
+	AuditActionClankerRequestedReclosed = "clanker_requested_reclosed"
+	// AuditActionClankerRequestedWouldClose is recorded, once per PR, when
+	// report mode records a PR that close would have closed.
+	AuditActionClankerRequestedWouldClose = "clanker_requested_would_close"
+	// AuditActionClankerRequestedReleased is recorded when the policy
+	// removes its own label from a PR a person released.
+	AuditActionClankerRequestedReleased = "clanker_requested_released"
+	// AuditActionClankerRequestedSafetyDeferred is recorded when the hourly
+	// safety limit turned a close into a park.
+	AuditActionClankerRequestedSafetyDeferred = "clanker_requested_safety_deferred"
+	// AuditActionClankerRequestedSkipped is recorded when the policy could
+	// not decide on a PR because its approval check did not complete, at
+	// most once an hour per PR.
+	AuditActionClankerRequestedSkipped = "clanker_requested_skipped"
+	// AuditActionClankerRequestedBacklogRun is recorded once per operator-run
+	// backlog close, naming the operator and the PRs it closed.
+	AuditActionClankerRequestedBacklogRun = "clanker_requested_backlog_run"
 )
 
 // Outcome values for the internal-writer audit entries' "outcome" pair.
@@ -112,5 +139,15 @@ func InternalWriteAuditActions() []string {
 		AuditActionReporterTrustWaitCleared,
 		AuditActionDependencyBotRebaseRequested,
 		AuditActionReferenceRepoReadOnlyNoticed,
+		AuditActionClankerRequestedParked,
+		AuditActionClankerRequestedClosed,
+		AuditActionClankerRequestedReclosed,
+		AuditActionClankerRequestedWouldClose,
+		AuditActionClankerRequestedReleased,
+		AuditActionClankerRequestedSafetyDeferred,
+		AuditActionClankerRequestedSkipped,
+		AuditActionClankerRequestedBacklogRun,
+		AuditActionGateProposalStaleNoted,
+		AuditActionFiledForHelpCloseReleased,
 	}
 }

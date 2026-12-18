@@ -27,6 +27,9 @@ const (
 	fixRemoveRelayGaveUp = "relay-gave-up"
 	// fixRemoveRerouteCancelled: an operator's reroute lapsed or moved on.
 	fixRemoveRerouteCancelled = "reroute-cancelled"
+	// fixRemoveReleasedToQueue: an operator released the PR to the unclaimed
+	// queue; the fresh holder-less copy replaces whatever was queued.
+	fixRemoveReleasedToQueue = "released-to-queue"
 	// fixRemoveFleetCardPrefix + a fleetReworkGone* check: the fleet card
 	// found the PR no longer open for the contributor.
 	fixRemoveFleetCardPrefix = "fleet-card-not-open:"
@@ -95,7 +98,7 @@ func (h *ContributeWSHub) retryReturnedFixAfter(user string, backoff time.Durati
 			}
 		}
 		if conns, online := h.liveConnectionsFor(user, time.Now()); online {
-			h.dispatchFixes(user, conns, false)
+			h.dispatchFixes(conns, false)
 		}
 	})
 }

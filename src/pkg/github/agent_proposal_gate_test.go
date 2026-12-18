@@ -134,3 +134,35 @@ func TestClassifyWebhookIssue_AgentProposalGate(t *testing.T) {
 		})
 	}
 }
+
+func TestEnumerateActionable_AgentProposalAdmittedWhenHoldOff(t *testing.T) {
+	org, repo := "testorg", "testrepo"
+	issues := []wireIssue{
+		{Number: 1, Title: "[strategist] proposal", User: wireUser{"hive[bot]"}, Labels: []wireLabel{{Name: "agent/strategist"}}, CreatedAt: hoursAgo(5)},
+	}
+	server := httptest.NewServer(buildMux(t, org, repo, issues, nil))
+	t.Cleanup(server.Close)
+	c := newTestClient(t, server, org, []string{repo})
+	c.SetIssueFilter(config.IssueFilterConfig{})
+	c.SetSelfAuthorizationHoldEnabled(func(string) bool { return false })
+	result, err := c.EnumerateActionable(context.Background())
+	if err != nil {
+		t.Fatalf("EnumerateActionable: %v", err)
+	}
+	if !actionableNumbers(result)[1] {
+		t.Fatal("with the self-authorization hold off, an unacknowledged proposal must be actionable")
+	}
+}
+
+func TestClassifyWebhookIssue_AgentProposalAdmittedWhenHoldOff(t *testing.T) {
+	org, repo := "testorg", "testrepo"
+	server := httptest.NewServer(buildMux(t, org, repo, nil, nil))
+	t.Cleanup(server.Close)
+	c := newTestClient(t, server, org, []string{repo})
+	c.SetIssueFilter(config.IssueFilterConfig{})
+	c.SetSelfAuthorizationHoldEnabled(func(string) bool { return false })
+	issue := &gh.Issue{Number: gh.Ptr(1), Title: gh.Ptr("proposal"), User: &gh.User{Login: gh.Ptr("hive[bot]")}, Labels: []*gh.Label{{Name: gh.Ptr("agent/strategist")}}}
+	if patch := c.classifyWebhookIssue(repo, issue, 0, []string{"agent/strategist"}, time.Now()); patch.Bucket != WebhookBucketActionable {
+		t.Fatalf("bucket = %q, want %q", patch.Bucket, WebhookBucketActionable)
+	}
+}

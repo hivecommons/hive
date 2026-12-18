@@ -7,9 +7,17 @@ on:
     branches: [v5, v6, v7]
     paths:
       - 'src/**.go'
+      # Test-only diffs leave mutation-report.sh nothing to mutate; do not
+      # even start the job (checkout, setup-go and gremlins install).
+      - '!src/**_test.go'
       - 'src/scripts/mutation-report.sh'
       - 'src/scripts/test-mutation-report.sh'
 
+# Advisory only means advisory to the hive and, since kubestellar/infra#165,
+# to Prow: Tide treats the `mutation` and `Mutation (advisory)` contexts as
+# optional, so a run cancelled by a later push no longer blocks merging.
+# Cancel superseded heads (#24960): the group is per PR, not per head SHA, so a
+# new push stops the run for the earlier head and saves runner minutes.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -19,8 +27,18 @@ permissions:
 
 jobs:
   mutation:
+    # Hosted only, whatever HIVE_HOSTED_TO_POOL says (#24333). On the pool,
+    # 19 runs between 02:24 and 05:06 UTC on 2026-12-16 lost their runner
+    # 22-26 minutes in ("The self-hosted runner lost communication with the
+    # server"), on different pods, while no hosted run failed. The failing
+    # PRs mutate pkg/dashboard: its coverage run alone takes ~10 minutes, then
+    # two workers run full test builds side by side for the rest of the
+    # 35-minute budget, far above the pod's 3Gi memory request on an
+    # overcommitted node. Being advisory, the job gains little from the pool's
+    # shorter queue, and a lost runner fails the check on the PR head.
+    # See src/deploy/ci-runners/README.md (Hot CI phase 2).
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     continue-on-error: true
     permissions:
       contents: read
@@ -65,19 +83,29 @@ jobs:
         run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
       # The mutation run executes PR-controlled test code, so it gets no token:
       # it only writes mutation-out/comment.md. The token is scoped to the
-      # separate comment-upsert step below.
+      # separate comment-upsert step below. Superseded heads are stopped by the
+      # workflow-level concurrency cancel (#24960, #25060); the head watcher
+      # this step once carried existed only because a cancelled run used to
+      # block Tide, and needed the token to poll the PR head.
       - name: Run mutation report
         if: steps.refresh.outputs.refresh_only != 'true'
         env:
           BASE_REF: ${{ github.base_ref }}
-          # Must stay under timeout-minutes (20m = 1200s): a job killed by that
-          # timeout is `cancelled` and loses the report; the script stops itself first.
-          MUTATION_BUDGET_SECONDS: '900'
+          # Must stay under timeout-minutes (40m = 2400s): a job killed by that
+          # timeout is `cancelled` and loses the report; the script stops itself
+          # first. pkg/dashboard's coverage gathering alone takes about 9m, so a
+          # 20m cap killed the run before any mutant verdict was written.
+          MUTATION_BUDGET_SECONDS: '2100'
         run: |
-          export PATH="$(go env GOPATH)/bin:$PATH"
+          gobin="$(go env GOPATH)/bin"
+          export PATH="$gobin:$PATH"
           bash src/scripts/mutation-report.sh run
+      # Not `always()`: a run cancelled by the concurrency group belongs to a
+      # superseded head, and its partial report must not become the PR comment
+      # (the watcher used to skip it explicitly). Failure still posts, so a
+      # budget-cut or errored run keeps its report.
       - name: Upsert mutation comment
-        if: always() && steps.refresh.outputs.refresh_only != 'true'
+        if: ${{ !cancelled() && steps.refresh.outputs.refresh_only != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}

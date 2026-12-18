@@ -36,7 +36,7 @@ func runLocalRelayLib(t *testing.T, binDir, script string, extraEnv ...string) (
 	t.Helper()
 	cmd := exec.Command("bash", "-c", "set -euo pipefail\nsource "+localRelayLib+"\n"+script)
 	var env []string
-	for _, entry := range os.Environ() {
+	for _, entry := range hermeticTmuxEnv() {
 		if strings.HasPrefix(entry, "PATH=") || strings.HasPrefix(entry, "HIVE_RELAY_PID_FILE=") || strings.HasPrefix(entry, "HIVE_CONTRIBUTOR_CONFIG_DIR=") {
 			continue
 		}
@@ -56,6 +56,21 @@ func runLocalRelayLib(t *testing.T, binDir, script string, extraEnv ...string) (
 	}
 	t.Fatalf("run library: %v\n%s", err, out)
 	return "", -1
+}
+
+// hermeticTmuxEnv returns the process environment without the variables that
+// point a child at the caller's tmux session. A relay pane exports
+// HIVE_AGENT_SESSION, which the stop library reads back from a fake relay's
+// environ and kills with the real tmux (hivecommons/hive#24860).
+func hermeticTmuxEnv() []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "HIVE_AGENT_SESSION=") || strings.HasPrefix(entry, "TMUX=") || strings.HasPrefix(entry, "TMUX_PANE=") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return env
 }
 
 func writeFakeBin(t *testing.T, dir, name, body string) {
@@ -184,6 +199,7 @@ func TestLocalSandboxPreflightPassesWhenSandboxedTrueRuns(t *testing.T) {
 func startFakeRelay(t *testing.T) (*exec.Cmd, <-chan struct{}) {
 	t.Helper()
 	cmd := exec.Command("bash", "-c", "exec -a contributor-relay.js sleep 60")
+	cmd.Env = hermeticTmuxEnv()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +240,7 @@ func TestLocalStartRefusesWhileARecordedRelayIsAlive(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("refusal exit = %d, want 1; output:\n%s", code, out)
 	}
-	want := fmt.Sprintf("A local relay is already running (PID %d, tmux session hive-claude-9dc7). Run `just contribute-stop` first.", pid)
+	want := fmt.Sprintf("A local relay is already running on this instance record (PID %d, tmux session hive-claude-9dc7). Run `just contribute-stop` first, or start this relay as a different instance (HIVE_CONTRIBUTOR_INSTANCE).", pid)
 	if strings.TrimSpace(out) != want {
 		t.Fatalf("refusal message = %q, want %q", strings.TrimSpace(out), want)
 	}
@@ -380,5 +396,171 @@ func TestLocalRelayRecipesUseThePreflightAndStopHelpers(t *testing.T) {
 		if !strings.Contains(recipe, want) {
 			t.Errorf("contribute-stop does not contain %q", want)
 		}
+	}
+}
+
+// hivecommons/hive#24315: concurrent isolated relays. The guard keys on the
+// INSTANCE record, so the documented named-instance path is the normal path and
+// a second instance starts without stopping the first.
+func TestLocalRelayRecordPathIsPerInstance(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{"default instance keeps the legacy name", []string{"HIVE_CONTRIBUTOR_CONFIG_DIR=" + dir}, filepath.Join(dir, "contributor-relay.pid")},
+		{"named instance gets its own record", []string{"HIVE_CONTRIBUTOR_CONFIG_DIR=" + dir, "HIVE_CONTRIBUTOR_INSTANCE=acme"}, filepath.Join(dir, "contributor-relay.acme.pid")},
+		{"unsafe characters are stripped", []string{"HIVE_CONTRIBUTOR_CONFIG_DIR=" + dir, "HIVE_CONTRIBUTOR_INSTANCE=a/b c"}, filepath.Join(dir, "contributor-relay.abc.pid")},
+		{"explicit path wins", []string{"HIVE_RELAY_PID_FILE=" + filepath.Join(dir, "custom.pid")}, filepath.Join(dir, "custom.pid")},
+	}
+	for _, tc := range cases {
+		out, code := runLocalRelayLib(t, "", `hive_relay_pid_file`, tc.env...)
+		if code != 0 || strings.TrimSpace(out) != tc.want {
+			t.Errorf("%s: exit = %d, path = %q, want %q", tc.name, code, strings.TrimSpace(out), tc.want)
+		}
+	}
+}
+
+// The relay watch log is per instance. The mirror (bin/lib/contributor-relay-log.js)
+// truncates the file on open, so two instances sharing one path would
+// interleave into one file and each restart would wipe it; a launcher running
+// several relays exports one HIVE_RELAY_LOG_FILE per instance, and that value
+// must survive the recipe instead of being overridden by a shared default.
+func TestLocalRelayLogPathIsPerInstance(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{"default instance keeps the legacy name", []string{"HIVE_CONTRIBUTOR_CONFIG_DIR=" + dir}, filepath.Join(dir, "contributor-relay.log")},
+		{"named instance gets its own log", []string{"HIVE_CONTRIBUTOR_CONFIG_DIR=" + dir, "HIVE_CONTRIBUTOR_INSTANCE=acme"}, filepath.Join(dir, "contributor-relay.acme.log")},
+		{"explicit path wins", []string{"HIVE_RELAY_LOG_FILE=" + filepath.Join(dir, "custom.log")}, filepath.Join(dir, "custom.log")},
+	}
+	for _, tc := range cases {
+		out, code := runLocalRelayLib(t, "", `hive_relay_log_file`, tc.env...)
+		if code != 0 || strings.TrimSpace(out) != tc.want {
+			t.Errorf("%s: exit = %d, path = %q, want %q", tc.name, code, strings.TrimSpace(out), tc.want)
+		}
+	}
+
+	// Two instance keys must produce two log paths, not one shared file.
+	paths := make(map[string]bool)
+	for _, instance := range []string{"clanker-1", "clanker-2"} {
+		out, code := runLocalRelayLib(t, "", `hive_relay_log_file`,
+			"HIVE_CONTRIBUTOR_CONFIG_DIR="+dir, "HIVE_CONTRIBUTOR_INSTANCE="+instance)
+		if code != 0 {
+			t.Fatalf("instance %s: exit = %d", instance, code)
+		}
+		paths[strings.TrimSpace(out)] = true
+	}
+	if len(paths) != 2 {
+		t.Fatalf("two instance keys produced %d log path(s): %v", len(paths), paths)
+	}
+
+	// The recipe must derive the log from the per-instance helper rather than
+	// pin one shared path for every instance of a contributor.
+	src := justfileSource(t)
+	if strings.Contains(src, `HIVE_RELAY_LOG_FILE="{{config_dir}}/contributor-relay.log"`) {
+		t.Error("contribute-hive pins one shared relay log path for every instance")
+	}
+	if !strings.Contains(src, `HIVE_RELAY_LOG_FILE="$(hive_relay_log_file)"`) {
+		t.Error("contribute-hive does not derive HIVE_RELAY_LOG_FILE from hive_relay_log_file")
+	}
+}
+
+func TestLocalStartAllowsADistinctInstanceAndBoundsTheCount(t *testing.T) {
+	dir := t.TempDir()
+	relay, _ := startFakeRelay(t)
+	// The default instance is live.
+	record := filepath.Join(dir, "contributor-relay.pid")
+	body := fmt.Sprintf("{\n  \"pid\": %d,\n  \"agent_session\": \"hive-default\"\n}\n", relay.Process.Pid)
+	if err := os.WriteFile(record, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// A different instance's record is free, so the start proceeds.
+	out, code := runLocalRelayLib(t, "", `hive_refuse_if_local_relay_running`,
+		"HIVE_CONTRIBUTOR_CONFIG_DIR="+dir, "HIVE_CONTRIBUTOR_INSTANCE=acme")
+	if code != 0 || strings.TrimSpace(out) != "" {
+		t.Fatalf("distinct instance refused: exit = %d, output %q", code, out)
+	}
+
+	// With the cap at 1, a second instance is refused loudly and names the knob.
+	out, code = runLocalRelayLib(t, "", `hive_refuse_if_local_relay_running`,
+		"HIVE_CONTRIBUTOR_CONFIG_DIR="+dir, "HIVE_CONTRIBUTOR_INSTANCE=acme", "HIVE_LOCAL_RELAY_MAX_INSTANCES=1")
+	if code != 1 || !strings.Contains(out, "HIVE_LOCAL_RELAY_MAX_INSTANCES") {
+		t.Fatalf("cap not enforced: exit = %d, output %q", code, out)
+	}
+
+	// The same instance is refused on its own record with the #14833 message.
+	out, code = runLocalRelayLib(t, "", `hive_refuse_if_local_relay_running`,
+		"HIVE_CONTRIBUTOR_CONFIG_DIR="+dir)
+	if code != 1 || !strings.Contains(out, "already running on this instance record") {
+		t.Fatalf("same record not refused: exit = %d, output %q", code, out)
+	}
+}
+
+func TestContributeStopStopsEveryRecordedInstance(t *testing.T) {
+	dir := t.TempDir()
+	first, firstDone := startFakeRelay(t)
+	second, secondDone := startFakeRelay(t)
+	for _, rec := range []struct {
+		file string
+		pid  int
+	}{
+		{filepath.Join(dir, "contributor-relay.pid"), first.Process.Pid},
+		{filepath.Join(dir, "contributor-relay.acme.pid"), second.Process.Pid},
+	} {
+		body := fmt.Sprintf("{\n  \"pid\": %d\n}\n", rec.pid)
+		if err := os.WriteFile(rec.file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, code := runLocalRelayLib(t, "", `hive_stop_local_relays`,
+		"HIVE_CONTRIBUTOR_CONFIG_DIR="+dir)
+	if code != 0 {
+		t.Fatalf("stop all exit = %d, want 0; output:\n%s", code, out)
+	}
+	for name, done := range map[string]<-chan struct{}{"default": firstDone, "acme": secondDone} {
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s instance still running after hive_stop_local_relays", name)
+		}
+	}
+	for _, file := range []string{"contributor-relay.pid", "contributor-relay.acme.pid"} {
+		if _, err := os.Stat(filepath.Join(dir, file)); !os.IsNotExist(err) {
+			t.Errorf("%s still present after stop-all: %v", file, err)
+		}
+	}
+}
+
+// hivecommons/hive#24860: a test run from a relay pane inherits
+// HIVE_AGENT_SESSION; the stop path must never turn that into a kill-session of
+// the caller's own tmux session.
+func TestContributeStopIgnoresCallerAgentSession(t *testing.T) {
+	t.Setenv("HIVE_AGENT_SESSION", "victim")
+	dir := t.TempDir()
+	relay, relayDone := startFakeRelay(t)
+	record := filepath.Join(dir, "contributor-relay.pid")
+	if err := os.WriteFile(record, []byte(fmt.Sprintf("{\n  \"pid\": %d\n}\n", relay.Process.Pid)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	log := filepath.Join(t.TempDir(), "tmux.log")
+	writeFakeBin(t, bin, "tmux", `echo "$*" >> "`+log+`"`)
+	out, code := runLocalRelayLib(t, bin, `hive_stop_local_relays`, "HIVE_CONTRIBUTOR_CONFIG_DIR="+dir)
+	if code != 0 {
+		t.Fatalf("stop exit = %d; output:\n%s", code, out)
+	}
+	select {
+	case <-relayDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("relay still running after hive_stop_local_relays")
+	}
+	if logged, _ := os.ReadFile(log); strings.Contains(string(logged), "victim") {
+		t.Fatalf("stop targeted the caller's session:\n%s", logged)
 	}
 }

@@ -524,7 +524,7 @@ func (c *Client) workflowPermissionsTighteningOnly(ctx context.Context, req Revi
 			if f == nil {
 				continue
 			}
-			files = append(files, review.ChangedFile{Path: f.GetFilename(), Status: f.GetStatus(), Patch: f.GetPatch()})
+			files = append(files, review.ChangedFile{Path: f.GetFilename(), Status: f.GetStatus(), Patch: f.GetPatch(), PreviousPath: f.GetPreviousFilename()})
 		}
 		if resp == nil || resp.NextPage == 0 {
 			complete = true
@@ -805,6 +805,24 @@ func (c *Client) prepareOneVerdict(ctx context.Context, req ReviewRequest, repor
 	report.Head = auth.ReviewHead
 	report.Decided = auth.Decided
 	report.ReporterAgent = strings.TrimSpace(req.Agent)
+	if meta := c.attributionMeta(req.Agent); req.Agent != "" {
+		if strings.TrimSpace(report.ReviewModel) == "" && strings.TrimSpace(meta.Model) != "" {
+			report.ReviewModel = strings.TrimSpace(meta.Model)
+		}
+		if strings.TrimSpace(report.HarnessName) == "" {
+			if t := strings.TrimSpace(meta.Tool); t != "" {
+				report.HarnessName = t
+			} else if b := strings.TrimSpace(meta.Backend); b != "" {
+				report.HarnessName = b
+			}
+		}
+		if strings.TrimSpace(report.HarnessVersion) == "" && strings.TrimSpace(meta.ToolVersion) != "" {
+			report.HarnessVersion = strings.TrimSpace(meta.ToolVersion)
+		}
+		if strings.TrimSpace(report.HiveVersion) == "" && strings.TrimSpace(meta.HiveVersion) != "" {
+			report.HiveVersion = strings.TrimSpace(meta.HiveVersion)
+		}
+	}
 	if !report.Decided {
 		report.Dispositions = nil
 	}
@@ -1128,7 +1146,7 @@ func (c *Client) advisoryVerdictAuthorized(report review.PerspectiveReport, req 
 	if head == "" {
 		return verdictRefused("missing_head_sha_without_dispatch")
 	}
-	if !c.isReviewerAgent(req.Agent) {
+	if !c.isReviewerAgent(req.Agent) && !c.externalReviewerGranted(req.Agent, req.Repo) {
 		return verdictRefused("non_reviewer_without_dispatch")
 	}
 	if c.sameVerdictAuthor(verdictAuthorAgent("", report), req.Agent) {

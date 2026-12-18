@@ -146,3 +146,13 @@ A registered hive that sends no accepted heartbeat for 24 hours (the hub's defau
 - **`heartbeat verify` reports `bad-signature`.** This checks the hub's response signature, not the bearer key sent to the hub. Snippets from before this setup change set only `HIVE_HUB_URL`, `HIVE_ID` and `HIVE_HEARTBEAT_KEY`, so they did not install the response-verification key. Check that the trusted `HIVE_SSO_PUBLIC_KEY` (and, during rotation, `HIVE_SSO_PUBLIC_KEY_PREV`) matches the hub's signing generation and is available to the spoke. A missing, malformed or stale key, a modified response, or a wrong hub can all cause this warning. In the default `log-only` mode the response is accepted without verified authenticity; in `enforce` mode it is rejected. Do not treat acceptance as proof of a valid signature. The hub's delegation-key endpoint publishes a different key and is not the heartbeat verification key.
 - **`feedback: hub bundle relay failed` with status 503.** This is a separate feedback relay request; the status alone does not establish why the hub could not handle it or whether it is related to heartbeat verification. Ask the hub operator to inspect the feedback service and its logs.
 - **The entry disappeared.** It expired after the hub's heartbeat window. Register again.
+
+## Optional: an outbound tunnel for relays and the dashboard
+
+A hive behind a tailnet or NAT can open one outbound WebSocket to the hub, so the hub can carry traffic to it. Set `hub.tunnel: true` in the hive config (off by default). The hive dials `/api/tunnel` with its heartbeat key and reconnects with backoff.
+
+- Contributor relays: the hub forwards `/h/<hive-id>/api/contribute/...` over the tunnel. The hive still checks task tokens and writes its own audit log.
+- Dashboard: also set `hub.tunnel_dashboard: true`. The hub then proxies `/h/<hive-id>/...` only for the signed-in hive owner; every other request is refused by the hub before it reaches your hive.
+- Ask Hive: with Ask enabled on the spoke and the hub operator allowing registered hives (`HIVE_ASK_RELAY_HIVES=registered`), owners can open Ask Hive from their Fleet row. It does not need `hub.tunnel_dashboard`. The spoke still checks local access and consent; a disconnected tunnel reports that the hive is unreachable.
+- Every forwarded request is logged by the hub and by the hive. Only self-hosted hives can tunnel, and a hub operator can turn the feature off with `HIVE_HUB_TUNNEL_DISABLED=1`.
+- While the tunnel is down, the hive is offline for relays and proxied requests answer 502. The heartbeat keeps arriving and reports the tunnel's state, so the hub's My Hives row shows a "hub tunnel down" line instead of the hive merely looking unreachable.

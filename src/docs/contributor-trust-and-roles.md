@@ -93,9 +93,25 @@ Merger appears in contributor tier listings, profile badges, leaderboard tier fi
 Trust tiers describe contributors who already use the relay. The opt-in `project.issue_filter.reporter_trust.clanker_requested` policy covers the other side: untrusted people who open issues and PRs directly. Setup, config keys, and the exact behaviour are in [Steering outside PRs to the relay](contributor-relay.md#steering-outside-prs-to-the-relay-clanker_requested); the dashboard controls are under **Settings → Labels → Reporter trust**.
 
 - **Issues:** the reporter-trust wait comment on an untrusted reporter's issue also points them at the relay's Basic setup guide.
-- **PRs:** an open PR from an untrusted author that did not come through the relay (no contributor claim for that author, and not App-authored) is labelled `clanker-requested` (configurable) and shown as held, with a one-shot notice.
-- **Human override:** removing the label releases the PR permanently; Hive never re-applies it. A PR resubmitted through the relay is never parked.
-- **Non-goals:** this is not a branch-protection change. It does not block pushes, change required reviews, or alter GitHub permissions; it only holds Hive's own automation on the labelled PR, and a maintainer can still review or merge it by hand.
+- **PRs:** a PR from an author who is not approved for that repository, and that did not come through the relay, gets the repository's action. `park` (the default) labels it `clanker-requested` (configurable), holds it and posts one notice; `close` posts one close notice and closes it; `report` changes nothing on GitHub and records a "would close" audit entry. A repository can set its own action, or `off`, under `project.repo_policies[]`.
+- **Human override:** removing the label, or a maintainer reopening a PR the policy closed, releases the PR permanently; Hive never parks or closes it again. A PR that came through the relay is never parked, closed or reported, even after its relay task has ended.
+- **Always exempt:** PRs from the hive's App and identities, from GitHub bot accounts, and through the relay; no repository setting removes these exemptions or association approval.
+- **Notices:** the close and park notices are editable hive-wide and per repository (with `{linked_issues}` and `{relay_setup_url}` placeholders, at most 4,000 bytes), and no PR ever receives the same kind of notice twice.
+- **Safety and backlog:** automatic closes are capped at 60 per repository per hour (further PRs are parked instead), and an operator can close a repository's parked backlog after confirming the list.
+- **Rollout:** run a repository in `report` first, read its `clanker_requested_would_close` audit entries, then switch it to `close`. On a hub-managed hive, upgrade the hub first, or its configuration sync drops the new settings.
+- **Non-goals:** this is not a branch-protection change. It does not block pushes, change required reviews, or alter GitHub permissions. It acts only through Hive's own labels, comments and closes, and a maintainer can still reopen, review or merge any PR by hand.
+
+### How trust tiers approve PRs
+
+A trust tier approves a PR author only under all three of these conditions:
+
+- **Approved tier.** The contributor's tier is in `clanker_requested_approved_tiers`. When the key is omitted, the approved tiers are `trusted`, `merger` and `advisor`, the tiers an operator grants. `contributor` (granted automatically) and `newcomer` (self-registered) approve nobody unless an operator adds them. A repository's own set under `project.repo_policies[]` replaces the hive-wide set there; an empty set means no tier approves anyone in that repository.
+- **Verified login.** The contributor profile has proven it owns the GitHub login that opened the PR. An unverified profile in an approved tier does not approve that login; once verified, the author's next PR is approved.
+- **Not revoked.** A revoked contributor never approves, whatever the tier set says.
+
+A tier is one of three approval sources. GitHub association (or the reporter-trust `trusted_logins`) and the explicit `clanker_requested_approved_users` account list also approve, and any one source is enough. Approval for PRs does not change reporter trust: a tier here does not admit the contributor's issues or lift a reporter-trust merge hold.
+
+Approval is checked when Hive acts. Raising a contributor to an approved tier applies from their next PR, and a parked PR stays parked until a person removes the label. Revoking a contributor or dropping their tier from the set never closes a PR that is already open: it is parked in a `park` or `close` repository and left alone in a `report` or `off` repository.
 
 ## Delegated ClankeR agent roles
 
@@ -125,6 +141,8 @@ hub:
 ```
 
 If the list is empty, Hive uses the safe default: `scanner`, `quality`, and `outreach`. Privileged roles must be both listed here and granted on the contributor profile. The owner UI exposes these grants as chips/check boxes; assigning a privileged role auto-preserves the matching grant so reconnects keep working.
+
+This table governs a relay taking delegated work as a role. Running a hive agent role inside the ClankeR itself is a separate, stricter path with its own `hub.clanker_agent_roles` and `hub.clanker_agent_grants` settings, and its own work lanes. See [Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md).
 
 ### What a contributor receives in a role
 

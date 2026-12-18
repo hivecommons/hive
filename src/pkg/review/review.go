@@ -145,6 +145,12 @@ type PerspectiveReport struct {
 	HiveSuperseding bool   `json:"hive_superseding,omitempty"`
 	AuthorModel     string `json:"author_model,omitempty"`
 	ReviewModel     string `json:"review_model,omitempty"`
+	// HarnessName, HarnessVersion, HiveVersion record the reviewer CLI
+	// harness, its version, and the hive build version that produced this
+	// report (#24046).
+	HarnessName    string `json:"harness_name,omitempty"`
+	HarnessVersion string `json:"harness_version,omitempty"`
+	HiveVersion    string `json:"hive_version,omitempty"`
 	// Head is the review head (agents.<name>.review_heads key, e.g.
 	// code-reviewer-sol) this report came from, set by the relay from the
 	// dispatch record. Empty for ordinary single-reviewer perspectives.
@@ -294,14 +300,18 @@ type AggregateOptions struct {
 }
 
 type Aggregate struct {
-	Repo              string `json:"repo"`
-	Number            int    `json:"number"`
-	HeadSHA           string `json:"head_sha,omitempty"`
-	BodyDigest        string `json:"body_digest,omitempty"`
-	AuthorModel       string `json:"author_model,omitempty"`
-	ReviewModel       string `json:"review_model,omitempty"`
-	HiveAuthored      bool   `json:"hive_authored,omitempty"`
-	HiveAuthoredKnown bool   `json:"hive_authored_known,omitempty"`
+	Repo                 string `json:"repo"`
+	Number               int    `json:"number"`
+	HeadSHA              string `json:"head_sha,omitempty"`
+	BodyDigest           string `json:"body_digest,omitempty"`
+	AuthorModel          string `json:"author_model,omitempty"`
+	ReviewModel          string `json:"review_model,omitempty"`
+	HarnessName          string `json:"harness_name,omitempty"`
+	HarnessVersion       string `json:"harness_version,omitempty"`
+	HiveVersion          string `json:"hive_version,omitempty"`
+	ReviewDelayedByPause bool   `json:"review_delayed_by_pause,omitempty"`
+	HiveAuthored         bool   `json:"hive_authored,omitempty"`
+	HiveAuthoredKnown    bool   `json:"hive_authored_known,omitempty"`
 	// HiveSuperseding is true when any report marked the PR as the hive's
 	// superseding copy of another PR (PerspectiveReport.HiveSuperseding).
 	HiveSuperseding   bool    `json:"hive_superseding,omitempty"`
@@ -501,6 +511,7 @@ func ValidateReportFor(raw []byte, set PerspectiveSet) (*PerspectiveReport, erro
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
 		return nil, fmt.Errorf("review report must contain exactly one JSON object")
 	}
+	clampBookkeepingTitles(&report.AgentReport)
 	if _, err := outputschema.Validate(agentReportJSON(report.AgentReport)); err != nil {
 		return nil, err
 	}
@@ -626,6 +637,15 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 		}
 		if agg.ReviewModel == "" {
 			agg.ReviewModel = r.ReviewModel
+		}
+		if agg.HarnessName == "" {
+			agg.HarnessName = strings.TrimSpace(r.HarnessName)
+		}
+		if agg.HarnessVersion == "" {
+			agg.HarnessVersion = strings.TrimSpace(r.HarnessVersion)
+		}
+		if agg.HiveVersion == "" {
+			agg.HiveVersion = strings.TrimSpace(r.HiveVersion)
 		}
 		if agg.Delta == nil && strings.TrimSpace(r.DeltaPreviousHead) != "" {
 			agg.Delta = &DeltaReviewInfo{PreviousHead: strings.TrimSpace(r.DeltaPreviousHead)}
@@ -1897,6 +1917,9 @@ func mergeCollected(fresh Artifact, dir, path string, now time.Time) (Artifact, 
 				}
 			}
 		}
+		if seen {
+			item = foldScopedDeltaCarry(prev, item)
+		}
 		merged[key] = item
 	}
 
@@ -1915,6 +1938,129 @@ func mergeCollected(fresh Artifact, dir, path string, now time.Time) (Artifact, 
 	// into a partial aggregate.
 	_, _ = PruneReports(dir, VerdictRetention, now)
 	return artifact, nil
+}
+
+// foldScopedDeltaCarry folds the perspectives a scoped delta carry recorded
+// for this head (DeltaReviewInfo.CarriedPerspectives) into the fresh aggregate
+// built from the reports that arrived for it.
+//
+// A scoped carry (deltaScopedCarry) writes an incomplete aggregate holding the
+// code perspectives' approve verdicts and owes the perspectives a docs change
+// moves. Those report on the new head, and this fold makes the head settle on
+// what was reviewed plus what the delta provably could not affect, instead of
+// asking the carried perspectives again on every later cycle.
+//
+// It is deliberately narrow: the fresh verdict must still be incomplete (a
+// settled or non-approve verdict is never changed), every perspective the
+// carry owes (Delta.OwedPerspectives) must have reported approve on THIS head,
+// only carried approve verdicts with no fresh verdict of their own are added,
+// and the result is approve and merge-eligible only when every perspective the
+// carried aggregate held is now approve, with merge eligibility taken from the
+// carried aggregate's own (a scoped carry is only planned from a
+// merge-eligible approve). Any other shape is left exactly as the collect
+// produced it.
+//
+// The OwedPerspectives check is what keeps a partial collect from settling the
+// head. The two perspectives a docs delta moves report independently, so the
+// collect after the first one is itself incomplete: folding on "the fresh
+// aggregate is incomplete" alone would mark the head approve with the second
+// perspective never asked, and every later collect would re-fold the same
+// one-report item. The item keeps the carry record while it waits, so the
+// collect that completes the set still folds.
+func foldScopedDeltaCarry(prev, item Aggregate) Aggregate {
+	if prev.Delta == nil || len(prev.Delta.CarriedPerspectives) == 0 {
+		return item
+	}
+	if item.Verdict != VerdictIncomplete {
+		return item
+	}
+	// Carry the record forward on the intermediate aggregate, so a later
+	// collect that completes the owed set can still fold it. The fresh
+	// aggregate is never Delta-nil in production: a delta-dispatched kick
+	// stamps DeltaPreviousHead on its reports and aggregateReports writes a
+	// minimal Delta from it, so the carry facts are merged into whatever
+	// record is already there rather than only filling an empty one.
+	item.Delta = mergeDeltaCarry(prev.Delta, item.Delta)
+	if item.Perspectives == nil {
+		item.Perspectives = map[Perspective]Verdict{}
+	}
+	added := false
+	for _, p := range prev.Delta.CarriedPerspectives {
+		if v, ok := prev.Perspectives[p]; ok && v == VerdictApprove && item.Perspectives[p] == "" {
+			item.Perspectives[p] = VerdictApprove
+			added = true
+		}
+	}
+	owed := prev.Delta.OwedPerspectives
+	if len(owed) == 0 {
+		// A record that does not say what it owes cannot be folded safely.
+		return item
+	}
+	for _, p := range owed {
+		if item.Perspectives[p] != VerdictApprove {
+			return item
+		}
+	}
+	if !added || !prev.Delta.CarriedFromMergeEligible {
+		return item
+	}
+	for p, v := range prev.Perspectives {
+		if got, ok := item.Perspectives[p]; !ok || got != VerdictApprove || v != VerdictApprove {
+			return item
+		}
+	}
+	item.Verdict = VerdictApprove
+	item.MergeEligible = true
+	item.RequiresHuman = false
+	item.DecisionRequested = false
+	item.DecisionQuestion = ""
+	item.DecisionFinding = ""
+	item.Owed = nil
+	// The settled aggregate carries the carry record itself, not the
+	// delta-dispatched reports' minimal one: CarriedPerspectives is what the
+	// dashboard reads to accept the carried perspectives without a bundle
+	// verdict for this head (trackerBundleApproves).
+	item.Delta = prev.Delta
+	item.Reasons = []string{scopedCarryReason(item.Delta)}
+	return item
+}
+
+// mergeDeltaCarry folds the carry facts of prev into item's delta record,
+// filling only fields item does not already carry. It never invents a record:
+// a nil item with no prev is nil.
+func mergeDeltaCarry(prev, item *DeltaReviewInfo) *DeltaReviewInfo {
+	if prev == nil {
+		return item
+	}
+	if item == nil {
+		copied := *prev
+		return &copied
+	}
+	if len(item.CarriedPerspectives) == 0 {
+		item.CarriedPerspectives = append([]Perspective(nil), prev.CarriedPerspectives...)
+	}
+	if len(item.OwedPerspectives) == 0 {
+		item.OwedPerspectives = append([]Perspective(nil), prev.OwedPerspectives...)
+	}
+	if prev.CarriedFromMergeEligible {
+		item.CarriedFromMergeEligible = true
+	}
+	return item
+}
+
+// scopedCarryReason words the aggregate's reason line for a folded scoped
+// delta carry: what was reviewed on this head and what was carried.
+func scopedCarryReason(d *DeltaReviewInfo) string {
+	carried := make([]string, 0, len(d.CarriedPerspectives))
+	for _, p := range d.CarriedPerspectives {
+		carried = append(carried, string(p))
+	}
+	sort.Strings(carried)
+	reason := "delta re-review from " + shortSHA(d.PreviousHead) + ": reviewed the perspectives the delta moves; carried " + strings.Join(carried, ", ") + " from " + shortSHA(d.PreviousHead)
+	if strings.TrimSpace(d.Note) != "" {
+		reason = "delta re-review: " + strings.TrimSpace(d.Note)
+	}
+	return reason
 }
 
 // verdictRestsOnUnreadable reports whether a stored aggregate is a

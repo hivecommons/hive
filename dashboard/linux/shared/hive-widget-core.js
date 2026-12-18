@@ -33,8 +33,12 @@ var HiveWidgetCore = (function () {
   var CUSTOMERS_PATH = "/api/widget/customers";
   var GOVERNOR_PATH = "/api/widget/governor";
 
-  // The skin is re-read at most every 10 minutes, like the macOS widgets.
-  var SKIN_REFRESH_MS = 600000;
+  // The staleness bound for the cached skin, like the macOS widgets: a
+  // palette older than this is re-read on the next poll even when nothing
+  // says it changed. It is also the whole refresh policy for a pinned skin
+  // and for a hive that sends no digest header. skinDue() follows a changed
+  // digest immediately, so this is the worst case, not the normal path.
+  var SKIN_REFRESH_MS = 60000;
 
   var BUDGET_WARN_PCT = 85;
   var BUDGET_SAFE_PCT = 50;
@@ -364,11 +368,76 @@ var HiveWidgetCore = (function () {
   // Each parser takes the decoded panel response (or null) and returns a view
   // model whose online flag follows the macOS widget's rule.
 
+  // ---- activity wording ----
+  // The same words the macOS activity widget renders (its
+  // hive-widget-activity block), so the two desktops cannot disagree about
+  // what a number measures. Every count shares the trailing span the
+  // payload's windowHours carries; the populations differ:
+  //   merges - every merge observed in the repos the hive watches, by any
+  //            author (a hive path, a person, or another bot);
+  //   PRs    - pull requests the hive's agents opened;
+  //   issues - issues the hive filed (agents or the hive itself).
+  var ACTIVITY_LEGACY_RUNS_NOTE = "no recent runs";
+
+  // activityWindowSuffix renders the span a stat counts over, so a bare
+  // number is never read as all time. windowHours <= 0 (a payload that
+  // predates the field) renders no suffix rather than a wrong one.
+  function activityWindowSuffix(windowHours) {
+    return windowHours > 0 ? " · " + windowHours + "h" : "";
+  }
+
+  // activityStatTitles is each stat's population qualifier, carried on the
+  // stats block items for hosts that expose accessible names.
+  function activityStatTitles(windowHours) {
+    var windowText = windowHours > 0 ? " over the trailing " + windowHours + " hours" : "";
+    return {
+      merges: "Merges observed in the repos the hive watches" + windowText + ", by any author (hive, human or bot)",
+      prs: "Pull requests the hive's agents opened" + windowText,
+      issues: "Issues the hive filed (agents or the hive itself)" + windowText
+    };
+  }
+
+  // activitySparkTitle names the sparkline's series and counting span.
+  function activitySparkTitle(windowHours) {
+    return windowHours > 0
+      ? "Merges per hour over the trailing " + windowHours + " hours"
+      : "Merges per hour";
+  }
+
+  // activitySparkCaption is the visible caption under the sparkline,
+  // tying it to merges and the trailing hours.
+  function activitySparkCaption(windowHours) {
+    return windowHours > 0
+      ? "merges per hour · " + windowHours + "h"
+      : "merges per hour";
+  }
+
+  // activitySubtitle is the one-line explanation of the three headline
+  // figures, shown above the stats grid when there is room.
+  function activitySubtitle(windowHours) {
+    return windowHours > 0
+      ? "hive activity in the last " + windowHours + "h"
+      : "hive activity";
+  }
+
+  // activityRunsEmptyNote distinguishes the two ways the run list can be
+  // empty, so an absence of run history is never rendered as an absence of
+  // activity. runsKnown is false when the run-history source itself is
+  // absent, true when it projected and found no finished runs, and null on a
+  // payload from before the field, where the two cannot be told apart.
+  function activityRunsEmptyNote(runsKnown) {
+    if (runsKnown === true) return "no agent runs in this period";
+    if (runsKnown === false) return "run history unavailable";
+    return ACTIVITY_LEGACY_RUNS_NOTE;
+  }
+
   function parseActivity(d) {
     var online = !!d && d.available !== false;
     if (!online) return { online: false };
     return {
       online: true,
+      windowHours: num(d.windowHours),
+      runsKnown: d.runsKnown === undefined ? null : !!d.runsKnown,
       merged: num(d.merged), prsOpened: num(d.prsOpened), issuesCreated: num(d.issuesCreated),
       spark: sparkPoints(d.sparkline),
       runs: arr(d.recentRuns).map(function (r) {
@@ -396,13 +465,29 @@ var HiveWidgetCore = (function () {
       laneCount: laneCount,
       items: items.map(function (it) {
         var at = clamp(num(it.lane), 0, laneCount - 1);
+        // claimant: subtle glyph at end of row (after right meta); only when a live
+        // claim holds the row. Shape distinguishes kind (hive/human/clanker),
+        // never colour. Tooltip carries holder and claim age.
+        var claimant = null;
+        if (it.claimantKind || it.claimantName) {
+          var kindRaw = str(it.claimantKind).trim();
+          var kind = (kindRaw === "hive" || kindRaw === "human" || kindRaw === "clanker")
+            ? kindRaw : "hive";
+          var parts = [kind + " working"];
+          var name = str(it.claimantName).trim();
+          if (name) parts.push(name);
+          var age = num(it.claimantAgeSeconds);
+          if (isFinite(age) && age >= 0) parts.push("claimed " + ageWord(age) + " ago");
+          claimant = { kind: kind, tooltip: parts.join(" · ") };
+        }
         return {
           title: clip(it.title || ((it.kind || "item") + " #" + num(it.number)), TITLE_MAX),
           lane: at,
           chevrons: laneCount,
           needsHuman: !!it.needsHuman,
           reason: str(it.needsHumanReason),
-          right: (it.laneName ? it.laneName + " · " : "") + ageWord(it.ageSeconds)
+          right: (it.laneName ? it.laneName + " · " : "") + ageWord(it.ageSeconds),
+          claimant: claimant
         };
       }),
       hidden: Math.max(0, num(d.total) - items.length)
@@ -633,17 +718,23 @@ var HiveWidgetCore = (function () {
       }
       case "activity": {
         out.compact = { text: vm.merged + " merged", color: C.ok };
+        var suffix = activityWindowSuffix(vm.windowHours);
+        var titles = activityStatTitles(vm.windowHours);
+        // Subtitle explaining the three figures.
+        b.push(block("note", { text: activitySubtitle(vm.windowHours), color: C.muted }));
         b.push(block("stats", { items: [
-          { label: "MERGES", value: String(vm.merged), color: C.ok, labelColor: C.muted },
-          { label: "PRS", value: String(vm.prsOpened), color: C.info, labelColor: C.muted },
-          { label: "ISSUES", value: String(vm.issuesCreated), color: C.accent, labelColor: C.muted }
+          { label: "MERGES" + suffix, value: String(vm.merged), color: C.ok, labelColor: C.muted, title: titles.merges },
+          { label: "PRS OPENED" + suffix, value: String(vm.prsOpened), color: C.info, labelColor: C.muted, title: titles.prs },
+          { label: "ISSUES" + suffix, value: String(vm.issuesCreated), color: C.accent, labelColor: C.muted, title: titles.issues }
         ] }));
-        b.push(block("spark", { points: vm.spark, color: C.ok }));
+        b.push(block("spark", { points: vm.spark, color: C.ok, title: activitySparkTitle(vm.windowHours) }));
+        // Visible caption under the sparkline tying it to merges.
+        b.push(block("note", { text: activitySparkCaption(vm.windowHours), color: C.muted }));
         b.push(block("divider", { color: C.border }));
         vm.runs.forEach(function (r) {
           b.push(block("item", { lead: "›", leadColor: color(r.status), text: r.title, textColor: C.muted, right: r.stage, rightColor: C.muted }));
         });
-        if (vm.runs.length === 0) b.push(block("note", { text: "no recent runs", color: C.muted }));
+        if (vm.runs.length === 0) b.push(block("note", { text: activityRunsEmptyNote(vm.runsKnown), color: C.muted }));
         break;
       }
       case "activity-detail": {
@@ -656,12 +747,14 @@ var HiveWidgetCore = (function () {
         ], labelColor: C.muted }));
         b.push(block("divider", { color: C.border }));
         vm.items.forEach(function (it) {
-          b.push(block("item", {
+          var itemFields = {
             chevrons: it.chevrons, lane: it.lane, chevronColor: C.accent, chevronTrack: C.border,
             text: it.title, textColor: C.text,
             chip: it.needsHuman ? "NH" : "", chipColor: C.background, chipBackground: C.warn,
             right: it.right, rightColor: C.muted
-          }));
+          };
+          if (it.claimant) itemFields.claimant = it.claimant;
+          b.push(block("item", itemFields));
         });
         if (vm.items.length === 0) b.push(block("note", { text: "no open work", color: C.muted }));
         if (vm.hidden > 0) b.push(block("note", { text: "+" + vm.hidden + " more", color: C.muted }));
@@ -743,6 +836,27 @@ var HiveWidgetCore = (function () {
     });
   }
 
+  // skinDigest is the digest a cached skin response was built from.
+  function skinDigest(spec) {
+    return spec && typeof spec === "object" && typeof spec.digest === "string" ? spec.digest : "";
+  }
+
+  // skinDue reports whether the skin must be re-read now (#22969 S-51):
+  //   - nothing is cached yet, or
+  //   - the widget follows the hive (skinMode "follow" or unset) and the
+  //     digest the data response reported (X-Hive-Skin-Digest, read by the
+  //     host into liveDigest) differs from the cached one, so an owner's new
+  //     skin pick lands on this poll instead of after the TTL, or
+  //   - the cached palette is older than SKIN_REFRESH_MS (the 60 s staleness
+  //     bound, which also covers a pinned skin and a hive with no header).
+  // A pinned skin is never compared: the widget asked for that look, not the
+  // one the hive's selection names.
+  function skinDue(now, fetchedAt, liveDigest, cachedDigest, skinMode) {
+    if (!fetchedAt) return true;
+    if ((!skinMode || skinMode === "follow") && liveDigest && liveDigest !== cachedDigest) return true;
+    return now - fetchedAt >= SKIN_REFRESH_MS;
+  }
+
   // skinPath is the skin request for a target: follow mode reads the hive's
   // current look, anything else pins that skin.
   function skinPath(target, skinMode) {
@@ -781,11 +895,21 @@ var HiveWidgetCore = (function () {
       sparkPoints: sparkPoints, sparkPointsMinMax: sparkPointsMinMax,
       usageArc: usageArc, cssColor: cssColor, qmlColor: qmlColor
     },
+    labels: {
+      activityWindowSuffix: activityWindowSuffix,
+      activityStatTitles: activityStatTitles,
+      activitySparkTitle: activitySparkTitle,
+      activitySparkCaption: activitySparkCaption,
+      activitySubtitle: activitySubtitle,
+      activityRunsEmptyNote: activityRunsEmptyNote
+    },
     view: { offline: viewOffline, refused: viewRefused },
     fetchState: fetchState,
     governorStatus: governorStatus,
     card: cardFor,
     skinPath: skinPath,
+    skinDigest: skinDigest,
+    skinDue: skinDue,
     dataPaths: dataPaths
   };
 })();

@@ -201,9 +201,14 @@ unchanged.
 
 The widget is skin-aware: it reads `GET /api/widget/skin` (authenticated by
 the widget token in the `X-Hive-Widget-Token` header, like the iPhone
-widget's summary) for the resolved palette, fonts and radius of the hive's
-current skin — dark and light variants, following the macOS appearance —
-and re-reads it at most every 10 minutes, only re-rendering when the skin
+widget's summary) for the resolved palette, fonts and radius of the look the
+owner's selection names — person (`dashboard.skins.by_user`, where the theme
+menu's quick picker writes), then device (`by_device.desktop`), then the hive
+selection, then the hive default — as dark and light variants, following the
+macOS appearance. It caches the palette and re-reads it when the digest its
+data poll reports in `X-Hive-Skin-Digest` changes, so a new skin pick lands on
+the next poll; `SKIN_REFRESH_S` (60 s) bounds the staleness for a pinned skin
+or a hive that sends no header, and the widget only re-renders when the skin
 digest changes. Offline or unauthenticated, the widget keeps its built-in
 plain palette. The raw `GET /api/widget` JSON payload (agent names and
 running/paused/busy/next-kick state, governor mode, ACMM level, actionable
@@ -304,6 +309,12 @@ with the percentage left and when it resets:
   credits on or spends them. Claude's usage endpoint does not report a
   purchased credit balance or banked limit resets, so the gauge cannot show
   those; claude.ai's Settings › Usage page does.
+  A login with no plan windows that spends usage credits instead of a
+  subscription says so — the row header carries "Plan: usage credits (no
+  subscription)" and the single monthly dial is the credit cap, at 0% once
+  the cap is spent — instead of "no usage figures", so the owner can tell a
+  credits login from a broken probe (#24360). When the credits are off or
+  carry no monthly cap, such a login still has no reading.
 - **Copilot**: the monthly premium-request quota ("Premium requests"), as
   Copilot itself reports it, resetting at the start of each month.
 
@@ -788,8 +799,11 @@ the KPI strip is off.
 The equation is an exact partition: every open issue and pull request counts in
 the first term it matches, so the issue equation and the PR equation each sum to
 their open counts. With the Overview card the term tiles count the card's
-groups instead, and the Your turn tile is named **Needs a person** (key
-`your-turn`); see [Overview](dashboard-sections/overview-and-metrics.md#overview).
+groups instead, including **Needs a person** (key `your-turn`). The separate,
+hive-wide **Your turn** tile is not part of the equation. It counts the stage
+tracker's `your_turn` set — the same number as the topbar pill, the sidebar
+badge and the activity monitor chip; see
+[Overview](dashboard-sections/overview-and-metrics.md#overview).
 The terms, in the order they are tried:
 
 1. **Your turn** — every item the server decided is waiting on a person (the
@@ -831,9 +845,11 @@ hold-adjacent/other remainder rows. See [Outside buckets](#outside-buckets)
 for the bucket-by-bucket rules and [labels-and-control-signals.md](labels-and-control-signals.md)
 for the label semantics behind hold, exempt, and hard-suppress signals. Its
 `actionableNow.issues` and `actionableNow.prs` splits always sum to
-`actionableNow.total`. Clicking the **Your turn** tile (**Needs a person** with
-the Overview card) filters Projects to the items it counts; no tile or filter on the Overview is labelled
-blocked/needs-human any more.
+`actionableNow.total`. Clicking the separate **Your turn** tile opens the same
+Your turn list in the activity monitor as the topbar pill, the sidebar badge
+and the monitor chip; the equation tiles filter Projects to the items they
+count. No tile or filter on the Overview is labelled blocked/needs-human
+any more.
 
 Operators can view each Issues or PRs panel as a donut, pie, horizontal bar,
 single 100% stacked bar, line/spark trend, or age histogram. Every shape plots
@@ -873,7 +889,7 @@ and exposes the editable rows.
 | Exempt labels | Issue or PR carries a deny-list label and is never agent work. | `governor.labels.exempt` plus permanent labels such as `do-not-merge`. | Settings → Labels → Exempt labels, or edit `hive.yaml`. |
 | Reporter triage | Reporter trust is enabled and the issue author is not trusted yet. | `project.issue_filter.reporter_trust` trusted associations/logins and untrusted required labels. | Settings → Labels → Reporter trust. |
 | Project issue filter | Issue lacks every required allow-list label. It carries no stage label, and a `/hive approve` on it names the label that would admit it. | `project.issue_filter.require_labels`. | Settings → Labels → Required labels. |
-| Agent proposal | A non-human strategist or outreach proposal lacks an approved-direction label, human assignee, or acknowledged split parent. The Activity Monitor reason is `Agent proposal awaiting approved-direction`. | `project.issue_filter.agent_proposal` (omitted for defaults; `agent_proposal: {}` disables the gate). | Edit `hive.yaml`; see [Agent-filed direction proposals](agent-configuration.md#agent-filed-direction-proposals). |
+| Agent proposal | A non-human strategist or outreach proposal lacks an approved-direction label, human assignee, or acknowledged split parent, and the self-authorization hold is on for the repo (the gate is skipped where the hold is off, such as ACMM L6 or a per-repo override). The Activity Monitor reason is `Agent proposal awaiting approved-direction`. | `project.issue_filter.agent_proposal` (omitted for defaults; `agent_proposal: {}` disables the gate). | Edit `hive.yaml`; see [Agent-filed direction proposals](agent-configuration.md#agent-filed-direction-proposals). |
 | Standing meta/advisory | Hive's own advisory report or issue labelled `hive/advisory`; it is coordination state, not work. | Fixed scanner rule: advisory title/label. | Rename/close the advisory, or remove the advisory label if it should become work. |
 | Dependency dashboard | Bot dependency dashboard control panel, not a concrete task. | Fixed scanner rule: Renovate/Dependabot-style bot author plus Dependency/Renovate Dashboard title. | File concrete child issues or close/rename the dashboard issue. |
 | Draft PRs | Pull request is open but marked draft. | GitHub draft state. | Use GitHub's **Ready for review** action. |
@@ -904,8 +920,8 @@ and on the issue export `card_churn_prs`, the pull requests behind an issue
 churn row (empty on every other row; in the CSV, `owner/repo#N state link`
 entries separated by `;`).
 The `card_band` and `card_group` query filters (repeatable) keep only the rows
-in those card bands or groups (`card_group=your-turn` is the **Needs a person**
-tile), and the `.json` exports add `card_bands[]`,
+in those card bands or groups (`card_group=your-turn` is the **Needs a
+person** group), and the `.json` exports add `card_bands[]`,
 `card_groups[]` and `card_remainder`, counted over the rows returned (an item
 listed twice counts once; `card_remainder` is 0 when the export filters rows).
 Cookie sessions work directly; token-authenticated
@@ -1205,7 +1221,7 @@ means the situation cannot occur at that level.
 | Non-draft, unheld PR (not this hive's App, agents or a contributor agent, not hive-attributed; the stage pass vetted the author as another bot before it wrote the reason, so a trusted bot or a machine user's login counts too) with no `needs-human`, `hold`, `do-not-merge` or `needs-rebase` label, no conflict and no required check reported red, whose stage record is at `stage/085-needs-decision` for its current head with reason `bot-author:optional-red:<check>` (the stage pass's park of a bot's PR that only a person merges, red only on failed checks the base does not require; see [stage-labels.md](labels-and-control-signals/stage-labels.md)) | Yours, `DECIDE` (`bot_pr_optional_red`: "Only the non-required check `<check>` is red; this PR needs a person to merge it, the merge-request relay refuses a PR with any failed check, and the hive won't fix a bot's branch. Merge it by hand if the failure is acceptable, or close or hold the update."). It is read from the stage record, never from the raw CI facts, so a bot's PR the lanes merge on their own is never in the inbox for it, and another 085 reason keeps its own row. It is decided ahead of the gate labels and stays the same while the park stands, check re-runs on that head included. Before, such a PR was `hand_merge_required` only while the check re-ran: where `auto_merge.required_checks` is not declared the merge classifier files a red head as CI failing, so the row left the inbox each time the check went red ([projectbluefin/dakota-iso#417](https://github.com/projectbluefin/dakota-iso/pull/417)) | same | same | same |
 | Non-draft, unheld PR labelled `stage/085-needs-decision` whose stage record, for its current head, has reason `workflow-approval-required:held-runs:<ids>` (GitHub holds the head's workflow runs behind its approve-workflows gate and the hive's approval policy did not approve them) | Yours, `DECIDE` (`workflow_runs_held`: "GitHub is holding workflow runs `<ids>` on this head for a maintainer's approval, and the hive does not approve them on its own. Review the change, then click Approve and run on GitHub (or approve it on the Activity monitor), or close it."), decided ahead of the gate labels. A PR the stage pass moves to 085 after the snapshot's decisions were made (it re-parks such a PR after each review pass) is re-decided when the webhook patch carrying the label lands, so its row and card never read "No rule matched" until the next full refresh ([#22870](https://github.com/hivecommons/hive/issues/22870)) | same | same | same |
 | Non-draft, unheld PR at `stage/085-needs-decision` whose stage reason is `merge-refused:review-required` (GitHub refused the hive's merge or merge-queue enqueue for a missing approving review; the stage store's reason, the one the Activity monitor shows, read for the head the stage pass last saw), whose GitHub review decision is not `CHANGES_REQUESTED`, that the review decision still blocks as in the row below (`REVIEW_REQUIRED`, or a null decision with a code owner's review outstanding), and that carries no other label of the Gated-band row above | Yours: `REVIEW` (`review_decision_required`), with the same reason as the row below, ahead of the 085 parking label: it waits on the same approval as a PR the hive has not tried to merge yet, and the Overview card shows both under Approve. The refusal keeps `DECIDE` (`parked_needs_decision`) when GitHub reports `CHANGES_REQUESTED` (approving is not the step), when the PR's head is no longer the one the stage pass refused, and when GitHub reports no review decision and no code owner's review is outstanding (approved, or not read). Every other 085 reason keeps `DECIDE` too: a fork guard, a reviewer's `requires_human`, a sign-off, a refused merge method (`merge-refused:method-not-allowed`, `native-merge-queue-method`), a merge queue that kept failing the head (`native-merge-queue-rejected-repeatedly`), an enqueue GitHub refused for a failing required check (`merge-refused:required-check-failing:<check>`) and unresolved review conversations | same | same | same |
-| Non-draft, unheld PR whose GitHub review decision is `REVIEW_REQUIRED` or `CHANGES_REQUESTED` with a named branch-protection rule, or whose decision is null while GitHub reports it `blocked` with green required checks on a base branch that requires a code owner's review (`protection.code_owner_review_required`) — the merge classifier's skip | Yours — `REVIEW` (`review_decision_required`, with the rule as the reason; for the code-owner case "code-owner review required by `<rule source>`") | same | same | same |
+| Non-draft, unheld PR whose GitHub review decision is `REVIEW_REQUIRED` or `CHANGES_REQUESTED` with a named branch-protection rule, or whose decision is null while GitHub reports it `blocked` with green required checks on a base branch that requires a code owner's review (`protection.code_owner_review_required`) — the merge classifier's skip | Yours — `REVIEW` (`review_decision_required`, with the rule as the reason; for the code-owner case "code-owner review required by `<rule source>`"), except when the latest trusted person's `CHANGES_REQUESTED` review was submitted against the PR's current head and the author has not pushed since: the author's push is the next move, so the PR is not your turn and waits as Blocked -> Author to update the PR, and the approval returns once a new head is pushed ([#23981](https://github.com/hivecommons/hive/issues/23981)) | same | same | same |
 | Non-draft, unheld PR the merge classifier calls eligible whose author no Hive merge lane admits (self-authored, trusted bot, trusted author, contributor lane) | Yours — `REVIEW` (`hand_merge_required`) | same | same | same |
 | Non-draft, unheld contributor-lane PR that no earlier rule made your turn, whose merge verdict carries a confirmed CI reporting stall (`ci_reporting_stall`): the contributor lane refused the merge relay because GitHub still reports a required check unfinished after its Actions job finished, seen twice across the propagation grace on the head the verdict judged ([CI reporting](hive-merge.md)). The merge classifier attaches the observation the CI evaluation recorded for that exact head; the decision reads only that, never reason text. Hive-authored, trusted-bot and trusted-author PRs do not take this path. Not `ci-reporting-unverified` (an API refusal), not a mismatch still inside the grace, not a verdict GitHub itself blocks (a conflict), not a hand merge, and not a head the review returned for changes. The stage stays CI-pending and every gate is unchanged; the hive re-runs nothing. The row clears on the first pass whose verdict no longer reports the stall (a new attempt, a new head, or the check finishing) | Yours: `REVIEW` (`ci_reporting_stalled`: "GitHub still shows check 'NAME' running though its job finished (run R, attempt A). Look at the run (link), then re-run that job: gh run rerun R --job J -R owner/repo."). The Overview card shows it under Your turn, on the Other row, and the Activity monitor lists it in Waiting on you | same | same | same |
 | Non-draft, unheld PR that passes every merge gate but that no Hive sweep will merge: its repo's auto-merge is off, or a sweep's merge into its base branch was refused because the base only accepts merges through GitHub's merge queue (`merge-queue-required`; Hive merges over REST and cannot enqueue). A PR that wears an `auto_merge.human_merge_labels` label (or `needs-owner-merge`, which the human-merge-path rule adds) or a breaking-change title is one too, whoever opened it, a trusted bot and the App included: every merge lane skips it with `human-merge-required`, so its verdict reason starts `human-merge-required:` and it leaves `merge-eligible.json`. In a repo whose auto-merge is off, a PR held only by a Hive-side gate (outstanding verdict: a contributor-lane refusal, a red check nobody declared required, a soak) is a hand merge too, and the reason names that gate and the switch; a PR GitHub itself blocks (a conflict, a failing required check) stays the author's. So is one whose verdict is unknown because GitHub's mergeability (or a forge's CI) was not read, for example while GitHub reads fail on a secondary rate limit: no sweep merges in that repo whatever GitHub says, so the PR stays in the inbox through the read failure, and once a pass reads a PR GitHub blocks it goes back to its author ([#22405](https://github.com/hivecommons/hive/issues/22405)). A PR blocked only because CI is still pending (`blocked — CI pending`, for example after a restart) is a hand merge there too: there is no conflict and no red required check to fix, and no sweep merges in that repo once the checks report either; elsewhere the Overview card shows it as Other reason (`stage:090:ci_pending`) until the checks report ([#22582](https://github.com/hivecommons/hive/issues/22582)). In a repo whose auto-merge is on, a PR that passes every merge gate but whose merge relay the contributor lane refuses for a reason no Hive lane will clear is a hand merge too: a trust or admission reason such as `contributor-lane:no-linked-issue`, `contributor-lane:no-claim`, a claim tier outside `require_tiers` or the author's association, the lane itself switched off (`contributor-lane:disabled`) or scoped to other repos (`contributor-lane:repo-not-allowed`), or a diff fence the lane never lifts by itself (`contributor-lane:workflow-path`, cleared only by a person's approval of the head or merge, and `contributor-lane:tests-removed`). The reason names the refusal and ends `no Hive lane merges this PR, so a person merges it`, and on the Overview card a `stage/090-ready-for-human-merge` PR of that shape is Merge by hand instead of Unexplained. A temporary refusal (a soak, a head too new, no reviewer verdict yet) is not: the lane merges the PR itself once it clears. A PR still awaiting the hive's review of its head (`awaiting review approval`) is a hand merge too, and so is a `requires_human` or reject head (the review's own hold brings it to a person first; once a person releases that hold, the hand merge is the ask). A PR whose current head the review returned for changes (`changes_requested`, not also held for a person) is not offered as a merge, whoever opened it and whichever gate stopped it first: its verdict carries `review_changes_requested`, and when the review gate is the one that stopped it the reason says `the hive's review did not approve this head (changes requested)`. A person's or a contributor agent's such PR waits on its author; another bot's PR the hive will not push fixes to is `bot_pr_review_changes` (above). It is not in the Merge-eligible band | Yours — `REVIEW` (`hand_merge_required`, with the classifier's reason) | same | same | same |
@@ -1693,14 +1709,35 @@ none when the batch PR query already answered.
 
 ### Settings → Labels → Reporter trust: clanker-requested
 
-The Reporter trust block also controls the opt-in `clanker_requested` policy, which steers untrusted contributors to the [ClankeR relay](contributor-relay.md#steering-outside-prs-to-the-relay-clanker_requested):
+The Reporter trust block also controls the opt-in `clanker_requested` policy, which parks, closes or reports pull requests from authors the hive has not approved and steers them to the [ClankeR relay](contributor-relay.md#steering-outside-prs-to-the-relay-clanker_requested). That section has the full rules; this one covers the controls.
 
-- **Toggle** for `project.issue_filter.reporter_trust.clanker_requested` (off by default).
+Hive-wide controls, under **Clanker-requested PRs**:
+
+- **Toggle** for `project.issue_filter.reporter_trust.clanker_requested`, the hive-wide switch (off by default). While it is off, repositories that inherit do nothing, and a repository with its own action still runs it.
 - **Label name** (placeholder `clanker-requested`) for `clanker_requested_label`; it must not be blank.
-- **Comment addendum** textarea for `clanker_requested_addendum` (optional, max 1000 bytes).
-- A live **preview** of the comment text, updated as you type.
+- **Comment addendum** textarea for `clanker_requested_addendum` (optional, max 1000 bytes), appended to the issue comment and to both PR notices. A live **preview** of the issue comment updates as you type.
+- **Action for unapproved PRs**: `park` (the default: label, hold and one notice), `close` (one close notice, then close) or `report` (no change on GitHub; a `clanker_requested_would_close` audit entry).
+- **Approved tiers**: one checkbox per contributor trust tier for `clanker_requested_approved_tiers`. Unconfigured, `trusted`, `merger` and `advisor` are checked. A tier approves an author only with a verified GitHub login and never when the contributor is revoked.
+- **Approved accounts**: add a GitHub login and the dashboard looks up its account ID (`POST /api/clanker-requested/accounts/resolve`, owner only; an unknown login returns `404` and is not added). Each entry shows the login and the ID, and is matched on the ID, so it survives a rename.
+- **Close notice** and **Park notice** textareas (max 4000 bytes; empty uses the built-in wording) with the `{linked_issues}` and `{relay_setup_url}` placeholders. **Preview** renders the notice with an example linked issue, the relay link and the addendum through `POST /api/clanker-requested/notice/preview` and posts nothing to GitHub. **Reset** restores the built-in wording.
 
-`GET`/`PUT /api/config/governor` expose and validate `clankerRequested`, `clankerRequestedLabel` and `clankerRequestedAddendum`. See [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md#clanker-requested-policy-for-outside-prs).
+Association approval (the trusted associations and trusted logins above in the same block) always applies, and PRs from the hive's App and identities, from GitHub bot accounts and through the relay are always exempt; no control removes them.
+
+Per-repository overrides are on each repository's row in **Settings → Repos**:
+
+- **Clanker-requested action**: `inherit`, `off`, `park`, `close` or `report`. A repository with its own action runs it even while the hive-wide switch is off, so one repository can opt in alone.
+- **Approved tiers**: a comma-separated list that replaces the hive-wide set for this repository. Blank inherits; `none` saves an empty set, so no tier approves anyone there.
+- **Extra approved accounts**: added by login through the same lookup. They add to the hive-wide list and never remove from it.
+- **Close notice** and **Park notice** overrides; blank inherits the hive notice.
+- **Clear all overrides** returns the repository to the hive-wide policy.
+
+`GET /api/config/governor` returns the hive-wide values in `reporterTrust` (`clankerRequested`, `clankerRequestedLabel`, `clankerRequestedAddendum`, `clankerRequestedAction`, `clankerRequestedApprovedTiers`, `clankerRequestedApprovedUsers`, `clankerRequestedCloseMessage`, `clankerRequestedParkMessage`, plus `knownClankerActions`, `knownClankerRepoActions`, `knownContributorTiers` and the built-in `defaultClankerCloseMessage` and `defaultClankerParkMessage`), and each repository's `effective` and own `value` in `repoClankerRequested`. `PUT /api/config/governor` saves the hive-wide values and `PUT /api/config/governor/repos` saves `repoClankerRequested`. Both validate the values and audit each change with its before and after values.
+
+**Clearing the parked backlog.** For a repository whose effective action is `park` or `close`, an owner can close the PRs this policy parked: `POST /api/clanker-requested/backlog/preview` lists the eligible PRs with a fingerprint, and `POST /api/clanker-requested/backlog/confirm` queues them. A confirmation for a list that changed since the preview is refused with `409` and the new list. Hive closes at most 10 per poll, after new PRs, re-checks each one first, posts the close notice, does not count these closes toward the hourly safety limit, and records the run as the operator's action. The Repos row has no backlog button yet; call the endpoints with an owner session.
+
+**Seeing it work.** Automatic closes are capped at 60 per repository per hour; beyond that a PR is parked and a `clanker_requested_safety_deferred` entry is written. Every park, close, re-close, would-close, deferral, release and backlog run is in the **Audit Log** section: filter by action `clanker_requested_*` and the repository. The recommended rollout is to set one repository to `report`, read its would-close entries, then switch it to `close`. On a hub-managed hive, upgrade the hub before changing these settings; an older hub's configuration sync drops them.
+
+See [Contributor trust tiers and delegated agent roles](contributor-trust-and-roles.md#clanker-requested-policy-for-outside-prs).
 
 ## Appearance themes
 
@@ -1856,10 +1893,12 @@ Beyond the combined `hive-status.widget.jsx`, the repository ships five focused
 widgets under `dashboard/ubersicht/` — one panel each, phone-widget sized, so an
 operator can place only the readout they want on a desktop. Each is skin-aware
 in the same way as the combined widget: it reads `GET /api/widget/skin` with
-the read-only widget token in the `X-Hive-Widget-Token` header, re-reads it at
-most every 10 minutes, re-renders only when the skin digest changes, and keeps
-its built-in plain palette when the skin or the data is absent. Every widget
-polls on a bounded, named interval and carries no hive-specific strings.
+the read-only widget token in the `X-Hive-Widget-Token` header, follows the
+same selection order, re-reads the palette when the `X-Hive-Skin-Digest` its
+data poll reports changes (60 s `SKIN_REFRESH_S` as the staleness bound),
+re-renders only when the skin digest changes, and keeps its built-in plain
+palette when the skin or the data is absent. Every widget polls on a bounded,
+named interval and carries no hive-specific strings.
 
 | Widget | File | Reads | Shows |
 | --- | --- | --- | --- |
@@ -1867,7 +1906,7 @@ polls on a bounded, named interval and carries no hive-specific strings.
 | Cost | `cost.widget.jsx` | `GET /api/widget/cost` | Estimated total spend, the hour/day/week/month windows, the budget projection, token totals, a cumulative-spend sparkline, and up to four mini remaining-usage horseshoes (provider + % left). |
 | Governor | `governor.widget.jsx` | `GET /api/widget/governor` | Status first (active, mode, breaker, budget-exhausted), then the BP issues/PRs split with the needs-human count, the budget, hold counts, queue, paused lanes, and the same mini usage horseshoes. |
 | Contributors | `contributors.widget.jsx` | `GET /api/widget/contributors` | Pool counters (registered, online, active, abandoned, PRs) and the top contributors by reported PRs. |
-| Customers | `customers.widget.jsx` | `GET /api/widget/customers` | **Derived aggregates only:** total people, 7/30-day growth, activity levels, a satisfaction distribution and a new-per-day sparkline. The widget carries a visible **derived** badge and states "no names or domains". |
+| Customers | `customers.widget.jsx` | `GET /api/widget/customers` | **Derived aggregates only:** total people, 7/30-day growth, activity levels, a satisfaction distribution and a new-per-day sparkline. The widget carries a visible **derived** badge and states "no names or domains". The panel is owner, merger and read-write for interactive sessions; the read-only widget token and Linux widget keys get the derived aggregate, and a plain read-role session gets the empty derived fallback. |
 
 Every focused widget carries the same self-update block as the combined
 widget: it fetches its own latest source from `GET /api/widget/source/<name>`

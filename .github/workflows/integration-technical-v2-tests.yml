@@ -110,17 +110,32 @@ jobs:
       if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
-    - name: Warm shared Go tool cache (serialize the cold-cache population)
+    - name: Detect baked Go/Node toolchain
+      id: baked
       if: steps.select.outputs.run == 'true'
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
+    - name: Warm shared Go tool cache (serialize the cold-cache population)
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       with:
         cache: false
         go-version-file: src/go.mod
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: race
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -128,6 +143,11 @@ jobs:
       if: steps.select.outputs.run == 'true'
       run: |
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        # Hot-CI phase 1: use the gotestsum baked into the runner image.
+        if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+          echo "using baked $(gotestsum --version)"
+          exit 0
+        fi
         # Bounded retries (#23062): a transient sum.golang.org or
         # proxy.golang.org stream reset must not fail the shard before its
         # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -155,7 +175,7 @@ jobs:
         restore-keys: |
           hive-go-build-${{ runner.os }}-${{ runner.arch }}-
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
       with:
         node-version: '22'
     - name: Guard shared node tool cache (repair a half-written entry)
@@ -245,19 +265,27 @@ jobs:
         - lane: dashboard
           pkg: pkg/dashboard
           idx: 1
-          total: 4
+          total: 6
         - lane: dashboard
           pkg: pkg/dashboard
           idx: 2
-          total: 4
+          total: 6
         - lane: dashboard
           pkg: pkg/dashboard
           idx: 3
-          total: 4
+          total: 6
         - lane: dashboard
           pkg: pkg/dashboard
           idx: 4
-          total: 4
+          total: 6
+        - lane: dashboard
+          pkg: pkg/dashboard
+          idx: 5
+          total: 6
+        - lane: dashboard
+          pkg: pkg/dashboard
+          idx: 6
+          total: 6
         - lane: scheduler
           pkg: pkg/scheduler
           idx: 1
@@ -268,6 +296,18 @@ jobs:
           total: 3
         - lane: scheduler
           pkg: pkg/scheduler
+          idx: 3
+          total: 3
+        - lane: github
+          pkg: pkg/github
+          idx: 1
+          total: 3
+        - lane: github
+          pkg: pkg/github
+          idx: 2
+          total: 3
+        - lane: github
+          pkg: pkg/github
           idx: 3
           total: 3
     runs-on: ubuntu-latest
@@ -289,6 +329,7 @@ jobs:
         case "$LANE" in
           dashboard) RUN_LANE=$RUN_DASHBOARD ;;
           scheduler) RUN_LANE=$RUN_SCHEDULER ;;
+          github) RUN_LANE=$RUN_GITHUB ;;
           *) RUN_LANE=true ;;
         esac
         if [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
@@ -301,17 +342,32 @@ jobs:
       if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
-    - name: Warm shared Go tool cache (serialize the cold-cache population)
+    - name: Detect baked Go/Node toolchain
+      id: baked
       if: steps.select.outputs.run == 'true'
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
+    - name: Warm shared Go tool cache (serialize the cold-cache population)
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       with:
         cache: false
         go-version-file: src/go.mod
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: race
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -319,6 +375,11 @@ jobs:
       if: steps.select.outputs.run == 'true'
       run: |
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        # Hot-CI phase 1: use the gotestsum baked into the runner image.
+        if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+          echo "using baked $(gotestsum --version)"
+          exit 0
+        fi
         # Bounded retries (#23062): a transient sum.golang.org or
         # proxy.golang.org stream reset must not fail the shard before its
         # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -346,7 +407,7 @@ jobs:
         restore-keys: |
           hive-go-build-${{ runner.os }}-${{ runner.arch }}-
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
       with:
         node-version: '22'
     - name: Guard shared node tool cache (repair a half-written entry)
@@ -399,7 +460,7 @@ jobs:
         LANE: ${{ matrix.lane }}
         PKG: ${{ matrix.pkg }}
         HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
-      run: "set -o pipefail\nROOT=\"$PWD\"\nexport LC_ALL=C # Regex length guards below must count bytes.\nexport TEST_PACKAGE=\"github.com/hivecommons/hive/$PKG\"\nexport TEST_DIR=\"$ROOT/$PKG\"\nexport TEST_BINARY=\"$ROOT/$LANE.test\"\ngo test -c -race -cover -o \"$TEST_BINARY\" \"./$PKG\"\n(cd \"$TEST_DIR\" && \"$TEST_BINARY\" -test.short -test.list '.*') | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort > all-tests.txt\nif [ ! -s all-tests.txt ]; then\n  echo \"::error::go test -list produced no test functions for $PKG \u2014 refusing to run an empty slice (fail closed)\"\n  exit 1\nfi\nawk -v n=\"$TOTAL\" -v i=\"$IDX\" 'NR % n == i - 1' all-tests.txt > slice.txt\necho \"slice $IDX/$TOTAL: $(wc -l < slice.txt) of $(wc -l < all-tests.txt) test functions\"\nif [ ! -s slice.txt ]; then\n  echo \"::error::empty $LANE slice \u2014 failing closed\"\n  exit 1\nfi\nexport CHUNK_DIR TEST_SHUFFLE=off\nCHUNK_DIR=$(mktemp -d \"$ROOT/test-chunks.XXXXXX\")\nsplit -l 1000 slice.txt \"$CHUNK_DIR/chunk-\"\nif [ \"$GITHUB_EVENT_NAME\" != \"pull_request\" ]; then TEST_SHUFFLE=on; fi\n# raw-command preserves one JUnit/flake report across all chunks.\n# gotestsum appends -test.run and package arguments on reruns.\ncat > \"$CHUNK_DIR/run.sh\" <<'RUNNER'\n#!/usr/bin/env bash\nset -uo pipefail\ncd \"$TEST_DIR\" || exit 1\nrun_chunk() {\n  local RUN=\"$1\" PROFILE=\"$2\"\n  # MAX_ARG_STRLEN is 131072 bytes; never approach it, even if a\n  # future test has an exceptionally long name. Guard before exec.\n  if [ \"${#RUN}\" -gt 120000 ]; then\n    echo \"::error::chunk regex exceeds 120000 bytes; reduce chunk size\" >&2\n    return 1\n  fi\n  go tool test2json -t -p \"$TEST_PACKAGE\" \"$TEST_BINARY\" \\\n    -test.short -test.count=1 -test.v=test2json -test.timeout=10m \\\n    -test.shuffle=\"$TEST_SHUFFLE\" \"$RUN\" -test.coverprofile=\"$PROFILE\"\n}\nif [ \"$#\" -gt 0 ]; then\n  # Reruns must not overwrite the first-pass coverage.\n  run_chunk \"$1\" \"$CHUNK_DIR/rerun.out\"\n  exit $?\nfi\nstatus=0\nfor chunk in \"$CHUNK_DIR\"/chunk-*; do\n  RUN=\"-test.run=^($(paste -sd'|' \"$chunk\"))$\"\n  run_chunk \"$RUN\" \"$chunk.out\" || status=1\ndone\nexit \"$status\"\nRUNNER\nstatus=0\nif gotestsum --format=standard-verbose --rerun-fails=2 --rerun-fails-max-failures=5 \\\n  --rerun-fails-report=flaky-tests-\"$LANE\"-\"$IDX\".txt \\\n  --junitfile junit-\"$LANE\"-\"$IDX\".xml --raw-command -- bash \"$CHUNK_DIR/run.sh\" \\\n  2>&1 | grep --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-\"$LANE\"-\"$IDX\".log; then\n  :\nelse\n  status=1\nfi\n# The test binary runs under test2json, not the `go test` driver, so\n# nothing prints the `ok <pkg>` / `FAIL <pkg>` summary line the\n# coverage scorer classifies packages by (#14135). Append it.\nif [ \"$status\" -eq 0 ]; then\n  printf 'ok  \\t%s\\t(slice %s/%s)\\n' \"$TEST_PACKAGE\" \"$IDX\" \"$TOTAL\" >> test-\"$LANE\"-\"$IDX\".log\nelse\n  printf 'FAIL\\t%s\\t(slice %s/%s)\\n' \"$TEST_PACKAGE\" \"$IDX\" \"$TOTAL\" >> test-\"$LANE\"-\"$IDX\".log\nfi\n# Sum first-pass counters for identical blocks; never count reruns.\n# Do this even after test failure so the coverage gate has evidence.\nawk 'FNR == 1 { next } { key=$1 \" \" $2; hits[key]+=$3 }\n  END { print \"mode: atomic\"; for (key in hits) print key, hits[key] }' \\\n  \"$CHUNK_DIR\"/chunk-*.out > coverage-\"$LANE\"-\"$IDX\".out\nexit \"$status\"\n"
+      run: "set -o pipefail\nROOT=\"$PWD\"\nexport LC_ALL=C # Regex length guards below must count bytes.\nexport TEST_PACKAGE=\"github.com/hivecommons/hive/$PKG\"\nexport TEST_DIR=\"$ROOT/$PKG\"\nexport TEST_BINARY=\"$ROOT/$LANE.test\"\ngo test -c -race -cover -o \"$TEST_BINARY\" \"./$PKG\"\n(cd \"$TEST_DIR\" && \"$TEST_BINARY\" -test.short -test.list '.*') | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort > all-tests.txt\nif [ ! -s all-tests.txt ]; then\n  echo \"::error::go test -list produced no test functions for $PKG \u2014 refusing to run an empty slice (fail closed)\"\n  exit 1\nfi\nbash \"$GITHUB_WORKSPACE/.github/scripts/slice-tests.sh\" all-tests.txt \"$TOTAL\" \"$IDX\" \"$GITHUB_WORKSPACE/.github/scripts/slice-weights/$LANE.txt\" > slice.txt\necho \"slice $IDX/$TOTAL: $(wc -l < slice.txt) of $(wc -l < all-tests.txt) test functions\"\nif [ ! -s slice.txt ]; then\n  echo \"::error::empty $LANE slice \u2014 failing closed\"\n  exit 1\nfi\nexport CHUNK_DIR TEST_SHUFFLE=off\nCHUNK_DIR=$(mktemp -d \"$ROOT/test-chunks.XXXXXX\")\nsplit -l 1000 slice.txt \"$CHUNK_DIR/chunk-\"\nif [ \"$GITHUB_EVENT_NAME\" != \"pull_request\" ]; then TEST_SHUFFLE=on; fi\n# raw-command preserves one JUnit/flake report across all chunks.\n# gotestsum appends -test.run and package arguments on reruns.\ncat > \"$CHUNK_DIR/run.sh\" <<'RUNNER'\n#!/usr/bin/env bash\nset -uo pipefail\ncd \"$TEST_DIR\" || exit 1\nrun_chunk() {\n  local RUN=\"$1\" PROFILE=\"$2\"\n  # MAX_ARG_STRLEN is 131072 bytes; never approach it, even if a\n  # future test has an exceptionally long name. Guard before exec.\n  if [ \"${#RUN}\" -gt 120000 ]; then\n    echo \"::error::chunk regex exceeds 120000 bytes; reduce chunk size\" >&2\n    return 1\n  fi\n  go tool test2json -t -p \"$TEST_PACKAGE\" \"$TEST_BINARY\" \\\n    -test.short -test.count=1 -test.v=test2json -test.timeout=10m \\\n    -test.shuffle=\"$TEST_SHUFFLE\" \"$RUN\" -test.coverprofile=\"$PROFILE\"\n}\nif [ \"$#\" -gt 0 ]; then\n  # Reruns must not overwrite the first-pass coverage.\n  run_chunk \"$1\" \"$CHUNK_DIR/rerun.out\"\n  exit $?\nfi\nstatus=0\nfor chunk in \"$CHUNK_DIR\"/chunk-*; do\n  RUN=\"-test.run=^($(paste -sd'|' \"$chunk\"))$\"\n  run_chunk \"$RUN\" \"$chunk.out\" || status=1\ndone\nexit \"$status\"\nRUNNER\nstatus=0\nif gotestsum --format=standard-verbose --rerun-fails=2 --rerun-fails-max-failures=5 \\\n  --rerun-fails-report=flaky-tests-\"$LANE\"-\"$IDX\".txt \\\n  --junitfile junit-\"$LANE\"-\"$IDX\".xml --raw-command -- bash \"$CHUNK_DIR/run.sh\" \\\n  2>&1 | grep --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-\"$LANE\"-\"$IDX\".log; then\n  :\nelse\n  status=1\nfi\n# The test binary runs under test2json, not the `go test` driver, so\n# nothing prints the `ok <pkg>` / `FAIL <pkg>` summary line the\n# coverage scorer classifies packages by (#14135). Append it.\nif [ \"$status\" -eq 0 ]; then\n  printf 'ok  \\t%s\\t(slice %s/%s)\\n' \"$TEST_PACKAGE\" \"$IDX\" \"$TOTAL\" >> test-\"$LANE\"-\"$IDX\".log\nelse\n  printf 'FAIL\\t%s\\t(slice %s/%s)\\n' \"$TEST_PACKAGE\" \"$IDX\" \"$TOTAL\" >> test-\"$LANE\"-\"$IDX\".log\nfi\n# Sum first-pass counters for identical blocks; never count reruns.\n# Do this even after test failure so the coverage gate has evidence.\nawk 'FNR == 1 { next } { key=$1 \" \" $2; hits[key]+=$3 }\n  END { print \"mode: atomic\"; for (key in hits) print key, hits[key] }' \\\n  \"$CHUNK_DIR\"/chunk-*.out > coverage-\"$LANE\"-\"$IDX\".out\nexit \"$status\"\n"
     - name: Surface flaky reruns
       id: flaky-reruns
       if: ${{ steps.select.outputs.run == 'true' && (always()) }}
@@ -542,7 +603,7 @@ jobs:
         echo "selection=$selection hub=$run_hub dashboard=$run_dashboard scheduler=$run_scheduler"
     - name: Partition packages into balanced buckets
       id: partition
-      run: "R=4\n# Drop only the monolithic packages that have function-sliced jobs\n# of their own: pkg/hub (test-hub), pkg/dashboard and pkg/scheduler\n# (test-sliced). All their subpackages belong in the rest buckets\n# so coverage floors and the no-test-files gate apply to them too.\n# pkg/hubbackup, pkg/dashboard/webstatic et al. stay here.\n# ./internal/... carries the shared test helpers (internal/testutil)\n# and their contract tests, such as the time.Sleep ratchet in\n# sleep_ratchet_test.go.\ngo list ./pkg/... ./cmd/... ./internal/... \\\n  | awk '$0 == \"github.com/hivecommons/hive/pkg/hub\" { next }\n         $0 == \"github.com/hivecommons/hive/pkg/dashboard\" { next }\n         $0 == \"github.com/hivecommons/hive/pkg/scheduler\" { next }\n         { print }' \\\n  | LC_ALL=C sort > rest-pkgs.txt\nif [ ! -s rest-pkgs.txt ]; then\n  echo \"::error::go list produced no rest packages \u2014 failing closed\"\n  exit 1\nfi\n# Affected-package selection narrows membership only after the\n# fail-closed check above ran on the full list. The bucket count\n# stays R, so every `test (rest i/R)` context still reports; a\n# bucket left empty succeeds without running (see test-rest).\nif [ \"$(head -n1 ../affected-pkgs.txt)\" != all ]; then\n  grep -Fx -f ../affected-pkgs.txt rest-pkgs.txt > rest-selected.txt || true\n  echo \"affected-package selection: $(wc -l < rest-selected.txt) of $(wc -l < rest-pkgs.txt) rest packages\"\n  mv rest-selected.txt rest-pkgs.txt\nfi\n\n# Weights = measured -short -race package wall seconds on the\n# hive-runners fleet, mean of two v5 push runs (40383615331 and\n# 40382244011, 2026-10-26, rounded). Re-measure with: for each\n# `test (rest i/R)` job log, grep the\n# `ok  github.com/hivecommons/hive/<pkg>  <N>s` lines. Anything\n# under ~5s is noise and takes the 1s default. Packages inside a\n# bucket run concurrently under one go test, so a bucket's wall\n# clock is its heaviest package plus compile time \u2014 the table\n# mainly has to keep the big ones apart, and the sum-based greedy\n# below does that while spreading the compile load. pkg/hub/spoke\n# is the floor now that pkg/dashboard and pkg/scheduler are sliced\n# (test-sliced above): the widest bucket can never be faster than\n# it. pkg/dashboard and pkg/scheduler are listed so a stale\n# exclusion above still yields a sane partition. pkg/github is\n# ~1s with ~1% coverage on push runs but 70s on pull requests (PR\n# 14407's run 40387365403), where it is weighed \u2014 measure it from a\n# PR run, not a push run.\nweight() {\n  case \"$1\" in\n    */pkg/dashboard)  echo 219 ;;\n    */pkg/scheduler)  echo 199 ;;\n    */pkg/hub/spoke)  echo 85 ;;\n    */pkg/config)     echo 82 ;;\n    */pkg/github)     echo 70 ;;\n    */cmd/hive)       echo 69 ;;\n    */crux/proxy)     echo 56 ;;\n    */pkg/dashboard/webstatic) echo 35 ;;\n    */pkg/hubbackup)  echo 30 ;;\n    */pkg/advisory)   echo 29 ;;\n    */internal/testutil) echo 22 ;;\n    */pkg/ioscan)     echo 16 ;;\n    */pkg/hivectl)    echo 15 ;;\n    */pkg/tui)        echo 14 ;;\n    */pkg/discord)    echo 12 ;;\n    */pkg/fleetreport) echo 11 ;;\n    */pkg/hivectl/commands) echo 10 ;;\n    */pkg/stageengine) echo 10 ;;\n    */pkg/writeback) echo 10 ;;\n    */pkg/apphealth)  echo 9 ;;\n    */pkg/rotation)   echo 9 ;;\n    */pkg/beads)      echo 8 ;;\n    */pkg/github/automerge) echo 8 ;;\n    */crux/api/callback) echo 6 ;;\n    */crux/inference) echo 6 ;;\n    */cmd/hive-backup) echo 5 ;;\n    */pkg/mint)       echo 5 ;;\n    */pkg/policies)   echo 5 ;;\n    *)                echo 1  ;;\n  esac\n}\n\n# Deterministic greedy LPT: stable-sort by weight desc (name asc on\n# ties), assign each package to the currently lightest bucket\n# (lowest index on ties).\nwhile read -r p; do\n  echo \"$(weight \"$p\") $p\"\ndone < rest-pkgs.txt | sort -k1,1nr -k2,2 > weighted.txt\n\ndeclare -a LOAD BUCKET\nfor ((i=0; i<R; i++)); do LOAD[i]=0; BUCKET[i]=\"\"; done\nwhile read -r w p; do\n  best=0\n  for ((i=1; i<R; i++)); do\n    if [ \"${LOAD[i]}\" -lt \"${LOAD[best]}\" ]; then best=$i; fi\n  done\n  BUCKET[best]=\"${BUCKET[best]} $p\"\n  LOAD[best]=$(( LOAD[best] + w ))\ndone < weighted.txt\n\nINCLUDE=\"\"\nfor ((i=0; i<R; i++)); do\n  pkgs=\"${BUCKET[i]# }\"\n  echo \"bucket $((i+1))/$R (weight ${LOAD[i]}): $pkgs\"\n  [ -n \"$INCLUDE\" ] && INCLUDE=\"$INCLUDE,\"\n  INCLUDE=\"$INCLUDE{\\\"idx\\\":$((i+1)),\\\"total\\\":$R,\\\"pkgs\\\":\\\"$pkgs\\\"}\"\ndone\necho \"matrix={\\\"include\\\":[$INCLUDE]}\" >> \"$GITHUB_OUTPUT\"\n"
+      run: "R=4\n# Drop only the monolithic packages that have function-sliced jobs\n# of their own: pkg/hub (test-hub), pkg/dashboard and pkg/scheduler\n# (test-sliced). All their subpackages belong in the rest buckets\n# so coverage floors and the no-test-files gate apply to them too.\n# pkg/hubbackup, pkg/dashboard/webstatic et al. stay here.\n# ./internal/... carries the shared test helpers (internal/testutil)\n# and their contract tests, such as the time.Sleep ratchet in\n# sleep_ratchet_test.go.\ngo list ./pkg/... ./cmd/... ./internal/... \\\n  | awk '$0 == \"github.com/hivecommons/hive/pkg/hub\" { next }\n         $0 == \"github.com/hivecommons/hive/pkg/dashboard\" { next }\n         $0 == \"github.com/hivecommons/hive/pkg/scheduler\" { next }\n         $0 == \"github.com/hivecommons/hive/pkg/github\" { next }\n         { print }' \\\n  | LC_ALL=C sort > rest-pkgs.txt\nif [ ! -s rest-pkgs.txt ]; then\n  echo \"::error::go list produced no rest packages \u2014 failing closed\"\n  exit 1\nfi\n# Affected-package selection narrows membership only after the\n# fail-closed check above ran on the full list. The bucket count\n# stays R, so every `test (rest i/R)` context still reports; a\n# bucket left empty succeeds without running (see test-rest).\nif [ \"$(head -n1 ../affected-pkgs.txt)\" != all ]; then\n  grep -Fx -f ../affected-pkgs.txt rest-pkgs.txt > rest-selected.txt || true\n  echo \"affected-package selection: $(wc -l < rest-selected.txt) of $(wc -l < rest-pkgs.txt) rest packages\"\n  mv rest-selected.txt rest-pkgs.txt\nfi\n\n# Weights = measured -short -race package wall seconds on the\n# hive-runners fleet, mean of two v5 push runs (40383615331 and\n# 40382244011, 2026-10-26, rounded). Re-measure with: for each\n# `test (rest i/R)` job log, grep the\n# `ok  github.com/hivecommons/hive/<pkg>  <N>s` lines. Anything\n# under ~5s is noise and takes the 1s default. Packages inside a\n# bucket run concurrently under one go test, so a bucket's wall\n# clock is its heaviest package plus compile time \u2014 the table\n# mainly has to keep the big ones apart, and the sum-based greedy\n# below does that while spreading the compile load. pkg/hub/spoke\n# is the floor now that pkg/dashboard and pkg/scheduler are sliced\n# (test-sliced above): the widest bucket can never be faster than\n# it. pkg/dashboard and pkg/scheduler are listed so a stale\n# exclusion above still yields a sane partition. pkg/github is\n# ~1s with ~1% coverage on push runs but 70s on pull requests (PR\n# 14407's run 40387365403), where it is weighed \u2014 measure it from a\n# PR run, not a push run.\nweight() {\n  case \"$1\" in\n    */pkg/dashboard)  echo 219 ;;\n    */pkg/scheduler)  echo 199 ;;\n    */pkg/github)     echo 476 ;;\n    */cmd/hive)       echo 209 ;;\n    */crux/proxy)     echo 201 ;;\n    */pkg/hubbackup)  echo 175 ;;\n    */pkg/github/automerge) echo 160 ;;\n    */crux/lanes)     echo 128 ;;\n    */pkg/config)     echo 126 ;;\n    */pkg/hivectl/commands) echo 113 ;;\n    */pkg/dashboard/webstatic) echo 99 ;;\n    */pkg/hub/spoke)  echo 89 ;;\n    */pkg/outcomebench) echo 85 ;;\n    */pkg/ioscan)     echo 55 ;;\n    */pkg/fleetreport) echo 41 ;;\n    */pkg/meetings/betty) echo 35 ;;\n    */internal/testutil) echo 33 ;;\n    */pkg/convergence/integration) echo 29 ;;\n    */pkg/advisory)   echo 27 ;;\n    */pkg/chat)       echo 26 ;;\n    */pkg/tui)        echo 24 ;;\n    */crux/pushbroker) echo 24 ;;\n    */pkg/adminmcp)   echo 23 ;;\n    */pkg/stageengine) echo 20 ;;\n    */crux/toolapprove) echo 16 ;;\n    */pkg/customers)  echo 14 ;;\n    */crux/kubejob)   echo 11 ;;\n    *)                echo 1  ;;\n  esac\n}\n\n# Deterministic greedy LPT: stable-sort by weight desc (name asc on\n# ties), assign each package to the currently lightest bucket\n# (lowest index on ties).\nwhile read -r p; do\n  echo \"$(weight \"$p\") $p\"\ndone < rest-pkgs.txt | sort -k1,1nr -k2,2 > weighted.txt\n\ndeclare -a LOAD BUCKET\nfor ((i=0; i<R; i++)); do LOAD[i]=0; BUCKET[i]=\"\"; done\nwhile read -r w p; do\n  best=0\n  for ((i=1; i<R; i++)); do\n    if [ \"${LOAD[i]}\" -lt \"${LOAD[best]}\" ]; then best=$i; fi\n  done\n  BUCKET[best]=\"${BUCKET[best]} $p\"\n  LOAD[best]=$(( LOAD[best] + w ))\ndone < weighted.txt\n\nINCLUDE=\"\"\nfor ((i=0; i<R; i++)); do\n  pkgs=\"${BUCKET[i]# }\"\n  echo \"bucket $((i+1))/$R (weight ${LOAD[i]}): $pkgs\"\n  [ -n \"$INCLUDE\" ] && INCLUDE=\"$INCLUDE,\"\n  INCLUDE=\"$INCLUDE{\\\"idx\\\":$((i+1)),\\\"total\\\":$R,\\\"pkgs\\\":\\\"$pkgs\\\"}\"\ndone\necho \"matrix={\\\"include\\\":[$INCLUDE]}\" >> \"$GITHUB_OUTPUT\"\n"
   test-rest:
     if: ${{ (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-tests == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
     name: test (rest ${{ matrix.idx }}/${{ matrix.total }})
@@ -575,16 +636,20 @@ jobs:
       if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
-    - name: Warm shared Go tool cache (serialize the cold-cache population)
+    - name: Detect baked Go/Node toolchain
+      id: baked
       if: steps.select.outputs.run == 'true'
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
+    - name: Warm shared Go tool cache (serialize the cold-cache population)
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       with:
         cache: false
         go-version-file: src/go.mod
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
       with:
         node-version: '22'
     - name: Guard shared node tool cache (repair a half-written entry)
@@ -604,6 +669,17 @@ jobs:
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: race
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -611,6 +687,11 @@ jobs:
       if: steps.select.outputs.run == 'true'
       run: |
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        # Hot-CI phase 1: use the gotestsum baked into the runner image.
+        if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+          echo "using baked $(gotestsum --version)"
+          exit 0
+        fi
         # Bounded retries (#23062): a transient sum.golang.org or
         # proxy.golang.org stream reset must not fail the shard before its
         # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -701,7 +782,7 @@ jobs:
     - required-context-scope
     - list-packages
     if: ${{ (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-tests == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
-    name: test (dashboard shuffle ${{ matrix.idx }}/3)
+    name: test (dashboard shuffle ${{ matrix.idx }}/5)
     strategy:
       fail-fast: false
       matrix:
@@ -709,6 +790,8 @@ jobs:
         - 1
         - 2
         - 3
+        - 4
+        - 5
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -725,6 +808,9 @@ jobs:
         if [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
           echo "Affected-package selection: pkg/dashboard is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
           echo "run=false" >> "$GITHUB_OUTPUT"
+        elif [ "$SHUFFLE_SCOPE" = false ]; then
+          echo "Shuffle scope: the diff touches nothing pkg/dashboard's test order can depend on; reporting success without the shuffled run. Push, merge-queue and scheduled runs shuffle in full."
+          echo "run=false" >> "$GITHUB_OUTPUT"
         else
           echo "run=true" >> "$GITHUB_OUTPUT"
         fi
@@ -732,16 +818,20 @@ jobs:
       if: steps.select.outputs.run == 'true'
       with:
         persist-credentials: false
-    - name: Warm shared Go tool cache (serialize the cold-cache population)
+    - name: Detect baked Go/Node toolchain
+      id: baked
       if: steps.select.outputs.run == 'true'
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
+    - name: Warm shared Go tool cache (serialize the cold-cache population)
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
       with:
         cache: false
         go-version-file: src/go.mod
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-      if: steps.select.outputs.run == 'true'
+      if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
       with:
         node-version: '22'
     - name: Guard shared node tool cache (repair a half-written entry)
@@ -761,6 +851,17 @@ jobs:
     - name: Guard shared Go cache (fall back when the runner volume is full)
       if: steps.select.outputs.run == 'true'
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+    - name: Remote Go build cache (read-only, flag-gated)
+      if: steps.select.outputs.run == 'true'
+      uses: ./.github/actions/gocacheprog
+      with:
+        mode: read
+        flavor: race
+        enabled: ${{ '' }}
+        endpoint: ${{ '' }}
+        access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+        access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+        head-repo: ${{ github.event.pull_request.head.repo.full_name }}
     - name: Download Go modules (retry transient proxy resets)
       if: steps.select.outputs.run == 'true'
       uses: ./.github/actions/go-mod-download-retry
@@ -768,6 +869,11 @@ jobs:
       if: steps.select.outputs.run == 'true'
       run: |
         echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+        # Hot-CI phase 1: use the gotestsum baked into the runner image.
+        if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+          echo "using baked $(gotestsum --version)"
+          exit 0
+        fi
         # Bounded retries (#23062): a transient sum.golang.org or
         # proxy.golang.org stream reset must not fail the shard before its
         # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -827,11 +933,11 @@ jobs:
       env:
         IDX: ${{ matrix.idx }}
         TOTAL: ${{ strategy.job-total }}
-      run: "set -o pipefail\n# Sliced like test-hub (NR mod N \u2014 pairwise disjoint, jointly\n# exhaustive) so no single job carries the whole ~6-minute lane;\n# -shuffle still varies order within each slice every run.\nROOT=\"$PWD\"\nexport TEST_PACKAGE=github.com/hivecommons/hive/pkg/dashboard\nexport TEST_DIR=\"$ROOT/pkg/dashboard\"\nexport TEST_BINARY=\"$ROOT/dashboard.test\"\ngo test -c -race -o \"$TEST_BINARY\" ./pkg/dashboard\n(cd \"$TEST_DIR\" && \"$TEST_BINARY\" -test.short -test.list '.*') | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort > all-tests.txt\nif [ ! -s all-tests.txt ]; then\n  echo \"::error::go test -list produced no test functions for pkg/dashboard \u2014 refusing to run an empty slice (fail closed)\"\n  exit 1\nfi\nawk -v n=\"$TOTAL\" -v i=\"$IDX\" 'NR % n == i - 1' all-tests.txt > slice.txt\necho \"slice $IDX/$TOTAL: $(wc -l < slice.txt) of $(wc -l < all-tests.txt) test functions\"\nif [ ! -s slice.txt ]; then\n  echo \"::error::empty dashboard slice \u2014 failing closed\"\n  exit 1\nfi\nexport CHUNK_DIR\nCHUNK_DIR=$(mktemp -d \"$ROOT/test-chunks.XXXXXX\")\nsplit -l 1000 slice.txt \"$CHUNK_DIR/chunk-\"\n# raw-command preserves one JUnit/flake report across all chunks.\n# gotestsum appends -test.run and package arguments on reruns.\ncat > \"$CHUNK_DIR/run.sh\" <<'RUNNER'\n#!/usr/bin/env bash\nset -uo pipefail\nexport LC_ALL=C # ${#RUN} must count bytes, not Unicode characters.\ncd \"$TEST_DIR\" || exit 1\nrun_chunk() {\n  local RUN=\"$1\"\n  # MAX_ARG_STRLEN is 131072 bytes; fail clearly before execve.\n  if [ \"${#RUN}\" -gt 120000 ]; then\n    echo \"::error::chunk regex exceeds 120000 bytes; reduce chunk size\" >&2\n    return 1\n  fi\n  # Bound t.Parallel to avoid exhausting httptest ephemeral ports.\n  go tool test2json -t -p \"$TEST_PACKAGE\" \"$TEST_BINARY\" \\\n    -test.short -test.count=1 -test.v=test2json -test.timeout=10m \\\n    -test.shuffle=on -test.parallel=4 \"$RUN\"\n}\nif [ \"$#\" -gt 0 ]; then\n  run_chunk \"$1\"\n  exit $?\nfi\nstatus=0\nfor chunk in \"$CHUNK_DIR\"/chunk-*; do\n  RUN=\"-test.run=^($(paste -sd'|' \"$chunk\"))$\"\n  run_chunk \"$RUN\" || status=1\ndone\nexit \"$status\"\nRUNNER\nif gotestsum --format=standard-verbose --rerun-fails=2 --rerun-fails-max-failures=5 \\\n  --rerun-fails-report=flaky-tests-dashboard-shuffle-\"$IDX\".txt \\\n  --junitfile junit-dashboard-shuffle-\"$IDX\".xml --raw-command -- bash \"$CHUNK_DIR/run.sh\" \\\n  2>&1 | grep --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-dashboard-shuffle-\"$IDX\".log; then\n  exit 0\nfi\n# Each chunk prints its own -test.shuffle seed immediately before\n# its tests; do not report the first chunk's seed for a later failure.\necho \"::error::pkg/dashboard failed (slice $IDX/$TOTAL); see the failing chunk's -test.shuffle seed in test-dashboard-shuffle-$IDX.log. Reproduce the failing test with: go test ./pkg/dashboard -short -race -count=1 -p 1 -parallel 4 -run '^TestName$' -shuffle=<seed>\"\nexit 1\n"
+      run: "set -o pipefail\n# Sliced like test-hub (NR mod N \u2014 pairwise disjoint, jointly\n# exhaustive) so no single job carries the whole ~6-minute lane;\n# -shuffle still varies order within each slice every run.\nROOT=\"$PWD\"\nexport TEST_PACKAGE=github.com/hivecommons/hive/pkg/dashboard\nexport TEST_DIR=\"$ROOT/pkg/dashboard\"\nexport TEST_BINARY=\"$ROOT/dashboard.test\"\ngo test -c -race -o \"$TEST_BINARY\" ./pkg/dashboard\n(cd \"$TEST_DIR\" && \"$TEST_BINARY\" -test.short -test.list '.*') | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort > all-tests.txt\nif [ ! -s all-tests.txt ]; then\n  echo \"::error::go test -list produced no test functions for pkg/dashboard \u2014 refusing to run an empty slice (fail closed)\"\n  exit 1\nfi\nbash \"$GITHUB_WORKSPACE/.github/scripts/slice-tests.sh\" all-tests.txt \"$TOTAL\" \"$IDX\" \"$GITHUB_WORKSPACE/.github/scripts/slice-weights/dashboard.txt\" > slice.txt\necho \"slice $IDX/$TOTAL: $(wc -l < slice.txt) of $(wc -l < all-tests.txt) test functions\"\nif [ ! -s slice.txt ]; then\n  echo \"::error::empty dashboard slice \u2014 failing closed\"\n  exit 1\nfi\nexport CHUNK_DIR\nCHUNK_DIR=$(mktemp -d \"$ROOT/test-chunks.XXXXXX\")\nsplit -l 1000 slice.txt \"$CHUNK_DIR/chunk-\"\n# raw-command preserves one JUnit/flake report across all chunks.\n# gotestsum appends -test.run and package arguments on reruns.\ncat > \"$CHUNK_DIR/run.sh\" <<'RUNNER'\n#!/usr/bin/env bash\nset -uo pipefail\nexport LC_ALL=C # ${#RUN} must count bytes, not Unicode characters.\ncd \"$TEST_DIR\" || exit 1\nrun_chunk() {\n  local RUN=\"$1\"\n  # MAX_ARG_STRLEN is 131072 bytes; fail clearly before execve.\n  if [ \"${#RUN}\" -gt 120000 ]; then\n    echo \"::error::chunk regex exceeds 120000 bytes; reduce chunk size\" >&2\n    return 1\n  fi\n  # Bound t.Parallel to avoid exhausting httptest ephemeral ports.\n  go tool test2json -t -p \"$TEST_PACKAGE\" \"$TEST_BINARY\" \\\n    -test.short -test.count=1 -test.v=test2json -test.timeout=10m \\\n    -test.shuffle=on -test.parallel=4 \"$RUN\"\n}\nif [ \"$#\" -gt 0 ]; then\n  run_chunk \"$1\"\n  exit $?\nfi\nstatus=0\nfor chunk in \"$CHUNK_DIR\"/chunk-*; do\n  RUN=\"-test.run=^($(paste -sd'|' \"$chunk\"))$\"\n  run_chunk \"$RUN\" || status=1\ndone\nexit \"$status\"\nRUNNER\nif gotestsum --format=standard-verbose --rerun-fails=2 --rerun-fails-max-failures=5 \\\n  --rerun-fails-report=flaky-tests-dashboard-shuffle-\"$IDX\".txt \\\n  --junitfile junit-dashboard-shuffle-\"$IDX\".xml --raw-command -- bash \"$CHUNK_DIR/run.sh\" \\\n  2>&1 | grep --line-buffered -vE '^=== (RUN|PAUSE|CONT) ' | tee test-dashboard-shuffle-\"$IDX\".log; then\n  exit 0\nfi\n# Each chunk prints its own -test.shuffle seed immediately before\n# its tests; do not report the first chunk's seed for a later failure.\necho \"::error::pkg/dashboard failed (slice $IDX/$TOTAL); see the failing chunk's -test.shuffle seed in test-dashboard-shuffle-$IDX.log. Reproduce the failing test with: go test ./pkg/dashboard -short -race -count=1 -p 1 -parallel 4 -run '^TestName$' -shuffle=<seed>\"\nexit 1\n"
     - name: Surface flaky reruns
       id: flaky-reruns
       if: ${{ steps.select.outputs.run == 'true' && (always()) }}
-      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-gotestsum-flake-summary.sh" "flaky-tests-dashboard-shuffle-${{ matrix.idx }}.txt" "dashboard shuffle ${{ matrix.idx }}/3"
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-gotestsum-flake-summary.sh" "flaky-tests-dashboard-shuffle-${{ matrix.idx }}.txt" "dashboard shuffle ${{ matrix.idx }}/5"
     - name: Upload flaky rerun report
       if: ${{ steps.select.outputs.run == 'true' && (always() && steps.flaky-reruns.outputs.has-flakes == 'true') }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -842,7 +948,7 @@ jobs:
         retention-days: 14
     - name: Slowest tests in this lane
       if: ${{ steps.select.outputs.run == 'true' && (always()) }}
-      run: bash "$GITHUB_WORKSPACE/.github/scripts/slowest-tests.sh" "dashboard shuffle ${{ matrix.idx }}/3" test-dashboard-shuffle-${{ matrix.idx }}.log
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/slowest-tests.sh" "dashboard shuffle ${{ matrix.idx }}/5" test-dashboard-shuffle-${{ matrix.idx }}.log
     - name: Upload shuffle log
       if: ${{ steps.select.outputs.run == 'true' && (failure()) }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -876,6 +982,7 @@ jobs:
         RUN_HUB: ${{ needs.list-packages.outputs.run-hub }}
         RUN_DASHBOARD: ${{ needs.list-packages.outputs.run-dashboard }}
         RUN_SCHEDULER: ${{ needs.list-packages.outputs.run-scheduler }}
+        RUN_GITHUB: ${{ needs.list-packages.outputs.run-github }}
       run: "set -euo pipefail\n\nif [ \"${SCOPE_RESULT:-}\" != success ]; then\n  echo \"::error::required-context-scope failed; refusing to report test success without a diff verdict\"\n  exit 1\nfi\n\nif [ \"${RUN_TESTS:-}\" != true ]; then\n  echo \"No v2 test paths changed; reporting required test context success without running shards.\"\n  exit 0\nfi\n\n# Lanes with nothing selected still ran (and succeeded) \u2014 see the\n# Affected-package selection step in each shard \u2014 so the fail-closed\n# result check below is unchanged by selection.\necho \"Go test selection: ${SELECTION:-<missing>} (partial = affected packages only on this PR; push and scheduled runs are always full)\"\n# The lanes allowed to report success without testing are exactly\n# those whose run flag list-packages set to false. Print that\n# allowlist here so the verdict is auditable from the aggregate log;\n# a lane absent from it that did not test would have failed its own\n# selection step logic, and any shard result other than success\n# still fails this job below.\nif [ \"${SELECTION:-}\" = partial ]; then\n  allow=()\n  [ \"${RUN_HUB:-true}\" = false ] && allow+=(test-hub)\n  [ \"${RUN_DASHBOARD:-true}\" = false ] && allow+=(test-dashboard-shuffle \"test-sliced (dashboard)\")\n  [ \"${RUN_SCHEDULER:-true}\" = false ] && allow+=(\"test-sliced (scheduler)\")\n  echo \"Lanes allowed to succeed without testing: ${allow[*]:-<none>}\"\nfi\n\nshard_names=(\n  list-packages\n  test-hub\n  test-sliced\n  test-rest\n  test-dashboard-shuffle\n)\nshard_results=(\n  \"${LIST_PACKAGES_RESULT:-}\"\n  \"${TEST_HUB_RESULT:-}\"\n  \"${TEST_SLICED_RESULT:-}\"\n  \"${TEST_REST_RESULT:-}\"\n  \"${TEST_DASHBOARD_SHUFFLE_RESULT:-}\"\n)\n\nfailures=()\nskipped=()\ncancelled=()\nunknown=()\n\nfor i in \"${!shard_names[@]}\"; do\n  name=${shard_names[$i]}\n  result=${shard_results[$i]}\n  printf '%-23s %s\\n' \"${name}:\" \"${result:-<missing>}\"\n  case \"$result\" in\n    success) ;;\n    failure) failures+=(\"$name\") ;;\n    skipped) skipped+=(\"$name\") ;;\n    cancelled) cancelled+=(\"$name\") ;;\n    *) unknown+=(\"$name=${result:-<missing>}\") ;;\n  esac\ndone\n\njoin_by_comma() {\n  local IFS=', '\n  echo \"$*\"\n}\n\nappend_summary() {\n  if [ -n \"${GITHUB_STEP_SUMMARY:-}\" ]; then\n    {\n      echo \"## v2 shard aggregate\"\n      echo \"\"\n      echo \"$1\"\n    } >> \"$GITHUB_STEP_SUMMARY\"\n  fi\n}\n\nif [ \"${#failures[@]}\" -gt 0 ] || [ \"${#skipped[@]}\" -gt 0 ] || [ \"${#unknown[@]}\" -gt 0 ]; then\n  if [ \"${#failures[@]}\" -gt 0 ]; then\n    echo \"::error::Failing shard(s): $(join_by_comma \"${failures[@]}\")\"\n  fi\n  if [ \"${#skipped[@]}\" -gt 0 ]; then\n    echo \"::error::Skipped shard(s): $(join_by_comma \"${skipped[@]}\"). A skipped shard means tests may not have run.\"\n  fi\n  if [ \"${#unknown[@]}\" -gt 0 ]; then\n    echo \"::error::Unknown shard result(s): $(join_by_comma \"${unknown[@]}\")\"\n  fi\n  if [ \"${#cancelled[@]}\" -gt 0 ]; then\n    echo \"Cancelled shard(s) were also present: $(join_by_comma \"${cancelled[@]}\"). They are not treated as infrastructure-only because another shard failed, skipped, or reported an unknown state.\"\n  fi\n  append_summary \"\u274C At least one shard failed, skipped, or reported an unknown state. Cancelled shards, if any, were not allowed to mask that result.\"\n  exit 1\nfi\n\nif [ \"${#cancelled[@]}\" -gt 0 ]; then\n  message=\"Infrastructure cancellation: shard(s) did not complete: $(join_by_comma \"${cancelled[@]}\"). No test failure was observed, but this run is not complete test evidence for those shard(s).\"\n  echo \"::warning title=Infrastructure cancellation::$message\"\n  append_summary \"\u26A0\uFE0F $message\"\n  exit 0\nfi\n\nappend_summary \"\u2705 All shards succeeded.\"\necho \"All shards succeeded.\"\n"
   coverage:
     if: ${{ always() && (true || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-gate/'))) }}

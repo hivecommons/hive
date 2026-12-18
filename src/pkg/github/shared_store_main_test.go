@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -27,5 +28,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "github TestMain cleanup:", err)
 		code = 1
 	}
-	os.Exit(code)
+	// Finish the agent-pane guard: probe the run and remove its private
+	// TMUX_TMPDIR (hivecommons/hive#24949).
+	os.Exit(testutil.FinishTmuxProbe(code))
 }

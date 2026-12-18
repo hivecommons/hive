@@ -502,7 +502,15 @@
       // decision the row carries itself (045 / 085 with decision_needed,
       // which the server leaves out of human_attention past the gate).
       const humanRequired = typeof stageTrackerHumanAttentionOf !== 'function' || !!stageTrackerHumanAttentionOf(item) || (typeof stageTrackerNeedsHumanAsk === 'function' && !!stageTrackerNeedsHumanAsk(item));
-      const actorIco = actorKind && (!humanIcon || humanRequired) ? stageTrackerIcon(actorKind, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind) : '';
+      // The next mover's face when a clanker is it: the server's stage_actor
+      // carries the login, used only when it names the same kind. Without
+      // one, the kind's glyph (unchanged).
+      const actorLogin = typeof stageTrackerActorFaceLogin === 'function' ? stageTrackerActorFaceLogin(item, actorKind) : '';
+      const actorIco = actorKind && (!humanIcon || humanRequired)
+        ? (typeof clankerFace === 'function'
+          ? clankerFace(actorKind, actorLogin, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind)
+          : stageTrackerIcon(actorKind, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind))
+        : '';
       const actorTip = stageTrackerActorTip(item);
       // Guarded: test harnesses lift this function by name without stageTrackerHumanReason.
       const humanReason = (!humanIcon || humanRequired) && typeof stageTrackerHumanReason === 'function' ? stageTrackerHumanReason(item, actorKind) : '';
@@ -517,7 +525,13 @@
       // holder's own kind icon stands where the actor icon would
       // (hivecommons/hive#15541).
       const holderKind = claimant ? stageTrackerClaimantIconKind(claimant) : '';
-      const holderSvg = holderShort && !actorIco && (holderKind !== 'human' || humanRequired) ? stageTrackerIcon(holderKind, 'ham-ico ham-actor-ico', stageTrackerClaimantLine(claimant, nowMs)) : '';
+      // The claim holder's face when the holder is a clanker: claimant.login
+      // is the contributor's GitHub login (c-<hex> ids never reach here).
+      const holderSvg = holderShort && !actorIco && (holderKind !== 'human' || humanRequired)
+        ? (typeof clankerFace === 'function'
+          ? clankerFace(holderKind, claimant.login, 'ham-ico ham-actor-ico', stageTrackerClaimantLine(claimant, nowMs))
+          : stageTrackerIcon(holderKind, 'ham-ico ham-actor-ico', stageTrackerClaimantLine(claimant, nowMs)))
+        : '';
       // The holder's clanker counts ride the icon's own hover (hivecommons/hive#22383).
       const holderIco = holderSvg && claimant.login && typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(holderSvg, claimant.login) : holderSvg;
       // Static chevrons carry no data-motion: the CSS only animates the two
@@ -644,7 +658,15 @@
         // known keeps the bare word. Guarded: harnesses lift by name.
         const progressActor = typeof stageTrackerPRProgressActor === 'function' && active && !sg.cap && sg.number === STAGE_TRACKER_PR_COLUMN && !sg.detour && !gateWord ? stageTrackerPRProgressActor(item, wordText) : null;
         const progressHolderHtml = holderHtml || (progressActor ? `<span class="ham-holder"> · ${esc(progressActor.who)}</span>` : '');
-        const progressIco = progressActor && !actorIco && !holderIco ? stageTrackerIcon(progressActor.kind, 'ham-ico ham-actor-ico', 'Working the PR: ' + progressActor.kind + ' ' + progressActor.who) : '';
+        // progressActor.who is "@login" (or a hive agent's name); only the
+        // "@login" form carries a face, and only for a clanker.
+        const progressLogin = progressActor && /^@/.test(String(progressActor.who || '')) ? String(progressActor.who).replace(/^@/, '') : '';
+        const progressLabel = progressActor ? 'Working the PR: ' + progressActor.kind + ' ' + progressActor.who : '';
+        const progressIco = progressActor && !actorIco && !holderIco
+          ? (typeof clankerFace === 'function'
+            ? clankerFace(progressActor.kind, progressLogin, 'ham-ico ham-actor-ico', progressLabel)
+            : stageTrackerIcon(progressActor.kind, 'ham-ico ham-actor-ico', progressLabel))
+          : '';
         // A deferral to a shared-CI incident links the incident in its
         // word, "Waiting on shared CI · #17463" (hivecommons/hive#17500).
         const incident = sg.detour && sg.number === 30 && remediation === 'deferred' && item.deferral && Number(item.deferral.incident) > 0 && item.deferral.incident_url ? '#' + Number(item.deferral.incident) : '';
@@ -1000,6 +1022,18 @@
       const label = String(h.pill) + (h.tip ? ' — ' + h.tip : '');
       return `<span class="ham-badge ham-badge-sha-hold ham-sha-${esc(h.state)}" title="${esc(h.tip || '')}" aria-label="${esc(label)}">${esc(h.pill)}</span>`;
     }
+    // An issue an end-user customer filed: the hive's own classification
+    // (customers `end-user` tag) arrives as `end_user_issue`, and the server
+    // orders these rows ahead of ordinary work. The chip carries the words,
+    // not colour alone: "end user" is legible at a glance and its accessible
+    // name says who filed it. It is non-interactive, so the phone tap-target
+    // rules leave it alone.
+    function stageTrackerEndUserChipHtml(item) {
+      if (!item || item.kind !== 'issue' || item.end_user_issue !== true) return '';
+      const who = item.author ? ' (@' + item.author + ')' : '';
+      const label = 'Filed by an end-user customer' + who + '; listed first for pickup';
+      return `<span class="ham-badge ham-badge-customer" title="${esc(label)}" aria-label="${esc(label)}">end user</span>`;
+    }
     // The note on the lit Open chevron, beside the stage word.
     function stageTrackerSHAHoldNoteHtml(item) {
       const h = stageTrackerSHAHoldOf(item);
@@ -1053,8 +1087,10 @@
       const person = isPerson
         ? `<span class="ham-badge ham-finisher-person" title="${esc('Hive cannot finish this on its own' + (why ? ': ' + why : '') + (folded.length ? ' · also flagged: ' + folded.join(', ') : ''))}">🧑 needs a person</span>` : '';
       const sentinel = stageTrackerSentinelChipHtml(item) + (typeof stageTrackerPreparationChipHtml === 'function' ? stageTrackerPreparationChipHtml(item) : '') + (typeof stageTrackerAdoptionChipHtml === 'function' ? stageTrackerAdoptionChipHtml(item) : '') + (typeof stageTrackerPresenceChipHtml === 'function' ? stageTrackerPresenceChipHtml(item) : '') + (typeof stageTrackerPushChipHtml === 'function' ? stageTrackerPushChipHtml(item, Date.now()) : '') + (typeof stageTrackerReroutePillHtml === 'function' ? stageTrackerReroutePillHtml(item) : '') + (typeof stageTrackerSupersedesChipHtml === 'function' ? stageTrackerSupersedesChipHtml(item, Date.now()) : '') + (typeof stageTrackerOverlapBadgeHtml === 'function' ? stageTrackerOverlapBadgeHtml(item) : '') + (typeof stageTrackerSHAHoldChipHtml === 'function' ? stageTrackerSHAHoldChipHtml(item) : '');
-      // The person chip leads, then the sentinel and the other chips.
-      const lead = person + sentinel;
+      // The person chip leads, then the end-user mark (an issue a customer
+      // filed), then the sentinel and the other chips.
+      const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
+      const lead = person + endUser + sentinel;
       const mods = allMods.slice()
         .filter(m => !personMod(m))
         .filter(m => !gated || STAGE_TRACKER_GATE_MODS.indexOf(m) < 0)
@@ -1120,12 +1156,17 @@
       // popover (what to decide, who asked, the applicable actions) instead
       // of a native tooltip.
       // A hive-set hold is a decision too (release or keep): its pill opens the same popover.
-      const decision = (mods[0] === 'needs-human' || mods[0] === 'needs-decision' || decisionPR || (holdPill && item.hold && item.hold.by === 'hive')) && typeof stageTrackerDecisionOf === 'function' ? stageTrackerDecisionOf(item) : null;
+      // The lead needs-human / needs-human-decision pill (and a hive-set
+      // hold) opens the one popover for every needs-human row
+      // (hivecommons/hive#24141 P1-1): the server's needs_human_why is the
+      // ask's source, so a row with no decision question opens it too
+      // instead of falling back to a reveal-only tooltip.
+      const popAsk = (mods[0] === 'needs-human' || mods[0] === 'needs-decision' || decisionPR || (holdPill && item.hold && item.hold.by === 'hive')) && typeof stageTrackerHumanAskOf === 'function' ? stageTrackerHumanAskOf(item) : null;
       // The ask pill wears the person icon; in the stacked head layout the
       // words fold into the icon so a nested PR's title keeps its line and
       // the popover / hover still carry the question (hivecommons/hive#17453).
       const askIco = askable && typeof stageTrackerIcon === 'function' ? stageTrackerIcon('human', 'ham-ico ham-mod-ico') : '';
-      if (decision) return lead + stageTrackerDecisionTriggerHtml(decision, askIco ? askIco + `<span class="ham-mod-word">${inner}</span>` : inner, tip, 'ham-badge ham-badge-mod ' + cls + (askIco ? ' ham-mod-ask' : ''));
+      if (popAsk && typeof stageTrackerDecisionTriggerHtml === 'function') return lead + stageTrackerDecisionTriggerHtml(popAsk, askIco ? askIco + `<span class="ham-mod-word">${inner}</span>` : inner, tip, 'ham-badge ham-badge-mod ' + cls + (askIco ? ' ham-mod-ask' : ''));
       // No popover to open (the ask is the issue's own while a covering
       // PR drives the strip): the pill is a button that reveals the row's
       // "Needs human: …" note line and carries the full reason as its hover.
@@ -1150,10 +1191,10 @@
        request still on the wire) is a different thing drawn on the chevron;
        this badge appears once the server has recorded the action. */
     const STAGE_TRACKER_ACTED_LABELS = {
-      approve: 'Approve', 'give-direction': 'Give direction', 'close-superseded': 'Close as superseded', wontfix: "Close as won't-fix", 'close-read': 'Closed', 'close-issue': 'Close issue',
+      approve: 'Approve', 'give-direction': 'Give direction', 'close-superseded': 'Close as superseded', wontfix: "Close as won't-fix", 'close-read': 'Closed', 'close-issue': 'Close issue', 'release-filed-for-help': 'Let the filer work on it',
       'let-hive-decide': 'Let hive decide', hold: 'Hold', release: 'Release hold', 'accept-triage': 'Accept triage', 'mark-needs-human': 'Mark needs-human',
-      'queue-merge': 'Approve and let hive merge', 'merge-now': 'Merge now as maintainer',
-      adopt: 'Adopt', 'adopt-now': 'Adopt now', reroute: 'Reroute to another clanker', 'confirm-sentinel': 'Confirm safe',
+      'queue-merge': 'Approve and let hive merge', 'merge-now': 'Merge PR…',
+      adopt: 'Adopt', 'adopt-now': 'Adopt now', reroute: 'Reroute to another clanker', 'release-queue': 'Release to the fix queue', 'confirm-sentinel': 'Confirm safe',
       // Historical ledger entries only: the hive now re-authors its own
       // exhausted PRs itself and a person's rewrite of a contributor PR is adopt.
       're-author': 'Re-author (now: adopt)',

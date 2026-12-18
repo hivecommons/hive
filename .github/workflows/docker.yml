@@ -128,7 +128,7 @@ jobs:
   gate:
     # Required on v5: keep on the self-hosted pool so a GitHub-hosted runner
     # outage does not make otherwise-mergeable PRs impossible to merge.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       push: ${{ steps.decide.outputs.push }}
@@ -138,11 +138,24 @@ jobs:
       release_branch: ${{ steps.decide.outputs.release_branch }}
       channels: ${{ steps.decide.outputs.channels }}
       refresh_only: ${{ steps.refresh.outputs.refresh_only }}
+      # true only on a same-repo pull request whose every changed path is
+      # provably outside the Go and image surface (non-code-diff.sh); empty on
+      # any error, which builds.
+      non_code: ${{ steps.noncode.outputs.non_code }}
+      # 'false' only when docker-affected-images.py proved the diff cannot
+      # change that image; empty (error, push, unprovable) means build.
+      build_hive: ${{ steps.noncode.outputs.build_hive }}
+      build_hub: ${{ steps.noncode.outputs.build_hub }}
+      build_contributor: ${{ steps.noncode.outputs.build_contributor }}
+      build_mx: ${{ steps.noncode.outputs.build_mx }}
+      build_relays: ${{ steps.noncode.outputs.build_relays }}
+      build_fakehub: ${{ steps.noncode.outputs.build_fakehub }}
     # Job-level permissions replace the workflow's: gate pushes nothing, and
     # the refresh-only check below reads commits and this workflow's runs.
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     steps:
       - name: Decide push policy
         id: decide
@@ -244,8 +257,73 @@ jobs:
         with:
           path: .refresh-check
           persist-credentials: false
-          sparse-checkout: .github/scripts/refresh-only-head.sh
+          sparse-checkout: |
+            .github/scripts/refresh-only-head.sh
+            .github/scripts/non-code-diff.sh
+            .github/scripts/docker-affected-images.py
+            .github/scripts/docker-multiarch-needed.py
+            /src/Dockerfile*
+            /src/**/*.go
+            /src/**/go.mod
           sparse-checkout-cone-mode: false
+
+      # Docs, changelog and runner-provisioning-only pull requests build
+      # nothing: the image cannot change, so the multi-arch build-* jobs skip
+      # and `gate` still reports. Same allowlist, kill switch and fail-closed
+      # behaviour as v2-ci.yml's required-context-scope. A PR that edits
+      # non-code-diff.sh matches no allowlist entry, so it cannot widen its
+      # own skip. Any failure leaves non_code empty, which means "build".
+      - name: Classify non-code diff
+        id: noncode
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SELECTION_SWITCH: ${{ vars.HIVE_AFFECTED_TEST_SELECTION }}
+          # Set to `off` to build every PR image again (kill switch for the
+          # multi-arch gate below only).
+          MULTIARCH_GATE: ${{ vars.HIVE_DOCKER_PR_MULTIARCH_GATE }}
+        run: |
+          set -euo pipefail
+          [ "${SELECTION_SWITCH:-}" != off ] || exit 0
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --jq '.[] | {filename, patch}' > patches.jsonl
+          jq -r .filename patches.jsonl > changed-files.txt
+          if [ "$(bash .refresh-check/.github/scripts/non-code-diff.sh < changed-files.txt)" = non-code ]; then
+            echo "non_code=true" >> "$GITHUB_OUTPUT"
+            echo "Diff touches only non-code paths; the image builds are skipped."
+            exit 0
+          fi
+          # Multi-arch gate: v2-ci.yml's `docker` and `overlayfs-exec-guard`
+          # already build these Dockerfiles on amd64 for every code diff, and
+          # every push to a long-lived branch still builds and publishes all
+          # images, so a pull request pays for the amd64+arm64 build here only
+          # when the diff can differ between architectures or change the image
+          # recipe (docker-multiarch-needed.py; anything unprovable, any error
+          # and any non-pull-request event builds).
+          if [ "${MULTIARCH_GATE:-}" != off ] &&
+             [ "$(cd .refresh-check && DIFF_PATCHES="$GITHUB_WORKSPACE/patches.jsonl" python3 .github/scripts/docker-multiarch-needed.py < "$GITHUB_WORKSPACE/changed-files.txt")" = skip ]; then
+            for i in hive hub contributor mx relays fakehub; do echo "build_$i=false" >> "$GITHUB_OUTPUT"; done
+            echo "Diff cannot change either architecture's image (amd64 is built by v2-ci.yml; pushes build all); the multi-arch builds are skipped."
+            exit 0
+          fi
+          # Go-only diffs: skip each image whose Dockerfile build targets do
+          # not depend on a changed package (see docker-affected-images.py;
+          # anything unprovable answers `all`, which sets nothing and builds).
+          images=$(cd .refresh-check && python3 .github/scripts/docker-affected-images.py < ../changed-files.txt) || images=all
+          echo "Affected images: $images"
+          if [ "$images" != all ]; then
+            for i in hive hub contributor mx; do
+              case " $images " in
+                *" $i "*) echo "build_$i=true" >> "$GITHUB_OUTPUT" ;;
+                *) echo "build_$i=false" >> "$GITHUB_OUTPUT" ;;
+              esac
+            done
+            echo "build_relays=false" >> "$GITHUB_OUTPUT"
+            # fakehub is a Node image reading only bin/fakehub/ and
+            # src/Dockerfile.fakehub — a Go-only diff cannot change it either.
+            echo "build_fakehub=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Detect refresh-only head
         id: refresh
@@ -291,12 +369,14 @@ jobs:
       (needs.gate.outputs.push == 'true' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        needs.gate.outputs.refresh_only != 'true')) &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_relays != 'false')) &&
       !startsWith(github.ref, 'refs/heads/release-gate/')
     permissions:
       contents: read
       packages: write
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     outputs:
       image: ${{ steps.verify.outputs.image }}
@@ -309,7 +389,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         if: needs.gate.outputs.push == 'true'
@@ -419,6 +505,130 @@ jobs:
           echo "image=${IMAGE}@${digest}" >> "$GITHUB_OUTPUT"
           echo "Relay image for this build: ${IMAGE}@${digest}"
 
+  # The hive-fakehub image (src/Dockerfile.fakehub, #24541): the fake hub
+  # and the fake-claude backend published as a versioned test fixture, so
+  # clients built on the relay protocol can test end to end against the REAL
+  # relay without a live hive, a credential or AI quota. Tags follow the hive
+  # build (<sha7>, <branch>-latest, candidate/edge; never stable) through
+  # publish-image-tags.sh, and tagged-release.yml retags vX.Y.Z on every
+  # release — the fixture must speak the protocol of the hive release its tag
+  # names, which is the whole point of publishing it beside the release.
+  #
+  # Unlike build-relays nothing depends on this image at build time, so a
+  # failure is a real red, not a silent degrade: a fixture that stops
+  # publishing strands every client CI that pins its tag.
+  #
+  # One multi-platform build, no per-arch split: node:22-alpine is a
+  # multi-arch base and the image only COPYs plus one npm install of a pure-JS
+  # package, so arm64 needs no emulation.
+  build-fakehub:
+    needs: gate
+    # Same gate as `build` (see the comments there).
+    if: >-
+      (needs.gate.outputs.push == 'true' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_fakehub != 'false')) &&
+      !startsWith(github.ref, 'refs/heads/release-gate/')
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: network=host
+
+      - name: Log in to GHCR
+        if: needs.gate.outputs.push == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve base image registry (mirror.gcr.io with docker.io fallback)
+        uses: ./.github/actions/docker-base-registry
+
+      - name: Build and push fakehub image by digest
+        id: build
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.fakehub
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          # Plain manifests, as for every image here (#3760, see `build`).
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-fakehub,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+
+      # #20622, as for every other image: a mirror.gcr.io 429 during the build
+      # retries once against docker.io/library (same @sha256 pins).
+      - name: Retry decision (mirror.gcr.io 429 falls back to docker.io)
+        id: build_mirror_retry
+        if: steps.build.outcome == 'failure'
+        continue-on-error: true
+        run: python3 .github/scripts/docker_base_registry_retry.py buildx-history
+
+      - name: Build and push fakehub image by digest (docker.io retry)
+        id: build_retry
+        if: steps.build_mirror_retry.outputs.retry == 'true'
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/Dockerfile.fakehub
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            BASE_REGISTRY=${{ env.BASE_REGISTRY }}
+          labels: |
+            io.kubestellar.hive.github-actions-run-number=${{ github.run_number }}
+            org.opencontainers.image.revision=${{ needs.gate.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/hive-fakehub,push-by-digest=true,name-canonical=true,push=${{ needs.gate.outputs.push }},oci-mediatypes=false
+
+      - name: Fail when neither fakehub build succeeded
+        if: steps.build.outcome != 'success' && steps.build_retry.outcome != 'success'
+        run: |
+          echo "::error::the fakehub image build failed (mirror build and any docker.io retry)"
+          exit 1
+
+      - name: Publish fakehub image tags
+        if: >-
+          needs.gate.outputs.push == 'true' &&
+          (steps.build.outcome == 'success' || steps.build_retry.outcome == 'success')
+        env:
+          REF_NAME: ${{ needs.gate.outputs.ref_name }}
+          GATE_SHA: ${{ needs.gate.outputs.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+          DIGEST: ${{ steps.build_retry.outputs.digest || steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/fakehub-digests
+          touch "/tmp/fakehub-digests/${DIGEST#sha256:}"
+          src/scripts/publish-image-tags.sh \
+            ghcr.io/${{ github.repository_owner }}/hive-fakehub /tmp/fakehub-digests \
+            "$REF_NAME" "$GATE_SHA" "$RUN_NUMBER" \
+            "${{ needs.gate.outputs.release_branch }}" false "${{ needs.gate.outputs.channels }}"
+
   build:
     # build-relays only supplies HIVE_RELAY_IMAGE; whatever its result, the
     # hive image still builds (an empty value keeps the relays on the hive
@@ -451,7 +661,9 @@ jobs:
       (needs.gate.outputs.push == 'true' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        needs.gate.outputs.refresh_only != 'true')) &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_hive != 'false')) &&
       !startsWith(github.ref, 'refs/heads/release-gate/')
     strategy:
       matrix:
@@ -491,7 +703,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       # Also logs in on same-repo PR builds so the whisper-builder warm step
       # can READ the GHCR registry cache below. Fork PRs never reach this job
@@ -795,7 +1013,7 @@ jobs:
   # is skipped entirely.
   merge:
     if: needs.gate.outputs.push == 'true'
-    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 20
     needs: [gate, build]
     permissions:
@@ -818,7 +1036,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -942,7 +1166,9 @@ jobs:
       (needs.gate.outputs.push == 'true' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        needs.gate.outputs.refresh_only != 'true')) &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_contributor != 'false')) &&
       !startsWith(github.ref, 'refs/heads/release-gate/')
     strategy:
       matrix:
@@ -975,7 +1201,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         if: needs.gate.outputs.push == 'true'
@@ -1066,7 +1298,7 @@ jobs:
 
   merge-contributor:
     if: needs.gate.outputs.push == 'true'
-    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 20
     needs: [gate, build-contributor]
     permissions:
@@ -1089,7 +1321,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -1213,7 +1451,9 @@ jobs:
       (needs.gate.outputs.push == 'true' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        needs.gate.outputs.refresh_only != 'true')) &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_hub != 'false')) &&
       !startsWith(github.ref, 'refs/heads/release-gate/')
     strategy:
       matrix:
@@ -1251,7 +1491,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         if: needs.gate.outputs.push == 'true'
@@ -1353,7 +1599,7 @@ jobs:
 
   merge-hub:
     if: needs.gate.outputs.push == 'true'
-    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 20
     needs: [gate, build-hub]
     permissions:
@@ -1376,7 +1622,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -1505,7 +1757,9 @@ jobs:
       (needs.gate.outputs.push == 'true' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        needs.gate.outputs.refresh_only != 'true')) &&
+        needs.gate.outputs.refresh_only != 'true' &&
+        needs.gate.outputs.non_code != 'true' &&
+        needs.gate.outputs.build_mx != 'false')) &&
       !startsWith(github.ref, 'refs/heads/release-gate/')
     strategy:
       matrix:
@@ -1543,7 +1797,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         if: needs.gate.outputs.push == 'true'
@@ -1642,7 +1902,7 @@ jobs:
 
   merge-mx:
     if: needs.gate.outputs.push == 'true'
-    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 20
     needs: [gate, build-mx]
     permissions:
@@ -1665,7 +1925,13 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          driver-opts: network=host
+          # Pull buildkit from the pull-through mirror, not Docker Hub: the
+          # anonymous docker.io pull now answers 401 and trips its failed-login
+          # throttle on the shared ARM runner pool (tag buildx-stable-1 =
+          # sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c).
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

@@ -13,6 +13,10 @@
   var TRYON_BAR_ID = 'skin-tryon-bar';
   var TRYON_SAFE_MODE = 'off';
   var RESIZE_DEBOUNCE_MS = 300;
+  // Gap between the skins list and the menu/trigger that opened it, and the
+  // minimum distance it keeps from the viewport edge.
+  var SKIN_MENU_GAP = 6;
+  var SKIN_MENU_MARGIN = 8;
   // The session funnel (js/tooltips-dialogs.js) names the recovery for an
   // expired session; these are the codes the /api auth gate and the dashboard
   // fetch guard use for "you are signed out", never a skin validation error.
@@ -30,6 +34,15 @@
     error: '',
     sessionExpired: false
   };
+
+  // Sections the viewer asked for by clicking their sidebar entry, even though
+  // the current skin hides them (basic-view and the other only-view skins
+  // deliberately hide maintainer machinery). A click is an explicit request for
+  // that destination, so the section stays visible for the session and every
+  // later applySkinLayout keeps it visible. Nothing is persisted: a reload goes
+  // back to the skin's intended default. Without this, ocNavigate scrolled to a
+  // display:none card and the click looked like it did nothing.
+  var revealedSections = Object.create(null);
 
   function safeMode() {
     try { return new URL(window.location.href).searchParams.get('skin') === 'off'; } catch (e) { return false; }
@@ -144,11 +157,11 @@
     // even if a hand-edited document slipped past validation.
     var neverHide = { 'overview-section': true, 'dash-notices': true, 'system-alerts-banner': true, 'gh-auth-banner': true, 'gh-app-install-banner': true, 'writeback-banners': true, 'repos-needs-human': true, 'spoke-upgrade-btn': true, 'oc-navbar-upgrade': true, 'oc-help-menu': true };
     hide.forEach(function (id) {
-      if (byId[id] && !neverHide[id]) byId[id].classList.add('hive-skin-hidden');
+      if (byId[id] && !neverHide[id] && !revealedSections[id]) byId[id].classList.add('hive-skin-hidden');
     });
     if (only) {
       rest.forEach(function (s) {
-        if (!neverHide[s.id]) s.classList.add('hive-skin-hidden');
+        if (!neverHide[s.id] && !revealedSections[s.id]) s.classList.add('hive-skin-hidden');
       });
     }
     if (typeof toggleSection === 'function') {
@@ -173,8 +186,8 @@
       widgets: layout.widgets && typeof layout.widgets === 'object' ? layout.widgets : {}
     };
     collapse.forEach(function (id) { if (!neverHide[id]) snap.collapsed[id] = true; });
-    hide.forEach(function (id) { if (!neverHide[id]) snap.hidden[id] = true; });
-    if (only) rest.forEach(function (s) { if (!neverHide[s.id]) snap.hidden[s.id] = true; });
+    hide.forEach(function (id) { if (!neverHide[id] && !revealedSections[id]) snap.hidden[id] = true; });
+    if (only) rest.forEach(function (s) { if (!neverHide[s.id] && !revealedSections[s.id]) snap.hidden[s.id] = true; });
     if (typeof dashboardApplySpansRegions === 'function') dashboardApplySpansRegions(snap);
     if (typeof hiveSkinWidgetPrefs === 'function') hiveSkinWidgetPrefs(snap.widgets || {});
     if (typeof dashboardMarkAppliedLayout === 'function') {
@@ -188,9 +201,52 @@
     return effective.layouts[device] || effective.layouts.desktop || effective.layouts.base || null;
   }
 
+  // The Skins row in the theme menu shows what is applied without opening the
+  // picker. A selection id names a specific look; an empty id means the viewer
+  // follows the hive default. Names come from the same catalogue the picker
+  // lists; an id the list omits (a look that vanished) falls back to the id.
+  function skinRowLabel(payload) {
+    var selection = (payload && payload.selection) || {};
+    if (!selection.id) return 'Skins: follow';
+    var skins = (payload && payload.skins) || [];
+    for (var i = 0; i < skins.length; i++) {
+      if (skins[i] && skins[i].id === selection.id) return 'Skins — ' + (skins[i].name || skins[i].id);
+    }
+    return 'Skins — ' + selection.id;
+  }
+
+  function updateThemeSkinRow(payload) {
+    var label = document.getElementById('oc-skin-btn-label');
+    if (label) label.textContent = skinRowLabel(payload);
+  }
+
+  // skinSectionHidden reports whether the current skin is hiding a section
+  // right now (the class applySkinLayout sets for an only-view or hide list).
+  function skinSectionHidden(id) {
+    var el = document.getElementById(id);
+    return !!(el && el.classList && el.classList.contains('hive-skin-hidden'));
+  }
+
+  // revealSection honours an explicit click on a destination the skin hides.
+  // It records the id for the rest of the session so a later applySkinLayout
+  // (a skin refresh, a device change, the level-up repaint) does not hide the
+  // section again, and clears the class immediately. Returns true only when it
+  // actually un-hid something, so the caller can explain what happened.
+  function revealSection(id) {
+    var el = document.getElementById(id);
+    if (!el || !el.classList || !el.classList.contains('hive-skin-hidden')) return false;
+    revealedSections[id] = true;
+    el.classList.remove('hive-skin-hidden');
+    return true;
+  }
+
   // ── Applying a server payload ─────────────────────────────────────────
   function applyPayload(payload) {
     state.payload = payload || null;
+    // Keep the theme menu's Skins row naming the current look. It reads the
+    // same /api/skins payload as the picker: an empty selection id means the
+    // viewer follows the hive default (the server clears it on fallback).
+    updateThemeSkinRow(payload);
     state.loaded = true;
     state.error = '';
     state.sessionExpired = false;
@@ -209,6 +265,13 @@
     if (safeMode()) effective = {};
     state.device = (payload && payload.device) || deviceClass();
     document.documentElement.setAttribute('data-skin-device', state.device);
+    // The pre-paint sheet js/skin-boot.js wrote is a stand-in for this one.
+    // Drop it in the same synchronous step that applies the authoritative
+    // sheet: a stale copy keeps winning the cascade wherever the new sheet
+    // has no equally specific rule, which is how a previous light-only skin's
+    // body background survived a switch and painted the page canvas light in
+    // dark mode.
+    if (window.hiveSkinDropBootStyle) window.hiveSkinDropBootStyle();
     if (effective.css) {
       styleEl().textContent = effective.css;
       document.documentElement.setAttribute('data-skin-active', 'on');
@@ -557,6 +620,53 @@
     paintSwatches(menu);
   }
 
+  // placeMenu anchors the open list to the control that opened it. The list
+  // used to be pinned to the viewport's top-right corner, which was right when
+  // the trigger was a topbar chip; now that the trigger sits inside the avatar
+  // menu (a centered dropdown), the pinned corner put the list across the page
+  // and under the mini gauges. It opens as a flyout on the dropdown's left, or
+  // below the trigger when there is no room, always inside the viewport. The
+  // <=768px layout is left to CSS, which makes the list full-width.
+  function placeMenu(menu, btn) {
+    if (!menu || !btn) return;
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 768px)').matches) {
+      menu.style.left = '';
+      menu.style.top = '';
+      menu.style.right = '';
+      return;
+    }
+    var anchor = document.getElementById('oc-theme-menu');
+    // The skin list is a submenu of the theme menu. If that parent is hidden
+    // there is nothing to anchor to: leave the list where it was rather than
+    // guessing a corner from a stale or zero box.
+    if (anchor && anchor.hasAttribute('hidden')) return;
+    var anchorRect = anchor ? anchor.getBoundingClientRect() : null;
+    var btnRect = btn.getBoundingClientRect();
+    // A hidden trigger (the avatar menu closed under us) has no box; moving the
+    // list now would pin it to the viewport corner. Keep the last good position.
+    if (!btnRect.width || !btnRect.height) return;
+    // Measure at the origin so the offsets used below are the list's own size.
+    menu.style.right = 'auto';
+    menu.style.left = '0px';
+    menu.style.top = '0px';
+    var width = menu.offsetWidth;
+    var height = menu.offsetHeight;
+    var left;
+    var top;
+    if (anchorRect && anchorRect.left - width - SKIN_MENU_GAP >= SKIN_MENU_MARGIN) {
+      left = anchorRect.left - width - SKIN_MENU_GAP;
+      top = btnRect.top;
+    } else {
+      left = btnRect.right - width;
+      top = btnRect.bottom + SKIN_MENU_GAP;
+    }
+    left = Math.max(SKIN_MENU_MARGIN, Math.min(left, window.innerWidth - width - SKIN_MENU_MARGIN));
+    var maxTop = window.innerHeight - height - SKIN_MENU_MARGIN;
+    if (top > maxTop) top = Math.max(SKIN_MENU_MARGIN, maxTop);
+    menu.style.left = Math.round(left) + 'px';
+    menu.style.top = Math.round(top) + 'px';
+  }
+
   function toggleMenu() {
     var menu = document.getElementById('oc-skin-menu');
     var btn = document.getElementById('oc-skin-btn');
@@ -565,6 +675,7 @@
     if (open) {
       renderMenu();
       menu.removeAttribute('hidden');
+      placeMenu(menu, btn);
     } else {
       menu.setAttribute('hidden', '');
     }
@@ -652,6 +763,21 @@
       refresh();
     }
     window.addEventListener('resize', onResize);
+    function repositionMenu() {
+      var menu = document.getElementById('oc-skin-menu');
+      var btn = document.getElementById('oc-skin-btn');
+      if (!menu || menu.hasAttribute('hidden')) return;
+      // The list is a submenu of the avatar menu: once that closes, the list
+      // must not stay on screen anchored to nothing.
+      var anchor = document.getElementById('oc-theme-menu');
+      if (anchor && anchor.hasAttribute('hidden')) {
+        closeMenu();
+        return;
+      }
+      placeMenu(menu, btn);
+    }
+    window.addEventListener('resize', repositionMenu);
+    window.addEventListener('scroll', repositionMenu, { passive: true });
     document.addEventListener('click', function (e) {
       var menu = document.getElementById('oc-skin-menu');
       var btn = document.getElementById('oc-skin-btn');
@@ -671,8 +797,12 @@
   window.hiveSkinRefresh = refresh;
   window.hiveSkinRenderMenu = renderMenu;
   window.hiveSkinApplyLayout = applySkinLayout;
+  window.hiveSkinSectionHidden = skinSectionHidden;
+  window.hiveSkinRevealSection = revealSection;
   window.hiveSkinEsc = skinEsc;
+  window.hiveSkinRowLabel = skinRowLabel;
   window.hiveSkinPaintSwatches = paintSwatches;
+  window.hiveSkinPlaceMenu = placeMenu;
   window.hiveSkinTryOnParamFor = tryOnParamFor;
   window.hiveSkinTryOnRefFor = tryOnRefFor;
   window.hiveSkinTryOnBarHTML = tryOnBarHTML;
@@ -680,6 +810,8 @@
 
   // Data-action handlers (dispatched through window[action] by core.js).
   window.toggleSkinMenu = toggleMenu;
+  // closeSkinMenu lets the theme menu's Escape handler unwind the submenu first.
+  window.hiveSkinCloseMenu = closeMenu;
   window.hiveSkinChoose = chooseFromMenu;
   window.hiveSkinSignIn = skinSignIn;
   window.hiveSkinOpenStudio = openStudio;

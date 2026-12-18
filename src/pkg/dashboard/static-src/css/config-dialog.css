@@ -14,6 +14,7 @@
     .acmm-recommend-skip { color: var(--muted); }
     .acmm-recommend-reason { font-size: var(--fs-2xs); color: var(--muted); }
     .hive-dialog { width: 460px; max-width: 92vw; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow: auto; padding: var(--sp-8); } /* modal panel recipe */
+    .hive-dialog-wide { width: 720px; }
     .tabbed-modal-shell { display:flex; flex-direction:column; overflow:hidden; }
     .tabbed-modal-strip { flex:0 0 auto; }
     .tabbed-modal-body { flex:1 1 auto; min-height:0; overflow:auto; }
@@ -42,6 +43,8 @@
     .modal-sheet-close:hover, .modal-sheet-close:focus-visible { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
     .hive-dialog-label { display: block; font-size: var(--fs-base); color: var(--muted); line-height: 1.45; margin-bottom: var(--sp-3); }
     .hive-dialog-input { width: 100%; box-sizing: border-box; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r); background: var(--panel); color: var(--fg); font: inherit; }
+    .hive-dialog-select { width: 100%; box-sizing: border-box; }
+    .hive-dialog-select + .hive-dialog-label { margin-top: var(--sp-4); }
     .hive-dialog-error { min-height: 1.2em; margin-top: var(--sp-3); font-size: var(--fs-sm); color: var(--red); }
     /* Optional "remember my choice" row under the body (hiveConfirm cfg.check) */
     .hive-dialog-check { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); margin: calc(-1 * var(--sp-4)) 0 var(--sp-6); cursor: pointer; }
@@ -275,6 +278,10 @@
     /* .config-save / .config-cancel — primary/ghost buttons (system recipe) */
 
     .config-field { margin-bottom: 14px; }
+    .cfg-desc-row { display: flex; gap: var(--sp-4); align-items: center; }
+    .cfg-desc-row input { flex: 1; }
+    .cfg-desc-owner-note { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
+    .cfg-desc-error { font-size: var(--fs-2xs); color: var(--red); margin-top: var(--sp-2); display: block; }
     .event-trigger-expression { white-space: pre-wrap; overflow-wrap: anywhere; }
     .event-trigger-form { margin-top: var(--sp-4); }
     .am-trusted-bots { margin-top: 12px; }
@@ -296,6 +303,15 @@
     .rv-perspectives-linked { margin: var(--sp-0) var(--sp-0) var(--sp-3); padding: var(--sp-4) var(--sp-5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); font-size: var(--fs-sm); }
     .rv-perspectives-linked-status, .rv-perspectives-linked-warning { margin-top: var(--sp-2); color: var(--muted); }
     .rv-perspectives-linked-warning { color: var(--yellow); }
+    .ev-grant-table { width: 100%; border-collapse: collapse; margin-top: var(--sp-3); font-size: var(--fs-sm); }
+    .ev-grant-table th { text-align: left; color: var(--muted); font-weight: 600; padding: var(--sp-1) var(--sp-3) var(--sp-1) 0; border-bottom: var(--line-width) solid var(--line-subtle); }
+    .ev-grant-table td { padding: var(--sp-2) var(--sp-3) var(--sp-2) 0; border-bottom: var(--line-width) solid var(--line-subtle); vertical-align: top; }
+    .ev-grant-table input[type="text"] { width: 100%; }
+    .ev-repo-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-bottom: var(--sp-1); }
+    .ev-repo-chip { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-pill); background: transparent; font-size: var(--fs-2xs); white-space: nowrap; }
+    .ev-repo-chip-x { border: 0; background: transparent; color: inherit; font: inherit; line-height: 1; padding: 0; cursor: pointer; }
+    .ev-repo-add { display: flex; align-items: center; gap: var(--sp-2); }
+    .ev-repo-add input[type="text"] { flex: 1 1 auto; min-width: 8rem; }
     .rv-psrc-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: var(--sp-3) var(--sp-5); }
     .rv-psrc-actions { margin-top: var(--sp-3); }
     .cfg-inline-row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
@@ -723,3 +739,41 @@
     .model-combo-current:empty { display: none; }
     .model-combo-custom { color: var(--cyan); }
     .model-combo-empty { padding: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); color: var(--muted); }
+    .config-hint-warn { color: var(--yellow); font-size: var(--fs-sm); margin-top: var(--sp-2); }
+    /* Governor -> Hub per-contributor model exceptions (#24114). Tokens only. */
+    .hub-exc-label-badge { font-weight: 400; color: var(--yellow); margin-left: var(--sp-4); }
+    .hub-exc-list { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-4); }
+    .hub-exc-empty { margin-bottom: var(--sp-3); }
+    .hub-exc-row { border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-3); }
+    .hub-exc-head { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+    .hub-exc-badge { padding: var(--sp-1) var(--sp-4); border-radius: var(--r-pill); font-size: var(--fs-xs); background: var(--bg); color: var(--muted); border: 1px solid var(--border); }
+    .hub-exc-badge-active { background: color-mix(in srgb, var(--yellow) 15%, transparent); color: var(--yellow); border-color: color-mix(in srgb, var(--yellow) 35%, transparent); }
+    .hub-exc-remove { margin-left: auto; }
+    .hub-exc-line { margin-top: var(--sp-1); }
+    .hub-exc-intro { margin-bottom: var(--sp-2); }
+    .hub-exc-check { display: flex; align-items: center; gap: var(--sp-2); font-weight: 400; margin-top: var(--sp-2); }
+    .hub-exc-error { color: var(--red); }
+
+    /* Clanker-run hive agents (Settings -> Hub -> Contributor Relay). Two
+       dimensions of one permission: a per-role tick list and per-identity
+       grants. Class-based so the markup adds no inline styling. */
+    .clanker-help { margin-bottom: var(--sp-3); }
+    .clanker-settings { display: flex; flex-direction: column; gap: var(--sp-3); }
+    .clanker-role-option { display: flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-sm); }
+    .clanker-role-note { font-size: var(--fs-2xs); color: var(--muted); }
+    .clanker-grants { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+    .clanker-grant-chip { display: inline-flex; align-items: center; gap: var(--sp-4); padding: var(--sp-1) var(--sp-4); border-radius: var(--r-pill); font-size: var(--fs-2xs); background: var(--bg-soft); color: var(--green); border: var(--line-width) solid var(--border); align-self: flex-start; }
+    .clanker-grant-as { opacity: 0.8; }
+    .clanker-grant-remove { cursor: pointer; opacity: 0.7; }
+    .clanker-grant-remove:hover, .clanker-grant-remove:focus-visible { opacity: 1; }
+    .clanker-grant-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+    .clanker-grant-login { max-width: 16rem; }
+
+    /* The same grant controls on a Contributor card (Contributors section).
+       The card is narrow, so the role note wraps under the tick instead of
+       stretching the row. */
+    .contrib-clanker { margin-top: var(--sp-5); padding-top: var(--sp-4); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: var(--sp-2); }
+    .contrib-clanker-title { font-size: var(--fs-2xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .contrib-clanker .clanker-role-option { flex-wrap: wrap; }
+    .contrib-clanker .clanker-role-note { flex-basis: 100%; }
+    .contrib-clanker .clanker-grant-remove { background: none; border: 0; padding: 0; color: inherit; font: inherit; }

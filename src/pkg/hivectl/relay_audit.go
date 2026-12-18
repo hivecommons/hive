@@ -124,6 +124,18 @@ type RelayAuditRecord struct {
 	DurationMS    int64     `json:"duration_ms,omitempty"`
 	ToolCallID    string    `json:"tool_call_id,omitempty"`
 	ReasonSource  string    `json:"reason_source,omitempty"`
+
+	// Terminal rows only. Model and Usage are what the relay recorded; the
+	// cost fields are worked out when the row is read (relay_audit_cost.go).
+	Model           string                `json:"model,omitempty"`
+	Usage           map[string]AuditUsage `json:"usage,omitempty"`
+	CostUSD         *float64              `json:"cost_usd,omitempty"`
+	CostStatus      string                `json:"cost_status,omitempty"`
+	CostPriceSource string                `json:"cost_price_source,omitempty"`
+	CostReason      string                `json:"cost_reason,omitempty"`
+	// LocalModel is set by a relay that ran on the contributor's own model
+	// server (#25051 H19); its tasks are priced at zero.
+	LocalModel bool `json:"local_model,omitempty"`
 }
 
 // auditRowJSON reads both row shapes: terminal rows predate `ts`/`event`.
@@ -153,6 +165,7 @@ func parseRelayAuditRow(line []byte) (RelayAuditRecord, bool) {
 		rec.Event = auditTerminalRow
 		rec.Level = AuditLevelOff
 		rec.TS = raw.EndedAt
+		rec.applyAuditCost()
 		return rec, true
 	}
 	if rec.TS.IsZero() || ValidateAuditLevel(rec.Level) != nil {

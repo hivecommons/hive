@@ -507,6 +507,17 @@ func TestIssueStageFor(t *testing.T) {
 		covered bool
 	}{
 		{"actionable", IssueStageInput{}, stagelabels.Actionable, false},
+		// Actionable issue with a live human claim (no bucket set, as in enumeration)
+		{"actionable with live human claim", IssueStageInput{ClaimedBy: "alice", ClaimKind: "human"}, stagelabels.Claimed, false},
+		{"actionable with live contributor claim", IssueStageInput{ClaimedBy: "bob", ClaimKind: "contributor"}, stagelabels.Claimed, false},
+		{"actionable with live agent claim", IssueStageInput{ClaimedBy: "scanner", ClaimKind: string(claims.KindAgent)}, stagelabels.Claimed, false},
+		{"actionable with live agent claim and PR started", IssueStageInput{ClaimedBy: "scanner", ClaimKind: string(claims.KindAgent), PRStarted: true}, stagelabels.PRInProgress, false},
+		// A live claim outranks a discussion label: claimed, not open-for-discussion
+		{"actionable with human claim and discussion label", IssueStageInput{ClaimedBy: "alice", ClaimKind: "human", Labels: []string{"proposal"}}, stagelabels.Claimed, false},
+		{"actionable with human claim and RFC title", IssueStageInput{ClaimedBy: "alice", ClaimKind: "human", Title: "[RFC] something"}, stagelabels.Claimed, false},
+		// Unclaimed actionable issue with discussion label still derives 018
+		{"actionable with discussion label unclaimed", IssueStageInput{Labels: []string{"proposal"}}, stagelabels.OpenForDiscussion, false},
+		{"actionable with RFC title unclaimed", IssueStageInput{Title: "[RFC] something"}, stagelabels.OpenForDiscussion, false},
 		{"live human claim", IssueStageInput{Bucket: workBucketClaimed, ClaimKind: "human"}, stagelabels.Claimed, false},
 		{"live contributor claim", IssueStageInput{Bucket: workBucketClaimed, ClaimKind: "contributor"}, stagelabels.Claimed, false},
 		// hivecommons/hive#13069: an agent claim is 020 until it carries PR
@@ -1242,6 +1253,52 @@ func TestSyncIssueStageLabels_MergedFullFixPRClosesIssue(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#24062: a close the freshness guard deferred because the
+// repo's share of the snapshot is last-good data after a GitHub refusal is
+// the guard working as designed, not a failure to warn and retry-warn about
+// every pass; the stale repo is already logged at WARN once where it is
+// produced. This must log at DEBUG like the sibling ErrItemNotOpen case
+// (hivecommons/hive#19369), or a repo that stays stale for several passes
+// files an unclassified_error_repeated fleet self-report for the deferral
+// itself.
+func TestSyncIssueStageLabels_MergedFullFixPRCloseDeferredOnStaleSnapshot(t *testing.T) {
+	const marker = "<!-- hive:closed-by-merged-pr pr=67 -->"
+	const warnMsg = "issue stage labels: merged full-fix PR issue close failed"
+	const deferMsg = "issue stage labels: merged full-fix PR issue close deferred (stale snapshot)"
+	fake := newIssueStageServer(t)
+	c := issueStageTestClient(t, fake.srv, true)
+	store := stagelabels.NewStore("", stageNow)
+	result := &ActionableResult{StaleRepos: []string{"acme/widgets"}}
+	result.Issues = IssueResultFromItems([]Issue{{Repo: "acme/widgets", Number: 64, Labels: []string{stagelabels.CoveredByPR.Label()}, ClaimContext: &IssueClaimContext{PRNumber: 67, PRURL: "https://x/pr/67", Closing: true, MergedPR: true}}})
+	fake.seed(result)
+	ResetRateLimitPacingForTest()
+	resetRESTAccountingForTest(t, stageNow())
+	resetParentReopenCacheForTest(t)
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	res := SyncIssueStageLabels(context.Background(), c, result, store, stageNow(), logger)
+	if res.MergedPRIssuesClosed != 0 {
+		t.Fatalf("result = %+v, want no close while the repo's snapshot is stale", res)
+	}
+	fake.mu.Lock()
+	closed, comments := fake.closed[64], append([]string(nil), fake.commentBodies[64]...)
+	fake.mu.Unlock()
+	if closed != "" {
+		t.Fatalf("issue closed = %q, want it left open while deferred", closed)
+	}
+	if len(comments) != 1 || !strings.HasPrefix(comments[0], marker) {
+		t.Fatalf("comment bodies = %q, want the one closing note posted before the deferred close", comments)
+	}
+	out := buf.String()
+	if strings.Contains(out, warnMsg) {
+		t.Fatalf("log still carries the generic WARN for a deferred close:\n%s", out)
+	}
+	if !strings.Contains(out, deferMsg) {
+		t.Fatalf("log missing the stale-snapshot DEBUG line:\n%s", out)
+	}
+}
+
 // hivecommons/hive#13316: #13221 was covered by open PR #13272 but wore no
 // stage label — the claim release had stripped stage/040 and no cycle put
 // it back. annotateIssueWithClaim had added the label to the in-memory
@@ -1597,6 +1654,16 @@ func TestNoteArchivedWrite(t *testing.T) {
 	}
 	if c.noteArchivedWrite("acme/widgets", &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}, Message: "Repository was archived so is read-only."}) {
 		t.Fatal("non-403 treated as archived")
+	}
+	req, err := http.NewRequest(http.MethodDelete, "https://api.github.com/repos/acme/archived/issues/7/labels/bug", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.noteArchivedWrite("acme/archived", &gh.ErrorResponse{
+		Response: &http.Response{StatusCode: http.StatusForbidden, Request: req},
+		Message:  "Resource not accessible by integration",
+	}) {
+		t.Fatal("archive in the request path is not evidence of an archived repository")
 	}
 	if c.stageArchived.has("acme/widgets") {
 		t.Fatal("repo memoised without an archived refusal")

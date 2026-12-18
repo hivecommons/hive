@@ -531,3 +531,91 @@ func TestPlaudListAndReadRecording(t *testing.T) {
 		t.Fatalf("untranscribed recording = %+v, %v", c, err)
 	}
 }
+
+// A recording with no start time keeps a real timestamp when the file has
+// one (created, then modified); with none it stays undated (zero) so the
+// Inbox lists it last, never stamped with the sync time.
+func TestPlaudListRecordingsFallsBackToCreatedThenModified(t *testing.T) {
+	files := []map[string]any{
+		{"id": "fresh-no-start", "name": "Just recorded", "created_at": "2026-12-15T09:00:00Z"},
+		{"id": "only-modified", "name": "Edited note", "modified_at": "2026-12-14T09:00:00Z"},
+		{"id": "no-times", "name": "Mystery", "duration": 30000.0},
+		{"id": "dated", "name": "Dated", "start_at": "2026-12-16T08:00:00Z", "created_at": "2026-12-16T07:00:00Z"},
+		// A note whose payload carries no time fields at all: Plaud names it
+		// the moment it was recorded, so the name is the last real signal.
+		{"id": "name-stamped", "name": "2026-12-02 12:02:14"},
+	}
+	srv := &fakeMCPServer{tools: map[string]func(map[string]any) (string, bool){}}
+	srv.tools["list_files"] = func(a map[string]any) (string, bool) {
+		if p, _ := a["page"].(float64); p > 1 {
+			return "[]", false
+		}
+		b, _ := json.Marshal(map[string]any{"files": files})
+		return string(b), false
+	}
+	pc := newTestPlaud(t, srv, nil)
+	recs, err := pc.ListRecordings(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]time.Time{}
+	for _, r := range recs {
+		got[r.ID] = r.RecordedAt
+	}
+	if want := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC); !got["fresh-no-start"].Equal(want) {
+		t.Errorf("fresh-no-start recorded at %v, want the created time %v", got["fresh-no-start"], want)
+	}
+	if want := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC); !got["only-modified"].Equal(want) {
+		t.Errorf("only-modified recorded at %v, want the modified time %v", got["only-modified"], want)
+	}
+	if !got["no-times"].IsZero() {
+		t.Errorf("no-times recorded at %v, want zero (undated), never a fabricated stamp", got["no-times"])
+	}
+	if want := time.Date(2026, 12, 16, 8, 0, 0, 0, time.UTC); !got["dated"].Equal(want) {
+		t.Errorf("dated recorded at %v, want the start time %v", got["dated"], want)
+	}
+	if want := time.Date(2026, 12, 2, 12, 2, 14, 0, time.UTC); !got["name-stamped"].Equal(want) {
+		t.Errorf("name-stamped recorded at %v, want the name's timestamp %v", got["name-stamped"], want)
+	}
+}
+
+// A note the MCP payload carries no time fields for (Plaud names it the
+// moment it was recorded) still gets a real recorded_at in its fact: the
+// name timestamp is the last resort, and the fact's UpdatedAt follows it so
+// the fact's synthesized time is real too, never the sync time.
+func TestPlaudPageRecordsNameTimestampForTimelessNote(t *testing.T) {
+	srv := &fakeMCPServer{tools: map[string]func(map[string]any) (string, bool){}}
+	srv.tools["list_files"] = func(a map[string]any) (string, bool) {
+		if p, _ := a["page"].(float64); p > 1 {
+			return "[]", false
+		}
+		b, _ := json.Marshal(map[string]any{"files": []map[string]any{{"id": "note-1", "name": "2026-12-02 12:02:14"}}})
+		return string(b), false
+	}
+	srv.tools["get_file"] = func(a map[string]any) (string, bool) {
+		id, _ := a["file_id"].(string)
+		b, _ := json.Marshal(map[string]any{"id": id, "presigned_url": "https://cdn.plaud.example/" + id + ".mp3?sig=1", "note_list": []any{}, "source_list": []any{}})
+		return string(b), false
+	}
+	srv.tools["get_note"] = func(map[string]any) (string, bool) { return "[]", false }
+	srv.tools["get_transcript"] = func(map[string]any) (string, bool) { return plaudUnavailableReply, false }
+	pc := newTestPlaud(t, srv, nil)
+	var pages []Page
+	if _, err := pc.Sync(context.Background(), "", func(p Page) error { pages = append(pages, p); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 1 {
+		t.Fatalf("pages = %+v", pages)
+	}
+	p := pages[0]
+	want := time.Date(2026, 12, 2, 12, 2, 14, 0, time.UTC)
+	if !strings.Contains(p.Markdown, "**Recorded:** 2026-12-02T12:02:14Z") {
+		t.Errorf("markdown missing the recorded time:\n%s", p.Markdown)
+	}
+	if p.Attrs["recorded_at"] != "2026-12-02T12:02:14Z" {
+		t.Errorf("recorded_at attr = %q, want the name's timestamp", p.Attrs["recorded_at"])
+	}
+	if !p.UpdatedAt.Equal(want) {
+		t.Errorf("UpdatedAt = %v, want %v so the fact's synthesized time is real, never the sync time", p.UpdatedAt, want)
+	}
+}

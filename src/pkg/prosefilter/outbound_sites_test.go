@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -18,8 +17,7 @@ import (
 
 // Outbound send-site inventory (hivecommons/hive#19103).
 //
-// Every non-test function under src/pkg, src/cmd and the external Crux module
-// that sends an
+// Every non-test function under src/pkg, src/cmd and src/crux that sends an
 // HTTP request with a body (http.NewRequest / NewRequestWithContext with a
 // method other than GET, HEAD, DELETE or OPTIONS, http.Post, http.PostForm,
 // or a client's Post(url, "content/type", body)) must be listed in
@@ -117,6 +115,7 @@ var outboundSites = map[string]outboundSite{
 	// Hive-rendered text under the emit ratchet.
 	"hub.postHubGitHubIssueComment":      template("pkg/fleetreport", reasonFleetReport),
 	"hub.patchHubGitHubJSON":             template("pkg/fleetreport", reasonFleetReport),
+	"forge.(*queueREST).do":              template("pkg/forge", "merge queue ref, scratch PR and comment writes; comment text is a hive template"),
 	"forge.(*gitLabForge).doWrite":       template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).doWrite":        template("pkg/forge", reasonForgeWrite),
 	"forge.(*giteaForge).doWriteJSON":    template("pkg/forge", reasonForgeWrite),
@@ -126,6 +125,7 @@ var outboundSites = map[string]outboundSite{
 
 	// No human-read text.
 	"agent.(*sharedSessionPoolClient).request":           machine(reasonInternalAPI),
+	"rossoctl.(*mocaClient).request":                     machine(reasonModelPrompt),
 	"api.(*Client).request":                              machine(reasonInternalAPI),
 	"askai.(*KapaClient).Chat":                           machine(reasonModelPrompt),
 	"askai.(*RelayAsker).ask":                            machine(reasonSpokeToHub),
@@ -163,6 +163,7 @@ var outboundSites = map[string]outboundSite{
 	"hivectl.Register":                                   machine(reasonInternalAPI),
 	"hivectl.Reissue":                                    machine(reasonInternalAPI),
 	"hub.(*HubServer).exchangeGitHubLogin":               machine(reasonAuth),
+	"hub.(*HubServer).handleAskTunnel":                   machine(reasonSpokeToHub),
 	"hub.(*HubServer).hubMCPWrite":                       machine(reasonSpokeToHub),
 	"hub.(*HubServer).pushGitHubConfigToSpoke":           machine(reasonSpokeToHub),
 	"hub.(*HubServer).pushVisibilityToSpoke":             machine(reasonSpokeToHub),
@@ -315,40 +316,15 @@ func srcRootDir(t *testing.T) string {
 	return filepath.Join(filepath.Dir(thisFile), "..", "..")
 }
 
-// cruxModuleRoot returns the directory of the external Crux module in the
-// module cache. Crux runs in the shipped image, so its outbound send sites are
-// still in scope here even though they are no longer a src/ subtree.
-func cruxModuleRoot(t *testing.T) string {
-	t.Helper()
-	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/hivecommons/crux").Output()
-	if err != nil {
-		t.Fatalf("locating the external github.com/hivecommons/crux module: %v", err)
-	}
-	dir := strings.TrimSpace(string(out))
-	if st, statErr := os.Stat(dir); statErr != nil || !st.IsDir() {
-		t.Fatalf("external github.com/hivecommons/crux module directory %q is not readable", dir)
-	}
-	return dir
-}
-
-// scanFuncs parses every non-test Go file under src/pkg, src/cmd and the
-// external Crux module and records, per function, whether it sends a body over
-// HTTP and whether it calls the shared filter. Crux files keep the "crux/"
-// prefix in their relative path, so requiredCalls stays readable.
+// scanFuncs parses every non-test Go file under src/pkg, src/cmd and
+// src/crux and records, per function, whether it sends a body over HTTP and
+// whether it calls the shared filter.
 func scanFuncs(t *testing.T, srcRoot string) map[string]*scannedFunc {
 	t.Helper()
 	funcs := map[string]*scannedFunc{}
 	fset := token.NewFileSet()
-	roots := []struct {
-		dir   string
-		label string
-	}{
-		{filepath.Join(srcRoot, "pkg"), ""},
-		{filepath.Join(srcRoot, "cmd"), ""},
-		{cruxModuleRoot(t), "crux"},
-	}
-	for _, r := range roots {
-		root := r.dir
+	for _, dir := range []string{"pkg", "cmd", "crux"} {
+		root := filepath.Join(srcRoot, dir)
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -371,11 +347,8 @@ func scanFuncs(t *testing.T, srcRoot string) map[string]*scannedFunc {
 			if perr != nil {
 				return perr
 			}
-			rel, _ := filepath.Rel(root, path)
+			rel, _ := filepath.Rel(srcRoot, path)
 			rel = filepath.ToSlash(rel)
-			if r.label != "" {
-				rel = r.label + "/" + rel
-			}
 			for _, decl := range f.Decls {
 				fd, ok := decl.(*ast.FuncDecl)
 				if !ok || fd.Body == nil {
@@ -410,7 +383,7 @@ func scanFuncs(t *testing.T, srcRoot string) map[string]*scannedFunc {
 			return nil
 		})
 		if err != nil {
-			t.Fatalf("walk %s: %v", root, err)
+			t.Fatalf("walk %s: %v", dir, err)
 		}
 	}
 	return funcs

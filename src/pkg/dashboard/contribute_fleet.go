@@ -67,6 +67,10 @@ type ContributorLiveState struct {
 	Tasks       []WSTaskAssign `json:"tasks,omitempty"`
 	Sessions    int            `json:"sessions"`
 	Role        string         `json:"role,omitempty"`
+	// CanUpdateWorkflows is false when any live session declared a token
+	// without the workflow scope (#23930), true when every declaring session
+	// has it, and nil when none could tell.
+	CanUpdateWorkflows *bool `json:"can_update_workflows,omitempty"`
 }
 
 func (h *ContributeWSHub) LiveStates() map[string]ContributorLiveState {
@@ -80,6 +84,10 @@ func (h *ContributeWSHub) LiveStates() map[string]ContributorLiveState {
 			cid = c.profile.ContributorID
 		}
 		role := c.role
+		var canUpdateWorkflows *bool
+		if c.capabilities != nil {
+			canUpdateWorkflows = c.capabilities.CanUpdateWorkflows
+		}
 		stale := time.Since(c.lastPong) > wsHeartbeatTimeout
 		var task *WSTaskAssign
 		if c.currentTask != nil && !stale {
@@ -93,6 +101,10 @@ func (h *ContributeWSHub) LiveStates() map[string]ContributorLiveState {
 			existing.Sessions++
 			if role != "" {
 				existing.Role = role
+			}
+			if canUpdateWorkflows != nil && (existing.CanUpdateWorkflows == nil || *existing.CanUpdateWorkflows) {
+				v := *canUpdateWorkflows
+				existing.CanUpdateWorkflows = &v
 			}
 			if task != nil {
 				existing.CurrentTask = task
@@ -108,6 +120,56 @@ func (h *ContributeWSHub) LiveStates() map[string]ContributorLiveState {
 				}
 			}
 			out[cid] = existing
+		}
+	}
+	return out
+}
+
+// RelayInstanceView is a per-connection relay instance summary for the
+// contributor listing. It carries the hive release version the relay reported
+// and when it was last seen (via a ready message).
+type RelayInstanceView struct {
+	RelayVersion         string `json:"relay_version,omitempty"`
+	RelayVersionLastSeen string `json:"relay_version_last_seen,omitempty"`
+	Session              string `json:"session,omitempty"`
+	Role                 string `json:"role,omitempty"`
+	ConnectedAt          string `json:"connected_at,omitempty"`
+	Stale                bool   `json:"stale,omitempty"`
+}
+
+// RelayInstances returns a map of contributor ID to their live relay instances
+// with version and last-seen info. Used by the contributor listing to show
+// which release each relay instance is running.
+func (h *ContributeWSHub) RelayInstances() map[string][]RelayInstanceView {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	out := make(map[string][]RelayInstanceView)
+	for _, c := range h.connections {
+		c.mu.Lock()
+		cid := ""
+		if c.profile != nil {
+			cid = c.profile.ContributorID
+		}
+		session := c.session
+		role := c.role
+		relayVersion := c.relayVersion
+		relayVersionLastSeen := c.relayVersionLastSeen
+		connectedAt := c.connectedAt
+		stale := time.Since(c.lastPong) > wsHeartbeatTimeout
+		c.mu.Unlock()
+		if cid != "" && !stale {
+			var lastSeen string
+			if !relayVersionLastSeen.IsZero() {
+				lastSeen = relayVersionLastSeen.UTC().Format(time.RFC3339)
+			}
+			out[cid] = append(out[cid], RelayInstanceView{
+				RelayVersion:         relayVersion,
+				RelayVersionLastSeen: lastSeen,
+				Session:              session,
+				Role:                 role,
+				ConnectedAt:          connectedAt.UTC().Format(time.RFC3339),
+				Stale:                stale,
+			})
 		}
 	}
 	return out
@@ -147,10 +209,11 @@ type FleetClanker struct {
 	ReasoningEffortSource string `json:"reasoning_effort_source,omitempty"`
 	// ModelSource / ResolvedModel: provenance of Model and a router alias's
 	// upstream model (hivecommons/hive#23359).
-	ModelSource     string `json:"model_source,omitempty"`
-	ResolvedModel   string `json:"resolved_model,omitempty"`
-	KnowledgeLoaded *bool  `json:"knowledge_loaded,omitempty"`
-	KnowledgeError  string `json:"knowledge_error,omitempty"`
+	ModelSource         string `json:"model_source,omitempty"`
+	ResolvedModel       string `json:"resolved_model,omitempty"`
+	ResolvedModelSource string `json:"resolved_model_source,omitempty"`
+	KnowledgeLoaded     *bool  `json:"knowledge_loaded,omitempty"`
+	KnowledgeError      string `json:"knowledge_error,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model reviewing this
 	// contributor's work and its effort (hivecommons/hive#7760); omitted for a
 	// single-model backend.
@@ -203,6 +266,13 @@ type FleetClanker struct {
 	// Surfaced read-only exactly like CLIBackend/Model/Role so the Operations tab
 	// COULD display it; it is NEVER used to route or gate work.
 	Capabilities *ContributorCapabilities `json:"capabilities,omitempty"`
+	// RelayVersion is the hive release version this relay instance reported
+	// (e.g. "v6.242.0"). Optional; empty for older relays. Surfaced read-only
+	// so the Operations tab can show which release each contributor runs.
+	RelayVersion string `json:"relay_version,omitempty"`
+	// RelayVersionLastSeen is when this relay instance last reported its
+	// version (in a ready message). Optional; zero if never reported.
+	RelayVersionLastSeen string `json:"relay_version_last_seen,omitempty"`
 	// LastFailure is the most recent task failure this clanker reported (#2547),
 	// surfaced read-only so an operator can attribute a run of failures instead
 	// of inferring the cause from a tmux tail. Its Kind is SELF-REPORTED by the
@@ -274,6 +344,9 @@ type FleetWorkItem struct {
 	// Mode is the fix-pr dispatch mode (spawn / preempt / boundary) for a
 	// repair running beside or instead of the primary task; empty otherwise.
 	Mode string `json:"mode,omitempty"`
+	// PrimaryRef and PrimaryURL mirror the main task from the in-flight repair.
+	PrimaryRef string `json:"primary_ref,omitempty"`
+	PrimaryURL string `json:"primary_url,omitempty"`
 	// URL links the row to its issue or PR when the task carried one.
 	URL string `json:"url,omitempty"`
 	// Who is FleetWhoContributor for a relay-connected contributor's row and
@@ -313,20 +386,19 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 	// One Fleet work row per contributor and target, however many sockets or
 	// in-flight entries name it (hivecommons/hive#22588).
 	seenWork := map[string]bool{}
-	// Fix-pr task IDs held per contributor across all their live sockets,
-	// gathered before any row lock is taken so no two connections are ever
-	// locked at once (fleetReworkFor names a dispatch nobody holds).
-	heldFix := map[string]map[string]bool{}
+	// Fix-pr task IDs held by every live socket in the hive, gathered before
+	// any row lock is taken so no two connections are ever locked at once.
+	// The fix queue is global, so a dispatch held by another contributor's
+	// relay is live, not orphaned (hivecommons/hive#24835); this is the same
+	// set releaseOrphanedFixes uses (heldFixTaskIDs). heldFixTaskIDs is the
+	// authority for what counts as held; this loop mirrors it only because
+	// that helper takes h.mu.RLock and FleetSnapshot already holds it. Keep
+	// the two in step when either changes.
+	heldFix := map[string]bool{}
 	for _, c := range h.connections {
 		c.mu.Lock()
-		if c.profile != nil && len(c.fixTasks) > 0 {
-			user := strings.ToLower(c.profile.GitHubUsername)
-			if heldFix[user] == nil {
-				heldFix[user] = map[string]bool{}
-			}
-			for id := range c.fixTasks {
-				heldFix[user][id] = true
-			}
+		for id := range c.fixTasks {
+			heldFix[id] = true
 		}
 		c.mu.Unlock()
 	}
@@ -339,6 +411,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 			ReasoningEffortSource: c.reasoningEffortSource,
 			ModelSource:           c.modelSource,
 			ResolvedModel:         c.resolvedModel,
+			ResolvedModelSource:   c.resolvedModelSource,
 			KnowledgeLoaded:       c.knowledgeLoaded,
 			KnowledgeError:        c.knowledgeError,
 			AdvisorModel:          c.advisorModel,
@@ -368,6 +441,12 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 		if c.capabilities != nil {
 			capsCopy := *c.capabilities
 			fc.Capabilities = &capsCopy
+		}
+		// Relay version from this connection (hive release version, e.g. "v6.242.0").
+		// Surfaced read-only for version tracking and floor warning visibility.
+		fc.RelayVersion = c.relayVersion
+		if !c.relayVersionLastSeen.IsZero() {
+			fc.RelayVersionLastSeen = c.relayVersionLastSeen.UTC().Format(time.RFC3339)
 		}
 		// #2547 peer-compatibility: derive the hub-vs-client protocol comparison
 		// from the version already declared above. Always present so the operator
@@ -432,11 +511,7 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 		if task == nil {
 			fc.IdleReason = c.lastIdleReason
 		}
-		var held map[string]bool
-		if c.profile != nil {
-			held = heldFix[strings.ToLower(c.profile.GitHubUsername)]
-		}
-		fc.FleetRework = h.fleetReworkFor(c, fc.Stale, openPRs, held)
+		fc.FleetRework = h.fleetReworkFor(c, fc.Stale, openPRs, heldFix)
 		c.mu.Unlock()
 		fc.CurrentTask = task
 		fc.PromptPreview = promptPreview
@@ -500,6 +575,8 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 				Who:            FleetWhoContributor,
 				WorkKind:       in.Kind,
 				Mode:           in.Mode,
+				PrimaryRef:     in.PrimaryRef,
+				PrimaryURL:     in.PrimaryURL,
 				URL:            in.URL,
 			})
 		}

@@ -303,6 +303,16 @@ func (c *Config) writeLocked() error {
 	// failure mode instead of letting every caller raise a false
 	// "will be lost on restart" alert on every save.
 	if runtimeErr == nil && overlayErr == nil {
+		// The source still holds the bytes we loaded, not the bytes we tried
+		// to write. Re-anchor the overlay so a reload of a read-only seed
+		// does not discard the saved changes. A later primary edit still wins.
+		if IsKubernetesPod() && c.disk != nil {
+			if base, ok := c.disk.sums[ResolvedConfigPath(c.SourcePath)]; ok {
+				if err := c.saveDashboardOverlayFor(&base); err != nil {
+					return err
+				}
+			}
+		}
 		log.Printf("[config] primary config path %s is not writable (%v) — state persisted to the PVC layers instead and will survive restarts (see RuntimeConfigFile)", c.SourcePath, srcErr)
 		return nil
 	}

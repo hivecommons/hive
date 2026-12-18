@@ -48,6 +48,36 @@ customers:
   enabled: false
 `
 
+func TestReloadCarriesRepoPauseWithoutChangingWatchedRepos(t *testing.T) {
+	overlay := strings.Replace(overlayCarrySeed, "repos: [repo1]", `repos: [stale]
+  paused_repos:
+    - repo: repo1
+      by: operator
+      reason: release freeze`, 1)
+	for _, tc := range []struct {
+		name    string
+		current bool
+	}{
+		{"current overlay", true},
+		{"edited primary", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupOverlayCarry(t, overlayCarrySeed, overlay, tc.current)
+			cfg, err := LoadWithDashboardOverlay(f.seed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.Project.Repos; len(got) != 1 || got[0] != "repo1" {
+				t.Fatalf("watched repositories = %v, want [repo1]", got)
+			}
+			pause, paused := cfg.RepoPauseFor("testorg/repo1")
+			if paused != tc.current || (paused && (pause.By != "operator" || pause.Reason != "release freeze")) {
+				t.Fatalf("pause = %+v, active = %v; want active = %v with original provenance", pause, paused, tc.current)
+			}
+		})
+	}
+}
+
 type overlayCarryFiles struct {
 	seed, overlay, runtime string
 }

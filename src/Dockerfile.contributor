@@ -40,6 +40,7 @@ ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
 COPY src/go.mod src/go.sum src/go.work src/go.work.sum ./
+COPY src/crux/go.mod src/crux/go.sum ./crux/
 RUN --mount=type=cache,id=hive-go-mod,target=/go/pkg/mod \
     for i in 1 2 3; do go mod download && break; [ "$i" = 3 ] && exit 1; sleep $((i * 2)); done
 COPY src/ .
@@ -47,7 +48,9 @@ RUN --mount=type=cache,id=hive-go-build,target=/tmp/gobuild \
     --mount=type=cache,id=hive-go-mod,target=/go/pkg/mod \
     GOCACHE=/tmp/gobuild CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -o /hive-quota-publisher ./cmd/hive-quota-publisher && \
-    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /crux github.com/hivecommons/crux/cmd/crux
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /hive-bob-guard ./cmd/hive-bob-guard && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /hive-doctor-file ./cmd/hive-doctor-file && \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /crux ./crux/cmd/crux
 
 FROM ${BASE_REGISTRY}/debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
 
@@ -610,15 +613,15 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
 # Shipped in the contributor image so the relay can run backend: opencode (parity with Dockerfile; keep the two layers identical).
 # The release tarball holds one self-contained executable (`opencode`). Pins are
 # the digests GitHub publishes for the glibc linux-x64 / linux-arm64 assets of
-# anomalyco/opencode v2.3.2; bump OPENCODE_VERSION and both digests together.
+# anomalyco/opencode v2.5.1; bump OPENCODE_VERSION and both digests together.
 # Download failures are tolerated like Goose/agy/omp (the backend is optional and
 # a Releases outage must not block every other backend's image); checksum
 # mismatches never are. No credential is baked in: opencode reads
 # $XDG_DATA_HOME/opencode/auth.json or provider env vars, and its bundled
 # `opencode/*-free` models need none.
-ARG OPENCODE_VERSION=2.3.2
-ARG OPENCODE_SHA256_AMD64=563b5d663637226b6e3bb4bb6803281bc39b0d2cd88db06d674b6420aab009b0
-ARG OPENCODE_SHA256_ARM64=9d10185acdb72336e086e699ca363a6065f410fd3c1caed0dc8046e95ac06ccb
+ARG OPENCODE_VERSION=2.5.1
+ARG OPENCODE_SHA256_AMD64=44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def
+ARG OPENCODE_SHA256_ARM64=6afc1b953127381518082622e338aec53d4f11f4840d99c3123e3b8845f23372
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
   && case "$ARCH" in \
        amd64|x86_64) OPENCODE_ASSET=opencode-linux-x64; OPENCODE_SHA256="$OPENCODE_SHA256_AMD64" ;; \
@@ -685,8 +688,8 @@ RUN mkdir -p /opt/hive/node_modules && cd /opt/hive && npm install ws@8.18.0
 
 # Create non-root user
 RUN useradd -m -s /bin/bash -u 1000 dev
-RUN mkdir -p /var/run/hive-metrics /home/dev/.config/goose /home/dev/.config/gh \
-  && chown -R dev:dev /var/run/hive-metrics /home/dev/.config
+RUN mkdir -p /var/run/hive-metrics /home/dev/.config/goose /home/dev/.config/gh /home/dev/.local/share /home/dev/.local/state \
+  && chown -R dev:dev /var/run/hive-metrics /home/dev/.config /home/dev/.local
 
 # Copy agent scripts
 COPY bin/contributor-agent.sh /usr/local/bin/
@@ -707,17 +710,29 @@ COPY bin/hive-config.sh /usr/local/bin/
 # proactive quota protection with no custom reader and no local hive server.
 COPY --from=quota-publisher-builder /hive-quota-publisher /usr/local/bin/hive-quota-publisher
 COPY --from=quota-publisher-builder /crux /usr/local/bin/crux
-# npm can briefly advertise AWS SDK versions before all registry replicas serve
-# them. Wait at most three minutes between attempts and revalidate metadata.
+# hivecommons/hive#24445: Bob PreToolUse hook that enforces command deny rules.
+COPY --from=quota-publisher-builder /hive-bob-guard /usr/local/bin/hive-bob-guard
+COPY --from=quota-publisher-builder /hive-doctor-file /usr/local/bin/hive-doctor-file
+RUN test -x /usr/local/bin/hive-doctor-file
+# Cline installs from the committed lockfile (src/deploy/cline), not from a
+# fresh `npm install cline@X` resolution: #24912 — a publish of a cline
+# dependency (ai@7.1.12/7.1.13 on 2026-12-17) can be advertised by npm before
+# every registry replica serves its tarball, an ETARGET/404 that outlasted the
+# #16667 retry window twice. `npm ci` resolves nothing, so new publishes can
+# neither change nor break the build; the drift check fails the build if the
+# lockfile's cline pin and CLINE_VERSION are bumped apart. The retry loop
+# stays for transient tarball-fetch failures. Keep in sync with src/Dockerfile.
+COPY src/deploy/cline/package.json src/deploy/cline/package-lock.json /opt/hive/cline/
+RUN node -e 'const lock=require("/opt/hive/cline/package-lock.json"); const pinned=lock.packages["node_modules/cline"].version; if(pinned!==process.env.CLINE_VERSION){console.error("src/deploy/cline lockfile pins cline@"+pinned+" but CLINE_VERSION="+process.env.CLINE_VERSION+" - bump them together"); process.exit(1)}'
 RUN attempt=1; \
-    until npm install -g --ignore-scripts --no-fund --no-audit --prefer-online cline@${CLINE_VERSION}; do \
+    until npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/cline; do \
       status=$?; \
       if [ "$attempt" -ge 4 ]; then exit "$status"; fi; \
       echo "Cline install failed (attempt $attempt/4); retrying in 60s" >&2; \
       sleep 60; \
       attempt=$((attempt + 1)); \
     done \
-    && ln -sf "$(npm root -g)/cline/bin/cline" /usr/local/bin/cline \
+    && ln -sf /opt/hive/cline/node_modules/cline/bin/cline /usr/local/bin/cline \
     && cline --version
 COPY config/backends.conf /usr/local/etc/hive/
 COPY config/restrictions/contributor-default.json /etc/hive/restrictions/

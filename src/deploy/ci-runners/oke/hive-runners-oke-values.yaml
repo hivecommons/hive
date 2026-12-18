@@ -1,0 +1,206 @@
+# hivecommons/hive: gha-runner-scale-set values for the OKE half of the
+# permanent LKE/OKE CI split. Same chart (0.14.2), image and pod shape as
+# ../lke/hive-runners-lke-values.yaml; only the scale set name, runner bounds
+# and node selector differ. Nodes: pool hive-ci-e5 (VM.Standard.E5.Flex, x86_64).
+#
+#   helm --kube-context hive-oke upgrade --install hive-runners-oke -n arc-hive \
+#     oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set --version 0.14.2 \
+#     -f src/deploy/ci-runners/oke/hive-runners-oke-values.yaml
+#
+# See README.md in this directory for scaling, the HIVE_RUNNER_OKE_SHARE knob and rollback.
+controllerServiceAccount:
+  name: arc-gha-rs-controller
+  namespace: arc-systems
+githubConfigSecret: hive-github-token
+githubConfigUrl: https://github.com/hivecommons/hive
+maxRunners: 600
+minRunners: 4
+runnerScaleSetName: hive-runners-oke
+template:
+  metadata:
+    labels:
+      owner: hive
+      team: hive
+  spec:
+    containers:
+    - command:
+      - /home/runner/run.sh
+      env:
+      - name: DOCKER_HOST
+        value: unix:///var/run/docker.sock
+      - name: RUNNER_WAIT_FOR_DOCKER_IN_SECONDS
+        value: "120"
+      - name: GOCACHE
+        value: /home/runner/_work/_temp/gocache
+      - name: GOMODCACHE
+        value: /mnt/gomod-local
+      - name: GOFLAGS
+        value: -modcacherw
+      - name: GOMAXPROCS
+        value: "6"
+      - name: RUNNER_TOOL_CACHE
+        value: /mnt/toolcache/hostedtoolcache
+      - name: ACTIONS_RUNNER_ACTION_ARCHIVE_CACHE
+        value: /mnt/toolcache/actions-archive
+      image: ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-bake-3
+      name: runner
+      resources:
+        limits:
+          cpu: "6"
+          ephemeral-storage: 25Gi
+          memory: 16Gi
+        requests:
+          cpu: 1500m
+          ephemeral-storage: 15Gi
+          memory: 3Gi
+      volumeMounts:
+      - mountPath: /home/runner
+        name: runner-home
+      - mountPath: /var/run
+        name: dind-sock
+      - mountPath: /mnt/gomod-local
+        name: gomod-local
+      - mountPath: /mnt/toolcache
+        name: toolcache
+      workingDir: /home/runner
+    - args:
+      - |-
+        for i in 1 2 3 4 5; do
+          dockerd --host=unix:///var/run/docker.sock --group=$(DOCKER_GROUP_GID)
+            --registry-mirror=http://registry-cache.arc-systems.svc.cluster.local:5000 && exit 0;
+          echo "dockerd exited, retry $i" >&2; sleep 5;
+        done; exit 1
+      command:
+      - sh
+      - -c
+      env:
+      - name: DOCKER_GROUP_GID
+        value: "121"
+      image: docker:29.8.1-dind@sha256:3f3c01aaaebf7cce837356b688b7c059a4749f10bd7660dec7c58fc454a283f0
+      name: dind
+      resources:
+        limits:
+          cpu: "4"
+          ephemeral-storage: 20Gi
+          memory: 8Gi
+        requests:
+          cpu: 250m
+          ephemeral-storage: 10Gi
+          memory: 512Mi
+      securityContext:
+        privileged: true
+      volumeMounts:
+      - mountPath: /home/runner
+        name: runner-home
+      - mountPath: /var/run
+        name: dind-sock
+      # CRI-O's container rootfs is itself overlayfs, so nested overlay
+      # (buildx/docker pulls) fails unless /var/lib/docker is a real volume.
+      - mountPath: /var/lib/docker
+        name: dind-data
+    initContainers:
+    - command:
+      - bash
+      - -c
+      - cp -r /runnertmp/. /home/runner/ && mv /home/runner/externalstmp /home/runner/externals
+        && mkdir -p /home/runner/_work
+      image: ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-bake-3
+      name: stage-runner
+      volumeMounts:
+      - mountPath: /home/runner
+        name: runner-home
+    - command:
+      - sh
+      - -c
+      - chown 1001:1001 /mnt/gomod-local /mnt/toolcache && chmod 0775 /mnt/gomod-local
+        /mnt/toolcache
+      image: busybox:1.36
+      name: gomod-local-perms
+      resources:
+        limits:
+          cpu: 100m
+          memory: 64Mi
+        requests:
+          cpu: 10m
+          memory: 16Mi
+      securityContext:
+        runAsGroup: 0
+        runAsUser: 0
+      volumeMounts:
+      - mountPath: /mnt/gomod-local
+        name: gomod-local
+      - mountPath: /mnt/toolcache
+        name: toolcache
+    - command:
+      - bash
+      - -ec
+      - |
+        tc=/mnt/toolcache/hostedtoolcache
+        warm() { # tool version url
+          dest="$tc/$1/$2/x64"
+          case "$1" in node) bins="node npm npx" ;; go) bins="go gofmt" ;; *) bins="$1" ;; esac
+          # a marker without every binary (e.g. bin/node but no bin/npm,
+          # hive#10505) is a half-written cache: rebuild it
+          ok=1
+          for b in $bins; do [ -x "$dest/bin/$b" ] || ok=0; done
+          [ -f "$dest.complete" ] && [ "$ok" = 1 ] && return 0
+          rm -f "$dest.complete"
+          echo "warm-toolcache: $1 $2"
+          tmp=$(mktemp -d "$tc/.warm-$1-XXXXXX")
+          curl -fsSL --retry 3 "$3" | tar -xz -C "$tmp" --strip-components=1
+          rm -rf "$dest" && mkdir -p "$(dirname "$dest")" && mv "$tmp" "$dest"
+          touch "$dest.complete"
+        }
+        mkdir -p "$tc"
+        exec 9>"$tc/.warm.lock"
+        flock -w 600 9 || { echo "warm-toolcache: lock timeout, continuing" >&2; exit 0; }
+        warm go "$GO_VERSION" "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" || echo "warm-toolcache: go failed (non-fatal)" >&2
+        warm node "$NODE_VERSION" "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.gz" || echo "warm-toolcache: node failed (non-fatal)" >&2
+      env:
+      - name: GO_VERSION
+        value: 1.26.6
+      - name: NODE_VERSION
+        value: 22.23.3
+      image: ghcr.io/hivecommons/hive-ci-runner:v2.337.0-ubuntu-24.04-toolchain-bake-3
+      name: warm-toolcache
+      resources:
+        limits:
+          cpu: "1"
+          memory: 512Mi
+        requests:
+          cpu: 50m
+          memory: 64Mi
+      securityContext:
+        runAsGroup: 1001
+        runAsUser: 1001
+      volumeMounts:
+      - mountPath: /mnt/toolcache
+        name: toolcache
+    nodeSelector:
+      hive-ci-runner: "true"
+      hive-ci-pool: oke
+      kubernetes.io/arch: amd64
+    restartPolicy: Never
+    serviceAccountName: hive-runner
+    topologySpreadConstraints:
+    - labelSelector:
+        matchLabels:
+          team: hive
+      maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+    volumes:
+    - emptyDir: {}
+      name: runner-home
+    - emptyDir: {}
+      name: dind-sock
+    - emptyDir: {}
+      name: dind-data
+    - hostPath:
+        path: /var/lib/hive-ci/gomod
+        type: DirectoryOrCreate
+      name: gomod-local
+    - hostPath:
+        path: /var/lib/hive-ci/toolcache
+        type: DirectoryOrCreate
+      name: toolcache

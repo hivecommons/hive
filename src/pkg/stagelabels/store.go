@@ -212,6 +212,17 @@ type Record struct {
 	// identities (project.ai_author) counted as the hive's; records cached
 	// before that (hivecommons/hive#16701) lack it and are read again once.
 	DCOSplitHiveIdentity bool `json:"dco_split_hive_identity,omitempty"`
+	// DCOSignoffHead, DCOSquashUnsafeOther and DCOMismatchedSignoff cache
+	// the sign-off attribution split for one head (hivecommons/hive#24908):
+	// how many signed commits are self-signed by an author other than the
+	// PR author (a maintainer's fix on someone else's PR — merge-commit
+	// material), and how many are signed by neither the PR author nor their
+	// own author (no merge method repairs those). Carried under its own head
+	// marker so records cached before the split existed read as unknown,
+	// never as zero, and the commits are read again once.
+	DCOSignoffHead       string `json:"dco_signoff_head,omitempty"`
+	DCOSquashUnsafeOther int    `json:"dco_squash_unsafe_other,omitempty"`
+	DCOMismatchedSignoff int    `json:"dco_mismatched_signoff,omitempty"`
 	// EntryCommented records that the stage's entry comment (085 "needs a
 	// decision", 090 "ready for a human merge") was posted for the current
 	// stage visit; reset on every stage change so each transition explains
@@ -650,6 +661,24 @@ type Record struct {
 	PersonNoticeResetAt time.Time `json:"person_notice_reset_at,omitzero"`
 	PersonTakeoverAt    time.Time `json:"person_takeover_at,omitzero"`
 	PersonCheckedAt     time.Time `json:"person_checked_at,omitzero"`
+	// ReworkRequeue is the hub's budget for requeueing this PR's stage-072
+	// rework after its fix-pr delivery was lost (SetReworkRequeue,
+	// hivecommons/hive#24092). omitzero, so a PR never requeued persists
+	// exactly the bytes it did before.
+	ReworkRequeue ReworkRequeue `json:"rework_requeue,omitzero"`
+	// LentPushRefusedHead is the head at which a push with a key the hub
+	// lent for this PR's rework was refused (SetLentPushRefusedHead,
+	// hivecommons/hive#25022): the hub lends no key for the PR again until
+	// its head changes. omitempty, so a PR never lent persists exactly the
+	// bytes it did before.
+	LentPushRefusedHead string `json:"lent_push_refused_head,omitempty"`
+	// AuthorDirection is the hub's budget for handing a recorded author
+	// direction to the author's relay while the PR is parked at
+	// 085-needs-decision (SetAuthorDirection, hivecommons/hive#24343). It is
+	// what stops a healthy relay from being handed the same direction twice
+	// and what bounds a relay that keeps coming back. omitzero, so a PR with
+	// no direction persists exactly the bytes it did before.
+	AuthorDirection AuthorDirection `json:"author_direction,omitzero"`
 }
 
 // Activity is what the reconciler observed this cycle that a person (or
@@ -746,6 +775,17 @@ func (r Record) DCOFor(head string) (total, unsigned int, ok bool) {
 		return 0, 0, false
 	}
 	return r.DCOTotal, r.DCOUnsigned, true
+}
+
+// DCOSignoffFor returns the cached sign-off attribution split for head: how
+// many signed commits are self-signed by an author other than the PR author,
+// how many are signed by neither the PR author nor their own author, and
+// whether the cache is for this head at all.
+func (r Record) DCOSignoffFor(head string) (squashUnsafeOther, mismatched int, ok bool) {
+	if head == "" || r.DCOSignoffHead != head {
+		return 0, 0, false
+	}
+	return r.DCOSquashUnsafeOther, r.DCOMismatchedSignoff, true
 }
 
 // DCOSplitKnown reports whether the cached commit check for head carries
@@ -1864,7 +1904,16 @@ func (s *Store) MarkNudgedReason(key, reason string, n int, now time.Time) {
 // the base's required-check set unknown the gate says `check-failure`
 // where the lane says `check-failing:<name>`, and every flip between the
 // two on one unchanged head was a fresh nudge and a fresh fix-pr dispatch.
+// The reviewer's changes-requested verdict is one NudgeReasonChangesRequested
+// class whichever stage pass names it (hivecommons/hive#24357): the
+// trusted-author pass says `reviewer-verdict:changes_requested` and the
+// contributor-lane pass `contributor-lane:changes-requested`, and every
+// alternation between the two on one unchanged head was a fresh nudge that
+// queued the fix again for a relay that had already given up on it.
 func NudgeReasonSlug(reason string) string {
+	if IsReviewerChangesRequestedReason(reason) {
+		return NudgeReasonChangesRequested
+	}
 	class := strings.ToLower(MentionCauseClass(reason))
 	if class == "optional-check-failing" || BareCIToken(class) {
 		class = NudgeReasonCIFailure
@@ -1887,6 +1936,25 @@ func NudgeReasonSlug(reason string) string {
 
 // NudgeReasonCIFailure is the NudgeReasonSlug of every CI-failure reason.
 const NudgeReasonCIFailure = "check-failing"
+
+// NudgeReasonChangesRequested is the NudgeReasonSlug of the reviewer's
+// changes-requested verdict, whichever lane reports it.
+const NudgeReasonChangesRequested = "reviewer-changes-requested"
+
+// contributorLaneReasonChangesRequested mirrors
+// prstage.ContributorLaneReasonChangesRequested (stagelabels cannot import
+// prstage).
+const contributorLaneReasonChangesRequested = "contributor-lane:changes-requested"
+
+// IsReviewerChangesRequestedReason reports a lane reason that is the
+// reviewer's changes-requested verdict: LaneReasonChangesRequested or the
+// contributor lane's spelling of the same verdict. A person's Request
+// changes review (`changes-requested`, `human-changes-requested`) is a
+// different ask and stays its own class.
+func IsReviewerChangesRequestedReason(reason string) bool {
+	r := strings.ToLower(ReasonClass(reason))
+	return r == LaneReasonChangesRequested || r == contributorLaneReasonChangesRequested
+}
 
 // BareCIToken reports a reason (or failing-check entry) that is the CI
 // gate's own token for a red check or status ("check-failure",
@@ -3704,6 +3772,28 @@ func (s *Store) NoteDCO(key, head string, total, unsigned, unsignedHive, squashU
 	s.dirty = true
 }
 
+// NoteDCOSignoff caches the sign-off attribution split for head on an
+// existing record (see Record.DCOSignoffHead): squashUnsafeOther commits
+// self-signed by an author other than the PR author, mismatched commits
+// signed by neither the PR author nor their own author. Written beside
+// NoteDCO in the same pass; the head marker keeps a record cached before
+// the split existed unknown rather than wrong.
+func (s *Store) NoteDCOSignoff(key, head string, squashUnsafeOther, mismatched int) {
+	if head == "" {
+		return
+	}
+	squashUnsafeOther, mismatched = max(0, squashUnsafeOther), max(0, mismatched)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || (r.DCOSignoffHead == head && r.DCOSquashUnsafeOther == squashUnsafeOther && r.DCOMismatchedSignoff == mismatched) {
+		return
+	}
+	r.DCOSignoffHead, r.DCOSquashUnsafeOther, r.DCOMismatchedSignoff = head, squashUnsafeOther, mismatched
+	s.items[key] = r
+	s.dirty = true
+}
+
 // AuthorItem is one stored record with its key, as ByAuthor returns it.
 type AuthorItem struct {
 	Key    string
@@ -3723,6 +3813,22 @@ func (s *Store) ByAuthor(login string, stage Stage) []AuthorItem {
 	var out []AuthorItem
 	for k, r := range s.items {
 		if r.Author != login || (stage != None && r.Stage != stage) {
+			continue
+		}
+		out = append(out, AuthorItem{Key: k, Record: r})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+// ByStage returns every record in the given stage, regardless of author,
+// sorted by key so the dashboard view is stable across polls.
+func (s *Store) ByStage(stage Stage) []AuthorItem {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []AuthorItem
+	for k, r := range s.items {
+		if stage != None && r.Stage != stage {
 			continue
 		}
 		out = append(out, AuthorItem{Key: k, Record: r})

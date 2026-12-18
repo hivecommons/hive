@@ -107,6 +107,11 @@ than the XHR 401 always pass through unchanged.
 
 ### Applying it to a cluster
 
+The hub's ingress sweep creates `hive-api-xhr` on older hosted hives it can
+reach over kubectl. It copies the page ingress's hostnames and TLS settings,
+including any vanity hostname. A signed-out `GET /api/status` should return
+`401` with `Content-Type: application/json` and no `Location` header.
+
 New hives get the annotations from the template. For a cluster that already
 runs hosted hives:
 

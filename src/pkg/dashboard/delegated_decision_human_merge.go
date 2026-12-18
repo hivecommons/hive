@@ -23,7 +23,7 @@ import (
 // through the stalled-decision path. So the hive answers at once, in the
 // same no-effect shape the SPA already renders: why it cannot merge this
 // itself, and the buttons that do — Approve and let hive merge (lead),
-// Merge now as maintainer — plus how to trust the author next time.
+// Merge PR… — plus how to trust the author next time.
 
 // delegatedHumanMergeRule is the rule slug on the answer; it resolves in
 // the glossary to the plain words the toast head shows.

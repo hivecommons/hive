@@ -95,8 +95,11 @@ test('without am.* load and save behave exactly as before', () => {
   assert.strictEqual(api.filter().kind, 'issue');
   assert.strictEqual(api.stageTrackerGroupSetting(), 'repo');
   api.filter().q = 'x';
+  api.filter().filedBy = '@me';
   api.stageTrackerSaveFilter();
   assert.strictEqual(JSON.parse(store['hive-activity-monitor-filter']).q, 'x');
+  api.stageTrackerLoadFilter();
+  assert.strictEqual(api.filter().filedBy, '@me');
   assert.ok(!('page' in JSON.parse(store['hive-activity-monitor-filter'])));
   api.stageTrackerSetGroup('none');
   assert.strictEqual(store['hive.tracker.group'], 'none');
@@ -110,7 +113,7 @@ test('filterFromUrl: null without am.*, every narrowing filter parses, invalid v
   const v = api.stageTrackerFilterFromUrl(BASE + '?am.kind=issue&am.repo=a/b&am.q=flaky%20test&am.age=1d&am.author=human&am.acted=stuck&am.sort=newest&am.dir=asc&am.labels=Bug,%20stage/050-review,&am.needsHuman=1&am.onHold=true&am.attention=1&am.group=repo');
   assert.deepStrictEqual(Object.assign({}, v.filter, { page: 1 }), Object.assign(api.stageTrackerDefaultFilter(), {
     kind: 'issue', repo: 'a/b', q: 'flaky test', age: '1d', author: 'human', acted: 'stuck', sort: 'newest', dir: 'asc',
-    labels: ['bug', 'stage/050-review'], needsHuman: true, onHold: true, attention: true,
+    labels: ['bug', 'stage/050-review'], waitingOnYou: true, yourTurn: true, onHold: true, attention: true,
   }));
   assert.strictEqual(v.group, 'repo');
   const bad = api.stageTrackerFilterFromUrl(BASE + '?am.kind=nope&am.age=forever&am.author=x&am.acted=y&am.sort=z&am.dir=up&am.needsHuman=0&am.group=stage&am.waitingOnYou=1&am.unknown=1');
@@ -120,7 +123,7 @@ test('filterFromUrl: null without am.*, every narrowing filter parses, invalid v
 
 test('viewUrl round-trips through filterFromUrl, omits defaults, keeps other params and the hash, drops credentials', () => {
   const { api } = load(BASE);
-  const f = Object.assign(api.stageTrackerDefaultFilter(), { kind: 'pr', repo: 'hivecommons/hive', q: 'a b', labels: ['bug', 'help wanted'], onHold: true, attention: true, sort: 'number', dir: 'asc', age: 'stale', author: 'hive', acted: 'awaiting' });
+  const f = Object.assign(api.stageTrackerDefaultFilter(), { kind: 'pr', repo: 'hivecommons/hive', q: 'a b', labels: ['bug', 'help wanted'], onHold: true, attention: true, sort: 'number', dir: 'asc', age: 'stale', author: 'hive', filedBy: 'octocat', acted: 'awaiting' });
   const href = api.stageTrackerViewUrl('https://user:pw@hive.example/?theme=light&token=s3cret&access_token=t&am.q=old&display=1#section-activity-monitor-section', f, 'repo');
   const u = new URL(href);
   assert.strictEqual(u.searchParams.get('theme'), 'light');

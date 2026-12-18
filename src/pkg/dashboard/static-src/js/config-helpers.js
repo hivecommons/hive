@@ -1001,7 +1001,16 @@
         } else {
           data.preparation = { state: 'unavailable', reason: `Tracker HTTP ${preparation.status}` };
         }
-        out.textContent = JSON.stringify(data, null, 2);
+        // The journal compacts itself; a warning means compaction is failing
+        // and observations will be (or already are) refused (#24590).
+        const journal = data.journal || {};
+        let warning = '';
+        if (journal.warning) {
+          warning = `WARNING: ${journal.warning} (${journal.records} of ${journal.record_limit} records).`;
+          if (journal.compaction_error) warning += ` Last compaction error: ${journal.compaction_error}`;
+          warning += '\n\n';
+        }
+        out.textContent = warning + JSON.stringify(data, null, 2);
       } catch (e) {
         out.textContent = `Integration observations unknown: ${e.message}`;
       }

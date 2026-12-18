@@ -99,12 +99,16 @@
 
 .skin-menu {
   position: fixed;
+  /* Fallback for the no-JS paint; skins.js anchors the list to its trigger
+     (#oc-skin-btn) once it opens, so the list never lands across the page
+     from the menu that owns it. */
   right: var(--sp-5);
   top: calc(var(--oc-topbar-h, 48px) + var(--sp-3));
   width: var(--hive-skin-menu-w);
   max-height: var(--hive-skin-menu-max-h);
   overflow: auto;
-  z-index: var(--z-sticky);
+  /* Above the avatar menu (9999) that owns the trigger. */
+  z-index: 10000;
   padding: var(--sp-3);
   border: var(--line-width) solid var(--line);
   border-radius: var(--r-lg);
@@ -601,19 +605,6 @@
 
   html[data-skin-active] #activity-monitor-section .ham-phone-actions {
     min-height: var(--ham-phone-tap-target);
-  }
-
-  html[data-skin-active] #activity-monitor-section .ham-phone-actions .ham-lead-act {
-    min-height: var(--ham-phone-action-h);
-  }
-
-  html[data-skin-active] #activity-monitor-section .ham-phone-actions .ham-lead-act::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2);
-    bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2);
   }
 }
 

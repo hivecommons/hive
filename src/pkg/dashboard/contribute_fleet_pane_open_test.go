@@ -70,6 +70,7 @@ function clankerCapacityLine() { return ''; }
 function clankerInFlightLines() { return ''; }
 function clankerIdleLine() { return ''; }
 function clankerPendingReworkLine() { return ''; }
+function clankerReworkDetailLine() { return ''; }
 function tail(tag) { return Array.from({length: 15}, (_, i) => tag + ' line ' + (i + 1)); }
 function card(tag) { return [{github_username: 'KyleRankin', role: 'scanner', current_task: {repo: 'projectbluefin/finpilot', number: 636}, pane_tail: tail(tag)}]; }
 // toggle drives the page's own toggle listener the way the browser does when
@@ -100,6 +101,9 @@ function ccPaneScrollsRestore() {}
 		jsSnippet(t, body, "var ccOpenPanes={};", "\n") +
 		jsFunc(t, body, "clankerPaneBlock") + "\n" +
 		jsSnippet(t, body, "onEl('clanker-list','toggle',", "},true);") + "\n" +
+		jsFunc(t, body, "ccPersonName") + "\n" +
+		jsFunc(t, body, "clankerBodySections") + "\n" +
+		jsFunc(t, body, "clankerCardHTML") + "\n" +
 		jsFunc(t, body, "renderClankers") + `
 renderClankers(card('first'));
 assert.match(fleet.html, /<summary>agent pane &middot; 15 lines<\/summary>/, 'pane summary');
@@ -149,6 +153,9 @@ const window = {getSelection() { return sel; }};
 		jsFunc(t, body, "ccPaneScrollsRead") + "\n" +
 		jsFunc(t, body, "ccPaneScrollsRestore") + "\n" +
 		jsSnippet(t, body, "document.addEventListener('selectionchange',", "\n});") + "\n" +
+		jsFunc(t, body, "ccPersonName") + "\n" +
+		jsFunc(t, body, "clankerBodySections") + "\n" +
+		jsFunc(t, body, "clankerCardHTML") + "\n" +
 		jsFunc(t, body, "renderClankers") + `
 renderClankers(card('a'));
 toggle(true);

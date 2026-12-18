@@ -13,6 +13,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/crux"
+	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/spekmarker"
 	"github.com/hivecommons/hive/pkg/writeback"
@@ -441,6 +442,13 @@ func (c *Client) fileSpekRFCChild(ctx context.Context, repo string, rfc *gh.Issu
 	if err := RecordSplitParentRef("", repo, res.Number, "", rfc.GetNumber(), spekRFCReleaseAgent); err != nil {
 		logger.Warn("spek release: child linked but the split-parent ledger write failed", "repo", repo, "issue", res.Number, "error", err)
 	}
+	// Actor trail (hivecommons/hive#22377 follow-up): the RFC release filed
+	// this child from the plan, so the record names the producing role and
+	// its root alongside the later claim and consolidation.
+	c.recordActorTrail(repo, res.Number, claims.TrailEntry{
+		Stage: claims.TrailStageFiled, Role: claims.TrailRoleSpektacular, Actor: spekRFCReleaseAgent,
+		At: time.Now(), RootRepo: repo, Root: rfc.GetNumber(),
+	})
 	return res.Number, nil
 }
 

@@ -1,8 +1,7 @@
     // ── Customers: a profile per person (hivecommons/hive#18742) ──
-    // GET /api/customers returns the viewer's own profile ("me") and, for
-    // the owner and read-write users, every customer and every suggested
-    // person. A read-only user sees only "me" and edits it through
-    // POST /api/customers/me/edit. Nothing shown here leaves the hive.
+    // GET /api/customers returns every customer and every suggested person
+    // to the owner, mergers and read-write users; the server refuses every
+    // other role, so the page never asks. Nothing shown here leaves the hive.
     const CUSTOMERS_POLL_MS = 60000;
     const CUSTOMERS_KIND_LABELS = {
       hive_user: 'Hive user', github: 'GitHub', email: 'Email', git_email: 'Git email', discord: 'Discord',
@@ -55,20 +54,62 @@
     function customersIsFull() { return !!(_customersData && _customersData.full); }
     function customersIsOwner() { return !!(_customersData && _customersData.owner); }
 
-    // ── Visibility: the section shows only while customers are enabled ──
+    // ── Role gate: customer information is owner, merger and read-write ──
+    // The server refuses every customers route below read-write, so the page
+    // never asks: no fetch, no poll, no skeleton. Until /api/role settles the
+    // role is unknown and treated as read-only (fail closed, like the
+    // server). The gate is the CUSTOMERS_ROLE_DENIED_CLASS on the section,
+    // never the dashboard hide-preference (dashboard-section-hidden), which
+    // a viewer can toggle back on from the sidebar.
+    const CUSTOMERS_ROLE_DENIED_CLASS = 'customers-role-denied';
+    const CUSTOMERS_ROLE_DENIED_OPEN_CLASS = 'customers-role-denied-open';
+    const CUSTOMERS_ROLE_DENIED_TEXT = 'Customers are not available for your role.';
+    function customersRoleKnown() { return window._hiveRoleSettled === true || window._hiveRole !== undefined; }
+    function customersViewerAllowed() { return typeof dashboardRoleAtLeast === 'function' && dashboardRoleAtLeast(window._hiveRole || 'read', 'read-write'); }
+    function customersRoleDenied() { return customersRoleKnown() && !customersViewerAllowed(); }
+    // A deep link (#section-customers-section) is an explicit visit: a denied
+    // role sees the panel that says so, never a list, a spinner or a
+    // half-rendered section.
+    function customersDeepLinked() { return String(location.hash || '').split('?')[0] === '#section-customers-section'; }
+
+    // ── Visibility: the section shows only while customers are enabled and
+    // the viewer's role may see it ──
     function customersApplyVisibility() {
-      const on = customersIsEnabled();
+      const denied = customersRoleDenied();
+      const on = !denied && customersIsEnabled();
+      const reveal = denied && customersDeepLinked();
+      const show = on || reveal;
       const el = document.getElementById('customers-section');
       const nav = document.querySelector('.oc-nav-item[data-section="customers-section"]');
-      const changed = (el && el.hidden === on) || (nav && nav.hidden === on);
-      if (el) el.hidden = !on;
+      const changed = (el && el.hidden === show) || (nav && nav.hidden === on);
+      if (el) {
+        el.classList.toggle(CUSTOMERS_ROLE_DENIED_CLASS, denied);
+        el.classList.toggle(CUSTOMERS_ROLE_DENIED_OPEN_CLASS, reveal);
+        el.hidden = !show;
+      }
       if (nav) nav.hidden = !on;
       if (changed && typeof dashboardApplyLayout === 'function' && typeof dashboardLayoutNormalize === 'function') {
         dashboardApplyLayout(dashboardLayoutNormalize(dashboardLayoutRead()));
       }
     }
 
+    // A denied viewer who follows a deep link gets the explicit panel, the
+    // same way ocNavigate unhides a section it is asked to show: the viewer's
+    // own hide-preference must not keep the answer invisible either.
+    function customersRevealDeniedPanel() {
+      if (!customersRoleDenied() || !customersDeepLinked()) return;
+      if (typeof dashboardSectionHidden === 'function' && typeof dashboardSetSectionHidden === 'function' && dashboardSectionHidden('customers-section')) {
+        dashboardSetSectionHidden('customers-section', false);
+      }
+      renderCustomers();
+      const el = document.getElementById('customers-section');
+      if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView();
+    }
+
     async function fetchCustomers() {
+      // A role the server will refuse is never asked: the one request that
+      // could leak is not made.
+      if (customersRoleKnown() && !customersViewerAllowed()) { customersApplyVisibility(); return; }
       try {
         const r = await fetch('/api/customers');
         const data = await r.json().catch(() => ({}));
@@ -84,8 +125,27 @@
       customersApplyVisibility();
       renderCustomers();
     }
-    dashboardScheduleWork('customers', fetchCustomers).catch(console.error);
-    dashboardSetInterval('customers', fetchCustomers, CUSTOMERS_POLL_MS);
+
+    // The poll starts only for a role the server will answer.
+    let _customersPollStarted = false;
+    function customersStartPolling() {
+      if (_customersPollStarted || !customersViewerAllowed()) return;
+      _customersPollStarted = true;
+      dashboardScheduleWork('customers', fetchCustomers).catch(console.error);
+      dashboardSetInterval('customers', fetchCustomers, CUSTOMERS_POLL_MS);
+    }
+    function customersOnRoleReady() {
+      customersApplyVisibility();
+      if (customersRoleDenied()) { customersRevealDeniedPanel(); return; }
+      customersStartPolling();
+    }
+    (window._hiveRoleListeners = window._hiveRoleListeners || []).push(customersOnRoleReady);
+    window.addEventListener('hashchange', function () {
+      customersApplyVisibility();
+      customersRevealDeniedPanel();
+    });
+    customersApplyVisibility();
+    if (customersRoleKnown()) customersOnRoleReady();
 
     async function customersRequest(method, path, body) {
       const init = { method: method };
@@ -183,7 +243,7 @@
       const face = icon || escapeHtml(customersInitial(name));
       let img = '';
       if (login && CUSTOMERS_GITHUB_LOGIN.test(login) && customersAvatarsOn()) {
-        img = '<img class="customers-avatar-img" src="https://github.com/' + encodeURIComponent(login) + '.png?size=' + CUSTOMERS_AVATAR_FETCH_PX + '" alt="' + escapeHtml(name) + '" width="' + CUSTOMERS_AVATAR_PX + '" height="' + CUSTOMERS_AVATAR_PX + '" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-error-action="gh19">';
+        img = '<img class="customers-avatar-img" src="' + ghAvatarURL(login, CUSTOMERS_AVATAR_FETCH_PX) + '" alt="' + escapeHtml(name) + '" width="' + CUSTOMERS_AVATAR_PX + '" height="' + CUSTOMERS_AVATAR_PX + '" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-error-action="gh19">';
       }
       return '<span class="customers-avatar"' + (title ? ' title="' + escapeHtml(title) + '"' : '') + '><span class="customers-initial" aria-hidden="true">' + face + '</span>' + img + '</span>';
     }
@@ -789,6 +849,13 @@
       const revealId = _customersUi.revealRow;
       _customersUi.anchorRow = '';
       _customersUi.revealRow = '';
+      // A role below read-write never sees a list, a count or a spinner:
+      // the one explicit answer, and nothing else.
+      if (customersRoleDenied()) {
+        host.innerHTML = '<p class="empty-dashed">' + escapeHtml(CUSTOMERS_ROLE_DENIED_TEXT) + '</p>';
+        setSectionSummary('customers-section', 'unavailable');
+        return;
+      }
       if (_customersError && !_customersData) {
         host.innerHTML = '<p class="kc-error muted-xs">' + escapeHtml(_customersError) + '</p>';
         setSectionSummary('customers-section', 'unavailable');

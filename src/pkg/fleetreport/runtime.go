@@ -59,6 +59,11 @@ const (
 	// ClassSandboxJobStartStalled: a Job-runtime kick pod kept pulling its
 	// images past the extended start grace (hivecommons/hive#22507).
 	ClassSandboxJobStartStalled = crux.ClassSandboxJobStartStalled
+	// ClassSandboxJobDeadlineExceeded and ClassSandboxVerifyFailed: a sandbox
+	// Job hit its deadline, or the publish.verify commands keep failing, so
+	// kicks end without a PR. Observed by the agent manager.
+	ClassSandboxJobDeadlineExceeded = crux.ClassSandboxJobDeadlineExceeded
+	ClassSandboxVerifyFailed        = crux.ClassSandboxVerifyFailed
 	// ClassIssueRequestStuck and ClassEffectLedgerOpStuck are queue-health
 	// classes: a relay request that keeps failing or a journaled external
 	// effect that stays Unknown is work the hive is silently not doing. Both
@@ -90,10 +95,14 @@ const (
 	ClassProxyConnectDialFailed     = "proxy_connect_dial_failed"
 	ClassProxyPlainForwardRefused   = "proxy_plain_forward_refused"
 	ClassProxyTunnelRefused         = "proxy_tunnel_refused"
-	ClassInferenceUpstreamError     = "inference_upstream_error"
-	ClassInferenceCallerUnknown     = "inference_caller_unidentified"
-	ClassInferenceNoRoute           = "inference_no_route"
-	ClassProxyWriterUnidentified    = "proxy_writer_unidentified"
+	// ClassSandboxRelayRefused: the sandbox read relay keeps refusing Job
+	// requests with 407, 403 or 503 (a stale per-kick key, a policy refusal or
+	// an unavailable read credential). The WARN carries the running totals.
+	ClassSandboxRelayRefused     = "sandbox_relay_refused"
+	ClassInferenceUpstreamError  = "inference_upstream_error"
+	ClassInferenceCallerUnknown  = "inference_caller_unidentified"
+	ClassInferenceNoRoute        = "inference_no_route"
+	ClassProxyWriterUnidentified = "proxy_writer_unidentified"
 	// ClassProxyUpstreamDegraded: the MITM/transparent proxy's TLS dial to a
 	// GitHub-family host keeps failing (hivecommons/hive#18867). A burst is
 	// environment degradation (a flaky egress path), kept in the hive's logs
@@ -141,14 +150,25 @@ const (
 	// installation cannot write a repository in the project's repos (GitHub
 	// answered 403 "Resource not accessible by integration";
 	// hivecommons/hive#22598). The sweep records the refusal once per
-	// repository and stops retrying, and the report names the remedy:
-	// install the App on the repository or drop it from the project's repos.
+	// repository and stops retrying, and the WARN names the remedy: install
+	// the App on the repository or drop it from the project's repos. Only
+	// the owner can act on it, so it is local-only (localOnlyCondition,
+	// hivecommons/hive#24213).
 	ClassGFILabellingForbidden       = "gfi_labelling_forbidden"
 	ClassGitHubAppAlertsPermission   = "github_app_alerts_permission_missing"
 	ClassGitHubAppStatusesPermission = "github_app_statuses_permission_missing"
 	ClassHubHeartbeatUnprovisioned   = "hub_heartbeat_rejected_unprovisioned"
 	ClassProxyPlainForwardFailed     = "proxy_plain_forward_failed"
 	ClassAgentLifecycleRepeated      = "agent_lifecycle_repeated"
+	// ClassTerminalProxyUnreachable: the dashboard's /terminal reverse proxy
+	// could not reach ttyd at all — a refused loopback connection, or a
+	// missing Unix socket in socket mode (hivecommons/hive#24093). The
+	// dashboard answers its own 502 "Terminal unavailable" and the
+	// entrypoint respawns ttyd, so this is an operator condition on that
+	// spoke, not a defect in the proxy; without the class a user retrying a
+	// dead terminal (6 times in 10 min) was filed as
+	// unclassified_error_repeated.
+	ClassTerminalProxyUnreachable = "terminal_proxy_unreachable"
 	// ClassGitHubCredentialsRejected: GitHub answered a hive API call with
 	// 401 Bad credentials (hivecommons/hive#20621). The token the hive
 	// uses was revoked, expired or is wrong, which is an operator credential
@@ -180,8 +200,14 @@ const (
 	// unclassifiedRepeatCount / unclassifiedRepeatWindow: the same unclassified
 	// error string must recur this many times inside the window before it
 	// qualifies as unusual.
-	unclassifiedRepeatCount  = 5
-	unclassifiedRepeatWindow = 10 * time.Minute
+	// sandboxFailureRepeatCount / sandboxFailureWindow / sandboxFailureIdleClear:
+	// a sandbox Job deadline or publish.verify failure must repeat this many
+	// times inside a day before it is reported, and clears after 1.5 quiet days.
+	sandboxFailureRepeatCount = 3
+	sandboxFailureWindow      = 24 * time.Hour
+	sandboxFailureIdleClear   = 36 * time.Hour
+	unclassifiedRepeatCount   = 5
+	unclassifiedRepeatWindow  = 10 * time.Minute
 	// unclassifiedIdleClear: an unclassified error that has not recurred for
 	// this long (2× its window) is cleared, so a "cleared" comment follows
 	// once the symptom stops instead of the condition idling until the TTL.
@@ -345,12 +371,18 @@ var Classes = map[string]ClassSpec{
 	ClassGitHubAppAlertsPermission:   {Component: "github-client", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"scoped token mint with vulnerability_alerts:read failed; retrying without it"}},
 	ClassGitHubAppStatusesPermission: {Component: "github-client", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"could not set the prow/lgtm commit status: the github app lacks the statuses: write permission", "pr-gate: verify pr contents is missing on recent heads: the github app lacks the statuses: write permission"}},
 	ClassProxyPlainForwardFailed:     {Component: "github-proxy", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"proxy: plain http forward failed"}},
+	ClassTerminalProxyUnreachable:    {Component: "dashboard", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"terminal proxy: ttyd unreachable"}},
 	ClassAgentLifecycleRepeated:      {Component: "agent-runtime", Severity: "low", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"failed to send kick", "agent cli crashed (bare shell detected)", "tmux kill-session before restart failed", "agent tmux session missing", "would restart dead agent"}},
 	// A kick pod that never started is reported on the first observation: the
 	// grace already waited, and the manager keys it per (agent, node, pod-start
 	// detail), so one issue covers a bad node or storage backend (#22253).
 	ClassSandboxJobNeverStarted: {Component: "agent-runtime", Severity: "medium", MinCount: 1, Keywords: []string{"did not start its sandbox", "job_never_started", "sandbox job never started"}},
 	ClassSandboxJobStartStalled: {Component: "agent-runtime", Severity: "medium", MinCount: 1, Keywords: []string{"still pulling its images", "job_start_stalled", "sandbox job start stalled"}},
+	// A deadline or a verify failure can be one unlucky kick, so these need a
+	// repeat inside a day; the key carries no agent, so one issue covers the fleet.
+	ClassSandboxJobDeadlineExceeded: {Component: "agent-runtime", Severity: "medium", MinCount: sandboxFailureRepeatCount, Window: sandboxFailureWindow, IdleClear: sandboxFailureIdleClear, Keywords: []string{"sandbox job deadline exceeded"}},
+	ClassSandboxVerifyFailed:        {Component: "agent-runtime", Severity: "medium", MinCount: sandboxFailureRepeatCount, Window: sandboxFailureWindow, IdleClear: sandboxFailureIdleClear, Keywords: []string{"sandbox publish verify failed", "publish.verify failed"}},
+	ClassSandboxRelayRefused:        {Component: "github-proxy", Severity: "medium", MinCount: unclassifiedRepeatCount, Window: unclassifiedRepeatWindow, IdleClear: unclassifiedIdleClear, LogFed: true, Keywords: []string{"sandbox read relay: refused job request"}},
 }
 
 // LogFedClass returns the LogFed class whose Keyword msg contains, or "".
@@ -902,17 +934,10 @@ func BuildRuntimeReport(obs Observation, ev Evidence, fp, instance, hive, versio
 // mode — and returns the normalised hive name and spoke URL. Every hive-filed
 // report shares them (#13211, #12529, #13470).
 func writeIdentityRows(b *strings.Builder, obs Observation, hive, instance, version, commit string) (name, spokeURL string) {
-	fmt.Fprintf(b, "| hive | %s |\n", hive)
-	name, spokeURL = NormalizeHiveName(obs.HiveName), NormalizeSpokeURL(obs.SpokeURL)
-	fmt.Fprintf(b, "| %s | %s |\n", HiveNameField, emptyDash(name))
-	fmt.Fprintf(b, "| %s | %s |\n", SpokeField, SpokeLink(name, hive, spokeURL))
-	fmt.Fprintf(b, "| anonymous instance | %s |\n", instance)
-	fmt.Fprintf(b, "| owner(s) | %s |\n", OwnerMentions(obs.Owners, obs.OwnersHidden))
-	fmt.Fprintf(b, "| hive version | %s |\n", version)
-	fmt.Fprintf(b, "| hive commit | %s |\n", commit)
-	fmt.Fprintf(b, "| cluster | %s |\n", emptyDash(safeToken(obs.Cluster)))
-	fmt.Fprintf(b, "| mode | %s |\n", emptyDash(safeToken(obs.Mode)))
-	return name, spokeURL
+	for _, row := range IdentityRows(obs, hive, instance, version, commit) {
+		fmt.Fprintf(b, "| %s | %s |\n", row.Label, row.Value)
+	}
+	return NormalizeHiveName(obs.HiveName), NormalizeSpokeURL(obs.SpokeURL)
 }
 
 // reportOwners is the owner login list a report names: obs.Owners

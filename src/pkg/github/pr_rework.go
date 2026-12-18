@@ -22,8 +22,9 @@ const PRReworkCacheFile = "pr-rework-cache.json"
 
 // prReworkCacheSchemaVersion is bumped whenever PRReworkStats gains a field a
 // cached row cannot carry: 3 adds FirstPushCIPassed and MaintainerCommitsKnown
-// (#22347), which rows cached under 2 would report as unknown forever.
-const prReworkCacheSchemaVersion = 3
+// (#22347); 4 adds FixCommitAuthors, HiveFixerCommits, HiveFixerCommitsKnown,
+// and ReviewerPauseDelayed (#24046).
+const prReworkCacheSchemaVersion = 4
 
 var (
 	PRReworkCachePath = filepath.Join(ReviewLinksDir, PRReworkCacheFile)
@@ -232,26 +233,51 @@ func BuildPRReworkStatsWithComments(pr PullRequest, reviews []prReviewEvent, com
 	followUpCommits := 0
 	fixerModels := map[string]bool{}
 	fixerBackends := map[string]bool{}
+	fixCommitAuthors := map[string]bool{}
+	hiveFixerCommits := 0
+	prAuthor := strings.ToLower(strings.TrimSpace(pr.Author))
 	for _, c := range commits {
-		if commitAfterFirstReview(firstReview, pr.MergedAt, c.AuthoredAt) {
+		if c.ParentCount > 1 {
+			continue
+		}
+		if !pr.MergedAt.IsZero() && !c.AuthoredAt.IsZero() && c.AuthoredAt.After(pr.MergedAt) {
+			continue
+		}
+		afterReview := commitAfterFirstReview(firstReview, pr.MergedAt, c.AuthoredAt)
+		if afterReview {
 			followUpCommits++
 		}
 		attempt := commitFixAttempt(c.Message)
 		if attempt > fixAttempts {
 			fixAttempts = attempt
 		}
-		if attempt > 0 {
-			meta, ok := ParseAttributionTrailer(c.Message)
-			if !ok {
-				continue
+		meta, hasTrailer := ParseAttributionTrailer(c.Message)
+		login := strings.ToLower(strings.TrimSpace(c.Author))
+		isBot := strings.HasSuffix(login, "[bot]")
+		isHiveFixer := isHiveFixerCommit(pr, prAuthor, login, isBot, meta, hasTrailer, attempt, afterReview)
+		if isHiveFixer {
+			hiveFixerCommits++
+			if afterReview || attempt > 0 || (login != "" && login != prAuthor) {
+				fixCommitAuthors[FixCommitAuthorHiveFixer] = true
 			}
-			model := NormalizeAttributionModel(meta.Model)
-			if model != "unknown" {
-				fixerModels[model] = true
+			if hasTrailer {
+				model := NormalizeAttributionModel(meta.Model)
+				if model != "unknown" {
+					fixerModels[model] = true
+				}
+				backend := NormalizeAttributionValue(meta.Backend)
+				if backend != "unknown" {
+					fixerBackends[backend] = true
+				}
 			}
-			backend := NormalizeAttributionValue(meta.Backend)
-			if backend != "unknown" {
-				fixerBackends[backend] = true
+			continue
+		}
+		if afterReview || attempt > 0 {
+			switch {
+			case login != "" && login != prAuthor && !isBot && !hasTrailer:
+				fixCommitAuthors[FixCommitAuthorMaintainer] = true
+			case login != "" && login == prAuthor && !isBot:
+				fixCommitAuthors[FixCommitAuthorContributor] = true
 			}
 		}
 	}
@@ -271,21 +297,44 @@ func BuildPRReworkStatsWithComments(pr PullRequest, reviews []prReviewEvent, com
 		backends = append(backends, backend)
 	}
 	sort.Strings(backends)
+	var fixAuthors []string
+	for authorClass := range fixCommitAuthors {
+		fixAuthors = append(fixAuthors, authorClass)
+	}
+	sort.Strings(fixAuthors)
 	stats := PRReworkStats{
-		ReviewRounds:        len(changeHeads),
-		FixAttempts:         fixAttempts,
-		HumanChangeRequests: humanChanges,
-		FollowUpCommits:     followUpCommits,
-		FirstReviewAt:       firstReview,
-		FixerModels:         models,
-		FixerBackends:       backends,
+		ReviewRounds:          len(changeHeads),
+		FixAttempts:           fixAttempts,
+		HumanChangeRequests:   humanChanges,
+		FollowUpCommits:       followUpCommits,
+		FirstReviewAt:         firstReview,
+		FixerModels:           models,
+		FixerBackends:         backends,
+		FixCommitAuthors:      fixAuthors,
+		HiveFixerCommits:      hiveFixerCommits,
+		HiveFixerCommitsKnown: prAuthor != "" && len(commits) > 0,
 	}
 	if !pr.MergedAt.IsZero() && !pr.CreatedAt.IsZero() {
 		stats.TimeToMergeMinutes = int(pr.MergedAt.Sub(pr.CreatedAt).Minutes())
 	}
-	stats.FirstPass = !pr.MergedAt.IsZero() && stats.ReviewRounds == 0 && stats.FixAttempts == 0 && stats.FollowUpCommits == 0
+	stats.FirstPass = !pr.MergedAt.IsZero() && stats.ReviewRounds == 0 && stats.FixAttempts == 0 && stats.FollowUpCommits == 0 && stats.HiveFixerCommits == 0
 	applyPRQualityStats(&stats, pr, commits)
 	return stats
+}
+
+func isHiveFixerCommit(pr PullRequest, prAuthor, login string, isBot bool, meta InvocationMeta, hasTrailer bool, attempt int, afterReview bool) bool {
+	if hasTrailer {
+		otherAuthor := login != "" && prAuthor != "" && login != prAuthor
+		agent := strings.TrimSpace(meta.Agent)
+		prAgent := strings.TrimSpace(pr.HiveAgent)
+		isContributorAgent := strings.EqualFold(agent, "contributor")
+		isFixerAgent := strings.EqualFold(agent, "fixer")
+		otherAgent := agent != "" && !isContributorAgent && (isFixerAgent || (prAgent != "" && !strings.EqualFold(agent, prAgent)))
+		if otherAuthor || attempt > 0 || (afterReview && otherAgent) {
+			return true
+		}
+	}
+	return isBot && attempt > 0
 }
 
 func commitAfterFirstReview(firstReview, mergedAt, authoredAt time.Time) bool {

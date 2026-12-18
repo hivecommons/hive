@@ -100,6 +100,7 @@ const (
 	unparkAcceptedReplyLead            = "Un-parked by @"
 	unparkLabelDrivenAcceptedReplyLead = "Approved by @"
 	unparkLiftedDecisionReplyLead      = "Direction recorded from @"
+	unparkRFCApprovalReplyLead         = "Approval recorded from @"
 )
 
 // unparkCommandScanWindow bounds how far back a command is honoured. A reply

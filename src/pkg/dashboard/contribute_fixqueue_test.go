@@ -114,8 +114,10 @@ func TestFixQueueNudgeOnlinePreemptAndSpawn(t *testing.T) {
 		hub.Nudge(context.Background(), n)
 	}
 	st := hub.FixQueueStatus("bob")
-	if st.InFlight != 2 || st.Queued != 3 || st.Mode != string(fixqueue.ModeSpawn) {
-		t.Fatalf("capacity 3 with 5 red PRs: want 2 in flight / 3 queued, got %+v", st)
+	// Global queue, per-contributor slots (#24841): alice's preempt (#1) does
+	// not fill bob's two spawn slots (#10, #11); #2 and #12-14 stay queued.
+	if st.InFlight != 3 || st.Queued != 4 || st.Mode != string(fixqueue.ModeSpawn) {
+		t.Fatalf("capacity 3 with 5 red PRs for bob: want 2 in flight / 5 queued (global), got %+v", st)
 	}
 	spawned := 0
 	for _, m := range *got {
@@ -123,6 +125,7 @@ func TestFixQueueNudgeOnlinePreemptAndSpawn(t *testing.T) {
 			spawned++
 		}
 	}
+	// Slots are per contributor: alice's preempt does not use bob's two spawn slots.
 	if spawned != 2 {
 		t.Fatalf("spawned=%d", spawned)
 	}
@@ -141,8 +144,10 @@ func TestFixQueueNudgeIdleRelayDispatchesAtBoundary(t *testing.T) {
 	fixConn(hub, "bob", &ContributorCapabilities{RelayCapabilities: []string{capFixPRInterrupt, capParallelSessions}, MaxParallelFixes: 2}, time.Now())
 
 	var first string
-	for _, user := range []string{"alice", "bob"} {
-		n := fixNudge("r", 1, "build")
+	// Use different PR numbers for each contributor since the queue is global.
+	for i, user := range []string{"alice", "bob"} {
+		prNum := i + 1 // alice=1, bob=2
+		n := fixNudge("r", prNum, "build")
 		n.Author = user
 		out := hub.Nudge(context.Background(), n)
 		if !out.Online || out.Mode != string(fixqueue.ModeBoundary) {
@@ -160,9 +165,10 @@ func TestFixQueueNudgeIdleRelayDispatchesAtBoundary(t *testing.T) {
 				t.Errorf("%s: idle relay prompt says %q:\n%s", user, banned, m.Prompt)
 			}
 		}
-		inFlight := hub.fixQueue().InFlight(user)
-		if len(inFlight) != 1 || inFlight[0].Mode != fixqueue.ModeBoundary {
-			t.Fatalf("%s: scheduler dispatch = %+v, want one boundary dispatch", user, inFlight)
+		inFlight := hub.fixQueue().InFlight("")
+		// Each nudge should add one in-flight dispatch.
+		if len(inFlight) != i+1 || inFlight[i].Mode != fixqueue.ModeBoundary {
+			t.Fatalf("%s: scheduler dispatch = %+v, want %d boundary dispatches", user, inFlight, i+1)
 		}
 	}
 
@@ -173,7 +179,7 @@ func TestFixQueueNudgeIdleRelayDispatchesAtBoundary(t *testing.T) {
 	if out := hub.Nudge(context.Background(), n); out.Mode != "queued" {
 		t.Fatalf("second nudge while the first fix runs = %+v, want queued", out)
 	}
-	if !hub.completeFixTask(alice, first) {
+	if !hub.completeFixTask(alice, first, "") {
 		t.Fatal("completeFixTask should settle alice's fix")
 	}
 	if m := (*got)[len(*got)-1]; m.FixPRs[0].Number != 2 || m.Mode != string(fixqueue.ModeBoundary) {
@@ -204,7 +210,7 @@ func TestFixQueueCompleteRefillsAndResolveRemoves(t *testing.T) {
 		t.Fatalf("refill dispatch expected, got %d", len(*got))
 	}
 	// An unknown task id is not a fix task.
-	if hub.completeFixTask(c, "nope") {
+	if hub.completeFixTask(c, "nope", "") {
 		t.Fatal("unknown task must not be treated as a fix task")
 	}
 	// Resolve (PR left 072) removes the queued one without a dispatch.
@@ -221,6 +227,30 @@ func TestFixQueueCompleteRefillsAndResolveRemoves(t *testing.T) {
 	s.handleTaskFailed(WSMessage{Type: "task_failed", TaskID: second.TaskID})
 	if st := hub.FixQueueStatus("alice"); st.InFlight != 0 {
 		t.Fatalf("after failed: %+v", st)
+	}
+}
+
+// Resolve must clear every fixOwners entry for the PR, not just the global
+// queue's "" key: Nudge records ownership under the author, and the stale
+// entry kept the PR looking owned after it left stage 072.
+func TestFixQueueResolveForgetsEveryOwner(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	key := fixqueue.Key("org/r", 5)
+	hub.fixQueue().Enqueue("", fixqueue.Item{Repo: "org/r", Number: 5, Title: "red"})
+	hub.rememberFixOwner("alice", key)
+
+	hub.Resolve(context.Background(), "org", "r", 5)
+
+	hub.fixQueueMu.Lock()
+	for user, owned := range hub.fixOwners {
+		if owned[key] {
+			t.Errorf("fixOwners[%q] still holds the resolved PR", user)
+		}
+	}
+	hub.fixQueueMu.Unlock()
+	if st := hub.FixQueueStatus("alice"); st.Queued != 0 {
+		t.Fatalf("status = %+v, want the resolved PR out of the queue", st)
 	}
 }
 
@@ -268,7 +298,7 @@ func TestFixQueueBoundaryServesFixesBeforeIssues(t *testing.T) {
 		id = k
 	}
 	c.mu.Unlock()
-	if !hub.completeFixTask(c, id) {
+	if !hub.completeFixTask(c, id, "") {
 		t.Fatal("boundary fix should settle")
 	}
 	if st := hub.FixQueueStatus("carol"); st.InFlight != 1 || st.Queued != 0 {
@@ -571,7 +601,7 @@ func TestFixTaskCompleteRecordsActivityAndAuditOnce(t *testing.T) {
 
 			s := &wsSession{h: hub, contributor: c}
 			s.handleTaskComplete(WSMessage{Type: "task_complete", TaskID: taskID})
-			if hub.completeFixTask(c, taskID) {
+			if hub.completeFixTask(c, taskID, "") {
 				t.Fatal("a settled fix task must not settle again")
 			}
 
@@ -641,7 +671,7 @@ func TestFixTaskSchedulerOnlySettlesWithDispatchPRs(t *testing.T) {
 	opened := time.Now().Add(-time.Hour)
 	hub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: 20, OpenedAt: opened, Cause: cause})
 	hub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: 21, OpenedAt: opened, Cause: cause})
-	hub.dispatchFixes("alice", []*ContributorConnection{c1}, false)
+	hub.dispatchFixes([]*ContributorConnection{c1}, false)
 	if len(*got) != 1 {
 		t.Fatalf("dispatches = %d, want one coalesced fix", len(*got))
 	}
@@ -665,10 +695,10 @@ func TestFixTaskSchedulerOnlySettlesWithDispatchPRs(t *testing.T) {
 		t.Fatal("unknown task must not read as held for complete")
 	}
 
-	if !hub.completeFixTask(c2, taskID) {
+	if !hub.completeFixTask(c2, taskID, "") {
 		t.Fatal("completeFixTask must settle the scheduler-only fix")
 	}
-	if hub.completeFixTask(c2, taskID) {
+	if hub.completeFixTask(c2, taskID, "") {
 		t.Fatal("a settled scheduler-only fix must not settle again")
 	}
 	if st := hub.FixQueueStatus("alice"); st.InFlight != 0 || st.Queued != 0 {
@@ -700,5 +730,35 @@ func TestFixTaskSchedulerOnlySettlesWithDispatchPRs(t *testing.T) {
 		if !strings.Contains(audit[0].Detail, want) {
 			t.Errorf("audit detail %q missing %q", audit[0].Detail, want)
 		}
+	}
+}
+
+// hivecommons/hive#24841: the queue is global but the slots are per relay. A
+// fix held by one relay must not fill another single-slot relay's slot.
+func TestFixQueueOtherContributorsFixDoesNotFillMySlot(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	now := time.Now()
+	a := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now)
+	b := fixConn(hub, "bob", fixCaps(capFixPRInterrupt), now)
+	hub.fixQueue().Enqueue("", fixqueue.Item{Repo: "org/r", Number: 1, Title: "one", Cause: fixqueue.Cause{Signature: "check-failing:a"}})
+	if msg := hub.selectFixTask(a); msg == nil || msg.Kind != taskKindFixPR {
+		t.Fatalf("alice should take the first fix: %+v", msg)
+	}
+
+	// Empty queue: bob takes ordinary work, not fix_pr_in_flight.
+	if msg := hub.selectFixTask(b); msg != nil {
+		t.Fatalf("bob with nothing queued should fall through to issues: %+v", msg)
+	}
+
+	hub.fixQueue().Enqueue("", fixqueue.Item{Repo: "org/r", Number: 2, Title: "two", Cause: fixqueue.Cause{Signature: "check-failing:b"}})
+	msg := hub.selectFixTask(b)
+	if msg == nil || msg.Kind != taskKindFixPR || msg.Number != 2 {
+		t.Fatalf("bob should be assigned the queued fix: %+v", msg)
+	}
+
+	// A relay that holds a fix in its only slot still waits (#22181).
+	hub.fixQueue().Enqueue("", fixqueue.Item{Repo: "org/r", Number: 3, Title: "three", Cause: fixqueue.Cause{Signature: "check-failing:c"}})
+	if msg := hub.selectFixTask(a); msg == nil || msg.Reason != taskUnavailableFixInFlight {
+		t.Fatalf("alice holds her slot, new work must wait: %+v", msg)
 	}
 }

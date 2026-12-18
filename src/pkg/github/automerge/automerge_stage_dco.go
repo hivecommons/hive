@@ -39,6 +39,18 @@ type dcoStats struct {
 	unsignedHive     int
 	unsignedOther    int
 	squashUnsafeHive int
+	// squashUnsafeOther counts signed commits the PR author did not
+	// certify but their own author did: a maintainer's fix pushed onto
+	// someone else's PR (hivecommons/hive#24908). A squash would land them
+	// under the PR author's name with someone else's sign-off — the
+	// attribution gate's foreign-signoff — and only a merge commit keeps
+	// their attribution. The hive's own commits are counted in
+	// squashUnsafeHive instead.
+	squashUnsafeOther int
+	// mismatchedSignoff counts signed commits certified by nobody involved:
+	// not the PR author, not the commit's own author. No merge method
+	// repairs that shape, so it never elects one.
+	mismatchedSignoff int
 }
 
 // dcoCommitStats counts the non-merge commits and those without a trailer.
@@ -87,6 +99,16 @@ func dcoCommitStatsForHive(commits []*gh.RepositoryCommit, appLogin, prAuthor st
 			}
 		} else if !selfSquash && dcoCommitOwnedByHive(rc, appLogin, isHive) && !commitHasPRAuthorSignoff(rc, prAuthor) {
 			stats.squashUnsafeHive++
+		} else if !selfSquash && !dcoCommitOwnedByHive(rc, appLogin, isHive) && !commitHasPRAuthorSignoff(rc, prAuthor) {
+			// Signed, not the hive's, and not certified by the PR author:
+			// either the commit's own author signed it (a squash would
+			// misattribute it — merge-commit material, hivecommons/hive#24908)
+			// or nobody involved did (no merge method repairs it).
+			if commitHasAuthorSignoff(rc) {
+				stats.squashUnsafeOther++
+			} else {
+				stats.mismatchedSignoff++
+			}
 		}
 	}
 	return stats
@@ -132,7 +154,8 @@ func dcoCommitOwnedByHive(commit *gh.RepositoryCommit, appLogin string, isHive f
 // stageDCO returns the commit check for the observation's head, reading the
 // commits only when the store has no result for this head (the caller
 // caches the result, including how many unsigned commits are the App's own,
-// with Store.NoteDCO once the record exists). A read
+// with Store.NoteDCO — and the sign-off attribution split with
+// Store.NoteDCOSignoff — once the record exists). A read
 // failure leaves the state unknown (labels untouched, stage unchanged) and
 // is reported, never fatal.
 func (c *Engine) stageDCO(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, policy StageLabelPolicy) (dcoStats, error) {
@@ -148,13 +171,18 @@ func (c *Engine) stageDCO(ctx context.Context, store *stagelabels.Store, key str
 		if t, u, cached := rec.DCOFor(obs.HeadSHA); cached {
 			// Records cached before the ownership split existed carry
 			// none; an in-place adoption decides repair-vs-rehome on it,
-			// so read the commits once more for that case only.
-			if (u > 0 || rec.DCOSquashUnsafeKnown) && (u == 0 || rec.DCOSplitKnown(obs.HeadSHA) || !rec.AdoptedInPlace()) {
+			// so read the commits once more for that case only. The same
+			// for the sign-off attribution split (#24908): a record cached
+			// before it existed reads as unknown, never as zero, so the
+			// maintainer-fix election is not silently skipped. A self-squash
+			// head never uses that split, so it needs no re-read.
+			other, mismatched, signoffCached := rec.DCOSignoffFor(obs.HeadSHA)
+			if (u > 0 || rec.DCOSquashUnsafeKnown) && (u == 0 || rec.DCOSplitKnown(obs.HeadSHA) || !rec.AdoptedInPlace()) && (signoffCached || selfSquash) {
 				unsafe := rec.DCOSquashUnsafeHive
 				if selfSquash {
-					unsafe = 0
+					unsafe, other, mismatched = 0, 0, 0
 				}
-				return dcoStats{total: t, unsigned: u, unsignedHive: rec.DCOUnsignedHive, unsignedOther: u - rec.DCOUnsignedHive, squashUnsafeHive: unsafe}, nil
+				return dcoStats{total: t, unsigned: u, unsignedHive: rec.DCOUnsignedHive, unsignedOther: u - rec.DCOUnsignedHive, squashUnsafeHive: unsafe, squashUnsafeOther: other, mismatchedSignoff: mismatched}, nil
 			}
 		}
 	}
@@ -166,12 +194,81 @@ func (c *Engine) stageDCO(ctx context.Context, store *stagelabels.Store, key str
 	return dcoCommitStatsForHive(all, appLogin, obs.Author, selfSquash, policy.HiveAuthor), nil
 }
 
+// dcoGateSeen is what the last CI walk of a PR's head saw: whether a DCO
+// context was required on the base branch or reported on the head.
+type dcoGateSeen struct {
+	head string
+	gate bool
+}
+
+// dcoGateContexts reports whether the required or observed check sets carry
+// a DCO context, and whether they carry the squash sign-off check.
+func dcoGateContexts(required, observed map[string]bool) (gate, squashGate bool) {
+	for _, set := range []map[string]bool{required, observed} {
+		for name := range set {
+			if hgithub.IsDCOContext(name) {
+				gate = true
+			}
+			if isSquashSignoffCheck(name) {
+				squashGate = true
+			}
+		}
+	}
+	return gate, squashGate
+}
+
+func (c *Engine) rememberDCOGate(owner, repo string, number int, head string, required, observed map[string]bool) {
+	if c == nil || number <= 0 || strings.TrimSpace(head) == "" {
+		return
+	}
+	gate, _ := dcoGateContexts(required, observed)
+	c.dcoGateHeadsMu.Lock()
+	defer c.dcoGateHeadsMu.Unlock()
+	if c.dcoGateHeads == nil {
+		c.dcoGateHeads = make(map[string]dcoGateSeen)
+	}
+	c.dcoGateHeads[c.evaluatedHeadKey(owner, repo, number)] = dcoGateSeen{head: head, gate: gate}
+}
+
+// contributorDCORequired reports whether the repo requires DCO for this head,
+// by the same rule the stage pass routes on (dcoRequired): the per-repo
+// governor.labels.stage.dco.required override when set, else a DCO context
+// seen by this head's CI walk. A head with no CI walk on record is treated
+// as required, so missing evidence never lets an unsigned head merge.
+func (c *Engine) contributorDCORequired(owner, repo string, pr *gh.PullRequest) bool {
+	if policy := c.stagePolicy(); policy.DCORequired != nil {
+		if required, ok := policy.DCORequired(owner + "/" + repo); ok {
+			return required
+		}
+	}
+	head := strings.TrimSpace(pr.GetHead().GetSHA())
+	c.dcoGateHeadsMu.Lock()
+	seen, ok := c.dcoGateHeads[c.evaluatedHeadKey(owner, repo, pr.GetNumber())]
+	c.dcoGateHeadsMu.Unlock()
+	if !ok || head == "" || seen.head != head {
+		return true
+	}
+	return seen.gate
+}
+
 // contributorDCOGate requires author-matching sign-off before any Hive merge
-// of a non-Hive PR, independent of branch protection. A green label cannot
-// authorize the head and the live no-dco label can refuse it.
+// of a non-Hive PR on a repo that requires DCO (contributorDCORequired). A
+// green label cannot authorize the head and the live no-dco label can
+// refuse it. On a repo without a DCO requirement the no-dco label is
+// informational and the gate passes (hivecommons/hive#24229).
+//
+// Bot authors are exempt for the same reason the squash attribution check
+// skips them: a bot's commits cannot carry a DCO trailer (Renovate and
+// Dependabot sign nothing), and a squash under a [bot] author stays
+// bot-authored, so there is no person whose certification the gate could
+// require. This includes the stage reconciler's own no-dco label, which the
+// gate would otherwise read as a refusal (hivecommons/hive#23951).
 func (c *Engine) contributorDCOGate(ctx context.Context, owner, repo string, pr *gh.PullRequest) (string, error) {
 	author := hgithub.SafeGetLogin(pr.GetUser())
-	if hiveAuthoredPR(stageObservation{Author: author}, c.stagePolicy(), c.transport.AppBotLogin()) {
+	if botSquashAuthor(author) || hiveAuthoredPR(stageObservation{Author: author}, c.stagePolicy(), c.transport.AppBotLogin()) {
+		return "", nil
+	}
+	if !c.contributorDCORequired(owner, repo, pr) {
 		return "", nil
 	}
 	for _, label := range pr.Labels {

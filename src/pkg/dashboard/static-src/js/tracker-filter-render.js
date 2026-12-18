@@ -3,7 +3,7 @@
     // The freshness line below it is driven by the payload's generated_at and
     // re-stamped by the tracker clock, not a fake timer.
     function stageTrackerAttentionLineHtml(waiting, attention, on, fresh) {
-      const banner = (!waiting && !attention) ? '' : `<button type="button" class="ham-attn-line" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="${on ? 'true' : 'false'}" title="${on ? 'Show every row again' : 'Show only the rows waiting on you'}"><span aria-hidden="true">⚠</span> ${waiting} waiting on you · ${attention} need${attention === 1 ? 's' : ''} attention</button>`;
+      const banner = (!waiting && !attention) ? '' : `<button type="button" class="ham-attn-line" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="${on ? 'true' : 'false'}" title="${on ? 'Show every row again' : 'Show only the rows in your turn'}"><span aria-hidden="true">⚠</span> ${waiting} in your turn · ${attention} need${attention === 1 ? 's' : ''} attention</button>`;
       return banner + (fresh || '');
     }
     // "updated 12s ago" for the phone freshness line. Seconds under a minute,
@@ -20,7 +20,7 @@
       if (!at) return '';
       const density = typeof stageTrackerDensity === 'function' ? stageTrackerDensity() : 'compact';
       const comfortable = density === 'comfortable';
-      return `<div class="ham-fresh"><span class="ham-fresh-age"><span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, nowMs))} ago</span><span class="ham-density" role="group" aria-label="Row density"><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-compact" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" aria-pressed="${comfortable ? 'false' : 'true'}" title="Compact rows (default)">Compact</button><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-comfortable" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" aria-pressed="${comfortable ? 'true' : 'false'}" title="Comfortable rows: larger text and taller actions">Comfortable</button></span><button type="button" class="ham-fresh-pull" data-action="hamFreshRefresh" title="Refresh the activity monitor now">pull to refresh</button></div>`;
+      return `<div class="ham-fresh" aria-live="off"><span class="ham-fresh-age"><span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, nowMs))} ago</span><span class="ham-density" role="group" aria-label="Row density"><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-compact" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" data-ham-density-opt="compact" aria-pressed="${comfortable ? 'false' : 'true'}" title="Compact rows (default)">Compact</button><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-comfortable" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" data-ham-density-opt="comfortable" aria-pressed="${comfortable ? 'true' : 'false'}" title="Comfortable rows: larger text and taller actions">Comfortable</button></span><button type="button" class="ham-fresh-pull" data-action="hamFreshRefresh" title="Refresh the activity monitor now">pull to refresh</button></div>`;
     }
     function hamFreshRefresh() {
       if (typeof fetchStageTracker === 'function') fetchStageTracker();
@@ -29,6 +29,30 @@
       if (page.pages <= 1) return '';
       return `<nav class="ham-pager" aria-label="Tracker pages"><button type="button" class="ham-chip" data-action="hamFilter" data-arg0="page" data-arg1="prev"${page.page <= 1 ? ' disabled' : ''} aria-label="Previous page">‹ Prev</button><span>page ${page.page} of ${page.pages}</span><button type="button" class="ham-chip" data-action="hamFilter" data-arg0="page" data-arg1="next"${page.page >= page.pages ? ' disabled' : ''} aria-label="Next page">Next ›</button></nav>`;
     }
+
+    // The Repo filter's options: `owner/repo (12)`, each number the rows that
+    // option would draw under the other filters in force (never the Repo
+    // filter itself). A project with nothing matching still lists, at (0), so
+    // an idle repository stays visible rather than vanishing from the menu.
+    function stageTrackerRepoOptionsHtml(counts, active) {
+      const repo = r => `<option value="${esc(r)}"${r === active ? ' selected' : ''}>${esc(r)} (${Number(counts.byRepo[r]) || 0})</option>`;
+      const all = `<option value=""${active ? '' : ' selected'}>All repos (${Number(counts.all) || 0})</option>`;
+      return all + counts.repos.map(repo).join('');
+    }
+
+    // The empty state before the first payload: the shape of a row list, not
+    // a zero. Named so the mock/probe row count is one constant.
+    const STAGE_TRACKER_SKELETON_ROWS = 4;
+    function stageTrackerSkeletonHtml() {
+      let out = '<div class="ham-skeleton" role="status" aria-busy="true" aria-label="Loading the activity monitor">';
+      for (let i = 0; i < STAGE_TRACKER_SKELETON_ROWS; i++) {
+        out += '<div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div>';
+      }
+      return out + '</div>';
+    }
+    // One hydrate attempt per page: a missing cache falls through to the
+    // skeleton, and a cached payload renders through the normal path once.
+    var _stageTrackerCacheHydrated = false;
 
     // "updated 12s ago · cache" — re-stamped every STAGE_TRACKER_CLOCK_MS
     // without a fetch; amber once the payload is older than two TTLs or
@@ -63,7 +87,9 @@
         + '</span>';
     }
     function stageTrackerTickClock() {
-      const fresh = document.querySelector('#activity-monitor-attn-line .ham-fresh-age');
+      // The line lives in the attention block on desktop and in the sticky
+      // bar's slot on a phone; one class query covers both hosts.
+      const fresh = document.querySelector('.ham-fresh-age');
       if (fresh && _stageTracker) {
         const at = Date.parse(_stageTracker.generated_at || '') || 0;
         if (at) fresh.innerHTML = `<span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, Date.now()))} ago`;
@@ -97,22 +123,33 @@
       const held = typeof stageTrackerMergingHoldView === 'function' ? stageTrackerMergingHoldView(_stageTracker, _stageTrackerMergingHold, nowMs) : _stageTracker;
       const d = typeof stageTrackerTerminalView === 'function' ? stageTrackerTerminalView(held, nowMs) : held;
       if (!d || d.status === 'initializing' || !Array.isArray(d.items)) {
+        // A reload used to paint "Waiting for the first scan…" and a 0 badge
+        // for as long as the first poll took, even with rows from a moment
+        // ago. If the previous payload is still cached, draw it (honestly
+        // stale, via its own generated_at) instead of the empty state; with
+        // no cache at all, draw the rows' shape, never a zero count.
+        if (!_stageTracker && !_stageTrackerCacheHydrated && typeof stageTrackerCacheLoad === 'function') {
+          _stageTrackerCacheHydrated = true;
+          const cached = stageTrackerCacheLoad();
+          if (cached) { renderStageTracker(cached); return; }
+        }
         if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(null, [], [], [], nowMs);
         if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(null, [], nowMs, '');
         if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(null, nowMs);
         stageTrackerSidebarCountsUnknown();
-        const waitReason = typeof githubReachabilityWaitReason === 'function' ? githubReachabilityWaitReason() : '';
-        setIfChanged(el, '<div class="ham-empty">' + (waitReason ? escapeHtml(waitReason) : 'Waiting for the first scan…') + '</div>');
+        setIfChanged(el, typeof stageTrackerSkeletonHtml === 'function' ? stageTrackerSkeletonHtml() : '');
         return;
       }
       const f = _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       if (typeof stageTrackerTerminalEvents === 'function') stageTrackerTerminalEvents(nowMs);
       const stages = d.stages || [];
       const repos = Array.from(new Set(d.items.map(it => it.repo).filter(Boolean))).sort();
-      const sel = document.getElementById('activity-monitor-repo');
-      if (sel) {
-        const want = '<option value="">All repos</option>' + repos.map(r => `<option value="${esc(r)}"${r === f.repo ? ' selected' : ''}>${esc(r)}</option>`).join('');
-        if (sel.innerHTML !== want) sel.innerHTML = want;
+      const viewerLogin = window._hiveGitHubLogin || '';
+      const filer = document.getElementById('activity-monitor-filed-by');
+      if (filer) {
+        const want = stageTrackerFiledByOptions(d.items, f.filedBy, viewerLogin);
+        if (filer.innerHTML !== want) filer.innerHTML = want;
+        if (f.filedBy === '@me' && !viewerLogin) filer.selectedIndex = -1;
       }
       const sortCols = document.getElementById('activity-monitor-sort-columns');
       if (sortCols && typeof stageTrackerSortColumnOptions === 'function') {
@@ -120,7 +157,7 @@
         if (sortCols.innerHTML !== want) sortCols.innerHTML = want;
       }
       stageTrackerSyncToolbar(f);
-      const ctx = { nowMs, stages, moves: _stageTrackerMoves };
+      const ctx = { nowMs, stages, moves: _stageTrackerMoves, viewerLogin };
       // Workflow-model columns for bound repositories (hivecommons/hive#17620).
       ctx.workflows = d.workflows || null;
       ctx.workers = stageTrackerWorkers(window._lastStatus);
@@ -128,6 +165,14 @@
       ctx.noteTuck = stageTrackerNoteTuckSetting();
       ctx.sharedPRs = stageTrackerSharedPRs(d.items);
       ctx.items = d.items;
+      // The Repo filter's own options, each carrying the row count it would
+      // draw under every other filter in force (#HAM repo counts). Populated
+      // here, not above, because the count needs the finished ctx.
+      const sel = document.getElementById('activity-monitor-repo');
+      if (sel) {
+        const want = stageTrackerRepoOptionsHtml(stageTrackerRepoCounts(d.items, f, ctx), f.repo);
+        if (sel.innerHTML !== want) sel.innerHTML = want;
+      }
       // Repo chips ride the setting against how many repos the payload spans.
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
       const visible = stageTrackerVisible(d.items, f, ctx);
@@ -196,14 +241,21 @@
       setSectionSummary('activity-monitor-section', (countsStale ? '<span class="text-warn">Counts stale</span> · ' : '') + counts.header.replace(/(\d+) needs? attention/, m => `<span class="text-warn">${m}</span>`));
       navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, countsStale ? `Counts stale: ${countsStale} ${counts.badgeTitle}` : counts.badgeTitle, !countsStale && (!!data || countRefresh));
       stageTrackerRenderWaiting(d, nowMs, !!data || countRefresh);
+      // Freshness: on a phone it rides the meta line just above the sticky
+      // bar (whose 100px acceptance budget the two filter rows already fill),
+      // so the fold is unchanged; desktop keeps it in the attention block.
+      const phoneFresh = typeof stageTrackerPhoneLayout === 'function' && stageTrackerPhoneLayout();
       const attnLine = document.getElementById('activity-monitor-attn-line');
-      if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerWaitingOnYou(d).count || 0, attentionAll, f.waitingOnYou, stageTrackerFreshHtml(d, nowMs)));
+      let freshHtml = '';
+      if (typeof stageTrackerFreshHtml === 'function' && (attnLine || phoneFresh)) freshHtml = stageTrackerFreshHtml(d, nowMs);
+      if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerYourTurn(d).count || 0, attentionAll, f.waitingOnYou, phoneFresh ? '' : freshHtml));
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
+      if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');
-      if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f)));
+      if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f, stageTrackerYourTurn(d).count)));
       stageTrackerRenderLabelDialog();
       const meta = document.getElementById('activity-monitor-meta');
-      if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}`);
+      if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}${phoneFresh ? freshHtml : ''}`);
       const foot = document.getElementById('activity-monitor-meta-foot');
       if (foot) setIfChanged(foot, tv ? stageTrackerDisplayMoreHtml(page.more) : page.pages > 1 ? `<span class="ham-count">${esc(counts.showing)}</span>${stageTrackerPagerHtml(page)}` : '');
       let effect = stageTrackerMotionEffect(stageTrackerMotionSetting(), stageTrackerReducedMotion());

@@ -220,6 +220,11 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 	if integrationReason != "" || integrationErr != nil {
 		return AutoMergeSweepEvent{}, integrationReason, integrationErr
 	}
+	// A queue approval vouches for the change, not for runs still going on
+	// its head (auto_merge.ci_awareness).
+	if reason, err := c.ciAwarenessMergeGate(ctx, owner, repo, pr, headSHA); reason != "" || err != nil {
+		return AutoMergeSweepEvent{}, reason, err
+	}
 	if serialized {
 		if requiredNative {
 			return AutoMergeSweepEvent{}, "integration native authority cannot use serialized REST lane; no direct fallback", nil
@@ -478,6 +483,7 @@ func (c *Engine) commitCIForPRSkippingWith(ctx context.Context, owner, repo, bra
 	if prNumber > 0 {
 		c.noteStageRedChecks(owner, repo, prNumber, sha, st.FailingNonRequired)
 		c.noteStageDCOGate(owner, repo, prNumber, sha, required, st.Observed)
+		c.rememberDCOGate(owner, repo, prNumber, sha, required, st.Observed)
 	}
 	if configKnown && actualKnown {
 		c.warnRequiredChecksMismatch(owner, repo, configRequired, actualRequired, st.Observed)

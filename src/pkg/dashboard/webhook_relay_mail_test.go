@@ -60,19 +60,37 @@ func TestVerifyRelayedRequest(t *testing.T) {
 	}
 }
 
-// TestRelayReplayNamespaces: a mail delivery id never collides with a GitHub
-// delivery id of the same value.
-func TestRelayReplayNamespaces(t *testing.T) {
+// TestRelayReplayOneKeyAcrossHeaders: the relay signature binds the bare
+// delivery ID whichever header carries it, so the replay memory must be one
+// key per ID. The same signed delivery presented again with its ID moved to
+// the other header is a replay, not a fresh delivery.
+func TestRelayReplayOneKeyAcrossHeaders(t *testing.T) {
 	const key = "relay-key-ns"
 	s := &Server{}
 	now := time.Now()
 	body := []byte(`{}`)
-	gh := relayHeader(key, "same-id", now, body, false)
-	gh.Set("X-GitHub-Delivery", "same-id")
-	if r := s.verifyWebhookRelay(gh, body, key, now); r != "" {
+
+	// Accepted as a mail-style relay (X-Hive-Relay-Delivery)...
+	if r := s.verifyRelayedRequest(relayHeader(key, "same-id", now, body, true), body, key, now); r != "" {
+		t.Fatalf("mail relay: %q", r)
+	}
+	// ...and presented again with the same signature and body, its ID moved to
+	// X-GitHub-Delivery.
+	moved := relayHeader(key, "same-id", now, body, false)
+	moved.Set("X-GitHub-Delivery", "same-id")
+	if r := s.verifyWebhookRelay(moved, body, key, now); r != github.WebhookReasonRelayReplayed {
+		t.Fatalf("ID moved to X-GitHub-Delivery: %q, want %q", r, github.WebhookReasonRelayReplayed)
+	}
+
+	// The other direction: accepted via X-GitHub-Delivery...
+	s2 := &Server{}
+	gh := relayHeader(key, "gh-id", now, body, false)
+	gh.Set("X-GitHub-Delivery", "gh-id")
+	if r := s2.verifyWebhookRelay(gh, body, key, now); r != "" {
 		t.Fatalf("github relay: %q", r)
 	}
-	if r := s.verifyRelayedRequest(relayHeader(key, "same-id", now, body, true), body, key, now); r != "" {
-		t.Fatalf("mail relay with the same id: %q", r)
+	// ...and presented again with the ID moved to X-Hive-Relay-Delivery.
+	if r := s2.verifyRelayedRequest(relayHeader(key, "gh-id", now, body, true), body, key, now); r != github.WebhookReasonRelayReplayed {
+		t.Fatalf("ID moved to X-Hive-Relay-Delivery: %q, want %q", r, github.WebhookReasonRelayReplayed)
 	}
 }

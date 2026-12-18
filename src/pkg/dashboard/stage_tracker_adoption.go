@@ -53,6 +53,12 @@ type StageTrackerAdoption struct {
 	// Action is the row action that lifts the hold ("decide:adopt"), ""
 	// when nothing is the owner's to decide.
 	Action string `json:"action,omitempty"`
+	// ReleaseAction is the row action that releases the item to the
+	// unclaimed fix queue instead ("decide:release-queue",
+	// hivecommons/hive#25040): the operator's alternative to a takeover.
+	// Set wherever Action is, under the same offering gate, so the two are
+	// never both hidden or both shown on a row where neither applies.
+	ReleaseAction string `json:"release_action,omitempty"`
 	// QueuedBy is the operator whose Adopt now is waiting for the sweep:
 	// the row is in its acted state ("Adopting… (queued by @x)") and no
 	// blocker or adopt action is shown.
@@ -172,6 +178,7 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		out.AuthorMaintainer = by == stagelabels.AdoptBlockedAuthorMaintainer
 		if by == stagelabels.AdoptBlockedAuthorMaintainer && policy == config.AdoptionMaintainerPolicyAsk {
 			out.Action = decisionActionAdopt
+			out.ReleaseAction = decisionActionReleaseQueue
 		}
 	} else if forkRefused {
 		// The engine declined this fork head: it cannot push to the fork's
@@ -201,6 +208,201 @@ func stageTrackerForkRehomeRefused(it StageTrackerItem, rec stagelabels.Record) 
 		head = rec.NudgeHead
 	}
 	return rec.ForkRehomeRefused(head)
+}
+
+// stageTrackerAdoptParkStages are the PR stages where an adoptable item must
+// offer Adopt, not only stage 074. They are the parks a dead author lane can
+// strand: the repair parks (070 fixing, 071 needs-author, 072
+// returned-to-contributor), the adopted park (074) and the decision park
+// (085). Stage 070 belongs here because a hive-authored or misattributed PR
+// whose fixing lane never comes back is as stuck as a nudged contributor PR
+// (hivecommons/hive#24247, #24311). The predicate is computed once
+// (stageTrackerAdoptable) and every park offers the same adopt action.
+var stageTrackerAdoptParkStages = []int{
+	stagelabels.Fixing.Number(),
+	stagelabels.NeedsAuthor.Number(),
+	stagelabels.ReturnedToContributor.Number(),
+	stagelabels.AdoptedByHive.Number(),
+	stagelabels.NeedsDecision.Number(),
+}
+
+func stageTrackerAdoptParkStage(stage int) bool {
+	return slices.Contains(stageTrackerAdoptParkStages, stage)
+}
+
+// stageTrackerAdoptable reports whether a parked PR can be adopted by the
+// stage-074 machinery: adoption is on, the maintainer policy is adopt, the
+// head is one the hive can push (same-repo, or a fork whose author allowed
+// maintainer edits) and the head is not already adopted. The option is the
+// operator's forced Adopt, which the engine honours even for a person's PR,
+// and an operator-forced adoption of an editable fork supersedes it into a
+// hive copy, so a recorded fork-rehome-refused (the engine declining the
+// in-place push on an earlier pass) does not hide the operator's choice. A
+// fork without maintainer edits stays excluded: the engine cannot take that
+// head over. Held rows are excluded by the caller's option gate.
+func stageTrackerAdoptable(it StageTrackerItem, rec stagelabels.Record, hasRec bool, clock stageTrackerAdoptionClock, policy string) bool {
+	if it.Kind != "pr" || !clock.Enabled || policy != config.AdoptionMaintainerPolicyAdopt {
+		return false
+	}
+	if stageTrackerAdoptOfferHeld(it) != "" {
+		// The hive's own PR, or a pushed head whose CI still runs: there is
+		// nothing for the adopt machinery to take over.
+		return false
+	}
+	if it.FromFork && !it.MaintainerCanModify {
+		return false
+	}
+	if hasRec && rec.AdoptedHead != "" && (it.Head == "" || rec.Adopted(it.Head) || rec.AdoptedInPlace()) {
+		return false
+	}
+	return true
+}
+
+// stageTrackerAdoptLane is the row author's live clanker presence: live (a
+// registered clanker seen online) and known. known is false when the hive has
+// no presence source (a dashboard that cannot see the hub), so the caller
+// offers nothing rather than guessing.
+func stageTrackerAdoptLane(it StageTrackerItem, presence func(string) (automerge.ContributorPresence, bool)) (live, known bool) {
+	if presence == nil || strings.TrimSpace(it.Author) == "" {
+		return false, false
+	}
+	p, ok := presence(it.Author)
+	if !ok {
+		// No relay profile in this hive: another hive (or a departed relay)
+		// posted the PR, so nothing is live on the lane.
+		return false, true
+	}
+	return p.Registered && p.Online, true
+}
+
+// The reasons the adopt offering is held (stageTrackerAdoptOfferHeld): the
+// row's work is not take-over-able at all, whatever its lane's liveness.
+const (
+	// stageTrackerAdoptHeldSelf: the PR is one of the hive's own (the App
+	// bot, an agent lane, or a posting identity such as the configured
+	// ai_author). The adoption engine refuses to re-home its own branch
+	// (refuseSelfAuthoredSupersede, AdoptBlockedSelfAuthored "PR is
+	// self-authored"), so an Adopt offer would ask the operator to hand the
+	// hive its own PR (hivecommons/hive#24899).
+	stageTrackerAdoptHeldSelf = "the hive's own PR: its own lanes carry it, so there is nothing to take over"
+	// stageTrackerAdoptHeldCI: a head whose CI has not settled, whether a
+	// pushed head whose CI or re-review is still running
+	// (stageTrackerPushPending), checks running with none failing yet
+	// (ciChecking), or a shard already failed while others still report
+	// (ciUnsettled). An item is ready to be taken over only once the run
+	// settles red or the review fails; while checks run, its own lane holds
+	// it and neither the hive, another clanker, nor a person may take it
+	// (hivecommons/hive#24915, #24917, #24922).
+	stageTrackerAdoptHeldCI = "CI is still running on the head: its own lane holds it until the run settles red or the review fails"
+	// stageTrackerAdoptHeldLane: the author's lane holds the rework — queued
+	// in its fix queue, claimed by its relay, or a new head already up for
+	// re-review. Requested with no evidence (sent, nobody has acted) is the
+	// one rework state that stays adoptable once the run settles
+	// (hivecommons/hive#24959).
+	stageTrackerAdoptHeldLane = "its lane holds the rework (queued, claimed or a new head up): nothing may take it over mid-work"
+	// stageTrackerAdoptHeldMoot: a closing issue of the PR is closed as not
+	// planned, so the PR may be moot; the row points at closing it rather
+	// than adopting it (hivecommons/hive#24931).
+	stageTrackerAdoptHeldMoot = "its issue is closed as not planned: close the PR instead of adopting it"
+)
+
+// stageTrackerAdoptOfferHeld is the offering gate every Adopt / Adopt now
+// surface shares (the row's Adopt affordance, the takeover's Adopt now and
+// Reroute, and the decision park's adopt option through
+// stageTrackerAdoptable). Adopt means the hive takes a PR over from a party
+// that is not the hive, and only once the item is ready: the hive's own PR
+// (any of its posting identities) is never adoptable, a PR whose closing
+// issue was closed as not planned is cleanup rather than a takeover, a head
+// whose CI has not settled is not ready, and a rework its lane holds
+// (queued, claimed or pushed) is in progress. It returns the hold reason in
+// plain words, "" when the row may offer. Rows merely in CI or in review
+// (050/060) never reach an offering surface: the parks are where offerings
+// happen, and a pushed park row is the one this gate catches.
+func stageTrackerAdoptOfferHeld(it StageTrackerItem) string {
+	if it.linkedIssueNotPlanned {
+		return stageTrackerAdoptHeldMoot
+	}
+	if it.AuthorKind == authorKindHive || it.hiveAuthored {
+		return stageTrackerAdoptHeldSelf
+	}
+	if stageTrackerPushPending(it) || it.ciChecking || it.ciUnsettled {
+		return stageTrackerAdoptHeldCI
+	}
+	if stageTrackerReworkHeld(it) {
+		return stageTrackerAdoptHeldLane
+	}
+	return ""
+}
+
+// stageTrackerReworkHeld reports whether the author's lane holds the
+// rework: the fix waits in its queue (evidence queued), its relay took the
+// task (in_progress / claim) or a new head is already up (pushed). Only
+// "requested with no evidence" — sent, nobody has acted — leaves the item
+// take-over-able, and then only once the run settles.
+func stageTrackerReworkHeld(it StageTrackerItem) bool {
+	r := it.Rework
+	if r == nil {
+		return false
+	}
+	switch r.State {
+	case reworkStateInProgress, reworkStatePushed:
+		return true
+	}
+	switch r.Evidence {
+	case reworkEvidenceQueued, reworkEvidenceClaim:
+		return true
+	}
+	return false
+}
+
+// stageTrackerAdoptRowOffer is the row's own Adopt affordance (the activity
+// monitor's `decide:adopt` action, which reads item.adoption). An item at an
+// adopt park offers it when the adoptable machinery can take the head over
+// and the author's lane is not live: a dead lane cannot progress the item on
+// its own, so taking it over is the maintainer's. A live lane keeps waiting
+// on its own, and a person's PR has no clanker lane to be offline, so it is
+// left to the decision park's explicit Adopt now (hivecommons/hive#24311).
+// nil when no offer is due.
+func stageTrackerAdoptRowOffer(it StageTrackerItem, rec stagelabels.Record, hasRec bool, presence func(string) (automerge.ContributorPresence, bool), clock stageTrackerAdoptionClock, policy string, now time.Time) *StageTrackerAdoption {
+	if it.AuthorKind == authorKindHuman || !stageTrackerAdoptParkStage(it.Stage) {
+		return nil
+	}
+	if stageTrackerAdoptOfferHeld(it) != "" {
+		// The hive's own PR, a moot PR, an unsettled run or a rework its
+		// lane holds: nothing to take over; the row keeps showing its owner
+		// and state.
+		return nil
+	}
+	if slices.Contains(it.Modifiers, modHold) {
+		// A hold is released before anything is taken over.
+		return nil
+	}
+	if !stageTrackerAdoptable(it, rec, hasRec, clock, policy) {
+		return nil
+	}
+	live, known := stageTrackerAdoptLane(it, presence)
+	if !known || live {
+		return nil
+	}
+	out := &StageTrackerAdoption{Author: it.Author, Due: true, Action: decisionActionAdopt, ReleaseAction: decisionActionReleaseQueue, Policy: policy}
+	if it.StageSince != nil {
+		t := *it.StageSince
+		out.Since = &t
+	}
+	if p, ok := presence(it.Author); ok {
+		out.AuthorRegistered, out.AuthorOnline = p.Registered, p.Online
+		if !p.LastSeen.IsZero() {
+			t := p.LastSeen
+			out.AuthorLastSeen = &t
+		}
+	}
+	gone := stageTrackerAdoptionOfflineFor(*out, now)
+	who := "the author"
+	if it.Author != "" {
+		who = "@" + it.Author
+	}
+	out.Text = "waiting on " + who + " (lane offline" + gone + ") — adopt?"
+	return out
 }
 
 // stageTrackerAdoptionText is the plain-words pill/tooltip for a 072 row:
@@ -235,27 +437,79 @@ func stageTrackerAdoptionText(author string, a StageTrackerAdoption, now time.Ti
 		facts = append(facts, plural(a.Nudges, "nudge"))
 	}
 	text := "waiting on " + who + " (" + strings.Join(facts, ", ") + ")"
+	blockedText := stageTrackerAdoptionBlockedText(a.BlockedBy, a.Policy)
 	switch {
 	case a.BlockedBy == stagelabels.AdoptBlockedAuthorMaintainer && a.Policy == config.AdoptionMaintainerPolicyAsk:
 		text += " — adopt?"
 	case a.BlockedBy == stagelabels.AdoptBlockedAuthorMaintainer:
 		text += " — maintainer-owned: automatic adoption is disabled by maintainer_policy=never"
-	case a.BlockedBy == stagelabels.AdoptBlockedOperatorAdmission:
-		text += " — contributor-managed: operator approval recorded for this head; existing review/CI requirements still apply"
-	case a.BlockedBy == stagelabels.AdoptBlockedCoveredByOpenPR:
-		text += " — another open PR (a person's or the hive's) already covers the issue: the hive will not adopt this one"
-	case a.BlockedBy == stagelabels.AdoptBlockedHumanClaim:
-		text += " — an owner or maintainer has claimed the issue: the hive will not adopt this PR unless they release the claim"
 	case a.BlockedBy == stagelabels.AdoptBlockedForkRehomeRefused:
-		text += ": the hive cannot push to this fork's branch, so it will not adopt it; it stays with its author"
-	case a.BlockedBy != "":
-		text += " — adoption blocked: " + a.BlockedBy
+		text += ": " + blockedText
+	case blockedText != "":
+		text += " — " + blockedText
 	case a.AutoDue:
 		text += " — hive adopts it on the next sweep" + stageTrackerAdoptionNeverHedge(a, " unless")
 	case a.AutoAdoptAt != nil && a.AutoAdoptAt.After(now):
 		text += " — hive adopts it in " + stageTrackerShortDuration(max(a.AutoAdoptAt.Sub(now), time.Minute)) + " unless a new head lands" + stageTrackerAdoptionNeverHedge(a, " or")
 	}
 	return text
+}
+
+// stageTrackerAdoptionBlockedText is the one plain-words wording for an
+// adoption block, shared by the Activity monitor's adoption pill
+// (stageTrackerAdoptionText) and the Rework queue's blocked row. Keeping the
+// wording here means a new AdoptBlocked* reason is described in one place
+// and the two views cannot disagree.
+func stageTrackerAdoptionBlockedText(blockedBy, policy string) string {
+	switch blockedBy {
+	case stagelabels.AdoptBlockedAuthorPerson:
+		return "author is a person"
+	case stagelabels.AdoptBlockedAuthorMaintainer:
+		if policy == config.AdoptionMaintainerPolicyNever {
+			return "author maintains this repository (maintainer_policy=never)"
+		}
+		return "author maintains this repository"
+	case stagelabels.AdoptBlockedForkRehomeRefused:
+		return "the hive cannot push to this fork's branch, so it will not adopt it; it stays with its author"
+	case stagelabels.AdoptBlockedHumanClaim:
+		return "an owner or maintainer has claimed the issue: the hive will not adopt this PR unless they release the claim"
+	case stagelabels.AdoptBlockedOperatorAdmission:
+		return "contributor-managed: operator approval recorded for this head; existing review/CI requirements still apply"
+	case stagelabels.AdoptBlockedCoveredByOpenPR:
+		return "another open PR (a person's or the hive's) already covers the issue: the hive will not adopt this one"
+	case stagelabels.AdoptBlockedSelfAuthored:
+		return "PR is self-authored"
+	case stagelabels.AdoptBlockedSupersedeConflict:
+		return "supersede conflicts with base"
+	}
+	if blockedBy != "" {
+		return "adoption blocked: " + blockedBy
+	}
+	return ""
+}
+
+// stageTrackerAdoptionNeedsDecision reports whether a blocked adoption at a
+// 071 / 072 row is one the operator must settle. Only these blocks leave the
+// PR without another path: an author-person or maintainer hold ends in an
+// explicit Adopt / Adopt now (maintainer_policy=never asks nobody), and a
+// fork rehome refusal ends in a reroute or a decision to leave the PR. The
+// other blocks already settled the wait elsewhere: a person admitted the
+// head (operator-admission), a claim owns
+// the issue (human-claim), another open PR covers it (covered-by-open-pr),
+// or the adoption request was consumed (self-authored / supersede conflict).
+// For those the tracker has no adoption decision to ask about, so the Rework
+// queue must not call them "Waiting on operator" (a separate decision on the
+// row, such as needs-human, still counts).
+func stageTrackerAdoptionNeedsDecision(blockedBy, policy string) bool {
+	switch blockedBy {
+	case stagelabels.AdoptBlockedAuthorPerson, stagelabels.AdoptBlockedForkRehomeRefused:
+		return true
+	case stagelabels.AdoptBlockedAuthorMaintainer:
+		// ask leaves the call to a person (Adopt); never is the policy's
+		// own word and asks nobody.
+		return policy == config.AdoptionMaintainerPolicyAsk
+	}
+	return false
 }
 
 // stageTrackerAdoptionNeverHedge qualifies the auto-adopt countdown under

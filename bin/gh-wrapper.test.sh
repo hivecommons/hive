@@ -934,18 +934,40 @@ _capture_run "$PLAIN_BODY_FILE" pr create --repo test/repo --base release --titl
 _expect_injected_body "pr create -F - to a non-default base keeps the body" \
   pr create 'Fix the widget on the release branch.'
 
-_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Refs #7 — partial: the docs part remains open.'
-body=""
-if inv="$(_capture_invocation pr create)" && body="$(_capture_body "$inv")" && [[ "$body" == *'Refs #7 — partial'* && "$body" != *'Closes #7'* ]]; then
-  echo "PASS: pr create with 'Refs #7 — partial … remains open' gets no Closes line"
-  PASSED=$((PASSED + 1))
-else
-  _body_fail "pr create with a partial Refs line gets no Closes line" "body: ${body:-<none>}"
-fi
+# #24605: recognize explicit partial wording on the task's own reference line.
+for partial_body in \
+  'Refs #7 — partial: the docs part remains open.' \
+  'Refs #7 (partial)' \
+  'Refs #7 — first slice: `relay status` and `relay stop`. Still open on the issue: `relay start` (porting the container launch recipe out of the Justfile), and `drain` / `pause` / `resume` / `hand-back`, which need a control channel the relay owns in its instance directory. Listing the verbs in `hivectl capabilities` depends on #24536.' \
+  'Refs #7. Still to do: advertise `github.sign_in_stdin` in `hivectl capabilities`. v6 does not have that command yet; open PR #24548 adds it.' \
+  'Refs #7. Still open on the issue: listing `hive.result` in `hivectl capabilities`. The command comes in open PR #24548, and `hivectl.Features()` there is the one list to extend. The `relay` verbs come in #24545, which can wrap them with the same `reportsResult` helper.' \
+  'Refs #7 — first slice: relay status and relay stop.' \
+  'Refs #7 — first part: relay status.' \
+  'Refs #7 — first step: relay status.' \
+  'Refs #7. Still to come: relay start.' \
+  'Refs #7. To do next: relay start.' \
+  'Refs #7. The rest of the relay commands will ship separately.'
+do
+  _capture_run /dev/null pr create --repo test/repo --title 'Fix' --body "$partial_body"
+  body=""
+  if inv="$(_capture_invocation pr create)" && body="$(_capture_body "$inv")" && [[ "$body" == *"$partial_body"* && "$body" != *'Closes #7'* ]]; then
+    echo "PASS: pr create keeps the issue open for '$partial_body'"
+    PASSED=$((PASSED + 1))
+  else
+    _body_fail "pr create keeps the issue open for '$partial_body'" "body: ${body:-<none>}"
+  fi
+done
 
-_capture_run /dev/null pr create --repo test/repo --title 'Fix' --body 'Refs #7 (reporter confirmation required).'
-_expect_injected_body "pr create with a bare Refs #7 still gets Closes #7 (#10826)" \
-  pr create 'Refs #7 (reporter confirmation required).' 'Closes #7'
+for complete_body in \
+  'Refs #7' \
+  'Refs #7 (reporter confirmation required).' \
+  'Refs #7. The relay still reports its status.' \
+  $'Refs #7\nRefs #70. Still to do: update the separate dashboard.'
+do
+  _capture_run /dev/null pr create --repo test/repo --title 'Fix' --body "$complete_body"
+  _expect_injected_body "pr create still closes the task issue for '$complete_body' (#10826)" \
+    pr create "$complete_body" 'Closes #7'
+done
 
 # No task file, so the autoclose step adds no Closes line and the create
 # really has no body flag.

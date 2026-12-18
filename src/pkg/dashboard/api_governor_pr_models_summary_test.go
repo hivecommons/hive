@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -73,7 +74,7 @@ func TestGovernorPRModelsSummaryVerdicts(t *testing.T) {
 	}
 
 	good := summaryRow(t, got, "good-model", "solo")
-	if good.Reason != "Merged 95% of its PRs, 95% on the first try; typically merged in about an hour" {
+	if good.Reason != "Merged 95% of its decided PRs (40 of 42), 95% on the first try; typically merged in about an hour" {
 		t.Fatalf("good reason = %q", good.Reason)
 	}
 	if small := summaryRow(t, got, "small-model", "advisor"); small.Reason != "Only 3 merged PRs so far; needs 5 to be judged" {
@@ -92,12 +93,16 @@ func TestGovernorPRModelsSummaryVerdicts(t *testing.T) {
 func TestGovernorPRModelsSummaryHidesEmptyColumnsAndNamesRunProblems(t *testing.T) {
 	cost := &effectiveRoleCost{Total: 1.25}
 	c := summaryConfig("solo", 10, 3, 17)
-	c.Effectiveness = &governorPRModelEffectiveness{RunCount: 50, TaskFailedRuns: 2, NothingToShipRate: 0.48, NothingToShipRateN: 50}
-	c.Effectiveness.CostPerMergedPRUSD = cost
-	resp := governorPRModelsResponse{Window: "30d", Buckets: []governorPRModelBucket{{Model: "m", Configurations: []governorPRModelConfiguration{c}}}}
+	// Run stats and cost are the model's own (#24297): the model-only
+	// rollup on the bucket, never a configuration's runs.
+	eff := governorPRModelEffectiveness{RunCount: 50, TaskFailedRuns: 2, NothingToShipRate: 0.48, NothingToShipRateN: 50}
+	eff.CostPerMergedPRUSD = cost
+	resp := governorPRModelsResponse{Window: "30d", Buckets: []governorPRModelBucket{{Model: "m", Effectiveness: eff, Configurations: []governorPRModelConfiguration{c}}}}
 	got := buildGovernorPRModelsSummary(resp, effectiveModelsSample{MinMergedPRs: 5})
 	r := got.Rows[0]
-	if r.Reason != "Merged 37% of its PRs, 30% on the first try; 48% of runs shipped nothing" {
+	// #24302: the runs are named by their split, not as one "shipped
+	// nothing" share.
+	if r.Reason != "Merged 37% of its decided PRs (10 of 27), 30% on the first try; of 50 runs: 24 gave up, 2 failed" {
 		t.Fatalf("reason = %q", r.Reason)
 	}
 	if strings.Join(got.Columns, ",") != "merged_prs,merge_rate,first_pass_rate,cost_per_merged_pr" {
@@ -142,6 +147,98 @@ func TestPRModelVerdictBoundaries(t *testing.T) {
 	runs := buildGovernorPRModelsSummary(governorPRModelsResponse{Buckets: []governorPRModelBucket{{Model: "m", Configurations: []governorPRModelConfiguration{summaryConfig("solo", 9, 9, 0)}}}}, effectiveModelsSample{MinMergedPRs: 5, MinRuns: 3})
 	if runs.Rows[0].Verdict != prModelVerdictInsufficient || runs.Rows[0].Reason != "Only 0 runs so far; needs 3 to be judged" {
 		t.Fatalf("min runs row = %+v", runs.Rows[0])
+	}
+}
+
+// A model that merges few of the PRs it decides cannot be Good however well
+// its merged PRs did on the first try. 40 of 240 decided PRs merged (17%),
+// 32 of 40 first pass (80%) used to read "Good" against a pooled baseline
+// because the verdict ignored the rejection rate.
+func TestPRModelSummaryLowMergeRateIsNotGood(t *testing.T) {
+	resp := governorPRModelsResponse{Window: "7d", Buckets: []governorPRModelBucket{
+		{Model: "baseline-model", Configurations: []governorPRModelConfiguration{summaryConfig("solo", 100, 40, 10)}},
+		{Model: "low-merge-model", Configurations: []governorPRModelConfiguration{summaryConfig("solo", 40, 32, 200)}},
+	}}
+	got := buildGovernorPRModelsSummary(resp, effectiveModelsSample{MinMergedPRs: 5})
+	r := summaryRow(t, got, "low-merge-model", "solo")
+	if r.MergeRate == nil || math.Abs(*r.MergeRate-40.0/240.0) > 1e-9 {
+		t.Fatalf("merge rate = %v, want 40/240", r.MergeRate)
+	}
+	if r.FirstPassRate == nil || math.Abs(*r.FirstPassRate-0.8) > 1e-9 {
+		t.Fatalf("first pass = %v, want 0.8", r.FirstPassRate)
+	}
+	if r.Verdict == prModelVerdictGood {
+		t.Fatalf("verdict = Good for a 17%% merge rate (interval %v, baseline %v)", r.ScoreInterval, got.Baseline)
+	}
+}
+
+// A row better than the baseline on both merge rate and first pass must not
+// read Mixed only because its 95% low bound sits below the baseline's point
+// estimate. The verdict compares like with like: the row's low bound against
+// the baseline's own 95% low bound.
+func TestPRModelSummaryBetterRowIsNotMixedFromAsymmetry(t *testing.T) {
+	resp := governorPRModelsResponse{Window: "7d", Buckets: []governorPRModelBucket{
+		// A large baseline pulls the pooled point estimate up while its own
+		// interval stays low.
+		{Model: "baseline-model", Configurations: []governorPRModelConfiguration{summaryConfig("solo", 200, 144, 133)}},
+		// 80% first pass and 77% merge rate: better on both components.
+		{Model: "better-model", Configurations: []governorPRModelConfiguration{summaryConfig("solo", 40, 32, 12)}},
+	}}
+	got := buildGovernorPRModelsSummary(resp, effectiveModelsSample{MinMergedPRs: 5})
+	r := summaryRow(t, got, "better-model", "solo")
+	if len(r.ScoreInterval) != 2 || len(got.BaselineInterval) != 2 {
+		t.Fatalf("missing intervals: row %v baseline %v", r.ScoreInterval, got.BaselineInterval)
+	}
+	// The row's low bound is below the baseline point estimate (the asymmetry
+	// that used to force Mixed) but above the baseline's own low bound.
+	if r.ScoreInterval[0] >= got.Baseline {
+		t.Fatalf("test no longer exercises the asymmetry: row low %v >= baseline point %v", r.ScoreInterval[0], got.Baseline)
+	}
+	if r.ScoreInterval[0] <= got.BaselineInterval[0] {
+		t.Fatalf("row low %v is not above the baseline low %v", r.ScoreInterval[0], got.BaselineInterval[0])
+	}
+	if r.Verdict != prModelVerdictGood {
+		t.Fatalf("verdict = %s, want Good for row %v against baseline interval %v", r.Verdict, r.ScoreInterval, got.BaselineInterval)
+	}
+}
+
+// The summary's merge rate divides by decided PRs (merged + closed unmerged)
+// while the detail bar divides by every PR including open. The reason names
+// the decided denominator and its count so an operator can reconcile the two.
+func TestPRModelSummaryMergeRateWordingMatchesDetailDenominator(t *testing.T) {
+	c := governorPRModelConfiguration{
+		ConfigID: "solo", Configuration: "solo", Mode: "solo", PRs: 37, Merged: 10,
+		governorPRModelSliceStats: governorPRModelSliceStats{ClosedUnmerged: 17, FirstPassMerged: 6},
+	}
+	resp := governorPRModelsResponse{Window: "7d", Buckets: []governorPRModelBucket{{Model: "m", Configurations: []governorPRModelConfiguration{c}}}}
+	got := buildGovernorPRModelsSummary(resp, effectiveModelsSample{MinMergedPRs: 5})
+	r := got.Rows[0]
+	if r.MergeRate == nil || math.Abs(*r.MergeRate-10.0/27.0) > 1e-9 {
+		t.Fatalf("merge rate = %v, want 10/27 decided", r.MergeRate)
+	}
+	if r.DecidedPRs != 27 {
+		t.Fatalf("decided PRs = %d, want 27", r.DecidedPRs)
+	}
+	if detail := float64(r.MergedPRs) / float64(r.PRs); math.Abs(detail-10.0/37.0) > 1e-9 {
+		t.Fatalf("detail denominator = %v, want 10/37", detail)
+	}
+	if !strings.Contains(r.Reason, "Merged 37% of its decided PRs (10 of 27)") {
+		t.Fatalf("reason = %q, want the decided denominator and its count", r.Reason)
+	}
+}
+
+// Folding the rejection rate in and comparing intervals must not hide a
+// genuinely poor row.
+func TestPRModelSummaryPoorStaysPoor(t *testing.T) {
+	resp := governorPRModelsResponse{Window: "7d", Buckets: []governorPRModelBucket{
+		{Model: "baseline-model", Configurations: []governorPRModelConfiguration{summaryConfig("solo", 100, 80, 10)}},
+		// 1 of 10 merged, 1 of 10 first pass: poor on every component.
+		{Model: "poor-model", Configurations: []governorPRModelConfiguration{summaryConfig("solo", 10, 1, 40)}},
+	}}
+	got := buildGovernorPRModelsSummary(resp, effectiveModelsSample{MinMergedPRs: 5})
+	r := summaryRow(t, got, "poor-model", "solo")
+	if r.Verdict != prModelVerdictPoor {
+		t.Fatalf("verdict = %s, want Poor (interval %v, baseline %v)", r.Verdict, r.ScoreInterval, got.Baseline)
 	}
 }
 

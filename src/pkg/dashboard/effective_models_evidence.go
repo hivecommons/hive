@@ -35,10 +35,14 @@ const (
 )
 
 func normalizeEffectiveModelsSort(order string) string {
-	if strings.EqualFold(strings.TrimSpace(order), effectiveModelsSortAdjusted) {
+	switch strings.ToLower(strings.TrimSpace(order)) {
+	case effectiveModelsSortAdjusted:
 		return effectiveModelsSortAdjusted
+	case effectiveModelsSortIssueQualityAdjusted:
+		return effectiveModelsSortIssueQualityAdjusted
+	default:
+		return effectiveModelsSortRaw
 	}
-	return effectiveModelsSortRaw
 }
 
 // effectiveModelsConcentration is the share above which a row is flagged as
@@ -66,6 +70,14 @@ type effectiveModelEvidence struct {
 	mix       effectiveDifficultyMix
 	merged    map[string]int
 	firstPass map[string]int
+	// Merged PRs and first-pass merges per issue-specification grade (#24046).
+	issueMix       effectiveIssueQualityMix
+	issueMerged    map[string]int
+	issueFirstPass map[string]int
+	// Distinct harness versions, reviewer models, and hive versions (#24046).
+	harnessVersions map[string]bool
+	reviewerModels  map[string]bool
+	hiveVersions    map[string]bool
 }
 
 func newEffectiveModelEvidence() *effectiveModelEvidence {
@@ -77,6 +89,11 @@ func newEffectiveModelEvidence() *effectiveModelEvidence {
 		prConfigs:       map[string]int{},
 		merged:          map[string]int{},
 		firstPass:       map[string]int{},
+		issueMerged:     map[string]int{},
+		issueFirstPass:  map[string]int{},
+		harnessVersions: map[string]bool{},
+		reviewerModels:  map[string]bool{},
+		hiveVersions:    map[string]bool{},
 	}
 }
 
@@ -108,25 +125,52 @@ func collectEffectiveModelEvidence(prs []ghpkg.PullRequest, runs []TaskRunRecord
 			ev.prAuthors[author]++
 		}
 		ev.prConfigs[prRunConfig(pr, byPR).ID]++
+		if hv := formatHarnessVersionTag(prHarnessName(pr), pr.HiveToolVersion); hv != "" {
+			ev.harnessVersions[hv] = true
+		}
+		if rm := strings.TrimSpace(pr.ReviewModel); rm != "" {
+			ev.reviewerModels[modelfamily.Canonical(rm)] = true
+		}
+		if v := strings.TrimSpace(pr.HiveVersion); v != "" {
+			ev.hiveVersions[v] = true
+		}
+		if v := strings.TrimSpace(pr.ReviewHiveVersion); v != "" {
+			ev.hiveVersions[v] = true
+		}
 		if governorPRModelOutcome(pr) != "merged" {
 			continue
 		}
+		firstPass := reworkEffectiveFirstPass(pr.Rework)
 		bucket := prDifficultyBucket(pr)
 		ev.mix.add(bucket)
 		ev.merged[bucket]++
-		if pr.Rework.FirstPass {
+		if firstPass {
 			ev.firstPass[bucket]++
+		}
+		iq := prIssueQualityBucket(pr)
+		ev.issueMix.add(iq)
+		ev.issueMerged[iq]++
+		if firstPass {
+			ev.issueFirstPass[iq]++
 		}
 	}
 	if normalizeEffectiveModelsFilter(filter) == effectiveModelsFilterHive {
 		return out
 	}
 	for _, rec := range runs {
-		if taskRunEnvironmentFailure(rec) {
+		// Evidence breadth is about primary runs; rework records (#24302)
+		// are counted only as rework.
+		if taskRunEnvironmentFailure(rec) || isFixTaskRun(rec) {
 			continue
 		}
 		ev := get(modelfamily.Canonical(rec.Model))
 		ev.runs++
+		if hv := formatHarnessVersionTag(runHarnessName(rec), rec.HarnessVersion); hv != "" {
+			ev.harnessVersions[hv] = true
+		}
+		if v := strings.TrimSpace(rec.HiveVersion); v != "" {
+			ev.hiveVersions[v] = true
+		}
 		if repo := strings.ToLower(strings.TrimSpace(rec.Repo)); repo != "" {
 			ev.repos[repo] = true
 		}
@@ -169,6 +213,23 @@ func (row *contributeEffectiveModelRow) setBreadth(ev *effectiveModelEvidence, t
 	row.Concentrated = total > 0 && (row.TopContributorShare > threshold || row.TopConfigurationShare > threshold)
 	mix := ev.mix
 	row.DifficultyMix = &mix
+	iqMix := ev.issueMix
+	row.IssueQualityMix = &iqMix
+	row.HarnessVersions = sortedSetKeys(ev.harnessVersions)
+	row.ReviewerModels = sortedSetKeys(ev.reviewerModels)
+	row.HiveVersions = sortedSetKeys(ev.hiveVersions)
+}
+
+func sortedSetKeys(set map[string]bool) []string {
+	if len(set) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // effectiveModelsBaseline is the population's first-pass rate per difficulty
@@ -179,22 +240,27 @@ type effectiveModelsBaseline struct {
 	ok      bool
 }
 
-func effectiveModelsDifficultyBaseline(evidence map[string]*effectiveModelEvidence) effectiveModelsBaseline {
+func effectiveModelsBucketBaseline(
+	evidence map[string]*effectiveModelEvidence,
+	buckets []string,
+	counts func(*effectiveModelEvidence) (merged, first map[string]int),
+) effectiveModelsBaseline {
 	merged, first := map[string]int{}, map[string]int{}
 	totalMerged, totalFirst := 0, 0
 	for _, ev := range evidence {
-		for _, b := range effectiveDifficultyBuckets {
-			merged[b] += ev.merged[b]
-			first[b] += ev.firstPass[b]
-			totalMerged += ev.merged[b]
-			totalFirst += ev.firstPass[b]
+		m, f := counts(ev)
+		for _, b := range buckets {
+			merged[b] += m[b]
+			first[b] += f[b]
+			totalMerged += m[b]
+			totalFirst += f[b]
 		}
 	}
 	base := effectiveModelsBaseline{rate: map[string]float64{}}
 	if totalMerged == 0 {
 		return base
 	}
-	for _, b := range effectiveDifficultyBuckets {
+	for _, b := range buckets {
 		if merged[b] > 0 {
 			base.rate[b] = float64(first[b]) / float64(merged[b])
 		}
@@ -202,6 +268,12 @@ func effectiveModelsDifficultyBaseline(evidence map[string]*effectiveModelEviden
 	base.overall = float64(totalFirst) / float64(totalMerged)
 	base.ok = true
 	return base
+}
+
+func effectiveModelsDifficultyBaseline(evidence map[string]*effectiveModelEvidence) effectiveModelsBaseline {
+	return effectiveModelsBucketBaseline(evidence, effectiveDifficultyBuckets, func(ev *effectiveModelEvidence) (map[string]int, map[string]int) {
+		return ev.merged, ev.firstPass
+	})
 }
 
 // difficultyFactor is the indirect-standardization factor for one row: the
@@ -255,6 +327,7 @@ func applyEffectiveModelsEvidence(resp *contributeEffectiveModelsResponse, evide
 	resp.Sort = order
 	resp.ConcentrationThreshold = effectiveModelsConcentration()
 	base := effectiveModelsDifficultyBaseline(evidence)
+	iqBase := effectiveModelsIssueQualityBaseline(evidence)
 	fill := func(rows []contributeEffectiveModelRow) {
 		for i := range rows {
 			row := &rows[i]
@@ -264,11 +337,16 @@ func applyEffectiveModelsEvidence(resp *contributeEffectiveModelsResponse, evide
 			row.DifficultyFactor = factor
 			row.AdjustedFallback = !ok
 			row.AdjustedScore = math.Min(1, row.Score*factor)
+			iqFactor, iqOK := iqBase.issueQualityFactor(ev)
+			row.IssueQualityFactor = iqFactor
+			row.IssueQualityAdjustedFallback = !iqOK
+			row.IssueQualityAdjustedScore = math.Min(1, row.Score*iqFactor)
 		}
 	}
 	fill(resp.Ranked)
 	fill(resp.Insufficient)
-	if order == effectiveModelsSortAdjusted {
+	switch order {
+	case effectiveModelsSortAdjusted:
 		sort.SliceStable(resp.Ranked, func(i, j int) bool {
 			a, b := resp.Ranked[i], resp.Ranked[j]
 			if a.Unattributed != b.Unattributed {
@@ -279,13 +357,27 @@ func applyEffectiveModelsEvidence(resp *contributeEffectiveModelsResponse, evide
 			}
 			return effectiveModelRowLess(a, b, true)
 		})
+	case effectiveModelsSortIssueQualityAdjusted:
+		sort.SliceStable(resp.Ranked, func(i, j int) bool {
+			a, b := resp.Ranked[i], resp.Ranked[j]
+			if a.Unattributed != b.Unattributed {
+				return !a.Unattributed
+			}
+			if a.IssueQualityAdjustedScore != b.IssueQualityAdjustedScore {
+				return a.IssueQualityAdjustedScore > b.IssueQualityAdjustedScore
+			}
+			return effectiveModelRowLess(a, b, true)
+		})
 	}
 	for i := range resp.Ranked {
 		row := &resp.Ranked[i]
 		row.EffectivenessRank = i + 1
 		low, high := effectiveModelScoreInterval(*row)
-		if order == effectiveModelsSortAdjusted {
+		switch order {
+		case effectiveModelsSortAdjusted:
 			low, high = math.Min(1, low*row.DifficultyFactor), math.Min(1, high*row.DifficultyFactor)
+		case effectiveModelsSortIssueQualityAdjusted:
+			low, high = math.Min(1, low*row.IssueQualityFactor), math.Min(1, high*row.IssueQualityFactor)
 		}
 		row.ScoreInterval = []float64{low, high}
 	}

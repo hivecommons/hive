@@ -28,7 +28,9 @@ import (
 //     root, network posture, no foreign personal context — and turns off the
 //     approval prompt with --approval-mode never, NOT --yolo (which muse
 //     documents as disabling approval and sandboxing together).
-//   - goose, agy, bob, pi, aider, kilo: verified against each CLI's own current
+//   - bob: no sandbox, but deny-listed since #24445 (settings plus a PreToolUse
+//     guard hook), pending live validation.
+//   - goose, agy, pi, aider, kilo: verified against each CLI's own current
 //     docs to have no sandbox, no filesystem allowlist, and no deny
 //     mechanism at all. Local mode for these MUST refuse to launch without
 //     an explicit per-backend HIVE_<BACKEND>_DANGEROUSLY_RUN_UNCONFINED=1 —
@@ -108,7 +110,7 @@ var localBackendPostures = map[string]localConfinementPosture{
 	"goose":     postureRefusalGated,
 	"codex":     postureSandboxed,
 	"agy":       postureRefusalGated,
-	"bob":       postureRefusalGated,
+	"bob":       postureDenylisted,
 	"pi":        postureRefusalGated,
 	"aider":     postureRefusalGated,
 	"litellm":   postureSandboxed,
@@ -125,6 +127,9 @@ var localBackendPostures = map[string]localConfinementPosture{
 	"kiro":      postureRefusalGated,
 	"grok":      postureRefusalGated,
 	"hermes":    postureRefusalGated,
+	// The fake-hub fixture's test double (#24541): no real tool behind it.
+	"fakeclaude": postureRefusalGated,
+	"openclaw":   postureRefusalGated,
 }
 
 func shellKnownLocalBackends(t *testing.T) []string {
@@ -558,7 +563,7 @@ func TestLocalModeBannerNamesCopilotSandbox(t *testing.T) {
 func TestBackendsConfDocumentsWhyUnconfinedBackendsHaveNoWiring(t *testing.T) {
 	src := backendsConfSource(t)
 	for _, want := range []string{
-		"goose, agy, bob, pi, aider, kilo, omp, openhands, omnigent, qwen, crush, droid, codewhale, kiro, grok, and hermes expose no OS-level sandbox",
+		"goose, agy, pi, aider, kilo, omp, openhands, omnigent, qwen, crush, droid, codewhale, kiro, grok, hermes, and openclaw expose no OS-level sandbox",
 		"unconfined_local_backend_env_var",
 		"unconfined_local_perm_flag_shell",
 	} {
@@ -659,5 +664,75 @@ func TestOpencodeLocalModeRunsHeadlessWithTheDenyList(t *testing.T) {
 	}
 	if perm.Bash["sudo *"] != "deny" || perm.Bash["*"] != "allow" {
 		t.Fatalf("exported deny-list = %v", perm.Bash)
+	}
+}
+
+// ── bob: command deny-list via workspace settings + guard hook (#24445) ──
+
+func stubBobGuard(t *testing.T, body string) (binDir, logFile string) {
+	t.Helper()
+	binDir = t.TempDir()
+	logFile = filepath.Join(binDir, "calls.log")
+	script := "#!/bin/sh\necho \"$@\" >> " + logFile + "\n" + body + "\n"
+	if err := os.WriteFile(filepath.Join(binDir, "hive-bob-guard"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return binDir, logFile
+}
+
+func TestBobLocalGuardInstallsIntoEveryDirectory(t *testing.T) {
+	binDir, logFile := stubBobGuard(t, "exit 0")
+	_, code := runBackendsConfFunc(t, "bob_local_guard_install /a /b", nil, "PATH="+binDir+":"+os.Getenv("PATH"))
+	if code != 0 {
+		t.Fatalf("bob_local_guard_install exit = %d, want 0", code)
+	}
+	raw, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"install --dir /a", "install --dir /b"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("guard calls = %q, want %q", raw, want)
+		}
+	}
+}
+
+func TestBobLocalGuardFailsClosed(t *testing.T) {
+	binDir, _ := stubBobGuard(t, "exit 1")
+	out, code := runBackendsConfFunc(t, "bob_local_guard_install /a", nil, "PATH="+binDir+":"+os.Getenv("PATH"))
+	if code == 0 {
+		t.Fatalf("a failing install must refuse the launch, got exit 0: %q", out)
+	}
+	if !strings.Contains(out, "Refusing to launch") {
+		t.Errorf("refusal should say so: %q", out)
+	}
+}
+
+func TestBobLocalGuardOptOutSkipsInstall(t *testing.T) {
+	binDir, logFile := stubBobGuard(t, "exit 1")
+	_, code := runBackendsConfFunc(t, "bob_local_guard_install /a", nil,
+		"PATH="+binDir+":"+os.Getenv("PATH"), "HIVE_BOB_DANGEROUSLY_ALLOW_HOST_STATE=1")
+	if code != 0 {
+		t.Fatalf("opt-out exit = %d, want 0", code)
+	}
+	if _, err := os.Stat(logFile); err == nil {
+		t.Error("opt-out must not run the guard")
+	}
+}
+
+func TestBobLocalLaunchInstallsGuardBeforeLaunching(t *testing.T) {
+	raw, err := os.ReadFile("../../../Justfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(raw)
+	start := strings.Index(src, "        bob)\n          # Deny-listed, not sandboxed")
+	if start < 0 {
+		t.Fatal("Justfile local mode lost its bob deny-list branch")
+	}
+	branch := src[start:]
+	branch = branch[:strings.Index(branch, "          ;;")]
+	if !strings.Contains(branch, `bob_local_guard_install "$HIVE_AGENT_CWD" "$HIVE_WORKSPACE_DIR" || exit 1`) {
+		t.Errorf("bob local branch must install the guard and exit on failure:\n%s", branch)
 	}
 }

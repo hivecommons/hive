@@ -107,6 +107,9 @@ func TestFleetReworkInFlightMixedNewAndRework(t *testing.T) {
 		if it.Kind != FleetWorkKindRework || it.TaskKind != taskKindFixPR || it.Mode != "spawn" || it.Stage != stagelabels.ReturnedToContributor.Label() || it.StartedAt == "" || it.URL == "" {
 			t.Fatalf("fix item: %+v", it)
 		}
+		if it.PrimaryRef != "org/r#100" || it.PrimaryURL != primary.URL {
+			t.Fatalf("fix item should link to the primary task: %+v", it)
+		}
 	}
 	if fc.InFlight[1].Number != 7 || fc.InFlight[2].Number != 8 {
 		t.Fatalf("fix items should be ordered by task id: %+v", fc.InFlight[1:])
@@ -185,7 +188,7 @@ func TestFleetReworkPendingDerivedFromStageStoreAndQueue(t *testing.T) {
 	// until the next task boundary: the relay reads idle with {2,3} waiting
 	// — exactly the "rework is not reaching the agent" tell.
 	taskID := (*got)[0].TaskID
-	if !hub.completeFixTask(c, taskID) {
+	if !hub.completeFixTask(c, taskID, "") {
 		t.Fatal("completeFixTask should settle the dispatched fix")
 	}
 	// The resumed primary then ends too; nothing re-dispatches before the
@@ -258,9 +261,10 @@ func TestFleetReworkHandlerCarriesFields(t *testing.T) {
 }
 
 // TestOpsClankerRowRendersCapacityAndRework runs the real renderClankers with
-// a minimal DOM and checks the row markup the operator sees: the capacity
-// line, one line per in-flight item with a NEW / REWORK badge and stage, and
-// the red "awaiting rework" lines on an idle relay.
+// a minimal DOM and checks the row markup the operator sees: the capacity on
+// the setup line, one "Now" block per in-flight item with a NEW / REWORK badge,
+// the full title and a meta line with the stage in words (#24203), and the
+// short "waiting for rework" headline on an idle relay.
 func TestOpsClankerRowRendersCapacityAndRework(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node is required")
@@ -273,7 +277,8 @@ func TestOpsClankerRowRendersCapacityAndRework(t *testing.T) {
 		"function clankerPendingReworkLine(c){",
 		".work-kind.new{",
 		".work-kind.rework{",
-		".clanker-rework-pending{color:var(--status-error)",
+		".clanker-rework-pending{",
+		".cc-dots>*+*:not(.clanker-alert-more)::before{",
 		".clanker-rework-more>summary{",
 	} {
 		if !strings.Contains(body, want) {
@@ -306,26 +311,38 @@ function ccIssueLinkHTML(item, label, extra) { var u = ccIssueURL(item); return 
 ` + jsFunc(t, body, "idleReasonLabel") + "\n" +
 		jsFunc(t, body, "clankerCapacityLine") + "\n" +
 		jsFunc(t, body, "clankerWorkRef") + "\n" +
+		jsFunc(t, body, "workRepairLabel") + "\n" +
 		jsFunc(t, body, "clankerInFlightLines") + "\n" +
 		jsFunc(t, body, "clankerIdleLine") + "\n" +
 		jsFunc(t, body, "clankerPendingReworkLine") + "\n" +
+		jsFunc(t, body, "clankerReworkNotice") + "\n" +
+		jsFunc(t, body, "clankerReworkDetailLine") + "\n" +
+		jsFunc(t, body, "ccPersonName") + "\n" +
+		jsFunc(t, body, "clankerBodySections") + "\n" +
+		jsFunc(t, body, "clankerCardHTML") + "\n" +
 		jsFunc(t, body, "renderClankers") + `
 // Capacity 3, primary issue + two spawned fixes, nothing pending.
 renderClankers([{github_username: 'bob', trust_tier: 'contributor', parallel_capacity: 3, fix_mode: 'spawn',
   current_task: {task_id: 't1', kind: 'issue', repo: 'org/r', number: 100},
   in_flight: [
     {task_id: 't1', kind: 'new', task_kind: 'issue', repo: 'org/r', number: 100, title: 'add thing', url: 'https://x/100', stage: 'stage/020-claimed', started_at: '2026-10-16T12:00:00Z'},
-    {task_id: 'f1', kind: 'rework', task_kind: 'fix-pr', repo: 'org/r', number: 7, url: 'https://x/7', stage: 'stage/072-returned-to-contributor', mode: 'spawn'},
-    {task_id: 'f2', kind: 'rework', task_kind: 'fix-pr', repo: 'org/r', number: 8, url: 'https://x/8', stage: 'stage/072-returned-to-contributor', mode: 'spawn'}
+    {task_id: 'f1', kind: 'rework', task_kind: 'fix-pr', repo: 'org/r', number: 7, url: 'https://x/7', stage: 'stage/072-returned-to-contributor', mode: 'spawn', primary_ref: 'org/r#100'},
+    {task_id: 'f2', kind: 'rework', task_kind: 'fix-pr', repo: 'org/r', number: 8, url: 'https://x/8', stage: 'stage/072-returned-to-contributor', mode: 'spawn', primary_ref: 'org/r#100'}
   ], fix_queue_depth: 0, pending_rework: 0}]);
 let html = fleet.html;
-assert.match(html, /clanker-capacity[^>]*>max parallel 3 &middot; spawn</, 'capacity line');
-assert.equal((html.match(/class="clanker-sub clanker-inflight"/g) || []).length, 3, 'one line per in-flight item');
+assert.match(html, /class="clanker-sub clanker-setup"><span class="clanker-capacity"[^>]*>max parallel 3<\/span><\/div>/, 'capacity on the setup line');
+assert.ok(html.indexOf('class="clanker-now"') > 0 && html.indexOf('class="clanker-now"') < html.indexOf('clanker-setup'), 'current work comes before the setup line');
+assert.equal((html.match(/class="clanker-work"/g) || []).length, 3, 'one block per in-flight item');
 assert.equal((html.match(/class="work-kind new"/g) || []).length, 1, 'one NEW badge');
 assert.equal((html.match(/class="work-kind rework"/g) || []).length, 2, 'two REWORK badges');
-assert.match(html, />NEW<\/span> <a class="cc-issue-link work-ref" href="https:\/\/x\/100">org\/r#100<\/a> <span class="work-title"[^>]*>add thing<\/span> &middot; <span class="work-stage">stage\/020-claimed<\/span> &middot; 5m ago/, 'primary row');
-assert.match(html, />REWORK<\/span> <a class="cc-issue-link work-ref" href="https:\/\/x\/7">org\/r#7<\/a> &middot; <span class="work-stage">stage\/072-returned-to-contributor<\/span> &middot; spawn/, 'fix row');
-assert.doesNotMatch(html, /awaiting rework/, 'nothing pending');
+assert.match(html, />NEW<\/span><a class="cc-issue-link work-ref" href="https:\/\/x\/100">org\/r#100<\/a> <span class="work-title" title="add thing">add thing<\/span><\/div><div class="work-meta cc-dots"><span class="work-stage" title="stage\/020-claimed">claimed<\/span><span>started 5m ago<\/span><\/div>/, 'primary row');
+assert.match(html, />REWORK<\/span><a class="cc-issue-link work-ref" href="https:\/\/x\/7">org\/r#7<\/a><\/div><div class="work-meta cc-dots"><span class="work-stage" title="stage\/072-returned-to-contributor">returned to contributor<\/span><span title="[^"]*">fixing PR alongside <a [^>]*href="https:\/\/github\.com\/org\/r\/issues\/100">#100<\/a><\/span><\/div>/, 'fix row');
+const relayDetails = html.indexOf('<summary data-ux-tier="advanced">Relay details</summary>');
+assert.ok(relayDetails > 0, 'Relay details is present');
+assert.doesNotMatch(html.slice(0, relayDetails), /\bspawn\b/, 'no raw mode on the card');
+assert.match(html.slice(relayDetails), /org\/r#7<\/a> dispatch mode: spawn/, 'the raw mode is in Relay details');
+assert.doesNotMatch(html, /work-meta[^"]*">(?:(?!<\/div>).)*&middot;/, 'meta separators come from CSS, never loose text');
+assert.doesNotMatch(html, /waiting for rework/, 'nothing pending');
 assert.doesNotMatch(html, /idle/, 'busy relay is not idle');
 assert.match(html, /clanker-status working/, 'status pill is working');
 
@@ -335,9 +352,12 @@ renderClankers([{github_username: 'alice', parallel_capacity: 0, fix_mode: 'pree
   pending_rework_prs: [{repo: 'org/r', number: 2, cause: 'build', url: 'https://x/2'}, {repo: 'org/r', number: 3, stage: 'stage/072-returned-to-contributor'}]}]);
 html = fleet.html;
 assert.doesNotMatch(html, /clanker-idle-rework/, 'idle line does not repeat the rework count');
-assert.equal((html.match(/awaiting rework/g) || []).length, 1, 'awaiting rework stated once');
+assert.equal((html.match(/waiting for rework/g) || []).length, 1, 'waiting for rework stated once');
 assert.doesNotMatch(html, /idle: no matching work/, 'idle reason replaced while rework waits');
-assert.match(html, /class="clanker-sub clanker-rework-pending" title="org\/r#2 \(build\), org\/r#3">2 PRs awaiting rework \(not yet dispatched\) &middot; fix queue 1: <a class="cc-issue-link work-ref" href="https:\/\/x\/2">org\/r#2<\/a>, <a class="cc-issue-link work-ref" href="https:\/\/github.com\/org\/r\/issues\/3">org\/r#3<\/a></, 'awaiting-rework line');
+assert.match(html, /class="clanker-alert clanker-rework-pending" title="org\/r#2 \(build\), org\/r#3">&#9888; 2 PRs waiting for rework: <a class="cc-issue-link work-ref" href="https:\/\/x\/2">org\/r#2<\/a>, <a class="cc-issue-link work-ref" href="https:\/\/github.com\/org\/r\/issues\/3">org\/r#3<\/a><\/div>/, 'waiting-for-rework headline, no reason line when the hub gives none');
+assert.doesNotMatch(html, /Not yet dispatched|Not dispatched/, 'no reason line without an actionable reason (#24840)');
+assert.match(html, /<summary data-ux-tier="advanced">Relay details<\/summary><div class="clanker-relay-body"><div class="clanker-sub clanker-rework-detail cc-dots"><span>fix queue 1<\/span>/, 'fix queue depth under Relay details');
+assert.ok(html.indexOf('clanker-rework-pending') < html.indexOf('clanker-setup'), 'pending rework sits in the Now block');
 assert.match(html, /clanker-status idle/, 'status pill is idle');
 
 // The hub says why the fix is held: the reason replaces "not yet dispatched".
@@ -345,8 +365,31 @@ renderClankers([{github_username: 'erin', parallel_capacity: 1, fix_mode: 'preem
   pending_rework_blocked: 'earlier fix dispatch fix-erin-1 is still booked in flight on a dropped connection; released at the relay\'s next ready',
   pending_rework_prs: [{repo: 'org/r', number: 9, url: 'https://x/9'}]}]);
 html = fleet.html;
-assert.match(html, /1 PR awaiting rework \(not dispatched: <span class="clanker-rework-why">earlier fix dispatch fix-erin-1 is still booked[^<]*<\/span>\) &middot; fix queue 1: <a class="cc-issue-link work-ref" href="https:\/\/x\/9">org\/r#9<\/a>/, 'block reason');
-assert.doesNotMatch(html, /not yet dispatched/, 'generic wording gone when the hub explains');
+assert.match(html, /&#9888; 1 PR waiting for rework: <a class="cc-issue-link work-ref" href="https:\/\/x\/9">org\/r#9<\/a><\/div>/, 'no reason line in the alert for a self-clearing reason');
+assert.doesNotMatch(html, /Not (yet )?dispatched/, 'orphan reason is not on the card (#24840)');
+assert.match(html, /class="clanker-relay-body"><div class="clanker-sub clanker-rework-detail cc-dots"><span class="clanker-rework-blocked">Dispatch: earlier fix dispatch fix-erin-1 is still booked[^<]*<\/span><span>fix queue 1<\/span>/, 'orphan reason kept under Relay details');
+
+// #24840: AwaitReady, SlotsBusy, Backoff: no alert line, reason in Relay details.
+['waiting for the relay\'s next ready (fixes are served before new work)', 'all 1 fix slot(s) busy', 'retry backoff until 2026-12-17T15:00:00Z after 2 failed dispatch(es)'].forEach(function(r){
+  renderClankers([{github_username: 'ivy', fix_queue_depth: 1, pending_rework: 1, pending_rework_blocked: r,
+    pending_rework_prs: [{repo: 'org/r', number: 11, url: 'https://x/11'}]}]);
+  assert.doesNotMatch(fleet.html, /clanker-alert-why|Not dispatched/, 'no alert reason for: ' + r);
+  assert.ok(fleet.html.indexOf('class="clanker-relay-body"') < fleet.html.indexOf('Dispatch: ' + r), 'reason inside Relay details: ' + r);
+});
+
+// #24840: an actionable reason shows the hub's plain words, {at} in the viewer's zone.
+var offAt = '2026-12-17T14:00:00Z';
+renderClankers([{github_username: 'jo', stale: true, fix_queue_depth: 1, pending_rework: 1,
+  pending_rework_blocked: 'relay offline: no heartbeat within the presence window; the hive adopts the PR if the nudge stays unanswered',
+  pending_rework_blocked_actionable: true,
+  pending_rework_notice: 'Relay offline since {at}; the hive takes the PR over if it stays offline.',
+  pending_rework_notice_at: offAt,
+  pending_rework_prs: [{repo: 'org/r', number: 12, url: 'https://x/12'}]}]);
+html = fleet.html;
+var offLine = 'Not dispatched: Relay offline since ' + new Date(offAt).toLocaleString() + '; the hive takes the PR over if it stays offline.';
+assert.ok(html.indexOf('<div class="clanker-alert-why cc-dots"><span class="clanker-rework-why">' + offLine + '</span></div>') > 0, 'plain-language offline line in the alert');
+assert.ok(html.indexOf(offLine) < html.indexOf('class="clanker-relay-body"'), 'offline line sits in the alert, not Relay details');
+assert.doesNotMatch(html, /\{at\}/, 'placeholder replaced');
 
 // Five pending: three inline, the other two behind a closed disclosure.
 var five = [1,2,3,4,5].map(function(n){return {repo: 'org/r', number: n, url: 'https://x/' + n};});
@@ -366,12 +409,12 @@ assert.doesNotMatch(fleet.html, /clanker-rework-more/, 'three or fewer: no discl
 // Idle, nothing pending: the pre-#12502 idle reason line is unchanged.
 renderClankers([{github_username: 'carol', idle_reason: 'no_matching_work', pending_rework: 0}]);
 html = fleet.html;
-assert.match(html, /class="clanker-sub">idle: no matching work</, 'plain idle reason');
-assert.doesNotMatch(html, /awaiting rework/);
+assert.match(html, /class="clanker-now"><div class="clanker-idle">idle: no matching work</, 'plain idle reason in the Now block');
+assert.doesNotMatch(html, /waiting for rework/);
 
 // Older hub without in_flight: the single current_task line still renders.
 renderClankers([{github_username: 'dan', current_task: {repo: 'org/r', number: 5}}]);
-assert.match(fleet.html, /class="clanker-sub">on org\/r#5</, 'legacy current_task line');
+assert.match(fleet.html, /class="clanker-work">on org\/r#5</, 'legacy current_task line');
 `
 	out, err := exec.Command("node", "-e", script).CombinedOutput()
 	if err != nil {
@@ -566,6 +609,9 @@ func TestFleetReworkOrphanedDispatchIsNamedAndReleasedAtReady(t *testing.T) {
 	if fc.PendingReworkBlocked != want {
 		t.Fatalf("block reason:\n got %q\nwant %q", fc.PendingReworkBlocked, want)
 	}
+	if fc.PendingReworkBlockedActionable || fc.PendingReworkNotice != "" {
+		t.Fatalf("orphan reason is not actionable (#24840): %+v", fc.FleetRework)
+	}
 
 	// `ready` on the new socket: the orphan is released (no attempt counted)
 	// and the queue head goes out as a boundary fix.
@@ -580,6 +626,55 @@ func TestFleetReworkOrphanedDispatchIsNamedAndReleasedAtReady(t *testing.T) {
 		if it.Attempts != 0 {
 			t.Fatalf("release must not count an attempt: %+v", it)
 		}
+	}
+}
+
+// A fix dispatch held by another contributor's live relay is not an orphan:
+// the fix queue is global, so alice's card must not blame it on a dropped
+// connection (hivecommons/hive#24835). Held by no connection, it still is.
+func TestFleetReworkDispatchHeldByOtherContributorIsNotOrphan(t *testing.T) {
+	hub, _, store := reworkHub(t)
+	got := captureFixDispatch(hub)
+	now := time.Now()
+	bob := fixConn(hub, "bob", fixCaps(capFixPRInterrupt), now)
+	store.Observe(stagelabels.Key("org/r", 1), stagelabels.ReturnedToContributor, "check-failing:build")
+	store.NoteAuthor(stagelabels.Key("org/r", 1), "bob")
+	bobNudge := fixNudge("r", 1, "build")
+	bobNudge.Author = "bob" // fixNudge defaults to alice, who is not connected yet
+	hub.Nudge(context.Background(), bobNudge)
+	if len(*got) != 1 {
+		t.Fatalf("dispatch to bob expected, got %d", len(*got))
+	}
+	store.Observe(stagelabels.Key("org/r", 2), stagelabels.ReturnedToContributor, "check-failing:lint")
+	store.NoteAuthor(stagelabels.Key("org/r", 2), "alice")
+	// Queue alice's PR directly: with no contributor profile on disk and no
+	// live socket yet, Nudge would treat her as external and only comment.
+	lint := fixNudge("r", 2, "lint")
+	item := fixqueue.Item{
+		Repo: nudgeFixRepo(lint), Number: lint.Number, HeadSHA: lint.HeadSHA, Title: lint.Title, URL: lint.URL,
+		OpenedAt: lint.OpenedAt, Cause: fixqueue.Cause{Check: "lint", Signature: lint.Reason}, Summary: "lint",
+	}
+	if !hub.fixQueue().Enqueue("alice", item) {
+		t.Fatal("alice's PR was not queued")
+	}
+	hub.rememberFixOwner("alice", item.Key())
+	fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now)
+
+	fc := snapshotFor(t, hub, "alice")
+	if fc.PendingRework == 0 {
+		t.Fatalf("alice should have pending rework: %+v", fc.FleetRework)
+	}
+	if fc.PendingReworkBlocked == FleetReworkBlockedLostDelivery {
+		t.Fatalf("live dispatch held by bob reported as orphan: %q", fc.PendingReworkBlocked)
+	}
+
+	// Bob's socket goes away: nobody holds the dispatch any more.
+	hub.mu.Lock()
+	delete(hub.connections, bob.connID)
+	hub.mu.Unlock()
+	fc = snapshotFor(t, hub, "alice")
+	if want := fmt.Sprintf(FleetReworkBlockedOrphan, (*got)[0].TaskID); !strings.HasPrefix(fc.PendingReworkBlocked, want) {
+		t.Fatalf("dispatch held by no connection must read as orphan: got %q, want prefix %q", fc.PendingReworkBlocked, want)
 	}
 }
 
@@ -598,13 +693,13 @@ func TestFleetReworkCompleteFixOnReconnectedSocket(t *testing.T) {
 	delete(hub.connections, c.connID)
 	hub.mu.Unlock()
 	c2 := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), now.Add(time.Second))
-	if !hub.completeFixTask(c2, (*got)[0].TaskID) {
+	if !hub.completeFixTask(c2, (*got)[0].TaskID, "") {
 		t.Fatal("completion on the new socket must settle the scheduler's dispatch")
 	}
 	if st := hub.FixQueueStatus("alice"); st.InFlight != 0 || st.Queued != 0 {
 		t.Fatalf("dispatch should be settled: %+v", st)
 	}
-	if hub.completeFixTask(c2, "fix-alice-999") {
+	if hub.completeFixTask(c2, "fix-alice-999", "") {
 		t.Fatal("an unknown task id is not a fix task")
 	}
 }

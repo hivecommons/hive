@@ -107,17 +107,25 @@
     }
 
     // label facet helpers begin
-    // "On hold": the row wears the hold pill (Go stageTrackerOnHold).
+    // A hold pauses the row when the next move is not the operator's: with an
+    // ownership decision the row counts as on hold unless the decision says
+    // your_turn (a held your-turn row is a needs-human row — the hold is
+    // yours to release), so no row wearing the hold pill drops out of both
+    // chips. A row with no ownership decision still uses its hold modifier.
     function stageTrackerItemOnHold(item) {
       const mods = item && Array.isArray(item.modifiers) ? item.modifiers : [];
-      return mods.indexOf('hold') >= 0;
+      return mods.includes('hold') && (!item.ownership || item.ownership.your_turn !== true);
     }
-    // "Needs human" — mirrors Go stageTrackerNeedsHuman (see the constants
-    // above); the chip's count and the filter both call this, so they
-    // cannot disagree. Stage/modifier based: labels alone (needs-signal,
-    // hold, …) never qualify a row. A held row is paused, not waiting.
+    // Use the ownership decision shared with the overview. Older rows
+    // without ownership still carry the stage and its human-gate reasons.
     function stageTrackerItemNeedsHuman(item) {
       if (!item || item.advisory) return false;
+      if (item.ownership) return item.ownership.your_turn === true;
+      // An issue riding the stage of the PR that covers it waits on that PR,
+      // not on a person (Go stageTrackerIssueWaitingOnCoveringPR): the PR's
+      // own row is the human gate and the server counts the issue in
+      // waiting_on_pr, so the chip's count and this filter agree.
+      if (item.waiting_on_pr) return false;
       // The server names every wait on a person (a hive
       // gate, a decision, an approval) in needs_human_why; it outranks a
       // hold the hive itself placed.
@@ -163,9 +171,17 @@
       f.needsHuman = !!f.needsHuman;
       f.onHold = !!f.onHold;
       f.waitingOnYou = !!f.waitingOnYou;
+      // The 🙋 needs-human chip is retired (hivecommons/hive#24141 P0-3):
+      // its filter folds into Your turn, so a stored filter or an old
+      // am.needsHuman=1 link migrates here instead of surviving as an
+      // invisible narrowing no chip can clear.
+      if (f.needsHuman) { f.waitingOnYou = true; f.needsHuman = false; }
+      f.yourTurn = f.waitingOnYou;
+      if (typeof STAGE_TRACKER_YOUR_TURN_FILTERS === 'undefined' || !STAGE_TRACKER_YOUR_TURN_FILTERS.some(x => x.id === f.yourTurnKind)) f.yourTurnKind = 'all';
       f.attentionFirst = f.attentionFirst !== false;
       if (!(f.age in STAGE_TRACKER_AGE_MS) && f.age !== 'stale') f.age = 'any';
       if (['human', 'clanker', 'hive'].indexOf(f.author) < 0) f.author = 'any';
+      f.filedBy = typeof f.filedBy === 'string' ? f.filedBy.trim().toLowerCase() : '';
       f.attention = !!f.attention;
       if (STAGE_TRACKER_ACTED_FILTERS.indexOf(f.acted) < 0) f.acted = 'any';
       if (STAGE_TRACKER_SORTS.indexOf(f.sort) < 0) f.sort = 'furthest';
@@ -180,15 +196,17 @@
 
     // True when any narrowing filter (not sort / paging) is set.
     function stageTrackerFilterActive(f) {
-      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.needsHuman || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || f.attention || f.acted !== 'any';
+      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any' || f.yourTurnKind !== 'all';
     }
 
     // How many narrowing filters the phone Filters sheet holds are set:
     // everything stageTrackerFilterActive counts except the kind /
     // attention / waiting-on-you chips, which sit on the compact bar.
+    // needsHuman is not counted: stageTrackerNormalizeFilter migrates it to
+    // waitingOnYou, which lives on the compact bar, not in the sheet.
     function stageTrackerSheetFilterCount(f) {
       f = stageTrackerNormalizeFilter(f);
-      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.needsHuman ? 1 : 0) + (f.onHold ? 1 : 0);
+      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.onHold ? 1 : 0) + (f.yourTurnKind !== 'all' ? 1 : 0);
     }
 
     // Does one item pass the narrowing filters? ctx.nowMs anchors the age
@@ -197,9 +215,18 @@
       ctx = ctx || {};
       if (f.kind !== 'all' && item.kind !== f.kind) return false;
       if (f.waitingOnYou && !item.waiting_on_you) return false;
+      if (f.waitingOnYou && f.yourTurnKind !== 'all' && typeof stageTrackerYourTurnMatch === 'function' && !stageTrackerYourTurnMatch(item, f.yourTurnKind)) return false;
       if (f.repo && item.repo !== f.repo) return false;
-      if (f.q) {
-        const q = f.q.trim().toLowerCase();
+      const q = f.q.trim().toLowerCase();
+      const authorQuery = q.startsWith('author:') && /^author:(@?[\w-]+(?:\[bot\])?)$/.exec(q);
+      if (f.filedBy || authorQuery) {
+        const filer = String(item.author || '').toLowerCase();
+        const viewer = String(ctx.viewerLogin || '').toLowerCase();
+        if (!filer) return false;
+        if (f.filedBy && filer !== (f.filedBy === '@me' ? viewer : f.filedBy)) return false;
+        if (authorQuery && filer !== (authorQuery[1] === '@me' ? viewer : authorQuery[1].replace(/^@/, ''))) return false;
+      }
+      if (f.q && !authorQuery) {
         const num = q.replace(/^#/, '');
         const byNumber = /^\d+$/.test(num) && String(item.number) === num;
         const byTitle = String(item.title || '').toLowerCase().indexOf(q) >= 0;
@@ -213,7 +240,8 @@
         f.labels.forEach(l => { const fam = stageTrackerLabelFamily(l) || l; (byFamily[fam] = byFamily[fam] || []).push(l); });
         for (const fam in byFamily) if (!byFamily[fam].some(l => have.has(l))) return false;
       }
-      if (f.needsHuman && !stageTrackerItemNeedsHuman(item)) return false;
+      // needsHuman needs no branch here: stageTrackerNormalizeFilter
+      // migrates it to waitingOnYou, which the line above already applies.
       if (f.onHold && !stageTrackerItemOnHold(item)) return false;
       if (f.author !== 'any' && (item.author_kind || '') !== f.author) return false;
       if (f.attention && !stageTrackerNeedsAttention(item)) return false;
@@ -257,6 +285,24 @@
         const k = it.repo + '#' + it.review_note_of;
         return !drawnPRs.has(k) && lead[k] === Number(it.number);
       });
+    }
+
+    // Row counts for the Repo filter's options. Each option is counted with
+    // every filter applied EXCEPT the Repo filter itself, so a number answers
+    // "how many rows would I see if I picked this?" — it moves with the kind
+    // tabs, search, chips, author, age and decisions, and holds still while
+    // the Repo filter is the thing that changed. The All repos option is the
+    // same rule with no repo, so it is what the view draws once the Repo
+    // filter is cleared. Counted over stageTrackerVisible, the same row rule
+    // as the monitor, so a PR drawn on its issue's row counts once. A repo
+    // whose rows are all filtered out still lists, at 0.
+    function stageTrackerRepoCounts(items, filter, ctx) {
+      const f = stageTrackerNormalizeFilter(filter || _stageTrackerFilter);
+      const repos = Array.from(new Set((items || []).map(it => it && it.repo).filter(Boolean))).sort();
+      const byRepo = {};
+      for (const repo of repos) byRepo[repo] = stageTrackerVisible(items, Object.assign({}, f, { repo }), ctx).length;
+      const all = stageTrackerVisible(items, Object.assign({}, f, { repo: '' }), ctx).length;
+      return { repos, all, byRepo };
     }
 
     // Pure: an issue the tracker folds as a review note (see stageTrackerVisible).
@@ -383,7 +429,7 @@
       const ms = Date.parse(n.created_at || '') || 0;
       const mine = !!(ctx && ctx.login) && login.toLowerCase() === String(ctx.login).toLowerCase();
       const canDelete = mine || !!(ctx && ctx.owner);
-      return `<li class="ham-note" data-ham-note-id="${esc(n.id || '')}"><div class="ham-note-meta"><img class="ham-note-avatar" src="https://github.com/${encodeURIComponent(login)}.png?size=${MAINTAINER_NOTES_AVATAR_PX}" alt="" loading="lazy" width="${MAINTAINER_NOTES_AVATAR_PX}" height="${MAINTAINER_NOTES_AVATAR_PX}"><span class="ham-note-author">@${esc(login)}</span><time class="cue-event-age ham-note-when" data-at="${ms}" datetime="${esc(n.created_at || '')}" title="${esc(n.created_at || '')}"></time>${canDelete ? `<button type="button" class="ham-note-del" data-action="hamNoteDelete" data-arg-types="e,t" data-stop="1" data-prevent="1" aria-label="${esc('Delete note by @' + login)}">Delete</button>` : ''}</div><div class="ham-note-text">${esc(n.text || '')}</div></li>`;
+      return `<li class="ham-note" data-ham-note-id="${esc(n.id || '')}"><div class="ham-note-meta"><img class="ham-note-avatar" src="${ghAvatarURL(login, MAINTAINER_NOTES_AVATAR_PX)}" alt="" loading="lazy" width="${MAINTAINER_NOTES_AVATAR_PX}" height="${MAINTAINER_NOTES_AVATAR_PX}"><span class="ham-note-author">@${esc(login)}</span><time class="cue-event-age ham-note-when" data-at="${ms}" datetime="${esc(n.created_at || '')}" title="${esc(n.created_at || '')}"></time>${canDelete ? `<button type="button" class="ham-note-del" data-action="hamNoteDelete" data-arg-types="e,t" data-stop="1" data-prevent="1" aria-label="${esc('Delete note by @' + login)}">Delete</button>` : ''}</div><div class="ham-note-text">${esc(n.text || '')}</div></li>`;
     }
     // Pure: the open expander — the notes, then the composer (a signed-in
     // user without write on the repo reads but cannot add). '' when the
@@ -612,10 +658,12 @@
     // number then the rest alphabetically (stageTrackerLabelCompare). The
     // row shows the first STAGE_TRACKER_LABEL_CHIP_LIMIT plus every selected
     // label; `all` is the complete list the "+N more" dialog offers, so no
-    // label is ever out of reach. `needsHuman` and `onHold` are the
-    // synthetic facets: their counts are the items stageTrackerItemNeedsHuman
-    // / stageTrackerItemOnHold accept — the same predicates the filter uses.
-    function stageTrackerLabelFacets(items, f, opts) {
+    // label is ever out of reach. `yourTurn` and `onHold` are the
+    // synthetic facets. The former 🙋 needsHuman facet is retired with its
+    // chip (hivecommons/hive#24141 P0-3): the filter migrates to Your turn
+    // in stageTrackerNormalizeFilter, and stageTrackerItemNeedsHuman stays
+    // only as the row predicate (the strip's blocker note).
+    function stageTrackerLabelFacets(items, f, yourTurnCount) {
       f = stageTrackerNormalizeFilter(f);
       items = (items || []).filter(it => !stageTrackerIsStandingMeta(it));
       const counts = {};
@@ -625,9 +673,11 @@
       f.labels.forEach(l => { if (counts[l] && shown.indexOf(l) < 0) shown.push(l); });
       shown.sort(stageTrackerLabelCompare);
       const chip = l => ({ label: l, count: counts[l], on: f.labels.indexOf(l) >= 0 });
-      const needsHuman = { count: items.filter(stageTrackerItemNeedsHuman).length, on: f.needsHuman };
+      // The Your turn facet is the server's own set (waiting_on_you), the
+      // same rows the badge/pill/tile count (hivecommons/hive#24141 P0-3).
+      const yourTurn = { count: yourTurnCount ?? items.filter(it => it && it.waiting_on_you && !it.nested_under).length, on: f.waitingOnYou, kind: f.yourTurnKind };
       const onHold = { count: items.filter(stageTrackerItemOnHold).length, on: f.onHold };
-      return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), needsHuman, onHold };
+      return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), yourTurn, onHold, filter: f };
     }
 
     // Rows of the "all labels" dialog: `facets.all` narrowed by a
@@ -637,8 +687,8 @@
       const q = String(query || '').trim().toLowerCase();
       const all = facets && Array.isArray(facets.all) ? facets.all : [];
       const rows = q ? all.filter(c => c.on || c.label.indexOf(q) >= 0) : all;
-      const selected = all.filter(c => c.on).length + (facets && facets.needsHuman && facets.needsHuman.on ? 1 : 0) + (facets && facets.onHold && facets.onHold.on ? 1 : 0);
-      return { rows, total: all.length, selected, query: q, needsHuman: facets ? facets.needsHuman : null, onHold: facets ? facets.onHold : null };
+      const selected = all.filter(c => c.on).length + (facets && facets.yourTurn && facets.yourTurn.on ? 1 : 0) + (facets && facets.onHold && facets.onHold.on ? 1 : 0);
+      return { rows, total: all.length, selected, query: q, yourTurn: facets ? facets.yourTurn : null, onHold: facets ? facets.onHold : null };
     }
     // label facet model end
 

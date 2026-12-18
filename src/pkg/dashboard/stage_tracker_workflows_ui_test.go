@@ -41,7 +41,7 @@ func TestStageTrackerWorkflowColumnsWiring(t *testing.T) {
 		`.wf-repo-select { min-width: 0; max-width: min(100%, 32em);`,
 		`async function setRepoWorkflow(repo, value)`,
 		`fetch('/api/workflows/bindings', {`,
-		`+ ldSub + renderRepoWorkflowRow(r);`,
+		`+ ldSub + rcSub + renderRepoWorkflowRow(r);`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html missing workflow-columns wiring %q", want)

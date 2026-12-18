@@ -89,8 +89,13 @@ if [[ -z "${HIVE_AGENT_TOKEN_CACHE:-}" && -n "${HIVE_GITHUB_TOKEN:-}" ]] && comm
   unset _gh_auth_args
 fi
 
+# Keep the sandbox read relay placeholder (not a credential) so plain gh starts.
+_keep_gh_placeholder=""
+[[ "${GH_TOKEN:-}" == hive-relay-placeholder ]] && _keep_gh_placeholder=1
 unset GH_TOKEN
 unset HIVE_GITHUB_TOKEN
+[[ -n "$_keep_gh_placeholder" ]] && export GH_TOKEN=hive-relay-placeholder
+unset _keep_gh_placeholder
 
 # Export agent identity so the gh wrapper can load per-agent restrictions.
 # AGENT_SESSION_NAME is set by the supervisor from the agent's .env file.
@@ -235,6 +240,24 @@ if [[ "$BACKEND" == "copilot" ]]; then
     export COPILOT_GITHUB_TOKEN
     COPILOT_GITHUB_TOKEN="$(cat "$COPILOT_PAT_FILE")"
   fi
+fi
+
+# Hive's read relay trust bundle holds only the relay CA, and SSL_CERT_FILE and
+# friends replace a client's whole trust store: non-GitHub HTTPS (Artifactory,
+# PyPI) would fail as self-signed. Append this image's own roots (which carry
+# any corporate CA) and point the CA variables at the merged file (#24623).
+if [[ "${SSL_CERT_FILE:-}" == */.hive/github-read-ca.pem && -r "$SSL_CERT_FILE" ]]; then
+  for _roots in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do
+    if [[ -r "$_roots" ]]; then
+      _merged="${SSL_CERT_FILE%.pem}-merged.pem"
+      if cat "$SSL_CERT_FILE" "$_roots" > "$_merged" 2>/dev/null; then
+        export SSL_CERT_FILE="$_merged" GIT_SSL_CAINFO="$_merged" REQUESTS_CA_BUNDLE="$_merged" \
+          CURL_CA_BUNDLE="$_merged" NODE_EXTRA_CA_CERTS="$_merged"
+      fi
+      break
+    fi
+  done
+  unset _roots _merged
 fi
 
 # SECURITY (#4045): the backend CLI re-exports live GitHub credentials into

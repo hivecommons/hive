@@ -165,7 +165,17 @@ type ReviewConfig struct {
 	// shadow.review_gate.would_have_held on the evidence bundle. It never
 	// blocks a merge and never weakens an enabled require_approval.
 	Shadow bool `yaml:"shadow,omitempty" json:"shadow,omitempty"`
-	FanOut bool `yaml:"fan_out,omitempty" json:"fan_out,omitempty"`
+	// TrustedApprovalSatisfies lets a trusted merger's APPROVED review on a
+	// PR's current head stand in for the swarm verdict when the swarm has
+	// none for that head yet, or only an incomplete one
+	// (hivecommons/hive#24888). It covers the self-merge classifier and the
+	// contributor lane; every other merge gate still applies. The author's
+	// own approval never counts, a swarm changes_requested, reject or
+	// requires_human on the head still wins, and a new push needs a new
+	// approval. The review planner stops asking the swarm about such a head.
+	// Off by default.
+	TrustedApprovalSatisfies bool `yaml:"trusted_approval_satisfies,omitempty" json:"trusted_approval_satisfies,omitempty"`
+	FanOut                   bool `yaml:"fan_out,omitempty" json:"fan_out,omitempty"`
 	// fanOutImplied records that applyDefaults turned fan-out on because
 	// require_approval was on. It is process-local and never serialised: the
 	// resolved config carries FanOut=true, so every consumer agrees without
@@ -519,6 +529,10 @@ type ReviewConfig struct {
 	// Reviewers configures the reviewer agents themselves; see
 	// ReviewersConfig and review.reviewers.autoscale (hivecommons/hive#14685).
 	Reviewers ReviewersConfig `yaml:"reviewers,omitempty" json:"reviewers,omitzero"`
+	// ExternalVerdicts admits review verdicts submitted by a reviewer that
+	// runs outside the hive (a ClankeR on an operator's laptop). Disabled
+	// and empty by default; see review_external_verdicts.go.
+	ExternalVerdicts ExternalVerdictsConfig `yaml:"external_verdicts,omitempty" json:"external_verdicts,omitzero"`
 }
 
 // LinkedPerspectives is a review perspective set resolved from
@@ -752,6 +766,12 @@ type AutoMergeConfig struct {
 	// ContributorTier controls automatic contributor trust ratchets used by
 	// the contributor lane.
 	ContributorTier ContributorTierAutoMergeConfig `yaml:"contributor_tier,omitempty" json:"contributor_tier,omitempty"`
+	// CIAwareness holds every automerge lane's merge while any GitHub
+	// Actions workflow run on the PR head is in flight or ended failed, not
+	// only the required checks, and stretches the contributor-lane soak to
+	// the repository's typical CI duration. Default ON; see
+	// CIAwarenessConfig.
+	CIAwareness CIAwarenessConfig `yaml:"ci_awareness,omitempty" json:"ci_awareness,omitempty"`
 	// ForkPRs governs the two automatic actions Hive takes on a pull request
 	// whose head lives in a fork: releasing Prow's presubmits with the
 	// `ok-to-test` label, and re-homing a PR whose only failure is the
@@ -1353,10 +1373,21 @@ type ForkOKToTestConfig struct {
 	// Repos restricts the label to these repositories (bare name or
 	// owner/repo). Empty means every watched repository.
 	Repos []string `yaml:"repos,omitempty" json:"repos,omitempty"`
+	// AppOwn extends the label to the hive App's own fork pull requests
+	// (hivecommons/hive#24266): when the App opens a PR from its fork of a
+	// repository, Prow's trigger gate holds its presubmits for an
+	// `ok-to-test` nobody but a person could add. nil/false (the default)
+	// keeps those PRs with a person: the label stands for the hive
+	// releasing its own PR's tests, so an operator opts in.
+	AppOwn *bool `yaml:"app_own,omitempty" json:"app_own,omitempty"`
 }
 
 // IsEnabled reports whether ok-to-test labelling is on (default ON).
 func (c ForkOKToTestConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
+
+// AppOwnEnabled reports whether the App's own fork PRs are labelled too
+// (auto_merge.fork_prs.ok_to_test.app_own, default OFF).
+func (c ForkOKToTestConfig) AppOwnEnabled() bool { return c.AppOwn != nil && *c.AppOwn }
 
 // EffectiveMinAge returns the configured soak, or DefaultForkOKToTestMinAge.
 func (c ForkOKToTestConfig) EffectiveMinAge() time.Duration {
@@ -1469,7 +1500,7 @@ const DefaultContributorLaneSoakMinutes = 30
 
 // DefaultContributorLaneExcludeLabels is the contributor-lane exclude set when
 // auto_merge.contributor_lane.exclude_labels is unset.
-var DefaultContributorLaneExcludeLabels = []string{"hold", "do-not-merge", "needs-human", "blocked", "needs-rebase"}
+var DefaultContributorLaneExcludeLabels = []string{"hold", "do-not-merge", "needs-human", "blocked", "needs-rebase", "needs-e2e"}
 
 func (c ContributorLaneAutoMergeConfig) IsEnabled() bool {
 	return c.Enabled == nil || *c.Enabled
@@ -1610,7 +1641,7 @@ var KnownBotAuthors = []string{
 	"github-actions[bot]",
 }
 
-var DefaultTrustedAuthorExcludeLabels = []string{"hold", "do-not-merge", "needs-human"}
+var DefaultTrustedAuthorExcludeLabels = []string{"hold", "do-not-merge", "needs-human", "needs-e2e"}
 
 // TrustedBotAuthorSet returns the lower-cased membership set of bot logins the
 // self-authored sweep may merge. nil TrustedBotAuthors → DefaultTrustedBotAuthors;

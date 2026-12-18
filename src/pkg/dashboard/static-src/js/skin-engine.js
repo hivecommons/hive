@@ -132,7 +132,13 @@
       link.rel = 'stylesheet';
       link.onerror = hiveSkinFallback;
       // First moment the computed body background reflects the new look.
-      link.onload = window.hiveSkinSyncThemeColor;
+      // The pre-paint sheet has served its purpose once this one parses:
+      // leaving it would let an earlier skin's rules (a literal body
+      // background, a body.light-mode token block) outrank the new look.
+      link.onload = function(){
+        window.hiveSkinSyncThemeColor();
+        if (typeof window.hiveSkinDropBootStyle === 'function') window.hiveSkinDropBootStyle();
+      };
       var head = document.head || document.getElementsByTagName('head')[0];
       if (!head) return false;
       head.appendChild(link);

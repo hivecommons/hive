@@ -154,6 +154,10 @@
       // A non-hive automation account (github-actions[bot], renovate): a cog,
       // distinct from the clanker's robot head.
       bot: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/>',
+      // No producer was recorded for this item: a question mark, deliberately
+      // unlike the person, robot, hive or cog, so "unknown" never reads as a
+      // confident actor (tracker-row-producer.js).
+      unknown: '<circle cx="8" cy="8" r="6"/><path d="M6.1 6.2a2 2 0 1 1 2.7 1.9c-.5.2-.8.6-.8 1.2v.4"/><circle cx="8" cy="11.6" r="0.7"/>',
       pr: '<circle cx="4" cy="3" r="1.5"/><circle cx="4" cy="13" r="1.5"/><circle cx="12" cy="13" r="1.5"/><path d="M4 4.5v7M12 11.5V7a2 2 0 0 0-2-2H8"/>',
       // Merge-gate cues (#15073): sweep = two arrows chasing (spins while
       // hive's sweep is on the PR); wait = a clock (waiting for the next pass).
@@ -175,10 +179,20 @@
 
     // "[author icon] #N title" for the PR in progress column of the title line.
     // tip, when given, replaces the default "title / Author" hover text.
-    function stageTrackerPRRef(number, url, authorKind, author, title, tip) {
+    // showTitle=false leaves the title off: a PR-only row draws it on the
+    // row's own full-width title line instead of inside this chip.
+    function stageTrackerPRRef(number, url, authorKind, author, title, tip, showTitle) {
       const ak = authorKind || 'hive';
       const who = ak + (author ? ' · @' + author : '');
-      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who), author) : stageTrackerIcon(ak, 'ham-author-ico ham-author-' + esc(ak), who)}<span class="ham-pr-num">#${Number(number) || 0}</span>${title ? `<span class="ham-pr-title">${esc(title)}</span>` : ''}</a>`;
+      const titleSpan = showTitle !== false && title ? `<span class="ham-pr-title">${esc(title)}</span>` : '';
+      // A clanker's contributor face stands where the robot glyph was: the
+      // link names the item, the face names whose relay is on it (operator
+      // ask, 2026-12). No login -> the glyph, exactly as before.
+      const authorCls = 'ham-author-ico ham-author-' + esc(ak);
+      const authorIco = typeof clankerFace === 'function' ? clankerFace(ak, author, authorCls, who) : stageTrackerIcon(ak, authorCls, who);
+      // Only a glyph accepts the per-person <title>; a face keeps its own.
+      const ico = typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(authorIco, author) : authorIco;
+      return `<a class="ham-pr-ref" href="${esc(url || '#')}" target="_blank" rel="noopener" title="${esc(tip || ((title ? title + '\n' : '') + 'Author: ' + who))}">${ico}<span class="ham-pr-num">#${Number(number) || 0}</span>${titleSpan}</a>`;
     }
 
     // Author kind of whoever must move on the item's current stage ('' = none).
@@ -190,6 +204,14 @@
     function stageTrackerStageActor(item) {
       const sa = item && item.stage_actor;
       return sa && typeof sa === 'object' && sa.kind ? sa : null;
+    }
+    // The login whose face stands for the next mover: stage_actor's login, but
+    // only when stage_actor is the same kind the chevron shows. The stage-0
+    // "new" path can name the author's kind while stage_actor is someone
+    // else, and a face must never show the wrong account. '' -> the glyph.
+    function stageTrackerActorFaceLogin(item, actorKind) {
+      const sa = stageTrackerStageActor(item);
+      return sa && String(sa.kind) === String(actorKind) ? String(sa.login || '') : '';
     }
     function stageTrackerActorKind(item) {
       // Guarded: test harnesses lift this function by name without the 000-new helpers.

@@ -26,6 +26,12 @@ var gatewayURL = "wss://gateway.discord.gg/?v=10&encoding=json"
 const (
 	IntentGuilds        = 1 << 0
 	IntentGuildMessages = 1 << 9
+	// IntentMessageContent is the privileged intent the inbound issue
+	// intake's all_messages mode needs (intake.discord.channels[].all_
+	// messages): with it Discord delivers the text of every message in the
+	// watched channels, not only the ones that mention the bot. The
+	// application owner toggles it in the Discord developer portal.
+	IntentMessageContent = 1 << 15
 )
 
 const (

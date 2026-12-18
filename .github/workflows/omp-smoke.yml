@@ -73,29 +73,32 @@ jobs:
           path: src/extwork-omp-coverage.out
           retention-days: 14
           if-no-files-found: ignore
-      - name: Require container engine
+      - name: Pull contributor image for this release line
         if: matrix.lane == 'pinned'
         run: |
-          if command -v podman >/dev/null 2>&1; then podman --version; exit 0; fi
-          echo '::error::pinned omp-smoke needs podman to run inside ghcr.io/hivecommons/hive-contributor:latest'
-          exit 1
+          if ! command -v podman >/dev/null 2>&1; then
+            echo '::error::pinned omp-smoke needs podman to run the contributor image'
+            exit 1
+          fi
+          # Match publish-image-tags.sh. The unqualified :latest tag is from v5.
+          image="ghcr.io/hivecommons/hive-contributor:${GITHUB_REF_NAME//\//-}-latest"
+          podman pull "$image"
+          printf 'OMP_SMOKE_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
       # Proves the omp binary baked into the contributor image is the version
       # pinned in src/Dockerfile.contributor and still lists the launch flags
       # hive passes (manager_launch.go, advisor_omp.go, backend_resume.go).
       - name: omp binary version and flags (pinned image)
         if: matrix.lane == 'pinned'
         run: |
-          IMAGE=ghcr.io/hivecommons/hive-contributor:latest
-          podman pull "$IMAGE"
           want=$(sed -n 's/^ARG OMP_VERSION=//p' src/Dockerfile.contributor | head -n1)
           if [ -z "$want" ]; then echo '::error::OMP_VERSION not found in src/Dockerfile.contributor'; exit 1; fi
-          got=$(podman run --rm --entrypoint omp "$IMAGE" --version | tr -d '\r' | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.]+)?' | head -n1)
+          got=$(podman run --rm --entrypoint omp "$OMP_SMOKE_IMAGE" --version | tr -d '\r' | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.]+)?' | head -n1)
           echo "pinned OMP_VERSION=$want, image omp --version=$got"
           if [ "$got" != "$want" ]; then
-            echo "::error::omp --version ($got) != OMP_VERSION ($want); rebuild the contributor image"
+            echo "::error::omp --version ($got) != OMP_VERSION ($want) in $OMP_SMOKE_IMAGE; rebuild the contributor image"
             exit 1
           fi
-          help=$(podman run --rm --entrypoint omp "$IMAGE" --help)
+          help=$(podman run --rm --entrypoint omp "$OMP_SMOKE_IMAGE" --help)
           missing=0
           for flag in --approval-mode --thinking --model --resume --extension --config always-ask write yolo; do
             if ! printf '%s\n' "$help" | grep -qF -- "$flag"; then
@@ -116,7 +119,7 @@ jobs:
           chmod 0777 omp-chrome
           podman run --rm --entrypoint /bin/bash \
             -v "$GITHUB_WORKSPACE/omp-chrome:/out:Z" \
-            ghcr.io/hivecommons/hive-contributor:latest \
+            "$OMP_SMOKE_IMAGE" \
             -lc 'export HOME=$(mktemp -d) OMP_SKIP_SETUP=1 TERM=xterm-256color LANG=C.UTF-8
               tmux -u new-session -d -s smoke -x 200 -y 50 "omp --approval-mode yolo"
               # Poll instead of a fixed sleep: a cold start on a busy hosted
@@ -151,7 +154,7 @@ jobs:
         run: |
           podman run --rm --entrypoint /bin/bash \
             -v "$GITHUB_WORKSPACE:/opt/hive-src:ro,Z" \
-            ghcr.io/hivecommons/hive-contributor:latest \
+            "$OMP_SMOKE_IMAGE" \
             -lc 'git config --global --add safe.directory /opt/hive-src && cd /opt/hive-src/src && go build -tags extwork_omp -o /dev/null ./cmd/hive && go test -tags "integration extwork_omp" ./test/extwork -run TestOMPSmoke -count=1'
 
   create-issue-on-failure:

@@ -492,12 +492,19 @@ func Evaluate(obs Observation, prev State, dryRun bool) Result {
 //     #17803, #19915, #22636, #23318). The class stays log-fed so the state is
 //     still recognised, counted and cleared, and the recurring line does not
 //     fall back to unclassified_error_repeated.
+//   - gfi_labelling_forbidden: the good-first-issue sweep got GitHub's 403
+//     "Resource not accessible by integration" on a repository in the
+//     project's repos, so the App installation cannot write it (#22598). The
+//     sweep already stops retrying that repository, and the WARN names the
+//     repository and the remedy (install the App on it, or drop it from the
+//     project's repos). Both are owner actions on that hive; an upstream
+//     issue only routes them back to the owner (#24213).
 //
 // A tracker a pre-fix release opened retires through the ordinary recovery
 // path, because the skipped evidence no longer marks its fingerprint active.
 func localOnlyCondition(ev Evidence) bool {
 	switch ev.Class {
-	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired, ClassGitHubCredentialsRejected, ClassGitHubAppStatusesPermission, ClassGitHubAppRepoNotCovered:
+	case ClassGitHubAppNotInstalled, ClassAgentLoginRequired, ClassGitHubCredentialsRejected, ClassGitHubAppStatusesPermission, ClassGitHubAppRepoNotCovered, ClassGFILabellingForbidden:
 		return true
 	}
 	return false
@@ -1071,7 +1078,9 @@ func IsBenignMessage(msg string) bool {
 	// reportable. Strings from pkg/scheduler warnBlockedKick.
 	switch strings.TrimSpace(m) {
 	case "ioscan fail-closed withheld kick on an injection finding",
-		"ioscan fail-closed withheld held-pr coordination kick on an injection finding":
+		"ioscan fail-closed withheld held-pr coordination kick on an injection finding",
+		"ioscan fail-closed withheld kick on a spent classifier call limit",
+		"ioscan fail-closed withheld held-pr coordination kick on a spent classifier call limit":
 		return true
 	}
 	// A CI gate refusal is the merge safety policy working as designed, even
@@ -1122,6 +1131,20 @@ func IsBenignMessage(msg string) bool {
 	// count under the limit, so it crossed the repeat threshold on its own
 	// (hivecommons/hive#22724). Match only the complete notice.
 	if strings.TrimSpace(m) == "open hive pr backpressure: withholding agent kicks" {
+		return true
+	}
+	// The pr-request watcher's overlapping-files refusal is the duplicate
+	// guard working as designed: another hive agent's open PR already edits
+	// the requested file set, so no second PR is opened and the branch stays
+	// on the remote (src/pkg/github/pr_request_watcher.go). The outcome is
+	// already communicated everywhere it matters — a redirect comment on the
+	// blocking PR, a note on the blocked issues, the blocking PR in the
+	// agent's result file, and the duplicate_reason audit record — and a hive
+	// in surge mode routinely has several agents' requests land on one open
+	// PR, so five refusals in ten minutes are coordination, not a defect
+	// (hivecommons/hive#24331). Match only the complete notice; other
+	// pr-request watcher failures stay reportable.
+	if strings.TrimSpace(m) == "pr-request watcher: no pr opened - another hive agent's open pr edits an overlapping set of files; the branch stays on the remote" {
 		return true
 	}
 	// The governor's resume-kick gate refusing a crash-restarted agent

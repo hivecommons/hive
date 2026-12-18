@@ -41,6 +41,9 @@ A terminal agent is a power tool: you hold it, aim it, and it stops when you sto
 - [Hub login token](hub-login-token.md) — who consumes the stored GitHub user token from the Hub's browser sign-in, its lifetime, and the empty-scope caveat.
 - [Self-hosted hub deployment](hub-deployment.md) — `HIVE_MODE=hub`, hub storage, heartbeat secrets, and SaaS spoke registration.
 - [`CAP_NET_ADMIN` and self-hosted spokes](net-admin-requirement.md) — the container runs with or without `NET_ADMIN`; granting it (`--cap-add NET_ADMIN` / `securityContext.capabilities.add`) enables the full forced-proxy-egress gate, and what the degraded best-effort mode means without it.
+- [Task workflows on OpenShift with Bob](task-workflows-openshift.md) — which SCC, overlay, UID and sandbox Job choices let `hive-step-done` reports succeed, with each claim marked verified in code or not verified on a cluster.
+- [Secrets for task workflows](workflow-secrets.md) — Bob API key, Jenkins and OpenShift tokens through Kubernetes Secrets, External Secrets Operator and Vault, rotation, and what is not supported.
+- [App Connect pilot pack](appconnect-pilot.md) — idempotent CI triggers with `{{run.id}}`, ACMM permissions for workflow agents, the zero-GitHub boot check and the pilot walkthrough.
 - [Config layering](config-layering.md) — how ConfigMap seed, PVC dashboard overlay, and runtime config interact.
 - [Operator reference](operator-reference.md) — top-level config blocks, hive flags/env, GitHub token scopes, and image provenance.
 - [Token mint](token-mint.md) — the opt-in `mint:` block (`pkg/mint`): what a minted token grants, key lifecycle, and the trust boundary an operator must get right before enabling it. Companion to [ADR-0007](adr/0007-token-mint.md).
@@ -120,6 +123,7 @@ A terminal agent is a power tool: you hold it, aim it, and it stops when you sto
 - **[ACMM levels](acmm-policy-matrix.md):** the **AI Codebase Maturity Model** — six levels that map how mature a codebase's tests, reviews and security posture are to what agents may observe, propose, open, review, or merge ([paper](https://arxiv.org/abs/2604.09388)).
 - **[Hub](hosted-hub.md):** the service that registers hives, receives their periodic status reports (heartbeats), and shows the fleet.
 - **[Contributors and ClankeR relay](contributor-relay.md):** a way for trusted contributors to donate compute and run delegated work with permissions checked by the hub.
+- **[Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md):** the default-deny grant model, `role-trust` and `role-work`, the role-to-lane table and claims, `bin/reviewer-farm.sh`, external review verdicts, the `ci-maintainer` lane, and the `hive-doctor` role with its filing caps.
 
 ## How it works
 

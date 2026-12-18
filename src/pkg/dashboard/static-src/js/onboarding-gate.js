@@ -324,6 +324,15 @@
         });
       }
     }
+    function hiveRenderDescriptionPrompts(status, state) {
+      var role = window._hiveRole || _onboardingGateRole;
+      var show = role === 'owner' && status && status.description_missing === true;
+      var setup = document.getElementById('onboarding-description-prompt');
+      var reminder = document.getElementById('hive-description-reminder');
+      if (setup) setup.hidden = !(show && state === 'gated');
+      if (reminder) reminder.hidden = !(show && state === 'open' && status.public_hive === true);
+    }
+
     function hiveApplyOnboardingGate(status) {
       if (!hiveOnboardingGateModes()) return 'open';
       _onboardingGateStatus = status || _onboardingGateStatus;
@@ -331,6 +340,7 @@
       if (state === 'unknown') return _onboardingGateState;
       var previous = _onboardingGateState;
       _onboardingGateState = state;
+      hiveRenderDescriptionPrompts(_onboardingGateStatus, state);
       if (state === 'gated') {
         hiveOnboardingGateRender(_onboardingGateStatus);
         hiveOnboardingGateOpen();
@@ -443,5 +453,6 @@
           _onboardingGateRole = window._hiveRole;
           if (_onboardingGateState === 'gated') hiveOnboardingGateRender(_onboardingGateStatus);
         }
+        hiveRenderDescriptionPrompts(_onboardingGateStatus, _onboardingGateState);
       });
     });

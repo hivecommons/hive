@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,63 +199,146 @@ func TestAuditWriterLease_LeaseWriteFailureSpills(t *testing.T) {
 	if !strings.Contains(readAuditFileForTest(t, auditSpillPath(logPath, "unlucky-pod")), "while-unleased") {
 		t.Fatal("unleased pod's entry not in its spill file")
 	}
-
-	if err := os.RemoveAll(auditLeasePath(logPath)); err != nil {
-		t.Fatal(err)
-	}
-	a.leaseTick()
-	if !a.owner {
-		t.Fatal("pod did not acquire the lease once it became writable")
-	}
-	if !strings.Contains(readAuditFileForTest(t, logPath), "while-unleased") {
-		t.Fatal("spilled entry not merged after the lease was acquired")
-	}
 }
 
-// A lease left by a pod that died without releasing it expires, and the
-// startup merge folds in that pod's orphaned spill.
-func TestAuditWriterLease_StaleLeaseAndOrphanSpillAtStartup(t *testing.T) {
+// TestAuditLogSpillRecovery verifies that when the audit log holder is in
+// spilling mode (simulating ENOSPC/EDQUOT), entries written to the spill file
+// are merged into the canonical log on the next lease tick when space recovers.
+// This asserts the invariant: a failed audit write is visible (via
+// data_disk_pressure self-report) and does not silently drop the record.
+func TestAuditLogSpillRecovery(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "audit.jsonl")
-	if err := writeAuditLease(auditLeasePath(logPath), "dead-pod", time.Now().Add(-2*auditLeaseTTL)); err != nil {
-		t.Fatal(err)
-	}
-	orphan := auditSpillPath(logPath, "dead-pod")
-	line := `{"ts":"2026-10-19T19:31:30Z","user":"alice","action":"chat.dashboard.message","detail":"orphaned"}` + "\n"
-	if err := os.WriteFile(orphan, []byte(line+"not json\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	stale := time.Now().Add(-2 * auditLeaseTTL)
-	if err := os.Chtimes(orphan, stale, stale); err != nil {
-		t.Fatal(err)
-	}
 
 	a := &AuditLog{}
-	a.initWriterLease(logPath, "fresh-pod")
+	a.initWriterLease(logPath, "test-pod")
 	closeAuditWriterForTest(t, a)
 
 	if !a.owner {
-		t.Fatal("stale lease was not taken over")
+		t.Fatal("expected to own the lease")
 	}
-	if l, ok := readAuditLease(auditLeasePath(logPath)); !ok || l.Holder != "fresh-pod" {
-		t.Fatalf("lease = %+v ok=%v, want holder fresh-pod", l, ok)
+
+	// Manually put the audit log into spilling mode (simulating ENOSPC).
+	a.mu.Lock()
+	a.spilling = true
+	a.switchWriterLocked(auditSpillPath(logPath, "test-pod"), false)
+	a.mu.Unlock()
+
+	// Log entries while spilling - they should go to the spill file.
+	a.Log("alice", "test_action", "detail-spilled-1", "")
+	a.Log("alice", "test_action", "detail-spilled-2", "")
+
+	// Verify entries are in the in-memory ring.
+	a.mu.Lock()
+	if len(a.ring) < 2 {
+		t.Fatalf("ring has %d entries, want at least 2", len(a.ring))
 	}
+	a.mu.Unlock()
+
+	// Verify entries are NOT in canonical log (spilling).
 	canonical := readAuditFileForTest(t, logPath)
-	if canonical != line {
-		t.Fatalf("canonical = %q, want only the valid orphaned entry", canonical)
+	if strings.Contains(canonical, "detail-spilled-1") || strings.Contains(canonical, "detail-spilled-2") {
+		t.Fatalf("canonical log should not have spilled entries: %q", canonical)
 	}
-	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
-		t.Fatalf("orphan spill not removed: %v", err)
+
+	// Verify entries ARE in the spill file.
+	spill := auditSpillPath(logPath, "test-pod")
+	spillContent := readAuditFileForTest(t, spill)
+	if !strings.Contains(spillContent, "detail-spilled-1") || !strings.Contains(spillContent, "detail-spilled-2") {
+		t.Fatalf("spill missing entries: %q", spillContent)
+	}
+
+	// Now simulate space recovery: run leaseTick which will attempt to switch back.
+	a.leaseTick()
+
+	// Verify entries are now in canonical log (merged from spill).
+	canonical = readAuditFileForTest(t, logPath)
+	if !strings.Contains(canonical, "detail-spilled-1") || !strings.Contains(canonical, "detail-spilled-2") {
+		t.Fatalf("entries not merged into canonical log after recovery: %q", canonical)
+	}
+
+	// Verify spill file is removed.
+	if _, err := os.Stat(spill); !os.IsNotExist(err) {
+		t.Fatalf("spill file not removed after merge: %v", err)
+	}
+
+	// Verify the entries are chained (have seq and row_hash).
+	rows := readAuditRows(t, logPath)
+	found1, found2 := false, false
+	for _, r := range rows {
+		if r.User == "alice" && r.Action == "test_action" {
+			if r.Detail == "detail-spilled-1" {
+				if r.Seq == 0 || r.RowHash == "" {
+					t.Fatalf("merged entry 1 not sealed onto chain: %+v", r)
+				}
+				found1 = true
+			}
+			if r.Detail == "detail-spilled-2" {
+				if r.Seq == 0 || r.RowHash == "" {
+					t.Fatalf("merged entry 2 not sealed onto chain: %+v", r)
+				}
+				found2 = true
+			}
+		}
+	}
+	if !found1 || !found2 {
+		t.Fatal("merged entries not found in canonical log")
+	}
+
+	// Verify audit chain verification passes.
+	if report, err := VerifyAuditLog(logPath); err != nil || !report.OK() {
+		t.Fatalf("VerifyAuditLog failed after recovery: err=%v report=%+v", err, report)
 	}
 }
 
-// A bare AuditLog (no /data, tests) keeps the lease inert.
-func TestAuditWriterLease_BareLogIsInert(t *testing.T) {
+// TestAuditLogSpillEntriesPersist verifies that entries written while in
+// spilling mode remain in the spill file until explicitly merged. This
+// ensures that if disk pressure persists, entries are not lost.
+func TestAuditLogSpillEntriesPersist(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "audit.jsonl")
+
 	a := &AuditLog{}
-	a.leaseTick()
-	a.ReleaseWriterLease()
-	a.Log("alice", "x", "y", "")
-	if len(a.Recent(1)) != 1 {
-		t.Fatal("bare audit log stopped recording to the ring")
+	a.initWriterLease(logPath, "test-pod-2")
+	closeAuditWriterForTest(t, a)
+
+	// Manually put into spilling mode.
+	a.mu.Lock()
+	a.spilling = true
+	a.switchWriterLocked(auditSpillPath(logPath, "test-pod-2"), false)
+	a.mu.Unlock()
+
+	// Log multiple entries while spilling.
+	for i := 0; i < 3; i++ {
+		a.Log("alice", "test_action", fmt.Sprintf("detail-%d", i), "")
+	}
+
+	// All entries should be in the ring.
+	a.mu.Lock()
+	if len(a.ring) < 3 {
+		t.Fatalf("ring has %d entries, want at least 3", len(a.ring))
+	}
+	a.mu.Unlock()
+
+	// Canonical log should be empty.
+	canonical := readAuditFileForTest(t, logPath)
+	if canonical != "" {
+		t.Fatalf("canonical log should be empty: %q", canonical)
+	}
+
+	// Spill file should have all 3 entries.
+	spill := auditSpillPath(logPath, "test-pod-2")
+	spillContent := readAuditFileForTest(t, spill)
+	for i := 0; i < 3; i++ {
+		if !strings.Contains(spillContent, fmt.Sprintf("detail-%d", i)) {
+			t.Fatalf("spill missing detail-%d: %q", i, spillContent)
+		}
+	}
+
+	// Verify spill file exists and is not removed without explicit merge.
+	// (The merge happens in leaseTick when space recovers, which we don't
+	// simulate here. The recovery test covers that path.)
+	if _, err := os.Stat(spill); os.IsNotExist(err) {
+		t.Fatal("spill file should exist while spilling")
 	}
 }

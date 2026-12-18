@@ -107,6 +107,22 @@ const (
 
 	// TransitionIssueReleased fires when an issue claim is released or expires.
 	TransitionIssueReleased Transition = "issue_released"
+
+	// TransitionPRStageChanged fires when the stage pass observes a pull
+	// request's stage change (or its stalled flag flip), and when an operator
+	// reroutes a PR (#25211). It is RAW and unsettled: every observed change
+	// fires, including a flap, because the emitter runs before any settle
+	// decision. A hook that wants flap suppression hands the transition to the
+	// operator-notice route (see src/docs/hooks.md).
+	TransitionPRStageChanged Transition = "pr_stage_changed"
+
+	// TransitionPRMerged fires after a merge is durably recorded, carrying the
+	// merger and the path by which it landed (#25212).
+	TransitionPRMerged Transition = "pr_merged"
+
+	// TransitionPRClosed fires after a pull request is durably recorded as
+	// closed without merging (#25212).
+	TransitionPRClosed Transition = "pr_closed"
 )
 
 // catalogEntry documents one transition for validation, docs generation, and
@@ -182,6 +198,35 @@ var catalog = map[Transition]catalogEntry{
 		Name:   TransitionIssueReleased,
 		Doc:    "An issue claim was released or expired.",
 		Fields: []string{"repo", "actor", "attrs.issue"},
+	},
+	TransitionPRStageChanged: {
+		Name: TransitionPRStageChanged,
+		Doc: "A pull request's stage changed, its stalled flag flipped, or an operator " +
+			"rerouted it. Every observed change fires: the transition is raw and " +
+			"unsettled, so a stage that flaps produces one firing per move.",
+		Fields: []string{
+			"repo", "attrs.number", "attrs.title", "attrs.url", "attrs.author",
+			"attrs.author_kind", "attrs.from_stage", "attrs.to_stage", "attrs.observed_at",
+			"attrs.entered_at",
+		},
+	},
+	TransitionPRMerged: {
+		Name: TransitionPRMerged,
+		Doc: "A pull request merged and the merge was durably recorded. " +
+			"merged_by and merge_path name who merged it and how it landed.",
+		Fields: []string{
+			"repo", "attrs.number", "attrs.title", "attrs.url", "attrs.author",
+			"attrs.author_kind", "attrs.observed_at", "attrs.merged_by", "attrs.merge_path",
+		},
+	},
+	TransitionPRClosed: {
+		Name: TransitionPRClosed,
+		Doc: "A pull request was closed without merging. " +
+			"closed_by names who closed it.",
+		Fields: []string{
+			"repo", "attrs.number", "attrs.title", "attrs.url", "attrs.author",
+			"attrs.author_kind", "attrs.observed_at", "attrs.closed_by",
+		},
 	},
 }
 
@@ -271,6 +316,27 @@ type Payload struct {
 
 	// Attrs carries free-form transition-specific context. Exposed to CEL as
 	// a string map so predicates can read it without a schema change here.
+	//
+	// The PR transitions share one identity set and add keys of their own:
+	//
+	//	"number"      the PR number, without a "#"
+	//	"title"       the PR title
+	//	"url"         the PR's html_url
+	//	"author"      the PR author's login
+	//	"author_kind" "human", "clanker" or "hive" (the stage tracker's
+	//	              vocabulary; "" when unknown)
+	//	"observed_at" when the change was observed, RFC 3339 in UTC
+	//
+	// pr_stage_changed adds "from_stage" and "to_stage" (stage slugs such as
+	// needs-author or returned-to-contributor; "stalled" on a stalled flip)
+	// and "entered_at", when the stage store recorded the new stage, RFC 3339
+	// in UTC ("" when the store had no record).
+	// pr_merged adds "merged_by" and "merge_path" (sweep, queue, relay, forge,
+	// dashboard or external). pr_closed adds "closed_by".
+	//
+	// The PR's repository is the typed Repo field, not an attr. Read attr keys
+	// with attr(t.attrs, "number") so an absent key yields "" rather than
+	// raising, which CEL would turn into a no-match.
 	Attrs map[string]string `json:"attrs,omitempty"`
 
 	// Causation records what caused this transition, and is what makes the

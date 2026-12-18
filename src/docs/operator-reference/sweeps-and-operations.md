@@ -173,11 +173,17 @@ earlier Approve* in [App self-merge sweep](README.md#app-self-merge-sweep-auto_m
 **Reroute to another clanker** (decision API `reroute` + `to: <login>|any`:
 the follow-up work goes to an online contributor clanker's fix queue as a
 `fix-pr` interrupt — the same mechanism as the 072 nudge — with a
-`hive:rerouted` note on the PR). A rerouted task the target relay has not
+`hive:rerouted` note on the PR), and **Release to the fix queue**
+(decision API `release-queue`, hivecommons/hive#25040): the takeover-free
+alternative, which clears the adoption request, a queued Adopt now and a
+pending reroute, then enqueues the PR as a holder-less fix-queue item any
+relay, hive lane or person may pick up — the author keeps the PR and their
+commits, and, unlike Reroute, it needs nobody online. A rerouted task the
+target relay has not
 taken within `governor.reroute.pickup_timeout` (default `30m`) falls back to
 Adopt now by itself, with a system alert and a `repo_item_reroute_fallback`
 audit entry; with no clanker online the Reroute item is disabled ("no
-clankers online — use Adopt now"). Both are also options in the
+clankers online — use Adopt now"). All three are also options in the
 Needs-human popover once the nudge grace has elapsed, and "Let hive decide"
 picks Adopt now then (hivecommons/hive#15038;
 [dashboard-sections.md](../dashboard-sections/activity-monitor.md#hive-activity-monitor)). While
@@ -274,9 +280,11 @@ leaves the PR closed until a person reopens it). `close_first:
 false` keeps the earlier behaviour: the original moves to 074 and closes
 only once the superseder merges. Whether that rework reaches each agent is visible per row
 on Operations → Connected contributor agents: the relay's parallel capacity
-(`capacity N · spawn|preempt`, or *not advertised*), one line per in-flight
-item tagged **NEW** / **REWORK** with its stage label, and a red *N PRs
-awaiting rework (not yet dispatched)* line when the contributor has
+on the card's setup line (`max parallel N · spawn|preempt`, or *not
+advertised*), one item per in-flight task in the card's "Now" block tagged
+**NEW** / **REWORK** with its full title and its stage in words, and a
+*⚠ N PRs waiting for rework* headline, with why it is held on a muted line
+below, when the contributor has
 `stage/072` PRs the hub has not handed them (`parallel_capacity`,
 `in_flight[]`, `fix_queue_depth`, `pending_rework` on `/api/contribute/fleet`;
 see [contributor-relay.md](../contributor-relay.md#what-the-operator-sees-operations--connected-contributor-agents)). The retired `🐝 covered by PR`,

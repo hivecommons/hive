@@ -356,3 +356,39 @@ func TestWedgedKickSummaries(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
+
+// Mid-turn Inception sessions become numbered drain entries (no names reach
+// the hub) and hold the drain; a turn past the hold limit is left out and
+// counted, so a wedged pane cannot block the upgrade (#24513).
+func TestSessionTurnsInFlight_HoldsDrainUntilLimit(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	turns := []time.Time{now.Add(-2 * time.Hour), now.Add(-12 * time.Minute), now.Add(-time.Minute)}
+
+	names, since, overdue := sessionTurnsInFlight(turns, now, sessionTurnMaxHold)
+	want := []string{"inception-session-1", "inception-session-2"}
+	if !reflect.DeepEqual(names, want) || overdue != 1 {
+		t.Fatalf("names = %v overdue = %d, want %v and 1 overdue", names, overdue, want)
+	}
+	if !since["inception-session-1"].Equal(turns[1]) || !since["inception-session-2"].Equal(turns[2]) {
+		t.Fatalf("since = %v, want the turns' start times", since)
+	}
+
+	var d upgradeDrain
+	dec := d.decide("feedbeef", names, 45*time.Minute, now)
+	if dec.Proceed {
+		t.Fatalf("decision = %+v, want deferral while sessions are mid-turn", dec)
+	}
+	d.setKickTimes(since)
+	rep := d.Report(now)
+	if rep == nil || len(rep.Turns) != 2 || rep.Turns[0].ElapsedS != 12*60 {
+		t.Fatalf("report = %+v, want two session turns, the oldest 12m", rep)
+	}
+
+	names, _, overdue = sessionTurnsInFlight(turns[:1], now, sessionTurnMaxHold)
+	if len(names) != 0 || overdue != 1 {
+		t.Fatalf("names = %v overdue = %d, want only an overdue turn", names, overdue)
+	}
+	if dec := d.decide("feedbeef", names, 45*time.Minute, now.Add(time.Minute)); !dec.Proceed {
+		t.Fatalf("decision = %+v, want proceed once only an overdue turn is left", dec)
+	}
+}

@@ -59,6 +59,7 @@ const (
 	delegatedJobStatusRunning = "running"
 	delegatedJobStatusDone    = "done"
 	delegatedJobStatusFailed  = "failed"
+	delegatedJobStatusStuck   = "stuck"
 
 	delegatedLabelColorNeedsOwner = "b60205"
 	delegatedLabelColorFlaky      = "fbca04"
@@ -306,6 +307,11 @@ func (s *Server) delegatedJobFromLedger(repoFull string, number int) (delegatedD
 	case operatorActionOutcomeFailed:
 		job.Status = delegatedJobStatusFailed
 		job.Error = a.Detail
+	case operatorActionOutcomeNoEffect, operatorActionOutcomeBlocked:
+		job.Status = delegatedJobStatusStuck
+		if a.Detail != "" {
+			job.Notes = []string{a.Detail}
+		}
 	default:
 		job.Status = delegatedJobStatusDone
 		if a.Detail != "" {
@@ -421,7 +427,23 @@ func (s *Server) runDelegatedDecision(ctx context.Context, key, repoFull string,
 			j.Error = out.Err.Error()
 			return
 		}
-		j.Status = delegatedJobStatusDone
+		if out.Result != nil && out.Result.Action == rowActionNoEffect {
+			// Mid-flight deferrals are not "stuck" — they are expected to resolve
+			// when CI/review finishes.
+			if out.Result.Rule == delegatedecision.RuleMidFlight {
+				j.Status = delegatedJobStatusDone
+			} else if out.Decision != nil && delegatedDecisionResolves(out.Decision.Verdict) {
+				// The verdict was meant to resolve the park (approve, direction,
+				// adopt, close) but the effect hasn't happened: this is stuck.
+				j.Status = delegatedJobStatusStuck
+			} else {
+				// Verdicts that intentionally keep the park (recommend-only,
+				// refused, operator-action) are not stuck.
+				j.Status = delegatedJobStatusDone
+			}
+		} else {
+			j.Status = delegatedJobStatusDone
+		}
 	})
 	s.settleDelegatedJob(key, repoFull, number)
 }
@@ -438,6 +460,11 @@ func (s *Server) settleDelegatedJob(key, repoFull string, number int) {
 			s.logger.Info("delegated decision ended", "repo", repoFull, "number", number, "job", done.ID, "status", done.Status, "verdict", verdict, "error", done.Error)
 		}
 		s.settleOperatorAction(repoFull, number, &done)
+		// Invalidate the status cache so the your-turn aggregate reflects
+		// the decision immediately on the next read.
+		s.statusMu.Lock()
+		s.statusMutationEpoch++
+		s.statusMu.Unlock()
 	}
 }
 
@@ -472,6 +499,22 @@ func (s *Server) runDelegatedDecisionPerPR(ctx context.Context, key, repoFull st
 		if out.Err != nil {
 			item.Status = delegatedJobStatusFailed
 			item.Error = out.Err.Error()
+		} else if out.Result != nil && out.Result.Action == rowActionNoEffect {
+			// Mid-flight deferrals are not "stuck" — they are expected to resolve
+			// when CI/review finishes.
+			if out.Result.Rule == delegatedecision.RuleMidFlight {
+				item.Status = delegatedJobStatusDone
+			} else if out.Decision != nil && delegatedDecisionResolves(out.Decision.Verdict) {
+				// The verdict was meant to resolve the park (approve, direction,
+				// adopt, close) but the effect hasn't happened: this is stuck.
+				item.Status = delegatedJobStatusStuck
+			} else {
+				// Verdicts that intentionally keep the park (recommend-only,
+				// refused, operator-action) are not stuck.
+				item.Status = delegatedJobStatusDone
+			}
+		} else {
+			item.Status = delegatedJobStatusDone
 		}
 		s.delegatedJobs.finish(prKey, func(j *delegatedDecisionJob) {
 			j.Decision, j.Notes, j.Result, j.Status, j.Error = item.Decision, item.Notes, item.Result, item.Status, item.Error
@@ -485,6 +528,7 @@ func (s *Server) runDelegatedDecisionPerPR(ctx context.Context, key, repoFull st
 		j.Result = &result
 		j.Status = delegatedJobStatusDone
 		failed := 0
+		stuck := 0
 		for _, it := range items {
 			if it.Error != "" {
 				failed++
@@ -492,10 +536,15 @@ func (s *Server) runDelegatedDecisionPerPR(ctx context.Context, key, repoFull st
 					j.Error = fmt.Sprintf("#%d: %s", it.Number, it.Error)
 				}
 			}
+			if it.Status == delegatedJobStatusStuck {
+				stuck++
+			}
 			j.Notes = append(j.Notes, fmt.Sprintf("#%d: %s", it.Number, delegatedItemWord(it)))
 		}
 		if failed == len(items) {
 			j.Status = delegatedJobStatusFailed
+		} else if stuck > 0 {
+			j.Status = delegatedJobStatusStuck
 		} else {
 			j.Error = ""
 		}
@@ -689,6 +738,16 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 	// latest adoption marker was carried out and then orphaned again
 	// (hivecommons/hive#15052): it is not a repeat.
 	prior := s.delegatedPriorDecisionState(ctx, repoFull, number, d.Rule)
+	if prior.Found && prior.Head == "" {
+		// The head the decision was recorded against comes from the
+		// let-hive-decide ledger entry, so "a new commit since the ask" is a
+		// concrete fact rather than a guess.
+		if st := s.operatorActions(); st != nil {
+			if acts := st.List(repoFull, number); len(acts) > 0 {
+				prior.Head = acts[len(acts)-1].HeadSHA
+			}
+		}
+	}
 	if prior.Found && !req.Force {
 		// A park label put back after the recorded decision is a new ask,
 		// not that decision failing to take effect (hivecommons/hive#15021:
@@ -744,7 +803,7 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 		notes := append(deciderNotes, "already applied; nothing written")
 		noop := "already-applied"
 		if res.Action == rowActionNoEffect {
-			notes = append(notes, "decision has not taken effect ("+why+")", s.postDelegatedStalledComment(ctx, in, d, prior, why, options))
+			notes = append(notes, "decision has not taken effect ("+why+")", s.postDelegatedStalledComment(ctx, in, d, req, prior, why, options))
 			noop = "no-effect:" + why
 		}
 		s.audit.LogRecord(user, auditRepoItemDecisionDelegated, auditDetail("repo", repoFull, "number", strconv.Itoa(number), "type", itemType,
@@ -1314,6 +1373,16 @@ func (s *Server) executeDelegatedDecision(ctx context.Context, in delegatedecisi
 					default:
 						notes = append(notes, "direction recorded for the author agent")
 					}
+				}
+			} else if d.Verdict == delegatedecision.VerdictDirection && in.Kind == delegatedecision.KindPR && in.PersonAuthored() {
+				// A person's or owner's PR has no contributor hive to carry
+				// the direction to, and the hive does not adopt it
+				// (hivecommons/hive#15202). Keep the direction on the stage
+				// record so the author's own relay can claim it on its next
+				// ready instead of the row staying parked with nobody
+				// assigned (hivecommons/hive#24343).
+				if s.recordAuthorDirection(repoFull, number, in.HeadSHA, d.Text, user) {
+					notes = append(notes, "direction recorded for the author's relay")
 				}
 			}
 		case delegatedecision.ActionApproveReview:

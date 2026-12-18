@@ -165,21 +165,20 @@ var (
 )
 
 // TestCustomersRoleMatrix walks every route as every kind of caller. The
-// read role reaches the list, its own profile and an edit of its own
-// profile, and nothing else.
+// read role reaches nothing: customer information is owner, merger and
+// read-write only.
 func TestCustomersRoleMatrix(t *testing.T) {
 	const ok, forbidden = http.StatusOK, http.StatusForbidden
 	cases := []struct {
 		route customersRoute
 		want  map[string]int
 	}{
-		{custList, map[string]int{"owner": ok, "read-write": ok, "merger": ok, "read": ok, "unverified owner": forbidden, "read with no name": forbidden}},
-		{custGetMe, map[string]int{"owner": ok, "read-write": ok, "merger": ok, "read": ok, "unverified owner": forbidden, "read with no name": forbidden}},
-		{custEditMe, map[string]int{"owner": ok, "read-write": ok, "merger": ok, "read": ok, "unverified owner": forbidden, "read with no name": forbidden}},
-		// The fake answers any id, so a 200 here for the read role would
-		// mean the handler asked on its behalf. The real service answers
-		// 404; see pkg/customers and cmd/hive.
-		{custGetOther, map[string]int{"owner": ok, "read-write": ok, "merger": ok, "read": ok, "unverified owner": forbidden, "read with no name": forbidden}},
+		{custList, map[string]int{"owner": ok, "read-write": ok, "merger": ok, "read": forbidden, "unverified owner": forbidden, "read with no name": forbidden}},
+		{custGetMe, map[string]int{"owner": ok, "read-write": ok, "merger": ok, "read": forbidden, "unverified owner": forbidden, "read with no name": forbidden}},
+		{custEditMe, map[string]int{"owner": ok, "read-write": ok, "merger": ok, "read": forbidden, "unverified owner": forbidden, "read with no name": forbidden}},
+		// The fake answers any id; for the read role the handler must
+		// refuse before the service is asked.
+		{custGetOther, map[string]int{"owner": ok, "read-write": ok, "merger": ok, "read": forbidden, "unverified owner": forbidden, "read with no name": forbidden}},
 		{custEditOther, map[string]int{"owner": ok, "read-write": ok, "merger": ok, "read": forbidden, "unverified owner": forbidden, "read with no name": forbidden}},
 		{custAdd, map[string]int{"owner": ok, "read-write": ok, "merger": ok, "read": forbidden, "unverified owner": forbidden, "read with no name": forbidden}},
 		{custAccept, map[string]int{"owner": ok, "read-write": ok, "merger": ok, "read": forbidden, "unverified owner": forbidden, "read with no name": forbidden}},
@@ -222,13 +221,16 @@ func TestCustomersRoleMatrix(t *testing.T) {
 	}
 }
 
-// TestCustomersReadOnlyWriteExemptionIsExact: the read role's one write is
-// POST /api/customers/me/edit. Nothing near it gets through.
+// TestCustomersReadOnlyWriteExemptionIsExact: the read role has no write and
+// no read on the customers surface anymore. Not even the one self-edit path
+// it used to keep gets through, and the read-only write gate in
+// roleEnforcement no longer exempts it.
 func TestCustomersReadOnlyWriteExemptionIsExact(t *testing.T) {
 	s, _ := apiServer(t)
 	fake := &fakeCustomersService{}
 	s.SetCustomersService(fake)
 	refused := []customersRoute{
+		{http.MethodPost, "/api/customers/me/edit", `{"op":"name"}`},
 		{http.MethodPost, "/api/customers/me/edit/", `{"op":"name"}`},
 		{http.MethodPost, "/api/customers/me/edit/x", `{"op":"name"}`},
 		{http.MethodPut, "/api/customers/me/edit", `{"op":"name"}`},
@@ -240,42 +242,42 @@ func TestCustomersReadOnlyWriteExemptionIsExact(t *testing.T) {
 		{http.MethodPost, "/api/customers/me/editor", `{"op":"name"}`},
 		{http.MethodPost, "/api/customers/suggestions/me/accept", ""},
 		{http.MethodPost, "/api/customers/suggestions/me/dismiss", ""},
+		{http.MethodPost, "/api/graph", `{"query":"{ me { name } }"}`},
 	}
 	for _, r := range refused {
 		rec := customersDo(s, custRead, r.method, r.path, r.body)
-		if rec.Code == http.StatusOK {
-			t.Errorf("%s %s as read = 200, want a refusal", r.method, r.path)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s as read = %d, want 403", r.method, r.path, rec.Code)
 		}
 	}
 	if len(fake.calls) != 0 {
-		t.Fatalf("a refused read-only write reached the service: %v", fake.calls)
+		t.Fatalf("a refused read-only request reached the service: %v", fake.calls)
 	}
-	if rec := customersDo(s, custRead, http.MethodPost, customersSelfEditPath, `{"op":"goal_add","text":"ship it"}`); rec.Code != http.StatusOK {
-		t.Fatalf("the self edit itself = %d: %s", rec.Code, rec.Body.String())
-	}
-	if len(fake.calls) != 1 || !strings.Contains(fake.calls[0], "Edit user=reed full=false owner=false arg=me:goal_add") {
-		t.Fatalf("calls = %v", fake.calls)
-	}
-	// The exemption does not open other read-only writes.
+	// Another read-only write stays refused as well.
 	if rec := customersDo(s, custRead, http.MethodPost, "/api/meetings/schedule", `{}`); rec.Code != http.StatusForbidden {
 		t.Fatalf("another write as read = %d", rec.Code)
 	}
-	// The handler holds the rule by itself too, without the middleware.
+	// The handler holds the rule by itself too, without the middleware:
+	// the edit of another profile is refused at the handler's own gate.
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/customers/p_other/edit", strings.NewReader(`{"op":"name","name":"x"}`))
 	req.Header.Set("X-Hive-User", "reed")
 	req.Header.Set("X-Hive-Role", "read")
 	s.mux.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound || len(fake.calls) != 1 {
+	if rec.Code != http.StatusForbidden || len(fake.calls) != 0 {
 		t.Fatalf("edit of another profile straight at the handler = %d, calls %v", rec.Code, fake.calls)
 	}
 }
 
 func TestCustomersOffAndErrors(t *testing.T) {
 	s, _ := apiServer(t)
-	// Off: the list says so with a 200 so the page can hide the section;
-	// everything else is 503.
-	rec := customersDo(s, custRead, http.MethodGet, "/api/customers", "")
+	// Off: the list says so with a 200 for an allowed viewer so the page
+	// can hide the section; a role below read-write is refused first, even
+	// while the feature is off; everything else is 503.
+	if rec := customersDo(s, custRead, http.MethodGet, "/api/customers", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("list while off as read = %d, want 403", rec.Code)
+	}
+	rec := customersDo(s, custReadWrite, http.MethodGet, "/api/customers", "")
 	var off map[string]any
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &off) != nil || off["enabled"] != false {
 		t.Fatalf("list while off = %d %s", rec.Code, rec.Body.String())
@@ -333,7 +335,7 @@ func TestCustomersAudit(t *testing.T) {
 		{custOwner, custGetMe},    // your own profile is not a "profile open"
 		{custOwner, custGetOther}, // someone else's is
 		{custOwner, custAdd},
-		{custRead, custEditMe},
+		{custReadWrite, custEditMe},
 		{custReadWrite, custEditOther},
 		{custReadWrite, custAccept},
 		{custReadWrite, custAttach},
@@ -381,7 +383,7 @@ func TestCustomersAudit(t *testing.T) {
 		}
 	}
 	edits := got["customer_edit"]
-	if !strings.Contains(edits, "reed|person=p_reed, op=name, self=true;") || !strings.Contains(edits, "rita|person=p_other, op=name, self=false;") {
+	if !strings.Contains(edits, "rita|person=p_rita, op=name, self=true;") || !strings.Contains(edits, "rita|person=p_other, op=name, self=false;") {
 		t.Errorf("audit customer_edit = %q", edits)
 	}
 	// The audit line names the person and the kind of change, never the

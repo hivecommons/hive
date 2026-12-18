@@ -84,11 +84,13 @@ RUN --mount=type=cache,id=hive-go-build,target=/tmp/gobuild \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -ldflags "-X main.gitHash=${GIT_HASH} -X main.gitShort=${GIT_SHORT} -X main.gitBranch=${GIT_BRANCH} ${VERSION_LDFLAG} ${BUILT_AT_LDFLAG}" -o /hive ./cmd/hive && \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /bd ./cmd/bd && \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-backup ./cmd/hive-backup && \
-    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hivectl ./cmd/hivectl && \
+    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -ldflags "-X github.com/hivecommons/hive/pkg/hivectl.buildVersion=${RESOLVED_VERSION} -X github.com/hivecommons/hive/pkg/hivectl.buildCommit=${GIT_HASH}" -o /hivectl ./cmd/hivectl && \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -ldflags "-X main.gitHash=${GIT_HASH} -X main.gitShort=${GIT_SHORT} -X main.gitBranch=${GIT_BRANCH} ${VERSION_LDFLAG}" -o /hive-admin-mcp ./cmd/hive-admin-mcp && \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /crux ./cmd/crux && \
     GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-whisper ./cmd/hive-whisper && \
-    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-pdftext ./cmd/hive-pdftext
+    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-pdftext ./cmd/hive-pdftext && \
+    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-bob-guard ./cmd/hive-bob-guard && \
+    GOCACHE=/tmp/gobuild GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -o /hive-doctor-file ./cmd/hive-doctor-file
 
 
 # --- Go security scanners for the sec-check lane (#18192) ---
@@ -134,7 +136,7 @@ RUN --mount=type=cache,id=hive-go-build,target=/tmp/gobuild \
 # supply-chain risk. Refresh deliberately (same technique as golang above,
 # repo library/node, tag 26-slim) and update both the tag and the @sha256
 # digest together in BOTH FROM node:26-slim lines in this file.
-FROM ${BASE_REGISTRY}/node:26-slim@sha256:0d1e33586362bb9e608c4e751e7a9e7edb55c9ac11461ed5666af696cc461dd4 AS tmux-builder
+FROM ${BASE_REGISTRY}/node:26-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS tmux-builder
 ARG TARGETARCH
 ARG TMUX_VERSION=3.5a
 ARG TMUX_SHA256_AMD64=16216bd0877170dfcc64157085ba9013610b12b082548c7c9542cc0103198951
@@ -174,7 +176,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 #
 # Compiled for the TARGET platform like tmux above (arm64 builds on the native
 # ARM runner). Pinned to the same node:26-slim digest; refresh together.
-FROM ${BASE_REGISTRY}/node:26-slim@sha256:0d1e33586362bb9e608c4e751e7a9e7edb55c9ac11461ed5666af696cc461dd4 AS whisper-builder
+FROM ${BASE_REGISTRY}/node:26-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS whisper-builder
 ARG WHISPER_CPP_VERSION=1.9.5
 ARG WHISPER_CPP_SHA256=ff1a9053feb509ff9d7729703355541ae9690073a6b1c40eb692c962e0dc1720
 ARG FFMPEG_VERSION=8.1.3
@@ -226,7 +228,7 @@ RUN curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefu
 # (and the rewrite RUN below) from the branch-scoped GHA cache — so a fresh
 # binary was rebuilt and then discarded, and the OLD binary shipped. See the
 # stale-binary note in .github/workflows/docker.yml.
-FROM ${BASE_REGISTRY}/node:26-slim@sha256:0d1e33586362bb9e608c4e751e7a9e7edb55c9ac11461ed5666af696cc461dd4 AS runtime
+FROM ${BASE_REGISTRY}/node:26-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS runtime
 
 # --- Layer 1: system packages (rarely changes) ---
 # util-linux provides `setpriv`, used by the entrypoint to drop to `dev` with an
@@ -453,17 +455,29 @@ RUN timeout -k 15s 180s npm install -g --ignore-scripts --no-fund --no-audit \
 # static list, and non-codex backends are unaffected.
 ARG CODEX_VERSION=0.177.4
 ARG CLINE_VERSION=3.0.74
-# npm can briefly advertise AWS SDK versions before all registry replicas serve
-# them. Wait at most three minutes between attempts and revalidate metadata.
+# --- Layer 5: Cline CLI (pinned WITH a committed lockfile; #24912) ---
+# `npm install cline@X` re-resolves cline's whole dependency tree on every
+# build, so a fresh publish of any transitive dependency (ai@7.1.12 and
+# ai@7.1.13 on 2026-12-17) can make npm advertise a version before every
+# registry replica serves its tarball — an ETARGET/404 that outlasted the
+# #16667 retry window twice and reddened unrelated PRs. Install from the
+# committed lockfile (src/deploy/cline/package-lock.json) instead: `npm ci`
+# resolves nothing, so a new publish of any dependency can neither change
+# nor break the build. Bumping cline is now an explicit lockfile + ARG
+# change, like the other CLI pins; the drift check below fails the build if
+# the two are bumped apart. The #16667 retry loop stays for transient
+# tarball-fetch failures. Keep in sync with src/Dockerfile.contributor.
+COPY src/deploy/cline/package.json src/deploy/cline/package-lock.json /opt/hive/cline/
+RUN node -e 'const lock=require("/opt/hive/cline/package-lock.json"); const pinned=lock.packages["node_modules/cline"].version; if(pinned!==process.env.CLINE_VERSION){console.error("src/deploy/cline lockfile pins cline@"+pinned+" but CLINE_VERSION="+process.env.CLINE_VERSION+" - bump them together"); process.exit(1)}'
 RUN attempt=1; \
-    until npm install -g --ignore-scripts --no-fund --no-audit --prefer-online cline@${CLINE_VERSION}; do \
+    until npm ci --ignore-scripts --no-fund --no-audit --prefix /opt/hive/cline; do \
       status=$?; \
       if [ "$attempt" -ge 4 ]; then exit "$status"; fi; \
       echo "Cline install failed (attempt $attempt/4); retrying in 60s" >&2; \
       sleep 60; \
       attempt=$((attempt + 1)); \
     done \
-    && ln -sf "$(npm root -g)/cline/bin/cline" /usr/local/bin/cline \
+    && ln -sf /opt/hive/cline/node_modules/cline/bin/cline /usr/local/bin/cline \
     && cline --version
 RUN npm install -g --ignore-scripts --no-fund --no-audit @openai/codex@${CODEX_VERSION} && npm cache clean --force || \
     echo "WARN: OpenAI Codex CLI install failed — skipping"
@@ -677,15 +691,15 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
 # Shipped in the hub/spoke image so agents can launch backend: opencode (parity with Dockerfile.contributor; keep the two layers identical).
 # The release tarball holds one self-contained executable (`opencode`). Pins are
 # the digests GitHub publishes for the glibc linux-x64 / linux-arm64 assets of
-# anomalyco/opencode v2.3.2; bump OPENCODE_VERSION and both digests together.
+# anomalyco/opencode v2.5.1; bump OPENCODE_VERSION and both digests together.
 # Download failures are tolerated like Goose/agy/omp (the backend is optional and
 # a Releases outage must not block every other backend's image); checksum
 # mismatches never are. No credential is baked in: opencode reads
 # $XDG_DATA_HOME/opencode/auth.json or provider env vars, and its bundled
 # `opencode/*-free` models need none.
-ARG OPENCODE_VERSION=2.3.2
-ARG OPENCODE_SHA256_AMD64=563b5d663637226b6e3bb4bb6803281bc39b0d2cd88db06d674b6420aab009b0
-ARG OPENCODE_SHA256_ARM64=9d10185acdb72336e086e699ca363a6065f410fd3c1caed0dc8046e95ac06ccb
+ARG OPENCODE_VERSION=2.5.1
+ARG OPENCODE_SHA256_AMD64=44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def
+ARG OPENCODE_SHA256_ARM64=6afc1b953127381518082622e338aec53d4f11f4840d99c3123e3b8845f23372
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
   && case "$ARCH" in \
        amd64|x86_64) OPENCODE_ASSET=opencode-linux-x64; OPENCODE_SHA256="$OPENCODE_SHA256_AMD64" ;; \
@@ -853,6 +867,10 @@ ENV PATH="/usr/local/go/bin:${PATH}"
 COPY --from=builder /hive /usr/local/bin/hive
 COPY --from=builder /bd /usr/local/bin/bd
 COPY --from=builder /hive-backup /usr/local/bin/hive-backup
+# The hive doctor's only issue-write path (hivecommons/hive#24939): enforces
+# the duplicate search and the per-run and per-hive per-day caps that the
+# contributor-run doctor relies on.
+COPY --from=builder /hive-doctor-file /usr/local/bin/hive-doctor-file
 # crux (#13536, src/docs/crux-cli.md): the agent runtime's own CLI. Ships in
 # the image so an operator can `crux ps` / `crux logs` against a definition
 # set inside the container without the dashboard.
@@ -864,6 +882,8 @@ COPY --from=builder /hive-whisper /usr/local/bin/hive-whisper
 # Inbox PDF uploads are parsed out of process by the hive-pdftext sandbox
 # (pure Go, github.com/ledongthuc/pdf), as the same hive-transcribe uid.
 COPY --from=builder /hive-pdftext /usr/local/bin/hive-pdftext
+# Bob PreToolUse hook that enforces per-agent command deny rules (#24445).
+COPY --from=builder /hive-bob-guard /usr/local/bin/hive-bob-guard
 COPY --from=whisper-builder /opt/hive-whisper /opt/hive-whisper
 
 # Go security scanners for the sec-check lane (#18192); built in the
@@ -906,7 +926,7 @@ COPY --from=builder /hive-admin-mcp /usr/local/share/hive/hive-admin-mcp
 # attestation/OCI-index flags; the workflow-side `provenance:false / sbom:false`
 # change (which stops the OCI-index form that enables the metacopy layout in the
 # first place) and this rewrite are independent, belt-and-suspenders defenses.
-RUN for b in /usr/local/bin/hive /usr/local/bin/bd /usr/local/bin/hive-backup \
+RUN for b in /usr/local/bin/hive /usr/local/bin/bd /usr/local/bin/hive-backup /usr/local/bin/hive-doctor-file \
              /usr/local/bin/crux /usr/local/share/hive/hivectl /usr/local/share/hive/hive-admin-mcp \
              /usr/local/bin/govulncheck /usr/local/bin/gosec /usr/local/bin/hive-whisper \
              $(find /opt/hive-whisper -type f); do \
@@ -962,6 +982,7 @@ COPY bin/hive-clone.sh /usr/local/bin/hive-clone
 COPY bin/hive-status.sh /usr/local/bin/hive-status
 # Task workflow step reports, answered by the hive (#20642).
 COPY bin/hive-step-done.sh /usr/local/bin/hive-step-done
+COPY bin/hive-step-progress.sh /usr/local/bin/hive-step-progress
 COPY bin/hive-baseline-check.sh /usr/local/bin/hive-baseline-check.sh
 # issue-coauthor prints the Co-authored-by trailer that credits an issue's
 # author. Default policies tell agents to run `issue-coauthor --amend <n>`, and
@@ -979,7 +1000,7 @@ COPY config/backends.conf /usr/local/etc/hive/backends.conf
 RUN chmod +x /usr/local/bin/ttyd-tmux.sh /usr/local/bin/hive-panes /usr/local/bin/gh-app-token.sh \
     /usr/local/bin/hive-config.sh /usr/local/bin/agent-launch.sh /usr/local/bin/gh /usr/local/go/bin/go \
     /usr/local/bin/git-credential-hive.sh /usr/local/bin/hive-open-pr /usr/local/bin/hive-open-issue /usr/local/bin/hive-merge /usr/local/bin/hive-review /usr/local/bin/hive-topic \
-    /usr/local/bin/hive-push-branch /usr/local/bin/hive-clone /usr/local/bin/hive-gh /usr/local/bin/hive-status /usr/local/bin/hive-step-done \
+    /usr/local/bin/hive-push-branch /usr/local/bin/hive-clone /usr/local/bin/hive-gh /usr/local/bin/hive-status /usr/local/bin/hive-step-done /usr/local/bin/hive-step-progress \
     /usr/local/bin/hive-baseline-check.sh /usr/local/bin/issue-coauthor
 
 # SECURITY (#4045): interactive-shell arm of the agent credential scrub.

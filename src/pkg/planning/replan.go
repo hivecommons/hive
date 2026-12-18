@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/beads"
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // This file implements Phase 3 bounded replanning and the eval-loop lane that
@@ -16,8 +17,13 @@ import (
 // stall into a bounded, reversible action:
 //
 //   - under the cap: re-kick the architect to revise the stalled plan, record
-//     the replan (replan_count++, last_replan_at=now), and audit/alert/notify;
-//   - at the cap: stop replanning and raise a "needs human" escalation.
+//     the replan (replan_count++, last_replan_at=now, replan_fingerprint=<plan>),
+//     and audit/alert/notify;
+//   - when the previous replan recorded a fingerprint and the plan still hashes
+//     the same: escalate at once, because another identical kick cannot produce
+//     a different outcome (no new plan, no child state moved);
+//   - at the cap: stop replanning and raise a "needs human" escalation. This is
+//     the backstop for a plan that keeps changing without converging.
 //
 // SAFETY (launch-path mutex): this lane runs on the governor eval tick, exactly
 // like the existing kick machinery. It NEVER touches agent.Manager's internal
@@ -78,6 +84,19 @@ const ReplanAlertPrefix = "plan-stall-"
 
 const replanAlertPrefix = ReplanAlertPrefix
 
+// The lane's decision actions. They are the audit action, the alert key for
+// notification de-duplication, and the suffix of the "Plan <action>"
+// notification title, so they are stable operator-facing names.
+const (
+	// replanActionReplan: under the cap, the architect was re-kicked.
+	replanActionReplan = "replan"
+	// replanActionCap: the replan budget is exhausted.
+	replanActionCap = "replan-cap"
+	// replanActionNoProgress: the previous replan reproduced the same plan, so
+	// the loop escalated without spending the rest of the budget.
+	replanActionNoProgress = "replan-no-progress"
+)
+
 // ReplanLane runs periodic stall detection + bounded replanning over every bead
 // store. It mirrors trajectory.Lane's shape: a Due()-gated, synchronous Run the
 // governor tick calls; no goroutine of its own.
@@ -93,10 +112,25 @@ type ReplanLane struct {
 	// activeIssueRefs, when known, contains issue-sourced plan refs that were
 	// still present in the current work snapshot (for example
 	// "gh-owner/repo#123"). Closed/superseded/untracked issues are absent, so
-	// their plan-stall banners are not reasserted.
+	// their plan-stall banners are not reasserted. Both sets are keyed on the
+	// normalised "owner/repo" spelling (issueRefKey/issueRepoKey), because a
+	// plan's ref and the enumeration may spell the same repo differently.
 	activeIssueRefs      map[string]struct{}
 	activeIssueRepos     map[string]struct{}
 	activeIssueRefsKnown bool
+	// activeIssueOrg qualifies bare repo names ("hive") to "owner/repo".
+	activeIssueOrg string
+	// notified records, per alert ID, the action whose notification was last
+	// sent. The lane reasserts an alert every cycle and its message carries a
+	// growing stall duration, so notifying per cycle would page the operator
+	// every interval for as long as a plan stays stuck. An entry is dropped as
+	// soon as the plan stops being stalled, so a later stall notifies again.
+	notified map[string]string
+	// alertStalledAt records, per alert ID, the stall duration at the time the
+	// current action was first emitted. This freezes the displayed duration so
+	// the alert message does not grow on every re-assertion, while still
+	// keeping the alert alive via ClearAlertsExcept.
+	alertStalledAt map[string]time.Duration
 }
 
 // NewReplanLane builds the lane. stores is the same per-agent store map the
@@ -127,13 +161,33 @@ func NewReplanLane(stores map[string]*beads.Store, kicker Kicker, recorder KickR
 // governor calls this immediately before Run from the same eval tick that
 // enumerated GitHub/work-source issues, so stale issue-sourced plans can stop
 // reasserting "needs human" banners without adding per-plan GitHub calls.
-func (l *ReplanLane) SetActiveIssueRefs(refs, coveredRepos map[string]struct{}) {
+//
+// org is the hive's project org. The enumeration keys repos by the configured
+// name, which is bare ("hive") in a single-org hive, while a plan minted from
+// the dashboard or a design carries "gh-owner/repo#N"; every repo is
+// normalised to "owner/repo" with org so the two spellings match (#24629).
+func (l *ReplanLane) SetActiveIssueRefs(refs, coveredRepos map[string]struct{}, org string) {
 	if l == nil {
 		return
 	}
-	l.activeIssueRefs = refs
-	l.activeIssueRepos = coveredRepos
 	l.activeIssueRefsKnown = refs != nil && coveredRepos != nil
+	if !l.activeIssueRefsKnown {
+		l.activeIssueRefs, l.activeIssueRepos, l.activeIssueOrg = nil, nil, ""
+		return
+	}
+	l.activeIssueOrg = org
+	l.activeIssueRefs = make(map[string]struct{}, len(refs))
+	for ref := range refs {
+		if key := issueRefKey(org, ref); key != "" {
+			l.activeIssueRefs[key] = struct{}{}
+		}
+	}
+	l.activeIssueRepos = make(map[string]struct{}, len(coveredRepos))
+	for repo := range coveredRepos {
+		if key := issueRepoKey(org, repo); key != "" {
+			l.activeIssueRepos[key] = struct{}{}
+		}
+	}
 }
 
 // Due reports whether enough time has elapsed since the last run for the lane to
@@ -174,31 +228,71 @@ func (l *ReplanLane) Run(ctx context.Context) int {
 	if l.sink != nil {
 		l.sink.ClearAlertsExcept(replanAlertPrefix, activeAlerts)
 	}
+	// Forget notification state for plans that are no longer stalled, so a plan
+	// that recovers and stalls again notifies on its next transition.
+	for alertID := range l.notified {
+		if _, active := activeAlerts[alertID]; !active {
+			delete(l.notified, alertID)
+		}
+	}
+	// alertStalledAt is keyed "<alertID>|<action>"; drop entries whose alert is
+	// no longer active so frozen durations do not accumulate.
+	for key := range l.alertStalledAt {
+		alertID := key
+		if i := strings.LastIndex(key, "|"); i >= 0 {
+			alertID = key[:i]
+		}
+		if _, active := activeAlerts[alertID]; !active {
+			delete(l.alertStalledAt, key)
+		}
+	}
 	return replans
 }
 
 func (l *ReplanLane) issueSourceInactive(sp StalledPlan) bool {
-	if !l.activeIssueRefsKnown || !strings.HasPrefix(sp.EpicExternalRef, externalRefPrefix) {
+	if !l.activeIssueRefsKnown {
 		return false
 	}
-	repo := issueRepoFromRef(sp.EpicExternalRef)
+	repo, number := splitIssueRef(sp.EpicExternalRef)
 	if repo == "" {
 		return false
 	}
+	repo = issueRepoKey(l.activeIssueOrg, repo)
 	if _, covered := l.activeIssueRepos[repo]; !covered {
 		return false
 	}
-	_, ok := l.activeIssueRefs[sp.EpicExternalRef]
+	_, ok := l.activeIssueRefs[repo+"#"+number]
 	return !ok
 }
 
-func issueRepoFromRef(ref string) string {
-	trimmed := strings.TrimPrefix(ref, externalRefPrefix)
+// splitIssueRef splits an issue ref "gh-<repo>#<num>" into its repo and
+// number. Anything else (a work-source or URL ref) yields "", "".
+func splitIssueRef(ref string) (repo, number string) {
+	trimmed, ok := strings.CutPrefix(ref, externalRefPrefix)
+	if !ok {
+		return "", ""
+	}
 	idx := strings.LastIndex(trimmed, "#")
-	if idx <= 0 {
+	if idx <= 0 || idx == len(trimmed)-1 {
+		return "", ""
+	}
+	return trimmed[:idx], trimmed[idx+1:]
+}
+
+// issueRepoKey is repo as a lower-cased "owner/repo": a bare name is qualified
+// with org, and GitHub owner/repo names are case-insensitive.
+func issueRepoKey(org, repo string) string {
+	return strings.ToLower(config.QualifyRepo(org, repo))
+}
+
+// issueRefKey is the normalised "owner/repo#num" key of an issue ref, or ""
+// when ref is not an issue ref.
+func issueRefKey(org, ref string) string {
+	repo, number := splitIssueRef(ref)
+	if repo == "" {
 		return ""
 	}
-	return trimmed[:idx]
+	return issueRepoKey(org, repo) + "#" + number
 }
 
 // handleStall applies the bounded-replan decision to one stalled plan. Returns
@@ -208,20 +302,36 @@ func (l *ReplanLane) handleStall(store *beads.Store, storeName string, sp Stalle
 	alertID := replanAlertPrefix + sp.EpicID
 
 	if sp.CapReached {
-		// Cap exhausted — stop replanning, escalate to a human. Reversible: a
+		// Cap exhausted - stop replanning, escalate to a human. Reversible: a
 		// human can edit the plan and RejectPlan/ApprovePlan to reset the loop;
 		// the cap does not touch bead state.
-		msg := fmt.Sprintf("plan %q stalled for %s and hit the replan cap (%d) — needs human review",
+		msg := fmt.Sprintf("plan %q stalled for %s and hit the replan cap (%d) - needs human review",
 			sp.EpicTitle, roundDur(sp.StalledFor), l.stallCfg.maxReplans())
-		l.emit(alertID, "error", "replan-cap", msg, sp.EpicID)
+		l.emit(alertID, "error", replanActionCap, msg, sp.EpicID)
 		l.logger.Warn("audit: plan replan cap reached",
 			"store", storeName, "epic", sp.EpicID, "replan_count", sp.ReplanCount, "stalled_for", sp.StalledFor.String())
 		return false
 	}
 
-	// Under the cap — record the replan first (increment count + stamp time) so
+	if sp.NoNewState {
+		// The previous replan recorded this exact plan fingerprint and nothing
+		// has changed since: the architect produced no new plan and no child
+		// moved. Burning the rest of the cap on identical kicks cannot change
+		// that, so escalate now with the concrete reason instead of hours later.
+		// Bead state is untouched, so any real progress (a child moving, a new
+		// child, a human re-plan) changes the fingerprint and the loop resumes.
+		msg := fmt.Sprintf("plan %q stalled for %s and the last replan produced no new plan or child state (%d unfinished task(s), unchanged) - needs human review",
+			sp.EpicTitle, roundDur(sp.StalledFor), len(sp.Remaining))
+		l.emit(alertID, "error", replanActionNoProgress, msg, sp.EpicID)
+		l.logger.Warn("audit: plan replan produced no new state; escalating",
+			"store", storeName, "epic", sp.EpicID, "replan_count", sp.ReplanCount,
+			"remaining", len(sp.Remaining), "fingerprint", sp.Fingerprint)
+		return false
+	}
+
+	// Under the cap - record the replan first (increment count + stamp time) so
 	// the accounting is durable even if the kick fails. This is the minimal,
-	// reversible mutation: two metadata writes on the epic.
+	// reversible mutation: three metadata writes on the epic.
 	next := sp.ReplanCount + 1
 	if err := store.SetMetadata(sp.EpicID, MetaReplanCount, strconv.Itoa(next)); err != nil {
 		l.logger.Warn("replan: bumping replan_count failed", "epic", sp.EpicID, "err", err.Error())
@@ -230,6 +340,12 @@ func (l *ReplanLane) handleStall(store *beads.Store, storeName string, sp Stalle
 	if err := store.SetMetadata(sp.EpicID, MetaLastReplanAt, now.UTC().Format(time.RFC3339)); err != nil {
 		l.logger.Warn("replan: stamping last_replan_at failed", "epic", sp.EpicID, "err", err.Error())
 		// Non-fatal: the count is already bumped; continue to kick + audit.
+	}
+	// Record what the plan looked like at this replan, so the next detection can
+	// tell a replan that produced a new plan from one that reproduced this one.
+	// Non-fatal: without it the lane falls back to the count cap.
+	if err := store.SetMetadata(sp.EpicID, MetaReplanFingerprint, sp.Fingerprint); err != nil {
+		l.logger.Warn("replan: recording plan fingerprint failed", "epic", sp.EpicID, "err", err.Error())
 	}
 
 	// Re-kick the architect to revise the stalled plan. This is the safe,
@@ -248,24 +364,106 @@ func (l *ReplanLane) handleStall(store *beads.Store, storeName string, sp Stalle
 		}
 	}
 
-	msg := fmt.Sprintf("plan %q stalled for %s with %d unfinished task(s) — re-kicked architect to revise (replan %d/%d)",
+	msg := fmt.Sprintf("plan %q stalled for %s with %d unfinished task(s) - re-kicked architect to revise (replan %d/%d)",
 		sp.EpicTitle, roundDur(sp.StalledFor), len(sp.Remaining), next, l.stallCfg.maxReplans())
-	l.emit(alertID, "warning", "replan", msg, sp.EpicID)
+	l.emit(alertID, "warning", replanActionReplan, msg, sp.EpicID)
 	l.logger.Info("audit: plan replanned",
 		"store", storeName, "epic", sp.EpicID, "replan_count", next, "remaining", len(sp.Remaining))
 	return true
 }
 
 // emit fans a decision out to audit log, system alert, and notification through
-// the sink (if configured).
+// the sink (if configured). The audit log and the dashboard alert see the
+// message with a frozen stall duration (captured at the first emission of the
+// action), so the alert message does not grow on every re-assertion. The
+// out-of-band notification is sent only when the plan's action changes, so a
+// plan that stays stuck does not page the operator once per interval until a
+// human looks.
 func (l *ReplanLane) emit(alertID, severity, action, message, epicID string) {
 	if l.sink == nil {
 		return
 	}
+
+	// Freeze the stall duration at the first emission of this action.
+	// Parse the current message to extract the stall duration, then on
+	// subsequent re-assertions of the same action, reuse the frozen duration.
+	if l.notified == nil {
+		l.notified = make(map[string]string)
+		l.alertStalledAt = make(map[string]time.Duration)
+	}
+	// Key includes action so that changing action (e.g., replan -> replan-cap)
+	// starts a new frozen duration.
+	freezeKey := alertID + "|" + action
+	if l.notified[alertID] == action {
+		// Re-asserting the same action: use the frozen stall duration.
+		if frozen, ok := l.alertStalledAt[freezeKey]; ok {
+			// Replace the growing duration in the message with the frozen one.
+			message = freezeStallDuration(message, frozen)
+		}
+	} else {
+		// First emission of this action: record the current stall duration.
+		frozen := extractStallDuration(message)
+		if frozen > 0 {
+			l.alertStalledAt[freezeKey] = frozen
+		}
+	}
+
 	l.sink.Audit("planning", action, message, architectAgent)
 	l.sink.Alert(alertID, severity, message)
+
+	if l.notified[alertID] == action {
+		return
+	}
+	l.notified[alertID] = action
 	l.sink.Notify("Plan "+action, message)
 	_ = epicID
+}
+
+// stallDurationSpan locates the duration token that follows "stalled for " in a
+// replan alert message. Durations rendered by roundDur contain no spaces, so
+// the token is the first whitespace-delimited field, whatever text follows it
+// ("and ...", "with N unfinished task(s)", "- ..."). ok is false when the
+// marker or token is missing.
+func stallDurationSpan(message string) (start, end int, ok bool) {
+	const marker = "stalled for "
+	idx := strings.Index(message, marker)
+	if idx < 0 {
+		return 0, 0, false
+	}
+	start = idx + len(marker)
+	n := strings.IndexAny(message[start:], " \t\n")
+	if n < 0 {
+		n = len(message) - start
+	}
+	if n == 0 {
+		return 0, 0, false
+	}
+	return start, start + n, true
+}
+
+// extractStallDuration parses the human-readable duration from a replan alert
+// message ("stalled for X ..." where X is a duration like "1h30m" or "45s").
+// Returns 0 if not found or unparseable.
+func extractStallDuration(message string) time.Duration {
+	start, end, ok := stallDurationSpan(message)
+	if !ok {
+		return 0
+	}
+	dur, err := time.ParseDuration(message[start:end])
+	if err != nil {
+		return 0
+	}
+	return dur
+}
+
+// freezeStallDuration replaces the growing stall duration in a message with
+// a fixed duration. It preserves the rest of the message structure.
+func freezeStallDuration(message string, frozen time.Duration) string {
+	start, end, ok := stallDurationSpan(message)
+	if !ok {
+		return message
+	}
+	return message[:start] + roundDur(frozen).String() + message[end:]
 }
 
 // buildReplanPrompt renders the "revise the stalled approach" prompt for the

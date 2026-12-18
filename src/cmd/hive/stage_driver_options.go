@@ -113,8 +113,21 @@ func applyStageDriverOptions(opts *automerge.Options, cfg, live *config.Config, 
 	}
 	opts.SelfSatisfyPolicy = func() automerge.SelfSatisfyPolicy {
 		enabled, soak, maxPerPass := cfg.MergeGateSelfSatisfy()
-		return automerge.SelfSatisfyPolicy{Enabled: enabled, Soak: soak, MaxPerPass: maxPerPass}
+		return automerge.SelfSatisfyPolicy{
+			Enabled:    enabled,
+			Soak:       soak,
+			MaxPerPass: maxPerPass,
+			Stage050:   cfg.MergeGateSelfSatisfyStage050(),
+			// The recorded review aggregate is the pass's approval evidence,
+			// so an approving aggregate the swarm wrote (resident or
+			// external) yields Prow's lgtm/approved without needing the
+			// stage/050 opt-in or a person's hand.
+			Verdict: selfSatisfyVerdictFunc(),
+		}
 	}
+	// auto_merge.ci_awareness: every lane's merge step waits for every
+	// workflow run on the head, read on every call so a reload applies.
+	opts.CIAwareness = ciAwarenessPolicyFunc(cfg)
 	opts.SentinelLabel = func() string { return cfg.Sentinel.LabelOrDefault() }
 	opts.HiveSupersedingAutoMerge = func() bool { return cfg.AutoMerge.HiveSuperseding.AutoMergeEnabled() }
 	// commitGreen's required-checks gate: the operator-declared
@@ -226,6 +239,50 @@ func selfSatisfyAuditFunc(server func() *dashboard.Server) func(automerge.SelfSa
 		}
 		detail := fmt.Sprintf("repo=%s, pr=%d, head_sha=%s, author=%s, applied=%s, soak=%s",
 			e.Repo, e.Number, e.HeadSHA, e.Author, strings.Join(e.Labels, ","), e.Soak)
+		if e.Stage != "" {
+			detail += ", stage=" + e.Stage
+		}
+		// The evidence names which verdict caused the label write: the
+		// aggregate's verdict and head and the perspectives that approved,
+		// or the stage label the pass fell back to.
+		detail += ", evidence=" + e.Evidence
+		if e.Verdict != "" {
+			detail += ", verdict=" + e.Verdict
+		}
+		if e.VerdictHead != "" {
+			detail += ", verdict_head=" + e.VerdictHead
+		}
+		if !e.VerdictRecordedAt.IsZero() {
+			// Two aggregates can exist for one head (a body edit
+			// re-dispatches a review without a push); the recording time
+			// tells which one authorised the write.
+			detail += ", verdict_recorded_at=" + e.VerdictRecordedAt.UTC().Format(time.RFC3339)
+		}
+		if len(e.Perspectives) > 0 {
+			detail += ", perspectives=" + strings.Join(e.Perspectives, ",")
+		}
 		srv.AuditLogRecord("system", "merge-gate-self-satisfied", detail, "", e.Repo, e.Number)
+	}
+}
+
+// ciAwarenessPolicyFunc reads auto_merge.ci_awareness.* through cfg on every
+// call so a config reload takes effect without a restart.
+func ciAwarenessPolicyFunc(cfg *config.Config) func() automerge.CIAwarenessPolicy {
+	return func() automerge.CIAwarenessPolicy {
+		if cfg == nil {
+			return automerge.CIAwarenessPolicy{}
+		}
+		c := cfg.AutoMerge.CIAwareness
+		return automerge.CIAwarenessPolicy{
+			Enabled:           c.IsEnabled(),
+			LookbackRuns:      c.EffectiveLookbackRuns(),
+			Percentile:        c.EffectivePercentile(),
+			Margin:            time.Duration(c.EffectiveMarginMinutes()) * time.Minute,
+			MaxSoak:           time.Duration(c.EffectiveMaxSoakMinutes()) * time.Minute,
+			BlockOnFailedRuns: c.BlocksOnFailedRuns(),
+			IgnoreWorkflows:   c.EffectiveIgnoreWorkflows(),
+			HoldLabels:        c.EffectiveHoldLabels(),
+			HoldTitleMarkers:  c.EffectiveHoldTitleMarkers(),
+		}
 	}
 }

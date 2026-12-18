@@ -618,20 +618,48 @@ func repoNameOnly(repo string) string {
 // into one effective permission. Any missing dependency, malformed identity,
 // timeout, or API error fails closed to the universally safe fork workflow.
 func (h *ContributeWSHub) contributorCanPush(repoFull, username string) bool {
+	canPush, err := h.contributorPushLevel(repoFull, username)
+	return err == nil && canPush
+}
+
+// contributorPushLevel is contributorCanPush's body split out with its error
+// (hivecommons/hive#25016): whether username holds write or admin on repoFull,
+// and why the answer could not be read. The owner-equality shortcut, the
+// dependency checks and the repoPermissionTimeout bound are the fork-workflow
+// behaviour contributorCanPush keeps; callers that must tell "no" from
+// "could not read" (fixPushAccessFor) read the error instead of failing
+// closed on it.
+func (h *ContributeWSHub) contributorPushLevel(repoFull, username string) (bool, error) {
+	level, err := h.contributorPermissionLevel(repoFull, username)
+	if err != nil {
+		return false, err
+	}
+	return contributorLevelCanPush(level), nil
+}
+
+// contributorLevelCanPush reports whether a permission level can push.
+func contributorLevelCanPush(level string) bool {
+	return level == "admin" || level == "write"
+}
+
+// contributorPermissionLevel is username's permission on repoFull as GitHub
+// names it (admin, write, read, none), lower-cased; the repository owner is
+// admin without a read (hivecommons/hive#25022).
+func (h *ContributeWSHub) contributorPermissionLevel(repoFull, username string) (string, error) {
 	owner, repo, ok := strings.Cut(strings.TrimSpace(repoFull), "/")
 	username = strings.TrimSpace(username)
 	if !ok || owner == "" || repo == "" || username == "" {
-		return false
+		return "", errors.New("malformed repository or username")
 	}
 	if strings.EqualFold(owner, username) {
-		return true
+		return "admin", nil
 	}
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
-		return false
+		return "", errors.New("no GitHub client")
 	}
 	client := h.server.deps.GHClient.GoGitHub()
 	if client == nil {
-		return false
+		return "", errors.New("no GitHub client")
 	}
 	ctx := h.server.deps.Ctx
 	if ctx == nil {
@@ -645,12 +673,7 @@ func (h *ContributeWSHub) contributorCanPush(repoFull, username string) bool {
 			h.logger.Debug("[contribute-ws] repository permission lookup failed; using fork workflow",
 				"repo", repoFull, "username", username, "error", err)
 		}
-		return false
+		return "", err
 	}
-	switch strings.ToLower(level.GetPermission()) {
-	case "admin", "write":
-		return true
-	default:
-		return false
-	}
+	return strings.ToLower(level.GetPermission()), nil
 }

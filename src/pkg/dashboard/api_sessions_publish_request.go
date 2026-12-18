@@ -61,6 +61,8 @@ type sessionPublishRequestBody struct {
 	// GET .../publish-attempts/{attempt} instead of publishing again; a
 	// reused id is refused.
 	Attempt string `json:"attempt"`
+	// ImmediateIssues is the count the dashboard showed before publishing.
+	ImmediateIssues *int `json:"immediate_issues"`
 }
 
 // sessionPublishTarget enforces the shared boundary for listing, publishing or
@@ -142,16 +144,22 @@ func (s *Server) handleSessionPublishRequests(w http.ResponseWriter, r *http.Req
 	// what will be filed (#23881). A file that cannot be read or has no
 	// title is left out and the dashboard falls back to the bare name.
 	titles := map[string]string{}
+	type preview struct {
+		Children int `json:"children"`
+		Tasks    int `json:"tasks"`
+	}
+	previews := map[string]preview{}
 	if reader, ok := rt.(sessionPublishRequestReader); ok {
 		for _, n := range names {
 			if req, err := reader.ReadPublishRequest(rec.ID, rec.Workspace, n); err == nil && req != nil {
+				previews[n] = preview{Children: len(req.Children), Tasks: len(req.Plan)}
 				if t := collapseSessionPublishTitle(req.RFC.Title); t != "" {
 					titles[n] = t
 				}
 			}
 		}
 	}
-	jsonStatusResponse(w, http.StatusOK, map[string]any{"ok": true, "requests": names, "titles": titles})
+	jsonStatusResponse(w, http.StatusOK, map[string]any{"ok": true, "requests": names, "titles": titles, "previews": previews})
 }
 
 // handleSessionPublishGuidance is POST /api/sessions/{id}/publish-guidance:
@@ -261,6 +269,14 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	immediate := 1 + len(plan.Children)
+	if plan.Kind == crux.UserSessionPublishKindFeature && len(plan.Tasks) > 1 {
+		immediate += len(plan.Tasks)
+	}
+	if body.ImmediateIssues != nil && *body.ImmediateIssues != immediate {
+		jsonError(w, "the issue count changed; open Publish spec again to review it", http.StatusConflict)
+		return
+	}
 	if detail, paused := s.repoWritesPaused(repo); paused {
 		jsonError(w, "publishing refused: repo paused: "+detail, http.StatusConflict)
 		return
@@ -295,7 +311,7 @@ func (s *Server) handleSessionPublishRequest(w http.ResponseWriter, r *http.Requ
 	} else {
 		res.Push = &sessionPushedBranch{Branch: branch, Commit: commit}
 		pushed := res.Push
-		res, err = s.publishSessionIssues(ctx, gh, repo, rec.ID, s.dashboardActorFromRequest(r), plan)
+		res, err = s.publishSessionIssues(ctx, gh, repo, sessionPublishLinkRef(rec.ID, pushed), rec.ID, s.dashboardActorFromRequest(r), plan)
 		res.Push = pushed
 	}
 	s.auditSessionPublishResult(user, rec.ID, res, err)

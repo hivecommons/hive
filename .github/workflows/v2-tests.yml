@@ -36,7 +36,8 @@ on:
   # to bypass missing green evidence. The paths filter mirrors pull_request, so
   # this adds a run only where the suite is relevant.
   push:
-    branches: [v5, v6, v7]
+    # buzzsaw/queue/** are the merge queue's disposable batch branches; they need the same CI as v6.
+    branches: [v5, v6, v7, 'buzzsaw/queue/**']
     paths:
       - 'src/**'
       - 'bin/**'
@@ -49,7 +50,7 @@ on:
       - '.github/workflows/**'
       - '.github/scripts/**'
   pull_request:
-    branches: [v5, v6, v7]
+    branches: [v5, v6, v7, 'buzzsaw/queue/**']
     # Required contexts from this workflow must appear on every PR head. Keep
     # the trigger unfiltered and let required-context-scope below decide whether
     # to run the expensive shards or report success for out-of-scope diffs.
@@ -175,7 +176,7 @@ concurrency:
 jobs:
   required-context-scope:
     name: required context scope
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       run-tests: ${{ steps.scope.outputs.run-tests }}
@@ -247,7 +248,7 @@ jobs:
       fail-fast: false
       matrix:
         idx: [1, 2, 3, 4]
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -276,21 +277,41 @@ jobs:
         with:
           persist-credentials: ${{ !inputs.integration_candidate }}
 
+      # Hot-CI phase 1: when the runner image bakes Go (matching go.mod) and
+      # Node 22, skip the tool-cache guard and setup-go/setup-node below. Older
+      # images and hosted runners report false and run the steps as before.
+      - name: Detect baked Go/Node toolchain
+        id: baked
+        if: steps.select.outputs.run == 'true'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
       # Populate the shared node-local Go tool cache under the runner pods'
       # node-wide lock before setup-go, so parallel jobs on a cold cache (a
       # src/go.mod bump) stop clobbering each other's rm -rf + copy (#11175,
       # #10234). Never fails the job.
       - name: Warm shared Go tool cache (serialize the cold-cache population)
-        if: steps.select.outputs.run == 'true'
+        if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: steps.select.outputs.run == 'true'
+        if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
         with:
           cache: false
           go-version-file: src/go.mod
       - name: Guard shared Go cache (fall back when the runner volume is full)
         if: steps.select.outputs.run == 'true'
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+      # Opt-in remote Go build cache (HIVE_GOCACHEPROG, default off): read-only here,
+      # local GOCACHE fallback when the backend is unreachable. See .github/actions/gocacheprog.
+      - name: Remote Go build cache (read-only, flag-gated)
+        if: steps.select.outputs.run == 'true'
+        uses: ./.github/actions/gocacheprog
+        with:
+          mode: read
+          flavor: race
+          enabled: ${{ vars.HIVE_GOCACHEPROG }}
+          endpoint: ${{ vars.HIVE_GOCACHEPROG_ENDPOINT }}
+          access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+          access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+          head-repo: ${{ github.event.pull_request.head.repo.full_name }}
       # Fill GOMODCACHE up front with bounded retries so a transient
       # proxy.golang.org stream reset (INTERNAL_ERROR, #14976) cannot fail the
       # job's first module-fetching step; see .github/actions/go-mod-download-retry.
@@ -302,6 +323,11 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          # Hot-CI phase 1: use the gotestsum baked into the runner image.
+          if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+            echo "using baked $(gotestsum --version)"
+            exit 0
+          fi
           # Bounded retries (#23062): a transient sum.golang.org or
           # proxy.golang.org stream reset must not fail the shard before its
           # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -336,7 +362,7 @@ jobs:
             hive-go-build-${{ runner.os }}-${{ runner.arch }}-
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: steps.select.outputs.run == 'true'
+        if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
         with:
           node-version: '22'
       - name: Guard shared node tool cache (repair a half-written entry)
@@ -516,6 +542,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
 
+  # pkg/github is a third sliced lane: it ran 454s inside `test (rest 1/4)`
+  # (2026-12-17, run 49965181332), 150-250s over every other rest bucket.
   # Function-sliced lanes for the two root-module packages whose serial
   # -short -race wall clock is the rest lane's floor: pkg/dashboard (~220s,
   # ~7,300 test functions) and pkg/scheduler (~200s, mostly serial; one
@@ -539,14 +567,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { lane: dashboard, pkg: pkg/dashboard, idx: 1, total: 4 }
-          - { lane: dashboard, pkg: pkg/dashboard, idx: 2, total: 4 }
-          - { lane: dashboard, pkg: pkg/dashboard, idx: 3, total: 4 }
-          - { lane: dashboard, pkg: pkg/dashboard, idx: 4, total: 4 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 1, total: 6 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 2, total: 6 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 3, total: 6 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 4, total: 6 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 5, total: 6 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 6, total: 6 }
           - { lane: scheduler, pkg: pkg/scheduler, idx: 1, total: 3 }
           - { lane: scheduler, pkg: pkg/scheduler, idx: 2, total: 3 }
           - { lane: scheduler, pkg: pkg/scheduler, idx: 3, total: 3 }
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+          - { lane: github, pkg: pkg/github, idx: 1, total: 3 }
+          - { lane: github, pkg: pkg/github, idx: 2, total: 3 }
+          - { lane: github, pkg: pkg/github, idx: 3, total: 3 }
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -569,6 +602,7 @@ jobs:
           case "$LANE" in
             dashboard) RUN_LANE=$RUN_DASHBOARD ;;
             scheduler) RUN_LANE=$RUN_SCHEDULER ;;
+            github) RUN_LANE=$RUN_GITHUB ;;
             *) RUN_LANE=true ;;
           esac
           if [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
@@ -583,21 +617,41 @@ jobs:
         with:
           persist-credentials: ${{ !inputs.integration_candidate }}
 
+      # Hot-CI phase 1: when the runner image bakes Go (matching go.mod) and
+      # Node 22, skip the tool-cache guard and setup-go/setup-node below. Older
+      # images and hosted runners report false and run the steps as before.
+      - name: Detect baked Go/Node toolchain
+        id: baked
+        if: steps.select.outputs.run == 'true'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
       # Populate the shared node-local Go tool cache under the runner pods'
       # node-wide lock before setup-go, so parallel jobs on a cold cache (a
       # src/go.mod bump) stop clobbering each other's rm -rf + copy (#11175,
       # #10234). Never fails the job.
       - name: Warm shared Go tool cache (serialize the cold-cache population)
-        if: steps.select.outputs.run == 'true'
+        if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: steps.select.outputs.run == 'true'
+        if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
         with:
           cache: false
           go-version-file: src/go.mod
       - name: Guard shared Go cache (fall back when the runner volume is full)
         if: steps.select.outputs.run == 'true'
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+      # Opt-in remote Go build cache (HIVE_GOCACHEPROG, default off): read-only here,
+      # local GOCACHE fallback when the backend is unreachable. See .github/actions/gocacheprog.
+      - name: Remote Go build cache (read-only, flag-gated)
+        if: steps.select.outputs.run == 'true'
+        uses: ./.github/actions/gocacheprog
+        with:
+          mode: read
+          flavor: race
+          enabled: ${{ vars.HIVE_GOCACHEPROG }}
+          endpoint: ${{ vars.HIVE_GOCACHEPROG_ENDPOINT }}
+          access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+          access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+          head-repo: ${{ github.event.pull_request.head.repo.full_name }}
       # Fill GOMODCACHE up front with bounded retries so a transient
       # proxy.golang.org stream reset (INTERNAL_ERROR, #14976) cannot fail the
       # job's first module-fetching step; see .github/actions/go-mod-download-retry.
@@ -609,6 +663,11 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          # Hot-CI phase 1: use the gotestsum baked into the runner image.
+          if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+            echo "using baked $(gotestsum --version)"
+            exit 0
+          fi
           # Bounded retries (#23062): a transient sum.golang.org or
           # proxy.golang.org stream reset must not fail the shard before its
           # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -643,7 +702,7 @@ jobs:
             hive-go-build-${{ runner.os }}-${{ runner.arch }}-
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: steps.select.outputs.run == 'true'
+        if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
         with:
           node-version: '22'
       - name: Guard shared node tool cache (repair a half-written entry)
@@ -730,7 +789,7 @@ jobs:
             echo "::error::go test -list produced no test functions for $PKG — refusing to run an empty slice (fail closed)"
             exit 1
           fi
-          awk -v n="$TOTAL" -v i="$IDX" 'NR % n == i - 1' all-tests.txt > slice.txt
+          bash "$GITHUB_WORKSPACE/.github/scripts/slice-tests.sh" all-tests.txt "$TOTAL" "$IDX" "$GITHUB_WORKSPACE/.github/scripts/slice-weights/$LANE.txt" > slice.txt
           echo "slice $IDX/$TOTAL: $(wc -l < slice.txt) of $(wc -l < all-tests.txt) test functions"
           if [ ! -s slice.txt ]; then
             echo "::error::empty $LANE slice — failing closed"
@@ -839,7 +898,7 @@ jobs:
     # alongside scope instead of paying another runner-queue round trip.
     # Shards and both required aggregates still depend on successful scope.
     if: ${{ !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     outputs:
       matrix: ${{ steps.partition.outputs.matrix }}
@@ -1003,6 +1062,7 @@ jobs:
             | awk '$0 == "github.com/hivecommons/hive/pkg/hub" { next }
                    $0 == "github.com/hivecommons/hive/pkg/dashboard" { next }
                    $0 == "github.com/hivecommons/hive/pkg/scheduler" { next }
+                   $0 == "github.com/hivecommons/hive/pkg/github" { next }
                    { print }' \
             | LC_ALL=C sort > rest-pkgs.txt
           if [ ! -s rest-pkgs.txt ]; then
@@ -1040,32 +1100,31 @@ jobs:
             case "$1" in
               */pkg/dashboard)  echo 219 ;;
               */pkg/scheduler)  echo 199 ;;
-              */pkg/hub/spoke)  echo 85 ;;
-              */pkg/config)     echo 82 ;;
-              */pkg/github)     echo 70 ;;
-              */cmd/hive)       echo 69 ;;
-              */crux/proxy)     echo 56 ;;
-              */pkg/dashboard/webstatic) echo 35 ;;
-              */pkg/hubbackup)  echo 30 ;;
-              */pkg/advisory)   echo 29 ;;
-              */internal/testutil) echo 22 ;;
-              */pkg/ioscan)     echo 16 ;;
-              */pkg/hivectl)    echo 15 ;;
-              */pkg/tui)        echo 14 ;;
-              */pkg/discord)    echo 12 ;;
-              */pkg/fleetreport) echo 11 ;;
-              */pkg/hivectl/commands) echo 10 ;;
-              */pkg/stageengine) echo 10 ;;
-              */pkg/writeback) echo 10 ;;
-              */pkg/apphealth)  echo 9 ;;
-              */pkg/rotation)   echo 9 ;;
-              */pkg/beads)      echo 8 ;;
-              */pkg/github/automerge) echo 8 ;;
-              */crux/api/callback) echo 6 ;;
-              */crux/inference) echo 6 ;;
-              */cmd/hive-backup) echo 5 ;;
-              */pkg/mint)       echo 5 ;;
-              */pkg/policies)   echo 5 ;;
+              */pkg/github)     echo 476 ;;
+              */cmd/hive)       echo 209 ;;
+              */crux/proxy)     echo 201 ;;
+              */pkg/hubbackup)  echo 175 ;;
+              */pkg/github/automerge) echo 160 ;;
+              */crux/lanes)     echo 128 ;;
+              */pkg/config)     echo 126 ;;
+              */pkg/hivectl/commands) echo 113 ;;
+              */pkg/dashboard/webstatic) echo 99 ;;
+              */pkg/hub/spoke)  echo 89 ;;
+              */pkg/outcomebench) echo 85 ;;
+              */pkg/ioscan)     echo 55 ;;
+              */pkg/fleetreport) echo 41 ;;
+              */pkg/meetings/betty) echo 35 ;;
+              */internal/testutil) echo 33 ;;
+              */pkg/convergence/integration) echo 29 ;;
+              */pkg/advisory)   echo 27 ;;
+              */pkg/chat)       echo 26 ;;
+              */pkg/tui)        echo 24 ;;
+              */crux/pushbroker) echo 24 ;;
+              */pkg/adminmcp)   echo 23 ;;
+              */pkg/stageengine) echo 20 ;;
+              */crux/toolapprove) echo 16 ;;
+              */pkg/customers)  echo 14 ;;
+              */crux/kubejob)   echo 11 ;;
               *)                echo 1  ;;
             esac
           }
@@ -1104,7 +1163,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.list-packages.outputs.matrix) }}
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     defaults:
       run:
@@ -1133,21 +1192,28 @@ jobs:
         with:
           persist-credentials: ${{ !inputs.integration_candidate }}
 
+      # Hot-CI phase 1: when the runner image bakes Go (matching go.mod) and
+      # Node 22, skip the tool-cache guard and setup-go/setup-node below. Older
+      # images and hosted runners report false and run the steps as before.
+      - name: Detect baked Go/Node toolchain
+        id: baked
+        if: steps.select.outputs.run == 'true'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
       # Populate the shared node-local Go tool cache under the runner pods'
       # node-wide lock before setup-go, so parallel jobs on a cold cache (a
       # src/go.mod bump) stop clobbering each other's rm -rf + copy (#11175,
       # #10234). Never fails the job.
       - name: Warm shared Go tool cache (serialize the cold-cache population)
-        if: steps.select.outputs.run == 'true'
+        if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: steps.select.outputs.run == 'true'
+        if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
         with:
           cache: false
           go-version-file: src/go.mod
       # Dashboard tests execute JavaScript even on runners without preinstalled Node.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: steps.select.outputs.run == 'true'
+        if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
         with:
           node-version: '22'
       - name: Guard shared node tool cache (repair a half-written entry)
@@ -1172,6 +1238,19 @@ jobs:
       - name: Guard shared Go cache (fall back when the runner volume is full)
         if: steps.select.outputs.run == 'true'
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+      # Opt-in remote Go build cache (HIVE_GOCACHEPROG, default off): read-only here,
+      # local GOCACHE fallback when the backend is unreachable. See .github/actions/gocacheprog.
+      - name: Remote Go build cache (read-only, flag-gated)
+        if: steps.select.outputs.run == 'true'
+        uses: ./.github/actions/gocacheprog
+        with:
+          mode: read
+          flavor: race
+          enabled: ${{ vars.HIVE_GOCACHEPROG }}
+          endpoint: ${{ vars.HIVE_GOCACHEPROG_ENDPOINT }}
+          access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+          access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+          head-repo: ${{ github.event.pull_request.head.repo.full_name }}
       # Fill GOMODCACHE up front with bounded retries so a transient
       # proxy.golang.org stream reset (INTERNAL_ERROR, #14976) cannot fail the
       # job's first module-fetching step; see .github/actions/go-mod-download-retry.
@@ -1183,6 +1262,11 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          # Hot-CI phase 1: use the gotestsum baked into the runner image.
+          if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+            echo "using baked $(gotestsum --version)"
+            exit 0
+          fi
           # Bounded retries (#23062): a transient sum.golang.org or
           # proxy.golang.org stream reset must not fail the shard before its
           # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -1338,16 +1422,17 @@ jobs:
   test-dashboard-shuffle:
     needs: [required-context-scope, list-packages]
     if: ${{ (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-tests == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
-    name: test (dashboard shuffle ${{ matrix.idx }}/3)
+    name: test (dashboard shuffle ${{ matrix.idx }}/5)
     strategy:
       fail-fast: false
       matrix:
-        # Three slices, not two: the slice regex is passed as ONE argv string
+        # Five slices (was three; slices ran 400-490s on 2026-12-17, the v2
+        # Tests critical path). Not two: the slice regex is passed as ONE argv string
         # and Linux caps a single argument at 128 KiB (MAX_ARG_STRLEN). At
         # ~6600 dashboard test functions a 1/2 slice is ~130 KiB and gotestsum
-        # fails to exec with "Argument list too long"; 1/3 leaves headroom.
-        idx: [1, 2, 3]
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+        # fails to exec with "Argument list too long"; 1/3 left headroom and 1/5 leaves more.
+        idx: [1, 2, 3, 4, 5]
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -1367,6 +1452,9 @@ jobs:
           if [ "$SELECTION" = partial ] && [ "$RUN_LANE" = false ]; then
             echo "Affected-package selection: pkg/dashboard is not affected by this diff; reporting success without running tests. Push and scheduled runs test it in full."
             echo "run=false" >> "$GITHUB_OUTPUT"
+          elif [ "$SHUFFLE_SCOPE" = false ]; then
+            echo "Shuffle scope: the diff touches nothing pkg/dashboard's test order can depend on; reporting success without the shuffled run. Push, merge-queue and scheduled runs shuffle in full."
+            echo "run=false" >> "$GITHUB_OUTPUT"
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
@@ -1376,21 +1464,28 @@ jobs:
         with:
           persist-credentials: ${{ !inputs.integration_candidate }}
 
+      # Hot-CI phase 1: when the runner image bakes Go (matching go.mod) and
+      # Node 22, skip the tool-cache guard and setup-go/setup-node below. Older
+      # images and hosted runners report false and run the steps as before.
+      - name: Detect baked Go/Node toolchain
+        id: baked
+        if: steps.select.outputs.run == 'true'
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-baked-toolchain.sh"
       # Populate the shared node-local Go tool cache under the runner pods'
       # node-wide lock before setup-go, so parallel jobs on a cold cache (a
       # src/go.mod bump) stop clobbering each other's rm -rf + copy (#11175,
       # #10234). Never fails the job.
       - name: Warm shared Go tool cache (serialize the cold-cache population)
-        if: steps.select.outputs.run == 'true'
+        if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: steps.select.outputs.run == 'true'
+        if: steps.select.outputs.run == 'true' && steps.baked.outputs.go != 'true'
         with:
           cache: false
           go-version-file: src/go.mod
       # Dashboard tests execute JavaScript even on runners without preinstalled Node.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: steps.select.outputs.run == 'true'
+        if: steps.select.outputs.run == 'true' && steps.baked.outputs.node != 'true'
         with:
           node-version: '22'
       - name: Guard shared node tool cache (repair a half-written entry)
@@ -1415,6 +1510,19 @@ jobs:
       - name: Guard shared Go cache (fall back when the runner volume is full)
         if: steps.select.outputs.run == 'true'
         run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+      # Opt-in remote Go build cache (HIVE_GOCACHEPROG, default off): read-only here,
+      # local GOCACHE fallback when the backend is unreachable. See .github/actions/gocacheprog.
+      - name: Remote Go build cache (read-only, flag-gated)
+        if: steps.select.outputs.run == 'true'
+        uses: ./.github/actions/gocacheprog
+        with:
+          mode: read
+          flavor: race
+          enabled: ${{ vars.HIVE_GOCACHEPROG }}
+          endpoint: ${{ vars.HIVE_GOCACHEPROG_ENDPOINT }}
+          access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RO_KEY }}
+          access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RO_SECRET }}
+          head-repo: ${{ github.event.pull_request.head.repo.full_name }}
       # Fill GOMODCACHE up front with bounded retries so a transient
       # proxy.golang.org stream reset (INTERNAL_ERROR, #14976) cannot fail the
       # job's first module-fetching step; see .github/actions/go-mod-download-retry.
@@ -1426,6 +1534,11 @@ jobs:
         if: steps.select.outputs.run == 'true'
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          # Hot-CI phase 1: use the gotestsum baked into the runner image.
+          if command -v gotestsum >/dev/null 2>&1 && gotestsum --version 2>&1 | grep -q '1\.13\.0'; then
+            echo "using baked $(gotestsum --version)"
+            exit 0
+          fi
           # Bounded retries (#23062): a transient sum.golang.org or
           # proxy.golang.org stream reset must not fail the shard before its
           # tests start. Same policy as .github/actions/go-mod-download-retry:
@@ -1514,7 +1627,7 @@ jobs:
             echo "::error::go test -list produced no test functions for pkg/dashboard — refusing to run an empty slice (fail closed)"
             exit 1
           fi
-          awk -v n="$TOTAL" -v i="$IDX" 'NR % n == i - 1' all-tests.txt > slice.txt
+          bash "$GITHUB_WORKSPACE/.github/scripts/slice-tests.sh" all-tests.txt "$TOTAL" "$IDX" "$GITHUB_WORKSPACE/.github/scripts/slice-weights/dashboard.txt" > slice.txt
           echo "slice $IDX/$TOTAL: $(wc -l < slice.txt) of $(wc -l < all-tests.txt) test functions"
           if [ ! -s slice.txt ]; then
             echo "::error::empty dashboard slice — failing closed"
@@ -1567,7 +1680,7 @@ jobs:
       - name: Surface flaky reruns
         id: flaky-reruns
         if: ${{ steps.select.outputs.run == 'true' && (always()) }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-gotestsum-flake-summary.sh" "flaky-tests-dashboard-shuffle-${{ matrix.idx }}.txt" "dashboard shuffle ${{ matrix.idx }}/3"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-gotestsum-flake-summary.sh" "flaky-tests-dashboard-shuffle-${{ matrix.idx }}.txt" "dashboard shuffle ${{ matrix.idx }}/5"
 
       - name: Upload flaky rerun report
         if: ${{ steps.select.outputs.run == 'true' && (always() && steps.flaky-reruns.outputs.has-flakes == 'true') }}
@@ -1580,7 +1693,7 @@ jobs:
 
       - name: Slowest tests in this lane
         if: ${{ steps.select.outputs.run == 'true' && (always()) }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/slowest-tests.sh" "dashboard shuffle ${{ matrix.idx }}/3" test-dashboard-shuffle-${{ matrix.idx }}.log
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/slowest-tests.sh" "dashboard shuffle ${{ matrix.idx }}/5" test-dashboard-shuffle-${{ matrix.idx }}.log
 
       - name: Upload shuffle log
         if: ${{ steps.select.outputs.run == 'true' && (failure()) }}
@@ -1605,7 +1718,7 @@ jobs:
     # the surviving run still fail-closes on any non-success shard result.
     # Required on v5: keep on the self-hosted pool so a GitHub-hosted runner
     # outage does not make otherwise-mergeable PRs impossible to merge.
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     needs: [required-context-scope, list-packages, test-hub, test-sliced, test-rest, test-dashboard-shuffle]
     steps:
@@ -1622,6 +1735,7 @@ jobs:
           RUN_HUB: ${{ needs.list-packages.outputs.run-hub }}
           RUN_DASHBOARD: ${{ needs.list-packages.outputs.run-dashboard }}
           RUN_SCHEDULER: ${{ needs.list-packages.outputs.run-scheduler }}
+          RUN_GITHUB: ${{ needs.list-packages.outputs.run-github }}
         run: |
           set -euo pipefail
 
@@ -1744,7 +1858,7 @@ jobs:
     if: ${{ always() && (inputs.integration_candidate || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-gate/'))) }}
     # Required on v5: keep on the self-hosted pool so a GitHub-hosted runner
     # outage does not make otherwise-mergeable PRs impossible to merge.
-    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     needs: [required-context-scope, list-packages, test-hub, test-sliced, test-rest]
     steps:
@@ -2286,7 +2400,7 @@ jobs:
   patch-coverage:
     if: ${{ !inputs.integration_candidate && github.event_name == 'pull_request' && needs.coverage.result == 'success' && needs.required-context-scope.outputs.run-tests == 'true' && !cancelled() }}
     needs: [coverage, required-context-scope]
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',v2-tests-patch-coverage,') || contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',all,')) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -2326,7 +2440,7 @@ jobs:
             --advisory
   create-issue-on-failure:
     if: "!inputs.integration_candidate && (failure() || cancelled()) && github.event_name == 'schedule'"
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     needs: [list-packages, test-hub, test-sliced, test-rest, test-dashboard-shuffle]
     permissions:
@@ -2531,7 +2645,7 @@ jobs:
   # other branches and would only thrash the repo's 10GB cache budget.
   warm-build-cache:
     if: "!inputs.integration_candidate && github.event_name != 'pull_request' && !contains(vars.HIVE_RUNNER_LABELS, 'hive-runners')"
-    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 40
     defaults:
       run:
@@ -2609,3 +2723,67 @@ jobs:
         with:
           path: ~/.cache/go-build
           key: hive-go-build-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+
+  # Trusted writer for the optional remote Go build cache (HIVE_GOCACHEPROG,
+  # default off). Runs on the self-hosted pool for every default-branch push,
+  # compiles the tree with the same flags the PR lanes use and pushes the
+  # objects to the in-cluster S3 store. PR jobs only READ that store. The
+  # write credentials live in the `gocache-write` environment, which must be
+  # restricted to the default branch so no PR workflow can ever read them.
+  # Not a required check; failures here never affect PRs.
+  warm-gocacheprog:
+    if: "!inputs.integration_candidate && vars.HIVE_GOCACHEPROG == '1' && github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && contains(vars.HIVE_RUNNER_LABELS, 'hive-runners')"
+    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    environment: gocache-write
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Warm shared Go tool cache (serialize the cold-cache population)
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          cache: false
+          go-version-file: src/go.mod
+      - name: Guard shared Go cache (fall back when the runner volume is full)
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+      - name: Download Go modules (retry transient proxy resets)
+        uses: ./.github/actions/go-mod-download-retry
+      - name: Prepare cgo toolchain for race tests
+        id: prepare-cgo-toolchain
+        env:
+          HIVE_CI_MISSING_TOOLCHAIN_SOFT_FAIL: '1'
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/ci-install-tool.sh" \
+            --require gcc --for '-race tests' \
+            --apt 'gcc libc6-dev' --apk 'gcc musl-dev' --verify 'gcc --version'
+
+      - name: Remote Go build cache (write, race)
+        if: steps.prepare-cgo-toolchain.outputs.toolchain-ready == 'true'
+        uses: ./.github/actions/gocacheprog
+        with:
+          mode: write
+          flavor: race
+          enabled: ${{ vars.HIVE_GOCACHEPROG }}
+          endpoint: ${{ vars.HIVE_GOCACHEPROG_ENDPOINT }}
+          access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RW_KEY }}
+          access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RW_SECRET }}
+      - name: Compile race test binaries into the remote cache
+        if: steps.prepare-cgo-toolchain.outputs.toolchain-ready == 'true'
+        run: go test -race -count=1 -run '^$' ./pkg/... ./cmd/... ./internal/... ./crux/... > /dev/null
+
+      - name: Remote Go build cache (write, plain)
+        uses: ./.github/actions/gocacheprog
+        with:
+          mode: write
+          flavor: plain
+          enabled: ${{ vars.HIVE_GOCACHEPROG }}
+          endpoint: ${{ vars.HIVE_GOCACHEPROG_ENDPOINT }}
+          access-key-id: ${{ secrets.HIVE_GOCACHEPROG_RW_KEY }}
+          access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RW_SECRET }}
+      - name: Compile the plain build into the remote cache
+        run: go build ./... ./crux/...

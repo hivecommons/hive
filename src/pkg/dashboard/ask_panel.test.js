@@ -297,3 +297,26 @@ test('opener: false builds no Ask button, needs no slot, and closing returns foc
     delete global.document; delete global.window; delete global.fetch;
   }
 });
+
+test('a 502 carrying an upstream_error Result shows its message with Retry', async () => {
+  const dom = fakeDom();
+  global.document = dom.doc;
+  global.window = { matchMedia: () => ({ matches: false }) };
+  global.fetch = async (url) => {
+    if (url.endsWith('/status')) return { ok: true, json: async () => ({ enabled: true, consented: true, docs_url: 'https://docs.hivecommons.dev/' }) };
+    return { ok: false, status: 502, json: async () => ({ outcome: 'upstream_error', message: 'Hive unreachable: its tunnel is down or not responding. Try again after it reconnects.' }) };
+  };
+  try {
+    const slot = dom.doc.createElement('div');
+    const { mount } = require(PANEL_PATH);
+    const panel = await mount({ slot });
+    dom.byId['hive-ask-input'].value = 'q';
+    panel.all().find(n => n.tagName === 'form').fire('submit');
+    for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r));
+    const text = panel.all().find(n => n.className === 'hive-ask-text');
+    assert.ok(text && /Hive unreachable/.test(text.textContent), 'the hub message is shown');
+    assert.ok(panel.all().find(n => n.className === 'hive-ask-retry'), 'an inline Retry button');
+  } finally {
+    delete global.document; delete global.window; delete global.fetch;
+  }
+});

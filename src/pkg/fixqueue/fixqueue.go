@@ -1,24 +1,10 @@
-// Package fixqueue is the per-contributor red-PR fix scheduler behind
-// stage/072-returned-to-contributor (hivecommons/hive#12436).
-//
-// The governing rule, in the operator's words: "contributors should clean up
-// their mess before taking on new stuff". Every ordering decision the relay
-// makes for a contributor — at a task boundary, on a dequeue, on a new-issue
-// claim — asks this scheduler first. The scheduler only decides; it performs
-// no I/O, so the dashboard hub (which owns the relay sockets) and the
-// automerge stage engine (which owns the GitHub comments) stay the writers.
-//
-// Backpressure: a contributor with twenty PRs of which nineteen are red must
-// not be interrupted beyond their advertised capacity for parallel work. At
-// most Capacity.Slots() fix tasks are in flight per contributor; the rest wait
-// in a per-contributor FIFO ordered by PR age (oldest first), with a human
-// changes_requested outranking CI-red. Overflow that waits past its grace is
-// handed back to the hive (Overflow) instead of interrupting the human.
-//
-// CI pressure (hivecommons/hive#22651): while an item's repo is saturated in
-// enforce mode, the queue head is the item closest to merge (see
-// pkg/cipressure) rather than the oldest, and items not admitted are parked
-// in place until the level drops or the age boost admits them.
+// Package fixqueue is the global red-PR fix scheduler for rework.
+// Once a PR is opened, its rework is lane-agnostic: any free relay (any
+// identity), the hive lane, or a human operator may claim it. A claim is a
+// short-lived lease that ends when the PR is opened, a fixing commit is
+// pushed, the lease expires (backstop for abandoned claims), or the fix is
+// completed. The one invariant is atomicity: two lanes must never both work
+// the same PR.
 package fixqueue
 
 import (
@@ -64,7 +50,7 @@ type Cause struct {
 
 func (c Cause) coalescable() bool { return c.Check != "" && c.Signature != "" }
 
-// Item is one red PR waiting for its author.
+// Item is one red PR waiting for a fix.
 type Item struct {
 	Repo     string
 	Number   int
@@ -92,6 +78,24 @@ type Item struct {
 	RerouteFrom   string
 	RerouteBy     string
 	RerouteReason string
+	// Owner is the GitHub username the item is bound to (empty: any
+	// fix-capable relay may take it). Author-direction items set it to the
+	// PR author so the dispatch filter offers a recorded direction to the
+	// author's relay alone (hivecommons/hive#24343) even in the global
+	// queue.
+	Owner string
+	// Author is the PR author's login, as the enqueueing path knew it
+	// (hivecommons/hive#24967): the rework run record keeps it so the
+	// contributor run history can say whose PR each rework reworked. Empty
+	// when the enqueueing path did not know it; the dispatch then fills it
+	// from the stage record, whose Author field the lane maintains.
+	Author string
+	// ReleasedToQueue is set when the item entered the queue through an
+	// operator's release rather than a nudge or a targeted reroute: no lane
+	// is addressed, and any fix-capable relay may take it. The dispatch
+	// prompt then words the hand-off as unclaimed work instead of work
+	// addressed to the taking relay.
+	ReleasedToQueue bool
 	// Closeness is how close the PR is to merging; it orders and admits the
 	// item while its repo's CI is saturated (#22651).
 	Closeness cipressure.Closeness
@@ -116,6 +120,10 @@ type Capacity struct {
 	// Max is the relay's max_parallel_fixes (sessions including the primary
 	// when Parallel). Zero/unadvertised reads as 1.
 	Max int
+	// Holder is the asking contributor. When set, only the dispatches that
+	// contributor holds count against its slots; empty counts every in-flight
+	// dispatch (hivecommons/hive#24841).
+	Holder string
 }
 
 func (c Capacity) spawns() bool { return c.Parallel && c.Max >= 2 }
@@ -160,6 +168,8 @@ type Dispatch struct {
 	// overflow): a RemoveFor caller's cause, or the scheduler's own. Empty
 	// on a dispatch handed out to a relay.
 	Reason string
+	// Lease is the lease held on this dispatch (nil if no lease or released).
+	Lease *Lease
 }
 
 // Scheduler-side reasons on the log lines of events that move items out of
@@ -176,7 +186,7 @@ const (
 	ReasonUnspecified = "unspecified"
 )
 
-// Status is the per-contributor view exposed on the profile API.
+// Status is the global view exposed on the profile API.
 type Status struct {
 	Queued   int      `json:"queued"`
 	InFlight int      `json:"in_flight"`
@@ -217,14 +227,69 @@ type Options struct {
 // DefaultMinFocusWindow is contribute.min_focus_window's default.
 const DefaultMinFocusWindow = 30 * time.Minute
 
+// LeaseTTL is the time-to-live for a fix dispatch lease. A relay that takes a
+// fix must complete the fix or push a fixing commit before it expires. The
+// lease is clamped to [LeaseTTLMin, LeaseTTLMax] when set.
+const (
+	LeaseTTLMin     = 5 * time.Minute
+	LeaseTTLMax     = 60 * time.Minute
+	DefaultLeaseTTL = 15 * time.Minute
+)
+
+// Lease holds the lease information for a dispatched fix task.
+type Lease struct {
+	// Owner is the identity that took the lease (contributor username).
+	Owner string
+	// RelayID is the relay instance that took the lease (connection ID).
+	RelayID string
+	// ExpiresAt is when the lease expires.
+	ExpiresAt time.Time
+	// Reason is why the lease was released (empty while active).
+	Reason string
+	// ReleasedAt is when the lease was released (zero while active).
+	ReleasedAt time.Time
+	// ReleasedBy is who released the lease (empty while active).
+	ReleasedBy string
+}
+
+// IsExpired reports whether the lease has expired.
+func (l *Lease) IsExpired(now time.Time) bool {
+	return !l.ExpiresAt.IsZero() && now.After(l.ExpiresAt)
+}
+
+// IsActive reports whether the lease is currently active (not released, not expired).
+func (l *Lease) IsActive(now time.Time) bool {
+	return l.ReleasedAt.IsZero() && !l.IsExpired(now)
+}
+
 type dispatch struct {
 	id    string
 	mode  Mode
 	items map[string]Item
 	at    time.Time
+	lease *Lease
+	// holder is the contributor that holds the dispatch, set at booking and
+	// when a lease is taken.
+	holder string
+
+	// armedAt is when the lease was last set or re-armed; progressAt is when
+	// the relay last reported progress on this dispatch (RenewLease). The
+	// hub's expiry sweep re-arms an expired lease a live connection still
+	// holds only while progressAt stays ahead of armedAt, so a relay that
+	// has gone quiet cannot hold its dispatch forever
+	// (hivecommons/hive#24852).
+	armedAt    time.Time
+	progressAt time.Time
 }
 
-type contributor struct {
+// LogFunc receives one line per enqueue/dispatch/dequeue/overflow.
+type LogFunc func(event, user string, d Dispatch, queued int)
+
+// Scheduler is the global fix queue. Safe for concurrent use.
+type Scheduler struct {
+	mu   sync.Mutex
+	opts Options
+	// Global queue (not per-contributor).
 	queue    []Item
 	inflight []*dispatch
 	// preempted is true while a preemption is in flight (preempt mode allows one).
@@ -232,17 +297,7 @@ type contributor struct {
 	// focusUntil protects the resumed primary after a preemption completes.
 	focusUntil time.Time
 	seq        int
-}
-
-// LogFunc receives one line per enqueue/dispatch/dequeue/overflow.
-type LogFunc func(event, user string, d Dispatch, queued int)
-
-// Scheduler is the per-contributor fix queue. Safe for concurrent use.
-type Scheduler struct {
-	mu    sync.Mutex
-	opts  Options
-	by    map[string]*contributor
-	onLog LogFunc
+	onLog      LogFunc
 }
 
 // New returns an empty scheduler.
@@ -259,7 +314,7 @@ func New(opts Options) *Scheduler {
 	if opts.Pressure == nil {
 		opts.Pressure = cipressure.Default
 	}
-	return &Scheduler{opts: opts, by: map[string]*contributor{}}
+	return &Scheduler{opts: opts}
 }
 
 // newEpoch returns a short random scheduler epoch. Should the system's
@@ -296,47 +351,35 @@ func (s *Scheduler) SetMinFocusWindow(d time.Duration) {
 	}
 }
 
-func norm(user string) string { return strings.ToLower(strings.TrimSpace(user)) }
-
-func (s *Scheduler) get(user string) *contributor {
-	c := s.by[norm(user)]
-	if c == nil {
-		c = &contributor{}
-		s.by[norm(user)] = c
-	}
-	return c
-}
-
-// Enqueue adds (or refreshes) a red PR for user. It returns true when the
-// item was new. An item already queued or in flight is refreshed in place
-// (new head, same fix session) and keeps its place.
+// Enqueue adds (or refreshes) a red PR to the global queue. It returns true
+// when the item was new. An item already queued or in flight is refreshed in
+// place (new head, same fix session) and keeps its place.
 func (s *Scheduler) Enqueue(user string, it Item) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c := s.get(user)
 	if s.opts.Closeness != nil {
 		it.Closeness = s.opts.Closeness(it.Repo, it.Number)
 	}
 	key := it.Key()
-	for _, d := range c.inflight {
+	for _, d := range s.inflight {
 		if old, ok := d.items[key]; ok {
 			it.EnqueuedAt, it.Attempts, it.NotBefore = old.EnqueuedAt, old.Attempts, old.NotBefore
 			d.items[key] = it
 			return false
 		}
 	}
-	for i, q := range c.queue {
+	for i, q := range s.queue {
 		if q.Key() == key {
 			it.EnqueuedAt, it.Attempts, it.NotBefore = q.EnqueuedAt, q.Attempts, q.NotBefore
-			c.queue[i] = it
-			sortQueue(c.queue)
+			s.queue[i] = it
+			sortQueue(s.queue)
 			return false
 		}
 	}
 	it.EnqueuedAt = s.opts.Now()
-	c.queue = append(c.queue, it)
-	sortQueue(c.queue)
-	s.log("enqueue", user, Dispatch{Items: []Item{it}}, len(c.queue))
+	s.queue = append(s.queue, it)
+	sortQueue(s.queue)
+	s.log("enqueue", "", Dispatch{Items: []Item{it}}, len(s.queue))
 	return true
 }
 
@@ -353,7 +396,7 @@ func sortQueue(q []Item) {
 	})
 }
 
-// Remove drops a PR from user's queue or in-flight set (it went green, was
+// Remove drops a PR from the global queue or in-flight set (it went green, was
 // closed, or left stage 072). It returns true when a slot was freed. The
 // log line says "unspecified"; callers that know why use RemoveFor.
 func (s *Scheduler) Remove(user, repo string, number int) bool {
@@ -365,10 +408,30 @@ func (s *Scheduler) Remove(user, repo string, number int) bool {
 func (s *Scheduler) RemoveQueued(user string, checked Item, reason string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c := s.by[norm(user)]; c != nil {
-		if i := slices.Index(c.queue, checked); i >= 0 {
-			c.queue = slices.Delete(c.queue, i, i+1)
-			s.log("remove", user, Dispatch{Items: []Item{checked}, Reason: reason}, len(c.queue))
+	if i := slices.Index(s.queue, checked); i >= 0 {
+		s.queue = slices.Delete(s.queue, i, i+1)
+		s.log("remove", "", Dispatch{Items: []Item{checked}, Reason: reason}, len(s.queue))
+		return true
+	}
+	return false
+}
+
+// RemoveQueuedFor is RemoveFor that touches the pending queue only: an
+// in-flight dispatch carrying repo#number keeps its items and settles on its
+// own, so a caller withdrawing queued work (an operator's release to the
+// unclaimed queue, hivecommons/hive#25040) never recalls mid-run work. It
+// returns true when a queued item was removed.
+func (s *Scheduler) RemoveQueuedFor(user, repo string, number int, reason string) bool {
+	if reason = strings.TrimSpace(reason); reason == "" {
+		reason = ReasonUnspecified
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := Key(repo, number)
+	for i, q := range s.queue {
+		if q.Key() == key {
+			s.queue = append(s.queue[:i], s.queue[i+1:]...)
+			s.log("remove", "", Dispatch{Items: []Item{q}, Reason: reason}, len(s.queue))
 			return true
 		}
 	}
@@ -383,25 +446,21 @@ func (s *Scheduler) RemoveFor(user, repo string, number int, reason string) bool
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.by[norm(user)]
-	if !ok {
-		return false
-	}
 	key := Key(repo, number)
-	for i, q := range c.queue {
+	for i, q := range s.queue {
 		if q.Key() == key {
-			c.queue = append(c.queue[:i], c.queue[i+1:]...)
-			s.log("remove", user, Dispatch{Items: []Item{q}, Reason: reason}, len(c.queue))
+			s.queue = append(s.queue[:i], s.queue[i+1:]...)
+			s.log("remove", "", Dispatch{Items: []Item{q}, Reason: reason}, len(s.queue))
 			return false
 		}
 	}
-	for i, d := range c.inflight {
+	for i, d := range s.inflight {
 		if it, ok := d.items[key]; ok {
 			delete(d.items, key)
-			s.log("remove", user, Dispatch{ID: d.id, Mode: d.mode, Items: []Item{it}, Reason: reason}, len(c.queue))
+			s.log("remove", "", Dispatch{ID: d.id, Mode: d.mode, Items: []Item{it}, Reason: reason}, len(s.queue))
 			if len(d.items) == 0 {
-				c.inflight = append(c.inflight[:i], c.inflight[i+1:]...)
-				s.settle(user, c, d, reason)
+				s.inflight = append(s.inflight[:i], s.inflight[i+1:]...)
+				s.settle(d, reason)
 				return true
 			}
 			return false
@@ -413,14 +472,14 @@ func (s *Scheduler) RemoveFor(user, repo string, number int, reason string) bool
 // settle records a finished dispatch: a completed preemption starts the
 // focus window for the resumed primary task. reason goes on the "dequeue"
 // line.
-func (s *Scheduler) settle(user string, c *contributor, d *dispatch, reason string) {
+func (s *Scheduler) settle(d *dispatch, reason string) {
 	if d.mode == ModePreempt {
-		c.preempted = false
-		c.focusUntil = s.opts.Now().Add(s.opts.MinFocusWindow)
+		s.preempted = false
+		s.focusUntil = s.opts.Now().Add(s.opts.MinFocusWindow)
 	}
 	out := d.public()
 	out.Reason = reason
-	s.log("dequeue", user, out, len(c.queue))
+	s.log("dequeue", "", out, len(s.queue))
 }
 
 // Complete marks the fix session covering repo#number done (the relay
@@ -429,15 +488,11 @@ func (s *Scheduler) settle(user string, c *contributor, d *dispatch, reason stri
 func (s *Scheduler) Complete(user, repo string, number int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.by[norm(user)]
-	if !ok {
-		return false
-	}
 	key := Key(repo, number)
-	for i, d := range c.inflight {
+	for i, d := range s.inflight {
 		if _, ok := d.items[key]; ok {
-			c.inflight = append(c.inflight[:i], c.inflight[i+1:]...)
-			s.settle(user, c, d, ReasonFixFinished)
+			s.inflight = append(s.inflight[:i], s.inflight[i+1:]...)
+			s.settle(d, ReasonFixFinished)
 			return true
 		}
 	}
@@ -448,14 +503,10 @@ func (s *Scheduler) Complete(user, repo string, number int) bool {
 func (s *Scheduler) CompleteDispatch(user, id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.by[norm(user)]
-	if !ok {
-		return false
-	}
-	for i, d := range c.inflight {
+	for i, d := range s.inflight {
 		if d.id == id {
-			c.inflight = append(c.inflight[:i], c.inflight[i+1:]...)
-			s.settle(user, c, d, ReasonFixFinished)
+			s.inflight = append(s.inflight[:i], s.inflight[i+1:]...)
+			s.settle(d, ReasonFixFinished)
 			return true
 		}
 	}
@@ -468,7 +519,7 @@ func (s *Scheduler) CompleteDispatch(user, id string) bool {
 // straight back to a relay that just refused it. It returns the requeued
 // items; nil when id is not in flight.
 func (s *Scheduler) Requeue(user, id string, backoff time.Duration) []Item {
-	return s.unwind(user, id, backoff, true, true, "requeue", ReasonRelayFailed)
+	return s.unwind(id, backoff, true, true, "requeue", ReasonRelayFailed)
 }
 
 // Return is Requeue for a dispatch the relay never started because it was
@@ -476,16 +527,16 @@ func (s *Scheduler) Requeue(user, id string, backoff time.Duration) []Item {
 // with the same backoff but Attempts unchanged, so a refusal that says
 // nothing about the fix never moves a PR toward the relay hand-off limit.
 func (s *Scheduler) Return(user, id string, backoff time.Duration) []Item {
-	return s.unwind(user, id, backoff, false, true, "return", ReasonRelayNotFree)
+	return s.unwind(id, backoff, false, true, "return", ReasonRelayNotFree)
 }
 
-// Release puts an in-flight dispatch back at the head of user's queue
+// Release puts an in-flight dispatch back at the head of the global queue
 // without counting an attempt or booking a backoff: the relay never reported
 // on it (its socket dropped, or it asked for new work while the dispatch was
 // still booked), so nothing about the PR itself failed. nil when id is not
 // in flight.
 func (s *Scheduler) Release(user, id string) []Item {
-	return s.unwind(user, id, 0, false, false, "release", ReasonRelayNeverReplied)
+	return s.unwind(id, 0, false, false, "release", ReasonRelayNeverReplied)
 }
 
 // Drop settles an in-flight dispatch the relay declined before starting it
@@ -505,18 +556,14 @@ func (s *Scheduler) Drop(user, id string) []Item {
 func (s *Scheduler) DropTarget(user, id string, target *Item) []Item {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.by[norm(user)]
-	if !ok {
-		return nil
-	}
-	for i, d := range c.inflight {
+	for i, d := range s.inflight {
 		if d.id != id {
 			continue
 		}
-		c.inflight = append(c.inflight[:i], c.inflight[i+1:]...)
+		s.inflight = append(s.inflight[:i], s.inflight[i+1:]...)
 		if d.mode == ModePreempt {
 			// The primary was never parked: no focus window.
-			c.preempted = false
+			s.preempted = false
 		}
 		out := d.public()
 		if target != nil {
@@ -524,33 +571,29 @@ func (s *Scheduler) DropTarget(user, id string, target *Item) []Item {
 				if it.Key() == target.Key() && it.Cause == target.Cause && (it.HeadSHA == "" || strings.EqualFold(it.HeadSHA, target.HeadSHA)) {
 					return false
 				}
-				c.queue = append(c.queue, it)
+				s.queue = append(s.queue, it)
 				return true
 			})
-			sortQueue(c.queue)
+			sortQueue(s.queue)
 		}
 		out.Reason = ReasonRelayDeclined
-		s.log("drop", user, out, len(c.queue))
+		s.log("drop", "", out, len(s.queue))
 		return out.Items
 	}
 	return nil
 }
 
-func (s *Scheduler) unwind(user, id string, backoff time.Duration, countAttempt, backOff bool, event, reason string) []Item {
+func (s *Scheduler) unwind(id string, backoff time.Duration, countAttempt, backOff bool, event, reason string) []Item {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.by[norm(user)]
-	if !ok {
-		return nil
-	}
-	for i, d := range c.inflight {
+	for i, d := range s.inflight {
 		if d.id != id {
 			continue
 		}
-		c.inflight = append(c.inflight[:i], c.inflight[i+1:]...)
+		s.inflight = append(s.inflight[:i], s.inflight[i+1:]...)
 		if d.mode == ModePreempt {
 			// The primary was never parked for long: no focus window.
-			c.preempted = false
+			s.preempted = false
 		}
 		out := d.public().Items
 		notBefore := s.opts.Now().Add(backoff)
@@ -561,16 +604,16 @@ func (s *Scheduler) unwind(user, id string, backoff time.Duration, countAttempt,
 			if backOff {
 				out[j].NotBefore = notBefore
 			}
-			c.queue = append(c.queue, out[j])
+			s.queue = append(s.queue, out[j])
 		}
-		sortQueue(c.queue)
-		s.log(event, user, Dispatch{ID: d.id, Mode: d.mode, Items: out, Reason: reason}, len(c.queue))
+		sortQueue(s.queue)
+		s.log(event, "", Dispatch{ID: d.id, Mode: d.mode, Items: out, Reason: reason}, len(s.queue))
 		return out
 	}
 	return nil
 }
 
-// Dispatch tries to hand user the next fix while a primary task is running.
+// Dispatch tries to hand out the next fix while a primary task is running.
 // It returns nil when nothing may be dispatched now: empty queue, all slots
 // busy, a preemption still in flight, the resumed primary's focus window
 // has not elapsed, or the queue head is backing off after a failed dispatch.
@@ -579,15 +622,28 @@ func (s *Scheduler) Dispatch(user string, cap Capacity) *Dispatch {
 	return s.DispatchChecked(user, cap, false, nil)
 }
 
+// Accept reports whether the asking relay may be offered it. It runs with the
+// scheduler's lock held: no I/O, and no call back into the scheduler. nil
+// accepts everything (hivecommons/hive#25016).
+type Accept func(it Item) bool
+
+// takes reports whether accept admits it; a nil Accept takes everything.
+func (a Accept) takes(it Item) bool { return a == nil || a(it) }
+
 // headLocked returns the index of the item the next dispatch hands out.
 // Without CI pressure that is the queue head. Items whose repo is saturated
 // compete by closeness to merge (age-boosted from EnqueuedAt); a parked item
 // is skipped, and items of unsaturated repos keep their queue order ahead of
-// any admitted pressured item. ok is false when every item is parked.
-func (s *Scheduler) headLocked(c *contributor) (idx int, ok bool) {
+// any admitted pressured item. An item accept rejects is skipped too, so a
+// PR one relay cannot take never hides the PRs behind it from that relay.
+// ok is false when every item is parked or rejected.
+func (s *Scheduler) headLocked(accept Accept) (idx int, ok bool) {
 	now, boost := s.opts.Now(), s.opts.Pressure.AgeBoost()
 	best, bestTier := -1, cipressure.Tier(-1)
-	for i, q := range c.queue {
+	for i, q := range s.queue {
+		if !accept.takes(q) {
+			continue
+		}
 		tier := cipressure.Tier(-1) // unsaturated: ahead of every tier
 		if s.opts.Pressure.Saturated(q.Repo) {
 			if s.parkedItemLocked(q) {
@@ -611,9 +667,9 @@ func (s *Scheduler) parkedItemLocked(q Item) bool {
 }
 
 // parkedLocked lists the keys headLocked skips as parked.
-func (s *Scheduler) parkedLocked(c *contributor) []string {
+func (s *Scheduler) parkedLocked() []string {
 	var out []string
-	for _, q := range c.queue {
+	for _, q := range s.queue {
 		if s.parkedItemLocked(q) {
 			out = append(out, q.Key())
 		}
@@ -621,20 +677,44 @@ func (s *Scheduler) parkedLocked(c *contributor) []string {
 	return out
 }
 
+// heldLocked counts the in-flight dispatches that occupy cap's slots: the
+// asking contributor's own, or all of them when cap names no holder.
+func (s *Scheduler) heldLocked(cap Capacity) int {
+	if cap.Holder == "" {
+		return len(s.inflight)
+	}
+	n := 0
+	for _, d := range s.inflight {
+		if d.holder == cap.Holder {
+			n++
+		}
+	}
+	return n
+}
+
+// HeldBy returns how many in-flight dispatches the contributor holds.
+func (s *Scheduler) HeldBy(holder string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.heldLocked(Capacity{Holder: holder})
+}
+
 // dispatchableLocked holds the guards of Dispatch (boundary=false) and
-// DispatchAtBoundary (boundary=true).
-func (s *Scheduler) dispatchableLocked(c *contributor, cap Capacity, boundary bool) bool {
-	h, ok := s.headLocked(c)
+// DispatchAtBoundary (boundary=true). The NotBefore test reads the head the
+// accept-filtered queue would hand this relay, so another relay's backing-off
+// PR does not hold this one up.
+func (s *Scheduler) dispatchableLocked(cap Capacity, boundary bool, accept Accept) bool {
+	h, ok := s.headLocked(accept)
 	if !ok {
 		return false
 	}
 	if boundary {
-		return len(c.inflight) < cap.BoundarySlots()
+		return s.heldLocked(cap) < cap.BoundarySlots()
 	}
-	if len(c.inflight) >= cap.Slots() || s.opts.Now().Before(c.queue[h].NotBefore) {
+	if s.heldLocked(cap) >= cap.Slots() || s.opts.Now().Before(s.queue[h].NotBefore) {
 		return false
 	}
-	return cap.Mode() != ModePreempt || (!c.preempted && !s.opts.Now().Before(c.focusUntil))
+	return cap.Mode() != ModePreempt || (!s.preempted && !s.opts.Now().Before(s.focusUntil))
 }
 
 // Next returns the items the next Dispatch (boundary=false) or
@@ -642,20 +722,27 @@ func (s *Scheduler) dispatchableLocked(c *contributor, cap Capacity, boundary bo
 // the caller can check them before they leave the queue. nil when that call
 // would return nil.
 func (s *Scheduler) Next(user string, cap Capacity, boundary bool) []Item {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.nextLocked(s.by[norm(user)], cap, boundary)
+	return s.NextFor(cap, boundary, nil)
 }
 
-func (s *Scheduler) nextLocked(c *contributor, cap Capacity, boundary bool) []Item {
-	if c == nil || !s.dispatchableLocked(c, cap, boundary) {
+// NextFor is Next with an Accept filter: only items the asking relay may be
+// offered are previewed, as the dispatch head and as coalesced partners
+// (hivecommons/hive#25016).
+func (s *Scheduler) NextFor(cap Capacity, boundary bool, accept Accept) []Item {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nextLocked(cap, boundary, accept)
+}
+
+func (s *Scheduler) nextLocked(cap Capacity, boundary bool, accept Accept) []Item {
+	if !s.dispatchableLocked(cap, boundary, accept) {
 		return nil
 	}
-	h, _ := s.headLocked(c)
-	head := c.queue[h]
+	h, _ := s.headLocked(accept)
+	head := s.queue[h]
 	out := []Item{head}
-	for i, q := range c.queue {
-		if i != h && coalesces(head, q) && !s.parkedItemLocked(q) {
+	for i, q := range s.queue {
+		if i != h && coalesces(head, q) && !s.parkedItemLocked(q) && accept.takes(q) {
 			out = append(out, q)
 		}
 	}
@@ -669,7 +756,7 @@ func coalesces(head, q Item) bool {
 	return head.Cause.coalescable() && q.Cause == head.Cause && !head.Rerouted() && !q.Rerouted()
 }
 
-// DispatchAtBoundary hands user the next fix when their relay asked for its
+// DispatchAtBoundary hands out the next fix when a relay asked for its
 // next task (nothing is running, so nothing is interrupted). Fixes are
 // served before any new issue; preemption rules do not apply. nil when the
 // queue is empty or the whole capacity is busy.
@@ -680,10 +767,17 @@ func (s *Scheduler) DispatchAtBoundary(user string, cap Capacity) *Dispatch {
 // DispatchChecked books the items from Next only if the preview still
 // matches, including coalesced PRs and their heads. Nil skips the comparison.
 func (s *Scheduler) DispatchChecked(user string, cap Capacity, boundary bool, checked []Item) *Dispatch {
+	return s.DispatchCheckedFor(user, cap, boundary, checked, nil)
+}
+
+// DispatchCheckedFor is DispatchChecked with an Accept filter: the preview
+// and the pop both see only items the asking relay may be offered
+// (hivecommons/hive#25016). The checked slice must come from NextFor with
+// the same filter.
+func (s *Scheduler) DispatchCheckedFor(user string, cap Capacity, boundary bool, checked []Item, accept Accept) *Dispatch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c := s.by[norm(user)]
-	next := s.nextLocked(c, cap, boundary)
+	next := s.nextLocked(cap, boundary, accept)
 	if len(next) == 0 || (checked != nil && !slices.Equal(checked, next)) {
 		return nil
 	}
@@ -691,44 +785,47 @@ func (s *Scheduler) DispatchChecked(user string, cap Capacity, boundary bool, ch
 	if boundary {
 		mode = ModeBoundary
 	}
-	return s.pop(user, c, mode, next)
+	return s.pop(user, mode, cap.Holder, next)
 }
 
-// BackingOff reports whether user's dispatch head (see headLocked) is still
+// BackingOff reports whether the dispatch head (see headLocked) is still
 // waiting out the backoff of a failed or returned dispatch (Item.NotBefore).
 // DispatchAtBoundary ignores the backoff, since a relay that asked for work
 // is free to take it; a caller that pushes a fix to an idle relay that did
 // not ask checks it first, as Dispatch does (hivecommons/hive#22732).
 func (s *Scheduler) BackingOff(user string) bool {
+	return s.BackingOffFor(nil)
+}
+
+// BackingOffFor is BackingOff for the head the accept-filtered queue would
+// hand this relay: another relay's backing-off PR does not hold this one up
+// (hivecommons/hive#25016).
+func (s *Scheduler) BackingOffFor(accept Accept) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.by[norm(user)]
-	if !ok {
-		return false
-	}
-	h, ok := s.headLocked(c)
-	return ok && s.opts.Now().Before(c.queue[h].NotBefore)
+	h, ok := s.headLocked(accept)
+	return ok && s.opts.Now().Before(s.queue[h].NotBefore)
 }
 
 // pop takes the dispatch head (see headLocked) plus every queued item
 // sharing its cause that is not parked.
-func (s *Scheduler) pop(user string, c *contributor, mode Mode, next []Item) *Dispatch {
-	d := &dispatch{mode: mode, items: make(map[string]Item, len(next)), at: s.opts.Now()}
+func (s *Scheduler) pop(user string, mode Mode, holder string, next []Item) *Dispatch {
+	d := &dispatch{mode: mode, holder: holder, items: make(map[string]Item, len(next)), at: s.opts.Now()}
 	for _, q := range next {
 		d.items[q.Key()] = q
 	}
-	c.queue = slices.DeleteFunc(c.queue, func(q Item) bool {
+	s.queue = slices.DeleteFunc(s.queue, func(q Item) bool {
 		_, taken := d.items[q.Key()]
 		return taken
 	})
-	c.seq++
-	d.id = "fix-" + norm(user) + "-" + s.opts.Epoch + "-" + strconv.Itoa(c.seq)
+	s.seq++
+	d.id = "fix-" + s.opts.Epoch + "-" + strconv.Itoa(s.seq)
 	if mode == ModePreempt {
-		c.preempted = true
+		s.preempted = true
 	}
-	c.inflight = append(c.inflight, d)
+	s.inflight = append(s.inflight, d)
 	out := d.public()
-	s.log("dispatch", user, out, len(c.queue))
+	s.log("dispatch", user, out, len(s.queue))
 	return &out
 }
 
@@ -738,93 +835,218 @@ func (d *dispatch) public() Dispatch {
 		items = append(items, it)
 	}
 	sortQueue(items)
-	return Dispatch{ID: d.id, Mode: d.mode, Items: items, At: d.at}
+	return Dispatch{ID: d.id, Mode: d.mode, Items: items, At: d.at, Lease: d.lease}
 }
 
-// Overflow removes and returns user's queued items that have waited longer
+// Overflow removes and returns queued items that have waited longer
 // than grace: pressure relief, the hive adopts them (stage 074) instead of
 // interrupting the contributor.
 func (s *Scheduler) Overflow(user string, grace time.Duration) []Item {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.by[norm(user)]
-	if !ok {
-		return nil
-	}
 	now := s.opts.Now()
 	var out []Item
-	rest := c.queue[:0:0]
-	for _, q := range c.queue {
+	rest := s.queue[:0:0]
+	for _, q := range s.queue {
 		if now.Sub(q.EnqueuedAt) >= grace {
 			out = append(out, q)
 			continue
 		}
 		rest = append(rest, q)
 	}
-	c.queue = rest
+	s.queue = rest
 	if len(out) > 0 {
-		s.log("overflow", user, Dispatch{Items: out, Reason: ReasonOverflow}, len(c.queue))
+		s.log("overflow", "", Dispatch{Items: out, Reason: ReasonOverflow}, len(s.queue))
 	}
 	return out
 }
 
-// Pending reports whether user has queued fixes (so new work must wait).
+// Pending reports whether there are queued fixes (so new work must wait).
 func (s *Scheduler) Pending(user string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.by[norm(user)]
-	return ok && len(c.queue) > 0
+	return len(s.queue) > 0
 }
 
-// Status returns user's queue depth and in-flight count.
+// Status returns the global queue depth and in-flight count.
 func (s *Scheduler) Status(user string, cap Capacity) Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := Status{Slots: cap.Slots(), Mode: string(cap.Mode())}
-	c, ok := s.by[norm(user)]
-	if !ok {
-		return st
-	}
-	st.Queued = len(c.queue)
-	for _, q := range c.queue {
+	st.Queued = len(s.queue)
+	for _, q := range s.queue {
 		st.Pending = append(st.Pending, q.Key())
 	}
-	st.Parked = s.parkedLocked(c)
-	for _, d := range c.inflight {
+	st.Parked = s.parkedLocked()
+	for _, d := range s.inflight {
 		st.InFlight += len(d.items)
 	}
-	if s.opts.Now().Before(c.focusUntil) {
-		fu := c.focusUntil
+	if s.opts.Now().Before(s.focusUntil) {
+		fu := s.focusUntil
 		st.FocusUntil = &fu
 	}
 	return st
 }
 
-// Queued returns user's queued items in dispatch order.
+// Queued returns the global queued items in dispatch order.
 func (s *Scheduler) Queued(user string) []Item {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.by[norm(user)]
-	if !ok {
-		return nil
-	}
-	return append([]Item(nil), c.queue...)
+	return append([]Item(nil), s.queue...)
 }
 
-// InFlight returns the dispatches currently running for user.
+// InFlight returns the dispatches currently running.
 func (s *Scheduler) InFlight(user string) []Dispatch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.by[norm(user)]
-	if !ok {
-		return nil
-	}
-	out := make([]Dispatch, 0, len(c.inflight))
-	for _, d := range c.inflight {
+	out := make([]Dispatch, 0, len(s.inflight))
+	for _, d := range s.inflight {
 		out = append(out, d.public())
 	}
 	return out
 }
+
+// SetLease sets or renews the lease on a dispatch. It clamps the TTL to
+// [LeaseTTLMin, LeaseTTLMax]. Returns true if the dispatch was found and the
+// lease was set.
+func (s *Scheduler) SetLease(user, dispatchID, owner, relayID string, ttl time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ttl < LeaseTTLMin {
+		ttl = LeaseTTLMin
+	}
+	if ttl > LeaseTTLMax {
+		ttl = LeaseTTLMax
+	}
+	for _, d := range s.inflight {
+		if d.id == dispatchID {
+			now := s.opts.Now()
+			d.holder = strings.ToLower(owner)
+			d.lease = &Lease{
+				Owner:     owner,
+				RelayID:   relayID,
+				ExpiresAt: now.Add(ttl),
+			}
+			d.armedAt = now
+			return true
+		}
+	}
+	return false
+}
+
+// RenewLease records progress on a dispatch and renews its lease by
+// extending its expiry. Returns true if the dispatch was found and the lease
+// was renewed. Progress is recorded even when the lease can no longer be
+// extended (expired or released): a report that raced the expiry is still
+// proof the relay is alive, which the hub's expiry sweep reads through
+// LeaseProgressSinceArm before re-arming (hivecommons/hive#24852).
+func (s *Scheduler) RenewLease(user, dispatchID string, ttl time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ttl < LeaseTTLMin {
+		ttl = LeaseTTLMin
+	}
+	if ttl > LeaseTTLMax {
+		ttl = LeaseTTLMax
+	}
+	for _, d := range s.inflight {
+		if d.id != dispatchID {
+			continue
+		}
+		d.progressAt = s.opts.Now()
+		if d.lease != nil && d.lease.IsActive(s.opts.Now()) {
+			d.lease.ExpiresAt = s.opts.Now().Add(ttl)
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+// LeaseProgressSinceArm reports whether the relay reported progress on
+// dispatchID since its lease was last set or re-armed. The hub's expiry
+// sweep re-arms an expired lease a live connection still holds only while
+// this stays true; a holder that has gone quiet is released instead of
+// re-armed forever (hivecommons/hive#24852).
+func (s *Scheduler) LeaseProgressSinceArm(user, dispatchID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, d := range s.inflight {
+		if d.id == dispatchID {
+			return d.progressAt.After(d.armedAt)
+		}
+	}
+	return false
+}
+
+// ReleaseLease releases the lease on a dispatch with the given reason and
+// releaser identity. Returns the released lease, or nil if not found.
+func (s *Scheduler) ReleaseLease(user, dispatchID, reason, releasedBy string) *Lease {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, d := range s.inflight {
+		if d.id == dispatchID && d.lease != nil {
+			now := s.opts.Now()
+			d.lease.Reason = reason
+			d.lease.ReleasedAt = now
+			d.lease.ReleasedBy = releasedBy
+			released := d.lease
+			d.lease = nil
+			return released
+		}
+	}
+	return nil
+}
+
+// ExpiredLeases returns all expired leases. The caller should
+// call ReleaseExpiredLeases to actually release them and requeue the items.
+func (s *Scheduler) ExpiredLeases(user string) []*Dispatch {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.opts.Now()
+	var out []*Dispatch
+	for _, d := range s.inflight {
+		if d.lease != nil && d.lease.IsExpired(now) {
+			pub := d.public()
+			out = append(out, &pub)
+		}
+	}
+	return out
+}
+
+// ReleaseExpiredLeases releases all expired leases and requeues
+// their items. It returns the released leases with their items.
+func (s *Scheduler) ReleaseExpiredLeases(user string) []*Lease {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.opts.Now()
+	var released []*Lease
+	var remaining []*dispatch
+	for _, d := range s.inflight {
+		if d.lease != nil && d.lease.IsExpired(now) {
+			d.lease.Reason = "lease-expired"
+			d.lease.ReleasedAt = now
+			d.lease.ReleasedBy = "scheduler"
+			released = append(released, d.lease)
+			// Requeue items
+			notBefore := now.Add(fixTaskRetryBackoff)
+			for _, it := range d.items {
+				it.NotBefore = notBefore
+				it.Attempts++
+				s.queue = append(s.queue, it)
+			}
+			sortQueue(s.queue)
+			s.log("release-expired", "", Dispatch{ID: d.id, Mode: d.mode, Items: d.public().Items, Reason: "lease-expired"}, len(s.queue))
+		} else {
+			remaining = append(remaining, d)
+		}
+	}
+	s.inflight = remaining
+	return released
+}
+
+// fixTaskRetryBackoff is the backoff used when requeuing after lease expiry.
+const fixTaskRetryBackoff = 5 * time.Minute
 
 func (s *Scheduler) log(event, user string, d Dispatch, queued int) {
 	if s.onLog != nil {

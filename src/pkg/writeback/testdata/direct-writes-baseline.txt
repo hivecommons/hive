@@ -6,7 +6,7 @@ raw pkg/github/advisory_forgestate.go 1
 raw pkg/github/attribution.go 1
 raw pkg/github/automerge/automerge_adoption_orphan.go 3
 raw pkg/github/automerge/automerge_bot_takeover.go 2
-raw pkg/github/automerge/automerge_contributor_adopt.go 13
+raw pkg/github/automerge/automerge_contributor_adopt.go 14
 raw pkg/github/automerge/automerge_contributor_held_runs.go 1
 raw pkg/github/automerge/automerge_contributor_lane.go 3
 raw pkg/github/automerge/automerge_contributor_nudge.go 1
@@ -64,7 +64,7 @@ wrap cmd/hive/review_queue.go 1
 wrap cmd/hive/rfccoverage_wire.go 1
 wrap pkg/convergence/publish/channel.go 1
 wrap pkg/convergence/publish/publisher.go 1
-wrap pkg/dashboard/api_acmm_eval.go 2
+wrap pkg/dashboard/acmm_issue_filing.go 2
 wrap pkg/dashboard/api_repo_hold.go 2
 wrap pkg/dashboard/api_repo_item_accept_triage.go 2
 wrap pkg/dashboard/api_repo_item_decide_delegated.go 8
@@ -87,6 +87,7 @@ wrap pkg/github/automerge/automerge_stage_labels.go 1
 wrap pkg/github/claimed_by_human_migration.go 2
 wrap pkg/github/claimed_by_label.go 5
 wrap pkg/github/clarity_gate_resume.go 1
+wrap pkg/github/clanker_executor.go 8
 wrap pkg/github/close_on_merge.go 6
 wrap pkg/github/decomposed_parents.go 1
 wrap pkg/github/fleet_report.go 5
@@ -104,7 +105,6 @@ wrap pkg/github/legacy_decision_labels.go 1
 wrap pkg/github/linked_prs.go 2
 wrap pkg/github/open_pr_links.go 1
 wrap pkg/github/origin_labels.go 6
-wrap pkg/github/pr_clanker_requested.go 3
 wrap pkg/github/pr_decision_operator.go 3
 wrap pkg/github/pr_duplicate_guard.go 1
 wrap pkg/github/pr_level_hold.go 1

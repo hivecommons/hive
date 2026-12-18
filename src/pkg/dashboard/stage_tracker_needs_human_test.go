@@ -49,13 +49,80 @@ func TestStageTrackerNeedsHuman(t *testing.T) {
 	for _, c := range cases {
 		items = append(items, c.it)
 	}
-	nh, oh := stageTrackerHumanCounts(items)
+	nh, oh, _ := stageTrackerHumanCounts(items)
 	if nh != 10 || oh != 2 {
 		t.Fatalf("counts = (%d, %d), want (10, 2)", nh, oh)
 	}
 	for i, c := range cases {
 		if items[i].NeedsHuman != c.needsHuman || items[i].OnHold != c.hold {
 			t.Fatalf("%s: flags (%v,%v) want (%v,%v)", c.name, items[i].NeedsHuman, items[i].OnHold, c.needsHuman, c.hold)
+		}
+	}
+}
+
+// A row carrying an ownership decision reads it alone for NeedsHuman /
+// OnHold — the same decision the SPA's chip and filter use — so the payload's
+// flags and totals cannot disagree with the chips. A held row that is not the
+// operator's turn counts as on hold whether or not it waits on someone else:
+// no row wearing the hold pill drops out of both chips.
+func TestStageTrackerHumanCountsOwnership(t *testing.T) {
+	items := []StageTrackerItem{
+		// your turn, low stage
+		{Kind: "issue", Stage: 40, Ownership: &Ownership{YourTurn: true}},
+		// 045 alone no longer counts: the decision is authoritative
+		{Kind: "issue", Stage: 45, Ownership: &Ownership{}},
+		// held, waiting on someone else
+		{Kind: "pr", Stage: 80, Modifiers: []string{modHold}, Ownership: &Ownership{WaitingElsewhere: true}},
+		// held, the hive's turn: still on hold
+		{Kind: "pr", Stage: 80, Modifiers: []string{modHold}, Ownership: &Ownership{}},
+		// held but your turn: needs human, not on hold
+		{Kind: "pr", Stage: 80, Modifiers: []string{modHold}, Ownership: &Ownership{YourTurn: true}},
+		// waiting elsewhere without a hold pill: not on hold
+		{Kind: "issue", Stage: 15, Ownership: &Ownership{WaitingElsewhere: true, ReasonCode: OwnershipReasonAdjudicatorWaitElapsed}},
+	}
+	nh, oh, _ := stageTrackerHumanCounts(items)
+	if nh != 2 || oh != 2 {
+		t.Fatalf("counts = (%d, %d), want (2, 2)", nh, oh)
+	}
+	want := [][2]bool{{true, false}, {false, false}, {false, true}, {false, true}, {true, false}, {false, false}}
+	for i, w := range want {
+		if items[i].NeedsHuman != w[0] || items[i].OnHold != w[1] {
+			t.Fatalf("item %d: flags (%v,%v), want (%v,%v)", i, items[i].NeedsHuman, items[i].OnHold, w[0], w[1])
+		}
+	}
+}
+
+// PR #24822 review: on a row carrying an ownership decision an advisory is
+// still never NeedsHuman (the SPA's stageTrackerItemNeedsHuman checks
+// item.advisory first), and NeedsHumanWhy rides only a NeedsHuman row: the
+// SPA shows the reason on needs_human rows alone, so a reason on a row the
+// decision says is not the operator's turn would be silently dropped.
+func TestStageTrackerHumanCountsOwnershipAdvisoryAndWhy(t *testing.T) {
+	const blocker = "needs an owner action: rotate the deploy key"
+	items := []StageTrackerItem{
+		// an advisory the decision calls your turn: still waits on nobody
+		{Kind: "issue", Stage: 15, Advisory: &StageTrackerAdvisory{Kind: "note"}, Ownership: &Ownership{YourTurn: true}},
+		// a reason-bearing row the decision says is not your turn: no reason
+		{Kind: "issue", Stage: 40, BlockedOwnerReason: blocker, Ownership: &Ownership{WaitingElsewhere: true}},
+		// the same row on your turn keeps its reason
+		{Kind: "issue", Stage: 40, BlockedOwnerReason: blocker, Ownership: &Ownership{YourTurn: true}},
+	}
+	nh, _, _ := stageTrackerHumanCounts(items)
+	if nh != 1 {
+		t.Fatalf("needs human = %d, want 1", nh)
+	}
+	if items[0].NeedsHuman {
+		t.Errorf("advisory row: NeedsHuman must be false")
+	}
+	if items[1].NeedsHuman || items[1].NeedsHumanWhy != nil {
+		t.Errorf("not-your-turn row: NeedsHuman=%v why=%+v, want false and no reason", items[1].NeedsHuman, items[1].NeedsHumanWhy)
+	}
+	if !items[2].NeedsHuman || items[2].NeedsHumanWhy == nil || items[2].NeedsHumanWhy.Reason != blocker {
+		t.Errorf("your-turn row: NeedsHuman=%v why=%+v, want true with the blocker reason", items[2].NeedsHuman, items[2].NeedsHumanWhy)
+	}
+	for i, it := range items {
+		if it.NeedsHumanWhy != nil && !it.NeedsHuman {
+			t.Errorf("item %d: reason set on a row that is not NeedsHuman", i)
 		}
 	}
 }

@@ -28,6 +28,14 @@ func TestFoldModelSpellingFoldsOnlyDigitDashesAndCase(t *testing.T) {
 		// segment: qwen4-35b keeps its dash.
 		{"qwen4-35b-a3b", "qwen4-35b-a3b"},
 		{"gpt-5.1-codex-max", "gpt-5.1-codex-max"},
+		// Trailing punctuation and quantization suffixes (#24041).
+		{"gpt-6.2-sol.", "gpt-6.2-sol"},
+		{"ornith-1.5-35b-a3b-gguf-q6-k", "ornith-1.5-35b-a3b"},
+		{"ornith-1.5-35b-a3b-gguf", "ornith-1.5-35b-a3b"},
+		{"ornith-1.5-35b-a3b-g6-k", "ornith-1.5-35b-a3b"},
+		{"ornith-1.5-35b-a3b-gguf-q4_k_m", "ornith-1.5-35b-a3b"},
+		{"ornith-1.5-35b-gguf-q6-k", "ornith-1.5-35b"},
+		{"some-model-m", "some-model-m"},
 	} {
 		if got := foldModelSpelling(tc.in); got != tc.want {
 			t.Errorf("foldModelSpelling(%q) = %q, want %q", tc.in, got, tc.want)
@@ -43,6 +51,26 @@ func TestGroupedRunConfigMergesSpellingVariantsOnly(t *testing.T) {
 	}
 	if dash, dot := groupedRunConfig(legacyDash), groupedRunConfig(legacyDot); dash.ID != dot.ID {
 		t.Errorf("spelling variants stayed split: %s vs %s", dash.ID, dot.ID)
+	}
+
+	// Quantization and trailing-dot spellings of one local model share a
+	// grouped row (#24041); the spelling missing its a3b segment does not,
+	// because no rule may invent the dropped segment.
+	quant := groupedRunConfig(legacyRunConfig(TaskRunRecord{Backend: "omp", Model: "ornith-1.5-35b-a3b-gguf-q6-k"}))
+	for _, spelling := range []string{
+		"ornith-1.5-35b-a3b-gguf",
+		"ornith-1.5-35b-a3b-g6-k",
+		"ornith-1.5-35b-a3b",
+	} {
+		if got := groupedRunConfig(legacyRunConfig(TaskRunRecord{Backend: "omp", Model: spelling})); got.ID != quant.ID {
+			t.Errorf("quant spelling %q stayed split from %q", spelling, quant.ExecutorModel)
+		}
+	}
+	if missing := groupedRunConfig(legacyRunConfig(TaskRunRecord{Backend: "omp", Model: "ornith-1.5-35b-gguf-q6-k"})); missing.ID == quant.ID {
+		t.Errorf("spelling missing a3b folded into the a3b row")
+	}
+	if dot := groupedRunConfig(legacyRunConfig(TaskRunRecord{Backend: "omp", Model: "gpt-6.2-sol."})); dot.ExecutorModel != "gpt-6.2-sol" {
+		t.Errorf("trailing-dot executor = %q, want gpt-6.2-sol", dot.ExecutorModel)
 	}
 
 	base := groupedRunConfig(legacyRunConfig(TaskRunRecord{Backend: "claude", Model: "claude-sonnet-5.5"}))
@@ -116,6 +144,9 @@ func TestPrRunConfigGroupsSpellingAndLegacyRows(t *testing.T) {
 	}
 }
 
+// Two CLIs of one model are one summary row (#24297): the heading is the
+// model, the CLIs are named on the row and in its breakdown, and the merged
+// spellings stay on the row.
 func TestGovernorSummaryHeadingNamesCLIAndMergedSpellings(t *testing.T) {
 	config := func(heading, cli string, spellings []string) governorPRModelConfiguration {
 		c := summaryConfig("solo", 6, 6, 0)
@@ -130,20 +161,21 @@ func TestGovernorSummaryHeadingNamesCLIAndMergedSpellings(t *testing.T) {
 		},
 	}}}
 	got := buildGovernorPRModelsSummary(resp, effectiveModelsSample{MinMergedPRs: 5})
-	if len(got.Rows) != 2 {
-		t.Fatalf("rows = %d, want 2", len(got.Rows))
+	if len(got.Rows) != 1 {
+		t.Fatalf("rows = %d, want one row for the model", len(got.Rows))
+	}
+	r := got.Rows[0]
+	if r.Heading != "claude-opus-5.5" || r.CLI != "claude, copilot" || r.PRs != 12 {
+		t.Errorf("row = heading %q cli %q prs %d", r.Heading, r.CLI, r.PRs)
 	}
 	headings := map[string]bool{}
-	for _, r := range got.Rows {
-		headings[r.Heading] = true
-		if r.CLI == "" {
-			t.Errorf("row %q lost its CLI", r.Heading)
-		}
+	for _, b := range r.Breakdown {
+		headings[b.Heading] = true
 	}
 	if !headings["claude-opus-5.5 · claude"] || !headings["claude-opus-5.5 · copilot"] {
-		t.Errorf("headings = %v, want the CLI in each", headings)
+		t.Errorf("breakdown headings = %v, want the CLI in each", headings)
 	}
-	if spellings := got.Rows[0].ModelSpellings; len(spellings) != 2 || spellings[0] != "claude-opus-5-5" {
+	if spellings := r.ModelSpellings; len(spellings) != 2 || spellings[0] != "claude-opus-5-5" {
 		t.Errorf("merged spellings = %v", spellings)
 	}
 }

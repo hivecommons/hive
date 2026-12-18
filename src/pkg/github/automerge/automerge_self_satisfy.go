@@ -28,9 +28,16 @@ package automerge
 //   - the PR's stage is 080 awaiting-merge-admission, 095 pre-merge-soak or
 //     100 merge-queue — the hive reviewed the current head, approved it and
 //     found nothing left. 050/060 (review pending or gated), 070–074 (sent
-//     back) and 090 (a person's merge) are never labelled;
+//     back) and 090 (a person's merge) are never labelled. The one opt-in
+//     exception is 050 review-pending: with
+//     governor.merge_gate_self_satisfy_stage_050 on (default off) a trusted,
+//     green, mergeable PR parked there is labelled under every other gate
+//     here, so it no longer waits for a person's label round
+//     (hivecommons/hive#24363);
 //   - the repository's auto-merge is on and the PR carries no
 //     needs-owner-merge label: a person's merge keeps a person's labels;
+//   - the PR carries no size/xl or size/xxl label: an oversize change stays
+//     a person's call even from a trusted lane (hivecommons/hive#24266);
 //   - Tide reports a `tide` status on the head: a repository that merges
 //     through GitHub's merge queue has no Tide waiting on the labels;
 //   - nobody but the App removed `lgtm`/`approved` after the App applied them
@@ -40,12 +47,14 @@ package automerge
 import (
 	"context"
 	"errors"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
@@ -60,6 +69,18 @@ const (
 	selfSatisfyRoleTrusted    = "role/trusted"
 	selfSatisfyDoNotMergePref = "do-not-merge/"
 )
+
+// selfSatisfyOversizeLabel reports whether label is a size label at or above
+// XL, compared case-insensitively so a repo's `size/XL` spelling matches.
+// An XL/XXL change is a person's call even from a trusted lane
+// (hivecommons/hive#24266).
+func selfSatisfyOversizeLabel(label string) bool {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "size/xl", "size/xxl":
+		return true
+	}
+	return false
+}
 
 // Defaults for a wired policy. The pass itself is off when no policy is
 // installed (Options.SelfSatisfyPolicy nil), so existing engines and tests are
@@ -77,6 +98,101 @@ type SelfSatisfyPolicy struct {
 	Enabled    bool
 	Soak       time.Duration
 	MaxPerPass int
+	// Stage050 is governor.merge_gate_self_satisfy_stage_050 (default off):
+	// a PR at stage/050-review-pending is eligible too, under every other
+	// gate the pass applies (hivecommons/hive#24363).
+	Stage050 bool
+	// Verdict resolves the recorded review aggregate for a PR head. When it
+	// is installed, an aggregate that is complete, unanimous and
+	// merge-eligible is the pass's approval evidence, so the labels follow
+	// the verdict the swarm actually recorded instead of the stage label the
+	// stage engine derived from that same verdict one step earlier. It
+	// replaces only the review evidence: a stage that records a non-review
+	// refusal (060 gated, 070-074 sent back, 085 parked, 090 a person's
+	// merge) still blocks the write (selfSatisfyStageRefusesVerdict). nil
+	// keeps the historical stage-label rule.
+	Verdict SelfSatisfyVerdictFunc
+}
+
+// SelfSatisfyVerdict is the recorded review aggregate for one PR head, as
+// the merge gates read it from review-verdicts.json
+// (review.Artifact.HasAggregateApproval). It is the evidence the
+// self-satisfy pass uses to authorise Prow's `lgtm` and `approved`.
+type SelfSatisfyVerdict struct {
+	// Found is true when the artifact holds an aggregate for the PR.
+	Found bool
+	// Approved is true only for a complete, unanimous, merge-eligible
+	// aggregate on HeadSHA: every configured perspective reported and every
+	// one of them is an approving verdict. It is the only state that may
+	// authorise the labels.
+	Approved bool
+	// Verdict is the aggregate's normalized verdict: approve,
+	// changes_requested, requires_human, reject or incomplete.
+	Verdict string
+	// HeadSHA is the head the aggregate judged. The pass refuses the labels
+	// when it is not the PR's current head.
+	HeadSHA string
+	// RecordedAt is when the aggregate was last merged into the artifact.
+	RecordedAt time.Time
+	// Perspectives lists the per-perspective verdicts ("security=approve",
+	// ...), sorted, so the audit trail can name what caused the labels.
+	Perspectives []string
+}
+
+// SelfSatisfyVerdictFunc resolves the recorded aggregate for repo#number at
+// head. bodyDigest is review.PullRequestBodyDigest of the PR's current title
+// and body: the artifact can hold several aggregates for one head (one per
+// body digest), and the one for the current body is the one that counts.
+// ok is false when the artifact holds no verdict for the PR at all, in
+// which case the pass keeps its historical stage-label rule. A read failure
+// is reported the same way: refusing to label is always the safe direction.
+type SelfSatisfyVerdictFunc func(repo string, number int, head, bodyDigest string) (SelfSatisfyVerdict, bool)
+
+// NewSelfSatisfyVerdict turns a recorded aggregate into the pass's view of
+// it. Approved is deliberately strict and independent of MergeEligible alone:
+// a verdict of approve with a perspective that withheld approval (an
+// advisory resolution of a requires_human), an open decision question, or an
+// incomplete set never authorises the labels.
+func NewSelfSatisfyVerdict(agg review.Aggregate) SelfSatisfyVerdict {
+	agg = agg.Normalize()
+	v := SelfSatisfyVerdict{
+		Found:        true,
+		Verdict:      string(agg.Verdict),
+		HeadSHA:      strings.TrimSpace(agg.HeadSHA),
+		RecordedAt:   agg.RecordedAt,
+		Perspectives: perspectiveVerdictList(agg.Perspectives),
+	}
+	v.Approved = agg.Verdict == review.VerdictApprove &&
+		agg.MergeEligible &&
+		!agg.RequiresHuman &&
+		!agg.DecisionRequested &&
+		len(agg.Perspectives) > 0 &&
+		unanimousApprove(agg.Perspectives)
+	return v
+}
+
+// unanimousApprove reports whether every recorded perspective is approve.
+func unanimousApprove(perspectives map[review.Perspective]review.Verdict) bool {
+	for _, verdict := range perspectives {
+		if verdict != review.VerdictApprove {
+			return false
+		}
+	}
+	return true
+}
+
+// perspectiveVerdictList renders the per-perspective verdicts as sorted
+// "perspective=verdict" pairs for the audit line.
+func perspectiveVerdictList(perspectives map[review.Perspective]review.Verdict) []string {
+	if len(perspectives) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(perspectives))
+	for p, v := range perspectives {
+		out = append(out, string(p)+"="+string(v))
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (p SelfSatisfyPolicy) effectiveMaxPerPass() int {
@@ -94,6 +210,23 @@ type SelfSatisfyEvent struct {
 	Author  string
 	Labels  []string
 	Soak    time.Duration
+	// Stage is the PR's stage label when it was labelled, so the audit
+	// trail tells an opt-in stage/050 write from an 080/095/100 one.
+	Stage string
+	// Evidence names what authorised the labels: "aggregate" when a recorded
+	// review aggregate approved the head, "stage" when the pass fell back to
+	// the stage label.
+	Evidence string
+	// Verdict, VerdictHead, VerdictRecordedAt and Perspectives name the
+	// aggregate that caused the write, so the audit trail answers "which
+	// verdict labelled this PR, for which head, on which perspectives, when
+	// was it recorded". The recording time distinguishes two aggregates for
+	// one head (a body edit re-dispatches a review without a push). Empty
+	// when Evidence is "stage".
+	Verdict           string
+	VerdictHead       string
+	VerdictRecordedAt time.Time
+	Perspectives      []string
 }
 
 // SelfSatisfyResult summarises one pass.
@@ -129,6 +262,15 @@ type selfSatisfyFacts struct {
 	// computed mergeability: the boolean must be true and the state must be
 	// one of clean/unstable/blocked.
 	RequireMergeable bool
+	// AllowReviewPending admits stage/050-review-pending alongside
+	// 080/095/100 (governor.merge_gate_self_satisfy_stage_050).
+	AllowReviewPending bool
+	// Verdict is the recorded aggregate for the PR. VerdictResolved is true
+	// when a resolver is installed and returned a verdict for this PR; the
+	// pass then decides the approval question from it instead of the stage
+	// label.
+	Verdict         SelfSatisfyVerdict
+	VerdictResolved bool
 }
 
 // selfSatisfyAuthorEligible reports whether the PR is the hive's own or a
@@ -146,6 +288,8 @@ func selfSatisfyExcludedLabel(labels []string) string {
 		switch {
 		case name == "":
 			continue
+		case selfSatisfyOversizeLabel(label):
+			return label
 		case strings.HasPrefix(name, selfSatisfyDoNotMergePref):
 			return label
 		case name == "hold", name == "needs-human", name == "conflicts-with-open-pr",
@@ -163,14 +307,70 @@ func selfSatisfyExcludedLabel(labels []string) string {
 // selfSatisfyStageSkipReason returns "" when the PR's stage means the hive
 // reviewed and approved its current head and nothing but the merge is left:
 // 080 awaiting-merge-admission, 095 pre-merge-soak or 100 merge-queue. Any
-// other stage — none yet, review pending or gated (050/060), sent back
-// (070–074), parked (085) or a person's merge (090) — is a skip.
-func selfSatisfyStageSkipReason(labels []string) string {
+// other stage (none yet, review pending or gated 050/060, sent back 070 to
+// 074, parked 085 or a person's merge 090) is a skip, except 050
+// when allowReviewPending is set (governor.merge_gate_self_satisfy_stage_050,
+// hivecommons/hive#24363).
+func selfSatisfyStageSkipReason(labels []string, allowReviewPending bool) string {
 	switch stage := stagelabels.Current(labels); stage {
 	case stagelabels.AwaitingMergeAdmission, stagelabels.PreMergeSoak, stagelabels.MergeQueue:
 		return ""
+	case stagelabels.ReviewPending:
+		if allowReviewPending {
+			return ""
+		}
+		return "stage:" + stage.Label()
 	case stagelabels.None:
 		return "stage:none"
+	default:
+		return "stage:" + stage.Label()
+	}
+}
+
+// selfSatisfyVerdictSkipReason decides the approval question from the
+// recorded aggregate. resolved is false when there is no verdict to judge (no
+// resolver, or none stored for the PR), so the caller falls back to the stage
+// label. When a verdict is present it is the only evidence that may authorise
+// the labels, and every non-approving or off-head verdict is a refusal:
+//   - an aggregate for a head the PR has since moved past (stale-head),
+//   - a perspective set that is incomplete (verdict incomplete),
+//   - any perspective that withheld approval (requires_human,
+//     changes_requested, reject), or an advisory resolution that left the
+//     aggregate approve without unanimity.
+func selfSatisfyVerdictSkipReason(f selfSatisfyFacts) (reason string, resolved bool) {
+	if !f.VerdictResolved {
+		return "", false
+	}
+	v := f.Verdict
+	if strings.TrimSpace(v.HeadSHA) == "" || !review.SameHeadSHA(v.HeadSHA, f.HeadSHA) {
+		return "verdict:stale-head", true
+	}
+	if !v.Approved {
+		switch verdict := strings.TrimSpace(v.Verdict); verdict {
+		case "", string(review.VerdictApprove):
+			return "verdict:not-unanimous", true
+		default:
+			return "verdict:" + verdict, true
+		}
+	}
+	return "", true
+}
+
+// selfSatisfyStageRefusesVerdict is the part of the stage rule an approving
+// aggregate may NOT override. The aggregate replaces only the review
+// evidence, so it admits the stages where the review is the open question:
+// none yet (a person's PR the write-back gate left unlabelled), 050
+// review-pending, and the already-approved 080/095/100. Every other stage
+// records a refusal the swarm's verdict does not answer, and keeps blocking
+// the write exactly as before: 060 reviewed-but-gated, 070 to 074 sent back
+// to an author, 085 parked on a decision, 090 a person's merge. A verdict
+// recorded for the head says the code was approved; it does not say the
+// gate, the hold, the owed decision or the trust rule has been satisfied.
+func selfSatisfyStageRefusesVerdict(labels []string) string {
+	switch stage := stagelabels.Current(labels); stage {
+	case stagelabels.None, stagelabels.ReviewPending,
+		stagelabels.AwaitingMergeAdmission, stagelabels.PreMergeSoak, stagelabels.MergeQueue:
+		return ""
 	default:
 		return "stage:" + stage.Label()
 	}
@@ -201,7 +401,21 @@ func selfSatisfySkipReason(f selfSatisfyFacts) string {
 	if label := selfSatisfyExcludedLabel(f.Labels); label != "" {
 		return "label:" + strings.ToLower(label)
 	}
-	if reason := selfSatisfyStageSkipReason(f.Labels); reason != "" {
+	// A recorded aggregate decides the approval question when there is one:
+	// an approving verdict is the evidence, and a non-approving verdict is a
+	// refusal even where the stage label would once have admitted the PR. It
+	// answers only the review question, though: a stage that records a
+	// non-review refusal (gated, sent back, parked, a person's merge) keeps
+	// blocking the write. A PR the artifact holds no verdict for keeps the
+	// historical stage rule.
+	if reason, resolved := selfSatisfyVerdictSkipReason(f); resolved {
+		if reason != "" {
+			return reason
+		}
+		if reason := selfSatisfyStageRefusesVerdict(f.Labels); reason != "" {
+			return reason
+		}
+	} else if reason := selfSatisfyStageSkipReason(f.Labels, f.AllowReviewPending); reason != "" {
 		return reason
 	}
 	if hasLabel(f.Labels, selfSatisfyLGTMLabel) && hasLabel(f.Labels, selfSatisfyApprovedLabel) {
@@ -242,6 +456,40 @@ func selfSatisfySkipReason(f selfSatisfyFacts) string {
 		}
 	}
 	return ""
+}
+
+// selfSatisfyRoutineSkipReasons are the skip reasons that say "not a
+// candidate" rather than "a candidate the pass declined": a PR that is
+// closed, a draft, on a side branch, untrusted, already labelled or already
+// labelled for this head is parked for reasons an operator already
+// understands, so those skips stay DEBUG-only. Every other reason — a stage
+// the pass does not cover (including stage/050 with the knob off), the soak,
+// mergeability, CI, Tide, a taken-back label, an ADOPTERS change, a sentinel
+// alert, a writeback refusal — happens to a PR that otherwise looks
+// eligible, and an operator who enabled the knob needs to see it
+// (hivecommons/hive#24861).
+func selfSatisfySkipReasonRecordable(reason string) bool {
+	switch reason {
+	case "not-open", "draft", "missing-base", "not-default-branch",
+		"untrusted-author", "already-satisfied", "applied-for-head":
+		return false
+	}
+	return true
+}
+
+// noteSelfSatisfySkip logs at INFO, once per PR head and reason, why the
+// pass declined a PR that otherwise looks eligible. The mark lives in the
+// shared sweep memory, so the one-shot sweep engine and the long-lived loop
+// agree on what was already reported, and a new push re-arms it.
+func (c *Engine) noteSelfSatisfySkip(displayRepo, owner, repo string, number int, head, reason string) {
+	if !selfSatisfySkipReasonRecordable(reason) {
+		return
+	}
+	key := "self-satisfy:" + selfSatisfyKey(owner, repo, number) + "@" + strings.ToLower(strings.TrimSpace(head)) + ":" + reason
+	if !c.memory().markHoldLogged(key, c.clock()) {
+		return
+	}
+	c.info("self-satisfy merge gate skipped PR", "repo", displayRepo, "pr", number, "head", head, "reason", reason)
 }
 
 // selfSatisfyPolicy returns the installed policy (zero = off).
@@ -408,6 +656,12 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 	}
 	maxPerPass := policy.effectiveMaxPerPass()
 	labels := []string{selfSatisfyLGTMLabel, selfSatisfyApprovedLabel}
+	// swept / repoSkips feed the per-pass INFO line: the pass names the repos
+	// it swept and the watched repos it declined to sweep, so an operator can
+	// see a knob enabled on a hive that does not watch the target repository
+	// (hivecommons/hive#24861).
+	var swept []string
+	var repoSkips []string
 	for _, displayRepo := range c.activeRepos() {
 		if result.Applied >= maxPerPass {
 			break
@@ -415,12 +669,14 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 		owner, repo := c.transport.SplitRepo(displayRepo)
 		if protectedSelfSatisfyRepo(owner) {
 			c.debug("self-satisfy merge gate skipped repo", "repo", displayRepo, "reason", "protected-repo")
+			repoSkips = append(repoSkips, displayRepo+":protected-repo")
 			continue
 		}
 		if !c.repoAutoMergeAllowed(displayRepo) {
 			// A person merges every PR here: the labels would stand for an
 			// approval only that person can give.
 			c.debug("self-satisfy merge gate skipped repo", "repo", displayRepo, "reason", "auto-merge-off")
+			repoSkips = append(repoSkips, displayRepo+":auto-merge-off")
 			continue
 		}
 		prs, skipReason, err := c.openPullRequests(ctx, owner, repo, opts.Targets)
@@ -430,8 +686,10 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 		}
 		if skipReason != "" {
 			c.debug("self-satisfy merge gate skipped repo", "repo", displayRepo, "reason", skipReason)
+			repoSkips = append(repoSkips, displayRepo+":"+skipReason)
 			continue
 		}
+		swept = append(swept, displayRepo)
 		for _, listed := range prs {
 			if result.Applied >= maxPerPass {
 				break
@@ -444,22 +702,33 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			// Cheap pre-filter on the list payload; a fresh read follows for
 			// every candidate that survives it.
 			pre := selfSatisfyFacts{
-				State:           listed.GetState(),
-				Draft:           listed.GetDraft(),
-				BaseRef:         listed.GetBase().GetRef(),
-				Labels:          labelNames(listed.Labels),
-				CreatedAt:       listed.GetCreatedAt().Time,
-				HeadPushedAt:    listed.GetUpdatedAt().Time,
-				Now:             c.now(),
-				Soak:            policy.Soak,
-				HeadSHA:         listed.GetHead().GetSHA(),
-				LastAppliedHead: c.selfSatisfyLastApplied(owner, repo, number),
+				State:              listed.GetState(),
+				Draft:              listed.GetDraft(),
+				BaseRef:            listed.GetBase().GetRef(),
+				Labels:             labelNames(listed.Labels),
+				CreatedAt:          listed.GetCreatedAt().Time,
+				HeadPushedAt:       listed.GetUpdatedAt().Time,
+				Now:                c.now(),
+				Soak:               policy.Soak,
+				HeadSHA:            listed.GetHead().GetSHA(),
+				LastAppliedHead:    c.selfSatisfyLastApplied(owner, repo, number),
+				AllowReviewPending: policy.Stage050,
 			}
 			if d := listed.GetBase().GetRepo().GetDefaultBranch(); d != "" {
 				pre.DefaultBranch = d
 			}
+			// The aggregate decides the approval question when the artifact
+			// holds one, so the cheap pre-filter must see it too: otherwise
+			// an App PR parked at review-pending is skipped before the fresh
+			// read can consult its approving verdict.
+			if policy.Verdict != nil {
+				if v, ok := policy.Verdict(displayRepo, number, pre.HeadSHA, review.PullRequestBodyDigest(listed.GetTitle(), listed.GetBody())); ok {
+					pre.Verdict, pre.VerdictResolved = v, true
+				}
+			}
 			if reason := selfSatisfySkipReason(pre); reason != "" {
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, pre.HeadSHA, reason)
 				continue
 			}
 			pr, _, err := c.gh.PullRequests.Get(ctx, owner, repo, number)
@@ -476,27 +745,35 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				continue
 			}
 			facts := selfSatisfyFacts{
-				State:            pr.GetState(),
-				Draft:            pr.GetDraft(),
-				BaseRef:          pr.GetBase().GetRef(),
-				DefaultBranch:    pr.GetBase().GetRepo().GetDefaultBranch(),
-				Labels:           labelNames(pr.Labels),
-				CreatedAt:        pr.GetCreatedAt().Time,
-				HeadPushedAt:     c.headPushedAt(ctx, owner, repo, number, head, pr),
-				Now:              c.now(),
-				Soak:             policy.Soak,
-				HeadSHA:          head,
-				LastAppliedHead:  c.selfSatisfyLastApplied(owner, repo, number),
-				MergeableState:   pr.GetMergeableState(),
-				Mergeable:        pr.Mergeable,
-				RequireMergeable: true,
+				State:              pr.GetState(),
+				Draft:              pr.GetDraft(),
+				BaseRef:            pr.GetBase().GetRef(),
+				DefaultBranch:      pr.GetBase().GetRepo().GetDefaultBranch(),
+				Labels:             labelNames(pr.Labels),
+				CreatedAt:          pr.GetCreatedAt().Time,
+				HeadPushedAt:       c.headPushedAt(ctx, owner, repo, number, head, pr),
+				Now:                c.now(),
+				Soak:               policy.Soak,
+				HeadSHA:            head,
+				LastAppliedHead:    c.selfSatisfyLastApplied(owner, repo, number),
+				MergeableState:     pr.GetMergeableState(),
+				Mergeable:          pr.Mergeable,
+				RequireMergeable:   true,
+				AllowReviewPending: policy.Stage050,
+			}
+			if policy.Verdict != nil {
+				if v, ok := policy.Verdict(displayRepo, number, head, review.PullRequestBodyDigest(pr.GetTitle(), pr.GetBody())); ok {
+					facts.Verdict, facts.VerdictResolved = v, true
+				}
 			}
 			if facts.DefaultBranch == "" {
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "missing-default-branch")
 				continue
 			}
 			if reason := selfSatisfySkipReason(facts); reason != "" {
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, reason)
 				continue
 			}
 			if c.sentinelLabelPresent(facts.Labels) {
@@ -504,6 +781,7 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				// (the label gate would refuse the write); skip quietly
 				// rather than attempt and fail the write every pass.
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "sentinel-alert-label")
 				continue
 			}
 			adopters, err := c.selfSatisfyAdoptersPR(ctx, owner, repo, pr)
@@ -514,6 +792,7 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			}
 			if adopters {
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "adopters-change")
 				continue
 			}
 			st, _, err := c.commitCIForPRSkipping(ctx, owner, repo, facts.BaseRef, head, number, facts.HeadPushedAt, nil, nil)
@@ -524,6 +803,7 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			}
 			if !st.Green || st.Evidence == 0 || len(st.MissingRequired) > 0 {
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "ci-not-green")
 				continue
 			}
 			tide, err := c.selfSatisfyTideGates(ctx, owner, repo, head)
@@ -535,6 +815,17 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			if !tide {
 				c.debug("self-satisfy merge gate skipped PR", "repo", displayRepo, "pr", number, "head", head, "reason", "no-tide-status")
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "no-tide-status")
+				continue
+			}
+			// lgtm + approved hands the merge to Tide: the same CI-awareness
+			// gate every Hive lane applies at its merge step runs first.
+			if reason, err := c.ciAwarenessMergeGate(ctx, owner, repo, pr, head); reason != "" || err != nil {
+				c.debug("self-satisfy merge gate skipped PR", "repo", displayRepo, "pr", number, "head", head, "reason", reason, "error", err)
+				result.Skipped++
+				if reason != "" {
+					c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, reason)
+				}
 				continue
 			}
 			removed, err := c.selfSatisfyLabelsRemovedSince(ctx, owner, repo, number, facts.HeadPushedAt)
@@ -547,11 +838,13 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				c.debug("self-satisfy merge gate skipped PR", "repo", displayRepo, "pr", number, "head", head, "reason", "labels-removed-on-head")
 				c.recordSelfSatisfyApplied(owner, repo, number, head)
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "labels-removed-on-head")
 				continue
 			}
 			item := writeback.Item{Number: number, IsPR: true, Author: hgithub.SafeGetLogin(pr.GetUser()), Labels: facts.Labels, CreatedAt: facts.CreatedAt, HiveAuthored: hasLabel(facts.Labels, selfSatisfyAuthorHive)}
 			if d := c.writebackAllowed(displayRepo, item, writeback.KindSelfSatisfyApproval, "apply lgtm, approved"); !d.Allowed {
 				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "writeback:"+d.Reason)
 				continue
 			}
 			if err := c.selfSatisfyWriteLabels(ctx, owner, repo, number, labels); err != nil {
@@ -567,14 +860,37 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				continue
 			}
 			c.recordSelfSatisfyApplied(owner, repo, number, head)
-			event := SelfSatisfyEvent{Repo: displayRepo, Number: number, HeadSHA: head, Author: item.Author, Labels: append([]string(nil), labels...), Soak: policy.Soak}
+			event := SelfSatisfyEvent{Repo: displayRepo, Number: number, HeadSHA: head, Author: item.Author, Labels: append([]string(nil), labels...), Soak: policy.Soak, Stage: stagelabels.Current(facts.Labels).Label(), Evidence: "stage"}
+			if facts.VerdictResolved {
+				event.Evidence = "aggregate"
+				event.Verdict = facts.Verdict.Verdict
+				event.VerdictHead = facts.Verdict.HeadSHA
+				event.VerdictRecordedAt = facts.Verdict.RecordedAt
+				event.Perspectives = append([]string(nil), facts.Verdict.Perspectives...)
+			}
 			result.Applied++
 			result.AppliedPRs = append(result.AppliedPRs, event)
-			c.info("self-satisfy merge gate applied", "repo", displayRepo, "pr", number, "head", head, "author", item.Author, "labels", labels, "soak", policy.Soak)
+			c.info("self-satisfy merge gate applied", "repo", displayRepo, "pr", number, "head", head, "author", item.Author, "labels", labels, "soak", policy.Soak, "stage", event.Stage, "evidence", event.Evidence, "verdict", event.Verdict, "verdict_recorded_at", event.VerdictRecordedAt.Format(time.RFC3339), "perspectives", strings.Join(event.Perspectives, ","))
 			if c.selfSatisfyAudit != nil {
 				c.selfSatisfyAudit(event)
 			}
 		}
 	}
+	// One line per pass the way the lanes' sweep-tick lines read, so an
+	// operator who enabled the knob sees that the pass ran, what it swept and
+	// what the stage-050 knob read as — the silence that let a knob enabled
+	// on a hive that does not watch the repository look dead for hours
+	// (hivecommons/hive#24861).
+	args := []any{
+		"seen", result.Seen,
+		"skipped", result.Skipped,
+		"applied", result.Applied,
+		"repos", strings.Join(swept, " "),
+		"stage_050", policy.Stage050,
+	}
+	if len(repoSkips) > 0 {
+		args = append(args, "skipped_repos", strings.Join(repoSkips, " "))
+	}
+	c.info("self-satisfy merge gate pass complete", args...)
 	return result, nil
 }

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -15,7 +16,7 @@ func TestHivesTogglePreservesCredentialsAndSignalsRelay(t *testing.T) {
 		t.Fatal("e did not disable selected hive")
 	}
 	disabled.Disabled = false
-	if disabled != original {
+	if !reflect.DeepEqual(disabled, original) {
 		t.Fatal("toggle changed credentials or metadata")
 	}
 	if !strings.Contains(h.view(), "[disabled]") {
@@ -25,7 +26,7 @@ func TestHivesTogglePreservesCredentialsAndSignalsRelay(t *testing.T) {
 		t.Fatal("toggle did not signal running relay")
 	}
 	h.run(t, h.send(t, key("e")))
-	if h.profiles(t).Profiles[0] != original {
+	if !reflect.DeepEqual(h.profiles(t).Profiles[0], original) {
 		t.Fatal("second e did not restore original profile")
 	}
 	if h.signals.Load() != 2 || h.regs.Load() != 0 || h.logins.Load() != 0 {

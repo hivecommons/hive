@@ -188,6 +188,9 @@ func (b *attributedBackfillFake) handler(t *testing.T, pages [][]map[string]any)
 				w.Header().Set("Link", `<`+srvURL(r)+`/repos/o/r/pulls?state=closed&sort=created&direction=desc&page=`+strconv.Itoa(n+1)+`>; rel="next"`)
 			}
 			writeJSON(t, w, pages[n-1])
+		case strings.HasPrefix(r.URL.Path, "/repos/o/r/pulls/") && strings.Count(r.URL.Path, "/") == 5:
+			b.rework++
+			writeJSON(t, w, map[string]any{"labels": []string{}, "additions": 1, "deletions": 0, "changed_files": 1})
 		case strings.HasPrefix(r.URL.Path, "/repos/o/r/pulls/") || strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/"):
 			b.rework++
 			writeJSON(t, w, []map[string]any{})

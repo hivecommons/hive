@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/rotation"
 )
 
@@ -71,7 +73,7 @@ func TestWidgetPanelsShape(t *testing.T) {
 	s := govServer(t)
 
 	for path, keys := range map[string][]string{
-		widgetActivityPath:       {"available", "windowHours", "prsOpened", "issuesCreated", "merged", "closed", "sparkline", "recentRuns"},
+		widgetActivityPath:       {"available", "windowHours", "since", "prsOpened", "issuesCreated", "merged", "closed", "bucketSeconds", "sparkline", "sparklinePartialOmitted", "runsKnown", "recentRuns"},
 		widgetCostPath:           {"available", "totalUsd", "hourUsd", "dayUsd", "weekUsd", "monthUsd", "budgetPctUsed", "projectedPct", "windowHours", "sparkline", "usage"},
 		widgetGovernorPath:       {"available", "active", "mode", "budget", "hold", "suppressedLanes", "backlogIssues", "backlogPRs", "needsHuman", "usage"},
 		widgetContributorsPath:   {"available", "registered", "online", "active", "abandoned", "totalPrs", "top"},
@@ -461,6 +463,95 @@ func TestWidgetActivityDetailPRWithoutKnownIssueStaysSingle(t *testing.T) {
 	}
 }
 
+// TestWidgetActivityDetailCarriesRowClaimant: the row payload carries who
+// holds a live claim — kind (hive / clanker / human), compact name and claim
+// age — from the same claim record the Activity Monitor renders. An unheld
+// row carries none of the claimant fields, a person claim is never mislabeled
+// clanker, a claim past its expiry carries nothing (an expired claim is not
+// "working"), and a folded row names the paired PR's holder when the issue
+// itself is unheld — the same ride-along precedence the decision uses.
+func TestWidgetActivityDetailCarriesRowClaimant(t *testing.T) {
+	s := govServer(t)
+	now := time.Now().UTC()
+	claimedAt := now.Add(-12 * time.Minute)
+	expiredAt := now.Add(-time.Minute)
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{
+		Items: []StageTrackerItem{
+			{Repo: "org/repo", Number: 1, Kind: "issue", Title: "clanker-held", Stage: 20, StageSince: &claimedAt,
+				Claimant: &StageTrackerClaimant{Kind: claimantKindClanker, Login: "honeycomb", Since: &claimedAt}},
+			{Repo: "org/repo", Number: 2, Kind: "issue", Title: "human-held", Stage: 20, StageSince: &claimedAt,
+				Claimant: &StageTrackerClaimant{Kind: claimantKindPerson, Login: "alice", Since: &claimedAt}},
+			{Repo: "org/repo", Number: 3, Kind: "issue", Title: "unheld", Stage: 10, StageSince: &claimedAt},
+			{Repo: "org/repo", Number: 4, Kind: "issue", Title: "expired claim", Stage: 20, StageSince: &claimedAt,
+				Claimant: &StageTrackerClaimant{Kind: claimantKindClanker, Login: "stale", Since: &claimedAt, ExpiresAt: &expiredAt}},
+			{Repo: "org/repo", Number: 5, Kind: "issue", Title: "covered issue", Stage: 10, StageSince: &claimedAt},
+			{Repo: "org/repo", Number: 6, Kind: "pr", Title: "its PR", Stage: 30, NestedUnder: 5, StageSince: &claimedAt,
+				Claimant: &StageTrackerClaimant{Kind: claimantKindHiveAgent, Agent: "quality", Since: &claimedAt}},
+		},
+	})
+
+	body := callWidgetActivityDetail(t, s)
+	items, _ := body["items"].([]any)
+	if len(items) != 5 {
+		t.Fatalf("items = %d, want the 5 monitor rows: %v", len(items), items)
+	}
+	byTitle := map[string]map[string]any{}
+	for _, raw := range items {
+		it, _ := raw.(map[string]any)
+		if title, _ := it["title"].(string); title != "" {
+			byTitle[title] = it
+		}
+	}
+	claimantKeys := []string{"claimantKind", "claimantName", "claimantAgeSeconds"}
+
+	clanker := byTitle["clanker-held"]
+	if clanker == nil {
+		t.Fatal("clanker-held row missing from the payload")
+	}
+	if kind, _ := clanker["claimantKind"].(string); kind != "clanker" {
+		t.Errorf("clanker-held claimantKind = %v, want clanker", clanker["claimantKind"])
+	}
+	if name, _ := clanker["claimantName"].(string); name != "honeycomb" {
+		t.Errorf("clanker-held claimantName = %v, want honeycomb", clanker["claimantName"])
+	}
+	if age, _ := clanker["claimantAgeSeconds"].(float64); age < 710 || age > 730 {
+		t.Errorf("clanker-held claimantAgeSeconds = %v, want ~720", clanker["claimantAgeSeconds"])
+	}
+
+	human := byTitle["human-held"]
+	if human == nil {
+		t.Fatal("human-held row missing from the payload")
+	}
+	if kind, _ := human["claimantKind"].(string); kind != "human" {
+		t.Errorf("human-held claimantKind = %v, want human (a person claim is never mislabeled clanker)", human["claimantKind"])
+	}
+	if name, _ := human["claimantName"].(string); name != "alice" {
+		t.Errorf("human-held claimantName = %v, want alice", human["claimantName"])
+	}
+
+	for title, row := range map[string]map[string]any{"unheld": byTitle["unheld"], "expired claim": byTitle["expired claim"]} {
+		if row == nil {
+			t.Fatalf("%s row missing from the payload", title)
+		}
+		for _, key := range claimantKeys {
+			if _, ok := row[key]; ok {
+				t.Errorf("%s row carries %s = %v; an unheld or expired claim must carry no claimant fields", title, key, row[key])
+			}
+		}
+	}
+
+	covered := byTitle["covered issue"]
+	if covered == nil {
+		t.Fatal("covered issue row missing from the payload")
+	}
+	if kind, _ := covered["claimantKind"].(string); kind != "hive" {
+		t.Errorf("covered issue claimantKind = %v, want hive (the paired PR's holder)", covered["claimantKind"])
+	}
+	if name, _ := covered["claimantName"].(string); name != "quality" {
+		t.Errorf("covered issue claimantName = %v, want quality (the paired PR's agent)", covered["claimantName"])
+	}
+}
+
 func callWidgetPanel(t *testing.T, s *Server, path string, handler func(*Server, http.ResponseWriter, *http.Request)) map[string]any {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -576,8 +667,16 @@ func TestWidgetActivityDetailCarriesMergedLedger(t *testing.T) {
 	if got, _ := merged["today"].(float64); got != 3 {
 		t.Errorf("merged.today = %v, want 3", merged["today"])
 	}
+	if got, _ := merged["week"].(float64); got != 9 {
+		t.Errorf("merged.week = %v, want 9 (the ledger's rolling 7-day total)", merged["week"])
+	}
 	if merged["tz"] != "UTC" {
 		t.Errorf("merged.tz = %v, want UTC", merged["tz"])
+	}
+	// The card applies the ledger's midnight to a merge it watched land, so
+	// the payload must carry that instant, not only the zone name.
+	if ds, _ := merged["dayStart"].(string); ds == "" {
+		t.Errorf("merged.dayStart = %v, want the ledger's midnight (the dashboard chip's day_start)", merged["dayStart"])
 	}
 	recent, _ := merged["recent"].([]any)
 	if len(recent) != 3 {
@@ -615,6 +714,30 @@ func TestWidgetActivityDetailMergedAbsentHidesCounter(t *testing.T) {
 	}
 	if got, _ := merged["allTime"].(float64); got != 0 {
 		t.Errorf("merged.allTime = %v, want 0", merged["allTime"])
+	}
+}
+
+// TestWidgetActivityDetailMergedWeekOmittedWithoutWindow pins the 7-day
+// counter's presence semantics: a tracker payload that has the merged block
+// but no total_7d window (an older hive) omits `week`, so the widget hides
+// that one counter; a genuine zero week is emitted as `"week":0` and shown.
+func TestWidgetActivityDetailMergedWeekOmittedWithoutWindow(t *testing.T) {
+	s := govServer(t)
+	setWidgetTrackerBody(t, s, []byte(`{"merged":{"today":2,"all_time":10,"tz":"UTC","recent":[]}}`))
+	body := callWidgetActivityDetail(t, s)
+	merged, ok := body["merged"].(map[string]any)
+	if !ok {
+		t.Fatalf("merged = %v, want the ledger block", body["merged"])
+	}
+	if _, present := merged["week"]; present {
+		t.Errorf("merged.week = %v, want absent when the tracker carries no 7-day window", merged["week"])
+	}
+
+	setWidgetTrackerBody(t, s, []byte(`{"merged":{"today":0,"total_7d":0,"all_time":10,"tz":"UTC","recent":[]}}`))
+	body = callWidgetActivityDetail(t, s)
+	merged, _ = body["merged"].(map[string]any)
+	if got, present := merged["week"]; !present || got != float64(0) {
+		t.Errorf("merged.week = %v (present %v), want an explicit 0 for a real zero window", got, present)
 	}
 }
 
@@ -698,6 +821,87 @@ func TestWidgetCostUsageAbsentHeadroomIsEmpty(t *testing.T) {
 	usage, ok := body["usage"].([]any)
 	if !ok || len(usage) != 0 {
 		t.Errorf("usage = %v, want an empty array", body["usage"])
+	}
+}
+
+// TestWidgetGovernorPartialStatusStays200 pins the panel's contract on a
+// partially-populated hive: a status snapshot in surge with every lane at its
+// queue ceiling, an empty covered-lanes map, zeroed budget inputs and an
+// empty stage-tracker payload must still answer 200 with the sections it can
+// compute and zero/null for the ones it cannot — never a 500. This class of
+// report once sent operators hunting for a handler panic that did not exist
+// (the real 500s came from the hub auth gate during rollout windows); the
+// test keeps the handler honest about partial data regardless.
+func TestWidgetGovernorPartialStatusStays200(t *testing.T) {
+	s := govServer(t)
+
+	// Seventeen lanes, each at queue depth 12 — the surge ceiling shape.
+	const laneCount, laneDepth = 17, 12
+	depths := make(map[string]int, laneCount)
+	for i := 0; i < laneCount; i++ {
+		depths["agent-"+string(rune('a'+i))] = laneDepth
+	}
+	// An empty (but present) tracker cache: the memoised payload unmarshals
+	// to no items, so the backlog split must read as zero, not fail the
+	// response — and a widget poll must never become the synchronous
+	// builder, which is why the cache is seeded rather than left absent.
+	seedWidgetTrackerCache(t, s, StageTrackerResponse{})
+	s.statusMu.Lock()
+	s.status = &StatusPayload{
+		Governor: FrontendGovernor{
+			Active:          true,
+			Mode:            "surge",
+			LaneQueueDepths: depths,
+			// CoveredLanes, SuppressedLanes, LanePauseReasons all empty.
+		},
+		// Budget and Hold left at their zero values.
+	}
+	s.statusMu.Unlock()
+
+	body := callWidgetPanel(t, s, widgetGovernorPath, (*Server).handleWidgetGovernor)
+
+	if body["available"] != true {
+		t.Errorf("available = %v, want true: a partially-populated snapshot is still a snapshot", body["available"])
+	}
+	if mode, _ := body["mode"].(string); mode != "surge" {
+		t.Errorf("mode = %v, want surge", body["mode"])
+	}
+	depthsOut, _ := body["laneQueueDepths"].(map[string]any)
+	if len(depthsOut) != laneCount {
+		t.Fatalf("laneQueueDepths has %d lanes, want %d", len(depthsOut), laneCount)
+	}
+	for lane, depth := range depthsOut {
+		if got, _ := depth.(float64); got != laneDepth {
+			t.Errorf("laneQueueDepths[%s] = %v, want the ceiling depth %d", lane, depth, laneDepth)
+		}
+	}
+	// The sections the snapshot cannot populate must be present and empty,
+	// never absent and never a 500.
+	if covered, _ := body["coveredLanes"].(map[string]any); covered == nil || len(covered) != 0 {
+		t.Errorf("coveredLanes = %v, want an empty object", body["coveredLanes"])
+	}
+	budget, _ := body["budget"].(map[string]any)
+	if budget == nil {
+		t.Fatalf("budget block missing from a partial payload: %v", body)
+	}
+	for _, k := range []string{"pctUsed", "projectedPct", "hoursRemaining"} {
+		if got, _ := budget[k].(float64); got != 0 {
+			t.Errorf("budget.%s = %v, want 0 on zeroed budget inputs", k, budget[k])
+		}
+	}
+	if budget["exhausted"] == true {
+		t.Errorf("budget.exhausted = %v, want false on zeroed budget inputs", budget["exhausted"])
+	}
+	for _, k := range []string{"backlogIssues", "backlogPRs", "needsHuman"} {
+		if got, _ := body[k].(float64); got != 0 {
+			t.Errorf("%s = %v, want 0 with an empty tracker payload", k, body[k])
+		}
+	}
+	if body["breakerEngaged"] == true {
+		t.Errorf("breakerEngaged = %v, want false on a clean fleet", body["breakerEngaged"])
+	}
+	if agents, _ := body["breakerAgents"].([]any); len(agents) != 0 {
+		t.Errorf("breakerAgents = %v, want an empty array on a clean fleet", body["breakerAgents"])
 	}
 }
 
@@ -950,5 +1154,156 @@ func TestWidgetActivityDetailDecisionsFromPairedPR(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("paired row decisions = %v, want the nested PR's Let hive decide", list)
+	}
+}
+
+// callWidgetActivity invokes the activity panel handler directly and decodes
+// its JSON, the way callWidgetActivityDetail does for the detail panel.
+func callWidgetActivity(t *testing.T, s *Server) map[string]any {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, widgetActivityPath, nil)
+	s.handleWidgetActivity(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("activity = %d: %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return body
+}
+
+// TestWidgetActivityCountsDocumentedSources pins what each activity stat
+// measures, the audit behind widgetActivityResponse's doc comment: every
+// count shares the same trailing 24h window; Merged is any-author pr_merged
+// (a hive merge path or a poller-observed human merge), one per PR even when
+// the hive's merge and its own observation are both recorded; PRsOpened is
+// agent-opened PRs only; IssuesCreated is hive-filed issues only (agent and
+// hive); Closed is pr_closed. Entries outside the window are excluded
+// whichever stat they feed.
+func TestWidgetActivityCountsDocumentedSources(t *testing.T) {
+	s := govServer(t)
+	// Keep the counts on the in-memory ring: a machine that happens to have
+	// the production audit file must not feed this test from it.
+	oldAuditPath := prThroughputAuditPath
+	prThroughputAuditPath = filepath.Join(t.TempDir(), "audit.jsonl")
+	t.Cleanup(func() { prThroughputAuditPath = oldAuditPath })
+
+	now := time.Now().UTC()
+	ts := func(d time.Duration) string { return now.Add(-d).UTC().Format(time.RFC3339) }
+
+	// PRs: only agent-opened PRs count; one opened before the window does not.
+	s.audit.LogRecordAt(ts(time.Hour), "system", github.AuditActionAgentPRCreated, "url=https://example.com/1", "scanner", "myorg/repo1", 1)
+	s.audit.LogRecordAt(ts(25*time.Hour), "system", github.AuditActionAgentPRCreated, "url=https://example.com/9", "scanner", "myorg/repo1", 9)
+
+	// Issues: agent-filed and hive-filed both count; one before the window
+	// does not.
+	s.audit.LogRecordAt(ts(2*time.Hour), "system", github.AuditActionAgentIssueCreated, "file-refs=x.go", "scanner", "myorg/repo1", 2)
+	s.audit.LogRecordAt(ts(3*time.Hour), "system", github.AuditActionHiveIssueCreated, "advisory", "governor", "myorg/repo1", 3)
+	s.audit.LogRecordAt(ts(25*time.Hour), "system", github.AuditActionAgentIssueCreated, "file-refs=y.go", "scanner", "myorg/repo1", 8)
+
+	// Merges: a sweep merge of PR 10, the poller's observed twin of the same
+	// merge (counted once), an observed human merge of PR 11 (counted: any
+	// author), and a merge before the window (not counted). The counted
+	// timestamps sit more than an hour back so neither lands in the
+	// still-filling bucket the sparkline trims.
+	s.audit.LogRecordAt(ts(100*time.Minute), "system", github.AuditActionPRMerged, "repo=myorg/repo1, number=10, path=hive, actor=hive-bot", "governor", "", 0)
+	s.audit.LogRecordAt(ts(90*time.Minute), "system", github.AuditActionPRMerged, "method=squash, path=sweep", "governor", "myorg/repo1", 10)
+	s.audit.LogRecordAt(ts(70*time.Minute), "system", github.AuditActionPRMerged, "repo=myorg/repo1, number=11, path=human, actor=alice", "governor", "", 0)
+	s.audit.LogRecordAt(ts(25*time.Hour), "system", github.AuditActionPRMerged, "method=squash, path=sweep", "governor", "myorg/repo1", 7)
+
+	// Closed: a PR closed without merging counts; a merged PR never does.
+	s.audit.LogRecordAt(ts(10*time.Minute), "system", github.AuditActionPRClosed, "path=relay, reason=observed_closed", "governor", "myorg/repo1", 12)
+
+	body := callWidgetActivity(t, s)
+	if got := body["windowHours"]; got != float64(widgetActivityWindowHours) {
+		t.Errorf("windowHours = %v, want %d", got, widgetActivityWindowHours)
+	}
+	since, _ := body["since"].(string)
+	sinceT, err := time.Parse(time.RFC3339, since)
+	if err != nil {
+		t.Fatalf("since %q does not parse: %v", since, err)
+	}
+	if d := sinceT.Sub(now.Add(-time.Duration(widgetActivityWindowHours) * time.Hour)); d < -time.Minute || d > time.Minute {
+		t.Errorf("since = %v, want ~%v (the window start every count shares)", sinceT, now.Add(-time.Duration(widgetActivityWindowHours)*time.Hour))
+	}
+	for stat, want := range map[string]float64{
+		"merged":        2,
+		"prsOpened":     1,
+		"issuesCreated": 2,
+		"closed":        1,
+	} {
+		if got := body[stat]; got != want {
+			t.Errorf("%s = %v, want %v (the documented source's count)", stat, got, want)
+		}
+	}
+
+	// The sparkline is the per-bucket Merged count over the same window: an
+	// hourly bucket (24h window) whose kept buckets sum to exactly the merged
+	// total, with the still-filling trailing bucket reported as trimmed.
+	if got := body["bucketSeconds"]; got != float64(int(time.Hour.Seconds())) {
+		t.Errorf("bucketSeconds = %v, want %v (an hourly bucket on a 24h window)", got, int(time.Hour.Seconds()))
+	}
+	spark, _ := body["sparkline"].([]any)
+	sum := 0
+	for _, v := range spark {
+		f, _ := v.(float64)
+		sum += int(f)
+	}
+	if sum != 2 {
+		t.Errorf("sparkline sums to %d over %d buckets, want 2 (one point per counted merge)", sum, len(spark))
+	}
+	if got := body["sparklinePartialOmitted"]; got != true {
+		t.Errorf("sparklinePartialOmitted = %v, want true (the current hour is still filling)", got)
+	}
+}
+
+// TestWidgetActivityRunsKnownDistinguishesMissingHistory pins the field that
+// keeps "no runs" honest: a status snapshot without a RunHistory block means
+// the run-history source is absent (runsKnown false: the widget must say the
+// history is unavailable, never that nothing happened), while a RunHistory
+// that projected runs makes runsKnown true and carries its most recent
+// finished runs newest first.
+func TestWidgetActivityRunsKnownDistinguishesMissingHistory(t *testing.T) {
+	s := govServer(t)
+
+	// No status snapshot at all: the counts still serve; runs do not.
+	body := callWidgetActivity(t, s)
+	if got := body["runsKnown"]; got != false {
+		t.Errorf("runsKnown without a snapshot = %v, want false", got)
+	}
+
+	// A snapshot whose spoke could not project runs: still false, never a
+	// fake zero rendered as "no runs".
+	s.statusMu.Lock()
+	s.status = &StatusPayload{}
+	s.statusMu.Unlock()
+	body = callWidgetActivity(t, s)
+	if got := body["runsKnown"]; got != false {
+		t.Errorf("runsKnown without RunHistory = %v, want false", got)
+	}
+	if runs, _ := body["recentRuns"].([]any); len(runs) != 0 {
+		t.Errorf("recentRuns = %v, want none", runs)
+	}
+
+	// A projected history: known, and the finished runs ride newest first.
+	s.statusMu.Lock()
+	s.status = &StatusPayload{RunHistory: &RunHistory{Recent: []RunHistoryEntry{
+		{Title: "older run", Repo: "myorg/repo1", Stage: "review"},
+		{Title: "newer run", Repo: "myorg/repo1", Stage: "merge", Outcome: RunOutcomeMerged},
+	}}}
+	s.statusMu.Unlock()
+	body = callWidgetActivity(t, s)
+	if got := body["runsKnown"]; got != true {
+		t.Errorf("runsKnown with RunHistory = %v, want true", got)
+	}
+	runs, _ := body["recentRuns"].([]any)
+	if len(runs) != 2 {
+		t.Fatalf("recentRuns = %v, want the two finished runs", runs)
+	}
+	first, _ := runs[0].(map[string]any)
+	if got, _ := first["title"].(string); got != "newer run" {
+		t.Errorf("recentRuns[0].title = %q, want the newest first", got)
 	}
 }

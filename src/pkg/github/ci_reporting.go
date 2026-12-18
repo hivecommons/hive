@@ -26,7 +26,7 @@ const (
 )
 
 // CIReportingObservation describes reporting, never a replacement CI verdict.
-// Even a successful owning workflow cannot satisfy an unfinished required check.
+// Even a successful owning workflow cannot satisfy an unfinished blocking check.
 type CIReportingObservation struct {
 	Repo          string    `json:"repo"`
 	PRNumber      int       `json:"pr_number"`
@@ -87,7 +87,7 @@ func (c *ciReportingCache) invalidate(repo, sha string) {
 }
 
 func (c *ciReportingCache) observe(ctx context.Context, client *gh.Client, owner, repo, sha string, opts CommitCIOptions, checks []*gh.CheckRun) []CIReportingObservation {
-	if opts.PRNumber <= 0 || !opts.RequiredKnown || len(checks) == 0 {
+	if opts.PRNumber <= 0 || len(checks) == 0 {
 		return nil
 	}
 	if len(checks) > ciReportingMaxChecks {
@@ -177,7 +177,7 @@ func (c *ciReportingCache) observe(ctx context.Context, client *gh.Client, owner
 		if seen && now.Sub(first) >= grace {
 			observation.State = "stalled"
 			observation.Recovery = "owner-action-required"
-			observation.Detail = "terminal workflow still reports an unfinished required check; inspect the latest attempt before one owner-authorized affected-workflow rerun"
+			observation.Detail = "terminal workflow still reports an unfinished blocking check; inspect the latest attempt before one owner-authorized affected-workflow rerun"
 		} else {
 			observation.State = "propagation-grace"
 			observation.Recovery = "awaiting-consistency"

@@ -295,8 +295,15 @@ async function main() {
   // Phone tier (hivecommons/hive#17160): the chevron strip is hidden behind
   // the progress pill, so the decision-trigger probes (they hover a chevron
   // in the strip) have nothing to point at; the pill probe runs instead.
-  const PHONE_MEDIA = '(max-width: 640px), ((pointer: coarse) and (max-width: 820px))';
+  // Phone tier, including the landscape phone tier: the rows draw the compact
+  // phone form there too, so the strip-only decision probes must skip exactly
+  // where the shipped row query (tracker-row-phone.js) renders phone rows.
+  const PHONE_MEDIA = '(max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse))';
   const STRIP_PROBES = new Set(['tracker-decision-interaction']);
+  // Landscape phones draw the phone rows, but the portrait stacked-row probes
+  // (strip takeover, attention order, pill sheet) are tuned for the <=480px
+  // row; tracker-phone-chrome covers the landscape tier's chrome and rows.
+  const LANDSCAPE_SKIP_PROBES = new Set(['tracker-header-geometry', 'tracker-phone-attention-first', 'tracker-phone-pill', 'tracker-phone-card']);
   const PILL_REQUIRED_VIEWPORT = '390x844@3';
   // Approved phone geometry (hivecommons/hive#22814): the action bar paints
   // at 26px and every action and stage badge carries a 44px hit area.
@@ -533,6 +540,10 @@ async function main() {
           for (const probe of probes) {
             if (phone && STRIP_PROBES.has(probe.name)) {
               results.push({ probe: probe.name, ok: true, result: { skipped: 'phone tier: the chevron strip is in the pill sheet, see tracker-phone-pill' } });
+              continue;
+            }
+            if (phone && landscape && LANDSCAPE_SKIP_PROBES.has(probe.name)) {
+              results.push({ probe: probe.name, ok: true, result: { skipped: 'landscape phone: the portrait stacked-row probes do not apply, tracker-phone-chrome covers this tier' } });
               continue;
             }
             const result = await evaluate(`(async () => {

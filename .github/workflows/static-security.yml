@@ -44,6 +44,15 @@ name: Static security analysis
 on:
   pull_request:
     branches: [v5, v6, v7]
+    # Same allowlist as .github/scripts/non-code-diff.sh: a PR whose every
+    # path is in it cannot change what this scans. None of its contexts is
+    # required, so a filtered run cannot leave a required check missing.
+    paths-ignore:
+      - 'changelog.d/**'
+      - 'CHANGELOG.md'
+      - 'docs/**'
+      - 'src/deploy/ci-runners/lke/**'
+      - '*.md'
   push:
     branches: [v5, v6, v7]
   schedule:
@@ -62,7 +71,7 @@ concurrency:
 jobs:
   semgrep:
     name: semgrep (hive rules)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',static-security-light,') || contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',all,')) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,8 +85,13 @@ jobs:
       # than a marketplace action.
       - name: Install semgrep
         run: |
-          python3 -m venv "$RUNNER_TEMP/semgrep"
-          "$RUNNER_TEMP/semgrep/bin/pip" install --quiet --disable-pip-version-check semgrep==1.183.0
+          # The pool image bakes this exact version into /opt/semgrep.
+          if [ "$(/opt/semgrep/bin/semgrep --version --disable-version-check 2>/dev/null)" = 1.183.0 ]; then
+            ln -s /opt/semgrep "$RUNNER_TEMP/semgrep"
+          else
+            python3 -m venv "$RUNNER_TEMP/semgrep"
+            "$RUNNER_TEMP/semgrep/bin/pip" install --quiet --disable-pip-version-check semgrep==1.183.0
+          fi
 
       - name: Rule fixtures
         run: '"$RUNNER_TEMP/semgrep/bin/semgrep" --test --metrics=off --disable-version-check .semgrep/rules'
@@ -165,7 +179,7 @@ jobs:
 
   zizmor:
     name: zizmor (workflow audit)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',static-security-light,') || contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',all,')) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -176,8 +190,13 @@ jobs:
 
       - name: Install zizmor
         run: |
-          python3 -m venv "$RUNNER_TEMP/zizmor"
-          "$RUNNER_TEMP/zizmor/bin/pip" install --quiet --disable-pip-version-check zizmor==1.31.1
+          # The pool image bakes this exact version into /opt/zizmor.
+          if [ "$(/opt/zizmor/bin/zizmor --version 2>/dev/null)" = "zizmor 1.31.1" ]; then
+            ln -s /opt/zizmor "$RUNNER_TEMP/zizmor"
+          else
+            python3 -m venv "$RUNNER_TEMP/zizmor"
+            "$RUNNER_TEMP/zizmor/bin/pip" install --quiet --disable-pip-version-check zizmor==1.31.1
+          fi
 
       - name: Audit the workflows this PR adds or changes (blocking)
         if: github.event_name == 'pull_request'

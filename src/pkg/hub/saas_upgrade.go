@@ -121,6 +121,41 @@ func stampObservedUpgrade(entry *RegistryEntry, prevStart time.Time) {
 	entry.UpgradeStartedAt = time.Now()
 }
 
+// runningBuildAheadOfTarget reports whether moving a hive from `running` to
+// `target` would be a ROLLBACK (target is the same commit or an ancestor of
+// what the hive already runs).
+//
+// It answers from the cached ancestry table first and only then resolves
+// inline, because its callers are operator-initiated requests rather than the
+// per-beat heartbeat path: one bounded compare-API call is cheap for a click and
+// is the difference between "we could not tell" and "we let it roll backwards".
+// A compare FAILURE is not evidence of a downgrade, so it is logged and treated
+// as "not ahead" rather than blocking a legitimate upgrade during an unrelated
+// GitHub outage.
+func (s *HubServer) runningBuildAheadOfTarget(running, target string) bool {
+	if running == "" || target == "" {
+		return false
+	}
+	if sameCommit(running, target) {
+		return true
+	}
+	atOrAhead, known := commitOrderKnown(running, target)
+	if !known {
+		var err error
+		atOrAhead, err = compareAncestry{logger: s.logger}.IsAncestor(target, running)
+		if err != nil {
+			s.logger.Warn("upgrade guard: could not verify the target is not older than the running build — GitHub compare failed; allowing the upgrade rather than blocking on an unrelated outage",
+				"running", running, "target", target, "error", err)
+			return false
+		}
+	}
+	if atOrAhead {
+		s.logger.Warn("upgrade refused: the resolved target is OLDER than the running build — a downgrade is never applied automatically",
+			"running", running, "target", target)
+	}
+	return atOrAhead
+}
+
 var hubAutoUpgradePath = "/data/saas/hub-auto-upgrade"
 
 // The hub's own auto-upgrade is deliberately NOT given the daily schedule that
@@ -267,11 +302,19 @@ func (s *HubServer) rolloutHubToSHA(sha string) error {
 				s.hubWatcherRunning = false
 				s.hubUpgradeMu.Unlock()
 			}()
-			s.watchHubRollout(sha, image)
+			hubRolloutWatch(s, sha, image)
 		}()
 	}
 	return nil
 }
+
+// hubRolloutWatch is the watcher rolloutHubToSHA starts in its own goroutine.
+// It is a variable so tests that drive rolloutHubToSHA against a fake kubectl
+// can replace it: the real watcher keeps probing kubectl for
+// hubRolloutWatchTimeout, well past the end of the test that started it, and
+// its reads of package state (scale settings, PATH) then race the tests that
+// run after it (#25121).
+var hubRolloutWatch = func(s *HubServer, sha, image string) { s.watchHubRollout(sha, image) }
 
 // hubKubectlTimeout bounds each short self-upgrade kubectl call (set image,
 // readiness probe, paused-state read, pod-status read).
@@ -561,6 +604,8 @@ func (s *HubServer) handleUpgradeHive(w http.ResponseWriter, r *http.Request) {
 	if username == "" {
 		username, _ = s.trustedSpokeSelfServiceUser(r, id)
 	}
+	s.upgradeScheduleMu.Lock()
+	defer s.upgradeScheduleMu.Unlock()
 	h := loadSaaSHive(id)
 	if h == nil {
 		http.Error(w, `{"error":"hive not found"}`, http.StatusNotFound)
@@ -633,11 +678,15 @@ func (s *HubServer) handleUpgradeHive(w http.ResponseWriter, r *http.Request) {
 	// commit, and stays "Upgrading" against a target it cannot reach (#6294).
 	// Resolved OUTSIDE s.mu: the channel lookup may consult GHCR.
 	s.mu.RLock()
-	var regBranch, regImageRef string
+	var regBranch, regImageRef, currentSHA, lastHeartbeat string
+	var found bool
 	for i := range s.registry.Hives {
 		if s.registry.Hives[i].ID == id {
+			found = true
 			regBranch = s.registry.Hives[i].GitBranch
 			regImageRef = s.registry.Hives[i].ImageRef
+			currentSHA = s.registry.Hives[i].GitHash
+			lastHeartbeat = s.registry.Hives[i].LastHeartbeat
 			break
 		}
 	}
@@ -651,18 +700,17 @@ func (s *HubServer) handleUpgradeHive(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "release channel " + reach.Channel + " did not resolve to a commit — try again shortly"})
 		return
 	}
+	// Monotonicity guard. The no-op test below must never be left to the
+	// cache-only ancestry helper: commitAtOrAheadOfTarget answers false both for
+	// "the target is newer" and for "not resolved yet", and a click that lands in
+	// the second window armed an upgrade to a commit that could be OLDER than the
+	// build the hive runs. That rollback was then only visible afterwards, as an
+	// "external" roll in the dashboard. A manual upgrade is a one-shot operator
+	// action, so it can afford the compare-API round-trip the heartbeat path
+	// cannot: decide it here.
+	runningAhead := s.runningBuildAheadOfTarget(currentSHA, reach.SHA)
 	s.mu.Lock()
-	var latestSHA, lastHeartbeat, currentSHA string
-	var found bool
-	for i := range s.registry.Hives {
-		if s.registry.Hives[i].ID == id {
-			found = true
-			lastHeartbeat = s.registry.Hives[i].LastHeartbeat
-			currentSHA = s.registry.Hives[i].GitHash
-			latestSHA = reach.SHA
-			break
-		}
-	}
+	latestSHA := reach.SHA
 	// A hive with no registry entry has never checked in at all, so it is
 	// uncollectible for exactly the reason the empty-heartbeat case is.
 	if !found || !upgradeCollectible(lastHeartbeat, time.Now()) {
@@ -678,7 +726,7 @@ func (s *HubServer) handleUpgradeHive(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": reason})
 		return
 	}
-	if currentSHA != "" && latestSHA != "" && (sameCommit(currentSHA, latestSHA) || commitAtOrAheadOfTarget(currentSHA, latestSHA, s.logger)) {
+	if currentSHA != "" && latestSHA != "" && (sameCommit(currentSHA, latestSHA) || runningAhead) {
 		s.mu.Unlock()
 		// Already at the reachable target is a clean NO-OP, not a refusal.
 		// This is the ordinary shape of an owner clicking Upgrade on a row
@@ -704,24 +752,8 @@ func (s *HubServer) handleUpgradeHive(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	for i := range s.registry.Hives {
-		if s.registry.Hives[i].ID == id {
-			s.beginUpgrade(i, latestSHA)
-			break
-		}
-	}
-	if latestSHA != "" {
-		// Arm delivery: the spoke self-restarts onto the target when its next
-		// heartbeat carries UpgradeTo. The stale-upgrade sweep re-arms this if
-		// the spoke misses it, so the request cannot be lost.
-		if s.heartbeatUpgrade == nil {
-			s.heartbeatUpgrade = make(map[string]string)
-		}
-		s.heartbeatUpgrade[id] = latestSHA
-	}
-	s.mu.Unlock()
-
 	if latestSHA == "" {
+		s.mu.Unlock()
 		// No build target is known for this hive's branch, so there is nothing
 		// the heartbeat could carry. This is the only hard-failure case left.
 		s.logger.Warn("upgrade failed: no build target known for this hive's branch",
@@ -729,6 +761,30 @@ func (s *HubServer) handleUpgradeHive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"upgrade failed — no build target known for this hive's branch"}`, http.StatusBadGateway)
 		return
 	}
+
+	if err := s.consumeManualUpgradeWindow(h, reach.Channel, username); err != nil {
+		s.mu.Unlock()
+		s.logger.Warn("manual upgrade not armed — could not consume scheduled window", "hive_id", id, "error", err)
+		http.Error(w, `{"error":"could not record the scheduled upgrade"}`, http.StatusInternalServerError)
+		return
+	}
+	for i := range s.registry.Hives {
+		if s.registry.Hives[i].ID == id {
+			s.beginUpgrade(i, latestSHA)
+			break
+		}
+	}
+	if s.heartbeatUpgrade == nil {
+		s.heartbeatUpgrade = make(map[string]string)
+	}
+	interrupt := upgradeInterruptRequested(r)
+	if interrupt {
+		s.upgradeInterrupts.arm(id, latestSHA, username, time.Now())
+	} else {
+		s.upgradeInterrupts.clear(id)
+	}
+	s.heartbeatUpgrade[id] = latestSHA
+	s.mu.Unlock()
 
 	// Always "heartbeat" now: the push path is retired, so every upgrade is
 	// collected by the spoke on its next beat. The UI uses this to say "queued"
@@ -739,16 +795,6 @@ func (s *HubServer) handleUpgradeHive(w http.ResponseWriter, r *http.Request) {
 	// arm) so a LATER refusal for this same target is reported afresh rather than
 	// suppressed by a stale entry.
 	s.forgetUncollectibleUpgrade(id)
-	// "Upgrade now (interrupt turns)": the owner accepts cutting whatever the
-	// agents are mid-way through. Recorded separately from the arm so the
-	// audit trail says who chose to interrupt, and delivered on the next
-	// heartbeat alongside UpgradeTo (#14950).
-	interrupt := upgradeInterruptRequested(r)
-	if interrupt {
-		s.upgradeInterrupts.arm(id, latestSHA, username, time.Now())
-	} else {
-		s.upgradeInterrupts.clear(id)
-	}
 	s.logger.Info("audit: hosted hive upgrade requested",
 		"hive_id", id, "by", username, "cluster", cluster.ID, "mode", mode, "interrupt_turns", interrupt)
 	detail := "upgrade requested from the hub dashboard (" + mode + ")"
@@ -989,6 +1035,8 @@ func (s *HubServer) handleToggleAutoUpgrade(w http.ResponseWriter, r *http.Reque
 	}
 	id := r.PathValue("id")
 	username := s.getAuthUser(r)
+	s.upgradeScheduleMu.Lock()
+	defer s.upgradeScheduleMu.Unlock()
 	h := loadSaaSHive(id)
 	if h == nil {
 		// Hive may exist in registry via heartbeat but have no SaaS entry yet.
@@ -1046,15 +1094,13 @@ func (s *HubServer) handleToggleAutoUpgrade(w http.ResponseWriter, r *http.Reque
 		_, _ = fmt.Fprint(w, `{"error":"invalid auto_upgrade_mode (expected \"instant\", \"daily\" or \"weekly\")"}`)
 		return
 	}
+	if h.AutoUpgrade != body.AutoUpgrade || normalizeAutoUpgradeMode(h.AutoUpgradeMode) != normalizeAutoUpgradeMode(body.Mode) {
+		h.AutoUpgradeLastFired = ""
+		h.AutoUpgradeReschedule = nil
+		h.clearUpgradeHold()
+	}
 	h.AutoUpgrade = body.AutoUpgrade
 	h.AutoUpgradeMode = body.Mode
-	// Switching modes clears the day's fire record. Otherwise a hive flipped to
-	// daily after an instant upgrade earlier today would inherit a stale date
-	// and skip tonight's window.
-	h.AutoUpgradeLastFired = ""
-	// A hold recorded under the old setting no longer explains anything.
-	h.AutoUpgradeHoldReason = ""
-	h.AutoUpgradeHoldAt = time.Time{}
 	if err := saveSaaSHive(h); err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
@@ -1191,6 +1237,17 @@ func heartbeatFresh(lastHeartbeat string, now time.Time) bool {
 }
 
 func (s *HubServer) triggerAutoUpgrades() {
+	s.upgradeScheduleMu.Lock()
+	defer s.upgradeScheduleMu.Unlock()
+	s.reconcileAutoUpgrades("", "")
+}
+
+// reconcileAutoUpgrades runs the ordinary gates. An explicit early start
+// evaluates just that hive, without running recovery or waiting for its hash
+// slot or a quiet branch. The spoke still coordinates its own idle drain.
+func (s *HubServer) reconcileAutoUpgrades(onlyID, actor string) scheduledUpgradeResult {
+	startEarly := onlyID != ""
+	result := scheduledUpgradeResult{"blocked", "The hive is not eligible to start its scheduled upgrade"}
 	// Admin kill switch: while spoke upgrades are paused this entire reconciler
 	// is a no-op — it must start no new upgrades, issue no kubectl restarts,
 	// and (critically) not re-arm heartbeatUpgrade through its stale-recovery
@@ -1200,7 +1257,7 @@ func (s *HubServer) triggerAutoUpgrades() {
 	if sw, paused := s.spokeUpgradesPaused(); paused {
 		s.logger.Debug("auto-upgrade reconciler suppressed — spoke upgrades are paused",
 			"paused_by", sw.By, "paused_at", sw.At)
-		return
+		return scheduledUpgradeResult{"blocked", upgradePauseRefusal("spoke", sw)}
 	}
 	hives := listSaaSHives()
 	// Placeholder slots last (#20919): nobody is using an available
@@ -1238,6 +1295,9 @@ func (s *HubServer) triggerAutoUpgrades() {
 	waveSize := upgradeWaveSize()
 	spread := upgradeSpread()
 	for _, h := range hives {
+		if startEarly && h.ID != onlyID {
+			continue
+		}
 		s.mu.RLock()
 		var currentSHA, branch, upgradeTarget, imageRef, lastHeartbeat string
 		var alreadyUpgrading, spokeUpgrading bool
@@ -1266,10 +1326,36 @@ func (s *HubServer) triggerAutoUpgrades() {
 		// is open records WHY (#11196), so the spoke dashboard can explain a
 		// missed 13:00 window instead of only showing the previous upgrade.
 		holdNow := autoUpgradeHoldNow()
+		if h.AutoUpgradeReschedule != nil && !h.AutoUpgradeReschedule.today(holdNow) {
+			if stored := loadSaaSHive(h.ID); stored != nil {
+				stored.AutoUpgradeReschedule = nil
+				stored.clearUpgradeHold()
+				if err := saveSaaSHive(stored); err != nil {
+					s.logger.Warn("could not clear expired one-off upgrade schedule", "hive_id", h.ID, "error", err)
+				}
+				h = *stored
+			}
+		}
+		channel := spokeReleaseChannel(imageRef, h.TrackedChannel)
+		decision, rescheduled := hiveUpgradeSchedule(&h, channel, holdNow)
 		holdScheduled := func(reason string) {
-			if h.AutoUpgrade && scheduledUpgradeWindowOpen(h.AutoUpgradeMode, h.AutoUpgradeLastFired, holdNow) {
+			if startEarly {
+				result.Message = reason
+			}
+			if h.AutoUpgrade && decision.FireDate != "" {
 				s.noteScheduledUpgradeHold(&h, reason, holdNow)
 				s.noteUpgradeWindowMissed(h.ID, currentSHA, reason, holdNow)
+			}
+		}
+		if startEarly {
+			if !h.AutoUpgrade || (decision.FireDate == "" && rescheduled == nil) {
+				return scheduledUpgradeResult{"unchanged", "No open scheduled upgrade window"}
+			}
+			if rescheduled != nil && !decision.Allowed {
+				return scheduledUpgradeResult{"blocked", decision.Reason}
+			}
+			if alreadyUpgrading || spokeUpgrading {
+				return scheduledUpgradeResult{"unchanged", "An upgrade is already in progress"}
 			}
 		}
 		if alreadyUpgrading {
@@ -1296,6 +1382,7 @@ func (s *HubServer) triggerAutoUpgrades() {
 				}
 				delete(s.heartbeatUpgrade, h.ID)
 				s.mu.Unlock()
+				s.noteScheduledUpgradeHold(&h, "", holdNow)
 				s.logger.Info("clearing upgrade latch — floating-tag hive is at latest",
 					"hive", h.ID, "branch", branch, "sha", currentSHA, "image_ref", imageRef)
 				continue
@@ -1323,6 +1410,7 @@ func (s *HubServer) triggerAutoUpgrades() {
 				}
 				delete(s.heartbeatUpgrade, h.ID)
 				s.mu.Unlock()
+				s.noteScheduledUpgradeHold(&h, "", holdNow)
 				s.logger.Info("clearing upgrade latch — hive is at or ahead of its armed target",
 					"hive", h.ID, "branch", branch, "sha", currentSHA, "target", upgradeTarget)
 				continue
@@ -1540,7 +1628,6 @@ func (s *HubServer) triggerAutoUpgrades() {
 			holdScheduled("the hive's claim is still being delivered; upgrades wait until it lands")
 			continue
 		}
-		decision := autoUpgradeDecision{Allowed: true, Reason: "not evaluated"}
 		// Skip hives that are actively provisioning or in error state.
 		// Empty status means the hive predates the provisioning system — treat as eligible.
 		if h.Status == "provisioning" || h.Status == "error" {
@@ -1549,6 +1636,9 @@ func (s *HubServer) triggerAutoUpgrades() {
 		}
 		if currentSHA == "" {
 			holdScheduled("the hive has not reported its running commit to the hub")
+			continue
+		}
+		if !decision.Allowed && rescheduled == nil && h.AutoUpgradeHoldReason == "" {
 			continue
 		}
 		// Chase what the spoke can actually REACH: a release-channel spoke
@@ -1562,45 +1652,36 @@ func (s *HubServer) triggerAutoUpgrades() {
 			holdScheduled("the hub could not resolve the :" + reach.Channel + " channel to a published commit")
 			continue
 		}
-		// Scheduling gate. Candidate-channel hives are canaries whose job is to
-		// follow each published image, so by default they bypass daily/weekly
-		// cadence and move as soon as the ordinary idle/health/wave gates below
-		// allow it. Stable and branch-tracking hives keep their stored cadence.
-		decision = shouldAutoUpgradeNowForChannel(h.AutoUpgradeMode, h.AutoUpgradeLastFired, reach.Channel, time.Now())
-		if !decision.Allowed {
-			s.logger.Debug("auto-upgrade held by schedule",
-				"hive_id", h.ID, "mode", h.AutoUpgradeMode, "channel", reach.Channel, "reason", decision.Reason)
+		latestSHA := reach.SHA
+		if latestSHA == "" {
+			holdScheduled("no published upgrade target is known")
 			continue
 		}
-		// Stagger gate (#20919): a daily/weekly window used to open for every
-		// hive in the same poll cycle, so a whole cluster pulled the image at
-		// once. Each hive now waits for its own slot inside the window, at a
-		// fixed hash-of-id offset. Only the opening day is staggered; a hive
-		// seen after its slot (including a missed window) fires as before.
-		if decision.FireDate != "" {
-			if wait := autoUpgradeStaggerRemaining(h.ID, h.AutoUpgradeMode, time.Now(), spread); wait > 0 {
+		// Check the reachable target before recording any time-based hold.
+		if sameCommit(currentSHA, latestSHA) || commitAtOrAheadOfTarget(currentSHA, latestSHA, s.logger) {
+			s.noteScheduledUpgradeHold(&h, "", holdNow)
+			if startEarly {
+				return scheduledUpgradeResult{"unchanged", "The hive is already at its reachable target"}
+			}
+			continue
+		}
+		if !decision.Allowed {
+			if rescheduled != nil {
+				s.noteScheduledUpgradeHold(&h, decision.Reason, holdNow)
+			}
+			s.logger.Debug("auto-upgrade held by schedule",
+				"hive_id", h.ID, "mode", h.AutoUpgradeMode, "channel", channel, "reason", decision.Reason)
+			continue
+		}
+		// A one-off time replaces the hash slot. Starting early skips only
+		// timing/debounce: collectibility, assignment and wave gates remain.
+		if decision.FireDate != "" && rescheduled == nil && !startEarly {
+			if wait := autoUpgradeStaggerRemaining(h.ID, h.AutoUpgradeMode, holdNow, spread); wait > 0 {
 				holdScheduled("waiting for the hive's staggered start slot in the upgrade window (" + wait.Round(time.Minute).String() + " left)")
 				s.logger.Debug("auto-upgrade held for the hive's staggered start slot",
 					"hive_id", h.ID, "mode", h.AutoUpgradeMode, "wait", wait.Round(time.Second), "spread", spread)
 				continue
 			}
-		}
-		latestSHA := reach.SHA
-		if latestSHA == "" {
-			continue
-		}
-		if sameCommit(currentSHA, latestSHA) {
-			// Nothing is owed any more, so no hold is left to explain.
-			s.noteScheduledUpgradeHold(&h, "", holdNow)
-			continue
-		}
-		// A floating-tag spoke (restarted by hand, or a re-pull that landed
-		// past the target) can run a commit NEWER than the hub's verified
-		// latest. Arming "latest" then only debounces and rolls the pod for
-		// nothing — and shows it "Upgrading" to an older commit.
-		if commitAtOrAheadOfTarget(currentSHA, latestSHA, s.logger) {
-			s.noteScheduledUpgradeHold(&h, "", holdNow)
-			continue
 		}
 		// Per-hive cooldown (#11825): an instant hive that auto-upgraded less
 		// than autoUpgradeCooldown() ago is DEFERRED, not dropped. Nothing is
@@ -1615,49 +1696,42 @@ func (s *HubServer) triggerAutoUpgrades() {
 				continue
 			}
 		}
-		// Merge-driven debounce (#5391). Reached ONLY on the automatic
-		// chase-latest path: everything that starts an upgrade for an operator
-		// — a manual "Upgrade now" (upgradeHiveHandler), a bulk upgrade
-		// (saas_bulk.go), and a hard image pin (delivered as UpgradeTarget
-		// through the stale-recovery branch ABOVE the `if !h.AutoUpgrade` gate)
-		// — arms s.heartbeatUpgrade directly and never enters this loop body.
-		// So an operator's upgrade and a pin stay IMMEDIATE by construction,
-		// and only the merge-frequency-driven roll is held.
-		//
-		// Placed after every eligibility gate above so a hive that would not
-		// upgrade anyway never arms a window, and before the wave gate and the
-		// fire-date persistence below so a debounced hive costs no wave slot and
-		// keeps its daily/weekly window open.
-		debounce := shouldDebounceAutoUpgrade(
-			autoUpgradeDebounceState{
-				Target:       h.AutoUpgradePendingTarget,
-				ArmedAt:      h.AutoUpgradePendingSince,
-				FirstArmedAt: h.AutoUpgradePendingFirst,
-				Collapsed:    h.AutoUpgradeCollapsed,
-			},
-			latestSHA, autoUpgradeDebounceInterval(), autoUpgradeMaxHold(), time.Now())
-		if !debounce.Allowed {
-			// Persist the (possibly just-replaced) pending target so a hub
-			// restart inside the window resumes it rather than dropping it.
-			s.persistUpgradeDebounceState(&h, debounce.State)
-			s.logger.Info("auto-upgrade debounced — holding for a quiet branch",
-				"hive_id", h.ID, "branch", branch,
-				"target", debounce.State.Target, "current", currentSHA,
-				"collapsed", debounce.State.Collapsed,
-				"debounce", autoUpgradeDebounceInterval(),
-				"reason", debounce.Reason)
-			holdScheduled("waiting for the target " + debounce.State.Target + " to stop moving before rolling (merge debounce)")
-			continue
-		}
-		if debounce.Collapsed > 0 {
-			// Report the collapse. Silent batching would trade one invisible
-			// problem for another: without this line, N merges producing one
-			// roll is indistinguishable from N-1 upgrades having been lost.
-			s.logger.Info("auto-upgrade debounce collapsed a merge burst into one roll",
-				"hive_id", h.ID, "branch", branch,
-				"merges_collapsed", debounce.Collapsed+1,
-				"final_target", latestSHA, "current", currentSHA,
-				"debounce", autoUpgradeDebounceInterval())
+		// Merge debounce batches automatic chase-latest rolls (#5391).
+		// Manual, bulk, and pinned upgrades do not wait for a quiet branch.
+		// Neither does an explicit scheduled start or operator-picked time:
+		// another merge must not silently move the time the operator chose.
+		if !startEarly && rescheduled == nil {
+			debounce := shouldDebounceAutoUpgrade(
+				autoUpgradeDebounceState{
+					Target:       h.AutoUpgradePendingTarget,
+					ArmedAt:      h.AutoUpgradePendingSince,
+					FirstArmedAt: h.AutoUpgradePendingFirst,
+					Collapsed:    h.AutoUpgradeCollapsed,
+				},
+				latestSHA, autoUpgradeDebounceInterval(), autoUpgradeMaxHold(), time.Now())
+			if !debounce.Allowed {
+				// Persist the (possibly just-replaced) pending target so a hub
+				// restart inside the window resumes it rather than dropping it.
+				s.persistUpgradeDebounceState(&h, debounce.State)
+				s.logger.Info("auto-upgrade debounced — holding for a quiet branch",
+					"hive_id", h.ID, "branch", branch,
+					"target", debounce.State.Target, "current", currentSHA,
+					"collapsed", debounce.State.Collapsed,
+					"debounce", autoUpgradeDebounceInterval(),
+					"reason", debounce.Reason)
+				holdScheduled("waiting for the target " + debounce.State.Target + " to stop moving before rolling (merge debounce)")
+				continue
+			}
+			if debounce.Collapsed > 0 {
+				// Report the collapse. Silent batching would trade one invisible
+				// problem for another: without this line, N merges producing one
+				// roll is indistinguishable from N-1 upgrades having been lost.
+				s.logger.Info("auto-upgrade debounce collapsed a merge burst into one roll",
+					"hive_id", h.ID, "branch", branch,
+					"merges_collapsed", debounce.Collapsed+1,
+					"final_target", latestSHA, "current", currentSHA,
+					"debounce", autoUpgradeDebounceInterval())
+			}
 		}
 		hiveCluster := s.clusterForHive(&h)
 		if hiveCluster == nil {
@@ -1706,25 +1780,21 @@ func (s *HubServer) triggerAutoUpgrades() {
 			holdScheduled("the cluster's upgrade wave is full; the hive boards a later wave")
 			continue
 		}
-		upgradingByCluster[hiveCluster.ID]++
-		// Record the day's fire BEFORE kicking the rollout. Persisting first
-		// means a hub crash between here and the restart cannot cause a second
-		// upgrade for the same ET day; at worst the hive waits for tomorrow's
-		// window, which is the conservative direction for a "don't disturb it"
-		// mode. Only daily-mode hives carry a fire date (decision.FireDate is
-		// empty for instant), and a save failure is logged but not fatal — the
-		// upgrade itself still proceeds.
+		startedBy := "auto-upgrade"
+		if startEarly {
+			startedBy = actor
+		}
+		// Persist the fire before arming delivery. If the hub crashes after
+		// arming, the next sweep must not start a second roll for this window.
 		if decision.FireDate != "" {
-			stored := loadSaaSHive(h.ID)
-			if stored == nil {
-				stored = &h
-			}
-			stored.AutoUpgradeLastFired = decision.FireDate
-			if err := saveSaaSHive(stored); err != nil {
-				s.logger.Warn("failed to persist auto-upgrade fire date — a hub restart today could re-fire",
+			if err := s.consumeUpgradeWindow(&h, decision.FireDate, startedBy, holdNow); err != nil {
+				s.logger.Warn("scheduled upgrade not armed — could not consume window",
 					"hive_id", h.ID, "date", decision.FireDate, "error", err)
+				result.Message = "Could not record the scheduled upgrade"
+				continue
 			}
 		}
+		upgradingByCluster[hiveCluster.ID]++
 		// Clear the debounce record now the roll is actually going out. Cleared
 		// HERE, after every gate that could still `continue`, so a hive turned
 		// away by the wave gate keeps its pending target and simply boards a
@@ -1737,11 +1807,15 @@ func (s *HubServer) triggerAutoUpgrades() {
 		s.forgetUncollectibleUpgrade(h.ID)
 		s.noteScheduledUpgradeHold(&h, "", holdNow)
 		s.recordAutoUpgradeFired(&h, time.Now())
+		detail := fmt.Sprintf("auto-upgrade triggered on %s: %s → %s", branch, orDash(currentSHA), latestSHA)
+		if startEarly {
+			detail = fmt.Sprintf("scheduled upgrade started early by %s: %s → %s", actor, orDash(currentSHA), latestSHA)
+			decision.Reason = "operator started the scheduled upgrade early"
+		}
 		s.logger.Info("audit: auto-upgrade triggered", "hive_id", h.ID, "branch", branch, "from", currentSHA, "to", latestSHA, "cluster", hiveCluster.ID, "mode", normalizeAutoUpgradeMode(h.AutoUpgradeMode),
-			"schedule", effectiveAutoUpgradeSchedule(h.AutoUpgradeMode, reach.Channel), "reason", decision.Reason)
-		s.recordTimeline(h.ID, TimelineUpgradeStarted,
-			fmt.Sprintf("auto-upgrade triggered on %s: %s → %s", branch, orDash(currentSHA), latestSHA), "auto-upgrade")
-		s.noteUpgradeStarted(h.ID, currentSHA, latestSHA, upgradeTriggerForSchedule(h.AutoUpgradeMode, reach.Channel))
+			"schedule", effectiveAutoUpgradeSchedule(h.AutoUpgradeMode, channel), "reason", decision.Reason, "by", startedBy)
+		s.recordTimeline(h.ID, TimelineUpgradeStarted, detail, startedBy)
+		s.upgradeHistory.startWithActor(h.ID, historyRef(currentSHA), historyRef(latestSHA), upgradeTriggerForSchedule(h.AutoUpgradeMode, channel), actor, time.Now())
 		s.mu.Lock()
 		for i := range s.registry.Hives {
 			if s.registry.Hives[i].ID == h.ID {
@@ -1749,21 +1823,16 @@ func (s *HubServer) triggerAutoUpgrades() {
 				break
 			}
 		}
-		s.mu.Unlock()
-		// Heartbeat-delivered — no kubectl push. Arming the heartbeat is the delivery:
-		// the spoke reads UpgradeTo off its next heartbeat response and patches
-		// its own Deployment with its own ServiceAccount (cmd/hive/main.go →
-		// self_upgrade.go). The former `rolloutRestartHive` call here was only a
-		// latency optimisation, and it is deliberately gone: keeping it would
-		// require the hub to hold write-capable kubeconfigs into every spoke
-		// cluster, which is a large standing blast radius for a few seconds of
-		// speed. See the push-path retirement note in pullonly_upgrade.go.
-		//
-		// The trade is real and accepted: delivery is now bounded by the
-		// heartbeat interval rather than being immediate.
-		s.mu.Lock()
+		// Heartbeat is the delivery path, not a fallback. The hub-side
+		// kubectl push was retired; the spoke collects UpgradeTo itself.
+		if s.heartbeatUpgrade == nil {
+			s.heartbeatUpgrade = make(map[string]string)
+		}
 		s.heartbeatUpgrade[h.ID] = latestSHA
-		// Keep Upgrading=true so the dashboard shows the correct state.
 		s.mu.Unlock()
+		if startEarly {
+			return scheduledUpgradeResult{"upgrading", "Scheduled upgrade queued"}
+		}
 	}
+	return result
 }

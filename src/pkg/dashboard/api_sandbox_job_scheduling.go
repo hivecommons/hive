@@ -30,7 +30,7 @@ import (
 //	preflight        {"commands": [...], "timeoutS", "totalTimeoutS", "retryDelayS"}
 //	setup            {"commands": [...], "healthCommands": [...], "timeoutS", "totalTimeoutS"}
 //	                 (sandbox.setup, #19574; body keys sandboxSetup and agentSandboxSetup)
-//	githubReadProxy  {"enabled", "listenAddr", "endpoint", "noProxy": [...]}
+//	githubReadProxy  {"enabled", "listenAddr", "endpoint", "noProxy": [...], "requestsPerHour"}
 
 // Bounds on the operator-supplied lists and maps. Kubernetes has no hard cap
 // on selector or resource entries; these keep a pasted blob out of the config.
@@ -409,7 +409,10 @@ func readProxyFromBody(field string, v interface{}) (*config.SandboxGitHubReadPr
 		Endpoint:   strings.TrimSpace(stringField(obj, "endpoint")),
 	}
 	if b, ok := obj["enabled"].(bool); ok {
-		rp.Enabled = b
+		rp.Enabled = &b
+	}
+	if n, ok := obj["requestsPerHour"].(float64); ok {
+		rp.RequestsPerHour = int(n)
 	}
 	if rp.ListenAddr != "" {
 		if _, port, err := net.SplitHostPort(rp.ListenAddr); err != nil || port == "" {
@@ -436,17 +439,18 @@ func readProxyFromBody(field string, v interface{}) (*config.SandboxGitHubReadPr
 			return nil, fmt.Errorf("%s.no_proxy takes at most %d hosts", field, maxSandboxNoProxyHosts)
 		}
 	}
-	if !rp.Enabled && rp.ListenAddr == "" && rp.Endpoint == "" && len(rp.NoProxy) == 0 {
+	if (rp.Enabled == nil || !*rp.Enabled) && rp.ListenAddr == "" && rp.Endpoint == "" && len(rp.NoProxy) == 0 && rp.RequestsPerHour == 0 {
 		return nil, nil
 	}
 	if err := rp.Validate(); err != nil {
 		return nil, err
 	}
-	if rp.Endpoint != "" && !rp.Enabled {
+	if rp.Endpoint != "" && !rp.IsEnabled() {
 		// Validate skips a disabled block; still refuse an endpoint that
 		// would fail the moment the owner turns it on.
 		probe := *rp
-		probe.Enabled = true
+		on := true
+		probe.Enabled = &on
 		if probe.ListenAddr == "" {
 			probe.ListenAddr = ":0"
 		}
@@ -526,10 +530,11 @@ func readProxyView(rp *config.SandboxGitHubReadProxy) map[string]interface{} {
 		rp = &config.SandboxGitHubReadProxy{}
 	}
 	return map[string]interface{}{
-		"enabled":    rp.Enabled,
-		"listenAddr": rp.ListenAddr,
-		"endpoint":   rp.Endpoint,
-		"noProxy":    nonNilStrings(rp.NoProxy),
+		"enabled":         rp.IsEnabled(),
+		"listenAddr":      rp.ListenAddr,
+		"endpoint":        rp.Endpoint,
+		"noProxy":         nonNilStrings(rp.NoProxy),
+		"requestsPerHour": rp.RequestsPerHour,
 	}
 }
 

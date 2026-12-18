@@ -76,7 +76,7 @@ func buildLeaderboardWithInputs(inputs achievement2Inputs) []LeaderboardEntry {
 	rank := 0
 	for _, p := range profiles {
 		// Revoked contributors should not appear on the leaderboard.
-		if p.TrustTier == "revoked" {
+		if p.TrustTier == "revoked" || p.LeaderboardOptOut {
 			continue
 		}
 		rank++
@@ -91,7 +91,7 @@ func buildLeaderboardWithInputs(inputs achievement2Inputs) []LeaderboardEntry {
 		entries = append(entries, LeaderboardEntry{
 			Rank:           rank,
 			GitHubUsername: p.GitHubUsername,
-			AvatarURL:      fmt.Sprintf("https://github.com/%s.png", p.GitHubUsername),
+			AvatarURL:      githubAvatarURL(p.GitHubUsername),
 			TrustTier:      p.TrustTier,
 			TasksCompleted: p.TasksCompleted,
 			TasksFailed:    p.TasksFailed,

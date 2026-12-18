@@ -87,6 +87,13 @@ var clientSetterAllowlist = map[string]string{
 		"the per-repo forge selector on the client it is handed whenever the hive mixes forges, and " +
 		"every sweep calls it with the live client, so a rebuilt client gets the selector on its next " +
 		"sweep (#22086)",
+	"SetExternalReviewerFunc": "owned by the dashboard's external review verdict route " +
+		"(pkg/dashboard/api_external_review_verdict.go), which installs the grant resolver from the " +
+		"live config on every request, so a rebuilt client gets the resolver on its next request " +
+		"rather than at boot (#24977)",
+	"SetExternalVerdictOwnerFunc": "owned by the same external verdict route, which installs " +
+		"the live owner resolver alongside the grant resolver before submitting each verdict, " +
+		"including on a rebuilt client",
 }
 
 // clientResyncSetters may be called directly on b.ghClient outside

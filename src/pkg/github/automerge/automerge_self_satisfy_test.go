@@ -69,6 +69,10 @@ func TestSelfSatisfySkipReasonEligibilityMatrix(t *testing.T) {
 		{name: "overlap conflict", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "conflicts-with-open-pr") }, want: "label:conflicts-with-open-pr"},
 		{name: "WIP", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "WIP") }, want: "label:wip"},
 		{name: "WIP prefix", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "WIP: do not review") }, want: "label:wip: do not review"},
+		{name: "size XL", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "size/XL") }, want: "label:size/xl"},
+		{name: "size xl lowercase", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "size/xl") }, want: "label:size/xl"},
+		{name: "size XXL", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "size/XXL") }, want: "label:size/xxl"},
+		{name: "size L is not oversize", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "size/L") }, want: ""},
 		{name: "needs owner merge", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "needs-owner-merge") }, want: "label:needs-owner-merge"},
 		{name: "no stage", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"author/hive"} }, want: "stage:none"},
 		{name: "050 review pending", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"role/trusted", "stage/050-review-pending"} }, want: "stage:stage/050-review-pending"},
@@ -574,6 +578,98 @@ func TestSelfSatisfyPassDisabled(t *testing.T) {
 	}
 }
 
+// An enabled pass reports itself at INFO once per pass — seen/skipped/applied,
+// the repos it swept and the stage-050 knob state — even when it applied
+// nothing, so a knob enabled on a hive that does not watch the target repo
+// cannot look dead (hivecommons/hive#24861). A disabled pass stays silent.
+func TestSelfSatisfyPassCompletionLineAtInfo(t *testing.T) {
+	const review = "stage/050-review-pending"
+	run := func(enabled bool) string {
+		engine, _, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
+			Number: 7, Labels: []string{"role/trusted", review}, Mergeable: "blocked",
+		}}, SelfSatisfyPolicy{Enabled: enabled, Soak: 15 * time.Minute, MaxPerPass: 3, Stage050: false})
+		var logs bytes.Buffer
+		engine.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+		if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
+			t.Fatalf("pass error = %v", err)
+		}
+		return logs.String()
+	}
+	enabled := run(true)
+	for _, want := range []string{
+		`msg="self-satisfy merge gate pass complete"`,
+		"seen=1", "skipped=1", "applied=0",
+		"repos=acme/widget", "stage_050=false",
+	} {
+		if !strings.Contains(enabled, want) {
+			t.Fatalf("enabled pass log = %q, want it to contain %s", enabled, want)
+		}
+	}
+	if disabled := run(false); strings.Contains(disabled, "pass complete") {
+		t.Fatalf("disabled pass log = %q, want no completion line", disabled)
+	}
+}
+
+// The pass records, once per PR head, why it declined a PR that otherwise
+// looks eligible — the live miss was a green trusted stage/050 PR skipped
+// silently with the knob off (hivecommons/hive#24861). Routine refusals
+// (a draft, an untrusted author) stay DEBUG-only.
+func TestSelfSatisfyPassSkipReasonLoggedOncePerHead(t *testing.T) {
+	const review = "stage/050-review-pending"
+	engine, transport, api, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{{
+		Number: 7, Labels: []string{"role/trusted", review}, Mergeable: "blocked",
+	}}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
+	var logs bytes.Buffer
+	engine.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	countSkips := func() int {
+		return strings.Count(logs.String(), `msg="self-satisfy merge gate skipped PR"`)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
+			t.Fatalf("pass %d error = %v", i, err)
+		}
+	}
+	if got := countSkips(); got != 1 {
+		t.Fatalf("skip lines after two passes on the same head = %d, want 1:\n%s", got, logs.String())
+	}
+	if !strings.Contains(logs.String(), "reason=stage:"+review) {
+		t.Fatalf("skip line does not name the stage reason:\n%s", logs.String())
+	}
+	transport.mu.Lock()
+	calls := len(transport.calls)
+	transport.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("label writes = %d, want none with the knob off", calls)
+	}
+	// A new push re-arms the record for the new head.
+	api.mu.Lock()
+	spec := api.specs[7]
+	spec.Head = "head7-new"
+	api.specs[7] = spec
+	api.mu.Unlock()
+	logs.Reset()
+	if _, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	if got := countSkips(); got != 1 {
+		t.Fatalf("skip lines on a new head = %d, want 1:\n%s", got, logs.String())
+	}
+	// Routine refusals are not recorded: a draft and a contributor PR never
+	// produce the INFO skip line.
+	logs.Reset()
+	engine2, _, _, _ := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{
+		{Number: 8, Labels: []string{"author/hive", review}, Mergeable: "blocked", Draft: true},
+		{Number: 9, Labels: []string{"author/clanker", review}, Mergeable: "blocked"},
+	}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3})
+	engine2.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if _, err := engine2.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{}); err != nil {
+		t.Fatalf("pass error = %v", err)
+	}
+	if got := strings.Count(logs.String(), `msg="self-satisfy merge gate skipped PR"`); got != 0 {
+		t.Fatalf("routine refusals logged at INFO:\n%s", logs.String())
+	}
+}
+
 func TestSelfSatisfyPassSkipsProtectedRepo(t *testing.T) {
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	hgithub.ResetREST404NegativeCacheForTest()
@@ -698,6 +794,125 @@ func TestSelfSatisfyPassRequiresHiveApprovalAndTide(t *testing.T) {
 			defer transport.mu.Unlock()
 			if len(transport.calls) != tc.wantCalls {
 				t.Fatalf("label writes = %+v, want %d", transport.calls, tc.wantCalls)
+			}
+		})
+	}
+}
+
+// governor.merge_gate_self_satisfy_stage_050 (hivecommons/hive#24363) admits
+// stage/050-review-pending and nothing else: every other stage and every
+// exclusion keeps its skip reason with the opt-in on.
+func TestSelfSatisfySkipReasonStage050OptIn(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	old := now.Add(-time.Hour)
+	const review = "stage/050-review-pending"
+	base := selfSatisfyFacts{
+		State:            "open",
+		BaseRef:          "v5",
+		DefaultBranch:    "v5",
+		Labels:           []string{"author/hive", review},
+		CreatedAt:        old,
+		HeadPushedAt:     old,
+		Now:              now,
+		Soak:             15 * time.Minute,
+		HeadSHA:          "head1",
+		MergeableState:   "blocked",
+		Mergeable:        boolPtr(true),
+		RequireMergeable: true,
+	}
+	tests := []struct {
+		name   string
+		off    bool
+		mutate func(*selfSatisfyFacts)
+		want   string
+	}{
+		{name: "knob off keeps 050 a skip", off: true, want: "stage:" + review},
+		{name: "hive authored at 050", want: ""},
+		{name: "trusted role at 050", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"role/trusted", review} }, want: ""},
+		{name: "080 still eligible", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"author/hive", selfSatisfyTestStage} }, want: ""},
+		{name: "060 still a skip", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"author/hive", "stage/060-reviewed"} }, want: "stage:stage/060-reviewed"},
+		{name: "070 still a skip", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"author/hive", "stage/070-fixing"} }, want: "stage:stage/070-fixing"},
+		{name: "090 still a skip", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"author/hive", "stage/090-ready-for-human-merge"} }, want: "stage:stage/090-ready-for-human-merge"},
+		{name: "no stage still a skip", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"author/hive"} }, want: "stage:none"},
+		{name: "contributor", mutate: func(f *selfSatisfyFacts) { f.Labels = []string{"author/clanker", review} }, want: "untrusted-author"},
+		{name: "draft", mutate: func(f *selfSatisfyFacts) { f.Draft = true }, want: "draft"},
+		{name: "size XL", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "size/XL") }, want: "label:size/xl"},
+		{name: "size XXL", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "size/XXL") }, want: "label:size/xxl"},
+		{name: "085 decision", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "stage/085-needs-decision") }, want: "label:stage/085-needs-decision"},
+		{name: "do not merge", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "do-not-merge/hold") }, want: "label:do-not-merge/hold"},
+		{name: "hold", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "hold") }, want: "label:hold"},
+		{name: "needs owner merge", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "needs-owner-merge") }, want: "label:needs-owner-merge"},
+		{name: "conflicting", mutate: func(f *selfSatisfyFacts) { f.MergeableState = "dirty" }, want: "not-mergeable"},
+		{name: "mergeable false", mutate: func(f *selfSatisfyFacts) { f.Mergeable = boolPtr(false) }, want: "not-mergeable"},
+		{name: "soaking", mutate: func(f *selfSatisfyFacts) { f.CreatedAt = now.Add(-time.Minute) }, want: "soaking"},
+		{name: "already satisfied", mutate: func(f *selfSatisfyFacts) { f.Labels = append(f.Labels, "lgtm", "approved") }, want: "already-satisfied"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := base
+			f.Labels = append([]string(nil), base.Labels...)
+			f.AllowReviewPending = !tc.off
+			if tc.mutate != nil {
+				tc.mutate(&f)
+			}
+			if got := selfSatisfySkipReason(f); got != tc.want {
+				t.Fatalf("selfSatisfySkipReason() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// End to end through the pass: with the knob off a green trusted PR at
+// stage/050 is left alone; with it on it gets lgtm+approved once and the
+// audit record names its stage, while every exclusion the pass applies at
+// 080 (red CI, conflict, draft, size/XL, 085, sentinel, do-not-merge,
+// ADOPTERS, no Tide) still holds at 050 (hivecommons/hive#24363).
+func TestSelfSatisfyPassStage050OptIn(t *testing.T) {
+	const review = "stage/050-review-pending"
+	tests := []struct {
+		name      string
+		stage050  bool
+		spec      selfSatisfyPRSpec
+		wantCalls int
+	}{
+		{name: "knob off leaves 050 alone", spec: selfSatisfyPRSpec{Number: 7, Labels: []string{"role/trusted", review}, Mergeable: "blocked"}},
+		{name: "knob on labels trusted 050", stage050: true, spec: selfSatisfyPRSpec{Number: 7, Labels: []string{"role/trusted", review}, Mergeable: "blocked"}, wantCalls: 1},
+		{name: "knob on labels hive 050", stage050: true, spec: selfSatisfyPRSpec{Number: 7, Labels: []string{"author/hive", review}, Mergeable: "clean"}, wantCalls: 1},
+		{name: "knob on, contributor", stage050: true, spec: selfSatisfyPRSpec{Number: 7, Labels: []string{"author/clanker", review}, Mergeable: "clean"}},
+		{name: "knob on, red CI", stage050: true, spec: selfSatisfyPRSpec{Number: 7, Labels: []string{"author/hive", review}, Mergeable: "clean", CheckConc: "failure"}},
+		{name: "knob on, pending CI", stage050: true, spec: selfSatisfyPRSpec{Number: 7, Labels: []string{"author/hive", review}, Mergeable: "clean", CheckStatus: "in_progress"}},
+		{name: "knob on, conflicting", stage050: true, spec: selfSatisfyPRSpec{Number: 7, Labels: []string{"author/hive", review}, Mergeable: "dirty"}},
+		{name: "knob on, draft", stage050: true, spec: selfSatisfyPRSpec{Number: 7, Labels: []string{"author/hive", review}, Mergeable: "clean", Draft: true}},
+		{name: "knob on, size XL", stage050: true, spec: selfSatisfyPRSpec{Number: 7, Labels: []string{"author/hive", review, "size/XL"}, Mergeable: "clean"}},
+		{name: "knob on, size XXL", stage050: true, spec: selfSatisfyPRSpec{Number: 7, Labels: []string{"author/hive", review, "size/XXL"}, Mergeable: "clean"}},
+		{name: "knob on, 085 decision", stage050: true, spec: selfSatisfyPRSpec{Number: 7, Labels: []string{"author/hive", review, "stage/085-needs-decision"}, Mergeable: "clean"}},
+		{name: "knob on, sentinel", stage050: true, spec: selfSatisfyPRSpec{Number: 7, Labels: []string{"author/hive", review, "sentinel-alert"}, Mergeable: "clean"}},
+		{name: "knob on, do-not-merge", stage050: true, spec: selfSatisfyPRSpec{Number: 7, Labels: []string{"author/hive", review, "do-not-merge/hold"}, Mergeable: "clean"}},
+		{name: "knob on, ADOPTERS", stage050: true, spec: selfSatisfyPRSpec{Number: 7, Labels: []string{"author/hive", review}, Mergeable: "clean", Files: []string{"ADOPTERS.md"}}},
+		{name: "knob on, no tide", stage050: true, spec: selfSatisfyPRSpec{Number: 7, Labels: []string{"author/hive", review}, Mergeable: "clean", NoTide: true}},
+		{name: "knob on, 060 still skipped", stage050: true, spec: selfSatisfyPRSpec{Number: 7, Labels: []string{"author/hive", "stage/060-reviewed"}, Mergeable: "clean"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			engine, transport, _, events := newSelfSatisfyEngine(t, []selfSatisfyPRSpec{tc.spec}, SelfSatisfyPolicy{Enabled: true, Soak: 15 * time.Minute, MaxPerPass: 3, Stage050: tc.stage050})
+			result, err := engine.SweepSelfSatisfyMergeGate(context.Background(), AutoMergeSweepOptions{})
+			if err != nil {
+				t.Fatalf("pass error = %v", err)
+			}
+			transport.mu.Lock()
+			defer transport.mu.Unlock()
+			if len(transport.calls) != tc.wantCalls || result.Applied != tc.wantCalls {
+				t.Fatalf("label writes = %+v applied = %d, want %d", transport.calls, result.Applied, tc.wantCalls)
+			}
+			if tc.wantCalls == 0 {
+				return
+			}
+			call := transport.calls[0]
+			if call.Number != 7 || len(call.Labels) != 2 || call.Labels[0] != "lgtm" || call.Labels[1] != "approved" {
+				t.Fatalf("label call = %+v, want #7 [lgtm approved]", call)
+			}
+			if len(*events) != 1 || (*events)[0].Stage != review || (*events)[0].HeadSHA != "head7" {
+				t.Fatalf("audit events = %+v, want one naming head7 at %s", *events, review)
 			}
 		})
 	}

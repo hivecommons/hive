@@ -54,7 +54,10 @@ function fetch(url, options) {
   sent = JSON.parse(options.body);
   return networkError ? Promise.reject(new Error('offline')) : Promise.resolve({ok: responseOK, json: () => Promise.resolve({error: 'failed'})});
 }
-` + jsFunc(t, body, "renderClankers") + "\n" +
+` + jsFunc(t, body, "ccPersonName") + "\n" +
+		jsFunc(t, body, "clankerBodySections") + "\n" +
+		jsFunc(t, body, "clankerCardHTML") + "\n" +
+		jsFunc(t, body, "renderClankers") + "\n" +
 		jsFunc(t, body, "ccCloseMessageForm") + "\n" +
 		jsFunc(t, body, "ccToggleMessageForm") + `
 (async function() {

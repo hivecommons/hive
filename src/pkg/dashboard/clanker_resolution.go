@@ -415,6 +415,31 @@ func (l *clankerLedger) HiveBranchUpdated(repo string, number int, fromHead stri
 // Resolve records a PR's outcome. An adoption (abandoned) is final; a merge
 // overrides a close (a reopened PR that then merged); a close only moves an
 // open PR.
+// HasPR reports whether the ledger has recorded a contributor task's PR for
+// this repository and PR number. It is the durable half of the
+// clanker-requested policy's relay-provenance check: the record survives the
+// relay task's lease, so a relay PR is never parked or closed after its task
+// ends (hivecommons/hive#23935).
+func (l *clankerLedger) HasPR(repo string, number int) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, ok := l.prs[clankerKey(repo, number)]
+	return ok
+}
+
+// ClankerLedgerHasPR is the exported form of the ledger's HasPR, for the
+// hive command's client wiring.
+func (s *Server) ClankerLedgerHasPR(repo string, number int) bool {
+	l := s.clankerLedger()
+	if l == nil {
+		return false
+	}
+	return l.HasPR(repo, number)
+}
+
 func (l *clankerLedger) Resolve(repo string, number int, state string, at time.Time) bool {
 	if l == nil {
 		return false
@@ -429,6 +454,23 @@ func (l *clankerLedger) Resolve(repo string, number int, state string, at time.T
 		at = time.Now()
 	}
 	rec.State, rec.ResolvedAt = state, at.UTC()
+	l.persistLocked()
+	return true
+}
+
+// Reopen returns an abandoned PR to open when the hive gives it back to its
+// author (hivecommons/hive#25037). Any other state is left alone.
+func (l *clankerLedger) Reopen(repo string, number int) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	rec, ok := l.prs[clankerKey(repo, number)]
+	if !ok || rec.State != clankerPRStateAbandoned {
+		return false
+	}
+	rec.State, rec.ResolvedAt = clankerPRStateOpen, time.Time{}
 	l.persistLocked()
 	return true
 }

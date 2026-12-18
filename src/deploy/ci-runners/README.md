@@ -352,3 +352,75 @@ A run counts as infra-hit even when the automatic rerun turned it green: the
 rate measures the pool, not the final verdict. Runner pods are ephemeral and
 the Actions API does not expose the Kubernetes node, so the breakdown groups
 pods by scale set; map a pod to its node with `kubectl` while it is alive.
+
+## Hot CI phase 1: Go, Node 22 and gotestsum baked into the image (#24160)
+
+The image now also carries Go (pinned to `src/go.mod`), Node 22 and gotestsum
+v1.13.0, each verified by SHA-256 at build time. `v2-tests.yml` shard jobs run
+`.github/scripts/ci-baked-toolchain.sh`, which reports whether the baked Go
+equals the `src/go.mod` version and whether Node is major 22. When it does,
+the Go tool-cache guard, `setup-go` and `setup-node` are skipped, and the
+gotestsum step uses the baked binary when it is v1.13.0. On any older image,
+on hosted runners, or after a `go.mod` bump past the baked Go, the original
+steps run unchanged. Nothing rolls automatically.
+
+Rebuild: dispatch `ci-runner-image.yml` with a new `tag_suffix`
+(default `toolchain-bake-1`; tags are immutable). Keep `GO_VERSION` in the
+Dockerfile equal to `src/go.mod` when rebuilding.
+
+Canary on a separate scale set (production pool untouched), then measure with
+`ci-runner-canary.yml` (`HIVE_CANARY_BAKED_LABELS='["hive-runners-lke-canary"]'`).
+Rollout to the production scale set is `helm upgrade` of the values with the
+new image tag; rollback is the same command with the previous tag
+(`...-toolchain-1`).
+
+## Hot CI phase 2: same-repo PR jobs from hosted runners to the pool (#24160)
+
+Measured on 2026-12-15: GitHub-hosted `ubuntu-latest` carried 58% of jobs with
+queue p50 173 s and p90 694 s, against p50 11 s and p90 19 s on the pool.
+Jobs that hard-coded `runs-on: ubuntu-latest` now read the repository variable
+`HIVE_HOSTED_TO_POOL`, a comma-separated list of switch names (or `all`).
+Empty or unset keeps today's behaviour. A job moves only when the event is a
+same-repo `pull_request` and its switch is listed; forks, pushes, schedules and
+`workflow_dispatch` stay on `ubuntu-latest`. The pool label comes from the
+existing `HIVE_RUNNER_LABELS`.
+
+| Switch | Workflow (job) |
+|---|---|
+| `native-queue-policy` | Native queue policy |
+| `pr-overlap` | Open PR Overlap |
+| `dashboard-lint` | Dashboard Lint (both jobs) |
+| `kustomize-render` | Kustomize Render |
+| `pr-reminders` | Crux port, docs index and changelog reminders |
+| `prometheusrule-check` | PrometheusRule check |
+| `static-model-freshness` | Static model freshness (both jobs) |
+| `static-security-light` | Static security analysis (`semgrep`, `zizmor`) |
+| `v2-tests-patch-coverage` | v2 Tests (`patch-coverage`) |
+
+Enable one switch at a time and watch queue p90 and failure rate (the
+`CI benchmark` workflow); disable by removing the name from the variable:
+
+```console
+gh variable set HIVE_HOSTED_TO_POOL --repo hivecommons/hive --body native-queue-policy
+gh variable delete HIVE_HOSTED_TO_POOL --repo hivecommons/hive   # instant rollback
+```
+
+Cannot move (kept on hosted runners): `ci-runner-image` and `stream-image`
+(image builds that must not depend on the pool), `suid-contract`,
+`podman-rootful-lane`, `podman-rootless-lane`, `forgejo-hive-e2e` and
+`v2-ci` `overlayfs-exec-guard` (need rootful container or capability behaviour
+the DinD pod does not give), `static-security` `codeql-*` (large toolchain
+download), `mutation-advisory` (pkg/dashboard mutation runs hold two full
+test builds for up to 35 minutes and lost their pool runner 22-26 minutes in,
+19 times in under three hours, #24333; the switch name is no longer read), the
+`ubuntu-24.04-arm` lane (no arm pool), fork PRs (security boundary), plus
+release and scheduled workflows. Most remaining hosted minutes
+are fork PRs and integration candidates, so this phase removes roughly 10% to
+15% of hosted minutes (about 14 minutes and 7 jobs per PR head) but a larger
+share of hosted jobs; a larger cut needs an arm or second pool, or a policy
+decision about fork PRs.
+
+Capacity: the pool was at 133 of 140 runners with 11 nodes in use when
+measured. Apply `lke/hive-runners-lke-capacity-values.yaml` (minRunners 8,
+maxRunners 200) only after raising the LKE runner node pool autoscaler maximum
+from 12 to 16 (Linode access required). Not applied by CI.

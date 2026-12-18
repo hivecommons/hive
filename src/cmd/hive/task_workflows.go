@@ -16,6 +16,7 @@ import (
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
+	"github.com/hivecommons/hive/pkg/knowledge"
 	"github.com/hivecommons/hive/pkg/taskworkflow"
 )
 
@@ -40,6 +41,8 @@ const (
 	// stepStatusSucceeded and stepStatusFailed are the reportable statuses.
 	stepStatusSucceeded = "succeeded"
 	stepStatusFailed    = "failed"
+	// stepOpProgress marks a hive-step-progress request.
+	stepOpProgress = "progress"
 )
 
 // taskWorkflowTickInterval is the runner's cadence, the same as the other
@@ -57,6 +60,12 @@ type stepDoneRequest struct {
 	Attempt int    `json:"attempt"`
 	Status  string `json:"status"`
 	Result  string `json:"result,omitempty"`
+	// Op is "" for a step report and stepOpProgress for hive-step-progress,
+	// which sends Message, Percent and LogURL instead of Status and Result.
+	Op      string `json:"op,omitempty"`
+	Message string `json:"message,omitempty"`
+	Percent *int   `json:"percent,omitempty"`
+	LogURL  string `json:"log_url,omitempty"`
 }
 
 // stepDoneResponse is written next to the request as .result.json.
@@ -74,6 +83,12 @@ type taskRuntime struct {
 		KickDispatchState(name string) (crux.KickDispatch, bool)
 		SendKickAsync(name, message string) (bool, error)
 	}
+	// primer adds the agent's declared skills and scoped knowledge to a step
+	// kick (#24447). Nil sends the step prompt unchanged.
+	primer func(agent, prompt string, maxBytes int) string
+	// resolutions surfaces approved fixes for failures the prompt carries
+	// (#24455). Nil disables it.
+	resolutions *knowledge.ResolutionStore
 }
 
 func (t taskRuntime) Agent(name string) taskworkflow.AgentView {
@@ -104,8 +119,22 @@ func (t taskRuntime) Agent(name string) taskworkflow.AgentView {
 	return v
 }
 
+// Kick delivers a step prompt, prepending approved failure fixes, then the
+// agent's skills and knowledge, while the whole text stays within the kick
+// prompt limit the engine already enforced on the bare prompt.
 func (t taskRuntime) Kick(name, prompt string) (bool, error) {
-	return t.mgr.SendKickAsync(name, prompt)
+	room := taskworkflow.MaxKickPromptLen - len(prompt)
+	var pre strings.Builder
+	if t.resolutions != nil && room > 0 {
+		if sec := knowledge.RenderResolutions(t.resolutions.Match(prompt), room); sec != "" {
+			pre.WriteString(sec + "\n\n")
+			room -= pre.Len()
+		}
+	}
+	if t.primer != nil && room > 0 {
+		pre.WriteString(t.primer(name, prompt, room))
+	}
+	return t.mgr.SendKickAsync(name, pre.String()+prompt)
 }
 
 // taskBudget adapts the governor's budget gate.
@@ -205,7 +234,7 @@ func (b *boot) startTaskWorkflows() *taskworkflow.Engine {
 	mgr := b.agentMgr
 	eng, err := taskworkflow.NewEngine(taskworkflow.EngineOptions{
 		Store:    taskworkflow.OpenStore(taskworkflow.DataRoot(b.cfg.Data.WorkflowsDir)),
-		Runtime:  taskRuntime{mgr: mgr},
+		Runtime:  b.newTaskRuntime(),
 		Budget:   budget,
 		Audit:    audit,
 		Logger:   b.logger,
@@ -350,6 +379,20 @@ func handleStepRequestAs(logger *slog.Logger, path string, eng *taskworkflow.Eng
 		_ = os.Rename(path, path+".denied")
 		return
 	}
+	if req.Op == stepOpProgress {
+		err = eng.ApplyProgress(taskworkflow.ProgressReport{
+			Agent: agent, RunID: req.Run, StepID: req.Step, Attempt: req.Attempt,
+			Message: req.Message, Percent: req.Percent, LogURL: req.LogURL,
+		})
+		if err != nil {
+			writeRelayResult(path, stepDoneResponse{SchemaVersion: stepResponseSchemaVersion, Error: err.Error(), At: stamp})
+			_ = os.Rename(path, path+".denied")
+			return
+		}
+		writeRelayResult(path, stepDoneResponse{OK: true, SchemaVersion: stepResponseSchemaVersion, At: stamp})
+		_ = os.Remove(path)
+		return
+	}
 	err = eng.ApplyReport(taskworkflow.Report{
 		Agent: agent, RunID: req.Run, StepID: req.Step, Attempt: req.Attempt,
 		Succeeded: req.Status == stepStatusSucceeded, Result: req.Result,
@@ -372,6 +415,10 @@ func stepRequestShape(req stepDoneRequest) string {
 		return "step is required"
 	case req.Attempt < 1:
 		return "attempt must be 1 or more"
+	case req.Op == stepOpProgress:
+		return ""
+	case req.Op != "":
+		return fmt.Sprintf("unknown op %q", req.Op)
 	case req.Status != stepStatusSucceeded && req.Status != stepStatusFailed:
 		return fmt.Sprintf("status must be %q or %q", stepStatusSucceeded, stepStatusFailed)
 	}
@@ -404,4 +451,24 @@ func stepRequestAgent(claimed string, fileUID int, procs map[string]*crux.Proces
 		return "", fmt.Errorf("request claims agent %q but file is owned by agent %q (uid %d)", name, owners[0], fileUID)
 	}
 	return name, nil
+}
+
+// newTaskRuntime wires step priming to the scheduler. The scheduler is read at
+// kick time because it may be attached after the runner is built.
+func (b *boot) newTaskRuntime() taskRuntime {
+	return taskRuntime{
+		mgr: b.agentMgr,
+		primer: func(agent, prompt string, maxBytes int) string {
+			if b.sched == nil {
+				return ""
+			}
+			return b.sched.PrimeStepKick(agent, prompt, maxBytes)
+		},
+		resolutions: b.resolutionStore(),
+	}
+}
+
+// resolutionStore is the failure-resolution memory shared with the dashboard.
+func (b *boot) resolutionStore() *knowledge.ResolutionStore {
+	return knowledge.NewResolutionStore(knowledge.ResolutionsDir)
 }

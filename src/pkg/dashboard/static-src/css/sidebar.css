@@ -166,7 +166,28 @@
     .qe-resolves { color: var(--green); }
     .qe-gates { color: var(--blue); }
     .qe-paused, .qe-none { color: var(--muted); }
+    /* Runner marker: a hive agent the server reports as running in a ClankeR.
+       A visible word, not colour alone, so the distinction survives a
+       colour-blind or monochrome reading; an unmarked row runs in the hive. */
+    .oc-runner-badge { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); font-size: var(--fs-2xs); line-height: 1.4; border: 1px solid currentColor; color: var(--blue); }
+    /* Hive Doctors (#24939): a person's row, distinct from agent rows. The
+       detail is the hive's own self-report identity table. */
+    .oc-clanker-agent-list { display: flex; flex-direction: column; gap: var(--sp-1); }
+    .oc-clanker-agent { cursor: default; }
+    .oc-clanker-owner { color: var(--muted); font-size: var(--fs-2xs); }
+    .oc-doctor-row { width: 100%; text-align: left; background: transparent; border: 0; cursor: pointer; font: inherit; }
+    .oc-doctor-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .oc-doctor-empty { padding: var(--sp-2) var(--sp-4); color: var(--muted); font-size: var(--fs-2xs); }
+    .oc-doctor-idle .oc-tree-label { opacity: 0.7; }
+    .oc-doctor-detail { padding: var(--sp-2) var(--sp-6) var(--sp-3); font-size: var(--fs-2xs); color: var(--text); }
+    .oc-doctor-identity { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-1) var(--sp-3); margin: var(--sp-0); }
+    .oc-doctor-identity dt { color: var(--muted); }
+    .oc-doctor-identity dd { margin: var(--sp-0); overflow-wrap: anywhere; }
     .oc-nav-item[hidden] { display: none; }
+    /* "live" marker on the Inception (spek) entry while a jam session runs. It
+       reuses the run-live-dot pulse; the badge is hidden when nothing is live. */
+    .oc-nav-live { margin-left: auto; order: 1; flex: none; display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--green); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+    .oc-nav-live[hidden] { display: none; }
     .oc-qe-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2); }
     .oc-qe-chip { font-size: var(--fs-2xs); padding: var(--sp-0) var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-pill); background: transparent; cursor: pointer; }
     .oc-qe-chip.active { border-color: currentColor; background: var(--surface); }

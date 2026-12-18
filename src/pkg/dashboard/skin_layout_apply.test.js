@@ -58,7 +58,7 @@ function loadSkins(overrides) {
       readyState: 'loading',
       documentElement,
       head: { appendChild: () => {} },
-      getElementById: (id) => (id === 'hive-dashboard-root' ? root : null),
+      getElementById: (id) => (id === 'hive-dashboard-root' ? root : (sections.find((s) => s.id === id) || null)),
       createElement: () => makeEl('made'),
       addEventListener: () => {},
       dispatchEvent: () => true,
@@ -84,7 +84,7 @@ function loadSkins(overrides) {
   };
   const ctx = vm.createContext(Object.assign(state, overrides || {}));
   state.window.hiveSkinState = null;
-  vm.runInContext(read('skins.js') + '\nthis.applyLayout = window.hiveSkinApplyLayout; this.skinState = window.hiveSkinState; this.refresh = window.hiveSkinRefresh;', ctx);
+  vm.runInContext(read('skins.js') + '\nthis.applyLayout = window.hiveSkinApplyLayout; this.hiveSkinSectionHidden = window.hiveSkinSectionHidden; this.hiveSkinRevealSection = window.hiveSkinRevealSection; this.skinState = window.hiveSkinState; this.refresh = window.hiveSkinRefresh;', ctx);
   ctx.sections = sections;
   ctx.root = root;
   ctx.calls = calls;
@@ -155,4 +155,37 @@ test('refresh wires the lock_layout policy from the payload', async () => {
   await ctx.refresh();
   assert.equal(ctx.calls.locked.length, 1, 'lock_layout must reach the dashboard lock');
   assert.equal(ctx.calls.locked[0], true);
+});
+
+// Regression: basic-view (an only-view skin) deliberately hides maintainer
+// sections. Because the sidebar still lists those destinations, clicking one
+// used to scroll to a display:none card and look like nothing happened. An
+// explicit click must reveal the section for the session, and the reveal must
+// survive the next skin apply (device change, skin refresh, level-up repaint).
+test('an explicit click reveals a section an only-view skin hides, for the session', () => {
+  const ctx = loadSkins();
+  ctx.skinState.payload = { effective: { id: 'hive/basic-view', name: 'Basic View' } };
+  const onlyView = { only: true, order: ['overview-section', 'governor'] };
+  ctx.applyLayout(onlyView);
+  const faq = ctx.sections.find((s) => s.id === 'faq-section');
+  assert.equal(faq.classList.contains('hive-skin-hidden'), true, 'an only-view skin hides unlisted sections on first paint');
+  assert.equal(ctx.hiveSkinSectionHidden('faq-section'), true);
+
+  // A second apply keeps it hidden: this is the deliberate default.
+  ctx.applyLayout(onlyView);
+  assert.equal(faq.classList.contains('hive-skin-hidden'), true);
+
+  // The viewer clicks FAQ in the sidebar: the section becomes visible and the
+  // click is explained to them.
+  assert.equal(ctx.hiveSkinRevealSection('faq-section'), true);
+  assert.equal(faq.classList.contains('hive-skin-hidden'), false);
+  assert.equal(ctx.hiveSkinSectionHidden('faq-section'), false);
+
+  // A later skin apply must not re-hide a destination the viewer opened.
+  ctx.applyLayout(onlyView);
+  assert.equal(faq.classList.contains('hive-skin-hidden'), false, 'the reveal must survive a skin re-apply');
+
+  // Revealing a section the skin already shows is a no-op, so the caller does
+  // not show a misleading "hidden by skin" message.
+  assert.equal(ctx.hiveSkinRevealSection('overview-section'), false);
 });

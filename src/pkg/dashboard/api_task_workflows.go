@@ -101,6 +101,7 @@ func (s *Server) registerTaskWorkflowRoutes() {
 	s.mux.HandleFunc("GET /api/task-workflows/{name}/runs/{run}", s.handleTaskWorkflowRun)
 	s.mux.HandleFunc("POST /api/task-workflows/{name}/runs/{run}/cancel", s.handleTaskWorkflowCancel)
 	s.mux.HandleFunc("POST /api/task-workflows/{name}/runs/{run}/rerun", s.handleTaskWorkflowRerun)
+	s.mux.HandleFunc("POST /api/task-workflows/{name}/runs/{run}/resume", s.handleTaskWorkflowResume)
 	s.mux.HandleFunc("POST /api/task-workflows/{name}/runs/{run}/steps/{step}/approve", s.handleTaskWorkflowApprove)
 	s.mux.HandleFunc("GET /api/task-workflows/{name}/tokens", s.handleTaskWorkflowTokens)
 	s.mux.HandleFunc("POST /api/task-workflows/{name}/tokens", s.handleTaskWorkflowTokenCreate)
@@ -110,6 +111,7 @@ func (s *Server) registerTaskWorkflowRoutes() {
 	s.mux.HandleFunc("DELETE /api/task-workflows/{name}/notify/secret", s.handleTaskWorkflowNotifySecretDelete)
 	s.mux.HandleFunc("POST /api/task-workflows/hooks/{name}/runs", s.handleTaskWorkflowHookStart)
 	s.mux.HandleFunc("GET /api/task-workflows/hooks/{name}/runs/{run}", s.handleTaskWorkflowHookRun)
+	s.mux.HandleFunc("POST /api/task-workflows/hooks/{name}/runs/{run}/steps/{step}/complete", s.handleTaskWorkflowHookComplete)
 }
 
 // taskWorkflowSummary is one list entry.
@@ -123,6 +125,11 @@ type taskWorkflowSummary struct {
 	SavedBy     string                   `json:"saved_by,omitempty"`
 	SavedAt     time.Time                `json:"saved_at"`
 	LastRun     *taskWorkflowRunListItem `json:"last_run,omitempty"`
+	// ActiveRuns lists every run that has not ended; a workflow with
+	// max_active_runs above one can have several.
+	ActiveRuns []*taskWorkflowRunListItem `json:"active_runs,omitempty"`
+	// MaxActiveRuns is the workflow's own cap on active runs.
+	MaxActiveRuns int `json:"max_active_runs"`
 }
 
 // taskWorkflowRunListItem is one run in a list.
@@ -133,10 +140,13 @@ type taskWorkflowRunListItem struct {
 	CreatedAt  time.Time              `json:"created_at"`
 	FinishedAt *time.Time             `json:"finished_at,omitempty"`
 	Reason     string                 `json:"reason,omitempty"`
+	// Params let a list tell concurrent runs of one workflow apart.
+	Params      map[string]string `json:"params,omitempty"`
+	ResumedFrom string            `json:"resumed_from,omitempty"`
 }
 
 func runListItem(r *taskworkflow.Run) *taskWorkflowRunListItem {
-	return &taskWorkflowRunListItem{ID: r.ID, Status: r.Status, Trigger: r.Trigger, CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt, Reason: r.Reason}
+	return &taskWorkflowRunListItem{ID: r.ID, Status: r.Status, Trigger: r.Trigger, CreatedAt: r.CreatedAt, FinishedAt: r.FinishedAt, Reason: r.Reason, Params: r.Params, ResumedFrom: r.ResumedFrom}
 }
 
 func (s *Server) handleTaskWorkflowList(w http.ResponseWriter, r *http.Request) {
@@ -152,9 +162,15 @@ func (s *Server) handleTaskWorkflowList(w http.ResponseWriter, r *http.Request) 
 	out := make([]taskWorkflowSummary, 0, len(defs))
 	for _, d := range defs {
 		sum := taskWorkflowSummary{Name: d.Name, Description: d.Workflow.Metadata.Description, Revision: d.Revision, Enabled: d.Enabled,
-			Steps: len(d.Workflow.Spec.Steps), Schedule: d.Workflow.Spec.Schedule, SavedBy: d.SavedBy, SavedAt: d.SavedAt}
+			Steps: len(d.Workflow.Spec.Steps), Schedule: d.Workflow.Spec.Schedule, SavedBy: d.SavedBy, SavedAt: d.SavedAt,
+			MaxActiveRuns: d.Workflow.Spec.EffectiveMaxActiveRuns()}
 		if runs, err := eng.Store().Runs(d.Name); err == nil && len(runs) > 0 {
 			sum.LastRun = runListItem(runs[0])
+			for _, run := range runs {
+				if !run.Status.Terminal() {
+					sum.ActiveRuns = append(sum.ActiveRuns, runListItem(run))
+				}
+			}
 		}
 		out = append(out, sum)
 	}
@@ -249,7 +265,8 @@ func taskWorkflowStoreError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, taskworkflow.ErrNotFound), errors.Is(err, taskworkflow.ErrRunUnknown):
 		jsonError(w, err.Error(), http.StatusNotFound)
-	case errors.Is(err, taskworkflow.ErrRunEnded), errors.Is(err, taskworkflow.ErrNotAwaiting), errors.Is(err, taskworkflow.ErrNotEnabled), errors.Is(err, taskworkflow.ErrRunActive):
+	case errors.Is(err, taskworkflow.ErrRunEnded), errors.Is(err, taskworkflow.ErrNotAwaiting), errors.Is(err, taskworkflow.ErrNotEnabled), errors.Is(err, taskworkflow.ErrRunActive),
+		errors.Is(err, taskworkflow.ErrNotResumable), errors.Is(err, taskworkflow.ErrSpecChanged), errors.Is(err, taskworkflow.ErrStepNotWaiting):
 		jsonError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, taskworkflow.ErrTooManyRuns):
 		jsonError(w, err.Error(), http.StatusTooManyRequests)
@@ -435,6 +452,21 @@ func (s *Server) handleTaskWorkflowRerun(w http.ResponseWriter, r *http.Request)
 	jsonStatusResponse(w, http.StatusAccepted, map[string]any{"ok": true, "run_id": run.ID, "status": run.Status})
 }
 
+func (s *Server) handleTaskWorkflowResume(w http.ResponseWriter, r *http.Request) {
+	eng, ok := s.taskEngine(w)
+	if !ok || !requireMergerOrOwnerRole(w, r) {
+		return
+	}
+	name, id := r.PathValue("name"), r.PathValue("run")
+	run, err := eng.Resume(name, id, requestUser(r))
+	if err != nil {
+		taskWorkflowStoreError(w, err)
+		return
+	}
+	s.auditFromRequest(r, "task_workflow_run_resume", auditDetail("workflow", name, "run", run.ID, "resumed_from", id), "")
+	jsonStatusResponse(w, http.StatusAccepted, map[string]any{"ok": true, "run_id": run.ID, "resumed_from": id, "status": run.Status})
+}
+
 func (s *Server) handleTaskWorkflowApprove(w http.ResponseWriter, r *http.Request) {
 	eng, ok := s.taskEngine(w)
 	if !ok || !requireOwnerRole(w, r) {
@@ -597,10 +629,10 @@ func taskTokenRefusal(err error) bool {
 		errors.Is(err, taskworkflow.ErrTokenExpired) || errors.Is(err, taskworkflow.ErrTokenWrongWorkflow)
 }
 
-// taskWorkflowHookPathRe is the exact shape of the two hook routes. Only
+// taskWorkflowHookPathRe is the exact shape of the three hook routes. Only
 // these are public; any other path under the hooks prefix stays behind the
 // dashboard's own authentication.
-var taskWorkflowHookPathRe = regexp.MustCompile(`^/api/task-workflows/hooks/[a-z0-9][a-z0-9-]{0,62}/runs(/[A-Za-z0-9-]{1,64})?$`)
+var taskWorkflowHookPathRe = regexp.MustCompile(`^/api/task-workflows/hooks/[a-z0-9][a-z0-9-]{0,62}/runs(/[A-Za-z0-9-]{1,64}(/steps/[a-z0-9][a-z0-9-]{0,62}/complete)?)?$`)
 
 // isTaskWorkflowHookPath reports whether path is one of the hook routes.
 func isTaskWorkflowHookPath(path string) bool { return taskWorkflowHookPathRe.MatchString(path) }
@@ -641,6 +673,46 @@ func (s *Server) handleTaskWorkflowHookStart(w http.ResponseWriter, r *http.Requ
 	}
 	s.audit.Log("token:"+tok.ID, "task_workflow_token_used", auditDetail("workflow", name, "token", tok.ID, "run", run.ID), "")
 	jsonStatusResponse(w, http.StatusAccepted, map[string]any{"ok": true, "run_id": run.ID, "status": run.Status})
+}
+
+// taskCallbackBody is a callback step completion.
+type taskCallbackBody struct {
+	Status string `json:"status"`
+	Result string `json:"result"`
+}
+
+// handleTaskWorkflowHookComplete lets an external system (Jenkins, Tekton)
+// complete a wait: callback step with a run-trigger token. The first call
+// decides the step; repeating it with the same status is acknowledged and
+// changes nothing.
+func (s *Server) handleTaskWorkflowHookComplete(w http.ResponseWriter, r *http.Request) {
+	eng, tok, ok := s.hookToken(w, r)
+	if !ok {
+		return
+	}
+	var body taskCallbackBody
+	if err := decodeBody(r, &body); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	var succeeded bool
+	switch body.Status {
+	case "succeeded":
+		succeeded = true
+	case "failed":
+	default:
+		jsonError(w, `status must be "succeeded" or "failed"`, http.StatusBadRequest)
+		return
+	}
+	name, id, step := r.PathValue("name"), r.PathValue("run"), r.PathValue("step")
+	replayed, err := eng.CompleteWait(name, id, step, succeeded, body.Result, "token:"+tok.Name)
+	if err != nil {
+		s.audit.Log("token:"+tok.ID, "task_workflow_token_used", auditDetail("workflow", name, "token", tok.ID, "run", id, "step", step, "result", "complete refused", "error", err.Error()), "")
+		taskWorkflowStoreError(w, err)
+		return
+	}
+	s.audit.Log("token:"+tok.ID, "task_workflow_token_used", auditDetail("workflow", name, "token", tok.ID, "run", id, "step", step, "complete", body.Status, "replayed", strconv.FormatBool(replayed)), "")
+	jsonResponse(w, map[string]any{"ok": true, "replayed": replayed})
 }
 
 func (s *Server) handleTaskWorkflowHookRun(w http.ResponseWriter, r *http.Request) {

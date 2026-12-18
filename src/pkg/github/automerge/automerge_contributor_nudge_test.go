@@ -22,6 +22,7 @@ type fakeNudgeSink struct {
 	// mirrors outcome.Online) returned by Presence.
 	presence *ContributorPresence
 	abandons []ContributorAbandon
+	revoked  []ContributorAbandon
 	// heads / branchUpdates record the ContributorHeadSink calls
 	// (hivecommons/hive#20604).
 	heads         []ContributorHead
@@ -38,6 +39,10 @@ func (f *fakeNudgeSink) HiveBranchUpdated(_ context.Context, repo string, number
 
 func (f *fakeNudgeSink) Abandoned(_ context.Context, a ContributorAbandon) {
 	f.abandons = append(f.abandons, a)
+}
+
+func (f *fakeNudgeSink) AbandonRevoked(_ context.Context, a ContributorAbandon) {
+	f.revoked = append(f.revoked, a)
 }
 
 func (f *fakeNudgeSink) Presence(_ context.Context, _ string) ContributorPresence {
@@ -86,6 +91,10 @@ func nudgePR(number int, head string, labels ...string) *gh.PullRequest {
 
 func newNudgeEngine(t *testing.T, apiURL string, clock *contributorLaneClock, sink ContributorNudgeSink, policy StageLabelPolicy) *Engine {
 	t.Helper()
+	// Same 404-cache reset as NewClientForTest: the shared "token" and a
+	// recycled test-server port would otherwise let an earlier test's 404
+	// mask this server (hivecommons/hive#23712).
+	hgithub.ResetREST404NegativeCacheForTest()
 	client := hgithub.NewClient("token", "acme", []string{"widget"}, nil, apiURL)
 	client.SetAppBotLogin(testHiveAppBotLogin)
 	store := stagelabels.NewStore(filepath.Join(t.TempDir(), "stage.json"), clock.now)
@@ -510,6 +519,19 @@ func TestContributorNudgeCommentRelayFailed(t *testing.T) {
 	}
 	if body := ContributorNudgeComment(n, ContributorNudgeOutcome{Mode: "queued", QueueDepth: 2}); !strings.Contains(body, "Queued in your relay fix queue (2 waiting)") {
 		t.Fatalf("plain queued comment = %q", body)
+	}
+}
+
+// hivecommons/hive#24966: a PR the author's relay is push-held from is queued
+// for other relays, so the comment must not promise the author's queue.
+func TestContributorNudgeCommentPRPushHeld(t *testing.T) {
+	n := ContributorNudge{Author: "alice", HeadSHA: "abc", Nudge: 1}
+	body := ContributorNudgeComment(n, ContributorNudgeOutcome{Mode: "queued", Online: true, QueueDepth: 1, PRPushHeld: true})
+	if !strings.Contains(body, "offered to other contributors' relays") {
+		t.Fatalf("PR-held comment = %q", body)
+	}
+	if strings.Contains(body, "Queued in your relay fix queue") {
+		t.Fatalf("PR-held comment must not promise the author's queue: %q", body)
 	}
 }
 

@@ -738,6 +738,12 @@ type cliModelNotice struct {
 	// Also spliced into Detail; kept separately so the hub and tests can
 	// read it without parsing prose. Empty when the source is unknown.
 	Credential string `json:"credential,omitempty"`
+	// Expected marks a notice whose condition is a property of the backend
+	// itself rather than a failure of this hive (Cline has no CLI
+	// model-catalog command, so its list is necessarily manual). The
+	// dashboard logs an expected notice once at info instead of warning on
+	// every load; the dropdown label is unchanged.
+	Expected bool `json:"expected,omitempty"`
 }
 
 type cliModelCacheEntry struct {
@@ -2139,6 +2145,16 @@ func parseCopilotModelsResponse(r io.Reader) ([]string, error) {
 // claudePodCredentialsPath).
 var geminiModelsURL = "https://generativelanguage.googleapis.com/v1beta/models"
 
+// modelDiscoverySeamsMu guards the string test seams on the model-discovery
+// path — geminiModelsURL, claudePodCredentialsPath and anthropicModelsEndpoint
+// below — the same way runCopilotSDKHelperMu guards its seam: a background
+// refresh goroutine started by an earlier test (via /api/config/backends →
+// refreshCLIModelsAsync) can still be reading a seam when the next test swaps
+// it, which the race detector then reports against whichever test swapped it
+// last (the shuffle suite hit this as a race between
+// claudeCredentialCandidatePaths and writeClaudeCredentials).
+var modelDiscoverySeamsMu sync.RWMutex
+
 // discoverGeminiModels lists content-generation models for the configured
 // Gemini API key. Best-effort: no key or a failed call → fallback=true.
 func (s *Server) discoverGeminiModels() cliModelResult {
@@ -2175,7 +2191,10 @@ func geminiAPIKey() string {
 // (with the "models/" prefix stripped) of models that support generateContent.
 func fetchGeminiModels(apiKey string) ([]string, error) {
 	client := &http.Client{Timeout: cliModelQueryTimeout}
-	url := fmt.Sprintf("%s?pageSize=%d", geminiModelsURL, geminiModelsPageSize)
+	modelDiscoverySeamsMu.RLock()
+	base := geminiModelsURL
+	modelDiscoverySeamsMu.RUnlock()
+	url := fmt.Sprintf("%s?pageSize=%d", base, geminiModelsPageSize)
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
@@ -2265,7 +2284,10 @@ func (s *Server) discoverClaudeModels() cliModelResult {
 		}
 		return cliModelResult{fallback: true}
 	}
-	models, err := fetchClaudeModels(anthropicModelsEndpoint, header, value)
+	modelDiscoverySeamsMu.RLock()
+	endpoint := anthropicModelsEndpoint
+	modelDiscoverySeamsMu.RUnlock()
+	models, err := fetchClaudeModels(endpoint, header, value)
 	if err != nil || len(models) == 0 {
 		if err != nil {
 			// Do NOT log the credential or response body; just the failure.
@@ -2334,8 +2356,11 @@ func claudeCredentialCandidatePaths(agentPaths []string) []string {
 			paths = append(paths, p)
 		}
 	}
-	if !containsString(paths, claudePodCredentialsPath) {
-		paths = append(paths, claudePodCredentialsPath)
+	modelDiscoverySeamsMu.RLock()
+	pod := claudePodCredentialsPath
+	modelDiscoverySeamsMu.RUnlock()
+	if !containsString(paths, pod) {
+		paths = append(paths, pod)
 	}
 	if home := os.Getenv("HOME"); home != "" {
 		if p := filepath.Join(home, ".claude", ".credentials.json"); !containsString(paths, p) {

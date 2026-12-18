@@ -667,6 +667,12 @@ function diagnosisHTML(h) {
   add("runs", runsHTML(h), !!h.stalledRuns);
   if (h.agentRosterMismatch && h.agentRosterMismatch.reason) add("agent roster", esc(h.agentRosterMismatch.reason), false);
   if (h.urlUnreachableReason) add("dashboard url", esc(h.urlUnreachableReason), true);
+  // A self-hosted hive behind a tailnet or NAT is reachable only over its
+  // outbound hub tunnel (hub.tunnel, #24407). When the spoke reports the
+  // tunnel down, contributor relays and the tunnelled dashboard answer as
+  // offline even though the heartbeat keeps arriving. Only the down case is
+  // shown: an up tunnel is a working hive, and green rows stay empty.
+  if (h.hubTunnel && !h.hubTunnel.up) add("hub tunnel", "down; contributor relays and the tunnelled dashboard answer as offline until it reconnects (hub.tunnel)", true);
   if (!h.online && h.lastHeartbeat) add("last heartbeat", esc(relTime(h.lastHeartbeat)), true);
   if (!rows.length) return "";
   return '<div class="diag">' + rows.join("") + '</div>';
@@ -902,6 +908,11 @@ function hiveNameHTML(h) {
   return '<a class="name hive-link" href="' + esc(dashboardURL) + '" target="_blank" rel="noopener">' + label + '</a>';
 }
 
+function askHiveLinkHTML(h) {
+  if (!h.askViaTunnel) return "";
+  return ' <a href="/h/' + encodeURIComponent(h.id) + '/ask">Ask Hive</a>';
+}
+
 // attachChipHTML renders a click-to-copy chip carrying the kubectl+tmux
 // attach command for the hive's spoke pod (cluster context + namespace come
 // from the hub registry). Only hosted hives report a namespace; BYO/self-
@@ -970,7 +981,7 @@ function renderHives(hives) {
       : "";
     tr.innerHTML =
       '<td><span class="chev">▶</span></td>' +
-      '<td><span class="hdot ' + health + '" title="' + health + '"></span>' + hiveNameHTML(h) + hiveAccessAvatars(h) + (health === "parked" ? '<span class="parked-chip" title="every agent is paused or off-schedule — hive not in use">parked</span>' : "") + whyChipHTML(h, health) + rosterMismatchChipHTML(h) + attachChipHTML(h) + remediationHTML(h, health) + profileLink + '</td>' +
+      '<td><span class="hdot ' + health + '" title="' + health + '"></span>' + hiveNameHTML(h) + hiveAccessAvatars(h) + (health === "parked" ? '<span class="parked-chip" title="every agent is paused or off-schedule — hive not in use">parked</span>' : "") + whyChipHTML(h, health) + rosterMismatchChipHTML(h) + attachChipHTML(h) + remediationHTML(h, health) + profileLink + askHiveLinkHTML(h) + '</td>' +
       '<td>' + acmmBadge(h.acmmLevel) + '</td>' +
       '<td>' + modeBadge(h.governorMode) + '</td>' +
       '<td>' + versionHTML(h) + '</td>' +

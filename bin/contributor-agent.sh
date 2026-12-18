@@ -21,12 +21,15 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "${SCRIPT_DIR}/lib/contributor-agent-env.sh"
 CONFIG_DIR="${HOME}/.config/hive"
 CONFIG_FILE="${CONFIG_DIR}/contributor.env"
 TMUX_SESSION="contributor"
 
 # Save env vars passed via docker -e (before config file overrides them)
 _DOCKER_BACKEND="${AGENT_BACKEND:-}"
+_DOCKER_MODEL="${AGENT_MODEL:-}"
+_DOCKER_EFFORT="${AGENT_REASONING_EFFORT:-}"
 _DOCKER_MAX_PARALLEL_FIXES="${HIVE_MAX_PARALLEL_FIXES:-}"
 _DOCKER_FIX_PR_TIMEOUT_MS="${HIVE_FIX_PR_TIMEOUT_MS:-}"
 _DOCKER_QUOTA_POOL_DIR="${HIVE_CONTRIBUTOR_QUOTA_POOL_DIR:-}"
@@ -89,6 +92,9 @@ HIVE_FIX_PR_TIMEOUT_MS="${_DOCKER_FIX_PR_TIMEOUT_MS:-${HIVE_FIX_PR_TIMEOUT_MS:-}
 [[ -n "$HIVE_MAX_PARALLEL_FIXES" ]] && export HIVE_MAX_PARALLEL_FIXES || true
 [[ -n "$HIVE_FIX_PR_TIMEOUT_MS" ]] && export HIVE_FIX_PR_TIMEOUT_MS || true
 export AGENT_BACKEND="${_DOCKER_BACKEND:-${AGENT_BACKEND:-claude}}"
+export AGENT_MODEL="${_DOCKER_MODEL:-${AGENT_MODEL:-}}"
+export AGENT_REASONING_EFFORT="${_DOCKER_EFFORT:-${AGENT_REASONING_EFFORT:-}}"
+unset _DOCKER_MODEL _DOCKER_EFFORT
 export HIVE_AGENT_SESSION="$TMUX_SESSION"
 export HIVE_AGENT_ID="contributor"
 export HIVE_CONTRIBUTOR_MODE="true"
@@ -147,9 +153,7 @@ if [[ -n "${HIVE_PRE_AGENT_HOOK:-}" ]]; then
 fi
 
 # LiteLLM backend: Claude Code pointed at the contributor's own LiteLLM proxy.
-# The endpoint comes from HIVE_LITELLM_ENDPOINT (persisted in contributor.env);
-# the API key is env-only (HIVE_LITELLM_API_KEY) and is never written to disk
-# by setup. Exported here so the tmux session and CLI inherit them.
+# Claude uses ANTHROPIC_API_KEY for inference, not the relay's model-info key.
 if [[ "$AGENT_BACKEND" == "litellm" ]]; then
   if [[ -z "${HIVE_LITELLM_ENDPOINT:-}" ]]; then
     echo "ERROR: AGENT_BACKEND=litellm but HIVE_LITELLM_ENDPOINT is not set."
@@ -157,9 +161,28 @@ if [[ "$AGENT_BACKEND" == "litellm" ]]; then
     exit 1
   fi
   export ANTHROPIC_BASE_URL="$HIVE_LITELLM_ENDPOINT"
-  if [[ -n "${HIVE_LITELLM_API_KEY:-}" ]]; then
-    export ANTHROPIC_API_KEY="$HIVE_LITELLM_API_KEY"
-  fi
+  contributor_agent_warn_litellm_key
+fi
+
+# Local model server (#25051 H19): the launcher passes one endpoint, already
+# rewritten to the container's host alias, and this maps it onto the backend's
+# own base-URL variable. The key, when there is one, is a name-only -e.
+if [[ -n "${HIVE_LOCAL_MODEL_ENDPOINT:-}" ]]; then
+  case "$AGENT_BACKEND" in
+    claude)
+      export ANTHROPIC_BASE_URL="$HIVE_LOCAL_MODEL_ENDPOINT"
+      if [[ -n "${HIVE_LOCAL_MODEL_KEY:-}" ]]; then export ANTHROPIC_API_KEY="$HIVE_LOCAL_MODEL_KEY"; fi
+      ;;
+    codex|opencode)
+      export OPENAI_BASE_URL="$HIVE_LOCAL_MODEL_ENDPOINT"
+      if [[ -n "${HIVE_LOCAL_MODEL_KEY:-}" ]]; then export OPENAI_API_KEY="$HIVE_LOCAL_MODEL_KEY"; fi
+      ;;
+    *)
+      echo "ERROR: ${AGENT_BACKEND} has no base-URL route for a local model server (claude, codex and opencode have)."
+      exit 1
+      ;;
+  esac
+  unset HIVE_LOCAL_MODEL_KEY
 fi
 
 # ── Materialize a delivered Claude credential (#5103) ──
@@ -189,6 +212,37 @@ if [[ -n "${HIVE_CLAUDE_CREDENTIALS_B64:-}" ]]; then
     echo "WARNING: HIVE_CLAUDE_CREDENTIALS_B64 was set but did not decode to a non-empty file; ignoring it." >&2
   fi
   unset HIVE_CLAUDE_CREDENTIALS_B64 _cred_tmp
+else
+  # An isolated container (src/examples/contributor-isolated) keeps its own
+  # login in a dedicated HOME volume that no host CLI shares, signed in once
+  # with `claude auth login`. Its compose file opts in so the publisher may
+  # refresh that login once the access token expires while idle (#25243).
+  # Only a regular file owned by this uid is marked, never a symlink: a
+  # mounted host ~/.claude stays the host CLI's to refresh (#7922, #22403).
+  # Accepts the same truthy spellings as is_truthy (config/backends.conf),
+  # which this launcher may run without, and names any other value instead of
+  # silently ignoring it.
+  _cred_opt_in=0
+  case "${HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED:-}" in
+    1|true|TRUE|yes|YES|on|ON) _cred_opt_in=1 ;;
+    ""|0|false|FALSE|no|NO|off|OFF) ;;
+    *) echo "WARNING: HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=${HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED} is not a recognized boolean; treating it as off." >&2 ;;
+  esac
+  if [[ "$_cred_opt_in" == "1" ]]; then
+    _cred="${HOME}/.claude/.credentials.json"
+    if [[ -f "$_cred" && ! -L "$_cred" && -O "$_cred" && ! -L "${HOME}/.claude" ]]; then
+      ( umask 077 && : > "${_cred}.hive-launcher" )
+      echo "Claude credential in this container's own HOME marked as launcher-owned."
+    elif [[ ! -e "$_cred" && ! -L "$_cred" ]]; then
+      # No Claude login in this HOME (e.g. a Codex-only setup): nothing to
+      # mark, and nothing the operator needs to act on.
+      :
+    else
+      echo "WARNING: HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED is set but ${_cred} is not a regular file owned by this user; not marking it." >&2
+    fi
+    unset _cred
+  fi
+  unset _cred_opt_in
 fi
 
 if [[ "${HIVE_CONTRIBUTOR_AGENT_TEST_RESOLVE_BACKEND:-}" == "1" ]]; then
@@ -378,7 +432,18 @@ detect_cli() {
       if copilot --version &>/dev/null; then echo "OK"; else echo "NOT_AUTHED"; fi
       ;;
     bob)
-      if bob --version &>/dev/null; then echo "OK"; else echo "NOT_AUTHED"; fi
+      # `bob --version` exits 0 with no key at all, so probing the binary
+      # alone would report OK for a CLI the entrypoint then refuses to start
+      # (backend_bob_prepare_env requires the key). Probe the credential bob
+      # documents: the BOB_API_KEY env (BOBSHELL_API_KEY is the 1.x alias
+      # the entrypoint fills in both directions).
+      if ! bob --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif [[ -n "${BOB_API_KEY:-}" || -n "${BOBSHELL_API_KEY:-}" ]]; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
       ;;
     goose)
       if goose --version &>/dev/null; then echo "OK"; else echo "NOT_AUTHED"; fi
@@ -547,6 +612,41 @@ detect_cli() {
         echo "NOT_AUTHED"
       fi
       ;;
+    openclaw)
+      # `openclaw --version` exits 0 with no credential, and a no-key
+      # `agent exec` run only fails after ~16-20 s, so neither is a probe.
+      # Ask the CLI's own credential resolver instead: `openclaw models
+      # status` (without --probe, so it stays a local read) lists every
+      # effective auth source — stored profiles and provider env keys alike
+      # — as `... effective=...` lines, and lists none when no
+      # route-compatible source is configured (verified against 2026.12.13
+      # with a fresh HOME: empty listing; OPENAI_API_KEY set:
+      # `openai effective=env:...`). Its exit status is always 0, so the
+      # listing is the signal, not the code.
+      #
+      # This passes when ANY provider has an effective credential, not
+      # necessarily the provider the configured --model routes to: the only
+      # verified output sample is the single `openai effective=env:...` line
+      # above, and how a --model value maps to a listed provider is not
+      # documented, so matching per provider would mean guessing the format.
+      # A wrong-provider setup still fails at run time, bounded by the relay
+      # startup deadline (HEADLESS_STREAMING_BACKENDS).
+      #
+      # The CLI is a Node program with a slow startup, so bound the probe
+      # (20 s) where `timeout` exists; a probe that times out has printed no
+      # effective= line and reports NOT_AUTHED.
+      local -a openclaw_status=(openclaw models status)
+      if command -v timeout &>/dev/null; then
+        openclaw_status=(timeout 20 openclaw models status)
+      fi
+      if ! openclaw --version &>/dev/null; then
+        echo "NOT_AUTHED"
+      elif "${openclaw_status[@]}" </dev/null 2>/dev/null | grep -q 'effective='; then
+        echo "OK"
+      else
+        echo "NOT_AUTHED"
+      fi
+      ;;
     *)
       echo "UNKNOWN"
       ;;
@@ -554,7 +654,7 @@ detect_cli() {
 }
 
 if [[ "${HIVE_CONTRIBUTOR_AGENT_TEST_DETECT_CLI:-}" == "1" ]]; then
-  detect_cli "$AGENT_BACKEND"
+  contributor_agent_exec detect_cli "$AGENT_BACKEND"
   exit 0
 fi
 
@@ -660,6 +760,19 @@ if [[ "${HIVE_CONTRIBUTOR_AGENT_TEST_SEED_CLAUDE_CONFIG:-}" == "1" ]]; then
   exit 0
 fi
 
+# A mode name or mistyped backend has no CLI to run locally and should
+# be rejected before contacting any hive.
+if [[ -n "${KNOWN_BACKENDS:-}" && " ${KNOWN_BACKENDS} " != *" ${AGENT_BACKEND} "* ]]; then
+  echo "ERROR: $AGENT_BACKEND CLI not found."
+  echo "'$AGENT_BACKEND' is not a supported backend. Supported: ${KNOWN_BACKENDS}"
+  exit 1
+fi
+
+# Check the settings the CLI and relay will inherit before either starts.
+# Direct container and Kubernetes launches have no host preflight.
+export GOOSE_MODEL
+node "${SCRIPT_DIR}/contributor-relay.js" --check-admission
+
 echo "=== Hive Contributor Agent (ClankeR) ==="
 echo "Hub:     $HIVE_HUB"
 echo "Backend: $AGENT_BACKEND"
@@ -691,7 +804,7 @@ if [[ "$AGENT_BACKEND" == "cline" ]]; then
   fi
   "${HIVE_CLINE_RUNNER:-crux}" cline-turn --model "${AGENT_MODEL:-}" --check || exit 1
 fi
-STATUS=$(detect_cli "$AGENT_BACKEND")
+STATUS=$(contributor_agent_exec detect_cli "$AGENT_BACKEND")
 case "$STATUS" in
   NOT_INSTALLED)
     echo "ERROR: $AGENT_BACKEND CLI not found."
@@ -701,11 +814,7 @@ case "$STATUS" in
     # command that does run: local mode uses the host CLI (#7661). The
     # predicate is the root-owned marker src/Dockerfile.contributor bakes in,
     # the same one the codex sandbox probe keys off.
-    # An unknown backend (e.g. `krun`, #13249) has no host CLI to fall back
-    # to, so never suggest `just contribute-hive <it> local` for it.
-    if [[ -n "${KNOWN_BACKENDS:-}" && " ${KNOWN_BACKENDS} " != *" ${AGENT_BACKEND} "* ]]; then
-      echo "'$AGENT_BACKEND' is not a supported backend. Supported: ${KNOWN_BACKENDS}"
-    elif declare -F codex_inside_contributor_container >/dev/null 2>&1 \
+    if declare -F codex_inside_contributor_container >/dev/null 2>&1 \
         && codex_inside_contributor_container; then
       echo "$AGENT_BACKEND is not in the contributor image, so container mode cannot run it."
       echo "(Your host's $AGENT_BACKEND, if any, is not what the container sees.)"
@@ -789,8 +898,14 @@ esac
 CRED
 chmod +x "$CRED_HELPER"
 git config --global credential.helper "$CRED_HELPER"
-git config --global user.email "${HIVE_CONTRIBUTOR_USERNAME:-contributor}@users.noreply.github.com"
-git config --global user.name "${HIVE_CONTRIBUTOR_USERNAME:-Hive Contributor}"
+# Commit identity: the authenticated account's GitHub noreply address, as in
+# local mode. Never the "unknown" placeholder above: GitHub credits that to an
+# unrelated real account, and the sign-off gate then fails the PR
+# (hivecommons/hive#24909). With no real identity the container still starts
+# (GH_TOKEN may legitimately be empty here), but git refuses to commit.
+# shellcheck source=lib/git-identity.sh
+source "${SCRIPT_DIR}/lib/git-identity.sh"
+configure_container_git_identity "${CONTRIBUTOR_USERNAME:-}" || true
 
 # Disable Claude auto-updates inside container (no npm write permission)
 if [[ "$AGENT_BACKEND" == "claude" ]] && [[ -f "${HOME}/.claude.json" ]]; then
@@ -802,6 +917,10 @@ d['autoUpdates'] = False
 d['installMethod'] = 'npm'
 with open(p, 'w') as f: json.dump(d, f, indent=2)
 " 2>/dev/null || true
+fi
+
+if [[ "$CONTRIBUTOR_MODE" == "interactive" ]] && ! contributor_agent_require_tmux; then
+  exit 1
 fi
 
 # Download agent knowledge base from hub, then refresh it every 10 minutes
@@ -830,6 +949,13 @@ link_container_knowledge "$AGENT_BACKEND" "$AGENT_MD" "$HIVE_AGENT_CWD"
 export HIVE_WORKSPACE_DIR="${HIVE_WORKSPACE_DIR:-${HOME}/workspace}"
 mkdir -p "$HIVE_WORKSPACE_DIR"
 
+# Bob has no sandbox: write its host-state command denials (settings plus the
+# PreToolUse guard hook) into the directories it works from (#24445). Fails
+# closed; a Bob without them must not start unattended.
+if [[ "$AGENT_BACKEND" == "bob" ]] && ! bob_local_guard_install "$HIVE_AGENT_CWD" "$HIVE_WORKSPACE_DIR"; then
+  exit 1
+fi
+
 # Create the tmux session for the agent — INTERACTIVE mode only. In headless
 # mode (kubestellar/hive#2538) the relay spawns a one-shot CLI per task and
 # there is no persistent pane to attach to or type into, so we skip the session
@@ -844,7 +970,7 @@ if [[ "$CONTRIBUTOR_MODE" == "interactive" ]]; then
   # `capture-pane -p` output is colour-free, so the relay's pane reads are
   # unaffected. Honour an operator's own value if one is already set.
   export COLORTERM="${COLORTERM:-truecolor}"
-  tmux new-session -d -s "$TMUX_SESSION" -c "$HIVE_WORKSPACE_DIR" -x 200 -y 50
+  contributor_agent_tmux_new_session -d -s "$TMUX_SESSION" -c "$HIVE_WORKSPACE_DIR" -x 200 -y 50
   tmux set-option -s -a terminal-overrides ',*:Tc' 2>/dev/null || true
 fi
 
@@ -910,36 +1036,13 @@ CMD=$(backend_binary "$AGENT_BACKEND")
 # — raw, bash dies at the first paren before the CLI starts. The raw
 # backend_perm_flag stays for argv consumers; see backends.conf.
 PERM_FLAG=$(backend_perm_flag_shell "$AGENT_BACKEND")
-MODEL_FLAG=""
-if [[ -n "${AGENT_MODEL:-}" ]]; then
-  case "$AGENT_BACKEND" in
-    # goose takes its model from config/env, not a --model flag.
-    #
-    # bob is excluded because --model is actively FATAL, not merely unused:
-    # bob auto-selects its own model, and passing one leaves its model config
-    # undefined so every prompt dies with
-    # "🛑 Cannot read properties of undefined (reading 'maxTokens')".
-    # Verified against bobshell 1.0.6. PR #2249 removed it hub-side; this is
-    # the same fix on the contributor-relay path.
-    goose|bob) ;;
-    *) MODEL_FLAG="--model $AGENT_MODEL" ;;
-  esac
-fi
+# Model and effort flags come from backends.conf's backend_selection_flags_shell,
+# the same function local mode uses and the relay's builder is pinned against
+# (#16222). A private copy here drifted: it gave agy no --effort, so agy ran at
+# its own default whatever AGENT_REASONING_EFFORT asked for (#23982).
+SELECTION_FLAGS=$(backend_selection_flags_shell "$AGENT_BACKEND" "${AGENT_MODEL:-}" "${AGENT_REASONING_EFFORT:-}")
 if [[ "$AGENT_BACKEND" == "pi" && "${AGENT_MODEL:-}" == mlx/* ]]; then
-  MODEL_FLAG+=" --extension $(printf %q "${SCRIPT_DIR}/mlx-pi-extension.js")"
-fi
-REASONING_FLAG=""
-if [[ "$AGENT_BACKEND" == "codex" && -n "${AGENT_REASONING_EFFORT:-}" ]]; then
-  REASONING_FLAG="-c 'model_reasoning_effort=\"${AGENT_REASONING_EFFORT}\"'"
-fi
-# claude takes `--effort low|medium|high|xhigh|max` (hivecommons/hive#8377).
-# Same drop-not-fail rule as the relay: a value claude does not accept is
-# logged and left off rather than handed to a CLI that would refuse it.
-if [[ "$AGENT_BACKEND" == "claude" && -n "${AGENT_REASONING_EFFORT:-}" ]]; then
-  case "$AGENT_REASONING_EFFORT" in
-    low|medium|high|xhigh|max) REASONING_FLAG="--effort ${AGENT_REASONING_EFFORT}" ;;
-    *) echo "contributor-agent: ignoring AGENT_REASONING_EFFORT='${AGENT_REASONING_EFFORT}' (claude accepts low|medium|high|xhigh|max)" >&2 ;;
-  esac
+  SELECTION_FLAGS+=" --extension $(printf %q "${SCRIPT_DIR}/mlx-pi-extension.js")"
 fi
 
 # Seed Claude Code's first-run config for every backend that drives the claude
@@ -963,7 +1066,7 @@ if [[ "$CONTRIBUTOR_MODE" == "interactive" ]]; then
   # still forks the pane into the dead directory. The `cd` in the literal
   # launch line is what actually carries the fix; -c is defense-in-depth for a
   # healthy server.
-  tmux send-keys -t "$TMUX_SESSION" "cd $(printf %q "$HIVE_AGENT_CWD") && $CMD $PERM_FLAG $MODEL_FLAG $REASONING_FLAG" Enter
+  tmux send-keys -t "$TMUX_SESSION" "$(contributor_agent_pane_command "$HIVE_AGENT_CWD" "$CMD $PERM_FLAG $SELECTION_FLAGS")" Enter
 
   # Auto-dismiss startup prompts (workspace trust, theme picker, etc.)
   AUTO_DISMISS_ATTEMPTS=10

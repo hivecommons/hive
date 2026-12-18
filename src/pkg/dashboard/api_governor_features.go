@@ -40,6 +40,9 @@ const (
 //     read-only by featuresPlatformResponse and never written here, and the
 //     key's contents are never read)
 //   - plan_from_label   (Config.Planning.PlanFromLabel, a *bool tri-state)
+//   - planning.child_routing (Config.Planning.ChildRouting, a *bool tri-state:
+//     the plan-child governor sweep of hivecommons/hive#24362, default on at
+//     ACMM L5+)
 //   - quality.formal    (Config.Quality.Formal opt-in, ACMM L5+ effective gate)
 //   - review.plan_match (Config.Review.PlanMatch.Enabled, the plan_match
 //     review perspective, hivecommons/hive#8317)
@@ -111,6 +114,10 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		MintIssuer  *string `json:"mintIssuer"`
 
 		PlanFromLabel *bool `json:"planFromLabel"`
+		// ChildRouting is the plan-child governor sweep's *bool tri-state
+		// (hivecommons/hive#24362): absent leaves the config untouched,
+		// explicit true/false wins at every ACMM level.
+		ChildRouting *bool `json:"childRouting"`
 
 		FormalEnabled *bool `json:"formalEnabled"`
 
@@ -130,6 +137,7 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		SpektacularHubExecutor    *bool     `json:"spektacularHubExecutor"`
 		SpektacularHubBackend     *string   `json:"spektacularHubExecutorBackend"`
 		SpektacularHubModel       *string   `json:"spektacularHubExecutorModel"`
+		SpektacularHubEffort      *string   `json:"spektacularHubExecutorReasoningEffort"`
 		SpektacularHubTimeoutS    *int      `json:"spektacularHubExecutorTimeoutS"`
 		SpektacularHubMaxConc     *int      `json:"spektacularHubExecutorMaxConcurrent"`
 		SpektacularInterview      *string   `json:"spektacularInterview"`
@@ -220,6 +228,7 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		featuresRunsBody
 		featuresAskBody
 		featuresEnrichmentBody
+		featuresRossoctlBody
 	}
 	if err := decodeBody(r, &body); err != nil {
 		jsonError(w, "invalid body", http.StatusBadRequest)
@@ -268,6 +277,17 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 	if body.SpektacularHubMaxConc != nil && *body.SpektacularHubMaxConc <= 0 {
 		jsonError(w, "spektacular hub executor max concurrent must be positive", http.StatusBadRequest)
 		return
+	}
+	if body.SpektacularHubEffort != nil && strings.TrimSpace(*body.SpektacularHubEffort) != "" {
+		effBackend := strings.TrimSpace(*firstStringPtr(body.SpektacularHubBackend, &cfg.Runs.Spektacular.HubExecutor.Backend))
+		if effBackend == "" {
+			effBackend = defaultHubExecutorBackend(cfg)
+		}
+		effModel := strings.TrimSpace(*firstStringPtr(body.SpektacularHubModel, &cfg.Runs.Spektacular.HubExecutor.Model))
+		if err := s.validateSpekReasoningEffort(effBackend, effModel, strings.TrimSpace(*body.SpektacularHubEffort)); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 	if body.MaxStageRetries != nil && *body.MaxStageRetries < 0 {
 		jsonError(w, "max stage retries must be zero (default) or positive", http.StatusBadRequest)
@@ -444,6 +464,11 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	applyRossoctl, err := body.featuresRossoctlBody.prepare(cfg.Rossoctl)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	// --- apply ---
 	// runsBefore is compared after the apply to decide whether the stage
@@ -459,6 +484,7 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 	applyAsk(cfg)
 	applyRuns(cfg)
 	applyEnrichment(cfg)
+	applyRossoctl(cfg)
 	if body.IoscanEnabled != nil {
 		v := *body.IoscanEnabled
 		cfg.Ioscan.Enabled = &v
@@ -516,6 +542,10 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 	if body.PlanFromLabel != nil {
 		v := *body.PlanFromLabel
 		cfg.Planning.PlanFromLabel = &v
+	}
+	if body.ChildRouting != nil {
+		v := *body.ChildRouting
+		cfg.Planning.ChildRouting = &v
 	}
 	if body.FormalEnabled != nil {
 		cfg.Quality.Formal = *body.FormalEnabled
@@ -604,6 +634,9 @@ func (s *Server) handleGovernorFeatures(w http.ResponseWriter, r *http.Request) 
 	}
 	if body.SpektacularHubModel != nil {
 		cfg.Runs.Spektacular.HubExecutor.Model = strings.TrimSpace(*body.SpektacularHubModel)
+	}
+	if body.SpektacularHubEffort != nil {
+		cfg.Runs.Spektacular.HubExecutor.ReasoningEffort = strings.ToLower(strings.TrimSpace(*body.SpektacularHubEffort))
 	}
 	if body.SpektacularHubTimeoutS != nil {
 		cfg.Runs.Spektacular.HubExecutor.TimeoutSeconds = *body.SpektacularHubTimeoutS
@@ -841,6 +874,14 @@ func featuresSectionResponse(cfg *config.Config) map[string]interface{} {
 	if cfg.Planning.PlanFromLabel != nil {
 		planFromLabel = *cfg.Planning.PlanFromLabel
 	}
+	// childRouting is the same tri-state: null when the key is unset (falls
+	// back to the ACMM-level gate), otherwise the explicit override. The
+	// effective value is reported separately so the toggle can show what the
+	// sweep will actually do at this hive's level.
+	var childRouting interface{}
+	if cfg.Planning.ChildRouting != nil {
+		childRouting = *cfg.Planning.ChildRouting
+	}
 	otelCfg := cfg.EffectiveOTel()
 	acmmLevel := cfg.ACMMLevelOrZero()
 	rotationCfg := cfg.Governor.Rotation
@@ -866,6 +907,8 @@ func featuresSectionResponse(cfg *config.Config) map[string]interface{} {
 		"mintEnabled":                         cfg.Mint.Enabled,
 		"mintIssuer":                          cfg.Mint.Issuer,
 		"planFromLabel":                       planFromLabel,
+		"childRouting":                        childRouting,
+		"childRoutingEffective":               cfg.Planning.ChildRoutingEnabled(acmmLevel),
 		"formalEnabled":                       cfg.Quality.Formal,
 		"planMatchEnabled":                    cfg.Review.PlanMatch.Enabled,
 		"finalReviewEnabled":                  cfg.Review.FinalReview.Enabled,
@@ -987,6 +1030,10 @@ func featuresSectionResponse(cfg *config.Config) map[string]interface{} {
 	for k, v := range featuresEnrichmentResponse(cfg) {
 		out[k] = v
 	}
+	for k, v := range featuresRossoctlResponse(cfg) {
+		out[k] = v
+	}
+	out["spektacularHubExecutorReasoningEffort"] = cfg.Runs.Spektacular.HubExecutor.NormalizedReasoningEffort()
 	return out
 }
 
@@ -1440,6 +1487,10 @@ func (s *Server) handleGovernorWorkSourcePut(w http.ResponseWriter, r *http.Requ
 			jsonError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		if msg := validateJiraRepoRules(candidate.Repos); msg != "" {
+			jsonError(w, msg, http.StatusBadRequest)
+			return
+		}
 	}
 	if body.External != nil {
 		candidate := cfg.Governor.WorkSource.External
@@ -1566,6 +1617,7 @@ func (s *Server) workSourceSectionResponse(cfg *config.Config) map[string]interf
 			"project_keys":         ws.Jira.ProjectKeys,
 			"jql":                  ws.Jira.JQL,
 			"repo":                 ws.Jira.Repo,
+			"repos":                jiraRepoRulesResponse(ws.Jira.Repos),
 			"hold_labels":          ws.Jira.HoldLabels,
 		},
 		"gitea":  forgeWorkSourceResponse(ws.Gitea),
@@ -1781,7 +1833,10 @@ type workSourceJiraPatch struct {
 	ProjectKeys        []string `json:"project_keys"`
 	JQL                *string  `json:"jql"`
 	Repo               *string  `json:"repo"`
-	HoldLabels         []string `json:"hold_labels"`
+	// Repos replaces the component/label routing rules when present; an
+	// empty list clears them.
+	Repos      *[]config.JiraRepoRuleConfig `json:"repos"`
+	HoldLabels []string                     `json:"hold_labels"`
 }
 
 func applyJiraWorkSourcePatch(j *config.JiraSourceConfig, patch *workSourceJiraPatch) {
@@ -1824,9 +1879,29 @@ func applyJiraWorkSourcePatch(j *config.JiraSourceConfig, patch *workSourceJiraP
 	if patch.Repo != nil {
 		j.Repo = *patch.Repo
 	}
+	if patch.Repos != nil {
+		rules := make([]config.JiraRepoRuleConfig, 0, len(*patch.Repos))
+		for _, r := range *patch.Repos {
+			rules = append(rules, config.JiraRepoRuleConfig{
+				Component: strings.TrimSpace(r.Component),
+				Label:     strings.TrimSpace(r.Label),
+				Repo:      strings.TrimSpace(r.Repo),
+			})
+		}
+		j.Repos = rules
+	}
 	if patch.HoldLabels != nil {
 		j.HoldLabels = patch.HoldLabels
 	}
+}
+
+// validateJiraRepoRules reports the first rule without a selector or without an
+// owner/name repo, using the same check the Jira source build applies.
+func validateJiraRepoRules(rules []config.JiraRepoRuleConfig) string {
+	if err := config.ValidateJiraRepoRules(rules); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 var dashboardSecretRefPattern = regexp.MustCompile(`^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$`)
@@ -2021,4 +2096,11 @@ func defaultHubExecutorBackend(cfg *config.Config) string {
 		}
 	}
 	return config.DefaultSpektacularHubExecutorBackend
+}
+
+func jiraRepoRulesResponse(rules []config.JiraRepoRuleConfig) []config.JiraRepoRuleConfig {
+	if rules == nil {
+		return []config.JiraRepoRuleConfig{}
+	}
+	return rules
 }

@@ -67,6 +67,8 @@ func TestWithoutGitHubTokenEmptyEnv(t *testing.T) {
 }
 
 func TestGitHubLogin(t *testing.T) {
+	// No stored sign-in (#24539): gh answers, exactly as before.
+	t.Setenv("HIVE_CONTRIBUTOR_CONFIG_DIR", t.TempDir())
 	old := RunGH
 	t.Cleanup(func() { RunGH = old })
 
@@ -92,6 +94,7 @@ func TestGitHubLogin(t *testing.T) {
 }
 
 func TestGitHubToken(t *testing.T) {
+	t.Setenv("HIVE_CONTRIBUTOR_CONFIG_DIR", t.TempDir())
 	old := RunGH
 	t.Cleanup(func() { RunGH = old })
 
@@ -132,7 +135,7 @@ func TestRegisterSendsNoBearerCredential(t *testing.T) {
 	defer server.Close()
 
 	t.Setenv("GITHUB_TOKEN", "ghp_should_never_be_sent")
-	reg, err := Register(context.Background(), server.URL, "octocat", 5*time.Second)
+	reg, err := Register(context.Background(), server.URL, "octocat", RegistrationClient{}, 5*time.Second)
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -140,7 +143,10 @@ func TestRegisterSendsNoBearerCredential(t *testing.T) {
 		t.Errorf("Authorization header sent to the hub: %q", sawAuth)
 	}
 	if !strings.Contains(sawBody, `"github_username":"octocat"`) {
-		t.Errorf("request body = %q, want the github_username only", sawBody)
+		t.Errorf("request body = %q, want the github_username", sawBody)
+	}
+	if strings.Contains(sawBody, "ghp_") {
+		t.Errorf("request body carries a token: %q", sawBody)
 	}
 	if reg.RegistrationToken != "tok_1" || reg.ContributorID != "contrib_1" {
 		t.Errorf("Register = %+v, want the hub's token and id", reg)
@@ -152,7 +158,7 @@ func TestRegisterSurfacesNonJSONAndHTTPErrors(t *testing.T) {
 		http.Error(w, "nope", http.StatusTeapot)
 	}))
 	defer bad.Close()
-	if _, err := Register(context.Background(), bad.URL, "octocat", time.Second); err == nil ||
+	if _, err := Register(context.Background(), bad.URL, "octocat", RegistrationClient{}, time.Second); err == nil ||
 		!strings.Contains(err.Error(), "418") {
 		t.Errorf("a non-2xx should name its status, got %v", err)
 	}
@@ -161,9 +167,53 @@ func TestRegisterSurfacesNonJSONAndHTTPErrors(t *testing.T) {
 		_, _ = w.Write([]byte("<html>not json</html>"))
 	}))
 	defer garbage.Close()
-	if _, err := Register(context.Background(), garbage.URL, "octocat", time.Second); err == nil ||
+	if _, err := Register(context.Background(), garbage.URL, "octocat", RegistrationClient{}, time.Second); err == nil ||
 		!strings.Contains(err.Error(), "non-JSON") {
 		t.Errorf("a non-JSON body should say so, got %v", err)
+	}
+}
+
+// TestRegisterSendsClient covers #24544: the register body names the client,
+// defaulting to hivectl, so the hub can count registrations per client.
+func TestRegisterSendsClient(t *testing.T) {
+	var got struct {
+		Client RegistrationClient `json:"client"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.Client = RegistrationClient{}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_ = json.NewEncoder(w).Encode(Registration{RegistrationToken: "tok", ContributorID: "c"})
+	}))
+	defer server.Close()
+
+	if _, err := Register(context.Background(), server.URL, "octocat", RegistrationClient{}, time.Second); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if got.Client != (RegistrationClient{Name: ClientHivectl}) {
+		t.Errorf("default client = %+v, want hivectl", got.Client)
+	}
+	want := RegistrationClient{Name: "forager", Version: "0.1.0"}
+	if _, err := Register(context.Background(), server.URL, "octocat", want, time.Second); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if got.Client != want {
+		t.Errorf("client = %+v, want %+v", got.Client, want)
+	}
+}
+
+func TestResolveRegistrationClient(t *testing.T) {
+	t.Setenv(ClientNameEnv, "")
+	t.Setenv(ClientVersionEnv, "")
+	if got := ResolveRegistrationClient("", "", ClientHivectl); got != (RegistrationClient{Name: ClientHivectl}) {
+		t.Errorf("no flags, no env = %+v, want hivectl", got)
+	}
+	t.Setenv(ClientNameEnv, "forager")
+	t.Setenv(ClientVersionEnv, "0.1.0")
+	if got := ResolveRegistrationClient("", "", ClientHivectl); got != (RegistrationClient{Name: "forager", Version: "0.1.0"}) {
+		t.Errorf("env = %+v, want forager 0.1.0", got)
+	}
+	if got := ResolveRegistrationClient("other", "2", ClientHivectl); got != (RegistrationClient{Name: "other", Version: "2"}) {
+		t.Errorf("flags must win over env, got %+v", got)
 	}
 }
 

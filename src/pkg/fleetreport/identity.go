@@ -17,9 +17,19 @@ import (
 // is not hub-managed, leaves them "—" and the affected block unchanged.
 
 const (
-	// HiveNameField / SpokeField are the evidence-table row labels.
-	HiveNameField = "hive name"
-	SpokeField    = "spoke"
+	// The evidence-table row labels, exported so every surface that describes
+	// a hive from its own self-report (the issue body and the dashboard's
+	// Hive Doctors detail panel, hivecommons/hive#24939) uses the same field
+	// names instead of a parallel summary.
+	HiveField              = "hive"
+	HiveNameField          = "hive name"
+	SpokeField             = "spoke"
+	AnonymousInstanceField = "anonymous instance"
+	OwnersField            = "owner(s)"
+	HiveVersionField       = "hive version"
+	HiveCommitField        = "hive commit"
+	ClusterField           = "cluster"
+	ModeField              = "mode"
 	// affectedOpenLabel is the link text of the per-hive open link in the
 	// affected block.
 	affectedOpenLabel = "open"
@@ -90,6 +100,34 @@ func SpokeLink(name, hive, spokeURL string) string {
 		label = affectedOpenLabel
 	}
 	return fmt.Sprintf("[%s](%s)", label, spokeURL)
+}
+
+// IdentityRow is one label/value row of the self-report identity table.
+// IdentityRows is the SINGLE builder of that table, so the issue body and any
+// dashboard surface describing the same hive cannot drift apart in fields or
+// labels.
+type IdentityRow struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
+// IdentityRows renders the WHO rows every hive-filed report carries: hive,
+// hive name, spoke link, anonymous instance, owner(s), version, commit,
+// cluster and mode. Inputs are normalised here exactly as the report body
+// normalises them.
+func IdentityRows(obs Observation, hive, instance, version, commit string) []IdentityRow {
+	name, spokeURL := NormalizeHiveName(obs.HiveName), NormalizeSpokeURL(obs.SpokeURL)
+	return []IdentityRow{
+		{Label: HiveField, Value: hive},
+		{Label: HiveNameField, Value: emptyDash(name)},
+		{Label: SpokeField, Value: SpokeLink(name, hive, spokeURL)},
+		{Label: AnonymousInstanceField, Value: instance},
+		{Label: OwnersField, Value: OwnerMentions(obs.Owners, obs.OwnersHidden)},
+		{Label: HiveVersionField, Value: version},
+		{Label: HiveCommitField, Value: commit},
+		{Label: ClusterField, Value: emptyDash(safeToken(obs.Cluster))},
+		{Label: ModeField, Value: emptyDash(safeToken(obs.Mode))},
+	}
 }
 
 // UpsertHiveIdentity sets the "hive name" and "spoke" rows of the evidence

@@ -1,9 +1,10 @@
 #!/bin/bash
-# git-identity.sh: the commit identity a LOCAL-mode contributor's agent uses.
-# Sourced by the Justfile contribute-hive local branch. Defines functions only.
+# git-identity.sh: the commit identity a contributor's agent uses.
+# Sourced by the Justfile contribute-hive local branch (local mode) and by
+# bin/contributor-agent.sh (container mode). Defines functions only.
 #
 # Container mode writes user.name/user.email into the container's own global
-# git config (bin/contributor-agent.sh). Local mode runs on the contributor's
+# git config (configure_container_git_identity below). Local mode runs on the contributor's
 # host, so it must not touch that config, and before hivecommons/hive#22728 it
 # set nothing at all: on a host with no global identity every task's first
 # commit failed with "Author identity unknown" and the agent then picked an
@@ -41,4 +42,63 @@ local_git_identity_vars() {
     [[ -n "${GIT_AUTHOR_EMAIL:-}" ]] || printf 'GIT_AUTHOR_EMAIL=%s\n' "$email"
     [[ -n "${GIT_COMMITTER_EMAIL:-}" ]] || printf 'GIT_COMMITTER_EMAIL=%s\n' "$email"
   fi
+}
+
+# The placeholder bin/contributor-agent.sh exports as HIVE_CONTRIBUTOR_USERNAME
+# when registration supplied no username. It is not a login: a real GitHub
+# account named "unknown" exists, and commits authored as
+# unknown@users.noreply.github.com are credited to it (hivecommons/hive#24909).
+HIVE_PLACEHOLDER_LOGIN="unknown"
+
+# container_git_identity <github-id> <github-login> <registered-username>
+#
+# Prints "<name> <email>" for a CONTAINER-mode contributor, or nothing when no
+# real identity is known. The authenticated account (`gh api user`) wins, as in
+# local mode: name <login>, email <id>+<login>@users.noreply.github.com. The
+# registered username is a fallback only when it is a well-formed login and not
+# the "unknown" placeholder.
+container_git_identity() {
+  local id="$1" login="$2" registered="$3"
+  local re='^[A-Za-z0-9](-?[A-Za-z0-9])*$'
+
+  if ! [[ "$login" =~ $re ]]; then
+    id=""
+    login=""
+    if [[ "$registered" =~ $re && "$registered" != "$HIVE_PLACEHOLDER_LOGIN" ]]; then
+      login="$registered"
+    fi
+  fi
+  [[ -n "$login" ]] || return 0
+  if [[ "$id" =~ ^[0-9]+$ ]]; then
+    printf '%s %s\n' "$login" "${id}+${login}@users.noreply.github.com"
+  else
+    printf '%s %s\n' "$login" "${login}@users.noreply.github.com"
+  fi
+}
+
+# configure_container_git_identity <registered-username>
+#
+# Writes the container's global user.name/user.email from
+# container_git_identity, reading the authenticated account with `gh api user`
+# (GH_TOKEN). user.useConfigOnly is always set, so git never invents an
+# identity from the hostname. When no real identity is found, any existing
+# global identity is removed (an older entrypoint wrote the "unknown"
+# placeholder there), an error is printed, and it returns 1: commits then fail
+# with "Author identity unknown" instead of being credited to a stranger.
+configure_container_git_identity() {
+  local registered="$1" gh_id="" gh_login="" identity
+
+  read -r gh_id gh_login < <(timeout 20 gh api user --jq '"\(.id) \(.login)"' 2>/dev/null || true) || true
+  identity="$(container_git_identity "$gh_id" "$gh_login" "$registered")"
+
+  git config --global user.useConfigOnly true
+  if [[ -z "$identity" ]]; then
+    git config --global --unset-all user.name 2>/dev/null || true
+    git config --global --unset-all user.email 2>/dev/null || true
+    echo "ERROR: environment: no git identity for this contributor: the GitHub account could not be read (gh api user) and CONTRIBUTOR_USERNAME is not a real login. Commits and pushes will fail until GH_TOKEN or CONTRIBUTOR_USERNAME is set (hivecommons/hive#24909)." >&2
+    return 1
+  fi
+  git config --global user.name "${identity%% *}"
+  git config --global user.email "${identity#* }"
+  echo "Git identity: ${identity%% *} <${identity#* }>"
 }

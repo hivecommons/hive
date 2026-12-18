@@ -3,7 +3,7 @@
 # Pin another tag with HIVE_CONTRIBUTOR_IMAGE.
 services:
   contributor:
-    image: ${HIVE_CONTRIBUTOR_IMAGE:-ghcr.io/hivecommons/hive-contributor:edge}
+    image: ${HIVE_CONTRIBUTOR_IMAGE:-ghcr.io/hivecommons/hive-contributor:candidate}
     restart: unless-stopped
     init: true
     user: "1000:1000"
@@ -27,6 +27,9 @@ services:
       # Opt-in to redeeming an already-earned Codex reset at 0% weekly quota.
       # Kept explicitly "false"; change it only if you consent (see README).
       HIVE_CODEX_AUTO_USE_BANKED_RESET: "false"
+      # The Claude login in contributor-home belongs to this container alone,
+      # so the quota publisher may refresh its expired access token.
+      HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED: "true"
     # $$ defers expansion to the container. Never forward host GH_TOKEN or
     # provider credentials: use only the logins saved in contributor-home.
     entrypoint:

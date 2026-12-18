@@ -66,11 +66,10 @@ var adoptClosesPattern = regexp.MustCompile(`(?im)^\s*(?:fixes|closes|resolves|r
 
 var adoptHiveRunPattern = regexp.MustCompile(`(?im)^\s*Hive-Run\s*:\s*(?:[\w.-]+/[\w.-]+)?#(\d+)\s*$`)
 
-// adoptRefsNotePattern matches a soft `Refs #N — partial` line: the
-// reference carries into the copy as a bare `Refs #N` so the issue keeps
-// its "covered by" link (hivecommons/hive#15499 read "no linked issue"
-// because its original #15400 only had an annotated Refs line).
-var adoptRefsNotePattern = regexp.MustCompile(`(?im)^\s*refs\s+((?:[\w.-]+/[\w.-]+)?#\d+)\s*[—–-]\s*\S.*$`)
+// adoptRefsNotePattern matches a Refs line with a note after the issue
+// number. The copy carries the bare reference so the issue keeps its
+// "covered by" link. The number must end before the note starts.
+var adoptRefsNotePattern = regexp.MustCompile(`(?im)^[ \t]*refs[ \t]+((?:[\w.-]+/[\w.-]+)?#\d+)[^\w\r\n][^\r\n]*\r?$`)
 
 // adoptionGrace returns the grace that applies to the record's first nudge.
 func adoptionGrace(rec stagelabels.Record, policy StageLabelPolicy) time.Duration {
@@ -89,11 +88,14 @@ func adoptionGrace(rec stagelabels.Record, policy StageLabelPolicy) time.Duratio
 // ContributorPresence is what the hub knows about a contributor's relay:
 // whether they have a contributor profile on this hive at all, whether a
 // relay heartbeat is within the presence window right now, and the last
-// heartbeat seen (zero when none this process).
+// heartbeat seen (zero when none this process). PushHeld says the relay
+// cannot push to the PR's repository (ContributorPushHoldSource); a
+// push-held relay is never Online for that PR.
 type ContributorPresence struct {
 	Registered bool
 	Online     bool
 	LastSeen   time.Time
+	PushHeld   bool
 }
 
 // ContributorPresenceSource is the optional second face of the nudge sink:
@@ -103,11 +105,25 @@ type ContributorPresenceSource interface {
 	Presence(ctx context.Context, login string) ContributorPresence
 }
 
+// ContributorPushHoldSource is the optional third face: whether login's
+// relay is held from pushing to repo ("owner/name") because GitHub refused
+// its push (hivecommons/hive#23927). Such an author cannot act on a PR
+// there however online their relay is, so the PR is adopted at once
+// (AdoptReasonPushHeld) or, where the hive will not adopt it, handed to a
+// person, instead of waiting out the online grace while every pushable side
+// commit restarts the clock.
+type ContributorPushHoldSource interface {
+	PushHeld(ctx context.Context, login, repo string) bool
+}
+
 // Adoption reasons recorded on the store and in the adoption marker.
 const (
 	AdoptReasonOffline      = "contributor-offline"
 	AdoptReasonUnregistered = "contributor-unregistered"
 	AdoptReasonGrace        = "grace-elapsed"
+	// AdoptReasonPushHeld: the author's relay is push-held from the
+	// repository (ContributorPushHoldSource), so it cannot land a fix.
+	AdoptReasonPushHeld = "contributor-push-held"
 	// AdoptReasonOperator is an owner-delegate's `adoption/supersede`
 	// request: no nudge or grace, the operator asked (hivecommons/hive#15135).
 	AdoptReasonOperator = "operator-asked"
@@ -157,6 +173,15 @@ func forcedAdoptReason(forcedBy string) string {
 	return AdoptReasonOperatorForced
 }
 
+// operatorAdoptRequest reports whether reason is a person's explicit adopt:
+// the owner-delegate's adoption/supersede request or an Adopt now (by an
+// operator or the person-PR takeover timer). These, not the automatic clock,
+// are the triggers allowed to supersede an editable fork (hivecommons/hive
+// #24311).
+func operatorAdoptRequest(reason string) bool {
+	return reason == AdoptReasonOperator || adoptReasonForced(reason)
+}
+
 // AdoptionStalledMarker opens the one note posted when an adopted PR is
 // handed to a person (stage 085) for sitting past the 074 dwell.
 const AdoptionStalledMarker = "<!-- hive:adoption-stalled"
@@ -169,14 +194,19 @@ const AdoptionWorkflowRefusedMarker = "<!-- hive:adoption-workflow-refused"
 // is terminal for the head: the escalation holds until the head moves.
 const adoptionWorkflowRefusedReason = stagelabels.LaneReasonAdoptionStalledPrefix + contributorLaneReasonWorkflowPath
 
-// contributorPresence asks the sink for live presence; ok is false when the
-// sink does not provide it.
-func (c *Engine) contributorPresence(ctx context.Context, login string) (ContributorPresence, bool) {
+// contributorPresence asks the sink for live presence of login for a PR in
+// repo ("owner/name"); ok is false when the sink does not provide it. A
+// relay the sink reports push-held from repo is PushHeld and not Online.
+func (c *Engine) contributorPresence(ctx context.Context, login, repo string) (ContributorPresence, bool) {
 	src, ok := c.contributorNudge.(ContributorPresenceSource)
 	if !ok || src == nil || strings.TrimSpace(login) == "" {
 		return ContributorPresence{}, false
 	}
-	return src.Presence(ctx, login), true
+	p := src.Presence(ctx, login)
+	if holds, ok := c.contributorNudge.(ContributorPushHoldSource); ok && strings.TrimSpace(repo) != "" && holds.PushHeld(ctx, login, repo) {
+		p.PushHeld, p.Online = true, false
+	}
+	return p, true
 }
 
 // adoptionDue reports whether the PR at head is due for automatic
@@ -228,6 +258,8 @@ func adoptionRetryReason(presence ContributorPresence, hasPresence bool) string 
 	switch {
 	case !hasPresence:
 		return AdoptReasonGrace
+	case presence.PushHeld:
+		return AdoptReasonPushHeld
 	case presence.Registered:
 		return AdoptReasonOffline
 	}
@@ -239,6 +271,8 @@ func adoptReasonText(reason string, grace time.Duration, online bool, wait adopt
 	switch reason {
 	case AdoptReasonOffline:
 		return "your hive has been offline since the nudge"
+	case AdoptReasonPushHeld:
+		return "GitHub refused your hive's push to this repository, so it cannot land the fix on this branch"
 	case AdoptReasonUnregistered:
 		return "no hive of yours is registered here and nothing moved after the nudge"
 	case AdoptReasonOperator:
@@ -353,7 +387,7 @@ func (c *Engine) adoptionDiffFilesPR(ctx context.Context, obs stageObservation) 
 // head moved after the lane observed it.
 const adoptionReasonHeadChanged = "head-changed-since-eval"
 
-// adoptionCloses extracts the closing-keyword lines from the original body.
+// adoptionCloses extracts closing-keyword lines and Refs from the original body.
 func adoptionCloses(body string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -565,6 +599,8 @@ func adoptionBodyCause(reason, forcedBy string, wait adoptionWait) string {
 		return "adopted at an operator's request with Adopt now"
 	case AdoptReasonPersonTimer:
 		return "adopted after its author stayed idle past the repository's takeover timer and its notice"
+	case AdoptReasonPushHeld:
+		return "adopted because GitHub refused the contributor's push to this repository"
 	}
 	switch {
 	case wait.red && len(wait.asks) > 0:
@@ -1163,8 +1199,11 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		c.debug("stage labels: adoption due but only a fork guard is red; left for a maintainer", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "checks", obs.ForkGuardChecks)
 		return 0, nil
 	}
-	if !requested && rec.ForkRehomeRefused(obs.HeadSHA) {
-		// Declined for this head already (below): it waits with its author.
+	if !requested && !forced && rec.ForkRehomeRefused(obs.HeadSHA) {
+		// Declined for this head already (below): it waits with its author. An
+		// operator's adopt (requested label or forced mark) is re-evaluated
+		// below, where an editable fork is superseded instead of refused
+		// (hivecommons/hive#24311).
 		return 0, nil
 	}
 	if l := adoptionBlocked(obs.Labels); l != "" {
@@ -1278,7 +1317,7 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		}
 	}
 	dcoRehome := adoptionNeedsDCORehome(obs, canPushInPlace, hiveAuthoredPR(obs, policy, appLogin))
-	if !requested && adoptionFromFork(obs) && !(policy.AdoptInPlace && canPushInPlace && !dcoRehome) {
+	if !requested && !forced && adoptionFromFork(obs) && !(policy.AdoptInPlace && canPushInPlace && !dcoRehome) {
 		// The only adoption a fork PR can have is in place: superseding it
 		// would move fork code into this repository (supersedeAdoptedPR).
 		// Adopting one the hive cannot push to parked it at 085 on the next
@@ -1438,13 +1477,22 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 		c.info("stage labels: not superseding a repository maintainer's PR; adoption released", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "reason", reason)
 		return c.releaseMaintainerAdoption(ctx, store, key, obs, rec.AdoptedBy)
 	}
-	if adoptionFromFork(obs) {
-		// Every supersede path (grace, offline, dco-rehome,
-		// in-place-stalled) ends here. The escalation pass parks the PR
-		// at 085 with adoptionBlockerText's maintainer ask.
+	if adoptionFromFork(obs) && !(operatorAdoptRequest(reason) && c.forkAllowsMaintainerEdits(ctx, obs)) {
+		// Every automatic supersede path (grace, offline, dco-rehome,
+		// in-place-stalled) ends here: the hive never copies fork code into
+		// the base repository on its own. The escalation pass parks the PR at
+		// 085 with adoptionBlockerText's maintainer ask. An operator's adopt
+		// (the "adoption/supersede" request or the forced mark) is the
+		// person's decision and may supersede an editable fork, the same
+		// takeover an operator-forced adoption of a base-repo PR gets
+		// (hivecommons/hive#24311). A fork without maintainer edits stays
+		// refused: the head is not the author's to hand over.
 		store.MarkForkRehomeRefused(key, obs.HeadSHA)
 		c.info("stage labels: not re-homing a fork PR into the base repository", "repo", obs.Display, "pr", obs.Number, "head_repo", obs.HeadRepo, "head", obs.HeadSHA, "reason", reason)
 		return 0, nil
+	}
+	if adoptionFromFork(obs) {
+		c.info("stage labels: operator adopt re-homes an editable fork PR into a hive copy", "repo", obs.Display, "pr", obs.Number, "head_repo", obs.HeadRepo, "head", obs.HeadSHA, "reason", reason)
 	}
 	owner, repo, number := obs.Owner, obs.Repo, obs.Number
 	rec.AdoptReason = reason
@@ -2453,6 +2501,22 @@ func (c *Engine) canAdoptInPlace(ctx context.Context, obs stageObservation, head
 	return c.canPushToPRBranchFor(ctx, obs, true, headEditsWorkflows)
 }
 
+// forkAllowsMaintainerEdits is the editability guard on an operator's adopt
+// of a fork PR: only a fork whose author allowed maintainer edits may be
+// superseded into a hive copy. The list payload omits the flag, so one GET
+// resolves it; a read failure counts as no and the supersede is refused.
+func (c *Engine) forkAllowsMaintainerEdits(ctx context.Context, obs stageObservation) bool {
+	if obs.HeadRepo == "" {
+		return false
+	}
+	pr, _, err := c.gh.PullRequests.Get(ctx, obs.Owner, obs.Repo, obs.Number)
+	if err != nil {
+		c.warn("stage labels: operator adopt could not read maintainer_can_modify; refusing the fork", "repo", obs.Display, "pr", obs.Number, "error", err)
+		return false
+	}
+	return pr.GetMaintainerCanModify()
+}
+
 func (c *Engine) canPushToPRBranchFor(ctx context.Context, obs stageObservation, staleForkOK, headEditsWorkflows bool) bool {
 	if obs.HeadRepo == "" {
 		return false
@@ -2626,6 +2690,9 @@ func (c *Engine) baseSyncWorkflowFile(ctx context.Context, obs stageObservation)
 // may take the PR over (adoptionTakeoverPusher): then the adoption stands.
 // Returns the number of comments posted.
 func (c *Engine) settleInPlaceAdoption(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, prev stagelabels.Record, policy StageLabelPolicy, now time.Time) (int, error) {
+	if mistakenInPlaceAdoption(prev, obs, policy) {
+		return c.giveBackAdoption(ctx, store, key, obs, prev, now)
+	}
 	if prev.AdoptedInPlace() {
 		if maintainer, deferred := c.maintainerReleasesAdoption(ctx, obs, policy, now); deferred {
 			// No evidence either way: keep the adoption as it is.
@@ -2686,6 +2753,75 @@ func (c *Engine) settleInPlaceAdoption(ctx context.Context, store *stagelabels.S
 		return 0, err
 	}
 	return 1, nil
+}
+
+// mistakenInPlaceAdoption reports whether prev is an automatic in-place
+// adoption that the hive would not make now (hivecommons/hive#25037): the
+// head is still the one it was adopted at, nobody has pushed to it since, and
+// the PR reads as a person's again. That happens when the hub's access list
+// was briefly short (hivecommons/hive#25018), so an owner's PR looked like a
+// clanker's. An operator's Adopt now or adoption request is a decision, not
+// a mistake, and is never given back.
+func mistakenInPlaceAdoption(prev stagelabels.Record, obs stageObservation, policy StageLabelPolicy) bool {
+	if !prev.AdoptedInPlace() || prev.AdoptedBy > 0 || operatorAdoptRequest(prev.AdoptReason) {
+		return false
+	}
+	if obs.HeadSHA == "" || obs.HeadSHA != prev.AdoptedHead || len(prev.HivePushedHeads) > 0 {
+		return false
+	}
+	return personAuthored(obs, policy)
+}
+
+// AdoptionGivenBackMarker opens the note posted when the hive returns a PR
+// it adopted by mistake.
+const AdoptionGivenBackMarker = "<!-- hive:adoption-given-back"
+
+// AdoptionGivenBackComment is that note.
+func AdoptionGivenBackComment(obs stageObservation) string {
+	return fmt.Sprintf("%s head=%s -->\n@%s the hive adopted this PR automatically, but it is your PR and should not have been taken over. The hive has handed it back to you (`%s` is lifted), removed the abandoned-PR mark this adoption added to your profile, and will not push to it. Nothing on the branch changed.",
+		AdoptionGivenBackMarker, obs.HeadSHA, obs.Author, stagelabels.AdoptedByHive.Label())
+}
+
+// AdoptionGivenBackPosted reports whether comments already carry the
+// given-back note for head, so a repeat of the same mistake does not post it
+// twice.
+func AdoptionGivenBackPosted(comments []*gh.IssueComment, head string) bool {
+	prefix := AdoptionGivenBackMarker + " head=" + head + " "
+	for _, c := range comments {
+		if c != nil && strings.HasPrefix(strings.TrimSpace(c.GetBody()), prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// giveBackAdoption undoes a mistaken in-place adoption: the PR gets one note
+// (unless an earlier give-back at this head already left it), then the
+// adoption record is cleared so the lane derives the stage the PR came from,
+// and the abandon report is taken back. The note comes first: a failed
+// comment returns the error with the adoption intact, so the next pass
+// recognises the mistake again and retries rather than handing the PR back
+// without telling its author. Returns the comments posted.
+func (c *Engine) giveBackAdoption(ctx context.Context, store *stagelabels.Store, key string, obs stageObservation, prev stagelabels.Record, now time.Time) (int, error) {
+	c.info("stage labels: giving back an adoption of a person's PR", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "head", obs.HeadSHA, "reason", prev.AdoptReason)
+	existing, err := c.listIssueComments(ctx, obs.Owner, obs.Repo, obs.Number)
+	if err != nil {
+		c.warn("stage labels: adoption given-back note check failed", "repo", obs.Display, "pr", obs.Number, "error", err)
+		return 0, err
+	}
+	posted := 0
+	// AdoptionGivenBackMarker makes the post idempotent per head: the check
+	// above finds an earlier note, so a repeat of the mistake stays quiet.
+	if !AdoptionGivenBackPosted(existing, obs.HeadSHA) {
+		if _, _, err := c.gh.Issues.CreateComment(ctx, obs.Owner, obs.Repo, obs.Number, &gh.IssueComment{Body: gh.Ptr(AdoptionGivenBackComment(obs))}); err != nil {
+			c.warn("stage labels: adoption given-back note failed", "repo", obs.Display, "pr", obs.Number, "marker", AdoptionGivenBackMarker, "error", err)
+			return 0, err
+		}
+		posted = 1
+	}
+	store.ClearAdoption(key)
+	c.revokeContributorAbandon(ctx, obs, prev.AdoptReason, now)
+	return posted, nil
 }
 
 // adoptionTakeoverPusher returns the GitHub login that pushed an adopted
@@ -3485,7 +3621,7 @@ func (c *Engine) escalateUnadoptableFork(ctx context.Context, store *stagelabels
 // queued fix (hivecommons/hive#15018), and without a presence source the
 // hive cannot tell, so the dwell alone decides.
 func (c *Engine) forkAuthorAway(ctx context.Context, rec stagelabels.Record, obs stageObservation, policy StageLabelPolicy, now time.Time) bool {
-	presence, ok := c.contributorPresence(ctx, obs.Author)
+	presence, ok := c.contributorPresence(ctx, obs.Author, obs.Owner+"/"+obs.Repo)
 	return forkAuthorAwayWith(rec, obs.HeadSHA, policy, now, presence, ok)
 }
 

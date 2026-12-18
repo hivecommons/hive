@@ -39,6 +39,7 @@ func TestInboxShareMenuBehaviour(t *testing.T) {
 		"function inboxFind(s, i) { return ((_inboxCache || {}).items || []).find(it => it.source === s && it.id === i); }",
 		"function inboxOpenSettings() { calls.push(['settings']); }",
 		"var sessionDialogs = []; function inboxOpenSessionDialog(keys) { sessionDialogs.push(keys); } function inboxItemKey(it) { return it.source + '/' + it.id; }",
+		"function dashboardRoleAtLeast(r, tier) { const rank = { read: 1, 'read-write': 2, merger: 3, owner: 4 }; return (rank[r] || 0) >= (rank[tier] || 0); }",
 		jsConstBlock(t, html, "inboxShareHiveActions"),
 		jsConstBlock(t, html, "inboxShareLinkActions"),
 		jsFunc(t, html, "inboxDibsReady"),
@@ -71,9 +72,12 @@ const ids = (gs) => gs.map(g => g.id + ':' + g.items.map(i => i.id).join(','));
   assert.strictEqual((markup.match(/role="menuitem"/g) || []).length, 7);
   navigator = {};
   assert.deepStrictEqual(ids(inboxShareMenuGroups(item())), ['hive:rfc,spek,complete-link,knowledge,dibs', 'link:copy']);
-  // Role gating: read gets only the Link group; read-write and owner get Hive too.
+  // Role gating: read gets only the Link group; merger, read-write and owner get Hive too.
   window._hiveRole = 'read'; assert.deepStrictEqual(ids(inboxShareMenuGroups(item())), ['link:copy']);
   assert.deepStrictEqual(inboxBulkMenuGroups(), []);
+  window._hiveRole = 'merger';
+  assert.deepStrictEqual(ids(inboxShareMenuGroups(item())), ['hive:rfc,spek,complete-link,knowledge,dibs', 'link:copy']);
+  assert.deepStrictEqual(ids(inboxBulkMenuGroups()), ['hive:spek,knowledge']);
   window._hiveRole = 'read-write';
   assert.deepStrictEqual(ids(inboxShareMenuGroups(item())), ['hive:rfc,spek,complete-link,knowledge,dibs', 'link:copy']);
   assert.deepStrictEqual(ids(inboxBulkMenuGroups()), ['hive:spek,knowledge']);

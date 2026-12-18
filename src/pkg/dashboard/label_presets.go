@@ -55,7 +55,9 @@ const (
 // (StageTrackerResponse.NeedsHumanLabels) for the Projects preset, but the
 // Hive activity monitor's own "Needs human" chip no longer reads it —
 // labels such as needs-signal or hold put rows nobody waits on under the
-// chip (hivecommons/hive#15008); it uses stageTrackerNeedsHuman instead.
+// chip (hivecommons/hive#15008); it uses the row's ownership decision
+// (your_turn) instead, with stageTrackerNeedsHuman as the fallback for rows
+// without one.
 //
 // "blocked" is deliberately absent: the codebase treats it as a contributor
 // skip marker and a PR mergeability state, not as a parked-on-a-person label.
@@ -101,9 +103,14 @@ func needsHumanPresetLabels(cfg *config.Config, hiveID string) []string {
 func labelPresets(cfg *config.Config, hiveID string) []FrontendLabelPreset {
 	return []FrontendLabelPreset{
 		{
-			Key:         labelPresetNeedsHumanKey,
-			Label:       "Needs human",
-			Description: "Open issues and PRs parked on an escalation, hard-suppress, hold, needs-author or needs-triage label — waiting on a person, not on an agent",
+			Key: labelPresetNeedsHumanKey,
+			// A label preset is not the Your turn set: it is every person-
+			// only label, including a hold and a needs-signal that park no
+			// one. Naming it "Needs human" made it look like the same count
+			// as the tracker chip (hivecommons/hive#24141 P0-3); the key and
+			// the stored pinned-filter value stay so existing pins work.
+			Label:       "Person-only labels",
+			Description: "Open issues and PRs parked on an escalation, hard-suppress, hold, needs-author or needs-triage label — the labels only a person settles, including rows no one is waiting on",
 			Labels:      needsHumanPresetLabels(cfg, hiveID),
 		},
 		{

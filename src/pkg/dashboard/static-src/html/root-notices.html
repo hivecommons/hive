@@ -4,6 +4,10 @@
   <div id="dash-notices">
     <div id="release-status" class="release-status" hidden></div>
     <div id="planning-intro" hidden></div>
+    <p id="hive-description-reminder" class="hive-description-prompt" hidden>
+      <a href="#settings/project.description">Describe this hive for contributors</a>
+      <span>Add one line to help people decide whether to contribute to your hive.</span>
+    </p>
   <div id="gh-app-install-banner" class="gh-app-install-banner" hidden>
     <span class="fs-2xl">&#9888;&#65039;</span>
     <div style="flex:1">
@@ -67,6 +71,19 @@
     <div class="gh-app-body">
       <div class="gh-app-title">PR-contents gate cannot be posted</div>
       <div class="gh-app-desc" id="pr-gate-banner-desc"></div>
+    </div>
+  </div>
+  <div id="clanker-requested-banner" class="gh-app-install-banner perm-issue" hidden>
+    <span class="fs-2xl">&#9888;&#65039;</span>
+    <div class="gh-app-body">
+      <div class="gh-app-title">Clanker-requested policy cannot act</div>
+      <div class="gh-app-desc" id="clanker-requested-banner-list"></div>
+    </div>
+  </div>
+  <div id="clanker-requested-note" class="gh-app-install-banner" hidden>
+    <span class="fs-2xl">&#8505;&#65039;</span>
+    <div class="gh-app-body">
+      <div class="gh-app-desc">This hive receives no GitHub event delivery, so the clanker-requested policy handles PRs through the backstop poll alone.</div>
     </div>
   </div>
   <div id="issues-disabled-banner" class="gh-app-install-banner perm-issue" hidden>

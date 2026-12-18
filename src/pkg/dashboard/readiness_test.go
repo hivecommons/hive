@@ -126,6 +126,35 @@ func TestReadyzFlipsBackWhenDependencyLost(t *testing.T) {
 	}
 }
 
+// TestReadyzStaysClosedOnceShuttingDown covers #24088: once the SIGTERM hooks
+// start, the probe must fail so the terminating pod's endpoint is withdrawn
+// while they run, and a MarkServing that lands afterwards (SIGTERM during
+// boot) must not reopen it.
+func TestReadyzStaysClosedOnceShuttingDown(t *testing.T) {
+	s := readinessServer()
+	s.MarkReady()
+	s.MarkServing()
+	s.MarkListenerBound()
+	if code, _ := probe(t, s, ReadinessPath); code != http.StatusOK {
+		t.Fatalf("%s baseline = %d, want 200", ReadinessPath, code)
+	}
+
+	s.MarkShuttingDown()
+	code, body := probe(t, s, ReadinessPath)
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("%s after MarkShuttingDown = %d, want 503", ReadinessPath, code)
+	}
+	if got := readinessReasons(t, body); !strings.Contains(got, readinessShuttingDown) {
+		t.Errorf("shutdown reasons = %q, want %q", got, readinessShuttingDown)
+	}
+
+	s.MarkServing()
+	s.MarkListenerBound()
+	if code, _ := probe(t, s, ReadinessPath); code != http.StatusServiceUnavailable {
+		t.Fatalf("%s after MarkServing following shutdown = %d, want 503", ReadinessPath, code)
+	}
+}
+
 // TestReadyzIsPublic pins that the kubelet can reach the probe without a
 // dashboard token: a 401 would leave the pod permanently 0/1.
 func TestReadyzIsPublic(t *testing.T) {

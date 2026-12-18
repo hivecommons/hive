@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -54,6 +55,10 @@ const (
 	// scenarioAbandonedDisconnect: the socket dropped while a task was held and
 	// no live connection re-adopted it. Same invisibility as above.
 	scenarioAbandonedDisconnect = "abandoned_disconnect"
+	// scenarioAbandonedRelease: the relay handed the task back explicitly
+	// (task_release), or its pause outlived the hive's maximum hold
+	// (hivecommons/hive#24537). A release, not a failure of the work.
+	scenarioAbandonedRelease = "abandoned_release"
 	// scenarioAbandonedOther: defensive backstop for an abandonment cause this
 	// file does not know. Unreachable from the two call sites today; here so an
 	// unrecognized cause is visible as itself rather than silently filed as one
@@ -73,6 +78,7 @@ const (
 	outcomeCompleted = "completed"
 	outcomeFailed    = "failed"
 	outcomeAbandoned = "abandoned"
+	outcomeBlocked   = "blocked" // fix-pr: GitHub refused the relay's push
 )
 
 // Why a held task ended without a terminal report. Hub-OBSERVED, never client
@@ -83,6 +89,9 @@ const (
 	abandonCauseHandback = "handback"
 	// abandonCauseDisconnect: the read loop ended with the task still held.
 	abandonCauseDisconnect = "disconnect"
+	// abandonCauseRelease: a task_release arrived, or a pause passed
+	// contribute.pause_max_hold_s (hivecommons/hive#24537).
+	abandonCauseRelease = "release"
 )
 
 // RunTokenUsage is the per-role token usage a relay reported for one run
@@ -108,8 +117,35 @@ type TaskRunRecord struct {
 	TS      string `json:"ts"`
 	TaskID  string `json:"task_id"`
 	TaskGen uint64 `json:"task_gen,omitempty"`
-	Repo    string `json:"repo,omitempty"`
-	Number  int    `json:"number,omitempty"`
+	// Kind is "fix-pr" on a rework record (hivecommons/hive#24302), written
+	// to the separate rework log (fix_task_run_log.go), never to this one;
+	// empty on a primary issue run. FixPush says whether that rework run
+	// pushed a fix ("pushed", "not_pushed", empty when unknown) and FixPRs
+	// names the PRs it was sent to fix (owner/repo#N). FixPushChecked marks
+	// that the hub confirmed the push state against GitHub when the run ended
+	// (#25017); only checked records enter the rework factor, so the relay's
+	// self-report alone is never charged. False on records written before the
+	// field existed.
+	Kind           string   `json:"kind,omitempty"`
+	FixPush        string   `json:"fix_push,omitempty"`
+	FixPushChecked bool     `json:"fix_push_checked,omitempty"`
+	FixPRs         []string `json:"fix_prs,omitempty"`
+	// FixLentPush marks a rework run the hive lent a push key
+	// (hivecommons/hive#25022).
+	FixLentPush bool `json:"fix_lent_push,omitempty"`
+	// FixPRAuthors is the author login of each PR in FixPRs, parallel by
+	// index (hivecommons/hive#24967): since the fix queue became a shared
+	// pool (#24702), a relay reworks other people's PRs as well as its own,
+	// and the contributor run history says whose PR each rework run was for.
+	// An empty entry means that PR's author is unknown; the whole field is
+	// omitted on records written before it existed or where no PR had a
+	// known author, and those render as before. FixPRRerouteFrom is the
+	// reroute source per PR (contribute_reroute.go), set when an operator
+	// rerouted another author's PR to this contributor.
+	FixPRAuthors     []string `json:"pr_authors,omitempty"`
+	FixPRRerouteFrom []string `json:"pr_rerouted_from,omitempty"`
+	Repo             string   `json:"repo,omitempty"`
+	Number           int      `json:"number,omitempty"`
 	// RepeatOfferCount is the number of earlier logged runs for the same issue.
 	// Zero means this log has not seen the issue offered before.
 	RepeatOfferCount int    `json:"repeat_offer_count,omitempty"`
@@ -128,8 +164,9 @@ type TaskRunRecord struct {
 	// router_alias, the upstream model the CLI recorded (hivecommons/hive#23359).
 	// Empty on records written before the fields existed; resolved_model is
 	// kept only for router_alias.
-	ModelSource   string `json:"model_source,omitempty"`
-	ResolvedModel string `json:"resolved_model,omitempty"`
+	ModelSource         string `json:"model_source,omitempty"`
+	ResolvedModel       string `json:"resolved_model,omitempty"`
+	ResolvedModelSource string `json:"resolved_model_source,omitempty"`
 	// AdvisorModel / AdvisorEffort: the second model that reviewed the work
 	// and its effort (hivecommons/hive#7760), when the relay reported one.
 	AdvisorModel  string `json:"advisor_model,omitempty"`
@@ -139,6 +176,14 @@ type TaskRunRecord struct {
 	// claude-sonnet-4-5-20250929. Informational only: rows are never split
 	// by version. Empty when the relay reported none; never guessed.
 	ModelVersion string `json:"model_version,omitempty"`
+	// HarnessName, HarnessVersion, HiveVersion, and IssueQuality record the
+	// contributor CLI harness name/version, hub hive version, and the
+	// coarse issue-specification grade ("specified", "partial", "bare") at
+	// claim time (#24046).
+	HarnessName    string `json:"harness_name,omitempty"`
+	HarnessVersion string `json:"harness_version,omitempty"`
+	HiveVersion    string `json:"hive_version,omitempty"`
+	IssueQuality   string `json:"issue_quality,omitempty"`
 	// RunConfig is the versioned configuration the task ran under
 	// (hivecommons/hive#21931): executor, prewalk and advisor, each with its
 	// own state and effort, plus which roles were observed doing work. Nil on
@@ -188,15 +233,24 @@ type TaskRunRecord struct {
 	// is unknown, never a measured zero.
 	TokenUsage *RunTokenUsage `json:"token_usage,omitempty"`
 	Scenario   string         `json:"scenario"`
+	// NoResult marks a completed run that produced nothing: no verified PR,
+	// no no_work_needed-family verdict, from a relay that said how it
+	// decided (hivecommons/hive#24003). It is set by appendTaskRun when
+	// isEvidenceLessCompletion holds for a "completed" outcome — the same
+	// test the scheduler and the done count already apply — so the
+	// Contributor History card can show "no result" instead of a green
+	// COMPLETED. Outcome itself stays "completed": consumers key on it.
+	NoResult bool `json:"no_result,omitempty"`
 	// Session mirrors TaskID for now: the correlation key reserved by
 	// github.InvocationMeta.Session, so a PR trailer can one day join back to
 	// this record without a format change.
 	Session string `json:"session,omitempty"`
 	// PaneTail is the last few lines of the agent's terminal pane as the relay
 	// last reported them, captured at the moment this record was written
-	// (#7317 item 3). It is set only for "failed" and "abandoned" outcomes —
-	// the runs an operator has to diagnose — so a completed run (whose evidence
-	// is its PR) costs the log nothing extra.
+	// (#7317 item 3). It is set only for "failed" and "abandoned" outcomes and
+	// for completed runs with NoResult (#24003) — the runs an operator has to
+	// diagnose — so a clean completion (whose evidence is its PR or verdict)
+	// costs the log nothing extra.
 	//
 	// Bounded and token-redacted at write time by boundPaneTail: pane text is
 	// whatever the agent printed, so it can carry a credential it happened to
@@ -248,9 +302,14 @@ func deriveScenario(outcome, completionSignal, failureKind, abandonCause string)
 			return scenarioAbandonedHandback
 		case abandonCauseDisconnect:
 			return scenarioAbandonedDisconnect
+		case abandonCauseRelease:
+			return scenarioAbandonedRelease
 		default:
 			return scenarioAbandonedOther
 		}
+	}
+	if outcome == outcomeBlocked {
+		return ""
 	}
 	if outcome == outcomeCompleted {
 		switch completionSignal {
@@ -315,6 +374,14 @@ func (c *ContributorConnection) clearResumeAnchorLocked() {
 	c.resumedAssignedAt = time.Time{}
 }
 
+// isNoResultRun reports whether a run is a completion with nothing behind it
+// (hivecommons/hive#24003): outcome "completed" and isEvidenceLessCompletion.
+// The task_complete handler uses it to decide whether to keep the pane, and
+// appendTaskRun to set TaskRunRecord.NoResult, so the two never disagree.
+func isNoResultRun(outcome, prURL, verdict, signal string) bool {
+	return outcome == outcomeCompleted && isEvidenceLessCompletion(prURL, verdict, signal)
+}
+
 // appendTaskRun stamps, classifies, and appends one record. Best-effort by
 // contract: every failure path logs and returns — a task must never fail (or
 // block its read loop meaningfully) on telemetry.
@@ -327,6 +394,7 @@ func (h *ContributeWSHub) appendTaskRun(rec TaskRunRecord) {
 		h.noteTaskFinished(rec.TaskID, now)
 	}
 	rec.Scenario = deriveScenario(rec.Outcome, rec.CompletionSignal, rec.FailureKind, rec.AbandonCause)
+	rec.NoResult = isNoResultRun(rec.Outcome, rec.PRURL, rec.Verdict, rec.CompletionSignal)
 	if rec.Session == "" {
 		rec.Session = rec.TaskID
 	}
@@ -361,31 +429,7 @@ func (h *ContributeWSHub) appendTaskRun(rec TaskRunRecord) {
 		return
 	}
 
-	taskRunMu.Lock()
-	defer taskRunMu.Unlock()
-	path := h.taskRunLogPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		if h != nil && h.logger != nil {
-			h.logger.Warn("[contribute-ws] task-run log directory creation failed", "error", err)
-		}
-		return
-	}
-	// Rotate BEFORE appending so the live file never exceeds the cap by more
-	// than one record.
-	if st, err := os.Stat(path); err == nil && st.Size() >= taskRunLogMaxBytes {
-		_ = os.Rename(path, path+".1") // replaces any previous .1: bounded at 2 files
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		if h != nil && h.logger != nil {
-			h.logger.Warn("[contribute-ws] task-run log open failed", "error", err)
-		}
-		return
-	}
-	defer f.Close()
-	if _, err := f.Write(append(data, '\n')); err != nil && h != nil && h.logger != nil {
-		h.logger.Warn("[contribute-ws] task-run log write failed", "error", err)
-	}
+	h.writeTaskRunLine(h.taskRunLogPath(), data, "task-run log")
 }
 
 // taskRunBackendStats is the per-backend aggregate served by
@@ -400,7 +444,11 @@ type taskRunBackendStats struct {
 	// bucket rather than part of Failed: these rows are NEW to the log, and
 	// folding them into Failed would have moved every backend's failure rate on
 	// the day they started being written, for no change in behaviour.
-	Abandoned int            `json:"abandoned"`
+	Abandoned int `json:"abandoned"`
+	// NoResult counts completed runs with TaskRunRecord.NoResult set
+	// (hivecommons/hive#24003). They are still counted in Completed; this is
+	// the subset of them that produced nothing.
+	NoResult  int            `json:"no_result"`
 	Scenarios map[string]int `json:"scenarios"`
 	// ChromeIdleShare is idle_complete / completed — the sentinel
 	// non-compliance rate, the number to ratchet toward zero.
@@ -437,6 +485,9 @@ func readTaskRunStats(path string, window time.Duration) ([]taskRunBackendStats,
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
 			continue // a torn tail line must not poison the aggregate
 		}
+		if rec.Outcome == outcomeBlocked {
+			continue
+		}
 		if cutoff != "" && rec.TS < cutoff { // RFC3339 is lexically sortable
 			continue
 		}
@@ -455,6 +506,9 @@ func readTaskRunStats(path string, window time.Duration) ([]taskRunBackendStats,
 		switch rec.Outcome {
 		case outcomeCompleted:
 			st.Completed++
+			if rec.NoResult {
+				st.NoResult++
+			}
 		case outcomeAbandoned:
 			st.Abandoned++
 		default:
@@ -531,8 +585,13 @@ func (s *Server) handleContributeRunStats(w http.ResponseWriter, r *http.Request
 // bounds the RESPONSE, which is what an operator's browser has to render.
 const taskRunsMaxLimit = 500
 
-// readTaskRunsForUser returns one user's runs from the live log, newest first,
-// at most limit of them.
+// readTaskRunsForUser returns one user's issue runs from the live issue log.
+func readTaskRunsForUser(path, username string, window time.Duration, limit int) ([]TaskRunRecord, error) {
+	return readUserRunLogs(username, window, limit, path)
+}
+
+// readUserRunLogs returns one user's runs across the given live logs, newest
+// first, at most limit of them.
 //
 // Same live-log-only scope as readTaskRunStats (the endpoint answers
 // "recently", the files answer "ever") and the same torn-line tolerance: a
@@ -542,48 +601,51 @@ const taskRunsMaxLimit = 500
 // The username match is exact and case-insensitive: GitHub logins are
 // case-preserving but case-insensitive, and an operator pasting a login from
 // the activity rail should not get an empty answer over capitalization.
-func readTaskRunsForUser(path, username string, window time.Duration, limit int) ([]TaskRunRecord, error) {
-	taskRunMu.Lock()
-	data, err := os.ReadFile(path)
-	taskRunMu.Unlock()
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []TaskRunRecord{}, nil
-		}
-		return nil, err
-	}
+func readUserRunLogs(username string, window time.Duration, limit int, paths ...string) ([]TaskRunRecord, error) {
 	cutoff := ""
 	if window > 0 {
 		cutoff = time.Now().UTC().Add(-window).Format(time.RFC3339)
 	}
-	want := strings.ToLower(strings.TrimSpace(username))
+	want := strings.TrimSpace(username)
 	out := []TaskRunRecord{}
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.TrimSpace(line) == "" {
+	for _, path := range paths {
+		taskRunMu.Lock()
+		data, err := os.ReadFile(path)
+		taskRunMu.Unlock()
+		if os.IsNotExist(err) {
 			continue
 		}
-		var rec TaskRunRecord
-		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			continue
+		if err != nil {
+			return nil, err
 		}
-		if cutoff != "" && rec.TS < cutoff { // RFC3339 is lexically sortable
-			continue
+		for line := range bytes.SplitSeq(data, []byte("\n")) {
+			if len(bytes.TrimSpace(line)) == 0 {
+				continue
+			}
+			var rec TaskRunRecord
+			if err := json.Unmarshal(line, &rec); err != nil {
+				continue
+			}
+			if cutoff != "" && rec.TS < cutoff { // RFC3339 is lexically sortable
+				continue
+			}
+			if want != "" && !strings.EqualFold(rec.Username, want) {
+				continue
+			}
+			out = append(out, rec)
 		}
-		if want != "" && strings.ToLower(rec.Username) != want {
-			continue
-		}
-		rc := rec.EffectiveRunConfig()
-		rec.RunConfig = &rc
-		// #21933: the readable configuration line, so the run detail names
-		// every role and effort without decoding the identity.
-		rec.RunConfig.Summary = rec.RunConfig.Label()
-		out = append(out, rec)
 	}
 	// Newest first: an operator opening this is asking "what just happened",
 	// and the answer is at the end of an append-only file.
 	sort.SliceStable(out, func(i, j int) bool { return out[i].TS > out[j].TS })
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
+	}
+	for i := range out {
+		rc := out[i].EffectiveRunConfig()
+		// #21933: name every role and effort without decoding the identity.
+		rc.Summary = rc.Label()
+		out[i].RunConfig = &rc
 	}
 	return out, nil
 }
@@ -669,31 +731,14 @@ func countPriorTaskRunsForIssue(path, repo string, number int) int {
 }
 
 // handleContributeRuns serves GET /api/contribute/runs?username=<u>&days=N&limit=N:
-// the per-run history behind the aggregates in run-stats (#7317).
+// the combined per-contributor history of issue and rework runs.
 //
-// This is the read path task_run_log.go was missing. Every field it returns was
-// already being written to the log on every terminal report; there was simply
-// no endpoint that served a single record, so the `reason` on a failure — the
-// one string that says WHY a contributor is struggling — was reachable only by
-// reading the file on the hub host. That is precisely the access a hosted-hive
-// operator does not have.
-//
-// Public read-only like the sibling /api/contribute* GETs. That posture is
-// inherited rather than chosen: the username is already public on
-// /api/contribute/activity and the leaderboard, and `reason` is already served
-// on /api/contribute/fleet's last_failure for a CONNECTED contributor.
-// What changes here is durability, not audience — the same text, still readable
-// after the socket drops.
-//
-// That last sentence only holds because appendTaskRun redacts and bounds
-// `reason` and `verdict_reason` on the way in. An earlier revision of this
-// comment claimed the fleet view served `reason` "as-is"; it does not — it
-// redacts and truncates at its read boundary, and this log used to skip that
-// while being MORE exposed (public, durable, per-username, year-long window).
-// That gap was #7334. Durability without the redaction is not the same
-// posture, it is a weaker one. No token, no field that is not already on one of
-// those two endpoints — with one gated exception: pane_tail (#7317 item 3) is
-// served only to an owner/read-write viewer, see below.
+// Public read-only like the sibling /api/contribute* GETs: contributor names
+// and live failure reasons are already public, and #7317 keeps that context
+// available after disconnect. Both log writers redact and bound reason and
+// verdict_reason before storage so durable history does not weaken that
+// boundary (#7334). The handler strips pane_tail unless the viewer can read
+// terminal output.
 func (s *Server) handleContributeRuns(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimSpace(r.URL.Query().Get("username"))
 	days := 7
@@ -708,7 +753,8 @@ func (s *Server) handleContributeRuns(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	runs, err := readTaskRunsForUser(taskRunLogPath, username, time.Duration(days)*24*time.Hour, limit)
+	path := s.contributeHub.taskRunLogPath()
+	runs, err := readUserRunLogs(username, time.Duration(days)*24*time.Hour, limit, path, fixTaskRunLogPathBeside(path))
 	if err != nil {
 		http.Error(w, "task-run log unreadable", http.StatusInternalServerError)
 		return

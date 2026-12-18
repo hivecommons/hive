@@ -440,6 +440,17 @@
         today: Number(m.today) || 0, total_7d: Number(m.total_7d) || 0, total_30d: Number(m.total_30d) || 0, all_time: Number(m.all_time) || 0,
         recent: (Array.isArray(m.recent) ? m.recent : []).filter(e => e && e.repo && Number(e.number) > 0).map(e => ({ repo: String(e.repo), number: Number(e.number), title: String(e.title || ''), url: String(e.url || ''), merged_by: String(e.merged_by || ''), lane: String(e.lane || ''), issue: Number(e.issue) || 0, at: Date.parse(e.merged_at || '') || 0 })),
         tz: String(m.tz || ''), day_start: Date.parse(m.day_start || '') || 0,
+        // Merge velocity: the server's one helper answer (merges per hour
+        // over the trailing velocity_window_minutes). null (not 0) when the
+        // payload predates the field, so the chip hides it rather than
+        // drawing a fake zero; a genuine 0 renders "0.0/hr".
+        velocity_per_hour: m.velocity_per_hour == null || !Number.isFinite(Number(m.velocity_per_hour)) ? null : Number(m.velocity_per_hour),
+        velocity_window_minutes: Number(m.velocity_window_minutes) || 0,
+        // Sparkline series: the server's 24 hourly buckets. null (not [])
+        // when the payload predates the field, so the chip hides the
+        // sparkline rather than drawing a fake empty one; a live hive's
+        // quiet day carries 24 real zeros.
+        velocity_series: Array.isArray(m.velocity_series) ? m.velocity_series.map(Number) : null,
       } : (prev.server || null);
       const known = {};
       for (const e of (server ? server.recent : [])) known[stageTrackerMergedIdent(e.repo, e.number)] = true;
@@ -486,9 +497,33 @@
         .concat(server.recent.map(e => Object.assign({}, e, { live: false }))).slice(0, STAGE_TRACKER_MERGED_LIST_MAX);
       const fmt = at => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
       const lines = recent.slice(0, STAGE_TRACKER_MERGED_TIP_MAX).map(e => `${e.repo}#${e.number}${e.title ? ' ' + e.title : ''} · ${e.at ? fmt(e.at) : ''}`.trim());
-      const head = `Merged: ${count} all time\n${sub}${server.tz ? ' (' + server.tz + ')' : ''}`;
+      // Velocity is the server's, never this tab's guesses: the ledger's
+      // trailing-window rate. null hides it (an older hive's payload);
+      // a genuine 0 shows "0.0/hr". One decimal keeps a quiet hive honest
+      // without implying more precision than a 60-minute window has.
+      const velocity = server.velocity_per_hour == null || !Number.isFinite(Number(server.velocity_per_hour)) ? null : Math.max(0, Number(server.velocity_per_hour));
+      const velocityWindow = Math.max(1, Math.floor(Number(server.velocity_window_minutes) || 60));
+      const velocityText = velocity == null ? '' : velocity.toFixed(1) + '/hr';
+      const velocityTip = 'Merges per hour · trailing ' + velocityWindow + ' min';
+      // Projections: week = velocity * 168, year = velocity * 8760.
+      // Format: a measured zero is the integer "0" (0/wk, 0/yr) the way the
+      // velocity keeps its "0.0/hr"; one decimal under 10, rounded integers
+      // to 999, and formatNumber's thousands separators from 1000 up.
+      const fmtProj = v => {
+        if (v === 0) return '0';
+        if (v < 10) return v.toFixed(1);
+        if (v < 1000) return Math.round(v).toString();
+        return formatNumber(Math.round(v));
+      };
+      const projectionWeekText = velocity == null ? '' : fmtProj(velocity * 168) + '/wk';
+      const projectionYearText = velocity == null ? '' : fmtProj(velocity * 8760) + '/yr';
+      const projectionTip = 'Projected from the trailing ' + velocityWindow + ' min merge rate';
+      const projectionWeekTip = projectionWeekText ? projectionWeekText + ' · ' + projectionTip : '';
+      const projectionYearTip = projectionYearText ? projectionYearText + ' · ' + projectionTip : '';
+      const velocityHead = velocity == null ? '' : `\n${velocityText} · ${velocityTip}`;
+      const head = `Merged: ${count} all time\n${sub}${server.tz ? ' (' + server.tz + ')' : ''}${velocityHead}`;
       const title = (lines.length ? head + '\n' + lines.join('\n') : head) + '\nClick for the recent list';
-      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz };
+      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz, velocity, velocityText, velocityTip, velocityWindow, projectionWeekText, projectionYearText, projectionWeekTip, projectionYearTip, velocitySeries: server.velocity_series || null };
     }
     // Pure: who merged, for a list line — the hive, a login, or nothing known.
     function stageTrackerMergedByText(by) {
@@ -836,6 +871,67 @@
       }
       const title = txt.title.replace(/^Merged: \d+ all time/, `Merged: ${shown} all time`);
       if (chip.title !== title) chip.title = title;
+      // Velocity rides beside the odometers, not in them: it is a rate, not
+      // a count, so it never rolls and never blocks on a flight. An older
+      // hive's payload leaves velocity null and the span stays hidden; a
+      // genuine zero still draws "0.0/hr" rather than blank.
+      const vel = chip.querySelector('.ham-merged-vel');
+      if (vel) {
+        const velText = txt.velocityText || '';
+        if (vel.textContent !== velText) vel.textContent = velText;
+        if (vel.hidden !== !velText) vel.hidden = !velText;
+        if (vel.title !== txt.velocityTip) vel.title = txt.velocityTip;
+        const velLabel = txt.velocity == null ? '' : txt.velocityText + ' · ' + txt.velocityTip;
+        if (vel.getAttribute('aria-label') !== velLabel) vel.setAttribute('aria-label', velLabel);
+      }
+      // Projections: week/year extrapolations from the hourly velocity.
+      // Hidden when velocity is null (older hive), shown (including 0) when velocity is present.
+      const proj = chip.querySelector('.ham-merged-proj');
+      if (proj) {
+        const pw = txt.projectionWeekText || '';
+        const py = txt.projectionYearText || '';
+        const combined = pw && py ? pw + ' · ' + py : (pw || py);
+        if (proj.textContent !== combined) proj.textContent = combined;
+        const hasProj = !!combined;
+        if (proj.hidden !== !hasProj) proj.hidden = !hasProj;
+        // Tooltip and aria-label name the projection basis: the trailing
+        // window the rate was measured over (velocityWindowMinutes, never
+        // a hardcoded 60). The aria-label also says the word "projected"
+        // up front, so a screen reader hears what the numbers are before
+        // the basis that produced them.
+        const projBasis = 'Projected from the trailing ' + (txt.velocityWindow || 60) + ' min merge rate';
+        const projTip = hasProj ? combined + ' · ' + projBasis : '';
+        if (proj.title !== projTip) proj.title = projTip;
+        const projLabel = hasProj ? 'Projected merges ' + combined.replace(' · ', ' and ') + ', ' + projBasis : '';
+        if (proj.getAttribute('aria-label') !== projLabel) proj.setAttribute('aria-label', projLabel);
+      }
+      // Sparkline: hourly merges-per-hour series over trailing 24h.
+      // Only rendered when a series exists (non-null). A genuine zero velocity with
+      // a series shows an empty-but-present sparkline; null velocity hides it.
+      const spark = chip.querySelector('.ham-merged-spark');
+      if (spark && typeof renderSparkline === 'function' && Array.isArray(txt.velocitySeries) && txt.velocitySeries.length) {
+        // Use the existing sparkline vocabulary: .spark inline span, currentColor stroke.
+        // The series is merges-per-hour per bucket; we render it as-is.
+        // We use a minimal inline sparkline (no wrapper) to fit in the chip.
+        const series = txt.velocitySeries;
+        const hasData = series.some(v => v > 0);
+        const color = hasData ? 'var(--accent)' : 'var(--muted)';
+        const ariaDetail = hasData ? 'latest ' + (series[series.length - 1] || 0).toFixed(1) + '/hr, 24-hour trend' : 'no merges in trailing 24 hours';
+        const aria = 'Merge velocity sparkline: ' + ariaDetail + ' · projected from trailing ' + (txt.velocityWindow || 60) + ' min rate';
+        renderSparkline(spark, series, {
+          width: 60, height: 14,
+          color: color,
+          wrapper: false,
+          ariaLabel: aria,
+          svgTitle: '24-hour merge velocity trend · ' + ariaDetail,
+          strokeWidth: 1.2,
+          dot: false,
+        });
+        if (spark.hidden !== !hasData) spark.hidden = !hasData;
+      } else if (spark) {
+        // No series available (older hive or no data in window): hide the sparkline.
+        if (!spark.hidden) spark.hidden = true;
+      }
       if (tick && !hold) {
         chip.classList.remove('cue-tick'); void chip.offsetWidth; stageTrackerTransient(chip, 'cue-tick', 320);
         const live = document.getElementById('activity-monitor-merged-live');
@@ -1368,7 +1464,7 @@
       // The banner itself is the dismiss target (a tap on a phone, a click
       // anywhere on a desktop); its links carry data-stop so they still act.
       el.setAttribute('data-action', 'hamBannerDismiss'); el.setAttribute('data-arg-types', 't');
-      el.innerHTML = `<span class="merge-banner-ico" aria-hidden="true">✓</span><div class="merge-banner-body"><div class="merge-banner-head">${repoChip ? repoChip + ' ' : ''}${num ? `<span class="merge-banner-num">#${esc(num)}</span> ` : ''}merged${t.merger ? ` by <span class="merge-banner-by">${esc(t.merger)}</span>` : ''}${info.preview ? ' <span class="text-muted">(test)</span>' : ''}${t.when ? ` <time class="merge-banner-when" datetime="${esc(new Date(info.at || Date.now()).toISOString())}">· ${esc(t.when)}</time>` : ''}</div><div class="merge-banner-text" title="${esc(t.text)}"><span class="merge-banner-title">${esc(t.title)}</span>${t.meta ? ` <span class="merge-banner-meta">${esc(t.meta)}</span>` : ''}</div><div class="merge-banner-links">${b.rowKey ? `<button type="button" data-action="hamBannerShowRow" data-arg0="${esc(b.rowKey)}" data-stop="1">Show row</button>` : ''}${info.url ? `<a href="${esc(info.url)}" target="_blank" rel="noopener" data-action="hamBannerOpenLink" data-stop="1">Open on GitHub</a>` : ''}<button type="button" data-action="hamMergedOpen" data-stop="1">All merges</button></div></div><button type="button" class="merge-banner-close" data-action="hamBannerDismiss" data-arg-types="t" data-stop="1" aria-label="Dismiss">×</button>`;
+      el.innerHTML = `<span class="merge-banner-ico" aria-hidden="true">✓</span><div class="merge-banner-body"><div class="merge-banner-head">${repoChip ? repoChip + ' ' : ''}${num ? `<span class="merge-banner-num">#${esc(num)}</span> ` : ''}merged${t.merger ? ` by <span class="merge-banner-by">${esc(t.merger)}</span>` : ''}${info.preview ? ' <span class="text-muted">(test)</span>' : ''}${t.when ? ` <time class="merge-banner-when" datetime="${esc(new Date(info.at || Date.now()).toISOString())}">· ${esc(t.when)}</time>` : ''}</div><div class="merge-banner-text" title="${esc(t.text)}"><span class="merge-banner-title">${esc(t.title)}</span>${t.meta ? ` <span class="merge-banner-meta">${esc(t.meta)}</span>` : ''}</div><div class="merge-banner-links">${b.rowKey ? `<button type="button" data-action="hamBannerShowRow" data-arg0="${esc(b.rowKey)}" data-stop="1">Show row</button>` : ''}${info.url ? `<a href="${esc(info.url)}" target="_blank" rel="noopener" data-action="hamBannerOpenLink" data-stop="1">Open on GitHub ↗</a>` : ''}<button type="button" data-action="hamMergedOpen" data-stop="1">All merges</button></div></div><button type="button" class="merge-banner-close" data-action="hamBannerDismiss" data-arg-types="t" data-stop="1" aria-label="Dismiss">×</button>`;
       box.appendChild(el);
       while (stageTrackerMergeBannerList(box).length > STAGE_TRACKER_MERGE_BANNER_MAX) { const oldest = stageTrackerMergeBannerList(box)[0]; toastCountdownCancel(oldest); oldest.remove(); }
       stageTrackerMergeBannerLayout(box);

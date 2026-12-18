@@ -99,6 +99,61 @@
         detail: 'Your session has expired or you are not signed in to this hive. Sign in again and retry — the request was NOT applied.',
         sign_in: '/'
       });
+
+      /* ---- One session-expired event, not one error per fetch ----
+         The 401 synthesis above made the expired session READABLE, but each
+         of the dozens of fetches a dashboard load makes still surfaced its
+         own failure: the shell rendered, every panel stayed data-dead, and
+         nothing on the page said why. The first opaqueredirect now latches
+         `_sessionExpired` and emits ONE 'hive:session-expired' event on
+         window; js/session-expired.js listens for it, stops the polling
+         intervals and shows the single sign-in affordance.
+
+         Once the latch is set, further guarded /api calls are answered with
+         the same synthetic 401 WITHOUT touching the network, so the pollers
+         (registered intervals, chat's timeout chain, raw setIntervals) stop
+         generating failures the moment the expired session is known. The
+         login machinery is exempt: the device flow is how a self-hosted hive
+         signs back in, and /status is how the session funnel classifies the
+         failure, so a sign-in started from the expired state can complete. */
+      let _sessionExpired = false;
+      const SESSION_EXPIRED_EVENT = 'hive:session-expired';
+      const SESSION_RECOVERY_PATH_PREFIX = '/api/gh-user-auth/';
+      /* /api/terminal/assertion/renew is an auth PROBE, not a liveness signal
+         for the page. A visitor who is signed in only through hub SSO has no
+         spoke-local hive_session, so the spoke answers renewal 401 BY DESIGN
+         (see terminal_assertion_renew.go); on a hive whose /api Ingress still
+         carries auth-signin (provisioned before hive-api-xhr) nginx turns that
+         401 into the hub login 302, which under redirect:'manual' is observable
+         as an opaqueredirect. Latching the page-wide expiry on THAT made a
+         signed-in owner look signed out: the renewal was reported as a session
+         expiry and every later guarded call — including the handoff POST that
+         actually opens the terminal — was answered locally as a synthetic 401.
+         Hand the redirect to the caller as a readable 401 WITHOUT latching;
+         the handoff, which authenticates with hub identity rather than a
+         spoke session, is the real authority on whether the session works. */
+      const SESSION_EXPIRED_PROBE_PATHS = ['/api/terminal/assertion/renew'];
+      function _sessionExpiredResponse() {
+        return new Response(SESSION_EXPIRED_BODY, {
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      function _markSessionExpired() {
+        if (_sessionExpired) return;
+        _sessionExpired = true;
+        try { window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT)); } catch (e) {}
+      }
+      function _isSessionRecoveryRequest(url) {
+        let href = '';
+        if (typeof url === 'string') href = url;
+        else if (url && typeof url.href === 'string') href = url.href;
+        else if (url && typeof url.url === 'string') href = url.url;
+        let u;
+        try { u = new URL(href, window.location.href); } catch (e) { return false; }
+        return u.pathname.indexOf(SESSION_RECOVERY_PATH_PREFIX) === 0;
+      }
       function _isGuardedApiRequest(url) {
         let href = '';
         if (typeof url === 'string') href = url;
@@ -113,15 +168,30 @@
         if (u.pathname !== '/api' && u.pathname.indexOf('/api/') !== 0) return false;
         return SESSION_REDIRECT_EXEMPT_PATHS.indexOf(u.pathname) === -1;
       }
+      function _isSessionProbeRequest(url) {
+        let href = '';
+        if (typeof url === 'string') href = url;
+        else if (url && typeof url.href === 'string') href = url.href;
+        else if (url && typeof url.url === 'string') href = url.url;
+        else return false;
+        let u;
+        try { u = new URL(href, window.location.href); } catch (e) { return false; }
+        return SESSION_EXPIRED_PROBE_PATHS.indexOf(u.pathname) !== -1;
+      }
       async function _fetchWithSessionGuard(url, opts) {
         if (!_isGuardedApiRequest(url)) return _origFetch(url, opts);
+        // Known-expired session: answer locally instead of re-asking the
+        // gate. Recovery requests (login machinery) stay on the network.
+        if (_sessionExpired && !_isSessionRecoveryRequest(url)) return _sessionExpiredResponse();
         const res = await _origFetch(url, Object.assign({}, opts || {}, { redirect: 'manual' }));
         if (res.type !== 'opaqueredirect') return res;
-        return new Response(SESSION_EXPIRED_BODY, {
-          status: 401,
-          statusText: 'Unauthorized',
-          headers: { 'Content-Type': 'application/json' }
-        });
+        // A probe's redirect is only that path's own "not signed in here"
+        // answer. Surface it as a 401 the caller already handles, but do not
+        // latch the whole page to expired: a probe failing says nothing about
+        // the handoff that follows it.
+        if (_isSessionProbeRequest(url)) return _sessionExpiredResponse();
+        _markSessionExpired();
+        return _sessionExpiredResponse();
       }
 
       function _attachAuthHeader(opts) {
@@ -176,7 +246,13 @@
         // there a 401/403 is a real session/authorization denial), and the
         // retry carries the entered token. A stored-but-stale token is dropped
         // and re-prompted exactly as before.
-        if ((isMutation || isGuarded) && !opts.__hiveAuthRetried &&
+        //
+        // A latched session expiry is NEITHER of those: the gate turned the
+        // request into the synthetic session_expired 401, and no dashboard
+        // token can fix that. Taking this branch anyway would drop a stored
+        // token that is still perfectly valid and prompt for a new one, so
+        // skip it while _sessionExpired is set.
+        if ((isMutation || isGuarded) && !_sessionExpired && !opts.__hiveAuthRetried &&
             (res.status === 401 || res.status === 403)) {
           if (_authToken) {
             try { localStorage.removeItem('hive-token'); } catch {}

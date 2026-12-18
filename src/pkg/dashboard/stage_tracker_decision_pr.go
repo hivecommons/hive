@@ -328,6 +328,31 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		decisionOption(decisionActionCloseWontfix, "Close as won't fix", true, ""),
 		decisionHoldOption(held),
 	}
+	// A red contributor PR that lands in the decision park has no adopt path
+	// today: adoption is only a 074 action. When adoption is on, the
+	// maintainer policy is adopt and the engine can push this head
+	// (it.Adoptable), offer the adopt action the 074 rows use
+	// (hivecommons/hive#24247). It reuses the existing forced-adoption path
+	// (handleRepoItemAdoptNow): that is the one that ensures the adoption
+	// record and drives the supersession, so the original is labelled and
+	// closed through the existing close-first machinery rather than only
+	// queued by a label. The unclaimed-queue release rides the same gate
+	// (hivecommons/hive#25040): the operator's takeover-free alternative,
+	// never offered where Adopt is not.
+	if it.Adoptable && !held && !slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionAdoptNow }) {
+		adopt := decisionOption(decisionActionAdoptNow, "Adopt (hive takes over)", true, "")
+		adopt.Consequence = "the hive takes the PR over, records the adoption, and opens its own PR carrying the author's commits and sign-off; the original closes as superseded"
+		d.Options = slices.Insert(d.Options, 2, adopt)
+	}
+	if it.Adoptable && !held && !slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionReleaseQueue }) {
+		// Right after Adopt, its takeover-free alternative: one slot past
+		// wherever Adopt sits (index 2 when the block above just inserted
+		// it there).
+		at := 1 + slices.IndexFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionAdoptNow })
+		release := decisionOption(decisionActionReleaseQueue, "Release to the fix queue", true, "")
+		release.Consequence = "puts the PR in the unclaimed fix queue: any relay, hive lane or person may pick it up; the author keeps the PR and their commits"
+		d.Options = slices.Insert(d.Options, at, release)
+	}
 	// A PR parked here that also needs a rebase has no lane rebasing it
 	// until a person speaks (hivecommons/hive#14822): offer the maintainer
 	// merge with the rebase folded in, right after Approve.
@@ -339,9 +364,14 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	}
 	if authorReplied {
 		// Adopt now (and Reroute) after Give direction: the operator's
-		// takeover is one of the answers here.
+		// takeover is one of the answers here. The park's release option
+		// (above) and the takeover's are one action: keep the first.
 		at := slices.IndexFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionDirection }) + 1
-		d.Options = slices.Insert(d.Options, at, takeoverDecisionOptions(it.Takeover, held)...)
+		takeoverOpts := takeoverDecisionOptions(it.Takeover, held)
+		if slices.ContainsFunc(d.Options, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionReleaseQueue }) {
+			takeoverOpts = slices.DeleteFunc(takeoverOpts, func(o StageTrackerDecisionOption) bool { return o.Action == decisionActionReleaseQueue })
+		}
+		d.Options = slices.Insert(d.Options, at, takeoverOpts...)
 	}
 	if rebaseFailedTwice {
 		// The two answers to a rebase nobody could finish lead, as they do

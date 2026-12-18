@@ -25,6 +25,10 @@ type generalAdvancedBody struct {
 	// attribution footers without the emoji. Hive-wide, read when a
 	// session launches, so it applies to new sessions without a restart.
 	PlainTextAgentFooter *bool `json:"plain_text_agent_footer"`
+	// Description is project.description (hivecommons/hive#24616): the
+	// owner's one-line summary a hub lists next to the hive's name. Checked
+	// with config.ValidateHiveDescription; empty removes it.
+	Description *string `json:"description"`
 	governorLoopSettings
 }
 

@@ -114,7 +114,7 @@ func TestHeldPRNudgeListsTheReviewFindings(t *testing.T) {
 				t.Fatalf("nudge comments = %q, want one", nudges)
 			}
 			for _, part := range []string{
-				"reason=reviewer-verdict head=aaa n=1 mode=preempt",
+				"reason=reviewer-changes-requested head=aaa n=1 mode=preempt",
 				"**Review asks:**\n- the review swarm requested changes\n- review finding: `src/widget.go:42` return the error instead of dropping it\n",
 			} {
 				if !strings.Contains(nudges[0], part) {

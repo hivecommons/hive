@@ -78,7 +78,7 @@ spec:
           overview-section: full
           runs-section: half
           pr-throughput-section: half
-          agents-section: third
+          agents-section: full
           review-queue-section: third
           repos-section: third
       phone:
@@ -89,7 +89,7 @@ spec:
         spans:
           overview-section: full
           runs-section: half
-          agents-section: half
+          agents-section: full
   charts:
     defaults:
       series: bars

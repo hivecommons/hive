@@ -1,0 +1,166 @@
+name: Crux Port Reminder
+
+# Why this exists
+#
+# Since the crux mirror retired (#23890) and crux became the source of truth
+# (crux#192), v6 still develops src/crux in-tree while v7 consumes the
+# external github.com/hivecommons/crux module. Every v6 commit that touches
+# src/crux therefore adds API the external module lacks, and the next v7-sync
+# run fails its post-resolve `go build` with undefined symbols until somebody
+# ports the delta by hand — three manual cycles on 2026-12-14/15 alone
+# (#23980, #24024, #24032). This reminds at the one moment the port is cheap:
+# while the PR is still open, before the treadmill starts.
+#
+# It is ADVISORY ON PURPOSE, and modelled deliberately on
+# changelog-reminder.yml (#4429, #4440). A hard gate would fail honest work:
+# the port lands in a DIFFERENT repository (hivecommons/crux) plus a v7 pin
+# bump, so no state this PR can carry would ever satisfy a block, and a red
+# check would just sit on every crux PR until a human dismissed it. The
+# reminder names the exact mechanical recipe instead and leaves the timing to
+# the author; the v7-sync safety net (#24007/#24008) is the backstop that
+# stays loud if the reminder is ignored.
+#
+# "Always succeeds" is load-bearing and was learned the hard way (#4440): on a
+# fork PR the comment POST 403s, because GitHub caps GITHUB_TOKEN at read-only
+# for `pull_request` events from forks whatever the permissions: block
+# requests. The reminder is therefore delivered as a JOB SUMMARY and a
+# ::notice:: annotation first — neither needs a write permission — and the PR
+# comment is attempted on top, its failure tolerated.
+# src/deploy/test_crux_port_reminder.sh executes the real step scripts against
+# a stubbed `gh` and asserts both promises.
+#
+# BOTS ARE DELIBERATELY NOT EXCLUDED, unlike changelog-reminder.yml: the
+# population this targets is agent-authored v6 PRs (the hive App is the main
+# source of src/crux changes), and the reminder's whole point is to be
+# actionable by an agent — it carries the mechanical port recipe, not a
+# judgement call. Drafts are still excluded: a draft is not ready for the
+# question yet.
+
+on:
+  pull_request:
+    branches: [v6]
+    # synchronize matters here, unlike changelog-reminder.yml: a PR can grow
+    # its first src/crux change on push three, and the reminder must fire then,
+    # not only at open. The dedupe marker below keeps that from becoming spam.
+    types: [opened, synchronize, ready_for_review]
+
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  remind:
+    name: crux port reminder
+    if: github.event.pull_request.draft == false
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',pr-reminders,') || contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',all,')) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - name: Check whether this PR touches src/crux
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Paginate: a large PR can exceed one page, and a missed page would
+          # produce a false all-clear on a PR that did touch src/crux.
+          files="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename')"
+          # src/crux is the nested Go module (module
+          # github.com/hivecommons/hive/crux, #13536) whose v7 counterpart is
+          # the external github.com/hivecommons/crux module. KEEP IN SYNC with
+          # CRUX_DIRS in .github/scripts/crux-scope.sh.
+          if printf '%s\n' "$files" | grep -q '^src/crux/'; then
+            echo "touched=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "touched=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Remind once
+        if: steps.check.outputs.touched == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
+        run: |
+          # NOT `set -e` (#4440). This step delivers a REMINDER and must always
+          # succeed and never block a merge; see the workflow header.
+          set -uo pipefail
+
+          marker='<!-- crux-port-reminder -->'
+
+          # Body built in a heredoc rather than inline: the text starts a line
+          # with '**', which YAML would read as an alias in a plain scalar.
+          body_file="$(mktemp)"
+          cat > "$body_file" <<EOF
+          $marker
+          **Crux port required:** this PR changes \`src/crux/**\`, but v7
+          consumes that code as the external \`github.com/hivecommons/crux\`
+          module (the in-tree mirror retired in #23890; crux#192). Until the
+          delta is ported, the next v7-sync run fails its post-resolve
+          \`go build\` with undefined symbols (#24037 — three manual port
+          cycles on 2026-12-14/15 alone).
+
+          The port is mechanical — the same rewrite the retired mirror applied
+          (\`src/scripts/crux-publish.sh\`,
+          \`.github/scripts/v7-sync-resolve.sh\`):
+
+          1. In a \`hivecommons/crux\` checkout, apply this PR's \`src/crux\`
+          diff with the path rewrite \`src/crux/<path> -> <path>\` (repo root)
+          and the import rewrite
+          \`github.com/hivecommons/hive/crux -> github.com/hivecommons/crux\`.
+          Land it on crux \`main\` as one \`-s\` (DCO) commit per v6 commit,
+          preserving original authorship — the #23980 / #24024 / #24032
+          pattern.
+          2. In a hive \`v7\` checkout, bump the
+          \`github.com/hivecommons/crux\` pin in \`src/go.mod\` to the new
+          crux commit and regenerate \`NOTICE\` via
+          \`src/scripts/generate-notice.sh\`.
+          3. Verify \`go build ./...\` passes in v7's \`src/\` — the exact
+          check v7-sync runs — then land the v7 pin-bump PR.
+
+          This is a reminder, not a gate; it never blocks a merge. Without the
+          port, though, v7-sync goes red within six hours of this PR landing.
+          EOF
+          # Strip the YAML block indentation the heredoc preserved.
+          sed -i 's/^          //' "$body_file"
+
+          # DELIVER IT SOMEWHERE THAT ALWAYS WORKS, FIRST. The job summary and
+          # a ::notice:: annotation need no write permission at all, so they
+          # reach fork PRs and same-repo branches identically.
+          {
+            printf '### Crux port reminder\n\n'
+            grep -v "^${marker}$" "$body_file"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          echo "::notice title=Crux port reminder::This PR changes src/crux, which v7 consumes as the external github.com/hivecommons/crux module. Port the delta to hivecommons/crux (path + import rewrite, see src/scripts/crux-publish.sh), then bump v7's pin and regen NOTICE via src/scripts/generate-notice.sh, or v7-sync goes red (#24037). Not a gate."
+
+          # A fork PR cannot post, so do not try: a 403 in the log invites the
+          # next reader to debug a permission that is working as designed.
+          if [ "${IS_FORK:-false}" = "true" ]; then
+            echo "fork PR — GITHUB_TOKEN is read-only here, so the reminder was delivered as a job summary and annotation instead of a comment"
+            exit 0
+          fi
+
+          # Same-repo PR: a comment is nicer, and only ever once. A reminder
+          # that reappears on every push is noise, and noise is how the
+          # previous convention died. A failed dedupe READ must not skip the
+          # comment, and must not fail the job either.
+          if gh api --paginate "repos/$REPO/issues/$PR/comments" --jq '.[].body' 2>/dev/null \
+              | grep -qF "$marker"; then
+            echo "already reminded"
+            exit 0
+          fi
+
+          # Tolerated, not asserted. Even on a same-repo PR an org policy can
+          # narrow GITHUB_TOKEN, and the reminder has already been delivered
+          # above either way.
+          if ! gh api "repos/$REPO/issues/$PR/comments" -F body=@"$body_file"; then
+            echo "::notice::could not post the reminder as a PR comment; it is in this job's summary instead"
+          fi
+          exit 0

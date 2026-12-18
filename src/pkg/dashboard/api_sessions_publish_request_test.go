@@ -157,9 +157,24 @@ func TestSessionPublishRequestsListsHandedOverNames(t *testing.T) {
 	if rt.lists != 1 || rt.reads != 2 || rt.pushCount() != 0 || gh.writes() != 0 {
 		t.Errorf("listing read %d, pushed %d and wrote %d times, want one list, two title reads and no publish", rt.reads, rt.pushCount(), gh.writes())
 	}
+	previews, _ := out["previews"].(map[string]any)
+	alpha, _ := previews["alpha"].(map[string]any)
+	if alpha["children"] != float64(1) || alpha["tasks"] != float64(0) {
+		t.Errorf("alpha preview = %v, want one child and no plan tasks", alpha)
+	}
 	titles, _ := out["titles"].(map[string]any)
 	if titles["alpha"] != "RFC: better widgets" || titles["plan"] != "RFC: better widgets" {
 		t.Errorf("titles = %v, want each file's rfc.title", titles)
+	}
+}
+
+func TestSessionPublishRequestRefusesChangedImmediateCount(t *testing.T) {
+	e, gh, rt := newPublishRequestEnv(t, publishOn())
+	id := e.create(t, callerRW, "spec")
+	// The file now has a child, but the dialog only showed the parent.
+	rec := e.publishRequestReq(t, callerRW, id, `{"name":"plan","kind":"rfc","immediate_issues":1}`)
+	if rec.Code != http.StatusConflict || rt.pushCount() != 0 || gh.writes() != 0 {
+		t.Fatalf("changed preview = %d %s, pushes=%d, writes=%d; want 409 with no publish", rec.Code, rec.Body.String(), rt.pushCount(), gh.writes())
 	}
 }
 

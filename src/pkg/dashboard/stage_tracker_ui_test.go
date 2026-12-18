@@ -23,7 +23,7 @@ func TestStageTrackerSectionWiring(t *testing.T) {
 		// Waiting-on-you surfacing (hivecommons/hive#15638): second sidebar
 		// badge, topbar pill, toolbar chip and the filter key they share.
 		`id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-zero`,
-		`id="oc-waiting-on-you" data-action="showWaitingOnYou"`,
+		`id="oc-waiting-on-you" data-action="showYourTurn" data-arg0="all"`,
 		`id="activity-monitor-waiting" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle"`,
 		`if (f.waitingOnYou && !item.waiting_on_you) return false;`,
 		`function stageTrackerRenderWaiting(d, nowMs, live = true)`,
@@ -149,6 +149,7 @@ func TestStageTrackerFilterSortPage(t *testing.T) {
 		stageTrackerActedJS(t, html),
 		jsFunc(t, html, "stageTrackerNormalizeFilter"),
 		jsFunc(t, html, "stageTrackerFilterActive"),
+		jsFunc(t, html, "stageTrackerSheetFilterCount"),
 		jsFunc(t, html, "stageTrackerMatches"),
 		jsFunc(t, html, "stageTrackerVisible"),
 		jsConstLine(t, html, "STAGE_TRACKER_FINISHER_RANK"),
@@ -220,6 +221,27 @@ assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ author: 'human' }), c
 assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ attention: true }), ctx)), [3, 5]);
 assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ repo: 'a/c', kind: 'pr' }), ctx)), [4]);
 assert.deepStrictEqual(nums(stageTrackerVisible(items, F({ attention: true, author: 'human' }), ctx)), [], 'filters compose');
+
+// Filed by uses the item's login, never its claimant or a linked PR's author.
+const filedItems = [
+  { ...items[0], author: 'Alice', linked_prs: [{ number: 88, author: 'Bob' }] },
+  { ...items[1], author: 'Bob', claimant: { login: 'Alice' }, modifiers: ['stalled'] },
+  { ...items[2], author: 'ALICE' },
+  { ...items[3] },
+  { ...items[4], author: 'alice' },
+];
+const alice = { ...ctx, viewerLogin: 'aLiCe' };
+const filed = (over, view = alice) => nums(stageTrackerVisible(filedItems, F(over), view));
+assert.deepStrictEqual(filed({ filedBy: '@me' }), [1, 3, 5]);
+assert.deepStrictEqual(filed({ filedBy: '@me' }, ctx), [], 'signed-out Me never matches an unknown filer');
+assert.deepStrictEqual(filed({ filedBy: 'BoB' }), [2]);
+assert.deepStrictEqual(filed({ q: 'author:BOB' }), [2]);
+assert.deepStrictEqual(filed({ q: ' AUTHOR:@ME ' }), [1, 3, 5]);
+assert.deepStrictEqual(filed({ q: 'author:@me' }, ctx), []);
+assert.deepStrictEqual(filed({ filedBy: '@me', kind: 'issue', attention: true }), [5]);
+assert.deepStrictEqual(filed({ filedBy: 'bob', q: 'author:@me' }), []);
+assert.strictEqual(stageTrackerFilterActive(F({ filedBy: '@me' })), true);
+assert.strictEqual(stageTrackerSheetFilterCount(F({ filedBy: '@me' })), 1);
 
 // A PR nested under a listed issue shares that issue's row; when a filter
 // (label chips, the Pull requests tab, …) drops the issue the PR must still
@@ -327,7 +349,7 @@ assert.deepStrictEqual(fac.chips.map(x => x.label), ['stage/010-actionable', 'st
 assert.deepStrictEqual(fac.chips.find(x => x.label === 'author/clanker').count, 2);
 assert.deepStrictEqual(fac.all.map(x => x.label), fac.chips.map(x => x.label), 'under the limit the dialog list equals the row');
 assert.strictEqual(fac.hidden, 0);
-assert.deepStrictEqual([fac.needsHuman.count, fac.needsHuman.on, fac.onHold.count, fac.onHold.on], [0, false, 0, false], 'synthetic chips always exist; nothing here is human-gated or held');
+assert.deepStrictEqual([fac.yourTurn.count, fac.yourTurn.on, fac.onHold.count, fac.onHold.on], [0, false, 0, false], 'synthetic chips always exist; nothing here is human-gated or held');
 assert.ok(stageTrackerLabelFacets(items.concat([{ kind: 'issue', repo: 'a/b', number: 7, labels: ['solo'] }]), F()).chips.some(x => x.label === 'solo'), 'single-item labels are offered too (no hidden labels)');
 // Over the limit: the row shows the first N in order plus any selected label; all keeps every label and hidden the overflow.
 const wide = items.concat(Array.from({ length: 30 }, (_, i) => ({ kind: 'issue', repo: 'a/b', number: 100 + i, labels: ['zz-' + String(i).padStart(2, '0')] })));
@@ -360,15 +382,39 @@ assert.strictEqual(stageTrackerItemNeedsHuman(parked.find(x => x.number === 23))
 assert.strictEqual(stageTrackerItemNeedsHuman(parked.find(x => x.number === 25)), false, 'hold wins: a held row is paused, not waiting');
 assert.strictEqual(stageTrackerItemOnHold(parked.find(x => x.number === 25)), true);
 fac = stageTrackerLabelFacets(parked, F());
-assert.deepStrictEqual([fac.needsHuman.count, fac.needsHuman.on, fac.onHold.count, fac.onHold.on], [6, false, 2, false]);
-assert.deepStrictEqual(nums(stageTrackerVisible(parked, F({ needsHuman: true }), ctx)), [20, 21, 22, 28, 29, 30], 'filter and chip count agree');
+assert.deepStrictEqual([fac.yourTurn.count, fac.onHold.count, fac.onHold.on], [0, 2, false]);
 assert.deepStrictEqual(nums(stageTrackerVisible(parked, F({ onHold: true }), ctx)), [25, 26]);
-assert.deepStrictEqual(nums(stageTrackerVisible(parked, F({ needsHuman: true, labels: ['author/human'] }), ctx)), [22], 'needs-human ANDs with label chips');
-assert.strictEqual(stageTrackerFilterActive(F({ needsHuman: true })), true);
+// The 🙋 Needs human chip is retired into Your turn (hivecommons/hive#24141
+// P0-3): a legacy needsHuman value migrates to the Your turn filter in
+// stageTrackerNormalizeFilter instead of surviving as an invisible,
+// unclearable narrowing, so none of the parked rows above (which no server
+// flagged waiting_on_you) matches it.
+assert.deepStrictEqual(nums(stageTrackerVisible(parked, F({ needsHuman: true }), ctx)), [], 'a legacy needsHuman filter migrates to Your turn');
+assert.strictEqual(stageTrackerNormalizeFilter({ needsHuman: 'yes' }).needsHuman, false);
+assert.strictEqual(stageTrackerNormalizeFilter({ needsHuman: 'yes' }).waitingOnYou, true);
+assert.strictEqual(stageTrackerFilterActive(stageTrackerNormalizeFilter(F({ needsHuman: true }))), true);
 assert.strictEqual(stageTrackerFilterActive(F({ onHold: true })), true);
-assert.strictEqual(stageTrackerNormalizeFilter({ needsHuman: 'yes' }).needsHuman, true);
 assert.strictEqual(stageTrackerNormalizeFilter({ onHold: 1 }).onHold, true);
-assert.strictEqual(stageTrackerLabelDialogData(stageTrackerLabelFacets(parked, F({ needsHuman: true, onHold: true }))).selected, 2);
+assert.strictEqual(stageTrackerLabelDialogData(stageTrackerLabelFacets(parked, F({ waitingOnYou: true, onHold: true }))).selected, 2);
+
+const owned = [
+  { kind: 'issue', repo: 'a/b', number: 40, stage: 40, waiting_on_you: true, ownership: { your_turn: true } },
+  { kind: 'issue', repo: 'a/b', number: 41, stage: 45, ownership: { your_turn: false } },
+  { kind: 'pr', repo: 'a/b', number: 42, stage: 80, modifiers: ['hold'], ownership: { waiting_elsewhere: true } },
+  { kind: 'pr', repo: 'a/b', number: 43, stage: 80, modifiers: ['hold'], waiting_on_you: true, ownership: { your_turn: true } },
+  { kind: 'issue', repo: 'a/b', number: 44, stage: 40, ownership: { waiting_elsewhere: true } },
+  // A hold pill on a row whose decision is neither your_turn nor
+  // waiting_elsewhere: still on hold — the pill must not drop the row out
+  // of both chips.
+  { kind: 'pr', repo: 'a/b', number: 45, stage: 80, modifiers: ['hold'], ownership: { your_turn: false } },
+];
+fac = stageTrackerLabelFacets(owned, F());
+const yourTurnRows = nums(stageTrackerVisible(owned, F({ waitingOnYou: true }), ctx));
+const heldRows = nums(stageTrackerVisible(owned, F({ onHold: true }), ctx));
+assert.deepStrictEqual(yourTurnRows, [40, 43]);
+assert.deepStrictEqual(heldRows, [42, 45]);
+assert.strictEqual(fac.yourTurn.count, yourTurnRows.length);
+assert.strictEqual(fac.onHold.count, heldRows.length);
 `
 	cmd := exec.Command(node, "-e", script)
 	if out, err := cmd.CombinedOutput(); err != nil {

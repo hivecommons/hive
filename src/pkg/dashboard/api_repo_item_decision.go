@@ -50,13 +50,19 @@ import (
 //
 // //   - adopt       → on a PR only: the owner's answer to "the author
 //
-//	maintains this repository; adopt it?" that
-//	governor.labels.stage.adoption.maintainer_policy: ask parks a nudged
-//	contributor PR with (hivecommons/hive#14524). One attributed comment,
-//	then the `adoption/supersede` request label — the same path the
-//	owner-delegate's adopt-supersede verdict takes — so the adoption
-//	engine's next pass adopts the head (in place or by supersession)
-//	exactly as it would a contributor who went offline.
+//		maintains this repository; adopt it?" that
+//		governor.labels.stage.adoption.maintainer_policy: ask parks a nudged
+//		contributor PR with (hivecommons/hive#14524). One attributed comment,
+//		then the `adoption/supersede` request label — the same path the
+//		owner-delegate's adopt-supersede verdict takes — so the adoption
+//		engine's next pass adopts the head (in place or by supersession)
+//		exactly as it would a contributor who went offline.
+//
+//	  - release-queue → on a PR only: the alternative to a forced takeover
+//	    (hivecommons/hive#25040). Clears the adoption request (label and
+//	    queued Adopt now mark), cancels a pending reroute, and enqueues the
+//	    PR as a holder-less fix-queue item any relay, hive lane or person
+//	    may pick up (api_repo_item_release_queue.go).
 //
 // Authorisation is the repo-hold bar (canToggleRepoHold): a verified owner,
 // or a signed-in GitHub user with write on the repository — which is exactly
@@ -134,6 +140,9 @@ type repoItemDecisionRequest struct {
 	To string `json:"to,omitempty"`
 	// Reply with decision "model-reply" is the workflow model's verb.
 	Reply string `json:"reply,omitempty"`
+	// Issue with decision "release-filed-for-help" on a PR is the issue the
+	// PR's filed-for-help park names (api_repo_item_release_filed_for_help.go).
+	Issue int `json:"issue,omitempty"`
 	// OverrideReason lets an approve / merge-now / queue-merge decision
 	// proceed past a writer's open change request (hivecommons/hive#20067).
 	// It is honoured only after the dashboard has shown the open change
@@ -331,6 +340,10 @@ func repoItemDecisionResultWith(repoFull string, number int, itemType, decision,
 		out.Action = rowActionAdopted
 		out.Outcome = "Re-authoring queued: `" + label + "` applied."
 		out.Next = "The hive re-homes the commits on a hive-owned, signed-off branch and opens a superseding PR on its next cycle; this PR is closed when that one merges. Nothing is merged as-is."
+	case repoItemDecisionReleaseQueue:
+		out.Action = rowActionReleasedToQueue
+		out.Outcome = "Released to the fix queue (unclaimed): any relay, hive lane or person may pick it up."
+		out.Next = "The adoption request and any claim are cleared and the PR stays its author's; the next free lane takes the fix, or the author can push a head themselves and the queue yields it back."
 	case repoItemDecisionMergeNow:
 		out.Action = rowActionMerged
 		out.Outcome = "Merged into `" + label + "` now via hive's identity, attributed to you."
@@ -590,12 +603,20 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		s.audit.LogRecord(user, auditRepoItemDecisionModelReply, auditDetail("repo", repoFull, "number", numStr, "workflow", profile.Name+"@"+profile.Version, "reply", verb, "decision", event.Decision), "", repoFull, number)
 		jsonResponse(w, repoItemDecisionResponse{OK: true, Repo: repoFull, Number: number, Decision: decision, Status: "unparked", Label: ghpkg.HumanAckLabel,
 			Result: repoItemDecisionResult(repoFull, number, itemType, decision, event.Decision, "", ghpkg.HumanAckLabel, nil)})
+	case repoItemDecisionReleaseFiledForHelp:
+		s.handleRepoItemReleaseFiledForHelp(ctx, w, repoFull, number, itemType, user, comment, body.Issue)
 	case repoItemDecisionReroute:
 		if itemType != "pr" {
 			jsonError(w, "reroute applies to pull requests", http.StatusBadRequest)
 			return
 		}
 		s.handleRepoItemReroute(ctx, w, repoFull, number, user, comment, body.To)
+	case repoItemDecisionReleaseQueue:
+		if itemType != "pr" {
+			jsonError(w, "release-queue applies to pull requests", http.StatusBadRequest)
+			return
+		}
+		s.handleRepoItemReleaseQueue(ctx, w, repoFull, number, user, comment)
 	case repoItemDecisionAdopt, repoItemDecisionReauthor:
 		if itemType != "pr" {
 			jsonError(w, decision+" applies to pull requests", http.StatusBadRequest)
@@ -654,7 +675,7 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		}
 		s.handlePullRequestMergeDecision(ctx, w, repoFull, number, user, s.dashboardActorFromRequest(r), decision, comment)
 	default:
-		jsonError(w, "unknown decision; want approve, direction, model-reply, close-superseded, close-wontfix, close-read, close-issue, adopt, reroute, re-author, merge-now or queue-merge", http.StatusBadRequest)
+		jsonError(w, "unknown decision; want approve, direction, model-reply, close-superseded, close-wontfix, close-read, close-issue, release-filed-for-help, adopt, reroute, release-queue, re-author, merge-now or queue-merge", http.StatusBadRequest)
 	}
 }
 
@@ -792,6 +813,10 @@ func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.Resp
 		jsonError(w, "posting merge note: "+err.Error(), http.StatusBadGateway)
 		return
 	}
+	// The pr_merged audit line (and the operator-notice hook reading it) is
+	// written inside the merge call, before the repo_item_decision_merge row
+	// below names the operator, so remember who asked now (#25212).
+	s.NoteDashboardMergeOperator(repoFull, number, user)
 	// The head the operator saw is the head that merges: a push in between
 	// makes GitHub refuse (409) rather than merge code nobody looked at.
 	res, err := gh.MergePRVia(ctx, repoFull, number, "", state.HeadSHA, ghpkg.PRAuditPathDashboard)
@@ -854,7 +879,7 @@ func (s *Server) pullRequestHumanMergePathMatches(ctx context.Context, repoFull 
 // humanMergePathQueueRefusal is the 409 queue-merge answers on a PR the hive
 // will not merge itself.
 func humanMergePathQueueRefusal(number int, matches []string) string {
-	return fmt.Sprintf("the hive cannot merge #%d: it changes %s, listed in %s for this repo, so a person must merge it; use Merge as maintainer (merge-now) instead", number, strings.Join(matches, ", "), ghpkg.HumanMergePathsConfigKey)
+	return fmt.Sprintf("the hive cannot merge #%d: it changes %s, listed in %s for this repo, so a person must merge it; use Merge PR… (merge-now) instead", number, strings.Join(matches, ", "), ghpkg.HumanMergePathsConfigKey)
 }
 
 // sentinelMergeRefusal is the 409 a merge decision answers on a PR wearing

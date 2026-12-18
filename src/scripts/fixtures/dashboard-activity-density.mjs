@@ -5,6 +5,7 @@ export function activityDensityFixture(input) {
   if (!panel) throw new Error('Actual Activity Monitor panel is missing');
   const nowMs = Date.now(), observed = new Date(nowMs).toISOString();
   const attnLine = document.getElementById('activity-monitor-attn-line');
+  const skeleton = panel.querySelector(':scope > .ham-skeleton');
   const saved = { data: _stageTracker, rows: _stageTrackerRows,
     attnLine: attnLine ? attnLine.innerHTML : null,
     role: window._hiveRole, user: window._hiveUser,
@@ -125,6 +126,7 @@ export function activityDensityFixture(input) {
     stageTrackerCloseDecisionPop(false);
     if (typeof hideConfigTooltip === 'function') hideConfigTooltip();
     host.remove();
+    if (skeleton && !skeleton.isConnected) panel.prepend(skeleton);
     if (attnLine) attnLine.innerHTML = saved.attnLine;
     _stageTracker = saved.data;
     _stageTrackerRows = saved.rows;
@@ -164,13 +166,17 @@ export function activityDensityFixture(input) {
     _stageTrackerRows = ordered;
     if (phone && attnLine) {
       const f = stageTrackerNormalizeFilter(_stageTrackerFilter);
-      attnLine.innerHTML = stageTrackerAttentionLineHtml(stageTrackerWaitingOnYou({ items }).count || 0,
+      attnLine.innerHTML = stageTrackerAttentionLineHtml(stageTrackerYourTurn({ items }).count || 0,
         items.filter(stageTrackerNeedsAttention).length, f.waitingOnYou);
     }
     stageTrackerPreparationVisualSync(_stageTracker, ordered, ordered, stages, nowMs);
     const rows = ordered.map(item => ({ key: stageTrackerItemKey(item), html: stageTrackerRowHtml(item, stages, ctx) }));
     for (const row of stageTrackerPreparationInlineRows(rows, ordered, stages)) host.appendChild(stageTrackerRowNode(row.key, row.html));
-    panel.appendChild(host);
+    // The fixture is the panel's content for this acceptance state: replace
+    // the cold-load skeleton (or any real rows) so the chrome probe measures
+    // only the fixture's note and rows.
+    panel.replaceChildren(host);
+    if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
     if (panel.dataset.hamWired !== '1') stageTrackerWireRowActions(panel);
   } catch (error) {
     window.__activityDensityCleanup();

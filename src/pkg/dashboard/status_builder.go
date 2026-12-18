@@ -336,7 +336,17 @@ type AgentStatusPayload struct {
 	Timestamp        string                    `json:"timestamp"`
 	Agents           []FrontendAgent           `json:"agents"`
 	ConfiguredAgents []FrontendConfiguredAgent `json:"configuredAgents"`
-	GovMode          string                    `json:"govMode"`
+	// ClankerAgents lists the hive agents currently being run by a Clanker,
+	// keyed by connection so the hive's own agent of the same role is never
+	// relabelled. Server-derived; the broadcast paths stamp it.
+	ClankerAgents []FrontendClankerAgent `json:"clankerAgents,omitempty"`
+	// Doctors lists the Clanker-run hive doctors currently connected. It is
+	// server-derived from admitted connections (see ContributeWSHub.ClankerDoctors)
+	// and is deliberately NOT filled by BuildAgentOnlyStatus, which has no hub:
+	// the broadcast paths stamp it. Each entry names the USER running the
+	// Clanker, not a synthetic agent name.
+	Doctors []FrontendDoctor `json:"doctors,omitempty"`
+	GovMode string           `json:"govMode"`
 	// HiddenAgents is diagnostic-only (#6581): runtime entries the manager
 	// reports that were left out of Agents, and why. See HiddenAgentInfo.
 	HiddenAgents []HiddenAgentInfo `json:"hiddenAgents,omitempty"`
@@ -415,6 +425,12 @@ func (o statusOptions) ownershipEnvAdjust(env *ownershipEnv) {
 	env.mergeLaneTakesAuthor = o.mergeLaneTakesAuthor
 	env.trustedBotReviewAdvisory = o.trustedBotReviewAdvisory
 	env.supersededPR = o.supersededPR
+	if o.hub != nil && o.hub.server != nil {
+		server := o.hub.server
+		env.stuckDelegatedDecision = func(repo string, number int) (string, bool) {
+			return checkStuckDelegatedDecision(server, repo, number)
+		}
+	}
 }
 
 func BuildFrontendStatus(
@@ -505,6 +521,7 @@ func BuildFrontendStatus(
 		Platform:              buildPlatform(cfg),
 		Security:              buildSecurity(cfg),
 		ReleaseLineLag:        buildReleaseLineLag(),
+		RequestWatcher:        buildRequestWatcher(ghClient),
 		Providers:             buildProviderStatus(agents, cfg),
 	}
 	payload.ListedAt = statusListedAt(actionable)
@@ -3024,6 +3041,15 @@ func copyHealthMap(m map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
+}
+
+// buildRequestWatcher reads the issue-request watcher's fold counter; nil
+// without a GitHub client, where no watcher runs.
+func buildRequestWatcher(ghClient *github.Client) *FrontendRequestWatcher {
+	if ghClient == nil {
+		return nil
+	}
+	return &FrontendRequestWatcher{Consolidated: ghClient.IssueFoldCount()}
 }
 
 func buildHealth(ghClient *github.Client, ctx context.Context) map[string]any {

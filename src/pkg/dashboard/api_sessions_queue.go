@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/hivecommons/crux/agent/panesignal"
 )
 
 // Queued Send. POST /api/sessions/{id}/input no longer pastes at once: with
@@ -124,8 +126,8 @@ const sessionSpinnerGlyphs = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⠂⠐"
 // sessionIdleHeuristics is the per-vendor table (documented in
 // docs/api-reference/sessions.md, "Queued Send"). The last row is the default.
 var sessionIdleHeuristics = []sessionIdleHeuristic{
-	{vendors: []string{"claude"}, promptPrefixes: []string{"›", ">"}, busyMarkers: []string{"esc to interrupt", "to interrupt"}},
-	{vendors: []string{"copilot"}, promptPrefixes: []string{">", "›"}, busyMarkers: []string{"esc to interrupt", "to interrupt", "to cancel"}},
+	{vendors: []string{"claude"}, promptPrefixes: []string{"›", ">", "❯"}, busyMarkers: []string{"esc to interrupt", "to interrupt"}},
+	{vendors: []string{"copilot"}, promptPrefixes: []string{">", "›", "❯"}, busyMarkers: []string{"esc to interrupt", "to interrupt", "to cancel"}},
 	{vendors: []string{"codex"}, promptPrefixes: []string{"›", ">"}, busyMarkers: []string{"esc to interrupt", "to interrupt", "working"}},
 	{vendors: nil, promptPrefixes: []string{"›", ">", "❯"}, busyMarkers: []string{"to interrupt"}},
 }
@@ -143,11 +145,13 @@ func sessionIdleHeuristicFor(vendor string) sessionIdleHeuristic {
 
 // sessionPaneIdle reports whether a capture of the pane's last lines shows the
 // vendor CLI waiting at an empty prompt. An empty capture (nothing drawn yet)
-// is not idle.
+// is not idle. A question form or permission dialog that draws a bare prompt
+// glyph (Copilot's ask-user form ends on a lone ❯ above "esc cancel") is not
+// idle either: a Send would be typed into it as the answer (#24217).
 func sessionPaneIdle(vendor, capture string) bool {
 	h := sessionIdleHeuristicFor(vendor)
 	lines := sessionPaneLines(capture)
-	if len(lines) == 0 || sessionPaneBusy(h, lines) {
+	if len(lines) == 0 || sessionPaneBusy(h, lines) || sessionPaneShowsForm(capture) {
 		return false
 	}
 	tail := lines
@@ -162,6 +166,13 @@ func sessionPaneIdle(vendor, capture string) bool {
 		}
 	}
 	return false
+}
+
+// sessionPaneShowsForm reports a CLI question form or permission dialog on the
+// pane. Their footers sit at the bottom of the capture, so the 12-line window
+// always holds the marker even when the form itself is taller.
+func sessionPaneShowsForm(capture string) bool {
+	return panesignal.ShowsCopilotQuestionForm(capture) || panesignal.ShowsClaudePermissionDialog(capture)
 }
 
 // sessionPaneLines is the capture's non-empty lines without their frames.

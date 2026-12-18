@@ -125,6 +125,7 @@ func contributorLanePolicyFunc(cfg *config.Config) func() automerge.ContributorL
 			HiveID:                             cfg.HiveID,
 			Soak:                               time.Duration(p.EffectiveSoakMinutes()) * time.Minute,
 			RequireReviewerVerdict:             p.EffectiveRequireReviewerVerdict(),
+			TrustedApprovalSatisfies:           cfg.Review.TrustedApprovalSatisfies,
 			Repos:                              p.RepoSet(),
 			ExcludeLabels:                      p.ExcludeLabelSet(),
 			RequireTiers:                       p.RequireTierSet(),
@@ -161,6 +162,7 @@ func forkPRAutomationPolicyFunc(cfg *config.Config) func() automerge.ForkPRAutom
 			OKToTestEnabled: p.OKToTest.IsEnabled(),
 			OKToTestMinAge:  p.OKToTest.EffectiveMinAge(),
 			OKToTestRepos:   p.OKToTest.RepoSet(),
+			OKToTestAppOwn:  p.OKToTest.AppOwnEnabled(),
 		}
 	}
 }
@@ -229,7 +231,9 @@ func stageLabelPolicyFunc(cfg *config.Config) func() automerge.StageLabelPolicy 
 
 // dashboardOwnerLogin answers StageLabelPolicy.OwnerAuthor from
 // dashboard.authorized_users: an owner's PR is a person's, never adopted
-// (hivecommons/hive#15202).
+// (hivecommons/hive#15202). A login the hub's list dropped within
+// ownerGraceWindow still counts (hivecommons/hive#25018), so one short
+// heartbeat cannot hand a person's PR to the hive.
 func dashboardOwnerLogin(cfg *config.Config) func(login string) bool {
 	return func(login string) bool {
 		login = strings.TrimSpace(strings.TrimPrefix(login, "@"))
@@ -241,7 +245,7 @@ func dashboardOwnerLogin(cfg *config.Config) func(login string) bool {
 				return true
 			}
 		}
-		return false
+		return hiveOwnerGrace.recent(login, ownerGraceClock())
 	}
 }
 
@@ -756,14 +760,23 @@ func setMergeEligibleLaneGate(g github.MergeRequestPolicyGate) {
 // restating the rule. The gate itself owns author exemptions: hive attribution
 // describes provenance, not contributor trust. An unreadable gate leaves the
 // PR listed — the relay still re-checks it at merge time.
-func relayLaneRefusal(pr github.PullRequest, fullRepo string, logger *slog.Logger) string {
+//
+// The gate's deadline is derived from the caller's ctx, not from
+// context.Background(): a hive that has been told to shut down must stop
+// asking GitHub about PRs it will never act on (hivecommons/hive#24638). A
+// ctx that is already done returns "" without calling the gate; the caller
+// abandons the pass in that case.
+func relayLaneRefusal(ctx context.Context, pr github.PullRequest, fullRepo string, logger *slog.Logger) string {
 	mergeEligibleLaneGateMu.RLock()
 	gate := mergeEligibleLaneGate
 	mergeEligibleLaneGateMu.RUnlock()
 	if gate == nil {
 		return ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if ctx.Err() != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	refusal, err := gate(ctx, fullRepo, pr.Number, pr.HeadSHA)
 	if err != nil {
@@ -924,6 +937,12 @@ type mergeGates struct {
 	shadowReview          bool
 	reviewArtifact        review.Artifact
 	reviewLoaded          bool
+	// trustedApprovalMerger is set only while review.trusted_approval_satisfies
+	// is on (trustedApprovalSatisfiesMerger): a trusted merger's APPROVED
+	// review on the head then stands in for a missing or incomplete swarm
+	// verdict (trustedApprovalStandsIn, hivecommons/hive#24888). nil keeps
+	// the review gate as it was.
+	trustedApprovalMerger automerge.MergerAuthorizer
 	requiredChecks        map[string]bool
 	// adopted marks a contributor PR the hive adopted in place (stage 074):
 	// the hive's fix lane owns its branch, so merge-only blocks such as the
@@ -1113,7 +1132,8 @@ func classifyMergeEligibility(pr github.PullRequest, held bool, fullRepo string,
 		if !g.reviewLoaded {
 			return mergeBucketSkip, blockedOrOutstanding("review approval required, but review-verdicts.json is unavailable"), ""
 		}
-		if !g.reviewArtifact.HasAggregateApproval(fullRepo, pr.Number, pr.HeadSHA) {
+		_, standsIn := trustedApprovalStandsIn(g.reviewArtifact, fullRepo, pr, g.trustedApprovalMerger)
+		if !standsIn && !g.reviewArtifact.HasAggregateApproval(fullRepo, pr.Number, pr.HeadSHA) {
 			// A head the hive's review returned for changes is not
 			// "awaiting" anything from the review, and its reason says so
 			// (the flag is set for it above, whatever gate fails first).
@@ -1312,6 +1332,53 @@ func reviewChangesRequestedHead(g mergeGates, fullRepo string, pr github.PullReq
 	}
 	agg, ok := g.reviewArtifact.AggregateFor(fullRepo, pr.Number, pr.HeadSHA)
 	return ok && agg.Verdict == review.VerdictChangesRequested && !agg.RequiresHuman
+}
+
+// trustedApprovalSatisfiesMerger is the authorizer the review gate and the
+// review planner use for review.trusted_approval_satisfies
+// (hivecommons/hive#24888): trustedMergerFunc while the setting is on, nil
+// (the setting's off state) otherwise. The setting is read on every call so
+// a config reload applies on the next tick.
+func trustedApprovalSatisfiesMerger(cfg *config.Config) automerge.MergerAuthorizer {
+	if cfg == nil || !cfg.Review.TrustedApprovalSatisfies {
+		return nil
+	}
+	return trustedMergerFunc(cfg)
+}
+
+// trustedApprovalStandsIn reports the trusted merger whose APPROVED review
+// on pr's current head stands in for the swarm verdict under
+// review.trusted_approval_satisfies (hivecommons/hive#24888). It reads the
+// newest trusted human review the PR enumeration already gathered
+// (ProtectionFacts.LatestHumanReview*), so it costs no API call: a later
+// change request from any trusted person replaces that review and stops the
+// approval counting. It stands in only where the swarm has written no
+// verdict for the head or an incomplete one; a changes_requested, reject or
+// requires_human aggregate on the head still decides. The author's own
+// approval never counts. trusted nil (the setting off) stands in for nothing.
+func trustedApprovalStandsIn(artifact review.Artifact, fullRepo string, pr github.PullRequest, trusted automerge.MergerAuthorizer) (string, bool) {
+	head := strings.TrimSpace(pr.HeadSHA)
+	if trusted == nil || head == "" || pr.Protection == nil {
+		return "", false
+	}
+	p := pr.Protection
+	if p.LatestHumanReviewState != github.ReviewDecisionApproved || !review.SameHeadSHA(p.LatestHumanReviewCommit, head) {
+		return "", false
+	}
+	by := strings.TrimSpace(p.LatestHumanReviewBy)
+	if by == "" || strings.EqualFold(by, strings.TrimSpace(pr.Author)) || !trusted(by) {
+		return "", false
+	}
+	if agg, ok := artifact.AggregateFor(fullRepo, pr.Number, head); ok {
+		switch agg.Verdict {
+		case review.VerdictChangesRequested, review.VerdictReject, review.VerdictRequiresHuman:
+			return "", false
+		}
+		if agg.RequiresHuman || agg.DecisionRequested {
+			return "", false
+		}
+	}
+	return by, true
 }
 
 // hiveMergeQueueBases is the one merge-queue base memory the sweep engines
@@ -1751,7 +1818,13 @@ func hasLabel(labels []string, want string) bool {
 	return false
 }
 
-func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldResult, org string, escalatedPRs map[string]bool, enforceIntent bool, intentVerdicts map[string]intent.Verdict, requireReviewApproval bool, requiredChecks map[string]bool, holdDriftPRs map[string]bool, cfg *config.Config, logger *slog.Logger) map[string]github.MergeVerdict {
+// writeMergeEligible classifies every open PR and rewrites merge-eligible.json
+// and ci-failing.json. When ctx is done before the pass finishes (SIGTERM
+// during a rolling upgrade), it stops evaluating PRs and writes neither file:
+// a half-evaluated verdict set must not replace the last complete one, nor
+// overwrite the file the replacement process already wrote
+// (hivecommons/hive#24638). The verdicts gathered so far are still returned.
+func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult, hold github.HoldResult, org string, escalatedPRs map[string]bool, enforceIntent bool, intentVerdicts map[string]intent.Verdict, requireReviewApproval bool, requiredChecks map[string]bool, holdDriftPRs map[string]bool, cfg *config.Config, logger *slog.Logger) map[string]github.MergeVerdict {
 	// holdDriftPRs ("repo/number", same keying as holdSet) are PRs whose hold
 	// just lifted on a branch that MOVED while hold-gated (#5589). They are
 	// treated exactly like held PRs — invisible to both the eligible and the
@@ -1980,12 +2053,17 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 		shadowReview:          cfg != nil && cfg.Review.Shadow && !requireReviewApproval,
 		reviewArtifact:        reviewArtifact,
 		reviewLoaded:          reviewLoaded,
+		trustedApprovalMerger: trustedApprovalSatisfiesMerger(cfg),
 		requiredChecks:        requiredChecks,
 		humanMergeRule:        humanMergeRuleFor(cfg),
 	}
 	seen := make(map[string]bool, len(candidates))
 	openPRs := make(map[string]bool, len(candidates))
 	for _, cand := range candidates {
+		if ctx.Err() != nil {
+			logger.Info("merge-eligible pass abandoned: context done; leaving merge-eligible.json and ci-failing.json unchanged", "evaluated", len(seen), "candidates", len(candidates), "error", ctx.Err())
+			return verdicts
+		}
 		pr := cand.pr
 		key := fmt.Sprintf("%s/%d", pr.Repo, pr.Number)
 		if seen[key] {
@@ -2037,7 +2115,7 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 		prGates.offGitHub = cfg != nil && !cfg.RepoOnGitHub(pr.Repo)
 		bucket, verdict, intentReason := classifyMergeEligibility(pr, held, fullRepo, prGates)
 		if bucket == mergeBucketEligible {
-			if refusal := relayLaneRefusal(pr, fullRepo, logger); refusal != "" {
+			if refusal := relayLaneRefusal(ctx, pr, fullRepo, logger); refusal != "" {
 				bucket = mergeBucketSkip
 				verdict = relayRefusalVerdict(refusal, prGates.repoAutoMergeOff)
 				verdict.CIReportingStall = relayRefusalCIReportingStall(refusal, fullRepo, pr)
@@ -2056,6 +2134,11 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 		}
 		if bucket == mergeBucketEligible {
 			now := time.Now()
+			if prGates.requireReviewApproval && !prGates.reviewArtifact.HasAggregateApproval(fullRepo, pr.Number, pr.HeadSHA) {
+				if approver, ok := trustedApprovalStandsIn(prGates.reviewArtifact, fullRepo, pr, prGates.trustedApprovalMerger); ok {
+					logger.Info("review gate satisfied by a trusted approval on the head (review.trusted_approval_satisfies)", "repo", fullRepo, "number", pr.Number, "head", pr.HeadSHA, "approver", approver)
+				}
+			}
 			recordReviewShadow(cfg, logger, pr, fullRepo, prGates, now)
 			recordIntentShadow(cfg, logger, enforceIntent, intentVerdicts, pr, fullRepo, now)
 		}
@@ -2264,6 +2347,14 @@ func writeMergeEligible(actionable *github.ActionableResult, hold github.HoldRes
 			DCO:       dco,
 			HeadSHA:   pr.HeadSHA,
 		})
+	}
+
+	if ctx.Err() != nil {
+		// The last PR's lane gate may have been cut short by the
+		// cancellation; its verdict is not trustworthy enough to publish, and a
+		// partial openPRs set must not prune the adopted fix-ci routes.
+		logger.Info("merge-eligible pass abandoned: context done; leaving merge-eligible.json and ci-failing.json unchanged", "evaluated", len(seen), "candidates", len(candidates), "error", ctx.Err())
+		return verdicts
 	}
 
 	if len(openPRs) > 0 {

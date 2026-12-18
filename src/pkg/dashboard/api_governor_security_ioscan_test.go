@@ -386,3 +386,47 @@ func TestGovernorSecurityClassifierReasoningEffortRoundTrip(t *testing.T) {
 		t.Fatalf("empty did not clear reasoning effort: code=%d value=%q", rec.Code, deps.Config.Ioscan.Classifier.ReasoningEffort)
 	}
 }
+
+// ioscan.classifier.model is shown and saved by Settings > Security > Input
+// Defense and reinstalls the classifier, so a hive that boots from its
+// persisted runtime config can still change the classifier model.
+func TestGovernorSecurityClassifierModelRoundTrip(t *testing.T) {
+	s, deps := apiServer(t)
+	applied := 0
+	deps.IoscanConfigApplied = func() { applied++ }
+
+	sec := decodeJSON(t, doGet(s, "/api/config/governor"))["security"].(map[string]any)
+	if sec["ioscanClassifierModel"] != "" {
+		t.Fatalf("classifier model default = %v, want empty", sec["ioscanClassifierModel"])
+	}
+
+	rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierModel": " claude-haiku-4-5 "})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT security = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if got := deps.Config.Ioscan.Classifier.Model; got != "claude-haiku-4-5" {
+		t.Fatalf("stored classifier model = %q, want %q", got, "claude-haiku-4-5")
+	}
+	if applied != 1 {
+		t.Fatalf("IoscanConfigApplied calls = %d, want 1", applied)
+	}
+	sec = decodeJSON(t, doGet(s, "/api/config/governor"))["security"].(map[string]any)
+	if sec["ioscanClassifierModel"] != "claude-haiku-4-5" {
+		t.Fatalf("classifier model reported back as %v, want claude-haiku-4-5", sec["ioscanClassifierModel"])
+	}
+
+	// A save that does not touch the key leaves it alone.
+	if rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierReasoningEffort": "low"}); rec.Code != http.StatusOK || deps.Config.Ioscan.Classifier.Model != "claude-haiku-4-5" {
+		t.Fatalf("unrelated save changed classifier model: code=%d value=%q", rec.Code, deps.Config.Ioscan.Classifier.Model)
+	}
+
+	// A refused save leaves it alone too.
+	if rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierModel": "other", "ioscanClassifierReasoningEffort": "bogus"}); rec.Code != http.StatusBadRequest || deps.Config.Ioscan.Classifier.Model != "claude-haiku-4-5" {
+		t.Fatalf("refused save: code=%d value=%q, want 400 and unchanged", rec.Code, deps.Config.Ioscan.Classifier.Model)
+	}
+
+	// Empty restores the endpoint or gateway default model.
+	if rec := doPut(s, "/api/config/governor/security", map[string]any{"ioscanClassifierModel": ""}); rec.Code != http.StatusOK || deps.Config.Ioscan.Classifier.Model != "" {
+		t.Fatalf("empty did not clear classifier model: code=%d value=%q", rec.Code, deps.Config.Ioscan.Classifier.Model)
+	}
+}

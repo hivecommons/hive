@@ -52,6 +52,18 @@ type linkedIssueFront struct {
 	// (base.ref and base.repo.default_branch) alongside body.
 	baseRef       string
 	defaultBranch string
+	// dcoRequired configures the lane's repo to require DCO
+	// (governor.labels.stage.dco.required), see configure.
+	dcoRequired bool
+}
+
+// configure applies the front's repo policy to a lane's engine.
+func (f *linkedIssueFront) configure(c *Engine) {
+	if f.dcoRequired {
+		c.stageLabelPolicy = func() StageLabelPolicy {
+			return StageLabelPolicy{DCORequired: func(string) (bool, bool) { return true, true }}
+		}
+	}
 }
 
 func (f *linkedIssueFront) setBody(body string) {
@@ -409,6 +421,23 @@ func TestFiledForHelpParksOnlyTheFilingAgentsPR(t *testing.T) {
 	front.set("acme/widget#42", linkedIssue{state: "open"})
 	if reason, err := sweep(); err != nil || reason != "" || merges != 1 {
 		t.Fatalf("marker removed: reason=%q err=%v merges=%d", reason, err, merges)
+	}
+}
+
+// hivecommons/hive#24307 (kubestellar/docs#8018): the marked issue was
+// closed while the filer's green PR waited, and the PR stayed parked at 085
+// until a person approved it. Closing the issue ends the request for outside
+// help, so the next sweep merges without anyone touching the marker.
+func TestFiledForHelpClosedIssueLetsTheFilersPRMerge(t *testing.T) {
+	merges := 0
+	api := newSelfSweepGuardAPI(t, selfSweepFixture{mergeApplied: true, mergeCalls: &merges})
+	defer api.Close()
+	front, srv := newLinkedIssueFrontFor(t, api.URL, linkedIssue{state: "closed", body: hgithub.FiledForHelpMarker("scanner")})
+	defer srv.Close()
+	front.setBody("Closes #42\n\n-- hive: agent=scanner")
+	c := newAutoMergeSweepClient(srv.URL)
+	if _, reason, err := c.trySweepSelfAuthoredPR(context.Background(), "acme/widget", "acme", "widget", 7, true); err != nil || reason != "" || merges != 1 {
+		t.Fatalf("closed marked issue: reason=%q err=%v merges=%d", reason, err, merges)
 	}
 }
 

@@ -64,6 +64,22 @@ func TestDocExamplesValidate(t *testing.T) {
     when: t.stage_to == "plan"
     params:
       agent: architect`,
+		`hooks:
+  - name: pr-needs-author
+    on: pr_stage_changed
+    action: notify
+    when: attr(t.attrs, "to_stage") == "needs-author" && attr(t.attrs, "from_stage") != "needs-author"
+    params:
+      priority: default
+      title: PR sent back for author fixes`,
+		`hooks:
+  - name: pr-merged-clanker
+    on: pr_merged
+    action: notify
+    when: t.repo == "hivecommons/hive" && attr(t.attrs, "author_kind") == "clanker"
+    params:
+      priority: low
+      title: Clanker PR merged`,
 	}
 	for i, ex := range examples {
 		var cfg config.Config

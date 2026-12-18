@@ -445,7 +445,10 @@ function headlessQuotaExhaustion(diagnostic, backend, nowMs = Date.now()) {
     if (!/^ERROR:\s+You[’']ve hit your usage limit\./i.test(line)) return null;
     return { line: line.slice(0, 500), resetMs: null, requiresRecovery: true };
   }
-  if (backend === 'claude') {
+  // fakeclaude (fake-hub fixture, #24541) prints the same limit line the
+  // claude CLI prints, so the fixture's quota refusal is booked by the real
+  // hold logic rather than a parallel one.
+  if (backend === 'claude' || backend === 'fakeclaude') {
     if (!CLAUDE_HEADLESS_LIMIT_RE.test(line)) return null;
     const resetMs = parseClaudeLimitResetMs(line, nowMs);
     if (resetMs === null) return { line: line.slice(0, 500), resetMs: null };
@@ -557,10 +560,18 @@ function blockingPromptKey(text, backend) {
   // agy: "Terms of Service & Data Use" ends on a [Previous] [Done] button row
   // with focus on the CHECKBOX above it, where Enter toggles consent instead of
   // advancing ("enter Toggle"). A bare Enter therefore never leaves this page.
-  // Down moves to the button row, Right selects [Done]; the caller appends
+  // When the data-use/telemetry checkbox defaults to checked ([x]/[✓]), toggle
+  // it off with Enter first before moving Down Right to [Done] so auto-dismiss
+  // does not silently opt the contributor into telemetry (#24071). When already
+  // unchecked ([ ]), Down Right moves straight to [Done]; the caller appends
   // Enter. The other two steps (theme picker, folder trust) do advance on a
   // bare Enter and deliberately fall through to null.
-  if (backend === 'agy' && /Terms of Service & Data Use/.test(recent) && /\[(?:Previous|Back)\]\s+\[Done\]/.test(recent)) return 'Down Right';
+  if (backend === 'agy' && /\[(?:Previous|Back)\]\s+\[Done\]/.test(recent)) {
+    const tosTail = paneTail(text, 25);
+    if (/Terms of Service & Data Use/.test(tosTail)) {
+      return /\[[xX✓✔]\]/.test(tosTail) ? 'Enter Down Right' : 'Down Right';
+    }
+  }
   // agy: post-error feedback survey — "How's the CLI experience so far? Help us
   // improve: [1] Good [2] Fine [3] Bad [0] Skip" (#6541, rendered right after
   // the quota banner). Skip it: answering a satisfaction survey is not the
@@ -575,6 +586,11 @@ function blockingPromptKey(text, backend) {
 
 function classifyReadiness(text, backend) {
   if (backend === 'codex' && codexQuotaExhaustion(text)) return 'quota-exhausted';
+  // fakeclaude (the fake-hub fixture CLI, #24541) is claude-shaped on purpose:
+  // its login wall and ready chrome use the same wording so a client test of
+  // the interactive path exercises THIS classifier, not a special case. It
+  // draws no consent/trust menus, so only the readiness half is shared.
+  if (backend === 'fakeclaude') backend = 'claude';
   if (backend === 'claude') {
       // Order matters, as it does for bob and codex below: the blocked states
       // are classified FIRST, so a pane sitting on a login or trust gate is
@@ -698,6 +714,14 @@ function classifyReadiness(text, backend) {
       // "0" (Skip).
       if (/How'?s the CLI experience so far/i.test(recent) && /\[0\]\s*Skip/.test(recent)) return 'onboarding';
       if (/Choose your color scheme|Terms of Service & Data Use|Do you trust the contents|I trust this (?:folder|directory)|Welcome to (?:the )?Antigravity/i.test(recent)) return 'onboarding';
+      // Both first-run wizard screens push their heading above the 15-line
+      // tail on current agy: "Choose your color scheme:" sits ~25 lines above
+      // the bottom (22-line theme preview box), and "Terms of Service & Data
+      // Use" sits 16+ lines above the bottom. Check a wider tail only when the
+      // live wizard footer is in the 15-line tail so stale scrollback prose
+      // above a normal prompt still cannot match (#24071).
+      if (/\[Next\]/.test(recent) && /enter Confirm/i.test(recent) && /Choose your color scheme/i.test(paneTail(text, 35))) return 'onboarding';
+      if (/\[(?:Previous|Back)\]\s+\[Done\]/.test(recent) && /Terms of Service & Data Use/.test(paneTail(text, 25))) return 'onboarding';
       // agy shows "? for shortcuts" at the bottom when its interactive prompt
       // is ready. The generic />\s*$/ fires too early during splash, and the
       // wizard's selection cursor is also ❯.

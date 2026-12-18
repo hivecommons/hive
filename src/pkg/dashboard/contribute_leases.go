@@ -89,6 +89,11 @@ type taskLease struct {
 	// PR created before it, and naming no issue, is not the task's work
 	// (contribute_pr_relevance.go, #19985).
 	issuedAt time.Time
+	// pausedAt is when the relay first paused this task (task_pause_v1,
+	// hivecommons/hive#24537). It lives on the lease, and is persisted, so a
+	// reconnect or a hub restart cannot restart the hive's maximum hold;
+	// task_resumed clears it. Zero when the task is not paused.
+	pausedAt time.Time
 	// claimedBy / claimExpiresAt / claimPosted record the issue claim the hub
 	// asserted for this task (hivecommons/hive#8380): who, until when, and
 	// whether the claim comment reached the forge or lives on this lease only
@@ -319,6 +324,10 @@ func (h *ContributeWSHub) recordLeaseForKeyStage(identity, taskID, repo string, 
 	}
 	if prev != nil && !prev.issuedAt.IsZero() && prev.taskID == taskID {
 		h.leases[k].issuedAt = prev.issuedAt
+	}
+	// A re-record of the same task keeps its pause clock (#24537).
+	if prev != nil && prev.taskID == taskID {
+		h.leases[k].pausedAt = prev.pausedAt
 	}
 	// #5681: a lease the hub issued must outlive the process that issued it.
 	if h.server != nil {
@@ -914,7 +923,11 @@ func (h *ContributeWSHub) renewLease(identity, taskID string, now time.Time) err
 	var renewed *taskLease
 	var saveErr error
 	if l := h.leaseForLocked(identity, taskID); l != nil {
-		l.expiresAt = now.Add(leaseTTL)
+		// A paused lease (#24537) runs to its pause deadline; progress may
+		// lengthen it, never cut it short.
+		if exp := now.Add(leaseTTL); l.pausedAt.IsZero() || exp.After(l.expiresAt) {
+			l.expiresAt = exp
+		}
 		copyLease := *l
 		renewed = &copyLease
 		// #5681: persist the EXTENDED window. Without this a restart would restore
@@ -991,6 +1004,16 @@ func completionReleaseReason(verdict string) string {
 		return "task completed without a PR"
 	}
 	return "task completed: " + verdict
+}
+
+// completionKeepsClaim reports whether a completion reason must leave the claim
+// standing instead of releasing it. A no_work_needed verdict is the relay's
+// GUESS that nothing remains; releasing on it dropped a live claim four
+// minutes into the work (hivecommons/hive#24200, reason=
+// task_completed:_no_work_needed), so the claim now runs to an explicit
+// /unclaim, the issue closing, or its TTL (hivecommons/hive#24247).
+func completionKeepsClaim(reason string) bool {
+	return strings.TrimSpace(reason) == completionReleaseReason(completionVerdictNoWorkNeeded)
 }
 
 // revokeLeaseWithReason is revokeLease with the release reason the integration
@@ -1159,6 +1182,8 @@ type persistedLease struct {
 	// duration anchor after a resume. omitempty and a pointer, so a lease
 	// written before it existed loads with the start unknown.
 	AssignedAt *time.Time `json:"assigned_at,omitempty"`
+	// PausedAt (#24537); omitempty keeps an unpaused lease's record unchanged.
+	PausedAt *time.Time `json:"paused_at,omitempty"`
 	// Retirement tombstones share the atomic lease ledger, but never expire.
 	RetiredReason string `json:"retired_reason,omitempty"`
 	// BundleKeys (#22408); omitempty keeps a single-issue lease's record
@@ -1290,6 +1315,10 @@ func (h *ContributeWSHub) saveLeasesLocked() error {
 		if !l.assignedAt.IsZero() {
 			at := l.assignedAt
 			rec.AssignedAt = &at
+		}
+		if !l.pausedAt.IsZero() {
+			at := l.pausedAt
+			rec.PausedAt = &at
 		}
 		records = append(records, rec)
 	}
@@ -1462,6 +1491,9 @@ func (h *ContributeWSHub) loadLeases() {
 		}
 		if rec.AssignedAt != nil {
 			l.assignedAt = *rec.AssignedAt
+		}
+		if rec.PausedAt != nil {
+			l.pausedAt = *rec.PausedAt
 		}
 		h.leases[leaseKey(rec.Identity, rec.TaskID)] = l
 		if rec.Gen > maxGen {
@@ -1830,8 +1862,10 @@ func (h *ContributeWSHub) reclaimExpiredLeases(now time.Time) int {
 		c.mu.Lock()
 		// Only a connection actively holding a task with a started lease clock can
 		// expire; a zero lastLeaseRenew means no active lease (idle or just released).
+		// A paused task (task_pause_v1) is not wedged: sweepPausedTasks
+		// holds it to the hive's maximum pause instead (#24537).
 		expired := c.currentTask != nil && !c.lastLeaseRenew.IsZero() &&
-			now.Sub(c.lastLeaseRenew) > wsTaskTimeout
+			now.Sub(c.lastLeaseRenew) > wsTaskTimeout && !c.pausedLocked()
 		if expired {
 			released := *c.currentTask
 			lastProgress := c.lastLeaseRenew

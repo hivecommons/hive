@@ -705,6 +705,7 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 		}
 	}
 
+	var pendingReporting []*gh.CheckRun
 	// checkRunsForPR above already dropped the foreign runs that must not hide
 	// a required red; a non-required check keeps the newest run of any suite.
 	for _, cr := range latestCheckRunsByNameAndApp(allCheckRuns) {
@@ -751,6 +752,9 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 				block("required-check-pending:" + name)
 			} else {
 				block("check-pending")
+			}
+			if opts.PRNumber > 0 && (st.Reason == "check-pending" || strings.HasPrefix(st.Reason, "required-check-pending:")) {
+				pendingReporting = append(pendingReporting, cr)
 			}
 			continue
 		}
@@ -851,14 +855,8 @@ func EvaluateCommitCI(ctx context.Context, client *gh.Client, owner, repo, sha s
 		}
 	}
 	st.Green = st.Reason == ""
-	if !st.Green && strings.HasPrefix(st.Reason, "required-check-pending:") && opts.PRNumber > 0 {
-		var pending []*gh.CheckRun
-		for _, check := range latestCheckRunsByNameAndApp(allCheckRuns) {
-			if required[check.GetName()] && check.GetStatus() != "completed" {
-				pending = append(pending, check)
-			}
-		}
-		st.Reporting = sharedCIReportingCache.observe(ctx, client, owner, repo, sha, opts, pending)
+	if len(pendingReporting) > 0 {
+		st.Reporting = sharedCIReportingCache.observe(ctx, client, owner, repo, sha, opts, pendingReporting)
 		if reason := ciReportingReason(st.Reporting); reason != "" {
 			st.Reason = reason
 		}

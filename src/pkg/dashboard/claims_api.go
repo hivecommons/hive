@@ -68,7 +68,7 @@ func (s *Server) InstallClaimHooks(base claims.Hooks) {
 	}
 	l.SetCommitCheck(s.integrationClaimCommit)
 	prevTaken := base.OnTakenOver
-	prevClaimed, prevReleased := base.OnClaimed, base.OnReleased
+	prevClaimed, prevReleased, prevOverride := base.OnClaimed, base.OnReleased, base.OnOwnerOverride
 	base.OnClaimed = func(c claims.Claim, outcome claims.Outcome) {
 		s.integrationClaimObserved(c)
 		if prevClaimed != nil {
@@ -85,6 +85,12 @@ func (s *Server) InstallClaimHooks(base claims.Hooks) {
 		}
 		s.contributorReleasedForHumanClaim(c, reason)
 	}
+	base.OnOwnerOverride = func(c claims.Claim, actor, reason string) {
+		if prevOverride != nil {
+			prevOverride(c, actor, reason)
+		}
+		s.auditOwnerUnclaim(c, actor, reason)
+	}
 	base.OnTakenOver = func(now, previous claims.Claim) {
 		s.contributeHub.noteContributorClaimReleased(previous)
 		s.integrationRelease(previous.Key(), previous.Holder, uint64(previous.ClaimedAt.UnixNano()), "claim takeover")
@@ -95,6 +101,20 @@ func (s *Server) InstallClaimHooks(base claims.Hooks) {
 		s.preemptDisplacedHolder(now, previous)
 	}
 	l.SetHooks(base)
+}
+
+// auditOwnerUnclaim records a hive owner's `/unclaim` comment releasing a
+// claim someone else held (hivecommons/hive#24823) as the same claim_release
+// audit row a dashboard or admin MCP release writes, with the owner as the
+// actor. Those releases audit in handleClaimRelease; this one has no request.
+// The actor arrives through the ledger's OnOwnerOverride hook from the caller
+// that read the owner's comment, never from the reason text, which a holder's
+// own release can set to anything.
+func (s *Server) auditOwnerUnclaim(c claims.Claim, actor, reason string) {
+	if actor == "" {
+		return
+	}
+	s.AuditLog(actor, "claim_release", claimReleaseAuditDetail(c, reason), "")
 }
 
 // preemptDisplacedHolder is the "stop work and move on" signal for a relay
@@ -293,7 +313,6 @@ func (h *ContributeWSHub) rerecordClaimForLease(identity, repo string, number in
 	if conn == nil {
 		return
 	}
-	h.logger.Warn("[claims] contributor claim missing for live lease; re-recording", "issue", key, "holder_id", identity)
 	// Readmit: the lease proves the relay was admitted, so the re-record
 	// takes the renewal path; the fresh-dispatch gate would refuse the
 	// relay's own open PR on every progress tick.
@@ -302,6 +321,9 @@ func (h *ContributeWSHub) rerecordClaimForLease(identity, repo string, number in
 		// recordContributorClaim logged the failure naming the issue; the
 		// next renewal retries.
 		return
+	}
+	if res.Outcome == claims.OutcomeClaimed || res.Outcome == claims.OutcomeTakenOver {
+		h.logger.Info("[claims] contributor claim restored for live lease", "issue", key, "holder_id", identity)
 	}
 	holder := ""
 	if conn.profile != nil {
@@ -416,6 +438,14 @@ func (h *ContributeWSHub) releaseClaimForLease(identity, key, reason string) {
 			}
 		}
 	}
+	// A no_work_needed completion is a guess, not the end of the work: the
+	// claim stays (hivecommons/hive#24247, #24200).
+	if completionKeepsClaim(reason) {
+		if c, ok := l.LookupKey(key); ok && c.HolderID == identity {
+			h.logger.Info("[claims] claim kept on a no_work_needed completion", "issue", c.Key(), "holder", c.Holder, "lease_reason", reason)
+		}
+		return
+	}
 	for _, c := range l.ReleaseByHolderID(identity, reason, key) {
 		h.logger.Info("[claims] contributor claim released with lease", "issue", c.Key(), "holder", c.Holder, "reason", reason)
 	}
@@ -508,6 +538,10 @@ func (h *ContributeWSHub) sweepPRHeldClaims() int {
 			l.HoldForPR(c.HolderID, c.Key(), coveringPRRepo(pr), pr.PRNumber)
 			continue
 		}
+		if release, held := h.claimReleaseVerdictFor(c); !release {
+			h.logger.Info("[claims] PR-held contributor claim kept", "issue", c.Key(), "holder", c.Holder, "reason", string(held))
+			continue
+		}
 		for _, r := range l.ReleaseByHolderID(c.HolderID, claims.ReasonCoveringPRDone, c.Key()) {
 			released++
 			h.logger.Info("[claims] PR-held contributor claim released", "issue", r.Key(), "holder", r.Holder, "pr", r.PRNumber)
@@ -531,6 +565,10 @@ func (h *ContributeWSHub) sweepAgentPRHeldClaim(l *claims.Ledger, c claims.Claim
 		return 0
 	}
 	if c.PRNumber <= 0 {
+		return 0
+	}
+	if release, held := h.claimReleaseVerdictFor(c); !release {
+		h.logger.Info("[claims] PR-held agent claim kept", "issue", c.Key(), "holder", c.Holder, "reason", string(held))
 		return 0
 	}
 	released := 0
@@ -587,16 +625,6 @@ func (h *ContributeWSHub) removeLegacyClaimLabelForLease(identity, key string) {
 	if err := labeler.StageFacts().ClaimReleased(ctx, labeler.IssueStageRef(ref.Repo, ref.Number), identity); err != nil {
 		h.logger.Warn("[claims] legacy claim label not removed after lease release", "issue", key, "error", err)
 	}
-}
-
-// claimedIssueKeys returns the canonical keys of every issue held by a claim
-// that does NOT belong to the given identity, for selectTask's exclusion set.
-func (h *ContributeWSHub) claimedIssueKeys(exceptIdentity string) map[string]bool {
-	l := h.claimsLedger()
-	if l == nil {
-		return nil
-	}
-	return l.HeldKeys(exceptIdentity)
 }
 
 // ---- HTTP ----
@@ -727,13 +755,35 @@ func (s *Server) handleClaimRelease(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 	}
 	reason := strings.TrimSpace(body.Reason)
+	// Only the server marks a release as an owner override.
+	reason = claims.StripOwnerOverride(reason)
 	if reason == "" {
 		reason = "released by " + holder
 	}
-	c, ok, rerr := l.Release(repo, number, holder, claims.KindHuman, reason)
-	if !ok && rerr != nil && owner && body.Force {
-		c, ok = l.ForceRelease(repo, number, reason+" (owner override)")
-		rerr = nil
+	// Releasing another person's claim is an owner override
+	// (hivecommons/hive#24823). Authorize it before touching the ledger: a
+	// human's plain release already drops a contributor's claim, so a
+	// non-owner's request must be refused before that release can happen,
+	// and an owner goes straight to the override instead of through it.
+	var (
+		c        claims.Claim
+		ok       bool
+		rerr     error
+		override bool
+	)
+	if cur, held := l.Lookup(repo, number); held && cur.Holder != holder && body.Force {
+		if !owner {
+			writeClaimsJSON(w, http.StatusForbidden, map[string]any{"released": false, "claim": cur, "error": claimOwnerOnlyRelease})
+			return
+		}
+		reason = claims.OwnerOverrideReason(reason)
+		// Release exactly the claim checked above: a takeover or renewal
+		// that landed since is left alone. No actor: this handler writes
+		// the claim_release audit row itself.
+		c, ok = cur, l.ForceReleaseClaim(cur, "", reason)
+		override = ok
+	} else {
+		c, ok, rerr = l.Release(repo, number, holder, claims.KindHuman, reason)
 	}
 	switch {
 	case rerr != nil:
@@ -741,10 +791,21 @@ func (s *Server) handleClaimRelease(w http.ResponseWriter, r *http.Request) {
 	case !ok:
 		writeClaimsJSON(w, http.StatusOK, map[string]any{"released": false})
 	default:
-		s.AuditLog(holder, "claim_release", c.Key()+" from "+c.Holder, "")
+		s.AuditLog(holder, "claim_release", claimReleaseAuditDetail(c, reason), "")
 		s.fireClaimHook(r, hooks.TransitionIssueReleased, c, holder)
-		writeClaimsJSON(w, http.StatusOK, map[string]any{"released": true, "claim": c})
+		writeClaimsJSON(w, http.StatusOK, map[string]any{"released": true, "claim": c, "owner_override": override, "reason": reason})
 	}
+}
+
+// claimOwnerOnlyRelease is the refusal a non-owner gets for a forced release
+// of a claim someone else holds.
+const claimOwnerOnlyRelease = "only a hive owner can release a claim another person holds"
+
+// claimReleaseAuditDetail is the claim_release audit row: the issue, the
+// previous holder and kind, and the reason, so an owner override can be
+// traced to who was released and why (hivecommons/hive#24823).
+func claimReleaseAuditDetail(c claims.Claim, reason string) string {
+	return fmt.Sprintf("%s from %s (%s): %s", c.Key(), c.Holder, c.Kind, reason)
 }
 
 func (s *Server) fireClaimHook(r *http.Request, transition hooks.Transition, c claims.Claim, actor string) {

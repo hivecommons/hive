@@ -144,6 +144,7 @@ type Supervisor struct {
 	logger *slog.Logger
 
 	mu       sync.Mutex
+	envMu    sync.RWMutex
 	healthy  bool
 	restarts int
 	lastErr  string
@@ -305,7 +306,9 @@ func (s *Supervisor) writeRuntimeFiles() error {
 	if s.opts.TTSVoice != "" {
 		env = append(env, "QUORUM_TTS_VOICE="+s.opts.TTSVoice)
 	}
+	s.envMu.Lock()
 	s.env = env
+	s.envMu.Unlock()
 	return nil
 }
 
@@ -320,7 +323,11 @@ func (s *Supervisor) TokenFile() string { return filepath.Join(s.dir, tokenFileN
 
 // Env returns a copy of the child's environment (tests and diagnostics; it
 // holds file paths, never secret values).
-func (s *Supervisor) Env() []string { return append([]string(nil), s.env...) }
+func (s *Supervisor) Env() []string {
+	s.envMu.RLock()
+	defer s.envMu.RUnlock()
+	return append([]string(nil), s.env...)
+}
 
 // Status returns a snapshot.
 func (s *Supervisor) Status() Status {
@@ -428,8 +435,14 @@ func (s *Supervisor) loop(ctx context.Context) {
 // health checks, or ctx ends. It returns when the child became healthy (zero
 // if never) and why it stopped.
 func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
+	if err := s.ensureRuntimeFiles(); err != nil {
+		return time.Time{}, fmt.Errorf("preparing quorum runtime: %w", err)
+	}
+	s.envMu.RLock()
+	env := append([]string(nil), s.env...)
+	s.envMu.RUnlock()
 	cmd := exec.Command(s.argv[0], s.argv[1:]...)
-	cmd.Env = s.env
+	cmd.Env = env
 	cmd.Dir = s.dir
 	cmd.Stdout = &logWriter{logger: s.logger, stream: "stdout"}
 	cmd.Stderr = &logWriter{logger: s.logger, stream: "stderr"}
@@ -489,6 +502,40 @@ func (s *Supervisor) runOnce(ctx context.Context) (time.Time, error) {
 			}
 		}
 	}
+}
+
+// ensureRuntimeFiles recreates the private runtime directory and rewrites the
+// token and secret files before each child start. The child needs the
+// directory as its working directory and QUORUM_TOKEN_FILE (and any secret
+// files) to start; if something outside the supervisor removes the directory
+// (for example a /tmp cleaner), leaving it missing puts the supervisor in a
+// permanent "starting quorum: chdir ...: no such file or directory" restart
+// loop that also files an unclassified_error_repeated fleet report
+// (hivecommons/hive#24216). Rewriting every file is cheap and also restores a
+// directory whose contents were partially removed.
+func (s *Supervisor) ensureRuntimeFiles() error {
+	fi, err := os.Lstat(s.dir)
+	recreated := false
+	switch {
+	case err == nil:
+		if !fi.IsDir() {
+			return fmt.Errorf("quorumproc: runtime path %s is not a directory", s.dir)
+		}
+	case errors.Is(err, os.ErrNotExist):
+		if err := os.Mkdir(s.dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("quorumproc: recreating runtime dir: %w", err)
+		}
+		recreated = true
+	default:
+		return fmt.Errorf("quorumproc: checking runtime dir: %w", err)
+	}
+	if err := s.writeRuntimeFiles(); err != nil {
+		return err
+	}
+	if recreated {
+		s.logger.Info("[meetings] quorum runtime dir recreated", "dir", s.dir)
+	}
+	return nil
 }
 
 // healthPollInterval polls faster while waiting for the first healthy

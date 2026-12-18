@@ -15,11 +15,22 @@ type fakeTransientRerunner struct {
 	calls []github.PullRequest
 	out   github.TransientCIRerunOutcome
 	err   error
+	// retestPosted is what PostTransientRetestComment reports; retestCalls
+	// counts the /retest comment attempts.
+	retestPosted bool
+	retestReason string
+	retestErr    error
+	retestCalls  []github.PullRequest
 }
 
 func (f *fakeTransientRerunner) RerunTransientCIFailures(_ context.Context, pr github.PullRequest) (github.TransientCIRerunOutcome, error) {
 	f.calls = append(f.calls, pr)
 	return f.out, f.err
+}
+
+func (f *fakeTransientRerunner) PostTransientRetestComment(_ context.Context, pr github.PullRequest) (bool, string, error) {
+	f.retestCalls = append(f.retestCalls, pr)
+	return f.retestPosted, f.retestReason, f.retestErr
 }
 
 func transientRedPR() github.PullRequest {
@@ -252,5 +263,104 @@ func TestRerunTransientTriagedPRs_QueueSaturatedDefersAndSkipsFixKick(t *testing
 	rerunTransientTriagedPRs(context.Background(), cfg, rerunner, actionable, map[string]bool{}, nil, discardLogger())
 	if len(rerunner.calls) != 2 {
 		t.Fatalf("re-run calls = %d after the queue drained, want 2", len(rerunner.calls))
+	}
+}
+
+// The /retest fallback (hivecommons/hive#24307): a transient-triaged head
+// whose reds are external CI (no failed GitHub Actions run to re-run) gets
+// ONE /retest comment per head when decisions.infra_retest.enabled is set,
+// spent and audited like the Actions re-run; with the knob off, today's
+// behaviour (record no-failed-runs, resume the fix loop) is unchanged.
+func TestRerunTransientTriagedPRs_RetestComment(t *testing.T) {
+	store, clock := newTestEscalationStore(t)
+	cfg := escalationTestConfig()
+	cfg.Decisions.InfraRetest.Enabled = true
+	actionable := actionableWith(transientRedPR())
+	recordRedStaleness(cfg, actionable)
+	*clock = clock.Add(escalation.RedPRStaleAfter + time.Minute)
+	rerunner := &fakeTransientRerunner{
+		out:          github.TransientCIRerunOutcome{Settled: true, Skipped: github.RerunSkippedNoFailedRuns},
+		retestPosted: true,
+	}
+	var audited []string
+	audit := func(repo string, number int, detail string) { audited = append(audited, detail) }
+
+	reran := rerunTransientTriagedPRs(context.Background(), cfg, rerunner, actionable, map[string]bool{}, audit, discardLogger())
+	if len(rerunner.retestCalls) != 1 {
+		t.Fatalf("retest comment calls = %d, want 1", len(rerunner.retestCalls))
+	}
+	if !reran["acme/widgets#7"] {
+		t.Fatalf("retest-posted head not kept off the fix loop: %v", reran)
+	}
+	if len(audited) != 1 || !strings.Contains(audited[0], "retest=posted") {
+		t.Fatalf("audit = %v, want one line naming the posted retest", audited)
+	}
+	if store.TransientRerunOwed("acme/widgets", 7, "abc") {
+		t.Fatal("the posted retest must spend the head's one retest")
+	}
+	spent, skipped := store.TransientRerunOutcome("acme/widgets", 7, "abc")
+	if !spent || skipped != "" {
+		t.Fatalf("retest outcome = spent=%v skipped=%q, want spent with no skip", spent, skipped)
+	}
+
+	// The head's one retest is spent: a later pass posts no second comment.
+	rerunTransientTriagedPRs(context.Background(), cfg, rerunner, actionable, map[string]bool{}, audit, discardLogger())
+	if len(rerunner.retestCalls) != 1 || len(rerunner.calls) != 1 {
+		t.Fatalf("second pass re-ran or re-retested the head: calls=%d retests=%d", len(rerunner.calls), len(rerunner.retestCalls))
+	}
+
+	// The reaper holds its fix kick for the head the retest just asked CI
+	// to run again, in the same cycle.
+	kicker := &fakeKicker{}
+	reapStuckRedPRs(cfg, actionable, reaperSkipAfterRerun(map[string]bool{}, reran), kicker, nil, discardLogger())
+	if len(kicker.kicks) != 0 {
+		t.Fatalf("the retest-posted head drew %d fix kicks, want 0", len(kicker.kicks))
+	}
+}
+
+// The knob is the operator's assertion that the external CI trusts the
+// hive's account: off (the default) keeps today's no-failed-runs outcome.
+func TestRerunTransientTriagedPRs_RetestCommentDisabledByDefault(t *testing.T) {
+	store, _ := newTestEscalationStore(t)
+	cfg := escalationTestConfig()
+	actionable := actionableWith(transientRedPR())
+	recordRedStaleness(cfg, actionable)
+	rerunner := &fakeTransientRerunner{
+		out:          github.TransientCIRerunOutcome{Settled: true, Skipped: github.RerunSkippedNoFailedRuns},
+		retestPosted: true,
+	}
+
+	rerunTransientTriagedPRs(context.Background(), cfg, rerunner, actionable, map[string]bool{}, nil, discardLogger())
+	if len(rerunner.retestCalls) != 0 {
+		t.Fatalf("default-off knob posted %d retest comments", len(rerunner.retestCalls))
+	}
+	spent, skipped := store.TransientRerunOutcome("acme/widgets", 7, "abc")
+	if !spent || skipped != github.RerunSkippedNoFailedRuns {
+		t.Fatalf("outcome = spent=%v skipped=%q, want the ordinary no-failed-runs record", spent, skipped)
+	}
+}
+
+// A retest the write-back gate refused (posted=false) is not a retest: the
+// ordinary no-failed-runs outcome is recorded and the fix loop resumes, as
+// before the fallback existed.
+func TestRerunTransientTriagedPRs_RetestCommentWithheld(t *testing.T) {
+	store, _ := newTestEscalationStore(t)
+	cfg := escalationTestConfig()
+	cfg.Decisions.InfraRetest.Enabled = true
+	actionable := actionableWith(transientRedPR())
+	recordRedStaleness(cfg, actionable)
+	rerunner := &fakeTransientRerunner{
+		out:          github.TransientCIRerunOutcome{Settled: true, Skipped: github.RerunSkippedNoFailedRuns},
+		retestPosted: false,
+		retestReason: "level",
+	}
+
+	reran := rerunTransientTriagedPRs(context.Background(), cfg, rerunner, actionable, map[string]bool{}, nil, discardLogger())
+	if len(rerunner.retestCalls) != 1 || len(reran) != 0 {
+		t.Fatalf("retest calls=%d reran=%v; want one attempt reported as nothing re-ran", len(rerunner.retestCalls), reran)
+	}
+	spent, skipped := store.TransientRerunOutcome("acme/widgets", 7, "abc")
+	if !spent || skipped != github.RerunSkippedNoFailedRuns {
+		t.Fatalf("outcome = spent=%v skipped=%q, want the ordinary no-failed-runs record", spent, skipped)
 	}
 }

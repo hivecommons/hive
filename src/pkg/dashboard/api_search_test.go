@@ -129,6 +129,36 @@ func TestSearchDisabledIs404(t *testing.T) {
 	}
 }
 
+// The availability probe runs on every dashboard load, so a disabled search
+// index must answer quietly: the old 404 was logged by the browser as a
+// console error on every load although "search not enabled" is the normal
+// unconfigured case. The SPA hides the search pane on available:false exactly
+// as it did on the 404.
+func TestSearchProbeDisabledAnswersAvailableFalse(t *testing.T) {
+	s := searchTestServer(t, false, searchFixtureBackend(t, searchFixtureDocs()))
+	w := searchRequest(s, config.RoleOwner, "/api/search?probe=1")
+	if w.Code != http.StatusOK {
+		t.Fatalf("disabled probe: status %d, want 200: %s", w.Code, w.Body.String())
+	}
+	var body struct {
+		Available bool `json:"available"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode probe body: %v", err)
+	}
+	if body.Available {
+		t.Errorf("disabled probe body = %s, want available:false", w.Body.String())
+	}
+	if w.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("disabled probe Cache-Control = %q, want no-store", w.Header().Get("Cache-Control"))
+	}
+	// A READY index keeps the 204 contract the pane's happy path reads.
+	ready := searchTestServer(t, true, searchFixtureBackend(t, searchFixtureDocs()))
+	if w := searchRequest(ready, config.RoleOwner, "/api/search?probe=1"); w.Code != http.StatusNoContent {
+		t.Errorf("ready probe: status %d, want 204", w.Code)
+	}
+}
+
 func TestSearchRouteRegistered(t *testing.T) {
 	s := covApiServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/search?q=x", nil)
@@ -363,8 +393,8 @@ func TestSearchProbeRunsNoQueryAndIsNotAudited(t *testing.T) {
 		t.Errorf("viewer probe: status %d, want 403", w.Code)
 	}
 	off := searchTestServer(t, false, searchFixtureBackend(t, searchFixtureDocs()))
-	if w := searchRequest(off, config.RoleOwner, "/api/search?probe=1"); w.Code != http.StatusNotFound {
-		t.Errorf("disabled probe: status %d, want 404", w.Code)
+	if w := searchRequest(off, config.RoleOwner, "/api/search?probe=1"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"available":false`) {
+		t.Errorf("disabled probe: status %d body %s, want 200 available:false (the quiet answer; queries still 404)", w.Code, w.Body.String())
 	}
 	none := searchTestServer(t, true, nil)
 	if w := searchRequest(none, config.RoleOwner, "/api/search?probe=1"); w.Code != http.StatusServiceUnavailable {

@@ -763,6 +763,43 @@ func (c *Config) MergeGateSelfSatisfy() (enabled bool, soak time.Duration, maxPe
 	return enabled, soak, maxPerPass
 }
 
+// MergeGateSelfSatisfyStage050 reports whether the self-satisfaction pass
+// also labels PRs at stage/050-review-pending
+// (governor.merge_gate_self_satisfy_stage_050, default OFF;
+// hivecommons/hive#24363). It only widens the stages the pass accepts; the
+// pass itself must still be enabled.
+func (c *Config) MergeGateSelfSatisfyStage050() bool {
+	return c != nil && c.Governor.MergeGateSelfSatisfyStage050 != nil && *c.Governor.MergeGateSelfSatisfyStage050
+}
+
+// SetMergeGateSelfSatisfyEnabled records the kill switch for the self-
+// satisfaction pass, dashboard-editable since #24363 (PATCH
+// /api/config/governor).
+func (c *Config) SetMergeGateSelfSatisfyEnabled(enabled bool) {
+	v := enabled
+	c.Governor.MergeGateSelfSatisfyEnabled = &v
+}
+
+// SetMergeGateSelfSatisfyStage050 records the stage/050 opt-in
+// (hivecommons/hive#24363).
+func (c *Config) SetMergeGateSelfSatisfyStage050(on bool) {
+	v := on
+	c.Governor.MergeGateSelfSatisfyStage050 = &v
+}
+
+// SetMergeGateSelfSatisfySoak records an explicit soak, including zero to
+// disable the pass.
+func (c *Config) SetMergeGateSelfSatisfySoak(d time.Duration) {
+	v := d
+	c.Governor.MergeGateSelfSatisfySoak = &v
+}
+
+// SetMergeGateSelfSatisfyMaxPerPass records an explicit per-pass cap; zero
+// restores the default.
+func (c *Config) SetMergeGateSelfSatisfyMaxPerPass(n int) {
+	c.Governor.MergeGateSelfSatisfyMaxPerPass = n
+}
+
 // OwnerLogins returns the AuthorizedUsers entries that hold the owner role
 // (the first entry without an explicit role, plus any ":owner" entry), in
 // their raw identity form ("alice", "github:alice"); non-GitHub identities

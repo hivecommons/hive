@@ -233,6 +233,10 @@ func (c *Client) annotateIssueClaims(ctx context.Context, owner, repo string, is
 		expires := claim.ExpiresAt
 		issue.ClaimedBy = claim.Identity
 		issue.ClaimExpiresAt = &expires
+		if !claim.StartedAt.IsZero() {
+			started := claim.StartedAt
+			issue.ClaimStartedAt = &started
+		}
 		issue.ClaimSource = claim.Source
 		issue.ClaimKind = claim.Kind
 		issue.ClaimPRStarted = claim.PRStarted

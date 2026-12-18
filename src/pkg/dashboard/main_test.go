@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/keystore"
 )
 
@@ -41,11 +42,16 @@ import (
 // leaking traffic — the same "make it impossible, don't rely on discipline"
 // posture as TestMain in pkg/hub (#2287).
 func TestMain(m *testing.M) {
+	testutil.RefuseInAgentPane()
 	// Belt and braces: proxy env vars could otherwise route a dial that looks
 	// like loopback to an external proxy.
 	for _, v := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
 		os.Unsetenv(v)
 	}
+
+	// Keep any real tmux call off the caller's server (hivecommons/hive#24860).
+	os.Unsetenv("HIVE_AGENT_SESSION")
+	testutil.IsolateTmux()
 
 	tr, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
@@ -121,7 +127,7 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 	os.RemoveAll(testDataDir)
-	os.Exit(code)
+	os.Exit(testutil.FinishTmuxProbe(code))
 }
 
 // isLoopbackAddr reports whether a dial target is a loopback host, i.e. an

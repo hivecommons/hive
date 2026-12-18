@@ -94,7 +94,8 @@ test('a playlist parses repeated am.view params into tracker views and the inter
   const { api } = load('https://hive.example/');
   const pl = api.stageTrackerParsePlaylist(BASE + v('am.needsHuman=1') + '&' + v('am.kind=pr&am.repo=hivecommons/hive') + '&' + v('am.group=repo') + '&interval=45s');
   assert.strictEqual(pl.views.length, 3);
-  assert.strictEqual(pl.views[0].filter.needsHuman, true);
+  assert.strictEqual(pl.views[0].filter.needsHuman, false, 'a legacy am.needsHuman view migrates');
+  assert.strictEqual(pl.views[0].filter.waitingOnYou, true);
   assert.strictEqual(pl.views[1].filter.kind, 'pr');
   assert.strictEqual(pl.views[1].filter.repo, 'hivecommons/hive');
   assert.strictEqual(pl.views[1].group, 'none');

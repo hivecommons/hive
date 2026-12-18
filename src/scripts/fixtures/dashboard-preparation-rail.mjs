@@ -38,6 +38,19 @@ export function preparationRailLayoutFixture() {
   const inspect = (block, selector, name, count) => {
     const members = [...block.querySelectorAll(selector)];
     check(members.length === count, name + ': exact member count');
+    // In the phone tier a preparation row draws the compact phone form (the
+    // rail is a desktop geometry contract); assert that form instead of the
+    // rail, and keep the desktop assertions for the nested desktop sub-rows.
+    const phone = members.length > 0 && members.every(m => m.classList.contains('ham-row-phone'));
+    if (phone) {
+      for (let i = 0; i < members.length; i++) {
+        check(!!members[i].querySelector('.ham-phone-title-text'), name + ': phone title on member ' + i);
+        check(!!members[i].querySelector('.ham-phone-actions'), name + ': phone action row on member ' + i);
+        check(!members[i].querySelector(':scope > .ham-strip-row'), name + ': no desktop strip row on member ' + i);
+        check(members[i].querySelector('.ham-sel') === null || getComputedStyle(members[i].querySelector('.ham-sel')).display === 'none', name + ': blank selection box hidden on member ' + i);
+      }
+      return;
+    }
     // A lone ticket is the refresh lock holder, not a train: rail and comment only, no header.
     check(block.querySelectorAll('.ham-preparation-head').length === (count >= 2 ? 1 : 0), name + (count >= 2 ? ': one header' : ': no header for a lone ticket'));
     check(!block.textContent.includes('continuation'), name + ': no repeated continuation');
@@ -88,6 +101,8 @@ export function preparationRailLayoutFixture() {
       [single, '.ham-row.ham-preparation-member', 'single dynamic comment', 1],
     ]) {
       const last = [...block.querySelectorAll(selector)].at(-1), before = last.getBoundingClientRect().height;
+      // A phone-form member hides the desktop caption/event line on purpose.
+      if (last.classList.contains('ham-row-phone')) continue;
       const comment = document.createElement('div');
       comment.className = 'cue-event ham-preparation-comment';
       comment.textContent = 'New live commentary must extend the final rail without moving the member anchor. '.repeat(24);

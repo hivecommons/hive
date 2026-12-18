@@ -10,8 +10,9 @@
 // Install: copy this file into ~/Library/Application Support/Übersicht/widgets/
 // Requires: a Hive dashboard and a read-only widget token (Export → ⬇ macOS widgets).
 //
-// One focused panel: recent runs, PRs and issues the hive opened, and the
-// merges it landed, with a compact merge sparkline. Skin-aware (RFC #22969
+// One focused panel: recent runs, the PRs and issues the hive opened, every
+// merge observed in the watched repos (any author), and a compact merge
+// sparkline, all over the same trailing window. Skin-aware (RFC #22969
 // S-51): the palette, fonts and radius come from GET /api/widget/skin, re-read
 // at most every SKIN_REFRESH_S seconds. Offline or unauthenticated, the widget
 // keeps the plain palette below and shows "no data".
@@ -150,9 +151,10 @@ const updateCmd = (AUTOUPDATE && HIVE_URL && WIDGET_TOKEN)
 
 
 const REFRESH_MS = 15000; // bounded poll; activity moves on the minute, not the second
-const SKIN_REFRESH_S = 600; // ≤ 10 minutes between palette re-reads (RFC)
+const SKIN_REFRESH_S = 60; // ≤ 60 s staleness bound between palette re-reads (RFC)
 const SKIN_CACHE = "/tmp/hive-widget-skin-activity.json";
 const DATA_CACHE = "/tmp/hive-widget-data-activity.json";
+const DATA_HEADERS = "/tmp/hive-widget-data-activity.headers";
 const SPARK_W = 100;
 const SPARK_H = 26;
 const RUN_TITLE_MAX = 34;
@@ -160,13 +162,32 @@ const DIM = 12;
 
 export const refreshFrequency = REFRESH_MS;
 
+// The data poll plus the cached skin palette. The palette is re-read when any
+// of these is true:
+//   1. there is no cached palette yet;
+//   2. the widget follows the hive (SKIN_MODE "follow") and the digest the
+//      data response reported in X-Hive-Skin-Digest differs from the digest
+//      the cached palette was built from - the owner picked a new skin, so
+//      the widget follows on the very next poll instead of waiting out the
+//      TTL;
+//   3. the cached palette is older than SKIN_REFRESH_S (60 seconds), the
+//      named staleness bound, which also covers a pinned skin that was
+//      re-imported and a hive whose data response carries no digest header.
+// A failed or unauthenticated fetch leaves the last good cache in place for
+// the render's offline fallback.
+//
+// A pinned skin (SKIN_MODE names one) is never compared against the hive's
+// digest: the widget asked for that look, not the one the selection names.
+const skinDigestClause = SKIN_MODE === "follow"
+  ? '[ -n "$LIVE_SKIN" ] && [ "$LIVE_SKIN" != "$CACHED_SKIN" ]'
+  : "false";
 const skinFetch = WIDGET_TOKEN
-  ? `if [ ! -f "${SKIN_CACHE}" ] || [ $(( $(date +%s) - $(stat -f %m "${SKIN_CACHE}" 2>/dev/null || echo 0) )) -gt ${SKIN_REFRESH_S} ]; then curl -sf -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/skin${SKIN_MODE !== "follow" ? "?skin=" + encodeURIComponent(SKIN_MODE) : ""}" > "${SKIN_CACHE}" 2>/dev/null || true; fi; `
+  ? `LIVE_SKIN=$(sed -n 's/^[Xx]-[Hh]ive-[Ss]kin-[Dd]igest: *//p' "${DATA_HEADERS}" 2>/dev/null | tr -d '\\r'); CACHED_SKIN=$(sed -n 's/.*"digest":"\\([^"]*\\)".*/\\1/p' "${SKIN_CACHE}" 2>/dev/null); if [ ! -s "${SKIN_CACHE}" ] || { ${skinDigestClause}; } || [ $(( $(date +%s) - $(stat -f %m "${SKIN_CACHE}" 2>/dev/null || echo 0) )) -gt ${SKIN_REFRESH_S} ]; then curl -sf -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/skin${SKIN_MODE !== "follow" ? "?skin=" + encodeURIComponent(SKIN_MODE) : ""}" > "${SKIN_CACHE}" 2>/dev/null || true; fi; `
   : "";
 
 // The poll captures the HTTP status alongside the body so an expired token or
 // offline hive can be told apart from a healthy empty response.
-export const command = `${updateCmd}${skinFetch}CODE=$(curl -s -o "${DATA_CACHE}" -w '%{http_code}' -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/activity" 2>/dev/null); [ -n "$CODE" ] || CODE=000; echo '{"data":'$(if [ "$CODE" = 200 ] && [ -s "${DATA_CACHE}" ]; then cat "${DATA_CACHE}"; else echo 'null'; fi)',"code":"'$CODE'","skin":'$([ -s "${SKIN_CACHE}" ] && cat "${SKIN_CACHE}" || echo '{}')'}'`;
+export const command = `${updateCmd}CODE=$(curl -s -D "${DATA_HEADERS}" -o "${DATA_CACHE}" -w '%{http_code}' -H "X-Hive-Widget-Token: ${WIDGET_TOKEN}" "${HIVE_URL}/api/widget/activity" 2>/dev/null); [ -n "$CODE" ] || CODE=000; ${skinFetch}echo '{"data":'$(if [ "$CODE" = 200 ] && [ -s "${DATA_CACHE}" ]; then cat "${DATA_CACHE}"; else echo 'null'; fi)',"code":"'$CODE'","skin":'$([ -s "${SKIN_CACHE}" ] && cat "${SKIN_CACHE}" || echo '{}')'}'`;
 
 // hive-widget-palette:start
 function hiveWidgetPalette(spec, fallback) {
@@ -259,8 +280,78 @@ const onDragStart = (e) => {
   e.preventDefault();
 };
 
-const stat = (C, label, value, color) => (
-  <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+// hive-widget-activity:start
+// What each stat measures, in the words the widget renders beside the number.
+// The server-side twin is widgetActivityResponse's doc comment
+// (api_widget_panels.go); keep the two in step.
+//
+// Every count shares the same trailing window (the payload's windowHours).
+// The populations differ, and the labels must not let one number be read as
+// another's kind:
+//   merges - every merge observed in the repos the hive watches, by any
+//            author (a hive path, a person, or another bot);
+//   PRs    - pull requests the hive's agents opened;
+//   issues - issues the hive filed (agents or the hive itself).
+// The sparkline is merges per hour over that window, with the still-filling
+// current hour trimmed so the right edge cannot read as a collapse.
+const HIVE_ACTIVITY_LEGACY_RUNS_NOTE = "no recent runs";
+
+// hiveActivityWindowSuffix renders the window a stat counts over, so a bare
+// number is never read as all time. windowHours <= 0 (a payload that predates
+// the field) renders no suffix rather than a wrong one.
+function hiveActivityWindowSuffix(windowHours) {
+  return windowHours > 0 ? " · " + windowHours + "h" : "";
+}
+
+// hiveActivityStatTitles is each stat's population qualifier: the tooltip that
+// says WHO and WHAT the number counts, not just when.
+function hiveActivityStatTitles(windowHours) {
+  const windowText = windowHours > 0 ? " over the trailing " + windowHours + " hours" : "";
+  return {
+    merges: "Merges observed in the repos the hive watches" + windowText + ", by any author (hive, human or bot)",
+    prs: "Pull requests the hive's agents opened" + windowText,
+    issues: "Issues the hive filed (agents or the hive itself)" + windowText,
+  };
+}
+
+// hiveActivitySparklineLabel names the sparkline's series and window.
+function hiveActivitySparklineLabel(windowHours) {
+  return windowHours > 0
+    ? "Merges per hour over the trailing " + windowHours + " hours"
+    : "Merges per hour";
+}
+
+// hiveActivitySparklineCaption is the visible caption under the sparkline,
+// tying it to merges and the window.
+function hiveActivitySparklineCaption(windowHours) {
+  return windowHours > 0
+    ? "merges per hour · " + windowHours + "h"
+    : "merges per hour";
+}
+
+// hiveActivitySubtitle is the one-line explanation of the three headline
+// figures, shown above the grid when there is room.
+function hiveActivitySubtitle(windowHours) {
+  return windowHours > 0
+    ? "hive activity in the last " + windowHours + "h"
+    : "hive activity";
+}
+
+// hiveActivityRunsEmptyNote distinguishes the two ways the run list can be
+// empty, so an absence of run history is never rendered as an absence of
+// activity. runsKnown is false when the run-history source itself is absent
+// (the status snapshot carries no RunHistory); true when it projected and
+// found no finished runs; undefined on a payload from before the field, where
+// the two cannot be told apart and the legacy wording stays.
+function hiveActivityRunsEmptyNote(runsKnown) {
+  if (runsKnown === true) return "no agent runs in this period";
+  if (runsKnown === false) return "run history unavailable";
+  return HIVE_ACTIVITY_LEGACY_RUNS_NOTE;
+}
+// hive-widget-activity:end
+
+const stat = (C, label, value, color, title) => (
+  <div title={title} style={{ display: "flex", flexDirection: "column", gap: 1 }}>
     <span style={{ fontSize: 8, color: C.muted, textTransform: "uppercase", letterSpacing: 0.6 }}>{label}</span>
     <span style={{ fontSize: 18, fontWeight: 700, color: color || C.text }}>{value}</span>
   </div>
@@ -275,6 +366,12 @@ export const render = ({ output }) => {
   const configured = widgetConfigured();
   const fetchOk = configured && code === "200" && !!d;
   const online = fetchOk && d.available !== false;
+  // The window every count shares, and the population words each stat's
+  // tooltip carries: a bare number must never be read as all time, and the
+  // merges count (any author) must never be read as hive-opened PRs.
+  const statHours = online ? (d.windowHours || 0) : 0;
+  const statTitles = hiveActivityStatTitles(statHours);
+  const statSuffix = hiveActivityWindowSuffix(statHours);
 
   const container = {
     position: "fixed", top: pos.top, left: pos.left, width: 300, boxSizing: "border-box",
@@ -304,14 +401,29 @@ export const render = ({ output }) => {
         <div style={{ color: C.muted, fontSize: 11 }}>no data</div>
       ) : (
         <div>
-          <div style={grid}>
-            {stat(C, "merges", d.merged || 0, C.ok)}
-            {stat(C, "PRs", d.prsOpened || 0, C.info)}
-            {stat(C, "issues", d.issuesCreated || 0, C.accent)}
+          <div style={{ fontSize: 8, color: C.muted, marginBottom: 4 }}>
+            {hiveActivitySubtitle(statHours)}
           </div>
-          <svg width="100%" height={SPARK_H} viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} preserveAspectRatio="none" style={{ display: "block", marginBottom: 8 }}>
+          <div style={grid}>
+            {stat(C, "merges" + statSuffix, d.merged || 0, C.ok, statTitles.merges)}
+            {stat(C, "PRs opened" + statSuffix, d.prsOpened || 0, C.info, statTitles.prs)}
+            {stat(C, "issues" + statSuffix, d.issuesCreated || 0, C.accent, statTitles.issues)}
+          </div>
+          <svg
+            width="100%"
+            height={SPARK_H}
+            viewBox={`0 0 ${SPARK_W} ${SPARK_H}`}
+            preserveAspectRatio="none"
+            role="img"
+            aria-label={hiveActivitySparklineLabel(d.windowHours || 0)}
+            style={{ display: "block", marginBottom: 2 }}
+          >
+            <title>{hiveActivitySparklineLabel(d.windowHours || 0)}</title>
             <polyline fill="none" stroke={C.ok} strokeWidth="1.5" points={sparkPoints(d.sparkline, SPARK_W, SPARK_H)} />
           </svg>
+          <div style={{ fontSize: 7, color: C.muted, marginBottom: 8, textAlign: "center" }}>
+            {hiveActivitySparklineCaption(statHours)}
+          </div>
           <div style={{ borderTop: `1px solid ${C.border}`, paddingTop: 6 }}>
             {(d.recentRuns || []).map((r, i) => (
               <div key={i} style={runRow}>
@@ -322,7 +434,9 @@ export const render = ({ output }) => {
                 <span style={{ marginLeft: "auto", color: C.muted, fontSize: 8 }}>{r.stage || ""}</span>
               </div>
             ))}
-            {(d.recentRuns || []).length === 0 && <div style={{ fontSize: 9, color: C.muted }}>no recent runs</div>}
+            {(d.recentRuns || []).length === 0 && (
+              <div style={{ fontSize: 9, color: C.muted }}>{hiveActivityRunsEmptyNote(d.runsKnown)}</div>
+            )}
           </div>
         </div>
       )}

@@ -52,12 +52,20 @@ type reviewQueueResponse struct {
 	// needs attention (hivecommons/hive#12534).
 	HiveHeld int                       `json:"hive_held"`
 	History  []ReviewQueueHistoryEntry `json:"history"`
-	Items    []reviewQueueItem         `json:"items"`
+	// Capacity is the reviewer headroom and throttle state, the same object
+	// GET /api/review/capacity serves (hivecommons/hive#24895).
+	Capacity reviewCapacity    `json:"capacity"`
+	Items    []reviewQueueItem `json:"items"`
 }
 
 type reviewQueueItem struct {
 	ghpkg.ReviewQueueEntry
 	governor.FixerQueueStatus
+	// RequiredReviewsSatisfied is true when every required review is recorded
+	// for HeadSHA, the current head. RestackBound is true when the head is
+	// about to be superseded, so a review of it would be wasted.
+	RequiredReviewsSatisfied bool `json:"required_reviews_satisfied"`
+	RestackBound             bool `json:"restack_bound"`
 }
 
 func (s *Server) governorFixerQueue() map[string]governor.FixerQueueStatus {
@@ -65,6 +73,56 @@ func (s *Server) governorFixerQueue() map[string]governor.FixerQueueStatus {
 		return nil
 	}
 	return s.deps.Governor.FixerQueue()
+}
+
+// reviewQueueSnapshot is the one review-queue build. GET /api/review/queue,
+// the gated reviewer route and the generic Clanker role-work surface
+// (api_clanker_role_work.go) are all consumers, so the reviewer lane has
+// exactly one queue implementation (hivecommons/hive#25060). The dispatch state
+// is returned because the queue response reports review capacity from it.
+type reviewQueueSnapshotResult struct {
+	Queue      []ghpkg.ReviewQueueEntry
+	Opts       ghpkg.ReviewQueueOptions
+	SnapshotAt time.Time
+	Dispatch   review.DispatchState
+}
+
+func (s *Server) reviewQueueSnapshot(now time.Time) (reviewQueueSnapshotResult, error) {
+	var out reviewQueueSnapshotResult
+	artifact, err := review.LoadArtifact("")
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return out, errors.New("review verdicts unreadable: " + err.Error())
+		}
+		artifact = review.Artifact{}
+	}
+	dispatch, err := review.LoadDispatchState("")
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return out, errors.New("review dispatch state unreadable: " + err.Error())
+		}
+		dispatch = review.DispatchState{}
+	}
+	opts := ghpkg.ReviewQueueOptions{
+		Verdicts:     artifact,
+		Dispatch:     dispatch,
+		ChangedPaths: ghpkg.CachedPRChangedPaths,
+		StageStore:   stagelabels.Shared(),
+		Now:          now,
+	}
+	if s != nil && s.deps != nil && s.deps.Config != nil {
+		opts.Org = s.deps.Config.Project.Org
+		opts.AIAuthor = s.deps.Config.EffectiveAIAuthor()
+		opts.StageDwell = s.deps.Config.Governor.Labels.Stage.DwellOverrides()
+		opts.StageStalledRequireQuiet = s.deps.Config.Governor.Labels.Stage.Stalled.RequireQuiet
+	}
+	actionable := s.lastActionableForPRModels()
+	out.Queue = ghpkg.ReviewQueueFromActionable(actionable, opts)
+	s.annotateSupersededReviewQueue(out.Queue, opts.Org, opts.Now)
+	out.Opts = opts
+	out.SnapshotAt = actionable.GeneratedAt
+	out.Dispatch = dispatch
+	return out, nil
 }
 
 // handleReviewQueue serves GET /api/review/queue?limit=N&offset=M: every open
@@ -82,47 +140,22 @@ func (s *Server) handleReviewQueue(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	artifact, err := review.LoadArtifact("")
+	snapshot, err := s.reviewQueueSnapshot(time.Now())
 	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			jsonError(w, "review verdicts unreadable: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
-		artifact = review.Artifact{}
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-	dispatch, err := review.LoadDispatchState("")
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			jsonError(w, "review dispatch state unreadable: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
-		dispatch = review.DispatchState{}
-	}
-	opts := ghpkg.ReviewQueueOptions{
-		Verdicts:     artifact,
-		Dispatch:     dispatch,
-		ChangedPaths: ghpkg.CachedPRChangedPaths,
-		StageStore:   stagelabels.Shared(),
-		Now:          time.Now(),
-	}
-	if s != nil && s.deps != nil && s.deps.Config != nil {
-		opts.Org = s.deps.Config.Project.Org
-		opts.AIAuthor = s.deps.Config.EffectiveAIAuthor()
-		opts.StageDwell = s.deps.Config.Governor.Labels.Stage.DwellOverrides()
-		opts.StageStalledRequireQuiet = s.deps.Config.Governor.Labels.Stage.Stalled.RequireQuiet
-	}
-	actionable := s.lastActionableForPRModels()
-	queue := ghpkg.ReviewQueueFromActionable(actionable, opts)
-	s.annotateSupersededReviewQueue(queue, opts.Org, opts.Now)
-	history := s.recordReviewQueueHistory(queue, opts.Now)
+	queue := snapshot.Queue
+	history := s.recordReviewQueueHistory(queue, snapshot.Opts.Now)
 
 	resp := reviewQueueResponse{
-		GeneratedAt: opts.Now.UTC(),
-		SnapshotAt:  actionable.GeneratedAt,
+		GeneratedAt: snapshot.Opts.Now.UTC(),
+		SnapshotAt:  snapshot.SnapshotAt,
 		Total:       len(queue),
 		Limit:       limit,
 		Offset:      offset,
 		History:     history,
+		Capacity:    s.reviewCapacityNow(snapshot.Dispatch),
 		Items:       []reviewQueueItem{},
 	}
 	for _, e := range queue {
@@ -137,9 +170,12 @@ func (s *Server) handleReviewQueue(w http.ResponseWriter, r *http.Request) {
 		}
 		fixers := s.governorFixerQueue()
 		for _, entry := range queue[offset:end] {
+			satisfied, restack := reviewQueueItemReadiness(entry)
 			resp.Items = append(resp.Items, reviewQueueItem{
-				ReviewQueueEntry: entry,
-				FixerQueueStatus: fixers[ghpkg.ReviewQueueKey(entry.Repo, entry.Number)],
+				ReviewQueueEntry:         entry,
+				FixerQueueStatus:         fixers[ghpkg.ReviewQueueKey(entry.Repo, entry.Number)],
+				RequiredReviewsSatisfied: satisfied,
+				RestackBound:             restack,
 			})
 		}
 	}

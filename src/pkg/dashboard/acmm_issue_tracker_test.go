@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
@@ -28,6 +29,15 @@ func fakeLinearForACMM(t *testing.T, created *atomic.Int32, lastInput *map[strin
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case strings.Contains(req.Query, "issues(filter"):
+			if req.Variables["key"] != "OPS" || req.Variables["marker"] != "**Repository:** `myorg/repo1`" {
+				t.Errorf("unexpected lookup scope: %v", req.Variables)
+			}
+			if created.Load() > 0 && (*lastInput)["title"] == req.Variables["title"] {
+				_, _ = w.Write([]byte(`{"data":{"issues":{"nodes":[{"id":"iss","number":7,"identifier":"ENG-7","url":"https://linear.app/acme/issue/ENG-7"}]}}}`))
+			} else {
+				_, _ = w.Write([]byte(`{"data":{"issues":{"nodes":[]}}}`))
+			}
 		case strings.Contains(req.Query, "teams(filter"):
 			key, _ := req.Variables["key"].(string)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -36,9 +46,9 @@ func fakeLinearForACMM(t *testing.T, created *atomic.Int32, lastInput *map[strin
 				}},
 			})
 		case strings.Contains(req.Query, "issueCreate"):
-			created.Add(1)
 			input, _ := req.Variables["input"].(map[string]interface{})
 			*lastInput = input
+			created.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"data": map[string]interface{}{"issueCreate": map[string]interface{}{
 					"success": true,
@@ -108,6 +118,47 @@ func TestACMMIssue_WorkSourceLinear_CreatesLinearIssue(t *testing.T) {
 	desc, _ := (*lastInput)["description"].(string)
 	if !strings.HasPrefix(title, "[ACMM L") || !strings.Contains(desc, "## ACMM Gap:") {
 		t.Fatalf("title/body not the ACMM template: %q / %q", title, desc)
+	}
+}
+
+// A one-click filing that finds a matching open Linear issue reuses it, says
+// so in the response, and audits the reuse as hive_issue_reused — never as
+// hive_issue_created (#25074).
+func TestACMMIssue_LinearReusedAuditedAsReused(t *testing.T) {
+	s, created, _ := linearHive(t, config.ACMMIssueTrackerWorkSource)
+
+	first := doPost(s, "/api/acmm/issue", map[string]interface{}{
+		"repo": "repo1", "criterion_id": "acmm:agent-instructions",
+	})
+	if first.Code != http.StatusOK {
+		t.Fatalf("first filing status = %d, body=%s", first.Code, first.Body.String())
+	}
+	if got := decodeJSON(t, first); got["reused"] != false {
+		t.Fatalf("first filing should create, got reused=%v", got["reused"])
+	}
+
+	rec := doPost(s, "/api/acmm/issue", map[string]interface{}{
+		"repo": "repo1", "criterion_id": "acmm:agent-instructions",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second filing status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	got := decodeJSON(t, rec)
+	if got["reused"] != true || got["identifier"] != "ENG-7" {
+		t.Fatalf("second filing should reuse the open Linear issue: %v", got)
+	}
+	if created.Load() != 1 {
+		t.Fatalf("issueCreate calls = %d, want 1: the second filing must reuse, not create", created.Load())
+	}
+	if rows := s.audit.RecentWithPrefixSince(time.Now().Add(-time.Minute), ghpkg.AuditActionHiveIssueCreated); len(rows) != 1 {
+		t.Fatalf("want one hive_issue_created audit (the first filing only), got %+v", rows)
+	}
+	rows := s.audit.RecentWithPrefixSince(time.Now().Add(-time.Minute), ghpkg.AuditActionHiveIssueReused)
+	if len(rows) != 1 {
+		t.Fatalf("want one hive_issue_reused audit, got %+v", rows)
+	}
+	if !strings.Contains(rows[0].Detail, "flow=acmm-eval") || !strings.Contains(rows[0].Detail, "tracker=linear") {
+		t.Fatalf("reused audit detail = %q", rows[0].Detail)
 	}
 }
 

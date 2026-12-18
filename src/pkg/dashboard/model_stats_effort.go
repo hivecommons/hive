@@ -164,12 +164,57 @@ func (s *Server) modelStatsEfforts(prs []ghpkg.PullRequest, runs []TaskRunRecord
 	// The PR trailer carries only the alias; its producing run knows whether
 	// that alias resolved (#23362), or whether the hub was told where its
 	// model came from at all (#23794).
+	needProfiles := false
 	for i, pr := range prCopies {
-		if rec, ok := byPR[effectivePRKey(effectivePRRepo(pr), pr.Number)]; ok && unconcreteModelSource(rec.ModelSource) {
-			prCopies[i].HiveModel = routerAliasStatsModel(rec)
+		if pr.OutsideQueue && !pr.HiveAttributed {
+			needProfiles = true
+			continue
+		}
+		if rec, ok := byPR[effectivePRKey(effectivePRRepo(pr), pr.Number)]; ok {
+			if unconcreteModelSource(rec.ModelSource) {
+				prCopies[i].HiveModel = routerAliasStatsModel(rec)
+			}
+		} else if pr.HiveAttributed {
+			needProfiles = true
 		}
 	}
+	if needProfiles {
+		applyContributorProfileModelProjection(prCopies, byPR, listContributorProfiles())
+	}
 	return prCopies, projected
+}
+
+// applyContributorProfileModelProjection maps out-of-queue PRs (and
+// trailer-attributed PRs whose producing run is absent) onto the unresolved
+// router-alias bucket when the PR author's registered contributor profile uses
+// a router alias, and guarantees an out-of-queue PR never carries a concrete
+// model (#24055).
+func applyContributorProfileModelProjection(prCopies []ghpkg.PullRequest, byPR map[string]TaskRunRecord, profiles []ContributorProfile) {
+	byLogin := make(map[string]ContributorProfile, len(profiles))
+	for _, p := range profiles {
+		if login := strings.ToLower(strings.TrimSpace(p.GitHubUsername)); login != "" {
+			byLogin[login] = p
+		}
+	}
+	for i, pr := range prCopies {
+		authorKey := strings.ToLower(strings.TrimSpace(pr.Author))
+		prof, hasProf := byLogin[authorKey]
+		isRouterAlias := hasProf && normalizeModelSource(prof.ModelSource) == modelSourceRouterAlias
+		if pr.OutsideQueue && !pr.HiveAttributed {
+			if isRouterAlias {
+				prCopies[i].HiveModel = modelStatsUnresolvedAlias
+			} else {
+				prCopies[i].HiveModel = ""
+			}
+			continue
+		}
+		if pr.HiveAttributed && isRouterAlias {
+			if _, ok := byPR[effectivePRKey(effectivePRRepo(pr), pr.Number)]; !ok &&
+				strings.EqualFold(strings.TrimSpace(pr.HiveModel), strings.TrimSpace(prof.Model)) {
+				prCopies[i].HiveModel = modelStatsUnresolvedAlias
+			}
+		}
+	}
 }
 
 func modelStatsEffortLabel(effort string, inferredRuns int) string {
@@ -188,6 +233,10 @@ func modelStatsEffortLabel(effort string, inferredRuns int) string {
 // (hivecommons/hive#23356, #23362). It is its own bucket and never a
 // concrete model: an alias name says nothing about the model that answered.
 const modelStatsUnresolvedAlias = "router-alias-unresolved"
+
+// modelStatsUnresolvedAliasLabel is the human-readable label for the
+// unresolved router-alias bucket in dashboard panels (hivecommons/hive#24055).
+const modelStatsUnresolvedAliasLabel = "router alias (model not resolved)"
 
 // modelStatsUnknownSource is the model id of the bucket that holds runs whose
 // relay sent no recognized model_source (hivecommons/hive#23794): the hub

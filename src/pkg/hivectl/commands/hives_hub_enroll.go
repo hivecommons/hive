@@ -86,6 +86,7 @@ func newHivesHubFollowCommand(env *commandEnv) *cobra.Command {
 				return unknownHubError(args[0], set)
 			}
 			if hub.EffectiveFollow() == mode {
+				env.noteChanged(false)
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Hub %q already follows %s; current membership is unchanged.\n", hub.Name, mode)
 				return nil
 			}
@@ -173,6 +174,7 @@ func (e *commandEnv) runHivesHubAdopt(cmd *cobra.Command, name string, opts *hiv
 			return err
 		}
 		if !confirmed {
+			e.noteChanged(false)
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "No Hives enrolled; profiles.yml was left unchanged.")
 			return nil
 		}
@@ -232,6 +234,7 @@ func (e *commandEnv) runHivesHubAdopt(cmd *cobra.Command, name string, opts *hiv
 		hub.Reviewed = reviewed
 		changed = true
 	}
+	e.noteChanged(changed)
 	if len(candidateErrors) > 0 && !changed {
 		if e.options.output != "table" {
 			if printErr := e.print(cmd, rows); printErr != nil {
@@ -296,7 +299,7 @@ func (e *commandEnv) runHivesHubRefresh(cmd *cobra.Command, name string, yes boo
 		previous := hubReviewedSet(hub.Reviewed)
 		for _, hive := range hives {
 			row := hubAdoptionRow{Hub: hub.Name, ID: hive.ID, Endpoint: hive.HubURL, ProjectName: hive.ProjectName, Org: hive.Org}
-			profile, profileErr := set.FindHive(hive.HubURL)
+			profile, profileErr := set.FindPreferredHive(hive.HubURL)
 			isNew := !previous[hive.ID]
 			if profileErr != nil {
 				row.Status = "unavailable: " + profileErr.Error()
@@ -343,6 +346,7 @@ func (e *commandEnv) runHivesHubRefresh(cmd *cobra.Command, name string, yes boo
 			return confirmErr
 		}
 		if !confirmed {
+			e.noteChanged(false)
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "No Hives enrolled; profiles.yml was left unchanged.")
 			return nil
 		}
@@ -362,7 +366,7 @@ func (e *commandEnv) runHivesHubRefresh(cmd *cobra.Command, name string, yes boo
 		}
 		for _, target := range plan.targets {
 			row := &plan.rows[target.row]
-			existing, profileErr := set.FindHive(target.hive.HubURL)
+			existing, profileErr := set.FindPreferredHive(target.hive.HubURL)
 			if profileErr != nil {
 				row.Status = "unavailable: " + profileErr.Error()
 				failedReview[target.hive.ID] = true
@@ -413,6 +417,7 @@ func (e *commandEnv) runHivesHubRefresh(cmd *cobra.Command, name string, yes boo
 			changed = true
 		}
 	}
+	e.noteChanged(changed)
 	if changed {
 		if err := commit(deps, set); err != nil {
 			return err
@@ -467,7 +472,7 @@ func planHubAdoption(set *hivectl.ProfileSet, hubName string, hives []hivectl.Hu
 	var failures []string
 	for _, hive := range hives {
 		row := hubAdoptionRow{Hub: hubName, ID: hive.ID, Endpoint: hive.HubURL, ProjectName: hive.ProjectName, Org: hive.Org}
-		profile, err := set.FindHive(hive.HubURL)
+		profile, err := set.FindPreferredHive(hive.HubURL)
 		switch {
 		case err != nil:
 			row.Status = "unavailable: " + err.Error()

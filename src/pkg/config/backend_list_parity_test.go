@@ -42,6 +42,14 @@ var cliBackendExceptions = []cliBackendListException{
 			"CLIBackends. It IS asserted against InferenceBackends below.",
 	},
 	{
+		name: "fakeclaude",
+		reason: "shell-only. fakeclaude is the fake AI tool of the fake-hub " +
+			"test fixture (#24541): the relay selects it with " +
+			"AGENT_BACKEND=fakeclaude, but it is a test double, so the hub " +
+			"config validator and launcher must not accept it as a real " +
+			"`backend:` and it stays out of CLIBackends.",
+	},
+	{
 		name: "gemini",
 		reason: "Go-only. The relay never dispatches on the literal name " +
 			"\"gemini\" — detect_backend_from_model() in backends.conf routes " +

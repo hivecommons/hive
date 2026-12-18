@@ -226,14 +226,21 @@ func (s *Scheduler) bundleWorkPackagesLeased(issues []github.Issue, lease *bundl
 			if len(bundle.Joined) > 0 {
 				bundle.AmendPR = pr
 			}
-			if len(bundle.Joined) > 0 {
-				s.logBundleDecision("work bundle: late children joined the held bundle", key, bundle.Joined, bundle.Reason)
-			} else if !mine {
-				s.logBundleDecision("work bundle: same-file children grouped into one work package", key, bundle.Children, bundle.Reason)
-			}
 			// A held bundle whose root is no longer offered is renewed but
 			// only re-offered when it has news for the holder.
-			if mine && !rootOffered && len(bundle.Joined) == 0 {
+			offered := !mine || rootOffered || len(bundle.Joined) > 0
+			// Every render logs the package it built, renewals included
+			// (hivecommons/hive#25196): a renewal that logged nothing left
+			// the delivered kick with no lane-log trace of its bundle.
+			switch {
+			case len(bundle.Joined) > 0:
+				s.logBundleDelivery("work bundle: late children joined the held bundle", key, bundle, offered)
+			case mine:
+				s.logBundleDelivery("work bundle: held bundle renewed", key, bundle, offered)
+			default:
+				s.logBundleDelivery("work bundle: same-file children grouped into one work package", key, bundle, offered)
+			}
+			if !offered {
 				continue
 			}
 			bundles = append(bundles, bundle)
@@ -281,6 +288,11 @@ func (s *Scheduler) renewIdleHeldBundles(lease *bundleLease, held map[string]hel
 			pr = h.PR
 		}
 		s.bundleLedger.record(lease.holder, root, nil, pr, lease.now)
+		// The renewal is a render of the held bundle too (#25196): it is
+		// withheld from the list because its children are in flight, and
+		// the lane log says so instead of going silent.
+		s.logBundleDelivery("work bundle: held bundle renewed", key,
+			WorkBundle{Root: root, Children: heldMembers(h), Reason: "children in flight under the bundle PR; nothing new to offer"}, false)
 	}
 }
 
@@ -489,6 +501,45 @@ func (s *Scheduler) logBundleDecision(event, rootKey string, children []github.I
 		slog.String("root", rootKey),
 		slog.String("children", strings.Join(refs, ",")),
 		slog.String("reason", reason))
+}
+
+// Delivery states a work bundle's lane-log line carries (#25196): whether
+// the package built on this render goes into the kick list or is only
+// renewed in the ledger.
+const (
+	bundleDeliveryDelivered = "delivered"
+	bundleDeliveryWithheld  = "withheld"
+)
+
+// logBundleDelivery is logBundleDecision for a bundle the render built: one
+// line per bundle per render, renewals included, naming the root, every
+// child, the joined delta, the reason and whether the package is delivered
+// in this kick or withheld as a ledger-only renewal (#25196). Without the
+// renewal line a delivered kick could carry a bundle that no lane-log line
+// mentioned, because the grouping was only logged the first time.
+func (s *Scheduler) logBundleDelivery(event, rootKey string, w WorkBundle, delivered bool) {
+	if s == nil || s.logger == nil {
+		return
+	}
+	state := bundleDeliveryWithheld
+	if delivered {
+		state = bundleDeliveryDelivered
+	}
+	s.logger.Info(event,
+		slog.String("root", rootKey),
+		slog.String("children", strings.Join(w.ChildKeys(), ",")),
+		slog.String("joined", strings.Join(issueKeys(w.Joined), ",")),
+		slog.String("reason", w.Reason),
+		slog.String("delivery", state))
+}
+
+// issueKeys lists the canonical keys of issues in order.
+func issueKeys(issues []github.Issue) []string {
+	keys := make([]string, 0, len(issues))
+	for _, issue := range issues {
+		keys = append(keys, issueKey(issue))
+	}
+	return keys
 }
 
 // workEntry is one offered row in a kick list: a single issue, or a whole

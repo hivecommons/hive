@@ -7,24 +7,23 @@
 // owner without a source checkout. A drift test fails when the two copies
 // disagree, the same contract ubersichtwidget keeps with dashboard/ubersicht/.
 //
-// The sources are never patched. Each package is the target's common files,
-// the widget's own metadata, the shared logic core wrapped for the target's
-// script dialect, and one generated config.js holding the hive address, the
-// widget key, the hive label, the skin mode and the refresh interval as JSON literals. A
-// reviewer can therefore see that a package's only per-hive content is that
-// one file.
+// The source assets stay unchanged. Each package uses the target's common
+// files and shared logic core, with per-hive metadata, a generated config.js
+// and, on GNOME, a matching settings schema.
 package linuxwidget
 
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"path"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -133,17 +132,13 @@ func Available(target string) bool {
 	return true
 }
 
-const corePath = "shared/hive-widget-core.js"
-
-// gnomeSchemaTemplate is the GSettings schema every GNOME widget ships (card
-// opacity, #23885). Render writes it as schemas/<settings-schema>.gschema.xml,
-// the id and dconf path taken from the widget's metadata.json, so each Hive
-// widget keeps its own values and getSettings() finds the schema it names.
-const gnomeSchemaTemplate = "schemas/hive-widget.gschema.xml.in"
-
-// gsettingsSchemaID admits a dotted lowercase GSettings schema id, which also
-// maps to a valid dconf path (/a/b-c/).
-var gsettingsSchemaID = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`)
+const (
+	corePath            = "shared/hive-widget-core.js"
+	kdeIDPrefix         = "org.hivecommons.hive."
+	gnomeUUIDSuffix     = "@hivecommons.org"
+	gnomeSchemaPrefix   = "org.gnome.shell.extensions."
+	gnomeSchemaTemplate = "schemas/hive-widget.gschema.xml.in"
+)
 
 // Config is what an export puts into one package.
 type Config struct {
@@ -152,11 +147,44 @@ type Config struct {
 	HiveURL  string
 	Key      string
 	SkinMode string
-	// HiveLabel is the short hive name shown on the card, the tooltip, the
-	// Plasma title and the GNOME indicator name; empty shows no label.
+	// HiveOrigin is the canonical dashboard origin for the package ID.
+	// When unset, use HiveURL, the address the widget calls.
+	HiveOrigin string
+	// HiveLabel is the short hive name shown on the card, in the tooltip,
+	// and in desktop pickers and titles; empty leaves names unchanged.
 	HiveLabel string
 	// RefreshMs overrides the widget's default refresh; 0 keeps the default.
 	RefreshMs int
+	// Opacity is the KDE card's default opacity in percent (#23879); 0 keeps
+	// it fully opaque. The core snaps it to a step and applies the floor.
+	Opacity int
+}
+
+// Card opacity rules (#23879). The widget core (hive-widget-core.js) owns the
+// steps a settings page offers; these mirror them for the export API, and
+// TestOpacityRulesMatchTheCoreAndDialog pins Go, the core and the export
+// dialog together.
+const (
+	// OpacityMin is the readability floor, in percent.
+	OpacityMin = 40
+	// OpacityMax is fully opaque, the default.
+	OpacityMax = 100
+	// OpacityStep is the gap between offered steps.
+	OpacityStep = 10
+)
+
+// ValidOpacity reports whether pct is one of the offered steps.
+func ValidOpacity(pct int) bool {
+	return pct >= OpacityMin && pct <= OpacityMax && pct%OpacityStep == 0
+}
+
+// OpacityHint is the sentence the export API returns for a refused value.
+func OpacityHint() string {
+	var steps []string
+	for n := OpacityMin; n <= OpacityMax; n += OpacityStep {
+		steps = append(steps, fmt.Sprintf("%d", n))
+	}
+	return "opacity must be one of " + strings.Join(steps, ", ")
 }
 
 // File is one file of a package, path relative to the package root.
@@ -167,8 +195,8 @@ type File struct {
 
 // Package is a rendered widget package.
 type Package struct {
-	// Name is the package's directory name: hive-<widget> for KDE and the
-	// extension uuid for GNOME.
+	// Name is the package's directory name: hive-<slug>-<widget> for KDE
+	// and the extension UUID for GNOME.
 	Name string
 	// ID is what the desktop knows the installed widget by: the plasmoid id
 	// for KDE and the extension uuid for GNOME.
@@ -205,6 +233,15 @@ func Render(cfg Config) (Package, error) {
 	if strings.TrimSpace(cfg.Key) == "" {
 		return Package{}, fmt.Errorf("linuxwidget: Key is required")
 	}
+	origin := cfg.HiveOrigin
+	if origin == "" {
+		origin = cfg.HiveURL
+	}
+	slug := hiveSlug(origin)
+	if !safeID(slug) {
+		return Package{}, fmt.Errorf("linuxwidget: unsafe hive slug %q", slug)
+	}
+	label := strings.TrimSpace(cfg.HiveLabel)
 	skinMode := strings.TrimSpace(cfg.SkinMode)
 	if skinMode == "" {
 		skinMode = SkinModeFollow
@@ -212,6 +249,11 @@ func Render(cfg Config) (Package, error) {
 	refresh := w.RefreshMs
 	if cfg.RefreshMs > 0 {
 		refresh = cfg.RefreshMs
+	}
+
+	opacity := cfg.Opacity
+	if !ValidOpacity(opacity) {
+		opacity = OpacityMax
 	}
 
 	files := map[string]string{}
@@ -243,44 +285,40 @@ func Render(cfg Config) (Package, error) {
 	if !ok {
 		return Package{}, fmt.Errorf("linuxwidget: %s/%s has no metadata.json", dir, w.ID)
 	}
-	var pkg Package
-	pkg.Target = cfg.Target
-	pkg.Widget = w.ID
+	var metadata map[string]any
+	if err := json.Unmarshal([]byte(meta), &metadata); err != nil {
+		return Package{}, fmt.Errorf("linuxwidget: reading %s/%s/metadata.json: %w", dir, w.ID, err)
+	}
+	pkg := Package{Target: cfg.Target, Widget: w.ID, Name: "hive-" + slug + "-" + w.ID}
 	values := []configValue{
 		{"HIVE_URL", jsString(cfg.HiveURL)},
 		{"WIDGET_KEY", jsString(cfg.Key)},
 		{"SKIN_MODE", jsString(skinMode)},
-		{"HIVE_LABEL", jsString(strings.TrimSpace(cfg.HiveLabel))},
+		{"HIVE_LABEL", jsString(label)},
 		{"REFRESH_MS", fmt.Sprintf("%d", refresh)},
 		{"WIDGET_ID", jsString(w.ID)},
 		{"TARGET", jsString(cfg.Target)},
 	}
 	switch cfg.Target {
 	case TargetKDE:
-		var m struct {
-			KPlugin struct {
-				ID string `json:"Id"`
-			} `json:"KPlugin"`
-		}
-		if err := json.Unmarshal([]byte(meta), &m); err != nil || m.KPlugin.ID == "" {
-			return Package{}, fmt.Errorf("linuxwidget: %s/%s/metadata.json has no KPlugin.Id", dir, w.ID)
+		plugin, _ := metadata["KPlugin"].(map[string]any)
+		if plugin["Id"] != kdeIDPrefix+w.ID {
+			return Package{}, fmt.Errorf("linuxwidget: %s/%s/metadata.json has no valid KPlugin.Id", dir, w.ID)
 		}
 		if _, ok := files["contents/ui/main.qml"]; !ok {
 			return Package{}, fmt.Errorf("linuxwidget: %s has no contents/ui/main.qml", dir)
 		}
-		pkg.ID = m.KPlugin.ID
-		pkg.Name = "hive-" + w.ID
+		pkg.ID = kdeIDPrefix + slug + "." + w.ID
+		plugin["Id"] = pkg.ID
+		labelPickerName(plugin, "Name", label)
 		files["contents/code/hive-widget-core.js"] = ".pragma library\n" + string(core)
-		files["contents/code/config.js"] = renderConfig(".pragma library\n", "var ", values)
+		kdeValues := append(values, configValue{"OPACITY", fmt.Sprintf("%d", opacity)})
+		files["contents/code/config.js"] = renderConfig(".pragma library\n", "var ", kdeValues)
 	case TargetGNOME:
-		var m struct {
-			UUID   string `json:"uuid"`
-			Schema string `json:"settings-schema"`
+		if metadata["uuid"] != "hive-"+w.ID+gnomeUUIDSuffix {
+			return Package{}, fmt.Errorf("linuxwidget: %s/%s/metadata.json has no valid uuid", dir, w.ID)
 		}
-		if err := json.Unmarshal([]byte(meta), &m); err != nil || m.UUID == "" {
-			return Package{}, fmt.Errorf("linuxwidget: %s/%s/metadata.json has no uuid", dir, w.ID)
-		}
-		if !gsettingsSchemaID.MatchString(m.Schema) {
+		if metadata["settings-schema"] != gnomeSchemaPrefix+"hive-"+w.ID {
 			return Package{}, fmt.Errorf("linuxwidget: %s/%s/metadata.json has no valid settings-schema", dir, w.ID)
 		}
 		if _, ok := files["extension.js"]; !ok {
@@ -290,16 +328,25 @@ func Render(cfg Config) (Package, error) {
 		if !ok {
 			return Package{}, fmt.Errorf("linuxwidget: %s has no %s", dir, gnomeSchemaTemplate)
 		}
+		schemaID := gnomeSchemaPrefix + pkg.Name
 		delete(files, gnomeSchemaTemplate)
-		files["schemas/"+m.Schema+".gschema.xml"] = strings.NewReplacer(
-			"@SCHEMA_ID@", m.Schema,
-			"@SCHEMA_PATH@", "/"+strings.ReplaceAll(m.Schema, ".", "/")+"/",
+		files["schemas/"+schemaID+".gschema.xml"] = strings.NewReplacer(
+			"@SCHEMA_ID@", schemaID,
+			"@SCHEMA_PATH@", "/"+strings.ReplaceAll(schemaID, ".", "/")+"/",
 		).Replace(schema)
-		pkg.ID = m.UUID
-		pkg.Name = m.UUID
+		pkg.ID = pkg.Name + gnomeUUIDSuffix
+		pkg.Name = pkg.ID
+		metadata["uuid"] = pkg.ID
+		metadata["settings-schema"] = schemaID
+		labelPickerName(metadata, "name", label)
 		files["hive-widget-core.js"] = string(core) + "\nexport default HiveWidgetCore;\n"
 		files["config.js"] = renderConfig("", "export const ", values)
 	}
+	renderedMeta, err := json.MarshalIndent(metadata, "", "  ")
+	if err != nil {
+		return Package{}, fmt.Errorf("linuxwidget: writing %s/%s/metadata.json: %w", dir, w.ID, err)
+	}
+	files["metadata.json"] = string(renderedMeta) + "\n"
 
 	names := make([]string, 0, len(files))
 	for name := range files {
@@ -310,6 +357,31 @@ func Render(cfg Config) (Package, error) {
 		pkg.Files = append(pkg.Files, File{Name: name, Contents: files[name]})
 	}
 	return pkg, nil
+}
+
+// hiveSlug binds the package to the dashboard origin, not to its display
+// name or to the key minted on each export. Include the port so different
+// hives on one host still get different package IDs.
+func hiveSlug(origin string) string {
+	origin = strings.TrimRight(strings.TrimSpace(origin), "/")
+	if u, err := url.Parse(origin); err == nil && u.Host != "" &&
+		u.User == nil && u.Path == "" && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" {
+		host := strings.ToLower(u.Host)
+		switch u.Scheme {
+		case "http":
+			origin = "http://" + strings.TrimSuffix(host, ":80")
+		case "https":
+			origin = "https://" + strings.TrimSuffix(host, ":443")
+		}
+	}
+	sum := sha256.Sum256([]byte(origin))
+	return "h" + hex.EncodeToString(sum[:8])
+}
+
+func labelPickerName(metadata map[string]any, key, label string) {
+	if name, ok := metadata[key].(string); ok && label != "" {
+		metadata[key] = name + " (" + label + ")"
+	}
 }
 
 type configValue struct {

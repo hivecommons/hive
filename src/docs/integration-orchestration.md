@@ -279,11 +279,28 @@ not inferred from an issue. The existing contributor queue priorities, own-work
 preference and failure routing remain ahead of within-band intent aging.
 
 Every configuration transition releases only this layer's reservations. Claim and
-native queue state is never deleted. Evidence and the append-only journal remain
-for diagnosis. A corrupt journal refuses observations/enforcement rather than
+native queue state is never deleted. Evidence and journal history remain for
+diagnosis. A corrupt journal refuses observations/enforcement rather than
 resetting to empty. Runtime configuration writes report persistence failure.
 Disabling remains possible if the journal is unavailable. Re-enabling enforcement
 requires healthy durable state; cleanup failure never deletes the underlying claim.
+
+The journal attempts compaction when it reaches 90% of its record limit or when
+records added since the last checkpoint use half of its byte limit. After a
+failed attempt, it waits 10 minutes before trying again. Compaction hard-links
+the full journal to `<journal>.<time>-<offset>.archive` next to it, then replaces
+the journal with a single checkpoint record holding the current state: policies,
+intents, reservations, coverage, drift, integration receipts, member and group
+invalidations, and execution state. Only compaction can write a checkpoint;
+callers cannot append one.
+Superseded evidence and successful completed jobs older than seven days are left
+out of the checkpoint; failed jobs stay because they block exhausted heads.
+Redelivery protection keeps the event identities of the last seven days, at most
+25,000. The checkpoint is written to a temporary file, synced and renamed over the
+journal, so a crash leaves either the old or the new journal, and a writer that
+finds the journal replaced replays it from its start. A journal that filled up
+before compaction existed is compacted the next time hive opens it. Archives are
+never deleted by hive.
 
 ## Owner API
 
@@ -291,6 +308,9 @@ requires healthy durable state; cleanup failure never deletes the underlying cla
   source, writer limitations, intents, exact candidate observations, jobs,
   coverage, drift and live reservations. Actual configured preparation/native
   flags are distinct from the explicitly unknown effective merge writer.
+  `journal` reports the record and byte counts against their limits, the last
+  compaction and its archive, and a `warning` (shown on the settings panel) when
+  the journal is near or at its limit or compaction is failing.
   Window CI cost, observed/complete merged denominators and shared-job
   attribution are separate; an unknown denominator is null, never zero.
 - `PUT /api/config/integration-orchestration`: validated full configuration.
@@ -467,11 +487,12 @@ candidate-required-context compatibility must be verified before opt-in. This
 feature does not grant those permissions, change protections or install a live
 pilot.
 
-The append-only journal uses local cross-process fencing, suffix replay and
-fsync; no remote reads occur under its lock. Replay is bounded to 256 MiB,
-100,000 records and 1 MiB per record. At a bound or corruption, new observations
-and admission fail explicitly; audit is retained and disabling remains possible.
-There is no automatic archive/compaction or unlimited-throughput claim.
+The journal uses local cross-process fencing, suffix replay and fsync; no remote
+reads occur under its lock. Replay is bounded to 256 MiB, 100,000 records and
+1 MiB per record. Compaction archives the audit history and replaces the live
+file with a checkpoint, as described above. If the journal reaches a bound
+without successful compaction, or if it is corrupt, new observations and
+admission fail explicitly; audit is retained and disabling remains possible.
 
 ## Existing preparation visibility
 

@@ -26,7 +26,7 @@ const NAMES = [
   'inboxPruneSelection', 'inboxToggleProcessed', 'inboxSelectAll', 'inboxShareMenuClose', 'inboxIconSvg', 'inboxDeleteKind',
   'inboxDeleteKnowledgeRemovable', 'inboxCanDelete', 'inboxDeleteBusy', 'inboxDeleteRemovesText',
   'inboxDeleteKnowledgeText', 'inboxDeleteSharesText', 'inboxDeleteDialog', 'inboxDeleteButtonHtml',
-  'inboxDeleteBulkGroups', 'inboxDeleteEligible', 'inboxDeleteRun', 'inboxDeleteItem', 'inboxDeleteSelected',
+  'inboxDeleteBulkGroups', 'inboxDeleteEligible', 'inboxDeleteRun', 'inboxDeleteItem', 'inboxDeleteSelected', 'inboxRoleAllowed',
 ];
 
 // Exercise the Inbox view and delete functions with the rest of the page and the server faked.
@@ -65,7 +65,14 @@ const harness = ({ role = 'owner', user = 'ana@example.com', items = [], selecte
     };
     const refreshSectionCardShell = noop, setSectionSummary = noop, inboxApplyFocus = noop;
     const viewerIsOwner = () => window._hiveRole === 'owner';
+    // The page's role ranking (governor-view.js), faked for the sandbox.
+    const dashboardRoleAtLeast = (role, tier) => (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[role] || 0) >= (({ read: 1, 'read-write': 2, merger: 3, owner: 4 })[tier] || 0);
     const inboxSourcesHtml = () => '', inboxCanAdd = () => false;
+    // Folders (inbox-folders.js) are not under test here: this payload has
+    // none, so the rail never renders and the list is the plain one.
+    let _inboxFolderSel = '', _inboxFolderDrawerOpen = false;
+    const inboxFoldersEnabled = () => false;
+    const inboxListHtml = items => '<div class="kb-fact-list inbox-list">' + items.map(inboxItemHtml).join('') + '</div>';
     const inboxRouteBusy = () => false, inboxTxAnyBusy = () => false;
     const inboxPreserveAudio = (_, paint) => paint();
     const inboxItemHtml = it => escapeHtml(it.title || it.id);
@@ -275,7 +282,7 @@ test('Delete… in the bulk menu deletes the selected items the viewer may delet
   // The bulk menu appends the group and routes its entry to the delete.
   const menu = fnSrc('inboxBulkMenu');
   assert.match(menu, /inboxBulkMenuGroups\(\)\.concat\(manage\)/);
-  assert.match(menu, /d\.inboxShareGroup === 'manage' \? inboxDeleteSelected\(\) : inboxBulkMenuRun\(d\.inboxShareAct\)/);
+  assert.match(menu, /d\.inboxShareGroup === 'manage'\) return inboxDeleteSelected\(\)[\s\S]*?inboxBulkMenuRun\(d\.inboxShareAct\)/);
 });
 
 test('delete never uses a native browser dialog', () => {
@@ -428,7 +435,7 @@ test('bulk delete starts at the scrollable target list and cleans up on close', 
   assert.strictEqual(observers, 2);
   onKey({ key: 'Enter', target: message, preventDefault() {} });
   assert.ok(!overlay.removed);
-  onKey({ key: 'Escape', preventDefault() {} });
+  onKey({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
   assert.strictEqual(await pending, false);
   assert.strictEqual(resizeListeners.size, 0);
   assert.strictEqual(observers, 0);

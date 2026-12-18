@@ -34,9 +34,19 @@ type Item struct {
 	// Connector is the knowledge.connectors[] entry name that synced it.
 	Connector string `json:"connector"`
 	// ID is the upstream id (Plaud file id, ...). (Source, ID) is the key.
-	ID      string `json:"id"`
-	Title   string `json:"title"`
-	Excerpt string `json:"excerpt,omitempty"`
+	ID string `json:"id"`
+	// Title is the source's own title: the recording name, the file name,
+	// the mail subject, the recording timestamp. It is never replaced, so a
+	// renamed item still traces back to its origin.
+	Title string `json:"title"`
+	// DisplayName is the name a person gave the item in the dashboard
+	// (rename.go); empty means the item keeps Title. It is hive-wide state
+	// from the state store, so every viewer sees the same name.
+	DisplayName string `json:"display_name,omitempty"`
+	// RenamedBy and RenamedAt record who gave the item its name, and when.
+	RenamedBy string    `json:"renamed_by,omitempty"`
+	RenamedAt time.Time `json:"renamed_at,omitzero"`
+	Excerpt   string    `json:"excerpt,omitempty"`
 	// Summary is the recording's summary/memo text (bounded to
 	// SummaryRunes); the full text is read through Fetch.
 	Summary string `json:"summary,omitempty"`
@@ -108,6 +118,27 @@ type Item struct {
 	AwaitingApproval bool `json:"awaiting_approval,omitempty"`
 	// Sender is the From address of an emailed item.
 	Sender string `json:"sender,omitempty"`
+	// FolderID is the user-created folder holding the item for the viewer
+	// whose request built this list (folders.go); empty is the Inbox. It is
+	// per-identity view state layered on by the dashboard, never part of
+	// the persisted fact or item state, and older hives never send it.
+	FolderID string `json:"folder_id,omitempty"`
+	// Private and Access are the item's own privacy (privacy.go), layered on
+	// by the dashboard for viewers who may see the item. Older hives never
+	// send them.
+	Private bool     `json:"private,omitempty"`
+	Access  []string `json:"access,omitempty"`
+	// Read, Flagged and Mailbox are the viewer's mailbox state for the item
+	// (mailbox.go): Read defaults to the triaged state, Mailbox is "" (the
+	// Inbox), archive or trash. Like FolderID they are per-identity view
+	// state layered onto the listing, never persisted with the fact.
+	Read    bool   `json:"read"`
+	Flagged bool   `json:"flagged,omitempty"`
+	Mailbox string `json:"mailbox,omitempty"`
+	// ThreadID groups items into a conversation when the source carries a
+	// real thread identifier (an email thread id). Nothing invents one:
+	// empty means the item stands alone.
+	ThreadID string `json:"thread_id,omitempty"`
 }
 
 // Key returns the stable "source/id" key used by the state store.

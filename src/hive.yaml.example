@@ -58,13 +58,30 @@ project:
   #     write_token_file: /data/secrets/ref-pat   # optional; only with write
 
 # Optional opt-in "clanker-requested" policy, under project.issue_filter.reporter_trust.
-# Off by default. While on, a PR carrying the label below is treated as held.
+# Off by default. It acts on PRs from authors the hive has not approved that did not
+# come through the contributor relay: park (label, hold, one notice), close (one
+# notice, then close; at most 60 per repository per hour) or report (audit only,
+# no change on GitHub). Bots, the hive's own identities and relay PRs are exempt.
+# Roll out with report first, then close. On a hub-managed hive, upgrade the hub
+# first. See docs/contributor-relay.md#steering-outside-prs-to-the-relay-clanker_requested.
 # project:
 #   issue_filter:
 #     reporter_trust:
-#       clanker_requested: true                       # default: false
+#       clanker_requested: true                       # default: false (hive-wide switch)
 #       clanker_requested_label: clanker-requested    # default: clanker-requested; must not be blank
 #       clanker_requested_addendum: ""                # optional free text, max 1000 bytes
+#       clanker_requested_action: park                # park (default) | close | report
+#       clanker_requested_approved_tiers: [trusted, merger, advisor]  # the default; verified, non-revoked only
+#       clanker_requested_approved_users:             # optional; matched on the account ID
+#         - id: 1234567
+#           login: someone
+#       clanker_requested_close_message: ""           # empty = built-in wording; {linked_issues}, {relay_setup_url}; max 4000 bytes
+#       clanker_requested_park_message: ""            # empty = built-in wording; same placeholders and limit
+#   repo_policies:
+#     - repo: owner/name
+#       clanker_requested_action: report              # off | park | close | report; omit to inherit
+#       clanker_requested_approved_tiers: [trusted]   # replaces the hive-wide set; [] = no tier approves
+#       clanker_requested_approved_users: []          # adds to the hive-wide list
 
 # Agent-filed strategist and outreach proposals are held by default until
 # acknowledged. Set this to {} to disable, or configure marker lists; see
@@ -190,6 +207,11 @@ project:
 #   # Preempt mode: minimum uninterrupted run time of a resumed primary task
 #   # before the hub may preempt that contributor again.
 #   min_focus_window: 30m
+#   # Longest, in seconds, a contributor relay may hold a paused task
+#   # (task_pause_v1, hivecommons/hive#24537). The lease, claim and issue hold
+#   # stay while paused; past this the task is released with no failure
+#   # booked. 0 refuses pauses. Default 3600, capped at 14400 (4 hours).
+#   pause_max_hold_s: 3600
 
 # GitHub App / PR policy. The #5117 self-authorization hold defaults on through
 # ACMM L5 and off at ACMM L6 (Autonomous). App-authored PRs whose only
@@ -651,6 +673,7 @@ governor:
   # merge_gate_self_satisfy_enabled: true # default on; false is the kill switch
   # merge_gate_self_satisfy_soak: 15m     # PR and current head age; 0 disables the pass
   # merge_gate_self_satisfy_max_per_pass: 3
+  # merge_gate_self_satisfy_stage_050: false # default off; true also labels PRs parked at stage/050-review-pending
 
   # Stacked PRs (docs/stacked-prs.md, hivecommons/hive#22615). A PR another
   # open PR carries (its head commit is one of the stack PR's commits, or the
@@ -927,6 +950,8 @@ governor:
     # endpoint: https://litellm.example.com
     # api_key_env: HIVE_LITELLM_API_KEY
     # api_key_file: /secrets/litellm_api_key
+    # (With no key of its own, a named model gateway serving the same endpoint
+    #  supplies its key — the one Settings → Model Gateways manages.)
     # interval_s: 300
     # model: gpt-4o-mini
     # transcript_lines: 200
@@ -1013,6 +1038,11 @@ governor:
 # the decomposing architect only has a cadence at L5+.
 # planning:
 #   plan_from_label: false
+#   # Route approved plan children into worker stores so their own `bd ready`
+#   # can claim them (the plan-child governor sweep). ON at ACMM L5+; setting
+#   # this to false is the durable kill switch (HIVE_PLAN_CHILD_ROUTING=off is
+#   # the no-config-write emergency lever).
+#   child_routing: true
 
 # Optional formal-verification capability for the quality lane. OFF by default
 # and effective only at ACMM L5/L6. When enabled, quality may author
@@ -1834,17 +1864,22 @@ nous:
 
 # Sandbox Job GitHub read relay (docs/sandbox-isolation.md): lets sandbox Jobs
 # make authenticated, read-only GitHub reads without ever holding a credential.
-# Default off. There is NO default bind: with enabled: true, listen_addr is
-# required, and endpoint must be https:// (hive serves TLS with a certificate
-# from its proxy CA for the endpoint host). Hive-wide only; a per-agent job
-# block cannot enable or repoint it. Pair it with a NetworkPolicy.
+# On by default where configured (#24715): setting listen_addr and endpoint
+# enrolls every Job; enabled: false is the explicit opt-out. There is NO
+# default bind, so a hive with no listen_addr runs without a relay (Jobs are
+# told so in their prompt). endpoint must be https:// (hive serves TLS with a
+# certificate from its proxy CA for the endpoint host). Hive-wide only; a
+# per-agent job block cannot enable, opt out of or repoint it. Pair it with a
+# NetworkPolicy. Reads are cached and revalidated with ETags, and each Job has
+# a request budget so the shared REST limit is not burned.
 # agent_sandbox:
 #   job:
 #     github_read_proxy:
-#       enabled: false
-#       listen_addr: ":8443"                       # required when enabled; no default
-#       endpoint: https://hive.hive-system.svc:8443  # how Job pods reach hive; required when enabled
+#       # enabled: false                           # opt out; omit to enroll every Job
+#       listen_addr: ":8443"                       # no default; setting it (with endpoint) turns the relay on
+#       endpoint: https://hive.hive-system.svc:8443  # how Job pods reach hive; https only
 #       no_proxy: []                               # optional extra hosts Jobs reach directly
+#       requests_per_hour: 600                     # per-Job api.github.com budget; 0 = 600, negative = no cap
 
 # Sandbox Job inference listener (docs/sandbox-isolation.md, #19619): lets
 # Job kicks on a model gateway backend reach hive's inference translator with

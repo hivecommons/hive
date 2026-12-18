@@ -233,12 +233,25 @@ func (s *Server) auditSearchQuery(r *http.Request, q search.Query, outcome strin
 // this spoke's portfolio search index. kind and repo accept repeated or
 // comma-separated values; from is inclusive and to exclusive (a YYYY-MM-DD
 // to covers that day). semantic=true is reserved and rejected. probe=1 is an
-// availability check: 204 when the index is ready, 503 when not, with no query.
+// availability check with no query: 204 when the index is ready, 503 when
+// not, and 200 {"available":false} when search is disabled (the quiet answer
+// the dashboard's per-load probe reads; queries themselves still 404).
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if !requireMergerOrOwnerRole(w, r) {
 		return
 	}
 	if !s.searchEnabled() {
+		// The availability probe runs on every dashboard load, so a disabled
+		// search index must answer quietly: the old 404 was logged by the
+		// browser as a console error on every load although "search not
+		// enabled" is the normal unconfigured case. The SPA hides the search
+		// pane on available:false exactly as it did on the 404. Real queries
+		// (only possible while the pane is wrongly visible) keep the 404.
+		if r.URL.Query().Get("probe") == "1" {
+			w.Header().Set("Cache-Control", "no-store")
+			jsonResponse(w, map[string]bool{"available": false})
+			return
+		}
 		jsonError(w, "search not enabled", http.StatusNotFound)
 		return
 	}

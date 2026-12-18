@@ -722,6 +722,37 @@ owner, and a mailed-in item that still waits for approval only by the owner
   the item and what was removed (a hive recording also as
   `inbox_recording_delete`).
 
+## Renaming an item
+
+Every Inbox item can be renamed, of every kind: a Plaud recording the app
+never titled (listed only as its timestamp), a meeting, a dropped file, a
+mailed-in attachment or a hive recording. **✏ Rename** on the item's action
+row opens an inline field over the item's title, pre-filled with the name it
+shows now; the keyboard cursor's `r` opens the same field. **Enter** saves
+and **Esc** cancels, and the field's own Save and Cancel buttons do the same
+for pointer and screen-reader users.
+
+- **The name is hive-wide.** It lives with the item's route state, so it
+  survives a reload, a restart, and every viewer of this hive sees it. It is
+  not per-identity like folders, read state or the Archive and Trash
+  mailboxes.
+- **The source's own title is never replaced.** It stays on the item as
+  `original: …` in the meta line and as the title's tooltip, so a renamed
+  item still traces to the file name, mail subject or recording timestamp
+  it came from. The item's key (`source/id`), its deep link, its routes, its
+  shares and its Knowledge fact are all unchanged by a rename: nothing is
+  re-filed or re-shared.
+- **Validation.** The name is trimmed; an empty name is refused, as is one
+  over 200 characters (the same bound as a hive recording's title) and one
+  carrying a line break or other control character. The dashboard checks the
+  same rules before it sends, and the hive checks them again.
+- **Who can rename.** Owner and read-write sessions, the same role the other
+  actions that change an item require (share, move, delete); a read session
+  sees no ✏ control and the API refuses it with 403.
+- A rename is audited as `inbox_item_rename` with the user, the source, the
+  item and the new name. Putting an item back under its source's title uses
+  `POST /api/inbox/rename/reset` (audited as `inbox_item_rename_reset`).
+
 ## Configuration
 
 ```yaml
@@ -785,7 +816,8 @@ or a channel).
 
 See [api-reference/knowledge.md](api-reference/knowledge.md) for
 `GET /api/inbox`, `POST /api/inbox/route`, `POST /api/inbox/dismiss`,
-`POST /api/inbox/delete`,
+`POST /api/inbox/delete`, `POST /api/inbox/rename`,
+`POST /api/inbox/rename/reset`,
 `GET|POST /api/inbox/settings`, `GET /api/inbox/{source}/{id}/content`,
 `GET /api/inbox/{source}/{id}/audio`,
 `POST /api/inbox/{source}/{id}/transcribe` ([Inbox transcription](inbox-transcription.md)) and

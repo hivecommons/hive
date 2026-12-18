@@ -1571,7 +1571,7 @@ carries such a PR either. The prefixes and labels are configurable via
 When the PR is otherwise merge-ready (green checks, approvals satisfied) the
 stage tracker parks it at **090 Ready for human merge** with the chip
 *human merge* and the reason *breaking change — owner merges*; the owner
-merges it with **Merge now as maintainer** (the existing gated operator
+merges it with **Merge PR…** (the existing gated operator
 path; **Approve and let hive merge** is greyed, since the lanes never
 merge a breaking change) or on GitHub. Hive posts one comment, through the writeback
 gate, saying it will wait for a human. The rule exists because a ⚠️-titled
@@ -1760,9 +1760,10 @@ full week back under every threshold).
 
 ### CI reporting reconciliation
 
-An unfinished required check is not green merely because its Actions workflow
-ended. PR CI evaluation now reports `ci-reporting-stalled` only after two fresh,
-consistent observations separated by a propagation grace. It verifies the exact
+An unfinished check that blocks CI is not green merely because its Actions
+workflow ended. PR CI evaluation reports `ci-reporting-stalled` for blocking
+check runs, including when there is no known required-check list, only after two
+fresh, consistent observations separated by a propagation grace. It verifies the exact
 current PR head, Actions App/check/suite provenance, owning workflow execution,
 latest attempt's job-to-check URL, and a final head/base/attempt consistency read.
 A newer execution, changed head, unsupported provider or unavailable API cannot
@@ -1959,13 +1960,21 @@ A PR is labelled only when all of these hold:
 - it wears no `do-not-merge/*`, `hold`, `needs-human`, `needs-owner-merge`,
   `stage/045-needs-decision`, `stage/085-needs-decision`,
   `conflicts-with-open-pr` or WIP label;
+- it wears no `size/xl` or `size/xxl` label: an oversize change stays a
+  person's call even from a trusted lane
+  ([#24266](https://github.com/hivecommons/hive/issues/24266));
 - its author is the hive's own (`author/hive`) or a trusted author
   (`role/trusted`) — newcomer and contributor PRs keep waiting for a human;
 - the hive approved its current head and only the merge is left: its stage is
   `stage/080-awaiting-merge-admission`, `stage/095-pre-merge-soak` or
   `stage/100-merge-queue`. A PR with no stage, still in review (050, 060),
   sent back (070, 071, 072, 074), parked (085) or waiting on a person's merge
-  (090) is never labelled ([#22476](https://github.com/hivecommons/hive/issues/22476));
+  (090) is never labelled ([#22476](https://github.com/hivecommons/hive/issues/22476)).
+  With `merge_gate_self_satisfy_stage_050: true` (default off) a PR at
+  `stage/050-review-pending` is labelled too, under every other condition in
+  this list, so a green trusted PR no longer waits for a person's label round
+  while it sits in review
+  ([#24363](https://github.com/hivecommons/hive/issues/24363));
 - the repository's auto-merge is on — where a person merges every PR, the
   labels stay that person's to give;
 - Tide reports a `tide` commit status on the head. A repository that merges
@@ -1987,7 +1996,17 @@ governor:
   merge_gate_self_satisfy_enabled: true   # default on; false is the kill switch
   merge_gate_self_satisfy_soak: 15m       # PR and head age before labelling; 0 disables
   merge_gate_self_satisfy_max_per_pass: 3
+  merge_gate_self_satisfy_stage_050: false # default off; true also labels stage/050-review-pending
 ```
+
+All four knobs are also editable from the dashboard (Settings → Features →
+Auto-merge → "Self-satisfied merge gate", owner only, `PATCH
+/api/config/governor` with `merge_gate_self_satisfy_*` fields): the change is
+saved to hive.yaml, audited and applied on the next sweep pass without a
+restart — no yaml edit and spoke restart needed.
+
+The audit record carries the PR's stage (`stage=...`), so a write the
+`stage_050` opt-in made is distinguishable from an 080/095/100 one.
 
 ### Contributor-lane auto-merge
 
@@ -2460,6 +2479,71 @@ human-merge rule) and waits for the operator's merge — the hive never
 auto-merges an untrusted author's PR, however green, approved and soaked.
 See [review-swarm.md](review-swarm.md) ("Contributor and human-authored
 PRs: no decision in CI/Review").
+
+### CI-aware merge gate
+
+Every lane's CI gate reads the **required** checks: it answers "is branch
+protection satisfied", not "is the proof in". On tuna-os/escape-hatch#261 the
+real proof was four `workflow_dispatch` runs of a 60–100 minute Windows
+end-to-end workflow on the PR's head branch — not PR checks and not required
+checks. The contributor lane saw green required checks for its 30-minute soak
+and merged; all four runs failed after the merge (also tuna-os/escape-hatch#234 and tuna-os/escape-hatch#248).
+
+`auto_merge.ci_awareness` (default **on**) closes that gap at the merge step of
+every lane: the contributor lane (sweep and the merge-request relay's lane
+evaluation), the self-authored sweep (App, trusted bots, branch promotion),
+the queued (merger-approved) sweep, the trusted-author tier, the serialized
+lane's final authorize for the exact head, the GitHub native merge queue
+enqueue (it follows the same gates), the merge-request relay for every author,
+and the Prow self-satisfy pass before it applies `lgtm` + `approved`. The gate
+(`pkg/github/automerge/automerge_ci_awareness.go`) holds the merge when:
+
+| Reason | When |
+| --- | --- |
+| `merge-hold:label:<label>` | The PR carries a hold label (`hold_labels`, default `needs-e2e`). Stage 085. |
+| `merge-hold:title:<marker>` | The title contains a hold marker (`hold_title_markers`, default "do not merge" / "do-not-merge", case-insensitive, so `[DO NOT MERGE]` holds). Stage 085. |
+| `ci-in-flight:<workflows>` | Any workflow run on the head SHA — or on the head branch, created after the head was pushed, from the PR's own head repository — is `queued`, `waiting`, `requested`, `pending` or `in_progress`, whatever its event (`pull_request`, `push`, `workflow_dispatch`, `schedule`, …). Stage 060 ("CI running"). |
+| `ci-failed-run:<workflow>=<conclusion>` | The **latest** run of any workflow on the head concluded `failure`, `cancelled`, `timed_out` or `startup_failure` (`block_on_failed_runs`, default on). A later green run of the same workflow on the same head clears it; a `pull_request_target` run GitHub's default block refused before any job is GitHub's refusal and does not count. |
+| `ci-runs-unreadable` / `ci-awareness-deferred` | GitHub refused the listing (fail closed, retried next pass), or GitHub is pacing the hive and the head's runs are not cached (no cold read under rate-limit caution). |
+
+`ignore_workflows` names workflows the gate neither waits for nor blocks on
+(a labeler, a stale-bot). `needs-e2e` is also in the default
+`contributor_lane.exclude_labels` and `trusted_authors.exclude_labels`, so
+those lanes stop it at admission as `label:needs-e2e` too.
+
+**Adaptive soak.** The contributor lane's soak stretches to how long the
+repository's CI usually takes. Per workflow the gate takes the `percentile`
+(default p90) of recent completed run durations (`lookback_runs`, default the
+last 50 completed runs in the repository; a workflow that ran on the head but
+not in that window, such as a nightly suite dispatched on the PR branch, is
+read by workflow ID). The relevant workflows are those that ran on the head
+(any event) and those that normally run for pull requests, so a nightly-only
+workflow that never runs for PRs does not stretch every soak. The effective
+soak is `max(contributor_lane.soak_minutes, slowest typical + margin_minutes)`,
+capped at `max_soak_minutes` (6h); it never shortens the configured soak. The
+soak clock still starts when the required checks go green, so a run in flight
+holds the merge and the soak counts down at the same time. The merge comment
+and the relay refusal say why the lane waited:
+
+```text
+Merged by hive contributor-lane auto-merge: CI green for ≥104m (adaptive soak:
+windows-e2e-nightly typically takes 94m (p90 of 12 runs) + 10m margin; no
+workflow run on the head in flight or failed), reviewer verdict approve, …
+```
+
+The Activity Monitor's pre-merge soak countdown (stage 095) uses the same
+effective window.
+
+**API budget.** A head's run listing (one `?head_sha=` call, plus one
+`?branch=` call when the PR's head branch is known) is cached for one minute,
+so the several merge-step checks of one sweep share it. Run-time statistics are
+cached for six hours per repository (a failed read for 15 minutes). The gate
+only runs for PRs that passed every other gate of their lane.
+
+Set `auto_merge.ci_awareness.enabled: false` to restore required-checks-only
+gating. See the
+[operator reference](operator-reference/README.md#app-self-merge-sweep-auto_merge)
+for every key.
 
 ### Issue-author credit at merge time
 
