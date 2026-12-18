@@ -110,10 +110,17 @@ func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, ro
 		return true, ""
 	}
 	cfg := h.server.deps.Config
-	agent, ok := cfg.Agents[role]
+	// Resolve by role, falling back to the agent's name: AgentConfig.Role is
+	// the authority, and the settings panel offers exactly the roles this
+	// resolves, so a role it lists is never one admission calls unknown.
+	_, agent, ok := cfg.AgentForRole(role)
 	if !ok {
 		return false, fmt.Sprintf("unknown agent role %q", role)
 	}
+	// Strict on purpose: admission is the security gate, so a disabled agent
+	// is refused even when the entry never wrote `enabled` (a Config that
+	// skipped defaulting). The settings list is the looser side, so a role it
+	// offers is still refused here when the agent is genuinely off.
 	if !agent.Enabled {
 		return false, fmt.Sprintf("agent role %q is disabled", role)
 	}

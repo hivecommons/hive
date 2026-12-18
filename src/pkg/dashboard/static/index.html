@@ -5072,6 +5072,12 @@
     .clanker-grant-remove:hover, .clanker-grant-remove:focus-visible { opacity: 1; }
     .clanker-grant-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
     .clanker-grant-login { max-width: 16rem; }
+
+    .contrib-clanker { margin-top: var(--sp-5); padding-top: var(--sp-4); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: var(--sp-2); }
+    .contrib-clanker-title { font-size: var(--fs-2xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .contrib-clanker .clanker-role-option { flex-wrap: wrap; }
+    .contrib-clanker .clanker-role-note { flex-basis: 100%; }
+    .contrib-clanker .clanker-grant-remove { background: none; border: 0; padding: 0; color: inherit; font: inherit; }
     .gov-bulk-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-5); }
     .gov-bulk-all { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
     .gov-bulk-filter { padding: var(--sp-2) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font-size: var(--fs-sm); }
@@ -71432,6 +71438,12 @@ function burnAreaChart() {
     // Cache the last fetched contributor list for re-rendering on filter change
     let _cachedContributors = [];
     let _contributorFetchID = 0;
+    // Clanker grant state for the contributor cards. The server sends this
+    // block only to a verified owner; null means "no card control". The grant
+    // list is flattened into a Map once per fetch so a card costs one lookup
+    // however many grants the hive has.
+    let _clankerAgent = null;
+    let _clankerGrantsByLogin = new Map();
 
     const CONTRIBUTOR_FILTER_ALL = 'all';
     const CONTRIBUTOR_FILTER_ACTIVE = 'active';
@@ -71502,6 +71514,15 @@ function burnAreaChart() {
         if (!Array.isArray(data.contributors)) throw new Error('Invalid contributor roster');
         const clankerStats = (data.clanker_stats && typeof data.clanker_stats === 'object') ? data.clanker_stats : {};
         data.contributors.forEach(c => { c.clanker_stats = clankerStats[String(c.github_username || '').toLowerCase()] || null; });
+        _clankerAgent = (data.clanker_agent && typeof data.clanker_agent === 'object') ? data.clanker_agent : null;
+        _clankerGrantsByLogin = new Map();
+        if (_clankerAgent) {
+          const grants = (_clankerAgent.grants && typeof _clankerAgent.grants === 'object') ? _clankerAgent.grants : {};
+          Object.keys(grants).forEach(login => {
+            const roles = Array.isArray(grants[login]) ? grants[login] : [];
+            _clankerGrantsByLogin.set(String(login).toLowerCase(), new Set(roles.map(r => String(r || '').toLowerCase())));
+          });
+        }
         _cachedContributors = data.contributors;
         renderContributorFilters(_cachedContributors);
         renderContributors(_cachedContributors);
@@ -71713,6 +71734,147 @@ function burnAreaChart() {
       }).join('');
     }
 
+    /* ---- Clanker role grants on a contributor card -----------------------
+       An owner grants a Clanker role to one identity here, without leaving
+       the Contributors section. The data comes from the owner-only
+       clanker_agent block of /api/contributors, and every write goes through
+       the settings panel's own PUT /api/config/governor/hub, which is
+       owner-only on the server. A role that hub.clanker_agent_roles does not
+       permit is shown disabled with the reason; ticking it there is refused
+       and nothing else is offered, so the card points at Settings -> Hub
+       instead of failing silently. The trust floor is stated up front: a tick
+       for a below-floor identity saves (the grant is real) but admission
+       still refuses the claim until the tier reaches the floor. */
+    const CONTRIB_CLANKER_TIER_RANK = { newcomer: 0, advisor: 0, contributor: 1, trusted: 2, merger: 3 };
+
+    function contributorCanGrantClankerRole() {
+      return _clankerAgent !== null &&
+        typeof dashboardRoleAtLeast === 'function' &&
+        dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
+    }
+
+    function contributorClankerGranted(login) {
+      return _clankerGrantsByLogin.get(String(login || '').toLowerCase()) || new Set();
+    }
+
+    function contributorClankerSection(c, login) {
+      if (!login || !contributorCanGrantClankerRole()) return '';
+      const available = Array.isArray(_clankerAgent.roles_available) ? _clankerAgent.roles_available : [];
+      const permitted = new Set((Array.isArray(_clankerAgent.roles_permitted) ? _clankerAgent.roles_permitted : [])
+        .map(r => String(r || '').toLowerCase()));
+      const floors = (_clankerAgent.role_floors && typeof _clankerAgent.role_floors === 'object') ? _clankerAgent.role_floors : {};
+      const granted = contributorClankerGranted(login);
+      // With no configured role and no grant there is nothing to show. A
+      // stale grant for a role that is no longer available still renders, so
+      // the owner can remove it from the card.
+      if (!available.length && !granted.size) return '';
+      const tier = String(c.trust_tier || '').toLowerCase();
+      const tierRank = CONTRIB_CLANKER_TIER_RANK[tier] === undefined ? 0 : CONTRIB_CLANKER_TIER_RANK[tier];
+      const rows = available.map(rawRole => {
+        const role = String(rawRole || '').toLowerCase();
+        if (!role) return '';
+        const roleEsc = esc(role);
+        const isPermitted = permitted.has(role);
+        const isGranted = granted.has(role);
+        const floor = String(floors[role] || 'trusted').toLowerCase();
+        const belowFloor = tierRank < (CONTRIB_CLANKER_TIER_RANK[floor] === undefined ? 2 : CONTRIB_CLANKER_TIER_RANK[floor]);
+        let note;
+        if (!isPermitted) {
+          note = 'not permitted yet: enable it in Settings > Hub > ClankeR-run hive agent roles';
+        } else if (belowFloor) {
+          note = 'needs trust tier ' + esc(floor) + '; this identity is ' + esc(tier || 'newcomer') +
+            ', so the grant is saved but admission refuses the claim until the tier reaches ' + esc(floor);
+        } else {
+          note = 'may run this role in a ClankeR';
+        }
+        const inputId = esc(contributorClankerInputID(login, role));
+        return '<div class="clanker-role-option contrib-clanker-row">' +
+          '<input type="checkbox" data-ux-tier="advanced" id="' + inputId + '"' +
+          (isGranted ? ' checked' : '') +
+          (isPermitted ? '' : ' disabled') +
+          ' data-change-action="setContributorClankerGrant" data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s,c"' +
+          ' aria-describedby="' + inputId + '-note">' +
+          '<label for="' + inputId + '">' + roleEsc + '</label>' +
+          '<span class="clanker-role-note" id="' + inputId + '-note">' + note + '</span>' +
+          '</div>';
+      }).join('');
+      const chips = Array.from(granted).sort()
+        .map(role => {
+          const roleEsc = esc(role);
+          return '<span class="clanker-grant-chip">' + roleEsc +
+            '<button type="button" data-ux-tier="advanced" class="clanker-grant-remove" data-action="removeContributorClankerGrant"' +
+            ' data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s"' +
+            ' aria-label="Remove grant for ' + esc(login) + ' to run ' + roleEsc + '">✕</button></span>';
+        }).join('');
+      return '<div class="contrib-clanker" data-contrib-clanker-login="' + esc(login) + '">' +
+        '<div class="contrib-clanker-title">ClankeR agent roles</div>' +
+        (chips
+          ? '<div class="clanker-grants">' + chips + '</div>'
+          : '<div class="clanker-help">No role granted. Ticking one lets this identity run that hive agent inside its ClankeR.</div>') +
+        '<div class="clanker-settings">' + rows + '</div>' +
+        '</div>';
+    }
+
+    // contributorClankerWrite PUTs the whole grant list through the settings
+    // endpoint (there is no third endpoint). The list is rebuilt from the
+    // server's flattened map, so a save never drops another identity's grant.
+    async function contributorClankerWrite(login, role, granted) {
+      login = String(login || '').trim().toLowerCase();
+      role = String(role || '').trim().toLowerCase();
+      if (!login || !role || !_clankerAgent) return;
+      const grants = [];
+      _clankerGrantsByLogin.forEach((roles, otherLogin) => {
+        roles.forEach(r => {
+          if (otherLogin === login && r === role) return;
+          grants.push({ login: otherLogin, role: r });
+        });
+      });
+      if (granted) grants.push({ login: login, role: role });
+      grants.sort((a, b) => (a.role === b.role ? (a.login < b.login ? -1 : a.login > b.login ? 1 : 0) : (a.role < b.role ? -1 : 1)));
+      try {
+        const res = await fetch('/api/config/governor/hub', {
+          method: 'PUT',
+          headers: _inceptionAuthHeaders(),
+          body: JSON.stringify({ clanker_agent_grants: grants }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          await hiveAlert('Failed to save the ClankeR grant: ' + (err.error || res.statusText));
+          return;
+        }
+        const roles = _clankerGrantsByLogin.get(login) || new Set();
+        if (granted) roles.add(role); else roles.delete(role);
+        if (roles.size) _clankerGrantsByLogin.set(login, roles); else _clankerGrantsByLogin.delete(login);
+        renderContributors(_cachedContributors);
+        restoreContributorClankerFocus(login, role);
+      } catch (e) {
+        await hiveAlert('Error saving the ClankeR grant: ' + e.message);
+      }
+    }
+
+    function setContributorClankerGrant(login, role, granted) {
+      contributorClankerWrite(login, role, granted === true);
+    }
+
+    function removeContributorClankerGrant(login, role) {
+      contributorClankerWrite(login, role, false);
+    }
+
+    // contributorClankerInputID names one role's checkbox. The id is derived
+    // here and used both in the markup and in the focus restore, so the
+    // restore never has to search the document by a quoted attribute.
+    function contributorClankerInputID(login, role) {
+      return 'contrib-clanker-' + String(login || '').toLowerCase() + '-' + String(role || '').toLowerCase();
+    }
+
+    // restoreContributorClankerFocus puts keyboard focus back on the role's
+    // checkbox after the re-render (both a toggle and a removal re-render the
+    // grid, and losing focus would send a keyboard user back to the top).
+    function restoreContributorClankerFocus(login, role) {
+      const el = document.getElementById(contributorClankerInputID(login, role));
+      if (el && typeof el.focus === 'function') el.focus();
+    }
+
     function renderContributors(contributors) {
       refreshSectionCardShell('contributors-section');
       setSectionSummary('contributors-section', contributorsSectionSummary(contributors, null));
@@ -71801,6 +71963,7 @@ function burnAreaChart() {
               <select data-change-action="changeContributorTier" data-arg0="${esc(c.contributor_id)}" data-arg-types="s,v" style="background:var(--card-bg);color:var(--fg);border:1px solid var(--border);border-radius:var(--r-sm);padding:var(--sp-1) var(--sp-3);font-size:var(--fs-sm)">${tierOptions}</select>
               <button class="hv-btn btn-danger btn-sm" data-action="revokeContributor" data-arg0="${esc(c.contributor_id)}">Revoke</button>
             </div>
+            ${contributorClankerSection(c, login)}
           </div>`;
         }).join('');
         // min(500px,100%) so the track can collapse below 500px. Plain

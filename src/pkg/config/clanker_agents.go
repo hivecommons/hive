@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -27,6 +28,20 @@ import (
 type ClankerAgentGrant struct {
 	Login string `yaml:"login" json:"login"`
 	Role  string `yaml:"role" json:"role"`
+}
+
+// ClankerAgentRoleFloor is the trust tier a role's Clanker runner must hold.
+// It mirrors the admission table in pkg/dashboard (roleClaimMinTier): the
+// three contributor-tier roles are claimable by a contributor, everything
+// else (reviewer and the privileged roles) needs trusted, and an unknown role
+// falls back to trusted so a new role is never admitted below the floor.
+func ClankerAgentRoleFloor(role string) string {
+	switch normalizeClankerRole(role) {
+	case "scanner", "quality", "outreach":
+		return "contributor"
+	default:
+		return "trusted"
+	}
 }
 
 // ClankerRoleSupervisor is the one role a Clanker may never run: the
@@ -95,11 +110,102 @@ func (h HubConfig) ClankerAgentAllowed(login, role string) (bool, string) {
 	return true, ""
 }
 
-// validateClankerAgents checks the two Clanker agent settings against each
-// other and against the configured agents, so a load never accepts a grant
-// that can never take effect.
-func (c *Config) validateClankerAgents() error {
-	for _, raw := range c.Hub.ClankerAgentRoles {
+// AgentEnabledByConfigDefault reports whether an agent is enabled once the
+// load-time default is applied: an entry that never set `enabled` is enabled
+// (agent_overlay.go ApplyAgentDefaults), and only an explicit `enabled: false`
+// turns it off. It is the CHOICE-list rule for the Clanker settings: reading
+// the raw bool calls an untouched agent disabled on a Config that skipped
+// defaulting, which emptied the list on a hive full of running agents.
+// Admission stays strict on AgentConfig.Enabled, so the list can only ever be
+// looser than the gate, never a way past it.
+func AgentEnabledByConfigDefault(agent AgentConfig) bool {
+	return agent.Enabled || !agent.EnabledExplicitlySet()
+}
+
+// AgentForRole resolves a Clanker role name to the configured agent that runs
+// it. Role is the authority (see AgentConfig.Role), and an agent with no
+// explicit role answers to its name, which is what the rest of the config
+// does. Replica overlays and review-head derivatives are skipped: their base
+// agent is the one role. The empty role and supervisor never resolve.
+func (c *Config) AgentForRole(role string) (string, AgentConfig, bool) {
+	role = normalizeClankerRole(role)
+	if c == nil || role == "" || role == ClankerRoleSupervisor {
+		return "", AgentConfig{}, false
+	}
+	// The agent's own key wins, so an existing name-keyed role keeps resolving
+	// exactly as it did before Role-based resolution was added.
+	if agent, ok := c.Agents[role]; ok && agent.ReplicaOf == "" && agent.ReviewHead == "" {
+		return role, agent, true
+	}
+	names := make([]string, 0, len(c.Agents))
+	for name := range c.Agents {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		agent := c.Agents[name]
+		if agent.ReplicaOf != "" || agent.ReviewHead != "" || normalizeClankerRole(name) == ClankerRoleSupervisor {
+			continue
+		}
+		effective := normalizeClankerRole(agent.Role)
+		if effective == "" {
+			effective = normalizeClankerRole(name)
+		}
+		if effective == role {
+			return name, agent, true
+		}
+	}
+	return "", AgentConfig{}, false
+}
+
+// AgentRoleConfigured reports whether role names a configured agent (by its
+// Role, else its name). It is the check both config load and the dashboard
+// write path use, so a role the settings panel offers is never one a save
+// would refuse.
+func (c *Config) AgentRoleConfigured(role string) bool {
+	_, _, ok := c.AgentForRole(role)
+	return ok
+}
+
+// ClankerAgentRoleCandidates is every role a Clanker may be offered: each
+// configured, enabled agent's effective role, excluding supervisor, replica
+// and review-head overlays, deduplicated and sorted. Disabled here means an
+// explicit `enabled: false` (AgentEnabledByConfigDefault), so a loaded config
+// that never wrote the key still lists its running agents; admission is the
+// stricter gate and refuses a disabled agent outright.
+func (c *Config) ClankerAgentRoleCandidates() []string {
+	if c == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for name, agent := range c.Agents {
+		if agent.ReplicaOf != "" || agent.ReviewHead != "" {
+			continue
+		}
+		role := normalizeClankerRole(agent.Role)
+		if role == "" {
+			role = normalizeClankerRole(name)
+		}
+		if role == "" || role == ClankerRoleSupervisor || !AgentEnabledByConfigDefault(agent) {
+			continue
+		}
+		seen[role] = true
+	}
+	out := make([]string, 0, len(seen))
+	for role := range seen {
+		out = append(out, role)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ValidateClankerAgentSettings applies the config-load rules to a candidate
+// pair of lists. Config load calls it for hub.clanker_agent_roles and
+// hub.clanker_agent_grants; the dashboard PUT calls it BEFORE applying a
+// body, so a bad write is a 400 naming the offending value instead of a save
+// that silently drops or later refuses it.
+func (c *Config) ValidateClankerAgentSettings(roles []string, grants []ClankerAgentGrant) error {
+	for _, raw := range roles {
 		role := normalizeClankerRole(raw)
 		if role == "" {
 			return fmt.Errorf("hub.clanker_agent_roles contains an empty role")
@@ -110,11 +216,12 @@ func (c *Config) validateClankerAgents() error {
 		if role == ClankerRoleSupervisor {
 			return fmt.Errorf("hub.clanker_agent_roles: supervisor is never runnable by a Clanker; remove it")
 		}
-		if _, ok := c.Agents[role]; !ok {
+		if !c.AgentRoleConfigured(role) {
 			return fmt.Errorf("hub.clanker_agent_roles: %q is not a configured agent role", role)
 		}
 	}
-	for _, grant := range c.Hub.ClankerAgentGrants {
+	permitted := HubConfig{ClankerAgentRoles: roles}.ClankerAgentRoleSet()
+	for _, grant := range grants {
 		role := normalizeClankerRole(grant.Role)
 		if normalizeClankerLogin(grant.Login) == "" {
 			return fmt.Errorf("hub.clanker_agent_grants: every grant needs a login")
@@ -122,9 +229,19 @@ func (c *Config) validateClankerAgents() error {
 		if role == "" {
 			return fmt.Errorf("hub.clanker_agent_grants: the grant for %q needs a role", grant.Login)
 		}
-		if !c.Hub.ClankerAgentRoleSet()[role] {
+		if role == ClankerRoleSupervisor {
+			return fmt.Errorf("hub.clanker_agent_grants: %q grants supervisor, which is never runnable by a Clanker", grant.Login)
+		}
+		if !permitted[role] {
 			return fmt.Errorf("hub.clanker_agent_grants: %q grants role %q, which hub.clanker_agent_roles does not permit; add the role there first", grant.Login, role)
 		}
 	}
 	return nil
+}
+
+// validateClankerAgents checks the two Clanker agent settings against each
+// other and against the configured agents, so a load never accepts a grant
+// that can never take effect.
+func (c *Config) validateClankerAgents() error {
+	return c.ValidateClankerAgentSettings(c.Hub.ClankerAgentRoles, c.Hub.ClankerAgentGrants)
 }
