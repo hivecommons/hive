@@ -226,8 +226,14 @@ func (e *Engine) Handle(transition Transition, attrs Attrs) (int, error) {
 	if _, parks := pendingIdentity(n); parks {
 		e.store.Prune(e.clock.Now())
 		// Nobody configured for this event means nothing to park. A
-		// later opt-in must not replay history.
-		if recipients, _ := Audience(e.store.Users(), n, e.opts.ChannelEnabled); len(recipients) == 0 {
+		// later opt-in must not replay history. The operators the
+		// audience turned away are audited now, as deliverLocked does
+		// for a merge or close: every suppression writes its row.
+		if recipients, suppressed := Audience(e.store.Users(), n, e.opts.ChannelEnabled); len(recipients) == 0 {
+			now := e.clock.Now()
+			for _, s := range suppressed {
+				e.auditSuppression(n.Occurrence, n.Event, n.Repo, n.Number, []string{s.User}, s.Channel, s.Reason, s.Detail, now)
+			}
 			return 0, nil
 		}
 		item := newPending(n, entered, e.opts.SettleWindow)

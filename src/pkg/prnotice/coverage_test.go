@@ -184,12 +184,34 @@ func TestOpenStoreNewerVersionIsLeftUntouched(t *testing.T) {
 	if got := len(st.Users()); got != 0 {
 		t.Fatalf("users = %d; a newer version must load empty", got)
 	}
+	if !st.ReadOnly() {
+		t.Fatal("ReadOnly = false over a newer-version file")
+	}
+	// The first mutation is what used to clobber the file: every mutator
+	// must refuse to persist, not just the load.
+	if err := st.Watch("ops", "acme/hive#1"); !errors.Is(err, ErrStoreReadOnly) {
+		t.Fatalf("Watch over a newer-version file: err = %v; want ErrStoreReadOnly", err)
+	}
+	if err := st.SetPrefs(UserPrefs{User: "ops"}); !errors.Is(err, ErrStoreReadOnly) {
+		t.Fatalf("SetPrefs over a newer-version file: err = %v; want ErrStoreReadOnly", err)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	if string(data) != string(original) {
 		t.Fatalf("a newer-version file was rewritten:\n%s", data)
+	}
+}
+
+func TestOpenStoreCurrentVersionIsWritable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pr-notices.json")
+	st := OpenStore(path, testLogger())
+	if st.ReadOnly() {
+		t.Fatal("ReadOnly = true for a fresh store")
+	}
+	if err := st.Watch("ops", "acme/hive#1"); err != nil {
+		t.Fatalf("Watch: %v", err)
 	}
 }
 

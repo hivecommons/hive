@@ -74,8 +74,12 @@ type AuditRow struct {
 	At         time.Time
 }
 
-// AuditFunc receives every row. It is called without the engine's lock,
-// so an adapter may write to the audit store or the dashboard's log.
+// AuditFunc receives every row. It is called synchronously while the
+// engine holds its lock, so an adapter may write to the audit store or
+// the dashboard's log but must not call back into the Engine (Handle,
+// Flush, or the Store's mutators): the mutex is not reentrant and the
+// call would deadlock. Hand the row to another goroutine if the sink
+// needs the engine.
 type AuditFunc func(AuditRow)
 
 func (e *Engine) auditRow(r AuditRow) {

@@ -2,6 +2,7 @@ package prnotice
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -347,7 +348,17 @@ type Store struct {
 	path   string
 	logger *slog.Logger
 	doc    NoticeStore
+	// readOnly is set when the file on disk carries a newer version than
+	// this build understands. The process runs on an empty in-memory
+	// document and never writes the file, so the newer build's users,
+	// watches and ledger survive a rollback.
+	readOnly bool
 }
+
+// ErrStoreReadOnly is returned by every mutator when the store file on
+// disk has a newer version than this build understands. The change is
+// applied in memory for this process only.
+var ErrStoreReadOnly = errors.New("prnotice: store file has a newer version; not persisting")
 
 // OpenStore loads the store at path. A missing file, an unreadable file
 // and a corrupt file all load as an empty store; a corrupt file is logged
@@ -379,6 +390,7 @@ func OpenStore(path string, logger *slog.Logger) *Store {
 	if doc.Version > StoreVersion {
 		logger.Error("pr notice store has a newer version; starting empty and leaving the file untouched",
 			"path", path, "version", doc.Version, "supported", StoreVersion)
+		s.readOnly = true
 		return s
 	}
 	s.doc = doc
@@ -420,10 +432,23 @@ func (s *Store) normalizeLocked() {
 // Path is the file the store persists to ("" for an in-memory store).
 func (s *Store) Path() string { return s.path }
 
-// saveLocked writes the document atomically. Callers hold s.mu.
+// ReadOnly reports whether the store refuses to persist because the file
+// on disk has a newer version than this build.
+func (s *Store) ReadOnly() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.readOnly
+}
+
+// saveLocked writes the document atomically. Callers hold s.mu. A store
+// opened over a newer-version file never writes: the mutation stays in
+// memory and ErrStoreReadOnly says so.
 func (s *Store) saveLocked() error {
 	if s.path == "" {
 		return nil
+	}
+	if s.readOnly {
+		return ErrStoreReadOnly
 	}
 	data, err := json.Marshal(s.doc)
 	if err != nil {

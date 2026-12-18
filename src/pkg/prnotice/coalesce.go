@@ -2,6 +2,7 @@ package prnotice
 
 import (
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -40,7 +41,11 @@ func (e *Engine) coalesceOrSend(n Notice, ref ChannelRef, users []string, key, t
 	// the new window's start.
 	e.flushSummary(ref.Key(), now)
 	w, _ := e.store.Burst(ref.Key())
-	if w.Channel == "" || now.Sub(w.StartedAt) >= e.opts.BurstPeriod {
+	// A summary that failed to send stays open and keeps collecting, so
+	// its queued items are retried as one summary rather than lost when
+	// a fresh window replaces them.
+	held := w.Summary && len(w.Items) > 0
+	if w.Channel == "" || (!held && now.Sub(w.StartedAt) >= e.opts.BurstPeriod) {
 		w = BurstWindow{Channel: ref.Key(), StartedAt: now}
 	}
 	if w.Summary || w.Individuals+1 > threshold {
@@ -102,6 +107,9 @@ func (e *Engine) flushSummary(channel string, now time.Time) (sent bool, err err
 		return false, nil
 	}
 	ref := ChannelRefFromKey(channel)
+	if w = e.giveUpExhausted(w, ref, now); len(w.Items) == 0 {
+		return false, nil
+	}
 	title, body := SummaryTitle(w.Items), SummaryBody(w.Items)
 
 	// The whole summary is one delivery: mark every item in flight
@@ -142,6 +150,14 @@ func (e *Engine) flushSummary(channel string, now time.Time) (sent bool, err err
 		}
 		e.store.DeleteBurst(channel)
 		return true, nil
+	case errors.Is(serr, ErrDeliveryUnknown):
+		// The summary may have gone out: at most once, like sendRendered.
+		// Audit every item as delivery_unknown and close the window.
+		for i := range entries {
+			e.settleSummaryItem(&entries[i], ref, StateUnknown, ReasonDeliveryUnknown, serr.Error(), now)
+		}
+		e.store.DeleteBurst(channel)
+		return false, serr
 	case errors.Is(serr, ErrRateLimited):
 		e.requeueSummary(entries, ref, ReasonRateLimit, serr, now)
 		return false, serr
@@ -151,34 +167,58 @@ func (e *Engine) flushSummary(channel string, now time.Time) (sent bool, err err
 	}
 }
 
+// giveUpExhausted drops the items whose summary has already failed
+// maxSendAttempts times, as retryFailed does for an individual notice:
+// each becomes `unknown`, is audited as delivery_unknown and leaves the
+// window, so a channel that keeps failing cannot hold the window open
+// forever. It returns the window that remains (deleted when empty).
+func (e *Engine) giveUpExhausted(w BurstWindow, ref ChannelRef, now time.Time) BurstWindow {
+	kept := w.Items[:0]
+	dropped := false
+	for _, it := range w.Items {
+		cur, have := e.store.Ledger(LedgerKey(it.Occurrence, ref))
+		if !have || cur.Attempts < maxSendAttempts {
+			kept = append(kept, it)
+			continue
+		}
+		dropped = true
+		detail := fmt.Sprintf("gave up after %d attempts", cur.Attempts)
+		e.settleSummaryItem(&cur, ref, StateUnknown, ReasonDeliveryUnknown, detail, now)
+	}
+	if !dropped {
+		return w
+	}
+	w.Items = kept
+	if len(w.Items) == 0 {
+		e.store.DeleteBurst(w.Channel)
+	} else if err := e.store.PutBurst(w); err != nil {
+		e.log().Error("pr notice burst window write failed", "channel", w.Channel, "error", err)
+	}
+	return w
+}
+
 // requeueSummary puts a failed summary's items back to queued so the next
 // flush retries the summary as a whole. Sending each item individually
-// would duplicate the ones that did arrive and lose the burst shape.
+// would duplicate the ones that did arrive and lose the burst shape. The
+// retry is bounded: giveUpExhausted drops an item once it has used
+// maxSendAttempts.
 func (e *Engine) requeueSummary(entries []LedgerEntry, ref ChannelRef, reason Reason, cause error, now time.Time) {
 	detail := ""
 	if cause != nil {
 		detail = cause.Error()
 	}
 	for i := range entries {
-		entries[i].State = StateQueued
-		entries[i].Detail = detail
-		e.store.PutLedger(LedgerKey(entries[i].Occurrence, ref), entries[i])
-		row := AuditRow{
-			Action:     ActionSuppressed,
-			Reason:     reason,
-			Detail:     detail,
-			Channel:    ref.Key(),
-			Occurrence: entries[i].Occurrence,
-			Repo:       entries[i].Repo,
-			Number:     entries[i].Number,
-			Event:      entries[i].Event,
-			At:         now,
-		}
-		for _, u := range entries[i].Users {
-			row.User = u
-			e.auditRow(row)
-		}
+		e.settleSummaryItem(&entries[i], ref, StateQueued, reason, detail, now)
 	}
+}
+
+// settleSummaryItem records one summary item's outcome in the ledger and
+// writes its suppression audit rows.
+func (e *Engine) settleSummaryItem(entry *LedgerEntry, ref ChannelRef, state LedgerState, reason Reason, detail string, now time.Time) {
+	entry.State = state
+	entry.Detail = detail
+	e.store.PutLedger(LedgerKey(entry.Occurrence, ref), *entry)
+	e.auditSuppression(entry.Occurrence, entry.Event, entry.Repo, entry.Number, entry.Users, ref, reason, detail, now)
 }
 
 // flushDueSummaries sends every summary whose period has ended.

@@ -502,3 +502,23 @@ func TestPendingRechecksWatchesAndPreferencesAtFlush(t *testing.T) {
 		t.Fatalf("a disabled event sent %d notices; want 0", got)
 	}
 }
+
+func TestParkedEventWithNoAudienceAuditsTheSuppressions(t *testing.T) {
+	h := newHarness(t, testOptions{settle: 5 * time.Minute})
+	// ops has the event on but watches a different PR with no repo
+	// filter, so the audience turns them away on scope.
+	h.setPrefs(userPrefs("ops", []string{"acme/hive#99"}, map[string]EventPref{EventSentBack: ntfyPref()}))
+	t0 := h.clock.Now()
+	h.mustHandle(TransitionStageChanged, stageAttrs("070-fixing", "071-needs-author", t0))
+
+	if got := len(h.eng.Store().Pendings()); got != 0 {
+		t.Fatalf("pending items = %d; nothing should park for an empty audience", got)
+	}
+	rows := h.audit.withReason(ReasonScope)
+	if len(rows) != 1 {
+		t.Fatalf("scope rows = %d; want 1 (the same row a merge would write):\n%v", len(rows), h.audit.all())
+	}
+	if rows[0].User != "ops" || rows[0].Event != EventSentBack {
+		t.Fatalf("scope row = %s; want ops / %s", rows[0], EventSentBack)
+	}
+}
