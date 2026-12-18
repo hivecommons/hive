@@ -142,6 +142,7 @@ func (r *Registry) ProxyHandler(authorize func(req *http.Request, hiveID string)
 				pr.Out.URL = &url.URL{Scheme: "http", Host: "spoke", Path: "/" + tail, RawQuery: req.URL.RawQuery}
 				pr.Out.Host = "spoke"
 				pr.Out.Header.Del("X-Forwarded-For")
+				pr.Out.Header.Del(AskActorHeader)
 			},
 			Transport: &http.Transport{
 				DialContext:           func(ctx context.Context, _, _ string) (net.Conn, error) { return r.Dial(ctx, hiveID) },

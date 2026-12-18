@@ -605,7 +605,7 @@
         // The backend answers with one JSON document, not a stream, so the
         // busy state holds until the whole answer lands.
         var pending = request('POST', '', body, controller ? controller.signal : undefined).then(function (resp) {
-          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          if (!resp.ok && resp.status !== 502) throw new Error('HTTP ' + resp.status);
           return resp.json();
         });
         Promise.race([pending, deadline]).then(function (result) {
@@ -722,6 +722,9 @@
         base: script.dataset.askBase || '/api/ask',
         section: script.dataset.askSection || '',
         docsHref: script.dataset.askDocs || ''
+      }).then(function (panel) {
+        var fallback = script.dataset.askFallback && document.getElementById(script.dataset.askFallback);
+        if (panel && fallback) fallback.hidden = true;
       });
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);

@@ -13,6 +13,7 @@ import (
 	"github.com/hivecommons/hive/pkg/askai"
 	"github.com/hivecommons/hive/pkg/config"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
+	"github.com/hivecommons/hive/pkg/hubtunnel"
 )
 
 // Ask AI help on a hive dashboard (phase 4, #19183; design
@@ -262,6 +263,34 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	// The person comes from the authenticated request, never the body.
 	req.Person, req.HiveID, req.TriggerConsent = person, "", false
 	jsonResponse(w, asker.Ask(r.Context(), req))
+}
+
+// TunnelAskHandler is reachable only from the outbound tunnel, never from
+// the public dashboard listener. The spoke still owns its access and consent.
+func (s *Server) TunnelAskHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/ask/status", s.handleAskStatus)
+	mux.HandleFunc("PUT /api/ask/consent", s.handleAskConsent)
+	mux.HandleFunc("DELETE /api/ask/consent", s.handleAskConsent)
+	mux.HandleFunc("POST /api/ask", s.handleAsk)
+	handler := s.roleEnforcement(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		actor := r.Header.Get(hubtunnel.AskActorHeader)
+		if actor == "" {
+			jsonError(w, "sign in to use Ask", http.StatusUnauthorized)
+			return
+		}
+		// The hub admits only the registered owner; a local role overrides it.
+		role, ok := s.liveAllowlistRole(actor, config.RoleOwner)
+		if !ok {
+			jsonError(w, "your account is not authorized on this hive", http.StatusForbidden)
+			return
+		}
+		r.Header.Del("Cookie")
+		r.Header.Set("X-Hive-User", actor)
+		r.Header.Set("X-Hive-Role", role)
+		handler.ServeHTTP(w, r)
+	})
 }
 
 // AskAsker is the live asker for server-side front-ends in this process (the

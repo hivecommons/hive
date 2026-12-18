@@ -24,6 +24,8 @@ type SpokeOptions struct {
 	Key string
 	// Handler serves forwarded requests (normally the dashboard mux).
 	Handler http.Handler
+	// AskHandler serves only the Ask API for an actor asserted by the hub.
+	AskHandler http.Handler
 	// AllowedPrefixes lists the path prefixes the owner enabled. Everything
 	// else answers 404. Empty allows nothing.
 	AllowedPrefixes []string
@@ -41,6 +43,23 @@ var connected atomic.Bool
 // Connected reports whether this process's tunnel is currently up, for the
 // heartbeat to report.
 func Connected() bool { return connected.Load() }
+
+// AskActorHeader is internal to the tunnel, not an HTTP client credential.
+const AskActorHeader = "X-Hive-Tunnel-Ask-Actor"
+
+// IsAskRequest restricts the Ask exception to the shared panel's API.
+func IsAskRequest(method, path string) bool {
+	switch path {
+	case "/api/ask/status":
+		return method == http.MethodGet
+	case "/api/ask/consent":
+		return method == http.MethodPut || method == http.MethodDelete
+	case "/api/ask":
+		return method == http.MethodPost
+	default:
+		return false
+	}
+}
 
 // GuardHandler restricts h to the allowed path prefixes.
 func GuardHandler(h http.Handler, prefixes []string, onForward func(method, path string)) http.Handler {
@@ -122,8 +141,18 @@ func runOnce(ctx context.Context, o SpokeOptions) error {
 	connected.Store(true)
 	defer connected.Store(false)
 
+	dashboard := GuardHandler(o.Handler, o.AllowedPrefixes, o.OnForward)
 	srv := &http.Server{
-		Handler:           GuardHandler(o.Handler, o.AllowedPrefixes, o.OnForward),
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if o.AskHandler != nil && r.Header.Get(AskActorHeader) != "" && IsAskRequest(r.Method, r.URL.Path) {
+				if o.OnForward != nil {
+					o.OnForward(r.Method, r.URL.Path)
+				}
+				o.AskHandler.ServeHTTP(w, r)
+				return
+			}
+			dashboard.ServeHTTP(w, r)
+		}),
 		ReadHeaderTimeout: 30 * time.Second,
 	}
 	runDone := make(chan struct{})

@@ -153,5 +153,6 @@ A hive behind a tailnet or NAT can open one outbound WebSocket to the hub, so th
 
 - Contributor relays: the hub forwards `/h/<hive-id>/api/contribute/...` over the tunnel. The hive still checks task tokens and writes its own audit log.
 - Dashboard: also set `hub.tunnel_dashboard: true`. The hub then proxies `/h/<hive-id>/...` only for the signed-in hive owner; every other request is refused by the hub before it reaches your hive.
+- Ask Hive: with Ask enabled on the spoke and the hub operator allowing registered hives (`HIVE_ASK_RELAY_HIVES=registered`), owners can open Ask Hive from their Fleet row. It does not need `hub.tunnel_dashboard`. The spoke still checks local access and consent; a disconnected tunnel reports that the hive is unreachable.
 - Every forwarded request is logged by the hub and by the hive. Only self-hosted hives can tunnel, and a hub operator can turn the feature off with `HIVE_HUB_TUNNEL_DISABLED=1`.
 - While the tunnel is down, the hive is offline for relays and proxied requests answer 502. The heartbeat keeps arriving and reports the tunnel's state, so the hub's My Hives row shows a "hub tunnel down" line instead of the hive merely looking unreachable.
