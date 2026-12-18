@@ -716,3 +716,66 @@ func TestReviewQueueExplainsAHeadWaitingForAFreeReviewer(t *testing.T) {
 		t.Fatalf("first-wait reasons = %v", first.Reasons)
 	}
 }
+
+// hivecommons/hive#24919: the queue entry carries the per-head review timing
+// Buzzsaw reads — when review was first asked for, each perspective's
+// dispatch and completion times, and the intervals review was withheld for
+// provider headroom — instead of leaving the client to estimate the start
+// from review comments.
+func TestReviewQueueExposesPerHeadReviewTiming(t *testing.T) {
+	opened := reviewQueueTestNow.Add(-3 * time.Hour)
+	firstDispatch := reviewQueueTestNow.Add(-40 * time.Minute)
+	secondDispatch := reviewQueueTestNow.Add(-20 * time.Minute)
+	confirmed := reviewQueueTestNow.Add(-5 * time.Minute)
+	holdStart := reviewQueueTestNow.Add(-35 * time.Minute)
+	holdEnd := reviewQueueTestNow.Add(-10 * time.Minute)
+	prs := []PullRequest{
+		{Repo: "acme/a", Number: 1, Title: "fix: timing", HeadSHA: "h1", CIStatus: "success", CreatedAt: opened},
+		{Repo: "acme/a", Number: 2, Title: "fix: unknown head", HeadSHA: "h2", CIStatus: "success", CreatedAt: opened},
+	}
+	q := BuildReviewQueue(prs, ReviewQueueOptions{
+		Org: "acme",
+		Now: reviewQueueTestNow,
+		Dispatch: review.DispatchState{
+			Pending: []review.PendingReview{
+				{Repo: "acme/a", Number: 1, HeadSHA: "h1", Perspective: review.PerspectiveCorrectness, Dispatched: secondDispatch},
+			},
+			Recent: []review.RecentReview{
+				{Repo: "acme/a", Number: 1, HeadSHA: "h1", Perspective: review.PerspectiveSecurity, Dispatched: firstDispatch, Confirmed: confirmed},
+			},
+			ProviderHolds: []review.ProviderHoldRecord{
+				{Repo: "acme/a", Number: 1, HeadSHA: "h1", Reason: "provider-headroom", FirstAt: holdStart, LastAt: holdStart.Add(10 * time.Minute), EndedAt: holdEnd},
+				{Repo: "acme/a", Number: 1, HeadSHA: "h1", Reason: "provider-budget", FirstAt: reviewQueueTestNow.Add(-2 * time.Minute), LastAt: reviewQueueTestNow},
+			},
+		},
+	})
+	timed := findEntry(t, q, "acme/a", 1)
+	if !timed.ReviewRequestedAt.Equal(firstDispatch) {
+		t.Fatalf("review_requested_at = %v, want the earliest dispatch %v", timed.ReviewRequestedAt, firstDispatch)
+	}
+	if len(timed.PerspectiveRuns) != 2 {
+		t.Fatalf("perspectives = %+v, want the pending and the recent run", timed.PerspectiveRuns)
+	}
+	if run := timed.PerspectiveRuns[0]; run.Perspective != review.PerspectiveSecurity || !run.Dispatched.Equal(firstDispatch) || !run.Confirmed.Equal(confirmed) {
+		t.Fatalf("collected run = %+v, want security dispatched %v confirmed %v", run, firstDispatch, confirmed)
+	}
+	if run := timed.PerspectiveRuns[1]; run.Perspective != review.PerspectiveCorrectness || !run.Dispatched.Equal(secondDispatch) || !run.Confirmed.IsZero() {
+		t.Fatalf("in-flight run = %+v, want correctness dispatched %v with no done time", run, secondDispatch)
+	}
+	if len(timed.ThrottledIntervals) != 2 {
+		t.Fatalf("throttled_intervals = %+v, want the ended and the ongoing hold", timed.ThrottledIntervals)
+	}
+	if hold := timed.ThrottledIntervals[0]; hold.Reason != "provider-headroom" || !hold.StartAt.Equal(holdStart) || !hold.EndAt.Equal(holdEnd) {
+		t.Fatalf("ended hold = %+v, want provider-headroom %v to %v", hold, holdStart, holdEnd)
+	}
+	if hold := timed.ThrottledIntervals[1]; hold.Reason != "provider-budget" || !hold.EndAt.IsZero() {
+		t.Fatalf("ongoing hold = %+v, want provider-budget with no end", hold)
+	}
+
+	// A head the dispatch state knows nothing about stays absent, so a
+	// client falls back to its own estimate.
+	unknown := findEntry(t, q, "acme/a", 2)
+	if !unknown.ReviewRequestedAt.IsZero() || unknown.PerspectiveRuns != nil || unknown.ThrottledIntervals != nil {
+		t.Fatalf("unknown head timing = %v %+v %+v, want all absent", unknown.ReviewRequestedAt, unknown.PerspectiveRuns, unknown.ThrottledIntervals)
+	}
+}
