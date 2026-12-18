@@ -219,6 +219,15 @@ func NewStore(dir string) (*Store, error) {
 	return s, nil
 }
 
+// Dir returns the directory the store persists to. The planning ingest reads
+// architect plan files from a subdirectory of it (hivecommons/hive#25156).
+func (s *Store) Dir() string {
+	if s == nil {
+		return ""
+	}
+	return s.dir
+}
+
 // SetHiveID configures the Hive ID that will be stamped into new bead metadata.
 func (s *Store) SetHiveID(id string) {
 	s.mu.Lock()
