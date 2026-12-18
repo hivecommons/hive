@@ -5214,7 +5214,8 @@ function contributeStatusURL(hub) {
     const u = new URL(hub.sourceURL || hub.url);
     if (u.protocol === 'ws:') u.protocol = 'http:';
     if (u.protocol === 'wss:') u.protocol = 'https:';
-    u.pathname = '/api/contribute/status';
+    const prefix = u.pathname.match(/^(.*)\/(?:api\/contribute\/ws|contribute)\/?$/);
+    u.pathname = (prefix ? prefix[1] : '') + '/api/contribute/status';
     u.search = '';
     u.hash = '';
     return u;
@@ -18719,6 +18720,7 @@ if (CHECK_ADMISSION) {
     relocateRetiredHiveURL,
     normalizeRetiredHiveURL,
     hubWsURL,
+    contributeStatusURL,
     hiveNameSlug,
     hiveDisplayName,
     hubPublicURL,

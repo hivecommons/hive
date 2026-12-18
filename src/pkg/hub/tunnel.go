@@ -59,3 +59,12 @@ func (s *HubServer) authorizeTunnelRequest(r *http.Request, hiveID string) int {
 	}
 	return 0
 }
+
+// tunnelContributeURL is the relay's configured URL. The relay converts the
+// /contribute suffix into /api/contribute/ws while retaining the hive prefix.
+func (s *HubServer) tunnelContributeURL(h RegistryEntry) string {
+	if h.HiveType == "hosted" || !IsSelfServiceHiveID(h.ID) || !isValidName(h.ID) || h.HubTunnel == nil || !h.HubTunnel.Up || s.tunnels.Disabled || !s.tunnels.Connected(h.ID) {
+		return ""
+	}
+	return hubPublicURL() + "/h/" + h.ID + "/contribute"
+}

@@ -275,14 +275,16 @@ type RegistryEntry struct {
 	// the tunnel is configured but currently down, so relays and the
 	// tunnelled dashboard answer as offline even though the heartbeat still
 	// arrives. Rebuilt verbatim from each beat.
-	HubTunnel        *spoke.HubTunnelReport `json:"hubTunnel,omitempty"`
-	SnapshotURL      string                 `json:"snapshotUrl,omitempty"`
-	ACMMLevel        int                    `json:"acmmLevel"`
-	AgentCount       int                    `json:"agentCount"`
-	GovernorMode     string                 `json:"governorMode"`
-	TotalTokens24h   int64                  `json:"totalTokens24h"`
-	ActionableIssues int                    `json:"actionableIssues"`
-	ActionablePRs    int                    `json:"actionablePRs"`
+	HubTunnel *spoke.HubTunnelReport `json:"hubTunnel,omitempty"`
+	// TunnelContributeURL is the relay configuration URL, derived at read time.
+	TunnelContributeURL string `json:"tunnelContributeUrl,omitempty"`
+	SnapshotURL         string `json:"snapshotUrl,omitempty"`
+	ACMMLevel           int    `json:"acmmLevel"`
+	AgentCount          int    `json:"agentCount"`
+	GovernorMode        string `json:"governorMode"`
+	TotalTokens24h      int64  `json:"totalTokens24h"`
+	ActionableIssues    int    `json:"actionableIssues"`
+	ActionablePRs       int    `json:"actionablePRs"`
 	// OpenIssues/OpenPRs are all open issues and PRs across the hive's repos,
 	// from the heartbeat's governor summary. Zero when an older spoke did not
 	// report them.
@@ -4122,6 +4124,7 @@ func (s *HubServer) handleRegistry(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	filtered := Registry{UpdatedAt: s.registry.UpdatedAt, Hives: s.publicRegistryHivesLocked(livePrivate)}
 	for i := range filtered.Hives {
+		filtered.Hives[i].TunnelContributeURL = s.tunnelContributeURL(filtered.Hives[i])
 		if ok, probed := reach[filtered.Hives[i].ID]; probed {
 			filtered.Hives[i].PublicReachable = &ok
 		}

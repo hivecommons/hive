@@ -666,7 +666,15 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
       # serves them correctly. Fall back to the derived <id> host only when
       # the registry has no dashboardUrl for this entry.
       DASH_URL=$(echo "$HIVES_JSON" | jq -r --arg id "$SELECTED" '.hives[] | select(.id==$id) | .dashboardUrl' 2>/dev/null || echo "")
-      if [[ -n "$DASH_URL" && "$DASH_URL" != "null" ]]; then
+      TUNNEL_URL=$(echo "$HIVES_JSON" | jq -r --arg id "$SELECTED" '.hives[] | select(.id==$id) | .tunnelContributeUrl // empty' 2>/dev/null || echo "")
+      # Only accept a hub-derived tunnel URL on the registry's own origin.
+      TUNNEL_REPORTED=$(echo "$HIVES_JSON" | jq -r --arg id "$SELECTED" '.hives[] | select(.id==$id) | .hubTunnel != null' 2>/dev/null || echo "false")
+      if [[ "$SELECTED" == byo-* && "$TUNNEL_URL" == "https://hive.hivecommons.dev/h/${SELECTED}/contribute" ]]; then
+        export HIVE_HUB="${TUNNEL_URL/https:/wss:}"
+      elif [[ "$SELECTED" == byo-* && "$TUNNEL_REPORTED" == "true" ]]; then
+        echo "ERROR: This hive's tunnel is unreachable. Try again after it reconnects."
+        exit 1
+      elif [[ -n "$DASH_URL" && "$DASH_URL" != "null" ]]; then
         DASH_URL=$(echo "$DASH_URL" | sed 's|^http://|ws://|;s|^https://|wss://|')
         export HIVE_HUB="${DASH_URL}/contribute"
       else

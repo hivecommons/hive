@@ -1,0 +1,1 @@
+- Contributor relay setup can discover an active self-hosted spoke tunnel through the hub registry, including hives behind NAT without a public dashboard ([#25114](https://github.com/hivecommons/hive/issues/25114)).
