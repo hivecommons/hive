@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -118,12 +119,28 @@ func loadCruxFileSizeBaseline(t *testing.T) map[string]int {
 func measureCruxFileSizes(t *testing.T) map[string]int {
 	t.Helper()
 	sizes := map[string]int{}
-	err := filepath.WalkDir(cruxFileSizeRoot, func(path string, d fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(cruxFileSizeRoot, goFileSizeWalkFunc(cruxFileSizeRoot, sizes)); err != nil {
+		t.Fatalf("walking %s: %v", cruxFileSizeRoot, err)
+	}
+	return sizes
+}
+
+// goFileSizeWalkFunc records the newline count of each non-test .go file under
+// root into sizes. It skips directories whose name starts with "." (.git, and
+// the .lane-fixture-* JetStream stores lane tests create inside src/crux), and
+// ignores an entry that disappears during the walk, because a concurrently
+// running test may delete its fixture at any time (hivecommons/hive#25122).
+// Any other error is returned.
+func goFileSizeWalkFunc(root string, sizes map[string]int) fs.WalkDirFunc {
+	return func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			return err
 		}
 		if d.IsDir() {
-			if d.Name() == ".git" {
+			if path != root && strings.HasPrefix(d.Name(), ".") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -133,19 +150,18 @@ func measureCruxFileSizes(t *testing.T) map[string]int {
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			return err
 		}
-		rel, err := filepath.Rel(cruxFileSizeRoot, path)
+		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
 		sizes[filepath.ToSlash(rel)] = bytes.Count(data, []byte{'\n'})
 		return nil
-	})
-	if err != nil {
-		t.Fatalf("walking %s: %v", cruxFileSizeRoot, err)
 	}
-	return sizes
 }
 
 func sortedFileSizePaths(sizes map[string]int) []string {
@@ -155,4 +171,72 @@ func sortedFileSizePaths(sizes map[string]int) []string {
 	}
 	sort.Strings(paths)
 	return paths
+}
+
+// hivecommons/hive#25122: a .go file inside a dot-directory (a lane test's
+// .lane-fixture-* store, .git) is never measured.
+func TestGoFileSizeWalkSkipsDotDirectories(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("lanes/keep.go", "a\nb\nc\n")
+	write("lanes/keep_test.go", "a\n")
+	write("lanes/.lane-fixture-x/jetstream/big.go", "a\nb\n")
+	write(".hidden/x.go", "a\n")
+
+	sizes := map[string]int{}
+	if err := filepath.WalkDir(root, goFileSizeWalkFunc(root, sizes)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sizes) != 1 || sizes["lanes/keep.go"] != 3 {
+		t.Fatalf("sizes = %v, want only lanes/keep.go = 3", sizes)
+	}
+}
+
+// hivecommons/hive#25122: an entry deleted during the walk (a lane test's
+// cleanup) is skipped, not a failure.
+func TestGoFileSizeWalkToleratesVanishedEntries(t *testing.T) {
+	root := t.TempDir()
+	p := filepath.Join(root, "gone.go")
+	if err := os.WriteFile(p, []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("ReadDir = %v, %v", entries, err)
+	}
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	sizes := map[string]int{}
+	walk := goFileSizeWalkFunc(root, sizes)
+	// The file was listed, then deleted before it was read.
+	if err := walk(p, entries[0], nil); err != nil {
+		t.Fatalf("vanished file: err = %v, want nil", err)
+	}
+	// The directory was listed, then deleted before it was opened.
+	missing := &fs.PathError{Op: "open", Path: filepath.Join(root, "gone-dir"), Err: fs.ErrNotExist}
+	if err := walk(missing.Path, nil, missing); err != nil {
+		t.Fatalf("vanished directory: err = %v, want nil", err)
+	}
+	if len(sizes) != 0 {
+		t.Fatalf("sizes = %v, want empty", sizes)
+	}
+}
+
+// Errors other than "does not exist" still fail the ratchet.
+func TestGoFileSizeWalkReturnsOtherErrors(t *testing.T) {
+	walk := goFileSizeWalkFunc("root", map[string]int{})
+	denied := &fs.PathError{Op: "open", Path: "root/x", Err: fs.ErrPermission}
+	if err := walk("root/x", nil, denied); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("err = %v, want the permission error back", err)
+	}
 }
