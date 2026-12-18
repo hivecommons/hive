@@ -136,6 +136,17 @@
       if (!labels.length) return '.';
       return ' with ' + labels.map(l => '<code>' + escapeHtml(l) + '</code>').join(' + ') + (labels.length === 1 ? ' label.' : ' labels.');
     }
+    // labels_missing names labels the issue was filed without because they
+    // could not be created (#25113). Without ai-fix-requested the gap may
+    // never reach the work queue, so a create is never shown as plainly done.
+    function acmmMissingLabelText(missing) {
+      if (!Array.isArray(missing) || !missing.length) return '';
+      return 'Filed without ' + missing.join(', ') + (missing.includes('ai-fix-requested') ? ': agents will not pick it up until the label is added.' : '.');
+    }
+    function acmmMissingLabelNote(missing) {
+      const text = acmmMissingLabelText(missing);
+      return text ? '<p class="error-note mt-3">⚠ ' + escapeHtml(text) + '</p>' : '';
+    }
 
     async function acmmUseSerializedLane(repo, btn) {
       const origText = btn.textContent;
@@ -281,9 +292,10 @@
         }
         const data = await r.json();
         const opened = acmmRememberIssue(repo + ':' + criterionId, data);
-        btn.innerHTML = '✅ <a href="' + escapeHtml(data.issue_url) + '" target="_blank" class="muted-xs">' + escapeHtml(acmmIssueRef(opened)) + '</a>';
-        btn.title = 'Opened on ' + acmmTrackerName(opened.tracker);
-        btn.style.borderColor = 'var(--green)';
+        const missingText = acmmMissingLabelText(data.labels_missing);
+        btn.innerHTML = (missingText ? '⚠ ' : '✅ ') + '<a href="' + escapeHtml(data.issue_url) + '" target="_blank" class="muted-xs">' + escapeHtml(acmmIssueRef(opened)) + '</a>';
+        btn.title = 'Opened on ' + acmmTrackerName(opened.tracker) + (missingText ? '. ' + missingText : '');
+        btn.style.borderColor = missingText ? 'var(--yellow)' : 'var(--green)';
       } catch (e) {
         btn.textContent = '⚠ Error';
         setTimeout(() => { btn.textContent = origText; btn.disabled = false; }, 3000);
@@ -330,7 +342,7 @@
         const where = opened.tracker === 'linear'
           ? ' in Linear (team <code>' + escapeHtml(data.team || '') + '</code>) for <strong>' + escapeHtml(repo) + '</strong>.'
           : ' created on <strong>' + escapeHtml(repo) + '</strong>' + acmmLabelNote(data.labels, ' with <code>acmm</code> and <code>ai-fix-requested</code> labels.');
-        acmmShowDialog('Issue Created', '<p class="text-base">Issue <a class="text-info" href="' + escapeHtml(data.issue_url) + '" target="_blank">' + escapeHtml(acmmIssueRef(opened)) + '</a>' + where + '</p>');
+        acmmShowDialog('Issue Created', '<p class="text-base">Issue <a class="text-info" href="' + escapeHtml(data.issue_url) + '" target="_blank">' + escapeHtml(acmmIssueRef(opened)) + '</a>' + where + '</p>' + acmmMissingLabelNote(data.labels_missing));
       } catch (e) {
         acmmShowDialog('Issue Creation Failed', '<p class="error-note">Network error: ' + escapeHtml(e.message) + '</p>');
       }
@@ -436,7 +448,12 @@
       // Labels the server actually applied: a personal-account merge-queue
       // ticket carries acmm without ai-fix-requested.
       const batchLabels = new Set();
-      const noteLabels = (data) => { (data && data.labels || []).forEach(l => batchLabels.add(l)); return data; };
+      const batchMissing = new Set();
+      const noteLabels = (data) => {
+        (data && data.labels || []).forEach(l => batchLabels.add(l));
+        (data && data.labels_missing || []).forEach(l => batchMissing.add(l));
+        return data;
+      };
       const recordFailure = async (where, r) => {
         failed++;
         let reason;
@@ -491,6 +508,7 @@
       // diagnosis — show it only when something was actually created (#5873).
       const labelNote = acmmEffectiveTracker() === 'linear' ? ' in Linear.' : acmmLabelNote(batchLabels.size ? Array.from(batchLabels) : null, ' with <code>acmm</code> + <code>ai-fix-requested</code> labels.');
       let html = '<p class="text-base">' + created + ' issue(s) created' + (skipped > 0 ? ', ' + skipped + ' already existed' : '') + (created > 0 ? labelNote : '.') + '</p>';
+      html += acmmMissingLabelNote(batchMissing.size ? Array.from(batchMissing) : null);
       if (failed > 0) {
         html += '<p class="text-base mt-4">' + failed + ' failed:</p>';
         for (const [reason, wheres] of failures) {
