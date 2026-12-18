@@ -976,13 +976,13 @@
     }
 
     function ocNavChildRow(action, arg, inner, title) {
-      return '<button type="button" class="oc-nav-child" data-action="' + escapeHtml(action) +
+      return '<button type="button" class="oc-nav-child" data-ux-tier="intermediate" data-action="' + escapeHtml(action) +
         '" data-arg0="' + escapeHtml(String(arg == null ? '' : arg)) + '"' +
         (title ? ' title="' + escapeHtml(title) + '"' : '') + '>' + inner + '</button>';
     }
 
     function ocNavViewAllRow(section, label) {
-      return '<button type="button" class="oc-nav-child oc-nav-children-viewall" data-action="ocNavigate" data-arg0="' +
+      return '<button type="button" class="oc-nav-child oc-nav-children-viewall" data-ux-tier="intermediate" data-action="ocNavigate" data-arg0="' +
         escapeHtml(section) + '">' + ocNavChildText(label) + '</button>';
     }
 

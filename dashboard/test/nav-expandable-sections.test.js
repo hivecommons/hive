@@ -95,7 +95,7 @@ test('every expandable row ships collapsed with a real disclosure control', () =
     assert.match(
       indexHtml,
       new RegExp(
-        `<button type="button" class="oc-nav-disclosure" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="${section}"[^>]*aria-expanded="false" aria-controls="oc-nav-children-${section}"`
+        `<button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="${section}"[^>]*aria-expanded="false" aria-controls="oc-nav-children-${section}"`
       ),
       `${section}: native button with aria-expanded=false and aria-controls`
     );
