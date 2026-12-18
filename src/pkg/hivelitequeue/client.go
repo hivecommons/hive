@@ -217,7 +217,7 @@ func (c *Client) Claim(ctx context.Context, want Ref) (*Lease, error) {
 // Heartbeat extends the lease: hive-lite ends a lease with no progress for
 // ClaimTTL. Note is for hive-lite's log only; nothing is posted on the issue.
 func (c *Client) Heartbeat(ctx context.Context, lease *Lease, note string) error {
-	return c.resumeAnd(ctx, lease, frame{Type: frameTaskProgress, TaskID: lease.TaskID, TaskGen: lease.TaskGen, Message: note})
+	return c.resumeAnd(ctx, lease, frame{Type: frameTaskProgress, Message: note})
 }
 
 // Submit reports the PR for the lease. hive-lite verifies the PR (open, on
@@ -230,8 +230,7 @@ func (c *Client) Submit(ctx context.Context, lease *Lease, prURL, summary string
 	if !strings.HasPrefix(prURL, "https://") {
 		return fmt.Errorf("hivelitequeue: pr_url %q is not an https PR URL", prURL)
 	}
-	return c.resumeAnd(ctx, lease, frame{Type: frameTaskComplete, TaskID: lease.TaskID, TaskGen: lease.TaskGen,
-		PRURL: prURL, Verdict: VerdictComplete, Summary: summary})
+	return c.resumeAnd(ctx, lease, frame{Type: frameTaskComplete, PRURL: prURL, Verdict: VerdictComplete, Summary: summary})
 }
 
 // Release gives the lease back without a PR. hive-lite records it as
@@ -240,18 +239,16 @@ func (c *Client) Submit(ctx context.Context, lease *Lease, prURL, summary string
 // records why the item needs nothing.
 func (c *Client) Release(ctx context.Context, lease *Lease, reason string, noWorkNeeded bool) error {
 	if noWorkNeeded {
-		return c.resumeAnd(ctx, lease, frame{Type: frameTaskComplete, TaskID: lease.TaskID, TaskGen: lease.TaskGen,
-			Verdict: VerdictNoWorkNeeded, VerdictReason: reason})
+		return c.resumeAnd(ctx, lease, frame{Type: frameTaskComplete, Verdict: VerdictNoWorkNeeded, VerdictReason: reason})
 	}
-	return c.resumeAnd(ctx, lease, frame{Type: frameTaskDeclined, TaskID: lease.TaskID, TaskGen: lease.TaskGen, Reason: reason})
+	return c.resumeAnd(ctx, lease, frame{Type: frameTaskDeclined, Reason: reason})
 }
 
 // Fail reports the task could not be done. hive-lite counts it against the
 // contributor and offers the item again. kind is the structured reason
 // (missing-info, needs-decision, infra, quota-frozen, duplicate).
 func (c *Client) Fail(ctx context.Context, lease *Lease, kind, reason string) error {
-	return c.resumeAnd(ctx, lease, frame{Type: frameTaskFailed, TaskID: lease.TaskID, TaskGen: lease.TaskGen,
-		FailureKind: kind, FailureReason: reason})
+	return c.resumeAnd(ctx, lease, frame{Type: frameTaskFailed, FailureKind: kind, FailureReason: reason})
 }
 
 // resumeAnd reconnects, resumes the lease with task_accepted, sends f, and
@@ -261,6 +258,7 @@ func (c *Client) resumeAnd(ctx context.Context, lease *Lease, f frame) error {
 	if lease == nil || lease.TaskID == "" {
 		return errors.New("hivelitequeue: no lease")
 	}
+	f.TaskID, f.TaskGen = lease.TaskID, lease.TaskGen
 	ctx, cancel := c.bound(ctx)
 	defer cancel()
 	s, err := c.connect(ctx)
