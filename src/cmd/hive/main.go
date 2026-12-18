@@ -4817,6 +4817,10 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 	// the observer reads the dispatcher through hookDispatcher() on each
 	// firing, so a later config reload that arms or disarms hooks is picked up
 	// without re-registering.
+	// The PR stage-change emitter is independent of the observers above and
+	// below; installed here to keep it clear of the sibling terminal-PR
+	// emitter's insertion point.
+	installPRStageChangeEmitter()
 	installGovernorModeChangeEmitter(b.gov)
 	b.installLaneParticipant()
 	installAgentPauseEmitter(b.agentMgr)

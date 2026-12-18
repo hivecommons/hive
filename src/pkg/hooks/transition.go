@@ -207,6 +207,7 @@ var catalog = map[Transition]catalogEntry{
 		Fields: []string{
 			"repo", "attrs.number", "attrs.title", "attrs.url", "attrs.author",
 			"attrs.author_kind", "attrs.from_stage", "attrs.to_stage", "attrs.observed_at",
+			"attrs.entered_at",
 		},
 	},
 	TransitionPRMerged: {
@@ -327,7 +328,9 @@ type Payload struct {
 	//	"observed_at" when the change was observed, RFC 3339 in UTC
 	//
 	// pr_stage_changed adds "from_stage" and "to_stage" (stage slugs such as
-	// needs-author or returned-to-contributor; "stalled" on a stalled flip).
+	// needs-author or returned-to-contributor; "stalled" on a stalled flip)
+	// and "entered_at", when the stage store recorded the new stage, RFC 3339
+	// in UTC ("" when the store had no record).
 	// pr_merged adds "merged_by" and "merge_path" (sweep, queue, relay, forge,
 	// dashboard or external). pr_closed adds "closed_by".
 	//

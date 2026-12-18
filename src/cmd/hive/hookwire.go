@@ -5,8 +5,10 @@ import (
 	"errors"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
@@ -181,6 +183,40 @@ func installGovernorModeChangeEmitter(gov *governor.Governor) {
 			Reason:     change.Reason,
 			Actor:      "system",
 			At:         change.Timestamp.UnixMilli(),
+		})
+	})
+}
+
+// installPRStageChangeEmitter wires the observed PR stage moves reported by
+// the stage pass (pkg/github/automerge) and the dashboard's operator reroute
+// to the configured hooks. Those sites report through hooks.EmitStageChange;
+// this emitter reads hookDispatcher() on every firing, so a config reload
+// that arms or disarms hooks is picked up without re-registering.
+func installPRStageChangeEmitter() {
+	hooks.SetStageChangeEmitter(func(change hooks.StageChange) {
+		observedAt := change.ObservedAt
+		if observedAt.IsZero() {
+			observedAt = time.Now()
+		}
+		enteredAt := ""
+		if !change.EnteredAt.IsZero() {
+			enteredAt = change.EnteredAt.UTC().Format(time.RFC3339)
+		}
+		// hookDispatcher() may be nil (no hooks configured); Fire is nil-safe.
+		hookDispatcher().Fire(context.Background(), hooks.Payload{
+			Transition: hooks.TransitionPRStageChanged,
+			Repo:       change.Repo,
+			Attrs: map[string]string{
+				"number":      strconv.Itoa(change.Number),
+				"title":       change.Title,
+				"url":         change.URL,
+				"author":      change.Author,
+				"author_kind": change.AuthorKind,
+				"from_stage":  change.From,
+				"to_stage":    change.To,
+				"observed_at": observedAt.UTC().Format(time.RFC3339),
+				"entered_at":  enteredAt,
+			},
 		})
 	})
 }
