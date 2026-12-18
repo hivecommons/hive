@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -219,15 +220,17 @@ type AuditLog struct {
 	owner         bool
 	leaseReleased bool
 	stopLease     chan struct{}
-	// onPRMerged, when set, is called (outside the lock) with each pr_merged
-	// entry the log accepts — the first record of a PR's merge, the
-	// duplicates having been dropped by notePRThroughput. The merged ledger
-	// (merged_ledger.go) is its consumer.
-	onPRMerged func(AuditEntry)
-	// onPRClosed, when set, is called (outside the lock) with each pr_closed
-	// entry the log accepts; the clanker resolution ledger counts a clanker
-	// PR closed without merging from it (hivecommons/hive#20604).
-	onPRClosed func(AuditEntry)
+	// onPRMerged holds the pr_merged observers. Each is called (outside the
+	// lock, and recovering per observer) with every pr_merged entry the log
+	// accepts — the first record of a PR's merge, the duplicates having been
+	// dropped by notePRThroughput. Slot 0 is the legacy single observer the
+	// merged ledger (merged_ledger.go) installs; AddPRMergedHook appends
+	// further observers (the hook emitter, #25212) without displacing it.
+	onPRMerged []func(AuditEntry)
+	// onPRClosed holds the pr_closed observers, with the same slot-0
+	// compatibility rule. The clanker resolution ledger counts a clanker PR
+	// closed without merging from slot 0 (hivecommons/hive#20604).
+	onPRClosed []func(AuditEntry)
 	// chain is the head of the on-disk hash chain (#19439): the seq and
 	// row_hash of the newest row written. Zero until the first chained row;
 	// only advanced when a write succeeds. Meaningless when writer is nil.
@@ -239,18 +242,80 @@ type AuditLog struct {
 	spilling bool
 }
 
-// SetPRMergedHook installs the pr_merged observer; nil removes it.
+// SetPRMergedHook installs the pr_merged observer in slot 0, the position
+// the merged ledger has always used; nil clears slot 0. Observers appended
+// with AddPRMergedHook keep their places.
 func (a *AuditLog) SetPRMergedHook(fn func(AuditEntry)) {
 	a.mu.Lock()
-	a.onPRMerged = fn
+	a.onPRMerged = replaceFirstPRHook(a.onPRMerged, fn)
 	a.mu.Unlock()
 }
 
-// SetPRClosedHook installs the pr_closed observer; nil removes it.
+// AddPRMergedHook appends a pr_merged observer. It never replaces the slot-0
+// observer SetPRMergedHook owns, so the merged ledger and the hook emitter
+// both see each accepted merge.
+func (a *AuditLog) AddPRMergedHook(fn func(AuditEntry)) {
+	if fn == nil {
+		return
+	}
+	a.mu.Lock()
+	a.onPRMerged = append(a.onPRMerged, fn)
+	a.mu.Unlock()
+}
+
+// SetPRClosedHook installs the pr_closed observer in slot 0; nil clears it.
 func (a *AuditLog) SetPRClosedHook(fn func(AuditEntry)) {
 	a.mu.Lock()
-	a.onPRClosed = fn
+	a.onPRClosed = replaceFirstPRHook(a.onPRClosed, fn)
 	a.mu.Unlock()
+}
+
+// AddPRClosedHook appends a pr_closed observer alongside the slot-0 one.
+func (a *AuditLog) AddPRClosedHook(fn func(AuditEntry)) {
+	if fn == nil {
+		return
+	}
+	a.mu.Lock()
+	a.onPRClosed = append(a.onPRClosed, fn)
+	a.mu.Unlock()
+}
+
+// replaceFirstPRHook keeps the legacy Set* contract on a hook slice: the
+// observer occupies slot 0, replacing whatever was there, and nil removes
+// slot 0 while leaving appended observers intact.
+func replaceFirstPRHook(hooks []func(AuditEntry), fn func(AuditEntry)) []func(AuditEntry) {
+	if len(hooks) == 0 {
+		if fn == nil {
+			return nil
+		}
+		return []func(AuditEntry){fn}
+	}
+	if fn == nil {
+		return hooks[1:]
+	}
+	hooks[0] = fn
+	return hooks
+}
+
+// firePRHooks calls every observer for one accepted terminal PR entry, with
+// the lock released and a recover per observer: a hook that panics is logged
+// and cannot stop the observers after it (notably the merged ledger, or the
+// operator notice emitter).
+func firePRHooks(action string, hooks []func(AuditEntry), entry AuditEntry) {
+	for i, fn := range hooks {
+		if fn == nil {
+			continue
+		}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("audit log: pr hook panicked",
+						"action", action, "hook", i, "panic", r)
+				}
+			}()
+			fn(entry)
+		}()
+	}
 }
 
 func newAuditLog() *AuditLog {
@@ -390,14 +455,14 @@ func (a *AuditLog) logRecordAt(timestamp, user, action, detail, agent, repo stri
 			a.chain = auditchain.Link{Seq: entry.Seq, Hash: entry.RowHash}
 		}
 	}
-	onMerged := a.onPRMerged
-	onClosed := a.onPRClosed
+	onMerged := slices.Clone(a.onPRMerged)
+	onClosed := slices.Clone(a.onPRClosed)
 	a.mu.Unlock()
-	if onClosed != nil && entry.Action == github.AuditActionPRClosed {
-		onClosed(entry)
+	if entry.Action == github.AuditActionPRClosed {
+		firePRHooks(entry.Action, onClosed, entry)
 	}
-	if onMerged != nil && entry.Action == github.AuditActionPRMerged {
-		onMerged(entry)
+	if entry.Action == github.AuditActionPRMerged {
+		firePRHooks(entry.Action, onMerged, entry)
 	}
 }
 

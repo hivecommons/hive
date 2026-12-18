@@ -1623,8 +1623,12 @@ func (s *Server) handleGovernorNotifications(w http.ResponseWriter, r *http.Requ
 	}
 	if body.Events != nil {
 		s.deps.Config.Notifications.Events = sanitizeGovernorNotificationEvents(body.Events)
-		syncNotificationHooks(s.deps.Config, s.deps.Config.Notifications.Events)
 	}
+	// Always re-sync: the managed dashboard-notify-* hooks are derived from
+	// BOTH the event list and notifications.pr_events.enabled, so a save that
+	// changes only the PR events switch must still add or remove the
+	// dashboard-notify-pr-* hooks (#25215).
+	syncNotificationHooks(s.deps.Config)
 	if err := s.saveConfig(); err != nil {
 		s.logger.Error("failed to persist config after notification update", "error", err)
 	}
@@ -1669,7 +1673,32 @@ func selectedHiveNotificationEvents(cfg *config.Config) []string {
 	return out
 }
 
-func syncNotificationHooks(cfg *config.Config, events []string) {
+// managedNotificationPRHooks are the operator-notice hooks the dashboard owns
+// when notifications.pr_events.enabled is true (#25215). They carry
+// route: operators, which hands the PR transition to the prnotice engine
+// instead of the fan-out notifier.
+var managedNotificationPRHooks = []struct {
+	name string
+	on   string
+}{
+	{"dashboard-notify-pr-stage-changed", string(hooks.TransitionPRStageChanged)},
+	{"dashboard-notify-pr-merged", string(hooks.TransitionPRMerged)},
+	{"dashboard-notify-pr-closed", string(hooks.TransitionPRClosed)},
+}
+
+// syncNotificationHooks rebuilds the dashboard-managed notification hooks from
+// the config's event list and the owner's pr_events switch. Hooks the operator
+// wrote by hand (any name outside the dashboard-notify- prefix) are left
+// exactly as they were. Disabling pr_events removes the managed PR hooks.
+func syncNotificationHooks(cfg *config.Config, events ...[]string) {
+	if cfg == nil {
+		return
+	}
+	// events is an optional override kept for callers that pass the list
+	// explicitly; the config value is authoritative when it is omitted.
+	if len(events) > 0 && events[0] != nil {
+		cfg.Notifications.Events = events[0]
+	}
 	managedPrefix := "dashboard-notify-"
 	kept := cfg.Hooks[:0]
 	for _, h := range cfg.Hooks {
@@ -1677,12 +1706,22 @@ func syncNotificationHooks(cfg *config.Config, events []string) {
 			kept = append(kept, h)
 		}
 	}
-	for _, ev := range events {
+	for _, ev := range cfg.Notifications.Events {
 		kept = append(kept, config.HookRule{
 			Name:   managedPrefix + ev,
 			On:     ev,
 			Action: string(hooks.ActionNotify),
 		})
+	}
+	if cfg.Notifications.PREvents.Enabled {
+		for _, pr := range managedNotificationPRHooks {
+			kept = append(kept, config.HookRule{
+				Name:   pr.name,
+				On:     pr.on,
+				Action: string(hooks.ActionNotify),
+				Params: map[string]string{hooks.NotifyParamRoute: hooks.NotifyRouteOperators},
+			})
+		}
 	}
 	cfg.Hooks = kept
 }

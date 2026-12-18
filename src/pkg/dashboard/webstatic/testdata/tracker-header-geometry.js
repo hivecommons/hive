@@ -67,7 +67,7 @@
   // owns one pill, fully inside the row, at least the tap target tall, its
   // text at least 11px, no strip-row scrolling sideways, no column header,
   // needs-human rows coloured apart from the rest.
-  const phone = matchMedia('(max-width: 640px), ((pointer: coarse) and (max-width: 820px))').matches;
+  const phone = matchMedia('(max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse))').matches;
   if (phone) {
     const tapTarget = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tap-target')) || 40;
     const minFont = 11;

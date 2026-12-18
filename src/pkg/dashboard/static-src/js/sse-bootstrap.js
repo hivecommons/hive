@@ -99,6 +99,13 @@
         noteSSEFrame();
         if (_stageTrackerSig || _stageTrackerEtag) stageTrackerNudge();
       });
+      // This viewer's PR watches are per operator and never ride the shared
+      // tracker body, so a newly published seq refetches them (#25219). A
+      // second listener keeps the nudge handler above untouched; the seq it
+      // reads means the same publish is a no-op.
+      source.addEventListener('stage-tracker', (e) => {
+        if (typeof stageTrackerRefreshWatches === 'function') stageTrackerRefreshWatches(e);
+      });
       // Another maintainer added or deleted a note on an item: refetch
       // that item's notes so the row's badge and open expander follow.
       source.addEventListener('maintainer-notes', (e) => {

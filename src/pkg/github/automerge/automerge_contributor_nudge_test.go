@@ -522,6 +522,19 @@ func TestContributorNudgeCommentRelayFailed(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#24966: a PR the author's relay is push-held from is queued
+// for other relays, so the comment must not promise the author's queue.
+func TestContributorNudgeCommentPRPushHeld(t *testing.T) {
+	n := ContributorNudge{Author: "alice", HeadSHA: "abc", Nudge: 1}
+	body := ContributorNudgeComment(n, ContributorNudgeOutcome{Mode: "queued", Online: true, QueueDepth: 1, PRPushHeld: true})
+	if !strings.Contains(body, "offered to other contributors' relays") {
+		t.Fatalf("PR-held comment = %q", body)
+	}
+	if strings.Contains(body, "Queued in your relay fix queue") {
+		t.Fatalf("PR-held comment must not promise the author's queue: %q", body)
+	}
+}
+
 // The closing-link reasons (hivecommons/hive#15025) name the number and the
 // fix, and only the contradiction — a body-only problem — says a body edit
 // releases the PR.

@@ -1580,6 +1580,8 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 	policy := c.stagePolicy()
 	tracker := c.stageTrackerOrShared()
 	if !policy.Enabled {
+		// No stage pass runs with governor.labels.stage off, so the store is
+		// never observed and no pr_stage_changed fires from this path.
 		tracker.drain()
 		return result, nil
 	}
@@ -2262,6 +2264,13 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				}
 			}
 			tr = store.ObserveHead(key, obs.HeadSHA, verdict.Stage, obs.Reason)
+			if tr.Changed && !tr.Suppressed {
+				// Report the move here, before the batch write below and
+				// independently of it. The store observation is the durable
+				// commit; the GitHub label write is gated separately, so a
+				// hive with stage write-back off still reports every move.
+				c.emitStageChange(stageChangeEvent(obs, tr.Prev.Slug(), tr.Next.Slug(), store, now))
+			}
 			if reauthored.issue > 0 {
 				store.MarkReauthored(key, reauthored.issue, obs.HeadSHA, reauthored.attempts, now)
 				if reauthored.noted {
@@ -2381,6 +2390,19 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 				}
 				continue
 			}
+		}
+		// The stalled flag is a computed signal beside the stage, not a stage
+		// of its own: report only its flip. The tracker seeds a key silently
+		// on its first observation, so the first pass after a restart fires
+		// nothing and only a real flip does.
+		if seen := c.stallSeenOrShared(); verdict.Terminal {
+			seen.forget(key)
+		} else if prev, known := seen.flip(key, want.Stalled); known && prev != want.Stalled {
+			from, to := want.Stage.Slug(), stageStalledSlug
+			if !want.Stalled {
+				from, to = stageStalledSlug, want.Stage.Slug()
+			}
+			c.emitStageChange(stageChangeEvent(obs, from, to, store, now))
 		}
 		facts := factsFrom(list)
 		facts.ObservedAt = now
