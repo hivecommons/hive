@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.288.0)
+
+### Added
+
+- Hive owners can release a claim someone else holds: a **Release claim…** action on the Activity monitor row (asks for a reason), the admin MCP write operation `repository.item_claim_release` (its preview names the holder, kind, since and expiry), and a hive owner's `/unclaim` comment on the issue, which now releases the claim whoever holds it as an owner override instead of being ignored; a forced release from a non-owner is refused with 403, and every release is audited with the caller, the previous holder and the reason ([#24823](https://github.com/hivecommons/hive/issues/24823)).
+- `hivectl relay task pause|resume|hand-back <name> <task-id>` pauses, resumes or hands back one task of a running relay by id, its primary task or a parallel fix session, without touching its other tasks or its asking for work; the relay reports the outcome as `task_control` in its status and `hivectl capabilities` lists `relay.task_control` (#24846 H13).
+- `hive doctor` (text or `--json`) now checks the review fixer configuration: whether `review.fixer_agent` and `review.fixer_fallback_agents` name enabled, unpaused, push-capable agents, why any is refused, and the YAML to fix it, sharing its classifier with the startup `review fixer config` warning and the escalation comment (Refs hivecommons/hive#24923).
+
 ## 2026-12-18 (v6.287.0)
 
 ### Added
