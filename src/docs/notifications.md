@@ -189,9 +189,12 @@ When `enabled` is true, saving Settings → Notifications regenerates the manage
 hooks `dashboard-notify-pr-stage-changed`, `dashboard-notify-pr-merged` and
 `dashboard-notify-pr-closed`, each with `route: operators`. Turning the switch
 off removes them; hooks the operator wrote by hand are left untouched. A
-`notify` hook with `route: operators` and an optional `channels: [ntfy, slack]`
-list uses the same engine, while a `notify` hook without the parameters keeps
-the original fan-out behaviour exactly.
+`notify` hook with `route: operators` uses the same engine; an optional
+`channels: "ntfy,slack"` (a comma-separated string, since hook `params` are
+strings; a YAML list does not load) restricts delivery to those channel kinds,
+and each operator channel outside the list is suppressed and audited as
+`channel_disabled`. A `notify` hook without the parameters keeps the original
+fan-out behaviour exactly.
 
 Staleness is checked against the stage store by a fixed 30 second flush job
 (`pr-notice-flush`). After a restart the flusher waits for a fresh stage pass
@@ -200,8 +203,14 @@ if the PR has left the stage in the meantime. Every send and every suppression
 is audited as `notify_pr_sent` or `notify_pr_suppressed` with one of the
 reasons `settle`, `dedupe`, `rate_limit`, `scope`, `channel_disabled`,
 `delivery_unknown` or `send_failed`, so an operator can see why a notice did or
-did not arrive. The hooks' own per-minute rate limit still applies; a notice
-the hook limit held back also gets a `rate_limit` row in the notice audit.
+did not arrive. The hooks' own per-minute rate limit still applies and is
+consumed before the engine sees the transition, so it is the ceiling on how
+many transitions per minute can reach the coalescer. The managed hooks are
+regenerated on every Settings save with the default limit (12 per minute), so
+a merge burst above that is capped at the hook layer before the coalescer
+summarises it; an operator who expects bigger bursts writes a `route:
+operators` hook by hand with a higher `rate_limit_per_minute`. A notice the
+hook limit held back also gets a `rate_limit` row in the notice audit.
 
 ### Per-recipient attention budget (opt-in, off by default)
 

@@ -202,6 +202,11 @@ type Attrs struct {
 	// ObservedAt is when the hive saw the transition; it is the fallback
 	// entered_at for an emitter that does not carry one.
 	ObservedAt time.Time
+	// Channels, when set, restricts delivery to these channel kinds. A hook
+	// with params.channels fills it; an operator whose preference names a
+	// channel outside the list is suppressed on that channel. Empty means
+	// every channel the operator's preference names.
+	Channels []string
 }
 
 // Handle takes one transition. A stage or health event that someone with
@@ -291,6 +296,7 @@ func buildNotice(transition Transition, attrs Attrs, now time.Time) (Notice, tim
 		MergedBy:   strings.TrimSpace(attrs.MergedBy),
 		MergePath:  strings.TrimSpace(attrs.MergePath),
 		ClosedBy:   strings.TrimSpace(attrs.ClosedBy),
+		Channels:   normalizeChannelKinds(attrs.Channels),
 	}
 	return n, entered, true, nil
 }

@@ -192,6 +192,9 @@ type PendingItem struct {
 	MergedBy  string `json:"merged_by,omitempty"`
 	MergePath string `json:"merge_path,omitempty"`
 	ClosedBy  string `json:"closed_by,omitempty"`
+	// Channels carries the hook's channel restriction across the settle
+	// window so flush delivers on the same channels Handle would have.
+	Channels []string `json:"channels,omitempty"`
 }
 
 // PRKey is the "repo#number" form used for watches and terminal records.
@@ -224,6 +227,10 @@ type Notice struct {
 	MergedBy  string
 	MergePath string
 	ClosedBy  string
+
+	// Channels is the hook's channel restriction (see Attrs.Channels);
+	// empty means no restriction.
+	Channels []string
 }
 
 // PRKey is the notice's "repo#number" key.

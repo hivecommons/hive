@@ -179,9 +179,10 @@ func validateParams(h Hook) error {
 			!strings.EqualFold(route, NotifyRouteOperators) {
 			return fmt.Errorf("notify: unknown route %q (allowed: %s)", route, NotifyRouteOperators)
 		}
-		// channels names the delivery channels the hook asks for. Delivery
-		// itself follows each operator's own choice, gated by the hive's
-		// allowed_channels, but an unknown channel can never deliver, so
+		// channels restricts delivery to the named channel kinds: the
+		// engine suppresses (and audits) each operator channel outside the
+		// list, on top of the operator's own choice and the hive's
+		// allowed_channels. An unknown channel can never deliver, so
 		// reject it here rather than discovering it in the audit log.
 		for _, ch := range notifyChannelList(h) {
 			if !isNotifyChannel(ch) {

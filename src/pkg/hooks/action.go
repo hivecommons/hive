@@ -227,7 +227,11 @@ func (d *Dispatcher) execute(ctx context.Context, h Hook, p Payload) error {
 			if engine == nil {
 				return fmt.Errorf("notify: no operator notice engine wired")
 			}
-			_, err := engine.Handle(prnotice.Transition(p.Transition), prNoticeAttrs(p))
+			attrs := prNoticeAttrs(p)
+			// params.channels scopes delivery: the engine suppresses, and
+			// audits, every operator channel outside the list.
+			attrs.Channels = notifyChannelList(h)
+			_, err := engine.Handle(prnotice.Transition(p.Transition), attrs)
 			return err
 		}
 		if d.notifier == nil {
@@ -363,9 +367,9 @@ func notifyRoute(h Hook) string {
 }
 
 // notifyChannelList parses the notify hook's params.channels into channel
-// names. The config format is a comma-separated list ("ntfy,slack"); an
-// operator may also write a YAML flow list, which config decodes into the
-// same comma-joined string.
+// names. The config format is a comma-separated string ("ntfy,slack").
+// HookRule.Params is map[string]string, so a YAML sequence under params
+// does not load; the docs show the string form only.
 func notifyChannelList(h Hook) []string {
 	raw := h.Params[NotifyParamChannels]
 	if strings.TrimSpace(raw) == "" {

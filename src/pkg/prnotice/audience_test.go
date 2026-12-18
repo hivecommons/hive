@@ -229,3 +229,45 @@ func TestRenderSummaryListsItemsAndOperators(t *testing.T) {
 		t.Errorf("summary title = %q; want the count", got)
 	}
 }
+
+// TestAudienceHookChannelsRestrictDelivery: a notice carrying a hook's
+// params.channels list reaches only those channel kinds; the operator's
+// other channels are suppressed and audited, not silently skipped.
+func TestAudienceHookChannelsRestrictDelivery(t *testing.T) {
+	n := stageNotice()
+	n.Channels = []string{ChannelNtfy}
+	both := EventPref{Enabled: true, Channels: []ChannelRef{{Kind: ChannelNtfy}, {Kind: ChannelSlack, Name: "ops-room"}}}
+	users := []UserPrefs{
+		userPrefs("ops", []string{"acme/hive#7"}, map[string]EventPref{EventSentBack: both}),
+		userPrefs("slack-only", []string{"acme/hive#7"}, map[string]EventPref{EventSentBack: slackPref()}),
+	}
+	got, suppressed := Audience(users, n, nil)
+	if len(got) != 1 || got[0].User != "ops" || len(got[0].Channels) != 1 || got[0].Channels[0].Kind != ChannelNtfy {
+		t.Fatalf("recipients = %+v; want ops on ntfy only", got)
+	}
+	if len(suppressed) != 2 {
+		t.Fatalf("suppressed = %+v; want one row per slack channel turned away", suppressed)
+	}
+	for _, s := range suppressed {
+		if s.Reason != ReasonChannelDisabled || s.Channel.Kind != ChannelSlack || !strings.Contains(s.Detail, "channels list") {
+			t.Fatalf("suppressed row = %+v; want channel_disabled on slack naming the hook list", s)
+		}
+	}
+
+	// An empty list is no restriction: the same operators keep every channel.
+	n.Channels = nil
+	got, suppressed = Audience(users, n, nil)
+	if len(got) != 2 || len(suppressed) != 0 || len(got[0].Channels) != 2 {
+		t.Fatalf("unrestricted: recipients = %+v suppressed = %+v; want both operators, every channel", got, suppressed)
+	}
+}
+
+func TestNormalizeChannelKinds(t *testing.T) {
+	got := normalizeChannelKinds([]string{" Ntfy", "slack", "", "ntfy"})
+	if len(got) != 2 || got[0] != ChannelNtfy || got[1] != ChannelSlack {
+		t.Fatalf("normalizeChannelKinds = %v; want [ntfy slack]", got)
+	}
+	if normalizeChannelKinds(nil) != nil {
+		t.Fatal("nil in must stay nil, so an unrestricted notice stays unrestricted")
+	}
+}

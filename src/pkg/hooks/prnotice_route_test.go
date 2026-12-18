@@ -287,6 +287,52 @@ func TestNotifyRouteOperatorsDisabledSendsNothing(t *testing.T) {
 	}
 }
 
+// TestNotifyRouteOperatorsChannelsScopeDelivery proves params.channels is
+// applied, not only validated: an operator on ntfy and slack hears a
+// channels: "slack" hook on slack alone, and the same notice without the
+// parameter reaches both.
+func TestNotifyRouteOperatorsChannelsScopeDelivery(t *testing.T) {
+	newEngine := func() (*prnotice.Engine, *fakePRChannel) {
+		ch := &fakePRChannel{}
+		engine, err := prnotice.New(prnotice.Options{
+			Clock:          prnotice.ClockFunc(func() time.Time { return time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC) }),
+			Sender:         ch,
+			Enabled:        func() bool { return true },
+			BurstThreshold: -1,
+		})
+		if err != nil {
+			t.Fatalf("engine: %v", err)
+		}
+		watchedOperator(t, engine, "acme/widget", 7,
+			prnotice.ChannelRef{Kind: prnotice.ChannelNtfy},
+			prnotice.ChannelRef{Kind: prnotice.ChannelSlack, Name: "ops-room"})
+		return engine, ch
+	}
+
+	engine, ch := newEngine()
+	d := routeDispatcher(t, engine, nil, Hook{
+		Name: "pr-merged-slack", On: TransitionPRMerged, Action: ActionNotify,
+		Params: map[string]string{NotifyParamRoute: NotifyRouteOperators, NotifyParamChannels: "Slack"},
+	})
+	d.Fire(context.Background(), mergePayload())
+	d.Wait()
+	sends := ch.snapshot()
+	if len(sends) != 1 || sends[0].ref.Kind != prnotice.ChannelSlack || sends[0].ref.Name != "ops-room" {
+		t.Fatalf("channels: slack should deliver on the operator's slack channel only, got %+v", sends)
+	}
+
+	engine, ch = newEngine()
+	d = routeDispatcher(t, engine, nil, Hook{
+		Name: "pr-merged", On: TransitionPRMerged, Action: ActionNotify,
+		Params: map[string]string{NotifyParamRoute: NotifyRouteOperators},
+	})
+	d.Fire(context.Background(), mergePayload())
+	d.Wait()
+	if got := ch.count(); got != 2 {
+		t.Fatalf("without channels the same operator hears it on both channels, got %d", got)
+	}
+}
+
 // TestNotifyWithoutRouteKeepsFanOut: a notify hook without the new parameters
 // behaves exactly as before and never touches the notice engine.
 func TestNotifyWithoutRouteKeepsFanOut(t *testing.T) {
