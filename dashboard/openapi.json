@@ -42547,6 +42547,75 @@
         }
       }
     },
+    "/api/stars": {
+      "get": {
+        "tags": ["Status"],
+        "summary": "List the signed-in user's starred Activity Monitor rows",
+        "description": "Stars are the per-user pins on Activity Monitor rows: a starred row sorts to the top of its stage and the ★ Starred filter shows only starred rows. They live in the spoke's /data/dashboard-stars.json, keyed by the dashboard session's GitHub login, and are never written to GitHub. Requires a signed-in GitHub user or a verified owner session.",
+        "responses": {
+          "200": {
+            "description": "Stars",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "stars": {
+                      "type": "array",
+                      "description": "The user's starred items as owner/repo#N keys, lower-cased, in insertion order",
+                      "items": { "type": "string" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "GitHub user session required" }
+        }
+      },
+      "put": {
+        "tags": ["Status"],
+        "summary": "Star or unstar one Activity Monitor row for the signed-in user",
+        "description": "Sets one star for the dashboard session's GitHub login and returns the full list so the SPA can reconcile. The key is normalised to lower-case owner/repo#N. A user may hold at most 500 stars; adding past that is a 400. Requires a signed-in GitHub user or a verified owner session.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["key", "starred"],
+                "properties": {
+                  "key": { "type": "string", "description": "owner/repo#N" },
+                  "starred": { "type": "boolean", "description": "true to star, false to unstar" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stars after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "stars": {
+                      "type": "array",
+                      "description": "The user's starred items as owner/repo#N keys, lower-cased, in insertion order",
+                      "items": { "type": "string" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid JSON body, a key that does not look like owner/repo#123, or the 500-star limit reached" },
+          "401": { "description": "GitHub user session required" },
+          "500": { "description": "The star store could not be written" }
+        }
+      }
+    },
     "/api/notes": {
       "get": {
         "tags": [
