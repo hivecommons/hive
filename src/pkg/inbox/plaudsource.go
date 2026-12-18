@@ -22,6 +22,13 @@ type PlaudSource struct {
 	Reader connector.PlaudReader
 	// Ready reports whether the connector is signed in; nil means always.
 	Ready func(ctx context.Context) bool
+
+	// seenMu guards firstSeen, the first time this hive listed a recording
+	// whose Plaud payload carries no timestamp at all. It is the ingest fallback
+	// (dates.go) and keeps the date stable across polls instead of moving with
+	// every refresh.
+	seenMu    sync.Mutex
+	firstSeen map[string]time.Time
 }
 
 // Type implements Source.
@@ -50,8 +57,33 @@ func (p *PlaudSource) List(ctx context.Context) ([]Item, error) {
 			Tags:       r.Tags,
 		})
 	}
+	p.stampUndated(out)
 	sortItems(out)
 	return out, nil
+}
+
+// stampUndated dates recordings Plaud gave no time at all with the first
+// moment this hive listed them (the ingest fallback in dates.go). The date
+// stays put across refreshes while the process lives; once the connector
+// syncs the fact, mergeDirect keeps the source-recorded time from it.
+func (p *PlaudSource) stampUndated(items []Item) {
+	now := time.Now().UTC()
+	p.seenMu.Lock()
+	defer p.seenMu.Unlock()
+	next := make(map[string]time.Time, len(items))
+	for i := range items {
+		if !items[i].RecordedAt.IsZero() {
+			continue
+		}
+		seen, ok := p.firstSeen[items[i].ID]
+		if !ok {
+			seen = now
+		}
+		next[items[i].ID] = seen
+		items[i].RecordedAt = seen
+		items[i].DateSource = DateSourceIngest
+	}
+	p.firstSeen = next
 }
 
 // Fetch implements Source.
@@ -214,6 +246,15 @@ func mergeDirect(direct, facts []Item) []Item {
 		if f, ok := byID[it.ID]; ok {
 			it.FactSlug, it.FactPath, it.Layer, it.Excerpt = f.FactSlug, f.FactPath, f.Layer, f.Excerpt
 			it.Summary, it.HasTranscript, it.Pending, it.FactState = f.Summary, f.HasTranscript, f.Pending, f.FactState
+			// The fact knows a date the live payload may not: a recording
+			// renamed upstream can lose the timestamp its name carried, and
+			// the direct listing has only its ingest stamp to show. The
+			// source's own time always wins when the payload still has one;
+			// otherwise the fact's date (which may itself be an ingest time)
+			// replaces the direct listing's.
+			if !f.RecordedAt.IsZero() && (it.RecordedAt.IsZero() || it.DateSource == DateSourceIngest) {
+				it.RecordedAt, it.DateSource = f.RecordedAt, f.DateSource
+			}
 			if it.Title == "" {
 				it.Title = f.Title
 			}

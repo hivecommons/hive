@@ -300,3 +300,53 @@ func TestSortedAttrs(t *testing.T) {
 		t.Fatal("nil attrs produced pairs")
 	}
 }
+
+// A resync that no longer reports a recorded time must not erase the one the
+// fact already holds: Plaud titles a note with its timestamp, so renaming it
+// upstream removes the only time the payload had, and the Inbox would lose
+// the recording's date.
+func TestFactWriterPreservesRecordedAt(t *testing.T) {
+	w := testWriter(t)
+	cfg := ConnectorConfig{Name: "plaud", Type: "plaud", Layer: "personal"}
+	recorded := time.Date(2026, 11, 10, 8, 58, 0, 0, time.UTC)
+	first := Page{
+		ID:       "rec-1",
+		Title:    "2026-11-10 08:58:00",
+		Attrs:    map[string]string{"recorded_at": recorded.Format(time.RFC3339), "recorded_at_source": "name"},
+		Markdown: "# 2026-11-10 08:58:00\n",
+	}
+	slug, _, err := w.Write(cfg, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The operator renames the recording upstream; the payload now reports no
+	// time at all.
+	second := Page{ID: "rec-1", Title: "Renamed note", Markdown: "# Renamed note\n"}
+	if _, changed, err := w.Write(cfg, second); err != nil || !changed {
+		t.Fatalf("rename write changed=%v err=%v", changed, err)
+	}
+	data, err := os.ReadFile(w.path(slug))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fm := frontMatter(string(data))
+	if got := fm["attr_recorded_at"]; got != recorded.Format(time.RFC3339) {
+		t.Fatalf("attr_recorded_at = %q, want the date the fact already knew", got)
+	}
+	if got := fm["attr_recorded_at_source"]; got != "name" {
+		t.Fatalf("attr_recorded_at_source = %q, want the original source", got)
+	}
+	// A page that reports a corrected date replaces the old one.
+	corrected := recorded.Add(time.Hour)
+	third := Page{ID: "rec-1", Title: "Renamed note", Attrs: map[string]string{"recorded_at": corrected.Format(time.RFC3339)}, Markdown: "# Renamed note\n"}
+	if _, _, err := w.Write(cfg, third); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(w.path(slug))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := frontMatter(string(data))["attr_recorded_at"]; got != corrected.Format(time.RFC3339) {
+		t.Fatalf("attr_recorded_at = %q, want the corrected source date", got)
+	}
+}

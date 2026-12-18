@@ -332,6 +332,10 @@ func (s *Service) Items(ctx context.Context) ([]Item, error) {
 	out = s.Store.Live(out)
 	s.Store.Apply(out)
 	s.applyTranscripts(out)
+	// The last link of the date chain (dates.go): nothing that reaches the
+	// dashboard is ever undated, so sorting, date grouping and the row all
+	// use one resolved date.
+	stampUndated(out, time.Now())
 	sortItems(out)
 	return out, errors.Join(errs...)
 }

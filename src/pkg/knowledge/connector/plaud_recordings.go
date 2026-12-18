@@ -64,8 +64,8 @@ func (c *plaudConnector) ListRecordings(ctx context.Context) ([]PlaudRecording, 
 		// The recorded time is whatever the file genuinely has: start, then
 		// created, then modified, then the timestamp Plaud put in the name
 		// (plaudFileRecordedAt). Never the sync time: that would fabricate
-		// freshness; a recording with no real timestamp at all is dated zero
-		// and the Inbox lists it as undated, last.
+		// freshness. A recording with no real timestamp at all is dated zero
+		// here; the Inbox dates it by its own ingest time (dates.go).
 		rec := PlaudRecording{ID: f.ID, Title: strings.TrimSpace(f.Name), RecordedAt: plaudFileRecordedAt(f), DurationMS: f.DurationMS, Tags: tags}
 		if rec.Title == "" {
 			rec.Title = "Plaud recording " + f.ID
