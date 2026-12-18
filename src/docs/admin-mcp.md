@@ -2325,9 +2325,19 @@ The Activity monitor's row actions:
 | `repository.item_blocker_close_partial` | Mark partially-addressed and close                                                                                         |
 | `repository.item_decision`              | Decide: approve, direction, close-superseded, close-wontfix, close-read, close-issue, adopt, adopt-now, re-author, reroute |
 | `repository.item_delegate`              | Let hive decide; read the outcome with `delegated_decision_status`                                                         |
+| `repository.item_claim_release`         | Release claim (owner only): releases the claim someone else holds, with a reason; the preview names holder, kind, since    |
 
 The merge answers are not available, and a delegated decision made here never
 queues an auto-merge.
+
+`repository.item_claim_release` sends the request `hivectl unclaim --force`
+sends, `DELETE /api/claims/{owner}/{repo}/{number}` with `force` and your
+reason. The endpoint refuses it from anyone but a hive owner. The release posts
+the ledger line, removes the `hive/claimed-by-…` label and updates the stage as
+the holder's own release does, and the audit log records `claim_release` with
+you, the previous holder and the reason. `write_confirm` is refused if the
+claim changed after the preview. `claims_list` with `owner`, `repo` and
+`number` reads that one issue's claim.
 
 Anything not listed is refused. The assistant must not approximate it by
 combining other operations.

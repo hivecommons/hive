@@ -40,6 +40,51 @@ const (
 	markerEscalation = "hive:claim-escalation"
 )
 
+// UnclaimHint is how the claim comments say a claim is released. A `/unclaim`
+// comment counts only from the holder or from a hive owner, who releases
+// anyone's claim as an owner override (hivecommons/hive#24823); anyone else's
+// is ignored, so the text says so rather than inviting every reader.
+const UnclaimHint = "The holder or a hive owner can reply `/unclaim` to release it"
+
+// OwnerOverrideSuffix marks a release a hive owner made of a claim someone
+// else held, from the dashboard, the admin MCP, hivectl --force or an owner's
+// `/unclaim` comment.
+const OwnerOverrideSuffix = " (owner override)"
+
+// OwnerOverrideReason is reason marked as an owner override.
+func OwnerOverrideReason(reason string) string {
+	reason = strings.TrimSpace(reason)
+	if IsOwnerOverride(reason) {
+		return reason
+	}
+	return reason + OwnerOverrideSuffix
+}
+
+// IsOwnerOverride reports whether a release reason records an owner override.
+func IsOwnerOverride(reason string) bool {
+	return strings.HasSuffix(strings.TrimSpace(reason), OwnerOverrideSuffix)
+}
+
+// OwnerUnclaimReason is the release reason for a hive owner's `/unclaim`
+// comment on an issue someone else held: an owner override with the
+// commenter as the actor.
+func OwnerUnclaimReason(owner string) string {
+	return OwnerOverrideReason(ownerUnclaimPrefix + strings.TrimSpace(owner))
+}
+
+const ownerUnclaimPrefix = "/unclaim comment by "
+
+// StripOwnerOverride removes any owner-override marker a caller wrote into a
+// free-text release reason, so only the server marks a release as an owner
+// override.
+func StripOwnerOverride(reason string) string {
+	reason = strings.TrimSpace(reason)
+	for IsOwnerOverride(reason) {
+		reason = strings.TrimSpace(strings.TrimSuffix(reason, strings.TrimSpace(OwnerOverrideSuffix)))
+	}
+	return reason
+}
+
 // PreemptedLabel is the label a displaced holder should watch for.
 func PreemptedLabel(holder string) string { return LabelPreemptedPrefix + holder }
 
@@ -59,7 +104,7 @@ func ClaimComment(c Claim) string {
 	} else {
 		b.WriteString(" The claim renews while the work continues and lapses after a period without activity.")
 	}
-	b.WriteString(" Reply `/unclaim` to release, or `/claim` to take it over if you outrank the holder.")
+	b.WriteString(" " + UnclaimHint + ", or `/claim` to take it over if you outrank the holder.")
 	return b.String()
 }
 

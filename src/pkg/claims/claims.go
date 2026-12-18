@@ -289,6 +289,12 @@ type Hooks struct {
 	OnTakenOver func(now, previous Claim)
 	// OnReleased fires when a claim is released explicitly or by expiry.
 	OnReleased func(Claim, string)
+	// OnOwnerOverride fires after OnReleased when ForceReleaseClaim drops a
+	// claim on a hive owner's behalf, with the owner as actor. The actor is
+	// passed by the caller that verified it, never parsed out of the
+	// free-text reason, so a release reason cannot attribute an override to
+	// someone who did not make it (hivecommons/hive#24823).
+	OnOwnerOverride func(c Claim, actor, reason string)
 }
 
 // Policy sets TTLs.
@@ -721,6 +727,37 @@ func (l *Ledger) ForceRelease(repo string, issue int, reason string) (Claim, boo
 		hooks.OnReleased(c, reason)
 	}
 	return c, ok
+}
+
+// ForceReleaseClaim drops c only while it is still the claim the ledger
+// holds for its issue, whoever holds it: an owner override decided against
+// that exact claim (an owner's `/unclaim` comment read after it was taken,
+// hivecommons/hive#24823) never releases a renewal's successor or a takeover
+// that landed meanwhile. actor is the verified owner making the override; when
+// non-empty, OnOwnerOverride fires with it after OnReleased. It reports
+// whether c was released.
+func (l *Ledger) ForceReleaseClaim(c Claim, actor, reason string) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	current, ok := l.claims[c.Key()]
+	if !ok || current != c {
+		l.mu.Unlock()
+		return false
+	}
+	delete(l.claims, c.Key())
+	l.endAttemptLocked(c, reason, l.now())
+	_ = l.saveLocked()
+	hooks := l.hooks
+	l.mu.Unlock()
+	if hooks.OnReleased != nil {
+		hooks.OnReleased(c, reason)
+	}
+	if actor = strings.TrimSpace(actor); actor != "" && hooks.OnOwnerOverride != nil {
+		hooks.OnOwnerOverride(c, actor, reason)
+	}
+	return true
 }
 
 // ReleaseBlocked rechecks non-human claims against the admission gate. Failed

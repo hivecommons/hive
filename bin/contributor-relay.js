@@ -124,6 +124,7 @@ const {
 
 // Cross-process quota-pool store + scoped override channel (hivecommons/hive#6953).
 const quotaPoolStore = require('./lib/quota-pool-store.js');
+const relayBudget = require('./lib/relay-budget.js');
 const { parseModelRotation, createModelRotation } = require('./lib/model-rotation.js');
 
 const rawHub = process.env.HIVE_HUB || 'wss://hive.hivecommons.dev/contribute';
@@ -349,6 +350,10 @@ const relayStartedAt = new Date().toISOString();
 const RELAY_CONTROL_FILE = process.env.HIVE_RELAY_CONTROL_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-control.json');
 const RELAY_CONTROL_SCHEMA = 'hive.relay.control/v1';
 const RELAY_CONTROL_POLL_MS = 2000;
+// `hivectl relay task` (#24846 H13) writes one per-task request here, beside
+// the control file.
+const RELAY_TASK_CONTROL_FILE = process.env.HIVE_RELAY_TASK_CONTROL_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-task-control.json');
+const RELAY_TASK_CONTROL_SCHEMA = 'hive.relay.task_control/v1';
 // `hivectl relay permit` (#24846 H21) writes this file beside the control
 // file: a one-task permit that lifts HIVE_MAX_NEW_TASKS once for a running relay.
 const RELAY_PERMIT_FILE = process.env.HIVE_RELAY_PERMIT_FILE || path.join(path.dirname(RELAY_STATUS_FILE), 'relay-permit.json');
@@ -1182,6 +1187,7 @@ const QUOTA_GUARD_MODE = (process.env.HIVE_CONTRIBUTOR_QUOTA_GUARD || 'ask').tri
 // contributor's explicit opt-out and runs work without quota protection.
 const QUOTA_UNPROVISIONED_ADMIT_VALUE = 'admit';
 const QUOTA_UNMEASURABLE_REASON = 'quota_unmeasurable';
+const RELAY_BUDGET = relayBudget.parseBudget(process.env);
 const QUOTA_UNPROVISIONED_ADMIT = (process.env.HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED || '').trim().toLowerCase() === QUOTA_UNPROVISIONED_ADMIT_VALUE;
 const QUOTA_GUARD_DEFAULT_RESERVE = parseQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT', 20);
 const QUOTA_GUARD_SHORT_RESERVE = parseOptionalQuotaPctEnv('HIVE_CONTRIBUTOR_QUOTA_SHORT_MIN_REMAINING_PCT');
@@ -1797,8 +1803,12 @@ function evaluateContributorQuota(task, reading = readContributorQuotaReading(),
   if (quotaPauseOverrideActive(override, reading)) {
     return { admit: false, wait: true, reason: 'override_pause' };
   }
+  if (relayBudget.budgetCapReached(RELAY_BUDGET, CONTRIBUTOR_CONFIG_DIR)) {
+    return { admit: false, wait: true, reason: relayBudget.BUDGET_HOLD_REASON };
+  }
   const state = (reading && reading.state) || 'unknown';
   if (state === 'unprovisioned') {
+    if (relayBudget.budgetAdmitsUnprovisioned(RELAY_BUDGET)) return { admit: true, reason: 'budget' };
     warnQuotaGuardUnprovisionedOnce();
     if (!QUOTA_UNPROVISIONED_ADMIT) return { admit: false, wait: true, reason: QUOTA_UNMEASURABLE_REASON };
     return { admit: true, reason: 'unprovisioned' };
@@ -2756,9 +2766,25 @@ let relayControlDirective = null;
 // entry; heldPause() is that entry (#24846 H13).
 const pausedTasks = new Map();
 function heldPause() {
-  const first = pausedTasks.values().next();
-  return first.done ? null : first.value;
+  for (const held of pausedTasks.values()) if (!held.parallel) return held;
+  return null;
 }
+// relayTaskControl is the last per-task request and how it ended (#24846 H13):
+// { id, task_id, action, state }; state is applied, sent, released,
+// task_not_found, unsupported, agent_not_found or relay_pause_holds.
+// parkedTasks are tasks parked with `hivectl relay task park` (#24846 H14):
+// each is a frozen headless agent with the per-task state the relay's single
+// task slot held, so a new primary task can run while it waits. Records live in
+// memory only: a relay exit or a hub reconnect drops them (see dropParkedTask).
+const parkedTasks = new Map();
+let pendingPark = null;
+let pendingUnpark = null;
+// activeWorkspaceDir is where the current primary task works. It is the
+// configured workspace unless a parked task still holds that checkout.
+let activeWorkspaceDir = TASK_WORKSPACE_DIR;
+const PARK_WORKSPACE_PREFIX = '.hive-slot-';
+let relayTaskControl = null;
+let relayTaskControlHandledId = null;
 // pauseError says why the last pause request could not freeze the agent:
 // agent_not_found, or unsupported (the task's hub does not take task_paused).
 // pauseFailedRequest is that request's requested_at: a failed request is not
@@ -2876,6 +2902,21 @@ function agentProcessTree() {
   return order;
 }
 
+// processTreeOf lists root and its descendants, leaves first.
+function processTreeOf(root) {
+  if (!root || root === process.pid) return [];
+  const seen = new Set([process.pid]);
+  const order = [];
+  const walk = (pid, depth) => {
+    if (seen.has(pid) || depth > 32) return;
+    seen.add(pid);
+    for (const child of childPids(pid)) walk(child, depth + 1);
+    order.push(pid);
+  };
+  walk(root, 0);
+  return order;
+}
+
 let signalAgentProcess = (pid, signal) => { process.kill(pid, signal); };
 
 function signalAgentProcesses(pids, signal) {
@@ -2923,7 +2964,7 @@ function pauseCurrentTask() {
   }
   pauseError = null;
   const now = Date.now();
-  pausedTasks.clear();
+  pausedTasks.delete(currentTask.task_id);
   pausedTasks.set(currentTask.task_id, {
     task_id: currentTask.task_id, task_gen: currentTask.task_gen,
     paused_at: new Date(now).toISOString(), paused_at_ms: now, hold_deadline: null, pids,
@@ -2950,7 +2991,7 @@ function thawAgent() {
   const prior = taskPausedTime && taskPausedTime.task_id === task_id && taskPausedTime.task_gen === task_gen ? taskPausedTime.ms : 0;
   taskPausedTime = { task_id, task_gen, ms: prior + Math.max(0, Date.now() - pausedTask.paused_at_ms) };
   for (const timer of headlessTaskTimers) timer.resume();
-  pausedTasks.clear();
+  pausedTasks.delete(pausedTask.task_id);
   return true;
 }
 
@@ -3003,10 +3044,17 @@ function handBackCurrentTask(requestedAt) {
 
 // noteTaskReleased records the hub's acknowledgement of a hand-back.
 function noteTaskReleased(taskID) {
-  if (!relayHandBack || relayHandBack.task_id !== taskID || relayHandBack.state !== 'sent') return;
-  relayHandBack.state = 'released';
-  relayHandBack.released_at = new Date().toISOString();
-  writeRelayStatus();
+  let changed = false;
+  if (relayTaskControl && relayTaskControl.task_id === taskID && relayTaskControl.action === 'hand_back' && relayTaskControl.state === 'sent') {
+    relayTaskControl.state = 'released';
+    changed = true;
+  }
+  if (relayHandBack && relayHandBack.task_id === taskID && relayHandBack.state === 'sent') {
+    relayHandBack.state = 'released';
+    relayHandBack.released_at = new Date().toISOString();
+    changed = true;
+  }
+  if (changed) writeRelayStatus();
 }
 
 // checkRelayPermit takes a one-task permit the operator wrote for this run
@@ -3044,6 +3092,292 @@ function checkRelayIntake() {
   return true;
 }
 
+// Per-task control (#24846 H13). A request names one task: the primary task,
+// or a parallel fix session. It never touches the relay-wide drain, pause or
+// intake, so the other tasks and the relay's own asking for work are left alone.
+function freezeParallelFix(entry) {
+  const hub = entry.hub;
+  const id = entry.task.task_id;
+  if (pausedTasks.has(id)) return 'applied';
+  if (!hubAdvertises(hub, 'task_pause_v1')) return 'unsupported';
+  const pids = entry.child && entry.child.pid ? processTreeOf(entry.child.pid) : [];
+  if (pids.length === 0 || signalAgentProcesses(pids, 'SIGSTOP') === 0) return 'agent_not_found';
+  const now = Date.now();
+  const held = { task_id: id, task_gen: entry.task.task_gen, paused_at: new Date(now).toISOString(), paused_at_ms: now, hold_deadline: null, pids, parallel: true };
+  if (entry.timer) entry.timer.pause();
+  pausedTasks.set(id, held);
+  sendTo(hub, { type: 'task_paused', seq: nextSeq(), task_id: id, task_gen: entry.task.task_gen });
+  if (Number.isSafeInteger(hub.taskPauseMaxHoldS) && hub.taskPauseMaxHoldS > 0) {
+    const deadline = new Date(now + hub.taskPauseMaxHoldS * 1000);
+    held.hold_deadline = Number.isFinite(deadline.getTime()) ? deadline.toISOString() : null;
+  }
+  console.log(`Paused ${taskKey(entry.task)} (parallel session): agent frozen.`);
+  return 'applied';
+}
+
+function thawParallelFix(entry) {
+  const id = entry.task.task_id;
+  const held = pausedTasks.get(id);
+  if (!held) return false;
+  const pids = new Set([...held.pids, ...(entry.child && entry.child.pid ? processTreeOf(entry.child.pid) : [])]);
+  signalAgentProcesses([...pids].reverse(), 'SIGCONT');
+  pausedTasks.delete(id);
+  if (entry.timer) entry.timer.resume();
+  return true;
+}
+
+function resumeParallelFix(entry) {
+  if (!thawParallelFix(entry)) return 'applied';
+  if (hubAdvertises(entry.hub, 'task_pause_v1')) {
+    sendTo(entry.hub, { type: 'task_resumed', seq: nextSeq(), task_id: entry.task.task_id, task_gen: entry.task.task_gen });
+  }
+  console.log(`Resumed ${taskKey(entry.task)} (parallel session).`);
+  return 'applied';
+}
+
+function handBackParallelFix(entry) {
+  const hub = entry.hub;
+  if (!hubAdvertises(hub, 'task_release_v1') || !hub.ws || hub.ws.readyState !== 1) return 'unsupported';
+  thawParallelFix(entry);
+  entry.released = true;
+  if (entry.timer) entry.timer.clear();
+  parallelFixes.delete(entry.task.task_id);
+  sendTo(hub, { type: 'task_release', seq: nextSeq(), task_id: entry.task.task_id, task_gen: entry.task.task_gen, reason: 'contributor_hand_back' });
+  if (entry.child && !entry.child.killed) entry.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+  console.log(`Handed ${taskKey(entry.task)} (parallel session) back to the hive.`);
+  if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
+  return 'sent';
+}
+
+// Parking (#24846 H14). A parked task is a frozen headless agent held on the
+// hive's pause clock while the relay's one task slot takes new work. Parking
+// needs the hive to advertise task_park_v1 and a headless primary task: the
+// interactive pane is one session and cannot be set aside.
+function parkWorkspaceFor(record) {
+  const used = new Set([...parkedTasks.values()].map(r => r.workspace));
+  if (record) used.add(record.workspace);
+  if (!used.has(TASK_WORKSPACE_DIR)) return TASK_WORKSPACE_DIR;
+  for (let slot = 1; slot < 1000; slot++) {
+    const dir = path.join(TASK_WORKSPACE_DIR, `${PARK_WORKSPACE_PREFIX}${slot}`);
+    if (!used.has(dir)) return dir;
+  }
+  return null;
+}
+
+function setRelayTaskControlState(taskID, action, state) {
+  if (relayTaskControl && relayTaskControl.task_id === taskID && relayTaskControl.action === action && relayTaskControl.state === 'sent') {
+    relayTaskControl.state = state;
+  }
+}
+
+function requestPark(request) {
+  const task = currentTask;
+  const hub = currentTaskHub();
+  if (CONTRIBUTOR_MODE !== MODE_HEADLESS || task.synthetic || isLocalOnlyTask(task) || !hubAdvertises(hub, 'task_park_v1')) return 'unsupported';
+  if (!hub.ws || hub.ws.readyState !== 1) return 'unsupported';
+  if (parkWorkspaceFor(null) === null) return 'unsupported';
+  const held = heldPause();
+  if (!held || !held.scoped) {
+    const state = applyPrimaryTaskControl({ ...request, action: 'pause' });
+    if (state !== 'applied') return state;
+  }
+  pendingPark = { task_id: task.task_id, task_gen: task.task_gen };
+  sendTo(hub, { type: 'task_park', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen });
+  return 'sent';
+}
+
+// completePark runs on the hive's task_parked: the task leaves the slot.
+function completePark(hub, taskID) {
+  const task = currentTask;
+  if (!pendingPark || pendingPark.task_id !== taskID || !task || task.task_id !== taskID || task.task_gen !== pendingPark.task_gen ||
+      currentTaskHub() !== hub || !pausedTaskIsCurrent() || !headlessChild) {
+    console.log(`Ignoring task_parked for ${sanitizeHubText(taskID)}: that task is no longer waiting to be parked`);
+    return;
+  }
+  pendingPark = null;
+  const held = heldPause();
+  const workspace = activeWorkspaceDir;
+  const next = parkWorkspaceFor({ workspace });
+  if (next === null) {
+    console.warn(`Parked ${taskKey(task)} on the hive but found no free workspace; it stays the current task, paused.`);
+    sendTo(hub, { type: 'task_unpark', seq: nextSeq(), task_id: taskID, task_gen: task.task_gen });
+    return;
+  }
+  try { fs.mkdirSync(next, { recursive: true }); } catch (e) { console.warn(`Cannot create workspace ${next}: ${e.message}`); }
+  parkedTasks.set(taskID, {
+    task, hub, child: headlessChild, timers: headlessTaskTimers, held, workspace,
+    started_at: currentTaskStartedAt, assigned_at: taskAssignedAt, paused_time: taskPausedTime,
+    token_expires_at: tokenExpiresAt, connect_generation: hub.connectGeneration,
+    parked_at: new Date().toISOString(),
+  });
+  pausedTasks.delete(taskID);
+  activeWorkspaceDir = next;
+  if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
+  if (taskTimeoutHandle) { clearTimeout(taskTimeoutHandle); taskTimeoutHandle = null; }
+  headlessChild = null;
+  headlessTaskTimers = [];
+  currentTask = null;
+  currentTaskStartedAt = null;
+  taskAssignedAt = 0;
+  taskPausedTime = null;
+  releaseQuotaPoolReservation();
+  dropTaskCredential();
+  setRelayTaskControlState(taskID, 'park', 'parked');
+  console.log(`Parked ${taskKey(task)}: its agent stays frozen and the relay takes new work. Resume it with \`hivectl relay task unpark\`.`);
+  writeHeadlessStatus(HEADLESS_STATE_WAITING);
+  writeRelayStatus();
+  requestWork(hubs[activeHubIndex], 'task_parked');
+}
+
+function refusePark(taskID, reason) {
+  if (!pendingPark || pendingPark.task_id !== taskID) return;
+  pendingPark = null;
+  setRelayTaskControlState(taskID, 'park', reason === 'unsupported' ? 'unsupported' : 'task_not_found');
+  console.warn(`The hive refused to park ${sanitizeHubText(taskID)} (${sanitizeHubText(reason)}); the task stays paused and current.`);
+  writeRelayStatus();
+}
+
+function requestUnpark(record) {
+  const hub = record.hub;
+  if (currentTask || pendingPark || pendingUnpark) return 'slot_busy';
+  if (!hub.ws || hub.ws.readyState !== 1 || hub.connectGeneration !== record.connect_generation) return 'unsupported';
+  pendingUnpark = { task_id: record.task.task_id };
+  sendTo(hub, { type: 'task_unpark', seq: nextSeq(), task_id: record.task.task_id, task_gen: record.task.task_gen });
+  return 'sent';
+}
+
+// completeUnpark runs on the hive's task_unparked: the task takes the slot back.
+function completeUnpark(hub, taskID) {
+  const record = parkedTasks.get(taskID);
+  if (!pendingUnpark || pendingUnpark.task_id !== taskID || !record || record.hub !== hub || currentTask) {
+    console.log(`Ignoring task_unparked for ${sanitizeHubText(taskID)}: that task is not waiting to be unparked`);
+    return;
+  }
+  pendingUnpark = null;
+  parkedTasks.delete(taskID);
+  currentTask = record.task;
+  currentTaskStartedAt = record.started_at;
+  taskAssignedAt = record.assigned_at;
+  taskPausedTime = record.paused_time;
+  tokenExpiresAt = record.token_expires_at;
+  headlessChild = record.child;
+  headlessTaskTimers = record.timers;
+  activeWorkspaceDir = record.workspace;
+  pausedTasks.set(taskID, record.held);
+  reserveQuotaPool();
+  thawAgent();
+  if (record.task.github_token && record.task.forge !== 'forgejo' && (!tokenExpiresAt || tokenExpiresAt > Date.now())) {
+    injectGhToken(record.task.github_token);
+  }
+  progressInterval = setInterval(() => headlessProgressTick(record.task), PROGRESS_REPORT_INTERVAL_MS);
+  setRelayTaskControlState(taskID, 'unpark', 'unparked');
+  console.log(`Unparked ${taskKey(record.task)}: its agent is running again.`);
+  writeHeadlessStatus(HEADLESS_STATE_WORKING, { task_id: taskID, task_gen: record.task.task_gen, repo: record.task.repo, number: record.task.number, result: 'working' });
+  writeRelayStatus();
+}
+
+function refuseUnpark(taskID, reason) {
+  if (!pendingUnpark || pendingUnpark.task_id !== taskID) return;
+  pendingUnpark = null;
+  setRelayTaskControlState(taskID, 'unpark', reason === 'busy' ? 'slot_busy' : 'task_not_found');
+  if (reason === 'not_parked') dropParkedTask(taskID, 'the hive no longer holds it');
+  writeRelayStatus();
+}
+
+// dropParkedTask ends a parked task the relay can no longer keep: its agent is
+// thawed and killed, and the hive gets no failure for it.
+function dropParkedTask(taskID, why) {
+  const record = parkedTasks.get(taskID);
+  if (!record) return false;
+  parkedTasks.delete(taskID);
+  const pids = new Set([...record.held.pids, ...(record.child && record.child.pid ? processTreeOf(record.child.pid) : [])]);
+  signalAgentProcesses([...pids].reverse(), 'SIGCONT');
+  for (const timer of record.timers) timer.clear();
+  if (record.child && !record.child.killed) {
+    try { record.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL'); } catch (_) {}
+  }
+  console.log(`Dropped parked ${taskKey(record.task)}: ${why}.`);
+  writeRelayStatus();
+  return true;
+}
+
+function dropParkedForHub(hub, why) {
+  for (const record of [...parkedTasks.values()]) {
+    if (record.hub === hub && record.connect_generation !== hub.connectGeneration) dropParkedTask(record.task.task_id, why);
+  }
+}
+
+function dropAllParkedTasks(why) {
+  for (const taskID of [...parkedTasks.keys()]) dropParkedTask(taskID, why);
+}
+
+function handBackParkedTask(record) {
+  const hub = record.hub;
+  if (!hubAdvertises(hub, 'task_release_v1') || !hub.ws || hub.ws.readyState !== 1 || hub.connectGeneration !== record.connect_generation) return 'unsupported';
+  const task = record.task;
+  sendTo(hub, { type: 'task_release', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, reason: 'contributor_hand_back' });
+  dropParkedTask(task.task_id, 'handed back to the hive');
+  return 'sent';
+}
+
+function applyPrimaryTaskControl(request) {
+  if (request.action === 'pause') {
+    if (pausedTaskIsCurrent()) return 'applied';
+    if (pauseCurrentTask()) {
+      heldPause().scoped = true;
+      return 'applied';
+    }
+    const reason = pauseError;
+    pauseError = null;
+    return reason || 'agent_not_found';
+  }
+  if (request.action === 'park') return pendingPark ? 'sent' : requestPark(request);
+  if (request.action === 'resume') {
+    if (!pausedTaskIsCurrent()) return 'applied';
+    if (!heldPause().scoped) return 'relay_pause_holds';
+    resumePausedTask();
+    return 'applied';
+  }
+  handBackCurrentTask(request.id);
+  const state = relayHandBack ? relayHandBack.state : 'task_not_found';
+  if (state !== 'sent') relayHandBack = null;
+  else relayHandBack.scoped = true;
+  return state === 'sent' ? 'sent' : state === 'no_task' ? 'task_not_found' : state;
+}
+
+function checkRelayTaskControl() {
+  let req;
+  try { req = JSON.parse(fs.readFileSync(RELAY_TASK_CONTROL_FILE, 'utf8')); } catch (_) { return false; }
+  if (!req || req.schema !== RELAY_TASK_CONTROL_SCHEMA) return false;
+  if (req.pid !== process.pid || req.started_at !== relayStartedAt) return false;
+  if (typeof req.id !== 'string' || !req.id || req.id === relayTaskControlHandledId) return false;
+  if (typeof req.task_id !== 'string' || !req.task_id || !['pause', 'resume', 'hand_back', 'park', 'unpark'].includes(req.action)) return false;
+  relayTaskControlHandledId = req.id;
+  const request = { id: req.id, task_id: req.task_id, action: req.action };
+  if (relayHandBack && relayHandBack.scoped) relayHandBack = null;
+  const parallel = parallelFixes.get(request.task_id);
+  const primary = currentTask && !currentTask.synthetic && currentTask.task_id === request.task_id;
+  const parked = parkedTasks.get(request.task_id);
+  let state;
+  if (parked) {
+    state = request.action === 'unpark' ? requestUnpark(parked)
+      : request.action === 'hand_back' ? handBackParkedTask(parked) : 'task_parked';
+  } else if (request.action === 'unpark') {
+    state = 'task_not_found';
+  } else if (parallel) {
+    if (request.action === 'park') { relayTaskControl = { ...request, state: 'unsupported' }; return true; }
+    state = request.action === 'pause' ? freezeParallelFix(parallel)
+      : request.action === 'resume' ? resumeParallelFix(parallel) : handBackParallelFix(parallel);
+  } else if (primary) {
+    state = applyPrimaryTaskControl(request);
+  } else {
+    state = 'task_not_found';
+  }
+  relayTaskControl = { ...request, state };
+  console.log(`Task control: ${request.action} ${request.task_id}: ${state}.`);
+  return true;
+}
+
 function checkRelayPermit() {
   let permit;
   try { permit = JSON.parse(fs.readFileSync(RELAY_PERMIT_FILE, 'utf8')); } catch (_) { return false; }
@@ -3064,6 +3398,7 @@ function checkRelayControl() {
   const directive = request && RELAY_CONTROL_HOLDING.has(request.directive) ? request.directive : null;
   let changed = checkRelayPermit();
   if (checkRelayIntake()) changed = true;
+  if (checkRelayTaskControl()) changed = true;
   // A pause outlives nothing: a task that ended or changed takes it along.
   if (heldPause() && !pausedTaskIsCurrent()) { thawAgent(); changed = true; }
   const drained = directive !== null;
@@ -3084,6 +3419,7 @@ function checkRelayControl() {
     if (directive !== 'pause') { pauseError = null; pauseFailedRequest = null; }
   }
   if (directive === 'pause') {
+    if (heldPause() && heldPause().scoped) heldPause().scoped = false;
     if (currentTask && !heldPause() && pauseFailedRequest !== request.requested_at) {
       if (pauseCurrentTask()) {
         pauseFailedRequest = null;
@@ -3092,7 +3428,7 @@ function checkRelayControl() {
       }
       changed = true;
     }
-  } else if (heldPause() && directive !== 'hand_back') {
+  } else if (heldPause() && !heldPause().scoped && directive !== 'hand_back') {
     // A hand-back thaws the agent itself; it must not report a resume first.
     resumePausedTask();
     changed = true;
@@ -3101,7 +3437,7 @@ function checkRelayControl() {
     handBackCurrentTask(request.requested_at);
     changed = true;
   }
-  if (directive !== 'hand_back' && relayHandBack) { relayHandBack = null; changed = true; }
+  if (directive !== 'hand_back' && relayHandBack && !relayHandBack.scoped) { relayHandBack = null; changed = true; }
   if (!changed) return;
   writeRelayStatus();
   if (!drained && !currentTask && !cliReadyFailed && !shuttingDown && hubs.length > 0) {
@@ -3168,6 +3504,9 @@ function relayTaskTable() {
   for (const entry of parallelFixes.values()) {
     rows.push(row(entry.task, entry.hub, 'parallel_fix', new Date(entry.startedAt).toISOString(), pausedTasks.get(entry.task.task_id)));
   }
+  for (const record of parkedTasks.values()) {
+    rows.push({ ...row(record.task, record.hub, 'primary', record.started_at, record.held), state: 'parked' });
+  }
   return rows.filter(r => r.task_id);
 }
 
@@ -3229,7 +3568,8 @@ function writeRelayStatus() {
       drain: relayDrained,
       control: relayControlDirective,
       pause_error: pauseError,
-      hand_back: relayHandBack ? { ...relayHandBack } : null,
+      hand_back: relayHandBack ? { ...relayHandBack, scoped: undefined } : null,
+      task_control: relayTaskControl ? { ...relayTaskControl } : null,
       intake: relayIntakeId ? { id: relayIntakeId, all: relayIntakeAll, hives: [...relayIntakeHives] } : null,
       batch: batch.enabled() ? {
         max_new_tasks: BATCH_CONFIG.maxNewTasks,
@@ -3274,6 +3614,7 @@ function relayQuotaHeld() {
 
 function relayQuotaHoldReason() {
   if (!contributorQuotaPaused) return 'provider_quota';
+  if (contributorQuotaHoldDecisionReason === relayBudget.BUDGET_HOLD_REASON) return relayBudget.BUDGET_HOLD_REASON;
   return contributorQuotaHoldDecisionReason === QUOTA_UNMEASURABLE_REASON ? QUOTA_UNMEASURABLE_REASON : 'quota_guard';
 }
 
@@ -5777,7 +6118,7 @@ function beginCommandAudit(facts) {
       level: facts.audit_level,
       task_id: facts.task_id,
       task_gen: facts.task_gen,
-      checkout: taskCheckoutDir(facts.repo) || AGENT_CWD || TASK_WORKSPACE_DIR,
+      checkout: taskCheckoutDir(facts.repo) || AGENT_CWD || activeWorkspaceDir,
       spool: RELAY_AUDIT_SPOOL_FILE,
       real: { gh: resolve('gh'), git: resolve('git') },
       secret_patterns: relayAudit.serializeSecretPatterns(RELAY_SECRET_PATTERNS),
@@ -9277,7 +9618,7 @@ function headlessProgressTick(task) {
 const WORKSPACE_DIR_VARIABLE = /\$\{?HIVE_WORKSPACE_DIR\}?/g;
 function resolveTaskPrompt(task) {
   const prompt = task.prompt || `Work on ${task.kind} ${taskDisplay(task)}: ${task.title || ''}`;
-  const resolved = prompt.replace(WORKSPACE_DIR_VARIABLE, TASK_WORKSPACE_DIR);
+  const resolved = prompt.replace(WORKSPACE_DIR_VARIABLE, activeWorkspaceDir);
   if (task.forge === 'forgejo') {
     const withCache = resolved.replace(/\$\{HIVE_FORGEJO_TOKEN_CACHE\}/g, shellQuote(FORGEJO_TOKEN_CACHE));
     const branch = forgejoTaskBranch(task);
@@ -9597,8 +9938,10 @@ function spawnParallelFix(msg, hub) {
   const finish = (ok, reason, failOpts) => {
     if (settled) return;
     settled = true;
-    if (timeout) clearTimeout(timeout);
+    if (timeout) timeout.clear();
     parallelFixes.delete(msg.task_id);
+    pausedTasks.delete(msg.task_id);
+    if (entry.released) return;
     const outTail = output.text().split('\n').slice(-TMUX_TAIL_LINES);
     if (ok) {
       sendTo(hub, { type: 'task_complete', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, result: 'completed', summary: `fix-pr ${fixPRLabel(msg)}: parallel fix session exited 0`, tmux_output: outTail });
@@ -9615,11 +9958,12 @@ function spawnParallelFix(msg, hub) {
     console.log(`fix-pr ${fixPRLabel(msg)}: parallel fix session ${ok ? 'completed' : 'failed: ' + reason}`);
     if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
   };
-  timeout = setTimeout(() => {
+  // pausable, so a per-task pause leaves the frozen session's budget alone (#24846 H13).
+  timeout = pausableTimer(() => {
     if (entry.child && !entry.child.killed) entry.child.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
     finish(false, `fix session exceeded ${formatDuration(FIX_PR_CHILD_TIMEOUT_MS)}`, { kind: 'environment', failureReason: 'idle_timeout' });
   }, FIX_PR_CHILD_TIMEOUT_MS);
-  if (timeout.unref) timeout.unref();
+  entry.timer = timeout;
   let child;
   try {
     child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: fs.existsSync(dir) ? dir : TASK_WORKSPACE_DIR, env: headlessChildEnv(msg) });
@@ -10482,7 +10826,7 @@ function runHeadlessTask(task) {
 
   headlessChild = spawn(bin, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
-    cwd: TASK_WORKSPACE_DIR,
+    cwd: activeWorkspaceDir,
     env: headlessChildEnv(task),
   });
   const onHeadlessOutput = chunk => { clearStartupTimer(); output.append(chunk); };
@@ -10508,6 +10852,7 @@ function runHeadlessTask(task) {
   if (progressInterval) clearInterval(progressInterval);
   progressInterval = setInterval(() => headlessProgressTick(task), PROGRESS_REPORT_INTERVAL_MS);
   let routerFinalDone = false;
+  const child = headlessChild;
   const onHeadlessClose = (code, signal) => {
     timeout.clear();
     clearStartupTimer();
@@ -10515,8 +10860,10 @@ function runHeadlessTask(task) {
     // The child is gone: stop renewing the hub's lease for it (#7778). Cleared
     // here rather than only in the exit paths below because the revoked-task
     // return just under this must not leave a timer running either.
-    if (progressInterval) { clearInterval(progressInterval); progressInterval = null; }
-    headlessChild = null;
+    // A parked task's child closing must leave the current task's handles alone.
+    const ownsSlot = !!currentTask && currentTask.task_id === task.task_id && currentTask.task_gen === task.task_gen;
+    if (ownsSlot && progressInterval) { clearInterval(progressInterval); progressInterval = null; }
+    if (headlessChild === child) headlessChild = null;
     // Tokens can appear in agent output; redact before the tail leaves the host.
     const outText = output.truncated()
       ? `[relay: captured output truncated to the last ${HEADLESS_MAX_OUTPUT_BYTES} bytes]\n${output.text()}`
@@ -10529,8 +10876,8 @@ function runHeadlessTask(task) {
     // A revoke clears currentTask before killing the child. Ignore any callback
     // that arrives afterwards — including a raced exit 0 — so stale work cannot
     // emit completion after its assignment generation was fenced out.
-    if (!currentTask || currentTask.task_id !== task.task_id || currentTask.task_gen !== task.task_gen) {
-      writeHeadlessStatus(HEADLESS_STATE_WAITING, { revoked_task_id: task.task_id });
+    if (!ownsSlot) {
+      if (!currentTask) writeHeadlessStatus(HEADLESS_STATE_WAITING, { revoked_task_id: task.task_id });
       return;
     }
     refreshDetectedModel();
@@ -16492,7 +16839,14 @@ function handleMessage(data, hub) {
       });
     }
 
+    case 'task_parked': completePark(hub, msg.task_id); break;
+    case 'task_park_refused': refusePark(msg.task_id, msg.reason); break;
+    case 'task_unparked': completeUnpark(hub, msg.task_id); break;
+    case 'task_unpark_refused': refuseUnpark(msg.task_id, msg.reason); break;
     case 'auth_ok':
+      // The hive forgets parked slots when a connection ends, so a parked task
+      // from an earlier connection cannot be resumed.
+      dropParkedForHub(hub, 'the hive connection was renewed');
       // The hive names itself: its hostname is minted once at claim time and
       // never follows a rename, so the name the hub states wins over anything
       // parsed from the URL. A hub that sends none leaves it null.
@@ -17080,6 +17434,10 @@ function handleMessage(data, hub) {
     }
 
     case 'task_revoke':
+      if (parkedTasks.has(msg.task_id) && parkedTasks.get(msg.task_id).hub === hub) {
+        dropParkedTask(msg.task_id, `the hive revoked it (${sanitizeHubText(msg.reason)})`);
+        break;
+      }
       if (!currentTask) {
         console.log(`Ignoring task_revoked from ${hub.url} for ${msg.task_id} — no active task`);
         break;
@@ -17495,6 +17853,7 @@ function cleanup() {
   // this process is exiting, so starting a fresh CLI would only orphan one.
   // The hub is deliberately NOT messaged here: the socket drop already books
   // the release through the disconnect handler's cooldown path (#5097).
+  dropAllParkedTasks('the relay is shutting down');
   if (currentTask) {
     stopAgentForTaskExit({ reason: 'relay shutdown', noRelaunch: true });
     // A local shutdown is a terminal attempt, recorded like a revocation.
@@ -17745,6 +18104,9 @@ if (CHECK_ADMISSION) {
     RELAY_INTAKE_FILE,
     getRelayStartedAt: () => relayStartedAt,
     getPausedTask: () => heldPause(),
+    parallelFixes,
+    RELAY_TASK_CONTROL_FILE,
+    RELAY_TASK_CONTROL_SCHEMA,
     relayTaskTable,
     getRelayHandBack: () => relayHandBack,
     setAgentProcessSeams: (root, signal) => { agentRootPid = root; signalAgentProcess = signal; },
@@ -18082,6 +18444,9 @@ if (CHECK_ADMISSION) {
     buildHeadlessArgv,
     runHeadlessTask,
     getHeadlessChild: () => headlessChild,
+    setHeadlessChild: (v) => { headlessChild = v; },
+    getParkedTasks: () => parkedTasks,
+    getActiveWorkspaceDir: () => activeWorkspaceDir,
     // Eval task surface (hivecommons/hive#22316, relay children #22338/#22350).
     // Exported so the safety-critical sandbox behaviour is tested
     // behaviourally: the opt-in gate, the persisted daily cap, the gh shim,

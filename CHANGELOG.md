@@ -11,6 +11,53 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.290.0)
+
+### Added
+
+- The hub accepts `task_park` and `task_unpark` (capability `task_park_v1`, advertised with `task_pause_v1`): a relay can park a paused task, free its slot for new work, and unpark it later; the parked task keeps its lease and claim to the pause hold and is released with no failure when it runs out (#24846 H14).
+- Added `GET /api/v1/contributor/me/stats`, a self-scoped endpoint a contributor reads with their registration token to see their own tasks completed, PRs opened and merged, trust tier with what it allows and what the next tier needs, and leaderboard rank (`null` when opted out), cached for 60 seconds, so a desktop client no longer needs a browser session to show standing ([#25051](https://github.com/hivecommons/hive/issues/25051)).
+- `hivectl hives relay edit <name> --budget-kind subscription|pay_per_use|local [--monthly-cap <usd>]` lets a relay declare its budget, so a local or pay-per-use relay is no longer held by `quota_unmeasurable` without the process-wide `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit`, and a monthly cap holds new tasks as `budget_hold`; detect it with the `relay.budget_declaration` feature (#25051 H20).
+
+### Changed
+
+- The `Mutation (advisory)` workflow now cancels the run for a superseded PR head instead of queueing one per head, saving about 8 runner-minutes per merged PR; this is safe because the `mutation` and `Mutation (advisory)` contexts are optional in Tide (kubestellar/infra#165) (#24960).
+
+## 2026-12-18 (v6.289.0)
+
+### Added
+
+- `hivectl relay start <name>` launches a relay under a detached `hivectl relay supervise` process that owns the launch's staging, credential sync-back and cleanup, and returns at the relay's first status; `--quota-reserve` overrides the saved reserve for that run, `relay stop` waits for the supervisor's cleanup, and `relay status` reports a dead supervisor as `supervisor_dead`. For now it launches through a hive checkout's Justfile ([#24866](https://github.com/hivecommons/hive/issues/24866)).
+
+### Fixed
+
+- Relaunching a Bob agent whose settings file is owned by the agent UID now replaces the file when the hive can, and otherwise logs an Info only if the existing file still carries the deny rules and guard hook; if it does not, the "bob restrictions: write failed" warning stays (#24925).
+
+## 2026-12-18 (v6.288.0)
+
+### Added
+
+- Hive owners can release a claim someone else holds: a **Release claim…** action on the Activity monitor row (asks for a reason), the admin MCP write operation `repository.item_claim_release` (its preview names the holder, kind, since and expiry), and a hive owner's `/unclaim` comment on the issue, which now releases the claim whoever holds it as an owner override instead of being ignored; a forced release from a non-owner is refused with 403, and every release is audited with the caller, the previous holder and the reason ([#24823](https://github.com/hivecommons/hive/issues/24823)).
+- `hivectl relay task pause|resume|hand-back <name> <task-id>` pauses, resumes or hands back one task of a running relay by id, its primary task or a parallel fix session, without touching its other tasks or its asking for work; the relay reports the outcome as `task_control` in its status and `hivectl capabilities` lists `relay.task_control` (#24846 H13).
+- `hive doctor` (text or `--json`) now checks the review fixer configuration: whether `review.fixer_agent` and `review.fixer_fallback_agents` name enabled, unpaused, push-capable agents, why any is refused, and the YAML to fix it, sharing its classifier with the startup `review fixer config` warning and the escalation comment (Refs hivecommons/hive#24923).
+
+## 2026-12-18 (v6.287.0)
+
+### Added
+
+- Published the fake hub and a fake AI tool as a versioned test fixture, so a client that drives the contributor relay can prove its load-bearing guarantees (no task started past a limit, no task left held after pause or quit) against the **real** relay with no live hive, no credential and no AI quota: image `ghcr.io/hivecommons/hive-fakehub` tagged with each hive release, scripted by a mounted fixture file (tasks, faults, capability set — the "older hive" path is a switched-off token, not an older image), inspectable via `GET /_fake/state` (leases by contributor and task, every frame, every task outcome), with the fake backend selected by name (`AGENT_BACKEND=fakeclaude`) instead of shadowing the real CLI. The image binds to loopback by default; opt in to off-container access only for trusted test clients ([#24541](https://github.com/hivecommons/hive/issues/24541)).
+- `hivectl relay status -o json` lists every task the relay holds under `tasks` (id, role, hive, repo, state, pause times), including parallel fix sessions; the relay keeps its paused tasks in a table keyed by task id. Detect it with the `relay.status_tasks` feature (#24846 H13).
+- My Hives shows software upgrade history, drain delays, and schedule availability for self-hosted hives. Controls explain when upgrades and scheduling must be managed on the hive or its deployment host ([#24914](https://github.com/hivecommons/hive/issues/24914)).
+
+### Fixed
+
+- PRs by model and the effective-model rankings now count a superseded PR and its `Supersedes #N` replacement as one PR, credited to the original PR's model and contributor with the replacement's outcome (never first pass), instead of a closed loss for the original and a full first-pass win for the replacement; the card lists such PRs as "moved". ([#24969](https://github.com/hivecommons/hive/issues/24969))
+- A user record the hub cannot read no longer shortens a hive's access list (the hub now sends no list, each hive keeps the one it has, and a WARN names the unreadable record), the hive's "authorized users updated" line names the logins added and removed, and a login that leaves the list still protects its PRs from adoption for 30 minutes — so one short heartbeat can no longer make a hive adopt an owner's PR ([#25018](https://github.com/hivecommons/hive/issues/25018)).
+
+### Security
+
+- The hive now exposes a server-side preflight and a gated review queue for local Clanker workers: `GET /api/contribute/role-trust` answers whether the caller may run a named agent role, and `GET /api/contribute/review-queue` serves the ranked review queue only with an explicit `hub.clanker_agent_grants` entry for the reviewer role. Both resolve identity from the middleware-validated `X-Hive-User` or a verified GitHub token, so a user removed from a direct-route spoke's allowlist cannot coast on a stale session, and both read the persisted contributor profile and the live hive config on every call, so a grant removed in the dashboard stops new work on the next resolution without a hive restart. Unknown identity, missing profile, missing config and empty or revoked tiers fail closed, and refusals are logged and audited.
+
 ## 2026-12-18 (v6.286.0)
 
 ### Added

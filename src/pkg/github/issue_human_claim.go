@@ -78,6 +78,15 @@ type humanClaimState struct {
 	mu         sync.Mutex
 	verdicts   map[string]humanClaimCacheEntry
 	maintainer map[string]maintainerCacheEntry
+	// ownerUnclaims caches IssueOwnerUnclaimedSince per issue and claim
+	// start, so a contributor's renewals and the release tick do not each
+	// read the issue's comments.
+	ownerUnclaims map[string]ownerUnclaimCacheEntry
+}
+
+type ownerUnclaimCacheEntry struct {
+	login   string
+	expires time.Time
 }
 
 // IssueHumanClaimReason reports a claim an owner or maintainer holds on the
@@ -185,6 +194,92 @@ func (c *Client) IssueHumanUnclaimedSince(ctx context.Context, repo string, numb
 		c.humanClaims.mu.Unlock()
 	}
 	return unclaimed, nil
+}
+
+// IssueOwnerUnclaimedSince returns the login of a hive owner whose `/unclaim`
+// comment, posted after since and not followed by a claim comment of their
+// own, releases whoever holds the issue's claim (hivecommons/hive#24823).
+// isOwner decides who is a hive owner; a bot or the hive's own App never is.
+// A `/unclaim` from anyone else is ignored here: only the holder's own counts
+// for their claim (IssueHumanUnclaimedSince). "" when no owner unclaimed it.
+// Answers are cached for humanClaimCacheTTL per issue and since; a lookup
+// error is returned so the caller keeps the claim.
+func (c *Client) IssueOwnerUnclaimedSince(ctx context.Context, repo string, number int, since time.Time, isOwner func(login string) bool) (string, error) {
+	if c == nil || c.client == nil {
+		return "", ErrNoGitHubClient
+	}
+	if isOwner == nil {
+		return "", nil
+	}
+	key := strings.ToLower(repo) + "#" + fmt.Sprint(number) + "|" + since.UTC().Format(time.RFC3339Nano)
+	now := time.Now()
+	c.humanClaims.mu.Lock()
+	if e, ok := c.humanClaims.ownerUnclaims[key]; ok && now.Before(e.expires) {
+		c.humanClaims.mu.Unlock()
+		return e.login, nil
+	}
+	c.humanClaims.mu.Unlock()
+
+	owner, name := c.splitRepo(repo)
+	comments, err := c.listIssueCommentsSince(ctx, owner, name, number, since)
+	if err != nil {
+		return "", err
+	}
+	login := c.ownerUnclaimCommenter(comments, since, isOwner)
+
+	c.humanClaims.mu.Lock()
+	if c.humanClaims.ownerUnclaims == nil || len(c.humanClaims.ownerUnclaims) > humanClaimCacheMax {
+		c.humanClaims.ownerUnclaims = map[string]ownerUnclaimCacheEntry{}
+	}
+	c.humanClaims.ownerUnclaims[key] = ownerUnclaimCacheEntry{login: login, expires: now.Add(humanClaimCacheTTL)}
+	if login != "" {
+		// The owner's /unclaim also withdraws a /claim verdict cached
+		// for the issue, as the holder's own does.
+		prefix := strings.ToLower(repo) + "#" + fmt.Sprint(number) + "|"
+		for k := range c.humanClaims.verdicts {
+			if strings.HasPrefix(k, prefix) {
+				delete(c.humanClaims.verdicts, k)
+			}
+		}
+	}
+	c.humanClaims.mu.Unlock()
+	return login, nil
+}
+
+// ownerUnclaimCommenter is the pure half of IssueOwnerUnclaimedSince: the
+// first owner (in comment order) whose last claim command after since is
+// `/unclaim`.
+func (c *Client) ownerUnclaimCommenter(comments []*gh.IssueComment, since time.Time, isOwner func(string) bool) string {
+	standing := map[string]bool{}
+	var order []string
+	for _, cm := range comments {
+		if cm == nil || !cm.GetCreatedAt().Time.After(since) {
+			continue
+		}
+		login := strings.TrimSpace(cm.GetUser().GetLogin())
+		if login == "" || c.isBotLogin(login) || !isOwner(login) {
+			continue
+		}
+		key := strings.ToLower(login)
+		switch {
+		case humanUnclaimCommentRe.MatchString(cm.GetBody()):
+			if _, seen := standing[key]; !seen {
+				order = append(order, login)
+			}
+			standing[key] = true
+		case humanClaimCommentRe.MatchString(cm.GetBody()):
+			if _, seen := standing[key]; !seen {
+				order = append(order, login)
+			}
+			standing[key] = false
+		}
+	}
+	for _, login := range order {
+		if standing[strings.ToLower(login)] {
+			return login
+		}
+	}
+	return ""
 }
 
 // humanClaimCacheMax bounds the verdict cache.
