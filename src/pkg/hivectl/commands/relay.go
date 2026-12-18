@@ -4,7 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -12,9 +17,8 @@ import (
 	"github.com/hivecommons/hive/pkg/hivectl"
 )
 
-// `hivectl relay` (#24535): read and control a saved relay with only the
-// installed hivectl — no hive checkout and no `just`. Status, stop, drain and
-// resume, pause and hand-back are here; start follows.
+// `hivectl relay` (#24535) reads and controls a saved relay. The start verb
+// runs a detached supervisor that uses the launcher from a hive checkout (#24866).
 
 // Seams for tests; production reads the real instance directory.
 var (
@@ -24,10 +28,14 @@ var (
 	relayInstanceResume   = hivectl.ResumeRelayInstance
 	relayInstancePause    = hivectl.PauseRelayInstance
 	relayInstanceHandBack = hivectl.HandBackRelayInstance
+	relayInstanceStart    = hivectl.StartRelayInstance
 	relayInstancePermit   = hivectl.PermitRelayInstance
 	relayInstanceIntake   = hivectl.IntakeRelayInstance
 	relayInstanceTask     = hivectl.ControlRelayTask
 	relayWatchInterval    = time.Second
+	// relayExecutable is the hivectl the supervisor runs as.
+	relayExecutable = os.Executable
+	relayLookPath   = exec.LookPath
 )
 
 func newRelayCommand(env *commandEnv) *cobra.Command {
@@ -38,9 +46,10 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
 			"through the files it keeps in its instance directory, ~/.config/hive/instances/<name>, and the " +
 			"container runtime its PID record names. No hive checkout or just is needed.\n\n" +
 			"'-o json' prints the versioned status object (schema " + hivectl.RelayStatusSchemaV1 + "); readers must " +
-			"ignore fields they do not know. stop, drain, pause, hand-back and resume print one " + resultSchema + " object with the " +
-			"relay's status as its data.",
-		Example: `  hivectl relay status acme-opus
+			"ignore fields they do not know. stop, drain, pause, hand-back, resume and permit print one " + resultSchema + " object with the " +
+			"relay's status as its data. start does too, once the relay has written its first status.",
+		Example: `  hivectl relay start acme-opus --quota-reserve 25 -o json
+  hivectl relay status acme-opus
   hivectl relay status acme-opus -o json --watch
   hivectl relay drain acme-opus
   hivectl relay pause acme-opus
@@ -50,6 +59,8 @@ func newRelayCommand(env *commandEnv) *cobra.Command {
   hivectl relay stop acme-opus -o json`,
 	}
 	cmd.AddCommand(newRelayStatusCommand(env))
+	cmd.AddCommand(reportsResult(env, newRelayStartCommand(env)))
+	cmd.AddCommand(newRelaySuperviseCommand(env))
 	cmd.AddCommand(reportsResult(env, newRelayStopCommand(env)))
 	cmd.AddCommand(reportsResult(env, newRelayDrainCommand(env)))
 	cmd.AddCommand(reportsResult(env, newRelayPauseCommand(env)))
@@ -155,6 +166,46 @@ func newRelayStatusCommand(env *commandEnv) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&watch, "watch", false, "keep printing the status on every change")
 	return cmd
+}
+
+func newRelayStartCommand(env *commandEnv) *cobra.Command {
+	var quotaReserve string
+	var wait time.Duration
+	cmd := &cobra.Command{
+		Use:   "start <name>",
+		Short: "Start a relay under a detached supervisor and wait for its first status",
+		Long: "Start the relay in the background under 'hivectl relay supervise', which owns the launch for the " +
+			"whole run (its staging dirs, credential re-staging and sync-back, and cleanup), and return once the " +
+			"relay has written its first status. If the supervisor exits first, or --wait runs out, start fails " +
+			"and prints the end of the launch log, ~/.config/hive/instances/<name>/relay-launch.log. Starting a " +
+			"relay that is already running, or already starting, waits for it and reports no change.\n\n" +
+			"--quota-reserve sets this run's quota reserve (the percentage left that holds new work), over the " +
+			"one saved with the relay; relay status reports it as quota.reserve_percent.\n\n" +
+			"The supervisor launches the relay with the launcher of a hive checkout: the Justfile named by " +
+			"$" + hivectl.RelayLauncherEnv + ", or the nearest one above the working directory, with just on PATH.",
+		Args: argsExact(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return env.runRelayStart(cmd, args[0], quotaReserve, wait)
+		},
+	}
+	cmd.Flags().StringVar(&quotaReserve, "quota-reserve", "", "this run's quota reserve, a whole percentage from 0 to 100")
+	cmd.Flags().DurationVar(&wait, "wait", 10*time.Minute, "how long to wait for the relay's first status")
+	return cmd
+}
+
+func newRelaySuperviseCommand(env *commandEnv) *cobra.Command {
+	return &cobra.Command{
+		Use:    "supervise <name>",
+		Short:  "Run a relay's launcher in the foreground and supervise it (run by 'relay start')",
+		Hidden: true,
+		Long: "Run the relay's launcher and stay until it exits, recording this process in the instance " +
+			"directory so 'relay stop' can wait for it and 'relay status' can report it dead. SIGTERM, SIGINT or SIGHUP " +
+			"is passed to the launcher, whose cleanup runs before this exits. 'relay start' runs this detached.",
+		Args: argsExact(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return env.runRelaySupervise(cmd, args[0])
+		},
+	}
 }
 
 func newRelayStopCommand(env *commandEnv) *cobra.Command {
@@ -283,6 +334,76 @@ func (e *commandEnv) runRelayStatus(cmd *cobra.Command, name string, watch bool)
 		case <-time.After(relayWatchInterval):
 		}
 	}
+}
+
+func (e *commandEnv) runRelayStart(cmd *cobra.Command, name, quotaReserve string, wait time.Duration) error {
+	display, hive, instance, err := e.relayTarget(cmd, name)
+	if err != nil {
+		return err
+	}
+	if quotaReserve != "" {
+		if err := (hivectl.QuotaReserve{MinRemainingPct: quotaReserve}).Validate(); err != nil {
+			return &usageError{message: fmt.Sprintf("invalid --quota-reserve %q: must be a whole percentage from 0 to 100", quotaReserve)}
+		}
+	}
+	exe, err := relayExecutable()
+	if err != nil {
+		return fmt.Errorf("start relay %s: locate hivectl: %w", display, err)
+	}
+	cwd, _ := os.Getwd()
+	launcher, err := hivectl.ResolveRelayLauncher(cwd)
+	if err != nil {
+		return fmt.Errorf("start relay %s: %w", display, err)
+	}
+	if _, err := relayLookPath("just"); err != nil {
+		return fmt.Errorf("start relay %s: the relay launcher needs just on PATH: %w", display, err)
+	}
+	// Named before spawning, so a start that fails still says which Justfile
+	// it ran; stdout stays the status alone.
+	_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Relay launcher:", launcher)
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	status, started, err := relayInstanceStart(ctx, hivectl.RelayStartOptions{
+		Name: display, Hive: hive, Instance: instance, Executable: exe,
+		Launcher: launcher, QuotaReserve: quotaReserve, Wait: wait,
+	})
+	if err != nil {
+		return fmt.Errorf("start relay %s: %w", display, err)
+	}
+	e.noteChanged(started)
+	return e.reportRelayStatus(cmd, status)
+}
+
+// runRelaySupervise runs `just contribute-hive-instance <name>` from the
+// launcher `relay start` resolved, and supervises it until it exits.
+func (e *commandEnv) runRelaySupervise(cmd *cobra.Command, name string) error {
+	display, _, instance, err := e.relayTarget(cmd, name)
+	if err != nil {
+		return err
+	}
+	cwd, _ := os.Getwd()
+	launcher, err := hivectl.ResolveRelayLauncher(cwd)
+	if err != nil {
+		return err
+	}
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// Fixed binary, argv only, no shell: the Justfile is the operator's own
+	// checkout and the name resolved to a saved relay or hive above.
+	launch := exec.Command("just", "--justfile", launcher, "--working-directory", filepath.Dir(launcher), // #nosec G204 -- operator-local Justfile and a saved relay name
+		"contribute-hive-instance", display)
+	launch.Stdout, launch.Stderr = cmd.OutOrStdout(), cmd.ErrOrStderr()
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	defer signal.Stop(stop)
+	if err := hivectl.SuperviseRelay(ctx, instance, launch, stop); err != nil {
+		return fmt.Errorf("relay %s: %w", display, err)
+	}
+	return nil
 }
 
 func (e *commandEnv) runRelayStop(cmd *cobra.Command, name string) error {
