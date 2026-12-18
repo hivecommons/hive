@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.307.1)
+
+### Fixed
+
+- A reviewer Clanker no longer spends a turn on a PR its own contributor authored: the farm reads the resolved login from the gate response and skips those rows, since the hive refuses such a verdict as author_self_review. The hive owner is the one exemption: the role-trust answer now says `is_owner`, and the farm keeps the owner's own rows because the owner's reviews come from a different session and agent run than the authoring work.
+
 ## 2026-12-18 (v6.307.0)
 
 ### Added
