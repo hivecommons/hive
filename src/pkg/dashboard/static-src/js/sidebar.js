@@ -666,7 +666,16 @@
           clankerAgents.map(function(a) {
             const login = String((a && a.login) || '');
             const role = String((a && a.role) || '');
-            return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '" title="' + esc(role + ' is running in ' + login + "'s ClankeR") + '">' +
+            // The shared actor card when it is on the page; the row's own
+            // sentence otherwise. A live run in this list is admitted, since
+            // the server only lists connections that cleared the gate.
+            const cardActor = typeof actorCardForLogin === 'function' && typeof actorCardText === 'function'
+              ? actorCardForLogin(login, { kind: 'clanker', role, admitted: true })
+              : null;
+            const tip = cardActor && actorCardText(cardActor)
+              ? actorCardText(cardActor)
+              : (role + ' is running in ' + login + "'s ClankeR");
+            return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '" title="' + esc(tip) + '">' +
               '<span class="oc-nav-emoji" aria-hidden="true">🤖</span>' +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">' + esc(login) + '</span></span>' +
               '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span></div>';

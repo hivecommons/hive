@@ -226,7 +226,17 @@
     function stageTrackerIssueLeadIcon(item) {
       const actor = stageTrackerIssueLeadActor(item);
       if (actor && actor.kind === 'clanker' && typeof clankerFace === 'function') {
-        return clankerFace('clanker', actor.login, 'ham-kind-ico', stageTrackerIssueLeadLabel(item), STAGE_TRACKER_ISSUE_FACE_PX);
+        const face = clankerFace('clanker', actor.login, 'ham-kind-ico', stageTrackerIssueLeadLabel(item), STAGE_TRACKER_ISSUE_FACE_PX);
+        // The same card every other face opens; the claim line rides it as
+        // context instead of being a second, one-off title.
+        if (typeof actorCardAttach === 'function' && typeof actorCardForLogin === 'function') {
+          const card = actorCardForLogin(actor.login, {
+            kind: 'clanker',
+            extra: actor.holder ? stageTrackerClaimantLine(actor.holder) : '',
+          });
+          if (typeof actorCardText === 'function' && actorCardText(card)) return actorCardAttach(face, card);
+        }
+        return face;
       }
       return stageTrackerIcon('issue', 'ham-kind-ico');
     }

@@ -127,6 +127,7 @@ js/tracker-row-title.js
 js/tracker-row-render.js
 js/tracker-row-phone.js
 js/tracker-people.js
+js/actor-card.js
 js/tracker-motion.js
 js/tracker-filter.js
 js/tracker-filter-state.js

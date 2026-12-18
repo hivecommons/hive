@@ -52,6 +52,23 @@ type StageTrackerPerson struct {
 	// Week and AllTime are the trailing-seven-day and all-on-record counts.
 	Week    StageTrackerPersonCounts `json:"week"`
 	AllTime StageTrackerPersonCounts `json:"all_time"`
+	// ContributorID is the relay identity (c-<hex>) when the profile store
+	// knows this login. It is an identity, never a login, and never a source
+	// for an avatar URL; the hover shows it so a face can be tied to its relay.
+	ContributorID string `json:"contributor_id,omitempty"`
+	// Tier is the contributor trust tier the profile records ("trusted",
+	// "contributor", "newcomer"). Empty when the login has no profile.
+	Tier string `json:"tier,omitempty"`
+	// Working is the items this person is working on right now: the live
+	// claims held on the payload's open items (the same set Claims counts),
+	// so it is a current load, not a historical total.
+	Working int `json:"working,omitempty"`
+	// Role is the agent role the person's live Clanker is admitted for, and
+	// Admitted says the hive admitted it through the grant gate. Both come
+	// from the live relay connections; a login with no live role keeps them
+	// empty/false rather than guessing one from the contribution history.
+	Role     string `json:"role,omitempty"`
+	Admitted bool   `json:"admitted,omitempty"`
 }
 
 // stageTrackerPeopleKey is the People map key for a login ("" = none).
@@ -149,4 +166,40 @@ func stageTrackerPeople(items []StageTrackerItem, merged []MergedLedgerEntry, is
 		out[key] = p
 	}
 	return out
+}
+
+// enrichStageTrackerPeople fills the identity facts the item pass cannot know:
+// the relay contributor id and trust tier from the profile store, the current
+// load from the live claims already counted, and the role a live Clanker is
+// admitted for. Every field is left at its zero value when the hive has no
+// source for it, so the hover built from this block never invents one.
+//
+// It runs once per tracker build, not per hover: the whole point is that a
+// hover is a map lookup on the client.
+func (s *Server) enrichStageTrackerPeople(people map[string]StageTrackerPerson) {
+	if s == nil || len(people) == 0 {
+		return
+	}
+	var roles map[string]FrontendClankerAgent
+	if s.contributeHub != nil {
+		roles = map[string]FrontendClankerAgent{}
+		for _, run := range s.contributeHub.ClankerAgents(time.Now()) {
+			key := stageTrackerPeopleKey(run.Login)
+			if key != "" {
+				roles[key] = run
+			}
+		}
+	}
+	for key, p := range people {
+		if profile := findContributor(p.Login); profile != nil {
+			p.ContributorID = strings.TrimSpace(profile.ContributorID)
+			p.Tier = strings.TrimSpace(profile.TrustTier)
+		}
+		p.Working = p.AllTime.Claims
+		if run, ok := roles[key]; ok {
+			p.Role = run.Role
+			p.Admitted = true
+		}
+		people[key] = p
+	}
 }

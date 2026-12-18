@@ -863,8 +863,15 @@
         return summary + '<div>Online contributor names unavailable</div>';
       }
       if (!logins.length) return summary + '<div>No contributors online</div>';
+      // Each row carries the shared actor card (actor-card.js): id, tier and
+      // the person counts from the tracker's People block. The plain login is
+      // the fallback when the card builder is not on the page.
       return summary + '<div>Online contributors</div><ul class="contributor-online-ids">' +
-        logins.map(login => '<li>@' + esc(login) + '</li>').join('') + '</ul>';
+        logins.map(login => {
+          const actor = typeof actorCardForLogin === 'function' ? actorCardForLogin(login) : null;
+          const tip = actor && typeof actorCardText === 'function' ? actorCardText(actor) : '';
+          return '<li' + (tip ? ' title="' + esc(tip) + '"' : '') + '>@' + esc(login) + '</li>';
+        }).join('') + '</ul>';
     }
 
     // contributorsOnlineTitle is the presence summary: "3 online · 12 registered
