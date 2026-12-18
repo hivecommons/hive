@@ -672,7 +672,11 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
       if [[ "$SELECTED" == byo-* && "$TUNNEL_URL" == "https://hive.hivecommons.dev/h/${SELECTED}/contribute" ]]; then
         export HIVE_HUB="${TUNNEL_URL/https:/wss:}"
       elif [[ "$SELECTED" == byo-* && "$TUNNEL_REPORTED" == "true" ]]; then
-        echo "ERROR: This hive's tunnel is unreachable. Try again after it reconnects."
+        if [[ -n "$TUNNEL_URL" ]]; then
+          echo "ERROR: This hive's tunnel offer does not match the registry origin and selected hive."
+        else
+          echo "ERROR: This hive's tunnel is unreachable. Try again after it reconnects."
+        fi
         exit 1
       elif [[ -n "$DASH_URL" && "$DASH_URL" != "null" ]]; then
         DASH_URL=$(echo "$DASH_URL" | sed 's|^http://|ws://|;s|^https://|wss://|')
