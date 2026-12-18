@@ -1,1 +1,0 @@
-- `hivectl relay intake --stop|--resume [--hive <hive>]` stops a running relay taking new tasks, rework included, for every hive or named hives, without a restart or a change to profiles.yml (#24846 H9).
