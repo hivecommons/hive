@@ -24,6 +24,10 @@
     function inboxMailViewSel() { return inboxMailEnabled() ? _inboxMailViewSel : ''; }
     function inboxMailSearchActive() { return !!_inboxMailSearchItems; }
     function inboxMailCanWrite() { return inboxMailEnabled() && inboxCanShare(window._hiveRole); }
+    function inboxMailCanMoveTo(view) {
+      const systems = (_inboxCache || {}).system_folders;
+      return inboxMailCanWrite() && (!view || !Array.isArray(systems) || systems.some(f => f.kind === view));
+    }
 
     // Which items the list shows: search results while searching, otherwise
     // the selected view's items (the Inbox or a folder lists mailbox ""
@@ -58,7 +62,7 @@
     // ── Read/unread and flags ── Optimistic, rolled back and reported on
     // failure, like moves.
     async function inboxMailSetState(keys, patch, onDone) {
-      if (!inboxMailCanWrite() || !keys.length) return;
+      if (!inboxMailCanWrite() || !keys.length || ('mailbox' in patch && !inboxMailCanMoveTo(patch.mailbox))) return;
       const items = (_inboxCache || {}).items || [];
       const touched = [];
       for (const it of items) {
@@ -113,8 +117,8 @@
         return flag + '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-restore" data-action="inboxMailRestore" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Restore to the Inbox" title="Restore to the Inbox">♻</button>';
       }
       return flag +
-        '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-archive" data-action="inboxMailArchive" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Archive" title="Archive (e)">🗄</button>' +
-        '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-trash" data-action="inboxMailTrash" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Move to Trash" title="Move to Trash (#)">🗑</button>';
+        (inboxMailCanMoveTo(INBOX_MAIL_VIEW_ARCHIVE) ? '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-archive" data-action="inboxMailArchive" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Archive" title="Archive (e)">🗄</button>' : '') +
+        (inboxMailCanMoveTo(INBOX_MAIL_VIEW_TRASH) ? '<button type="button" class="hv-btn btn-icon btn-sm inbox-action inbox-trash" data-action="inboxMailTrash" data-ux-tier="beginner" data-arg0="' + src + '" data-arg1="' + id + '" aria-label="Move to Trash" title="Move to Trash (#)">🗑</button>' : '');
     }
     // Bulk, from the multi-select Hive menu.
     function inboxMailSelectedKeys() { return Array.from(_inboxSelected); }
@@ -133,8 +137,8 @@
         { id: 'mail-move', label: 'Move to folder…' },
         { id: 'mail-read', label: 'Mark read' },
         { id: 'mail-unread', label: 'Mark unread' },
-        { id: 'mail-archive', label: 'Archive' },
-        { id: 'mail-trash', label: 'Move to Trash' },
+        ...(inboxMailCanMoveTo(INBOX_MAIL_VIEW_ARCHIVE) ? [{ id: 'mail-archive', label: 'Archive' }] : []),
+        ...(inboxMailCanMoveTo(INBOX_MAIL_VIEW_TRASH) ? [{ id: 'mail-trash', label: 'Move to Trash' }] : []),
       ] }];
     }
     function inboxMailMovePicker(keys) {
@@ -267,8 +271,8 @@
         case 'j': case 'ArrowDown': e.preventDefault(); inboxMailCursorMove(1); break;
         case 'k': case 'ArrowUp': e.preventDefault(); inboxMailCursorMove(-1); break;
         case 'Enter': if (it) { e.preventDefault(); open(); } break;
-        case 'e': if (it) { e.preventDefault(); inboxMailArchive(it.source, it.id); } break;
-        case '#': if (it) { e.preventDefault(); inboxMailTrash(it.source, it.id); } break;
+        case 'e': if (it && inboxMailCanMoveTo(INBOX_MAIL_VIEW_ARCHIVE)) { e.preventDefault(); inboxMailArchive(it.source, it.id); } break;
+        case '#': if (it && inboxMailCanMoveTo(INBOX_MAIL_VIEW_TRASH)) { e.preventDefault(); inboxMailTrash(it.source, it.id); } break;
         case 's': if (it) { e.preventDefault(); inboxMailFlag(it.source, it.id); } break;
         case 'r': if (it && typeof inboxRenameStart === 'function') { e.preventDefault(); inboxRenameStart(it.source, it.id); } break;
         case 'x': if (it) { e.preventDefault(); const k = inboxItemKey(it); if (_inboxSelected.has(k)) _inboxSelected.delete(k); else _inboxSelected.add(k); renderInbox(); } break;
@@ -278,6 +282,7 @@
     });
     function inboxShortcutsHelp() {
       kbShowModal('Keyboard shortcuts',
-        '<table class="inbox-shortcuts-table"><tbody>' + INBOX_SHORTCUTS.map(([k, d]) =>
+        '<table class="inbox-shortcuts-table"><tbody>' + INBOX_SHORTCUTS.filter(([k]) =>
+          k === 'e' ? inboxMailCanMoveTo(INBOX_MAIL_VIEW_ARCHIVE) : k === '#' ? inboxMailCanMoveTo(INBOX_MAIL_VIEW_TRASH) : true).map(([k, d]) =>
           '<tr><td><kbd>' + escapeHtml(k) + '</kbd></td><td>' + escapeHtml(d) + '</td></tr>').join('') + '</tbody></table>', { width: '440px' });
     }

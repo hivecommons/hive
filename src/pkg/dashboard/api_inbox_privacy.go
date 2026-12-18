@@ -119,8 +119,7 @@ func (s *Server) inboxViewer(r *http.Request) inbox.Viewer {
 
 // inboxEffectiveAccess cleans a requested access list: normalized, deduped,
 // and intersected with live hive access at owner or read-write. An empty
-// allowlist means the hive has no list to intersect against, so the requested
-// identities are kept as given.
+// allowlist grants nobody.
 func (s *Server) inboxEffectiveAccess(requested []string) []string {
 	live := map[string]bool{}
 	for _, p := range s.inboxAccessPeople() {
@@ -340,14 +339,17 @@ func (s *Server) inboxHiddenFactSlugsForViewer(viewer inbox.Viewer, user string,
 		return nil, true
 	}
 	svc := s.deps.Inbox
+	fs := svc.Folders()
+	if fs != nil && fs.Privacy.Check() != nil {
+		return nil, false
+	}
 	ctx, cancel := context.WithTimeout(reqCtx, inboxListTimeout)
 	defer cancel()
 	items, err := svc.Items(ctx)
-	if err != nil && len(items) == 0 {
+	if err != nil || ctx.Err() != nil {
 		// Fail closed: the caller cannot resolve inbox visibility.
 		return nil, false
 	}
-	fs := svc.Folders()
 	if fs != nil {
 		fs.ApplyTo(items, user)
 		fs.ApplyMailState(items, user)
@@ -408,25 +410,37 @@ func (s *Server) inboxItemVisibleToRequest(r *http.Request, svc *inbox.Service, 
 	}
 	v := s.inboxViewer(r)
 	fs := svc.Folders()
-	if fs == nil {
-		if !v.HasReadWrite() {
-			return false
-		}
-		for _, it := range items {
-			if it.Source == source && it.ID == id {
-				return true
-			}
-		}
-		return false
+	if fs != nil {
+		fs.ApplyTo(items, requestUser(r))
+		fs.ApplyMailState(items, requestUser(r))
 	}
-	fs.ApplyTo(items, requestUser(r))
-	fs.ApplyMailState(items, requestUser(r))
 	for _, it := range items {
 		if it.Source == source && it.ID == id {
+			if fs == nil {
+				return v.HasReadWrite()
+			}
 			return fs.ItemVisible(v, it)
 		}
 	}
 	return false
+}
+
+// inboxLocalItemVisibleToRequest checks privacy without listing connectors.
+// Local file routes resolve existence in their own store after this gate.
+func (s *Server) inboxLocalItemVisibleToRequest(r *http.Request, svc *inbox.Service, source, id string) bool {
+	if svc.Store.Deleted(inbox.Key(source, id)) {
+		return false
+	}
+	v := s.inboxViewer(r)
+	fs := svc.Folders()
+	if fs == nil {
+		return v.HasReadWrite()
+	}
+	items := []inbox.Item{{Source: source, ID: id}}
+	user := requestUser(r)
+	fs.ApplyTo(items, user)
+	fs.ApplyMailState(items, user)
+	return fs.ItemVisible(v, items[0])
 }
 
 // attachItemPrivacy layers each visible item's own privacy onto the payload

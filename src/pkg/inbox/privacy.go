@@ -102,30 +102,46 @@ type privacyFile struct {
 	Folders map[string]Privacy `json:"folders,omitempty"`
 }
 
-func (s *PrivacyStore) load() {
+func (s *PrivacyStore) load() error {
 	if s.loaded {
-		return
+		return nil
+	}
+	if s.Path != "" {
+		data, err := os.ReadFile(s.Path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+		case err != nil:
+			return err
+		default:
+			var f *privacyFile
+			if err := json.Unmarshal(data, &f); err != nil {
+				return err
+			}
+			if f == nil {
+				return errors.New("inbox privacy sidecar must contain an object")
+			}
+			s.items, s.folders = f.Items, f.Folders
+		}
+	}
+	if s.items == nil {
+		s.items = map[string]Privacy{}
+	}
+	if s.folders == nil {
+		s.folders = map[string]Privacy{}
 	}
 	s.loaded = true
-	s.items = map[string]Privacy{}
-	s.folders = map[string]Privacy{}
-	if s.Path == "" {
-		return
+	return nil
+}
+
+// Check reports whether the sidecar can be read, including before any item
+// or folder has been resolved.
+func (s *PrivacyStore) Check() error {
+	if s == nil {
+		return nil
 	}
-	data, err := os.ReadFile(s.Path)
-	if err != nil {
-		return
-	}
-	var f privacyFile
-	if json.Unmarshal(data, &f) != nil {
-		return
-	}
-	if f.Items != nil {
-		s.items = f.Items
-	}
-	if f.Folders != nil {
-		s.folders = f.Folders
-	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.load()
 }
 
 func (s *PrivacyStore) save() error {
@@ -146,14 +162,16 @@ func (s *PrivacyStore) save() error {
 	return os.Rename(tmp, s.Path)
 }
 
-// ItemPrivacy returns the item's privacy (zero value: visible by default).
+// ItemPrivacy returns the stored privacy, or denies everyone on a read error.
 func (s *PrivacyStore) ItemPrivacy(key string) Privacy {
 	if s == nil {
 		return Privacy{}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.load()
+	if err := s.load(); err != nil {
+		return Privacy{Private: true}
+	}
 	return normalizePrivacy(s.items[key])
 }
 
@@ -165,42 +183,71 @@ func (s *PrivacyStore) SetItemPrivacy(key string, p Privacy) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.load()
-	p = normalizePrivacy(p)
-	if !p.Private && len(p.Access) == 0 {
-		delete(s.items, key)
-	} else {
-		s.items[key] = p
+	if err := s.load(); err != nil {
+		return err
 	}
-	return s.save()
+	p = normalizePrivacy(p)
+	var next *Privacy
+	if p.Private || len(p.Access) != 0 {
+		next = &p
+	}
+	return s.update(s.items, key, next)
+}
+
+func (s *PrivacyStore) update(entries map[string]Privacy, key string, next *Privacy) error {
+	old, found := entries[key]
+	if next == nil {
+		delete(entries, key)
+	} else {
+		entries[key] = *next
+	}
+	if err := s.save(); err != nil {
+		if found {
+			entries[key] = old
+		} else {
+			delete(entries, key)
+		}
+		return err
+	}
+	return nil
 }
 
 // FolderPrivacy returns a folder's privacy by id.
 func (s *PrivacyStore) FolderPrivacy(id string) Privacy {
+	return s.folderPrivacy(id, Privacy{})
+}
+
+func (s *PrivacyStore) folderPrivacy(id string, fallback Privacy) Privacy {
 	if s == nil {
-		return Privacy{}
+		return fallback
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.load()
-	return normalizePrivacy(s.folders[id])
+	if err := s.load(); err != nil {
+		return Privacy{Private: true}
+	}
+	if p, ok := s.folders[id]; ok {
+		return normalizePrivacy(p)
+	}
+	return fallback
 }
 
 // SetFolderPrivacy records one folder's privacy.
 func (s *PrivacyStore) SetFolderPrivacy(id string, p Privacy) error {
+	p = normalizePrivacy(p)
+	return s.setFolderPrivacy(id, &p)
+}
+
+func (s *PrivacyStore) setFolderPrivacy(id string, p *Privacy) error {
 	if s == nil {
 		return errors.New("privacy store is not configured")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.load()
-	p = normalizePrivacy(p)
-	if !p.Private && len(p.Access) == 0 {
-		delete(s.folders, id)
-	} else {
-		s.folders[id] = p
+	if err := s.load(); err != nil {
+		return err
 	}
-	return s.save()
+	return s.update(s.folders, id, p)
 }
 
 func normalizePrivacy(p Privacy) Privacy {

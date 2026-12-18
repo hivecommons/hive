@@ -1,6 +1,7 @@
 package inbox
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,15 +18,13 @@ import (
 // one folder, and unfiled items are the Inbox itself. Folder state is a
 // sidecar store in the shape of delete.go's per-item state: it is keyed by
 // (Source, ID) for memberships and never mutates upstream facts or
-// connectors. It is scoped per identity (the dashboard user), because one
-// browser or hive serves several logins: one account's folders and filings
-// are invisible to another.
+// connectors. Folders and filings are shared; mailbox state is per identity.
 //
 // Deleting a folder returns its items to the Inbox; it never deletes items.
 
 // Folder bounds and storage.
 const (
-	// MaxFoldersPerUser bounds how many folders one identity may create.
+	// MaxFoldersPerUser bounds how many folders one identity may see before creating another.
 	MaxFoldersPerUser = 100
 	// MaxFolderNameRunes bounds a folder's display name.
 	MaxFolderNameRunes = 80
@@ -137,6 +136,48 @@ func (s *FolderStore) load() {
 	if s.users == nil {
 		s.users = map[string]*folderUserState{}
 	}
+	if s.state(sharedFolderOwner) == nil {
+		s.migrateFolders()
+	}
+}
+
+func (s *FolderStore) migrateFolders() {
+	var users []string
+	for user, st := range s.users {
+		if user != sharedFolderOwner && st != nil && len(st.Folders) > 0 {
+			users = append(users, user)
+		}
+	}
+	sort.Strings(users)
+	if len(users) == 0 {
+		return
+	}
+	shared := s.shared()
+	shared.Items = map[string]string{}
+	for _, user := range users {
+		st := s.users[user]
+		ids := make(map[string]string, len(st.Folders))
+		for _, f := range st.Folders {
+			oldID := f.ID
+			for suffix := 2; ; suffix++ {
+				if _, exists := findFolder(shared, f.ID); !exists {
+					break
+				}
+				f.ID = fmt.Sprintf("%s-%d", oldID, suffix)
+			}
+			ids[oldID] = f.ID
+			// Old folder names were visible only to their creator.
+			f.Private, f.Access = true, []string{user}
+			shared.Folders = append(shared.Folders, f)
+		}
+		for key, id := range st.Items {
+			// A shared item can be filed only once. Prefer the first
+			// identity in sorted order when legacy filings disagree.
+			if migratedID := ids[id]; migratedID != "" && shared.Items[key] == "" {
+				shared.Items[key] = migratedID
+			}
+		}
+	}
 }
 
 func (s *FolderStore) save() error {
@@ -174,10 +215,7 @@ func (s *FolderStore) shared() *folderUserState {
 
 // attachPrivacy layers a folder's stored privacy onto it.
 func (s *FolderStore) attachPrivacy(f Folder) Folder {
-	if s.Privacy == nil {
-		return f
-	}
-	p := s.Privacy.FolderPrivacy(folderPrivacyID(f.ID))
+	p := s.Privacy.folderPrivacy(folderPrivacyID(f.ID), Privacy{Private: f.Private, Access: f.Access})
 	f.Private, f.Access = p.Private, p.Access
 	return f
 }
@@ -241,7 +279,7 @@ func cleanFolderName(name string) (string, error) {
 
 // newFolderID mints a stable id for a new folder.
 func (s *FolderStore) newFolderID() string {
-	return fmt.Sprintf("%s%d", folderIDPrefix, s.now().UnixNano())
+	return folderIDPrefix + rand.Text()
 }
 
 // Folders returns the identity's folders in creation order, never nil: an
@@ -384,32 +422,41 @@ func (s *FolderStore) Folder(user, id string) (Folder, bool) {
 	return s.attachPrivacy(*f), true
 }
 
-// nameTaken reports whether the identity already has a folder named name,
-// ignoring the folder with id skip (a rename to its own name is not a clash).
-func nameTaken(st *folderUserState, name, skip string) bool {
-	for i := range st.Folders {
-		if st.Folders[i].ID != skip && st.Folders[i].Name == name {
-			return true
+// checkFolderName uses only visible folders so neither the name nor cap can
+// reveal a hidden folder.
+func (s *FolderStore) checkFolderName(st *folderUserState, v Viewer, name, skip string) error {
+	count := 0
+	for _, f := range st.Folders {
+		f = s.attachPrivacy(f)
+		if !v.CanSeeFolder(normalizeFolderKind(f.Kind), Privacy{Private: f.Private, Access: f.Access}) {
+			continue
+		}
+		count++
+		if f.ID != skip && f.Name == name {
+			return ErrFolderDuplicateName
 		}
 	}
-	return false
+	if skip == "" && count >= MaxFoldersPerUser {
+		return ErrTooManyFolders
+	}
+	return nil
 }
 
 // CreateFolder adds a folder for the identity.
-func (s *FolderStore) CreateFolder(user, name string) (Folder, error) {
+func (s *FolderStore) CreateFolder(v Viewer, name string) (Folder, error) {
 	name, err := cleanFolderName(name)
 	if err != nil {
 		return Folder{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.Privacy.Check(); err != nil {
+		return Folder{}, err
+	}
 	s.load()
 	st := s.shared()
-	if len(st.Folders) >= MaxFoldersPerUser {
-		return Folder{}, ErrTooManyFolders
-	}
-	if nameTaken(st, name, "") {
-		return Folder{}, ErrFolderDuplicateName
+	if err := s.checkFolderName(st, v, name, ""); err != nil {
+		return Folder{}, err
 	}
 	f := Folder{ID: s.newFolderID(), Name: name, CreatedAt: s.now(), Kind: FolderKindCustom}
 	st.Folders = append(st.Folders, f)
@@ -418,21 +465,24 @@ func (s *FolderStore) CreateFolder(user, name string) (Folder, error) {
 
 // RenameFolder changes a folder's display name, keeping its id (and so every
 // membership) stable.
-func (s *FolderStore) RenameFolder(user, id, name string) error {
+func (s *FolderStore) RenameFolder(v Viewer, id, name string) error {
 	name, err := cleanFolderName(name)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.Privacy.Check(); err != nil {
+		return err
+	}
 	s.load()
 	st := s.shared()
 	f, ok := findFolder(st, id)
 	if !ok {
 		return ErrFolderNotFound
 	}
-	if nameTaken(st, name, id) {
-		return ErrFolderDuplicateName
+	if err := s.checkFolderName(st, v, name, id); err != nil {
+		return err
 	}
 	f.Name = name
 	return s.save()
@@ -444,6 +494,9 @@ func (s *FolderStore) RenameFolder(user, id, name string) error {
 func (s *FolderStore) DeleteFolder(user, id string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.Privacy.Check(); err != nil {
+		return 0, err
+	}
 	s.load()
 	st := s.shared()
 	idx := -1
@@ -464,10 +517,11 @@ func (s *FolderStore) DeleteFolder(user, id string) (int, error) {
 			returned++
 		}
 	}
-	if s.Privacy != nil {
-		_ = s.Privacy.SetFolderPrivacy(id, Privacy{})
+	err := s.save()
+	if err == nil && s.Privacy != nil {
+		_ = s.Privacy.setFolderPrivacy(id, nil)
 	}
-	return returned, s.save()
+	return returned, err
 }
 
 // MoveItem files key in folderID; an empty folderID returns it to the Inbox.
@@ -475,6 +529,9 @@ func (s *FolderStore) DeleteFolder(user, id string) (int, error) {
 func (s *FolderStore) MoveItem(user, key, folderID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.Privacy.Check(); err != nil {
+		return err
+	}
 	s.load()
 	st := s.shared()
 	if folderID != "" {

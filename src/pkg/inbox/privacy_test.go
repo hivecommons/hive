@@ -55,9 +55,7 @@ func TestPrivacyStoreRoundTrip(t *testing.T) {
 }
 
 // The sidecar persists: a second store over the same path reads what the
-// first wrote. A corrupt file is ignored rather than fatal — privacy fails
-// open to the kind defaults, and an in-memory store (empty path) round-trips
-// without touching disk.
+// first wrote. An in-memory store round-trips without touching disk.
 func TestPrivacyStorePersists(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "folders.json.privacy.json")
@@ -75,20 +73,45 @@ func TestPrivacyStorePersists(t *testing.T) {
 	if got := second.FolderPrivacy(FolderIDArchive); !got.Private {
 		t.Fatalf("reloaded folder privacy = %+v, want the stored entry", got)
 	}
-	// A corrupt sidecar reads as no privacy, not as an error.
-	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := (NewPrivacyStore(path)).ItemPrivacy("plaud/rec-1"); got.Private || got.Access != nil {
-		t.Fatalf("corrupt sidecar item privacy = %+v, want zero", got)
-	}
 	// An in-memory store keeps its entries and saves without a path.
 	mem := NewPrivacyStore("")
 	if err := mem.SetItemPrivacy("plaud/rec-2", Privacy{Private: true}); err != nil {
 		t.Fatal(err)
 	}
+
 	if got := mem.ItemPrivacy("plaud/rec-2"); !got.Private {
 		t.Fatalf("in-memory item privacy = %+v, want private", got)
+	}
+}
+
+func TestPrivacyStoreCorruptSidecarFailsClosed(t *testing.T) {
+	fs := newFolderTestStore(t)
+	folder, err := fs.CreateFolder(folderTestOwner, "Specs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := fs.Privacy.Path
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fs = NewFolderStore(fs.Path)
+	if fs.ItemVisible(folderTestOwner, Item{Source: "plaud", ID: "one"}) || len(fs.VisibleFolders(folderTestOwner)) != 0 || len(fs.VisibleSystemFolders(folderTestOwner)) != 0 {
+		t.Fatal("corrupt sidecar exposed items or folders")
+	}
+	if err := fs.Privacy.SetItemPrivacy("plaud/one", Privacy{}); err == nil {
+		t.Fatal("item write accepted with corrupt sidecar")
+	}
+	if err := fs.Privacy.SetFolderPrivacy(folder.ID, Privacy{}); err == nil {
+		t.Fatal("folder write accepted with corrupt sidecar")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "{not json" {
+		t.Fatalf("sidecar overwritten: %q, %v", got, err)
+	}
+	if err := os.WriteFile(path, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !fs.ItemVisible(folderTestOwner, Item{Source: "plaud", ID: "one"}) {
+		t.Fatal("privacy store did not recover after repair")
 	}
 }
 
@@ -189,11 +212,11 @@ func TestUnknownFolderKindDenies(t *testing.T) {
 // receives its name, and a read-only viewer sees no custom folders at all.
 func TestVisibleFoldersFiltersPrivate(t *testing.T) {
 	fs := newFolderTestStore(t)
-	open, err := fs.CreateFolder("ana", "Open")
+	open, err := fs.CreateFolder(folderTestOwner, "Open")
 	if err != nil {
 		t.Fatal(err)
 	}
-	secret, err := fs.CreateFolder("ana", "Secret")
+	secret, err := fs.CreateFolder(folderTestOwner, "Secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +280,7 @@ func TestVisibleSystemFolders(t *testing.T) {
 // leaks the item into the Inbox.
 func TestItemVisible(t *testing.T) {
 	fs := newFolderTestStore(t)
-	secret, err := fs.CreateFolder("ana", "Secret")
+	secret, err := fs.CreateFolder(folderTestOwner, "Secret")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +347,7 @@ func TestItemVisible(t *testing.T) {
 // VisibleItems keeps exactly the items the viewer may see, in order.
 func TestVisibleItemsFilters(t *testing.T) {
 	fs := newFolderTestStore(t)
-	secret, err := fs.CreateFolder("ana", "Secret")
+	secret, err := fs.CreateFolder(folderTestOwner, "Secret")
 	if err != nil {
 		t.Fatal(err)
 	}

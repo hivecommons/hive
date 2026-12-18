@@ -284,7 +284,7 @@ func (s *Server) publicListing(tags []string) ([]knowledge.Fact, map[string]stru
 	all := publicKnowledgeFilter(s.deps.Knowledge.SearchAllWithVaults(s.deps.Ctx, "", "", 0), tags)
 	// The public projection has no dashboard identity, so every Inbox-backed
 	// fact is invisible to it: an Inbox item is never public knowledge.
-	if s.deps.Inbox != nil {
+	if len(all) > 0 && s.deps.Inbox != nil {
 		// Fail closed: an inbox read error withholds every fact from the
 		// public projection rather than guessing which ones are inbox-backed.
 		hidden, resolved := s.inboxHiddenFactSlugsForViewer(inbox.Viewer{}, "", s.deps.Ctx)

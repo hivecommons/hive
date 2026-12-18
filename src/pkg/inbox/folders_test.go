@@ -2,9 +2,12 @@ package inbox
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 )
+
+var folderTestOwner = Viewer{Identity: "ana", Role: "owner", Access: map[string]string{"ana": "owner"}}
 
 // Folder state (folders.go): a hive-scoped sidecar store of folder
 // definitions and (Source, ID) memberships, with per-identity mailbox state
@@ -18,7 +21,7 @@ func newFolderTestStore(t *testing.T) *FolderStore {
 
 func TestFolderCRUD(t *testing.T) {
 	fs := newFolderTestStore(t)
-	f, err := fs.CreateFolder("ana", "Specs")
+	f, err := fs.CreateFolder(folderTestOwner, "Specs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +29,7 @@ func TestFolderCRUD(t *testing.T) {
 		t.Fatalf("created %+v", f)
 	}
 	// A rename keeps the id, so memberships stay stable.
-	if err := fs.RenameFolder("ana", f.ID, "RFC specs"); err != nil {
+	if err := fs.RenameFolder(folderTestOwner, f.ID, "RFC specs"); err != nil {
 		t.Fatal(err)
 	}
 	got, ok := fs.Folder("ana", f.ID)
@@ -34,10 +37,10 @@ func TestFolderCRUD(t *testing.T) {
 		t.Fatalf("after rename %+v ok=%v", got, ok)
 	}
 	// An empty name is refused, and so is an unknown folder.
-	if _, err := fs.CreateFolder("ana", "  "); !errors.Is(err, ErrFolderNameRequired) {
+	if _, err := fs.CreateFolder(folderTestOwner, "  "); !errors.Is(err, ErrFolderNameRequired) {
 		t.Fatalf("empty name err = %v, want ErrFolderNameRequired", err)
 	}
-	if err := fs.RenameFolder("ana", "fld-nope", "x"); !errors.Is(err, ErrFolderNotFound) {
+	if err := fs.RenameFolder(folderTestOwner, "fld-nope", "x"); !errors.Is(err, ErrFolderNotFound) {
 		t.Fatalf("unknown rename err = %v, want ErrFolderNotFound", err)
 	}
 	if _, err := fs.DeleteFolder("ana", "fld-nope"); !errors.Is(err, ErrFolderNotFound) {
@@ -57,25 +60,25 @@ func TestFolderCRUD(t *testing.T) {
 // name would be indistinguishable in the rail.
 func TestFolderDuplicateNamesRefused(t *testing.T) {
 	fs := newFolderTestStore(t)
-	specs, err := fs.CreateFolder("ana", "Specs")
+	specs, err := fs.CreateFolder(folderTestOwner, "Specs")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fs.CreateFolder("ana", "Specs"); !errors.Is(err, ErrFolderDuplicateName) {
+	if _, err := fs.CreateFolder(folderTestOwner, "Specs"); !errors.Is(err, ErrFolderDuplicateName) {
 		t.Fatalf("duplicate create err = %v, want ErrFolderDuplicateName", err)
 	}
-	later, err := fs.CreateFolder("ana", "Later")
+	later, err := fs.CreateFolder(folderTestOwner, "Later")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fs.RenameFolder("ana", later.ID, "Specs"); !errors.Is(err, ErrFolderDuplicateName) {
+	if err := fs.RenameFolder(folderTestOwner, later.ID, "Specs"); !errors.Is(err, ErrFolderDuplicateName) {
 		t.Fatalf("duplicate rename err = %v, want ErrFolderDuplicateName", err)
 	}
-	if err := fs.RenameFolder("ana", specs.ID, "Specs"); err != nil {
+	if err := fs.RenameFolder(folderTestOwner, specs.ID, "Specs"); err != nil {
 		t.Fatalf("rename to own name err = %v, want nil", err)
 	}
 	// Folders are hive-scoped, so another identity may not reuse the name.
-	if _, err := fs.CreateFolder("bole", "Specs"); !errors.Is(err, ErrFolderDuplicateName) {
+	if _, err := fs.CreateFolder(Viewer{Identity: "bole", Role: "read-write"}, "Specs"); !errors.Is(err, ErrFolderDuplicateName) {
 		t.Fatalf("cross-identity duplicate err = %v, want ErrFolderDuplicateName", err)
 	}
 }
@@ -92,11 +95,11 @@ func TestFoldersNeverNilForFreshIdentity(t *testing.T) {
 
 func TestFolderMovePreservesItemAndAtMostOneFolder(t *testing.T) {
 	fs := newFolderTestStore(t)
-	specs, err := fs.CreateFolder("ana", "Specs")
+	specs, err := fs.CreateFolder(folderTestOwner, "Specs")
 	if err != nil {
 		t.Fatal(err)
 	}
-	later, err := fs.CreateFolder("ana", "Later")
+	later, err := fs.CreateFolder(folderTestOwner, "Later")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,11 +134,11 @@ func TestFolderMovePreservesItemAndAtMostOneFolder(t *testing.T) {
 // nothing: no membership survives, no other folder loses an item.
 func TestFolderDeleteReturnsItemsToInboxAndDeletesNothing(t *testing.T) {
 	fs := newFolderTestStore(t)
-	specs, err := fs.CreateFolder("ana", "Specs")
+	specs, err := fs.CreateFolder(folderTestOwner, "Specs")
 	if err != nil {
 		t.Fatal(err)
 	}
-	keep, err := fs.CreateFolder("ana", "Keep")
+	keep, err := fs.CreateFolder(folderTestOwner, "Keep")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +178,7 @@ func TestFolderDeleteReturnsItemsToInboxAndDeletesNothing(t *testing.T) {
 // identity see the same rail, subject to the privacy rules (privacy.go).
 func TestFolderStateIsHiveScoped(t *testing.T) {
 	fs := newFolderTestStore(t)
-	ana, err := fs.CreateFolder("ana", "Ana's specs")
+	ana, err := fs.CreateFolder(folderTestOwner, "Ana's specs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,10 +259,11 @@ func TestPrivateFolderAccess(t *testing.T) {
 func TestFolderStatePersistsAcrossReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "folders.json")
 	fs := NewFolderStore(path)
-	f, err := fs.CreateFolder("ana", "Specs")
+	f, err := fs.CreateFolder(folderTestOwner, "Specs")
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if err := fs.MoveItem("ana", Key("plaud", "rec-1"), f.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -269,5 +273,38 @@ func TestFolderStatePersistsAcrossReopen(t *testing.T) {
 	}
 	if folders := reopened.Folders("ana"); len(folders) != 1 || folders[0].Name != "Specs" {
 		t.Fatalf("folders after reopen = %v", folders)
+	}
+}
+
+func TestFolderStoreMigratesLegacyFolders(t *testing.T) {
+	fs := newFolderTestStore(t)
+	legacy := `{"ana":{"folders":[{"id":"fld-1","name":"Ana's specs"}],"items":{"plaud/one":"fld-1"},"states":{"plaud/one":{"flagged":true}}},"bole":{"folders":[{"id":"fld-2","name":"Bole's specs"}],"items":{"plaud/two":"fld-2"}}}`
+	if err := os.WriteFile(fs.Path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := fs.VisibleFolders(folderTestOwner); len(got) != 1 || got[0].ID != "fld-1" {
+		t.Fatalf("Ana's folders after upgrade: %+v", got)
+	}
+	if got := fs.FolderOf("ana", "plaud/one"); got != "fld-1" {
+		t.Fatalf("Ana's migrated membership: %q", got)
+	}
+	if got := fs.FolderOf("bole", "plaud/two"); got != "fld-2" {
+		t.Fatalf("Bole's migrated membership: %q", got)
+	}
+	if err := fs.Privacy.SetFolderPrivacy("fld-1", Privacy{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.DeleteFolder("ana", "fld-2"); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := NewFolderStore(fs.Path)
+	if got := reloaded.Folders(""); len(got) != 1 || got[0].ID != "fld-1" || got[0].Private {
+		t.Fatalf("migration repeated or privacy override lost: %+v", got)
+	}
+	items := []Item{{Source: "plaud", ID: "one"}}
+	reloaded.ApplyTo(items, "ana")
+	reloaded.ApplyMailState(items, "ana")
+	if items[0].FolderID != "fld-1" || !items[0].Flagged {
+		t.Fatalf("legacy filing or personal mailbox state lost: %+v", items[0])
 	}
 }

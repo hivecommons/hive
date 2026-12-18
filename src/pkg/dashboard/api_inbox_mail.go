@@ -88,12 +88,20 @@ func (s *Server) handleInboxMailState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A malformed mailbox is refused before visibility is consulted: the 400
-	// depends only on the request body, so it confirms nothing about any
-	// item, and an item the caller just moved out of view (a read-writer
-	// trashing into the owner-only Trash) still gets the input error.
-	if req.Mailbox != nil && !inbox.ValidMailbox(strings.TrimSpace(*req.Mailbox)) {
-		jsonError(w, inbox.ErrMailboxUnknown.Error(), http.StatusBadRequest)
-		return
+	// depends only on the request body, so it confirms nothing about any item.
+	mailbox := inbox.MailboxInbox
+	if req.Mailbox != nil {
+		mailbox = strings.TrimSpace(*req.Mailbox)
+		if !inbox.ValidMailbox(mailbox) {
+			jsonError(w, inbox.ErrMailboxUnknown.Error(), http.StatusBadRequest)
+			return
+		}
+		if mailbox != inbox.MailboxInbox {
+			if _, visible := s.inboxFolderVisibleToRequest(r, fs, mailbox); !visible {
+				jsonError(w, "mailbox access required", http.StatusForbidden)
+				return
+			}
+		}
 	}
 	// A state write to an item the caller cannot see answers like an unknown
 	// item, so marking read or archiving never confirms a hidden item.
@@ -119,7 +127,7 @@ func (s *Server) handleInboxMailState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.Mailbox != nil {
-		if err := fs.SetMailbox(user, keys, strings.TrimSpace(*req.Mailbox)); err != nil {
+		if err := fs.SetMailbox(user, keys, mailbox); err != nil {
 			s.inboxFolderWriteError(w, err)
 			return
 		}

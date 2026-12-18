@@ -259,8 +259,13 @@ func (s *Server) handleInboxRecordingDelete(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if !s.inboxLocalItemVisibleToRequest(r, svc, inbox.RecordingType, id) {
+		writeInboxRecordingError(w, inbox.ErrRecordingNotFound)
+		return
+	}
 	asOwner := isOwnerRole(r.Header.Get("X-Hive-Role"))
-	res, err := svc.DeleteRecording(strings.TrimSpace(r.PathValue("id")), requestUser(r), asOwner, s.inboxRecordingOptions(r))
+	res, err := svc.DeleteRecording(id, requestUser(r), asOwner, s.inboxRecordingOptions(r))
 	if err != nil && res.ID == "" {
 		writeInboxRecordingError(w, err)
 		return
@@ -288,6 +293,10 @@ func (s *Server) handleInboxRecordingAudio(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
+	if !s.inboxLocalItemVisibleToRequest(r, svc, inbox.RecordingType, id) {
+		writeInboxLocalAudioError(w, svc, inbox.ErrRecordingNotFound)
+		return
+	}
 	a, err := svc.OpenRecordingAudio(id)
 	if err != nil {
 		writeInboxLocalAudioError(w, svc, err)

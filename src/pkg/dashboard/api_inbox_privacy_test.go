@@ -2,7 +2,9 @@ package dashboard
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -214,6 +216,18 @@ func TestInboxPrivacyPrivateArchive(t *testing.T) {
 	if hasSystemFolder(listAs(s, config.RoleReadWrite, "cyd"), inbox.FolderIDArchive) {
 		t.Fatal("unlisted read-writer sees the private Archive")
 	}
+	move := map[string]any{"items": []map[string]string{{"source": "plaud", "item_id": "rec-1"}}, "mailbox": "archive"}
+	for _, tc := range []struct {
+		user string
+		want int
+	}{{"cyd", http.StatusForbidden}, {"bole", http.StatusOK}} {
+		if rec := inboxReq(s, http.MethodPost, "/api/inbox/mail/state", move, config.RoleReadWrite, tc.user); rec.Code != tc.want {
+			t.Fatalf("%s archive = %d, want %d", tc.user, rec.Code, tc.want)
+		}
+		if !hasItem(listAs(s, config.RoleReadWrite, tc.user), "plaud", "rec-1") {
+			t.Fatalf("%s lost access to the item", tc.user)
+		}
+	}
 }
 
 // A custom folder defaults to owner plus read-writer, and a private one is
@@ -315,8 +329,16 @@ func TestInboxPrivacyMoveDoesNotReveal(t *testing.T) {
 		t.Fatalf("folder private = %d", rec.Code)
 	}
 	move := map[string]any{"items": []map[string]string{{"source": "plaud", "item_id": "rec-1"}}, "folder_id": created.Folder.ID}
-	if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders/move", move, config.RoleReadWrite, "bole"); rec.Code != http.StatusForbidden {
-		t.Fatalf("move into a private folder by a read-writer = %d, want 403", rec.Code)
+	hidden := inboxReq(s, http.MethodPost, "/api/inbox/folders/move", move, config.RoleReadWrite, "bole")
+	move["folder_id"] = "fld-unknown"
+	missing := inboxReq(s, http.MethodPost, "/api/inbox/folders/move", move, config.RoleReadWrite, "bole")
+	if hidden.Code != http.StatusNotFound || hidden.Code != missing.Code || hidden.Body.String() != missing.Body.String() {
+		t.Fatalf("hidden move = %d %s; unknown move = %d %s", hidden.Code, hidden.Body, missing.Code, missing.Body)
+	}
+	for _, want := range []int{http.StatusCreated, http.StatusConflict} {
+		if rec := inboxReq(s, http.MethodPost, "/api/inbox/folders", map[string]string{"name": "Secret"}, config.RoleReadWrite, "bole"); rec.Code != want {
+			t.Fatalf("create using hidden name = %d, want %d: %s", rec.Code, want, rec.Body)
+		}
 	}
 	// A private item hidden from bole cannot be moved by bole either.
 	if rec := inboxReq(s, http.MethodPost, "/api/inbox/privacy/item", map[string]any{
@@ -392,13 +414,33 @@ func TestInboxPrivacyAccessPeopleRolelessDefault(t *testing.T) {
 
 // The transcription progress poll never names an item the caller cannot see.
 func TestInboxPrivacyTranscriptionsFilterHidden(t *testing.T) {
-	active := []inbox.ActiveTranscription{
-		{Source: "plaud", ID: "rec-1"},
-		{Source: "plaud", ID: "rec-hidden"},
+	s, svc, _, _ := newTranscribeTestServer(t, config.InboxTranscription{Enabled: true, ConsentAcknowledged: true})
+	s.deps.Config.Dashboard.AuthorizedUsers = []string{"ana:owner", "bole:read-write"}
+	fs := inbox.NewFolderStore("")
+	svc.EnableFolders(fs)
+	var runs []func()
+	svc.Run = func(fn func()) { runs = append(runs, fn) }
+	defer func() {
+		for _, run := range runs {
+			run()
+		}
+	}()
+	items, err := svc.Items(t.Context())
+	if err != nil || len(items) != 2 {
+		t.Fatalf("list items = %+v, %v", items, err)
 	}
-	kept := filterVisibleTranscriptions(active, map[string]bool{inbox.Key("plaud", "rec-1"): true})
-	if len(kept) != 1 || kept[0].ID != "rec-1" {
-		t.Fatalf("kept = %+v, want only the visible item", kept)
+	for _, it := range items {
+		if st, err := svc.Transcribe(t.Context(), it, inbox.TranscribeOptions{}); err != nil || st.Status != inbox.TranscriptionQueued {
+			t.Fatalf("queue %s: %+v, %v", it.ID, st, err)
+		}
+	}
+	if err := fs.Privacy.SetItemPrivacy(inbox.Key("plaud", "rec-2"), inbox.Privacy{Private: true, Access: []string{"ana"}}); err != nil {
+		t.Fatal(err)
+	}
+	rec := inboxReq(s, http.MethodGet, "/api/inbox/transcriptions", nil, config.RoleReadWrite, "bole")
+	var got InboxTranscriptionsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK || len(got.Active) != 1 || got.Active[0].ID != "rec-1" {
+		t.Fatalf("transcription poll = %d %s, want only rec-1", rec.Code, rec.Body)
 	}
 }
 
@@ -430,14 +472,34 @@ func TestInboxPrivacyFolderDeleteCountHidesPrivateItems(t *testing.T) {
 	}
 }
 
-// Knowledge facts fail closed when inbox visibility cannot be resolved.
+type inboxPrivacySource struct {
+	inboxAudioSource
+	err error
+}
+
+func (*inboxPrivacySource) Type() string { return "broken" }
+
+func (s *inboxPrivacySource) List(context.Context) ([]inbox.Item, error) { return nil, s.err }
+
 func TestInboxPrivacyKnowledgeFailsClosedOnReadError(t *testing.T) {
-	facts := []knowledge.Fact{{Slug: "a"}, {Slug: "b"}}
-	if got := factsAfterInboxHidden(facts, nil, false); len(got) != 0 {
-		t.Fatalf("unresolved inbox read returned %d facts, want 0 (fail closed)", len(got))
+	s, deps := apiServer(t)
+	api := knowledge.NewKnowledgeAPI(nil, knowledge.KnowledgeConfig{Enabled: true}, s.logger)
+	dir := t.TempDir()
+	writeVaultFact(t, dir, "unrelated", "Unrelated")
+	if err := api.ConnectVault(dir, "privacy test"); err != nil {
+		t.Fatal(err)
 	}
-	if got := factsAfterInboxHidden(facts, map[string]bool{"a": true}, true); len(got) != 1 || got[0].Slug != "b" {
-		t.Fatalf("resolved filter = %+v, want only b", got)
+	deps.Knowledge = api
+	src := &inboxAudioSource{items: []inbox.Item{{Source: "plaud", ID: "rec-1"}}}
+	other := &inboxPrivacySource{}
+	deps.Inbox = inbox.NewService(config.InboxConfig{Sources: []string{"plaud", "broken"}}, inbox.NewStore(""), []inbox.Source{src, other}, nil, nil)
+	for _, want := range []int{1, 0} {
+		rec := inboxReq(s, http.MethodGet, "/api/knowledge", nil, config.RoleReadWrite, "bole")
+		var got struct{ Facts []knowledge.Fact }
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK || len(got.Facts) != want {
+			t.Fatalf("knowledge = %d %s, want %d facts", rec.Code, rec.Body, want)
+		}
+		other.err = errors.New("connector unavailable")
 	}
 }
 

@@ -53342,7 +53342,7 @@
           "Inbox"
         ],
         "summary": "Download a mailed-in file",
-        "description": "The stored attachment with its sniffed type (Markdown as text/plain), inline for images and as a download otherwise, X-Content-Type-Options nosniff and a sandbox Content-Security-Policy. Owner or read-write.",
+        "description": "The stored attachment with its sniffed type (Markdown as text/plain), inline for images and as a download otherwise, X-Content-Type-Options nosniff and a sandbox Content-Security-Policy. Owner or read-write; hidden items return the same 404 as unknown items.",
         "parameters": [
           {
             "name": "id",
@@ -53993,7 +53993,7 @@
           "Knowledge"
         ],
         "summary": "Set inbox mail state (read, flag, mailbox)",
-        "description": "Owner or read-write. Sets per-identity mailbox state on items: read/unread, flags, and moves between the Inbox, Archive and Trash. Trash is a holding place; the permanent delete is the delete API.",
+        "description": "Owner or read-write. Sets per-identity mailbox state on items: read/unread, flags, and moves between the Inbox, Archive and Trash. Moving to Archive or Trash requires visibility of that mailbox (403 otherwise). Trash is a holding place; the permanent delete is the delete API.",
         "requestBody": {
           "required": true,
           "content": {
@@ -56178,7 +56178,7 @@
           "Knowledge"
         ],
         "summary": "Delete a hive recording",
-        "description": "An owner, or the read-write member who recorded it. Deletes a finished recording for good: its stored audio and chunks, the Inbox item and its state, and its Knowledge fact with the machine transcript. What was already shared from it (RFC, issues, DIBS ideas, spek seeds) is not touched. Audited as `inbox_recording_delete`.",
+        "description": "An owner, or the read-write member who recorded it. Hidden recordings return the same 404 as unknown recordings. Deletes a finished recording for good: its stored audio and chunks, the Inbox item and its state, and its Knowledge fact with the machine transcript. What was already shared from it (RFC, issues, DIBS ideas, spek seeds) is not touched. Audited as `inbox_recording_delete`.",
         "parameters": [
           {
             "name": "id",
@@ -56354,7 +56354,7 @@
           "Knowledge"
         ],
         "summary": "Play a finished recording",
-        "description": "Owner or read-write. Serves the recording from this hive's disk on the dashboard origin with Range support, `Cache-Control: no-store` and `Cross-Origin-Resource-Policy: same-origin`. Opening a playback is audited as `inbox_recording_audio`; seeks are not. The audio is deleted after inbox.recording.retention_days (default 5); the transcript and the Knowledge fact stay.",
+        "description": "Owner or read-write. Hidden recordings return the same 404 as unknown recordings. Serves the recording from this hive's disk on the dashboard origin with Range support, `Cache-Control: no-store` and `Cross-Origin-Resource-Policy: same-origin`. Opening a playback is audited as `inbox_recording_audio`; seeks are not. The audio is deleted after inbox.recording.retention_days (default 5); the transcript and the Knowledge fact stay.",
         "parameters": [
           {
             "name": "id",

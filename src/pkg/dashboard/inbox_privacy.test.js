@@ -71,6 +71,24 @@ test('the privacy lock is owner-only, matching the server gate', () => {
   assert.equal(canEdit(() => false, () => true), false, 'a viewer who cannot file must not see the lock');
 });
 
+test('mail actions only offer mailboxes the viewer can open', () => {
+  const src = [
+    "const INBOX_MAIL_VIEW_ARCHIVE = 'archive', INBOX_MAIL_VIEW_TRASH = 'trash';",
+    'const _inboxCache = { system_folders };',
+    fnSrc('inboxMailCanMoveTo'),
+    fnSrc('inboxMailRowButtonsHtml'),
+    fnSrc('inboxMailBulkGroups'),
+    "return [inboxMailRowButtonsHtml({ source: 'plaud', id: 'one' }), inboxMailBulkGroups()[0].items];",
+  ].join('\n');
+  const render = new Function('system_folders', 'escapeHtml', 'inboxMailCanWrite', 'inboxMailViewSel', src);
+  const [row, bulk] = render([{ kind: 'archive' }], escapeHtml, () => true, () => '');
+  assert.match(row, /data-action="inboxMailFlag"/);
+  assert.match(row, /data-action="inboxMailArchive"/);
+  assert.doesNotMatch(row, /data-action="inboxMailTrash"/);
+  assert.ok(bulk.some(action => action.id === 'mail-archive'));
+  assert.ok(!bulk.some(action => action.id === 'mail-trash'));
+});
+
 test('a hostile folder name renders inert text in the dialog title', () => {
   const src = [fnSrc('inboxFolderPrivacyTitle'), "return inboxFolderPrivacyTitle('<img src=x onerror=alert(1)>');"].join('\n');
   // eslint-disable-next-line no-new-func

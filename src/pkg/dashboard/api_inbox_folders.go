@@ -68,7 +68,7 @@ func (s *Server) handleInboxFolderCreate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	user := requestUser(r)
-	f, err := fs.CreateFolder(user, strings.TrimSpace(req.Name))
+	f, err := fs.CreateFolder(s.inboxViewer(r), req.Name)
 	if err != nil {
 		s.inboxFolderWriteError(w, err)
 		return
@@ -109,7 +109,7 @@ func (s *Server) handleInboxFolderRename(w http.ResponseWriter, r *http.Request)
 		jsonError(w, inbox.ErrFolderNotFound.Error(), http.StatusNotFound)
 		return
 	}
-	if err := fs.RenameFolder(user, id, strings.TrimSpace(req.Name)); err != nil {
+	if err := fs.RenameFolder(s.inboxViewer(r), id, req.Name); err != nil {
 		s.inboxFolderWriteError(w, err)
 		return
 	}
@@ -213,21 +213,14 @@ func (s *Server) handleInboxFolderMove(w http.ResponseWriter, r *http.Request) {
 	user := requestUser(r)
 	folderID := strings.TrimSpace(req.FolderID)
 	owner := isOwnerRole(r.Header.Get("X-Hive-Role"))
-	if folderID != "" {
-		// Filing into a private folder is owner-only and, like folder
-		// lifecycle, answers 403 to every non-owner before the visibility
-		// gate, so an unlisted read-writer is refused as an owner problem
-		// rather than told the folder is missing.
-		if f, ok := fs.Folder("", folderID); ok && f.Private && !owner {
-			jsonError(w, "owner access required", http.StatusForbidden)
-			return
-		}
-		// A folder the caller cannot see is not a selectable destination and
-		// answers the same 404 as an unknown one.
-		if _, visible := s.inboxFolderVisibleToRequest(r, fs, folderID); !visible {
-			s.inboxFolderWriteError(w, inbox.ErrFolderNotFound)
-			return
-		}
+	dest, visible := s.inboxFolderVisibleToRequest(r, fs, folderID)
+	if !visible {
+		s.inboxFolderWriteError(w, inbox.ErrFolderNotFound)
+		return
+	}
+	if dest.Private && !owner {
+		jsonError(w, "owner access required", http.StatusForbidden)
+		return
 	}
 	// Resolve the requested keys once, so moving an item the caller cannot
 	// see fails the same way as moving an unknown one.
@@ -240,56 +233,47 @@ func (s *Server) handleInboxFolderMove(w http.ResponseWriter, r *http.Request) {
 	}
 	fs.ApplyTo(all, user)
 	fs.ApplyMailState(all, user)
-	visible := make(map[string]bool, len(all))
 	byKey := make(map[string]inbox.Item, len(all))
 	viewer := s.inboxViewer(r)
 	for _, it := range all {
-		byKey[it.Key()] = it
 		if fs.ItemVisible(viewer, it) {
-			visible[it.Key()] = true
+			byKey[it.Key()] = it
 		}
 	}
-	// Moving items into or out of a private folder is owner-only (the
-	// destination side runs above, before the visibility gate). A listed
-	// non-owner must not be able to dissolve a private folder into the public
-	// root, or hide a public item by filing it into a private folder.
-	if !owner {
-		for _, it := range req.Items {
-			if it.Source == "" || it.ItemID == "" {
-				continue
-			}
-			src := byKey[inbox.Key(it.Source, it.ItemID)]
-			if f, ok := fs.Folder("", src.FolderID); ok && f.Private {
-				jsonError(w, "owner access required", http.StatusForbidden)
-				return
-			}
-		}
-	}
-	moved := 0
+	var keys []string
 	for _, it := range req.Items {
 		if it.Source == "" || it.ItemID == "" {
 			continue
 		}
 		key := inbox.Key(it.Source, it.ItemID)
-		if !visible[key] {
+		src, visible := byKey[key]
+		if !visible {
 			jsonError(w, "unknown inbox item", http.StatusNotFound)
 			return
 		}
+		if !owner {
+			if f, ok := fs.Folder("", src.FolderID); ok && f.Private {
+				jsonError(w, "owner access required", http.StatusForbidden)
+				return
+			}
+		}
+		keys = append(keys, key)
+	}
+	for _, key := range keys {
 		if err := fs.MoveItem(user, key, folderID); err != nil {
 			s.inboxFolderWriteError(w, err)
 			return
 		}
-		moved++
 	}
 	// Like the mail-state write, a move whose entries all decode to an
 	// empty item_id must not report success: it would hide a client/server
 	// field-name mismatch behind "moved: 0" (#24826 follow-up).
-	if moved == 0 && len(req.Items) > 0 {
+	if len(keys) == 0 {
 		jsonError(w, "items[] entries need source and item_id", http.StatusBadRequest)
 		return
 	}
-	s.auditFromRequest(r, "inbox_folder_move", auditDetail("folder", folderID, "count", strconv.Itoa(moved), "actor", user), "")
-	jsonResponse(w, InboxFolderMoveResponse{Moved: moved, FolderID: folderID})
+	s.auditFromRequest(r, "inbox_folder_move", auditDetail("folder", folderID, "count", strconv.Itoa(len(keys)), "actor", user), "")
+	jsonResponse(w, InboxFolderMoveResponse{Moved: len(keys), FolderID: folderID})
 }
 
 // inboxFolderWriteError maps folder store errors to response codes.
