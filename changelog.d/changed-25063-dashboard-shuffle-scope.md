@@ -1,0 +1,1 @@
+- The pkg/dashboard shuffle lane (five shards, about 43 runner-minutes per merged PR) no longer runs on pull requests whose only dashboard-adjacent changes are under `src/internal/` or `.github/scripts/`; it still runs for any dashboard Go or testdata change, module files and this workflow, and every push, merge-queue and scheduled run shuffles in full.
