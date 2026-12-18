@@ -54,6 +54,12 @@ JSON, see [Editing `hive.yaml`](../editing-hive-yaml.md#view-yaml-or-export-effe
 | `PUT` | `/api/config/governor/labels` | Owner only | Governor Labels | `pkg/dashboard/api.go:264` |
 | `PUT` | `/api/config/governor/budget` | Owner only | Governor Budget | `pkg/dashboard/api.go:271` |
 | `PUT` | `/api/config/governor/notifications` | Owner only | Governor Notifications | `pkg/dashboard/api.go:275` |
+| `GET` | `/api/notifications/pr-events` | Owner only | Hive-wide operator PR notice settings (`notifications.pr_events`): `{enabled, settleWindowSeconds, burstThreshold, burstPeriodSeconds, allowedChannels, knownChannels}`; enabling the switch arms the managed `dashboard-notify-pr-*` hooks | `pkg/dashboard/api.go:417` |
+| `PUT` | `/api/notifications/pr-events` | Owner only | Update any subset of those fields (absent = unchanged; durations in seconds, `-1` disables the settle wait or coalescing); `allowedChannels` must name known channels and empty means every channel; validated against a config copy before anything is saved, then audited as `config_pr_events` | `pkg/dashboard/api.go:418` |
+| `GET` | `/api/notifications/pr-prefs` | Read-write and above | The caller's own per-event PR notice preferences and watches; every event is present with its channels, repo/stage/author/author-kind filters and digest flag. Never another operator's | `pkg/dashboard/api.go:419` |
+| `PUT` | `/api/notifications/pr-prefs` | Read-write and above | Replace the caller's own `events` map; identity comes from the request, never the body, so one operator cannot edit another's. Events, stages, repositories and author kinds must be known, and each channel must be permitted by `allowed_channels`. Watches are preserved. Audited as `config_pr_prefs` | `pkg/dashboard/api.go:420` |
+| `GET` | `/api/pr-follow` | Read and above | The caller's own watched PRs as `{user, watches}` (canonical `owner/repo#number`); per viewer, never part of the shared stage-tracker body | `pkg/dashboard/api.go:421` |
+| `POST` | `/api/pr-follow` | Read-write and above | Watch or unwatch one PR for the caller, naming it as `repo` + `number` or as the canonical `pr` key with `watching`; recorded as a `watch`/`unwatch` operator action on that PR | `pkg/dashboard/api.go:422` |
 | `PUT` | `/api/config/governor/health` | Owner only | Governor Health | `pkg/dashboard/api.go:276` |
 | `PUT` | `/api/config/governor/logging` | Owner only | Governor Logging | `pkg/dashboard/api.go:292` |
 | `PUT` | `/api/config/governor/attribution` | Owner only | Governor Attribution | `pkg/dashboard/api.go:293` |

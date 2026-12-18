@@ -1220,8 +1220,11 @@ func (b *boot) wireBootClosures() {
 				}
 				return dashboardChatPoll(b.dashChat, since)
 			},
-			Governor:            b.gov,
-			GHClient:            b.ghClient,
+			Governor: b.gov,
+			GHClient: b.ghClient,
+			// The PR notification settings routes read and write the same
+			// durable store the delivery engine owns (#25216).
+			PRNoticeStore:       prNoticeStoreHandle,
 			ContributeIssueGate: contributeIssueGate(b.cfg, func() *github.Client { return b.ghClient }),
 			ForgejoHiveLogin: func(ctx context.Context, repo string) (string, error) {
 				return forgejoHiveLogin(ctx, b.cfg, repo)
