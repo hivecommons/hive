@@ -1119,9 +1119,17 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		}
 	}
 	h.recordFixTaskFinished(c, taskID, prs, dispatchedAt)
+	// #25017: the hub asks GitHub itself whether the run pushed, whoever
+	// opened the PR and whatever the agent printed; the relay's frame is the
+	// fallback, kept only when GitHub gave no clear answer.
+	push, pushChecked := h.fixPushFromGitHub(context.Background(), user, prs, dispatchedAt)
+	if !pushChecked {
+		push = fixRunPushState(prs, msg.PRURL, msg.CompletionSignal)
+	}
 	h.recordFixTaskRun(c, taskID, prs, dispatchedAt, fixRunResult{
 		Outcome:          outcomeCompleted,
-		Push:             fixRunPushState(prs, msg.PRURL, msg.CompletionSignal),
+		Push:             push,
+		PushChecked:      pushChecked,
 		CompletionSignal: msg.CompletionSignal,
 		Reason:           strings.TrimSpace(reason),
 		ModelVersion:     msg.ModelVersion,
@@ -1587,9 +1595,22 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		failedPRs = assign.FixPRs
 	}
 	failureKind := recordedTaskFailureKind(msg)
+	// #25017: ask GitHub whether the failed run pushed. A push is a push even
+	// though the run then failed. A GitHub-confirmed no-push is charged only
+	// when the failure was on the task's merits; anything else keeps the
+	// failure's own state, unchecked, so an environment failure stays
+	// uncharged.
+	push, pushChecked := h.fixPushFromGitHub(context.Background(), user, failedPRs, dispatchedAt)
+	switch {
+	case pushChecked && push == fixPushPushed:
+	case pushChecked && push == fixPushNone && fixFailedPushState(failureKind) == fixPushNone:
+	default:
+		push, pushChecked = fixFailedPushState(failureKind), false
+	}
 	h.recordFixTaskRun(c, msg.TaskID, failedPRs, dispatchedAt, fixRunResult{
 		Outcome:       outcomeFailed,
-		Push:          fixFailedPushState(failureKind),
+		Push:          push,
+		PushChecked:   pushChecked,
 		FailureKind:   failureKind,
 		FailureReason: msg.FailureReason,
 		Reason:        reason,

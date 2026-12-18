@@ -90,8 +90,8 @@ asked a person, was blocked or flagged a wrong base is reported on its own
 count (`no_work_needed_runs`, `needs_decision_runs`, `blocked_runs`,
 `wrong_base_runs`) and not charged. Rework (fix-pr) runs are counted
 too (`rework_runs`, `rework_pushed_runs`, `rework_no_push_runs`), and one that
-pushed nothing is charged by its own factor. The full rule, including how the
-relay reports a push, is in the repository's `docs/model-rankings.md`.
+pushed nothing is charged by its own factor. The full rule, including how a
+push is recorded, is in the repository's `docs/model-rankings.md`.
 
 ## Model spellings: one model, one row
 
@@ -115,11 +115,14 @@ rate (merged without a review-requested fix round), multiplied by one minus
 the upper Wilson bound of its failure rate and one minus the upper bound of
 its nothing-to-ship rate (completed runs that gave up or named the wrong
 branch: no pull request and no conclusion, see below), and by one minus the
-upper bound of its rework no-push rate (fix-pr runs that pushed nothing, over
-fix-pr runs whose push is known). Wilson bounds are pessimistic on purpose: a
-perfect record over a handful of PRs or runs scores below a near-perfect
-record over many, and the bounds use the same 95% confidence level
-everywhere.
+lower bound of its rework no-push rate (fix-pr runs that pushed nothing, over
+fix-pr runs whose push the hub confirmed against GitHub). The rework factor
+applies only from 10 rework runs with a known push; below that it is left
+out, and from there it charges the lower bound because a rework run that
+pushed nothing is not always a miss. Wilson bounds are pessimistic on
+purpose: a perfect record over a handful of PRs or runs scores below a
+near-perfect record over many, and the bounds use the same 95% confidence
+level everywhere.
 
 Failure attribution changes which failures enter the failure factor. In the
 default `model` mode only task failures the model earned are charged;

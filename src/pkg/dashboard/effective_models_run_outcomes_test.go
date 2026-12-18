@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // hivecommons/hive#24302: a completed run with no verified PR is classified
@@ -73,35 +74,52 @@ func TestEffectiveRunStatsSplitNoPRRunsByVerdict(t *testing.T) {
 }
 
 // Rework records never join the primary run counts; one that pushed nothing
-// is charged by its own factor.
+// is charged by its own factor, and only when GitHub confirmed the push
+// state (#25017).
 func TestEffectiveRunStatsCountsReworkRuns(t *testing.T) {
-	fix := func(push, outcome, kind string) TaskRunRecord {
-		return TaskRunRecord{Kind: taskKindFixPR, Model: "split-model", Backend: "claude", Outcome: outcome, FixPush: push, FailureKind: kind}
+	fix := func(push, outcome, kind string, checked bool) TaskRunRecord {
+		return TaskRunRecord{Kind: taskKindFixPR, Model: "split-model", Backend: "claude", Outcome: outcome, FixPush: push, FailureKind: kind, FixPushChecked: checked}
 	}
 	base := noPRRun(completionVerdictShipped, "")
 	base.PRVerified = true
 	runs := []TaskRunRecord{
 		base,
-		fix(fixPushPushed, outcomeCompleted, ""),
-		fix(fixPushNone, outcomeCompleted, ""),
-		fix(fixPushNone, outcomeFailed, TaskFailureKindTask),
-		fix("", outcomeCompleted, ""),
+		fix(fixPushPushed, outcomeCompleted, "", true),
+		fix(fixPushNone, outcomeCompleted, "", true),
+		fix(fixPushNone, outcomeFailed, TaskFailureKindTask, true),
+		// The relay's word alone (#25017): rework_runs, never charged.
+		fix(fixPushPushed, outcomeCompleted, "", false),
+		fix(fixPushNone, outcomeCompleted, "", false),
+		fix("", outcomeCompleted, "", false),
 		// The contributor's own environment: not the model's rework.
-		fix("", outcomeFailed, TaskFailureKindEnvironment),
+		fix("", outcomeFailed, TaskFailureKindEnvironment, false),
 	}
 	st := onlyRunStats(t, runs)
 	if st.Runs != 1 || st.NothingToShipRuns != 0 || st.FailedRuns != 0 || st.EnvironmentFailedRuns != 0 {
 		t.Fatalf("primary counts moved: runs %d, gave up %d, failed %d, env %d", st.Runs, st.NothingToShipRuns, st.FailedRuns, st.EnvironmentFailedRuns)
 	}
-	if st.ReworkRuns != 4 || st.ReworkPushedRuns != 1 || st.ReworkNoPushRuns != 2 {
-		t.Fatalf("rework = %d, pushed %d, no push %d; want 4/1/2", st.ReworkRuns, st.ReworkPushedRuns, st.ReworkNoPushRuns)
+	if st.ReworkRuns != 7 || st.ReworkPushedRuns != 1 || st.ReworkNoPushRuns != 2 {
+		t.Fatalf("rework = %d, pushed %d, no push %d; want 7/1/2", st.ReworkRuns, st.ReworkPushedRuns, st.ReworkNoPushRuns)
 	}
 	row := contributeEffectiveModelRow{Model: "split-model", MergedPRs: 10, FirstPassMerged: 9}
 	row.setRunStats(st)
 	clean := contributeEffectiveModelRow{Model: "split-model", MergedPRs: 10, FirstPassMerged: 9}
 	clean.setRunStats(onlyRunStats(t, runs[:2]))
-	if s, c := effectiveModelScore(row), effectiveModelScore(clean); s >= c {
-		t.Fatalf("score with rework that pushed nothing = %v, not below %v", s, c)
+	// Three known runs are below the factor's minimum (#25017): the score
+	// equals the clean row's, so one rework run cannot move a rank.
+	if s, c := effectiveModelScore(row), effectiveModelScore(clean); s != c {
+		t.Fatalf("score with 3 known rework runs = %v, want equal to the clean %v: the factor waits for 10", s, c)
+	}
+	// From 10 known runs the no-push share is charged.
+	var charged []TaskRunRecord
+	charged = append(charged, base)
+	for i := 0; i < 10; i++ {
+		charged = append(charged, fix(fixPushNone, outcomeCompleted, "", true))
+	}
+	chargedRow := contributeEffectiveModelRow{Model: "split-model", MergedPRs: 10, FirstPassMerged: 9}
+	chargedRow.setRunStats(onlyRunStats(t, charged))
+	if s, c := effectiveModelScore(chargedRow), effectiveModelScore(clean); s >= c {
+		t.Fatalf("score with 10 known no-push rework runs = %v, not below %v", s, c)
 	}
 }
 
@@ -139,6 +157,11 @@ func TestFixTaskWithNoPushWritesReworkRecord(t *testing.T) {
 	c.mu.Lock()
 	c.model, c.cliBackend = "rework-model", "claude"
 	c.mu.Unlock()
+	// The hub's GitHub check answers not_pushed (#25017); the relay's verdict
+	// signal alone would no longer be charged.
+	hub.fixPushCheckHook = func(string, []WSFixPR, time.Time) (string, bool) {
+		return fixPushNone, true
+	}
 
 	(&wsSession{h: hub, contributor: c}).handleTaskComplete(WSMessage{
 		Type: "task_complete", TaskID: fix.TaskID, TaskGen: fix.TaskGen,
@@ -156,7 +179,7 @@ func TestFixTaskWithNoPushWritesReworkRecord(t *testing.T) {
 		t.Fatalf("rework records = %d, want 1: %+v", len(runs), runs)
 	}
 	rec := runs[0]
-	if rec.Kind != taskKindFixPR || rec.FixPush != fixPushNone || rec.Outcome != outcomeCompleted ||
+	if rec.Kind != taskKindFixPR || rec.FixPush != fixPushNone || !rec.FixPushChecked || rec.Outcome != outcomeCompleted ||
 		rec.Model != "rework-model" || rec.Username != "bob" || rec.TaskID != fix.TaskID ||
 		len(rec.FixPRs) != 1 || !strings.EqualFold(rec.FixPRs[0], "org/r#7") {
 		t.Fatalf("rework record = %+v", rec)

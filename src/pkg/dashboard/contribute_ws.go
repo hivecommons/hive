@@ -1781,6 +1781,9 @@ type ContributeWSHub struct {
 	fixPushFacts    map[string]fixPushFactsEntry
 	fixPushLevelsMu sync.Mutex
 	fixPushLevels   map[string]fixPushLevelEntry
+	// fixPushCheckHook replaces fixPushFromGitHub's GitHub read of whether a
+	// rework run pushed (fix_push_check.go, #25017); a test hook.
+	fixPushCheckHook func(login string, prs []WSFixPR, dispatchedAt time.Time) (string, bool)
 	// fixPRReadHook replaces fixReasonStale's GitHub read of a queued PR;
 	// a test hook.
 	fixPRReadHook func(ctx context.Context, repo string, number int) (*gh.PullRequest, error)

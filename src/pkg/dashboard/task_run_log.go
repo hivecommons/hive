@@ -120,10 +120,15 @@ type TaskRunRecord struct {
 	// to the separate rework log (fix_task_run_log.go), never to this one;
 	// empty on a primary issue run. FixPush says whether that rework run
 	// pushed a fix ("pushed", "not_pushed", empty when unknown) and FixPRs
-	// names the PRs it was sent to fix (owner/repo#N).
-	Kind    string   `json:"kind,omitempty"`
-	FixPush string   `json:"fix_push,omitempty"`
-	FixPRs  []string `json:"fix_prs,omitempty"`
+	// names the PRs it was sent to fix (owner/repo#N). FixPushChecked marks
+	// that the hub confirmed the push state against GitHub when the run ended
+	// (#25017); only checked records enter the rework factor, so the relay's
+	// self-report alone is never charged. False on records written before the
+	// field existed.
+	Kind           string   `json:"kind,omitempty"`
+	FixPush        string   `json:"fix_push,omitempty"`
+	FixPushChecked bool     `json:"fix_push_checked,omitempty"`
+	FixPRs         []string `json:"fix_prs,omitempty"`
 	// FixPRAuthors is the author login of each PR in FixPRs, parallel by
 	// index (hivecommons/hive#24967): since the fix queue became a shared
 	// pool (#24702), a relay reworks other people's PRs as well as its own,

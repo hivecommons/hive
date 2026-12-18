@@ -97,9 +97,11 @@ func primaryTaskRuns(runs []TaskRunRecord) []TaskRunRecord {
 // the task was over (verdict or idle chrome) also looked for one and found
 // none, so nothing was pushed. Otherwise the frame says nothing: unknown.
 //
-// The push state is self-reported: the hub does not check the PR head here,
-// so a relay could claim a push it did not make. That only moves an advisory
-// ranking factor (#24302); merge and review gates never read it.
+// This is the fallback, not the source: since #25017 the hub asks GitHub
+// itself when the run ends (fixPushFromGitHub) and keeps this value only
+// when GitHub gave no clear answer, so the run history still shows
+// something. It only moves an advisory ranking factor (#24302); merge and
+// review gates never read it.
 func fixRunPushState(prs []WSFixPR, prURL, signal string) string {
 	if repo, num := parsePRURL(prURL); repo != "" {
 		for _, pr := range prs {
@@ -127,9 +129,12 @@ func fixFailedPushState(failureKind string) string {
 }
 
 // fixRunResult is what a fix-pr task's terminal frame says about the run.
+// PushChecked marks that Push was confirmed against GitHub
+// (fixPushFromGitHub, #25017), not only self-reported by the relay.
 type fixRunResult struct {
 	Outcome          string
 	Push             string
+	PushChecked      bool
 	CompletionSignal string
 	FailureKind      string
 	FailureReason    string
@@ -169,6 +174,7 @@ func (h *ContributeWSHub) recordFixTaskRun(c *ContributorConnection, taskID stri
 	}
 	rec.Outcome = res.Outcome
 	rec.FixPush = res.Push
+	rec.FixPushChecked = res.PushChecked
 	rec.CompletionSignal = normalizeCompletionSignal(res.CompletionSignal)
 	if res.Outcome == outcomeFailed {
 		rec.FailureKind = NormalizeTaskFailureKind(res.FailureKind)
