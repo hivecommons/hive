@@ -1,1 +1,2 @@
 - A reviewer-farm worker now releases the claims it held before a restart, so one worker's leftovers no longer hide queue rows from the rest of the fleet until the claim TTL expires; one worker still holds exactly one PR at a time.
+- `reviewer-farm.sh start --workers N` now stops sessions above N instead of only adding missing ones, so scaling the fleet down actually takes effect.
