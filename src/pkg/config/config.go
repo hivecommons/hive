@@ -258,6 +258,11 @@ type Config struct {
 	// hub mode for a hosted hive with a hub link and a hive id; default off and
 	// inert everywhere else. See src/docs/design/dashboard-ask-ai-help.md.
 	Ask AskConfig `yaml:"ask,omitempty" json:"ask,omitempty"`
+	// Intake is the inbound issue intake (#25186): an operator files a
+	// GitHub issue by typing an idea into a chat channel. Off by default;
+	// its Discord transport opens no connection unless enabled and fully
+	// configured. See src/docs/issue-intake.md.
+	Intake IntakeConfig `yaml:"intake,omitempty" json:"intake,omitempty"`
 	// DuplicateSweep gates the cross-PR duplicate suggestion pass
 	// (hivecommons/hive#7469 capability B). Default off → zero behaviour
 	// change and no GitHub traffic.

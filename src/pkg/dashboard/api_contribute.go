@@ -902,6 +902,10 @@ func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Reques
 	resp := map[string]any{
 		"role":    role,
 		"allowed": false,
+		// is_owner is always present and a boolean so a runner can read it
+		// without a missing-key case; only a resolved caller can make it
+		// true.
+		"is_owner": false,
 	}
 	username := s.resolveVerifiedContributorIdentity(r)
 	if username == "" {
@@ -912,6 +916,12 @@ func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	resp["github_username"] = username
+	// is_owner lets a runner tell that the caller is the hive owner, which
+	// is the one exemption from "a reviewer may not review its own work".
+	// It is the explicit owner check, not the trust tier: a merger who is
+	// not an owner answers false here and is still refused as
+	// author_self_review if the worker authors the PR.
+	resp["is_owner"] = s.isOwnerLogin(username)
 	if role != rawRole {
 		// Not a configured agent name. Refuse without consulting the gate,
 		// so junk can never be evaluated as an agent literally named

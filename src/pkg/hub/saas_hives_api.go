@@ -1386,6 +1386,15 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 		// memberships and roles, so it must stay inside this branch. A non-admin
 		// caller never receives provision_requests at all.
 		resp["provision_requests"] = enrichProvisionRequests(listProvisionRequests())
+		// #25035: an unreadable user record holds every hive's access list for
+		// a bounded time; once that bound passes, this alert says so and names
+		// the file to repair (or says the lists are still held, when the whole
+		// user store directory is unreadable). Absent once a scan completes, which is
+		// also how the dashboard banner clears. Admin-only: only an operator
+		// can repair the user store.
+		if alert := hubAccessListHold.alertView(); alert != nil {
+			resp["user_store_alert"] = alert
+		}
 		// Who is logged into their hive RIGHT NOW, for the green-dashed avatar
 		// treatment. Presence data about other users → admin-only, same as the
 		// engagement stats it complements.

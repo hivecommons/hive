@@ -59,6 +59,7 @@
         const el = document.getElementById(id);
         if (!el) continue;
         if (known) {
+          el.removeAttribute('data-ham-skeleton');
           el.textContent = String(count);
           el.title = label;
           if (count) el.removeAttribute('data-zero'); else el.setAttribute('data-zero', '');

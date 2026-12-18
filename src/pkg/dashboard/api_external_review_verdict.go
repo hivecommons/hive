@@ -86,6 +86,10 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		}
 		return cfg.Review.ExternalVerdicts.Allowed(login, repo)
 	})
+	// The owner exemption to the self-review rule is installed from the live
+	// config too, so an owner added or removed applies without a restart. A
+	// missing config fails closed (nobody is an owner).
+	s.deps.GHClient.SetExternalVerdictOwnerFunc(s.isOwnerLogin)
 
 	out, _ := s.deps.GHClient.SubmitExternalVerdict(r.Context(), ghpkg.ExternalVerdictRequest{
 		Repo:    req.Repo,
@@ -129,6 +133,13 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 	// field it always has.
 	if len(out.Perspectives) > 0 {
 		resp["perspectives"] = out.Perspectives
+	}
+	// A mixed array also names the perspectives it skipped because a verdict
+	// for this PR, head and perspective was already recorded. The two sets are
+	// disjoint and together cover the submitted array, so a fan-out caller can
+	// see that its new work landed and its repeated work did not.
+	if len(out.Skipped) > 0 {
+		resp["skipped"] = out.Skipped
 	}
 	writeJSONStatus(w, status, resp)
 }

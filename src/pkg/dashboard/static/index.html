@@ -1939,6 +1939,7 @@
     .ham-sticky-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     :root { --ham-merged-bee: 28px; --ham-odo-digit: var(--fs-xs); --ham-odo-track: color-mix(in srgb, var(--panel) 95%, black); --ham-odo-divider: color-mix(in srgb, var(--text) 10%, transparent); }
     .ham-merged-count { position: relative; display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--ham-merged-bee); box-sizing: border-box; padding-top: 0; padding-bottom: 0; color: var(--text); cursor: pointer; }
+    .ham-merged-line { display: contents; }
     .ham-merged-count:hover { border-color: var(--line-strong); }
     .ham-merged-count .ham-merged-ico { flex: 0 0 auto; width: var(--ham-merged-bee); height: calc(var(--ham-merged-bee) - 2 * var(--line-width)); padding: calc(var(--ham-merged-bee) / 6) calc(var(--ham-merged-bee) / 10); box-sizing: border-box; color: var(--accent); overflow: visible; }
     .ham-merged-count .ham-merged-ico .oc-version-bee-body { fill: var(--accent); stroke: var(--panel); }
@@ -2333,14 +2334,20 @@
       .ham-menu-sheet .ham-menu-sep { margin: var(--sp-2) 0; }
       .ham-sheet .ham-sheet-body { padding-bottom: var(--safe-area-bottom); }
     }
-    @media (max-width: 480px) {
-      #activity-monitor-section .dash-card-title { flex: 1 1 auto; flex-wrap: wrap; row-gap: var(--sp-1); }
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
+      #activity-monitor-section .dash-card-header { flex-wrap: nowrap; gap: var(--sp-2); }
+      #activity-monitor-section .dash-card-title { flex: 1 1 0; flex-wrap: nowrap; align-items: center; row-gap: 0; min-width: 0; }
       #activity-monitor-section .dash-card-header > :is(.dash-card-badges, .dash-card-actions):empty { display: none; }
-      #activity-monitor-section .dash-card-title-text { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: var(--lh-control); }
+      #activity-monitor-section .dash-card-title-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: var(--lh-control); }
+      #activity-monitor-section .dash-card-title > .section-help-mark,
+      #activity-monitor-section .dash-card-title > .section-settings-gear:not(.ham-header-more),
+      #activity-monitor-section .dash-card-title > .ham-header-tool:not(.ham-header-more) { display: none; }
+      #activity-monitor-section .ham-header-more { display: inline-flex; }
     }
+    .ham-header-more { display: none; }
 
     .ham-fresh { display: none; }
-    @media (max-width: 480px) {
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
       #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: column; gap: var(--ham-phone-row-gap); padding: var(--ham-phone-row-pad-y) var(--sp-4); }
       .ham-phone-title { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
       .ham-phone-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--ham-phone-chip-fs); color: var(--ham-phone-meta-ink); }
@@ -2366,16 +2373,20 @@
       .ham-phone-claim .ham-claim-ico { width: var(--fs-xs); height: var(--fs-xs); flex: 0 0 auto; }
       .ham-phone-claim .ham-claim-age { opacity: 0.8; font-variant-numeric: tabular-nums; }
       .ham-phone-actions { display: flex; align-items: center; gap: var(--ham-phone-action-gap); margin-top: var(--ham-phone-state-action-gap); min-height: var(--tap-target-touch); }
-      .ham-phone-actions .ham-lead-act { position: relative; flex: 1 1 0; min-width: 0; min-height: var(--ham-phone-action-h); justify-content: center; border-radius: var(--r-lg); padding: 0 var(--sp-3); font-size: var(--ham-phone-act-fs); font-weight: var(--fw-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      #activity-monitor-section .ham-phone-actions .ham-lead-act { height: var(--ham-phone-action-h); min-height: var(--ham-phone-action-h); max-height: var(--ham-phone-action-h); min-width: 0; }
-      .ham-phone-actions .ham-lead-act::after { content: none; }
-      .ham-phone-actions .ham-lead-act.ham-act-primary { background: var(--ham-phone-soft-bg); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
-      .ham-phone-actions .ham-lead-act.ham-act-secondary { background: var(--panel); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
-      .ham-phone-actions .ham-lead-act[aria-disabled="true"] { flex: 1 1 100%; background: var(--panel-strong); border-color: var(--line-strong); color: var(--ham-phone-meta-ink); opacity: var(--opacity-disabled); }
-      .ham-phone-actions .ham-lead-act::before { content: ""; position: absolute; left: 0; right: 0; top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act { position: relative; flex: 1 1 0; min-width: 0; height: var(--tap-target-touch); min-height: var(--tap-target-touch); max-height: var(--tap-target-touch); justify-content: center; padding: 0; border: 0; border-radius: var(--r-lg); background: transparent; color: var(--ham-act-ink); overflow: visible; }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { display: inline-flex; align-items: center; justify-content: center; width: 100%; min-width: 0; max-width: 100%; height: var(--ham-phone-action-h); padding: 0 var(--sp-3); border: var(--line-width) solid var(--ham-act-fill); border-radius: var(--r-lg); background: var(--ham-act-fill); color: var(--ham-act-ink); font-size: var(--ham-phone-act-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act::after { content: none; }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act.ham-act-primary { --ham-act-fill: var(--ham-phone-soft-bg); --ham-act-line: var(--ham-phone-soft-line); --ham-act-ink: var(--ham-phone-soft-ink); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act.ham-act-secondary { --ham-act-fill: var(--panel); --ham-act-line: var(--ham-phone-soft-line); --ham-act-ink: var(--ham-phone-soft-ink); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] { flex: 1 1 100%; --ham-act-fill: var(--panel-strong); --ham-act-line: var(--line-strong); --ham-act-ink: var(--ham-phone-meta-ink); opacity: var(--opacity-disabled); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { border-color: var(--ham-act-line, var(--ham-act-fill)); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] .ham-act-label { border-style: dashed; }
       .ham-phone-actions .ham-row-tools { position: static; left: auto; right: auto; top: auto; width: auto; flex: 0 0 auto; display: inline-flex; flex-direction: row; align-items: center; gap: var(--ham-phone-action-gap); }
       .ham-phone-actions .ham-row-tools .ham-sel { display: none; }
       .ham-select-mode .ham-phone-actions .ham-row-tools .ham-sel { display: inline-flex; }
+      #activity-monitor-section .ham-row .ham-sel, #activity-monitor-section .ham-sub .ham-sel { display: none; }
+      #activity-monitor-section #activity-monitor-panel.ham-select-mode .ham-row .ham-sel,
+      #activity-monitor-section #activity-monitor-panel.ham-select-mode .ham-sub .ham-sel { display: inline-flex; }
       .ham-phone-meta { margin-top: var(--ham-phone-row-gap); color: var(--ham-phone-meta-ink); font-size: var(--ham-phone-body-fs); line-height: var(--lh-control); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       #activity-monitor-section[data-ham-density="comfortable"] { --ham-phone-action-h: var(--ham-phone-action-h-comfortable); --ham-phone-body-fs: var(--ham-phone-body-fs-comfortable); }
       #activity-monitor-section[data-ham-density="comfortable"] .ham-row-phone { padding-top: var(--ham-phone-row-pad-y-comfortable); padding-bottom: var(--ham-phone-row-pad-y-comfortable); }
@@ -2389,16 +2400,26 @@
       .ham-fresh .ham-fresh-dot { color: var(--status-ok); }
       .ham-fresh .ham-fresh-pull { appearance: none; -webkit-appearance: none; margin: 0; padding: var(--sp-1) var(--sp-2); min-height: var(--tap-target-touch); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ham-phone-meta-ink); font: inherit; font-size: var(--ham-phone-chip-fs); cursor: pointer; white-space: nowrap; }
       .ham-fresh .ham-fresh-pull:hover, .ham-fresh .ham-fresh-pull:focus-visible { background: var(--panel-strong); color: var(--text); }
+      #activity-monitor-section #activity-monitor-meta .ham-fresh { display: inline-flex; width: auto; min-height: 0; margin-left: auto; padding: 0 0 0 var(--sp-2); border: 0; background: transparent; gap: var(--sp-2); white-space: nowrap; overflow: hidden; }
+      #activity-monitor-section #activity-monitor-meta .ham-fresh .ham-density,
+      #activity-monitor-section #activity-monitor-meta .ham-fresh .ham-fresh-pull { display: none; }
+      #activity-monitor-section #activity-monitor-meta .ham-fresh .ham-fresh-age { flex: 0 0 auto; }
+      #activity-monitor-section .ham-merged-count { flex-wrap: wrap; align-content: center; padding-top: var(--sp-1); padding-bottom: var(--sp-1); row-gap: 0; }
+      #activity-monitor-section .ham-merged-line { display: flex; flex: 1 1 100%; order: 10; align-items: center; min-width: 0; overflow: hidden; font-size: var(--ham-odo-summary-fs); line-height: var(--lh-control); white-space: nowrap; }
+      #activity-monitor-section .ham-merged-sub, #activity-monitor-section .ham-merged-vel { display: inline; padding-left: 0; border-left: 0; font-size: var(--ham-odo-summary-fs); }
+      #activity-monitor-section .ham-merged-vel[hidden] { display: none; }
+      #activity-monitor-section .ham-merged-vel:not([hidden])::before { content: "· "; }
+      #activity-monitor-section #activity-monitor-panel { padding-bottom: var(--chat-fab-clearance); }
     }
-    @media (max-width: 480px) {
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
       #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: var(--sp-2); row-gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); }
       #activity-monitor-section .ham-phone-title { flex: 1 1 100%; flex-direction: row; align-items: center; gap: var(--sp-2); min-height: var(--tap-target); }
       #activity-monitor-section .ham-phone-line { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; }
       #activity-monitor-section .ham-phone-line .ham-repo-chip { position: relative; min-height: 0; height: auto; padding: var(--sp-1) var(--sp-2); }
-      #activity-monitor-section .ham-phone-line .ham-repo-chip::after { content: ""; position: absolute; left: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); top: 50%; height: var(--tap-target); transform: translateY(-50%); }
+      #activity-monitor-section .ham-phone-line .ham-repo-chip::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: var(--tap-target); transform: translateY(-50%); }
       #activity-monitor-section .ham-phone-num { display: inline-flex; align-items: center; min-height: var(--tap-target); }
-      #activity-monitor-section .ham-phone-title-text { display: block; flex: 1 1 0; min-width: 0; max-height: var(--tap-target); -webkit-line-clamp: 1; line-height: var(--tap-target); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; white-space: normal; overflow: visible; }
+      #activity-monitor-section .ham-phone-title-text { display: -webkit-box; flex: 1 1 0; min-width: 0; max-height: calc(var(--ham-phone-title-lh) * var(--ham-phone-title-clamp) * 1em); -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-phone-title-clamp); line-clamp: var(--ham-phone-title-clamp); line-height: var(--ham-phone-title-lh); white-space: normal; overflow: hidden; }
+      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { display: block; max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; line-clamp: unset; white-space: normal; overflow: visible; }
       #activity-monitor-section .ham-phone-state { display: contents; }
       #activity-monitor-section .ham-phone-person, #activity-monitor-section .ham-phone-claim { display: none; }
       #activity-monitor-section .ham-phone-strip { order: 2; flex: 0 1 auto; min-width: 0; }
@@ -2411,6 +2432,23 @@
       #activity-monitor-section .ham-row-phone.ham-shared-child { padding-left: var(--sp-3); }
       #activity-monitor-section .ham-row-phone.ham-shared-child::before, #activity-monitor-section .ham-row-phone.ham-shared-child::after, #activity-monitor-section .ham-row-phone.ham-shared-head::before { content: none; }
     }
+
+    .ham-skeleton { display: grid; gap: var(--sp-3); padding: var(--sp-3) 0; }
+    .ham-skeleton-row { display: grid; gap: var(--sp-2); padding: var(--sp-4) var(--sp-3); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-lg); background: var(--panel); }
+    .ham-skeleton-line { height: var(--sp-4); border-radius: var(--r-sm); background: linear-gradient(90deg, var(--panel-strong) 0, var(--line) 50%, var(--panel-strong) 100%); background-size: 200% 100%; animation: ham-skeleton-shimmer var(--ham-skeleton-cycle) linear infinite; }
+    .ham-skeleton-line-lead { width: var(--ham-skeleton-lead-w); }
+    @keyframes ham-skeleton-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+    @media (prefers-reduced-motion: reduce) { .ham-skeleton-line { animation: none; } }
+    .ham-header-count[data-ham-skeleton] { min-width: calc(var(--sp-7) + var(--sp-3)); color: transparent; background: linear-gradient(90deg, var(--panel-strong) 0, var(--line) 50%, var(--panel-strong) 100%); background-size: 200% 100%; animation: ham-skeleton-shimmer var(--ham-skeleton-cycle) linear infinite; }
+
+    .ham-header-tools { display: grid; gap: var(--sp-2); padding: var(--sp-2) 0; }
+    .ham-header-tools-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); min-height: var(--tap-target-touch); }
+    .ham-header-tools-label { color: var(--text); font-size: var(--fs-touch); }
+    .ham-header-tools .ham-header-tools-item { width: var(--tap-target-touch); height: var(--tap-target-touch); min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
+
+    .ham-filter-sheet-extra { display: grid; gap: var(--sp-2); padding: var(--sp-3) 0; border-top: var(--line-width) solid var(--line); }
+    .ham-filter-sheet-title { color: var(--text-muted); font-size: var(--fs-sm); }
+    .ham-filter-sheet-extra .ham-chip { min-height: var(--tap-target-touch); }
     .ham-native-rail { margin: var(--sp-3) 0; padding: 0 var(--sp-2) var(--sp-3) var(--sp-5); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; position: relative; --ham-train-accent: var(--line-strong); }
     .ham-native-rail::before { content: ''; position: absolute; left: calc(var(--sp-2) + 2px); top: var(--sp-5); bottom: var(--sp-3); border-left: var(--line-width) solid var(--ham-train-accent); }
     .ham-native-rail .ham-native-head { flex-wrap: wrap; padding-left: 0; margin-top: 0; }
@@ -5460,8 +5498,8 @@
     .wf-mkt-flag { display: inline-block; margin-top: var(--sp-1); font-size: var(--fs-xs); font-weight: 700; color: var(--status-warn); white-space: nowrap; }
     .wf-mkt-table td { vertical-align: top; }
     .hive-chat-fab {
-      position: fixed; bottom: 24px; right: 24px; z-index: 9000;
-      width: 48px; height: 48px; border-radius: 50%;
+      position: fixed; bottom: var(--chat-fab-inset); right: var(--chat-fab-inset); z-index: 9000;
+      width: var(--chat-fab-size); height: var(--chat-fab-size); border-radius: 50%;
       background: var(--purple); color: var(--bg); border: none; cursor: pointer;
       display: flex; align-items: center; justify-content: center;
       font-size: 1.3rem; box-shadow: 0 4px 16px rgba(0,0,0,0.4);
@@ -5611,7 +5649,7 @@
     }
     @media (max-width: 500px) {
       .hive-chat-panel { width: calc(100vw - 32px); right: 16px; bottom: 72px; }
-      .hive-chat-fab { width: 40px; height: 40px; bottom: 12px; right: 12px; font-size: 1.1rem; }
+      .hive-chat-fab { font-size: 1.1rem; }
       body { padding-bottom: 64px; }
       .audit-controls-row { padding-right: 52px; }
     }
@@ -7006,11 +7044,11 @@
       .hive-dialog.modal-sheet .modal-sheet-close { display: inline-flex; }
       #activity-monitor-section { --ham-sticky-bar-h: calc(var(--tap-target) + 2 * var(--sp-1)); }
       #activity-monitor-section .section-body > .ham-toolbar, #activity-monitor-section .section-body > .ham-labels { display: none; }
-      #activity-monitor-meta > :not(.ham-count) { display: none; }
+      #activity-monitor-meta > :not(.ham-count):not(.ham-fresh) { display: none; }
       #activity-monitor-section .ham-meta-foot { flex-direction: column; align-items: flex-start; gap: var(--sp-2); scroll-margin-bottom: var(--sp-4); }
       #activity-monitor-section .dash-card-body { overflow: clip; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
-      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel, .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
+      .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
@@ -7037,6 +7075,9 @@
       #activity-monitor-section .ham-compact .ham-chip { padding-left: var(--sp-2); padding-right: var(--sp-2); }
       #activity-monitor-section .ham-compact .ham-merged-count { flex: 0 0 auto; margin-left: auto; gap: var(--sp-1); padding-left: var(--sp-1); padding-right: var(--sp-1); }
       #activity-monitor-section .ham-compact .ham-merged-ico { display: none; }
+      #activity-monitor-compact-waiting { order: 1; }
+      #activity-monitor-section .ham-compact .ham-merged-count { order: 2; padding-left: 0; padding-right: 0; }
+      #activity-monitor-section .ham-compact .ham-merged-line { letter-spacing: -0.02em; }
     }
     @media (max-width: 768px) {
       .agent-activity-table { width: max-content; min-width: 100%; }
@@ -7755,12 +7796,12 @@
       }
       #activity-monitor-section { --ham-sticky-bar-h: calc(var(--tap-target) + 2 * var(--sp-1)); }
       #activity-monitor-section .section-body > .ham-toolbar, #activity-monitor-section .section-body > .ham-labels { display: none; }
-      #activity-monitor-meta > :not(.ham-count) { display: none; }
+      #activity-monitor-meta > :not(.ham-count):not(.ham-fresh) { display: none; }
       #activity-monitor-section .ham-meta-foot { flex-direction: column; align-items: flex-start; gap: var(--sp-2); scroll-margin-bottom: var(--sp-4); }
       #activity-monitor-section .dash-card-body { overflow: clip; }
       #activity-monitor-panel .ham-cols { display: none; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
-      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel, .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
+      .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
@@ -9588,19 +9629,6 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
 
   html[data-skin-active] #activity-monitor-section .ham-phone-actions {
     min-height: var(--ham-phone-tap-target);
-  }
-
-  html[data-skin-active] #activity-monitor-section .ham-phone-actions .ham-lead-act {
-    min-height: var(--ham-phone-action-h);
-  }
-
-  html[data-skin-active] #activity-monitor-section .ham-phone-actions .ham-lead-act::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2);
-    bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2);
   }
 }
 
@@ -11923,8 +11951,7 @@ html[data-ff="phone"] .hive-row-menu {
         <button type="button" class="ham-chip ham-sound" id="activity-monitor-sound" data-action="hamSoundToggle" aria-pressed="false" aria-label="Sound off — turn on (merge zap + new-item buzz; plays a test of each)" title="Sound off — turn on (merge zap + new-item buzz; plays a test of each)">🔇</button>
       </div>
       <div class="ham-labels" id="activity-monitor-labels" role="group" aria-label="Filter by label"></div>
-      <div class="ham-meta" id="activity-monitor-meta" aria-live="polite"></div>
-      <div class="ham-selbar" id="activity-monitor-selbar" role="toolbar" aria-label="Selected rows" hidden></div>
+      <div class="ham-meta" id="activity-monitor-meta" aria-live="polite"></div>      <div class="ham-selbar" id="activity-monitor-selbar" role="toolbar" aria-label="Selected rows" hidden></div>
       <div class="ham-sticky" id="activity-monitor-sticky">
         <!-- Phone-only compact filter bar (#17159): the toolbar above is
              hidden under the .modal-sheet tier and these chips take over;
@@ -11943,14 +11970,14 @@ html[data-ff="phone"] .hive-row-menu {
           <button type="button" class="ham-chip ham-compact-more" id="activity-monitor-filters" data-action="openStageTrackerFilterSheet" aria-haspopup="dialog" aria-expanded="false" title="Repo, search, since, author, decisions, sort, group, per page and labels">⋯ Filters<span class="ham-chip-n" hidden>0</span></button>
         </div>
         <span class="ham-sticky-live" id="activity-monitor-merged-live" role="status" aria-live="polite"></span>
-        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg><span class="ham-merged-word">Merged </span><span class="ham-merged-n">0</span><span class="ham-merged-sub">0 today · 0 this week</span><span class="ham-merged-vel" hidden></span><span class="ham-merged-proj" hidden></span><span class="ham-merged-spark" hidden></span></button>
+        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg><span class="ham-merged-word">Merged </span><span class="ham-merged-n">0</span><span class="ham-merged-line"><span class="ham-merged-sub">0 today · 0 this week</span><span class="ham-merged-vel" hidden></span></span><span class="ham-merged-proj" hidden></span><span class="ham-merged-spark" hidden></span></button>
         <div class="ham-merged-pop" id="activity-monitor-merged-pop" role="dialog" aria-label="Recent merges" hidden></div>
         <button type="button" class="ham-chip ham-queue-chip" id="activity-monitor-queue" data-action="hamQueueToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-queue-pop" title="Merge queue: empty" hidden>⛓ Merge queue <span class="ham-queue-n">0</span></button>
         <div class="ham-merged-pop ham-queue-pop" id="activity-monitor-queue-pop" role="dialog" aria-label="Merge queue" hidden></div>
       </div>
       <div class="ham-attn-wrap" id="activity-monitor-attn-line"></div>
       <div id="activity-monitor-native-queue" class="ham-native-rail" role="region" aria-label="GitHub merge queues" hidden></div>
-      <div id="activity-monitor-panel"><div class="ham-empty">Loading the tracker…</div></div>
+      <div id="activity-monitor-panel"><div class="ham-skeleton" role="status" aria-busy="true" aria-label="Loading the activity monitor"><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div></div></div>
       <div class="ham-meta ham-meta-foot" id="activity-monitor-meta-foot"></div>
     </div>
   </div>
@@ -14194,12 +14221,18 @@ html[data-ff="phone"] .hive-row-menu {
     const STAGE_TRACKER_HEADER_TOOLS_HTML = '<button type="button" class="config-info section-settings-gear ham-header-tool ham-popout-btn" id="activity-monitor-popout" data-action="openStageTrackerPopout" data-stop="1" title="Pop out — open the activity monitor in its own window, for another monitor" aria-label="Pop out the Hive activity monitor into its own window">⧉</button>'
       + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-fullscreen-btn" id="activity-monitor-fullscreen" data-action="toggleStageTrackerFullscreen" data-stop="1" aria-pressed="false" title="Full screen — fill the screen with the activity monitor (f, Esc exits)" aria-label="Full screen — fill the screen with the activity monitor (f, Esc exits)">⛶</button>'
       + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-display-btn" id="activity-monitor-display" data-action="toggleStageTrackerDisplay" data-stop="1" aria-pressed="false" title="Display — show the activity monitor as a wall view with no row actions (d; Esc or d leaves)" aria-label="Display — show the activity monitor as a wall view with no row actions (d; Esc or d leaves)">📺</button>'
-      + '<button type="button" class="ham-popout-return" id="activity-monitor-return" data-action="stageTrackerReturnToDashboard" data-stop="1" title="Focus the main dashboard window and close this pop-out">⤶ Return to dashboard</button>';
+      + '<button type="button" class="ham-popout-return" id="activity-monitor-return" data-action="stageTrackerReturnToDashboard" data-stop="1" title="Focus the main dashboard window and close this pop-out">⤶ Return to dashboard</button>'
+      // One overflow control replaces the five tools in the phone tier. It is
+      // in the header at every width but paints only where tracker.css shows
+      // it, so desktop markup and measurements do not move.
+      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-header-more" id="activity-monitor-header-more" data-action="openStageTrackerHeaderTools" data-ux-tier="beginner" data-stop="1" aria-haspopup="dialog" aria-expanded="false" title="More activity monitor tools — help, settings, pop out, full screen, display" aria-label="More activity monitor tools">⋯</button>';
     // The monitor's own item count (hivecommons/hive#16243): the sidebar
     // badge's twin, written by the same navCountBind call in
     // renderStageTracker so kiosk, pop-out, display and full screen — which
     // hide the sidebar — still show the count and its ↑/↓ cue.
-    const STAGE_TRACKER_HEADER_COUNT_HTML = '<span id="activity-monitor-header-badge" class="badge-count ham-header-count" data-zero title="Open items in the hive activity monitor" aria-label="0 items">0</span>';
+    // A cold load has no count yet: the pill starts as a skeleton (no "0"),
+    // and navCountBind clears data-ham-skeleton on the first real payload.
+    const STAGE_TRACKER_HEADER_COUNT_HTML = '<span id="activity-monitor-header-badge" class="badge-count ham-header-count" data-zero data-ham-skeleton="1" title="Open items in the hive activity monitor" aria-label="Loading open items"></span>';
     // Display controls (hivecommons/hive#15929): the overlay
     // stageTrackerDisplayControlsInit() appends to the body in display mode
     // only. Full screen and Keep awake are explicit clicks; their disabled /
@@ -29201,13 +29234,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + (typeof stageTrackerNotesPanelHtml === 'function' ? stageTrackerNotesPanelHtml(item, hamNotesCtx(item)) : '')
         + subs;
       const trainClass = typeof stageTrackerTrainRowClass === 'function' ? stageTrackerTrainRowClass(item, ctx.prevRow || null, ctx.nextRow || null, ctx.trainIndex && trainKey ? ctx.trainIndex[trainKey] : undefined) : '';
-      // Preparation fronts keep their rail and connector dot markup: the rail
-      // is a cross-row geometry contract (dashboard-preparation-rail.mjs), and
-      // the phone card reflow already handles it. Only ordinary rows take the
-      // new stacked phone layout.
+      // Preparation fronts keep their rail and connector classes; the phone
+      // row carries them on extraClass and its panels on extra.tail, so the
+      // compact header, title, meta and verbs are the same as an ordinary
+      // row's (the rail geometry itself is a desktop contract).
       const prepClass = typeof stageTrackerPreparationRowClass === 'function' ? stageTrackerPreparationRowClass(item, stages, ctx) : '';
-      const prepTree = !!prepClass || (typeof subs === 'string' && subs.indexOf('ham-preparation-member') >= 0);
-      if (typeof stageTrackerPhoneRowHtml === 'function' && stageTrackerPhoneLayout() && !prepTree) {
+      // Every row kind, train/connector rows included, draws the phone form
+      // in the phone tier: the preparation classes ride extraClass and its
+      // panels ride extra.tail, so the compact header, title, meta and verbs
+      // are the same as an ordinary row's. Desktop never reaches this branch.
+      if (typeof stageTrackerPhoneRowHtml === 'function' && stageTrackerPhoneLayout()) {
         return stageTrackerPhoneRowHtml(item, shown, stages, nowMs, ctx, {
           extraClass: trainClass + prepClass + sharedCls,
           prs, trainKey, sharedUnder, subRows, tail: rowTail,
@@ -29247,7 +29283,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        one dimmed meta line. Built only under STAGE_TRACKER_PHONE_ROW_QUERY;
        every other width keeps stageTrackerRowHtml's strip layout byte for
        byte, so desktop is unchanged. Tokens only (ADR-0018). */
-    const STAGE_TRACKER_PHONE_ROW_QUERY = '(max-width: 480px)';
+    /* The compact/tablet tier plus the landscape phone tier. Kept identical
+       to the phone-row media query in tracker.css: a 768px coarse tablet and
+       an 844x390 landscape phone draw the same row as a 390px portrait one. */
+    const STAGE_TRACKER_PHONE_ROW_QUERY = '(max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse))';
     const STAGE_TRACKER_PHONE_HIVE_HAS_IT = 'Hive has it';
     const STAGE_TRACKER_PHONE_CLAIM_PREFIX = 'claimed by';
     const STAGE_TRACKER_PHONE_CLAIM_MINUTE_MS = 60000;
@@ -29312,6 +29351,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const isComfortable = density === STAGE_TRACKER_DENSITY_COMFORTABLE;
       if (compact) compact.setAttribute('aria-pressed', isComfortable ? 'false' : 'true');
       if (comfortableChip) comfortableChip.setAttribute('aria-pressed', isComfortable ? 'true' : 'false');
+      // The ⋯ Filters sheet carries the same density pair on a phone; keep
+      // every marked control in step with the preference.
+      if (document.querySelectorAll) document.querySelectorAll('[data-ham-density-opt]').forEach(b => b.setAttribute('aria-pressed', b.getAttribute('data-ham-density-opt') === density ? 'true' : 'false'));
+      // Density changes the row and bar heights; republish the sticky bar's
+      // height so whatever sticks below it follows.
+      if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       return density;
     }
     function stageTrackerSetDensity(value) {
@@ -29339,12 +29384,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const compact = document.getElementById('activity-monitor-compact');
       const merged = document.getElementById('activity-monitor-merged');
       const sticky = document.getElementById('activity-monitor-sticky');
+      const section = document.getElementById('activity-monitor-section');
       const live = document.getElementById('activity-monitor-merged-live');
-      if (!compact || !merged || !sticky) return false;
+      if (!compact || !merged || !sticky || !section) return false;
       if (stageTrackerPhoneLayout()) {
         if (merged.parentElement !== compact) compact.appendChild(merged);
+        // The bar now carries the odometer's counts line and the freshness
+        // row, so its height varies. Publish it so the attention banner and
+        // the column header stick below the real bar, not the tier default.
+        section.style.removeProperty('--ham-sticky-bar-h');
+        section.style.setProperty('--ham-sticky-bar-h', sticky.offsetHeight + 'px');
         return true;
       }
+      section.style.removeProperty('--ham-sticky-bar-h');
       if (merged.parentElement === compact) sticky.insertBefore(merged, live && live.nextSibling ? live.nextSibling : null);
       return false;
     }
@@ -29397,11 +29449,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           return chosen.map((v, idx) => {
             const state = typeof stageTrackerHumanGateVerbState === 'function' ? stageTrackerHumanGateVerbState(v.id, item, ctx || {}, []) : { enabled: true, why: '' };
             const tip = state.enabled ? (v.posts || '') : (state.why || '');
-            return `<button type="button" class="ham-lead-act ${idx === 0 ? 'ham-act-primary' : 'ham-act-secondary'}" data-ham-act="${esc(v.id)}"${state.enabled ? '' : ' aria-disabled="true"'}${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(v.label + (ref ? ' — ' + ref : ''))}">${esc(v.label)}</button>`;
+            return `<button type="button" class="ham-lead-act ${idx === 0 ? 'ham-act-primary' : 'ham-act-secondary'}" data-ham-act="${esc(v.id)}"${state.enabled ? '' : ' aria-disabled="true"'}${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(v.label + (ref ? ' — ' + ref : ''))}"><span class="ham-act-label">${esc(v.label)}</span></button>`;
           }).join('');
         }
       }
-      return fallbackHtml || '';
+      return stageTrackerPhoneActionLabels(fallbackHtml || '');
+    }
+
+    // The desktop lead pills draw their label straight in the button. The
+    // phone action bar paints at 26px and no longer clips its own overflow
+    // (that clipping also cut the 44px tap slop), so each label moves into
+    // an inner span the bar can ellipsize. Markup only; desktop is untouched.
+    function stageTrackerPhoneActionLabels(html) {
+      return String(html || '').replace(/(<button\b[^>]*\bclass="[^"]*\bham-lead-act\b[^"]*"[^>]*>)([\s\S]*?)(<\/button>)/g,
+        (m, open, inner) => inner.indexOf('ham-act-label') >= 0 || !inner.trim() ? m : open + '<span class="ham-act-label">' + inner + '</span>' + '</button>');
     }
 
     // One phone row. `shown` is the item the strip already reduced (a
@@ -29451,7 +29512,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const actions = stageTrackerPhoneActionsHtml(item, ctx, nowMs, extra.subRows, extra.actionsHtml);
       const stageActor = shown.stage_actor && shown.stage_actor.kind ? shown.stage_actor.kind : '';
       const hiveOwns = !actions && !reasons.length && (!!(claimant && (claimant.kind === 'hive-agent' || claimant.kind === 'clanker')) || stageActor === 'hive');
-      const actionHtml = actions || (hiveOwns ? `<button type="button" class="ham-lead-act ham-act-primary" aria-disabled="true" disabled>${esc(STAGE_TRACKER_PHONE_HIVE_HAS_IT)}</button>` : '');
+      const actionHtml = actions || (hiveOwns ? `<button type="button" class="ham-lead-act ham-act-primary" aria-disabled="true" disabled><span class="ham-act-label">${esc(STAGE_TRACKER_PHONE_HIVE_HAS_IT)}</span></button>` : '');
       const tools = typeof stageTrackerRowToolsHtml === 'function' ? stageTrackerRowToolsHtml(item) : '';
       const meta = String(shown.caption || shown.reason || '').trim();
 
@@ -30717,6 +30778,24 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       });
     }
 
+    // Row counts for the Repo filter's options. Each option is counted with
+    // every filter applied EXCEPT the Repo filter itself, so a number answers
+    // "how many rows would I see if I picked this?" — it moves with the kind
+    // tabs, search, chips, author, age and decisions, and holds still while
+    // the Repo filter is the thing that changed. The All repos option is the
+    // same rule with no repo, so it is what the view draws once the Repo
+    // filter is cleared. Counted over stageTrackerVisible, the same row rule
+    // as the monitor, so a PR drawn on its issue's row counts once. A repo
+    // whose rows are all filtered out still lists, at 0.
+    function stageTrackerRepoCounts(items, filter, ctx) {
+      const f = stageTrackerNormalizeFilter(filter || _stageTrackerFilter);
+      const repos = Array.from(new Set((items || []).map(it => it && it.repo).filter(Boolean))).sort();
+      const byRepo = {};
+      for (const repo of repos) byRepo[repo] = stageTrackerVisible(items, Object.assign({}, f, { repo }), ctx).length;
+      const all = stageTrackerVisible(items, Object.assign({}, f, { repo: '' }), ctx).length;
+      return { repos, all, byRepo };
+    }
+
     // Pure: an issue the tracker folds as a review note (see stageTrackerVisible).
     function stageTrackerIsReviewNote(it) {
       return !!(it && it.kind === 'issue' && Number(it.review_note_of) > 0);
@@ -31601,6 +31680,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         body.appendChild(node);
         return { node, home };
       });
+      // Row density and a manual refresh live here on a phone: the meta line
+      // carries only the 13px age (the sticky bar is at its 100px budget), so
+      // the 44px controls would cost the fold if they stayed in the chrome.
+      const density = typeof stageTrackerDensity === 'function' ? stageTrackerDensity() : 'compact';
+      const extra = document.createElement('div');
+      extra.className = 'ham-filter-sheet-extra';
+      extra.innerHTML = '<div class="ham-filter-sheet-title">Row density</div>'
+        + '<div class="ham-chips" role="group" aria-label="Row density">'
+        + '<button type="button" class="ham-chip" data-ux-tier="intermediate" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" data-ham-density-opt="compact" aria-pressed="' + (density === 'compact' ? 'true' : 'false') + '">Compact</button>'
+        + '<button type="button" class="ham-chip" data-ux-tier="intermediate" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" data-ham-density-opt="comfortable" aria-pressed="' + (density === 'comfortable' ? 'true' : 'false') + '">Comfortable</button>'
+        + '</div>'
+        + '<button type="button" class="ham-chip" data-ux-tier="intermediate" data-action="hamFreshRefresh">Refresh now</button>';
+      body.appendChild(extra);
       document.body.appendChild(overlay);
       const more = document.getElementById('activity-monitor-filters');
       if (more) more.setAttribute('aria-expanded', 'true');
@@ -31775,6 +31867,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const el = document.getElementById(id);
         if (!el) continue;
         if (known) {
+          el.removeAttribute('data-ham-skeleton');
           el.textContent = String(count);
           el.title = label;
           if (count) el.removeAttribute('data-zero'); else el.setAttribute('data-zero', '');
@@ -32416,7 +32509,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!at) return '';
       const density = typeof stageTrackerDensity === 'function' ? stageTrackerDensity() : 'compact';
       const comfortable = density === 'comfortable';
-      return `<div class="ham-fresh"><span class="ham-fresh-age"><span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, nowMs))} ago</span><span class="ham-density" role="group" aria-label="Row density"><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-compact" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" aria-pressed="${comfortable ? 'false' : 'true'}" title="Compact rows (default)">Compact</button><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-comfortable" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" aria-pressed="${comfortable ? 'true' : 'false'}" title="Comfortable rows: larger text and taller actions">Comfortable</button></span><button type="button" class="ham-fresh-pull" data-action="hamFreshRefresh" title="Refresh the activity monitor now">pull to refresh</button></div>`;
+      return `<div class="ham-fresh" aria-live="off"><span class="ham-fresh-age"><span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, nowMs))} ago</span><span class="ham-density" role="group" aria-label="Row density"><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-compact" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" data-ham-density-opt="compact" aria-pressed="${comfortable ? 'false' : 'true'}" title="Compact rows (default)">Compact</button><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-comfortable" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" data-ham-density-opt="comfortable" aria-pressed="${comfortable ? 'true' : 'false'}" title="Comfortable rows: larger text and taller actions">Comfortable</button></span><button type="button" class="ham-fresh-pull" data-action="hamFreshRefresh" title="Refresh the activity monitor now">pull to refresh</button></div>`;
     }
     function hamFreshRefresh() {
       if (typeof fetchStageTracker === 'function') fetchStageTracker();
@@ -32425,6 +32518,30 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (page.pages <= 1) return '';
       return `<nav class="ham-pager" aria-label="Tracker pages"><button type="button" class="ham-chip" data-action="hamFilter" data-arg0="page" data-arg1="prev"${page.page <= 1 ? ' disabled' : ''} aria-label="Previous page">‹ Prev</button><span>page ${page.page} of ${page.pages}</span><button type="button" class="ham-chip" data-action="hamFilter" data-arg0="page" data-arg1="next"${page.page >= page.pages ? ' disabled' : ''} aria-label="Next page">Next ›</button></nav>`;
     }
+
+    // The Repo filter's options: `owner/repo (12)`, each number the rows that
+    // option would draw under the other filters in force (never the Repo
+    // filter itself). A project with nothing matching still lists, at (0), so
+    // an idle repository stays visible rather than vanishing from the menu.
+    function stageTrackerRepoOptionsHtml(counts, active) {
+      const repo = r => `<option value="${esc(r)}"${r === active ? ' selected' : ''}>${esc(r)} (${Number(counts.byRepo[r]) || 0})</option>`;
+      const all = `<option value=""${active ? '' : ' selected'}>All repos (${Number(counts.all) || 0})</option>`;
+      return all + counts.repos.map(repo).join('');
+    }
+
+    // The empty state before the first payload: the shape of a row list, not
+    // a zero. Named so the mock/probe row count is one constant.
+    const STAGE_TRACKER_SKELETON_ROWS = 4;
+    function stageTrackerSkeletonHtml() {
+      let out = '<div class="ham-skeleton" role="status" aria-busy="true" aria-label="Loading the activity monitor">';
+      for (let i = 0; i < STAGE_TRACKER_SKELETON_ROWS; i++) {
+        out += '<div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div>';
+      }
+      return out + '</div>';
+    }
+    // One hydrate attempt per page: a missing cache falls through to the
+    // skeleton, and a cached payload renders through the normal path once.
+    var _stageTrackerCacheHydrated = false;
 
     // "updated 12s ago · cache" — re-stamped every STAGE_TRACKER_CLOCK_MS
     // without a fetch; amber once the payload is older than two TTLs or
@@ -32459,7 +32576,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + '</span>';
     }
     function stageTrackerTickClock() {
-      const fresh = document.querySelector('#activity-monitor-attn-line .ham-fresh-age');
+      // The line lives in the attention block on desktop and in the sticky
+      // bar's slot on a phone; one class query covers both hosts.
+      const fresh = document.querySelector('.ham-fresh-age');
       if (fresh && _stageTracker) {
         const at = Date.parse(_stageTracker.generated_at || '') || 0;
         if (at) fresh.innerHTML = `<span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, Date.now()))} ago`;
@@ -32493,23 +32612,27 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const held = typeof stageTrackerMergingHoldView === 'function' ? stageTrackerMergingHoldView(_stageTracker, _stageTrackerMergingHold, nowMs) : _stageTracker;
       const d = typeof stageTrackerTerminalView === 'function' ? stageTrackerTerminalView(held, nowMs) : held;
       if (!d || d.status === 'initializing' || !Array.isArray(d.items)) {
+        // A reload used to paint "Waiting for the first scan…" and a 0 badge
+        // for as long as the first poll took, even with rows from a moment
+        // ago. If the previous payload is still cached, draw it (honestly
+        // stale, via its own generated_at) instead of the empty state; with
+        // no cache at all, draw the rows' shape, never a zero count.
+        if (!_stageTracker && !_stageTrackerCacheHydrated && typeof stageTrackerCacheLoad === 'function') {
+          _stageTrackerCacheHydrated = true;
+          const cached = stageTrackerCacheLoad();
+          if (cached) { renderStageTracker(cached); return; }
+        }
         if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(null, [], [], [], nowMs);
         if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(null, [], nowMs, '');
         if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(null, nowMs);
         stageTrackerSidebarCountsUnknown();
-        const waitReason = typeof githubReachabilityWaitReason === 'function' ? githubReachabilityWaitReason() : '';
-        setIfChanged(el, '<div class="ham-empty">' + (waitReason ? escapeHtml(waitReason) : 'Waiting for the first scan…') + '</div>');
+        setIfChanged(el, typeof stageTrackerSkeletonHtml === 'function' ? stageTrackerSkeletonHtml() : '');
         return;
       }
       const f = _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       if (typeof stageTrackerTerminalEvents === 'function') stageTrackerTerminalEvents(nowMs);
       const stages = d.stages || [];
       const repos = Array.from(new Set(d.items.map(it => it.repo).filter(Boolean))).sort();
-      const sel = document.getElementById('activity-monitor-repo');
-      if (sel) {
-        const want = '<option value="">All repos</option>' + repos.map(r => `<option value="${esc(r)}"${r === f.repo ? ' selected' : ''}>${esc(r)}</option>`).join('');
-        if (sel.innerHTML !== want) sel.innerHTML = want;
-      }
       const viewerLogin = window._hiveGitHubLogin || '';
       const filer = document.getElementById('activity-monitor-filed-by');
       if (filer) {
@@ -32531,6 +32654,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ctx.noteTuck = stageTrackerNoteTuckSetting();
       ctx.sharedPRs = stageTrackerSharedPRs(d.items);
       ctx.items = d.items;
+      // The Repo filter's own options, each carrying the row count it would
+      // draw under every other filter in force (#HAM repo counts). Populated
+      // here, not above, because the count needs the finished ctx.
+      const sel = document.getElementById('activity-monitor-repo');
+      if (sel) {
+        const want = stageTrackerRepoOptionsHtml(stageTrackerRepoCounts(d.items, f, ctx), f.repo);
+        if (sel.innerHTML !== want) sel.innerHTML = want;
+      }
       // Repo chips ride the setting against how many repos the payload spans.
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
       const visible = stageTrackerVisible(d.items, f, ctx);
@@ -32599,15 +32730,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       setSectionSummary('activity-monitor-section', (countsStale ? '<span class="text-warn">Counts stale</span> · ' : '') + counts.header.replace(/(\d+) needs? attention/, m => `<span class="text-warn">${m}</span>`));
       navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, countsStale ? `Counts stale: ${countsStale} ${counts.badgeTitle}` : counts.badgeTitle, !countsStale && (!!data || countRefresh));
       stageTrackerRenderWaiting(d, nowMs, !!data || countRefresh);
+      // Freshness: on a phone it rides the meta line just above the sticky
+      // bar (whose 100px acceptance budget the two filter rows already fill),
+      // so the fold is unchanged; desktop keeps it in the attention block.
+      const phoneFresh = typeof stageTrackerPhoneLayout === 'function' && stageTrackerPhoneLayout();
       const attnLine = document.getElementById('activity-monitor-attn-line');
-      if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerYourTurn(d).count || 0, attentionAll, f.waitingOnYou, stageTrackerFreshHtml(d, nowMs)));
+      let freshHtml = '';
+      if (typeof stageTrackerFreshHtml === 'function' && (attnLine || phoneFresh)) freshHtml = stageTrackerFreshHtml(d, nowMs);
+      if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerYourTurn(d).count || 0, attentionAll, f.waitingOnYou, phoneFresh ? '' : freshHtml));
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');
       if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f, stageTrackerYourTurn(d).count)));
       stageTrackerRenderLabelDialog();
       const meta = document.getElementById('activity-monitor-meta');
-      if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}`);
+      if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}${phoneFresh ? freshHtml : ''}`);
       const foot = document.getElementById('activity-monitor-meta-foot');
       if (foot) setIfChanged(foot, tv ? stageTrackerDisplayMoreHtml(page.more) : page.pages > 1 ? `<span class="ham-count">${esc(counts.showing)}</span>${stageTrackerPagerHtml(page)}` : '');
       let effect = stageTrackerMotionEffect(stageTrackerMotionSetting(), stageTrackerReducedMotion());
@@ -32706,6 +32843,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _stageTrackerNudgeAt = Date.now();
       fetchStageTracker();
     }
+    // The last payload this tab saw, kept across a reload so the monitor can
+    // paint rows (and an honest "updated … from cache" age) while the first
+    // poll is still in flight. sessionStorage, not localStorage: a new tab
+    // starts cold. The server payload and API are untouched.
+    const STAGE_TRACKER_CACHE_KEY = 'hive.tracker.payload';
+    function stageTrackerCacheSave(text) {
+      try { if (text) sessionStorage.setItem(STAGE_TRACKER_CACHE_KEY, text); } catch (e) { /* private mode / quota */ }
+    }
+    function stageTrackerCacheLoad() {
+      try {
+        const text = sessionStorage.getItem(STAGE_TRACKER_CACHE_KEY);
+        if (!text) return null;
+        const d = JSON.parse(text);
+        return d && Array.isArray(d.items) ? d : null;
+      } catch (e) { return null; }
+    }
     async function fetchStageTracker() {
       try {
         if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerLoadGrouping();
@@ -32730,6 +32883,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         stageTrackerPollOk();
         if (text === _stageTrackerSig) { stageTrackerTickClock(); return; }
         _stageTrackerSig = text;
+        stageTrackerCacheSave(text);
         renderStageTracker(JSON.parse(text));
         if (!_hamNotesLoaded && typeof hamNotesLoad === 'function') hamNotesLoad();
         dashboardSetInterval('stage-tracker-clock', stageTrackerTickClock, STAGE_TRACKER_CLOCK_MS);
@@ -33911,6 +34065,56 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       document.body.appendChild(overlay);
       hiveWireDialog(overlay, () => { if (typeof onClose === 'function') onClose(); }, null, null, null, () => { if (typeof onEnter === 'function') onEnter(); });
       return overlay;
+    }
+    // The phone header's single ⋯ control (hivecommons/hive#mobile): the five
+    // 44px tools leave the title row and move, unchanged, into this sheet.
+    // Their ids and data-actions stay attached, so popout / full screen /
+    // display and the settings/help handlers do not fork. Each control comes
+    // back to the comment marker it left on close, so desktop markup and
+    // order are restored exactly.
+    var _stageTrackerHeaderToolsReturn = null;
+    function openStageTrackerHeaderTools() {
+      if (document.getElementById('activity-monitor-header-tools-overlay')) return;
+      const title = document.querySelector('#activity-monitor-section .dash-card-title');
+      const more = document.getElementById('activity-monitor-header-more');
+      if (!title) return;
+      const picks = [
+        ['Help', title.querySelector('.section-help-mark')],
+        ['Settings', title.querySelector('.section-settings-gear:not(.ham-header-more)')],
+        ['Pop out', title.querySelector('.ham-popout-btn')],
+        ['Full screen', title.querySelector('.ham-fullscreen-btn')],
+        ['Display', title.querySelector('.ham-display-btn')],
+      ].filter(p => p[1]);
+      if (!picks.length) return;
+      _stageTrackerHeaderToolsReturn = document.activeElement;
+      const body = document.createElement('div');
+      body.className = 'ham-header-tools';
+      const homes = [];
+      for (const [label, node] of picks) {
+        const home = document.createComment('ham-header-tools-home');
+        if (node.parentNode) { node.parentNode.insertBefore(home, node); homes.push([node, home]); }
+        const row = document.createElement('div');
+        row.className = 'ham-header-tools-row';
+        const name = document.createElement('span');
+        name.className = 'ham-header-tools-label';
+        name.textContent = label;
+        row.appendChild(name);
+        node.classList.add('ham-header-tools-item');
+        row.appendChild(node);
+        body.appendChild(row);
+      }
+      if (more) more.setAttribute('aria-expanded', 'true');
+      const overlay = stageTrackerOpenSheet('Activity monitor tools', body, 'ham-header-tools-dialog', () => {
+        for (const [node, home] of homes) {
+          if (home.parentNode) { home.parentNode.insertBefore(node, home); home.remove(); }
+        }
+        if (more) {
+          more.setAttribute('aria-expanded', 'false');
+          if (_stageTrackerHeaderToolsReturn && document.contains(_stageTrackerHeaderToolsReturn) && _stageTrackerHeaderToolsReturn.focus) _stageTrackerHeaderToolsReturn.focus({ preventScroll: true });
+        }
+        _stageTrackerHeaderToolsReturn = null;
+      });
+      if (overlay) overlay.id = 'activity-monitor-header-tools-overlay';
     }
     // Open the menu for `items` at (x, y) — or below `anchor` — and run the
     // picked action on them.
@@ -72033,10 +72237,12 @@ function burnAreaChart() {
       return holds.map(h => {
         const until = h.until ? formatDashboardDateTime(h.until, undefined, h.until) : 'it is lifted';
         const count = Number(h.count) || 0;
-        const tooltip = (h.reason ? 'Reported: ' + h.reason + '\n' : '') +
+        const pr = Number(h.pr_number) || 0;
+        const tooltip = (h.reason ? 'Reported: ' + h.reason + '\n' : '') + (pr > 0 ?
+          'Rework on this PR is held until the hold ends. Check the contributor’s write access to the PR branch.' :
           'Not offered tasks from this repository until the hold ends: the agent could not push to the fork. ' +
-          'The contributor fixes it by syncing the fork (Sync fork on the fork\'s GitHub page) or by giving the token the workflow scope: gh auth refresh -h github.com -s workflow';
-        return `<div class="contrib-push-hold" title="${esc(tooltip)}">Push hold: ${esc(String(h.repo || ''))} until ${esc(String(until))}${count > 1 ? ' (hold ' + count + ')' : ''}</div>`;
+          'The contributor fixes it by syncing the fork (Sync fork on the fork\'s GitHub page) or by giving the token the workflow scope: gh auth refresh -h github.com -s workflow');
+        return `<div class="contrib-push-hold" title="${esc(tooltip)}">Push hold: ${esc(String(h.repo || ''))}${pr > 0 ? '#' + pr : ''} until ${esc(String(until))}${count > 1 ? ' (hold ' + count + ')' : ''}</div>`;
       }).join('');
     }
 

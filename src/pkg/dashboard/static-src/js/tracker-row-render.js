@@ -230,13 +230,16 @@
         + (typeof stageTrackerNotesPanelHtml === 'function' ? stageTrackerNotesPanelHtml(item, hamNotesCtx(item)) : '')
         + subs;
       const trainClass = typeof stageTrackerTrainRowClass === 'function' ? stageTrackerTrainRowClass(item, ctx.prevRow || null, ctx.nextRow || null, ctx.trainIndex && trainKey ? ctx.trainIndex[trainKey] : undefined) : '';
-      // Preparation fronts keep their rail and connector dot markup: the rail
-      // is a cross-row geometry contract (dashboard-preparation-rail.mjs), and
-      // the phone card reflow already handles it. Only ordinary rows take the
-      // new stacked phone layout.
+      // Preparation fronts keep their rail and connector classes; the phone
+      // row carries them on extraClass and its panels on extra.tail, so the
+      // compact header, title, meta and verbs are the same as an ordinary
+      // row's (the rail geometry itself is a desktop contract).
       const prepClass = typeof stageTrackerPreparationRowClass === 'function' ? stageTrackerPreparationRowClass(item, stages, ctx) : '';
-      const prepTree = !!prepClass || (typeof subs === 'string' && subs.indexOf('ham-preparation-member') >= 0);
-      if (typeof stageTrackerPhoneRowHtml === 'function' && stageTrackerPhoneLayout() && !prepTree) {
+      // Every row kind, train/connector rows included, draws the phone form
+      // in the phone tier: the preparation classes ride extraClass and its
+      // panels ride extra.tail, so the compact header, title, meta and verbs
+      // are the same as an ordinary row's. Desktop never reaches this branch.
+      if (typeof stageTrackerPhoneRowHtml === 'function' && stageTrackerPhoneLayout()) {
         return stageTrackerPhoneRowHtml(item, shown, stages, nowMs, ctx, {
           extraClass: trainClass + prepClass + sharedCls,
           prs, trainKey, sharedUnder, subRows, tail: rowTail,

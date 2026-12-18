@@ -34,15 +34,17 @@ func TestStageTrackerPhoneActivityCSS(t *testing.T) {
 			t.Errorf("tokens.css is missing the phone row token %q", want)
 		}
 	}
-	// Every rule below sits inside the 480px block that carries the phone row.
+	// Every rule below sits inside the phone/tablet tier that carries the
+	// phone row: <=640px, coarse <=820px (a 768px tablet) and the landscape
+	// phone tier (an 844x390 phone), so all three draw the same row.
 	marker := ".ham-row.ham-row-phone { display: flex; flex-direction: column;"
 	start := strings.Index(html, marker)
 	if start < 0 {
 		t.Fatal("static/index.html has no .ham-row-phone rule")
 	}
-	blockStart := strings.LastIndex(html[:start], "@media (max-width: 480px) {")
+	blockStart := strings.LastIndex(html[:start], "@media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {")
 	if blockStart < 0 {
-		t.Fatal(".ham-row-phone must sit inside an @media (max-width: 480px) block")
+		t.Fatal(".ham-row-phone must sit inside the phone/tablet tier block")
 	}
 	block := html[blockStart:]
 	for _, want := range []string{
@@ -66,15 +68,18 @@ func TestStageTrackerPhoneActivityCSS(t *testing.T) {
 			t.Errorf("phone row CSS block is missing %q", want)
 		}
 	}
-	// The 26px action carries a 44px target; the slop is vertical only and
-	// stays inside the 12px row gap, so adjacent buttons never steal each
-	// other's taps and the state line stays clear.
-	slop := ".ham-phone-actions .ham-lead-act::before { content: \"\"; position: absolute; left: 0; right: 0; top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); }"
-	if !strings.Contains(block, slop) {
-		t.Errorf("phone action tap slop must be the 44px vertical overlay, got:\n%s", block)
+	// The button is the full 44px tap target; its inner label paints the
+	// approved 26px pill and ellipsizes a long verb.
+	btn := "#activity-monitor-section .ham-phone-actions .ham-lead-act { position: relative; flex: 1 1 0; min-width: 0; height: var(--tap-target-touch); min-height: var(--tap-target-touch); max-height: var(--tap-target-touch); justify-content: center; padding: 0; border: 0; border-radius: var(--r-lg); background: transparent; color: var(--ham-act-ink); overflow: visible; }"
+	if !strings.Contains(block, btn) {
+		t.Errorf("phone action button must be the 44px tap target, got:\n%s", block)
 	}
-	if strings.Contains(block, ".ham-phone-actions .ham-lead-act::before { content: \"\"; position: absolute; left: -") {
-		t.Error("phone action slop must not grow horizontally into the neighbouring control")
+	label := "#activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { display: inline-flex; align-items: center; justify-content: center; width: 100%; min-width: 0; max-width: 100%; height: var(--ham-phone-action-h);"
+	if !strings.Contains(block, label) {
+		t.Errorf("phone action must paint its 26px pill on the inner label, got:\n%s", block)
+	}
+	if strings.Contains(block, ".ham-phone-actions .ham-lead-act::before") {
+		t.Error("the phone action no longer needs an out-of-box tap slop: the button itself is 44px")
 	}
 	// Desktop row layout is unchanged.
 	if !strings.Contains(html, ".ham-row { display: grid; grid-template-columns: minmax(0, 1fr);") {
@@ -84,7 +89,7 @@ func TestStageTrackerPhoneActivityCSS(t *testing.T) {
 	// below 480px (#22815), and the three view tools plus Add (drawer) remain
 	// in the page.
 	for _, want := range []string{
-		"#activity-monitor-section .dash-card-title { flex: 1 1 auto; flex-wrap: wrap;",
+		"#activity-monitor-section .dash-card-title { flex: 1 1 0; flex-wrap: nowrap; align-items: center; row-gap: 0; min-width: 0; }",
 		`id="activity-monitor-popout"`,
 		`id="activity-monitor-fullscreen"`,
 		`id="activity-monitor-display"`,
@@ -134,6 +139,7 @@ func TestStageTrackerPhoneActivityRowJS(t *testing.T) {
 		jsFunc(t, html, "hamDensitySet"),
 		jsFunc(t, html, "hamDensityToggle"),
 		jsFunc(t, html, "stageTrackerPhoneActionsHtml"),
+		jsFunc(t, html, "stageTrackerPhoneActionLabels"),
 		jsFunc(t, html, "stageTrackerPhoneRowHtml"),
 		jsFunc(t, html, "stageTrackerPhoneMenuExtras"),
 		jsFunc(t, html, "hamTitleToggle"),

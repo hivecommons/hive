@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -225,6 +226,111 @@ func TestExternalVerdictAuthorCannotReviewOwnPR(t *testing.T) {
 	}
 	if len(h.posted) != 0 {
 		t.Fatalf("self review posted %d reviews, want 0", len(h.posted))
+	}
+}
+
+// collectExternalVerdictAudits returns every audit entry the client writes
+// from here on, in "action detail" form.
+func collectExternalVerdictAudits(c *Client) *[]string {
+	var mu sync.Mutex
+	audits := &[]string{}
+	c.SetAttributionAudit(func(action, detail, agent string) {
+		mu.Lock()
+		defer mu.Unlock()
+		*audits = append(*audits, action+" "+detail)
+	})
+	return audits
+}
+
+// The owner is the one exemption from the self-review rule: the owner's
+// reviews come from a different session and agent run than the authoring
+// work, so they are adversarial enough to be useful. The admission is not
+// silent: it leaves the same agent_pr_reviewed audit row every other verdict
+// adjudication leaves, with a state that names the exemption.
+func TestExternalVerdictOwnerMayReviewOwnPR(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "granted"})
+	h.client.SetExternalVerdictOwnerFunc(func(login string) bool { return strings.EqualFold(login, "granted") })
+	audits := collectExternalVerdictAudits(h.client)
+	report := externalReport(t, "o/r", 12, "correctness", "approve", externalTestHead)
+
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 12, "granted", report))
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if !out.OK || out.Status != ExternalVerdictRecorded || !out.Recorded {
+		t.Fatalf("outcome = %+v, want recorded for the owner", out)
+	}
+	if len(h.posted) != 1 {
+		t.Fatalf("owner self review posted %d reviews, want 1", len(h.posted))
+	}
+	if _, ok := aggregateFor(t, h.dir, "o/r", 12); !ok {
+		t.Fatal("the owner's self verdict was not recorded")
+	}
+	row := ""
+	for _, a := range *audits {
+		if strings.HasPrefix(a, AuditActionPRReviewed+" ") && strings.Contains(a, "state="+externalVerdictOwnerSelfReviewAudit) {
+			row = a
+			break
+		}
+	}
+	if row == "" {
+		t.Fatalf("no audit row names the owner self-review exemption; audits = %v", *audits)
+	}
+	for _, want := range []string{"author=granted", "author_is_owner=true", "perspective=correctness", "head=" + externalTestHead} {
+		if !strings.Contains(row, want) {
+			t.Errorf("audit row %q does not carry %q", row, want)
+		}
+	}
+}
+
+// A merger who is not an owner is not the exemption: the self-review refusal
+// stays exactly as it is, reason text included.
+func TestExternalVerdictNonOwnerAuthorStillRefused(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "granted"})
+	// The caller is granted and holds a trusted role; the owner resolver
+	// says it is not the owner, so the exemption must not apply.
+	h.client.SetExternalVerdictOwnerFunc(func(login string) bool { return strings.EqualFold(login, "owner") })
+	audits := collectExternalVerdictAudits(h.client)
+	report := externalReport(t, "o/r", 13, "correctness", "approve", externalTestHead)
+
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 13, "granted", report))
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if out.OK || out.Status != ExternalVerdictRefusedAuthor {
+		t.Fatalf("outcome = %+v, want author_self_review", out)
+	}
+	if out.Reason != "the reviewer authored this PR; a reviewer may not review its own work" {
+		t.Fatalf("reason = %q, want the unchanged self-review refusal", out.Reason)
+	}
+	if len(h.posted) != 0 {
+		t.Fatalf("non-owner self review posted %d reviews, want 0", len(h.posted))
+	}
+	if len(*audits) != 0 {
+		t.Fatalf("a refused self review wrote audit rows: %v", *audits)
+	}
+}
+
+// A PR authored by someone else is unaffected by the owner check: the
+// reviewer is not the author, so no exemption is in play and no exemption
+// row is written.
+func TestExternalVerdictOwnerReviewOfAnotherAuthorUnaffected(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone-else"})
+	h.client.SetExternalVerdictOwnerFunc(func(login string) bool { return strings.EqualFold(login, "granted") })
+	audits := collectExternalVerdictAudits(h.client)
+	report := externalReport(t, "o/r", 14, "correctness", "approve", externalTestHead)
+
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 14, "granted", report))
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if !out.OK || out.Status != ExternalVerdictRecorded {
+		t.Fatalf("outcome = %+v, want recorded", out)
+	}
+	for _, a := range *audits {
+		if strings.Contains(a, externalVerdictOwnerSelfReviewAudit) {
+			t.Fatalf("a review of another author wrote the owner exemption row: %v", *audits)
+		}
 	}
 }
 
@@ -568,6 +674,37 @@ func TestExternalVerdictArrayPostsOneReviewAndRecordsEveryPerspective(t *testing
 	}
 }
 
+func TestExternalVerdictOwnerArrayAuditsEachPerspective(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "granted"})
+	h.client.SetExternalVerdictOwnerFunc(func(login string) bool { return strings.EqualFold(login, "granted") })
+	audits := collectExternalVerdictAudits(h.client)
+	array := externalReportArray(t,
+		externalReport(t, "o/r", 40, "correctness", "approve", externalTestHead),
+		externalReport(t, "o/r", 40, "security", "approve", externalTestHead),
+	)
+
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 40, "granted", array))
+	if err != nil || !out.OK || !out.Recorded || len(h.posted) != 1 {
+		t.Fatalf("owner array outcome = %+v, error = %v, posted = %d; want recorded with one review", out, err, len(h.posted))
+	}
+	var rows []string
+	for _, row := range *audits {
+		if strings.HasPrefix(row, AuditActionPRReviewed+" ") && strings.Contains(row, "state="+externalVerdictOwnerSelfReviewAudit) {
+			rows = append(rows, row)
+		}
+	}
+	if len(rows) != 2 {
+		t.Fatalf("owner exemption audit rows = %v, want two", rows)
+	}
+	for i, perspective := range []string{"correctness", "security"} {
+		for _, want := range []string{"author=granted", "author_is_owner=true", "perspective=" + perspective, "head=" + externalTestHead} {
+			if !strings.Contains(rows[i], want) {
+				t.Errorf("audit row %q does not carry %q", rows[i], want)
+			}
+		}
+	}
+}
+
 // One bad element refuses the whole submission: nothing is posted and nothing
 // is recorded, so a fan-out cannot half-land a review.
 func TestExternalVerdictArrayRefusesOneMalformedElement(t *testing.T) {
@@ -620,10 +757,11 @@ func TestExternalVerdictArrayRefusesDuplicatePerspective(t *testing.T) {
 	}
 }
 
-// The duplicate rule is per perspective against what is already stored, so an
-// array cannot re-record a perspective a prior submission recorded, and the
-// new perspectives in it are not recorded either.
-func TestExternalVerdictArrayRefusesPerspectiveAlreadyRecorded(t *testing.T) {
+// A fan-out array on a hive where a single-perspective turn already recorded
+// one of its perspectives records the NEW perspectives, skips the recorded
+// one, and posts exactly one comment for the new set. This is the normal case
+// on a hive whose single-perspective turns have already run.
+func TestExternalVerdictArrayRecordsNewPerspectivesAndSkipsRecorded(t *testing.T) {
 	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
 	single := externalReport(t, "o/r", 43, "correctness", "approve", externalTestHead)
 	if out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 43, "granted", single)); err != nil || !out.OK {
@@ -638,14 +776,104 @@ func TestExternalVerdictArrayRefusesPerspectiveAlreadyRecorded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("array submit: %v", err)
 	}
-	if out.OK || out.Status != ExternalVerdictRefusedDuplicate {
-		t.Fatalf("outcome = %+v, want a duplicate refusal", out)
+	if !out.OK || out.Status != ExternalVerdictRecorded || !out.Recorded || !out.CommentPosted {
+		t.Fatalf("mixed array outcome = %+v, want recorded with a comment", out)
 	}
-	if !strings.Contains(out.Reason, "correctness") {
-		t.Fatalf("reason does not name the duplicate perspective: %q", out.Reason)
+	if got := strings.Join(out.Perspectives, ","); got != "security" {
+		t.Fatalf("recorded perspectives = %q, want security only", got)
+	}
+	if got := strings.Join(out.Skipped, ","); got != "correctness" {
+		t.Fatalf("skipped perspectives = %q, want correctness", got)
+	}
+	if out.Perspective != "" {
+		t.Fatalf("mixed array names perspective %q; both sets belong in Perspectives and Skipped", out.Perspective)
+	}
+	// One comment for the first submission, one for the new perspective in the
+	// array: the skipped perspective does not get a second comment.
+	if len(h.posted) != 2 {
+		t.Fatalf("posted %d reviews, want 2 (the first submission and the new perspective)", len(h.posted))
+	}
+	if body := h.posted[1].GetBody(); !strings.Contains(body, "security") {
+		t.Fatalf("the array's one body does not name the recorded perspective: %q", body)
+	}
+
+	agg, ok := aggregateFor(t, h.dir, "o/r", 43)
+	if !ok {
+		t.Fatal("no aggregate was collected for the PR")
+	}
+	if len(agg.Perspectives) != 2 ||
+		agg.Perspectives[review.PerspectiveCorrectness] != review.VerdictApprove ||
+		agg.Perspectives[review.PerspectiveSecurity] != review.VerdictApprove {
+		t.Fatalf("aggregate = %+v, want both perspectives with the skipped one unchanged", agg.Perspectives)
+	}
+}
+
+// An array whose perspectives are ALL already recorded stays a duplicate
+// refusal: a caller retrying identical work must not read a success that
+// posted and recorded nothing new.
+func TestExternalVerdictArrayAllRecordedRefusedAsDuplicate(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
+	for _, perspective := range []string{"correctness", "security"} {
+		report := externalReport(t, "o/r", 45, perspective, "approve", externalTestHead)
+		if out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 45, "granted", report)); err != nil || !out.OK {
+			t.Fatalf("seed %s: %+v err=%v", perspective, out, err)
+		}
+	}
+	array := externalReportArray(t,
+		externalReport(t, "o/r", 45, "correctness", "approve", externalTestHead),
+		externalReport(t, "o/r", 45, "security", "approve", externalTestHead),
+	)
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 45, "granted", array))
+	if err != nil {
+		t.Fatalf("array submit: %v", err)
+	}
+	if out.OK || out.Status != ExternalVerdictRefusedDuplicate {
+		t.Fatalf("all-recorded outcome = %+v, want duplicate refusal", out)
+	}
+	if !strings.Contains(out.Reason, "already recorded") || !strings.Contains(out.Reason, "correctness") {
+		t.Fatalf("refusal reason = %q, want the already-recorded perspective named", out.Reason)
+	}
+	if out.CommentPosted || out.Recorded {
+		t.Fatalf("all-recorded array reported comment_posted=%v recorded=%v, want both false", out.CommentPosted, out.Recorded)
+	}
+	if len(h.posted) != 2 {
+		t.Fatalf("posted %d reviews, want the two seeding submissions only", len(h.posted))
+	}
+}
+
+// A mixed array whose NEW perspective is invalid refuses the whole
+// submission: the recorded perspective is not re-recorded, the invalid one is
+// not partially written, and nothing is posted.
+func TestExternalVerdictMixedArrayMalformedNewPerspectiveRefusesWhole(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
+	single := externalReport(t, "o/r", 46, "correctness", "approve", externalTestHead)
+	if out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 46, "granted", single)); err != nil || !out.OK {
+		t.Fatalf("first submit: %+v err=%v", out, err)
+	}
+
+	array := externalReportArray(t,
+		externalReport(t, "o/r", 46, "correctness", "approve", externalTestHead),
+		externalReport(t, "o/r", 46, "security", "changes_requested", externalTestHead),
+	)
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 46, "granted", array))
+	if err != nil {
+		t.Fatalf("array submit: %v", err)
+	}
+	if out.OK || out.Status != ExternalVerdictRefusedShape {
+		t.Fatalf("outcome = %+v, want a shape refusal", out)
 	}
 	if len(h.posted) != 1 {
 		t.Fatalf("posted %d reviews, want the first submission only", len(h.posted))
+	}
+	agg, ok := aggregateFor(t, h.dir, "o/r", 46)
+	if !ok {
+		t.Fatal("no aggregate was collected for the PR")
+	}
+	if _, present := agg.Perspectives[review.PerspectiveSecurity]; present {
+		t.Fatalf("aggregate = %+v, want security not partially written", agg.Perspectives)
+	}
+	if len(agg.Perspectives) != 1 {
+		t.Fatalf("aggregate = %+v, want exactly the seeded perspective", agg.Perspectives)
 	}
 }
 
