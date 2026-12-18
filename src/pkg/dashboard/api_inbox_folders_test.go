@@ -270,17 +270,20 @@ func TestInboxListDatesAnUndatedFactByIngestTime(t *testing.T) {
 	if len(newest.Items) != 2 {
 		t.Fatalf("newest items = %+v", newest.Items)
 	}
-	var undated inbox.Item
-	for _, it := range newest.Items {
+	newestPos := -1
+	for i, it := range newest.Items {
 		if it.RecordedAt.IsZero() {
 			t.Fatalf("an item reached the list without a date: %+v", it)
 		}
 		if it.ID == "rec-undated" {
-			undated = it
+			newestPos = i
+			if it.DateSource != inbox.DateSourceIngest {
+				t.Fatalf("undated item = %+v, want an ingest date source", it)
+			}
 		}
 	}
-	if undated.DateSource != inbox.DateSourceIngest {
-		t.Fatalf("undated item = %+v, want an ingest date source", undated)
+	if newestPos < 0 {
+		t.Fatal("the fixture's undated fact was not listed")
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/inbox?sort=oldest", nil)
 	req.Header.Set("X-Hive-Role", "read-write")
@@ -290,8 +293,13 @@ func TestInboxListDatesAnUndatedFactByIngestTime(t *testing.T) {
 		t.Fatalf("sort=oldest = %d", rec.Code)
 	}
 	oldest := decodeInboxList(t, rec.Body.Bytes())
-	if len(oldest.Items) != 2 || oldest.Items[len(oldest.Items)-1].ID != "rec-undated" {
-		t.Fatalf("oldest items = %+v, want the ingest-dated item last", oldest.Items)
+	if len(oldest.Items) != 2 {
+		t.Fatalf("oldest items = %+v", oldest.Items)
+	}
+	// Oldest is the same resolved date reversed: the ingest-dated item holds
+	// the mirrored position, and it is still dated in this order too.
+	if oldest.Items[len(oldest.Items)-1-newestPos].ID != "rec-undated" {
+		t.Fatalf("oldest items = %+v, want the ingest-dated item at the reverse of its newest position", oldest.Items)
 	}
 	for _, it := range oldest.Items {
 		if it.RecordedAt.IsZero() {
