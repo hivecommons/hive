@@ -96,8 +96,9 @@ pinned:
   # Self-test for the hive-action-smoke dispatch workflow (#12964). Its push
   # trigger names v5 only: the smoke workflow is registered on v5 and does not
   # exist on the feature-frozen v4 line, so there is nothing there to test.
-  # v6 carries its own action unit gate (hive-action-tests.yml, v6 only).
-  hive-action-smoke-tests.yml: [ -v6]
+  # v6 carries its own action unit gate (hive-action-tests.yml, v6 only); v7
+  # forked from v6 and carries the same in-repo action, so it is excluded too.
+  hive-action-smoke-tests.yml: [ -v6, -v7]
   go-security-analysis.yml: []
   # Unit gate for the reusable hive action's app-handle helper (#9707). The
   # action and its smoke wiring live only on the v6 line, so the push filter

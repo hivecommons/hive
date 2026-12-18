@@ -8,7 +8,7 @@
 # It then checks hive-metrics.json is valid JSON, has a datasource variable, and
 # only queries series pkg/dashboard exports (#15439).
 #
-# Usage: src/scripts/check-prometheusrule.sh   (needs promtool, yq and python3 on PATH)
+# Usage: src/scripts/check-prometheusrule.sh   (needs promtool and python3 on PATH; yq is used when present)
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -16,7 +16,20 @@ dir="$root/src/deploy/kustomize/components/monitoring"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-yq '{"groups": .spec.groups}' "$dir/prometheusrule.yaml" > "$work/rules.yaml"
+# The self-hosted pool runners do not ship yq, so fall back to lifting the
+# `spec:` block out textually: everything indented under it, dedented by the
+# two spaces it sits at, is the `groups:` document promtool wants.
+if command -v yq >/dev/null 2>&1; then
+  yq '{"groups": .spec.groups}' "$dir/prometheusrule.yaml" > "$work/rules.yaml"
+else
+  awk '/^spec:[[:space:]]*$/ {in_spec=1; next}
+       in_spec && /^[^[:space:]#]/ {in_spec=0}
+       in_spec {sub(/^  /, ""); print}' "$dir/prometheusrule.yaml" > "$work/rules.yaml"
+  grep -q '^groups:' "$work/rules.yaml" || {
+    echo "check-prometheusrule: no spec.groups found in $dir/prometheusrule.yaml" >&2
+    exit 1
+  }
+fi
 promtool check rules "$work/rules.yaml"
 cp "$dir/tests/prometheusrule_test.yaml" "$work/"
 (cd "$work" && promtool test rules prometheusrule_test.yaml)
