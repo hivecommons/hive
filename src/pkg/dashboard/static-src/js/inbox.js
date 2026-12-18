@@ -503,11 +503,12 @@
       return isNaN(Date.parse(raw)) ? '' : raw;
     }
     function inboxDateIsIngest(it) { return !!(it && it.date_source === 'ingest'); }
-    // The visible date fragment of a meta line: the ingest fallback carries a
-    // title saying so, so the viewer is never shown a wrong recording date.
+    // The visible date fragment of a meta line. A source date stays plain
+    // text; the ingest fallback is marked and carries a title saying so, so
+    // the viewer is never shown a wrong recording date.
     function inboxDateHtml(it, text) {
-      const tip = inboxDateIsIngest(it) ? ' title="' + INBOX_INGEST_DATE_TITLE + '"' : '';
-      return '<span' + (tip ? ' class="inbox-date-ingest"' + tip : '') + '>' + escapeHtml(text) + '</span>';
+      if (!inboxDateIsIngest(it)) return escapeHtml(text);
+      return '<span class="inbox-date-ingest" title="' + INBOX_INGEST_DATE_TITLE + '">' + escapeHtml(text) + '</span>';
     }
 
     function inboxItemHtml(it) {
