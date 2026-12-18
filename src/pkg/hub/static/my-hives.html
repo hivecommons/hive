@@ -908,6 +908,11 @@ function hiveNameHTML(h) {
   return '<a class="name hive-link" href="' + esc(dashboardURL) + '" target="_blank" rel="noopener">' + label + '</a>';
 }
 
+function askHiveLinkHTML(h) {
+  if (!h.askViaTunnel) return "";
+  return ' <a href="/h/' + encodeURIComponent(h.id) + '/ask">Ask Hive</a>';
+}
+
 // attachChipHTML renders a click-to-copy chip carrying the kubectl+tmux
 // attach command for the hive's spoke pod (cluster context + namespace come
 // from the hub registry). Only hosted hives report a namespace; BYO/self-
@@ -976,7 +981,7 @@ function renderHives(hives) {
       : "";
     tr.innerHTML =
       '<td><span class="chev">▶</span></td>' +
-      '<td><span class="hdot ' + health + '" title="' + health + '"></span>' + hiveNameHTML(h) + hiveAccessAvatars(h) + (health === "parked" ? '<span class="parked-chip" title="every agent is paused or off-schedule — hive not in use">parked</span>' : "") + whyChipHTML(h, health) + rosterMismatchChipHTML(h) + attachChipHTML(h) + remediationHTML(h, health) + profileLink + '</td>' +
+      '<td><span class="hdot ' + health + '" title="' + health + '"></span>' + hiveNameHTML(h) + hiveAccessAvatars(h) + (health === "parked" ? '<span class="parked-chip" title="every agent is paused or off-schedule — hive not in use">parked</span>' : "") + whyChipHTML(h, health) + rosterMismatchChipHTML(h) + attachChipHTML(h) + remediationHTML(h, health) + profileLink + askHiveLinkHTML(h) + '</td>' +
       '<td>' + acmmBadge(h.acmmLevel) + '</td>' +
       '<td>' + modeBadge(h.governorMode) + '</td>' +
       '<td>' + versionHTML(h) + '</td>' +
