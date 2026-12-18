@@ -2465,7 +2465,11 @@ func pendingReleaseOwnerSteps(ctx context.Context, client *Client, result *Actio
 		open, err := client.pendingReleaseOwnerStep(ctx, issue)
 		if err != nil {
 			if logger != nil {
-				logger.Warn("checking release owner step failed; keeping issue actionable",
+				level := slog.LevelWarn
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					level = slog.LevelInfo
+				}
+				logger.Log(ctx, level, "checking release owner step failed; keeping issue actionable",
 					"repo", issue.Repo, "issue", issue.Number, "error", err)
 			}
 			continue
