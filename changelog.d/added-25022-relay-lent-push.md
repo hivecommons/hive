@@ -1,0 +1,1 @@
+- Contributor relays with Git 2.31 or newer can use a hive-lent key to push signed rework commits to the existing PR branch without replacing the contributor's normal credentials. The push command refuses workflow-file changes and never force-pushes ([#25022](https://github.com/hivecommons/hive/issues/25022)).
