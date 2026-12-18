@@ -292,6 +292,21 @@ run_review() {
   fi
 }
 
+# Release claims left by this worker ID before its new process starts work.
+release_stale_claims() {
+  local wid="$1" d name repo num holder
+  for d in "$STATE"/claims/*/; do
+    [ -d "$d" ] || continue
+    name="$(basename "$d")"
+    holder="$(sed -n '1p' "$d/claim" 2>/dev/null || true)"
+    [ "$holder" = "$wid" ] || continue
+    repo="$(printf '%s' "$name" | sed 's/_[0-9][0-9]*$//; s/_/\//')"
+    num="$(printf '%s' "$name" | grep -o '[0-9][0-9]*$' || true)"
+    [ -n "$repo" ] && [ -n "$num" ] || continue
+    "$BIN_DIR/reviewer-claim.sh" release "$repo" "$num" "$wid" >/dev/null 2>&1 || true
+  done
+}
+
 worker_once() {
   local id="$1" wid="worker-$1"
   if ! gate_check; then
@@ -402,6 +417,7 @@ run_worker() {
   trap cleanup_worker EXIT
   trap on_worker_signal INT TERM
   log "worker $id starting (role=$ROLE, once=${once:-no})"
+  release_stale_claims "worker-$id"
   while :; do
     # The token is read here, not only in start/gate: a worker started on its
     # own (or after a token rotation) must load it before auth_curl reads it
