@@ -1,0 +1,235 @@
+package automerge
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	gh "github.com/google/go-github/v72/github"
+	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+const selfSatisfyTestHead = "0123456789abcdef0123456789abcdef01234567"
+
+func selfSatisfyTestFacts() selfSatisfyFacts {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	return selfSatisfyFacts{
+		State:            "open",
+		BaseRef:          "v6",
+		DefaultBranch:    "v6",
+		Labels:           []string{"author/hive", stagelabels.ReviewPending.Label(), "size/M"},
+		CreatedAt:        now.Add(-time.Hour),
+		HeadPushedAt:     now.Add(-time.Hour),
+		Now:              now,
+		Soak:             15 * time.Minute,
+		HeadSHA:          selfSatisfyTestHead,
+		Mergeable:        gh.Ptr(true),
+		MergeableState:   "blocked",
+		RequireMergeable: true,
+	}
+}
+
+func selfSatisfyTestVerdict(verdict review.Verdict, head string, approved bool) SelfSatisfyVerdict {
+	return SelfSatisfyVerdict{
+		Found:      true,
+		Approved:   approved,
+		Verdict:    string(verdict),
+		HeadSHA:    head,
+		RecordedAt: time.Date(2026, 12, 18, 11, 30, 0, 0, time.UTC),
+	}
+}
+
+// TestSelfSatisfyApprovingAggregateLabelsAtReviewPending is the gap this
+// change closes: an aggregate that is complete and unanimous approves the
+// head, so the Prow labels follow even though the stage engine has the PR at
+// review-pending and no person has touched a label.
+func TestSelfSatisfyApprovingAggregateLabelsAtReviewPending(t *testing.T) {
+	f := selfSatisfyTestFacts()
+	f.Verdict = selfSatisfyTestVerdict(review.VerdictApprove, selfSatisfyTestHead, true)
+	f.VerdictResolved = true
+	if reason := selfSatisfySkipReason(f); reason != "" {
+		t.Fatalf("approving aggregate at review-pending was skipped: %q", reason)
+	}
+}
+
+func TestSelfSatisfyVerdictRefusals(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*selfSatisfyFacts)
+		want   string
+	}{
+		{
+			name: "partial perspective set",
+			mutate: func(f *selfSatisfyFacts) {
+				f.Verdict = selfSatisfyTestVerdict(review.VerdictIncomplete, selfSatisfyTestHead, false)
+			},
+			want: "verdict:incomplete",
+		},
+		{
+			name: "requires_human",
+			mutate: func(f *selfSatisfyFacts) {
+				f.Verdict = selfSatisfyTestVerdict(review.VerdictRequiresHuman, selfSatisfyTestHead, false)
+			},
+			want: "verdict:requires_human",
+		},
+		{
+			name: "changes_requested",
+			mutate: func(f *selfSatisfyFacts) {
+				f.Verdict = selfSatisfyTestVerdict(review.VerdictChangesRequested, selfSatisfyTestHead, false)
+			},
+			want: "verdict:changes_requested",
+		},
+		{
+			name: "reject",
+			mutate: func(f *selfSatisfyFacts) {
+				f.Verdict = selfSatisfyTestVerdict(review.VerdictReject, selfSatisfyTestHead, false)
+			},
+			want: "verdict:reject",
+		},
+		{
+			name: "verdict on a stale head",
+			mutate: func(f *selfSatisfyFacts) {
+				f.Verdict = selfSatisfyTestVerdict(review.VerdictApprove, "fedcbafedcbafedcbafedcbafedcbafedcbafedc", true)
+			},
+			want: "verdict:stale-head",
+		},
+		{
+			name: "approve without unanimity",
+			mutate: func(f *selfSatisfyFacts) {
+				f.Verdict = selfSatisfyTestVerdict(review.VerdictApprove, selfSatisfyTestHead, false)
+			},
+			want: "verdict:not-unanimous",
+		},
+		{
+			name: "contributor PR keeps its human review",
+			mutate: func(f *selfSatisfyFacts) {
+				f.Labels = []string{stagelabels.ReviewPending.Label(), "size/M"}
+				f.Verdict = selfSatisfyTestVerdict(review.VerdictApprove, selfSatisfyTestHead, true)
+			},
+			want: "untrusted-author",
+		},
+		{
+			name: "needs-human label still blocks",
+			mutate: func(f *selfSatisfyFacts) {
+				f.Labels = append(f.Labels, "needs-human")
+				f.Verdict = selfSatisfyTestVerdict(review.VerdictApprove, selfSatisfyTestHead, true)
+			},
+			want: "label:needs-human",
+		},
+		{
+			name: "size/xl still stays a person's call",
+			mutate: func(f *selfSatisfyFacts) {
+				f.Labels = append(f.Labels, "size/XL")
+				f.Verdict = selfSatisfyTestVerdict(review.VerdictApprove, selfSatisfyTestHead, true)
+			},
+			want: "label:size/xl",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := selfSatisfyTestFacts()
+			f.VerdictResolved = true
+			tc.mutate(&f)
+			if got := selfSatisfySkipReason(f); got != tc.want {
+				t.Fatalf("skip reason = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSelfSatisfyStageRuleSurvivesWithoutVerdict pins the historical
+// behaviour for a PR the artifact holds no verdict for: the stage label
+// decides, and review-pending is only admitted with its opt-in.
+func TestSelfSatisfyStageRuleSurvivesWithoutVerdict(t *testing.T) {
+	f := selfSatisfyTestFacts()
+	if reason := selfSatisfySkipReason(f); !strings.HasPrefix(reason, "stage:") {
+		t.Fatalf("no-verdict review-pending PR = %q, want a stage skip", reason)
+	}
+	f.AllowReviewPending = true
+	if reason := selfSatisfySkipReason(f); reason != "" {
+		t.Fatalf("stage/050 opt-in with no verdict = %q, want eligible", reason)
+	}
+}
+
+// TestSelfSatisfyPreFilterSeesTheAggregate keeps the same decision on the
+// list payload: an approving aggregate at review-pending must not be skipped
+// before the fresh read.
+func TestSelfSatisfyPreFilterSeesTheAggregate(t *testing.T) {
+	f := selfSatisfyTestFacts()
+	f.Verdict = selfSatisfyTestVerdict(review.VerdictApprove, selfSatisfyTestHead, true)
+	f.VerdictResolved = true
+	if reason := selfSatisfySkipReason(f); reason != "" {
+		t.Fatalf("pre-filter skipped a PR with an approving aggregate: %q", reason)
+	}
+}
+
+// TestNewSelfSatisfyVerdictRequiresUnanimity proves the strict predicate the
+// pass relies on: an aggregate that resolved a requires_human to approve is
+// not approval evidence, and neither is an incomplete or question-bearing
+// one.
+func TestNewSelfSatisfyVerdictRequiresUnanimity(t *testing.T) {
+	base := review.Aggregate{
+		Repo:          "hivecommons/hive",
+		Number:        1,
+		HeadSHA:       selfSatisfyTestHead,
+		Verdict:       review.VerdictApprove,
+		MergeEligible: true,
+		Perspectives: map[review.Perspective]review.Verdict{
+			review.PerspectiveCorrectness: review.VerdictApprove,
+			review.PerspectiveSecurity:    review.VerdictApprove,
+		},
+	}
+	if v := NewSelfSatisfyVerdict(base); !v.Approved {
+		t.Fatalf("unanimous merge-eligible approve was not approved: %+v", v)
+	}
+
+	withheld := base
+	withheld.Perspectives = map[review.Perspective]review.Verdict{
+		review.PerspectiveCorrectness: review.VerdictApprove,
+		review.PerspectiveSecurity:    review.VerdictRequiresHuman,
+	}
+	if v := NewSelfSatisfyVerdict(withheld); v.Approved {
+		t.Fatalf("an aggregate with a withholding perspective authorised the labels: %+v", v)
+	}
+
+	question := base
+	question.DecisionRequested = true
+	if v := NewSelfSatisfyVerdict(question); v.Approved {
+		t.Fatalf("a decision question authorised the labels: %+v", v)
+	}
+
+	notEligible := base
+	notEligible.MergeEligible = false
+	if v := NewSelfSatisfyVerdict(notEligible); v.Approved {
+		t.Fatalf("a non-merge-eligible aggregate authorised the labels: %+v", v)
+	}
+
+	empty := base
+	empty.Perspectives = nil
+	if v := NewSelfSatisfyVerdict(empty); v.Approved {
+		t.Fatalf("an aggregate with no perspectives authorised the labels: %+v", v)
+	}
+}
+
+// TestNewSelfSatisfyVerdictNamesPerspectives keeps the audit trail able to
+// say which verdicts caused the write.
+func TestNewSelfSatisfyVerdictNamesPerspectives(t *testing.T) {
+	v := NewSelfSatisfyVerdict(review.Aggregate{
+		HeadSHA: selfSatisfyTestHead,
+		Verdict: review.VerdictApprove,
+		Perspectives: map[review.Perspective]review.Verdict{
+			review.PerspectiveSecurity:    review.VerdictApprove,
+			review.PerspectiveCorrectness: review.VerdictApprove,
+		},
+	})
+	want := []string{"correctness=approve", "security=approve"}
+	if len(v.Perspectives) != len(want) {
+		t.Fatalf("perspectives = %v, want %v", v.Perspectives, want)
+	}
+	for i := range want {
+		if v.Perspectives[i] != want[i] {
+			t.Fatalf("perspectives = %v, want %v (sorted)", v.Perspectives, want)
+		}
+	}
+}

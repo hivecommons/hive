@@ -47,12 +47,14 @@ package automerge
 import (
 	"context"
 	"errors"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
@@ -100,6 +102,91 @@ type SelfSatisfyPolicy struct {
 	// a PR at stage/050-review-pending is eligible too, under every other
 	// gate the pass applies (hivecommons/hive#24363).
 	Stage050 bool
+	// Verdict resolves the recorded review aggregate for a PR head. When it
+	// is installed, an aggregate that is complete, unanimous and
+	// merge-eligible is the pass's approval evidence, so the labels follow
+	// the verdict the swarm actually recorded instead of the stage label the
+	// stage engine derived from that same verdict one step earlier. nil
+	// keeps the historical stage-label rule.
+	Verdict SelfSatisfyVerdictFunc
+}
+
+// SelfSatisfyVerdict is the recorded review aggregate for one PR head, as
+// the merge gates read it from review-verdicts.json
+// (review.Artifact.HasAggregateApproval). It is the evidence the
+// self-satisfy pass uses to authorise Prow's `lgtm` and `approved`.
+type SelfSatisfyVerdict struct {
+	// Found is true when the artifact holds an aggregate for the PR.
+	Found bool
+	// Approved is true only for a complete, unanimous, merge-eligible
+	// aggregate on HeadSHA: every configured perspective reported and every
+	// one of them is an approving verdict. It is the only state that may
+	// authorise the labels.
+	Approved bool
+	// Verdict is the aggregate's normalized verdict: approve,
+	// changes_requested, requires_human, reject or incomplete.
+	Verdict string
+	// HeadSHA is the head the aggregate judged. The pass refuses the labels
+	// when it is not the PR's current head.
+	HeadSHA string
+	// RecordedAt is when the aggregate was last merged into the artifact.
+	RecordedAt time.Time
+	// Perspectives lists the per-perspective verdicts ("security=approve",
+	// ...), sorted, so the audit trail can name what caused the labels.
+	Perspectives []string
+}
+
+// SelfSatisfyVerdictFunc resolves the recorded aggregate for repo#number at
+// head. ok is false when the artifact holds no verdict for the PR at all, in
+// which case the pass keeps its historical stage-label rule. A read failure
+// is reported the same way: refusing to label is always the safe direction.
+type SelfSatisfyVerdictFunc func(repo string, number int, head string) (SelfSatisfyVerdict, bool)
+
+// NewSelfSatisfyVerdict turns a recorded aggregate into the pass's view of
+// it. Approved is deliberately strict and independent of MergeEligible alone:
+// a verdict of approve with a perspective that withheld approval (an
+// advisory resolution of a requires_human), an open decision question, or an
+// incomplete set never authorises the labels.
+func NewSelfSatisfyVerdict(agg review.Aggregate) SelfSatisfyVerdict {
+	agg = agg.Normalize()
+	v := SelfSatisfyVerdict{
+		Found:        true,
+		Verdict:      string(agg.Verdict),
+		HeadSHA:      strings.TrimSpace(agg.HeadSHA),
+		RecordedAt:   agg.RecordedAt,
+		Perspectives: perspectiveVerdictList(agg.Perspectives),
+	}
+	v.Approved = agg.Verdict == review.VerdictApprove &&
+		agg.MergeEligible &&
+		!agg.RequiresHuman &&
+		!agg.DecisionRequested &&
+		len(agg.Perspectives) > 0 &&
+		unanimousApprove(agg.Perspectives)
+	return v
+}
+
+// unanimousApprove reports whether every recorded perspective is approve.
+func unanimousApprove(perspectives map[review.Perspective]review.Verdict) bool {
+	for _, verdict := range perspectives {
+		if verdict != review.VerdictApprove {
+			return false
+		}
+	}
+	return true
+}
+
+// perspectiveVerdictList renders the per-perspective verdicts as sorted
+// "perspective=verdict" pairs for the audit line.
+func perspectiveVerdictList(perspectives map[review.Perspective]review.Verdict) []string {
+	if len(perspectives) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(perspectives))
+	for p, v := range perspectives {
+		out = append(out, string(p)+"="+string(v))
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (p SelfSatisfyPolicy) effectiveMaxPerPass() int {
@@ -120,6 +207,16 @@ type SelfSatisfyEvent struct {
 	// Stage is the PR's stage label when it was labelled, so the audit
 	// trail tells an opt-in stage/050 write from an 080/095/100 one.
 	Stage string
+	// Evidence names what authorised the labels: "aggregate" when a recorded
+	// review aggregate approved the head, "stage" when the pass fell back to
+	// the stage label.
+	Evidence string
+	// Verdict, VerdictHead and Perspectives name the aggregate that caused
+	// the write, so the audit trail answers "which verdict labelled this PR,
+	// for which head, on which perspectives". Empty when Evidence is "stage".
+	Verdict      string
+	VerdictHead  string
+	Perspectives []string
 }
 
 // SelfSatisfyResult summarises one pass.
@@ -158,6 +255,12 @@ type selfSatisfyFacts struct {
 	// AllowReviewPending admits stage/050-review-pending alongside
 	// 080/095/100 (governor.merge_gate_self_satisfy_stage_050).
 	AllowReviewPending bool
+	// Verdict is the recorded aggregate for the PR. VerdictResolved is true
+	// when a resolver is installed and returned a verdict for this PR; the
+	// pass then decides the approval question from it instead of the stage
+	// label.
+	Verdict         SelfSatisfyVerdict
+	VerdictResolved bool
 }
 
 // selfSatisfyAuthorEligible reports whether the PR is the hive's own or a
@@ -214,6 +317,35 @@ func selfSatisfyStageSkipReason(labels []string, allowReviewPending bool) string
 	}
 }
 
+// selfSatisfyVerdictSkipReason decides the approval question from the
+// recorded aggregate. resolved is false when there is no verdict to judge (no
+// resolver, or none stored for the PR), so the caller falls back to the stage
+// label. When a verdict is present it is the only evidence that may authorise
+// the labels, and every non-approving or off-head verdict is a refusal:
+//   - an aggregate for a head the PR has since moved past (stale-head),
+//   - a perspective set that is incomplete (verdict incomplete),
+//   - any perspective that withheld approval (requires_human,
+//     changes_requested, reject), or an advisory resolution that left the
+//     aggregate approve without unanimity.
+func selfSatisfyVerdictSkipReason(f selfSatisfyFacts) (reason string, resolved bool) {
+	if !f.VerdictResolved {
+		return "", false
+	}
+	v := f.Verdict
+	if strings.TrimSpace(v.HeadSHA) == "" || !review.SameHeadSHA(v.HeadSHA, f.HeadSHA) {
+		return "verdict:stale-head", true
+	}
+	if !v.Approved {
+		switch verdict := strings.TrimSpace(v.Verdict); verdict {
+		case "", string(review.VerdictApprove):
+			return "verdict:not-unanimous", true
+		default:
+			return "verdict:" + verdict, true
+		}
+	}
+	return "", true
+}
+
 // selfSatisfySkipReason returns why the PR must not be labelled this pass, or
 // "" when it is eligible. CI and the changed-file ADOPTERS guard are evaluated
 // by the caller only after this cheap check.
@@ -239,7 +371,15 @@ func selfSatisfySkipReason(f selfSatisfyFacts) string {
 	if label := selfSatisfyExcludedLabel(f.Labels); label != "" {
 		return "label:" + strings.ToLower(label)
 	}
-	if reason := selfSatisfyStageSkipReason(f.Labels, f.AllowReviewPending); reason != "" {
+	// A recorded aggregate decides the approval question when there is one:
+	// an approving verdict is the evidence, and a non-approving verdict is a
+	// refusal even where the stage label would once have admitted the PR. A
+	// PR the artifact holds no verdict for keeps the historical stage rule.
+	if reason, resolved := selfSatisfyVerdictSkipReason(f); resolved {
+		if reason != "" {
+			return reason
+		}
+	} else if reason := selfSatisfyStageSkipReason(f.Labels, f.AllowReviewPending); reason != "" {
 		return reason
 	}
 	if hasLabel(f.Labels, selfSatisfyLGTMLabel) && hasLabel(f.Labels, selfSatisfyApprovedLabel) {
@@ -541,6 +681,15 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			if d := listed.GetBase().GetRepo().GetDefaultBranch(); d != "" {
 				pre.DefaultBranch = d
 			}
+			// The aggregate decides the approval question when the artifact
+			// holds one, so the cheap pre-filter must see it too: otherwise
+			// an App PR parked at review-pending is skipped before the fresh
+			// read can consult its approving verdict.
+			if policy.Verdict != nil {
+				if v, ok := policy.Verdict(displayRepo, number, pre.HeadSHA); ok {
+					pre.Verdict, pre.VerdictResolved = v, true
+				}
+			}
 			if reason := selfSatisfySkipReason(pre); reason != "" {
 				result.Skipped++
 				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, pre.HeadSHA, reason)
@@ -575,6 +724,11 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				Mergeable:          pr.Mergeable,
 				RequireMergeable:   true,
 				AllowReviewPending: policy.Stage050,
+			}
+			if policy.Verdict != nil {
+				if v, ok := policy.Verdict(displayRepo, number, head); ok {
+					facts.Verdict, facts.VerdictResolved = v, true
+				}
 			}
 			if facts.DefaultBranch == "" {
 				result.Skipped++
@@ -670,10 +824,16 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				continue
 			}
 			c.recordSelfSatisfyApplied(owner, repo, number, head)
-			event := SelfSatisfyEvent{Repo: displayRepo, Number: number, HeadSHA: head, Author: item.Author, Labels: append([]string(nil), labels...), Soak: policy.Soak, Stage: stagelabels.Current(facts.Labels).Label()}
+			event := SelfSatisfyEvent{Repo: displayRepo, Number: number, HeadSHA: head, Author: item.Author, Labels: append([]string(nil), labels...), Soak: policy.Soak, Stage: stagelabels.Current(facts.Labels).Label(), Evidence: "stage"}
+			if facts.VerdictResolved {
+				event.Evidence = "aggregate"
+				event.Verdict = facts.Verdict.Verdict
+				event.VerdictHead = facts.Verdict.HeadSHA
+				event.Perspectives = append([]string(nil), facts.Verdict.Perspectives...)
+			}
 			result.Applied++
 			result.AppliedPRs = append(result.AppliedPRs, event)
-			c.info("self-satisfy merge gate applied", "repo", displayRepo, "pr", number, "head", head, "author", item.Author, "labels", labels, "soak", policy.Soak, "stage", event.Stage)
+			c.info("self-satisfy merge gate applied", "repo", displayRepo, "pr", number, "head", head, "author", item.Author, "labels", labels, "soak", policy.Soak, "stage", event.Stage, "evidence", event.Evidence, "verdict", event.Verdict, "perspectives", strings.Join(event.Perspectives, ","))
 			if c.selfSatisfyAudit != nil {
 				c.selfSatisfyAudit(event)
 			}
