@@ -218,9 +218,10 @@ func (s *Service) File(ctx context.Context, m Message) Result {
 	// timestamp, which the issue body already records), so an old message
 	// redelivered is not dropped by retention before it can be deduped.
 	if lerr := s.opts.Ledger.record(LedgerEntry{Key: key, Repo: repo, Number: res.Number, URL: res.URL, FiledAt: time.Now()}); lerr != nil {
-		// The issue exists; a failed ledger write only means a replay
-		// could file a twin. The exact-title dedupe catches that, so this
-		// is logged, not fatal.
+		// The issue exists and the in-memory entry still dedupes an
+		// in-process replay; a failed write-through only loses durability
+		// across a restart, where the exact-title dedupe takes over. So
+		// this is logged, not fatal.
 		s.logger.Error("intake: ledger write failed", "error", lerr, "message", m.MessageID)
 	}
 	s.logger.Info("audit: intake filed", "outcome", OutcomeFiled,

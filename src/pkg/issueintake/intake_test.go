@@ -360,9 +360,9 @@ func TestNoFilerAvailable(t *testing.T) {
 	}
 }
 
-// A ledger that cannot be written still files: the issue exists, the
-// failure is logged, and a replay then relies on the exact-title reuse
-// instead of the ledger.
+// A ledger that cannot be written through still files, and an in-process
+// replay is still deduped from the in-memory map: only durability across
+// a restart is lost, where the exact-title reuse takes over.
 func TestUnwritableLedgerStillFiles(t *testing.T) {
 	ledger, err := OpenLedger("")
 	if err != nil {
@@ -387,11 +387,11 @@ func TestUnwritableLedgerStillFiles(t *testing.T) {
 	if res := svc.File(context.Background(), ownerMessage("Add a bulb mode")); res.Outcome != OutcomeFiled {
 		t.Fatalf("first outcome = %q, want filed despite the ledger", res.Outcome)
 	}
-	if res := svc.File(context.Background(), ownerMessage("Add a bulb mode")); res.Outcome != OutcomeFiled {
-		t.Fatalf("replay outcome = %q, want the exact-title fallback to file again", res.Outcome)
+	if res := svc.File(context.Background(), ownerMessage("Add a bulb mode")); res.Outcome != OutcomeReplay {
+		t.Fatalf("replay outcome = %q, want the in-memory dedupe to hold", res.Outcome)
 	}
-	if len(filer.reqs) != 2 {
-		t.Fatalf("filed %d issues, want 2 (the ledger could not dedupe)", len(filer.reqs))
+	if len(filer.reqs) != 1 {
+		t.Fatalf("filed %d issues, want 1", len(filer.reqs))
 	}
 }
 
