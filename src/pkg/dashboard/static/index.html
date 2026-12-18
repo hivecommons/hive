@@ -25649,6 +25649,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const r = stageTrackerReworkOf(item);
       if (!r) return '';
       if (r.state === 'requested' && r.evidence === 'queued') return 'queued';
+      // Nobody connected can push to the PR's branch (hivecommons/hive#25016).
+      if (r.state === 'requested' && r.evidence === 'no_pusher') return 'nobody can push';
       // A DCO ask on the pushed head queues no re-review (hivecommons/hive#17789).
       if (r.state === 'pushed' && /^(dco-missing|hive-signoff-attribution)$/.test(String(item.reason || '').trim())) return 'sign-off owed';
       return STAGE_TRACKER_REWORK_WORDS[r.state];
@@ -25707,6 +25709,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'acknowledged':
           return who + ' acknowledged · activity on the PR' + (since ? ' ' + since : '');
         default:
+          if (r.evidence === 'no_pusher') return 'rework waiting · no connected clanker can push to this branch';
           if (r.evidence === 'queued') return 'rework queued for ' + who + "'s clanker" + (r.ahead ? ' · ' + r.ahead + ' ahead' : '') + (since ? ' · queued ' + since : '');
           return 'rework requested' + (req ? ' ' + req : '') + ' · no response from ' + who + ' yet';
       }
@@ -44734,7 +44737,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               const closeReasons = b.closed_unmerged_reasons && (b.closed_unmerged || 0) > 0 ? ` (${b.closed_unmerged_reasons.superseded || 0} superseded · ${b.closed_unmerged_reasons.duplicate || 0} duplicate · ${b.closed_unmerged_reasons.other || 0} other)` : '';
               // PRs a replacement carried forward (#24969): counted through that chain, not as closed.
               const movedReasons = b.closed_unmerged_reasons && (b.closed_unmerged_reasons.moved || 0) > 0 ? ` · ${b.closed_unmerged_reasons.moved} moved into a replacement PR` : '';
-              const scoreFormula = measured ? ` × (1 − upper bound of fail) × (1 − upper bound of no ship)${((eff.rework_pushed_runs || 0) + (eff.rework_no_push_runs || 0)) > 0 ? ` × (1 − upper bound of rework no-push, ${eff.rework_no_push_runs || 0} of ${(eff.rework_pushed_runs || 0) + (eff.rework_no_push_runs || 0)} rework runs with a known push)` : ''}, over ${eff.runs} runs` : ' (first-pass bound only: no runs recorded, so the run factors were skipped)';
+              const scoreFormula = measured ? ` × (1 − upper bound of fail) × (1 − upper bound of no ship)${((eff.rework_pushed_runs || 0) + (eff.rework_no_push_runs || 0)) >= 10 ? ` × (1 − lower bound of rework no-push, ${eff.rework_no_push_runs || 0} of ${(eff.rework_pushed_runs || 0) + (eff.rework_no_push_runs || 0)} rework runs with a known push)` : ''}, over ${eff.runs} runs` : ' (first-pass bound only: no runs recorded, so the run factors were skipped)';
               const scoreLine = eff.rank ? `\nRank #${eff.rank} · score ${(Number(eff.score) || 0).toFixed(3)} = Wilson lower bound(${eff.first_pass_merged ?? '?'}/${eff.merged_prs ?? b.merged ?? 0} first pass)${scoreFormula}` : (unattributed ? '\nUnattributed: no model recorded, listed but not ranked' : `\nUnranked: fewer than ${data.min_merged_prs || 5} merged PRs${minRuns ? ` or ${minRuns} runs` : ''}`);
               const adjusted = eff.adjusted_score != null || eff.difficulty_factor != null
                 ? `\nAdjusted score ${(Number(eff.adjusted_score) || 0).toFixed(3)}${eff.adjusted_fallback ? ' (no merged PR of known difficulty: equals the raw score)' : ` = score × difficulty factor ${(Number(eff.difficulty_factor) || 1).toFixed(2)}`}` : '';

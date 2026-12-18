@@ -38,6 +38,10 @@ const (
 	// reworkEvidenceCommit: the PR head is no longer the one the request
 	// named.
 	reworkEvidenceCommit = "commit"
+	// reworkEvidenceNoPusher: nobody connected can push to the PR's branch,
+	// so the rework waits for someone who can
+	// (hivecommons/hive#25016).
+	reworkEvidenceNoPusher = "no_pusher"
 
 	// reworkActivitySlack is how far past the request (or the hive's own
 	// nudge comment) updated_at must move before it counts as somebody
@@ -139,6 +143,10 @@ type StageTrackerFixWork struct {
 	InFlight     bool
 	DispatchedAt time.Time
 	Mode         string
+	// NoPusher: nobody connected can push to the PR's branch, so the rework
+	// waits for someone who can (hivecommons/hive#25016). Set for a queued
+	// PR and for a 072 PR that is in no queue.
+	NoPusher bool
 }
 
 // stageTrackerFixWorkLookup is the live fix-queue lookup the tracker uses:
@@ -207,6 +215,7 @@ func stageTrackerReworkFor(it StageTrackerItem, login string, stage stagelabels.
 	if fixWork != nil {
 		var queued *StageTrackerFixWork
 		var queuedActor string
+		var noPusher bool
 		for _, actor := range actors {
 			w, ok := fixWork(actor, it.Repo, it.Number)
 			if !ok {
@@ -220,6 +229,9 @@ func stageTrackerReworkFor(it StageTrackerItem, login string, stage stagelabels.
 				}
 				return out
 			}
+			if w.NoPusher {
+				noPusher = true
+			}
 			if w.Queued && queued == nil {
 				wc := w
 				queued, queuedActor = &wc, actor
@@ -231,6 +243,12 @@ func stageTrackerReworkFor(it StageTrackerItem, login string, stage stagelabels.
 				q := queued.QueuedAt
 				out.Since = &q
 			}
+		}
+		if noPusher {
+			// Nobody connected can push to the PR's branch: the rework
+			// waits for someone who can (hivecommons/hive#25016), queued
+			// or not.
+			out.Evidence = reworkEvidenceNoPusher
 		}
 	}
 	// Acknowledged: the PR moved after the request and after the hive's own

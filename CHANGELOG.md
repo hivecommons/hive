@@ -11,6 +11,40 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.298.3)
+
+### Fixed
+
+- A local reviewer-farm worker can now deliver a review from an operator's laptop: the worker prompt points at `bin/hive-review-verdict.sh` and the external verdict route instead of the pod-only `hive-review.sh`, `HIVE_URL` is exported so the client targets the hive the farm gated against, and `HIVE_REVIEWER_FARM_REPOS` keeps a single-repository farm from claiming work its grant does not cover (#25102).
+
+## 2026-12-18 (v6.298.2)
+
+### Fixed
+
+- The ACMM gap-issue preview (`GET /api/acmm/issues`, the admin MCP `acmm.file_issues` preview) now waits out a constrained GitHub API budget exactly like the ACMM evaluation does — a deferred preview reports the budget reason instead of scanning — and, when it does run, lists the repository's open issues once for the whole batch instead of once per criterion (#25075).
+
+## 2026-12-18 (v6.298.1)
+
+### Fixed
+
+- The dashboard's one-click ACMM gap filing (and the admin MCP batch that shares it) now reuses a matching open Linear issue instead of creating a duplicate, and a reused issue is audited as `hive_issue_reused` instead of `hive_issue_created`, so the issue-created counts and the audit log no longer record a reuse as a new issue (#25074).
+
+## 2026-12-18 (v6.298.0)
+
+### Added
+
+- "Release to the fix queue" is the operator's alternative to a forced takeover: a PR parked on a dead or claimed lane can now go unclaimed instead of being adopted, so any relay, hive lane or person may pick it up. Offered on the same surfaces as Adopt (the row menu, the takeover actions and the decision park) under the same eligibility gate, it clears the `adoption/supersede` request label, a queued Adopt now and a pending reroute, then enqueues the PR as a holder-less fix-queue item whose prompt tells the taking lane whose PR it is and to carry the author's commits and sign-off (#25040).
+
+### Fixed
+
+- Model rankings no longer trust the relay's self-report for whether a rework run pushed: the hub checks GitHub when the run ends, only checked runs (`fix_push_checked`) enter the rework factor, and the factor waits for 10 known runs and then charges the lower Wilson bound, so one rework run can no longer zero a model's score ([#25017](https://github.com/hivecommons/hive/issues/25017)).
+
+## 2026-12-18 (v6.297.0)
+
+### Added
+
+- Operators can now enable `review.external_verdicts` and manage its reviewer grants from Settings, Features, Review Gate instead of hand-editing `hive.yaml`: the owner-only switch and grant editor save through `PUT /api/config/review`, normalize login and role case the way the loader does, refuse an empty grant list, a role other than reviewer, a duplicate login, and, when enabling, a repository that is not `owner/name`, and the copy states that a granted login may record a verdict only for its named repositories, that the hive never approves or merges, that the grant requires the reviewer role, and that this route does not check a contributor tier ([#24977](https://github.com/hivecommons/hive/issues/24977)).
+
 ## 2026-12-18 (v6.296.1)
 
 ### Fixed

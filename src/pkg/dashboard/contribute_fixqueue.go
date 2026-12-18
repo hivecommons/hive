@@ -109,7 +109,9 @@ type WSFixPR struct {
 	RerouteReason string `json:"reroute_reason,omitempty"`
 	// Author is the PR author's login (hivecommons/hive#24967): the rework
 	// run record keeps it so the contributor run history can say whose PR
-	// each rework run was for. Empty when the hive never learned it.
+	// each rework run was for, and the fix-pr prompt names them when the
+	// fix lands on another contributor's relay (hivecommons/hive#25016).
+	// Empty when the hive never learned it.
 	Author string `json:"author,omitempty"`
 	// ReleasedToQueue says the item was released to the unclaimed queue
 	// rather than rerouted to this relay: the prompt words the hand-off as
@@ -125,14 +127,43 @@ type WSFixPR struct {
 
 // fixPRInstruction is the prompt shipped with a fix-pr task.
 func fixPRInstruction(prs []WSFixPR, mode fixqueue.Mode) string {
+	return fixPRInstructionFor("", prs, mode)
+}
+
+// fixPRInstructionFor is fixPRInstruction for the relay's contributor login.
+// A PR whose author is known and is not login — and is not rerouted — is
+// someone else's: the prompt says who opened it, that the relay can push to
+// its branch, and to sign off only the commits it adds, never to squash or
+// rewrite the author's (hivecommons/hive#25016). An empty login, a PR the
+// relay's own, an unknown author or a rerouted PR keeps today's text.
+func fixPRInstructionFor(login string, prs []WSFixPR, mode fixqueue.Mode) string {
 	var b strings.Builder
-	if len(prs) == 1 {
+	theirs := func(pr WSFixPR) bool {
+		// An empty login (fixPRInstruction, the compatibility wrapper)
+		// knows nothing about the relay, so every PR keeps today's text.
+		return login == "" || pr.Author == "" || pr.RerouteFrom != "" || strings.EqualFold(pr.Author, login)
+	}
+	others := 0
+	for _, pr := range prs {
+		if !theirs(pr) {
+			others++
+		}
+	}
+	switch {
+	case len(prs) == 1 && others == 1:
+		fmt.Fprintf(&b, "PR %s#%d is off the happy path and the hive has given it to you. @%s opened it, not you. You can push to its branch.\n\n", prs[0].Repo, prs[0].Number, prs[0].Author)
+	case others > 0:
+		fmt.Fprintf(&b, "%d PRs are off the happy path for the same cause and the hive has given them to you.\n\n", len(prs))
+	case len(prs) == 1:
 		fmt.Fprintf(&b, "Your PR %s#%d is off the happy path and the hive has returned it to you.\n\n", prs[0].Repo, prs[0].Number)
-	} else {
+	default:
 		fmt.Fprintf(&b, "%d of your PRs are off the happy path for the same cause and the hive has returned them to you.\n\n", len(prs))
 	}
 	for _, pr := range prs {
 		fmt.Fprintf(&b, "- %s#%d", pr.Repo, pr.Number)
+		if !theirs(pr) {
+			fmt.Fprintf(&b, " (opened by @%s)", pr.Author)
+		}
 		if head := shortSHA(pr.HeadSHA); head != "" {
 			fmt.Fprintf(&b, " (head %s)", head)
 		}
@@ -156,6 +187,10 @@ func fixPRInstruction(prs []WSFixPR, mode fixqueue.Mode) string {
 		} else {
 			b.WriteString(fixPRRerouteInstruction(prs[0]))
 		}
+	} else if others > 0 {
+		fmt.Fprintf(&b, "\nWork on the EXISTING PR branch: run \"gh pr checkout %d --repo %s\", fix the cause and push to that same branch. ", prs[0].Number, prs[0].Repo)
+		b.WriteString("Sign off only the commits you add. Do not squash the author's commits or change their author or Signed-off-by lines. ")
+		b.WriteString("Do not open a new PR. When the new head is green the PR returns to the normal review and merge path automatically.\n")
 	} else {
 		b.WriteString("\nWork on the EXISTING PR branch: check it out, fix the cause, and push a new head to the same branch with the same DCO sign-off. ")
 		b.WriteString("Do not open a new PR. When the new head is green the PR returns to the normal review → merge path automatically.\n")
@@ -945,7 +980,7 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, d *fixqueue.Disp
 		Kind: taskKindFixPR, Priority: priority, Mode: string(d.Mode),
 		Repo: assign.Repo, Number: assign.Number, Title: assign.Title, URL: assign.URL,
 		Forge: repoScopeDefaultForge, Host: h.assignmentHost(),
-		FixPRs: prs, Prompt: fixPRInstruction(prs, d.Mode),
+		FixPRs: prs, Prompt: fixPRInstructionFor(owner, prs, d.Mode),
 		PlainTextAgentFooter: h.plainTextAgentFooter(),
 	}
 	if h.fixDispatched != nil {
@@ -1159,12 +1194,21 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		}
 	}
 	h.recordFixTaskFinished(c, taskID, prs, dispatchedAt)
-	h.recordFixTaskRun(c, taskID, prs, dispatchedAt, fixRunResult{
+	// #25017: the hub asks GitHub itself whether the run pushed, whoever
+	// opened the PR and whatever the agent printed; the relay's frame is the
+	// fallback, kept only when GitHub gave no clear answer.
+	// The GitHub reads run off this goroutine (the session read loop).
+	relayPush := fixRunPushState(prs, msg.PRURL, msg.CompletionSignal)
+	h.recordFixTaskRunAfterPushCheck(c, user, taskID, prs, dispatchedAt, fixRunResult{
 		Outcome:          outcomeCompleted,
-		Push:             fixRunPushState(prs, msg.PRURL, msg.CompletionSignal),
 		CompletionSignal: msg.CompletionSignal,
 		Reason:           strings.TrimSpace(reason),
 		ModelVersion:     msg.ModelVersion,
+	}, func(push string, checked bool) (string, bool) {
+		if !checked {
+			return relayPush, false
+		}
+		return push, true
 	})
 	// hivecommons/hive#25016: a completion whose push GitHub refused is not
 	// a finished fix. The PRs go back in the queue with the retry backoff
@@ -1627,13 +1671,26 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		failedPRs = assign.FixPRs
 	}
 	failureKind := recordedTaskFailureKind(msg)
-	h.recordFixTaskRun(c, msg.TaskID, failedPRs, dispatchedAt, fixRunResult{
+	// #25017: ask GitHub whether the failed run pushed. A push is a push even
+	// though the run then failed. A GitHub-confirmed no-push is charged only
+	// when the failure was on the task's merits; anything else keeps the
+	// failure's own state, unchecked, so an environment failure stays
+	// uncharged.
+	// The GitHub reads run off this goroutine (the session read loop).
+	h.recordFixTaskRunAfterPushCheck(c, user, msg.TaskID, failedPRs, dispatchedAt, fixRunResult{
 		Outcome:       outcomeFailed,
-		Push:          fixFailedPushState(failureKind),
 		FailureKind:   failureKind,
 		FailureReason: msg.FailureReason,
 		Reason:        reason,
 		ModelVersion:  msg.ModelVersion,
+	}, func(push string, checked bool) (string, bool) {
+		switch {
+		case checked && push == fixPushPushed:
+		case checked && push == fixPushNone && fixFailedPushState(failureKind) == fixPushNone:
+		default:
+			return fixFailedPushState(failureKind), false
+		}
+		return push, true
 	})
 	// hivecommons/hive#23927: a failure that says GitHub refused the push
 	// holds the contributor out of the repository. hivecommons/hive#25016:
@@ -1878,9 +1935,13 @@ func (h *ContributeWSHub) FixQueueItems(username string) []fixqueue.Item {
 // FixWorkFor reports where the fix work for repo#number stands in
 // the global fix queue: waiting behind other fixes (Queued, with how many
 // are ahead) or handed to a relay as a fix-pr task (InFlight, with when
-// and in which mode). The stage tracker reads it as the rework-pickup
-// signal on a waiting-on row (hivecommons/hive#15280). ok is false when the
-// PR is in neither.
+// and in which mode). NoPusher says nobody connected can push to the PR's
+// branch (hivecommons/hive#25016); it is answered for a queued PR and for a
+// 072 PR that is in no queue, so the tracker can say the rework waits for
+// someone who can. The stage tracker reads FixWorkFor as the
+// rework-pickup signal on a waiting-on row (hivecommons/hive#15280). ok is
+// false when the PR is in neither and nobody-connected-cannot-push does not
+// apply.
 func (h *ContributeWSHub) FixWorkFor(username, repo string, number int) (StageTrackerFixWork, bool) {
 	if h == nil || repo == "" || number <= 0 {
 		return StageTrackerFixWork{}, false
@@ -1896,8 +1957,13 @@ func (h *ContributeWSHub) FixWorkFor(username, repo string, number int) (StageTr
 	}
 	for i, it := range sched.Queued("") {
 		if it.Key() == key {
-			return StageTrackerFixWork{Queued: true, QueuedAt: it.EnqueuedAt, Ahead: i}, true
+			return StageTrackerFixWork{Queued: true, QueuedAt: it.EnqueuedAt, Ahead: i, NoPusher: h.fixNoPusher(repo, number)}, true
 		}
+	}
+	// A 072 PR that is in no queue still answers whether nobody connected
+	// can push to it.
+	if rec, ok := h.stageStoreOrShared().Get(key); ok && rec.Stage == stagelabels.ReturnedToContributor && h.fixNoPusher(repo, number) {
+		return StageTrackerFixWork{NoPusher: true}, true
 	}
 	return StageTrackerFixWork{}, false
 }
