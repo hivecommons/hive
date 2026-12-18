@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -226,7 +227,8 @@ func TestDashboardSelfServiceUXEscaping(t *testing.T) {
 // (#24791): the four buttons exist per row and call their handlers, the
 // pending/delivered badges render from the API's pending_actions, every
 // server-provided action field is escaped, and the upgrade prompt accepts
-// only a channel name or a commit SHA.
+// only a channel name or a commit SHA. Each action carries the owner's
+// hivectl-signed approval, and the spoke's reported result renders as a badge.
 func TestDashboardSelfServiceUXOwnerActions(t *testing.T) {
 	html := dashScript(t)
 	for _, want := range []string{
@@ -237,7 +239,10 @@ func TestDashboardSelfServiceUXOwnerActions(t *testing.T) {
 		`pending_actions`,
 		`ss-badge pending`,
 		`acknowledged: !!a.acknowledged`,
-		`kind: kind, args: args || {}`,
+		`kind: kind, args: args, approval: signed.approval`,
+		`result: String(a.result || '')`,
+		`hivectl owner-action sign --key-file`,
+		`parseSelfServiceOwnerApproval(v, kind, args)`,
 		`{ target: value } : { channel: value }`,
 		`queueSelfServiceOwnerAction(id, 'breaker', { state: state })`,
 	} {
@@ -250,6 +255,7 @@ func TestDashboardSelfServiceUXOwnerActions(t *testing.T) {
 		`esc(a.kind)`,
 		`esc(selfServiceAgo(a.requestedAt))`,
 		`esc(acts[i].kind)`,
+		`escAttr(tip)`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("dashboardHTML is missing escaped action render %q", want)
@@ -287,4 +293,20 @@ func TestDashboardSelfServiceUXBuildLine(t *testing.T) {
 			t.Errorf("dashboardHTML is missing %q", want)
 		}
 	}
+}
+
+func TestSelfServiceOwnerSignCommandQuotesArguments(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not on PATH; owner-action signing command was not exercised")
+	}
+	script := npsHubJSFunc(t, dashScript(t), "selfServiceOwnerSignCommand") + `
+const assert = require('node:assert/strict');
+const _selfServiceHives = [{id: "byo-alice--lab west", owner: "Alice's account"}];
+assert.equal(
+  selfServiceOwnerSignCommand("byo-alice--lab west", "switch channel", {channel: "owner's choice"}),
+  "hivectl owner-action sign --key-file '<owner-key>' --hive 'byo-alice--lab west' --owner 'Alice'\\''s account' --kind 'switch channel' --arg 'channel=owner'\\''s choice'"
+);
+`
+	runDashboardJS(t, node, script)
 }

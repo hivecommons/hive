@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/adminmcp"
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 // acmmRepoSlug compares a dashboard repo name or MCP slug against this hive's
@@ -119,10 +120,24 @@ func (s *Server) handleACMMIssuePreview(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, "ACMM evaluation unavailable or stale: "+eval.Error+eval.StaleReason, http.StatusServiceUnavailable)
 		return
 	}
+	// The preview's open-issue matching spends up to a few hundred REST calls
+	// over the recommended criteria, so it waits out the API budget exactly
+	// like the evaluation pass (#25075): a deferred preview reports the
+	// reason instead of scanning. The evaluation gate above only fires when
+	// the hour-long cache is expired; a fresh cache must not let the preview
+	// spend the budget the evaluation just refused to.
+	if reason, deferred := s.acmmBudgetDeferral(); deferred {
+		jsonError(w, reason, http.StatusServiceUnavailable)
+		return
+	}
 	for _, result := range eval.RepoResults {
 		if strings.EqualFold(acmmRepoSlug(target.owner, result.Repo), target.slug()) {
 			ctx, cancel := context.WithTimeout(r.Context(), acmmEvalTimeout)
 			defer cancel()
+			// One preview is one read-only request over one repository, so
+			// every criterion's dedupe lookup shares its open-issue listing
+			// instead of listing the repository once per criterion (#25075).
+			ctx = github.WithIssueScanScope(ctx)
 			plan, approvals := s.planACMMIssues(ctx, target, result.CriteriaResults, selection)
 			plan.PreviewID = rand.Text()
 			now := time.Now().UTC()
@@ -210,6 +225,7 @@ func (s *Server) previewACMMFiling(ctx context.Context, target acmmFilingTarget,
 
 func acmmIssueOutcome(item adminmcp.ACMMIssueItem, issue acmmFiledIssue, defaultAction string) adminmcp.ACMMIssueItem {
 	item.Number, item.URL, item.Identifier = issue.number, issue.url, issue.identifier
+	item.LabelsMissing = issue.labelsMissing
 	switch {
 	case issue.skipped != "":
 		item.Action, item.Reason = "skip", issue.skipped

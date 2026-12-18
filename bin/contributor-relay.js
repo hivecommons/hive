@@ -125,6 +125,7 @@ const {
 // Cross-process quota-pool store + scoped override channel (hivecommons/hive#6953).
 const quotaPoolStore = require('./lib/quota-pool-store.js');
 const relayBudget = require('./lib/relay-budget.js');
+const relayReexec = require('./lib/contributor-relay-reexec.js');
 const { parseModelRotation, createModelRotation } = require('./lib/model-rotation.js');
 
 const rawHub = process.env.HIVE_HUB || 'wss://hive.hivecommons.dev/contribute';
@@ -863,9 +864,15 @@ const AUTO_UPDATE_FETCH_TIMEOUT_MS = Number(process.env.HIVE_RELAY_AUTO_UPDATE_F
 // Loop guard: remember the SHA we last updated to, so a re-exec that finds
 // itself still behind on the same SHA stops trying rather than looping.
 let autoUpdateLastAppliedSha = null;
-// Track whether we are currently in an auto-update re-exec (set by the
-// re-exec path before exec-ing the new process).
-let autoUpdateReexecing = false;
+// Track whether we are currently in an auto-update re-exec. The forwarding
+// parent sets HIVE_RELAY_AUTO_UPDATE_REEXEC before spawning the new build, so
+// a fresh relay starts knowing it was re-execed; the re-exec path also sets
+// this flag in-process while handing over.
+let autoUpdateReexecing = process.env.HIVE_RELAY_AUTO_UPDATE_REEXEC === '1';
+// The relay watch-log mirror (bin/lib/contributor-relay-log.js), kept so the
+// auto-update handoff can stop it: the re-execed build opens - and truncates -
+// the same file, and the forwarding parent must not keep writing into it.
+let relayLogMirror = null;
 
 // After the hub sends an explicit task_unavailable negative-ack (no admissible
 // work, a disabled tier, a concurrency limit, or a token-mint failure — see
@@ -5173,8 +5180,10 @@ function chooseHubForNextTask(reason) {
 }
 
 function sendReadyForNextTask(reason) {
-  // Task boundary: periodic auto-update check
-  checkAndApplyUpdate({ isPeriodic: true });
+  // Task boundary: periodic auto-update check. On a re-exec this process has
+  // become the forwarding parent for the new build, and must not ask for work
+  // the new build will take.
+  if (checkAndApplyUpdate({ isPeriodic: true })) return;
   const hub = chooseHubForNextTask(reason);
   if (hub) requestWork(hub, reason);
 }
@@ -7150,15 +7159,71 @@ function looksLikeModelName(m) {
   return typeof m === 'string' && m !== '' && !m.startsWith('<');
 }
 
-// detectClaudeModel: newest ~/.claude/projects/*/*.jsonl, latest assistant
-// turn's message.model (same source claude_scanner.go aggregates for cost).
-function claudeTranscriptFiles() {
-  const files = [];
-  for (const d of fs.readdirSync(CLAUDE_PROJECTS_DIR, { withFileTypes: true })) {
+// Claude Code keeps one project directory per launch directory, named after
+// that path with every character other than [A-Za-z0-9] replaced by '-'.
+// Names longer than this are cut and given a hash suffix by newer versions,
+// so a long name is matched on its cut prefix.
+const CLAUDE_PROJECT_NAME_MAX = 200;
+
+function claudeProjectDirName(dir) {
+  return String(dir || '').replace(/[^A-Za-z0-9]/g, '-');
+}
+
+// claudeSessionCwd is the directory the relay launches claude in: the task
+// workspace for a headless one-shot run, the agent cwd for the tmux pane
+// (recreateTmuxSession).
+function claudeSessionCwd() {
+  return CONTRIBUTOR_MODE === MODE_HEADLESS ? activeWorkspaceDir : (AGENT_CWD || process.cwd());
+}
+
+// claudeTaskProjectDirs lists the project directories Claude Code would use
+// for claudeSessionCwd. The realpath is tried too: claude names the directory
+// after its own process.cwd(), which resolves symlinks (/var -> /private/var).
+function claudeTaskProjectDirs() {
+  const cwd = claudeSessionCwd();
+  if (!cwd) return [];
+  const names = new Set([claudeProjectDirName(cwd)]);
+  try { names.add(claudeProjectDirName(fs.realpathSync(cwd))); } catch (_) {}
+  let entries;
+  try { entries = fs.readdirSync(CLAUDE_PROJECTS_DIR, { withFileTypes: true }); } catch (_) { return []; }
+  const dirs = [];
+  for (const d of entries) {
     if (!d.isDirectory()) continue;
-    const dir = path.join(CLAUDE_PROJECTS_DIR, d.name);
-    for (const f of fs.readdirSync(dir)) {
-      if (f.endsWith('.jsonl')) files.push(path.join(dir, f));
+    for (const n of names) {
+      const match = n.length > CLAUDE_PROJECT_NAME_MAX
+        ? d.name.startsWith(n.slice(0, CLAUDE_PROJECT_NAME_MAX))
+        : d.name === n;
+      if (match) { dirs.push(path.join(CLAUDE_PROJECTS_DIR, d.name)); break; }
+    }
+  }
+  return dirs;
+}
+
+// claudeTranscriptFiles: the main session files of the claude this relay
+// launched, and only those (#25107). Every Claude Code session on the
+// machine writes under ~/.claude/projects, so the newest file there can be
+// the contributor's own interactive session or a second relay's, whose
+// model, tokens, effort and transcript would then be credited to this task.
+// Only the project directory for the relay's launch directory is read, and
+// only files written since this relay started (bounded like
+// newestCodexRollout, #21736, and newestOmpSession, #22887). No match means
+// no model and no usage, never another session's. Subagent transcripts live
+// under <session>/subagents/ and are not read here (#25038).
+// detectClaudeModel then takes the latest assistant turn's message.model
+// (same source claude_scanner.go aggregates for cost).
+function claudeTranscriptFiles() {
+  const startedMs = Date.parse(relayStartedAt);
+  const files = [];
+  for (const dir of claudeTaskProjectDirs()) {
+    let names;
+    try { names = fs.readdirSync(dir); } catch (_) { continue; }
+    for (const f of names) {
+      if (!f.endsWith('.jsonl')) continue;
+      const file = path.join(dir, f);
+      try {
+        const st = fs.statSync(file);
+        if (st.isFile() && st.mtimeMs >= startedMs) files.push(file);
+      } catch (_) {}
     }
   }
   return files;
@@ -8292,8 +8357,8 @@ function sumUsageSince(file, sinceMs, classify, usageOf) {
   }
 }
 
-// claudeUsageSince sums the executor's token usage over the newest claude
-// session's turns written since the task began (#22331). The usage block is
+// claudeUsageSince sums the executor's token usage over the relay's own
+// claude session's turns written since the task began (#22331, #25107). The usage block is
 // claude's own message.usage shape, the same one claude_scanner.go reads for
 // cost attribution.
 function claudeUsageSince(sinceMs) {
@@ -11971,43 +12036,96 @@ function performUpdate(repoRoot, branch, fromSha, toSha) {
   }
 }
 
-// Re-exec the current process with the same arguments.
-// Sets a marker env var so the new process knows it was re-execed.
+// Re-exec the relay on the new build, replacing it in place as far as the
+// launcher can tell (#25042). The launcher `wait`s on this pid in the
+// foreground and signals it; Node has no execve binding, so the first re-exec
+// turns this pid into a forwarding parent (bin/lib/contributor-relay-reexec.js)
+// that spawns the new build, forwards signals to it and exits with its status.
+// A relay already running under that parent does not spawn a grandchild: it
+// tears down and exits with RELAY_REEXEC_EXIT_CODE, and the parent starts the
+// next build, so there is never more than one forwarding parent per launcher.
+//
+// Returns true when the handoff happened (callers must not continue relay
+// work), false when the new build could not be started, leaving the current
+// build running exactly as it was.
+let reexecForwarding = false;
+function stopRelayForReexec() {
+  // All synchronous, so a signal arriving mid-handoff is delivered only after
+  // the new handlers are in place.
+  // Stop accepting work: nothing new may start against a process that is
+  // about to stop being the relay.
+  shuttingDown = true;
+  // The new build opens (and truncates) the same watch log; stop writing it.
+  if (relayLogMirror) { relayLogMirror.stop(); relayLogMirror = null; }
+  // Drop the hub connections; the new build reconnects on its own.
+  hubs.forEach(hub => stopHub(hub, 'auto-update re-exec'));
+  // Release everything the new build re-claims at startup - the instance pid
+  // record above all, or its claim would refuse against this process.
+  cleanup();
+}
 function reexecRelay() {
   autoUpdateReexecing = true;
+  reexecForwarding = true;
+  if (relayReexec.hasForwardingParent()) {
+    console.log(`Auto-update: relay (pid ${process.pid}) exiting so its forwarding parent (pid ${process.ppid}) starts the new build`);
+    stopRelayForReexec();
+    exitProcess(relayReexec.RELAY_REEXEC_EXIT_CODE);
+    return true;
+  }
+  // process.argv.slice(1) is [script, ...args]: the child's argv must match
+  // the parent's exactly, or a positional such as --check-admission shifts.
   const args = process.argv.slice(1);
-  const env = { ...process.env, HIVE_RELAY_AUTO_UPDATE_REEXEC: '1' };
-  console.log(`Auto-update: re-execing relay (pid ${process.pid}) with args: ${args.join(' ')}`);
+  console.log(`Auto-update: re-execing relay in place (pid ${process.pid} becomes the forwarding parent for the new build) with args: ${args.join(' ')}`);
   try {
-    // spawn with detached: false so we wait for the child to take over
-    // Actually, we want to replace the current process. Use execFileSync
-    // but that doesn't work for node. We'll use spawn and exit.
-    const child = spawn(process.execPath, [process.argv[1], ...args], {
-      stdio: 'inherit',
-      env,
-      cwd: process.cwd(),
-    });
-    child.on('exit', (code) => {
-      process.exit(code ?? 0);
-    });
-    child.on('error', (err) => {
-      console.error(`Auto-update: re-exec failed: ${err.message}`);
-      autoUpdateReexecing = false;
-    });
-    // The parent should exit, the child continues
-    process.exit(0);
+    relayReexec.becomeForwardingParent({ args, exit: exitProcess });
   } catch (e) {
     console.error(`Auto-update: re-exec spawn failed: ${e.message}`);
     autoUpdateReexecing = false;
+    reexecForwarding = false;
     return false;
   }
-  return true; // never reached, but keeps linter happy
+  stopRelayForReexec();
+  return true;
+}
+
+// Bounded wait for the auto-update handoff, seen from the new build's side.
+// The forwarding parent that reexecRelay() leaves behind holds this instance's pid
+// record until its teardown finishes, and it releases the record immediately
+// after spawning the new build - but under load (several relays, agents
+// saturating the host) that release can lag the new build's claim by more
+// than the instant it normally takes, and the claim would see a live relay
+// (the parent) holding the record and refuse to start, turning the update
+// into a dead relay. Only a process actually spawned as a re-exec waits, and
+// only while the record still names its own parent.
+const REEXEC_HANDOFF_WAIT_MS = 5000;
+const REEXEC_HANDOFF_POLL_MS = 50;
+function reexecPredecessorHoldsRecord() {
+  let raw = null;
+  try { raw = fs.readFileSync(RELAY_PID_FILE, 'utf8'); } catch (_) { return false; }
+  let existing = null;
+  try { existing = JSON.parse(raw); } catch (_) { return false; }
+  return !!existing && existing.pid === process.ppid;
+}
+function waitForReexecHandoff() {
+  if (process.env.HIVE_RELAY_AUTO_UPDATE_REEXEC !== '1') return;
+  const deadline = Date.now() + REEXEC_HANDOFF_WAIT_MS;
+  while (reexecPredecessorHoldsRecord()) {
+    if (Date.now() >= deadline) {
+      console.warn(`Auto-update: the previous relay (pid ${process.ppid}) still holds this instance's record after ${REEXEC_HANDOFF_WAIT_MS}ms; trying to claim it anyway`);
+      return;
+    }
+    sleepMs(REEXEC_HANDOFF_POLL_MS);
+  }
 }
 
 // Check for updates and apply if behind. Returns true if updated and re-execed.
 function checkAndApplyUpdate(opts = {}) {
   const { isLaunch = false, isPeriodic = false } = opts;
   if (!AUTO_UPDATE_ENABLED) return false;
+
+  // Already handed off: this process is only the forwarding parent for a
+  // re-execed build and must neither update nor spawn again.
+  if (reexecForwarding) return false;
 
   const repoRoot = getRepoRoot();
   if (!repoRoot) {
@@ -12022,6 +12140,14 @@ function checkAndApplyUpdate(opts = {}) {
       console.log(`Auto-update: re-execed but still at ${currentSha.slice(0, 8)} (same as last applied), stopping retry loop`);
       return false;
     }
+  }
+
+  // Never hand off mid-task: the forwarding parent's teardown must not
+  // interrupt a live agent. The periodic checks arm only between tasks, but
+  // the launch-time and task-boundary paths must not assume that.
+  if (currentTask) {
+    console.log('Auto-update: a task is in flight; deferring the update to the next task boundary');
+    return false;
   }
 
   if (hasLocalModifications(repoRoot)) {
@@ -18290,6 +18416,10 @@ if (CHECK_ADMISSION) {
     explicitReasoningEffort,
     refreshObservedEffort,
     observedClaudeEffort,
+    detectClaudeModel,
+    claudeUsageSince,
+    auditTranscriptFile,
+    claudeProjectDirName,
     observedCopilotEffort,
     observedCodexEffort,
     observedOmpEffort,
@@ -18602,13 +18732,14 @@ if (CHECK_ADMISSION) {
     checkAndApplyUpdate,
     armAutoUpdatePeriodicCheck,
     disarmAutoUpdatePeriodicCheck,
+    reexecRelay,
     __setAutoUpdateLastAppliedSha: (sha) => { autoUpdateLastAppliedSha = sha; },
     __getAutoUpdateLastAppliedSha: () => autoUpdateLastAppliedSha,
     __setAutoUpdateReexecing: (v) => { autoUpdateReexecing = v; },
   };
 } else {
   if (process.env.HIVE_RELAY_LOG_FILE && !process.env.HIVE_CONTAINER_NAME) {
-    require('./lib/contributor-relay-log.js').mirrorRelayOutput(process.env.HIVE_RELAY_LOG_FILE);
+    relayLogMirror = require('./lib/contributor-relay-log.js').mirrorRelayOutput(process.env.HIVE_RELAY_LOG_FILE);
   }
   // #22606: opt-in, sanitized console diagnostics spool, local and container
   // modes alike. A no-op unless HIVE_CONSOLE_DIAGNOSTICS opts a hive in.
@@ -18654,12 +18785,19 @@ if (CHECK_ADMISSION) {
   logBatchConfig();
   // Claim this instance's pid record before anything else writes it (or starts
   // an agent): a second process on the same record is refused here, and only
-  // here, so two relays can never fight over one record (#14833).
+  // here, so two relays can never fight over one record (#14833). When this
+  // relay was spawned by an auto-update re-exec, the forwarding parent it
+  // replaces still holds the record for the instant its teardown takes; the
+  // bounded wait just above covers that handoff so the claim never refuses
+  // against our own predecessor.
+  waitForReexecHandoff();
   if (!claimRelayPidRecord()) process.exit(1);
   writeRelayPidFile();
   writeRelayStatus();
-  // Launch-time auto-update check
-  checkAndApplyUpdate({ isLaunch: true });
+  // Launch-time auto-update check. On a re-exec this process becomes the
+  // forwarding parent for the new build; connecting and arming the periodic
+  // check belong to that build alone.
+  if (checkAndApplyUpdate({ isLaunch: true })) return;
   connect();
   // Arm periodic auto-update check at task boundaries
   armAutoUpdatePeriodicCheck();

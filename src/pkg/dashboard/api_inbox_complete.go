@@ -147,14 +147,11 @@ func (s *Server) handleInboxComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	it, found, err := svc.Find(ctx, req.Source, req.ItemID)
-	if !found {
-		msg := "unknown inbox item"
-		if err != nil {
-			msg += ": " + err.Error()
-		}
-		jsonError(w, msg, http.StatusNotFound)
+	if !found || !s.inboxItemVisibleToRequest(r, svc, req.Source, req.ItemID) {
+		jsonError(w, "unknown inbox item", http.StatusNotFound)
 		return
 	}
+	_ = err
 	if it.AwaitingApproval {
 		jsonError(w, inbox.ErrAwaitingApproval.Error(), http.StatusConflict)
 		return

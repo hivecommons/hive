@@ -58,6 +58,10 @@ func validMailbox(m string) bool {
 	return m == MailboxInbox || m == MailboxArchive || m == MailboxTrash
 }
 
+// ValidMailbox reports whether m names a known mailbox, so a handler can
+// refuse a malformed write before it consults item visibility.
+func ValidMailbox(m string) bool { return validMailbox(m) }
+
 // SetRead marks items read (or unread) for the identity.
 func (s *FolderStore) SetRead(user string, keys []string, read bool) error {
 	return s.mutateItemStates(user, keys, func(st *MailItemState) { st.Read = read })

@@ -63,6 +63,8 @@ type hivesDeps struct {
 	// admission previews a hive's model rules for `hives add --relay`; nil
 	// skips the preview (the relay still checks at launch).
 	admission func(ctx context.Context, hub, token, backend, model, effort string) (hivectl.AdmissionCheck, error)
+	// waiting fetches a hub's waiting list; nil uses hivectl.FetchWaiting.
+	waiting func(ctx context.Context, hub, token string) (string, []hivectl.WaitingItem, error)
 	// relayRunning reports whether a relay's instance is running; nil means
 	// "not running" (tests without a relay).
 	relayRunning func(ctx context.Context, instance *hivectl.ProfileStore) (bool, error)
@@ -94,6 +96,8 @@ func newHivesCommand(env *commandEnv) *cobra.Command {
   hivectl hives activity
   hivectl hives set acme --audit-level commands
   hivectl hives audit --since 24h
+  hivectl hives stats acme
+  hivectl hives waiting
   hivectl hives rename acme acme-prod
   hivectl hives remove acme`,
 	}
@@ -102,6 +106,8 @@ func newHivesCommand(env *commandEnv) *cobra.Command {
 	cmd.AddCommand(reportsResultWhen(env, newHivesReposCommand(env), changesRepoSelection))
 	cmd.AddCommand(newHivesActivityCommand(env))
 	cmd.AddCommand(newHivesAuditCommand(env))
+	cmd.AddCommand(newHivesStatsCommand(env))
+	cmd.AddCommand(newHivesWaitingCommand(env))
 	cmd.AddCommand(newHivesTreeCommand(env))
 	cmd.AddCommand(newHivesPresetCommand(env))
 	cmd.AddCommand(newHivesHubCommand(env))

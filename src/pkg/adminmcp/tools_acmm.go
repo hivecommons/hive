@@ -59,6 +59,10 @@ type ACMMIssueItem struct {
 	URL         string `json:"issue_url,omitempty"`
 	Identifier  string `json:"identifier,omitempty"`
 	Error       string `json:"error,omitempty"`
+	// LabelsMissing names the labels a created GitHub issue was filed
+	// without because they could not be created or found (#25113). An
+	// issue missing ai-fix-requested may never reach the work queue.
+	LabelsMissing []string `json:"labels_missing,omitempty"`
 }
 
 // ACMMReadPath is used by both admin MCP transports. The plan read is only

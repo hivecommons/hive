@@ -474,6 +474,14 @@ func (s *Server) registerContributeRoutes() {
 	// /api/contribute prefix only skips the dashboard login page, not this gate.
 	s.mux.HandleFunc("GET /api/contribute/role-trust", s.handleContributeRoleTrust)
 	s.mux.HandleFunc("GET /api/contribute/review-queue", s.handleContributeReviewQueue)
+	// The generic role-work surface (hivecommons/hive#25060): one lane per
+	// role, one claim record shape, the same pre-existing Clanker gate. The
+	// reviewer queue above is the reviewer lane's existing consumer; these
+	// routes add the claim lifecycle and the other roles' lanes.
+	s.mux.HandleFunc("GET /api/contribute/role-work", s.handleClankerRoleWork)
+	s.mux.HandleFunc("POST /api/contribute/role-work/claim", s.handleClankerRoleWorkClaim)
+	s.mux.HandleFunc("POST /api/contribute/role-work/renew", s.handleClankerRoleWorkRenew)
+	s.mux.HandleFunc("POST /api/contribute/role-work/release", s.handleClankerRoleWorkRelease)
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin
@@ -796,6 +804,10 @@ func (s *Server) sanitizeClankerRole(role string) string {
 	return role
 }
 
+// clankerConfigUnavailableReason is the one refusal that reports a hive fault
+// rather than the gate deciding, so it is the one refusal logged at Warn.
+const clankerConfigUnavailableReason = "hive configuration unavailable: trust state unknown"
+
 func (s *Server) recordClankerGateRefusal(username, role, reason string) {
 	if s == nil {
 		return
@@ -814,7 +826,17 @@ func (s *Server) recordClankerGateRefusal(username, role, reason string) {
 		return
 	}
 	if s.logger != nil {
-		s.logger.Warn("[contribute] local Clanker role trust refused",
+		// Info, not Warn (hivecommons/hive#25104): a refusal is the gate
+		// working as designed (an anonymous probe, no profile, no grant),
+		// and the audit row below is its durable record. At Warn the slog
+		// feed filed anonymous probes of these public routes fleet-wide as
+		// unclassified_error_repeated (7 in 10m on one hive). Only a missing
+		// hive config, which is a hub fault, stays at Warn.
+		level := slog.LevelInfo
+		if reason == clankerConfigUnavailableReason {
+			level = slog.LevelWarn
+		}
+		s.logger.Log(context.Background(), level, "[contribute] local Clanker role trust refused",
 			"username", auditUser, "role", role, "reason", reason)
 	}
 	if s.audit != nil {
@@ -839,7 +861,7 @@ func (s *Server) localClankerGate(username, role string) (bool, string, *Contrib
 		return false, reason, nil
 	}
 	if s == nil || s.deps == nil || s.deps.Config == nil {
-		reason := "hive configuration unavailable: trust state unknown"
+		reason := clankerConfigUnavailableReason
 		s.recordClankerGateRefusal(username, role, reason)
 		return false, reason, nil
 	}

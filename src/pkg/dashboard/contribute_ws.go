@@ -1085,6 +1085,12 @@ type WSMessage struct {
 	// backends are still relying on it. Absent from relays predating #5376 and
 	// from the headless path, which takes the CLI's exit code instead.
 	CompletionSignal string `json:"completion_signal,omitempty"`
+	// LentPushResult and LentPushDetail report what a fix-pr task's push
+	// with a key the hub lent did (hivecommons/hive#25022), on task_complete
+	// and task_failed: "pushed", "refused", or empty when no push was
+	// tried. The detail is at most 300 characters.
+	LentPushResult string `json:"lent_push_result,omitempty"`
+	LentPushDetail string `json:"lent_push_detail,omitempty"`
 	// TurnEnvelopeID identifies the durable pkg/turn envelope written for this
 	// assignment when the re-entrant-turn rollout gate is enabled.
 	TurnEnvelopeID string `json:"turn_envelope_id,omitempty"`
@@ -1768,6 +1774,38 @@ type ContributeWSHub struct {
 	// fixPRStateHook replaces fixPRStateOf's GitHub read of a queued PR's
 	// state (open, merged, closed); a test hook.
 	fixPRStateHook func(ctx context.Context, repo string, number int) (fixPRState, string, error)
+	// fixPushAccessHook replaces fixPushAccessFor's GitHub reads (PR facts
+	// and repository permission) with a direct answer; a test hook.
+	fixPushAccessHook func(login, repo string, number int) fixAccess
+	// fixPushFacts caches the PR facts fixPushAccessFor reads (author, head
+	// repository, maintainer_can_modify) by repo#number, and fixPushLevels
+	// the write-permission answer by repository and login
+	// (hivecommons/hive#25016), each for fixPushAccessCacheTTL. Errors are
+	// never cached. Each map has its own mutex; fixNoPusher reads them
+	// without touching GitHub.
+	fixPushFactsMu  sync.Mutex
+	fixPushFacts    map[string]fixPushFactsEntry
+	fixPushLevelsMu sync.Mutex
+	fixPushLevels   map[string]fixPushLevelEntry
+	// fixPushKeys holds the push keys the hub lent to fix-pr tasks, by
+	// task id (hivecommons/hive#25022). An entry lives exactly as long as
+	// its dispatch is in flight; endFixPushKey revokes its keys. It is on
+	// the hub, not the connection, because a fix task can outlive its
+	// socket.
+	fixPushKeysMu sync.Mutex
+	fixPushKeys   map[string]*fixPushKey
+	// fixPushMintHook and fixPushRevokeHook answer instead of GitHub when a
+	// lent push key is minted or revoked; test hooks.
+	fixPushMintHook   func(tier, repo string) (string, error)
+	fixPushRevokeHook func(token string) error
+	// fixPushRevokes tracks background key revokes, so tests can wait.
+	fixPushRevokes sync.WaitGroup
+	// fixPushCheckHook replaces fixPushFromGitHub's GitHub read of whether a
+	// rework run pushed (fix_push_check.go, #25017); a test hook.
+	fixPushCheckHook func(login string, prs []WSFixPR, dispatchedAt time.Time) (string, bool)
+	// fixPushChecks counts rework records still waiting on their GitHub push
+	// check (recordFixTaskRunAfterPushCheck).
+	fixPushChecks sync.WaitGroup
 	// fixPRReadHook replaces fixReasonStale's GitHub read of a queued PR;
 	// a test hook.
 	fixPRReadHook func(ctx context.Context, repo string, number int) (*gh.PullRequest, error)
@@ -5283,6 +5321,9 @@ func (s *wsSession) handleTaskAccepted(msg WSMessage) {
 	if s.contributor != nil {
 		s.auditTaskAccepted(msg.TaskID)
 		h.acceptTaskCredential(s.contributor, msg.TaskID)
+		// hivecommons/hive#25022: a fix-pr task the hive lends a push key
+		// gets that key now, never in its task_assign.
+		h.deliverFixPushKey(s.contributor, msg.TaskID)
 	}
 
 }
@@ -7064,6 +7105,7 @@ func (h *ContributeWSHub) heartbeatLoopWithTicks(c *ContributorConnection, ticks
 			return
 		}
 		h.maybeRefreshToken(c)
+		h.maybeRefreshFixPushKeys(c)
 
 		if err := c.send(WSMessage{Type: "ping", Seq: h.nextSeq()}); err != nil {
 			h.logger.Info("[contribute-ws] heartbeat ping failed, closing",
@@ -7417,6 +7459,9 @@ func (h *ContributeWSHub) Close() {
 	if h.standbyReconcileDone != nil {
 		<-h.standbyReconcileDone
 	}
+	// Let rework records still waiting on their GitHub push check (#25017)
+	// land before the hub, and its data directory, go away.
+	h.fixPushChecks.Wait()
 	h.flushRelayRejected()
 	if h.server != nil {
 		if stopper, ok := h.server.StageExecutor().(interface{ Stop() }); ok {

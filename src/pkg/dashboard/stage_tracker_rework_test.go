@@ -231,6 +231,7 @@ const base = { kind: 'pr', repo: 'hivecommons/hive', number: 14989, stage: 71, a
 const w = (rework) => Object.assign({}, base, { rework });
 const requested = w({ state: 'requested', actor: 'Danathar', requested_at: iso(NOW - HOUR), since: iso(NOW - HOUR) });
 const queued = w({ state: 'requested', actor: 'Danathar', requested_at: iso(NOW - HOUR), since: iso(NOW - 10 * MIN), evidence: 'queued', ahead: 2 });
+const nopush = w({ state: 'requested', actor: 'Danathar', requested_at: iso(NOW - HOUR), since: iso(NOW - HOUR), evidence: 'no_pusher' });
 const acked = w({ state: 'acknowledged', actor: 'Danathar', requested_at: iso(NOW - HOUR), since: iso(NOW - 20 * MIN), evidence: 'activity' });
 const working = w({ state: 'in_progress', actor: 'Danathar', requested_at: iso(NOW - HOUR), since: iso(NOW - 5 * MIN), evidence: 'claim', mode: 'spawn' });
 const pushed = w({ state: 'pushed', actor: 'Danathar', requested_at: iso(NOW - HOUR), since: iso(NOW - 1 * MIN), evidence: 'commit', head: 'bbb' });
@@ -253,6 +254,9 @@ assert.strictEqual(stageTrackerReReviewOwedByHive(Object.assign({}, pushed, { re
 assert.strictEqual(stageTrackerPresenceChipText(Object.assign({}, pushed, { reason: 'hive-signoff-attribution', rework: Object.assign({}, pushed.rework, { owed_by: 'author' }) })), 'waiting on @Danathar · sign-off owed', 'no re-review is queued for a DCO ask');
 assert.match(stageTrackerReworkTip(requested, NOW), /^rework requested 1 hour ago \(\S+ .*\) · no response from @Danathar yet$/);
 assert.match(stageTrackerReworkTip(queued, NOW), /^rework queued for @Danathar's clanker · 2 ahead · queued 10 min ago \(/);
+// Nobody connected can push to the branch (hivecommons/hive#25016).
+assert.strictEqual(stageTrackerPresenceChipText(nopush), 'waiting on @Danathar · nobody can push');
+assert.strictEqual(stageTrackerReworkTip(nopush, NOW), 'rework waiting · no connected clanker can push to this branch');
 assert.match(stageTrackerReworkTip(acked, NOW), /^@Danathar acknowledged · activity on the PR 20 min ago \(/);
 assert.match(stageTrackerReworkTip(working, NOW), /^@Danathar's clanker picked up the rework 5 min ago \(.*\) \(spawn\)$/);
 assert.match(stageTrackerReworkTip(pushed, NOW), /^@Danathar pushed a new head 1 min ago \(.*\) · hive reviewer owes the re-review of bbb$/);

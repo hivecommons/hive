@@ -109,26 +109,73 @@ type WSFixPR struct {
 	RerouteReason string `json:"reroute_reason,omitempty"`
 	// Author is the PR author's login (hivecommons/hive#24967): the rework
 	// run record keeps it so the contributor run history can say whose PR
-	// each rework run was for. Empty when the hive never learned it.
+	// each rework run was for, and the fix-pr prompt names them when the
+	// fix lands on another contributor's relay (hivecommons/hive#25016).
+	// Empty when the hive never learned it.
 	Author string `json:"author,omitempty"`
+	// ReleasedToQueue says the item was released to the unclaimed queue
+	// rather than rerouted to this relay: the prompt words the hand-off as
+	// unclaimed work nobody was addressed with.
+	ReleasedToQueue bool `json:"released_to_queue,omitempty"`
 	// BaseRef is the branch the PR targets, and QueueGated says a merge
 	// queue gates it: the prompt then says not to sync the base
 	// (hivecommons/hive#22647). Both are empty when no queue-gate check is
 	// installed or the base could not be read.
 	BaseRef    string `json:"base_ref,omitempty"`
 	QueueGated bool   `json:"queue_gated,omitempty"`
+	// LentPush says the hive lends this task a push key for this PR
+	// (hivecommons/hive#25022): its contributor cannot push to the branch
+	// with their own login. HeadRepo is the full name of the repository the
+	// branch is in and HeadRef the branch. The key itself never rides in
+	// task_assign; it follows task_accepted as fix_push_credential.
+	LentPush bool   `json:"lent_push,omitempty"`
+	HeadRepo string `json:"head_repo,omitempty"`
+	HeadRef  string `json:"head_ref,omitempty"`
 }
 
 // fixPRInstruction is the prompt shipped with a fix-pr task.
 func fixPRInstruction(prs []WSFixPR, mode fixqueue.Mode) string {
+	return fixPRInstructionFor("", prs, mode)
+}
+
+// fixPRInstructionFor is fixPRInstruction for the relay's contributor login.
+// A PR whose author is known and is not login — and is not rerouted — is
+// someone else's: the prompt says who opened it, that the relay can push to
+// its branch, and to sign off only the commits it adds, never to squash or
+// rewrite the author's (hivecommons/hive#25016). An empty login, a PR the
+// relay's own, an unknown author or a rerouted PR keeps today's text.
+func fixPRInstructionFor(login string, prs []WSFixPR, mode fixqueue.Mode) string {
 	var b strings.Builder
-	if len(prs) == 1 {
+	theirs := func(pr WSFixPR) bool {
+		// An empty login (fixPRInstruction, the compatibility wrapper)
+		// knows nothing about the relay, so every PR keeps today's text.
+		return login == "" || pr.Author == "" || pr.RerouteFrom != "" || strings.EqualFold(pr.Author, login)
+	}
+	others := 0
+	for _, pr := range prs {
+		if !theirs(pr) {
+			others++
+		}
+	}
+	// hivecommons/hive#25022: a lent PR is always alone in its task.
+	lent := len(prs) == 1 && prs[0].LentPush
+	switch {
+	case lent:
+		fmt.Fprintf(&b, "PR %s#%d is off the happy path and the hive has given it to you. %s opened it, not you. You cannot push to its branch with your own login, so the hive has lent this task a key for it.\n\n", prs[0].Repo, prs[0].Number, fixPRAuthorWords(prs[0].Author))
+	case len(prs) == 1 && others == 1:
+		fmt.Fprintf(&b, "PR %s#%d is off the happy path and the hive has given it to you. @%s opened it, not you. You can push to its branch.\n\n", prs[0].Repo, prs[0].Number, prs[0].Author)
+	case others > 0:
+		fmt.Fprintf(&b, "%d PRs are off the happy path for the same cause and the hive has given them to you.\n\n", len(prs))
+	case len(prs) == 1:
 		fmt.Fprintf(&b, "Your PR %s#%d is off the happy path and the hive has returned it to you.\n\n", prs[0].Repo, prs[0].Number)
-	} else {
+	default:
 		fmt.Fprintf(&b, "%d of your PRs are off the happy path for the same cause and the hive has returned them to you.\n\n", len(prs))
 	}
 	for _, pr := range prs {
 		fmt.Fprintf(&b, "- %s#%d", pr.Repo, pr.Number)
+		if !theirs(pr) && !lent {
+			fmt.Fprintf(&b, " (opened by @%s)", pr.Author)
+		}
 		if head := shortSHA(pr.HeadSHA); head != "" {
 			fmt.Fprintf(&b, " (head %s)", head)
 		}
@@ -146,8 +193,18 @@ func fixPRInstruction(prs []WSFixPR, mode fixqueue.Mode) string {
 			fmt.Fprintf(&b, "  - merge queue: %s\n", github.QueueGatedBaseSyncNote(pr.BaseRef))
 		}
 	}
-	if len(prs) > 0 && prs[0].RerouteFrom != "" {
-		b.WriteString(fixPRRerouteInstruction(prs[0]))
+	if lent {
+		b.WriteString(fixPRLentPushInstruction(prs[0]))
+	} else if len(prs) > 0 && prs[0].RerouteFrom != "" {
+		if prs[0].ReleasedToQueue {
+			b.WriteString(fixPRReleasedInstruction(prs[0]))
+		} else {
+			b.WriteString(fixPRRerouteInstruction(prs[0]))
+		}
+	} else if others > 0 {
+		fmt.Fprintf(&b, "\nWork on the EXISTING PR branch: run \"gh pr checkout %d --repo %s\", fix the cause and push to that same branch. ", prs[0].Number, prs[0].Repo)
+		b.WriteString("Sign off only the commits you add. Do not squash the author's commits or change their author or Signed-off-by lines. ")
+		b.WriteString("Do not open a new PR. When the new head is green the PR returns to the normal review and merge path automatically.\n")
 	} else {
 		b.WriteString("\nWork on the EXISTING PR branch: check it out, fix the cause, and push a new head to the same branch with the same DCO sign-off. ")
 		b.WriteString("Do not open a new PR. When the new head is green the PR returns to the normal review → merge path automatically.\n")
@@ -160,7 +217,11 @@ func fixPRInstruction(prs []WSFixPR, mode fixqueue.Mode) string {
 	// constant keep the agent from restarting a stack PR's CI or a
 	// saturated runner queue.
 	b.WriteString(fixPRCIRetriggerRules)
-	b.WriteString(fixPRRefusedPushRule)
+	if !lent {
+		// Its last sentence is about the contributor's own token; a lent
+		// push reports its refusals through $HIVE_FIX_PUSH.
+		b.WriteString(fixPRRefusedPushRule)
+	}
 	switch mode {
 	case fixqueue.ModeSpawn:
 		b.WriteString("\nThis task runs in a parallel fix session; your primary session keeps its current task.\n")
@@ -194,6 +255,27 @@ const fixPRRefusedPushRule = "\nIf GitHub refuses your push (for example `refusi
 	"Stop, push nothing else, and end the run reporting the refused push as your tooling failure, with GitHub's refusal quoted word for word as the reason. " +
 	"The hive then stops sending you this repository's fixes, and the PR goes to the hive's adoption or a maintainer.\n"
 
+// fixPRLentPushInstruction is the work paragraph of a fix-pr task the hive
+// lent a push key (hivecommons/hive#25022). $HIVE_FIX_PUSH is a placeholder
+// the relay replaces with its push command, which pushes with the lent key.
+func fixPRLentPushInstruction(pr WSFixPR) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\nWork on the EXISTING PR: run \"gh pr checkout %d --repo %s\", fix the cause, and commit with your own name and sign-off. Do not run \"git push\": it will be refused. When your commits are ready, run this from the checkout:\n\n", pr.Number, pr.Repo)
+	fmt.Fprintf(&b, "    $HIVE_FIX_PUSH --pr %s#%d\n\n", pr.Repo, pr.Number)
+	b.WriteString("It adds your commits on top of the PR's branch. It cannot force-push, so never rebase, squash or amend the author's commits; to pick up the base branch, merge it. ")
+	b.WriteString("It cannot push changes under .github/workflows/, including ones a merge of the base branch brings in: if the fix needs them, stop and say so. ")
+	b.WriteString("Do not open a new PR. If the command reports a refusal, do not work around it: end the run and quote its message.\n")
+	return b.String()
+}
+
+// fixPRAuthorWords names a PR's author for the lent prompt.
+func fixPRAuthorWords(author string) string {
+	if author == "" {
+		return "Another contributor"
+	}
+	return "@" + author
+}
+
 // fixPRRerouteInstruction is the work paragraph of a rerouted fix: the PR
 // is another contributor's, whose fork branch this relay most likely cannot
 // push to, so the fix lands as a replacement PR that carries the original
@@ -208,7 +290,39 @@ func fixPRRerouteInstruction(pr WSFixPR) string {
 	if pr.RerouteReason != "" {
 		fmt.Fprintf(&b, " Return reason: %s.", pr.RerouteReason)
 	}
-	b.WriteString("\n\nFetch the PR's head and work from it. If you can push to its branch (same-repo head, or maintainer_can_modify), fix the cause there and push a new head with your DCO sign-off added to your commits only. ")
+	b.WriteString("\n\n")
+	b.WriteString(fixPRForeignCarryInstruction(pr))
+	return b.String()
+}
+
+// fixPRReleasedInstruction is the work paragraph of a released fix: the PR
+// was released to the unclaimed queue rather than addressed to this relay,
+// so any relay, hive lane or person may take it; this relay is the one
+// picking it up. The carrying rule is the reroute's.
+func fixPRReleasedInstruction(pr WSFixPR) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\nThis PR is NOT yours: it belongs to @%s", pr.RerouteFrom)
+	if pr.RerouteBy != "" {
+		fmt.Fprintf(&b, " and @%s released its follow-up work to the unclaimed fix queue", pr.RerouteBy)
+	} else {
+		b.WriteString(", whose follow-up work was released to the unclaimed fix queue")
+	}
+	b.WriteString(", so any relay, hive lane or person may take it; you are the one picking it up.")
+	if pr.RerouteReason != "" {
+		fmt.Fprintf(&b, " Why it needs work: %s.", pr.RerouteReason)
+	}
+	b.WriteString("\n\n")
+	b.WriteString(fixPRForeignCarryInstruction(pr))
+	return b.String()
+}
+
+// fixPRForeignCarryInstruction is how a relay carries another author's PR:
+// push to the branch when GitHub allows it, else open a replacement PR that
+// carries the original commits and sign-off. Shared by the reroute and the
+// unclaimed-queue release paragraphs.
+func fixPRForeignCarryInstruction(pr WSFixPR) string {
+	var b strings.Builder
+	b.WriteString("Fetch the PR's head and work from it. If you can push to its branch (same-repo head, or maintainer_can_modify), fix the cause there and push a new head with your DCO sign-off added to your commits only. ")
 	fmt.Fprintf(&b, "Otherwise open a replacement PR from a branch that carries @%s's commits UNCHANGED (their authorship and Signed-off-by stay), add your fix commits with your own sign-off on top, and put `Supersedes %s#%d` in the body so the hive links and closes the original when yours merges. ", pr.RerouteFrom, pr.Repo, pr.Number)
 	b.WriteString("Do not rewrite or squash the original author's commits.\n")
 	return b.String()
@@ -531,9 +645,10 @@ func (h *ContributeWSHub) dispatchFixes(conns []*ContributorConnection, boundary
 
 // dispatchFixesHeld is dispatchFixes that also reports whether dispatch
 // stopped without serving anything the target can take: a queued PR's state
-// could not be read (dropClosedFixes), or every queued fix is offerable to
-// another relay only (an author's recorded direction, a repository the
-// target is push-held from).
+// could not be read (dropClosedFixes), or work is queued and none of it is
+// offerable to this relay (another author's recorded direction, a repository
+// the target is push-held from, or a PR whose branch the target's contributor
+// cannot push to — hivecommons/hive#25016).
 func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boundary bool) (*WSMessage, bool) {
 	var target *ContributorConnection
 	var targetPong time.Time
@@ -567,54 +682,38 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// no preempt/spawn sentence in the prompt, no preemption booked.
 		// Unlike a `ready`, it still waits out a refused fix's backoff.
 		atBoundary := boundary || fixTargetIdle(target)
-		if atBoundary && !boundary && sched.BackingOff("") {
+		// Work out what this relay can take BEFORE asking the scheduler:
+		// the Accept filter runs with the scheduler's lock held, so it must
+		// not call GitHub (hivecommons/hive#25016). Rebuilt each turn; the
+		// access caches make that cheap.
+		queued := sched.Queued("")
+		takeable := h.takeableFixes(target, queued)
+		// Own work first: the PRs the relay's contributor can push with
+		// their own login (hivecommons/hive#25022).
+		accept := func(it fixqueue.Item) bool { return takeable[it.Key()] == fixTakeOwn }
+		if atBoundary && !boundary && sched.BackingOffFor(accept) {
 			break
 		}
-		next := sched.Next("", cap, atBoundary)
+		next := sched.NextFor(cap, atBoundary, accept)
+		lent := false
 		if len(next) == 0 {
+			// Then one PR the hive lends a push key for, alone: the key is
+			// for one repository and one task, so it is never coalesced
+			// with another PR.
+			if key := firstLentFix(queued, takeable); key != "" {
+				lentAccept := func(it fixqueue.Item) bool { return it.Key() == key }
+				if next = sched.NextFor(cap, atBoundary, lentAccept); len(next) > 0 {
+					accept, lent = lentAccept, true
+				}
+			}
+		}
+		if len(next) == 0 {
+			// Work is queued, and none of it is for this relay: let it take
+			// ordinary work. Busy slots are not a hold (selectFixTask
+			// answers fix_pr_in_flight for those on its own).
+			held = len(takeable) == 0 && sched.Pending("")
 			break
 		}
-		// Filter out fixes this target cannot take.
-		var filtered []fixqueue.Item
-		pushHeld := false
-		for _, it := range next {
-			repo := h.canonicalRepoKey(it.Repo)
-			if it.Cause.Signature == authorDirectionReason && !strings.EqualFold(it.Owner, target.profile.GitHubUsername) {
-				// A recorded direction is offered only to the author's
-				// relay (hivecommons/hive#24343): requeueDirectedWork
-				// enqueues it under the author, and this filter keeps any
-				// other contributor's ready from taking it while it waits
-				// for the author. The item stays queued; it is not dropped,
-				// and the relay takes ordinary work rather than idling.
-				continue
-			}
-			if _, isHeld := h.contributorRepoPushHeldLogin(target.profile.GitHubUsername, repo, time.Now()); isHeld {
-				// The target relay is push-held from this repo
-				// (hivecommons/hive#23927), but the queue is global: another
-				// contributor's relay may still push the fix, so the item is
-				// skipped for this target only, not dropped. The queue-wide
-				// withdrawal stays with the refused-push path
-				// (withdrawPushHeldFixes), and the stage engine reads the
-				// same hold (PushHeld) and adopts the PR or hands it to a
-				// person when nobody can push it.
-				pushHeld = true
-				continue
-			}
-			filtered = append(filtered, it)
-		}
-		if len(filtered) == 0 || pushHeld {
-			// Everything queued right now is another contributor's
-			// recorded direction, or lives in a repository this target
-			// is push-held from: report it like a hold so the relay
-			// takes ordinary work and the fixes wait for a relay that
-			// can push them. A coalesced partner being push-held holds
-			// the whole set too: the scheduler's preview check compares
-			// against the unfiltered queue, so a partial dispatch would
-			// be refused and retried without end.
-			held = true
-			break
-		}
-		next = filtered
 		dropped, hold := h.dropClosedFixes("", next)
 		if hold {
 			held = true
@@ -624,7 +723,7 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 			// The queue changed under the preview: look again.
 			continue
 		}
-		d := h.bookFixDispatch(sched, cap, atBoundary, next)
+		d := h.bookFixDispatch(sched, cap, atBoundary, next, accept)
 		if d == nil {
 			continue // A concurrent nudge or dispatch changed the preview.
 		}
@@ -632,7 +731,7 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 		// itself; pushing it here as well delivered the same task twice,
 		// and the relay ran it both as its primary task and in a parallel
 		// fix session.
-		msg := h.sendFixTask(target, d, !boundary)
+		msg := h.sendFixTaskFor(target, d, !boundary, lent)
 		if first == nil {
 			first = &msg
 		}
@@ -648,11 +747,12 @@ func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boun
 // being sent in the same step: releaseOrphanedFixes reads the scheduler's
 // in-flight set under fixSendMu too, so it never sees the dispatch booked
 // but unmarked. The mark lasts until sendFixTask returns, by which time the
-// connection holds the dispatch (hivecommons/hive#24085).
-func (h *ContributeWSHub) bookFixDispatch(sched *fixqueue.Scheduler, cap fixqueue.Capacity, boundary bool, next []fixqueue.Item) *fixqueue.Dispatch {
+// connection holds the dispatch (hivecommons/hive#24085). accept is the same
+// filter NextFor previewed with (hivecommons/hive#25016).
+func (h *ContributeWSHub) bookFixDispatch(sched *fixqueue.Scheduler, cap fixqueue.Capacity, boundary bool, next []fixqueue.Item, accept fixqueue.Accept) *fixqueue.Dispatch {
 	h.fixSendMu.Lock()
 	defer h.fixSendMu.Unlock()
-	d := sched.DispatchChecked("", cap, boundary, next)
+	d := sched.DispatchCheckedFor("", cap, boundary, next, accept)
 	if d == nil {
 		return nil
 	}
@@ -847,6 +947,15 @@ func (h *ContributeWSHub) fixPRStateOf(ctx context.Context, it fixqueue.Item) (f
 // clears d's being-sent mark (bookFixDispatch) when it returns: c holds the
 // dispatch by then, so from there a dropped socket orphans it.
 func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, d *fixqueue.Dispatch, push bool) WSMessage {
+	return h.sendFixTaskFor(c, d, push, false)
+}
+
+// sendFixTaskFor is sendFixTask for a dispatch the hive may lend a push key
+// (hivecommons/hive#25022): when lent is true and d carries one PR, that PR
+// says so with its head repository and branch from the cached PR facts, the
+// prompt is the lent one, and the task's key entry is opened. The key itself
+// is minted and sent only after task_accepted (deliverFixPushKey).
+func (h *ContributeWSHub) sendFixTaskFor(c *ContributorConnection, d *fixqueue.Dispatch, push, lent bool) WSMessage {
 	defer h.fixSent(d.ID)
 	// Set the lease on the dispatch: owner is the relay's contributor, relayID is the
 	// connection ID. The lease TTL is clamped to [LeaseTTLMin, LeaseTTLMax].
@@ -858,7 +967,7 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, d *fixqueue.Disp
 	prs := make([]WSFixPR, 0, len(d.Items))
 	for _, it := range d.Items {
 		pr := WSFixPR{Repo: it.Repo, Number: it.Number, URL: it.URL, HeadSHA: it.HeadSHA, Title: it.Title, Reason: it.Cause.Signature,
-			RerouteFrom: it.RerouteFrom, RerouteBy: it.RerouteBy, RerouteReason: it.RerouteReason,
+			RerouteFrom: it.RerouteFrom, RerouteBy: it.RerouteBy, RerouteReason: it.RerouteReason, ReleasedToQueue: it.ReleasedToQueue,
 			// #24967: a rerouted item's RerouteFrom is the PR's author; any
 			// other item carries the author its enqueueing path knew, or the
 			// stage record's, so the rework run record can name whose PR this
@@ -889,6 +998,9 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, d *fixqueue.Disp
 		}
 		prs = append(prs, pr)
 		h.rememberFixOwner(owner, it.Key())
+	}
+	if lent && len(prs) == 1 {
+		h.markFixTaskLent(c, d.ID, &prs[0])
 	}
 	priority := taskPriorityInterrupt
 	if d.Mode == fixqueue.ModeBoundary {
@@ -934,7 +1046,7 @@ func (h *ContributeWSHub) sendFixTask(c *ContributorConnection, d *fixqueue.Disp
 		Kind: taskKindFixPR, Priority: priority, Mode: string(d.Mode),
 		Repo: assign.Repo, Number: assign.Number, Title: assign.Title, URL: assign.URL,
 		Forge: repoScopeDefaultForge, Host: h.assignmentHost(),
-		FixPRs: prs, Prompt: fixPRInstruction(prs, d.Mode),
+		FixPRs: prs, Prompt: fixPRInstructionFor(owner, prs, d.Mode),
 		PlainTextAgentFooter: h.plainTextAgentFooter(),
 	}
 	if h.fixDispatched != nil {
@@ -986,8 +1098,9 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 	// Open stage-072 rework that lost its delivery (hub restart, revoked
 	// dispatch, a relay that gave up earlier) goes back in the queue here,
 	// within its requeue budget, instead of waiting for the stage engine's
-	// re-nudge (hivecommons/hive#21890).
-	h.requeueLostRework(sched)
+	// re-nudge (hivecommons/hive#21890). The asking relay's login spends the
+	// budget only on PRs it could push to (hivecommons/hive#25016).
+	h.requeueLostReworkFor(c, user, sched)
 	// A PR parked at 085-needs-decision whose head carries a recorded
 	// direction is the author's work too, but 085 is not a fix-queue stage:
 	// before this, a relay that was offline when the direction was recorded
@@ -1011,10 +1124,12 @@ func (h *ContributeWSHub) selectFixTask(c *ContributorConnection) *WSMessage {
 	if held {
 		// A queued PR's state could not be read this tick (GitHub trouble or
 		// a low API budget), or every queued fix is another contributor's
-		// recorded direction or a fix in a repository this relay is
-		// push-held from. The fix stays queued and is tried again on the
-		// next ready; meanwhile the relay takes ordinary work rather than
-		// sitting idle. The worst case is a fix that starts a little late.
+		// recorded direction, a fix in a repository this relay is push-held
+		// from, or a PR whose branch this relay's contributor cannot push to
+		// (hivecommons/hive#25016). The fix stays queued and is tried again
+		// on the next ready; meanwhile the relay takes ordinary work rather
+		// than sitting idle. The worst case is a fix that starts a little
+		// late.
 		return nil
 	}
 	// Dispatches other relays hold do not fill this relay's slots
@@ -1145,22 +1260,58 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 		}
 	}
 	h.recordFixTaskFinished(c, taskID, prs, dispatchedAt)
-	h.recordFixTaskRun(c, taskID, prs, dispatchedAt, fixRunResult{
+	// hivecommons/hive#25022: a task the hive lent a push key. Its key ends
+	// with the task, whatever the outcome.
+	lentKey := h.fixPushKeyOf(taskID)
+	defer h.endFixPushKey(taskID)
+	// #25017: the hub asks GitHub itself whether the run pushed, whoever
+	// opened the PR and whatever the agent printed; the relay's frame is the
+	// fallback, kept only when GitHub gave no clear answer.
+	// The GitHub reads run off this goroutine (the session read loop).
+	relayPush := fixRunPushState(prs, msg.PRURL, msg.CompletionSignal)
+	h.recordFixTaskRunAfterPushCheck(c, user, taskID, prs, dispatchedAt, fixRunResult{
 		Outcome:          outcomeCompleted,
-		Push:             fixRunPushState(prs, msg.PRURL, msg.CompletionSignal),
 		CompletionSignal: msg.CompletionSignal,
 		Reason:           strings.TrimSpace(reason),
 		ModelVersion:     msg.ModelVersion,
+		LentPush:         lentKey != nil,
+	}, func(push string, checked bool) (string, bool) {
+		if !checked {
+			return relayPush, false
+		}
+		return push, true
 	})
-	for repo := range h.recordFixPushHold(c, taskID, prs, reason) {
-		h.withdrawPushHeldFixes(user, repo)
+	// hivecommons/hive#25016: a completion whose push GitHub refused is not
+	// a finished fix. The PRs go back in the queue with the retry backoff
+	// and nothing counted, so another relay that can push them is offered
+	// them; their owner entries stay (Resolve removes PRs that still have
+	// one), and the requeue budget is not spent on a run that could never
+	// have pushed.
+	refused := false
+	if lentKey != nil {
+		// The push used the hive's key: a refusal says nothing about the
+		// contributor's own token, so no push hold is booked.
+		refused = h.noteLentPushRefused(user, taskID, lentKey, msg)
+	} else {
+		for range h.recordFixPushHold(c, taskID, prs, reason) {
+			refused = true
+		}
 	}
-	if sched.CompleteDispatch(user, taskID) {
-		now := time.Now()
-		for _, pr := range prs {
-			h.forgetFixOwner(user, fixqueue.Key(pr.Repo, pr.Number))
-			h.holdFixRecovery(fixqueue.Key(pr.Repo, pr.Number), now)
-			h.holdAuthorDirection(fixqueue.Key(pr.Repo, pr.Number), now)
+	settled := false
+	if refused {
+		sched.Return(user, taskID, fixTaskRetryBackoff)
+		settled = true
+	} else {
+		settled = sched.CompleteDispatch(user, taskID)
+	}
+	if settled {
+		if !refused {
+			now := time.Now()
+			for _, pr := range prs {
+				h.forgetFixOwner(user, fixqueue.Key(pr.Repo, pr.Number))
+				h.holdFixRecovery(fixqueue.Key(pr.Repo, pr.Number), now)
+				h.holdAuthorDirection(fixqueue.Key(pr.Repo, pr.Number), now)
+			}
 		}
 		// Refill the freed slot with the next queued fix.
 		if conns, online := h.liveConnectionsFor(user, time.Now()); online {
@@ -1174,8 +1325,10 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 // to the contributor's fork (hivecommons/hive#23927), as the issue handlers
 // do (recordRepoPushHoldReport, announceRepoPushHold), once per repository
 // the task's PRs live in. It returns the repositories the contributor is now
-// held from, booked by this report or already standing: their fixes leave
-// the queue (withdrawPushHeldFixes) instead of coming back to this relay.
+// held from, booked by this report or already standing: the caller returns
+// the task's PRs to the queue instead of completing them, and the dispatch
+// filter (takeableFixes) skips this contributor for those repositories while
+// the hold stands (hivecommons/hive#25016).
 func (h *ContributeWSHub) recordFixPushHold(c *ContributorConnection, taskID string, prs []WSFixPR, reason string) map[string]bool {
 	if strings.TrimSpace(reason) == "" {
 		return nil
@@ -1200,27 +1353,6 @@ func (h *ContributeWSHub) recordFixPushHold(c *ContributorConnection, taskID str
 		}
 	}
 	return held
-}
-
-// withdrawPushHeldFixes takes queued fixes in repo out of the global fix
-// queue: the contributor is push-held from the repository, so the stage
-// engine adopts those PRs or hands them to a person. A fix still running
-// reports on its own. It returns how many were withdrawn.
-func (h *ContributeWSHub) withdrawPushHeldFixes(user, repo string) int {
-	sched := h.fixQueue()
-	n := 0
-	for _, it := range sched.Queued("") {
-		if !strings.EqualFold(h.canonicalRepoKey(it.Repo), repo) {
-			continue
-		}
-		sched.RemoveFor("", it.Repo, it.Number, fixRemovePushHeld)
-		h.forgetFixOwner("", it.Key())
-		n++
-	}
-	if n > 0 {
-		h.logger.Info("[contribute-ws] fix queue: withdrew fixes in a repository the contributor is push-held from", "username", user, "repo", repo, "withdrawn", n)
-	}
-	return n
 }
 
 // recordFixTaskFinished books a settled fix-pr task in the contributor
@@ -1289,6 +1421,10 @@ func (h *ContributeWSHub) adoptInFlightFixTask(c *ContributorConnection, taskID 
 		for _, it := range d.Items {
 			prs = append(prs, WSFixPR{Repo: it.Repo, Number: it.Number, URL: it.URL, HeadSHA: it.HeadSHA, Title: it.Title})
 		}
+		if len(prs) == 1 {
+			// hivecommons/hive#25022: a lent task keeps saying so.
+			h.fillLentFixPR(d.ID, &prs[0])
+		}
 		assign := &WSTaskAssign{
 			TaskID: d.ID, Kind: taskKindFixPR, Mode: string(d.Mode),
 			Repo: prs[0].Repo, Number: prs[0].Number, Title: prs[0].Title, URL: prs[0].URL, FixPRs: prs,
@@ -1351,6 +1487,7 @@ func (h *ContributeWSHub) revokeFixTask(c *ContributorConnection, taskID string)
 	if !ok || c.profile == nil {
 		return
 	}
+	h.endFixPushKey(taskID)
 	user := c.profile.GitHubUsername
 	if items := h.fixQueue().Release(user, taskID); len(items) > 0 {
 		h.logger.Warn("[contribute-ws] fix-pr task revoked; requeued", "username", user, "task", taskID, "prs", len(items))
@@ -1380,6 +1517,7 @@ func (h *ContributeWSHub) declineFixTask(c *ContributorConnection, msg WSMessage
 	if !ok {
 		return false
 	}
+	h.endFixPushKey(msg.TaskID)
 	reason := auditRelayText(msg.Reason)
 	h.auditRelay(c, agentaudit.AuditRelayTaskDeclined, assign, "reason", reason)
 	if c.profile == nil {
@@ -1488,6 +1626,9 @@ func (h *ContributeWSHub) sweepExpiredFixLeases(sched *fixqueue.Scheduler) {
 			"released_by", lease.ReleasedBy,
 			"released_at", lease.ReleasedAt.UTC().Format(time.RFC3339))
 	}
+	// hivecommons/hive#25022: a lent key lives exactly as long as its
+	// dispatch is in flight.
+	h.endStaleFixPushKeys(sched)
 }
 
 // fixTaskHolder returns the live connection that holds fix-pr task taskID,
@@ -1570,9 +1711,11 @@ func (h *ContributeWSHub) releaseOrphanedFixes(sched *fixqueue.Scheduler) {
 // failFixTask settles a fix-pr task the relay reported failed: its PRs go
 // back in the queue with backoff, and a PR that has failed
 // fixTaskMaxAttempts times leaves the queue for the stage engine's re-nudge
-// and adoption path. The freed slot is not refilled here — that would hand
-// the same fix straight back. It returns false when msg.TaskID is not a fix
-// task on this connection.
+// and adoption path. A failure that says GitHub refused the push returns the
+// PRs without counting an attempt instead (hivecommons/hive#25016): the
+// refusal is the contributor's tooling, not the PR's. The freed slot is not
+// refilled here — that would hand the same fix straight back. It returns
+// false when msg.TaskID is not a fix task on this connection.
 func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) bool {
 	c.mu.Lock()
 	assign, ok := c.fixTasks[msg.TaskID]
@@ -1591,6 +1734,8 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 	}
 	user := c.profile.GitHubUsername
 	sched := h.fixQueue()
+	lentKey := h.fixPushKeyOf(msg.TaskID)
+	defer h.endFixPushKey(msg.TaskID)
 	if relayDidNotTakeFix(msg) {
 		// The relay never started the fix (it was polling another hive):
 		// nothing about the PR failed, so no attempt is booked toward
@@ -1614,28 +1759,56 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 		failedPRs = assign.FixPRs
 	}
 	failureKind := recordedTaskFailureKind(msg)
-	h.recordFixTaskRun(c, msg.TaskID, failedPRs, dispatchedAt, fixRunResult{
+	// #25017: ask GitHub whether the failed run pushed. A push is a push even
+	// though the run then failed. A GitHub-confirmed no-push is charged only
+	// when the failure was on the task's merits; anything else keeps the
+	// failure's own state, unchecked, so an environment failure stays
+	// uncharged.
+	// The GitHub reads run off this goroutine (the session read loop).
+	h.recordFixTaskRunAfterPushCheck(c, user, msg.TaskID, failedPRs, dispatchedAt, fixRunResult{
 		Outcome:       outcomeFailed,
-		Push:          fixFailedPushState(failureKind),
 		FailureKind:   failureKind,
 		FailureReason: msg.FailureReason,
 		Reason:        reason,
 		ModelVersion:  msg.ModelVersion,
+		LentPush:      lentKey != nil,
+	}, func(push string, checked bool) (string, bool) {
+		switch {
+		case checked && push == fixPushPushed:
+		case checked && push == fixPushNone && fixFailedPushState(failureKind) == fixPushNone:
+		default:
+			return fixFailedPushState(failureKind), false
+		}
+		return push, true
 	})
-	requeued := sched.Requeue(user, msg.TaskID, fixTaskRetryBackoff)
-	if len(requeued) == 0 {
-		h.logger.Info("[contribute-ws] fix-pr task failed", "username", user, "task", msg.TaskID, "reason", reason)
-	}
 	// hivecommons/hive#23927: a failure that says GitHub refused the push
-	// holds the contributor out of the repository, and its fixes leave the
-	// queue instead of coming back to a relay that cannot push them.
+	// holds the contributor out of the repository. hivecommons/hive#25016:
+	// the refusal is the contributor's tooling, not a failed attempt on the
+	// PR — the PRs go back with the backoff and nothing counted, and the
+	// dispatch filter skips this contributor's relay for the held
+	// repositories while another relay that can push is offered them.
 	var prs []WSFixPR
 	if assign != nil {
 		prs = assign.FixPRs
 	}
-	held := h.recordFixPushHold(c, msg.TaskID, prs, reason)
-	for repo := range held {
-		h.withdrawPushHeldFixes(user, repo)
+	var held map[string]bool
+	if lentKey != nil {
+		// hivecommons/hive#25022: never a push hold for a lent push; a
+		// refused one goes back without counting an attempt.
+		if h.noteLentPushRefused(user, msg.TaskID, lentKey, msg) {
+			held = map[string]bool{h.canonicalRepoKey(lentKey.repo): true}
+		}
+	} else {
+		held = h.recordFixPushHold(c, msg.TaskID, prs, reason)
+	}
+	var requeued []fixqueue.Item
+	if len(held) > 0 {
+		requeued = sched.Return(user, msg.TaskID, fixTaskRetryBackoff)
+	} else {
+		requeued = sched.Requeue(user, msg.TaskID, fixTaskRetryBackoff)
+	}
+	if len(requeued) == 0 {
+		h.logger.Info("[contribute-ws] fix-pr task failed", "username", user, "task", msg.TaskID, "reason", reason)
 	}
 	// A give-up caused by the contributor's own runtime is that contributor's
 	// to fix, not this hive's, so it stays at INFO and out of the fleet
@@ -1647,6 +1820,9 @@ func (h *ContributeWSHub) failFixTask(c *ContributorConnection, msg WSMessage) b
 	}
 	for _, it := range requeued {
 		if held[h.canonicalRepoKey(it.Repo)] {
+			// A refused push: returned above without counting an attempt,
+			// waiting for a relay that can push it.
+			h.logger.Info("[contribute-ws] fix-pr task failed with a refused push; returned for a relay that can push it", "username", user, "task", msg.TaskID, "pr", it.Key(), "attempts", it.Attempts, "retry_after", it.NotBefore, "reason", reason)
 			continue
 		}
 		if it.Attempts >= fixTaskMaxAttempts {
@@ -1857,9 +2033,13 @@ func (h *ContributeWSHub) FixQueueItems(username string) []fixqueue.Item {
 // FixWorkFor reports where the fix work for repo#number stands in
 // the global fix queue: waiting behind other fixes (Queued, with how many
 // are ahead) or handed to a relay as a fix-pr task (InFlight, with when
-// and in which mode). The stage tracker reads it as the rework-pickup
-// signal on a waiting-on row (hivecommons/hive#15280). ok is false when the
-// PR is in neither.
+// and in which mode). NoPusher says nobody connected can push to the PR's
+// branch (hivecommons/hive#25016); it is answered for a queued PR and for a
+// 072 PR that is in no queue, so the tracker can say the rework waits for
+// someone who can. The stage tracker reads FixWorkFor as the
+// rework-pickup signal on a waiting-on row (hivecommons/hive#15280). ok is
+// false when the PR is in neither and nobody-connected-cannot-push does not
+// apply.
 func (h *ContributeWSHub) FixWorkFor(username, repo string, number int) (StageTrackerFixWork, bool) {
 	if h == nil || repo == "" || number <= 0 {
 		return StageTrackerFixWork{}, false
@@ -1869,14 +2049,19 @@ func (h *ContributeWSHub) FixWorkFor(username, repo string, number int) (StageTr
 	for _, d := range sched.InFlight("") {
 		for _, it := range d.Items {
 			if it.Key() == key {
-				return StageTrackerFixWork{InFlight: true, DispatchedAt: d.At, Mode: string(d.Mode)}, true
+				return StageTrackerFixWork{InFlight: true, DispatchedAt: d.At, Mode: string(d.Mode), LentPush: h.fixTaskLent(d.ID)}, true
 			}
 		}
 	}
 	for i, it := range sched.Queued("") {
 		if it.Key() == key {
-			return StageTrackerFixWork{Queued: true, QueuedAt: it.EnqueuedAt, Ahead: i}, true
+			return StageTrackerFixWork{Queued: true, QueuedAt: it.EnqueuedAt, Ahead: i, NoPusher: h.fixNoPusher(repo, number)}, true
 		}
+	}
+	// A 072 PR that is in no queue still answers whether nobody connected
+	// can push to it.
+	if rec, ok := h.stageStoreOrShared().Get(key); ok && rec.Stage == stagelabels.ReturnedToContributor && h.fixNoPusher(repo, number) {
+		return StageTrackerFixWork{NoPusher: true}, true
 	}
 	return StageTrackerFixWork{}, false
 }

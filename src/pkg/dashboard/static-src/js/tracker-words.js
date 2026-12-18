@@ -55,6 +55,14 @@
       const a = item && item.kind === 'pr' ? item.adoption : null;
       return !!(a && a.due && a.action === 'decide:adopt');
     }
+    // Whether the row offers the unclaimed-queue release, Adopt's
+    // takeover-free alternative (hivecommons/hive#25040): the server sets
+    // `release_action` wherever it sets `action`, under the same gate, so
+    // the two are never both hidden or both shown.
+    function stageTrackerReleaseOffered(item) {
+      const a = item && item.kind === 'pr' ? item.adoption : null;
+      return !!(a && a.due && a.release_action === 'decide:release-queue');
+    }
     // Whether an Adopt now is queued on the row (`adoption.queued_by` /
     // `takeover.forced_by`): the operator already acted; the sweep has not
     // opened the copy yet. The row reads as acted on and offers no Adopt.
@@ -345,6 +353,8 @@
       const r = stageTrackerReworkOf(item);
       if (!r) return '';
       if (r.state === 'requested' && r.evidence === 'queued') return 'queued';
+      // Nobody connected can push to the PR's branch (hivecommons/hive#25016).
+      if (r.state === 'requested' && r.evidence === 'no_pusher') return 'nobody can push';
       // A DCO ask on the pushed head queues no re-review (hivecommons/hive#17789).
       if (r.state === 'pushed' && /^(dco-missing|hive-signoff-attribution)$/.test(String(item.reason || '').trim())) return 'sign-off owed';
       return STAGE_TRACKER_REWORK_WORDS[r.state];
@@ -399,10 +409,11 @@
         case 'pushed':
           return who + ' pushed a new head' + (since ? ' ' + since : '') + (stageTrackerReReviewOwedByHive(item) ? ' · hive reviewer owes the ' + stageTrackerReReviewWord(item) : ' · re-review pending');
         case 'in_progress':
-          return who + "'s clanker picked up the rework" + (since ? ' ' + since : '') + (r.mode ? ' (' + r.mode + ')' : '');
+          return who + "'s clanker picked up the rework" + (since ? ' ' + since : '') + (r.mode ? ' (' + r.mode + ')' : '') + (r.lent_push ? ' · pushing with a key lent by the hive' : '');
         case 'acknowledged':
           return who + ' acknowledged · activity on the PR' + (since ? ' ' + since : '');
         default:
+          if (r.evidence === 'no_pusher') return 'rework waiting · no connected clanker can push to this branch';
           if (r.evidence === 'queued') return 'rework queued for ' + who + "'s clanker" + (r.ahead ? ' · ' + r.ahead + ' ahead' : '') + (since ? ' · queued ' + since : '');
           return 'rework requested' + (req ? ' ' + req : '') + ' · no response from ' + who + ' yet';
       }
@@ -459,10 +470,17 @@
       const adoptWhy = adoptOk ? '' : (whyWrite || tk.adopt_now_reason || 'Not available on this row');
       const rerouteOk = write && !!tk.reroute;
       const rerouteWhy = rerouteOk ? '' : (whyWrite || tk.reroute_reason || 'Not available on this row');
+      const releaseOk = write && !!tk.release;
+      const releaseWhy = releaseOk ? '' : (whyWrite || tk.release_reason || 'Not available on this row');
       const out = [];
       // Adopt now is spent once pressed: the row shows "adopting… (queued)"
       // instead of offering the same action again (hivecommons/hive#15038).
       if (!tk.forced_by) out.push({ id: 'decide:adopt-now', label: STAGE_TRACKER_ACTION_LABELS['decide:adopt-now'] + '…', note: STAGE_TRACKER_ADOPT_NOW_CONSEQUENCE, enabled: adoptOk, why: adoptWhy, danger: true });
+      // The unclaimed-queue release (hivecommons/hive#25040): the
+      // takeover-free alternative, held by the same gate as Adopt now. Only
+      // a payload that knows the action (release or release_reason set)
+      // lists it, so an older hive's rows stay as they were.
+      if (tk.release || tk.release_reason) out.push({ id: 'decide:release-queue', label: STAGE_TRACKER_ACTION_LABELS['decide:release-queue'], note: releaseOk ? 'puts the PR in the unclaimed fix queue: any relay, hive lane or person may pick it up; the author keeps the PR' : '', enabled: releaseOk, why: releaseWhy });
       out.push({ id: 'decide:reroute', label: STAGE_TRACKER_ACTION_LABELS['decide:reroute'], note: tk.rerouted && tk.rerouted.to ? 'rerouted → @' + tk.rerouted.to + ' already; pick again to move it' : (rerouteOk ? 'hands the reviewer\'s requested changes to another online clanker' : ''), enabled: rerouteOk, why: rerouteWhy, submenu: stageTrackerRerouteOptions(tk, rerouteOk, rerouteWhy, nowMs) });
       return out;
     }

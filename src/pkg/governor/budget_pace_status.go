@@ -1,0 +1,186 @@
+package governor
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+)
+
+// Live budget pace (#24945). budget_pace.go holds the pure math and policy;
+// this file feeds them from the governor's own budget window, role spend and
+// the contributor roster the eval cycle reports, so the dashboard, the admin
+// MCP and anything reading them (Buzzsaw) see the same numbers.
+//
+// Nothing here assigns a role. Until the step is wired to the clanker role
+// assignment, every mode only shows the recommendation, and the status says
+// so (Acting false, Note set when the owner asked for on).
+
+// PaceOffloadNotActingNote is the status note while pace_offload is on but
+// the governor does not yet carry the step out.
+const PaceOffloadNotActingNote = "pace_offload is on, but the governor does not hand roles to contributors yet; it only shows the recommendation (#24945)"
+
+// PaceOffloadStatus is the governor's live budget pace and the step the pace
+// offload policy recommends now.
+type PaceOffloadStatus struct {
+	At     time.Time                `json:"at"`
+	Mode   string                   `json:"mode"`
+	Policy config.PaceOffloadPolicy `json:"policy"`
+	PaceOK bool                     `json:"pace_ok"`
+	Pace   *BudgetPace              `json:"pace,omitempty"`
+	// NoPaceReason says why there is no pace when PaceOK is false.
+	NoPaceReason   string              `json:"no_pace_reason,omitempty"`
+	Recommendation PaceOffloadDecision `json:"recommendation"`
+	// Offloaded is the roles handed to contributors; empty until the step
+	// is carried out.
+	Offloaded []PaceOffloadedRole `json:"offloaded"`
+	// RoleSpend is the lifetime token spend per hive agent role the policy
+	// ranks by (most expensive is offloaded first).
+	RoleSpend map[string]int64 `json:"role_spend"`
+	// Contributors and EligibleContributors count the roster the eval cycle
+	// last reported, and how many of them could take some role.
+	Contributors         int `json:"contributors"`
+	EligibleContributors int `json:"eligible_contributors"`
+	// Acting is whether the governor carries the recommendation out. Always
+	// false for now; see Note.
+	Acting bool   `json:"acting"`
+	Note   string `json:"note,omitempty"`
+}
+
+// SetPaceOffloadRoster replaces the contributor roster the pace offload
+// policy picks from. The eval cycle calls it once per tick with every
+// connected relay; nil means nobody is connected.
+func (g *Governor) SetPaceOffloadRoster(roster []PaceContributor) {
+	cp := make([]PaceContributor, 0, len(roster))
+	for _, c := range roster {
+		c.BusyRoles = append([]string(nil), c.BusyRoles...)
+		cp = append(cp, c)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.paceRoster = cp
+}
+
+// PaceOffloadStatus computes the live pace and the recommended step. It
+// changes nothing.
+func (g *Governor) PaceOffloadStatus() PaceOffloadStatus {
+	g.mu.RLock()
+	now := g.now()
+	budgetCfg := g.cfg.Budget
+	in := BudgetPaceInput{
+		Limit: g.budget.WeeklyLimit,
+		Spend: g.budget.CurrentSpend,
+		Now:   now,
+	}
+	if !g.budget.ResetAt.IsZero() {
+		in.WindowStart = g.budget.ResetAt
+		in.WindowEnd = g.budget.ResetAt.Add(g.budgetWindowDuration())
+	}
+	gauge := g.boostUsageGauge
+	roleSpend := g.paceRoleSpendLocked()
+	roster := make([]PaceContributor, len(g.paceRoster))
+	copy(roster, g.paceRoster)
+	g.mu.RUnlock()
+
+	policy := budgetCfg.PaceOffloadPolicy.Effective()
+	in.MinElapsedFraction = policy.MinElapsedFraction()
+	if in.Limit <= 0 && gauge != nil {
+		in.GaugePct, in.GaugeOK = gauge()
+	}
+
+	st := PaceOffloadStatus{
+		At:           now,
+		Mode:         budgetCfg.EffectivePaceOffloadMode(),
+		Policy:       policy,
+		RoleSpend:    roleSpend,
+		Contributors: len(roster),
+		Offloaded:    []PaceOffloadedRole{},
+	}
+	pace, ok := ComputeBudgetPace(in)
+	st.PaceOK = ok
+	if ok {
+		st.Pace = &pace
+	} else {
+		st.NoPaceReason = noPaceReason(in, policy)
+	}
+	for _, c := range roster {
+		for role := range roleSpend {
+			if paceContributorEligible(c, role) {
+				st.EligibleContributors++
+				break
+			}
+		}
+	}
+	d := DecidePaceOffload(PaceOffloadInput{
+		Mode:         st.Mode,
+		Policy:       budgetCfg.PaceOffloadPolicy,
+		Pace:         pace,
+		PaceOK:       ok,
+		RoleSpend:    roleSpend,
+		Offloaded:    st.Offloaded,
+		Contributors: roster,
+		Now:          now,
+	})
+	d.Apply = false
+	st.Recommendation = d
+	if st.Mode == config.PaceOffloadOn {
+		st.Note = PaceOffloadNotActingNote
+	}
+	return st
+}
+
+// ObservePaceOffload computes the status and logs the recommendation when it
+// differs from the last one observed, so the hive log records each change
+// once rather than every tick. changed reports whether it logged.
+func (g *Governor) ObservePaceOffload() (st PaceOffloadStatus, changed bool) {
+	st = g.PaceOffloadStatus()
+	r := st.Recommendation
+	key := r.Action + "|" + r.Role + "|" + r.Contributor
+	g.mu.Lock()
+	if key != g.paceLastRecommendation {
+		g.paceLastRecommendation = key
+		changed = true
+	}
+	logger := g.logger
+	g.mu.Unlock()
+	if changed && logger != nil && st.Mode != config.PaceOffloadOff {
+		logger.Info("budget pace offload recommendation",
+			"mode", st.Mode,
+			"action", r.Action,
+			"role", r.Role,
+			"contributor", r.Contributor,
+			"reason", r.Reason,
+			"acting", st.Acting,
+		)
+	}
+	return st, changed
+}
+
+// paceRoleSpendLocked is the spend per hive agent role the policy may
+// offload: every configured agent except the supervisor, which a Clanker may
+// never run. Spend is the token collector's lifetime total per agent, the
+// only per-agent figure the governor keeps; it ranks the roles, nothing more.
+// Callers hold g.mu.
+func (g *Governor) paceRoleSpendLocked() map[string]int64 {
+	out := make(map[string]int64, len(g.agents))
+	for name := range g.agents {
+		if strings.EqualFold(strings.TrimSpace(name), config.ClankerRoleSupervisor) {
+			continue
+		}
+		out[name] = g.budget.ByAgent[name]
+	}
+	return out
+}
+
+func noPaceReason(in BudgetPaceInput, policy config.PaceOffloadPolicy) string {
+	switch {
+	case in.Limit <= 0 && !in.GaugeOK:
+		return "no token budget is set (governor.budget.total_tokens is 0) and no subscription usage gauge is available"
+	case in.Limit <= 0:
+		return "with no token budget the subscription usage gauge is the budget, but the gauge does not report its provider window yet, so it has no pace"
+	case in.WindowStart.IsZero():
+		return "the budget window has not opened yet"
+	}
+	return fmt.Sprintf("less than %d%% of the budget window has passed", policy.MinElapsedPct)
+}

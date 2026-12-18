@@ -124,27 +124,26 @@ func TestOpenAIChatClientRetriesDroppedConnection(t *testing.T) {
 	}
 }
 
-// A timeout is not retried: a hung backend must cost one timeout per string,
-// not two.
+type classifierTimeoutTransport struct{ calls int }
+
+func (tr *classifierTimeoutTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	tr.calls++
+	return nil, context.DeadlineExceeded
+}
+
+// Inject the timeout at the transport so runner load cannot race request
+// delivery. A hung backend must still cost one attempt per string, not two.
 func TestOpenAIChatClientDoesNotRetryTimeout(t *testing.T) {
-	var calls atomic.Int32
-	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-	}))
-	defer srv.Close()
-	defer close(release)
-	httpClient := srv.Client()
-	httpClient.Timeout = 50 * time.Millisecond
-	client := &openAIChatClient{endpoint: srv.URL, model: "judge-1", http: httpClient}
-	if _, err := client.Complete(context.Background(), nil, 10); err == nil {
-		t.Fatal("Complete: expected a timeout error")
+	transport := &classifierTimeoutTransport{}
+	client := &openAIChatClient{
+		endpoint: "https://models.example",
+		model:    "judge-1",
+		http:     &http.Client{Transport: transport},
 	}
-	if got := calls.Load(); got != 1 {
+	if _, err := client.Complete(context.Background(), nil, 10); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Complete error = %v, want a deadline exceeded error", err)
+	}
+	if got := transport.calls; got != 1 {
 		t.Fatalf("calls = %d, want 1 (timeouts are not retried)", got)
 	}
 }

@@ -83,8 +83,15 @@ func effectiveNoPRRunCharged(class string) bool {
 }
 
 // addRework counts one rework record (not an environment failure).
+// ReworkRuns always grows; the pushed and no-push counts grow only for a
+// record whose push state the hub confirmed against GitHub
+// (reworkPushKnown, #25017), so the relay's self-report alone is never
+// charged.
 func (st *effectiveRunStats) addRework(rec TaskRunRecord) {
 	st.ReworkRuns++
+	if !reworkPushKnown(rec) {
+		return
+	}
 	switch rec.FixPush {
 	case fixPushPushed:
 		st.ReworkPushedRuns++
@@ -93,10 +100,12 @@ func (st *effectiveRunStats) addRework(rec TaskRunRecord) {
 	}
 }
 
-// reworkPushKnown reports whether a rework record says whether it pushed, so
-// it enters the rework factor's denominator.
+// reworkPushKnown reports whether a rework record's push state was confirmed
+// against GitHub when the run ended (fix_push_checked, #25017), so it enters
+// the rework factor's denominator. A record the relay alone reported — every
+// record written before the check existed — does not.
 func reworkPushKnown(rec TaskRunRecord) bool {
-	return rec.FixPush == fixPushPushed || rec.FixPush == fixPushNone
+	return rec.FixPushChecked && (rec.FixPush == fixPushPushed || rec.FixPush == fixPushNone)
 }
 
 // prModelSummaryRunSplit renders a row's runs as the split behind its

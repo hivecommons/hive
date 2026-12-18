@@ -39,10 +39,18 @@ func classifySandboxFailure(errText string, timedOut bool) (class, message strin
 	switch {
 	case timedOut, strings.Contains(lower, "deadlineexceeded"), strings.Contains(lower, "deadline exceeded"):
 		return crux.ClassSandboxJobDeadlineExceeded, "sandbox job deadline exceeded: the Job was terminated at its deadline"
-	case strings.Contains(lower, "verify failed"):
+	case strings.Contains(lower, "verify failed") && !isTestAssertionFailure(lower):
 		return crux.ClassSandboxVerifyFailed, "sandbox publish verify failed: a verify command failed in the sandbox"
 	}
 	return "", ""
+}
+
+// isTestAssertionFailure reports whether a verify failure carries a test
+// runner's own failure summary (pytest's "short test summary info"). Those
+// are the repo's tests failing, an agent outcome rather than a sandbox fault,
+// unless the relay refused the run (proxy authentication required).
+func isTestAssertionFailure(lower string) bool {
+	return strings.Contains(lower, "short test summary info") && !strings.Contains(lower, "proxy authentication required")
 }
 
 // sandboxFailureDiagnostics is the redacted bundle attached to the report:
