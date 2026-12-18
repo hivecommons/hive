@@ -212,6 +212,21 @@ if [[ -n "${HIVE_CLAUDE_CREDENTIALS_B64:-}" ]]; then
     echo "WARNING: HIVE_CLAUDE_CREDENTIALS_B64 was set but did not decode to a non-empty file; ignoring it." >&2
   fi
   unset HIVE_CLAUDE_CREDENTIALS_B64 _cred_tmp
+elif [[ "${HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED:-}" == "true" || "${HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED:-}" == "1" ]]; then
+  # An isolated container (src/examples/contributor-isolated) keeps its own
+  # login in a dedicated HOME volume that no host CLI shares, signed in once
+  # with `claude auth login`. Its compose file opts in so the publisher may
+  # refresh that login once the access token expires while idle (#25243).
+  # Only a regular file owned by this uid is marked, never a symlink: a
+  # mounted host ~/.claude stays the host CLI's to refresh (#7922, #22403).
+  _cred="${HOME}/.claude/.credentials.json"
+  if [[ -f "$_cred" && ! -L "$_cred" && -O "$_cred" && ! -L "${HOME}/.claude" ]]; then
+    ( umask 077 && : > "${_cred}.hive-launcher" )
+    echo "Claude credential in this container's own HOME marked as launcher-owned."
+  else
+    echo "WARNING: HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED is set but ${_cred} is not a regular file owned by this user; not marking it." >&2
+  fi
+  unset _cred
 fi
 
 if [[ "${HIVE_CONTRIBUTOR_AGENT_TEST_RESOLVE_BACKEND:-}" == "1" ]]; then

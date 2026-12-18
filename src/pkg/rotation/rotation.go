@@ -755,7 +755,9 @@ func (p ClaudeProber) Probe(ctx context.Context) Headroom {
 
 // ClaudeLauncherCredentialMarker is the suffix of the marker file the
 // contributor launcher (bin/contributor-agent.sh) creates beside a
-// .credentials.json it materialized itself from a delivered credential. Its
+// .credentials.json it materialized itself from a delivered credential, or
+// that an isolated container opted in as its own login with
+// HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED (hivecommons/hive#25243). Its
 // presence, owned by this uid, is what lets the standalone publisher treat the
 // login as one it may refresh (hivecommons/hive#23422).
 const ClaudeLauncherCredentialMarker = ".hive-launcher"
