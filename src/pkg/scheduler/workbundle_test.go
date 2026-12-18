@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
@@ -380,6 +381,65 @@ func TestBundleDecisionIsVisibleInTheLaneLog(t *testing.T) {
 	s.bundleWorkPackages(issues)
 	if !strings.Contains(buf.String(), "work bundle: maintainer directive keeps children separate") {
 		t.Errorf("lane log missing the separate-directive decision:\n%s", buf.String())
+	}
+}
+
+// The renewal case from hivecommons/hive#25196: a bundle delivered on an
+// earlier render was logged only once, so the kick that actually carried it
+// (a renewal of the held bundle) had no lane-log trace. Every render must
+// log the package with its delivery state.
+func TestBundleRenewalIsVisibleInTheLaneLog(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	cfg := &config.Config{Project: config.ProjectConfig{Org: "test-org", Repos: []string{"test-org/console"}}}
+	s := New(cfg, logger)
+	issues := bundleFamily(t, "",
+		bundleChild(101, 20, "min-sample threshold in "+bundleFamilyFile),
+		bundleChild(102, 10, "rows split in "+bundleFamilyFile),
+	)
+	first := &bundleLease{holder: "fixer", now: leaseT0}
+	if _, bundles := s.bundleWorkPackagesLeased(issues, first); len(bundles) != 1 {
+		t.Fatalf("first render bundles = %+v, want one", bundles)
+	}
+	if !strings.Contains(buf.String(), "work bundle: same-file children grouped into one work package") ||
+		!strings.Contains(buf.String(), "delivery=delivered") {
+		t.Fatalf("first render must log the grouping as delivered:\n%s", buf.String())
+	}
+
+	// Second render of the same held bundle: same list, nothing joined.
+	buf.Reset()
+	second := &bundleLease{holder: "fixer", now: leaseT0.Add(5 * time.Minute)}
+	if _, bundles := s.bundleWorkPackagesLeased(issues, second); len(bundles) != 1 {
+		t.Fatalf("renewal bundles = %+v, want the held bundle re-offered", bundles)
+	}
+	for _, want := range []string{
+		"work bundle: held bundle renewed",
+		"root=test-org/console#100",
+		"children=test-org/console#101,test-org/console#102",
+		"children edit overlapping file sets",
+		"delivery=delivered",
+	} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("renewal lane log missing %q:\n%s", want, buf.String())
+		}
+	}
+
+	// A renewal whose children are all in flight (only the root is offered)
+	// is withheld from the list, and the log says so.
+	buf.Reset()
+	third := &bundleLease{holder: "fixer", now: leaseT0.Add(10 * time.Minute)}
+	if _, bundles := s.bundleWorkPackagesLeased(issues[:1], third); len(bundles) != 0 {
+		t.Fatalf("in-flight renewal bundles = %+v, want none offered", bundles)
+	}
+	for _, want := range []string{
+		"work bundle: held bundle renewed",
+		"root=test-org/console#100",
+		"children=test-org/console#101,test-org/console#102",
+		"delivery=withheld",
+	} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("in-flight renewal lane log missing %q:\n%s", want, buf.String())
+		}
 	}
 }
 

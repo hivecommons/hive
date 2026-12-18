@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // newTestPromptHistory returns an in-memory store (no PVC writer), matching how
@@ -183,15 +184,50 @@ func TestTruncatePrompt(t *testing.T) {
 }
 
 func TestTruncatePromptKeepsValidUTF8(t *testing.T) {
-	// Multi-byte runes straddling the cut point must not produce invalid UTF-8,
-	// which would break JSON round-tripping of the stored entry.
+	// Multi-byte runes straddling either cut point must not produce invalid
+	// UTF-8, which would break JSON round-tripping of the stored entry.
 	in := strings.Repeat("é", promptHistoryMaxPromptBytes)
 	got, truncated := truncatePrompt(in)
 	if !truncated {
 		t.Fatalf("expected truncation")
 	}
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncated prompt is not valid UTF-8")
+	}
 	if !json.Valid(mustJSON(t, got)) {
 		t.Fatalf("truncated prompt did not survive JSON encoding")
+	}
+}
+
+// hivecommons/hive#25196: the actionable list is rendered at the end of a
+// kick, so a head-only cut of a ~98 KiB prompt stored 32 KiB of template
+// boilerplate and no work list at all. Truncation keeps the tail, so the
+// stored entry still proves which bundle the kick delivered.
+func TestTruncatePromptKeepsTheWorkListAtTheTail(t *testing.T) {
+	const head = "CANARY-LINE\nYou are the scanner agent.\n"
+	const workList = "ACTIONABLE ISSUES:\n  5m test-org/console#100 [bug] root\n" +
+		"    ↳ WORK PACKAGE (2 children bundled at dispatch): claim the ROOT test-org/console#100\n" +
+		"    ↳ ONE PR for the whole bundle; its body must carry a closing keyword for EVERY child: Fixes #101, Fixes #102\n" +
+		"    ↳ credit: put this marker in the PR body unchanged: <!-- hive:credit=consolidator:bundle -->\n"
+	in := head + strings.Repeat("template boilerplate ", 5000) + workList
+	if len(in) <= promptHistoryMaxPromptBytes*3 {
+		t.Fatalf("test prompt too small to exercise the cut: %d bytes", len(in))
+	}
+	got, truncated := truncatePrompt(in)
+	if !truncated {
+		t.Fatal("expected truncation")
+	}
+	if !strings.HasPrefix(got, head) {
+		t.Errorf("head of the prompt not kept:\n%.200s", got)
+	}
+	if !strings.HasSuffix(got, workList) {
+		t.Errorf("work list at the tail not kept:\n%.400s", got[len(got)-min(len(got), 400):])
+	}
+	if !strings.Contains(got, promptHistoryTruncationMarker) || !strings.Contains(got, "bytes omitted here") {
+		t.Errorf("truncation marker missing or unlabelled:\n%.300s", got)
+	}
+	if over := len(got) - promptHistoryMaxPromptBytes; over > 200 {
+		t.Errorf("stored prompt is %d bytes over the budget; only the marker may exceed it", over)
 	}
 }
 
