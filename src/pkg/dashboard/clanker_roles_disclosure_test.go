@@ -63,9 +63,10 @@ function contributorCanGrantClankerRole() { return true; }
 function contributorClankerGranted(login) { return _clankerGrantsByLogin.get(String(login || '').toLowerCase()) || new Set(); }
 
 const card = { trust_tier: 'trusted' };
+const login = 'Alice';
 
 // --- first render: collapsed, summary carries the counts -------------------
-let out = contributorClankerSection(card, 'alice');
+let out = contributorClankerSection(card, login);
 assert.ok(out.includes('aria-expanded="false"'), 'first render is collapsed: ' + out);
 assert.ok(/id="contrib-clanker-roles-alice"[^>]* hidden/.test(out), 'the body starts hidden: ' + out);
 assert.ok(out.includes('aria-controls="contrib-clanker-roles-alice"'), out);
@@ -82,22 +83,31 @@ assert.ok(all.includes('<span class="contrib-clanker-summary">0 granted of 3</sp
 
 // --- toggling opens it, and the re-render after a grant keeps it open ------
 const body = { hidden: true };
+const caret = { textContent: '▸' };
 const btn = {
-  _attrs: { 'aria-expanded': 'false' },
+  _attrs: {
+    'aria-expanded': 'false',
+    'data-arg0': out.match(/data-action="toggleContributorClankerRoles" data-arg0="([^"]+)"/)[1],
+    'aria-controls': out.match(/aria-controls="([^"]+)"/)[1],
+  },
   getAttribute(n) { return this._attrs[n]; },
   setAttribute(n, v) { this._attrs[n] = v; },
-  querySelector() { return { textContent: '' }; },
+  querySelector() { return caret; },
 };
 global.document = {
   getElementById(id) { return id === 'contrib-clanker-roles-alice' ? body : null; },
-  querySelector(sel) { return sel.includes('alice') ? btn : null; },
+  querySelector(sel) {
+    const attr = sel.match(/^\.contrib-clanker-toggle\[([\w-]+)="([^"]+)"\]$/);
+    return attr && btn.getAttribute(attr[1]) === attr[2] ? btn : null;
+  },
 };
-toggleContributorClankerRoles('alice');
+toggleContributorClankerRoles(login);
 assert.strictEqual(btn._attrs['aria-expanded'], 'true');
 assert.strictEqual(body.hidden, false);
+assert.strictEqual(caret.textContent, '▾');
 
 // A grant/revoke re-renders the card; the section must not snap shut.
-out = contributorClankerSection(card, 'alice');
+out = contributorClankerSection(card, login);
 assert.ok(out.includes('aria-expanded="true"'), 'the section stays open after a toggle: ' + out);
 assert.ok(!/id="contrib-clanker-roles-alice"[^>]* hidden/.test(out), out);
 assert.ok(out.includes('2 granted of 3'), 'the counts refresh on the re-render: ' + out);
@@ -106,10 +116,11 @@ assert.ok(out.includes('2 granted of 3'), 'the counts refresh on the re-render: 
 assert.ok(contributorClankerSection(card, 'carol').includes('aria-expanded="false"'));
 
 // Toggling shut again closes it.
-toggleContributorClankerRoles('alice');
+toggleContributorClankerRoles(login);
 assert.strictEqual(btn._attrs['aria-expanded'], 'false');
 assert.strictEqual(body.hidden, true);
-assert.ok(contributorClankerSection(card, 'alice').includes('aria-expanded="false"'));
+assert.strictEqual(caret.textContent, '▸');
+assert.ok(contributorClankerSection(card, login).includes('aria-expanded="false"'));
 `
 	runStageTrackerRowActionsScript(t, script)
 }
