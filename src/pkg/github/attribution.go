@@ -92,6 +92,13 @@ const (
 	// AuditActionHiveIssueCreated is the audit action recorded when the hive
 	// itself creates an issue (advisory issue, ACMM-gap issue).
 	AuditActionHiveIssueCreated = "hive_issue_created"
+	// AuditActionHiveIssueReused is the audit action recorded when the hive's
+	// ACMM-gap filing reuses a matching open issue instead of creating one —
+	// a GitHub consolidate-open match or a Linear FindOpenIssue match
+	// (hivecommons/hive#25074). It is deliberately NOT
+	// AuditActionHiveIssueCreated: the hive did not create the issue, and the
+	// issue-created throughput counts must not count a reuse.
+	AuditActionHiveIssueReused = "hive_issue_reused"
 	// AuditActionPRMerged is the audit action recorded when the hive merges a
 	// PR as the App bot over REST (MergePR). It closes the create→merge loop on
 	// the dashboard audit log: issue created → PR created → PR merged. Detail

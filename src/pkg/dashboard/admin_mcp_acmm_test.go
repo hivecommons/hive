@@ -76,8 +76,11 @@ func TestAdminMCPACMMPreviewConfirm(t *testing.T) {
 		items[2].ID != "acmm:correction-capture" || items[2].Number != 42 || items[2].URL == "" || creates.Load() != 2 {
 		t.Fatalf("confirmed batch = %s; %d creates", out, creates.Load())
 	}
-	if rows := s.audit.RecentWithPrefixSince(time.Now().Add(-time.Minute), ghpkg.AuditActionHiveIssueCreated); len(rows) != 2 {
-		t.Fatalf("want audits for the two successful filings, got %+v", rows)
+	if rows := s.audit.RecentWithPrefixSince(time.Now().Add(-time.Minute), ghpkg.AuditActionHiveIssueCreated); len(rows) != 1 {
+		t.Fatalf("want one hive_issue_created audit for the created issue, got %+v", rows)
+	}
+	if rows := s.audit.RecentWithPrefixSince(time.Now().Add(-time.Minute), ghpkg.AuditActionHiveIssueReused); len(rows) != 1 {
+		t.Fatalf("want one hive_issue_reused audit for the reused issue, got %+v", rows)
 	}
 
 	retry := owner(preview)

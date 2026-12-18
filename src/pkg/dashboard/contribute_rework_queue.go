@@ -411,6 +411,8 @@ func reworkDecisionOptionLabel(opt StageTrackerDecisionOption) string {
 		return "Adopt"
 	case decisionActionAdoptNow:
 		return "Adopt now"
+	case decisionActionReleaseQueue:
+		return "Release to queue"
 	case decisionActionReroute:
 		return "Reroute"
 	case decisionActionHold:

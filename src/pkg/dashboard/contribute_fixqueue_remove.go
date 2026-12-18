@@ -25,11 +25,11 @@ const (
 	fixRemoveCarried = "carried-in-stack"
 	// fixRemoveRelayGaveUp: the relay failed the fix fixTaskMaxAttempts times.
 	fixRemoveRelayGaveUp = "relay-gave-up"
-	// fixRemovePushHeld: the contributor is push-held from the PR's
-	// repository: GitHub refused their push (hivecommons/hive#23927).
-	fixRemovePushHeld = "push-held"
 	// fixRemoveRerouteCancelled: an operator's reroute lapsed or moved on.
 	fixRemoveRerouteCancelled = "reroute-cancelled"
+	// fixRemoveReleasedToQueue: an operator released the PR to the unclaimed
+	// queue; the fresh holder-less copy replaces whatever was queued.
+	fixRemoveReleasedToQueue = "released-to-queue"
 	// fixRemoveFleetCardPrefix + a fleetReworkGone* check: the fleet card
 	// found the PR no longer open for the contributor.
 	fixRemoveFleetCardPrefix = "fleet-card-not-open:"

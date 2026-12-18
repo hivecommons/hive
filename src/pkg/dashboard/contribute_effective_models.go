@@ -1047,7 +1047,10 @@ func wilsonCI(successes, n int) []float64 {
 // rate) x (1 - upper Wilson bound of the nothing-to-ship rate). The run
 // factors are scored pessimistically like first pass, so 0 failures in 3 runs
 // is not worth a full 1.0 (#21606). A row with no runs keeps the first-pass
-// bound alone: hive-agent PRs never have contributor runs.
+// bound alone: hive-agent PRs never have contributor runs. The rework factor
+// is the exception (#25017): it is left out below
+// prModelSummaryMinRateDenominator known rework runs and then charges the
+// Wilson lower bound of the no-push share, not the upper bound.
 //
 // Failure attribution (#22323, part of #22313): in the default "model" mode
 // the failure factor charges only TaskFailedRuns, over the
@@ -1059,7 +1062,8 @@ func wilsonCI(successes, n int) []float64 {
 // ran, reached no conclusion and gave up. "all" restores the previous
 // behavior. A run that found the issue already done, asked a person or was
 // blocked is not nothing-to-ship (#24302); a rework run that pushed nothing
-// is charged by its own factor over the rework runs whose push is known.
+// is charged by its own factor over the rework runs whose push GitHub
+// confirmed, and only from ten of them (#25017).
 //
 // Recency weighting (#22346): when the row carries half-life weighted counts
 // the bounds read those instead of the raw counts, with the weighted sum as
@@ -1096,14 +1100,23 @@ func effectiveModelScore(row contributeEffectiveModelRow) float64 {
 		score *= math.Max(0, 1-wilsonUpperBoundF(nothingToShip, runs))
 	}
 	// Rework runs that pushed nothing (#24302) are charged over the rework
-	// runs whose push is known, as their own factor: a rework run is not a
-	// primary run, so it never joins the primary denominator.
-	reworkKnown, reworkNoPush := float64(row.ReworkPushedRuns+row.ReworkNoPushRuns), float64(row.ReworkNoPushRuns)
+	// runs whose push GitHub confirmed (#25017), as their own factor: a
+	// rework run is not a primary run, so it never joins the primary
+	// denominator. Unlike the run factors above, this one is not scored
+	// pessimistically: below prModelSummaryMinRateDenominator known runs it
+	// is left out entirely (the same rule PRs by model set, #24701 — one
+	// rework run must not move a rank), and from there it charges the lower
+	// bound, because a rework run that pushes nothing is not always a miss
+	// (the PR may already be fixed, or need a person). The minimum reads the
+	// raw count, not the recency-weighted one: a weighted sum is always
+	// smaller, and the rule is about how many runs there are.
+	reworkKnownRaw := row.ReworkPushedRuns + row.ReworkNoPushRuns
+	reworkKnown, reworkNoPush := float64(reworkKnownRaw), float64(row.ReworkNoPushRuns)
 	if row.recencyWeighted {
 		reworkKnown, reworkNoPush = row.wReworkRuns, row.wReworkNoPushRuns
 	}
-	if reworkKnown > 0 {
-		score *= math.Max(0, 1-wilsonUpperBoundF(reworkNoPush, reworkKnown))
+	if reworkKnownRaw >= prModelSummaryMinRateDenominator && reworkKnown > 0 {
+		score *= math.Max(0, 1-wilsonLowerBoundF(reworkNoPush, reworkKnown))
 	}
 	switch normalizeEffectiveModelsRankBy(row.rankBy) {
 	case effectiveModelsRankByQuality:

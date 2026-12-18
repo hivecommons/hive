@@ -303,6 +303,15 @@
     .rv-perspectives-linked { margin: var(--sp-0) var(--sp-0) var(--sp-3); padding: var(--sp-4) var(--sp-5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); font-size: var(--fs-sm); }
     .rv-perspectives-linked-status, .rv-perspectives-linked-warning { margin-top: var(--sp-2); color: var(--muted); }
     .rv-perspectives-linked-warning { color: var(--yellow); }
+    .ev-grant-table { width: 100%; border-collapse: collapse; margin-top: var(--sp-3); font-size: var(--fs-sm); }
+    .ev-grant-table th { text-align: left; color: var(--muted); font-weight: 600; padding: var(--sp-1) var(--sp-3) var(--sp-1) 0; border-bottom: var(--line-width) solid var(--line-subtle); }
+    .ev-grant-table td { padding: var(--sp-2) var(--sp-3) var(--sp-2) 0; border-bottom: var(--line-width) solid var(--line-subtle); vertical-align: top; }
+    .ev-grant-table input[type="text"] { width: 100%; }
+    .ev-repo-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-bottom: var(--sp-1); }
+    .ev-repo-chip { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-pill); background: transparent; font-size: var(--fs-2xs); white-space: nowrap; }
+    .ev-repo-chip-x { border: 0; background: transparent; color: inherit; font: inherit; line-height: 1; padding: 0; cursor: pointer; }
+    .ev-repo-add { display: flex; align-items: center; gap: var(--sp-2); }
+    .ev-repo-add input[type="text"] { flex: 1 1 auto; min-width: 8rem; }
     .rv-psrc-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: var(--sp-3) var(--sp-5); }
     .rv-psrc-actions { margin-top: var(--sp-3); }
     .cfg-inline-row { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
@@ -759,3 +768,12 @@
     .clanker-grant-remove:hover, .clanker-grant-remove:focus-visible { opacity: 1; }
     .clanker-grant-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
     .clanker-grant-login { max-width: 16rem; }
+
+    /* The same grant controls on a Contributor card (Contributors section).
+       The card is narrow, so the role note wraps under the tick instead of
+       stretching the row. */
+    .contrib-clanker { margin-top: var(--sp-5); padding-top: var(--sp-4); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: var(--sp-2); }
+    .contrib-clanker-title { font-size: var(--fs-2xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .contrib-clanker .clanker-role-option { flex-wrap: wrap; }
+    .contrib-clanker .clanker-role-note { flex-basis: 100%; }
+    .contrib-clanker .clanker-grant-remove { background: none; border: 0; padding: 0; color: inherit; font: inherit; }

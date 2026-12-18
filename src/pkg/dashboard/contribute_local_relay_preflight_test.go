@@ -422,6 +422,54 @@ func TestLocalRelayRecordPathIsPerInstance(t *testing.T) {
 	}
 }
 
+// The relay watch log is per instance. The mirror (bin/lib/contributor-relay-log.js)
+// truncates the file on open, so two instances sharing one path would
+// interleave into one file and each restart would wipe it; a launcher running
+// several relays exports one HIVE_RELAY_LOG_FILE per instance, and that value
+// must survive the recipe instead of being overridden by a shared default.
+func TestLocalRelayLogPathIsPerInstance(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{"default instance keeps the legacy name", []string{"HIVE_CONTRIBUTOR_CONFIG_DIR=" + dir}, filepath.Join(dir, "contributor-relay.log")},
+		{"named instance gets its own log", []string{"HIVE_CONTRIBUTOR_CONFIG_DIR=" + dir, "HIVE_CONTRIBUTOR_INSTANCE=acme"}, filepath.Join(dir, "contributor-relay.acme.log")},
+		{"explicit path wins", []string{"HIVE_RELAY_LOG_FILE=" + filepath.Join(dir, "custom.log")}, filepath.Join(dir, "custom.log")},
+	}
+	for _, tc := range cases {
+		out, code := runLocalRelayLib(t, "", `hive_relay_log_file`, tc.env...)
+		if code != 0 || strings.TrimSpace(out) != tc.want {
+			t.Errorf("%s: exit = %d, path = %q, want %q", tc.name, code, strings.TrimSpace(out), tc.want)
+		}
+	}
+
+	// Two instance keys must produce two log paths, not one shared file.
+	paths := make(map[string]bool)
+	for _, instance := range []string{"clanker-1", "clanker-2"} {
+		out, code := runLocalRelayLib(t, "", `hive_relay_log_file`,
+			"HIVE_CONTRIBUTOR_CONFIG_DIR="+dir, "HIVE_CONTRIBUTOR_INSTANCE="+instance)
+		if code != 0 {
+			t.Fatalf("instance %s: exit = %d", instance, code)
+		}
+		paths[strings.TrimSpace(out)] = true
+	}
+	if len(paths) != 2 {
+		t.Fatalf("two instance keys produced %d log path(s): %v", len(paths), paths)
+	}
+
+	// The recipe must derive the log from the per-instance helper rather than
+	// pin one shared path for every instance of a contributor.
+	src := justfileSource(t)
+	if strings.Contains(src, `HIVE_RELAY_LOG_FILE="{{config_dir}}/contributor-relay.log"`) {
+		t.Error("contribute-hive pins one shared relay log path for every instance")
+	}
+	if !strings.Contains(src, `HIVE_RELAY_LOG_FILE="$(hive_relay_log_file)"`) {
+		t.Error("contribute-hive does not derive HIVE_RELAY_LOG_FILE from hive_relay_log_file")
+	}
+}
+
 func TestLocalStartAllowsADistinctInstanceAndBoundsTheCount(t *testing.T) {
 	dir := t.TempDir()
 	relay, _ := startFakeRelay(t)

@@ -80,6 +80,15 @@ func (b RelayBudget) Validate() error {
 	return nil
 }
 
+// WithModelServer applies the default of a relay that has a model server: its
+// kind is local unless it declares another one.
+func (b RelayBudget) WithModelServer(m ModelServer) RelayBudget {
+	if b.Kind == "" && !m.IsZero() {
+		b.Kind = BudgetKindLocal
+	}
+	return b
+}
+
 // EffectiveKind is the declared kind, subscription when none is declared.
 func (b RelayBudget) EffectiveKind() string {
 	if b.Kind == "" {

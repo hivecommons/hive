@@ -39,6 +39,15 @@ type ContributorAbandonSink interface {
 	Abandoned(ctx context.Context, a ContributorAbandon)
 }
 
+// ContributorAbandonRevokeSink is the optional fourth face: it takes back an
+// adoption report when the hive gives the PR back to its author
+// (hivecommons/hive#25037). The implementation removes the abandon record
+// the in-place adoption added to the author's profile and reopens the PR in
+// the clanker ledger.
+type ContributorAbandonRevokeSink interface {
+	AbandonRevoked(ctx context.Context, a ContributorAbandon)
+}
+
 // abandonReason maps a stage-record adoption reason onto the profile's.
 func abandonReason(adoptReason string) string {
 	switch adoptReason {
@@ -64,5 +73,21 @@ func (c *Engine) recordContributorAbandon(ctx context.Context, obs stageObservat
 		AdoptedIntoPR: into,
 		Reason:        abandonReason(adoptReason),
 		At:            now.UTC(),
+	})
+}
+
+// revokeContributorAbandon tells the sink, when it can take reports back,
+// that the in-place adoption of obs was a mistake and has been undone.
+func (c *Engine) revokeContributorAbandon(ctx context.Context, obs stageObservation, adoptReason string, now time.Time) {
+	sink, ok := c.contributorNudge.(ContributorAbandonRevokeSink)
+	if !ok || sink == nil || strings.TrimSpace(obs.Author) == "" || obs.Number <= 0 {
+		return
+	}
+	sink.AbandonRevoked(ctx, ContributorAbandon{
+		Author: obs.Author,
+		Repo:   obs.Owner + "/" + obs.Repo,
+		PR:     obs.Number,
+		Reason: abandonReason(adoptReason),
+		At:     now.UTC(),
 	})
 }

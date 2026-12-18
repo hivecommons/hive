@@ -192,10 +192,11 @@ A row is one canonical model (spellings such as `openai-codex/gpt-6.1-sol` and `
 score = WilsonLow(first-pass merges / merged PRs)
         × (1 − WilsonHigh(failed runs / runs))
         × (1 − WilsonHigh(nothing-to-ship runs / runs))
-        × (1 − WilsonHigh(rework runs that pushed nothing / rework runs with a known push))
+        × (1 − WilsonLow(rework runs that pushed nothing / rework runs with a known push))
 ```
 
-Wilson bounds are 95% score-interval bounds, so a perfect record over a few PRs counts for less than a near-perfect record over many. A row with no recorded runs (hive-agent PRs never have contributor runs) keeps the first-pass bound alone. Runs that the contributor's own AI account refused (quota, login) are left out.
+The rework factor applies only from 10 rework runs with a known push; below
+that it is left out. Wilson bounds are 95% score-interval bounds, so a perfect record over a few PRs counts for less than a near-perfect record over many. A row with no recorded runs (hive-agent PRs never have contributor runs) keeps the first-pass bound alone. Runs that the contributor's own AI account refused (quota, login) are left out.
 
 A row is ranked only when it meets the sample minimums (`dashboard.effective_models.min_merged_prs`, default 5, and `min_runs`, default 0). Rows under them are listed under **Not enough data yet**. Rows with an unknown model are listed but never ranked.
 
@@ -222,19 +223,23 @@ and only a run that gave up counts against the model:
 Rework (fix-pr) runs are counted too. Each fix-pr task the relay finishes or
 fails writes a record with `kind: "fix-pr"` to `fix-task-runs.jsonl`, beside
 the task-run log; only the model rankings read it, so rework never changes
-primary run counts, the scheduler or the Contributor History card. A record
-says `fix_push: "pushed"` when the terminal frame named one of the task's
-PRs (the relay keeps it only when the head moved during the task),
-`"not_pushed"` when the relay looked for a push and found none (a verdict or
-idle-chrome completion, or a failure on the task's merits), and nothing when
-the frame did not say (the parallel and preempt fix paths report only their
-exit). Rows carry `rework_runs`, `rework_pushed_runs` and
-`rework_no_push_runs`; rework runs the contributor's own environment refused
-are left out. The score and the verdict interval multiply in one more factor,
-one minus the upper Wilson bound of rework runs that pushed nothing over the
-rework runs whose push is known. The push state is self-reported by the
-relay's terminal frame; the hub does not re-check the PR head, so treat it as
-an advisory signal only.
+primary run counts, the scheduler or the Contributor History card. When the
+run ends, the hub asks GitHub itself whether the run's contributor pushed a
+commit to any of the task's PRs since the task was handed out (whoever opened
+the PR, whatever the agent printed); a record whose push state GitHub
+confirmed carries `fix_push_checked: true`. When GitHub gave no clear answer,
+the relay's terminal frame is the fallback: `fix_push: "pushed"` when the
+frame named one of the task's PRs, `"not_pushed"` when a relay that said how
+it decided the task was over found no push, and nothing when the frame did
+not say. Rows carry `rework_runs`, `rework_pushed_runs` and
+`rework_no_push_runs`; only checked records enter the pushed and no-push
+counts, so a relay's self-report alone is never charged and records written
+before the check existed stop moving the rankings. Rework runs the
+contributor's own environment refused are left out. The score and the verdict
+interval multiply in one more factor, one minus the lower Wilson bound of
+rework runs that pushed nothing over the rework runs with a known push —
+applied only once at least 10 such runs are known, so one rework run cannot
+move a model's rank.
 
 The summary reason names the split instead of a single "shipped nothing"
 share, for example "...; of 40 runs: 25 opened a PR, 5 found nothing to do, 3

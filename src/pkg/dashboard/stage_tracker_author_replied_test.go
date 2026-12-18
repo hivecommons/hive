@@ -46,7 +46,7 @@ func TestDecisionForPRAuthorReplied(t *testing.T) {
 	known := map[string]bool{
 		decisionActionDelegate: true, decisionActionApprove: true, decisionActionDirection: true,
 		decisionActionCloseSuperseded: true, decisionActionCloseWontfix: true, decisionActionHold: true,
-		decisionActionAdoptNow: true, decisionActionReroute: true,
+		decisionActionAdoptNow: true, decisionActionReroute: true, decisionActionReleaseQueue: true,
 	}
 	enabled := map[string]bool{}
 	var order []string

@@ -723,10 +723,6 @@ review.bot_authors[] # TODO #14625
 review.delta_max_age # TODO #14621
 review.delta_rereview # TODO #14621
 review.delta_trivial_lines # TODO #14621
-review.external_verdicts.enabled # external reviewer grant switch (#24977); edited in hive.yaml, Settings control pending
-review.external_verdicts.grants[].login # operator-managed reviewer grant list (#24977); hive.yaml only
-review.external_verdicts.grants[].repos[] # operator-managed reviewer grant list (#24977); hive.yaml only
-review.external_verdicts.grants[].role # operator-managed reviewer grant list (#24977); hive.yaml only
 review.final_review.effort # final_review model pin (#21582); yaml-only, the Settings toggle covers enabled
 review.final_review.model # final_review model pin (#21582); yaml-only, the Settings toggle covers enabled
 review.preflight.block_severity # TODO #19069 (review preflight; Settings control pending)
@@ -1058,6 +1054,7 @@ decisions.owner_action_nudge_interval # yaml-only nudge cadence for one-shot own
 decisions.gate_proposal.stale_after # yaml-only age gate for the stale gate-proposal sweep (#24267); default off
 decisions.filed_for_help.release_on_close # yaml-only switch for the filed-for-help close-release sweep (#24307); default off
 decisions.infra_retest.enabled # yaml-only switch for the one /retest on diagnosed infra-outage reds (#24307); default off
+decisions.fix_loop.redispatch # yaml-only opt-in kick of a stalled fix loop's agent (#24842); default off
 decisions.fix_loop.stall_after # yaml-only age gate for the fix-loop stall detector (#24842); default off
 evidence.complexity.refactor_beads # TODO #11854
 evidence.complexity.refactor_beads_weekly_cap # TODO #11854
@@ -1080,4 +1077,3 @@ hub.owner_actions[] # opt-in owner-action allowlist for self-service hives; yaml
 hub.owner_action_public_key # owner approval key enrolled locally in the spoke's YAML, not managed by the hub
 hub.tunnel # outbound spoke tunnel opt-in; yaml-only, see register-self-hosted-hive.md (#24407)
 hub.tunnel_dashboard # owner-dashboard proxy over the tunnel; yaml-only, see register-self-hosted-hive.md (#24407)
-review.trusted_approval_satisfies # TODO #24888 (Settings -> Review tab control; ships off by default, hive.yaml only for now)

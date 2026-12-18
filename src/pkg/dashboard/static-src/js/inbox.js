@@ -1059,7 +1059,20 @@
       await fetchInbox();
     }
     function inboxEmailApprove(id) { return inboxEmailAct(id, 'approve'); }
-    function inboxEmailDecline(id) { return inboxEmailAct(id, 'decline'); }
+    // Decline deletes the mailed-in file. Ask first, naming the item, so a
+    // stray click or key press cannot erase what arrived without approval.
+    async function inboxEmailDecline(id) {
+      const it = typeof inboxFind === 'function' ? inboxFind('email', id) : null;
+      const name = (it && (it.title || it.display_name)) || 'this mailed-in item';
+      const ok = await hiveConfirm({
+        title: 'Decline this mailed-in item?',
+        message: 'This deletes "' + name + '" and the file it brought from this hive. This cannot be undone.',
+        confirmLabel: 'Decline and delete',
+        danger: true
+      });
+      if (!ok) return;
+      return inboxEmailAct(id, 'decline');
+    }
 
     async function inboxDismiss(src, id) {
       try { const d = await inboxPostDismiss([{ source: src, item_id: id }], false); showToast(d && d.waiting_transcript ? 'Transcribing, then → Knowledge' : 'Kept as a Knowledge fact only', 'success'); await fetchInbox(); }

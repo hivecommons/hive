@@ -83,7 +83,10 @@ jobs:
         run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
       # The mutation run executes PR-controlled test code, so it gets no token:
       # it only writes mutation-out/comment.md. The token is scoped to the
-      # separate comment-upsert step below.
+      # separate comment-upsert step below. Superseded heads are stopped by the
+      # workflow-level concurrency cancel (#24960, #25060); the head watcher
+      # this step once carried existed only because a cancelled run used to
+      # block Tide, and needed the token to poll the PR head.
       - name: Run mutation report
         if: steps.refresh.outputs.refresh_only != 'true'
         env:
@@ -94,10 +97,15 @@ jobs:
           # 20m cap killed the run before any mutant verdict was written.
           MUTATION_BUDGET_SECONDS: '2100'
         run: |
-          export PATH="$(go env GOPATH)/bin:$PATH"
+          gobin="$(go env GOPATH)/bin"
+          export PATH="$gobin:$PATH"
           bash src/scripts/mutation-report.sh run
+      # Not `always()`: a run cancelled by the concurrency group belongs to a
+      # superseded head, and its partial report must not become the PR comment
+      # (the watcher used to skip it explicitly). Failure still posts, so a
+      # budget-cut or errored run keeps its report.
       - name: Upsert mutation comment
-        if: always() && steps.refresh.outputs.refresh_only != 'true'
+        if: ${{ !cancelled() && steps.refresh.outputs.refresh_only != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}

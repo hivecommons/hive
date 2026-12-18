@@ -269,7 +269,7 @@ func TestRelayTaskVerbsPassTheTaskIDAndAction(t *testing.T) {
 		got = append(got, taskID+" "+action)
 		return true, nil
 	}
-	for _, verb := range []string{"pause", "resume", "hand-back"} {
+	for _, verb := range []string{"pause", "resume", "hand-back", "park", "unpark"} {
 		if err := h.run(t, "", "relay", "task", verb, "acme-opus", "t-9", "-o", "json"); err != nil {
 			t.Fatalf("relay task %s: %v", verb, err)
 		}
@@ -279,7 +279,7 @@ func TestRelayTaskVerbsPassTheTaskIDAndAction(t *testing.T) {
 		}
 		h.out.Reset()
 	}
-	if want := "t-9 pause,t-9 resume,t-9 hand_back"; strings.Join(got, ",") != want {
+	if want := "t-9 pause,t-9 resume,t-9 hand_back,t-9 park,t-9 unpark"; strings.Join(got, ",") != want {
 		t.Fatalf("calls = %v, want %s", got, want)
 	}
 

@@ -17,6 +17,7 @@ func TestClassifySandboxFailure(t *testing.T) {
 		{"timed out kick", "kick timed out", true, crux.ClassSandboxJobDeadlineExceeded},
 		{"job deadline in verify", "verify failed (1/2): sh -c 'pytest': kubejob: job hive-x failed: DeadlineExceeded", false, crux.ClassSandboxJobDeadlineExceeded},
 		{"verify exit", "verify failed (2/2): sh -c 'pytest' (exit 1)", false, crux.ClassSandboxVerifyFailed},
+		{"verify test failures", "verify failed (2/2): sh -c 'pytest': kubejob: BackoffLimitExceeded\n=== short test summary info ===\nFAILED tests/test_x.py::test_a\n3 failed, 120 passed", false, ""},
 		{"agent reported failure", "agent report status=failed", false, ""},
 	}
 	for _, tc := range cases {
