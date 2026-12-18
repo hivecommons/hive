@@ -1756,7 +1756,7 @@ printf '%s\n' "$pool_env_saved" > "$pool_env"
 # hivecommons/hive#23982: the container launch line takes its model and effort
 # flags from backend_selection_flags_shell, so agy gets --effort like local mode
 # and the relay builder do.
-if ! grep -q '&& \$CMD \$PERM_FLAG \$SELECTION_FLAGS" Enter' "$agent_src" \
+if ! grep -q '"\$CMD \$PERM_FLAG \$SELECTION_FLAGS")" Enter' "$agent_src" \
   || ! grep -q 'SELECTION_FLAGS=$(backend_selection_flags_shell "$AGENT_BACKEND"' "$agent_src"; then
   echo "#23982: the interactive launch line must use backend_selection_flags_shell's flags" >&2
   exit 1
