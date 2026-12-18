@@ -118,7 +118,7 @@ func (h *Handler) feed(r slog.Record) {
 	// The startup check reports an operator configuration gap with its own
 	// remedy (review.fixer_agent), also surfaced by hive doctor. Repeating
 	// the warning for several agents or restarts is not a fleet defect (#25231).
-	if r.Level == slog.LevelWarn && r.Message == "review fixer config" {
+	if reviewFixerConfigWarning(r) {
 		return
 	}
 	if classifierBudgetExhausted(r) {
@@ -263,6 +263,13 @@ func githubBadCredentials(r slog.Record, bound []slog.Attr) bool {
 	}
 	r.Attrs(check)
 	return match
+}
+
+// reviewFixerConfigMessage must match the startup warning in src/cmd/hive/main.go.
+const reviewFixerConfigMessage = "review fixer config"
+
+func reviewFixerConfigWarning(r slog.Record) bool {
+	return r.Level == slog.LevelWarn && r.Message == reviewFixerConfigMessage
 }
 
 // signedCommitOwnershipSkip is the reconciler's deliberate refusal to rewrite
