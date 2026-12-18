@@ -2734,9 +2734,10 @@ func exactIssueTitleMatch(candidate, title string) bool {
 // unresolved — an earlier attempt at the SAME logical operation errored
 // ambiguously (network, 5xx) or was never acknowledged — from authoritative
 // external state, then replays the create once. The authoritative state is
-// the repo's open-issue list (strongly consistent, the same scan createIssue
-// runs before every create): an open twin by subject means the earlier
-// attempt applied, and the journal records its URL without creating again;
+// the repo's open-issue list (fresher than Search, though it can still lag
+// a create by seconds; the same scan createIssue runs before every create):
+// an open twin by subject means the earlier attempt applied, and the
+// journal records its URL without creating again;
 // no twin means it did not, and the create retries under a fresh attempt.
 //
 // When the lookup itself fails the journal is asked to expire the entry if
