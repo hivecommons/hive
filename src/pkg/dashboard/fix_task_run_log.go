@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -97,9 +98,11 @@ func primaryTaskRuns(runs []TaskRunRecord) []TaskRunRecord {
 // the task was over (verdict or idle chrome) also looked for one and found
 // none, so nothing was pushed. Otherwise the frame says nothing: unknown.
 //
-// The push state is self-reported: the hub does not check the PR head here,
-// so a relay could claim a push it did not make. That only moves an advisory
-// ranking factor (#24302); merge and review gates never read it.
+// This is the fallback, not the source: since #25017 the hub asks GitHub
+// itself when the run ends (fixPushFromGitHub) and keeps this value only
+// when GitHub gave no clear answer, so the run history still shows
+// something. It only moves an advisory ranking factor (#24302); merge and
+// review gates never read it.
 func fixRunPushState(prs []WSFixPR, prURL, signal string) string {
 	if repo, num := parsePRURL(prURL); repo != "" {
 		for _, pr := range prs {
@@ -127,9 +130,12 @@ func fixFailedPushState(failureKind string) string {
 }
 
 // fixRunResult is what a fix-pr task's terminal frame says about the run.
+// PushChecked marks that Push was confirmed against GitHub
+// (fixPushFromGitHub, #25017), not only self-reported by the relay.
 type fixRunResult struct {
 	Outcome          string
 	Push             string
+	PushChecked      bool
 	CompletionSignal string
 	FailureKind      string
 	FailureReason    string
@@ -140,8 +146,34 @@ type fixRunResult struct {
 // recordFixTaskRun appends one rework record for fix-pr task taskID, run by
 // c over prs. Best-effort, like appendTaskRun.
 func (h *ContributeWSHub) recordFixTaskRun(c *ContributorConnection, taskID string, prs []WSFixPR, dispatchedAt time.Time, res fixRunResult) {
-	if h == nil || c == nil || c.profile == nil {
+	if rec, ok := h.fixTaskRunRecord(c, taskID, prs, dispatchedAt, res); ok {
+		h.appendFixTaskRun(rec)
+	}
+}
+
+// recordFixTaskRunAfterPushCheck is recordFixTaskRun with the push state
+// taken from GitHub (fixPushFromGitHub, #25017). The record is snapshotted
+// now, while the connection still describes the run; the GitHub reads and
+// the append run on their own goroutine so a slow GitHub never stalls the
+// contributor's frame handling. settle maps GitHub's answer to the push
+// state to record. Close waits on fixPushChecks, as do tests.
+func (h *ContributeWSHub) recordFixTaskRunAfterPushCheck(c *ContributorConnection, login, taskID string, prs []WSFixPR, dispatchedAt time.Time, res fixRunResult, settle func(push string, checked bool) (string, bool)) {
+	rec, ok := h.fixTaskRunRecord(c, taskID, prs, dispatchedAt, res)
+	if !ok {
 		return
+	}
+	h.fixPushChecks.Add(1)
+	go func() {
+		defer h.fixPushChecks.Done()
+		rec.FixPush, rec.FixPushChecked = settle(h.fixPushFromGitHub(context.Background(), login, prs, dispatchedAt))
+		h.appendFixTaskRun(rec)
+	}()
+}
+
+// fixTaskRunRecord builds the rework record recordFixTaskRun appends.
+func (h *ContributeWSHub) fixTaskRunRecord(c *ContributorConnection, taskID string, prs []WSFixPR, dispatchedAt time.Time, res fixRunResult) (TaskRunRecord, bool) {
+	if h == nil || c == nil || c.profile == nil {
+		return TaskRunRecord{}, false
 	}
 	harnessVersion := contributorHarnessVersion(c)
 	c.mu.Lock()
@@ -169,6 +201,7 @@ func (h *ContributeWSHub) recordFixTaskRun(c *ContributorConnection, taskID stri
 	}
 	rec.Outcome = res.Outcome
 	rec.FixPush = res.Push
+	rec.FixPushChecked = res.PushChecked
 	rec.CompletionSignal = normalizeCompletionSignal(res.CompletionSignal)
 	if res.Outcome == outcomeFailed {
 		rec.FailureKind = NormalizeTaskFailureKind(res.FailureKind)
@@ -191,7 +224,7 @@ func (h *ContributeWSHub) recordFixTaskRun(c *ContributorConnection, taskID stri
 	if d, ok := runDurationSeconds(dispatchedAt, time.Now()); ok {
 		rec.DurationS = d
 	}
-	h.appendFixTaskRun(rec)
+	return rec, true
 }
 
 func fixPRRef(repo string, number int) string {

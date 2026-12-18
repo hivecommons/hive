@@ -3020,9 +3020,12 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 		Direction:   "desc",
 		ListOptions: gh.ListOptions{PerPage: 100},
 	}
+	// Under a scan scope (#25075) the pages come from the context's shared
+	// listing, so a batch of lookups over one repository lists it once.
+	scope := issueScanScopeFrom(ctx)
 	for page := 1; page <= scanOpenIssuesMaxPages; page++ {
 		opts.ListOptions.Page = page
-		issues, resp, err := c.client.Issues.ListByRepo(ctx, owner, repo, opts)
+		issues, more, err := c.listOpenIssuePage(ctx, owner, repo, opts, scope)
 		if err != nil {
 			return openIssueMatches{}, err
 		}
@@ -3066,7 +3069,7 @@ func (c *Client) scanOpenIssues(ctx context.Context, owner, repo, title, body st
 				}
 			}
 		}
-		if resp == nil || resp.NextPage == 0 {
+		if !more {
 			break
 		}
 	}
