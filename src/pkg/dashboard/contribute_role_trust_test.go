@@ -214,11 +214,12 @@ func TestRoleCoverageDropsRevokedClanker(t *testing.T) {
 
 	now := time.Now()
 	conn := &ContributorConnection{
-		profile:      &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"},
-		role:         "reviewer",
-		assignedRole: "reviewer",
-		lastPong:     now,
-		clankerAgent: true,
+		profile:              &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"},
+		role:                 "reviewer",
+		assignedRole:         "reviewer",
+		lastPong:             now,
+		clankerAgent:         true,
+		clankerAgentAdmitted: true,
 	}
 	hub.mu.Lock()
 	hub.connections["alice"] = conn
