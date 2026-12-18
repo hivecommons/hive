@@ -102,7 +102,7 @@ assert.strictEqual(stageTrackerActorFaceLogin({ kind: 'issue', claimant: { kind:
 func TestIssueAndClaimFaceWiring(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
-		"${stageTrackerIssueLeadIcon(item)}${chip}",
+		"typeof stageTrackerIssueLeadIcon === 'function' ? stageTrackerIssueLeadIcon(item) : stageTrackerIcon('issue', 'ham-kind-ico')",
 		"clankerFace('clanker', actor.login, 'ham-kind-ico', stageTrackerIssueLeadLabel(item), STAGE_TRACKER_ISSUE_FACE_PX)",
 		"stageTrackerClaimantIconKind(c)) === String(actorKind)) return String(c.login);",
 		"' · relay ' + c.contributor_id",
