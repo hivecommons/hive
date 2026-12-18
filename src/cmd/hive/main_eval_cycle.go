@@ -590,12 +590,16 @@ func runEvalCycle(
 	if cachedSnapshot != nil || source == evalSourceCached {
 		budgetDecision.SkipOptional = true
 		budgetDecision.SkipUnstick = true
-		budgetDecision.SkippedSteps = append(budgetDecision.SkippedSteps, cachedSnapshotSkippedStep)
 	}
 	if cachedSnapshot == nil && source == evalSourceCached {
 		logger.Info("eval cycle: cached snapshot absent or stale; enumerating")
 	}
-	ghClient.RecordAPIBudgetSkippedSteps(budgetDecision.SkippedSteps)
+	defer func() {
+		if cachedSnapshot != nil {
+			budgetDecision.SkippedSteps = append(budgetDecision.SkippedSteps, cachedSnapshotSkippedStep)
+		}
+		ghClient.RecordAPIBudgetSkippedSteps(budgetDecision.SkippedSteps)
+	}()
 
 	// CI pressure signal (#22649), observe only: probed with the optional
 	// steps so a conserving budget sheds its 2 list calls per repo.
