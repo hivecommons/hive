@@ -2810,9 +2810,11 @@ func (c *Engine) giveBackAdoption(ctx context.Context, store *stagelabels.Store,
 		return 0, err
 	}
 	posted := 0
+	// AdoptionGivenBackMarker makes the post idempotent per head: the check
+	// above finds an earlier note, so a repeat of the mistake stays quiet.
 	if !AdoptionGivenBackPosted(existing, obs.HeadSHA) {
 		if _, _, err := c.gh.Issues.CreateComment(ctx, obs.Owner, obs.Repo, obs.Number, &gh.IssueComment{Body: gh.Ptr(AdoptionGivenBackComment(obs))}); err != nil {
-			c.warn("stage labels: adoption given-back note failed", "repo", obs.Display, "pr", obs.Number, "error", err)
+			c.warn("stage labels: adoption given-back note failed", "repo", obs.Display, "pr", obs.Number, "marker", AdoptionGivenBackMarker, "error", err)
 			return 0, err
 		}
 		posted = 1

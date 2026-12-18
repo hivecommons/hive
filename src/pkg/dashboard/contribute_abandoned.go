@@ -138,6 +138,13 @@ func revokeContributorAbandon(a automerge.ContributorAbandon) error {
 	if login == "" || repo == "" || a.PR <= 0 {
 		return nil
 	}
+	// Profile files are keyed by the stored casing; resolve it the way
+	// recordContributorAbandon does so a lowercased author still finds it.
+	cur := findContributor(login)
+	if cur == nil || !strings.EqualFold(cur.GitHubUsername, login) {
+		return nil
+	}
+	login = cur.GitHubUsername
 	// Load, remove and save under the save lock, and save without merging the
 	// disk copy back in: the merge is append-only and would restore the record.
 	_, err := updateContributorProfileOpts(login, true, func(p *ContributorProfile) bool {
