@@ -6790,8 +6790,16 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// dashboard chat has its own running authorization map. Update both so
 				// grants and revocations take effect without a restart.
 				if !sameStringSlice(b.cfg.Dashboard.AuthorizedUsers, users) {
+					added, removed := authorizedUsersDelta(b.cfg.Dashboard.AuthorizedUsers, users)
 					b.logger.Info("authorized users updated from hub heartbeat",
-						"was", len(b.cfg.Dashboard.AuthorizedUsers), "now", len(users))
+						"was", len(b.cfg.Dashboard.AuthorizedUsers), "now", len(users),
+						"added", added, "removed", removed)
+					// Remember who left BEFORE the list is replaced, so the owner
+					// check's grace window keeps protecting their PRs across a list
+					// that came back short (hivecommons/hive#25018).
+					hiveOwnerGrace.noteChange(
+						authorizedUserLogins(b.cfg.Dashboard.AuthorizedUsers),
+						authorizedUserLogins(users), time.Now())
 					b.cfg.Dashboard.AuthorizedUsers = users
 				}
 				if b.dashChat != nil {

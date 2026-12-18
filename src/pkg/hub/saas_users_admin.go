@@ -2,7 +2,9 @@ package hub
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -128,19 +130,23 @@ func saveSaaSUserPath(u *SaaSUser) (string, error) {
 	return filepath.Join(saasUsersDir, stem+".json"), nil
 }
 
-func loadSaaSUser(username string) *SaaSUser {
+// loadSaaSUserErr is loadSaaSUser with its failure surfaced: the error says
+// why the record could not be read or parsed. Callers building a complete
+// roster (listAllSaaSUsersComplete) use it to tell an unreadable record from
+// a removed one, instead of silently dropping it (hivecommons/hive#25018).
+func loadSaaSUserErr(username string) (*SaaSUser, error) {
 	if strings.Contains(username, "..") || strings.Contains(username, "/") || strings.Contains(username, "\\") {
-		return nil
+		return nil, fmt.Errorf("invalid username %q", username)
 	}
 	// Dual-read: try the canonical filename ("google.1078.json") then the legacy
 	// "<login>.json". No file is rewritten — existing users resolve via legacy.
 	data, err := readSaaSUserFile(username)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var u SaaSUser
-	if json.Unmarshal(data, &u) != nil {
-		return nil
+	if err := json.Unmarshal(data, &u); err != nil {
+		return nil, err
 	}
 	if u.Hives == nil {
 		u.Hives = make(map[string]string)
@@ -164,7 +170,15 @@ func loadSaaSUser(username string) *SaaSUser {
 	// HIVE_HUB_CUSTOMER_STORE=colony: the CRM fields read from the colony
 	// store, field by field, falling back to this JSON (customer_store.go).
 	crmOverlayUser(&u)
-	return &u
+	return &u, nil
+}
+
+// loadSaaSUser loads one user record, dropping the reason it could not be
+// read. Callers that need to tell an unreadable record from a missing one use
+// loadSaaSUserErr (see listAllSaaSUsersComplete).
+func loadSaaSUser(username string) *SaaSUser {
+	u, _ := loadSaaSUserErr(username)
+	return u
 }
 
 func saveSaaSUser(u *SaaSUser) error {
@@ -300,6 +314,53 @@ func listAllSaaSUsers() []SaaSUser {
 		}
 	}
 	return users
+}
+
+// listAllSaaSUsersComplete enumerates the user store exactly like
+// listAllSaaSUsers, and also reports whether the scan was complete. complete
+// is false when the directory cannot be read, or when a .json record cannot
+// be read or parsed — each such record is logged at WARN with its key and the
+// error, so a record that stays unreadable is visible in the hub log instead
+// of silently shortening every hive's access list (hivecommons/hive#25018).
+// One case is not a failure: a record that is gone (fs.ErrNotExist), because
+// the user was deleted between the directory read and the file read — that is
+// a removal, not an unreadable record.
+func listAllSaaSUsersComplete() (users []SaaSUser, complete bool) {
+	// Best-effort: a failed mkdir surfaces via the ReadDir error below.
+	_ = os.MkdirAll(saasUsersDir, 0o755)
+	entries, err := os.ReadDir(saasUsersDir)
+	if err != nil {
+		slog.Warn("saas user store unreadable; access lists held", "dir", saasUsersDir, "error", err)
+		return nil, false
+	}
+	users = make([]SaaSUser, 0, len(entries))
+	complete = true
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		stem := strings.TrimSuffix(e.Name(), ".json")
+		// A canonical filename ("google.1078", "github.foo") decodes to its wire
+		// id; a legacy filename ("foo") does not — load it as the bare login.
+		key := stem
+		if id, ok := decodeUserFilename(stem); ok {
+			key = id
+		}
+		u, err := loadSaaSUserErr(key)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				// The user was deleted between the directory read and this
+				// read: a removal, not an unreadable record.
+				continue
+			}
+			slog.Warn("saas user record unreadable; access lists held until it is repaired",
+				"record", key, "file", e.Name(), "error", err)
+			complete = false
+			continue
+		}
+		users = append(users, *u)
+	}
+	return users, complete
 }
 
 func (s *HubServer) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
