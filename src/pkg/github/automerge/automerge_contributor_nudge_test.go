@@ -22,6 +22,7 @@ type fakeNudgeSink struct {
 	// mirrors outcome.Online) returned by Presence.
 	presence *ContributorPresence
 	abandons []ContributorAbandon
+	revoked  []ContributorAbandon
 	// heads / branchUpdates record the ContributorHeadSink calls
 	// (hivecommons/hive#20604).
 	heads         []ContributorHead
@@ -38,6 +39,10 @@ func (f *fakeNudgeSink) HiveBranchUpdated(_ context.Context, repo string, number
 
 func (f *fakeNudgeSink) Abandoned(_ context.Context, a ContributorAbandon) {
 	f.abandons = append(f.abandons, a)
+}
+
+func (f *fakeNudgeSink) AbandonRevoked(_ context.Context, a ContributorAbandon) {
+	f.revoked = append(f.revoked, a)
 }
 
 func (f *fakeNudgeSink) Presence(_ context.Context, _ string) ContributorPresence {

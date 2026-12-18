@@ -363,13 +363,14 @@ func toolDefs(writesEnabled bool, unavailableReason string) []map[string]any {
 		{ToolAgentsList, "Read the capped list of agents known to this hive."},
 		{ToolRunsList, "Read the capped list of runs known to this hive."},
 		{ToolLeasesList, "Read active run leases through the existing runs surface."},
-		{ToolClaimsList, "Read the capped list of issue claims known to this hive."},
+		{ToolClaimsList, "Read the capped list of issue claims known to this hive, or with owner, repo and number the one issue's claim ({\"held\": false} when nobody holds it). An owner releases another person's claim with the repository.item_claim_release write operation."},
 		{ToolPlansList, "Read the capped list of saved plans."},
 		{ToolAuditLog, auditLogDescription},
 		{ToolItemHistoryRead, itemHistoryReadDescription},
 		{ToolSettingsRead, settingsReadDescription()},
 		{ToolClaudeAuthStatus, "Read which Claude auth mode is active through the existing /api/claude-auth/status endpoint: mode is \"long-lived token\" (an operator-supplied claude setup-token token) or \"dashboard sign-in\", with logged_in. Never returns token material. Read-only."},
 		{ToolAutonomyReadiness, "Read autonomy/readiness status through the existing Nous status endpoint."},
+		{ToolACMMEvaluation, "Read the dashboard's ACMM evaluation by repository, with criterion IDs, levels, pass status and recommend/skip reasons. Filter by repo, or set refresh=true to request a refresh subject to the dashboard's debounce and API budget."},
 		{ToolSpendRead, spendReadDescription},
 		{ToolMergedPRsRead, mergedPRsReadDescription},
 		{ToolLaunchCostRead, launchCostReadDescription},
@@ -419,7 +420,7 @@ func AllowedTool(name string) bool {
 		return true
 	}
 	switch name {
-	case ToolLaunchCostRead, ToolMergedPRsRead:
+	case ToolLaunchCostRead, ToolMergedPRsRead, ToolACMMEvaluation:
 		return true
 	case ToolHiveStatus, ToolFleetStatus, ToolVersionRead, ToolClaudeAuthStatus, ToolAgentsList, ToolRunsList, ToolLeasesList, ToolClaimsList,
 		ToolPlansList, ToolAuditLog, ToolItemHistoryRead, ToolSettingsRead, ToolAutonomyReadiness, ToolSpendRead, ToolPRModelsRead, ToolContributorModelStatsRead, ToolEffectiveModelsRead, ToolContributorOutcomesRead, ToolGitHubAPIUsage,
@@ -467,6 +468,10 @@ func inputSchema(name string) map[string]any {
 	case ToolAgentNudgeStatus:
 		props = map[string]any{"agent": map[string]any{"type": "string", "minLength": 1}}
 		required = []string{"agent"}
+	case ToolClaimsList:
+		props["owner"] = map[string]any{"type": "string", "description": "With repo and number, read only that issue's claim."}
+		props["repo"] = map[string]any{"type": "string", "description": "The repository name, without its owner."}
+		props["number"] = map[string]any{"type": "integer", "minimum": 1}
 	case ToolAdvisorRecords:
 		props = advisorRecordsSchema()
 	case ToolIssuesByBand:
@@ -517,6 +522,11 @@ func inputSchema(name string) map[string]any {
 		required = s["required"].([]string)
 	case ToolSettingsRead:
 		props = settingsReadSchema()
+	case ToolACMMEvaluation:
+		props = map[string]any{
+			"repo":    map[string]any{"type": "string", "description": "One evaluated repository, as name or owner/name."},
+			"refresh": map[string]any{"type": "boolean", "description": "Request a dashboard refresh, subject to debounce and API budget."},
+		}
 	case ToolGovernorSetup, ToolLogSources, ToolClaudeAuthStatus:
 		props = map[string]any{}
 	case ToolSkinsList:

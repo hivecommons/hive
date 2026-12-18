@@ -1014,7 +1014,11 @@ func runEvalCycle(
 	// has not moved past the window gets a dashboard alert and one audit
 	// event. Reads the snapshot only; no GitHub calls, so it runs every cycle.
 	if dashSrv != nil {
-		runFixLoopStallDetector(cfg, actionable, dashSrv, fixLoopStalls, time.Now(), logger)
+		var stallKicker fixLoopStallKicker
+		if agentMgr != nil {
+			stallKicker = agentKicker{mgr: agentMgr}
+		}
+		runFixLoopStallDetectorWith(cfg, actionable, dashSrv, fixLoopStalls, stallKicker, time.Now(), logger)
 	}
 
 	// Refresh budget spend from lifetime token totals before Evaluate so

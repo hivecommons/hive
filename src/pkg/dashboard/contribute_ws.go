@@ -198,6 +198,10 @@ type ContributorConnection struct {
 	pausedTaskID        string
 	pausedAt            time.Time
 	pauseClaimRenewedAt time.Time
+	// parked are the tasks the relay parked (task_park, capability
+	// task_park_v1, hivecommons/hive#24846 H14): frozen on the relay and held
+	// on the pause clock while currentTask is free for new work.
+	parked map[string]*parkedSlot
 
 	prewalk      prewalkInfo // omp prewalk's planner and executor (#21253); display only
 	role         string      // empty = task-driven mode, "scanner"/"reviewer"/etc. = role mode
@@ -211,8 +215,14 @@ type ContributorConnection struct {
 	// field is derived from it, and a relay that did not clear the grant gate
 	// never sets it (see ClankerAgentRoles).
 	clankerAgent bool
-	connectedAt  time.Time
-	currentTask  *WSTaskAssign
+	// clankerAgentAdmitted records the same admission permanently. clankerAgent
+	// is cleared by RevalidateClankerAgents when a grant is revoked, so a
+	// reader that must re-check the live grant (RoleCoverage) needs a marker
+	// that survives the demotion and distinguishes this connection from an
+	// ordinary relay, for which the Clanker admission does not apply.
+	clankerAgentAdmitted bool
+	connectedAt          time.Time
+	currentTask          *WSTaskAssign
 	// fixTasks are the fix-pr tasks in flight on this connection, keyed by
 	// task id (hivecommons/hive#12436). They never replace currentTask: a
 	// spawned fix runs beside the primary task and a preempting one parks it.
@@ -1758,6 +1768,19 @@ type ContributeWSHub struct {
 	// fixPRStateHook replaces fixPRStateOf's GitHub read of a queued PR's
 	// state (open, merged, closed); a test hook.
 	fixPRStateHook func(ctx context.Context, repo string, number int) (fixPRState, string, error)
+	// fixPushAccessHook replaces fixPushAccessFor's GitHub reads (PR facts
+	// and repository permission) with a direct answer; a test hook.
+	fixPushAccessHook func(login, repo string, number int) fixAccess
+	// fixPushFacts caches the PR facts fixPushAccessFor reads (author, head
+	// repository, maintainer_can_modify) by repo#number, and fixPushLevels
+	// the write-permission answer by repository and login
+	// (hivecommons/hive#25016), each for fixPushAccessCacheTTL. Errors are
+	// never cached. Each map has its own mutex; fixNoPusher reads them
+	// without touching GitHub.
+	fixPushFactsMu  sync.Mutex
+	fixPushFacts    map[string]fixPushFactsEntry
+	fixPushLevelsMu sync.Mutex
+	fixPushLevels   map[string]fixPushLevelEntry
 	// fixPRReadHook replaces fixReasonStale's GitHub read of a queued PR;
 	// a test hook.
 	fixPRReadHook func(ctx context.Context, repo string, number int) (*gh.PullRequest, error)
@@ -3665,6 +3688,10 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 			s.handleTaskResumed(msg)
 		case "task_release":
 			s.handleTaskRelease(msg)
+		case "task_park":
+			s.handleTaskPark(msg)
+		case "task_unpark":
+			s.handleTaskUnpark(msg)
 		case "busy_elsewhere":
 			s.handleBusyElsewhere(msg)
 		case "knowledge_state":
@@ -4237,6 +4264,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		clientRole:            clientRole,
 		assignedRole:          assignedRole,
 		clankerAgent:          clankerAgent,
+		clankerAgentAdmitted:  clankerAgent,
 		connectedAt:           time.Now(),
 		lastPong:              time.Now(),
 		capabilities:          caps,
@@ -6379,6 +6407,10 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 			// agent left none (contribute_needs_decision_park.go).
 			if verdict == completionVerdictNeedsDecision && completedTask != nil && !wrongBaseParked {
 				taskCopy := *completedTask
+				if taskCopy.Kind == "issue" && taskCopy.ExternalID == "" {
+					h.server.openContributorWait(contribWaitKindQuestion, s.contributor.profile.GitHubUsername,
+						taskCopy.Repo, taskCopy.Number, taskCopy.URL, time.Now())
+				}
 				go h.postNeedsDecisionPark(&taskCopy, msg.TaskID, s.contributor.profile.GitHubUsername, verdictReason, taskAssignedAt)
 			}
 			if completedTask != nil {
@@ -7353,6 +7385,7 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// "connected but wedged" case the issue describes; this releases its task
 	// through the SAME cooldown+generation-bump path a manual requeue uses.
 	h.sweepPausedTasks(now)
+	h.sweepParkedTasks(now)
 	h.reclaimExpiredLeases(now)
 
 	// hivecommons/hive#24607: release fix dispatch leases that expired while

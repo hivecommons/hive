@@ -79,11 +79,34 @@ func TestDeltaDocsOnly(t *testing.T) {
 	}{
 		{"empty", nil, false},
 		{"markdown and fragment", []DeltaFile{{Path: "README.md"}, {Path: "changelog.d/fixed-x.md"}}, true},
-		{"docs dir asset", []DeltaFile{{Path: "src/docs/img/flow.svg"}}, true},
+		{"docs dir markdown", []DeltaFile{{Path: "src/docs/guide.md"}}, true},
+		{"docs dir asset without documentation extension", []DeltaFile{{Path: "src/docs/img/flow.svg"}}, false},
 		{"rst upper case", []DeltaFile{{Path: "Guide/INSTALL.RST"}}, true},
 		{"code mixed in", []DeltaFile{{Path: "docs/a.md"}, {Path: "pkg/a/a.go"}}, false},
 		{"docs-like file name", []DeltaFile{{Path: "pkg/docs.go"}}, false},
 		{"blank path", []DeltaFile{{Path: " "}}, false},
+		// Agent-instruction and governance markdown is not documentation:
+		// one case per excluded name and directory.
+		{"root AGENTS.md", []DeltaFile{{Path: "AGENTS.md"}}, false},
+		{"nested AGENTS.md", []DeltaFile{{Path: "src/pkg/review/AGENTS.md"}}, false},
+		{"root CLAUDE.md", []DeltaFile{{Path: "CLAUDE.md"}}, false},
+		{"CLAUDE.local.md", []DeltaFile{{Path: "CLAUDE.local.md"}}, false},
+		{"GEMINI.md", []DeltaFile{{Path: "GEMINI.md"}}, false},
+		{"copilot-instructions.md outside .github", []DeltaFile{{Path: "docs/copilot-instructions.md"}}, false},
+		{"SECURITY.md", []DeltaFile{{Path: "SECURITY.md"}}, false},
+		{"GOVERNANCE.md", []DeltaFile{{Path: "GOVERNANCE.md"}}, false},
+		{"OWNERS.md", []DeltaFile{{Path: "OWNERS.md"}}, false},
+		{"MAINTAINERS.md", []DeltaFile{{Path: "MAINTAINERS.md"}}, false},
+		{"CODEOWNERS.md", []DeltaFile{{Path: "docs/CODEOWNERS.md"}}, false},
+		{"policies dir", []DeltaFile{{Path: "src/policies/reviewer-queue.md"}}, false},
+		{".github dir", []DeltaFile{{Path: ".github/pull_request_template.md"}}, false},
+		{"docs/knowledge", []DeltaFile{{Path: "docs/knowledge/pattern.md"}}, false},
+		{"src/docs/knowledge", []DeltaFile{{Path: "src/docs/knowledge/ci-is-the-verdict.md"}}, false},
+		{".knowledge dir", []DeltaFile{{Path: ".knowledge/entry.md"}}, false},
+		{".claude dir", []DeltaFile{{Path: ".claude/commands/ship.md"}}, false},
+		{"instruction file mixed with docs", []DeltaFile{{Path: "README.md"}, {Path: "AGENTS.md"}}, false},
+		{"name only as a prefix is still docs", []DeltaFile{{Path: "docs/security-model.md"}}, true},
+		{"governance file renamed into docs", []DeltaFile{{Path: "docs/governance-history.md", PreviousPath: "GOVERNANCE.md"}}, false},
 	} {
 		if got := deltaDocsOnly(tc.files); got != tc.want {
 			t.Fatalf("%s: deltaDocsOnly = %v, want %v", tc.name, got, tc.want)

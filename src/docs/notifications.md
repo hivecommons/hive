@@ -582,6 +582,7 @@ without a class. Review submissions and review requests are always counted as
 | `dashboard.(*Server).handleRepoItemAdoptNow` | `status` |  |
 | `dashboard.(*Server).handleRepoItemBlockerClosePartial` | `status` |  |
 | `dashboard.(*Server).handleRepoItemDecision` | `status` |  |
+| `dashboard.(*Server).handleRepoItemReleaseQueue` | `status` |  |
 | `dashboard.(*Server).handleRepoItemSentinelConfirm` | `status` |  |
 | `dashboard.(*Server).handleRepoItemSHAWaiver` | `status` |  |
 | `dashboard.(*Server).handleReviewQueueSupersededClose` | `status` |  |
@@ -651,7 +652,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).NudgeTrackingIssueClosingRefs` | `attention` |  |
 | `github.(*Client).appendFoldedFinding` | `attention` |  |
 | `github.(*Client).commentOnHumanFiledTwin` | `attention` |  |
-| `github.(*Client).createIssue` | `attention` |  |
+| `github.(*Client).planOrCreateIssue` | `attention` |  |
 | `github.(*Client).handleOneIssueRequestFrom` | `attention` |  |
 | `github.(*Client).noteDuplicateGuardOnIssues` | `attention` | tells the blocked agent's issue that its branch was not opened as a PR because another hive agent's open PR edits an overlapping set of files; write-back gate consulted first |
 | `github.(*Client).parkClankerPR` | `attention` |  |
@@ -693,6 +694,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).RequestReviewers` | `required_review` | passthrough wrapper; attributed to its caller |
 | `github.(*Client).rerequestReview` | `required_review` | re-requests a reviewer whose change request the hive addressed ([#19538](https://github.com/hivecommons/hive/issues/19538)) or whose approval a later push left stale ([#22901](https://github.com/hivecommons/hive/issues/22901)) |
 | `github.(*Client).handleOneReviewRequest` | `required_review` |  |
+| `github.(*Client).postCommentOnlyReview` | `required_review` | comment-only review posting an external reviewer's verdict submitted through the contribute route |
 | `main.reviewFeedbackSweep.rerequestAddressedReviews` | `required_review` | the note listing what changed, posted with the re-request ([#19538](https://github.com/hivecommons/hive/issues/19538)) |
 | `main.reviewFeedbackSweep.rerequestStaleApprovals` | `required_review` | the note saying an approval predates the head, posted with the re-request ([#22901](https://github.com/hivecommons/hive/issues/22901)) |
 | `dashboard.postClaimComment` | `protocol_command` |  |

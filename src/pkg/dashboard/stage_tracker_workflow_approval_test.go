@@ -79,7 +79,11 @@ func TestStageTrackerReviewPendingState(t *testing.T) {
 		wantDone, wantActive int
 		noReviewerLane       bool
 	}{
-		{"no evidence at 050", StageTrackerActivity{State: "unknown", Source: "unavailable", PerspectivesDone: 5, PerspectivesTotal: 5}, 50, "reviewing", "Review 0/5 · in progress", 0, 1, false},
+		{"no evidence at 050", StageTrackerActivity{State: "unknown", Source: "unavailable", PerspectivesDone: 0, PerspectivesTotal: 5}, 50, "reviewing", "Review 0/5 · in progress", 0, 1, false},
+		// A head whose perspectives an aggregate recorded, with no verified
+		// bundle: the count is the aggregate's, not zero. Forcing it to 0 here
+		// was the display inversion (a scoped delta carry publishes no bundle).
+		{"aggregate counts, no bundle", StageTrackerActivity{State: "unknown", Source: "unavailable+aggregate", PerspectivesDone: 3, PerspectivesTotal: 5}, 50, "reviewing", "Review 3/5 · in progress", 3, 1, false},
 		{"partial bundle at 050", StageTrackerActivity{State: "unknown", Source: "verified-review-bundle", PerspectivesDone: 1, PerspectivesTotal: 5}, 50, "reviewing", "Review 1/5 · in progress", 1, 1, false},
 		{"all posted, no aggregate", StageTrackerActivity{State: "unknown", Source: "verified-review-bundle", PerspectivesDone: 5, PerspectivesTotal: 5}, 50, "adjudicating", "Review 5/5 · verdicts in · aggregating", 5, 1, false},
 		{"not at 050", StageTrackerActivity{State: "unknown", Source: "unavailable", PerspectivesDone: 2, PerspectivesTotal: 5}, 30, "unknown", "", 2, 0, false},

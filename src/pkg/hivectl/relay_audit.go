@@ -133,6 +133,9 @@ type RelayAuditRecord struct {
 	CostStatus      string                `json:"cost_status,omitempty"`
 	CostPriceSource string                `json:"cost_price_source,omitempty"`
 	CostReason      string                `json:"cost_reason,omitempty"`
+	// LocalModel is set by a relay that ran on the contributor's own model
+	// server (#25051 H19); its tasks are priced at zero.
+	LocalModel bool `json:"local_model,omitempty"`
 }
 
 // auditRowJSON reads both row shapes: terminal rows predate `ts`/`event`.

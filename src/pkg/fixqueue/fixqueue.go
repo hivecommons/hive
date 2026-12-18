@@ -84,6 +84,18 @@ type Item struct {
 	// author's relay alone (hivecommons/hive#24343) even in the global
 	// queue.
 	Owner string
+	// Author is the PR author's login, as the enqueueing path knew it
+	// (hivecommons/hive#24967): the rework run record keeps it so the
+	// contributor run history can say whose PR each rework reworked. Empty
+	// when the enqueueing path did not know it; the dispatch then fills it
+	// from the stage record, whose Author field the lane maintains.
+	Author string
+	// ReleasedToQueue is set when the item entered the queue through an
+	// operator's release rather than a nudge or a targeted reroute: no lane
+	// is addressed, and any fix-capable relay may take it. The dispatch
+	// prompt then words the hand-off as unclaimed work instead of work
+	// addressed to the taking relay.
+	ReleasedToQueue bool
 	// Closeness is how close the PR is to merging; it orders and admits the
 	// item while its repo's CI is saturated (#22651).
 	Closeness cipressure.Closeness
@@ -404,6 +416,28 @@ func (s *Scheduler) RemoveQueued(user string, checked Item, reason string) bool 
 	return false
 }
 
+// RemoveQueuedFor is RemoveFor that touches the pending queue only: an
+// in-flight dispatch carrying repo#number keeps its items and settles on its
+// own, so a caller withdrawing queued work (an operator's release to the
+// unclaimed queue, hivecommons/hive#25040) never recalls mid-run work. It
+// returns true when a queued item was removed.
+func (s *Scheduler) RemoveQueuedFor(user, repo string, number int, reason string) bool {
+	if reason = strings.TrimSpace(reason); reason == "" {
+		reason = ReasonUnspecified
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := Key(repo, number)
+	for i, q := range s.queue {
+		if q.Key() == key {
+			s.queue = append(s.queue[:i], s.queue[i+1:]...)
+			s.log("remove", "", Dispatch{Items: []Item{q}, Reason: reason}, len(s.queue))
+			return true
+		}
+	}
+	return false
+}
+
 // RemoveFor is Remove with the cause logged on the "remove" line (and on the
 // "dequeue" line when it empties a dispatch), so no removal is silent.
 func (s *Scheduler) RemoveFor(user, repo string, number int, reason string) bool {
@@ -588,15 +622,28 @@ func (s *Scheduler) Dispatch(user string, cap Capacity) *Dispatch {
 	return s.DispatchChecked(user, cap, false, nil)
 }
 
+// Accept reports whether the asking relay may be offered it. It runs with the
+// scheduler's lock held: no I/O, and no call back into the scheduler. nil
+// accepts everything (hivecommons/hive#25016).
+type Accept func(it Item) bool
+
+// takes reports whether accept admits it; a nil Accept takes everything.
+func (a Accept) takes(it Item) bool { return a == nil || a(it) }
+
 // headLocked returns the index of the item the next dispatch hands out.
 // Without CI pressure that is the queue head. Items whose repo is saturated
 // compete by closeness to merge (age-boosted from EnqueuedAt); a parked item
 // is skipped, and items of unsaturated repos keep their queue order ahead of
-// any admitted pressured item. ok is false when every item is parked.
-func (s *Scheduler) headLocked() (idx int, ok bool) {
+// any admitted pressured item. An item accept rejects is skipped too, so a
+// PR one relay cannot take never hides the PRs behind it from that relay.
+// ok is false when every item is parked or rejected.
+func (s *Scheduler) headLocked(accept Accept) (idx int, ok bool) {
 	now, boost := s.opts.Now(), s.opts.Pressure.AgeBoost()
 	best, bestTier := -1, cipressure.Tier(-1)
 	for i, q := range s.queue {
+		if !accept.takes(q) {
+			continue
+		}
 		tier := cipressure.Tier(-1) // unsaturated: ahead of every tier
 		if s.opts.Pressure.Saturated(q.Repo) {
 			if s.parkedItemLocked(q) {
@@ -653,9 +700,11 @@ func (s *Scheduler) HeldBy(holder string) int {
 }
 
 // dispatchableLocked holds the guards of Dispatch (boundary=false) and
-// DispatchAtBoundary (boundary=true).
-func (s *Scheduler) dispatchableLocked(cap Capacity, boundary bool) bool {
-	h, ok := s.headLocked()
+// DispatchAtBoundary (boundary=true). The NotBefore test reads the head the
+// accept-filtered queue would hand this relay, so another relay's backing-off
+// PR does not hold this one up.
+func (s *Scheduler) dispatchableLocked(cap Capacity, boundary bool, accept Accept) bool {
+	h, ok := s.headLocked(accept)
 	if !ok {
 		return false
 	}
@@ -673,20 +722,27 @@ func (s *Scheduler) dispatchableLocked(cap Capacity, boundary bool) bool {
 // the caller can check them before they leave the queue. nil when that call
 // would return nil.
 func (s *Scheduler) Next(user string, cap Capacity, boundary bool) []Item {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.nextLocked(cap, boundary)
+	return s.NextFor(cap, boundary, nil)
 }
 
-func (s *Scheduler) nextLocked(cap Capacity, boundary bool) []Item {
-	if !s.dispatchableLocked(cap, boundary) {
+// NextFor is Next with an Accept filter: only items the asking relay may be
+// offered are previewed, as the dispatch head and as coalesced partners
+// (hivecommons/hive#25016).
+func (s *Scheduler) NextFor(cap Capacity, boundary bool, accept Accept) []Item {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nextLocked(cap, boundary, accept)
+}
+
+func (s *Scheduler) nextLocked(cap Capacity, boundary bool, accept Accept) []Item {
+	if !s.dispatchableLocked(cap, boundary, accept) {
 		return nil
 	}
-	h, _ := s.headLocked()
+	h, _ := s.headLocked(accept)
 	head := s.queue[h]
 	out := []Item{head}
 	for i, q := range s.queue {
-		if i != h && coalesces(head, q) && !s.parkedItemLocked(q) {
+		if i != h && coalesces(head, q) && !s.parkedItemLocked(q) && accept.takes(q) {
 			out = append(out, q)
 		}
 	}
@@ -711,9 +767,17 @@ func (s *Scheduler) DispatchAtBoundary(user string, cap Capacity) *Dispatch {
 // DispatchChecked books the items from Next only if the preview still
 // matches, including coalesced PRs and their heads. Nil skips the comparison.
 func (s *Scheduler) DispatchChecked(user string, cap Capacity, boundary bool, checked []Item) *Dispatch {
+	return s.DispatchCheckedFor(user, cap, boundary, checked, nil)
+}
+
+// DispatchCheckedFor is DispatchChecked with an Accept filter: the preview
+// and the pop both see only items the asking relay may be offered
+// (hivecommons/hive#25016). The checked slice must come from NextFor with
+// the same filter.
+func (s *Scheduler) DispatchCheckedFor(user string, cap Capacity, boundary bool, checked []Item, accept Accept) *Dispatch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := s.nextLocked(cap, boundary)
+	next := s.nextLocked(cap, boundary, accept)
 	if len(next) == 0 || (checked != nil && !slices.Equal(checked, next)) {
 		return nil
 	}
@@ -730,9 +794,16 @@ func (s *Scheduler) DispatchChecked(user string, cap Capacity, boundary bool, ch
 // is free to take it; a caller that pushes a fix to an idle relay that did
 // not ask checks it first, as Dispatch does (hivecommons/hive#22732).
 func (s *Scheduler) BackingOff(user string) bool {
+	return s.BackingOffFor(nil)
+}
+
+// BackingOffFor is BackingOff for the head the accept-filtered queue would
+// hand this relay: another relay's backing-off PR does not hold this one up
+// (hivecommons/hive#25016).
+func (s *Scheduler) BackingOffFor(accept Accept) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	h, ok := s.headLocked()
+	h, ok := s.headLocked(accept)
 	return ok && s.opts.Now().Before(s.queue[h].NotBefore)
 }
 

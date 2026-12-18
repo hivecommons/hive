@@ -100,6 +100,8 @@ func (b *boot) registerReviewRuleVault(api *knowledge.KnowledgeAPI, p *knowledge
 
 // parentExists reports whether dir's parent directory exists.
 func parentExists(dir string) bool {
+	// #nosec G703 -- dir is the hive's own review-rules vault path from configuration,
+	// not request input; its parent is only stat'd for existence.
 	info, err := os.Stat(filepath.Dir(dir))
 	return err == nil && info.IsDir()
 }

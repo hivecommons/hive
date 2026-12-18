@@ -212,6 +212,31 @@
       },
       gh104: function (event, A) { markDirtyContributorLane(); },
       gh105: function (event, A) { markDirty('logging','readScanMaxMB',Math.max(0, Number(this.value) || 0)); },
+      // Review Gate → External review verdicts: the switch and grant editor
+      // stage the whole review.external_verdicts block, then repaint so the
+      // added or removed row is visible with the staged value.
+      gh106: function (event, A) {
+        const ev = externalVerdictsCurrent();
+        externalVerdictsStage({ enabled: !ev.enabled, grants: ev.grants }, { focus: '#rv-external-verdicts-switch' });
+      },
+      gh107: function (event, A) { markDirty('review', 'external_verdicts', externalVerdictsFromDOM()); },
+      gh108: function (event, A) {
+        externalVerdictsStage(externalVerdictsWithoutGrant(externalVerdictsCurrent(), parseInt(A[0], 10)), { focus: '#rv-external-verdicts' });
+      },
+      gh109: function (event, A) {
+        externalVerdictsStage(externalVerdictsWithoutRepo(externalVerdictsCurrent(), parseInt(A[0], 10), A[1]));
+      },
+      gh110: function (event, A) {
+        const ev = externalVerdictsWithGrant(externalVerdictsCurrent(), '', []);
+        externalVerdictsStage(ev, { focus: `#rv-external-verdicts .ev-grant-row[data-index="${ev.grants.length - 1}"] .ev-grant-login` });
+      },
+      gh111: function (event, A) {
+        const index = parseInt(A[0], 10);
+        const input = document.getElementById(`ev-grant-repo-${index}`);
+        const next = externalVerdictsWithRepo(externalVerdictsCurrent(), index, input ? input.value : '');
+        if (!next) { showToast('Repositories are owner/name, e.g. hivecommons/hive', 'error'); return; }
+        externalVerdictsStage(next, { focus: `#ev-grant-repo-${index}` });
+      },
       gh95: function (event, A) {
         const input = document.getElementById('rv-new-perspective');
         const name = (input.value || '').trim().toLowerCase();

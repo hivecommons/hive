@@ -273,6 +273,13 @@ func (s *HubServer) reconcileContributeIngress() {
 			failures++
 			s.logger.Warn("API ingress reconcile failed", "hive_id", h.ID, "cluster", cluster.ID, "error", err)
 		}
+		// The ungated widget Ingress (widget_ingress_reconcile.go): without
+		// it the widget read paths stay behind the auth-url gate and every
+		// hub rollout window 500s the polling desktop widgets.
+		if err := s.ensureWidgetIngress(cluster, ns, h.ID); err != nil {
+			failures++
+			s.logger.Warn("widget ingress reconcile failed", "hive_id", h.ID, "cluster", cluster.ID, "error", err)
+		}
 	}
 
 	// A sweep that admitted no hives at all on a hub that hosts spokes is a

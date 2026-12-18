@@ -606,6 +606,19 @@ test('grok headless argv uses -p with bypassPermissions and model before the pro
   } finally { teardown(relay); }
 });
 
+test('fakeclaude headless argv is claude-shaped -p with no permission flags', () => {
+  // #24541: the fake-hub fixture's backend. It must launch exactly like the
+  // claude one-shot (so the relay paths it exercises are the real ones) but
+  // with NO permission posture — the fixture CLI touches nothing.
+  const relay = loadRelay({ backend: 'fakeclaude', backendBinary: 'fake-claude', backendPerm: '', mode: 'headless', model: 'fake-model' });
+  try {
+    assert.strictEqual(relay.headlessSupportsBackend(), true);
+    const built = relay.buildHeadlessArgv('HIVE_VERDICT: no_work_needed — fixture');
+    assert.strictEqual(built.bin, 'fake-claude');
+    assert.deepStrictEqual(built.args, ['--model', 'fake-model', '-p', 'HIVE_VERDICT: no_work_needed — fixture']);
+  } finally { teardown(relay); }
+});
+
 test('hermes headless argv uses -z with yolo and model before the prompt flag', () => {
   const relay = loadRelay({ backend: 'hermes', backendPerm: '--yolo', mode: 'interactive', model: 'test/model-1' });
   try {
@@ -5364,6 +5377,132 @@ test('a paused headless task stops its wall-clock budgets and progress; resume a
     await sleep(150);
     assert.strictEqual(child.killed, true, 'the startup deadline runs again, from where it stopped, after resume');
   } finally { console.log = log; console.error = err; teardown(t.relay); }
+});
+
+test('relay status lists every held task by id, and a pause shows on its row (#24846 H13)', () => {
+  const t = pauseTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.relay.writeRelayStatus();
+    assert.deepStrictEqual(t.read().tasks, []);
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    const task = { task_id: 'tbl-1', task_gen: 1, kind: 'issue', repo: 'x/y', number: 7, title: 't', _hub: t.hub };
+    t.relay.setCurrentTask(task);
+    t.relay.writeRelayStatus();
+    let rows = t.read().tasks;
+    assert.strictEqual(rows.length, 1);
+    assert.strictEqual(rows[0].task_id, 'tbl-1');
+    assert.strictEqual(rows[0].role, 'primary');
+    assert.strictEqual(rows[0].state, 'running');
+    assert.strictEqual(rows[0].issue, 7);
+
+    t.control('pause');
+    t.relay.checkRelayControl();
+    rows = t.read().tasks;
+    assert.strictEqual(rows[0].state, 'paused');
+    assert.ok(rows[0].paused_at);
+    assert.strictEqual(t.read().current_task.task_id, 'tbl-1', 'current_task stays for older readers');
+  } finally { console.log = log; teardown(t.relay); }
+});
+
+function taskControlFile(t, id, task_id, action) {
+  fs.writeFileSync(t.relay.RELAY_TASK_CONTROL_FILE, JSON.stringify({
+    schema: t.relay.RELAY_TASK_CONTROL_SCHEMA, id, pid: process.pid, started_at: t.relay.relayStartedAt, task_id, action }));
+}
+
+test('a per-task pause freezes that task only and survives the relay-wide control poll (#24846 H13)', () => {
+  const t = pauseTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    const task = { task_id: 'pt-1', task_gen: 1, kind: 'issue', repo: 'x/y', number: 3, title: 't', _hub: t.hub };
+    t.relay.setCurrentTask(task);
+
+    taskControlFile(t, 'r1', 'other-task', 'pause');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'task_not_found');
+    assert.deepStrictEqual(t.signals, [], 'a request for another task freezes nothing');
+
+    taskControlFile(t, 'r2', 'pt-1', 'pause');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'applied');
+    assert.ok(t.relay.getPausedTask(), 'the named task is frozen');
+    assert.strictEqual(t.read().drain, false, 'a per-task pause does not drain the relay');
+    t.relay.checkRelayControl();
+    assert.ok(t.relay.getPausedTask(), 'the relay-wide poll must not thaw a per-task pause');
+    assert.ok(t.sent.some(m => m.type === 'task_paused' && m.task_id === 'pt-1'));
+
+    taskControlFile(t, 'r3', 'pt-1', 'resume');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'applied');
+    assert.strictEqual(t.relay.getPausedTask(), null);
+    assert.ok(t.sent.some(m => m.type === 'task_resumed' && m.task_id === 'pt-1'));
+
+    t.control('pause', '2026-12-17T11:00:00Z');
+    t.relay.checkRelayControl();
+    taskControlFile(t, 'r4', 'pt-1', 'resume');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'relay_pause_holds', 'a relay-wide pause is lifted with relay resume');
+    assert.ok(t.relay.getPausedTask());
+  } finally { console.log = log; teardown(t.relay); }
+});
+
+test('a per-task hand-back releases the primary task without withholding work (#24846 H13)', () => {
+  const t = pauseTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    const task = { task_id: 'hb-1', task_gen: 2, kind: 'issue', repo: 'x/y', number: 4, title: 't', _hub: t.hub };
+    t.relay.setCurrentTask(task);
+    taskControlFile(t, 'h1', 'hb-1', 'hand_back');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'sent');
+    assert.ok(t.sent.some(m => m.type === 'task_release' && m.task_id === 'hb-1' && m.reason === 'contributor_hand_back'));
+    assert.strictEqual(t.read().drain, false);
+    assert.strictEqual(t.read().control, null);
+    t.relay.handleMessage(JSON.stringify({ type: 'task_released', task_id: 'hb-1' }), t.hub);
+    assert.strictEqual(t.read().task_control.state, 'released');
+  } finally { console.log = log; teardown(t.relay); }
+});
+
+test('per-task control reaches a parallel fix session and leaves the primary alone (#24846 H13)', () => {
+  const t = pauseTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    const primary = { task_id: 'p-1', task_gen: 1, kind: 'issue', repo: 'x/y', number: 1, title: 'p', _hub: t.hub };
+    t.relay.setCurrentTask(primary);
+    const fix = { task_id: 'fx-1', task_gen: 3, kind: 'fix-pr', repo: 'x/y', number: 9, title: 'f' };
+    const child = { pid: 5555, killed: false, kill() { this.killed = true; } };
+    t.relay.parallelFixes.set('fx-1', { task: fix, hub: t.hub, child, mode: 'spawn', startedAt: Date.now(), timer: null });
+    t.relay.writeRelayStatus();
+    assert.deepStrictEqual(t.read().tasks.map(r => [r.task_id, r.role, r.state]), [['p-1', 'primary', 'running'], ['fx-1', 'parallel_fix', 'running']]);
+
+    taskControlFile(t, 'f1', 'fx-1', 'pause');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'applied');
+    assert.deepStrictEqual(t.signals, [[5555, 'SIGSTOP']]);
+    assert.strictEqual(t.relay.getPausedTask(), null, 'the primary task keeps running');
+    assert.deepStrictEqual(t.read().tasks.map(r => r.state), ['running', 'paused']);
+
+    taskControlFile(t, 'f2', 'fx-1', 'resume');
+    t.relay.checkRelayControl();
+    assert.deepStrictEqual(t.signals[1], [5555, 'SIGCONT']);
+    assert.ok(t.sent.some(m => m.type === 'task_resumed' && m.task_id === 'fx-1'));
+
+    taskControlFile(t, 'f3', 'fx-1', 'hand_back');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'sent');
+    assert.strictEqual(child.killed, true);
+    assert.strictEqual(t.relay.parallelFixes.has('fx-1'), false);
+    assert.ok(t.sent.some(m => m.type === 'task_release' && m.task_id === 'fx-1'));
+    assert.ok(!t.sent.some(m => m.type === 'task_failed' && m.task_id === 'fx-1'), 'a hand-back books no failure');
+    assert.strictEqual(t.read().tasks.length, 1);
+  } finally { console.log = log; teardown(t.relay); }
 });
 
 test('time spent paused does not count against the absolute task deadline (#24535)', () => {
@@ -20313,6 +20452,38 @@ test('auto-update: same-sha loop guard stops a second re-exec', () => {
   teardown(relay);
 });
 
+// Test: a relay already running under a forwarding parent does not stack a
+// second one on its next update (#25042): it tears down and exits with the
+// respawn code, and spawns nothing. The forwarding parent's side of that
+// protocol is covered with real processes in bin/lib/contributor-relay-reexec.test.js.
+test('auto-update: a re-exec under a forwarding parent hands back instead of stacking another', () => {
+  const relay = loadRelay({ backend: 'claude' });
+  const { RELAY_REEXEC_EXIT_CODE, RELAY_REEXEC_PARENT_ENV } = require('./lib/contributor-relay-reexec.js');
+  const exits = [];
+  relay.__setExitProcess(code => { exits.push(code); });
+  const prev = process.env[RELAY_REEXEC_PARENT_ENV];
+  const log = console.log;
+  const childProcess = require('node:child_process');
+  const realSpawn = childProcess.spawn;
+  const spawned = [];
+  childProcess.spawn = (...a) => { spawned.push(a); throw new Error('unexpected spawn'); };
+  process.env[RELAY_REEXEC_PARENT_ENV] = String(process.ppid);
+  console.log = () => {};
+  try {
+    assert.strictEqual(relay.reexecRelay(), true);
+    assert.deepStrictEqual(exits, [RELAY_REEXEC_EXIT_CODE]);
+    assert.deepStrictEqual(spawned, [], 'the relay must not spawn its own successor');
+    exits.length = 0;
+    assert.strictEqual(relay.checkAndApplyUpdate({ isPeriodic: true }), false, 'a handed-off relay must not update again');
+    assert.deepStrictEqual(exits, []);
+  } finally {
+    console.log = log;
+    childProcess.spawn = realSpawn;
+    if (prev === undefined) delete process.env[RELAY_REEXEC_PARENT_ENV]; else process.env[RELAY_REEXEC_PARENT_ENV] = prev;
+    teardown(relay);
+  }
+});
+
 (async () => {
   for (const [name, fn] of only ? tests.filter(([n]) => n.includes(only)) : tests) {
     try {
@@ -26304,6 +26475,40 @@ test('#24538 no quota reading holds by default as quota_unmeasurable, and the op
   } finally { console.warn = warn; console.log = log; teardown(admit); }
 });
 
+// #25051 H20: a relay's declared budget kind replaces the process-wide
+// HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit for that relay, and a monthly cap
+// holds new tasks as budget_hold once hivectl's recorded spend reaches it.
+test('#25051 H20 budget kind and cap decide the unprovisioned guard', () => {
+  const none = { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '', HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: '' };
+  const now = new Date();
+  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const cases = [
+    { name: 'subscription holds', env: { HIVE_CONTRIBUTOR_BUDGET_KIND: 'subscription' }, want: [false, 'quota_unmeasurable'] },
+    { name: 'no declaration holds', env: {}, want: [false, 'quota_unmeasurable'] },
+    { name: 'local admits', env: { HIVE_CONTRIBUTOR_BUDGET_KIND: 'local' }, want: [true, 'budget'] },
+    { name: 'pay_per_use admits', env: { HIVE_CONTRIBUTOR_BUDGET_KIND: 'pay_per_use' }, want: [true, 'budget'] },
+    { name: 'cap not reached admits', env: { HIVE_CONTRIBUTOR_BUDGET_KIND: 'pay_per_use', HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD: '40' }, spend: 39.99, want: [true, 'budget'] },
+    { name: 'cap reached holds', env: { HIVE_CONTRIBUTOR_BUDGET_KIND: 'pay_per_use', HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD: '40' }, spend: 40, want: [false, 'budget_hold'] },
+    { name: 'last month spend is ignored', env: { HIVE_CONTRIBUTOR_BUDGET_KIND: 'pay_per_use', HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD: '40' }, spend: 90, month: '2000-01', want: [true, 'budget'] },
+    { name: 'a cap on local is ignored', env: { HIVE_CONTRIBUTOR_BUDGET_KIND: 'local', HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD: '1' }, spend: 5, want: [true, 'budget'] },
+  ];
+  const warn = console.warn; console.warn = () => {};
+  const log = console.log; console.log = () => {};
+  try {
+    for (const c of cases) {
+      const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'hive-budget-'));
+      if (c.spend !== undefined) {
+        fs.writeFileSync(path.join(dir, 'budget-state.json'), JSON.stringify({ month: c.month || month, spend_usd: c.spend, cap_usd: 40 }));
+      }
+      const relay = loadRelay({ backend: 'pi', env: { ...none, ...c.env, HIVE_CONTRIBUTOR_CONFIG_DIR: dir } });
+      try {
+        const d = relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
+        assert.deepStrictEqual([d.admit, d.reason], c.want, c.name);
+      } finally { teardown(relay); fs.rmSync(dir, { recursive: true, force: true }); }
+    }
+  } finally { console.warn = warn; console.log = log; }
+});
+
 // GitHub login hold (follow-up to #24538): a 401 from GitHub holds the relay.
 function githubHoldRelay() {
   const relay = loadRelay({});
@@ -26352,4 +26557,136 @@ test('login_hold_v1: the periodic check asks gh for /user and an expired AI tool
     assert.strictEqual(relay.loginHoldActive(), true, 'the GitHub hold outlives the AI tool one');
     assert.deepStrictEqual(loginHoldFrames(sent).map(m => m.login || m.state), ['github', 'ai_tool', 'github']);
   } finally { console.warn = warn; console.log = log; teardown(relay); }
+});
+
+test('#24846 H9 intake: relay-wide and per-hive stops apply once per request id', () => {
+  const relay = loadRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    const write = (body) => fs.writeFileSync(relay.RELAY_INTAKE_FILE, JSON.stringify({
+      schema: 'hive.relay.intake/v1', pid: process.pid, started_at: relay.getRelayStartedAt(), ...body }));
+    const a = { sourceURL: 'wss://a.example/api/contribute/ws' };
+    const b = { sourceURL: 'wss://b.example/api/contribute/ws' };
+    assert.strictEqual(relay.hubIntakeStopped(a), false);
+    write({ id: '1', all: false, hives: ['https://a.example'] });
+    assert.strictEqual(relay.checkRelayIntake(), true);
+    assert.strictEqual(relay.hubIntakeStopped(a), true);
+    assert.strictEqual(relay.hubIntakeStopped(b), false, 'only the named hive is stopped');
+    assert.strictEqual(relay.checkRelayIntake(), false, 'the same id is not applied twice');
+    write({ id: '2', all: true, hives: [] });
+    relay.checkRelayIntake();
+    assert.strictEqual(relay.hubIntakeStopped(b), true);
+    write({ id: '3', all: false, hives: [] });
+    relay.checkRelayIntake();
+    assert.strictEqual(relay.hubIntakeStopped(a), false, 'resume lifts every stop');
+    write({ id: '4', all: true, hives: [], pid: process.pid + 1 });
+    assert.strictEqual(relay.checkRelayIntake(), false, 'a request for another run is ignored');
+  } finally { console.log = log; teardown(relay); }
+});
+
+function parkTestRelay() {
+  const t = pauseTestRelay({ env: { CONTRIBUTOR_MODE: 'headless' } });
+  t.relay.setCliReady(true);
+  t.auth(['task_pause_v1', 'task_release_v1', 'task_park_v1']);
+  const child = { pid: 4242, killed: false, kill() { this.killed = true; } };
+  t.relay.setHeadlessChild(child);
+  t.child = child;
+  return t;
+}
+
+test('park freezes the task, then frees the slot and its workspace when the hive acks (#24846 H14)', () => {
+  const t = parkTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    const task = { task_id: 'pk-1', task_gen: 3, kind: 'issue', repo: 'x/y', number: 5, title: 't', _hub: t.hub };
+    t.relay.setCurrentTask(task);
+    const base = t.relay.getActiveWorkspaceDir();
+    taskControlFile(t, 'p1', 'pk-1', 'park');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'sent');
+    assert.ok(t.sent.some(m => m.type === 'task_paused' && m.task_id === 'pk-1'));
+    assert.ok(t.sent.some(m => m.type === 'task_park' && m.task_id === 'pk-1' && m.task_gen === 3));
+    assert.ok(t.relay.getParkedTasks().size === 0, 'nothing moves until the hive acks');
+
+    t.relay.handleMessage(JSON.stringify({ type: 'task_parked', task_id: 'pk-1', task_gen: 3 }), t.hub);
+    assert.strictEqual(t.relay.getParkedTasks().size, 1);
+    assert.strictEqual(t.relay.getHeadlessChild(), null, 'the parked child no longer owns the slot');
+    assert.notStrictEqual(t.relay.getActiveWorkspaceDir(), base, 'the next task gets its own checkout');
+    const status = t.read();
+    assert.strictEqual(status.task_control.state, 'parked');
+    assert.deepStrictEqual(status.tasks.map(r => [r.task_id, r.state, r.role]), [['pk-1', 'parked', 'primary']]);
+
+    taskControlFile(t, 'p2', 'pk-1', 'hand_back');
+    t.relay.checkRelayControl();
+    assert.ok(t.sent.some(m => m.type === 'task_release' && m.task_id === 'pk-1'));
+    assert.strictEqual(t.relay.getParkedTasks().size, 0);
+    assert.ok(t.child.killed, 'a handed-back parked agent is stopped');
+  } finally { console.log = log; teardown(t.relay); }
+});
+
+test('park is refused without task_park_v1 and a refused park leaves the task paused (#24846 H14)', () => {
+  const t = pauseTestRelay({ env: { CONTRIBUTOR_MODE: 'headless' } });
+  const log = console.log; console.log = () => {};
+  const warn = console.warn; console.warn = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1']);
+    t.relay.setHeadlessChild({ pid: 4242, kill() {} });
+    t.relay.setCurrentTask({ task_id: 'pk-2', task_gen: 1, kind: 'issue', repo: 'x/y', number: 6, _hub: t.hub });
+    taskControlFile(t, 'p1', 'pk-2', 'park');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'unsupported');
+    assert.ok(!t.sent.some(m => m.type === 'task_park'));
+
+    t.auth(['task_pause_v1', 'task_release_v1', 'task_park_v1']);
+    taskControlFile(t, 'p2', 'pk-2', 'park');
+    t.relay.checkRelayControl();
+    t.relay.handleMessage(JSON.stringify({ type: 'task_park_refused', task_id: 'pk-2', reason: 'not_held' }), t.hub);
+    assert.strictEqual(t.relay.getParkedTasks().size, 0);
+    assert.ok(t.relay.getPausedTask(), 'the task stays paused and current');
+  } finally { console.log = log; console.warn = warn; teardown(t.relay); }
+});
+
+test('unpark needs a free slot, restores the task, and a renewed connection drops parked tasks (#24846 H14)', () => {
+  const t = parkTestRelay();
+  const log = console.log; console.log = () => {};
+  try {
+    const task = { task_id: 'pk-3', task_gen: 1, kind: 'issue', repo: 'x/y', number: 7, title: 't', _hub: t.hub };
+    t.relay.setCurrentTask(task);
+    const base = t.relay.getActiveWorkspaceDir();
+    taskControlFile(t, 'p1', 'pk-3', 'park');
+    t.relay.checkRelayControl();
+    t.relay.handleMessage(JSON.stringify({ type: 'task_parked', task_id: 'pk-3', task_gen: 1 }), t.hub);
+
+    const other = { task_id: 'pk-4', task_gen: 1, kind: 'issue', repo: 'x/y', number: 8, _hub: t.hub };
+    t.relay.setCurrentTask(other);
+    taskControlFile(t, 'u1', 'pk-3', 'unpark');
+    t.relay.checkRelayControl();
+    assert.strictEqual(t.read().task_control.state, 'slot_busy');
+    assert.ok(!t.sent.some(m => m.type === 'task_unpark'));
+
+    t.relay.setCurrentTask(null);
+    taskControlFile(t, 'u2', 'pk-3', 'unpark');
+    t.relay.checkRelayControl();
+    assert.ok(t.sent.some(m => m.type === 'task_unpark' && m.task_id === 'pk-3'));
+    t.relay.handleMessage(JSON.stringify({ type: 'task_unparked', task_id: 'pk-3', task_gen: 1 }), t.hub);
+    assert.strictEqual(t.relay.getParkedTasks().size, 0);
+    assert.strictEqual(t.relay.getHeadlessChild(), t.child);
+    assert.strictEqual(t.relay.getActiveWorkspaceDir(), base);
+    assert.strictEqual(t.read().task_control.state, 'unparked');
+    assert.strictEqual(t.relay.getPausedTask(), null, 'the agent is thawed');
+
+    t.relay.setCurrentTask(null);
+    t.relay.setHeadlessChild(null);
+    taskControlFile(t, 'p3', 'pk-3', 'park');
+    t.relay.setCurrentTask(task);
+    t.relay.setHeadlessChild(t.child);
+    t.relay.checkRelayControl();
+    t.relay.handleMessage(JSON.stringify({ type: 'task_parked', task_id: 'pk-3', task_gen: 1 }), t.hub);
+    assert.strictEqual(t.relay.getParkedTasks().size, 1);
+    t.hub.connectGeneration++;
+    t.auth(['task_pause_v1', 'task_release_v1', 'task_park_v1']);
+    assert.strictEqual(t.relay.getParkedTasks().size, 0, 'the hive forgot the slot, so the parked agent is ended');
+    assert.ok(t.child.killed);
+  } finally { console.log = log; teardown(t.relay); }
 });

@@ -315,6 +315,11 @@ type Server struct {
 	// ClankerModeEntries.
 	clankerModeState *clankerModeEntries
 	clankerModeOnce  sync.Once
+	// clankerLaneStore is the in-memory claim registry behind the generic
+	// role-work surface (api_clanker_role_work.go, hivecommons/hive#25060);
+	// built lazily by clankerLaneClaims.
+	clankerLaneStore *clankerLaneClaimStore
+	clankerLaneOnce  sync.Once
 	// recentlyClosed is the in-memory list behind
 	// StageTrackerResponse.RecentlyClosed (stage_tracker_recently_closed.go).
 	recentlyClosedMu sync.Mutex
@@ -342,6 +347,7 @@ type Server struct {
 	agentConfigMu sync.Mutex
 
 	acmmEvalMu       sync.RWMutex
+	acmmIssueMu      sync.Mutex
 	acmmEvalCache    *ACMMEvaluation
 	acmmEvalCachedAt time.Time
 
@@ -701,6 +707,10 @@ type Server struct {
 	hubPushedDashboardURL string
 
 	contributeHub *ContributeWSHub
+	// contributorWaitsStore is the contributor waiting list (#25003), created
+	// on first use by contributorWaits.
+	contributorWaitsMu    sync.Mutex
+	contributorWaitsStore *contributorWaitStore
 	// stageRunner is the Spektacular stage runner (hivecommons/hive#8303),
 	// installed at boot and rewired on config change (#9172); nil when
 	// runs.spektacular.enabled is off.

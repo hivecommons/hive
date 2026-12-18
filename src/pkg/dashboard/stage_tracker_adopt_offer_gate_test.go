@@ -83,8 +83,13 @@ func TestStageTrackerAdoptNowHeldWhileCIOnPushedHead(t *testing.T) {
 		t.Fatalf("Adopt now must be held while CI runs on the pushed head: %+v", tk)
 	}
 	opts := takeoverDecisionOptions(tk, false)
-	if len(opts) != 1 || opts[0].Action != decisionActionAdoptNow || opts[0].Enabled || opts[0].ReasonIfDisabled != stageTrackerAdoptHeldCI {
+	if len(opts) != 2 || opts[0].Action != decisionActionAdoptNow || opts[0].Enabled || opts[0].ReasonIfDisabled != stageTrackerAdoptHeldCI {
 		t.Fatalf("popover options = %+v", opts)
+	}
+	// The unclaimed-queue release is held by the same gate, with the same
+	// reason (hivecommons/hive#25040).
+	if opts[1].Action != decisionActionReleaseQueue || opts[1].Enabled || opts[1].ReasonIfDisabled != stageTrackerAdoptHeldCI {
+		t.Fatalf("release option = %+v", opts[1])
 	}
 	// The row's own Adopt affordance stays off too.
 	if got := stageTrackerAdoptRowOffer(it, stagelabels.Record{}, false, adoptOfferGatePresence(), clock, config.AdoptionMaintainerPolicyAdopt, now); got != nil {
@@ -146,6 +151,9 @@ func TestStageTrackerRerouteHeldWhileCIOnPushedHead(t *testing.T) {
 		if tk.Reroute || tk.RerouteReason != stageTrackerAdoptHeldCI {
 			t.Fatalf("%s: Reroute must be held while CI runs: %+v", name, tk)
 		}
+		if tk.Release || tk.ReleaseReason != stageTrackerAdoptHeldCI {
+			t.Fatalf("%s: the unclaimed-queue release must be held while CI runs: %+v", name, tk)
+		}
 		if got := stageTrackerAdoptRowOffer(it, stagelabels.Record{}, false, adoptOfferGatePresence(), clock, config.AdoptionMaintainerPolicyAdopt, now); got != nil {
 			t.Fatalf("%s: a row with CI running must not offer adopt, got %+v", name, got)
 		}
@@ -168,6 +176,11 @@ func TestStageTrackerAdoptOfferGateSparesDeadLane(t *testing.T) {
 	got := stageTrackerAdoptRowOffer(it, stagelabels.Record{}, false, adoptOfferGatePresence(), stageTrackerAdoptionClock{Enabled: true}, config.AdoptionMaintainerPolicyAdopt, now)
 	if got == nil || !got.Due || got.Action != decisionActionAdopt {
 		t.Fatalf("a dead lane must still offer adopt, got %+v", got)
+	}
+	// The unclaimed-queue release rides the same offer: wherever Adopt is
+	// offered, so is it (hivecommons/hive#25040).
+	if got.ReleaseAction != decisionActionReleaseQueue {
+		t.Fatalf("a dead lane must offer the release next to adopt, got %+v", got)
 	}
 	// A rework merely requested, with no evidence anybody picked it up, is
 	// the one rework state that stays adoptable once the run settles.
@@ -204,6 +217,9 @@ func TestStageTrackerAdoptOfferHeldOnOwnIdentitiesAndLiveLanes(t *testing.T) {
 	}
 	if tk := stageTrackerTakeover(own, stagelabels.Record{}, false, nil, nil, clock, now); tk == nil || tk.AdoptNow || tk.AdoptNowReason != stageTrackerAdoptHeldSelf {
 		t.Fatalf("a posting identity's PR must not offer Adopt now: %+v", tk)
+	}
+	if tk := stageTrackerTakeover(own, stagelabels.Record{}, false, nil, nil, clock, now); tk.Release || tk.ReleaseReason != stageTrackerAdoptHeldSelf {
+		t.Fatalf("a posting identity's PR must not offer the release either: %+v", tk)
 	}
 	// #24922: a shard already failed while others still report. The run has
 	// not settled, so the item is not ready.

@@ -433,12 +433,16 @@ func (s *Server) buildGovernorPRModels(q url.Values) (governorPRModelsResponse, 
 	attributed, runs = s.modelStatsEfforts(attributed, runs)
 	artifact, pauses := s.loadEffectiveModelsEnrichmentInputs()
 	attributed = enrichEffectiveModelPRs(attributed, runs, artifact, pauses, now)
+	// A superseded PR and its replacement count as one PR (#24969).
+	attributed, moved := foldGovernorPRModelSupersededChains(attributed, actionable.PRs.Items)
 	qf := parseEffectiveModelsQueryFilter(q)
 	attributed, runs = filterEffectiveModelPRsAndRuns(attributed, runs, qf)
+	moved, _ = filterEffectiveModelPRsAndRuns(moved, nil, qf)
 	resp := aggregateGovernorPRModels(attributed, window, now)
 	resp.effectiveModelsQueryFilter = qf
 	resp.Coverage = cov
 	applyGovernorPRModelCloseReasons(&resp, attributed, governorPRModelsSupersededKeys(attributed, actionable.PRs.Items), now)
+	applyGovernorPRModelMovedPRs(&resp, moved, now)
 	resp.FixerQueue = s.governorFixerQueue()
 	resp.FailureAttribution = attribution
 	effective, sample := rankEffectiveModels(resp, attributed, runs, effectiveModelsFilterAll, sample, attribution, opts)
