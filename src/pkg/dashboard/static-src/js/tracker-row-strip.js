@@ -502,7 +502,15 @@
       // decision the row carries itself (045 / 085 with decision_needed,
       // which the server leaves out of human_attention past the gate).
       const humanRequired = typeof stageTrackerHumanAttentionOf !== 'function' || !!stageTrackerHumanAttentionOf(item) || (typeof stageTrackerNeedsHumanAsk === 'function' && !!stageTrackerNeedsHumanAsk(item));
-      const actorIco = actorKind && (!humanIcon || humanRequired) ? stageTrackerIcon(actorKind, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind) : '';
+      // The next mover's face when a clanker is it: the server's stage_actor
+      // carries the login, used only when it names the same kind. Without
+      // one, the kind's glyph (unchanged).
+      const actorLogin = typeof stageTrackerActorFaceLogin === 'function' ? stageTrackerActorFaceLogin(item, actorKind) : '';
+      const actorIco = actorKind && (!humanIcon || humanRequired)
+        ? (typeof clankerFace === 'function'
+          ? clankerFace(actorKind, actorLogin, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind)
+          : stageTrackerIcon(actorKind, 'ham-ico ham-actor-ico', 'Next move: ' + actorKind))
+        : '';
       const actorTip = stageTrackerActorTip(item);
       // Guarded: test harnesses lift this function by name without stageTrackerHumanReason.
       const humanReason = (!humanIcon || humanRequired) && typeof stageTrackerHumanReason === 'function' ? stageTrackerHumanReason(item, actorKind) : '';
@@ -517,7 +525,13 @@
       // holder's own kind icon stands where the actor icon would
       // (hivecommons/hive#15541).
       const holderKind = claimant ? stageTrackerClaimantIconKind(claimant) : '';
-      const holderSvg = holderShort && !actorIco && (holderKind !== 'human' || humanRequired) ? stageTrackerIcon(holderKind, 'ham-ico ham-actor-ico', stageTrackerClaimantLine(claimant, nowMs)) : '';
+      // The claim holder's face when the holder is a clanker: claimant.login
+      // is the contributor's GitHub login (c-<hex> ids never reach here).
+      const holderSvg = holderShort && !actorIco && (holderKind !== 'human' || humanRequired)
+        ? (typeof clankerFace === 'function'
+          ? clankerFace(holderKind, claimant.login, 'ham-ico ham-actor-ico', stageTrackerClaimantLine(claimant, nowMs))
+          : stageTrackerIcon(holderKind, 'ham-ico ham-actor-ico', stageTrackerClaimantLine(claimant, nowMs)))
+        : '';
       // The holder's clanker counts ride the icon's own hover (hivecommons/hive#22383).
       const holderIco = holderSvg && claimant.login && typeof stageTrackerWithPersonCard === 'function' ? stageTrackerWithPersonCard(holderSvg, claimant.login) : holderSvg;
       // Static chevrons carry no data-motion: the CSS only animates the two
@@ -644,7 +658,15 @@
         // known keeps the bare word. Guarded: harnesses lift by name.
         const progressActor = typeof stageTrackerPRProgressActor === 'function' && active && !sg.cap && sg.number === STAGE_TRACKER_PR_COLUMN && !sg.detour && !gateWord ? stageTrackerPRProgressActor(item, wordText) : null;
         const progressHolderHtml = holderHtml || (progressActor ? `<span class="ham-holder"> · ${esc(progressActor.who)}</span>` : '');
-        const progressIco = progressActor && !actorIco && !holderIco ? stageTrackerIcon(progressActor.kind, 'ham-ico ham-actor-ico', 'Working the PR: ' + progressActor.kind + ' ' + progressActor.who) : '';
+        // progressActor.who is "@login" (or a hive agent's name); only the
+        // "@login" form carries a face, and only for a clanker.
+        const progressLogin = progressActor && /^@/.test(String(progressActor.who || '')) ? String(progressActor.who).replace(/^@/, '') : '';
+        const progressLabel = progressActor ? 'Working the PR: ' + progressActor.kind + ' ' + progressActor.who : '';
+        const progressIco = progressActor && !actorIco && !holderIco
+          ? (typeof clankerFace === 'function'
+            ? clankerFace(progressActor.kind, progressLogin, 'ham-ico ham-actor-ico', progressLabel)
+            : stageTrackerIcon(progressActor.kind, 'ham-ico ham-actor-ico', progressLabel))
+          : '';
         // A deferral to a shared-CI incident links the incident in its
         // word, "Waiting on shared CI · #17463" (hivecommons/hive#17500).
         const incident = sg.detour && sg.number === 30 && remediation === 'deferred' && item.deferral && Number(item.deferral.incident) > 0 && item.deferral.incident_url ? '#' + Number(item.deferral.incident) : '';

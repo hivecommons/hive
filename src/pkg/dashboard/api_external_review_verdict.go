@@ -114,7 +114,7 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 			status = http.StatusBadRequest
 		}
 	}
-	writeJSONStatus(w, status, map[string]any{
+	resp := map[string]any{
 		"ok":              out.OK,
 		"status":          out.Status,
 		"reason":          out.Reason,
@@ -123,7 +123,14 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		"comment_posted":  out.CommentPosted,
 		"recorded":        out.Recorded,
 		"github_username": login,
-	})
+	}
+	// A combined submission names every perspective it recorded. A single
+	// object's response is unchanged: it carries only the one perspective
+	// field it always has.
+	if len(out.Perspectives) > 0 {
+		resp["perspectives"] = out.Perspectives
+	}
+	writeJSONStatus(w, status, resp)
 }
 
 // writeJSONStatus writes v as JSON with the given status. Kept local so the
