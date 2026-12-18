@@ -170,16 +170,36 @@ func stageTrackerPeople(items []StageTrackerItem, merged []MergedLedgerEntry, is
 	return out
 }
 
-// stageTrackerProfileIndex maps each profile by its lowercased GitHub login,
-// the same case-insensitive match findContributor's slow path uses.
+// stageTrackerProfileIndex maps each profile by its lowercased GitHub login
+// and by its contributor id (c-<hex>), the two matches findContributor's slow
+// path accepts, so a login that arrives as a relay identity resolves too.
+// The login key is stageTrackerPeopleKey, so a lookup by that key never
+// collides with an id (ids carry the "c-" prefix; logins are indexed bare).
 func stageTrackerProfileIndex(profiles []ContributorProfile) map[string]*ContributorProfile {
-	index := make(map[string]*ContributorProfile, len(profiles))
+	index := make(map[string]*ContributorProfile, 2*len(profiles))
 	for i := range profiles {
 		if key := stageTrackerPeopleKey(profiles[i].GitHubUsername); key != "" {
-			index[key] = &profiles[i]
+			// First listed wins on a case clash, as in findContributor.
+			if _, dup := index[key]; !dup {
+				index[key] = &profiles[i]
+			}
+		}
+		if id := strings.TrimSpace(profiles[i].ContributorID); id != "" {
+			if _, dup := index[id]; !dup {
+				index[id] = &profiles[i]
+			}
 		}
 	}
 	return index
+}
+
+// stageTrackerProfileLookup resolves one person's login against the index:
+// by case-insensitive login first, then as a contributor id.
+func stageTrackerProfileLookup(index map[string]*ContributorProfile, login string) *ContributorProfile {
+	if p := index[stageTrackerPeopleKey(login)]; p != nil {
+		return p
+	}
+	return index[strings.TrimSpace(login)]
 }
 
 // enrichStageTrackerPeople fills the identity facts the item pass cannot know:
@@ -210,7 +230,7 @@ func (s *Server) enrichStageTrackerPeople(people map[string]StageTrackerPerson) 
 	// profiles) disk reads on every build.
 	profiles := stageTrackerProfileIndex(listContributorProfiles())
 	for key, p := range people {
-		if profile := profiles[stageTrackerPeopleKey(p.Login)]; profile != nil {
+		if profile := stageTrackerProfileLookup(profiles, p.Login); profile != nil {
 			p.ContributorID = strings.TrimSpace(profile.ContributorID)
 			p.Tier = strings.TrimSpace(profile.TrustTier)
 		}

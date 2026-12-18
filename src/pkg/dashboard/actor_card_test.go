@@ -177,11 +177,18 @@ func TestStageTrackerProfileIndexMatchesCaseInsensitively(t *testing.T) {
 		{GitHubUsername: "Alice", ContributorID: "c-0123456789ab", TrustTier: "trusted"},
 		{GitHubUsername: "", ContributorID: "c-ffffffffffff"},
 	})
-	got := index[stageTrackerPeopleKey("@alice")]
+	got := stageTrackerProfileLookup(index, "@alice")
 	if got == nil || got.ContributorID != "c-0123456789ab" || got.TrustTier != "trusted" {
 		t.Errorf("alice = %+v, want her profile", got)
 	}
-	if len(index) != 1 {
-		t.Errorf("index = %v, want only the profile with a login", index)
+	// A relay identity resolves too, as in findContributor's slow path.
+	if byID := stageTrackerProfileLookup(index, "c-0123456789ab"); byID == nil || byID.GitHubUsername != "Alice" {
+		t.Errorf("c-0123456789ab = %+v, want Alice's profile", byID)
+	}
+	if byID := stageTrackerProfileLookup(index, "c-ffffffffffff"); byID == nil || byID.GitHubUsername != "" {
+		t.Errorf("c-ffffffffffff = %+v, want the login-less profile by its id", byID)
+	}
+	if p := stageTrackerProfileLookup(index, "carol"); p != nil {
+		t.Errorf("carol = %+v, want nil", p)
 	}
 }
