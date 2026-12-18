@@ -212,6 +212,11 @@ type AuditLog struct {
 	// they persist; "" keeps them in memory only (no /data volume, tests).
 	prCounters     PRThroughputCounters
 	prCountersPath string
+	// consolidatorCounters are the durable consolidator totals
+	// (consolidator_counters.go, #25157); consolidatorCountersPath is where
+	// they persist, "" keeps them in memory only.
+	consolidatorCounters     ConsolidatorCounters
+	consolidatorCountersPath string
 	// Writer lease state (#13046, audit_writer_lease.go). logPath is the
 	// canonical audit.jsonl; "" (bare struct literals, no /data) disables the
 	// lease entirely and writer is used as-is.
@@ -332,6 +337,7 @@ func newAuditLog() *AuditLog {
 		a.initWriterLease(auditLogPath, auditWriterID())
 		a.loadFromDisk()
 		a.loadPRThroughputCounters(prThroughputCountersPath, auditLogPath)
+		a.loadConsolidatorCounters(consolidatorCountersPath, auditLogPath)
 		a.startChain(auditLogPath)
 		go a.runWriterLease(a.stopLease)
 	}
@@ -416,6 +422,12 @@ func (a *AuditLog) logRecordAt(timestamp, user, action, detail, agent, repo stri
 	}
 
 	a.mu.Lock()
+	// A consolidator row repeating a counted event_key is the same event
+	// re-decided (a later kick, or the first pass after a restart): drop it.
+	if !a.noteConsolidator(entry) {
+		a.mu.Unlock()
+		return
+	}
 	if len(a.ring) >= auditRingCap {
 		a.ring = a.ring[1:]
 	}

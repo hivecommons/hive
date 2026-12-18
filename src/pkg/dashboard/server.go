@@ -5102,6 +5102,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	payload.Benchmarks = s.BenchmarksStatusBlock()
 	payload.Config = s.configHealthStatus()
 	payload.DataJanitor = s.dataJanitorStatus()
+	payload.Consolidator = s.consolidatorStatus()
 	if s.deps != nil {
 		payload.WorkflowApprovals = s.deps.GHClient.WorkflowApprovalsStatus()
 		if cs := s.deps.GHClient.CodeScanningStatus(); cs.Enabled || len(cs.Repos) > 0 {

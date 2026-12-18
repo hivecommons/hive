@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -480,16 +481,19 @@ func (c *Client) rememberStackConsolidations(repo string, carried map[int]int, v
 	if c == nil {
 		return
 	}
+	next := StackConsolidationIndex{}
+	if len(carried) > 0 {
+		next = StackConsolidationIndex{carried: maps.Clone(carried), via: maps.Clone(via)}
+	}
 	c.stackConsolidationsMu.Lock()
-	defer c.stackConsolidationsMu.Unlock()
 	if c.stackConsolidations == nil {
 		c.stackConsolidations = map[string]StackConsolidationIndex{}
 	}
-	if len(carried) == 0 {
-		c.stackConsolidations[strings.ToLower(repo)] = StackConsolidationIndex{}
-		return
-	}
-	c.stackConsolidations[strings.ToLower(repo)] = StackConsolidationIndex{carried: carried, via: via}
+	key := strings.ToLower(repo)
+	prev := c.stackConsolidations[key]
+	c.stackConsolidations[key] = next
+	c.stackConsolidationsMu.Unlock()
+	c.auditStackTransitions(repo, prev, next)
 }
 
 // StackCarriedIn reports the open stack PR carrying repo#number according

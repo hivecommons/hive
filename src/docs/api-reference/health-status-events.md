@@ -7,6 +7,34 @@ findings folded into existing issues since process start. A re-file that
 reuses an existing fold without posting a comment does not increment the
 counter. `requestWatcher` is omitted when no GitHub client is configured.
 
+## Consolidator counters
+
+`GET /api/status` includes a `consolidator` block with durable counts for
+each consolidator mechanism. Unlike `requestWatcher.consolidated`, these
+counts persist in `/data/consolidator-counters.json` and survive restarts
+and audit log rotation, so a zero means nothing happened, not that the
+process just started.
+
+| Field | Counts audit rows of action | Meaning |
+|---|---|---|
+| `bundles_grouped` | `consolidator_bundle_grouped` | Work bundling grouped a root's children into one work package (`decision=grouped`), or late children joined a held bundle (`decision=joined`). |
+| `bundles_skipped` | `consolidator_bundle_skipped` | Work bundling kept a family's children separate (`decision=root_blocked` or `decision=directive_separate`). |
+| `stack_carried` | `consolidator_stack_carried` | Stack recognition first saw a PR carried by an open stack PR (`carrier`, `via`). |
+| `stack_released` | `consolidator_stack_released` | A PR recorded as carried is no longer carried by that stack PR. |
+| `issues_folded` | `agent_issue_folded` | A finding folded into an open twin issue. |
+| `since` | | The oldest event counted; absent while nothing has been counted. |
+| `durable` | | `false` when there is no `/data` volume: the counts then cover this process only. |
+
+Bundling decisions and stack transitions repeat on every kick and
+enumeration, so each row carries an `event_key` that identifies the decision
+or transition. A row whose `event_key` was already counted is neither counted
+nor written again, including on the first pass after a restart. A child
+joining or leaving a bundle changes the key and records a new row.
+On first boot with this feature, the counters are seeded once from the
+existing audit files. List the rows with, for example,
+`/api/audit?action=consolidator_bundle_grouped`. The `consolidator` block is
+omitted when the dashboard has no audit log.
+
 ## Contributor pool counters
 
 `GET /api/status` includes `contributorPool.abandoned`, the sum of persisted
