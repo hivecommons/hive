@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.308.0)
+
+### Added
+
+- The Hive activity monitor's **Repo** filter now names how much each option would show — `hivecommons/forager (12)`, `All repos (37)` — so a glance at the menu tells you which project holds the work instead of opening each one in turn. A number is the rows that option would draw under the other filters in force (kind, search, Since, Author, Filed by, Decisions, Needs attention / Your turn / On hold and the label chips), counted with the same row rule as the list, so a PR drawn on its issue's row counts once. The figures move when those filters change and hold still when the Repo filter itself is what changed, and a repository with nothing matching still lists at `(0)` so an idle project stays visible.
+
+### Fixed
+
+- An external verdict array no longer loses new work when one of its perspectives is already recorded. `POST /api/contribute/review-verdict` now records and posts the new perspectives in one comment-only review and reports the recorded set in `perspectives` and the already-recorded set in `skipped`. This is the normal case on a hive whose single-perspective Clanker turns have already reviewed the head, where the whole array used to be refused as `duplicate` and nothing landed. An array whose perspectives are all already recorded is still refused as `duplicate`, and the single-object form is unchanged.
+- The Hive activity monitor is usable on a phone or tablet again. The Merged odometer keeps its "N today · N this week · R/hr" counts as a readable second line instead of hiding them; the row verbs carry a full 44px tap target around their 26px painted pill; preparation-train and PR-connector rows draw the compact phone layout instead of falling back to the desktop grid; the title, grip and chevron share one header line with all five tools behind a single ⋯ control; the freshness line moves into the sticky bar so more rows fit above the fold; a cold load paints the last cached payload or a skeleton instead of a 0 badge and "Waiting for the first scan…"; titles clamp at two lines; the repo chip no longer clips; the fixed Ask Hive button gets a reserved bottom gutter; and 768px tablets and landscape phones get the same compact rows, full odometer text and no blank selection boxes.
+
 ## 2026-12-18 (v6.307.2)
 
 ### Fixed
