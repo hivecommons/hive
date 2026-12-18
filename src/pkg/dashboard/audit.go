@@ -217,6 +217,11 @@ type AuditLog struct {
 	// they persist, "" keeps them in memory only.
 	consolidatorCounters     ConsolidatorCounters
 	consolidatorCountersPath string
+	// consolidatorFlushPending is true while a debounced counters flush is
+	// scheduled (guarded by mu). consolidatorWriteMu orders the flushes'
+	// file writes; it is taken before mu, never while holding it.
+	consolidatorFlushPending bool
+	consolidatorWriteMu      sync.Mutex
 	// Writer lease state (#13046, audit_writer_lease.go). logPath is the
 	// canonical audit.jsonl; "" (bare struct literals, no /data) disables the
 	// lease entirely and writer is used as-is.

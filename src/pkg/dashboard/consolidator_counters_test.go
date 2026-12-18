@@ -17,6 +17,9 @@ func loadedConsolidatorLog(t *testing.T, countersPath, auditPath string) *AuditL
 	t.Helper()
 	a := &AuditLog{}
 	a.loadConsolidatorCounters(countersPath, auditPath)
+	// Write any debounced counts before t.TempDir is removed; a timer that
+	// fires later then finds nothing pending.
+	t.Cleanup(a.flushConsolidatorCounters)
 	return a
 }
 
@@ -70,6 +73,10 @@ func TestConsolidatorCounters_EachMechanismCountedOncePerEvent(t *testing.T) {
 			t.Errorf("%s rows in the audit ring = %d, want %d", action, c, n)
 		}
 	}
+
+	// Shutdown writes the debounced counts (ReleaseWriterLease does this in
+	// production).
+	a.ReleaseWriterLease()
 
 	// A restart reloads the counters and the counted keys: the first pass
 	// re-deciding the same bundle and re-recognizing the same carry neither
@@ -143,5 +150,74 @@ func TestConsolidatorCounters_SeenKeysBounded(t *testing.T) {
 	}
 	if c.StackCarried != int64(consolidatorSeenCap+5) {
 		t.Fatalf("carried = %d, want every distinct key counted", c.StackCarried)
+	}
+}
+
+// hivecommons/hive#25181 review: a counters file that exists but does not
+// parse is not first boot. Re-seeding from the rotating audit window and
+// overwriting it would silently lose the lifetime totals, so it is left in
+// place and the counters run process-local, reported as not durable.
+func TestConsolidatorCounters_CorruptFileKeptAndNotDurable(t *testing.T) {
+	dir := t.TempDir()
+	auditPath := filepath.Join(dir, "audit.jsonl")
+	line := `{"ts":"2026-12-01T00:00:00Z","user":"system","action":"agent_issue_folded","detail":"repo=o/r, number=1"}`
+	if err := os.WriteFile(auditPath, []byte(line+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	countersPath := filepath.Join(dir, "consolidator-counters.json")
+	corrupt := []byte(`{"issues_folded": 9000, "bundles_gr`)
+	if err := os.WriteFile(countersPath, corrupt, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := loadedConsolidatorLog(t, countersPath, auditPath)
+	got := a.ConsolidatorStatus()
+	if got.Durable {
+		t.Fatalf("status = %+v, want durable=false for an unparsable counters file", got)
+	}
+	if got.IssuesFolded != 1 {
+		t.Fatalf("issues folded = %d, want 1 from the retained audit window", got.IssuesFolded)
+	}
+	a.Log("system", ghpkg.AuditActionAgentIssueFolded, "repo=o/r, number=2", "scanner")
+	a.flushConsolidatorCounters()
+	a.ReleaseWriterLease()
+	data, err := os.ReadFile(countersPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != string(corrupt) {
+		t.Fatalf("corrupt counters file was overwritten with %q", data)
+	}
+}
+
+// hivecommons/hive#25181 review: a counted event schedules one coalesced
+// write instead of rewriting the file under the audit mutex every time.
+func TestConsolidatorCounters_PersistIsDebounced(t *testing.T) {
+	dir := t.TempDir()
+	countersPath := filepath.Join(dir, "consolidator-counters.json")
+	a := loadedConsolidatorLog(t, countersPath, filepath.Join(dir, "audit.jsonl"))
+	before, err := os.ReadFile(countersPath)
+	if err != nil {
+		t.Fatalf("first boot did not persist the seeded counters: %v", err)
+	}
+	for i := 0; i < 5; i++ {
+		a.Log("system", ghpkg.AuditActionAgentIssueFolded, "repo=o/r, number="+strconv.Itoa(i), "scanner")
+	}
+	a.mu.Lock()
+	pending := a.consolidatorFlushPending
+	a.mu.Unlock()
+	if !pending {
+		t.Fatal("counted events did not schedule a flush")
+	}
+	if now, _ := os.ReadFile(countersPath); string(now) != string(before) {
+		// The timer can only have fired if the test stalled for the whole
+		// delay; the counts must then be complete.
+		if !strings.Contains(string(now), `"issues_folded":5`) {
+			t.Fatalf("counters file rewritten mid-burst: %s", now)
+		}
+	}
+	a.flushConsolidatorCounters()
+	b := loadedConsolidatorLog(t, countersPath, filepath.Join(dir, "audit.jsonl"))
+	if got := b.ConsolidatorStatus(); got.IssuesFolded != 5 || !got.Durable {
+		t.Fatalf("after flush and reload = %+v, want 5 folds, durable", got)
 	}
 }

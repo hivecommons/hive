@@ -51,7 +51,7 @@ func (s *Scheduler) auditBundleDecision(action, decision, rootKey string, childr
 	}
 	sort.Strings(refs)
 	key := bundleEventKey(action, decision, rootKey, refs)
-	if _, seen := s.bundleAudited.LoadOrStore(key, struct{}{}); seen {
+	if !s.markBundleAudited(key) {
 		return
 	}
 	repo, number := splitRootKey(rootKey)
@@ -65,6 +65,28 @@ func (s *Scheduler) auditBundleDecision(action, decision, rootKey string, childr
 		"event_key="+key,
 		"reason="+strconv.Quote(reason))
 	audit(action, strings.Join(parts, ", "), "consolidator")
+}
+
+// bundleAuditedCap bounds the keys this process remembers. A long-lived hub
+// sees many child-set permutations of each family, so the set is reset when
+// it fills. A decision repeated after a reset is sent to the audit log again,
+// which still drops it: the log remembers the keys it counted
+// (consolidator_counters.go), so the reset costs one call, not a row.
+const bundleAuditedCap = 4096
+
+// markBundleAudited records key and reports whether it is new to this
+// process.
+func (s *Scheduler) markBundleAudited(key string) bool {
+	s.bundleAuditedMu.Lock()
+	defer s.bundleAuditedMu.Unlock()
+	if _, seen := s.bundleAudited[key]; seen {
+		return false
+	}
+	if s.bundleAudited == nil || len(s.bundleAudited) >= bundleAuditedCap {
+		s.bundleAudited = make(map[string]struct{})
+	}
+	s.bundleAudited[key] = struct{}{}
+	return true
 }
 
 // bundleEventKey is the durable de-duplication key of one bundling

@@ -485,6 +485,10 @@ func (c *Client) rememberStackConsolidations(repo string, carried map[int]int, v
 	if len(carried) > 0 {
 		next = StackConsolidationIndex{carried: maps.Clone(carried), via: maps.Clone(via)}
 	}
+	// The index swap and its audit rows happen under stackRecordMu, so the
+	// rows follow the order the index was committed in.
+	c.stackRecordMu.Lock()
+	defer c.stackRecordMu.Unlock()
 	c.stackConsolidationsMu.Lock()
 	if c.stackConsolidations == nil {
 		c.stackConsolidations = map[string]StackConsolidationIndex{}

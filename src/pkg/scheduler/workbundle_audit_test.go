@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -105,4 +106,21 @@ func detailValue(detail, key string) string {
 		}
 	}
 	return ""
+}
+
+// hivecommons/hive#25181 review: the per-process key set is bounded.
+func TestMarkBundleAudited_Bounded(t *testing.T) {
+	s := &Scheduler{}
+	for i := 0; i < bundleAuditedCap*2+3; i++ {
+		if !s.markBundleAudited("k" + strconv.Itoa(i)) {
+			t.Fatalf("key %d reported as already audited", i)
+		}
+		if len(s.bundleAudited) > bundleAuditedCap {
+			t.Fatalf("remembered keys = %d, want at most %d", len(s.bundleAudited), bundleAuditedCap)
+		}
+	}
+	last := "k" + strconv.Itoa(bundleAuditedCap*2+2)
+	if s.markBundleAudited(last) {
+		t.Fatal("a key just recorded was reported as new")
+	}
 }

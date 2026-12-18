@@ -331,6 +331,10 @@ func (a *AuditLog) ReleaseWriterLease() {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// Shutdown: write any debounced consolidator counts now (#25157).
+	if a.consolidatorFlushPending {
+		a.persistConsolidatorCountersLocked()
+	}
 	if a.logPath == "" || a.leaseReleased {
 		return
 	}

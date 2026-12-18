@@ -2,6 +2,8 @@ package dashboard
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"sort"
@@ -117,19 +119,36 @@ func (c *ConsolidatorCounters) pruneSeen() {
 }
 
 // loadConsolidatorCounters restores the counters from countersPath and makes
-// it their persistence target. With no readable file yet they are seeded
+// it their persistence target. With no file yet (first boot) they are seeded
 // once from the audit files at auditPath and written out; from then on only
 // logRecordAt bumps them.
+//
+// A file that exists but cannot be read or parsed is not first boot: the
+// audit files rotate, so re-seeding from them would silently drop the
+// lifetime totals to the retained window and the rewrite would destroy the
+// evidence. The file is left in place, a warning is logged, and the counters
+// run process-local (seeded from the retained audit window, reported with
+// durable=false) until an operator repairs or removes it.
 func (a *AuditLog) loadConsolidatorCounters(countersPath, auditPath string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.consolidatorCountersPath = countersPath
-	if data, err := os.ReadFile(countersPath); err == nil {
+	data, err := os.ReadFile(countersPath)
+	switch {
+	case err == nil:
 		var c ConsolidatorCounters
-		if json.Unmarshal(data, &c) == nil {
+		perr := json.Unmarshal(data, &c)
+		if perr == nil {
+			a.consolidatorCountersPath = countersPath
 			a.consolidatorCounters = c
 			return
 		}
+		slog.Warn("consolidator counters file does not parse; leaving it in place and counting process-local (durable=false)",
+			"path", countersPath, "error", perr)
+	case errors.Is(err, fs.ErrNotExist):
+		a.consolidatorCountersPath = countersPath
+	default:
+		slog.Warn("consolidator counters file unreadable; leaving it in place and counting process-local (durable=false)",
+			"path", countersPath, "error", err)
 	}
 	var seeded ConsolidatorCounters
 	for _, e := range a.actionsSince(time.Time{}, func(action string) bool { return consolidatorActions[action] }, nil, auditPath) {
@@ -139,9 +158,19 @@ func (a *AuditLog) loadConsolidatorCounters(countersPath, auditPath string) {
 	a.persistConsolidatorCountersLocked()
 }
 
-// noteConsolidator counts a consolidator audit entry and persists the
-// counters. It reports false when the entry repeats a counted event_key and
+// consolidatorFlushDelay is how long counted events coalesce before the
+// counters file is rewritten. A var only so tests can shorten it.
+var consolidatorFlushDelay = 2 * time.Second
+
+// noteConsolidator counts a consolidator audit entry and schedules a
+// persist. It reports false when the entry repeats a counted event_key and
 // must not be written. Callers must hold a.mu.
+//
+// The file (with up to consolidatorSeenCap remembered keys) is not rewritten
+// per event under a.mu, which is held across the audit write itself (#20300):
+// events coalesce for consolidatorFlushDelay and one flush writes them
+// outside a.mu. A crash inside that window loses those counts and their
+// keys together, so the re-decision after the restart counts them once.
 func (a *AuditLog) noteConsolidator(e AuditEntry) bool {
 	if !consolidatorActions[e.Action] {
 		return true
@@ -149,13 +178,43 @@ func (a *AuditLog) noteConsolidator(e AuditEntry) bool {
 	if !a.consolidatorCounters.add(e) {
 		return false
 	}
-	a.persistConsolidatorCountersLocked()
+	if a.consolidatorCountersPath != "" && !a.consolidatorFlushPending {
+		a.consolidatorFlushPending = true
+		time.AfterFunc(consolidatorFlushDelay, a.flushConsolidatorCounters)
+	}
 	return true
 }
 
-// persistConsolidatorCountersLocked writes the counters atomically (temp
-// file + rename). Callers must hold a.mu.
+// flushConsolidatorCounters writes the pending counters. It snapshots them
+// under a.mu and writes outside it; consolidatorWriteMu (taken before a.mu,
+// never after) keeps flushes in order.
+func (a *AuditLog) flushConsolidatorCounters() {
+	a.consolidatorWriteMu.Lock()
+	defer a.consolidatorWriteMu.Unlock()
+	a.mu.Lock()
+	pending := a.consolidatorFlushPending
+	a.consolidatorFlushPending = false
+	path := a.consolidatorCountersPath
+	var data []byte
+	var err error
+	if pending && path != "" {
+		data, err = json.Marshal(a.consolidatorCounters)
+	}
+	a.mu.Unlock()
+	if !pending || path == "" {
+		return
+	}
+	if err != nil {
+		slog.Error("consolidator counters marshal failed", "error", err)
+		return
+	}
+	writeConsolidatorCounters(path, data)
+}
+
+// persistConsolidatorCountersLocked writes the counters synchronously (first
+// boot seeding, shutdown). Callers must hold a.mu.
 func (a *AuditLog) persistConsolidatorCountersLocked() {
+	a.consolidatorFlushPending = false
 	if a.consolidatorCountersPath == "" {
 		return
 	}
@@ -163,12 +222,18 @@ func (a *AuditLog) persistConsolidatorCountersLocked() {
 	if err != nil {
 		return
 	}
-	tmp := a.consolidatorCountersPath + ".tmp"
+	writeConsolidatorCounters(a.consolidatorCountersPath, data)
+}
+
+// writeConsolidatorCounters writes data to path atomically (temp file +
+// rename).
+func writeConsolidatorCounters(path string, data []byte) {
+	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		slog.Error("consolidator counters write failed", "error", err)
 		return
 	}
-	if err := os.Rename(tmp, a.consolidatorCountersPath); err != nil {
+	if err := os.Rename(tmp, path); err != nil {
 		slog.Error("consolidator counters rename failed", "error", err)
 	}
 }
@@ -192,7 +257,8 @@ type ConsolidatorStatus struct {
 	// Since is the oldest event counted, "" while nothing has been.
 	Since string `json:"since,omitempty"`
 	// Durable is false when the counters have no file to persist to (no
-	// /data volume): they then count since process start only.
+	// /data volume, or a counters file that exists but does not read or
+	// parse): they then count since process start only.
 	Durable bool `json:"durable"`
 }
 

@@ -44,10 +44,12 @@ type Scheduler struct {
 	// heldFixSkipLogged is "kind repo#number" -> head last logged by
 	// logHeldFixSkip, so a held PR's skipped fix is logged once per head.
 	heldFixSkipLogged sync.Map
-	// bundleAudited is the event_key of every work bundling decision this
+	// bundleAudited is the event_key of the work bundling decisions this
 	// process has audited, so a decision the next kick repeats is not
-	// audited again (workbundle_audit.go, #25157).
-	bundleAudited   sync.Map
+	// audited again (workbundle_audit.go, #25157). Bounded by
+	// bundleAuditedCap; guarded by bundleAuditedMu.
+	bundleAuditedMu sync.Mutex
+	bundleAudited   map[string]struct{}
 	kickSeq         atomic.Uint64
 	promptResolver  *promptsrc.Resolver
 	agentsMdFetcher AgentsMdFetcher

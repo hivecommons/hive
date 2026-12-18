@@ -2,6 +2,7 @@ package github
 
 import (
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -83,5 +84,50 @@ func TestStackRecognition_CarrierChangeAuditsBothSides(t *testing.T) {
 	}
 	if (*rows)[2].Action != AuditActionConsolidatorStackReleased || !strings.Contains((*rows)[2].Detail, "carrier=7") {
 		t.Errorf("third row = %+v, want released from #7", (*rows)[2])
+	}
+}
+
+// hivecommons/hive#25181 review: concurrent enumerations of one repository
+// must emit rows in the order the index was committed, so the trail for a
+// PR alternates carried/released and ends in the index's final state.
+func TestStackRecognition_ConcurrentRowsFollowCommitOrder(t *testing.T) {
+	c := &Client{}
+	var mu sync.Mutex
+	var actions []string
+	c.SetAttributionHooks(AttributionHooks{AuditRecord: func(r AuditRecord) {
+		if r.Action == AuditActionConsolidatorStackCarried || r.Action == AuditActionConsolidatorStackReleased {
+			mu.Lock()
+			actions = append(actions, r.Action)
+			mu.Unlock()
+		}
+	}})
+	var wg sync.WaitGroup
+	for i := 0; i < 64; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if i%2 == 0 {
+				c.rememberStackConsolidations("o/r", map[int]int{11: 20}, nil)
+			} else {
+				c.rememberStackConsolidations("o/r", nil, nil)
+			}
+		}(i)
+	}
+	wg.Wait()
+	want := AuditActionConsolidatorStackCarried
+	for i, got := range actions {
+		if got != want {
+			t.Fatalf("row %d = %s, want %s (rows out of commit order): %v", i, got, want, actions)
+		}
+		if want == AuditActionConsolidatorStackCarried {
+			want = AuditActionConsolidatorStackReleased
+		} else {
+			want = AuditActionConsolidatorStackCarried
+		}
+	}
+	_, carried := c.StackCarriedIn("o/r", 11)
+	lastCarried := len(actions) > 0 && actions[len(actions)-1] == AuditActionConsolidatorStackCarried
+	if carried != lastCarried {
+		t.Fatalf("index carried=%v but the last row says carried=%v", carried, lastCarried)
 	}
 }
