@@ -457,6 +457,34 @@ func extraPushCapableFixerLanes(cfg *config.Config) []string {
 	return out
 }
 
+// fixerCandidatePushCapableReason is the Reason of a candidate that can take a fix.
+const fixerCandidatePushCapableReason = "push-capable"
+
+// fixerCandidateStatus classifies one fixer candidate: its mode and either why
+// the hive would refuse it or fixerCandidatePushCapableReason. The escalation
+// comment and `hive doctor` share it so they cannot drift.
+func fixerCandidateStatus(cfg *config.Config, name string) escalation.FixerCandidate {
+	c := escalation.FixerCandidate{Name: name}
+	switch ac, ok := cfg.Agents[name]; {
+	case !ok:
+		c.Reason = "not configured in this hive"
+	case !ac.Enabled:
+		c.Reason = "disabled"
+	case ac.Paused:
+		c.Reason = "paused"
+	case ac.OnDemand || !ac.UsesGovernorKick():
+		c.Reason = "not kick-driven, so it cannot receive a fix kick"
+	default:
+		c.Mode = cfg.AgentInteractionMode(name).String()
+		if cfg.AgentPushBlocked(name) {
+			c.Reason = "its credential cannot push contents in this mode"
+		} else {
+			c.Reason = fixerCandidatePushCapableReason
+		}
+	}
+	return c
+}
+
 // noPusherDetail explains why no fixer could take a PR owned by owner: the
 // owner and its mode, each candidate and why it was refused, and the agent to
 // name as review.fixer_agent.
@@ -475,24 +503,7 @@ func noPusherDetail(cfg *config.Config, owner string) *escalation.NoPusherDetail
 			continue
 		}
 		seen[name] = true
-		c := escalation.FixerCandidate{Name: name}
-		switch ac, ok := cfg.Agents[name]; {
-		case !ok:
-			c.Reason = "not configured in this hive"
-		case !ac.Enabled:
-			c.Reason = "disabled"
-		case ac.Paused:
-			c.Reason = "paused"
-		case ac.OnDemand || !ac.UsesGovernorKick():
-			c.Reason = "not kick-driven, so it cannot receive a fix kick"
-		default:
-			c.Mode = cfg.AgentInteractionMode(name).String()
-			if cfg.AgentPushBlocked(name) {
-				c.Reason = "its credential cannot push contents in this mode"
-			} else {
-				c.Reason = "push-capable"
-			}
-		}
+		c := fixerCandidateStatus(cfg, name)
 		d.Candidates = append(d.Candidates, c)
 	}
 	// Prefer an agent that already pushes; otherwise raise the mode of the
