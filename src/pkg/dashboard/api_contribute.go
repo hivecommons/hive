@@ -197,9 +197,10 @@ func contributorIDsByLogin(profiles []ContributorProfile) map[string]string {
 }
 
 // contributorCompletedByLogin reads each profile's own completion counter,
-// the same number the contributor card and the auto-promotion rule use. A
-// contributor who has completed nothing is left out of the map rather than
-// carried as an explicit zero; the reader treats a missing key as zero.
+// the same number the contributor card shows (auto-promotion reads
+// TasksWithPR, not this history counter). A contributor who has completed
+// nothing is left out of the map rather than carried as an explicit zero;
+// the hover omits the count for a missing key.
 func contributorCompletedByLogin(profiles []ContributorProfile) map[string]int {
 	out := make(map[string]int, len(profiles))
 	for i := range profiles {
