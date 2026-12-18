@@ -2152,7 +2152,8 @@ function detectRelayVersion() {
 // a wire-contract change under the additive-versioning rule (see
 // contributorProtocolVersion), so RELAY_PROTOCOL_VERSION is deliberately NOT
 // bumped here and stays in step with the hub, keeping
-// TestRelayProtocolVersionMatchesHub honest.
+// TestRelayProtocolVersionMatchesHub honest. Lent push is advertised only
+// outside admission checks and when Git is at least 2.31.
 const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1'];
 if (!CHECK_ADMISSION && fixPush.supportsGit()) RELAY_CAPABILITIES.push('fix_lent_push_v1');
 
