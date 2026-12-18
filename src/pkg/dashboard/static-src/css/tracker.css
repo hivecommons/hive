@@ -208,7 +208,7 @@
        that slot's size class (ham-author-ico 13px, ham-ico 12px) so a row never
        reflows when a face replaces the glyph; this only makes the picture round
        and cropped. Tokens only: no literal colour (ADR-0018). */
-    .ham-face { object-fit: cover; border-radius: 50%; }
+    .ham-face { object-fit: cover; border-radius: var(--r-pill); vertical-align: middle; }
     /* Producer chip: who produced the item, a person or a relay session under
        the same contributor id (actor_kind). Unknown is deliberately quiet and
        outlined, never one of the two colours, so it can't read as a guess. */

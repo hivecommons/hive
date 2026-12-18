@@ -90,11 +90,13 @@
       const title = String(label || '') || `@${name}'s clanker`;
       // 2x requested: the rendered slot is 12-13px on a retina dashboard and a
       // 1x face is visibly soft beside the 1.5px-stroke glyphs around it.
+      // The round crop and baseline nudge live in the .ham-face rule
+      // (tracker.css), not inline: the style ratchet only goes down.
       return `<img class="${esc(cls || '')} ham-face" src="${esc(ghAvatarURL(name, size * 2))}" ` +
         `alt="" title="${esc(title)}" width="${size}" height="${size}" loading="lazy" decoding="async" ` +
         `referrerpolicy="no-referrer" data-error-action="hamFaceFallback" ` +
         `data-face-kind="${esc(String(kind))}" data-face-class="${esc(cls || '')}" ` +
-        `data-face-label="${esc(title)}" style="border-radius:50%;vertical-align:middle">`;
+        `data-face-label="${esc(title)}">`;
     }
 
     /* identityKeyProvider classifies a raw identity key by its prefix —
