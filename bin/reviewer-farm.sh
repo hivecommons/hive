@@ -209,19 +209,15 @@ run_review() {
   fi
 }
 
-# release_other_claims releases every claim held by $1 except the PR it has
-# just claimed ($2/$3). Best effort: a claim file that disappears mid-loop is
-# not an error, and a failure here must never abort a review turn.
-release_other_claims() {
-  local wid="$1" keep_repo="$2" keep_num="$3" d name repo num holder
-  local keep="${keep_repo//\//_}_${keep_num}"
+# Release claims left by this worker ID before its new process starts work.
+release_stale_claims() {
+  local wid="$1" d name repo num holder
   for d in "$STATE"/claims/*/; do
     [ -d "$d" ] || continue
     name="$(basename "$d")"
-    [ "$name" = "$keep" ] && continue
-    holder="$(cat "$d/claim" 2>/dev/null || true)"
+    holder="$(sed -n '1p' "$d/claim" 2>/dev/null || true)"
     [ "$holder" = "$wid" ] || continue
-    repo="$(printf '%s' "$name" | sed 's/_[0-9][0-9]*$//' | sed 's/_/\//')"
+    repo="$(printf '%s' "$name" | sed 's/_[0-9][0-9]*$//; s/_/\//')"
     num="$(printf '%s' "$name" | grep -o '[0-9][0-9]*$' || true)"
     [ -n "$repo" ] && [ -n "$num" ] || continue
     "$BIN_DIR/reviewer-claim.sh" release "$repo" "$num" "$wid" >/dev/null 2>&1 || true
@@ -269,12 +265,6 @@ worker_once() {
   CURRENT_REPO="$chosen_repo"
   CURRENT_NUMBER="$chosen_number"
   log "$wid claimed $chosen_repo#$chosen_number at ${chosen_sha:-unknown-head}"
-
-  # A restarted worker reuses its id, so claims it held before the restart
-  # survive in the state directory and block every other worker until the TTL
-  # prunes them. One worker reviews one PR at a time: drop the rest of this
-  # worker's claims, keeping only the one just taken.
-  release_other_claims "$wid" "$chosen_repo" "$chosen_number"
 
   # Keep the claim fresh for the whole turn. Without this a review longer than
   # CLAIM_TTL would be pruned and another worker could claim the same PR.
@@ -344,6 +334,7 @@ run_worker() {
   trap cleanup_worker EXIT
   trap on_worker_signal INT TERM
   log "worker $id starting (role=$ROLE, once=${once:-no})"
+  release_stale_claims "worker-$id"
   while :; do
     # The token is read here, not only in start/gate: a worker started on its
     # own (or after a token rotation) must load it before auth_curl reads it

@@ -119,6 +119,20 @@ if [[ "$invocations" == "1" ]]; then ok "two workers review one unreviewed PR ex
 if "$CLAIM" list | grep -q 'acme_widget_7'; then ok "the claim names the unreviewed queue row"; else bad "wrong PR was claimed"; fi
 if "$CLAIM" list | grep -q 'acme_widget_8'; then bad "an already-reviewed PR was claimed"; else ok "the already-reviewed row was never claimed"; fi
 
+# ── 3b. a restarted worker releases its own stale claims first ─────────────
+: >"$INVOCATIONS"
+"$CLAIM" release acme/widget 7 worker-1
+"$CLAIM" release acme/widget 7 worker-2
+"$CLAIM" claim acme/widget 7 worker-21 >/dev/null
+"$CLAIM" claim acme/widget 8 worker-22 >/dev/null
+"$FARM" worker 21 --once >"$tmp/restart-w21.log" 2>&1
+if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == 1 ]] &&
+  "$CLAIM" list | grep -qx 'acme_widget_8 worker-22'; then
+  ok "restarted worker can review its only queued PR and leaves another worker's claim alone"
+else
+  bad "restarted worker did not recover its old claim or touched another worker's claim"
+fi
+
 # ── 4. an already-reviewed PR is skipped ───────────────────────────────────
 : >"$INVOCATIONS"
 rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
