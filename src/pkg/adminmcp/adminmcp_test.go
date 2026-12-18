@@ -1187,6 +1187,12 @@ func TestFeatureSettingsAsk(t *testing.T) {
 	if err != nil || strings.Contains(off.WideningDisclosure, "hub.tunnel") {
 		t.Fatalf("mode off alone is no widening: %q, %v", off.WideningDisclosure, err)
 	}
+	for _, mode := range []string{"hub", "direct"} {
+		offWith, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askEnabled": false, "askMode": mode})
+		if err != nil || strings.Contains(offWith.WideningDisclosure, "askMode") || strings.Contains(offWith.WideningDisclosure, "hub.tunnel") {
+			t.Fatalf("askEnabled false with mode %s removes the authority: %q, %v", mode, offWith.WideningDisclosure, err)
+		}
+	}
 	p, err := featureSettingsOp{}.Preview(context.Background(), map[string]any{"askEnabled": false, "askMode": "off"})
 	if err != nil || strings.Contains(p.WideningDisclosure, "askEnabled") || strings.Contains(p.WideningDisclosure, "askMode") {
 		t.Fatalf("turning Ask off is no widening: %q, %v", p.WideningDisclosure, err)

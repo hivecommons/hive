@@ -506,6 +506,7 @@ func TestAskHubVouchesField(t *testing.T) {
 		want bool
 	}{
 		{"self-hosted hub mode with tunnel", hubMode, tunnel, true},
+		{"tunnel on but no hub url", hubMode, config.HubConfig{Tunnel: true}, false},
 		{"no tunnel", hubMode, config.HubConfig{URL: "https://hub.example"}, false},
 		{"direct mode", askDirect, tunnel, true},
 		{"mode off", config.AskConfig{Enabled: askTrue(), Mode: config.AskModeOff}, tunnel, false},
