@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -31,8 +32,8 @@ func TestStartRelayInstanceWaitsWhileAnotherStartHoldsTheLock(t *testing.T) {
 	writeInstanceFile(t, dir, RelayLaunchLogFileName, "first start's log\n")
 	_, started, err := StartRelayInstance(context.Background(), RelayStartOptions{Name: "acme", Instance: instance, Wait: 20 * time.Millisecond})
 	var startErr *RelayStartError
-	if started || !errors.As(err, &startErr) {
-		t.Fatalf("start = %v, %v; want a wait that times out", started, err)
+	if started || !errors.As(err, &startErr) || !strings.Contains(startErr.Reason, "its supervisor is still starting it") {
+		t.Fatalf("start = %v, %v; want a wait that times out while the relay is still starting", started, err)
 	}
 	if data, _ := os.ReadFile(instance.RelayLaunchLogPath()); string(data) != "first start's log\n" {
 		t.Fatalf("the first start's log was touched: %q", data)
@@ -276,4 +277,126 @@ func TestWaitingRelayStartDetectsExitedSupervisor(t *testing.T) {
 	if started || !errors.As(err, &startErr) || !strings.Contains(startErr.Tail, "launcher failed") || !strings.Contains(startErr.Reason, "exited") {
 		t.Fatalf("wait = %v, %v; want early exit with log", started, err)
 	}
+}
+
+// A stop that read the record before the launcher started still kills the
+// launcher's process group when it escalates, once the supervisor has
+// recorded it.
+func TestStopRelaySupervisorKillsALauncherRecordedAfterTheFirstRead(t *testing.T) {
+	dir := t.TempDir()
+	l := &signalLog{}
+	withSupervisorSeams(t, func(pid int, sig syscall.Signal) error {
+		if sig == syscall.SIGTERM {
+			// The supervisor records its launcher during the grace period.
+			writeInstanceFile(t, dir, relaySupervisorFileName, `{"pid":555,"launcher_pid":556,"started_at":"x"}`)
+		}
+		return l.signal(pid, sig)
+	})
+	prevGrace, prevStopGrace := relaySupervisorGrace, relayStopGrace
+	relaySupervisorGrace, relayStopGrace = 10*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { relaySupervisorGrace, relayStopGrace = prevGrace, prevStopGrace })
+	writeInstanceFile(t, dir, relaySupervisorFileName, `{"pid":555,"started_at":"x"}`)
+
+	if stopped, err := StopRelaySupervisor(context.Background(), NewProfileStore(dir)); !stopped || err != nil {
+		t.Fatalf("stop = %v, %v", stopped, err)
+	}
+	if got, want := strings.Join(l.sent, " "), "555:15 -556:9 555:9"; got != want {
+		t.Fatalf("signals = %v, want %v", got, want)
+	}
+}
+
+// A stop that lands after `relay start` took the launch lock but before the
+// supervisor recorded itself waits for the record and stops that supervisor,
+// instead of finding nothing and letting the relay launch.
+func TestStopRelaySupervisorWaitsForAStartingSupervisor(t *testing.T) {
+	// setup holds the launch lock as a spawning `relay start` does, with no
+	// record yet; the supervisor, 555, exits on SIGTERM.
+	setup := func(t *testing.T) (string, *ProfileStore, func() []string) {
+		dir := t.TempDir()
+		var mu sync.Mutex
+		var sent []string
+		terminated := false
+		withSupervisorSeams(t, func(pid int, sig syscall.Signal) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if sig != 0 {
+				sent = append(sent, strconv.Itoa(pid)+":"+strconv.Itoa(int(sig)))
+			}
+			if pid == 555 && sig == syscall.SIGTERM {
+				terminated = true
+			}
+			if pid == 555 && terminated {
+				return syscall.ESRCH
+			}
+			return nil
+		})
+		prevWait := relaySupervisorRecordWait
+		t.Cleanup(func() { relaySupervisorRecordWait = prevWait })
+		instance := NewProfileStore(dir)
+		held, err := lockRelaySupervisor(instance)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = held.Close() })
+		signals := func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]string(nil), sent...)
+		}
+		return dir, instance, signals
+	}
+
+	t.Run("record appears", func(t *testing.T) {
+		dir, instance, signals := setup(t)
+		relaySupervisorRecordWait = time.Minute
+		go func() {
+			// Written atomically, as the supervisor does, so a poll never
+			// reads half a record.
+			tmp := filepath.Join(dir, "record.tmp")
+			if os.WriteFile(tmp, []byte(`{"pid":555,"started_at":"x"}`), 0o600) == nil {
+				_ = os.Rename(tmp, filepath.Join(dir, relaySupervisorFileName))
+			}
+		}()
+		if stopped, err := StopRelaySupervisor(context.Background(), instance); !stopped || err != nil {
+			t.Fatalf("stop = %v, %v; want the starting supervisor stopped", stopped, err)
+		}
+		if got := strings.Join(signals(), " "); got != "555:15" {
+			t.Fatalf("signals = %v, want SIGTERM to the supervisor", got)
+		}
+	})
+
+	t.Run("record never appears", func(t *testing.T) {
+		_, instance, signals := setup(t)
+		relaySupervisorRecordWait = 20 * time.Millisecond
+		stopped, err := StopRelaySupervisor(context.Background(), instance)
+		if stopped || err == nil || !strings.Contains(err.Error(), "still starting") {
+			t.Fatalf("stop = %v, %v; want a still-starting error, not a stopped relay", stopped, err)
+		}
+		if got := signals(); len(got) != 0 {
+			t.Fatalf("signals = %v", got)
+		}
+	})
+
+	t.Run("cancelled", func(t *testing.T) {
+		_, instance, _ := setup(t)
+		relaySupervisorRecordWait = time.Minute
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if stopped, err := StopRelaySupervisor(ctx, instance); stopped || !errors.Is(err, context.Canceled) {
+			t.Fatalf("stop = %v, %v; want cancelled", stopped, err)
+		}
+	})
+
+	t.Run("lock free", func(t *testing.T) {
+		withSupervisorSeams(t, alivePIDs())
+		instance := NewProfileStore(t.TempDir())
+		l, err := lockRelaySupervisor(instance)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = l.Close()
+		if stopped, err := StopRelaySupervisor(context.Background(), instance); stopped || err != nil {
+			t.Fatalf("stop = %v, %v; want nothing to stop", stopped, err)
+		}
+	})
 }

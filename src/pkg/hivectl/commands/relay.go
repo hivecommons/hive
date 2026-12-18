@@ -131,7 +131,7 @@ func newRelaySuperviseCommand(env *commandEnv) *cobra.Command {
 		Short:  "Run a relay's launcher in the foreground and supervise it (run by 'relay start')",
 		Hidden: true,
 		Long: "Run the relay's launcher and stay until it exits, recording this process in the instance " +
-			"directory so 'relay stop' can wait for it and 'relay status' can report it dead. SIGTERM or SIGINT " +
+			"directory so 'relay stop' can wait for it and 'relay status' can report it dead. SIGTERM, SIGINT or SIGHUP " +
 			"is passed to the launcher, whose cleanup runs before this exits. 'relay start' runs this detached.",
 		Args: argsExact(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -290,6 +290,9 @@ func (e *commandEnv) runRelayStart(cmd *cobra.Command, name, quotaReserve string
 	if _, err := relayLookPath("just"); err != nil {
 		return fmt.Errorf("start relay %s: the relay launcher needs just on PATH: %w", display, err)
 	}
+	// Named before spawning, so a start that fails still says which Justfile
+	// it ran; stdout stays the status alone.
+	_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Relay launcher:", launcher)
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
@@ -302,9 +305,6 @@ func (e *commandEnv) runRelayStart(cmd *cobra.Command, name, quotaReserve string
 		return fmt.Errorf("start relay %s: %w", display, err)
 	}
 	e.noteChanged(started)
-	if started {
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Relay launcher:", launcher)
-	}
 	return e.reportRelayStatus(cmd, status)
 }
 

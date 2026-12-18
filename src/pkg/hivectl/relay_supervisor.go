@@ -75,6 +75,9 @@ var (
 	relaySupervisorGrace = 60 * time.Second
 	// relayStartPoll is how often `relay start` re-reads the relay's status.
 	relayStartPoll = 500 * time.Millisecond
+	// relaySupervisorRecordWait bounds how long `relay stop` waits for a
+	// supervisor that `relay start` is spawning to record itself.
+	relaySupervisorRecordWait = 10 * time.Second
 	// spawnRelaySupervisor starts the detached supervisor process; tests
 	// replace it.
 	spawnRelaySupervisor = startSupervisorProcess
@@ -189,6 +192,10 @@ func relaySupervisorMayBeAlive(ctx context.Context, rec *relaySupervisorRecord) 
 // errRelaySupervisorLocked means another process holds the instance's launch
 // lock: a supervisor is running or `relay start` is spawning one.
 var errRelaySupervisorLocked = errors.New("relay supervisor lock is held")
+
+// errRelaySupervisorExitedReason is the start failure when the supervisor
+// exits before the relay's first status.
+const errRelaySupervisorExitedReason = "the relay supervisor exited before the relay wrote its first status"
 
 // lockRelaySupervisor takes the instance's launch lock without waiting.
 func lockRelaySupervisor(instance *ProfileStore) (*os.File, error) {
@@ -337,6 +344,9 @@ func SuperviseRelay(ctx context.Context, instance *ProfileStore, launcher *exec.
 // supervisor was stopped.
 func StopRelaySupervisor(ctx context.Context, instance *ProfileStore) (bool, error) {
 	rec, err := readRelaySupervisor(instance)
+	if err == nil && rec == nil {
+		rec, err = awaitStartingRelaySupervisor(ctx, instance)
+	}
 	if err != nil || rec == nil {
 		return false, err
 	}
@@ -356,8 +366,14 @@ func StopRelaySupervisor(ctx context.Context, instance *ProfileStore) (bool, err
 		if ctx.Err() != nil {
 			return true, ctx.Err()
 		}
-		if rec.LauncherPID > 0 {
-			_ = signalRelayPID(-rec.LauncherPID, syscall.SIGKILL)
+		// A stop that read the record before the launcher started has no
+		// launcher PID; the supervisor may have recorded one since.
+		launcherPID := rec.LauncherPID
+		if now, err := readRelaySupervisor(instance); err == nil && now != nil && now.PID == rec.PID && now.LauncherPID > 0 {
+			launcherPID = now.LauncherPID
+		}
+		if launcherPID > 0 {
+			_ = signalRelayPID(-launcherPID, syscall.SIGKILL)
 		}
 		if err := signalRelayPID(rec.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 			return true, fmt.Errorf("kill relay supervisor pid %d: %w", rec.PID, err)
@@ -368,6 +384,40 @@ func StopRelaySupervisor(ctx context.Context, instance *ProfileStore) (bool, err
 	}
 	removeRelaySupervisor(instance, rec.PID)
 	return true, nil
+}
+
+// awaitStartingRelaySupervisor covers a stop that lands after `relay start`
+// took the launch lock but before its supervisor recorded itself: it waits,
+// up to relaySupervisorRecordWait, for the record. It returns nil when the
+// lock is free and there is no record, so nothing is starting.
+func awaitStartingRelaySupervisor(ctx context.Context, instance *ProfileStore) (*relaySupervisorRecord, error) {
+	// No lock file means no start ever ran here; do not create one (or the
+	// instance directory) just to probe it.
+	if _, err := os.Stat(filepath.Join(instance.dir, relaySupervisorLockFileName)); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	deadline := time.Now().Add(relaySupervisorRecordWait)
+	for {
+		lock, err := lockRelaySupervisor(instance)
+		if err == nil {
+			_ = lock.Close()
+			return readRelaySupervisor(instance)
+		}
+		if !errors.Is(err, errRelaySupervisorLocked) {
+			return nil, fmt.Errorf("check relay launch lock: %w", err)
+		}
+		if rec, err := readRelaySupervisor(instance); err != nil || rec != nil {
+			return rec, err
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("relay is still starting: its launch lock is held but no supervisor recorded itself within %s", relaySupervisorRecordWait)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(relayStopPoll):
+		}
+	}
 }
 
 // ErrRelayLauncherMissing means `relay start` found no launcher to run.
@@ -472,8 +522,7 @@ func StartRelayInstance(ctx context.Context, opts RelayStartOptions) (RelayStatu
 			return status(), false, err
 		}
 	}
-	// The status file and PID record of a previous run must not read as
-	// this run's first status.
+	// A previous run's status file must not read as this run's first status.
 	_ = os.Remove(filepath.Join(opts.Instance.dir, "relay-status.json"))
 	opts.lock = lock
 	exited, err := spawnRelaySupervisor(opts)
@@ -508,7 +557,7 @@ func waitRelayStarted(ctx context.Context, opts RelayStartOptions, exited <-chan
 			lock, err := lockRelaySupervisor(opts.Instance)
 			if err == nil {
 				_ = lock.Close()
-				return status, started, &RelayStartError{Reason: "the relay supervisor exited before the relay wrote its first status", Log: logPath, Tail: logTail(logPath, 20)}
+				return status, started, &RelayStartError{Reason: errRelaySupervisorExitedReason, Log: logPath, Tail: logTail(logPath, 20)}
 			}
 			if !errors.Is(err, errRelaySupervisorLocked) {
 				return status, started, fmt.Errorf("check relay launch lock: %w", err)
@@ -516,7 +565,7 @@ func waitRelayStarted(ctx context.Context, opts RelayStartOptions, exited <-chan
 		}
 		select {
 		case err := <-exited:
-			reason := "the relay supervisor exited before the relay wrote its first status"
+			reason := errRelaySupervisorExitedReason
 			if err != nil {
 				reason += " (" + err.Error() + ")"
 			}
