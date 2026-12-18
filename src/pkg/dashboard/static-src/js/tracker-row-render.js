@@ -191,8 +191,12 @@
         titleLine = title ? stageTrackerTitleHtml(title) : '';
         prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs), false) + (item.lineage && typeof stageTrackerLineageChipHtml === 'function' ? ' ' + stageTrackerLineageChipHtml(item, nowMs) : '') + (typeof stageTrackerCreditHtml === 'function' && item.credits && item.credits.length ? ' ' + stageTrackerCreditHtml(item.credits) : '') + (typeof stageTrackerPipelineNoteHtml === 'function' ? ' ' + stageTrackerPipelineNoteHtml(item.pipeline) : '')];
         leadHtml = li.number
+          // The linked issue's slot keeps the plain glyph: `item` here is the
+          // PR, so its claimant and author are the PR's, not the issue's, and
+          // linked_issues carries no holder of its own. A face from `item`
+          // would attribute the issue to the PR's holder.
           ? `<div class="ham-head-main${li.closed ? ' ham-issue-closed' : ''}">
-            ${typeof stageTrackerIssueLeadIcon === 'function' ? stageTrackerIssueLeadIcon(item) : stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
+            ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
             <a class="ham-ref" href="${esc(li.url || '#')}" target="_blank" rel="noopener" aria-label="#${li.number} (opens GitHub in a new tab)">#${li.number}</a>
             ${li.title ? stageTrackerTitleHtml(li.title) : `<span class="ham-title ham-no-issue-t">${esc(li.placeholder)}</span>`}${li.soft ? ` <span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : ''}${li.closed ? ' ' + stageTrackerClosedChipHtml(item, li) : ''}
           </div>`

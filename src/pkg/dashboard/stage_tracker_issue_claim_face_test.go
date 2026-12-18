@@ -113,3 +113,20 @@ func TestIssueAndClaimFaceWiring(t *testing.T) {
 		}
 	}
 }
+
+// TestPRRowIssueSlotKeepsGlyph: on a PR row the issue slot shows the PR's
+// linked issue, but the row item is the PR, so its claimant and author are the
+// PR's. The face must be drawn only by the issue row's own lead; the PR row's
+// linked-issue slot keeps the plain glyph so the issue is never attributed to
+// the PR's holder.
+func TestPRRowIssueSlotKeepsGlyph(t *testing.T) {
+	html := indexHTML(t)
+	call := "typeof stageTrackerIssueLeadIcon === 'function' ? stageTrackerIssueLeadIcon(item) : stageTrackerIcon('issue', 'ham-kind-ico')"
+	if n := strings.Count(html, call); n != 1 {
+		t.Errorf("stageTrackerIssueLeadIcon(item) is called from %d issue slots, want 1 (the issue row only)", n)
+	}
+	prSlot := "<div class=\"ham-head-main${li.closed ? ' ham-issue-closed' : ''}\">\n            ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}"
+	if !strings.Contains(html, prSlot) {
+		t.Errorf("the PR row's linked-issue slot must keep the plain issue glyph")
+	}
+}
