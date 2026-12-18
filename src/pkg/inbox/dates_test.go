@@ -198,4 +198,18 @@ func TestPlaudSourceDatesUndatedByFirstSeen(t *testing.T) {
 	if !second[0].RecordedAt.Equal(first[0].RecordedAt) {
 		t.Fatalf("the ingest date moved between polls: %v then %v", first[0].RecordedAt, second[0].RecordedAt)
 	}
+	// A listing that omits the recording (a partial Plaud answer) must not
+	// forget its date: when it comes back it keeps the first-seen time.
+	fp.recs = nil
+	if gone, err := src.List(ctx); err != nil || len(gone) != 0 {
+		t.Fatalf("empty listing: items = %+v, err = %v", gone, err)
+	}
+	fp.recs = []connector.PlaudRecording{{ID: "rec-x", Title: "Renamed note"}}
+	third, err := src.List(ctx)
+	if err != nil || len(third) != 1 {
+		t.Fatalf("third items = %+v, err = %v", third, err)
+	}
+	if !third[0].RecordedAt.Equal(first[0].RecordedAt) {
+		t.Fatalf("the ingest date was lost while the recording was absent: %v then %v", first[0].RecordedAt, third[0].RecordedAt)
+	}
 }

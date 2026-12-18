@@ -64,13 +64,18 @@ func (p *PlaudSource) List(ctx context.Context) ([]Item, error) {
 
 // stampUndated dates recordings Plaud gave no time at all with the first
 // moment this hive listed them (the ingest fallback in dates.go). The date
-// stays put across refreshes while the process lives; once the connector
-// syncs the fact, mergeDirect keeps the source-recorded time from it.
+// stays put for the life of the process: an entry is never dropped, so a
+// recording that is missing from one listing (a partial Plaud answer, a
+// transient error on their side) keeps its original date when it comes back
+// instead of being re-stamped with the later poll. Once the connector syncs
+// the fact, mergeDirect keeps the source-recorded time from it.
 func (p *PlaudSource) stampUndated(items []Item) {
 	now := time.Now().UTC()
 	p.seenMu.Lock()
 	defer p.seenMu.Unlock()
-	next := make(map[string]time.Time, len(items))
+	if p.firstSeen == nil {
+		p.firstSeen = make(map[string]time.Time)
+	}
 	for i := range items {
 		if !items[i].RecordedAt.IsZero() {
 			continue
@@ -78,12 +83,11 @@ func (p *PlaudSource) stampUndated(items []Item) {
 		seen, ok := p.firstSeen[items[i].ID]
 		if !ok {
 			seen = now
+			p.firstSeen[items[i].ID] = seen
 		}
-		next[items[i].ID] = seen
 		items[i].RecordedAt = seen
 		items[i].DateSource = DateSourceIngest
 	}
-	p.firstSeen = next
 }
 
 // Fetch implements Source.
