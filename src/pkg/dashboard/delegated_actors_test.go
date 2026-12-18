@@ -104,8 +104,6 @@ func TestActorInitialsReadsAgentNames(t *testing.T) {
 	}
 }
 
-// TestFixPRRefSplitsLogReferences: the rework log stores "owner/repo#N"; a
-// malformed reference must match nothing rather than everything.
 // TestDelegatedActorEventsCarryTheCommitNotTheReviewHead: a receipt's Head is
 // the review-head NAME ("code-reviewer-sol"), not a SHA; the hover's "head" is
 // the item's commit, so it must come from the aggregate's HeadSHA.
@@ -124,6 +122,8 @@ func TestDelegatedActorEventsCarryTheCommitNotTheReviewHead(t *testing.T) {
 	}
 }
 
+// TestFixPRRefSplitsLogReferences: the rework log stores "owner/repo#N"; a
+// malformed reference must match nothing rather than everything.
 func TestFixPRRefSplitsLogReferences(t *testing.T) {
 	if r, n := fixPRRefRepo("hivecommons/hive#25145"), fixPRRefNumber("hivecommons/hive#25145"); r != "hivecommons/hive" || n != 25145 {
 		t.Errorf("split = %q #%d", r, n)

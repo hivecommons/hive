@@ -2150,7 +2150,7 @@
       if (!Array.isArray(list) || !list.length) return '';
       return '<div class="ham-plan-actors-block">'
         + '<div class="ham-plan-label">Who has been on this' + (list.length > 1 ? ' (' + list.length + ')' : '') + '</div>'
-        + '<ul class="ham-plan-actors" aria-label="Contributors who touched this item">'
+        + '<ul class="ham-plan-actors" aria-label="Who has been on this item">'
         + list.map(a => '<li class="ham-plan-actor" title="' + esc(stageTrackerPlanActorTitle(a)) + '">'
           + stageTrackerPlanActorFace(a, esc)
           + (a.role || a.action ? '<span class="ham-plan-actor-role">' + esc(a.role || a.action) + '</span>' : '')
