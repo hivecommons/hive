@@ -1454,9 +1454,13 @@ and log location; old records show an explicit unknown-session message.
 
 The upper pane mirrors the agent with `tmux capture-pane` once a second; it is
 not a tmux client and does not defer automatic retry recovery. The lower pane
-follows the relay log. In local mode this is a private `0600` live-tail buffer,
-`~/.config/hive/contributor-relay.log`, capped at 10 MiB with one previous file
-and reset each launch. Output still appears in the launch terminal. Container
+follows the relay log. In local mode this is a private `0600` live-tail buffer
+capped at 10 MiB with one previous file and reset each launch:
+`~/.config/hive/contributor-relay.log` for the default instance,
+`contributor-relay.<instance>.log` for a named one (the same per-instance
+shape as the pid record), and whatever a launcher's explicit
+`HIVE_RELAY_LOG_FILE` names when it runs several relays. Output still appears
+in the launch terminal. Container
 mode follows the recorded Docker or Podman runtime's logs instead. Headless
 contributors explicitly show that no session is available.
 

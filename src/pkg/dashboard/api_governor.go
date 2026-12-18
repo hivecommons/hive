@@ -1894,23 +1894,19 @@ func normalizeClankerAgentGrants(grants []config.ClankerAgentGrant) []config.Cla
 
 // clankerAgentRoleChoices is the full set of role names the contributor relay
 // section offers for the Clanker path: every configured and enabled agent
-// except supervisor, with replica overlays removed so a replica's base is the
-// one choice. Disabled agents are left out because admission refuses them, so
-// a tick for one could never take effect. It is a CHOICE list only; nothing
-// here is permitted until saved.
+// except supervisor, with replica and review-head overlays removed so a base
+// agent is the one choice. The name is the agent's Role, falling back to its
+// YAML key, which is the same resolution admission uses (Config.AgentForRole),
+// so a role offered here is one a save and a claim both accept. "Enabled"
+// follows the load default (AgentEnabledByConfigDefault): an agent that never
+// set `enabled` is enabled, only an explicit `enabled: false` is left out,
+// because admission refuses it and a tick could never take effect. It is a
+// CHOICE list only; nothing here is permitted until saved.
 func clankerAgentRoleChoices(cfg *config.Config) []string {
 	if cfg == nil {
 		return nil
 	}
-	out := make([]string, 0, len(cfg.Agents))
-	for name, agent := range cfg.Agents {
-		if name == "" || name == config.ClankerRoleSupervisor || agent.ReplicaOf != "" || !agent.Enabled {
-			continue
-		}
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
+	return cfg.ClankerAgentRoleCandidates()
 }
 
 func normalizeContributeDelegatableRoles(roles []string) []string {
@@ -2184,24 +2180,37 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	// Clanker-run hive agents. Both dimensions are saved independently and
 	// neither defaults to anything: an operator who clears every tick or
 	// removes every grant gets the deny-all path, not the delegatable-role
-	// defaults. A grant for a role the same save does not permit is dropped
-	// here rather than persisted inert.
+	// defaults. The CANDIDATE pair (the body's list where it carries one, the
+	// stored list otherwise) is validated with the config-load rules before
+	// anything is applied, so a bad write is a 400 naming the offending value
+	// instead of a save that silently drops it or is refused later by
+	// validateSaveGuard.
+	var (
+		clankerTouched    bool
+		prevClankerRoles  []string
+		prevClankerGrants []config.ClankerAgentGrant
+	)
 	if body.ClankerAgentRoles != nil || body.ClankerAgentGrants != nil {
 		roles := cfg.Hub.ClankerAgentRoles
 		if body.ClankerAgentRoles != nil {
-			roles = normalizeClankerAgentRoles(body.ClankerAgentRoles)
-			cfg.Hub.ClankerAgentRoles = roles
+			roles = body.ClankerAgentRoles
+		}
+		grants := cfg.Hub.ClankerAgentGrants
+		if body.ClankerAgentGrants != nil {
+			grants = body.ClankerAgentGrants
+		}
+		if err := cfg.ValidateClankerAgentSettings(roles, grants); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		clankerTouched = true
+		prevClankerRoles = cfg.Hub.ClankerAgentRoles
+		prevClankerGrants = cfg.Hub.ClankerAgentGrants
+		if body.ClankerAgentRoles != nil {
+			cfg.Hub.ClankerAgentRoles = normalizeClankerAgentRoles(roles)
 		}
 		if body.ClankerAgentGrants != nil {
-			allowed := config.HubConfig{ClankerAgentRoles: roles}.ClankerAgentRoleSet()
-			grants := normalizeClankerAgentGrants(body.ClankerAgentGrants)
-			kept := grants[:0]
-			for _, grant := range grants {
-				if allowed[normalizeAgentRole(grant.Role)] {
-					kept = append(kept, grant)
-				}
-			}
-			cfg.Hub.ClankerAgentGrants = kept
+			cfg.Hub.ClankerAgentGrants = normalizeClankerAgentGrants(grants)
 		}
 	}
 	oldAnnouncement := s.activeContributeAnnouncement()
@@ -2241,6 +2250,21 @@ func (s *Server) handleGovernorHub(w http.ResponseWriter, r *http.Request) {
 	cfg.Hub.ContributeLabelsMode = config.NormalizeFilterMode(cfg.Hub.ContributeLabelsMode)
 	cfg.Hub.NormalizeContributeRepoFilters()
 	applyHubSettings(&cfg.Hub)
+	// Persist synchronously and report a failure. The old async, error-
+	// discarding save answered 200 even when config.Save refused the write
+	// (a validation guard, a layer file changed under the save, an unwritable
+	// path), and the next reload then put the old values back: the operator
+	// saw "updated" and an unchanged read-back. A hive with no writable source
+	// still saves nothing (saveConfig is a no-op there), which is the same
+	// in-memory-only behaviour its tests rely on.
+	if err := s.saveConfig(); err != nil {
+		if clankerTouched {
+			cfg.Hub.ClankerAgentRoles = prevClankerRoles
+			cfg.Hub.ClankerAgentGrants = prevClankerGrants
+		}
+		jsonError(w, "saving config: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
 	s.auditFromRequest(r, "config_governor_hub", auditDetail("section", "hub"), "")
 	s.refreshAndPersist()
 	// Removing a Clanker role or grant takes effect NOW: every live Clanker

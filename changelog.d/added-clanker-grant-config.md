@@ -1,0 +1,1 @@
+- Operators can now grant a ClankeR agent role from the contributor's own card in the Contributors section, and the Settings > Hub ClankeR panel lists every configured, enabled role with supervisor excluded; an invalid role, a grant for a role the settings do not permit, or supervisor is refused with a 400 naming the value instead of a save that reported success and dropped it.
