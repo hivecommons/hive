@@ -18,7 +18,7 @@ const (
 	clankerReviewTaskIDPrefix = "crv-"
 	clankerReviewRole         = "reviewer"
 	clankerReviewSkipFor      = time.Hour
-	clankerReviewOfferTTL     = 2 * time.Hour
+	clankerReviewOfferTTL     = clankerLaneClaimTTL // an offer is useless once its lane claim has lapsed
 )
 
 type clankerReviewOffer struct {
