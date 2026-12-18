@@ -225,6 +225,10 @@ type hivesListRelay struct {
 	Backend string `json:"backend" yaml:"backend"`
 	Model   string `json:"model" yaml:"model"`
 	Effort  string `json:"effort" yaml:"effort"`
+	// ModelServer and Budget report a relay's local model server (URL and
+	// whether a key variable is named) and budget kind (#25051 H19, H20).
+	ModelServer *hivesRelayEditModelServer `json:"model_server,omitempty" yaml:"model_server,omitempty"`
+	Budget      *hivesRelayEditBudget      `json:"budget,omitempty" yaml:"budget,omitempty"`
 }
 
 func newHivesListCommand(env *commandEnv) *cobra.Command {
@@ -276,7 +280,14 @@ func (e *commandEnv) runHivesList(cmd *cobra.Command, check bool) error {
 			Relays:        make([]hivesListRelay, 0, len(p.Relays)),
 		}
 		for _, r := range p.Relays {
-			row.Relays = append(row.Relays, hivesListRelay{Name: r.Name, Backend: r.Backend, Model: r.Model, Effort: r.Effort})
+			listed := hivesListRelay{Name: r.Name, Backend: r.Backend, Model: r.Model, Effort: r.Effort}
+			if !r.ModelServer.IsZero() {
+				listed.ModelServer = &hivesRelayEditModelServer{URL: r.ModelServer.URL, KeyEnv: r.ModelServer.KeyEnv != ""}
+			}
+			if budget := r.Budget.WithModelServer(r.ModelServer); !budget.IsZero() {
+				listed.Budget = &hivesRelayEditBudget{Kind: budget.EffectiveKind(), MonthlyCapUSD: budget.MonthlyCapUSD}
+			}
+			row.Relays = append(row.Relays, listed)
 		}
 		if !p.AddedAt.IsZero() {
 			row.AddedAt = p.AddedAt.UTC().Format(time.RFC3339)

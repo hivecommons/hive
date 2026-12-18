@@ -2833,6 +2833,33 @@ contribute-hive backend="" mode="docker": check-version
       fi
       # contributor.env has already been sourced with export enabled, so
       # projected reserves take precedence and absent keys keep shell values.
+      # Local model server (#25051 H19): reach a model server on this machine
+      # through the runtime's host alias, never host networking. The launcher
+      # re-checks the saved URL (a public host is refused) and rewrites a
+      # loopback host to the alias; the key travels by name so its value stays
+      # out of the runtime argv.
+      MODEL_SERVER_ARGS=()
+      if [[ -n "${HIVE_LOCAL_MODEL_URL:-}" ]]; then
+        case "$BACKEND" in
+          claude|codex|opencode) ;;
+          *) echo "ERROR: ${BACKEND} has no base-URL route for a local model server; use claude, codex or opencode, or remove it with: hivectl hives relay edit <name> --model-server \"\"" >&2; exit 1 ;;
+        esac
+        MODEL_SERVER_ALIAS="host.docker.internal"
+        [[ "$RUNTIME" == "podman" ]] && MODEL_SERVER_ALIAS="host.containers.internal"
+        if ! MODEL_SERVER_ENDPOINT="$(node "{{justfile_directory()}}/bin/lib/local-model-endpoint.js" "${HIVE_LOCAL_MODEL_URL}" "${MODEL_SERVER_ALIAS}")"; then
+          exit 1
+        fi
+        MODEL_SERVER_ARGS+=(-e "HIVE_LOCAL_MODEL_ENDPOINT=${MODEL_SERVER_ENDPOINT}")
+        if [[ "$RUNTIME" != "podman" ]]; then
+          # Podman defines host.containers.internal itself; Docker on Linux needs the mapping.
+          MODEL_SERVER_ARGS+=(--add-host "${MODEL_SERVER_ALIAS}:host-gateway")
+        fi
+        if [[ -n "${HIVE_LOCAL_MODEL_KEY_ENV:-}" && -n "${!HIVE_LOCAL_MODEL_KEY_ENV:-}" ]]; then
+          export HIVE_LOCAL_MODEL_KEY="${!HIVE_LOCAL_MODEL_KEY_ENV}"
+          MODEL_SERVER_ARGS+=(-e HIVE_LOCAL_MODEL_KEY)
+        fi
+        echo "Local model server: ${MODEL_SERVER_ENDPOINT} (from the container)"
+      fi
       QUOTA_RESERVE_ARGS=()
       for quota_var in HIVE_CONTRIBUTOR_QUOTA_MIN_REMAINING_PCT \
         HIVE_CONTRIBUTOR_QUOTA_{SHORT,WEEKLY,SIMPLE,MEDIUM,COMPLEX,UNKNOWN}_MIN_REMAINING_PCT; do
@@ -3076,6 +3103,7 @@ contribute-hive backend="" mode="docker": check-version
         ${HIVE_AGENT_ROLE:+-e HIVE_AGENT_ROLE="${HIVE_AGENT_ROLE}"} \
         ${HIVE_CONTRIBUTOR_QUOTA_GUARD:+-e HIVE_CONTRIBUTOR_QUOTA_GUARD="${HIVE_CONTRIBUTOR_QUOTA_GUARD}"} \
         "${QUOTA_RESERVE_ARGS[@]}" \
+        "${MODEL_SERVER_ARGS[@]}" \
         "${QUOTA_POOL_ARGS[@]}" \
         ${CONTRIBUTOR_MODE:+-e CONTRIBUTOR_MODE="${CONTRIBUTOR_MODE}"} \
         ${HIVE_CODEX_AUTO_USE_BANKED_RESET:+-e HIVE_CODEX_AUTO_USE_BANKED_RESET="${HIVE_CODEX_AUTO_USE_BANKED_RESET}"} \
