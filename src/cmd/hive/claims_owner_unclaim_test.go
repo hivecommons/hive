@@ -173,3 +173,95 @@ func TestOwnerUnclaimCommentReleasesAnotherPersonsClaim(t *testing.T) {
 		t.Fatalf("ledger after the owner's /unclaim = %+v (held=%v), want fixer's claim", c, ok)
 	}
 }
+
+// commentAt renders one issue comment for the mock forge at a fixed time.
+func commentAt(login, association, body string, at time.Time) string {
+	return fmt.Sprintf(`{"user":{"login":%q},"author_association":%q,"body":%q,"created_at":%q}`,
+		login, association, body, at.UTC().Format(time.RFC3339))
+}
+
+// A person's claim recorded from their `/claim` comment is ended by an
+// owner's later `/unclaim`: the agent claims the issue, and neither its
+// renewal nor a later agent's fresh claim reads alice's `/claim` again,
+// re-records it and releases it once more.
+func TestOwnerUnclaimCommentEndsAForgeClaimOnce(t *testing.T) {
+	now := time.Now()
+	aliceClaim := commentAt("alice", "MEMBER", "/claim", now.Add(-2*time.Hour))
+	var comments atomic.Value
+	comments.Store(`[` + aliceClaim + `]`)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/issues/5":
+			fmt.Fprint(w, `{"number":5,"state":"open","assignees":[],"labels":[{"name":"bug"}]}`)
+		case "/repos/o/r/issues/5/comments":
+			fmt.Fprint(w, comments.Load())
+		case "/repos/o/r/pulls", "/repos/o/r/issues/5/labels", "/repos/o/r/labels", "/repos/o/r/issues/5/timeline":
+			fmt.Fprint(w, `[]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer api.Close()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client := github.NewClientForTest(api.URL, "o", []string{"r"}, logger)
+	var aliceRecorded, aliceReleased atomic.Int32
+	ledger, err := claims.New(filepath.Join(t.TempDir(), "claims.json"), claims.DefaultPolicy(), claims.Hooks{
+		OnClaimed: func(c claims.Claim, _ claims.Outcome) {
+			if c.Holder == "alice" {
+				aliceRecorded.Add(1)
+			}
+		},
+		OnReleased: func(c claims.Claim, _ string) {
+			if c.Holder == "alice" {
+				aliceReleased.Add(1)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	installClaimAdmissionCheck(context.Background(), ledger, func() *github.Client { return client }, ownerUnclaimConfig(), nil, nil)
+
+	// alice's /claim refuses the agent and is recorded in the ledger.
+	agent := claims.Request{Repo: "o/r", Issue: 5, Holder: "fixer", HolderID: "fixer", Kind: claims.KindAgent}
+	if res, err := ledger.Claim(agent); err != nil || res.Outcome != claims.OutcomeRefused {
+		t.Fatalf("agent claim over alice's /claim = %+v, %v; want refused", res, err)
+	}
+	if c, ok := ledger.Lookup("o/r", 5); !ok || c.Holder != "alice" || c.Kind != claims.KindHuman {
+		t.Fatalf("ledger after alice's /claim = %+v (held=%v), want alice's claim", c, ok)
+	}
+
+	// The owner replies /unclaim: the agent's next attempt releases alice's
+	// claim once and takes the issue, rather than re-recording her /claim.
+	comments.Store(`[` + aliceClaim + `,` + commentAt("andy", "OWNER", "/unclaim", now.Add(-time.Hour)) + `]`)
+	client = github.NewClientForTest(api.URL, "o", []string{"r"}, logger)
+	if res, err := ledger.Claim(agent); err != nil || res.Outcome != claims.OutcomeClaimed {
+		t.Fatalf("agent claim after the owner's /unclaim = %+v, %v; want claimed", res, err)
+	}
+	if c, ok := ledger.Lookup("o/r", 5); !ok || c.Holder != "fixer" {
+		t.Fatalf("ledger after the owner's /unclaim = %+v (held=%v), want fixer's claim", c, ok)
+	}
+
+	// The agent's renewal keeps its claim.
+	client = github.NewClientForTest(api.URL, "o", []string{"r"}, logger)
+	if res, err := ledger.Claim(agent); err != nil || res.Outcome != claims.OutcomeRenewed {
+		t.Fatalf("agent renewal = %+v, %v; want renewed", res, err)
+	}
+
+	// Once the agent lets go, another agent's fresh claim is not refused by
+	// alice's ended /claim either.
+	if _, ok, err := ledger.Release("o/r", 5, "fixer", claims.KindAgent, "done"); err != nil || !ok {
+		t.Fatalf("fixer release = %v, %v", ok, err)
+	}
+	client = github.NewClientForTest(api.URL, "o", []string{"r"}, logger)
+	next := claims.Request{Repo: "o/r", Issue: 5, Holder: "fixer2", HolderID: "fixer2", Kind: claims.KindAgent}
+	if res, err := ledger.Claim(next); err != nil || res.Outcome != claims.OutcomeClaimed {
+		t.Fatalf("second agent's fresh claim = %+v, %v; want claimed", res, err)
+	}
+	if got := aliceRecorded.Load(); got != 1 {
+		t.Fatalf("alice's /claim recorded %d times, want once", got)
+	}
+	if got := aliceReleased.Load(); got != 1 {
+		t.Fatalf("alice's claim released %d times, want once", got)
+	}
+}

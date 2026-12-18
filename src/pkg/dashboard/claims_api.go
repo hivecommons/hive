@@ -777,7 +777,10 @@ func (s *Server) handleClaimRelease(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reason = claims.OwnerOverrideReason(reason)
-		c, ok = l.ForceRelease(repo, number, reason)
+		// Release exactly the claim checked above: a takeover or renewal
+		// that landed since is left alone. No actor: this handler writes
+		// the claim_release audit row itself.
+		c, ok = cur, l.ForceReleaseClaim(cur, "", reason)
 		override = ok
 	} else {
 		c, ok, rerr = l.Release(repo, number, holder, claims.KindHuman, reason)

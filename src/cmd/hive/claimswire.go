@@ -322,6 +322,9 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 			if _, ok := claims.ParseHumanClaimReason(human.Reason); !ok {
 				return "", nil
 			}
+			if ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) {
+				return "", nil
+			}
 			recordForgeHumanClaim(ledger, req.Repo, req.Issue, human)
 			return human.Reason, nil
 		}
@@ -335,6 +338,9 @@ func installClaimAdmissionCheck(ctx context.Context, ledger *claims.Ledger, clie
 		// A lookup failure keeps the claim held: unknown is not a verdict.
 		human, herr := gh.IssueHumanClaim(ctx, req.Repo, req.Issue, req.Holder)
 		if herr != nil {
+			return "", nil
+		}
+		if ownerUnclaimedForgeClaim(ctx, gh, cfg, req.Repo, req.Issue, human) {
 			return "", nil
 		}
 		if !held {
@@ -369,6 +375,28 @@ func hiveOwnerCheck(cfg *config.Config) func(string) bool {
 		}
 		return false
 	}
+}
+
+// ownerUnclaimedForgeClaim reports whether a hive owner's standing `/unclaim`
+// comment, posted after the person made the forge claim human (an assignment,
+// a `/claim` comment, a hand-applied hive/claimed-by-human), ended that claim
+// (hivecommons/hive#24823). Only the claimant's own `/unclaim` withdraws a
+// `/claim` comment in IssueHumanClaim, and an assignment stands until it is
+// removed, so without this the owner's `/unclaim` released the person's
+// ledger claim and the same gate read the forge signal again, re-recorded it
+// dated before the owner's comment and refused the agent: every later attempt
+// released and re-recorded it once more. A claim read from the ledger, an
+// undated signal and a lookup failure all keep the claim.
+func ownerUnclaimedForgeClaim(ctx context.Context, gh *github.Client, cfg *config.Config, repo string, issue int, human github.HumanClaim) bool {
+	if !human.Forge || human.At.IsZero() {
+		return false
+	}
+	owner, err := gh.IssueOwnerUnclaimedSince(ctx, repo, issue, human.At, hiveOwnerCheck(cfg))
+	if err != nil || owner == "" {
+		return false
+	}
+	slog.Debug("[claims] owner /unclaim comment ended a forge claim", "repo", repo, "issue", issue, "reason", human.Reason, "by", owner)
+	return true
 }
 
 // recordForgeHumanClaim registers a person's forge claim signal the claim gate
