@@ -9,7 +9,7 @@ import (
 // filesIssueOrPR matches the commands a default policy uses to file an issue
 // or open a PR. Review comments (`hive-review … --body-file`) are deliberately
 // not in the set: the writing guide is about issue and PR bodies.
-var filesIssueOrPR = regexp.MustCompile(`gh issue create|hive-open-pr --|gh pr create`)
+var filesIssueOrPR = regexp.MustCompile(`gh issue create|hive-open-pr --|gh pr create|hive-doctor-file --`)
 
 const writingGuideVar = "${WRITING_GUIDE}"
 
