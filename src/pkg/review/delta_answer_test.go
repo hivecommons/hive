@@ -79,7 +79,8 @@ func TestDeltaDocsOnly(t *testing.T) {
 	}{
 		{"empty", nil, false},
 		{"markdown and fragment", []DeltaFile{{Path: "README.md"}, {Path: "changelog.d/fixed-x.md"}}, true},
-		{"docs dir asset", []DeltaFile{{Path: "src/docs/img/flow.svg"}}, true},
+		{"docs dir markdown", []DeltaFile{{Path: "src/docs/guide.md"}}, true},
+		{"docs dir asset without documentation extension", []DeltaFile{{Path: "src/docs/img/flow.svg"}}, false},
 		{"rst upper case", []DeltaFile{{Path: "Guide/INSTALL.RST"}}, true},
 		{"code mixed in", []DeltaFile{{Path: "docs/a.md"}, {Path: "pkg/a/a.go"}}, false},
 		{"docs-like file name", []DeltaFile{{Path: "pkg/docs.go"}}, false},
