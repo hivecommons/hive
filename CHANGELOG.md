@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-18 (v6.301.0)
+
+### Added
+
+- **Governor: live budget pace and pace offload recommendation (show-only).** Each governor tick now feeds the pace offload policy real numbers: the budget window's actual against expected spend, the hive agent roles ranked by spend (never the supervisor), and the connected contributor relays that could take one (online, model accepted, approved tier, not already on that role). The recommended step is logged whenever it changes and is readable at `GET /api/governor/budget-pace` and through the admin MCP's new `budget_pace_read`, so Buzzsaw and owners see the same pace line. Nothing is assigned yet: in every mode, `on` included, `acting` is `false` and the status says so ([#24945](https://github.com/hivecommons/hive/issues/24945)).
+
+### Fixed
+
+- **Contributor relay credits a Claude run with its own session, not the newest one on the machine.** For the `claude` and `litellm` backends the relay read the run's model, token usage, effort, LiteLLM upstream and audit transcript from the newest Claude Code transcript of any project, so a contributor's own interactive session or a second relay could have its model and tokens credited to the hive task, and the reported model appeared to change mid-run. The relay now reads only the project directory for the directory it launched `claude` in, and only files written since it started; with no such file it reports no model or usage rather than another session's (#25107).
+
 ## 2026-12-18 (v6.300.2)
 
 ### Fixed
