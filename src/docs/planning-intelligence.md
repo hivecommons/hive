@@ -66,7 +66,10 @@ tasks is renamed to `.plan.rejected` and the parser error is recorded on the
 epic as `decompose_failed_reason`, which the plan list badge and the plan
 review panel show. Ingest only touches epics still pending with no children,
 and the switch out of pending is an atomic claim on the epic, so a re-run or a
-concurrent `bd decompose <epic-id> --plan <file>` never duplicates them. The
+concurrent `bd decompose <epic-id> --plan <file>` never duplicates them. A
+claim older than `planning.DecomposeClaimStaleAfter` (its writer died mid-way)
+is handed back to pending on the next ingest pass, so the epic is not left
+stuck. The ingest pass also creates `plans/` before the first kick. The
 prompt no longer asks the architect to run `bd decompose`; operators can still
 run it to materialize a plan file immediately. Once the children exist, the
 plan appears in the plan-review view for your approval.

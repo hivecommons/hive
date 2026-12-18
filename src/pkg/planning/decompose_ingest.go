@@ -99,27 +99,44 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 		return res
 	}
 
-	var pending []string
+	// Create the plan directory so the architect (another UID in the shared
+	// node group) can write into it and the daemon can move ingested files
+	// aside. Same mode and setgid rule as the store directory itself. It is
+	// created even when nothing is pending yet: the eval cycle ingests before
+	// it mints and kicks, so a store's first kick must find it in place.
+	planDir := filepath.Join(store.Dir(), PlanFileDirName)
+	if err := os.MkdirAll(planDir, 0o770); err == nil {
+		_ = os.Chmod(planDir, 0o770|os.ModeSetgid)
+	}
+
+	var pending, staleClaims []string
 	hasChildren := map[string]bool{}
+	now := decomposeNow()
 	// ReadEach holds the read lock: collect IDs only, act after it returns.
 	store.ReadEach(beads.ListFilter{}, func(b *beads.Bead) {
 		if parent := b.Meta(MetaParentEpic); parent != "" && b.Meta(MetaOriginBead) == "" {
 			hasChildren[parent] = true
 		}
-		if b.Type == beads.TypeEpic && DecomposePending(b) && !DesignGated(b) {
+		if b.Type != beads.TypeEpic || DesignGated(b) {
+			return
+		}
+		switch {
+		case DecomposePending(b):
 			pending = append(pending, b.ID)
+		case decomposeClaimStale(b.Meta(MetaDecomposePending), now):
+			staleClaims = append(staleClaims, b.ID)
 		}
 	})
+	// An abandoned claim goes back to plain pending first, so this pass (and
+	// the label trigger and stuck view) see the epic again.
+	for _, id := range staleClaims {
+		if ok, err := ReclaimStaleDecomposeClaim(store, id); err == nil && ok {
+			pending = append(pending, id)
+		}
+	}
 
 	if len(pending) == 0 {
 		return res
-	}
-	// Create the plan directory so the architect (another UID in the shared
-	// node group) can write into it and the daemon can move ingested files
-	// aside. Same mode and setgid rule as the store directory itself.
-	planDir := filepath.Join(store.Dir(), PlanFileDirName)
-	if err := os.MkdirAll(planDir, 0o770); err == nil {
-		_ = os.Chmod(planDir, 0o770|os.ModeSetgid)
 	}
 
 	for _, id := range pending {
