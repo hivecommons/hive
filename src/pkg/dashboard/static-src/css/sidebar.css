@@ -411,7 +411,7 @@
     .oc-nav-child {
       display: flex; align-items: center; gap: var(--sp-3);
       width: calc(100% - 16px); margin: 1px 8px;
-      padding: 4px var(--oc-nav-item-pad-x) 4px calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--sp-4));
+      padding: var(--sp-2) var(--oc-nav-item-pad-x) var(--sp-2) calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--sp-4));
       border: 0; border-radius: var(--r); background: transparent;
       color: var(--muted); font: inherit; font-size: var(--fs-sm);
       line-height: 1.35; text-align: left; cursor: pointer;
