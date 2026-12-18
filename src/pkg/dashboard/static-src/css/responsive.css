@@ -11,7 +11,7 @@
         mask-image: none;
       }
     }
-    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
       .hive-dialog-overlay.has-modal-sheet { padding: var(--sp-0); align-items: stretch; justify-content: stretch; overflow: hidden; }
       .hive-dialog.modal-sheet {
         position: relative;
@@ -31,8 +31,6 @@
       .hive-dialog.modal-sheet > .hive-dialog-buttons .hv-btn { min-height: var(--modal-sheet-close-size); }
       .hive-dialog.modal-sheet > .hive-export-status:not(:empty) { margin: var(--sp-4) 0 0; }
       .hive-dialog.modal-sheet .modal-sheet-close { display: inline-flex; }
-    }
-    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
       /* Activity monitor on a phone (#17159): the 13-control toolbar and
          the label chips hide; the sticky bar carries the compact chips
          (kind / needs attention / waiting on you / ⋯ Filters) beside the

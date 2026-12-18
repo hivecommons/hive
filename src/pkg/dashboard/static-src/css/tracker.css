@@ -1192,7 +1192,7 @@
        ("Step 7/9 · Merge queue · 2h", stage-coloured, ≥ --tap-target tall)
        stands in; tapping it opens the full strip in a modal sheet. */
     .ham-pill { display: none; }
-    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
       .ham-cols { display: none; }
       .ham-row > .ham-strip-row > .ham-strip, .ham-sub > .ham-strip-row > .ham-strip,
       .ham-row > .ham-strip-row > .ham-since, .ham-sub > .ham-strip-row > .ham-since,
