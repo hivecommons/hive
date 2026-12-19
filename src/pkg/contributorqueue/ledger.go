@@ -210,12 +210,12 @@ func holder(is Issue, ttl time.Duration, ledgerAuthor string, now time.Time) (wh
 	bodies := []string{is.Body}
 	pos := []int{-1}
 	for i, c := range is.Comments {
-		// Only the relay's own ledger comment is excluded: its embedded
-		// hive:claim record is read through the marker above, and counting
-		// it twice would let it outrank a person's claim. A contributor
-		// marker in anyone else's comment is ignored, so that comment stays
-		// in the hive's bodies like any other.
-		if _, _, found := ParseMarker(c.Body); found && trustedLedgerComment(c, ledgerAuthor) {
+		// Every ledger-shaped comment is excluded. The relay's own has its
+		// embedded hive:claim record read through the marker above, and
+		// counting it twice would let it outrank a person's claim. One from
+		// anyone else is a forgery: its copied hive:claim record must not
+		// hold the issue as a hive claim either.
+		if _, _, found := ParseMarker(c.Body); found {
 			continue
 		}
 		bodies = append(bodies, c.Body)

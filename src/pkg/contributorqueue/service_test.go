@@ -354,7 +354,7 @@ func TestMarkerRoundTrip(t *testing.T) {
 	if c, live := issueclaim.Resolve([]string{"", body}, nil, t0, time.Hour, t0); !live || c.Identity != "a/b" || c.Kind != "contributor" {
 		t.Errorf("hive:claim read from a ledger with a forged note = %+v %v, want a/b's own record", c, live)
 	}
-	is := Issue{Comments: []Comment{{ID: 1, Body: body}}}
+	is := Issue{Comments: []Comment{{ID: 1, Author: relayLogin, Body: body}}}
 	if who, id, ok := holder(is, time.Hour, relayLogin, t0); !ok || who != "a/b" || id != 1 {
 		t.Errorf("holder with forged note = %q %d %v", who, id, ok)
 	}
@@ -530,7 +530,7 @@ func TestClaimLosesRaceToAnotherWriter(t *testing.T) {
 	if _, err := s.Claim(context.Background(), codex, ref, 0); !errors.As(err, &claimed) || claimed.Holder != "rival/agent" {
 		t.Errorf("third agent err = %v, want claimed by rival", err)
 	}
-	fresh := New(st, Options{Now: func() time.Time { return t0.Add(time.Minute) }})
+	fresh := New(st, Options{LedgerAuthor: relayLogin, Now: func() time.Time { return t0.Add(time.Minute) }})
 	rival := Agent{ID: "rival/agent", Repos: granted}
 	if c, err := fresh.Claim(context.Background(), rival, ref, 0); err != nil || c.LedgerID != 50 || st.commentCount() != 1 {
 		t.Fatalf("winner's retry after restart = %+v err=%v comments=%d", c, err, st.commentCount())
@@ -853,7 +853,7 @@ func TestClaimSurvivesAWriterRestart(t *testing.T) {
 	st.issues[ref].Comments = append(st.issues[ref].Comments, Comment{ID: 900, Author: relayLogin, Body: ledgerBody("loser/agent", t0, t0, statusReleased, "lost the claim race to `hanthor/muse`")})
 
 	// A new writer over the same GitHub state: the ledger is the memory.
-	s2 := New(st, Options{Now: ck.now})
+	s2 := New(st, Options{Now: ck.now, LedgerAuthor: relayLogin})
 	ck.advance(5 * time.Minute)
 	c2, err := s2.Claim(context.Background(), muse, ref, 0)
 	if err != nil || c2.LedgerID != c1.LedgerID || !c2.ExpiresAt.Equal(c1.ExpiresAt) || st.commentCount() != 1 {
@@ -865,7 +865,7 @@ func TestClaimSurvivesAWriterRestart(t *testing.T) {
 	if exp, err := s2.Heartbeat(context.Background(), muse, ref, "", ""); err != nil || !exp.After(c1.ExpiresAt) {
 		t.Fatalf("heartbeat after restart = %v err=%v", exp, err)
 	}
-	s3 := New(st, Options{Now: ck.now})
+	s3 := New(st, Options{Now: ck.now, LedgerAuthor: relayLogin})
 	if err := s3.Release(context.Background(), muse, ref, "done elsewhere"); err != nil {
 		t.Fatal(err)
 	}
@@ -885,7 +885,7 @@ func TestExpiredClaimIsReclaimableAfterRestart(t *testing.T) {
 	mustClaim(t, s1, muse, b)
 
 	// The writer that held the claims is gone; a new one knows nothing.
-	s2 := New(st, Options{Now: ck.now})
+	s2 := New(st, Options{Now: ck.now, LedgerAuthor: relayLogin})
 	ck.advance(5 * time.Minute)
 	tasks, err := s2.ListTasks(ctx, codex, repo, 0)
 	if err != nil || len(tasks) != 1 || tasks[0].Number != 3 {
@@ -1026,7 +1026,7 @@ func TestReapLeavesAReclaimedIssueAlone(t *testing.T) {
 
 	// A second writer re-claims the lapsed issue a for another agent, and
 	// renews muse's claim on b; s1 still remembers both claims as its own.
-	s2 := New(st, Options{Now: ck.now})
+	s2 := New(st, Options{Now: ck.now, LedgerAuthor: relayLogin})
 	won, err := s2.Claim(ctx, codex, a, 0)
 	if err != nil {
 		t.Fatalf("re-claim through another writer: %v", err)
