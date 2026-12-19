@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.341.1)
+
+### Fixed
+
+- Contributor containers started with `just contribute-hive` now get the host's time zone, so times the agent CLIs print in the tmux window match the host clock instead of UTC (#25504).
+
 ## 2026-12-19 (v6.341.0)
 
 ### Added
