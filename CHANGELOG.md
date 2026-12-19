@@ -11,6 +11,27 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.322.1)
+
+### Changed
+
+- Three left-menu readability fixes. The expanded Contributors list now names each person by their GitHub login instead of the opaque relay id, with the `c-<hex>` id and the working/completed counts kept in the hover where they are useful for debugging. The expanded Customers list replaces its internal person id column with the customer's own classification pills (the confirmed tags the customer profile already carries, such as "end user"), and shows no pill for a customer that has no classification rather than inventing one; the id stays in the hover. The expand/collapse chevron now sits on the left of Inbox, Calendar, Customers, Inception, Projects and Contributors, matching the Agents and Hive Doctors rows: same 20px hit target, same gap to the icon, badges and counts unchanged.
+
+### Fixed
+
+- The dashboard reports when GitHub refuses a filed-for-help release and posts a correction. The release note names a ready branch only when the handoff comes from a verified Hive account (#24893).
+- The dashboard Runs section and both desktop activity widgets now say what a run is and why their run list is empty: an unconfigured hive is told run stages are off (`runs.spektacular.enabled`) instead of seeing a bare "No active runs", and the widget footer says "no finished runs yet" because its list was never window-filtered.
+
+## 2026-12-19 (v6.322.0)
+
+### Added
+
+- The "let hive decide" preview now shows who has already been on the item: one face per actor, newest first, with the contributor's relay id, the role they acted in, their last action and the item's commit it was on, on hover. The list is built from the hive's own records (recorded review perspectives and external verdicts, fix-pr rework runs, and the claim ledger's trail and live claim) rather than from GitHub's review authors, so work that landed under a shared contributor identity is attributed to the person whose relay did it. An actor the hive cannot resolve to a contributor (a resident reviewer, a pipeline identity) is drawn as initials with their role, never as a broken image.
+
+### Fixed
+
+- The left menu's Contributors hover now sizes to its roster, so each online contributor reads on one line (avatar, `@login`, relay id, then the working/completed counts) instead of wrapping the login and the `c-` id mid-token in a 240px box; on narrow or touch viewports it becomes a sheet-width popover that wraps only between fields and never overflows the viewport.
+
 ## 2026-12-19 (v6.321.0)
 
 ### Added
