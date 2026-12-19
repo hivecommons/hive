@@ -6952,26 +6952,51 @@ func actionableIssuePriorityRank(issue Issue, order []string) int {
 // issues themselves and among every remaining row, so the SLA order is
 // unchanged outside the one class that is deliberately front-loaded.
 func RankActionableIssues(issues []Issue) {
-	priorityLabels := effectivePriorityLabels()
-	order := effectivePriorityOrder()
 	sort.SliceStable(issues, func(i, j int) bool {
-		if issues[i].EndUser != issues[j].EndUser {
-			return issues[i].EndUser
-		}
-		leftTier := actionableIssueRankTier(issues[i], priorityLabels)
-		rightTier := actionableIssueRankTier(issues[j], priorityLabels)
-		if leftTier != rightTier {
-			return leftTier < rightTier
-		}
-		if leftTier == 0 {
-			leftRank := actionableIssuePriorityRank(issues[i], order)
-			rightRank := actionableIssuePriorityRank(issues[j], order)
-			if leftRank != rightRank {
-				return leftRank < rightRank
-			}
-		}
-		return issues[i].AgeMinutes > issues[j].AgeMinutes
+		return ActionableIssueRankOf(issues[i]).Less(ActionableIssueRankOf(issues[j]))
 	})
+}
+
+// ActionableIssueRank is one issue's position in the operator's claim order:
+// end-user first (the customers `end-user` tag), then the priority tier (a
+// human-filed issue carrying a priority label leads, then other human work,
+// then hive-filed work a person acknowledged, then the rest), then the mapped
+// priority label itself, and finally age — oldest first.
+//
+// It is EXPORTED so the other offer surfaces (the Clanker lane endpoint and the
+// relay websocket selector) read the SAME order instead of re-deriving it.
+// There is exactly one ranking of an actionable issue.
+type ActionableIssueRank struct {
+	EndUser      bool
+	Tier         int
+	PriorityRank int
+	AgeMinutes   int
+}
+
+// ActionableIssueRankOf computes the rank of one issue with the live priority
+// configuration.
+func ActionableIssueRankOf(issue Issue) ActionableIssueRank {
+	tier := actionableIssueRankTier(issue, effectivePriorityLabels())
+	rank := ActionableIssueRank{EndUser: issue.EndUser, Tier: tier, AgeMinutes: issue.AgeMinutes}
+	if tier == 0 {
+		rank.PriorityRank = actionableIssuePriorityRank(issue, effectivePriorityOrder())
+	}
+	return rank
+}
+
+// Less reports whether r is offered before other: end user, then tier, then
+// priority label, then older first.
+func (r ActionableIssueRank) Less(other ActionableIssueRank) bool {
+	if r.EndUser != other.EndUser {
+		return r.EndUser
+	}
+	if r.Tier != other.Tier {
+		return r.Tier < other.Tier
+	}
+	if r.PriorityRank != other.PriorityRank {
+		return r.PriorityRank < other.PriorityRank
+	}
+	return r.AgeMinutes > other.AgeMinutes
 }
 
 func makeLabelSet(labels []string) map[string]struct{} {
