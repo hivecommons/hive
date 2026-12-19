@@ -1,1 +1,0 @@
-- Fixed the Forgejo and GitLab automerge sweeps never merging: their mutation claims carried the repo's short name, which the effects boundary rejects, so every gated merge and close-comment was skipped as `mutation-denied`. Claims now carry `owner/name` and the sweeps merge again ([#25411](https://github.com/hivecommons/hive/issues/25411)).
