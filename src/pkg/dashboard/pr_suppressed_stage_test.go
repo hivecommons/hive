@@ -33,7 +33,7 @@ func TestSuppressedStageDrivesBandAndOwnership(t *testing.T) {
 		o := repos[0].Ownership[ownershipKey(ownershipKindPR, 812)]
 		entry, _ := frontendPullRequest(repos[0].OpenPrs[0])
 		// Use card classification for band (prBand uses GitHub labels, not suppressed stage)
-		stash := &cardStash{stages: map[string]cardStageFacts{cardStashKey("projectbluefin/utah-packages", 812): {Stage: stagelabels.NeedsDecision, LabelsSuppressed: true, LabelsSuppressedReason: "needs-opt-in-label"}}}
+		stash := &cardStash{stages: map[string]cardStageFacts{cardStashKey("projectbluefin/utah-packages", 812): {Stage: stagelabels.NeedsDecision, LabelsSuppressed: true, LabelsSuppressedReason: "backfill-off"}}}
 		in := cardTestInputs(nil)
 		in.stash = stash
 		band := decidePRCard(cardPRRow{repoFull: "projectbluefin/utah-packages", pr: entry.pr}, in)
@@ -48,11 +48,11 @@ func TestSuppressedStageDrivesBandAndOwnership(t *testing.T) {
 	store := stagelabels.NewStore("", func() time.Time { return now })
 	key := stagelabels.Key("projectbluefin/utah-packages", 812)
 	store.Observe(key, stagelabels.NeedsDecision, "adoption-stalled:reviewer-verdict:changes_requested")
-	store.NoteLabelsSuppressed(key, true, "needs-opt-in-label — #812 carries none of hive-review")
+	store.NoteLabelsSuppressed(key, true, "backfill-off — #812 predates first_seen")
 	repos := []FrontendRepo{{Name: "utah-packages", Full: "projectbluefin/utah-packages", OpenPrs: []any{mk("role/trusted", stagelabels.AdoptedByHive.Label())}}}
 	attachSuppressedStages(repos, store)
 	fp := repos[0].OpenPrs[0].(FrontendPR)
-	if fp.SuppressedStage != stagelabels.NeedsDecision.Label() || !strings.Contains(fp.SuppressedStageReason, "needs-opt-in-label") {
+	if fp.SuppressedStage != stagelabels.NeedsDecision.Label() || !strings.Contains(fp.SuppressedStageReason, "backfill-off") {
 		t.Fatalf("attached = %q / %q, want the recorded 085 and the gate's reason", fp.SuppressedStage, fp.SuppressedStageReason)
 	}
 	if len(fp.Labels) != 2 || fp.Labels[1] != stagelabels.AdoptedByHive.Label() {
@@ -64,7 +64,7 @@ func TestSuppressedStageDrivesBandAndOwnership(t *testing.T) {
 	if got.YourTurn || got.ReasonCode != "writeback_suppressed" {
 		t.Fatalf("suppressed 085 = %+v, want not your turn, writeback_suppressed", got)
 	}
-	if !strings.Contains(got.Reason, "needs-opt-in-label") {
+	if !strings.Contains(got.Reason, "backfill-off") {
 		t.Fatalf("reason = %q, want the gate's refusal reason", got.Reason)
 	}
 	if gotBand != cardBandWritebackSuppressed {
@@ -121,13 +121,13 @@ func TestBuildFrontendStatusOwnershipSeesSuppressedStage(t *testing.T) {
 
 	key := stagelabels.Key("projectbluefin/utah-packages", 812)
 	store.Observe(key, stagelabels.NeedsDecision, "adoption-stalled:reviewer-verdict:changes_requested")
-	store.NoteLabelsSuppressed(key, true, "needs-opt-in-label: #812 carries none of hive-review")
+	store.NoteLabelsSuppressed(key, true, "backfill-off: #812 predates first_seen")
 	payload, got := build(mk("role/trusted", stagelabels.AdoptedByHive.Label()))
 	// Suppressed stage should be writeback-suppressed (blocked), not your-turn
 	if got.YourTurn || got.ReasonCode != "writeback_suppressed" {
 		t.Fatalf("suppressed 085 built for publish = %+v, want not your turn, writeback_suppressed", got)
 	}
-	if !strings.Contains(got.Reason, "needs-opt-in-label") {
+	if !strings.Contains(got.Reason, "backfill-off") {
 		t.Fatalf("reason = %q, want the gate's refusal reason", got.Reason)
 	}
 
