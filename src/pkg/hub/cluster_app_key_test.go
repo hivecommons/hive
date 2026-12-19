@@ -819,6 +819,48 @@ func TestAppKeySyncForHeartbeatForgeOnlyHive(t *testing.T) {
 	}
 }
 
+// TestAppKeySyncForHeartbeatForgeOnlyFailOpenWarns pins the accepted fail-open
+// rule (#25422): a non-GitHub primary forge without no_github_repos still gets
+// the cluster App, and the hub says so; no warning on the other paths.
+func TestAppKeySyncForHeartbeatForgeOnlyFailOpenWarns(t *testing.T) {
+	withTempAppKeyDir(t)
+	oldHives := saasHivesDir
+	saasHivesDir = t.TempDir()
+	t.Cleanup(func() { saasHivesDir = oldHives })
+	if err := storeClusterAppKey("vllm-d", testAppKeyPEM(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveSaaSHive(&SaaSHive{ID: "forgejo-spoke", ClusterID: "vllm-d"}); err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	s := &HubServer{
+		logger: slog.New(slog.NewTextHandler(&buf, nil)),
+		clusters: map[string]ClusterConfig{
+			"vllm-d": {ID: "vllm-d", GitHubAppID: 5686, GitHubAppSlug: "kubestellar-hive-ghe"},
+		},
+	}
+	const warn = "did not report no_github_repos"
+	for _, tc := range []struct {
+		name     string
+		payload  *HeartbeatPayload
+		wantWarn bool
+	}{
+		{"forgejo primary without no_github_repos warns", &HeartbeatPayload{HiveID: "forgejo-spoke", ForgeKind: "forgejo"}, true},
+		{"older spoke with no forge does not warn", &HeartbeatPayload{HiveID: "forgejo-spoke"}, false},
+		{"github kind does not warn", &HeartbeatPayload{HiveID: "forgejo-spoke", ForgeKind: "github"}, false},
+		{"forge-only hive is withheld and does not warn", &HeartbeatPayload{HiveID: "forgejo-spoke", ForgeKind: "forgejo", NoGitHubRepos: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf.Reset()
+			s.appKeySyncForHeartbeat(tc.payload)
+			if got := strings.Contains(buf.String(), warn); got != tc.wantWarn {
+				t.Fatalf("warned=%v want %v; log: %s", got, tc.wantWarn, buf.String())
+			}
+		})
+	}
+}
+
 // --- The key must never leave the hub through an API ---
 
 // TestClusterKeyNeverSerializedIntoAPIPayload is the standing guarantee that a

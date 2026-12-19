@@ -1704,9 +1704,23 @@ func forgeOnlyHive(payload *HeartbeatPayload) bool {
 // Returns nil — meaning "attach nothing, change nothing" — for every hive whose
 // cluster has no hub-managed App identity, which is the overwhelming majority.
 // The reconcile is strictly opt-in per cluster.
-func (s *HubServer) appKeySyncForHeartbeat(payload *HeartbeatPayload) *HeartbeatGitHubAppConfig {
+func (s *HubServer) appKeySyncForHeartbeat(payload *HeartbeatPayload) (cfg *HeartbeatGitHubAppConfig) {
 	if s == nil || payload == nil {
 		return nil
+	}
+	// Fail-open warning: a spoke whose primary repo is on a non-GitHub forge but
+	// that does not claim no_github_repos is either a mixed hive (needs the App)
+	// or an older build that cannot say. The gate below cannot tell them apart
+	// and keeps delivering, so name it when a push actually happens.
+	if isNonGitHubForgeKind(sanitizeHeartbeatForgeKind(payload.ForgeKind)) && !payload.NoGitHubRepos && s.logger != nil {
+		defer func() {
+			if cfg != nil {
+				s.logger.Warn("heartbeat: delivering the cluster GitHub App to a spoke on a non-GitHub forge that did not report no_github_repos (mixed hive or older spoke build); upgrade the spoke if it manages no GitHub repo",
+					"hive_id", payload.HiveID,
+					"forge_kind", payload.ForgeKind,
+				)
+			}
+		}()
 	}
 	// A hive whose every repo lives on a forge other than GitHub (Forgejo,
 	// Gitea, GitLab) has no use for any GitHub App identity: delivering its
