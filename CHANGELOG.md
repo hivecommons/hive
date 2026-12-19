@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.337.4)
+
+### Fixed
+
+- The review swarm no longer spends reviewer slots on a head whose gating CI has failed: a definitely red head goes to the rework/fix lane, is reported as `rework-required: <failing checks>` in the review queue and in one log line per cycle, and re-enters the queue on its next green head. Non-required and `continue-on-error` checks such as `dupl (report only)` no longer count as red, and the dashboard's blocked band uses the same predicate, so a verdict recorded against a red head cannot park a PR whose merge path is otherwise clear ([#25168](https://github.com/hivecommons/hive/issues/25168), [#25422](https://github.com/hivecommons/hive/issues/25422)).
+- Fix-pr tasks now count only workflow runs queued in the last 24 hours when deciding whether the runner queue is too busy to re-run CI, so runs GitHub leaves stuck in "queued" no longer make every contributor fix stop "waiting on runners" (#25505).
+
 ## 2026-12-19 (v6.337.3)
 
 ### Fixed
