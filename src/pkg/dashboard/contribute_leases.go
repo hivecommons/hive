@@ -956,6 +956,13 @@ func (h *ContributeWSHub) renewLease(identity, taskID string, now time.Time) err
 // item key, if any — the takeover path for a relay whose socket is down and
 // therefore has no connection to yank (#8380). Returns whether one was found.
 func (h *ContributeWSHub) revokeLeaseForKey(identity, key string) bool {
+	return h.revokeLeaseForKeyWithReason(identity, key, leaseRevokedReason)
+}
+
+// revokeLeaseForKeyWithReason is revokeLeaseForKey with the release reason the
+// claim ledger and integration store record. The rework call (claims_rework.go)
+// uses it so an expired call's task ends under the same reason as its claim.
+func (h *ContributeWSHub) revokeLeaseForKeyWithReason(identity, key, reason string) bool {
 	if identity == "" || key == "" {
 		return false
 	}
@@ -971,7 +978,7 @@ func (h *ContributeWSHub) revokeLeaseForKey(identity, key string) bool {
 	if taskID == "" {
 		return false
 	}
-	h.revokeLease(identity, taskID)
+	h.revokeLeaseWithReason(identity, taskID, reason)
 	return true
 }
 
