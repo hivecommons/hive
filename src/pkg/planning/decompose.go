@@ -323,12 +323,19 @@ func decomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, op
 	// refreshed on-disk state, so a pointer that still says "true" after another
 	// writer finished is refused here rather than duplicating its children, and
 	// a pointer that never saw the marker still claims when the store has one.
-	claimed, err := claimDecomposeIfPending(store, epic.ID)
+	claimed, abandoned, err := claimDecomposeIfPending(store, epic.ID)
 	if err != nil {
 		return nil, err
 	}
 	switch {
 	case claimed:
+		if abandoned != "" {
+			// This writer took over a claim whose writer died: children
+			// created at or after that claim are its fragment, not the plan.
+			// Roll them back before the has-children check, as the ingest's
+			// reclaim does, so the fragment is never adopted.
+			rollbackAbandonedClaimChildren(store, epic.ID, abandoned)
+		}
 		if hasPlanChildren(store, epic.ID) {
 			_ = ReleaseDecomposeClaim(store, epic.ID)
 			return nil, ErrAlreadyDecomposed

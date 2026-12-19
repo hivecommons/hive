@@ -39,7 +39,7 @@ var ErrAlreadyDecomposed = errors.New("planning: epic already has plan children"
 // gets ErrDecomposeNotPending (hivecommons/hive#25168). A claim older than
 // DecomposeClaimStaleAfter is treated as abandoned and taken over.
 func ClaimDecompose(store *beads.Store, epicID string) error {
-	claimed, err := claimDecomposeIfPending(store, epicID)
+	claimed, _, err := claimDecomposeIfPending(store, epicID)
 	if err == nil && !claimed {
 		return ErrDecomposeNotPending
 	}
@@ -56,9 +56,15 @@ var errDecomposeNotRequested = errors.New("planning: epic was not requested for 
 // when the marker was "true" (or a stale claim) and is now this writer's claim;
 // (false, nil) when the epic carries no marker, so there is nothing to claim;
 // and ErrDecomposeNotPending when another writer holds a live claim.
-func claimDecomposeIfPending(store *beads.Store, epicID string) (bool, error) {
+//
+// abandoned is the stale claim value this writer took over, or "" when it
+// claimed a plain-pending epic. A caller that took over an abandoned claim must
+// roll back that dead writer's fragment before materializing, or the fragment
+// would be adopted as the plan.
+func claimDecomposeIfPending(store *beads.Store, epicID string) (claimed bool, abandoned string, err error) {
 	now := decomposeNow()
-	err := store.UpdateIf(epicID, func(b *beads.Bead) error {
+	var prev string
+	err = store.UpdateIf(epicID, func(b *beads.Bead) error {
 		v := metaString(b, MetaDecomposePending)
 		switch {
 		case v == "":
@@ -71,6 +77,7 @@ func claimDecomposeIfPending(store *beads.Store, epicID string) (bool, error) {
 			if !decomposeClaimStale(v, now) {
 				return ErrDecomposeNotPending
 			}
+			prev = v
 		default:
 			return ErrDecomposeNotPending
 		}
@@ -81,9 +88,12 @@ func claimDecomposeIfPending(store *beads.Store, epicID string) (bool, error) {
 		return nil
 	})
 	if errors.Is(err, errDecomposeNotRequested) {
-		return false, nil
+		return false, "", nil
 	}
-	return err == nil, err
+	if err != nil {
+		return false, "", err
+	}
+	return true, prev, nil
 }
 
 // ReleaseDecomposeClaim hands a claimed epic back to the pending queue after a

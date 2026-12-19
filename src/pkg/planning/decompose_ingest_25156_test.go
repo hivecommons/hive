@@ -551,6 +551,40 @@ func TestIngestPendingPlans_StaleClaimWithFragmentRollsBackAndReingests(t *testi
 	}
 }
 
+// A `bd decompose` that takes over a dead writer's stale claim before the
+// daemon's reclaim rolls the fragment back and builds the whole plan, rather
+// than refusing and leaving the fragment for the next ingest to adopt.
+func TestDecomposeFromOutput_StaleClaimTakeoverRollsBackFragment(t *testing.T) {
+	store := newStore(t)
+	start := time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC)
+	now := withDecomposeClock(t, start)
+	epic := pendingIssueEpic(t, store, 40)
+	if err := ClaimDecompose(store, epic.ID); err != nil {
+		t.Fatalf("ClaimDecompose: %v", err)
+	}
+	fragment := abandonedFragmentChild(t, store, epic.ID, start.Add(time.Second))
+
+	*now = now.Add(DecomposeClaimStaleAfter + time.Minute)
+	if _, err := DecomposeFromOutput(store, reload(t, store, epic.ID), ingestTestPlan, Options{}); err != nil {
+		t.Fatalf("DecomposeFromOutput over a stale claim = %v, want the full plan built", err)
+	}
+	kids := childrenOf(store, epic.ID)
+	if len(kids) != 2 {
+		t.Fatalf("children = %d, want the full plan (2)", len(kids))
+	}
+	for _, k := range kids {
+		if k.ID == fragment.ID {
+			t.Fatal("the abandoned fragment child is still attached to the epic")
+		}
+	}
+	if gone := reload(t, store, fragment.ID); gone.Status != beads.StatusClosed || gone.Meta(MetaRolledBackFrom) != epic.ID {
+		t.Fatalf("fragment child: status=%s rolled_back_from=%q, want closed and tagged", gone.Status, gone.Meta(MetaRolledBackFrom))
+	}
+	if got := reload(t, store, epic.ID); DecomposePending(got) || !Decomposed(got) {
+		t.Fatalf("epic: pending=%q decomposed_at=%q, want cleared and stamped", got.Meta(MetaDecomposePending), got.Meta(MetaDecomposedAt))
+	}
+}
+
 // Children that predate the abandoned claim were not built by the writer that
 // died, so the reclaim keeps them and only clears the marker.
 func TestIngestPendingPlans_StaleClaimKeepsChildrenOlderThanClaim(t *testing.T) {
