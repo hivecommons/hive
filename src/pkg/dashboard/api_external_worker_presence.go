@@ -22,6 +22,12 @@ package dashboard
 // (login, role, instance): a heartbeat refreshes an expiry, and the record is
 // gone once the TTL lapses.
 //
+// A stored record is never evidence that the grant still exists. The display
+// path re-runs the live localClankerGate for every row on every read, the same
+// gate the heartbeat used and the one clankerAgentStillAllowed applies to a
+// relay connection, so a revoked role, grant or trust downgrade removes the
+// worker (and its items) from the roster at once instead of at TTL expiry.
+//
 // DISPLAY-ONLY GUARANTEE: a presence record is never a relay connection. It
 // holds no ContributorConnection, is not in the hub's connections map, and is
 // read only by the display builders (ClankerAgents, unregisteredClankerRoles).
@@ -31,7 +37,9 @@ package dashboard
 //
 // GET /api/contribute/worker-presence returns the live workers and the granted
 // roles with no live or presence row, so an operator can see what is running
-// and what is missing. It is read-only.
+// and what is missing. It is read-only, and it requires the same
+// server-verified identity as the POST: the payload names worker logins and
+// the PRs they hold, which is not anonymous data.
 
 import (
 	"encoding/json"
@@ -60,8 +68,18 @@ const (
 	// externalWorkerPresenceMaxItems bounds one announcement, and
 	// externalWorkerPresenceMaxWorkers bounds the store so a misbehaving
 	// caller cannot grow it without limit.
-	externalWorkerPresenceMaxItems   = 64
+	externalWorkerPresenceMaxItems   = 16
 	externalWorkerPresenceMaxWorkers = 2048
+	// externalWorkerPresenceMaxRepoLen bounds one item's owner/name, so the
+	// per-item strings stay small even inside the request body limit.
+	externalWorkerPresenceMaxRepoLen = 140
+	// externalWorkerPresenceMaxRenderedItems bounds the items a single roster
+	// payload carries across every worker. Without it the store's shape
+	// (max workers x max items) would let the status payload reach several
+	// megabytes; the roster is a display summary, so it truncates rather than
+	// growing without a named ceiling. At ~200 bytes an item this keeps the
+	// worst-case item payload near 400 KiB.
+	externalWorkerPresenceMaxRenderedItems = 2048
 	// externalWorkerPresenceMaxBodyBytes bounds the request body.
 	externalWorkerPresenceMaxBodyBytes = 1 << 16
 	// externalWorkerPresenceMaxFieldLen bounds instance and the short
@@ -86,12 +104,15 @@ type externalWorkerPresenceItem struct {
 	State  string `json:"state,omitempty"`
 }
 
-// externalWorkerPresenceRequest is the heartbeat body.
+// externalWorkerPresenceRequest is the heartbeat body. Items is a pointer so
+// the handler can tell an OMITTED items list (leave the worker's reported work
+// alone, so a heartbeat from another tool cannot wipe the item a farm just
+// claimed) from an explicit empty array (clear it).
 type externalWorkerPresenceRequest struct {
-	Role     string                       `json:"role"`
-	Instance string                       `json:"instance"`
-	Items    []externalWorkerPresenceItem `json:"items"`
-	TTLSec   int                          `json:"ttl_s"`
+	Role     string                        `json:"role"`
+	Instance string                        `json:"instance"`
+	Items    *[]externalWorkerPresenceItem `json:"items"`
+	TTLSec   int                           `json:"ttl_s"`
 }
 
 // externalWorkerPresence is one live record.
@@ -156,22 +177,33 @@ func (st *externalWorkerPresenceStore) pruneLocked(now time.Time) {
 
 // Announce records or refreshes one worker's presence and returns the stored
 // record. Since is preserved across heartbeats so the row can say how long the
-// worker has been present.
-func (st *externalWorkerPresenceStore) Announce(login, role, instance string, items []externalWorkerPresenceItem, ttl time.Duration) externalWorkerPresence {
+// worker has been present. replaceItems says whether items replaces the
+// record's current list: false leaves an existing record's items untouched, so
+// a heartbeat that only refreshes the TTL (another tool announcing under the
+// same instance) cannot wipe the work the worker reported.
+func (st *externalWorkerPresenceStore) Announce(login, role, instance string, items []externalWorkerPresenceItem, replaceItems bool, ttl time.Duration) externalWorkerPresence {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	now := st.now()
 	st.pruneLocked(now)
 	key := externalWorkerPresenceKey(login, role, instance)
+	prev, exists := st.records[key]
 	since := now
-	if prev, ok := st.records[key]; ok && !prev.Since.IsZero() {
+	if exists && !prev.Since.IsZero() {
 		since = prev.Since
+	}
+	stored := items
+	if !replaceItems {
+		stored = nil
+		if exists {
+			stored = prev.Items
+		}
 	}
 	rec := externalWorkerPresence{
 		Login:     login,
 		Role:      role,
 		Instance:  instance,
-		Items:     append([]externalWorkerPresenceItem(nil), items...),
+		Items:     append([]externalWorkerPresenceItem(nil), stored...),
 		Since:     since,
 		ExpiresAt: now.Add(ttl),
 	}
@@ -217,6 +249,13 @@ func (s *Server) workerPresence() *externalWorkerPresenceStore {
 // externalWorkerAgents renders live presence records as display rows. It is
 // called only from the display builders. It deliberately does not touch the
 // hub's connections map and returns rows with Transport "external".
+//
+// Every record is re-validated against the LIVE role, grant and trust tier
+// before it is rendered, with the same gate the heartbeat used. A stored
+// record only proves the worker was admitted once; the TTL is a liveness
+// lease, not a permission lease. Without this re-check a revoked runner would
+// keep its row (and its items) for up to ttl_s, and would keep its role
+// "covered" in unregisteredClankerRoles.
 func (s *Server) externalWorkerAgents(now time.Time) []FrontendClankerAgent {
 	st := s.workerPresence()
 	if st == nil {
@@ -224,15 +263,23 @@ func (s *Server) externalWorkerAgents(now time.Time) []FrontendClankerAgent {
 	}
 	records := st.List(now)
 	out := make([]FrontendClankerAgent, 0, len(records))
+	rendered := 0
 	for _, rec := range records {
+		if allowed, _, _ := s.localClankerGate(rec.Login, rec.Role); !allowed {
+			continue
+		}
 		items := make([]FrontendClankerAgentItem, 0, len(rec.Items))
 		for _, item := range rec.Items {
+			if rendered >= externalWorkerPresenceMaxRenderedItems {
+				break
+			}
 			items = append(items, FrontendClankerAgentItem{
 				Repo:   item.Repo,
 				Number: item.Number,
 				Kind:   item.Kind,
 				State:  item.State,
 			})
+			rendered++
 		}
 		out = append(out, FrontendClankerAgent{
 			Login:     rec.Login,
@@ -271,8 +318,9 @@ func normalizeExternalWorkerItems(items []externalWorkerPresenceItem) ([]externa
 	seen := map[string]bool{}
 	for _, item := range items {
 		repo := strings.TrimSpace(item.Repo)
-		if !externalWorkerRepoRE.MatchString(repo) {
-			return nil, "each presence item needs an owner/name repo"
+		if len(repo) > externalWorkerPresenceMaxRepoLen || !externalWorkerRepoRE.MatchString(repo) {
+			return nil, "each presence item needs an owner/name repo (at most " +
+				strconv.Itoa(externalWorkerPresenceMaxRepoLen) + " characters)"
 		}
 		if item.Number <= 0 {
 			return nil, "each presence item needs a positive number"
@@ -339,13 +387,20 @@ func (s *Server) handleExternalWorkerPresence(w http.ResponseWriter, r *http.Req
 			strconv.Itoa(externalWorkerPresenceMaxFieldLen)+" characters)", http.StatusBadRequest)
 		return
 	}
-	items, reason := normalizeExternalWorkerItems(req.Items)
-	if reason != "" {
-		jsonError(w, reason, http.StatusBadRequest)
-		return
+	// An omitted items list only refreshes the lease. An explicit (possibly
+	// empty) list replaces what the worker reports, so [] still clears work.
+	var items []externalWorkerPresenceItem
+	replaceItems := req.Items != nil
+	if replaceItems {
+		var reason string
+		items, reason = normalizeExternalWorkerItems(*req.Items)
+		if reason != "" {
+			jsonError(w, reason, http.StatusBadRequest)
+			return
+		}
 	}
 	ttl := normalizeExternalWorkerTTL(req.TTLSec)
-	rec := s.workerPresence().Announce(login, role, instance, items, ttl)
+	rec := s.workerPresence().Announce(login, role, instance, items, replaceItems, ttl)
 	writeJSONStatus(w, http.StatusOK, map[string]any{
 		"ok":           true,
 		"display_only": true,
@@ -411,8 +466,14 @@ func (s *Server) unregisteredClankerRoles(now time.Time) []FrontendUnregisteredC
 
 // handleExternalWorkerPresenceList serves GET /api/contribute/worker-presence:
 // the live external workers and the granted roles with no runner. Read-only,
-// display-only.
+// display-only, and authenticated: the payload names worker logins and the PRs
+// they hold, so it uses the same server-verified identity the POST requires
+// rather than being readable anonymously.
 func (s *Server) handleExternalWorkerPresenceList(w http.ResponseWriter, r *http.Request) {
+	if s.resolveVerifiedContributorIdentity(r) == "" {
+		jsonError(w, "GitHub identity required to list Clanker worker presence", http.StatusUnauthorized)
+		return
+	}
 	now := time.Now()
 	writeJSONStatus(w, http.StatusOK, map[string]any{
 		"ok":           true,

@@ -26810,7 +26810,7 @@
           "Contribute"
         ],
         "summary": "Announce an external Clanker worker's presence and active items",
-        "description": "A Clanker running any configured agent role WITHOUT a contributor relay socket heartbeats its instance and the items it is working on, so the dashboard's All agents view lists it. The caller authenticates with the same server-verified identity other contributor routes use and must pass the same localClankerGate as role-work (hub.clanker_agent_roles, hub.clanker_agent_grants and the role's trust tier). Presence is idempotent per (login, role, instance), is bounded by a short TTL (default 120 s, clamped to 30-900 s), and is DISPLAY ONLY: it is never a relay connection, never a lane claim, never contributor-first coverage, never liveness and never a task lease. An empty items list clears the instance's active work while keeping the row until its TTL lapses. Any external runner (a reviewer farm worker, a CI Clanker, a quality Clanker) calls this same endpoint.",
+        "description": "A Clanker running any configured agent role WITHOUT a contributor relay socket heartbeats its instance and the items it is working on, so the dashboard's All agents view lists it. The caller authenticates with the same server-verified identity other contributor routes use and must pass the same localClankerGate as role-work (hub.clanker_agent_roles, hub.clanker_agent_grants and the role's trust tier). Presence is idempotent per (login, role, instance), is bounded by a short TTL (default 120 s, clamped to 30-900 s), and is DISPLAY ONLY: it is never a relay connection, never a lane claim, never contributor-first coverage, never liveness and never a task lease. An empty items list clears the instance's active work while keeping the row until its TTL lapses; omitting items only refreshes the lease and leaves the reported work untouched. One announcement carries at most 16 items and each repo is at most 140 characters. The display re-checks every row against the live role, grant and trust tier, so a revoked worker disappears before its TTL. Any external runner (a reviewer farm worker, a CI Clanker, a quality Clanker) calls this same endpoint.",
         "requestBody": {
           "required": true,
           "content": {
@@ -26852,7 +26852,7 @@
                         "number"
                       ]
                     },
-                    "description": "Active items; an empty array clears them."
+                    "description": "Active items (at most 16, each repo at most 140 characters). An empty array clears them; omitting the field leaves the current items untouched."
                   },
                   "ttl_s": {
                     "type": "integer",
@@ -26890,10 +26890,13 @@
           "Contribute"
         ],
         "summary": "List external Clanker workers and unregistered granted roles",
-        "description": "Read-only, display-only view: workers are the live presence records (login, role, instance, since, expires_at, items); unregistered names every role a contributor holds a Clanker grant for with no live relay and no fresh presence heartbeat. Never authority.",
+        "description": "Read-only, display-only view: workers are the live presence records (login, role, instance, since, expires_at, items); unregistered names every role a contributor holds a Clanker grant for with no live relay and no fresh presence heartbeat. Requires the same server-verified GitHub identity as the POST, because the payload names worker logins and the items they hold. Each row is re-checked against the live role, grant and trust tier, so a revoked worker disappears before its TTL. Never authority.",
         "responses": {
           "200": {
             "description": "ok, display_only, workers and unregistered."
+          },
+          "401": {
+            "description": "No server-verified GitHub identity."
           }
         }
       }

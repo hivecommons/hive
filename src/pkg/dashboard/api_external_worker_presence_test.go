@@ -126,7 +126,7 @@ func TestRelayClankerAgentCarriesActiveItems(t *testing.T) {
 func TestExternalWorkerPresenceExpiresAfterTTL(t *testing.T) {
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 	st := newExternalWorkerPresenceStoreWithNow(func() time.Time { return now })
-	st.Announce("alice", "reviewer", "worker-1", []externalWorkerPresenceItem{{Repo: "o/r", Number: 1, Kind: "review"}}, externalWorkerPresenceMinTTLSec*time.Second)
+	st.Announce("alice", "reviewer", "worker-1", []externalWorkerPresenceItem{{Repo: "o/r", Number: 1, Kind: "review"}}, true, externalWorkerPresenceMinTTLSec*time.Second)
 
 	if got := st.List(now.Add(29 * time.Second)); len(got) != 1 {
 		t.Fatalf("presence before TTL = %d rows, want 1", len(got))
@@ -239,6 +239,145 @@ func TestExternalWorkerPresenceRefusesUngrantedRole(t *testing.T) {
 	}
 	if rec := presenceRequest(t, s, "", `{"role":"reviewer","instance":"w1"}`); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous presence status = %d, want 401", rec.Code)
+	}
+}
+
+// A presence record is a liveness lease, not a permission lease. Revoking the
+// grant (or downgrading the trust tier) mid-TTL must remove the worker and its
+// items at once, and must stop the row covering the role in the unregistered
+// list, rather than waiting for the TTL to lapse.
+func TestExternalWorkerPresenceDisappearsWhenGrantRevokedMidTTL(t *testing.T) {
+	s := presenceTestServer(t,
+		[]string{"reviewer"},
+		[]config.ClankerAgentGrant{
+			{Login: "alice", Role: "reviewer"},
+			// A second login keeps the role granted, so the role still appears
+			// in the unregistered computation and only live coverage can hide
+			// the warning.
+			{Login: "bob", Role: "reviewer"},
+		})
+	if rec := presenceRequest(t, s, "alice", `{"role":"reviewer","instance":"w1","items":[{"repo":"o/r","number":7,"kind":"review"}],"ttl_s":900}`); rec.Code != http.StatusOK {
+		t.Fatalf("presence status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	now := time.Now()
+	if unreg := s.unregisteredClankerRoles(now); len(unreg) != 0 {
+		t.Fatalf("a fresh presence row must cover reviewer: %+v", unreg)
+	}
+
+	// Revoke alice's grant only. Her record is still well inside its 900 s
+	// TTL, so anything that still renders it is trusting the stored row.
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "bob", Role: "reviewer"}}
+	for _, row := range decodePresenceAgentRows(t, s, now) {
+		if row.Transport == "external" && row.Login == "alice" {
+			t.Fatalf("a revoked worker is still rendered: %+v", row)
+		}
+	}
+	unreg := s.unregisteredClankerRoles(now)
+	if len(unreg) != 1 || unreg[0].Role != "reviewer" {
+		t.Fatalf("a revoked presence row still covered reviewer: %+v", unreg)
+	}
+
+	// Restore the grant and downgrade the trust tier instead: the grant
+	// survives, but the role floor does not, so the row must disappear and
+	// the role must be reported unregistered again.
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{
+		{Login: "alice", Role: "reviewer"},
+		{Login: "bob", Role: "reviewer"},
+	}
+	writeContributorProfileForTest(t, &ContributorProfile{
+		GitHubUsername: "alice",
+		ContributorID:  "c-alice",
+		TrustTier:      "newcomer",
+	})
+	for _, row := range decodePresenceAgentRows(t, s, now) {
+		if row.Transport == "external" && row.Login == "alice" {
+			t.Fatalf("a trust-downgraded worker is still rendered: %+v", row)
+		}
+	}
+	if unreg := s.unregisteredClankerRoles(now); len(unreg) != 1 || unreg[0].Role != "reviewer" {
+		t.Fatalf("a trust-downgraded presence row still covered reviewer: %+v", unreg)
+	}
+}
+
+// Presence is display only: a presence-only worker must not raise the runner
+// count the role-trust card and the governor's clanker_agent_runners read.
+func TestExternalPresenceDoesNotCountAsARunner(t *testing.T) {
+	s := presenceTestServer(t,
+		[]string{"reviewer"},
+		[]config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}})
+	if rec := presenceRequest(t, s, "alice", `{"role":"reviewer","instance":"w1","items":[{"repo":"o/r","number":4,"kind":"review"}],"ttl_s":120}`); rec.Code != http.StatusOK {
+		t.Fatalf("presence status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	now := time.Now()
+	if rows := decodePresenceAgentRows(t, s, now); len(rows) != 1 || rows[0].Transport != "external" {
+		t.Fatalf("precondition: presence row missing: %+v", rows)
+	}
+	if n := s.clankerRunnerCounts(now)["alice"]["reviewer"]; n != 0 {
+		t.Fatalf("presence-only worker counted as %d live runner(s), want 0", n)
+	}
+}
+
+// A heartbeat that omits items refreshes the lease without touching the work
+// the worker reported. This is what lets another tool (hive-review-verdict.sh
+// under the farm's own instance) heartbeat without wiping a claimed PR.
+func TestExternalWorkerPresenceOmittedItemsKeepsWork(t *testing.T) {
+	s := presenceTestServer(t,
+		[]string{"reviewer"},
+		[]config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}})
+	if rec := presenceRequest(t, s, "alice", `{"role":"reviewer","instance":"w1","items":[{"repo":"o/r","number":5,"kind":"review"}],"ttl_s":120}`); rec.Code != http.StatusOK {
+		t.Fatalf("initial presence status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := presenceRequest(t, s, "alice", `{"role":"reviewer","instance":"w1","ttl_s":120}`); rec.Code != http.StatusOK {
+		t.Fatalf("refresh presence status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	rows := decodePresenceAgentRows(t, s, time.Now())
+	if len(rows) != 1 || len(rows[0].Items) != 1 || rows[0].Items[0].Number != 5 {
+		t.Fatalf("an omitted items list wiped the reported work: %+v", rows)
+	}
+}
+
+// The list endpoint names worker logins and the PRs they hold, so it requires
+// the same server-verified identity as the announce.
+func TestExternalWorkerPresenceListRequiresIdentity(t *testing.T) {
+	s := presenceTestServer(t,
+		[]string{"reviewer"},
+		[]config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}})
+	if rec := presenceRequest(t, s, "alice", `{"role":"reviewer","instance":"w1","items":[],"ttl_s":120}`); rec.Code != http.StatusOK {
+		t.Fatalf("presence status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	anon := httptest.NewRequest(http.MethodGet, "/api/contribute/worker-presence", nil)
+	rec := httptest.NewRecorder()
+	s.handleExternalWorkerPresenceList(rec, anon)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous list status = %d, want 401; body=%s", rec.Code, rec.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/contribute/worker-presence", nil)
+	req.Header.Set("X-Hive-User", "alice")
+	rec = httptest.NewRecorder()
+	s.handleExternalWorkerPresenceList(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("authenticated list status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// The per-announcement bounds are named and enforced: too many items or an
+// over-long repo is refused rather than stored.
+func TestExternalWorkerPresenceBoundsItems(t *testing.T) {
+	s := presenceTestServer(t,
+		[]string{"reviewer"},
+		[]config.ClankerAgentGrant{{Login: "alice", Role: "reviewer"}})
+	items := make([]string, externalWorkerPresenceMaxItems+1)
+	for i := range items {
+		items[i] = `{"repo":"o/r","number":` + strconv.Itoa(i+1) + `}`
+	}
+	tooMany := `{"role":"reviewer","instance":"w1","items":[` + strings.Join(items, ",") + `],"ttl_s":120}`
+	if rec := presenceRequest(t, s, "alice", tooMany); rec.Code != http.StatusBadRequest {
+		t.Fatalf("too many items status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+	}
+	longRepo := strings.Repeat("a", externalWorkerPresenceMaxRepoLen) + "/r"
+	tooLong := `{"role":"reviewer","instance":"w1","items":[{"repo":"` + longRepo + `","number":1}],"ttl_s":120}`
+	if rec := presenceRequest(t, s, "alice", tooLong); rec.Code != http.StatusBadRequest {
+		t.Fatalf("over-long repo status = %d, want 400; body=%s", rec.Code, rec.Body.String())
 	}
 }
 
