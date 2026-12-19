@@ -153,22 +153,55 @@ func (w *FactWriter) Write(cfg ConnectorConfig, p Page) (string, bool, error) {
 		status = StatusDeprecated
 	}
 	path := w.path(slug)
+	old, oldErr := os.ReadFile(path)
+	oldFM := map[string]string{}
+	if oldErr == nil {
+		oldFM = frontMatter(string(old))
+	}
 	// A page that still has no text never overwrites a machine transcript
 	// the hive wrote into the fact: the machine text stays until the source
 	// produces its own.
 	if !p.Archived && pageContentPending(p.Attrs) {
-		if old, err := os.ReadFile(path); err == nil && FactContentState(frontMatter(string(old))) == FactContentMachine {
+		if FactContentState(oldFM) == FactContentMachine {
 			return slug, false, nil
 		}
 	}
+	// A source can stop reporting a time it once reported: Plaud names a note
+	// with its timestamp, so renaming one upstream removes the only time the
+	// payload had. Rewriting the fact must not forget the date the hive
+	// already knew, or the Inbox loses it and the item reads as undated.
+	preserveRecordedAt(&p, oldFM)
 	content := w.render(cfg, p, slug, status)
-	if old, err := os.ReadFile(path); err == nil && stripVolatile(string(old)) == stripVolatile(content) {
+	if oldErr == nil && stripVolatile(string(old)) == stripVolatile(content) {
 		return slug, false, nil
 	}
 	if err := writeAtomic(path, content); err != nil {
 		return slug, false, err
 	}
 	return slug, true, nil
+}
+
+// preserveRecordedAt copies the fact's existing attr_recorded_at (and the
+// source it came from) into a page that no longer carries one. A page that
+// supplies its own recorded_at keeps it: a corrected date from the source is
+// never replaced by the old one.
+func preserveRecordedAt(p *Page, old map[string]string) {
+	if _, ok := p.Attrs["recorded_at"]; ok {
+		return
+	}
+	recorded := old["attr_recorded_at"]
+	if recorded == "" {
+		return
+	}
+	if p.Attrs == nil {
+		p.Attrs = map[string]string{}
+	}
+	p.Attrs["recorded_at"] = recorded
+	if source := old["attr_recorded_at_source"]; source != "" {
+		if _, ok := p.Attrs["recorded_at_source"]; !ok {
+			p.Attrs["recorded_at_source"] = source
+		}
+	}
 }
 
 func (w *FactWriter) render(cfg ConnectorConfig, p Page, slug, status string) string {

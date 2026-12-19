@@ -35,6 +35,7 @@ const CONST_LINES = [
   'const INBOX_SORT_NEWEST =', 'const INBOX_SORT_OLDEST =', 'const INBOX_SORT_TITLE =', 'const INBOX_SORT_SOURCE =',
   'const INBOX_SORTS =', 'const INBOX_SORT_LABELS =', 'const INBOX_SORT_DEFAULT =', 'const INBOX_SORT_KEY_PREFIX =',
   'const INBOX_FOLDER_UI_KEY_PREFIX =', 'const INBOX_DRAG_LONGPRESS_MS =', 'const INBOX_DRAG_SLOP_PX =', 'const INBOX_DAY_MS =',
+  'const INBOX_INGEST_DATE_TITLE =',
 ].map(lineSrc).join('\n');
 
 const FOLDER_FNS = ['inboxFoldersEnabled', 'inboxFoldersCanFile', 'inboxIdentity', 'inboxSortRead', 'inboxSortEffective', 'inboxSortPersist',
@@ -42,6 +43,7 @@ const FOLDER_FNS = ['inboxFoldersEnabled', 'inboxFoldersCanFile', 'inboxIdentity
   'inboxFolderGroupOpen', 'inboxFolderToggleGroup', 'inboxFolderSelect', 'inboxFolderDrawerToggle', 'inboxFolderCounts', 'inboxFolderCountHtml',
   'inboxFoldersRailHtml', 'inboxMailShellHtml', 'inboxReadingPaneHtml', 'inboxReadingActionsHtml', 'inboxOpenReading', 'inboxCloseReading', 'inboxThreadWrap',
   'inboxDateGroupLabel', 'inboxGroupedItemsHtmlParts', 'inboxGroupedItemsHtml', 'inboxListHtml', 'inboxEmptyMessage',
+  'inboxItemDate', 'inboxDateIsIngest', 'inboxDateHtml',
   'inboxMoveButtonHtml', 'inboxMoveItems', 'inboxKeyRef', 'inboxWireItems', 'inboxItemKey'];
 
 const mkStorage = () => {
@@ -312,48 +314,58 @@ test('the browser never re-sorts the server date orders', () => {
   ]).map(it => it.source), ['plaud', 'zoom']);
 });
 
-test('date groups merge items into Today, Yesterday, then the date; undated items close the list', () => {
+test('date groups merge items into Today, Yesterday, then the date; an ingest date groups by its resolved date', () => {
   const { api } = folderHarness({ cache: cacheWithFolders() });
   const iso = d => d.toISOString();
   const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const items = [
     { source: 'plaud', id: 't', recorded_at: iso(new Date()), title: 'today' },
+    // A renamed Plaud item whose source no longer has a time: the server
+    // resolved the hive's ingest time and marked it, and it groups by that
+    // same date, never under a separate undated heading.
+    { source: 'plaud', id: 'i', recorded_at: iso(new Date()), date_source: 'ingest', title: 'renamed' },
     { source: 'plaud', id: 'y', recorded_at: iso(yesterday), title: 'yesterday' },
     { source: 'plaud', id: 'o', recorded_at: '2026-11-01T09:00:00Z', title: 'older' },
-    { source: 'plaud', id: 'n', title: 'no date' },
+    { source: 'plaud', id: 'n', title: 'legacy payload with no date' },
   ];
   api.inboxSortPersist('newest');
   const grouped = api.inboxGroupedItemsHtml(items);
   const labels = grouped.match(/<div class="inbox-date-group"[^>]*>([^<]+)<\/div>/g).map(s => s.replace(/<[^>]+>/g, ''));
-  assert.deepStrictEqual(labels, ['Today', 'Yesterday', 'Jan 1, 2026', 'No date']);
+  assert.deepStrictEqual(labels, ['Today', 'Yesterday', 'Jan 1, 2026', 'Earlier']);
   assert.ok(grouped.indexOf('Today') < grouped.indexOf('Yesterday'), 'newest order groups today first');
+  // The ingest-dated item sits in the Today group, not in a group of its own.
+  const todayBlock = grouped.slice(grouped.indexOf('Today'), grouped.indexOf('Yesterday'));
+  assert.ok(todayBlock.includes('plaud/t') && todayBlock.includes('plaud/i'), 'the ingest date groups with the same day');
+  // No group is ever labelled "no date".
+  assert.ok(!/no date/i.test(grouped), 'an undated heading never renders');
   // A presentational order does not interleave date groups.
   api.inboxSortPersist('title');
   assert.ok(!api.inboxGroupedItemsHtml(items).includes('inbox-date-group'));
 });
 
-// The oldest order comes from the server with the undated items still
-// pinned last (never first), so the client's groups derived from the same
-// timestamps can never contradict the order: "No date" closes the list in
-// both directions.
-test('the oldest order groups oldest-first and still closes with No date', () => {
+// The oldest order comes from the server with the ingest-dated items in
+// their resolved position, so the client's groups derived from the same
+// timestamps can never contradict the order. A payload with no usable
+// timestamp at all (an older hive) closes both directions with "Earlier",
+// never an undated heading.
+test('the oldest order groups oldest-first, and a legacy dateless payload closes with Earlier', () => {
   const { api } = folderHarness({ cache: cacheWithFolders() });
   const items = [
     { source: 'upload', id: 'old', recorded_at: '2026-11-01T09:00:00Z', title: 'oldest' },
     { source: 'plaud', id: 'mid', recorded_at: '2026-11-14T09:00:00Z', title: 'middle' },
     { source: 'email', id: 'new', recorded_at: '2026-11-17T09:00:00Z', title: 'newest' },
-    { source: 'plaud', id: 'n', title: 'no date' },
+    { source: 'plaud', id: 'n', title: 'legacy payload with no date' },
   ];
   api.inboxSortPersist('oldest');
   const grouped = api.inboxGroupedItemsHtml(items);
   const labels = grouped.match(/<div class="inbox-date-group"[^>]*>([^<]+)<\/div>/g).map(s => s.replace(/<[^>]+>/g, ''));
   // The stubbed formatDashboardDate renders every past date the same, so
   // the three dated items share one header; what matters is that the
-  // header sequence follows the server order and No date closes it.
-  assert.deepStrictEqual(labels, ['Jan 1, 2026', 'No date']);
+  // header sequence follows the server order.
+  assert.deepStrictEqual(labels, ['Jan 1, 2026', 'Earlier']);
   const keys = grouped.match(/data-inbox-key="[^"]+"/g).map(s => s.slice(s.indexOf('"') + 1, -1));
-  assert.deepStrictEqual(keys, ['upload/old', 'plaud/mid', 'email/new', 'plaud/n'], 'the server order is rendered as-is, undated last');
-  assert.ok(grouped.lastIndexOf('No date') > grouped.indexOf('email/new'), 'No date closes the list');
+  assert.deepStrictEqual(keys, ['upload/old', 'plaud/mid', 'email/new', 'plaud/n'], 'the server order is rendered as-is');
+  assert.ok(!/no date/i.test(grouped), 'an undated heading never renders');
 });
 
 // ── The list header owns the controls and the first date heading, so the
@@ -467,4 +479,56 @@ test('the reading pane opens an item with its full content, and closes', () => {
   api.inboxCloseReading();
   assert.strictEqual(api.reading(), '');
   assert.match(api.inboxReadingPaneHtml(), /Select an item to read it here\./);
+});
+
+// The empty state and the opened item share one pane slot: the shell carries
+// has-reading-pane whenever the pane is rendered, so the CSS places the empty
+// state where the item content will be instead of auto-placing it under the
+// list. has-reading stays the opened-item state (it hides the list on phones).
+test('the reading pane reserves its slot before anything is selected', () => {
+  const { api } = folderHarness({ cache: cacheWithFolders() });
+  const empty = api.inboxMailShellHtml('<div>list</div>');
+  assert.match(empty, /class="inbox-mail[^"]*has-reading-pane/, 'the pane slot is reserved in the empty state');
+  assert.ok(!/(^|\s)has-reading(\s|$)/.test(empty.match(/class="(inbox-mail[^"]*)"/)[1]), 'no item is open yet');
+  assert.match(empty, /<aside class="inbox-reading" id="inbox-reading"[^>]*>.*Select an item to read it here\./);
+  // Opening an item adds has-reading without changing the pane's slot.
+  api.inboxOpenReading('plaud', 'b');
+  const open = api.inboxMailShellHtml('<div>list</div>');
+  assert.match(open, /class="inbox-mail[^"]*has-reading/);
+  assert.match(open, /class="inbox-mail[^"]*has-reading-pane/);
+  // The layout rules that make the slot real are part of the page.
+  assert.ok(html.includes('.inbox-mail:is(.has-reading, .has-reading-pane) .inbox-reading { grid-column: 3; grid-row: 2; }'), 'the empty state is placed in the reading column');
+  assert.ok(html.includes('.inbox-mail.no-rail:is(.has-reading, .has-reading-pane) .inbox-reading { grid-column: 2; }'), 'and in the right column without a rail');
+  assert.ok(html.includes('.inbox-mail:is(.has-reading, .has-reading-pane) { grid-template-columns: 200px'), 'the pane column is reserved');
+  // On a phone the empty pane has no slot: the list keeps the single pane
+  // until an item opens.
+  const phone = html.slice(html.indexOf('@media (max-width: 720px)'));
+  assert.ok(phone.includes('#inbox-section .inbox-mail.has-reading-pane:not(.has-reading) .inbox-reading { display: none; }'), 'the empty pane is hidden on phones');
+  assert.ok(phone.includes('#inbox-section .inbox-mail.has-reading-pane:not(.has-reading) { grid-template-columns: 200px minmax(0, 1fr); }'), 'and its column is not reserved on phones');
+});
+
+// A renamed Plaud item with no source time is dated by the hive's ingest
+// time: the pane shows that date and labels it, never "no date".
+test('the reading pane dates an ingest-dated item and labels the fallback', () => {
+  const item = { source: 'plaud', id: 'r', title: 'Renamed note', recorded_at: '2026-11-10T08:58:00Z', date_source: 'ingest' };
+  const { api } = folderHarness({ cache: { folders: FOLDERS.map(f => ({ ...f })), items: [item] } });
+  assert.strictEqual(api.inboxItemDate(item), '2026-11-10T08:58:00Z');
+  assert.strictEqual(api.inboxDateIsIngest(item), true);
+  api.inboxOpenReading('plaud', 'r');
+  const pane = api.inboxReadingPaneHtml();
+  assert.match(pane, /Jan 1, 2026 09:00/, 'the resolved date renders');
+  assert.match(pane, /class="inbox-date-ingest" title="The source gave no time for this item; this is when the hive ingested it"/, 'the ingest fallback is labelled');
+  assert.ok(!/no date/i.test(pane), 'the pane never says no date');
+  // A source-dated item carries no ingest label.
+  const dated = { source: 'plaud', id: 'd', title: 'Dated', recorded_at: '2026-11-10T08:58:00Z' };
+  const other = folderHarness({ cache: { folders: FOLDERS.map(f => ({ ...f })), items: [dated] } });
+  other.api.inboxOpenReading('plaud', 'd');
+  assert.ok(!/inbox-date-ingest/.test(other.api.inboxReadingPaneHtml()), 'a source date is not labelled as ingest');
+});
+
+// The generated page has no undated state at all: neither the server nor the
+// client may render an item without a date.
+test('no code path renders a no date placeholder', () => {
+  assert.ok(!/no date/i.test(html), 'the page never says no date');
+  assert.ok(!html.includes('inbox-no-date'), 'the old undated marker is gone');
 });

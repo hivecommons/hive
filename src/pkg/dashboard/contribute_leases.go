@@ -1236,6 +1236,39 @@ func (h *ContributeWSHub) clearLeaseClaim(identity, taskID string) {
 	}
 }
 
+// clearLeaseClaimsForKey is clearLeaseClaim for a caller that holds only the
+// contributor identity and the item key: the claim liveness reaper has no
+// connection and therefore no task id. Every lease the identity still holds on
+// key keeps its resumable window but loses the claim mirror, exactly as the
+// disconnect release does, so the runs API stops showing a claim the ledger no
+// longer holds.
+func (h *ContributeWSHub) clearLeaseClaimsForKey(identity, key string) {
+	if h == nil || identity == "" || key == "" {
+		return
+	}
+	h.leaseMu.Lock()
+	defer h.leaseMu.Unlock()
+	cleared := false
+	for _, l := range h.leases {
+		if l == nil || l.identity != identity || leaseClaimKey(l) != key {
+			continue
+		}
+		if l.claimedBy == "" && l.claimExpiresAt.IsZero() {
+			continue
+		}
+		l.claimedBy = ""
+		l.claimExpiresAt = time.Time{}
+		l.claimPosted = false
+		cleared = true
+	}
+	if !cleared {
+		return
+	}
+	if err := h.saveLeasesLocked(); err != nil {
+		h.logger.Warn("[contribute-ws] lease claim clear not persisted", "holder_id", identity, "key", key, "error", err)
+	}
+}
+
 func (h *ContributeWSHub) taskLeasesPath() string {
 	if h != nil && h.taskLeasesFile != "" {
 		return h.taskLeasesFile

@@ -1,0 +1,183 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync, spawnSync } = require('node:child_process');
+const { test } = require('node:test');
+const { writeRecord, readResult, deleteRecord, deleteLeftovers } = require('./fix-push.js');
+
+const token = 'ghs_test_not_a_real_secret';
+const taskID = 'task/123';
+const script = path.join(__dirname, 'fix-push.js');
+
+function fixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hive-fix-push-test-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const checkout = path.join(root, 'checkout');
+  const home = path.join(root, 'home');
+  const dir = path.join(root, 'keys');
+  fs.mkdirSync(checkout);
+  fs.mkdirSync(home);
+  const env = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
+    HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'),
+    HIVE_FIX_PUSH_DIR: dir, HIVE_FIX_PUSH_TASK: taskID,
+  };
+  const git = (...args) => execFileSync('git', args, { cwd: checkout, env, encoding: 'utf8' }).trim();
+  git('init', '--initial-branch=main');
+  git('config', 'user.name', 'Test Contributor');
+  git('config', 'user.email', 'test@example.invalid');
+  git('commit', '--allow-empty', '-m', 'PR head');
+  const head = git('rev-parse', 'HEAD');
+  const record = {
+    task_id: taskID, task_gen: 1, repo: 'base/project', host: 'github.com', number: 42,
+    head_repo: 'fork/project', head_ref: 'fix/branch', head_sha: head,
+    token, expires_at: new Date(Date.now() + 600000).toISOString(),
+  };
+  const persist = (patch = {}) => assert.equal(writeRecord(dir, { ...record, ...patch }), true);
+  const dummyGit = path.join(root, 'git');
+  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  fs.writeFileSync(dummyGit, `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === 'push') process.exit(99);
+const result = require('child_process').spawnSync(${JSON.stringify(realGit)}, args, { stdio: 'inherit' });
+process.exit(result.status ?? 1);
+`, { mode: 0o700 });
+  const run = (extra = {}, pr = 'base/project#42') => spawnSync(process.execPath, [script, '--pr', pr], {
+    cwd: checkout, env: { ...env, PATH: `${root}${path.delimiter}${process.env.PATH}`, ...extra }, encoding: 'utf8',
+  });
+  return { root, checkout, home, dir, git, head, persist, run, dummyGit, realGit };
+}
+
+test('lent push records are private, task-scoped, and removable', t => {
+  const { dir, persist, run } = fixture(t);
+  assert.equal(run().status, 3);
+  persist({ expires_at: new Date(0).toISOString() });
+  const [file] = fs.readdirSync(dir);
+  assert.equal(fs.statSync(path.join(dir, file)).mode & 0o777, 0o600);
+  const record = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+  for (const host of [undefined, '', 'https://github.ibm.com', 'github.com@other.example', 'github.com/path', 'github.com:443']) {
+    assert.equal(writeRecord(dir, { ...record, host }), false, `invalid forge host: ${host}`);
+  }
+  assert.equal(run({}, 'base/project#43').status, 3);
+  assert.equal(run().status, 4);
+  deleteRecord(dir, taskID);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  persist();
+  fs.writeFileSync(path.join(dir, `${file}.unused.tmp`), '');
+  fs.writeFileSync(path.join(dir, 'unrelated.cache'), '');
+  deleteLeftovers(dir);
+  assert.deepEqual(fs.readdirSync(dir), ['unrelated.cache']);
+});
+
+test('lent push checks ancestry and refuses workflow changes introduced by a merge', t => {
+  const { checkout, dir, git, head, persist, run } = fixture(t);
+  git('checkout', '-b', 'base');
+  fs.mkdirSync(path.join(checkout, '.github', 'workflows'), { recursive: true });
+  fs.writeFileSync(path.join(checkout, '.github', 'workflows', 'test.yml'), 'name: test\n');
+  git('add', '.github/workflows/test.yml');
+  git('commit', '-m', 'Workflow on base');
+  persist({ head_sha: git('rev-parse', 'HEAD') });
+  git('checkout', 'main');
+  assert.equal(run().status, 5);
+  assert.deepEqual(readResult(dir, taskID), {});
+  git('commit', '--allow-empty', '-m', 'Fix');
+  git('merge', '--no-edit', 'base');
+  persist({ head_sha: head });
+  assert.equal(run().status, 6);
+  assert.deepEqual(readResult(dir, taskID), { lent_push_result: 'refused', lent_push_detail: 'workflow-files' });
+});
+
+test('lent push ignores configured URL rewrites and helpers and sends only the assigned ref', t => {
+  const { root, home, dir, git, persist, run, dummyGit, realGit } = fixture(t);
+  const url = 'https://github.com/fork/project.git';
+  fs.writeFileSync(path.join(home, '.gitconfig'), `[credential]\n\thelper = store\n[url "git@github.com:"]\n\tinsteadOf = https://github.com/\n`);
+  git('config', 'url.ssh://not-the-forge.invalid/push.pushInsteadOf', url);
+  git('config', '--add', 'credential.helper', 'cache');
+  git('commit', '--allow-empty', '-m', 'Signed fix', '-s');
+  const head = git('rev-parse', 'HEAD');
+  fs.writeFileSync(dummyGit, `#!/usr/bin/env node
+const fs = require('fs');
+const { execFileSync } = require('child_process');
+const args = process.argv.slice(2);
+const real = ${JSON.stringify(realGit)};
+if (args[0] !== 'push') {
+  const result = require('child_process').spawnSync(real, args, { stdio: 'inherit' });
+  process.exit(result.status ?? 1);
+}
+const url = execFileSync(real, ['ls-remote', '--get-url', args[1]], { encoding: 'utf8' }).trim();
+const password = execFileSync(real, ['credential', 'fill'], {
+  input: 'protocol=https\\nhost=' + new URL(url).host + '\\n\\n', encoding: 'utf8',
+});
+fs.writeFileSync(${JSON.stringify(path.join(root, 'observed.json'))}, JSON.stringify({
+  args, url, lent: password.includes('password=' + process.env.HIVE_FIX_PUSH_TOKEN),
+}));
+if (process.env.PUSH_ERROR) {
+  console.error(process.env.PUSH_ERROR.replace('SECRET', process.env.HIVE_FIX_PUSH_TOKEN));
+  process.exit(1);
+}
+`, { mode: 0o700 });
+  persist();
+  assert.equal(run({ PUSH_ERROR: '[rejected] (fetch first)' }).status, 7);
+  assert.deepEqual(readResult(dir, taskID), {});
+  const refused = run({ PUSH_ERROR: 'remote: Permission to fork/project.git denied to SECRET.' });
+  assert.equal(refused.status, 8);
+  assert.ok(!refused.stderr.includes(token));
+  assert.deepEqual(readResult(dir, taskID), { lent_push_result: 'refused', lent_push_detail: 'remote: Permission to fork/project.git denied to ***.' });
+  for (const host of ['github.com', 'github.ibm.com']) {
+    deleteRecord(dir, taskID);
+    persist({ host });
+    const pushURL = `https://${host}/fork/project.git`;
+    const pushed = run();
+    assert.equal(pushed.status, 0, pushed.stderr);
+    assert.ok(pushed.stdout.includes(head));
+    const observed = JSON.parse(fs.readFileSync(path.join(root, 'observed.json'), 'utf8'));
+    assert.deepEqual(observed, { args: ['push', pushURL, 'HEAD:refs/heads/fix/branch'], url: pushURL, lent: true });
+    assert.deepEqual(readResult(dir, taskID), { lent_push_result: 'pushed', lent_push_detail: '' });
+  }
+});
+
+test('lent push reports refused only for a GitHub refusal; other failures are retryable', t => {
+  const { dir, git, persist, run, dummyGit, realGit } = fixture(t);
+  fs.writeFileSync(dummyGit, `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === 'push') {
+  console.error(process.env.PUSH_ERROR);
+  process.exit(1);
+}
+const result = require('child_process').spawnSync(${JSON.stringify(realGit)}, args, { stdio: 'inherit' });
+process.exit(result.status ?? 1);
+`, { mode: 0o700 });
+  git('commit', '--allow-empty', '-m', 'Fix');
+  const refusals = [
+    ' ! [remote rejected] HEAD -> fix/branch (protected branch hook declined)',
+    'remote: Permission to fork/project.git denied to someone.',
+    'remote: Write access to repository not granted.',
+    "fatal: unable to access 'https://github.com/fork/project.git/': The requested URL returned error: 403",
+    'remote: error: GH006: Protected branch update failed for refs/heads/fix/branch.',
+  ];
+  for (const message of refusals) {
+    deleteRecord(dir, taskID);
+    persist();
+    const out = run({ PUSH_ERROR: message });
+    assert.equal(out.status, 8, `${message}: ${out.stderr}`);
+    assert.equal(readResult(dir, taskID).lent_push_result, 'refused', message);
+  }
+  const retryable = [
+    "fatal: unable to access 'https://github.com/fork/project.git/': Could not resolve host: github.com",
+    "fatal: unable to access 'https://github.com/fork/project.git/': gnutls_handshake() failed: The TLS connection was non-properly terminated.",
+    'error: RPC failed; curl 56 Recv failure: Connection reset by peer',
+    'fatal: did not receive expected object 0123456789abcdef0123456789abcdef01234567',
+    "fatal: Authentication failed for 'https://github.com/fork/project.git/'",
+  ];
+  for (const message of retryable) {
+    deleteRecord(dir, taskID);
+    persist();
+    const out = run({ PUSH_ERROR: message });
+    assert.equal(out.status, 9, `${message}: ${out.stderr}`);
+    assert.deepEqual(readResult(dir, taskID), {}, `a retryable failure must write no result: ${message}`);
+    assert.ok(out.stderr.includes('run the same command again'), out.stderr);
+  }
+});

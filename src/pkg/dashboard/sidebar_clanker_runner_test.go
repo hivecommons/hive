@@ -52,9 +52,18 @@ if (clanker.includes('ClankeR')) throw new Error('an agent row must never carry 
 	if !strings.Contains(body, "validAgents.map(n => _sidebarRenderAgent(agentMap[n]))") {
 		t.Fatal("ocUpdateSidebarAgents no longer renders every valid agent through _sidebarRenderAgent")
 	}
-	for _, want := range []string{"_lastClankerAgents", "oc-clanker-agent", `aria-label="Runs in a ClankeR"`, "data-clanker-agent"} {
+	for _, want := range []string{"_sidebarClankerAgents()", "oc-clanker-agent", `aria-label="Runs in a ClankeR"`, "data-clanker-agent"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("ocUpdateSidebarAgents missing the connection-keyed Clanker row piece %q", want)
+		}
+	}
+	// The section's roster helper is the one reader of the connection-keyed
+	// list, and it falls back to the status snapshot only when nothing
+	// assigned the fast-path global.
+	roster := jsFunc(t, html, "_sidebarClankerAgents")
+	for _, want := range []string{"_lastClankerAgents", "clankerAgents"} {
+		if !strings.Contains(roster, want) {
+			t.Fatalf("_sidebarClankerAgents missing the connection-keyed Clanker list piece %q", want)
 		}
 	}
 }
@@ -90,7 +99,7 @@ global.localStorage = { getItem() { return null; }, setItem() {} };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 const _doctorOpen = new Set();
 async function ocShowDoctorDetail() {}
-` + jsFunc(t, html, "_doctorKey") + "\n" + jsFunc(t, html, "_doctorDetailHtml") + "\n" + jsFunc(t, html, "ocUpdateSidebarDoctors") + `
+` + jsFunc(t, html, "_doctorKey") + "\n" + jsFunc(t, html, "_sidebarDoctors") + "\n" + jsFunc(t, html, "_doctorDetailHtml") + "\n" + jsFunc(t, html, "ocUpdateSidebarDoctors") + `
 ocUpdateSidebarDoctors();
 const empty = document.getElementById('oc-doctor-tree').innerHTML;
 if (empty !== '') throw new Error('an empty doctors section must render no rows and no placeholder line: ' + empty);

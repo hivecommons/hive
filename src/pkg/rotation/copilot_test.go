@@ -294,3 +294,18 @@ func TestNoCopilotBudgetMutation(t *testing.T) {
 		}
 	}
 }
+
+func TestContributorBackendReadingPublisher_CopilotAllowance(t *testing.T) {
+	m, ok := NewContributorBackendReadingPublisher(t.TempDir(), "", "copilot")
+	if !ok {
+		t.Fatal("copilot must get a publisher")
+	}
+	m.SetCopilotMonthlyAllowance(1500)
+	if len(m.probers) != 1 {
+		t.Fatalf("probers = %+v, want exactly one Copilot prober", m.probers)
+	}
+	cp, ok := m.probers[0].(CopilotProber)
+	if !ok || cp.MonthlyAllowance != 1500 {
+		t.Fatalf("prober = %+v, want Copilot prober with allowance 1500", m.probers[0])
+	}
+}
