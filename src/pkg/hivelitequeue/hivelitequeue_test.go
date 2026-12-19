@@ -27,6 +27,9 @@ func pooled(n int, labels ...string) Issue {
 
 func TestOfferableRules(t *testing.T) {
 	live := issueclaim.CommentBody("hanthor", now.Add(-5*time.Minute), now.Add(25*time.Minute))
+	// A hive worker's marker carries issueclaim.DefaultTTL (4h); 31 minutes
+	// in, it is still live even though a hive-lite lease would have lapsed.
+	hiveWorker := issueclaim.CommentBody("hive/school-worker", now.Add(-31*time.Minute), now.Add(-31*time.Minute+issueclaim.DefaultTTL))
 	expired := issueclaim.CommentBody("hanthor", now.Add(-2*time.Hour), now.Add(-time.Hour))
 	liveMCP := ContributorClaimMarkerFor("hanthor/muse", now.Add(10*time.Minute))
 	staleMCP := ContributorClaimMarkerFor("hanthor/muse", now.Add(-10*time.Minute))
@@ -52,13 +55,17 @@ func TestOfferableRules(t *testing.T) {
 		{Repo: "tuna-os/school", Number: 14, Labels: []string{StageActionableLabel}},
 		{Repo: "tuna-os/school", Number: 15, Labels: []string{ActionableLabel}},
 		pooled(16, "hive-pause/hosted-oke-11"),
+		withBodies(pooled(17), hiveWorker),
+		pooled(18, "threshold-tuning"),
+		pooled(19, "hive/hosted-available-oke-11-placeHOLDer-r05x"),
+		pooled(20, "On-Hold"),
 	}, now)
 
 	var got []int
 	for _, task := range q.Tasks {
 		got = append(got, task.Number)
 	}
-	if want := []int{1, 11, 13, 15}; !reflect.DeepEqual(got, want) {
+	if want := []int{1, 11, 13, 15, 18, 19}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("tasks = %v, want %v", got, want)
 	}
 
@@ -67,10 +74,10 @@ func TestOfferableRules(t *testing.T) {
 		reasons[e.Number] = e
 	}
 	wantReason := map[int]string{
-		2: ExcludeHold, 3: ExcludeHold, 16: ExcludeHold,
+		2: ExcludeHold, 3: ExcludeHold, 16: ExcludeHold, 20: ExcludeHold,
 		4: ExcludeNeedsHuman, 5: ExcludeNeedsHuman,
 		6: ExcludeClaimedLabel, 7: ExcludeClaimedLabel,
-		8: ExcludeStage, 9: ExcludeClaimed, 10: ExcludeClaimed, 12: ExcludeClaimed,
+		8: ExcludeStage, 9: ExcludeClaimed, 10: ExcludeClaimed, 12: ExcludeClaimed, 17: ExcludeClaimed,
 		14: ExcludeNotPooled,
 	}
 	for n, r := range wantReason {
@@ -78,8 +85,8 @@ func TestOfferableRules(t *testing.T) {
 			t.Errorf("#%d excluded as %q (%q), want %q", n, reasons[n].Reason, reasons[n].Detail, r)
 		}
 	}
-	if reasons[10].Detail != "hanthor" || reasons[12].Detail != "hanthor/muse" || reasons[9].Detail != "kellyaa" {
-		t.Errorf("claim holders: #9=%q #10=%q #12=%q", reasons[9].Detail, reasons[10].Detail, reasons[12].Detail)
+	if reasons[10].Detail != "hanthor" || reasons[12].Detail != "hanthor/muse" || reasons[9].Detail != "kellyaa" || reasons[17].Detail != "hive/school-worker" {
+		t.Errorf("claim holders: #9=%q #10=%q #12=%q #17=%q", reasons[9].Detail, reasons[10].Detail, reasons[12].Detail, reasons[17].Detail)
 	}
 	if len(q.Drift) != 2 || q.Drift[0].Number != 14 || q.Drift[0].Missing != ActionableLabel ||
 		q.Drift[1].Number != 15 || q.Drift[1].Missing != StageActionableLabel {
@@ -107,10 +114,14 @@ func TestParseContributorClaim(t *testing.T) {
 	}
 }
 
-// fakeLite is hive-lite's relay handler reduced to what the client drives:
-// one contributor, one pool, leases in a map. It mirrors lite/contribute_ws.go
-// frame for frame: ready leases the first unleased item, task_accepted resumes
-// a lease or revokes an unknown one, and every end frame frees the item.
+// fakeLite is a contributor relay handler reduced to what the client drives:
+// one contributor, one pool, leases in a map. hive-lite's handler is not in
+// this repository, so the fake encodes the contract this client assumes of
+// it: ready leases the first unleased item, task_accepted resumes a lease
+// or revokes an unknown one, and every end frame frees the item. With
+// hubStyle set it behaves like the full hive's pkg/dashboard/contribute_ws.go
+// instead: task_accepted for a task the connection does not hold is ignored
+// and only task_progress resumes a lease.
 type fakeLite struct {
 	token string
 	pool  []Ref
@@ -120,6 +131,7 @@ type fakeLite struct {
 	ended    map[string]string
 	frames   []frame
 	noToken  bool
+	hubStyle bool
 	nextID   int
 	declines int
 }
@@ -202,6 +214,11 @@ func (f *fakeLite) serve(w http.ResponseWriter, r *http.Request) {
 			send(*task)
 		case frameTaskAccepted:
 			if cur == nil || cur.TaskID != m.TaskID {
+				if f.hubStyle {
+					// The hub delivers a credential only for the task the
+					// connection already holds; a bare task_accepted is noise.
+					continue
+				}
 				f.mu.Lock()
 				item, ok := f.leases[m.TaskID]
 				f.mu.Unlock()
@@ -215,7 +232,17 @@ func (f *fakeLite) serve(w http.ResponseWriter, r *http.Request) {
 				send(frame{Type: frameTokenRefresh, GitHubToken: "ghs_task", TokenExpiresAt: now.Add(55 * time.Minute).Format(time.RFC3339)})
 			}
 		case frameTaskProgress:
-			// progress_at = now; nothing to send
+			// progress_at = now. Both handlers resume a held lease here.
+			if cur == nil || cur.TaskID != m.TaskID {
+				f.mu.Lock()
+				item, ok := f.leases[m.TaskID]
+				f.mu.Unlock()
+				if !ok {
+					send(frame{Type: frameTaskRevoke, TaskID: m.TaskID, Reason: "no such task on this hive"})
+					continue
+				}
+				cur = &frame{Type: frameTaskAssign, TaskID: m.TaskID, TaskGen: 1, Repo: item.Repo, Number: item.Number}
+			}
 		case frameTaskDeclined, frameTaskFailed, frameTaskComplete:
 			if cur != nil && cur.TaskID == m.TaskID {
 				state := map[string]string{frameTaskDeclined: "declined", frameTaskFailed: "failed", frameTaskComplete: "done"}[m.Type]
@@ -343,14 +370,22 @@ func TestHeartbeatSubmitReleaseResumeTheLease(t *testing.T) {
 	if lease.GitHubToken != "" {
 		t.Fatalf("token minted for a tier that gets none: %q", lease.GitHubToken)
 	}
+	claimedUntil := lease.ExpiresAt
+	if claimedUntil.IsZero() || time.Until(claimedUntil) > ClaimTTL {
+		t.Fatalf("claim expiry = %v", claimedUntil)
+	}
+	time.Sleep(5 * time.Millisecond)
 	if err := c.Heartbeat(ctx, lease, "still on it"); err != nil {
 		t.Fatal(err)
 	}
-	if p := lite.sent(frameTaskProgress); len(p) != 1 || p[0].TaskID != lease.TaskID {
+	if p := lite.sent(frameTaskProgress); len(p) != 1 || p[0].TaskID != lease.TaskID || p[0].Message != "still on it" {
 		t.Fatalf("task_progress = %+v", p)
 	}
 	if !lite.leased(a) {
 		t.Fatal("heartbeat lost the lease")
+	}
+	if !lease.ExpiresAt.After(claimedUntil) {
+		t.Fatalf("heartbeat left ExpiresAt at the claim-time deadline %v", lease.ExpiresAt)
 	}
 
 	if err := c.Submit(ctx, lease, "https://github.com/tuna-os/school/pull/99", "did the thing"); err != nil {
@@ -363,9 +398,14 @@ func TestHeartbeatSubmitReleaseResumeTheLease(t *testing.T) {
 	if lite.state(lease.TaskID) != "done" || lite.leased(a) {
 		t.Fatalf("after submit: state=%q leased=%v", lite.state(lease.TaskID), lite.leased(a))
 	}
-	// Every resume re-authenticated and re-accepted before its frame.
+	// Every resume re-authenticated and re-accepted before its frame, and
+	// an end frame is preceded by a task_progress so a handler that only
+	// resumes on progress still holds the task when the end frame lands.
 	if acc := lite.sent(frameTaskAccepted); len(acc) != 3 {
 		t.Fatalf("task_accepted sent %d times, want 3 (claim, heartbeat, submit)", len(acc))
+	}
+	if p := lite.sent(frameTaskProgress); len(p) != 2 || p[1].TaskID != lease.TaskID {
+		t.Fatalf("task_progress sent %d times, want 2 (heartbeat, submit resume)", len(p))
 	}
 
 	// The lease is gone: a late heartbeat is told so.
@@ -405,6 +445,44 @@ func TestHeartbeatSubmitReleaseResumeTheLease(t *testing.T) {
 	}
 	if fr := lite.sent(frameTaskFailed); len(fr) != 1 || fr[0].FailureKind != "infra" || lite.state(l4.TaskID) != "failed" {
 		t.Fatalf("task_failed = %+v state=%q", fr, lite.state(l4.TaskID))
+	}
+}
+
+// TestResumeUnderHubStyleHandler drives the full hive's handler shape: a
+// bare task_accepted from a fresh connection is ignored and only
+// task_progress resumes, so Submit must still end the lease there.
+func TestResumeUnderHubStyleHandler(t *testing.T) {
+	a := Ref{"tuna-os/school", 41}
+	lite := newFakeLite(a)
+	lite.hubStyle = true
+	c := startFake(t, lite)
+	ctx := context.Background()
+	lease, err := c.Claim(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Submit(ctx, lease, "https://github.com/tuna-os/school/pull/99", "did the thing"); err != nil {
+		t.Fatal(err)
+	}
+	if lite.state(lease.TaskID) != "done" || lite.leased(a) {
+		t.Fatalf("after submit: state=%q leased=%v", lite.state(lease.TaskID), lite.leased(a))
+	}
+}
+
+func TestEndpointMustBeSecureOffLoopback(t *testing.T) {
+	for _, u := range []string{"wss://school.tunaos.org/api/contribute/ws", "ws://localhost:8080/x", "ws://127.0.0.1:8080/x", "ws://[::1]:8080/x"} {
+		if err := checkEndpoint(u); err != nil {
+			t.Errorf("checkEndpoint(%q) = %v", u, err)
+		}
+	}
+	for _, u := range []string{"ws://school.tunaos.org/api/contribute/ws", "ws://10.0.0.5/x", "https://school.tunaos.org/x", "::bad"} {
+		if err := checkEndpoint(u); err == nil {
+			t.Errorf("checkEndpoint(%q) accepted", u)
+		}
+	}
+	c := &Client{URL: "ws://school.tunaos.org/api/contribute/ws", RegistrationToken: "t"}
+	if _, err := c.Claim(context.Background(), Ref{}); err == nil || !strings.Contains(err.Error(), "wss://") {
+		t.Fatalf("clear-text claim err = %v", err)
 	}
 }
 

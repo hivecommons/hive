@@ -35,8 +35,9 @@
 // so a claim names what it wants and declines anything else; the lease
 // hive-lite records is what keeps its workers off the item. The lease
 // survives the connection: every later call (Heartbeat, Submit, Release,
-// Fail) reconnects, resumes the lease with task_accepted and sends its one
-// frame, so an MCP tool call needs no long-lived socket.
+// Fail) reconnects, resumes the lease (task_accepted, then task_progress,
+// since the two relay handlers in the field re-adopt on different frames)
+// and sends its one frame, so an MCP tool call needs no long-lived socket.
 //
 // Submit reports the PR through task_complete. hive-lite verifies it (open,
 // on the spoke's default branch, the contributor's own) and adopts it into
@@ -72,21 +73,35 @@ const (
 	// HoldLabelPrefix opens the full hive's hive-scoped hold labels,
 	// hive-pause/<hive-id> (github.HiveHoldLabelPrefix).
 	HoldLabelPrefix = "hive-pause/"
+	// ProvenanceLabelPrefix opens the hive/<hive-id> provenance labels,
+	// which name the hive that touched an issue and are never holds.
+	ProvenanceLabelPrefix = "hive/"
 	// ContributorClaimMarker opens the contributor MCP's own claim ledger
 	// marker, `<!-- contributor-claim: <agent>:<expiry RFC3339> -->`.
 	ContributorClaimMarker = "<!-- contributor-claim:"
 
-	// ClaimTTL is how long a hive-lite lease stands without a heartbeat.
+	// ClaimTTL is how long a hive-lite lease stands without a heartbeat. It
+	// is the lease length only; hive claim markers on the issue keep their
+	// own expiry, capped at HiveMarkerTTL.
 	ClaimTTL = 30 * time.Minute
+	// HiveMarkerTTL caps a `<!-- hive:claim -->` marker's explicit expiry
+	// the way every other hive listing surface does (issueclaim.DefaultTTL,
+	// 4h). Clamping markers to ClaimTTL instead would read an issue a hive
+	// worker claimed 31 minutes ago as free.
+	HiveMarkerTTL = issueclaim.DefaultTTL
 )
+
+// holdLabels are the full hive's hold labels (github.HoldLabels), matched
+// exactly: `threshold-tuning` is not a hold.
+var holdLabels = map[string]bool{"hold": true, "on-hold": true, "hold/review": true}
 
 // Exclusion reasons, one per rule in Offerable.
 const (
 	ExcludeNotPooled    = "not-pooled"     // no hive-lite/actionable label
-	ExcludeHold         = "hold"           // a hold, do-not-merge or hive-pause/ label
+	ExcludeHold         = "hold"           // a hold, on-hold, hold/review, do-not-merge/ or hive-pause/ label
 	ExcludeNeedsHuman   = "needs-human"    // needs-human or stage/090-needs-human
 	ExcludeClaimedLabel = "claimed-label"  // stage/020-claimed or hive/claimed-by-*
-	ExcludeStage        = "stage-advanced" // a stage label past 010: the state machine moved on
+	ExcludeStage        = "stage-advanced" // any stage label other than 010: the state machine moved on
 	ExcludeClaimed      = "claimed"        // a live claim marker or an assignee
 )
 
@@ -199,9 +214,9 @@ func Offerable(issues []Issue, now time.Time) Queue {
 func labelExclusion(labels []string) (reason, detail string) {
 	var needsHuman, claimed, stage string
 	for _, l := range labels {
-		low := strings.ToLower(l)
+		low := strings.ToLower(strings.TrimSpace(l))
 		switch {
-		case strings.Contains(low, "hold") || strings.HasPrefix(low, "do-not-merge") || strings.HasPrefix(low, HoldLabelPrefix):
+		case isHoldLabel(low):
 			return ExcludeHold, l
 		case low == NeedsHumanLabel || low == StageNeedsHumanLabel:
 			needsHuman = l
@@ -222,14 +237,30 @@ func labelExclusion(labels []string) (reason, detail string) {
 	return "", ""
 }
 
+// isHoldLabel mirrors github.HasHoldLabel's rules for the labels this
+// package meets: the hold label set, prow's do-not-merge/ labels and the
+// hive-scoped hive-pause/<hive-id> label, while a hive/<id> provenance
+// label is never a hold whatever the hive ID contains (a hive ID with
+// `placeHOLDer` in it once parked 69 items on one spoke).
+func isHoldLabel(low string) bool {
+	if strings.HasPrefix(low, ProvenanceLabelPrefix) {
+		return false
+	}
+	return holdLabels[low] || strings.HasPrefix(low, "do-not-merge") || strings.HasPrefix(low, HoldLabelPrefix)
+}
+
 // liveClaim reports who holds the issue at now: the latest live
-// `<!-- hive:claim -->` marker (issueclaim.Resolve; hive-lite's own leases
-// post this marker for commenting tiers), a live
+// `<!-- hive:claim -->` marker (issueclaim.Resolve with HiveMarkerTTL;
+// hive-lite's own leases post this marker for commenting tiers), a live
 // `<!-- contributor-claim: <agent>:<expiry> -->` marker, or an assignee. An
 // assignee parks the issue for that person for as long as the assignment
 // stands, however old it is; only a marker carries an expiry.
+//
+// Both markers are advisory body text: anyone who can comment can post or
+// forge one and so hide an item from this listing. hive-lite's lease is the
+// authority on who holds an item; a marker only shapes what list_tasks shows.
 func liveClaim(is Issue, now time.Time) (string, bool) {
-	if c, ok := issueclaim.Resolve(is.Bodies, is.Assignees, is.UpdatedAt, ClaimTTL, now); ok {
+	if c, ok := issueclaim.Resolve(is.Bodies, is.Assignees, is.UpdatedAt, HiveMarkerTTL, now); ok {
 		return c.Identity, true
 	}
 	for i := len(is.Bodies) - 1; i >= 0; i-- {
