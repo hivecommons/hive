@@ -124,6 +124,7 @@ A terminal agent is a power tool: you hold it, aim it, and it stops when you sto
 - **[Hub](hosted-hub.md):** the service that registers hives, receives their periodic status reports (heartbeats), and shows the fleet.
 - **[Contributors and ClankeR relay](contributor-relay.md):** a way for trusted contributors to donate compute and run delegated work with permissions checked by the hub.
 - **[Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md):** the default-deny grant model, `role-trust` and `role-work`, the role-to-lane table and claims, `bin/reviewer-farm.sh`, external review verdicts, the `ci-maintainer` lane, and the `hive-doctor` role with its filing caps.
+- **[Contributor MCP trust tiers](contributor-mcp-trust.md):** the trust tiers, claim and filing caps, kill switch, rate limits and audit log the contributor MCP will enforce on external agents once its claim/submit tools (#25286) wire the policy in; nothing calls it yet.
 
 ## How it works
 
