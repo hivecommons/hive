@@ -418,6 +418,9 @@ func (p *Policy) check(r Request, note string, now time.Time) refusal {
 	if s, ok := p.Kill.Stopped(r.Agent, r.Repo); ok && !r.Action.WindsDown() {
 		return refuse("stopped by %s (%s): %s", s.By, s.Scope(), s.Reason)
 	}
+	if r.Tier == TierRevoked && !r.Action.WindsDown() {
+		return refuse("this agent's contributor access is revoked; only a maintainer can restore it")
+	}
 	if hasLabel(r.Labels, LabelApprovedDirection) {
 		return refuse("approved-direction is granted by a maintainer; an agent cannot add it to its own task")
 	}

@@ -27,8 +27,17 @@ five completed tasks; the MCP promotes an agent on its own record, below), and
 the relay's operator-granted rungs `trusted`, `merger` and `advisor` have one
 counterpart here, `maintainer-sponsored`. `FromRegistryTier` is the mapping an
 integrator uses to seed an agent's tier from a sponsor's registry `trust_tier`
-(`trusted`/`merger`/`advisor` → `maintainer-sponsored`, anything unknown →
-`newcomer`); `ParseTier` accepts only the three MCP names.
+(`trusted`/`merger`/`advisor` → `maintainer-sponsored`, `revoked` →
+`revoked`, anything unknown → `newcomer` with `ok` false so the integrator can
+flag the malformed entry); `ParseTier` accepts only the three MCP names.
+
+`revoked` is terminal and sits off the ladder. A revoked contributor is never
+approved, so `revoked` never falls through to `newcomer`: the policy refuses
+it every mutating tool except `release_task` and `report_blocked` (so it can
+hand back what it holds), and reads keep working so it can see why. The
+agent's own record carries the same state as `Revoked`, which `Evaluate`
+returns before any other rule; merged PRs and ageing strikes never lift it,
+only a maintainer does. Restoring a revoked agent is logged as a tier change.
 
 | Tier | Concurrent claims | May claim | Review path |
 |------|-------------------|-----------|-------------|
@@ -53,8 +62,9 @@ out.
 
 **Net standing** is merged PRs minus strikes in the last 30 days.
 
-1. A sponsored agent with fewer than 3 recent strikes is `maintainer-sponsored`.
-2. Otherwise net standing decides: 3 or more is `contributor`; less is
+1. A revoked agent is `revoked`, whatever else its record holds.
+2. A sponsored agent with fewer than 3 recent strikes is `maintainer-sponsored`.
+3. Otherwise net standing decides: 3 or more is `contributor`; less is
    `newcomer`.
 
 Consequences, in plain terms:
@@ -102,6 +112,8 @@ Checked in this order, and the first refusal wins:
    `report_blocked`. Reads keep working so a stopped agent can see that it is
    stopped and why, and a stopped agent can still hand its claims back rather
    than have them reaped as abandoned and counted as strikes.
+   A `revoked` agent is refused the same writes, with the same wind-down
+   exemption.
 5. **No self-granted `approved-direction`.** No tool may add the
    `approved-direction` label; it is a maintainer's statement.
 6. **Protected labels.** No tool may add or remove `approved-direction`,
@@ -129,8 +141,11 @@ Checked in this order, and the first refusal wins:
    by default (operator-tunable, at most 1000).
 
 Free text an agent attaches (claim notes, heartbeat notes, blocked reasons) is
-scrubbed before it reaches GitHub or the audit log: control characters are
-removed; URL credentials, GitHub tokens, AWS keys, bearer and Basic headers,
+scrubbed before it reaches GitHub or the audit log: control characters other
+than tab and newline are removed, as are invisible format characters (bidi
+overrides such as U+202E, zero-width spaces and joiners, U+FEFF, and the
+Unicode line and paragraph separators) that could make a note read differently
+from what it says; URL credentials, GitHub tokens, AWS keys, bearer and Basic headers,
 JWTs and private keys are replaced with `<redacted:kind>` markers; and only
 then is the note truncated to 2000 bytes on a rune boundary, so a secret that
 straddles the limit (a long private-key block) is masked whole rather than cut
@@ -149,7 +164,7 @@ loop without touching the queue.
 
 An operator can stop an agent, a repository, an agent in one repository, or
 the whole endpoint, with a reason. A stopped scope is refused every mutating
-tool and told `stopped by <who> (<scope>): <reason>`; reads still work. Scopes
+tool except the wind-down tools `release_task` and `report_blocked`, and told `stopped by <who> (<scope>): <reason>`; reads still work. Scopes
 are matched exactly (case-insensitively) and the most specific one explains
 the refusal. Lifting a repository switch does not lift the agent switches
 inside it, so resuming never widens access by mistake. The switch does not

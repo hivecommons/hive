@@ -44,6 +44,13 @@ const (
 	// agent: up to five concurrent claims and the right to claim a
 	// needs-triage issue with an explanatory note.
 	TierMaintainerSponsored Tier = "maintainer-sponsored"
+
+	// TierRevoked is terminal and sits off the ladder: a maintainer revoked
+	// the agent (or its sponsor's registry entry). It ranks below every
+	// ladder tier and the policy refuses it every mutating tool except the
+	// wind-down ones, so it grants nothing. ParseTier does not accept it;
+	// it comes only from FromRegistryTier or from Record.Revoked.
+	TierRevoked Tier = "revoked"
 )
 
 // Tiers lists every tier from least to most trusted.
@@ -97,11 +104,15 @@ func tierNames() string {
 // (src/docs/contributor-trust-and-roles.md) onto the MCP ladder: newcomer
 // and contributor map to their namesakes; the operator-granted rungs
 // trusted, merger and advisor map to maintainer-sponsored, because each is a
-// grant a maintainer made for that account; anything else, including an
-// empty or unknown value, is newcomer so a malformed tier never gains
-// anything. ok is false for the fallback.
+// grant a maintainer made for that account; revoked maps to TierRevoked,
+// which the policy refuses every write, because a revoked contributor is
+// never approved. Anything else, including an empty or unknown value, is
+// newcomer with ok false: the integrator should treat that as a malformed
+// registry entry rather than as a grant.
 func FromRegistryTier(s string) (tier Tier, ok bool) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
+	case string(TierRevoked):
+		return TierRevoked, true
 	case string(TierNewcomer):
 		return TierNewcomer, true
 	case string(TierContributor):
@@ -189,6 +200,11 @@ type Record struct {
 	// maintainer-sponsored tier. A grant is suspended, not revoked, while the
 	// agent has DemotionStrikes or more recent strikes.
 	Sponsored bool
+
+	// Revoked is set when a maintainer revoked the agent. It is terminal:
+	// Evaluate returns TierRevoked whatever else the record holds, and
+	// neither merged PRs nor ageing strikes lift it.
+	Revoked bool
 }
 
 // RecentStrikes counts the strikes inside StrikeWindow of now.
@@ -210,6 +226,7 @@ func (r Record) NetStanding(now time.Time) int {
 
 // Evaluate returns the tier the record earns at now. The rules, in order:
 //
+//  0. A revoked agent is TierRevoked.
 //  1. A sponsored agent with fewer than DemotionStrikes recent strikes is
 //     maintainer-sponsored.
 //  2. Otherwise the tier follows net standing: PromoteToContributorAt or
@@ -220,6 +237,9 @@ func (r Record) NetStanding(now time.Time) int {
 // them. Promotion never requires an operator except for the sponsorship grant
 // itself, and no evaluation grants more than maintainer-sponsored.
 func Evaluate(r Record, now time.Time) Tier {
+	if r.Revoked {
+		return TierRevoked
+	}
 	if r.Sponsored && r.RecentStrikes(now) < DemotionStrikes {
 		return TierMaintainerSponsored
 	}
@@ -239,10 +259,11 @@ type TierChange struct {
 // Diff reports the change between a previously recorded tier and the one the
 // record earns now; ok is false when nothing changed. An unknown previous
 // tier (the zero value for an agent evaluated for the first time) is no
-// change either: a first assignment is not a promotion.
+// change either: a first assignment is not a promotion. Revoked is a known
+// previous tier, so a maintainer restoring an agent is logged.
 func Diff(previous Tier, r Record, now time.Time) (change TierChange, ok bool) {
 	next := Evaluate(r, now)
-	if next == previous || previous.Rank() == 0 {
+	if next == previous || (previous.Rank() == 0 && previous != TierRevoked) {
 		return TierChange{}, false
 	}
 	return TierChange{From: previous, To: next, Promotion: next.Rank() > previous.Rank()}, true

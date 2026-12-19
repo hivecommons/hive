@@ -32,6 +32,7 @@ func TestEvaluateTier(t *testing.T) {
 		{"sponsorship survives a couple of strikes", Record{Sponsored: true, Strikes: strikes(DemotionStrikes-1, t0)}, TierMaintainerSponsored},
 		{"strikes suspend sponsorship to earned tier", Record{Sponsored: true, MergedPRs: 10, Strikes: strikes(DemotionStrikes, t0)}, TierContributor},
 		{"strikes suspend sponsorship to newcomer", Record{Sponsored: true, Strikes: strikes(DemotionStrikes, t0)}, TierNewcomer},
+		{"revocation is terminal whatever the record earns", Record{Revoked: true, Sponsored: true, MergedPRs: 50}, TierRevoked},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

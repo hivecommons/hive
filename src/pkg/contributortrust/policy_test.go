@@ -358,3 +358,33 @@ func TestRecordTierChangeIsAudited(t *testing.T) {
 		t.Fatalf("tier-change audit = %+v", got)
 	}
 }
+
+func TestRevokedAgentIsRefusedEveryWriteButMayWindDown(t *testing.T) {
+	p := newTestPolicy()
+	for _, rec := range []*Record{nil, {Revoked: true, Sponsored: true, MergedPRs: 50}} {
+		for _, a := range []Action{ActionClaim, ActionHeartbeat, ActionSubmit, ActionFileIssue, ActionSetLabels, ActionReportUsage} {
+			r := Request{Agent: "hanthor/muse", Repo: "o/r", Issue: 1, Action: a, Tier: TierRevoked, Record: rec, IssueLabels: []string{LabelApprovedDirection}, Now: t0}
+			d := p.Authorize(r)
+			mustDeny(t, d, "revoked")
+			if d.Entry.Tier != TierRevoked {
+				t.Fatalf("audit tier = %s, want revoked", d.Entry.Tier)
+			}
+		}
+		for _, a := range []Action{ActionRelease, ActionReportBlocked, ActionWhoami, ActionListTasks} {
+			r := Request{Agent: "hanthor/muse", Repo: "o/r", Issue: 1, Action: a, Tier: TierRevoked, Record: rec, Now: t0}
+			mustAllow(t, p.Authorize(r))
+		}
+	}
+}
+
+func TestRestoringARevokedAgentIsAudited(t *testing.T) {
+	p := newTestPolicy()
+	ch, ok := p.RecordTierChange("hanthor/muse", TierRevoked, Record{}, t0)
+	if !ok || !ch.Promotion || ch.From != TierRevoked || ch.To != TierNewcomer {
+		t.Fatalf("restore = %+v ok=%v", ch, ok)
+	}
+	ch, ok = p.RecordTierChange("hanthor/muse", TierContributor, Record{Revoked: true, MergedPRs: 10}, t0)
+	if !ok || ch.Promotion || ch.To != TierRevoked {
+		t.Fatalf("revocation = %+v ok=%v", ch, ok)
+	}
+}

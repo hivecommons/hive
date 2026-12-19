@@ -178,6 +178,11 @@ func TestScrubNote(t *testing.T) {
 	if len(long) != MaxNoteLength {
 		t.Fatalf("len = %d, want truncated to %d", len(long), MaxNoteLength)
 	}
+	// Bidi overrides, zero-width and BOM characters are invisible in
+	// published text and can make it read differently from what it says.
+	if out, _ := ScrubNote("safe\u202Eexe.txt\u200B\u2066x\u2069\uFEFF\u2028y\u2029z"); out != "safeexe.txtxyz" {
+		t.Fatalf("format characters survived: %q", out)
+	}
 	if out, n := ScrubNote("plain note"); out != "plain note" || n != 0 {
 		t.Fatalf("plain note changed: %q %d", out, n)
 	}
@@ -327,5 +332,17 @@ func TestFromRegistryTier(t *testing.T) {
 	}
 	if got, ok := FromRegistryTier("owner"); got != TierNewcomer || ok {
 		t.Fatalf("unknown registry tier = %s ok=%v, want newcomer fallback", got, ok)
+	}
+	// revoked is terminal: it must never fall through to an access-granting tier.
+	for _, in := range []string{"revoked", " Revoked "} {
+		if got, ok := FromRegistryTier(in); got != TierRevoked || !ok {
+			t.Fatalf("FromRegistryTier(%q) = %s ok=%v, want revoked", in, got, ok)
+		}
+	}
+	if _, err := ParseTier("revoked"); err == nil {
+		t.Fatal("ParseTier must not accept revoked as a ladder tier")
+	}
+	if TierRevoked.Rank() != 0 || TierRevoked.MayClaimSensitive() || TierRevoked.AtLeast(TierNewcomer) {
+		t.Fatal("revoked must rank below every ladder tier")
 	}
 }
