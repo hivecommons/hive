@@ -36,6 +36,27 @@
 const COPILOT_IDLE_CHROME = /\/ commands/;
 const COPILOT_BUSY_CHROME = /esc cancel|esc interrupt|esc to interrupt|◉ Working/;
 
+// Backends that run ANOTHER backend's binary and therefore draw that binary's
+// interactive UI. Every branch below classifies the UI, not the routing name,
+// so these must be folded onto the UI's owner BEFORE the branches run.
+//
+//   litellm   — config/backends.conf maps it with `litellm) echo "claude"`:
+//               Claude Code pointed at a LiteLLM proxy via ANTHROPIC_BASE_URL.
+//   fakeclaude — the fake-hub fixture CLI, claude-shaped on purpose (#24541).
+//
+// Without this, both names fell through to the generic shell-shaped branch at
+// the bottom of each classifier. That branch is not claude-aware in either
+// direction: classifyReadiness() reads a `$`-ending shell prompt as 'ready',
+// so a just-relaunched relay asked for work and typed the task prompt before
+// Claude Code was up; and classifyPane() has isWorking=false and looks for
+// `>`/`$` line endings, so it never sees claude's `⏵⏵` idle footer and a
+// finished turn stayed WORKING forever. A litellm relay therefore held a task
+// with nothing in the log after "Task credential refreshed".
+function normalizePaneBackend(backend) {
+  if (backend === 'litellm' || backend === 'fakeclaude') return 'claude';
+  return backend;
+}
+
 // Interactive pane classifier states. Keep this vocabulary small and explicit:
 // "not complete" splits into active work vs. human input needed so the relay
 // never reports success for a turn that is actually sitting at a question.
@@ -532,6 +553,7 @@ function claudeFullscreenUpsell(text) {
 }
 
 function blockingPromptKey(text, backend) {
+  backend = normalizePaneBackend(backend);
   // codex: "Do you trust the contents of this directory?" → 1. Yes, continue
   if (/Do you trust the contents of this directory/.test(text)) return '1';
   // codex: "✨ Update available[!] x -> y" → 3. Skip until next version.
@@ -585,12 +607,12 @@ function blockingPromptKey(text, backend) {
 
 
 function classifyReadiness(text, backend) {
+  backend = normalizePaneBackend(backend);
   if (backend === 'codex' && codexQuotaExhaustion(text)) return 'quota-exhausted';
-  // fakeclaude (the fake-hub fixture CLI, #24541) is claude-shaped on purpose:
-  // its login wall and ready chrome use the same wording so a client test of
-  // the interactive path exercises THIS classifier, not a special case. It
-  // draws no consent/trust menus, so only the readiness half is shared.
-  if (backend === 'fakeclaude') backend = 'claude';
+  // fakeclaude was folded onto claude above: its login wall and ready chrome
+  // use claude's wording so a client test of the interactive path exercises
+  // THIS classifier, not a special case. It draws no consent/trust menus, so
+  // only the readiness half is shared.
   if (backend === 'claude') {
       // Order matters, as it does for bob and codex below: the blocked states
       // are classified FIRST, so a pane sitting on a login or trust gate is
@@ -1187,6 +1209,7 @@ function paneUnknownAPIErrorLine(text) {
 }
 
 function classifyPane(text, backend, deps = {}) {
+  backend = normalizePaneBackend(backend);
   if (backend === 'codex' && codexQuotaExhaustion(text)) return PANE_STATE_FATAL_API_ERROR;
   let hasIdlePrompt, hasCompletionMarker, isWorking;
 
