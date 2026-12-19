@@ -1,1 +1,0 @@
-- The admin MCP's merge-settings preview now judges a per-repository required-checks change against the checks that repository actually requires (its own list or the hive-wide one), so removing a stricter list is flagged as loosening and a list that only adds checks is not ([#25390](https://github.com/hivecommons/hive/issues/25390)).
