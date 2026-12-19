@@ -6309,11 +6309,16 @@ test('#13456 reasoning: the relay drains the spool into rows with identity, toke
     assert.strictEqual(state.task_id, 'act-1');
     assert.ok(!JSON.stringify(state).includes('ghs_activitysecret') && !JSON.stringify(state).includes('SECRET PROMPT'), 'the shim state carries no token or prompt');
     const at = Date.now();
-    fs.writeFileSync(path.join(sessions, 's1', 'events.jsonl'), [
+    const sessionFile = path.join(sessions, 's1', 'events.jsonl');
+    fs.writeFileSync(sessionFile, [
       JSON.stringify({ type: 'session.start', timestamp: new Date(at - 4000).toISOString(), data: { sessionId: 's1', context: { cwd: process.cwd() } } }),
       JSON.stringify({ type: 'user.message', timestamp: new Date(at - 3000).toISOString(), data: { content: 'SECRET PROMPT TEXT' } }),
       JSON.stringify({ type: 'assistant.message', timestamp: new Date(at - 2000).toISOString(), data: { content: 'Pushing the fix branch before opening the PR.', toolRequests: [{ toolCallId: 'call_1', arguments: { command: 'git push origin fix' } }] } }),
     ].join('\n') + '\n');
+    // #22887: a just-written file's mtime can fall below the relay's start, and
+    // copilotTranscriptFiles (#25225) skips anything older; stamp it ahead.
+    const later = new Date(Date.now() + 60000);
+    fs.utimesSync(sessionFile, later, later);
     assert.ok(relayAudit.recordShimCommand({ state, op: 'git', args: ['push', 'origin', 'fix'], startedAt: at, durationMs: 10, exit: 0, cwd: state.checkout, pid: 7 }));
     assert.ok(relayAudit.recordShimCommand({ state, op: 'git', args: ['fetch', 'origin'], startedAt: at, durationMs: 5, exit: 0, cwd: state.checkout, pid: 8 }));
     assert.ok(!relayAudit.recordShimCommand({ state, op: 'git', args: ['status'], startedAt: at, durationMs: 1, exit: 0, cwd: state.checkout, pid: 9 }));
