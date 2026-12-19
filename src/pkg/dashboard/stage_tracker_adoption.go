@@ -187,10 +187,10 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		}
 	} else if forkRefused {
 		// The engine declined this fork head: it cannot push to the fork's
-		// branch and never copies fork code into the base repository, so
-		// neither the adoption clock nor Adopt now adopts it. It stays with
-		// its author (escalateUnadoptableFork may hand it to a person after
-		// the 072 dwell).
+		// branch, so neither the adoption clock nor Adopt now adopts it in
+		// place. It stays with its author until escalateUnadoptableFork
+		// supersedes it onto hive/adopt-<n> (every guard holding) or hands
+		// it to a person after the 072 dwell.
 		out.Due, out.BlockedBy = true, stagelabels.AdoptBlockedForkRehomeRefused
 	} else if v := stageTrackerAutoAdoption(it, rec, hasRec, presence, clock, now); v.Running {
 		at := v.At
@@ -504,7 +504,7 @@ func stageTrackerAdoptionBlockedText(blockedBy, policy string) string {
 		}
 		return "author maintains this repository"
 	case stagelabels.AdoptBlockedForkRehomeRefused:
-		return "the hive cannot push to this fork's branch, so it will not adopt it; it stays with its author"
+		return "the hive cannot push to this fork's branch, so it will not adopt it; an idle head the hive can move is taken over onto its own branch, otherwise it stays with its author"
 	case stagelabels.AdoptBlockedHumanClaim:
 		return "an owner or maintainer has claimed the issue: the hive will not adopt this PR unless they release the claim"
 	case stagelabels.AdoptBlockedOperatorAdmission:

@@ -26,6 +26,10 @@ func TestClassifyStageRepoAutoMergeDisabledFromHeadEvidence(t *testing.T) {
 		{name: "approve and green", detail: stageDetail{VerdictKnown: true, Verdict: approve}, want: stagelabels.ReadyForHumanMerge, wantHuman: true},
 		{name: "approve and red", detail: stageDetail{VerdictKnown: true, Verdict: approve, RedChecks: []string{"unit"}, RedChecksHead: goldenHead}, want: stagelabels.Fixing},
 		{name: "changes requested", detail: stageDetail{VerdictKnown: true, Verdict: ContributorLaneVerdict{Configured: true, Verdict: "changes_requested"}}, want: stagelabels.Fixing},
+		// projectbluefin/server#844: the trusted-bot lane rewrote the swarm's
+		// changes_requested to advisory; the review is done, so the head is a
+		// person's merge, not "waiting for a verdict".
+		{name: "advisory", detail: stageDetail{VerdictKnown: true, Verdict: ContributorLaneVerdict{Configured: true, Verdict: "advisory"}}, want: stagelabels.ReadyForHumanMerge, wantHuman: true},
 		{name: "requires human", detail: stageDetail{VerdictKnown: true, Verdict: ContributorLaneVerdict{Configured: true, Verdict: "requires_human"}}, want: stagelabels.NeedsDecision, wantHuman: true},
 		{name: "decision requested", detail: stageDetail{VerdictKnown: true, Verdict: ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve", DecisionRequested: true}}, want: stagelabels.NeedsDecision, wantHuman: true},
 		{name: "needs-rebase label", labels: []string{"needs-rebase"}, detail: stageDetail{VerdictKnown: true, Verdict: approve}, want: stagelabels.Fixing},
