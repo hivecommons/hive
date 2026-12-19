@@ -1,0 +1,1 @@
+- The admin MCP's `auto_merge.update` now sets one repository's required checks (`repo_required_checks`), so an owner can make that repository's advisory checks optional to the merge sweep without touching the hive-wide list (#25238).

@@ -51,6 +51,7 @@ func autoMergeFixture() map[string]any {
 		"max_merges":                       0,
 		"min_head_age":                     "3m0s",
 		"required_checks":                  []string{"build"},
+		"repo_required_checks":             map[string][]string{"org/a": {"build"}},
 		"allow_unprotected_base":           []string{},
 		"no_ci_ok":                         []string{},
 		"squash_only":                      []string{"org/a", "org/b"},
@@ -338,5 +339,55 @@ func TestAutoMergeUpdateHumanMergeOwnerApproval(t *testing.T) {
 	}
 	if strings.HasPrefix(removal.WideningDisclosure, "Widening:") {
 		t.Fatalf("removing a repository is not widening: %s", removal.WideningDisclosure)
+	}
+}
+
+func TestAutoMergeUpdateRepoRequiredChecksSendsOnlyTheNamedRepo(t *testing.T) {
+	p := &autoMergeProvider{settings: autoMergeFixture()}
+	h := autoMergeHandler(p)
+	preview, id := autoMergePreview(t, h, map[string]any{"repo_required_checks": map[string]any{"org/b": []any{"Shell tests"}}})
+	want := `{"repo_required_checks":{"org/b":["Shell tests"]}}`
+	if got := compactJSON(preview.Request.Body); got != want {
+		t.Fatalf("body = %s\nwant   %s", got, want)
+	}
+	if strings.HasPrefix(preview.WideningDisclosure, "No widening:") || !strings.Contains(preview.WideningDisclosure, "repo_required_checks[org/b]") {
+		t.Fatalf("setting a repository's required checks is widening: %s", preview.WideningDisclosure)
+	}
+	if _, err := h.ConfirmWrite(context.Background(), map[string]any{"confirmation_id": id}); err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+	if len(p.requests) != 1 || compactJSON(p.requests[0].Body) != want {
+		t.Fatalf("executed %+v, want body %s", p.requests, want)
+	}
+}
+
+func TestAutoMergeUpdateRepoRequiredChecksNullRemoves(t *testing.T) {
+	p := &autoMergeProvider{settings: autoMergeFixture()}
+	h := autoMergeHandler(p)
+	preview, _ := autoMergePreview(t, h, map[string]any{"repo_required_checks": map[string]any{"org/a": nil}})
+	if got, want := compactJSON(preview.Request.Body), `{"repo_required_checks":{"org/a":null}}`; got != want {
+		t.Fatalf("body = %s\nwant   %s", got, want)
+	}
+	if !strings.HasPrefix(preview.WideningDisclosure, "No widening:") {
+		t.Fatalf("removing an override is not widening: %s", preview.WideningDisclosure)
+	}
+}
+
+func TestAutoMergeUpdateRepoRequiredChecksRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		arg  map[string]any
+		want string
+	}{
+		{"empty list", map[string]any{"org/b": []any{}}, "must list at least one check"},
+		{"unknown repo", map[string]any{"org/zzz": []any{"x"}}, "is not a repository in project.repos"},
+		{"remove missing", map[string]any{"org/c": nil}, "has no override to remove"},
+	} {
+		p := &autoMergeProvider{settings: autoMergeFixture()}
+		h := autoMergeHandler(p)
+		_, err := h.PreviewWrite(context.Background(), map[string]any{"operation": WriteOpAutoMergeUpdate, "args": map[string]any{"repo_required_checks": tc.arg}})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: err = %v, want %q", tc.name, err, tc.want)
+		}
 	}
 }
