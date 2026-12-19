@@ -16,7 +16,11 @@ import (
 const (
 	externalJoinReviewTTL = 24 * time.Hour
 	externalAgentTokenTTL = time.Hour
-	externalJoinLimit     = 256
+	// externalJoinLimit is the global backstop on pending enrollments;
+	// externalJoinSourceLimit caps how many of those one source address may
+	// hold, so a single caller cannot exhaust the pool for everyone else.
+	externalJoinLimit       = 256
+	externalJoinSourceLimit = 4
 )
 
 var externalAgentName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,38}$`)
@@ -34,6 +38,7 @@ type externalJoinRequest struct {
 	Status     string    `json:"status"`
 	ExpiresAt  time.Time `json:"expires_at"`
 	agent      string
+	source     string
 	secret     [32]byte
 	deviceCode string
 	interval   time.Duration
@@ -132,12 +137,24 @@ func (s *Server) registerExternalAgentJoinRoutes() {
 		now := time.Now()
 		j.mu.Lock()
 		j.prune(now)
+		source := clientAddress(r)
+		held := 0
+		for _, other := range j.requests {
+			if other.source == source {
+				held++
+			}
+		}
+		if held >= externalJoinSourceLimit {
+			j.mu.Unlock()
+			jsonError(w, "too many pending enrollments from this address", http.StatusTooManyRequests)
+			return
+		}
 		if len(j.requests) >= externalJoinLimit {
 			j.mu.Unlock()
 			jsonError(w, "enrollment capacity reached", http.StatusTooManyRequests)
 			return
 		}
-		req := &externalJoinRequest{ID: id, agent: body.Agent, secret: sha256.Sum256([]byte(secret)), Status: "starting", ExpiresAt: now.Add(time.Minute)}
+		req := &externalJoinRequest{ID: id, agent: body.Agent, source: source, secret: sha256.Sum256([]byte(secret)), Status: "starting", ExpiresAt: now.Add(time.Minute)}
 		j.requests[id] = req
 		j.mu.Unlock()
 		gh := s.deps.Config.GitHub
