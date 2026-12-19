@@ -1,0 +1,1 @@
+- The dashboard Runs section and both desktop activity widgets now say what a run is and why their run list is empty: an unconfigured hive is told run stages are off (`runs.spektacular.enabled`) instead of seeing a bare "No active runs", and the widget footer says "no finished runs yet" because its list was never window-filtered.
