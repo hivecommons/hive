@@ -44,7 +44,9 @@ import (
 // pushes to the PR's head with their own login, whose checks go green on the
 // forge. For an issue lane the hive already records the result where it
 // records every contributor result: on the forge, through the contributor
-// identity's PR and the issue's own state. The claim lifecycle here (claimed / renewed / released) is claim
+// identity's PR and the issue's own state.
+//
+// The claim lifecycle here (claimed / renewed / released) is claim
 // bookkeeping, not a result store. It is in-memory, like the reviewer farm's
 // claim files, so a restart forgets live claims; an item is then re-offered,
 // which is the same recovery the reviewer lane already has.

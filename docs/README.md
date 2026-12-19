@@ -64,4 +64,3 @@ current deployment.
 - [Head-to-head evaluation](contribute-eval.md) — the opt-in eval task mode: sandboxed same-issue runs, pairwise scoring, Bradley-Terry ratings and the optional blinded judge.
 - [Consolidator proof run](consolidator-proof-run.md) — proof artifact from the consolidator bundling exercise; no code depends on it.
 - [`readme/`](readme/README.md) — graphics and chart data used by the root README.
-- [Consolidator proof run](consolidator-proof-run.md) — a proof artifact for the 2026-12-18 consolidator bundling exercise; no code depends on it.

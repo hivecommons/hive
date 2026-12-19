@@ -173,12 +173,17 @@ func clankerCIDispatchState() review.DispatchState {
 // the ONE selection used by both the listing and the claim-time re-check, so a
 // PR that turns green between them leaves both.
 func (s *Server) clankerCIQueueCandidates() []clankerCIQueueCandidate {
-	out := []clankerCIQueueCandidate{}
 	if s == nil {
-		return out
+		return []clankerCIQueueCandidate{}
 	}
-	actionable := s.lastActionableForPRModels()
-	if actionable == nil {
+	return s.clankerCIQueueCandidatesFrom(s.lastActionableForPRModels())
+}
+
+// clankerCIQueueCandidatesFrom builds the lane from one already-read snapshot,
+// so a caller that also reports the snapshot's staleness reads it once.
+func (s *Server) clankerCIQueueCandidatesFrom(actionable *ghpkg.ActionableResult) []clankerCIQueueCandidate {
+	out := []clankerCIQueueCandidate{}
+	if s == nil || actionable == nil {
 		return out
 	}
 	org := ""
@@ -303,11 +308,9 @@ func clankerCISnapshotMeta(actionable *ghpkg.ActionableResult) clankerLaneSnapsh
 // how current the snapshot they came from is.
 func (s *Server) clankerCIQueueItems(role string, limit int) ([]clankerRoleWorkItem, int, clankerLaneSnapshotMeta) {
 	items := []clankerRoleWorkItem{}
-	meta := clankerLaneSnapshotMeta{}
-	if s != nil {
-		meta = clankerCISnapshotMeta(s.lastActionableForPRModels())
-	}
-	cands := s.clankerCIQueueCandidates()
+	actionable := s.lastActionableForPRModels()
+	meta := clankerCISnapshotMeta(actionable)
+	cands := s.clankerCIQueueCandidatesFrom(actionable)
 	claims := s.clankerLaneClaims()
 	for _, c := range cands {
 		if len(items) >= limit {

@@ -424,7 +424,7 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			"clanker_agent_runners":         s.clankerRunnerCounts(time.Now()),
 			"clanker_agent_roles_available": clankerAgentRoleChoices(cfg),
 			// Which roles have a work lane a Clanker can actually be handed
-			// (review queue, issue lane) and which have none, with the reason
+			// (review queue, issue lane, CI queue) and which have none, with the reason
 			// (clanker_role_lanes.go, hivecommons/hive#25060). The dashboard
 			// uses it so an operator does not grant a role that would sit idle.
 			"clanker_agent_role_lanes": clankerAgentRoleLaneChoices(cfg),

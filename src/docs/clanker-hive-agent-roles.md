@@ -392,7 +392,9 @@ the stage engine has seen it, a `claim_key`, and `claimed_by` /
 `claim_expires_at` while another worker holds it. Claiming is exclusive, so
 two Clankers cannot take the same PR: the second gets `409` and the holder's
 name. The lane is re-read at claim time, so a PR whose checks went green
-between listing and claim is refused instead of handed out.
+between listing and claim is refused once a newer enumeration has landed (inside
+one cycle it stays claimable, so re-check `head_sha` and the checks before
+pushing).
 
 The page also says how current it is. The lane is served from the last stored
 enumeration, which can be a last-good copy for repositories GitHub refused
