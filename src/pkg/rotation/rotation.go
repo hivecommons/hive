@@ -2619,8 +2619,9 @@ func (r HeadroomResponse) LowestPctRemainingFor(provider string) (float64, bool)
 // backends spend, and false when none of them has a reading. A lane whose
 // provider set is empty (or resolves to none of them) has no reading at all —
 // unknown, never 0, so a missing probe cannot silently stop the lane.
-// Providers outside the set are ignored: the GitHub REST budget a review lane
-// never spends, or a CLI no agent runs, must not hold its floor
+// Providers outside the set are ignored: the Copilot premium-request quota
+// (provider "github") of a lane that runs no reviewer on copilot, or a CLI
+// no agent runs, must not hold its floor
 // (hivecommons/hive#25260).
 func (r HeadroomResponse) LowestPctRemainingForProviders(providers []string) (float64, bool) {
 	if len(providers) == 0 {

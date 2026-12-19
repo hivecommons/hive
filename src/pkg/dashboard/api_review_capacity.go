@@ -89,8 +89,10 @@ func buildReviewCapacity(in reviewCapacityInput) reviewCapacity {
 	}
 	// The review lane's floor is the lowest quota among the providers its own
 	// reviewers spend (hivecommons/hive#25260). Measuring across every
-	// provider let the GitHub REST budget — which no reviewer spends — throttle
-	// reviews, and left failed probes free to read as 0. With no readable
+	// provider let a provider no reviewer runs on (on hive's own hive the
+	// Copilot premium-request quota, provider "github", while every reviewer
+	// ran on claude) throttle reviews, and left failed probes free to read as
+	// 0. A reviewer that does run on copilot puts "github" in the set. With no readable
 	// reviewer provider the floor is unknown (-1), which never fires, rather
 	// than 0, which would stop the lane on a missing probe.
 	guardPct := float64(-1)
@@ -140,7 +142,9 @@ func (s *Server) reviewCapacityNow(dispatch review.DispatchState) reviewCapacity
 // reviewerUsageProviders lists the usage providers the reviewer lane actually
 // spends: every enabled review-capable agent's effective backend from the
 // runtime route snapshot (the per-agent override the launcher uses, not just
-// the saved config) plus every review.perspective_models backend pin, each
+// the saved config), every backend in that agent's review_models pool, the
+// review.bot_author_model backend, and every review.perspective_models
+// backend pin, each
 // resolved by the same rotation.UsageProviderForBackend the
 // /api/providers/headroom gauge groups agents with. Sorted and de-duplicated;
 // empty when no reviewer backend resolves to a provider, which reads as
@@ -162,6 +166,20 @@ func (s *Server) reviewerUsageProviders(routes map[string]agentRoute) []string {
 		if b := strings.TrimSpace(backend); b != "" {
 			backends[b] = true
 		}
+		// A review_models pool entry names the backend an independent
+		// review runs on (review.chooseReviewModel's ReviewModelChoice.Backend,
+		// carried as DispatchKick.ReviewBackend), which need not be the
+		// reviewer agent's own launch backend.
+		for _, entry := range ac.ReviewModels.Pool {
+			if b := strings.TrimSpace(entry.Backend); b != "" {
+				backends[b] = true
+			}
+		}
+	}
+	// review.bot_author_model may name its own backend (`copilot/<model>`):
+	// a review of a bot-authored PR spends that backend's provider.
+	if b, _ := cfg.Review.BotAuthorModelRef(); b != "" {
+		backends[b] = true
 	}
 	// A perspective pinned to its own backend spends that backend's provider,
 	// not the reviewer agent's (review.perspective_models, and the

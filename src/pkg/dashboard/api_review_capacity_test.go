@@ -20,7 +20,7 @@ func TestBuildReviewCapacity(t *testing.T) {
 	reading := func(provider string, pct int) rotation.Headroom {
 		return rotation.Headroom{Provider: provider, Available: true, PctRemaining: pct, CapturedAt: time.Now()}
 	}
-	failedProbe := rotation.Headroom{Provider: "anthropic", PctRemaining: 0}
+	failedProbe := rotation.Headroom{Provider: "anthropic", PctRemaining: 0, ProbeErr: errors.New("probe failed"), ProbeErrCause: rotation.ProbeCauseProbeFailed}
 	pending := func(n int, head string) review.PendingReview {
 		return review.PendingReview{Repo: "o/r", Number: n, HeadSHA: head, Perspective: review.PerspectiveCorrectness}
 	}
@@ -75,7 +75,8 @@ func TestBuildReviewCapacity(t *testing.T) {
 func ptr[T any](v T) *T { return &v }
 
 // The review lane's headroom guard must read only the providers its own
-// reviewers spend; a GitHub REST budget reading, or a provider whose probe
+// reviewers spend; a Copilot premium-request reading (provider "github") when
+// no reviewer runs on copilot, or a provider whose probe
 // failed, must never stop reviews, while a genuinely exhausted reviewer
 // provider still must (hivecommons/hive#25260).
 func TestReviewCapacityHeadroomReadsReviewerProvidersOnly(t *testing.T) {
@@ -87,7 +88,8 @@ func TestReviewCapacityHeadroomReadsReviewerProvidersOnly(t *testing.T) {
 		return rotation.Headroom{Provider: provider, Available: true, PctRemaining: 0, CapturedAt: now, ProbeErr: errors.New("probe failed"), ProbeErrCause: cause}
 	}
 	// The live snapshot measured on hive's own hive: reviewer provider
-	// anthropic at 98%, the GitHub REST budget at 2%, and probe failures on
+	// anthropic at 98%, the Copilot premium-request quota (provider "github",
+	// which no reviewer ran on) at 2%, and probe failures on
 	// kiro (no credentials), google (probe killed) and openai (auth required).
 	live := rotation.HeadroomResponse{Providers: []rotation.Headroom{
 		reading("anthropic", 98),
@@ -189,6 +191,29 @@ func TestReviewerUsageProvidersFollowsReviewerBackends(t *testing.T) {
 		t.Fatalf("reviewer providers with a runtime switch = %v, want [github]", got)
 	}
 
+	// A review_models pool entry on another backend is what an independent
+	// review actually runs on, so its provider counts.
+	routes = nil
+	cfg.Agents["reviewer"] = config.AgentConfig{Backend: "claude", Enabled: true, ReviewModels: config.ReviewModelsConfig{
+		Pool: []config.ReviewModelPoolEntry{{Backend: "copilot", Model: "gpt-6"}},
+	}}
+	if got := s.reviewerUsageProviders(routes); strings.Join(got, ",") != "anthropic,github" {
+		t.Fatalf("reviewer providers with a copilot review_models pool = %v, want [anthropic github]", got)
+	}
+
+	// review.bot_author_model may pin its own backend.
+	cfg.Agents["reviewer"] = config.AgentConfig{Backend: "claude", Enabled: true}
+	cfg.Review.BotAuthorModel = "codex/gpt-6-luna"
+	if got := s.reviewerUsageProviders(routes); strings.Join(got, ",") != "anthropic,openai" {
+		t.Fatalf("reviewer providers with a bot_author_model backend = %v, want [anthropic openai]", got)
+	}
+	// A bare bot_author_model names no backend and adds nothing.
+	cfg.Review.BotAuthorModel = "gpt-6-luna"
+	if got := s.reviewerUsageProviders(routes); strings.Join(got, ",") != "anthropic" {
+		t.Fatalf("reviewer providers with a bare bot_author_model = %v, want [anthropic]", got)
+	}
+	cfg.Review.BotAuthorModel = ""
+
 	// A backend no provider is known for resolves to nothing: unknown
 	// headroom rather than a floor of 0.
 	routes = map[string]agentRoute{"reviewer": {Backend: "mystery-cli"}}
@@ -210,7 +235,10 @@ func reviewCapacityServerWithHeadroom(t *testing.T, resp rotation.HeadroomRespon
 	return s
 }
 
-func TestReviewCapacityNowIgnoresTheGithubBudget(t *testing.T) {
+// A scanner on copilot spends the Copilot premium-request quota (provider
+// "github"); with every reviewer on claude that quota must not hold the
+// review lane's floor.
+func TestReviewCapacityNowIgnoresANonReviewerCopilotQuota(t *testing.T) {
 	now := time.Now()
 	s := reviewCapacityServerWithHeadroom(t, rotation.HeadroomResponse{Providers: []rotation.Headroom{
 		{Provider: "anthropic", Available: true, PctRemaining: 98, CapturedAt: now},
