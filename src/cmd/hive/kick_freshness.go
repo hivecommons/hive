@@ -251,6 +251,6 @@ func observeKickFreshnessBlackout(dash *dashboard.Server, snapshot *github.Actio
 				lastGood = at.UTC().Format(time.RFC3339)
 			}
 		}
-		dash.AddSystemAlert(alertID, "warning", fmt.Sprintf("All kicks withheld by freshness checks for %d cycles; stale repositories: %d; last good enumeration: %s", cycles, staleCount, lastGood))
+		dash.AddSystemAlert(alertID, "warning", fmt.Sprintf("All kicks withheld by freshness checks (or enumeration failing with no last-good snapshot) for %d cycles; stale repositories: %d; last good enumeration: %s", cycles, staleCount, lastGood))
 	}
 }

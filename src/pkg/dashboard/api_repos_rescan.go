@@ -68,8 +68,12 @@ func reposRescanRowResult(r ReposRescanResult) *RowActionResult {
 	return nil
 }
 
-// handleReposRescan re-enumerates the watched repositories' open issues and
-// pull requests on demand and republishes the dashboard status snapshot, so
+// handleReposRescan starts (or joins) an on-demand re-enumeration of the
+// watched repositories' open issues and pull requests and answers 202 at once;
+// the scan runs in a background goroutine and its outcome is read from
+// GET /api/repos/rescan. The audit user is captured from the request before
+// the goroutine starts, since the request context ends with the response.
+// The scan republishes the dashboard status snapshot, so
 // the REPOSITORIES cards show the current tickets without waiting out the
 // governor's eval interval (up to several minutes in idle/quiet mode).
 //

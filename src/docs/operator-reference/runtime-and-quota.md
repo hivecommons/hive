@@ -983,8 +983,10 @@ them exactly as before. What changes:
   enumeration refusal, not evidence the item closed): those last-good refs are
   dispatched so the agent re-checks them (`kick ref allowed from last-good
   snapshot`). A kick whose refs all fail is not sent; two consecutive cycles in
-  which every kick is withheld raise the `kick-freshness-blackout` dashboard
-  alert. A confirming read that
+  which every kick is withheld, or in which enumeration failed with no
+  last-good snapshot to plan from (no kick was ever assembled; the alert then
+  reads `stale repositories: 0`, `last good enumeration: unknown`), raise the
+  `kick-freshness-blackout` dashboard alert. A confirming read that
   errors is retried once; if it still fails the ref is kept with its
   freshness recorded as unknown (`kick ref unreadable: freshness unknown,
   kick allowed`) rather than treated as failed, since an unanswered read is

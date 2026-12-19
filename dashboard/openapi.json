@@ -43816,7 +43816,57 @@
         "description": "Re-enumerates every monitored repository's open issues and pull requests against the forge and republishes the status snapshot, so the dashboard's REPOSITORIES cards reflect the current tickets without waiting out the governor's eval interval. Read-only with respect to the hive: it runs the enumeration half of the eval cycle only - no governor mode change, no agent kicks, no advisory posting. Server-debounced (30s): a call inside the window returns the previous scan's counts with status \"debounced\" and retry_after_s, and a call while a scan is running returns status \"in-progress\". The scan runs in the background: a request that starts or joins one answers 202 with status \"in-progress\" immediately; poll GET /api/repos/rescan for the outcome.",
         "responses": {
           "202": {
-            "description": "A scan was started or is already running; the counts are the previous scan's. Poll GET /api/repos/rescan for the result."
+            "description": "A scan was started or is already running; the counts are the previous scan's. Poll GET /api/repos/rescan for the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "rescanned",
+                        "in-progress",
+                        "failed",
+                        "idle"
+                      ]
+                    },
+                    "error": {
+                      "type": "string",
+                      "description": "Why the latest attempt failed (status \"failed\" only)."
+                    },
+                    "issues": {
+                      "type": "integer",
+                      "description": "Actionable open issues across all monitored repositories."
+                    },
+                    "prs": {
+                      "type": "integer",
+                      "description": "Open pull requests across all monitored repositories."
+                    },
+                    "hold": {
+                      "type": "integer",
+                      "description": "Items suppressed by a hold label."
+                    },
+                    "repos": {
+                      "type": "integer",
+                      "description": "Number of repositories scanned."
+                    },
+                    "scanned_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "retry_after_s": {
+                      "type": "integer",
+                      "description": "Seconds until another scan is allowed (debounced responses only)."
+                    },
+                    "result": {
+                      "type": "object",
+                      "description": "Shared row-action outcome for the dashboard toast."
+                    }
+                  }
+                }
+              }
+            }
           },
           "200": {
             "description": "Previous scan's counts when debounced; the only 200 outcome. failed and idle are never returned by POST - read them from GET.",

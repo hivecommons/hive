@@ -149,7 +149,7 @@ review are settled.
 | `POST` | `/api/hives/{id}/heartbeat` | Dashboard auth/session | Hives Heartbeat | `pkg/dashboard/api_contribute.go:492` |
 | `DELETE` | `/api/hives/{id}` | Owner only | Hives Delete | `pkg/dashboard/api_contribute.go:493` |
 | `POST` | `/api/hives/onboard` | Dashboard auth/session | Hives Onboard | `pkg/dashboard/api_contribute.go:494` |
-| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2295` |
+| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2297` |
 
 ### Activity observation provenance
 

@@ -594,6 +594,8 @@ func runEvalCycle(
 	if cachedSnapshot == nil && source == evalSourceCached {
 		logger.Info("eval cycle: cached snapshot absent or stale; enumerating")
 	}
+	// Deferred because the enumeration-failure fallback below also assigns
+	// cachedSnapshot; the step name must be recorded for that path too.
 	defer func() {
 		if cachedSnapshot != nil {
 			budgetDecision.SkippedSteps = append(budgetDecision.SkippedSteps, cachedSnapshotSkippedStep)
@@ -650,7 +652,9 @@ func runEvalCycle(
 
 	var actionable *github.ActionableResult
 	// enumFallback marks a cycle planning from the last-good snapshot after a
-	// failed enumeration. The snapshot is wholly stale, so the per-item
+	// failed enumeration. The snapshot is normally wholly stale (unless a
+	// concurrent pass just published a fresh one, which is only extra
+	// conservatism here), so the per-item
 	// freshness guard cannot confirm anything; the claim ledger is then the
 	// only protection against re-offering an already-claimed issue.
 	enumFallback := false
@@ -789,7 +793,10 @@ func runEvalCycle(
 		applyDuplicatePRGuard(github.WithRESTCaller(ctx, "hive:duplicate_pr_guard"), cfg, ghClient, actionable, logger)
 		syncForgeIssueStages(ctx, cfg, ghClient, actionable, logger)
 	}
-	if enumFallback {
+	if enumFallback || (source == evalSourceCached && cachedSnapshot == nil) {
+		// A cached wake whose snapshot was wholly stale enumerated fresh
+		// (SkipOptional was forced by the cached source), so the full guard
+		// above was skipped; the read-only claim filters still must run.
 		// Read-only claim filters only (no GitHub or ledger writes): the
 		// fallback snapshot is wholly stale and the per-item freshness guard
 		// cannot confirm it, so the recorded claims are what stop an
