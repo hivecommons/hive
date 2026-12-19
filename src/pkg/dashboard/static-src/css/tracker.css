@@ -387,6 +387,14 @@
     .config-info.ham-acted.ham-acted-blocked { border-style: dashed; background: color-mix(in srgb, var(--yellow) 16%, transparent); border-color: color-mix(in srgb, var(--yellow) 60%, transparent); color: var(--yellow); }
     .config-info.ham-acted.ham-acted-blocked:hover, .config-info.ham-acted.ham-acted-blocked:focus-visible { background: var(--yellow); border-color: var(--yellow); color: var(--bg); }
     .ham-acted-tip { white-space: normal; text-align: left; font-weight: 400; }
+    /* One-line result of the last row action, shown for ten minutes under
+       the strip (hivecommons/hive#25432); the history badge keeps the
+       full trail. Green while it went through, amber when something is
+       still in the way, red when it failed. */
+    .ham-row-result { margin: 0; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+    .ham-row-result-addressed, .ham-row-result-waiting, .ham-row-result-pending, .ham-row-result-executing { color: var(--green); }
+    .ham-row-result-nochange, .ham-row-result-stuck, .ham-row-result-blocked { color: var(--yellow); }
+    .ham-row-result-failed { color: var(--red); }
     /* Sentinel-flagged PR, #13535 follow-up: the chip beside needs rebase /
        regressed, and the human-decision chevron itself when its word
        reads "Sentinel alert · needs human". Danger-tinted from the
