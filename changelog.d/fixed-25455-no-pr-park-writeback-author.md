@@ -1,1 +1,0 @@
-- The safety net that parks an issue the hive answered without a pull request now tells the write-back gate who filed the issue, so the hive's own issues are parked without an opt-in label, and a park the gate refuses is logged once with the reason instead of leaving the issue at `stage/010-actionable` with no explanation (#25455).
