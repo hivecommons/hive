@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 )
@@ -213,7 +214,9 @@ func (h *ContributeWSHub) claimClankerReview(c *ContributorConnection, queue []g
 		taskID := clankerReviewTaskIDPrefix + randomHex(8)
 		h.clankerReviewOffers[taskID] = clankerReviewOffer{TaskID: taskID, Repo: entry.Repo, Number: entry.Number, HeadSHA: entry.HeadSHA, Title: entry.Title, Login: login, Identity: identityOf(c), OfferedAt: now}
 		h.logger.Info("[contribute-ws] clanker review offered", "username", login, "task", taskID, "repo", entry.Repo, "number", entry.Number, "head", entry.HeadSHA)
-		return &WSMessage{Type: clankerReviewAssignType, Seq: h.nextSeq(), Kind: "clanker-review", TaskID: taskID, Repo: entry.Repo, Number: entry.Number, HeadSHA: entry.HeadSHA, BaseBranch: entry.BaseRef, Title: entry.Title, Prompt: clankerReviewPrompt(entry)}
+		return &WSMessage{Type: clankerReviewAssignType, Seq: h.nextSeq(), Kind: "clanker-review", TaskID: taskID, Repo: entry.Repo, Number: entry.Number, HeadSHA: entry.HeadSHA, BaseBranch: entry.BaseRef, Title: entry.Title,
+			URL: fmt.Sprintf("https://github.com/%s/pull/%d", entry.Repo, entry.Number), Forge: config.ForgeGitHub, Host: "github.com",
+			Prompt: clankerReviewPrompt(entry)}
 	}
 	msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
 	msg.Message = "no eligible review-queue pull request in a repository your external-verdict grant covers"
