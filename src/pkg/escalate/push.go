@@ -38,12 +38,21 @@ const (
 // ellipsis marks text shortened to fit a provider limit.
 const ellipsis = "…"
 
+// Sink names, as registered with the dispatcher and as DispatchTo addresses
+// them (#25214).
+const (
+	SinkNtfy      = "ntfy"
+	SinkPushover  = "pushover"
+	SinkPagerDuty = "pagerduty"
+	SinkEmail     = "email"
+)
+
 type NtfySink struct {
 	URL, Token string
 	Client     *http.Client
 }
 
-func (s *NtfySink) Name() string { return "ntfy" }
+func (s *NtfySink) Name() string { return SinkNtfy }
 func (s *NtfySink) Deliver(ctx context.Context, ev Event) error {
 	// Scrub here as well as in Dispatch: the sinks are exported and can be
 	// delivered to directly, so the guarantee must not depend on which door
@@ -88,7 +97,7 @@ type PushoverSink struct {
 	Client            *http.Client
 }
 
-func (s *PushoverSink) Name() string { return "pushover" }
+func (s *PushoverSink) Name() string { return SinkPushover }
 func (s *PushoverSink) Deliver(ctx context.Context, ev Event) error {
 	ev = scrubEvent(ev)
 	ev = filterEventProse(ev)
@@ -126,7 +135,7 @@ type PagerDutySink struct {
 	Client     *http.Client
 }
 
-func (s *PagerDutySink) Name() string { return "pagerduty" }
+func (s *PagerDutySink) Name() string { return SinkPagerDuty }
 func (s *PagerDutySink) Deliver(ctx context.Context, ev Event) error {
 	ev = scrubEvent(ev)
 	ev = filterEventProse(ev)

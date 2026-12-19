@@ -174,6 +174,13 @@
   --safe-area-right: env(safe-area-inset-right, 0px);
   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --safe-area-left: env(safe-area-inset-left, 0px);
+  /* The fixed Ask Hive button (chat.css): its painted size and its inset
+     from the viewport corner. Content that ends under it reserves the
+     clearance below, so the last row's title and kebab never sit under the
+     thumb target. Both shrink together on a phone. */
+  --chat-fab-size: 48px;
+  --chat-fab-inset: var(--sp-8);
+  --chat-fab-clearance: calc(var(--chat-fab-size) + var(--chat-fab-inset));
   /* Tracker row actions: the select/kebab gutter, its resting emphasis
      and the (hover-only) fade up to full emphasis. */
   --ham-gutter: 1.75em;
@@ -209,6 +216,14 @@
   --ham-phone-chip-pad-y: calc(var(--sp-1) * var(--ham-phone-pill-scale));
   --ham-phone-chip-pad-x: calc(var(--sp-4) * var(--ham-phone-pill-scale));
   --ham-phone-act-fs: calc(var(--fs-base) * var(--ham-phone-pill-scale) + var(--sp-1));
+  /* The merged odometer keeps its counts on a phone: the all-time number
+     stays the chip's first line and "N today · N this week · R/hr" rides a
+     second line at this size (it was --fs-xs on desktop, which the phone
+     floor already lifts to --fs-sm). */
+  --ham-odo-summary-fs: var(--fs-sm);
+  /* Loading skeleton: the shimmer cycle and the lead line's share. */
+  --ham-skeleton-cycle: 1.2s;
+  --ham-skeleton-lead-w: 60%;
   --ham-phone-soft-bg: color-mix(in srgb, var(--amber) 16%, var(--panel));
   --ham-phone-soft-line: color-mix(in srgb, var(--amber) 55%, var(--line-strong));
   --ham-phone-soft-ink: var(--text);
@@ -326,4 +341,14 @@ body.light-mode {
   --accent: var(--red);
   --oc-accent: var(--red);
   --cc-amber: var(--status-warn);
+}
+
+/* Phone: the Ask Hive button shrinks into the corner (chat.css). Declared
+   here so the activity monitor's reserved gutter below the rows tracks the
+   same size. Matches the chat panel's own phone breakpoint. */
+@media (max-width: 500px) {
+  :root {
+    --chat-fab-size: 40px;
+    --chat-fab-inset: var(--sp-5);
+  }
 }

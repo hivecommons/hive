@@ -1090,7 +1090,11 @@
       // The person chip leads, then the end-user mark (an issue a customer
       // filed), then the sentinel and the other chips.
       const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
-      const lead = person + endUser + sentinel;
+      // The viewer's own watch on a PR (#25219): the eye badge beside the
+      // stage chip, only for the operator who watches it (the list is
+      // per-viewer, from GET /api/pr-follow).
+      const watch = typeof stageTrackerWatchBadgeHtml === 'function' ? stageTrackerWatchBadgeHtml(item) : '';
+      const lead = person + endUser + sentinel + watch;
       const mods = allMods.slice()
         .filter(m => !personMod(m))
         .filter(m => !gated || STAGE_TRACKER_GATE_MODS.indexOf(m) < 0)

@@ -78,6 +78,26 @@ func TestAgentTokenRefreshWarningUsesExplicitCondition(t *testing.T) {
 	}
 }
 
+func TestReviewFixerConfigWarningStaysLocal(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const msg = "review fixer config"
+	const issue = `red PRs owned by agent "supervisor" cannot be repaired: its mode ADVISORY cannot push and no push-capable fixer is configured; set review.fixer_agent to an enabled agent in mode ISSUES_AND_PRS or above`
+	for range 5 {
+		logger.Warn(msg, "issue", issue)
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("configuration warnings produced fleet observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "review.fixer_agent"); n != 5 {
+		t.Fatalf("local logs lost the configuration remedy: %s", out.String())
+	}
+	logger.Warn("review fixer config load failed", "error", "unexpected failure")
+	logger.Error(msg, "error", "unexpected failure")
+	if len(*seen) != 2 || (*seen)[0].class != fleetreport.ClassUnclassifiedRepeated || (*seen)[1].class != fleetreport.ClassUnclassifiedRepeated {
+		t.Fatalf("other failures must remain reportable: %+v", *seen)
+	}
+}
+
 func TestSignedCommitOwnershipSkipStaysInLogsWithoutFleetReport(t *testing.T) {
 	logger, seen, out := newFeed(t)
 	const msg = "signed-commit reconciler: skipped; the PR keeps an unsigned commit"

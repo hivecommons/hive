@@ -133,6 +133,51 @@ func TestSandboxSpoolIssue_DedupesByTitle(t *testing.T) {
 	}
 }
 
+// The #25187 same-pass fold reaches spool-relayed requests too: a twin and
+// its fold request staged in one sweep share the tick's create memory, so
+// the second folds into the issue the first just created even though the
+// mock listing (like GitHub's, seconds after a create) never shows it.
+func TestSandboxSpoolIssue_FoldsIntoTwinCreatedInSameSweep(t *testing.T) {
+	m := &consolidationMock{}
+	srv := consolidationMockServer(t, nil, m)
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	c.appBotLogin = testBot
+	withReviewDir(t)
+	withIssueDir(t)
+	manifests := withSandboxSpools(t)
+	spool, _ := newSandboxSpool(t, manifests, "scanner", false)
+	c.SetSandboxSpoolRelays(func(string, int, string) error { return nil }, nil)
+
+	// Staged requests keep their spool names and are served in directory
+	// order, so "a" is the twin and "b" the request that must fold into it.
+	key := testSpoolKey("scanner")
+	twinPath := writeSignedSpoolKind(t, spool, "a-twin.json", key, crux.SandboxSpoolKindIssue, IssueRequest{
+		Repo: "o/r", Agent: "scanner",
+		Title: "[scanner] flaky retry assertion in client_test.go",
+		Body:  "TestRetry at pkg/foo/client_test.go:120 races the ticker",
+	})
+	foldPath := writeSignedSpoolKind(t, spool, "b-fold.json", key, crux.SandboxSpoolKindIssue, IssueRequest{
+		Repo: "o/r", Agent: "scanner",
+		Title: "[scanner] missing cleanup leaks goroutines in client_test.go",
+		Body:  "TestDial at pkg/foo/client_test.go:310 never cancels its context",
+	})
+	c.ProcessReviewRequestsOnce(context.Background())
+
+	if twin := readIssueResultFile(t, twinPath); !twin.OK || twin.Consolidated || twin.Number != 99 {
+		t.Fatalf("twin result = %+v, want a plain create of #99", twin)
+	}
+	if m.created != 1 {
+		t.Fatalf("created %d issues, want 1 — the second spooled request belongs on the issue the sweep just created", m.created)
+	}
+	if len(m.commentedOn) != 1 || m.commentedOn[0] != 99 {
+		t.Fatalf("comments posted on %v, want exactly one on #99", m.commentedOn)
+	}
+	if fold := readIssueResultFile(t, foldPath); !fold.OK || !fold.Consolidated || fold.ConsolidatedReason != "file_set" || fold.Number != 99 {
+		t.Errorf("fold result = %+v, want ok/consolidated(file_set) naming #99", fold)
+	}
+}
+
 // A comment goes through too, as the same agent.
 func TestSandboxSpoolIssue_PostsComment(t *testing.T) {
 	commented := 0

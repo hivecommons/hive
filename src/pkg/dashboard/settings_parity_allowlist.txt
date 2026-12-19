@@ -630,6 +630,10 @@ notifications.discord.rfc_backlink_comment # opt-in rich RFC notify gates; yaml-
 notifications.discord.rfc_format # opt-in rich RFC notify gates; yaml-only, documented in docs/notifications.md (#15926)
 notifications.discord.rfc_include_private # opt-in rich RFC notify gates; yaml-only, documented in docs/notifications.md (#15926)
 notifications.discord.rfc_threads # opt-in rich RFC notify gates; yaml-only, documented in docs/notifications.md (#15926)
+notifications.pr_events.allowed_channels[] # PR notice channel allowlist; yaml-only until the Settings PR events panel lands (#25215, #25218)
+notifications.pr_events.burst_period # PR notice coalescing window; yaml-only until the Settings PR events panel lands (#25215, #25218)
+notifications.pr_events.burst_threshold # PR notice coalescing threshold; yaml-only until the Settings PR events panel lands (#25215, #25218)
+notifications.pr_events.settle_window # PR notice settle window; yaml-only until the Settings PR events panel lands (#25215, #25218)
 planning.design_labels[] # TODO #11854
 planning.plan_labels[] # TODO #11854
 project.agent_issue_decision_policy # TODO #12851
@@ -1080,6 +1084,17 @@ ask.discord.channel_ids[] # TODO #22099 (Ask on Discord; edited in hive.yaml, Se
 ask.discord.channel_per_hour # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)
 ask.discord.enabled # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)
 ask.discord.escalation_channel_id # TODO #22099 (Ask on Discord; edited in hive.yaml, Settings control pending)
+intake.discord.bot_token_file # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.channels[].all_messages # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.channels[].channel_id # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.channels[].labels[] # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.channels[].project # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.channels[].repo # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.enabled # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.labels[] # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.operators[] # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.store_file # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
+intake.discord.title_prefix # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
 governor.flow_balance.enabled # TODO #22459 (deterministic auto-balancer; the suggestion and Apply live in the alert banner and Drain mode in the sidebar, so the yaml-only on/off switch has no Settings control yet)
 governor.flow_balance.interval_s # see governor.flow_balance.enabled
 hub.owner_actions[] # opt-in owner-action allowlist for self-service hives; yaml-only on the spoke hub config, no Settings control yet (#24408 follow-up)

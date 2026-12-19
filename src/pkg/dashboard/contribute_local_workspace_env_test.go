@@ -36,8 +36,7 @@ import (
 // them, so neither launch site can regress quietly — the same technique, and
 // the same rationale, as contribute_pane_cwd_test.go.
 
-// launchLineFor returns the line in block that assembles the command typed into
-// the pane (the AGENT_LAUNCH_CMD export for local mode).
+// launchLineFor returns the first line in the launch block containing needle.
 func launchLineFor(t *testing.T, block, needle, label string) string {
 	t.Helper()
 	for _, line := range strings.Split(block, "\n") {
@@ -81,9 +80,9 @@ func TestLocalModeLaunchCarriesWorkspaceDirInline(t *testing.T) {
 func TestLocalModePaneCwdIsNotMistakenForEnvironment(t *testing.T) {
 	block := contributeHiveLaunchBlock(t)
 
-	newSession := launchLineFor(t, block, "tmux new-session", "local mode")
-	if !strings.Contains(newSession, "-c ") {
-		t.Errorf("expected new-session to still set the pane working directory: %s", strings.TrimSpace(newSession))
+	newSession := launchLineFor(t, block, "contributor_agent_tmux_new_session ", "local mode")
+	if !strings.Contains(newSession, `-c "$HIVE_WORKSPACE_DIR"`) {
+		t.Errorf("expected new-session to set the pane working directory from HIVE_WORKSPACE_DIR: %s", strings.TrimSpace(newSession))
 	}
 
 	// The substantive property: ignoring comments, HIVE_WORKSPACE_DIR must be
@@ -92,25 +91,18 @@ func TestLocalModePaneCwdIsNotMistakenForEnvironment(t *testing.T) {
 	// and the other the `-c` itself, so a count-based assertion could never
 	// fail and would only look like coverage.
 	usedAsAssignment := false
-	usedAsPaneCwd := false
 	for _, line := range strings.Split(block, "\n") {
+		if line == newSession {
+			continue
+		}
 		code := line
 		if i := strings.Index(code, "#"); i >= 0 {
 			code = code[:i]
 		}
-		if !strings.Contains(code, "HIVE_WORKSPACE_DIR") {
-			continue
-		}
-		if strings.Contains(code, "tmux new-session") {
-			usedAsPaneCwd = true
-			continue
-		}
 		if strings.Contains(code, "HIVE_WORKSPACE_DIR=") {
 			usedAsAssignment = true
+			break
 		}
-	}
-	if !usedAsPaneCwd {
-		t.Error("expected the pane working directory to still come from HIVE_WORKSPACE_DIR")
 	}
 	if !usedAsAssignment {
 		t.Error("HIVE_WORKSPACE_DIR is used only to set the pane's working directory. `-c` sets the " +

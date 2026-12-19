@@ -5,6 +5,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // Stage labels the write-back gate kept off a PR (hivecommons/hive#15122
@@ -153,4 +154,12 @@ func withSuppressedStageNote(o Ownership, stage string) Ownership {
 	}
 	o.Reason += " (the hive holds it at " + stage + "; the write-back gate kept the label off GitHub)"
 	return o
+}
+
+// suppressedByOptInOnly reports a stage label the write-back gate kept off
+// GitHub only because the item lacks the repository's opt-in label. On a
+// hive that requires that label on people's items this is the steady
+// state, not a policy fault, so the PR is placed by its recorded stage.
+func suppressedByOptInOnly(reason string) bool {
+	return strings.HasPrefix(strings.TrimSpace(reason), writeback.ReasonNeedsLabel)
 }

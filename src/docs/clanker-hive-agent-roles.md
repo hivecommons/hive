@@ -288,8 +288,13 @@ The hive applies the same admission a resident verdict gets:
 - a reviewer may not review its own PR;
 - one verdict per PR, head and perspective. A repeat is refused rather than
   overwriting the first;
-- rate limits apply: 30 verdicts per reviewer per hour, and 10 external
-  verdicts per PR per hour across all reviewers.
+- rate limits apply: `review.external_verdicts.reviewer_limit_per_hour`
+  verdicts per reviewer per hour (default 30), and
+  `review.external_verdicts.pr_limit_per_hour` external verdicts per PR per
+  hour across all reviewers (default 10). Each perspective verdict costs one
+  admission, so an owner running a Clanker fleet raises the reviewer limit to
+  reach its throughput; the defaults are a backstop against a runaway client,
+  and a `429` names the field to raise.
 
 The review is posted as a `COMMENT` review, never an approval. Refusals map to
 `403` (unauthorized or author self-review), `409` (duplicate), `429` (rate

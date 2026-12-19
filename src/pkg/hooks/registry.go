@@ -172,6 +172,30 @@ func validateParams(h Hook) error {
 				return fmt.Errorf("notify: unknown priority %q (allowed: high, default, low)", p)
 			}
 		}
+		// route: operators hands PR transitions to the notice engine
+		// (#25215). It is the only route value; a typo must fail at load time
+		// rather than silently falling back to the fan-out notifier.
+		if route := strings.TrimSpace(h.Params[NotifyParamRoute]); route != "" &&
+			!strings.EqualFold(route, NotifyRouteOperators) {
+			return fmt.Errorf("notify: unknown route %q (allowed: %s)", route, NotifyRouteOperators)
+		}
+		// channels restricts delivery to the named channel kinds: the
+		// engine suppresses (and audits) each operator channel outside the
+		// list, on top of the operator's own choice and the hive's
+		// allowed_channels. An unknown channel can never deliver, so
+		// reject it here rather than discovering it in the audit log.
+		for _, ch := range notifyChannelList(h) {
+			if !isNotifyChannel(ch) {
+				return fmt.Errorf("notify: unknown channel %q (allowed: %s)",
+					ch, strings.Join(knownNotifyChannels(), ", "))
+			}
+		}
+		if len(notifyChannelList(h)) > 0 && notifyRoute(h) == "" {
+			// A channels list only has meaning for the operator route; a
+			// fan-out notify hook ignores it, and silently accepting it would
+			// let an operator believe the notice was scoped when it was not.
+			return fmt.Errorf("notify: params.channels requires route: %s", NotifyRouteOperators)
+		}
 	case ActionPause:
 		// A pause hook with no explicit agent falls back to the transition's
 		// agent. That is valid for agent-scoped transitions but can never work

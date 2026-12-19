@@ -17,30 +17,32 @@ import (
 
 func TestPRClaimLinkErrorLogLevel(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		err     error
-		limited bool
+		name     string
+		err      error
+		deferred bool
 	}{
 		{"primary", &gh.RateLimitError{Response: &http.Response{StatusCode: 403}}, true},
 		{"secondary", &gh.AbuseRateLimitError{Response: &http.Response{StatusCode: 403}}, true},
 		{"wrapped secondary refusal", fmt.Errorf("lookup: %w", &gh.AbuseRateLimitError{Response: &http.Response{StatusCode: 403}}), true},
+		{"wrapped deadline", fmt.Errorf("lookup: %w", context.DeadlineExceeded), true},
+		{"wrapped cancellation", fmt.Errorf("lookup: %w", context.Canceled), true},
 		{"permission failure", errors.New("Resource not accessible by integration"), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
 			logger := slog.New(slog.NewTextHandler(&logs, nil))
-			if got := logPRClaimLinkError(logger, "link failed", "org/repo", 7, 1, tc.err); got != tc.limited {
-				t.Fatalf("rate limited = %v, want %v", got, tc.limited)
+			if got := logPRClaimLinkError(logger, "link failed", "org/repo", 7, 1, tc.err); got != tc.deferred {
+				t.Fatalf("deferred = %v, want %v", got, tc.deferred)
 			}
 			level := "level=WARN"
-			if tc.limited {
+			if tc.deferred {
 				level = "level=INFO"
 			}
 			if !strings.Contains(logs.String(), level) {
 				t.Fatalf("log = %s, want %s", logs.String(), level)
 			}
-			if got := logPRClaimLinkError(nil, "link failed", "org/repo", 7, 1, tc.err); got != tc.limited {
-				t.Fatalf("nil logger changed rate-limit handling: %v", got)
+			if got := logPRClaimLinkError(nil, "link failed", "org/repo", 7, 1, tc.err); got != tc.deferred {
+				t.Fatalf("nil logger changed deferral handling: %v", got)
 			}
 		})
 	}
@@ -101,6 +103,8 @@ func TestPRClaimLabelErrorLogLevel(t *testing.T) {
 	}{
 		{"primary", &gh.RateLimitError{Response: &http.Response{StatusCode: 403}}, "INFO"},
 		{"wrapped secondary", fmt.Errorf("label: %w", &gh.AbuseRateLimitError{Response: &http.Response{StatusCode: 403}}), "INFO"},
+		{"wrapped deadline", fmt.Errorf("label: %w", context.DeadlineExceeded), "INFO"},
+		{"wrapped cancellation", fmt.Errorf("label: %w", context.Canceled), "INFO"},
 		{"permission", errors.New("Resource not accessible by integration"), "WARN"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -132,5 +136,40 @@ func TestSyncIssuePRClaimLabelsRateLimitedLabelIsInformational(t *testing.T) {
 	SyncIssuePRClaimLabels(context.Background(), client, result, NewClaimLedger("", testLogger()), logger)
 	if !strings.Contains(logs.String(), "level=INFO") || !strings.Contains(logs.String(), "ensuring verified-open label failed") || strings.Contains(logs.String(), "level=WARN") {
 		t.Fatalf("expected informational label failure: %s", logs.String())
+	}
+}
+
+func TestSyncIssuePRClaimLabelsDefersInterruptedLinks(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request with cancelled context: %s %s", r.Method, r.URL.Path)
+	}))
+	defer srv.Close()
+	client := NewClientForTest(srv.URL, "hivecommons", []string{"hive"}, logger)
+	ledger := NewClaimLedger("", testLogger())
+	now := time.Now()
+	ledger.Reconcile([]IssueClaim{
+		{Repo: "hivecommons/hive", Issue: 7, PRNumber: 1, PRState: "open", ObservedAt: now, FirstObservedAt: now},
+		{Repo: "hivecommons/hive", Issue: 8, PRNumber: 2, PRState: "open", ObservedAt: now, FirstObservedAt: now},
+	}, true)
+	result := &ActionableResult{}
+	result.Issues.Items = []Issue{
+		{Repo: "hivecommons/hive", Number: 7, Labels: []string{VerifiedOpenLabel}},
+		{Repo: "hivecommons/hive", Number: 8, Labels: []string{VerifiedOpenLabel}},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	SyncIssuePRClaimLabels(ctx, client, result, ledger, logger)
+	if got := strings.Count(logs.String(), "PR claim links interrupted"); got != 1 {
+		t.Fatalf("got %d interruption messages, want one: %s", got, logs.String())
+	}
+	if strings.Contains(logs.String(), "level=WARN") {
+		t.Fatalf("interrupted sweep emitted warnings: %s", logs.String())
+	}
+	for _, issue := range result.Issues.Items {
+		if !HasCoveredByPRLabel(issue.Labels) {
+			t.Fatalf("issue #%d lost claim annotation: %v", issue.Number, issue.Labels)
+		}
 	}
 }

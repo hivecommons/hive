@@ -6487,9 +6487,9 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				// asked from an older one (contribute_author_reply.go).
 				h.stampIdleCompletionTaskStart(completedTask.identityKey(), runStart)
 				// A verified pull request proves this contributor can push
-				// to their fork of the repository: forget any push hold and
-				// its count. A no-PR idle announces what its reason did to
-				// the push hold above.
+				// to their fork of the repository: forget the repository-wide
+				// hold and its count. Per-PR rework holds stay until they lapse.
+				// A no-PR idle announces what its reason did to the push hold above.
 				switch {
 				case verifiedPR != "":
 					h.clearContributorRepoPushHold(contributorFlapIdentity(s.contributor), completedTask.Repo)

@@ -617,10 +617,19 @@ type Engine struct {
 	contributorMergedReposMu    sync.Mutex
 	contributorMergedReposCache map[string]contributorMergedReposEntry
 
-	stageLabelPolicy  func() StageLabelPolicy
-	stageTracker      *StageTracker
-	stageStore        *stagelabels.Store
-	stageEngine       *stageengine.Options
+	stageLabelPolicy func() StageLabelPolicy
+	stageTracker     *StageTracker
+	stageStore       *stagelabels.Store
+	stageEngine      *stageengine.Options
+	// stageChangeEmitter reports observed PR stage moves to the hook
+	// dispatcher (automerge_stage_notify.go). nil falls back to the
+	// process-wide hooks emitter, which is what production uses; tests set
+	// it to a fake so they see the events without a dispatcher.
+	stageChangeEmitter StageChangeEmitter
+	// stallSeen remembers the stalled flag each PR last reported. nil shares
+	// the process-wide tracker, since every sweep builds a fresh Engine and
+	// the map must survive across passes to report a flip.
+	stallSeen         *stageStallSeen
 	contributorNudge  ContributorNudgeSink
 	checkSummary      CheckSummarizer
 	rateLimitCautious func() bool

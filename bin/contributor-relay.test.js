@@ -38,6 +38,7 @@ const RELAY_PATH = path.join(__dirname, 'contributor-relay.js');
 
 function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, newSessionFails = false, gitStatus = '', ghIssueEditFailures = 0, subIssuesSummary = null, mlxPreflightError = null, forgejoResponse = null } = {}) {
   const commands = [];
+  const tmuxNewSessions = [];
   // #7924: how many `gh issue edit` calls fail before one succeeds — models a
   // label the repository does not define (the first add fails, the relay
   // creates it, the retry lands) or a gh that is down for good.
@@ -81,6 +82,7 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
       return '';
     }
     if (/\btmux new-session\b/.test(cmd)) {
+      tmuxNewSessions.push({ cmd, env: { ...(opts?.env || process.env) } });
       if (newSessionFails) throw new Error('tmux: cannot create session');
       sessionGone = false;
       return '';
@@ -454,6 +456,7 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
   const ws = new stubs.ws();
   relay.setWs(ws);
   relay.__commands = commands;
+  relay.__tmuxNewSessions = tmuxNewSessions;
   relay.__failNextNudge = () => { failNextLiteralSend = true; };
   relay.__sent = sent;
   relay.__wsInstances = wsInstances;
@@ -974,7 +977,7 @@ test('a relaunch cds somewhere resolvable before starting the CLI', () => {
   const relay = loadRelay({ backend: 'agy' });
   try {
     const launched = relay.launchCommandWithCwd('agy --dangerously-skip-permissions');
-    assert.match(launched, /^cd .+ && agy --dangerously-skip-permissions$/,
+    assert.match(launched, / bash -c 'cd -- "\$1" && exec env agy --dangerously-skip-permissions' bash /,
       `relaunch must pin the cwd, got: ${launched}`);
     // With no HIVE_AGENT_CWD exported (an older entrypoint), the relay's own
     // cwd remains the fallback, so this keeps its previous behaviour.
@@ -1002,10 +1005,10 @@ test('a relaunch does not root the agent at $HOME', () => {
   });
   try {
     const launched = relay.launchCommandWithCwd('agy --dangerously-skip-permissions');
-    const target = launched.replace(/^cd '?/, '').replace(/'? && .*$/, '');
+    const target = launched.match(/ bash '([^']+)'$/)?.[1];
     assert.notStrictEqual(target, home,
       `the agent must not be rooted at $HOME: ${launched}`);
-    assert.ok(target.startsWith(home + '/'),
+    assert.ok(target?.startsWith(home + '/'),
       `expected a directory beneath $HOME, got: ${target}`);
   } finally { teardown(relay); }
 });
@@ -1014,14 +1017,14 @@ test('a relaunch prefers HIVE_AGENT_CWD over the relay cwd', () => {
   const relay = loadRelay({ backend: 'agy', env: { HIVE_AGENT_CWD: '/home/agent' } });
   try {
     const launched = relay.launchCommandWithCwd('agy --dangerously-skip-permissions');
-    assert.match(launched, /^cd '?\/home\/agent'? && agy --dangerously-skip-permissions$/,
+    assert.match(launched, / bash -c 'cd -- "\$1" && exec env agy --dangerously-skip-permissions' bash '\/home\/agent'$/,
       `relaunch must cd into HIVE_AGENT_CWD, got: ${launched}`);
     assert.ok(!launched.includes(`cd ${process.cwd()} `),
       `relaunch must not land back in the relay's own checkout: ${launched}`);
   } finally { teardown(relay); }
 });
 
-test('relaunchCLI sends the cd-prefixed command to tmux', () => {
+test('relaunchCLI sends the cwd-pinned command to tmux', () => {
   const relay = loadRelay({ backend: 'agy' });
   try {
     const before = relay.__tmuxSends().length;
@@ -1029,6 +1032,17 @@ test('relaunchCLI sends the cd-prefixed command to tmux', () => {
     const sends = relay.__tmuxSends().slice(before);
     assert.ok(sends.some(c => /cd .+ && /.test(c)),
       `the relaunch typed into the pane must carry the cd: ${JSON.stringify(sends)}`);
+  } finally { teardown(relay); }
+});
+
+test('#25110 a relaunch execs the CLI through env so it stays the pane foreground process', () => {
+  const relay = loadRelay({ backend: 'agy', env: { HIVE_AGENT_CWD: '/home/agent' } });
+  try {
+    assert.match(relay.launchCommandWithCwd('agy --x'), / bash -c 'cd -- "\$1" && exec env agy --x' bash /);
+    // Local mode's launch line starts with VAR=value words; env runs them.
+    assert.match(relay.launchCommandWithCwd('GOCACHE=/c agy --x'), / bash -c 'cd -- "\$1" && exec env GOCACHE=\/c agy --x' bash /);
+    // A compound launch cannot be exec'd as a whole and keeps its old shape.
+    assert.match(relay.launchCommandWithCwd('a && b'), / bash -c 'cd -- "\$1" && a && b' bash /);
   } finally { teardown(relay); }
 });
 
@@ -2275,7 +2289,7 @@ test('openhands headless env leaves an explicit LLM_MODEL alone and is a no-op f
   }
   const other = loadRelay({ backend: 'muse', mode: 'headless', model: 'some-model' });
   try {
-    assert.strictEqual(other.headlessChildEnv(), process.env, 'non-openhands backends must not get a copied env');
+    assert.strictEqual(other.headlessChildEnv().LLM_MODEL, process.env.LLM_MODEL, 'non-openhands backends must not inject a model');
   } finally { teardown(other); }
 });
 
@@ -3700,15 +3714,25 @@ function authEffortSource(relay) {
 }
 
 // A copilot session-state fixture: <root>/<id>/events.jsonl with the given
-// events, newest mtime so the relay reads this session.
+// events, as a session this relay launched: the first line is a session.start
+// naming process.cwd(), and the mtime is after the relay's start (#25225).
 function makeCopilotFixture(events) {
   const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
   fs.mkdirSync(scratchRoot, { recursive: true });
   const root = fs.mkdtempSync(path.join(scratchRoot, 'copilot-effort-'));
   const sessDir = path.join(root, 'sess-1');
   fs.mkdirSync(sessDir, { recursive: true });
-  fs.writeFileSync(path.join(sessDir, 'events.jsonl'), events.map(e => JSON.stringify(e)).join('\n') + '\n');
-  return { root, eventsFile: path.join(sessDir, 'events.jsonl') };
+  const evs = events.slice();
+  if (evs.length && evs[0] && evs[0].type === 'session.start') {
+    evs[0] = { ...evs[0], data: { ...(evs[0].data || {}), context: { cwd: process.cwd() } } };
+  } else {
+    evs.unshift({ type: 'session.start', data: { sessionId: 'sess-1', context: { cwd: process.cwd() } } });
+  }
+  const eventsFile = path.join(sessDir, 'events.jsonl');
+  fs.writeFileSync(eventsFile, evs.map(e => JSON.stringify(e)).join('\n') + '\n');
+  const later = new Date(Date.now() + 60000);
+  fs.utimesSync(eventsFile, later, later);
+  return { root, eventsFile };
 }
 
 const COPILOT_USAGE_RECORD = (effort) => ({ type: 'session.usage_record', data: { usage: { reasoningEffort: effort } } });
@@ -6165,7 +6189,8 @@ test('#13456 commands level prefixes the shim PATH onto the CLI launch only, and
   const relay = quietly(() => loadRelay({ backend: 'agy', env: { HIVE_AGENT_CWD: '/home/agent', HIVE_RELAY_AUDIT_LEVEL: 'commands' } }));
   try {
     const launched = relay.launchCommandWithCwd('agy --x');
-    assert.ok(launched.startsWith(`cd '/home/agent' && PATH='${relay.RELAY_AUDIT_SHIM_DIR}':"$PATH" agy --x`), launched);
+    assert.match(launched, / bash -c 'cd -- "\$1" && exec env PATH=/);
+    assert.ok(launched.includes(`PATH='\\''${relay.RELAY_AUDIT_SHIM_DIR}'\\'':"$PATH" agy --x`), launched);
     for (const op of ['gh', 'git']) {
       const file = path.join(relay.RELAY_AUDIT_SHIM_DIR, op);
       const body = fs.readFileSync(file, 'utf8');
@@ -6227,6 +6252,7 @@ test('#13456 reasoning: the relay drains the spool into rows with identity, toke
     assert.ok(!JSON.stringify(state).includes('ghs_activitysecret') && !JSON.stringify(state).includes('SECRET PROMPT'), 'the shim state carries no token or prompt');
     const at = Date.now();
     fs.writeFileSync(path.join(sessions, 's1', 'events.jsonl'), [
+      JSON.stringify({ type: 'session.start', timestamp: new Date(at - 4000).toISOString(), data: { sessionId: 's1', context: { cwd: process.cwd() } } }),
       JSON.stringify({ type: 'user.message', timestamp: new Date(at - 3000).toISOString(), data: { content: 'SECRET PROMPT TEXT' } }),
       JSON.stringify({ type: 'assistant.message', timestamp: new Date(at - 2000).toISOString(), data: { content: 'Pushing the fix branch before opening the PR.', toolRequests: [{ toolCallId: 'call_1', arguments: { command: 'git push origin fix' } }] } }),
     ].join('\n') + '\n');
@@ -9744,9 +9770,11 @@ test('#4117: copilot model is detected from the newest events.jsonl', () => {
   const sessDir = path.join(root, 'session-state', 'sess-1');
   fs.mkdirSync(sessDir, { recursive: true });
   fs.writeFileSync(path.join(sessDir, 'events.jsonl'), [
-    JSON.stringify({ type: 'session.start', data: { sessionId: 'sess-1', selectedModel: 'gpt-5.4' } }),
+    JSON.stringify({ type: 'session.start', data: { sessionId: 'sess-1', selectedModel: 'gpt-5.4', context: { cwd: process.cwd() } } }),
     JSON.stringify({ type: 'tool.complete', data: { model: 'gpt-5.6-luna' } }),
   ].join('\n') + '\n');
+  const later = new Date(Date.now() + 60000);
+  fs.utimesSync(path.join(sessDir, 'events.jsonl'), later, later);
   const relay = loadRelay({ backend: 'copilot', model: '', env: { HIVE_COPILOT_SESSIONS_DIR: path.join(root, 'session-state') } });
   try {
     assert.strictEqual(relay.refreshDetectedModel(), 'gpt-5.6-luna',
@@ -9755,6 +9783,85 @@ test('#4117: copilot model is detected from the newest events.jsonl', () => {
     teardown(relay);
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// #25225: every reader of the copilot session reads a session this relay
+// launched, never the newest Copilot CLI session anywhere on the machine.
+function writeCopilotSession(root, id, events, mtime) {
+  const dir = path.join(root, id);
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'events.jsonl');
+  fs.writeFileSync(file, events.map(e => JSON.stringify(e)).join('\n') + '\n');
+  fs.utimesSync(file, mtime, mtime);
+  return file;
+}
+
+function copilotOwnAndUnrelated() {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const root = fs.mkdtempSync(path.join(scratchRoot, 'copilot-own-'));
+  const own = writeCopilotSession(root, 'own', [
+    { type: 'session.start', data: { sessionId: 'own', selectedModel: 'copilot-task-model-a', context: { cwd: process.cwd() } } },
+    { type: 'session.usage_record', data: { usage: { reasoningEffort: 'high' } } },
+  ], new Date(Date.now() + 60000));
+  const unrelated = writeCopilotSession(root, 'other', [
+    { type: 'session.start', data: { sessionId: 'other', selectedModel: 'copilot-other-model-b', context: { cwd: '/home/someone-else/project' } } },
+    { type: 'session.usage_record', data: { usage: { reasoningEffort: 'low' } } },
+  ], new Date(Date.now() + 120000));
+  return { root, own, unrelated };
+}
+
+test('#25225: copilot model, effort and audit transcript come from the relay\'s own session, not a newer unrelated one', () => {
+  const fx = copilotOwnAndUnrelated();
+  const relay = loadRelay({ backend: 'copilot', model: '', env: { HIVE_COPILOT_SESSIONS_DIR: fx.root } });
+  try {
+    assert.deepStrictEqual(relay.copilotTranscriptFiles(), [fx.own]);
+    assert.strictEqual(relay.detectCopilotModel(), 'copilot-task-model-a');
+    assert.strictEqual(relay.refreshDetectedModel(), 'copilot-task-model-a');
+    assert.strictEqual(relay.observedCopilotEffort(), 'high');
+    assert.strictEqual(relay.auditTranscriptFile(), fx.own);
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25225: only an unrelated newer copilot session reports no model, effort or transcript', () => {
+  const fx = copilotOwnAndUnrelated();
+  fs.rmSync(path.dirname(fx.own), { recursive: true, force: true });
+  const relay = loadRelay({ backend: 'copilot', model: '', env: { HIVE_COPILOT_SESSIONS_DIR: fx.root } });
+  try {
+    assert.deepStrictEqual(relay.copilotTranscriptFiles(), []);
+    assert.strictEqual(relay.detectCopilotModel(), '');
+    assert.strictEqual(relay.observedCopilotEffort(), '');
+    assert.strictEqual(relay.auditTranscriptFile(), null);
+  } finally { teardown(relay); fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('#25225: a copilot session in the relay\'s directory written before the relay started is not the relay\'s', () => {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const root = fs.mkdtempSync(path.join(scratchRoot, 'copilot-old-'));
+  writeCopilotSession(root, 'old', [
+    { type: 'session.start', data: { sessionId: 'old', selectedModel: 'copilot-old-model', context: { cwd: process.cwd() } } },
+  ], new Date(Date.now() - 3600000));
+  const relay = loadRelay({ backend: 'copilot', model: '', env: { HIVE_COPILOT_SESSIONS_DIR: root } });
+  try {
+    assert.deepStrictEqual(relay.copilotTranscriptFiles(), []);
+    assert.strictEqual(relay.detectCopilotModel(), '');
+  } finally { teardown(relay); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('#25225: a copilot session whose first line is not session.start is not the relay\'s', () => {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const root = fs.mkdtempSync(path.join(scratchRoot, 'copilot-nostart-'));
+  const file = writeCopilotSession(root, 'nostart', [
+    { type: 'tool.complete', data: { model: 'copilot-stray-model' } },
+  ], new Date(Date.now() + 60000));
+  const relay = loadRelay({ backend: 'copilot', model: '', env: { HIVE_COPILOT_SESSIONS_DIR: root } });
+  try {
+    assert.strictEqual(relay.copilotSessionCwd(file), '');
+    assert.deepStrictEqual(relay.copilotTranscriptFiles(), []);
+    assert.strictEqual(relay.detectCopilotModel(), '');
+  } finally { teardown(relay); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('#4117: bob model is detected from the last message of the newest chat recording', () => {
@@ -24769,19 +24876,75 @@ test('eval: the gh shim refuses outward writes and passes reads through (#22338)
   } finally { teardown(relay); }
 });
 
-test('eval: the agent environment carries no GitHub token and puts the shim first on PATH (#22338)', () => {
-  const relay = loadRelay({ backend: 'copilot', env: { HIVE_EVAL_OPT_IN: '1', GH_TOKEN: 'ghp_secret', GITHUB_TOKEN: 'github_secret', GH_ENTERPRISE_TOKEN: 'ent_secret' } });
+test('agent environments omit relay secrets, and eval additionally removes GitHub credentials (#25110)', () => {
+  const relay = loadRelay({ backend: 'litellm', env: { HIVE_EVAL_OPT_IN: '1' } });
+  const previous = process.env;
+  const relaySecrets = { HIVE_LITELLM_API_KEY: 'model-info-test-key', HIVE_REGISTRATION_TOKEN: 'registration-test-token',
+    AGENT_ROUTER_USAGE_KEY: 'router-test-key' };
+  const githubEnv = { GH_TOKEN: 'gh-test', GITHUB_TOKEN: 'github-test', GH_ENTERPRISE_TOKEN: 'ent-test',
+    GITHUB_PAT: 'pat-test', GIT_ASKPASS: 'askpass-test', GIT_TERMINAL_PROMPT: '0' };
+  process.env = { ...previous, ...relaySecrets, ...githubEnv, ANTHROPIC_API_KEY: 'inference-test-key' };
   try {
     const shimDir = path.join(relay.__tmpDir, 'shim');
-    const env = relay.evalChildEnv(shimDir);
-    assert.strictEqual(env.GH_TOKEN, undefined, 'GH_TOKEN leaked into the eval environment');
-    assert.strictEqual(env.GITHUB_TOKEN, undefined, 'GITHUB_TOKEN leaked into the eval environment');
-    assert.strictEqual(env.GH_ENTERPRISE_TOKEN, undefined, 'GH_ENTERPRISE_TOKEN leaked into the eval environment');
-    assert.ok(env.PATH.startsWith(shimDir + ':'), 'the gh shim is not first on PATH');
-    // The NORMAL headless environment keeps the token: the block is scoped
-    // to eval tasks only.
-    assert.ok(relay.evalChildEnv(shimDir) !== process.env, 'sanity');
-  } finally { teardown(relay); }
+    const evalEnv = relay.evalChildEnv(shimDir);
+    const headlessEnv = relay.headlessChildEnv();
+    assert.ok(relay.recreateTmuxSession());
+    const session = relay.__tmuxNewSessions.at(-1);
+    const launch = relay.launchCommandWithCwd('claude');
+    for (const [name, value] of Object.entries(relaySecrets)) {
+      for (const env of [evalEnv, headlessEnv, session.env]) assert.ok(!Object.hasOwn(env, name), name);
+      assert.match(session.cmd, new RegExp(`-e ${name}=(?: |$)`));
+      assert.ok(relay.__commands.includes(`tmux set-environment -gu ${name}`), name);
+      assert.match(launch, new RegExp(`^env (?:-u \\w+ )*-u ${name} `));
+      assert.strictEqual(process.env[name], value, `${name} must remain available to the relay`);
+    }
+    for (const name of Object.keys(githubEnv)) assert.ok(!Object.hasOwn(evalEnv, name), name);
+    assert.strictEqual(headlessEnv.GH_TOKEN, githubEnv.GH_TOKEN);
+    assert.strictEqual(headlessEnv.ANTHROPIC_API_KEY, 'inference-test-key');
+    assert.match(launch, /bash -c 'cd -- "\$1" && exec env claude' bash /);
+    assert.ok(evalEnv.PATH.startsWith(shimDir + ':'), 'the gh shim is not first on PATH');
+  } finally {
+    process.env = previous;
+    teardown(relay);
+  }
+});
+
+test('#25110 relay git calls in the agent checkout run without relay-only secrets', () => {
+  const { ws, checkout } = fakeWorkspaceWithCheckout('foo/bar');
+  const relay = loadRelay({ backend: 'claude', env: { HIVE_WORKSPACE_DIR: ws }, gitStatus: DIRTY_TREE });
+  const previous = process.env;
+  const relaySecrets = { HIVE_LITELLM_API_KEY: 'model-info-test-key', HIVE_REGISTRATION_TOKEN: 'registration-test-token',
+    AGENT_ROUTER_USAGE_KEY: 'router-test-key' };
+  process.env = { ...previous, ...relaySecrets, GH_TOKEN: 'gh-test', GITHUB_TOKEN: 'github-test' };
+  const log = console.log; console.log = () => {};
+  try {
+    const before = relay.__execFileSyncCalls.length;
+    relay.preserveTaskLeftovers({ repo: 'foo/bar', number: 1, task_id: 't-25110-git' }, 'test exit');
+    relay.evalDiffOf(checkout, relay.evalChildEnv(path.join(relay.__tmpDir, 'shim')));
+    const gitCalls = relay.__execFileSyncCalls.slice(before).filter(c => c.bin === 'git');
+    assert.deepStrictEqual(gitCalls.map(c => c.args[2]), ['status', 'stash', 'diff'],
+      `expected status, stash and diff; got ${JSON.stringify(gitCalls.map(c => c.args))}`);
+    for (const call of gitCalls) {
+      assert.ok(call.opts && call.opts.env, `git ${call.args[2]} must pass an explicit env`);
+      for (const name of Object.keys(relaySecrets)) {
+        assert.ok(!Object.hasOwn(call.opts.env, name), `git ${call.args[2]} leaked ${name}`);
+      }
+    }
+    // The eval checkout's git config is agent-controlled: the diff must not
+    // hand diff.external/textconv the relay's GitHub token (#22338).
+    const diffEnv = gitCalls.find(c => c.args[2] === 'diff').opts.env;
+    for (const name of ['GH_TOKEN', 'GITHUB_TOKEN']) {
+      assert.ok(!Object.hasOwn(diffEnv, name), `eval git diff leaked ${name}`);
+    }
+    for (const [name, value] of Object.entries(relaySecrets)) {
+      assert.strictEqual(process.env[name], value, `${name} must remain available to the relay`);
+    }
+  } finally {
+    process.env = previous;
+    console.log = log;
+    teardown(relay);
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
 });
 
 test('eval: the worktree gets an invalid push URL and a failing pre-push hook (#22338)', () => {
@@ -26829,4 +26992,52 @@ test('unpark needs a free slot, restores the task, and a renewed connection drop
     assert.strictEqual(t.relay.getParkedTasks().size, 0, 'the hive forgot the slot, so the parked agent is ended');
     assert.ok(t.child.killed);
   } finally { console.log = log; teardown(t.relay); }
+});
+
+test('a parked task keeps its checkout: the next task sweeps its own slot, not the parked tree (#24846 H14)', () => {
+  const { ws, checkout } = fakeWorkspaceWithCheckout('foo/bar');
+  const slotCheckout = path.join(ws, '.hive-slot-1', 'foo/bar');
+  fs.mkdirSync(path.join(slotCheckout, '.git'), { recursive: true });
+  const t = pauseTestRelay({ env: { CONTRIBUTOR_MODE: 'headless', HIVE_WORKSPACE_DIR: ws }, gitStatus: DIRTY_TREE });
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1', 'task_park_v1']);
+    const child = { pid: 4242, killed: false, kill() { this.killed = true; } };
+    t.relay.setHeadlessChild(child);
+    t.relay.setCurrentTask({ task_id: 'pk-ws-1', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 1, title: 't', _hub: t.hub });
+    taskControlFile(t, 'p1', 'pk-ws-1', 'park');
+    t.relay.checkRelayControl();
+    t.relay.handleMessage(JSON.stringify({ type: 'task_parked', task_id: 'pk-ws-1', task_gen: 1 }), t.hub);
+    assert.strictEqual(t.relay.getActiveWorkspaceDir(), path.join(ws, '.hive-slot-1'));
+
+    const next = { task_id: 'pk-ws-2', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 2, title: 't', _hub: t.hub };
+    assert.strictEqual(t.relay.taskCheckoutDir('foo/bar'), slotCheckout);
+    const before = t.relay.__commands.length;
+    t.relay.preserveTaskLeftovers(next, 'test exit');
+    const after = t.relay.__commands.slice(before);
+    assert.ok(after.some(c => c.startsWith(`git -C ${slotCheckout} stash push`)), `the slot task's own tree is swept; got ${JSON.stringify(after)}`);
+    assert.ok(!after.some(c => c.startsWith(`git -C ${checkout} `)), `the parked task's tree is never touched; got ${JSON.stringify(after)}`);
+  } finally { console.log = log; teardown(t.relay); fs.rmSync(ws, { recursive: true, force: true }); }
+});
+
+test('a dropped parked task has its own checkout swept (#24846 H14)', () => {
+  const { ws, checkout } = fakeWorkspaceWithCheckout('foo/bar');
+  const t = pauseTestRelay({ env: { CONTRIBUTOR_MODE: 'headless', HIVE_WORKSPACE_DIR: ws }, gitStatus: DIRTY_TREE });
+  const log = console.log; console.log = () => {};
+  try {
+    t.relay.setCliReady(true);
+    t.auth(['task_pause_v1', 'task_release_v1', 'task_park_v1']);
+    t.relay.setHeadlessChild({ pid: 4242, killed: false, kill() { this.killed = true; } });
+    t.relay.setCurrentTask({ task_id: 'pk-ws-3', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 3, title: 't', _hub: t.hub });
+    taskControlFile(t, 'p1', 'pk-ws-3', 'park');
+    t.relay.checkRelayControl();
+    t.relay.handleMessage(JSON.stringify({ type: 'task_parked', task_id: 'pk-ws-3', task_gen: 1 }), t.hub);
+    const before = t.relay.__commands.length;
+    taskControlFile(t, 'p2', 'pk-ws-3', 'hand_back');
+    t.relay.checkRelayControl();
+    const after = t.relay.__commands.slice(before);
+    assert.ok(after.some(c => c.startsWith(`git -C ${checkout} stash push --include-untracked -m hive leftover pk-ws-3`)),
+      `the dropped parked task's tree is swept; got ${JSON.stringify(after)}`);
+  } finally { console.log = log; teardown(t.relay); fs.rmSync(ws, { recursive: true, force: true }); }
 });
