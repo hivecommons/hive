@@ -339,6 +339,9 @@ func stageTrackerPromoteLiveClaim(it *StageTrackerItem, c *claims.Claim) bool {
 	it.StageSlug = stage.Slug()
 	it.StageLabel = stage.Label()
 	it.Reason = stageTrackerLiveClaimReason
+	// The caption and actor were written for 010-actionable ("waiting for
+	// the scanner"); a promoted row is claimed, so it reads as claimed.
+	it.Caption, it.Actor = stageTrackerCaption(stage, it.Reason, it.Author, it.Kind, it.Mirrored, stagelabels.Record{}, false, it.LinkedPR, it.Head)
 	if !c.ClaimedAt.IsZero() {
 		since := c.ClaimedAt
 		it.StageSince = &since

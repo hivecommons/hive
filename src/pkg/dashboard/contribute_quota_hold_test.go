@@ -62,6 +62,7 @@ func TestProviderQuotaExhaustion_Classifier(t *testing.T) {
 		{"usage credit limit", "You've hit your usage credit limit · resets 3pm (UTC)", true},
 		{"channel usage limit, curly apostrophes", "You\u2019ve hit your channel\u2019s monthly usage limit", true},
 		{"out of usage credits", "headless CLI exited with error: code 1: You're out of usage credits", true},
+		{"openai api project spend limit", "headless CLI exited with error: code 1: ERROR: Your API project has reached its spend limit.", true},
 		{"codex headless", "headless CLI exited with error: code 1: ERROR: You've hit your usage limit. Upgrade to Pro or try again at 3:15 PM.", true},
 		{"codex banner glyph", "■ You've hit your usage limit. To get more access now, send a request to your admin.", true},
 		{"budget exceeded under API Error chrome", `headless CLI exited with error: code 1: API Error: 400 {"error":{"message":"Budget has been exceeded! Current cost: 10.2, Max budget: 10.0","type":"budget_exceeded"}}`, true},

@@ -1,1 +1,0 @@
-- The Activity Monitor has a ☆ star at the left of each row: starred items are pinned to the top while no filter is set, a new ★ Starred chip shows only them, and stars are saved per signed-in user on the hive so they follow you across browsers ([#25246](https://github.com/hivecommons/hive/issues/25246)).

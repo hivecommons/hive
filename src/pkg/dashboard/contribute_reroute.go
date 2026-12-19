@@ -216,7 +216,7 @@ func (h *ContributeWSHub) ReroutePickedUp(user, repo string, number int) bool {
 	}
 	sched := h.fixQueue()
 	key := fixqueue.Key(repo, number)
-	for _, d := range sched.InFlight(user) {
+	for _, d := range sched.LiveInFlight(time.Now(), h.reworkAcceptWindow()) {
 		for _, it := range d.Items {
 			if it.Key() == key {
 				return true
@@ -260,7 +260,10 @@ func (h *ContributeWSHub) FixInFlight(repo string, number int) bool {
 		return false
 	}
 	key := fixqueue.Key(h.canonicalRepoKey(repo), number)
-	for _, d := range h.fixQueue().InFlight("") {
+	// LiveInFlight, not InFlight: an expired or never-leased dispatch is not
+	// somebody working the PR, and treating it as one is what kept the
+	// release and adopt paths refusing for hours (hivecommons/hive#25168).
+	for _, d := range h.fixQueue().LiveInFlight(time.Now(), h.reworkAcceptWindow()) {
 		for _, it := range d.Items {
 			if it.Key() == key {
 				return true

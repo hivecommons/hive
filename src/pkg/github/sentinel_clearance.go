@@ -82,6 +82,19 @@ func sentinelWithDigest(body, digest string) string {
 	return body + sentinelContentPrefix + digest + " -->\n"
 }
 
+// sentinelMarkerBody is the hive's sentinel comment for head: the alert, the
+// adopted-PR note when the PR is the hive's copy of another, and the digest of
+// what it flags. Every path that writes the marker uses it, so a clearance can
+// be carried to a later head whose flagged changes are the same.
+func sentinelMarkerBody(decision SentinelDecision, head, author string, findings []sentinel.Finding, files []sentinel.File, origin int, codeAuthor string) (string, string) {
+	digest := sentinelFlaggedDigest(findings, files)
+	body := SentinelComment(decision, head, author, findings)
+	if origin > 0 {
+		body += sentinelAdoptedNote(origin, codeAuthor)
+	}
+	return sentinelWithDigest(body, digest), digest
+}
+
 // sentinelCommentDigest reads the flagged-content digest back from a marker
 // comment body; "" when it has none (an alert written before digests).
 func sentinelCommentDigest(body string) string {

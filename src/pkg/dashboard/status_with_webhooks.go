@@ -61,4 +61,8 @@ type statusWithWebhooks struct {
 	// and file count, and the size guard (hivecommons/hive#20927). Absent
 	// when the janitor is not wired.
 	DataJanitor any `json:"data_janitor,omitempty"`
+	// Consolidator is the durable count of every consolidator mechanism:
+	// work bundling decisions, stack-carried recognitions and issue folds
+	// (hivecommons/hive#25157). Absent without an audit log.
+	Consolidator *ConsolidatorStatus `json:"consolidator,omitempty"`
 }

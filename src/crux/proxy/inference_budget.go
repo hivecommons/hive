@@ -89,6 +89,9 @@ var inferenceBudgetBodyPatterns = []string{
 	// Anthropic account credit exhaustion.
 	"credit balance is too low",
 	"your credit balance",
+	// Anthropic workspace spend limit: "You have reached your specified
+	// workspace API usage limits. You will regain access on <date>".
+	"reached your specified workspace api usage limits",
 }
 
 // matchesInferenceBudgetBody reports whether an upstream error body names a

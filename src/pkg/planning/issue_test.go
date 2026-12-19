@@ -262,6 +262,7 @@ type recordingSink struct {
 	queuedPaused []string
 	queuedNo     []string
 	failed       []string
+	failedReason []string
 	designKicked []string
 	designRev    []int
 	designOK     []string
@@ -269,7 +270,10 @@ type recordingSink struct {
 }
 
 func (s *recordingSink) KickedPlan(epic *beads.Bead) { s.kicked = append(s.kicked, epic.ID) }
-func (s *recordingSink) FailedPlan(epic *beads.Bead) { s.failed = append(s.failed, epic.ID) }
+func (s *recordingSink) FailedPlan(epic *beads.Bead) {
+	s.failed = append(s.failed, epic.ID)
+	s.failedReason = append(s.failedReason, DecomposeFailedReason(epic))
+}
 func (s *recordingSink) QueuedPlan(epic *beads.Bead, paused bool) {
 	if paused {
 		s.queuedPaused = append(s.queuedPaused, epic.ID)
