@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.333.1)
+
+### Fixed
+
+- `GET /api/status` `requestWatcher.consolidated` now counts real folds (hivecommons/hive#25157). The issue-request watcher runs on the request relay's own GitHub client while the status payload read the counter from the dashboard's client, so the field stayed `0` through folds that the `agent_issue_folded` audit rows recorded. The counter is now process-wide; it still resets on restart, and `consolidator.issues_folded` remains the durable count.
+
 ## 2026-12-19 (v6.333.0)
 
 ### Added
