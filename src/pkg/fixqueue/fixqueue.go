@@ -280,6 +280,11 @@ type dispatch struct {
 	// (hivecommons/hive#24852).
 	armedAt    time.Time
 	progressAt time.Time
+	// releasedAt is when the dispatch's lease was released (zero if never).
+	// The lease pointer itself is cleared on release, so this stamp is what
+	// keeps liveAt from reading the dispatch as a fresh unleased handout
+	// inside the acceptance window after ReleaseLease.
+	releasedAt time.Time
 }
 
 // LogFunc receives one line per enqueue/dispatch/dequeue/overflow.
@@ -943,11 +948,19 @@ func (s *Scheduler) LiveInFlight(now time.Time, unleasedGrace time.Duration) []D
 
 // liveAt reports whether d is being worked at now. A lease is the relay's
 // contract: released or expired means nobody holds the work. A dispatch
-// with no lease at all is live only inside the acceptance window after it
-// was handed out — after that nobody took it.
+// whose lease was released is dead for good — without the releasedAt stamp
+// it would fall through to the acceptance-window branch and read as live
+// again while still young, resurrecting the hold ReleaseLease ended. A
+// dispatch with no lease at all is live only inside the acceptance window
+// after it was handed out — after that nobody took it.
 func (d *dispatch) liveAt(now time.Time, unleasedGrace time.Duration) bool {
 	if d.lease != nil {
 		return d.lease.ReleasedAt.IsZero() && !d.lease.IsExpired(now)
+	}
+	if !d.releasedAt.IsZero() {
+		// The lease was released: the relay finished or handed the work
+		// back, so nobody is working this dispatch however young it is.
+		return false
 	}
 	if d.at.IsZero() {
 		// No handed-out stamp to age: refuse to hide work this scheduler
@@ -979,6 +992,7 @@ func (s *Scheduler) SetLease(user, dispatchID, owner, relayID string, ttl time.D
 				ExpiresAt: now.Add(ttl),
 			}
 			d.armedAt = now
+			d.releasedAt = time.Time{}
 			return true
 		}
 	}
@@ -1043,6 +1057,7 @@ func (s *Scheduler) ReleaseLease(user, dispatchID, reason, releasedBy string) *L
 			d.lease.ReleasedBy = releasedBy
 			released := d.lease
 			d.lease = nil
+			d.releasedAt = now
 			return released
 		}
 	}
