@@ -43,6 +43,8 @@ func TestWithCommitAuthors(t *testing.T) {
 		{"the PR author is not their own co-author", []*gh.RepositoryCommit{byKay}, "Kay", body, body},
 		{"an existing trailer is not repeated", []*gh.RepositoryCommit{byKay}, "owner", body + "\n\n" + trailer, body + "\n\n" + trailer},
 		{"an existing trailer under the commit address is not repeated", []*gh.RepositoryCommit{commitBy("kay", 5, "User", "kay@example.com", signed)}, "owner", "Co-authored-by: Kay <kay@example.com>", "Co-authored-by: Kay <kay@example.com>"},
+		{"an existing trailer under a personal address is not repeated for the noreply commit", []*gh.RepositoryCommit{byKay}, "owner", "Co-authored-by: Kay <kay@example.com>", "Co-authored-by: Kay <kay@example.com>"},
+		{"an existing trailer matched by display name is not repeated", []*gh.RepositoryCommit{byKay}, "owner", "Co-authored-by: Kay <ksmith@corp.example>", "Co-authored-by: Kay <ksmith@corp.example>"},
 		{"the trailer joins an existing co-author block", []*gh.RepositoryCommit{byKay}, "owner", body + "\n\nCo-authored-by: dana <4+dana@users.noreply.github.com>", body + "\n\nCo-authored-by: dana <4+dana@users.noreply.github.com>\n" + trailer},
 		{"bots, AI tools, merges and unlinked authors are skipped", []*gh.RepositoryCommit{
 			commitBy("hivecommons-hive[bot]", 9, "Bot", "9+hivecommons-hive[bot]@users.noreply.github.com", signed),

@@ -2582,7 +2582,9 @@ GitHub does when it writes the squash message: each human commit author other
 than the PR author gets a `Co-authored-by` trailer, so a contributor whose
 commits were adopted into someone else's PR stays credited. This does not
 depend on `auto_merge.credit_issue_authors`. Bots, AI tools and commits GitHub
-cannot link to an account are skipped.
+cannot link to an account are skipped, and a person the message already
+credits is recognised under any address shape — noreply or personal — and not
+named twice.
 
 ### Issues close only after the merge
 

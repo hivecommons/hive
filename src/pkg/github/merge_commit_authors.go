@@ -16,23 +16,17 @@ import (
 //
 // A commit whose author GitHub cannot link to an account is skipped, because
 // it may be the PR author under another address. So are bots, AI tools and
-// anyone the message already credits. An empty message is left empty: GitHub
-// writes that one, trailers included.
+// anyone the message already credits, matched by address, login or name —
+// the same creditedIdentities keys the issue-author credit uses. An empty
+// message is left empty: GitHub writes that one, trailers included.
 func withCommitAuthors(commits []*gh.RepositoryCommit, prAuthor, message string) string {
 	prAuthor = strings.ToLower(strings.TrimSpace(prAuthor))
 	if prAuthor == "" || strings.TrimSpace(message) == "" {
 		return message
 	}
-	credited := map[string]bool{prAuthor: true}
-	for _, m := range coAuthoredByRE.FindAllStringSubmatch(message, -1) {
-		addr := strings.ToLower(strings.TrimSpace(m[2]))
-		credited[addr] = true
-		if local, ok := strings.CutSuffix(addr, "@"+mergeCreditNoreplyDomain); ok {
-			if _, login, hasID := strings.Cut(local, "+"); hasID {
-				local = login
-			}
-			credited[local] = true
-		}
+	credited := map[string]bool{"login:" + prAuthor: true}
+	for key := range creditedIdentities(message) {
+		credited[key] = true
 	}
 	var added []IssueAuthorCredit
 	for _, rc := range commits {
@@ -42,13 +36,13 @@ func withCommitAuthors(commits []*gh.RepositoryCommit, prAuthor, message string)
 		author := IssueAuthorCredit{Login: rc.GetAuthor().GetLogin(), ID: rc.GetAuthor().GetID()}
 		login := strings.ToLower(strings.TrimSpace(author.Login))
 		email := strings.ToLower(strings.TrimSpace(rc.GetCommit().GetAuthor().GetEmail()))
-		if credited[login] || (email != "" && credited[email]) {
+		if credited["login:"+login] || (email != "" && credited[email]) {
 			continue
 		}
-		credited[login] = true
+		credited["login:"+login] = true
 		// An AI tool is recognized by the name and address on its commit.
 		asWritten := "Co-authored-by: " + rc.GetCommit().GetAuthor().GetName() + " <" + email + ">"
-		if _, stripped := prosefilter.StripAIAttribution("x\n\n" + asWritten); stripped > 0 {
+		if prosefilter.IsAIAttributionLine(asWritten) {
 			continue
 		}
 		added = append(added, author)

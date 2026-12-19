@@ -52,6 +52,9 @@ var signedOffByRE = regexp.MustCompile(`(?mi)^Signed-off-by:\s*(\S.*?)\s*$`)
 // returns ErrSquashUnsigned, and the caller must not merge, only when the
 // repo requires DCO (requiresDCO, for base and head); elsewhere the message
 // goes out as built, as it did before #18203.
+//
+// It never credits commit authors: it forwards an empty PR author, so only
+// SquashSignoffFor adds the branch commit authors' Co-authored-by trailers.
 func (m *MergeCreditor) SquashSignoff(ctx context.Context, owner, repo string, number int, base, head, method, message string) (string, error) {
 	return m.SquashSignoffFor(ctx, owner, repo, number, "", base, head, method, message)
 }
