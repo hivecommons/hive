@@ -92,6 +92,7 @@ func (c *Client) RecordOperatorIssueDecision(ctx context.Context, repo string, n
 	if c.logger != nil {
 		c.logger.Info("issue un-parked by dashboard decision", "repo", event.Repo, "issue", number, "actor", actor, "decision", decision)
 	}
+	notifyIssueUnparked(event)
 	return event, nil
 }
 
