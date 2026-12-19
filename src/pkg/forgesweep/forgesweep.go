@@ -95,6 +95,12 @@ type Sweeper struct {
 	ContributorLogins []string
 	MergeMethod       string
 	MaxMerges         int
+	// Org is the forge organization the swept repos live under
+	// (project.org). The repos are named by their short form
+	// (config.ForgejoSweepRepos), while a mutation claim must carry
+	// owner/name (crux/effects Claim.Validate), so the sweep combines the
+	// two for its claims. Empty leaves a repo name untouched.
+	Org string
 	// Mutation is the boundary merges and comments go through.
 	Mutation effects.Boundary
 	// Gate is the unsolicited write-back gate the close-on-merge sweep asks
@@ -106,6 +112,19 @@ type Sweeper struct {
 	ForgeName string
 	Logger    *slog.Logger
 	Now       func() time.Time
+}
+
+// claimRepo returns the repo as a mutation claim names it: owner/name. The
+// sweep walks repos by their short name (config.ForgejoSweepRepos), while the
+// effects boundary rejects a claim whose Repo carries no "/" (Claim.Validate
+// in crux/effects), so before this every forge-sweep merge and close-comment
+// was denied as "mutation-denied" without ever reaching the forge. A repo
+// that already carries an owner, or an empty Org, passes through unchanged.
+func (s *Sweeper) claimRepo(repo string) string {
+	if strings.Contains(repo, "/") || strings.TrimSpace(s.Org) == "" {
+		return repo
+	}
+	return strings.TrimSpace(s.Org) + "/" + repo
 }
 
 // MergeOutcome is one pull request's automerge verdict.
@@ -281,7 +300,7 @@ func (s *Sweeper) tryMerge(ctx context.Context, api forge.SweepAPI, repo string,
 		method = DefaultMergeMethod
 	}
 	_, err = effects.Execute(ctx, s.Mutation, effects.Claim{
-		Repo:   repo,
+		Repo:   s.claimRepo(repo),
 		Kind:   effects.KindPullRequestMerge,
 		Target: strconv.Itoa(number),
 		Inputs: map[string]string{"method": method, "expect_sha": pr.HeadSHA},
@@ -518,7 +537,7 @@ func (s *Sweeper) closeOne(ctx context.Context, api forge.SweepAPI, repo, self s
 	}
 	body := fmt.Sprintf("%s\nClosing: #%d merged and names this issue with a closing keyword, but %s left it open (it closes issues only for merges into the default branch).", marker, pr, nonEmpty(s.ForgeName, "Forgejo"))
 	_, err = effects.Execute(ctx, s.Mutation, effects.Claim{
-		Repo:   repo,
+		Repo:   s.claimRepo(repo),
 		Kind:   effects.KindIssueComment,
 		Target: strconv.Itoa(issue),
 		Inputs: map[string]string{"body": effects.StableDigest(body)},
