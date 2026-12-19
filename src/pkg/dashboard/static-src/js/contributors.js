@@ -953,7 +953,16 @@
       const facts = [];
       if (Number.isFinite(work)) facts.push(work + ' working');
       if (Number.isFinite(done)) facts.push(done + ' completed');
-      return '<li>' + face +
+      // The shared actor card (actor-card.js) rides the row as its hover:
+      // id, tier and the person counts from the tracker's People block.
+      const actor = typeof actorCardForLogin === 'function'
+        ? actorCardForLogin(login, Object.assign({},
+          id ? { id } : {},
+          Number.isFinite(work) ? { working: work } : {},
+          Number.isFinite(done) ? { completed: done } : {}))
+        : null;
+      const tip = actor && typeof actorCardText === 'function' ? actorCardText(actor) : '';
+      return '<li' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + face +
         '<span class="contributor-online-login">@' + esc(login) + '</span>' +
         (id ? ' <span class="contributor-online-id">' + esc(id) + '</span>' : '') +
         (facts.length ? ' <span class="contributor-online-counts">' + esc(facts.join(' · ')) + '</span>' : '') +

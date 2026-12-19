@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.321.0)
+
+### Added
+
+- Every avatar in the dashboard now opens the same hover card, so "who is this and what have they done?" no longer depends on which surface the face is on. A person's card leads with the login and their relay id (c-hex) and adds the trust tier and `N working · M completed`; a Clanker's adds the role it is acting in, its relay id and whether the hive admitted it; a resident agent shows its role plus the model and backend it reports; a bot shows its login and account kind and no statistics, because the hive keeps none. A fact the payload cannot source is left out rather than guessed, and the card still rides the existing glyph fallback, so nothing new can render a broken image. The identity facts are projected once per Activity Monitor build, not looked up per hover.
+
+### Fixed
+
+- Two Activity Monitor surfaces still showed the robot glyph where a person is acting. An issue row's `#N` ref now carries the holding Clanker's avatar in the slot's leading icon, and the claim chevron (`Claimed · @person's clanker`) now shows the holder's face instead of the robot. Both follow the same rule as the PR rows: a face only for a clanker whose login is known, the existing glyph otherwise, and a failed image falls back to that glyph. The claim hover now also names the relay identity (`c-<hex>`) when the claim ledger recorded one, so a face can be tied to its relay; that id is never used to build an avatar URL.
+
 ## 2026-12-19 (v6.320.0)
 
 ### Added
