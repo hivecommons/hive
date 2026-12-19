@@ -162,6 +162,10 @@ func (s sandboxReviewSpool) workspace() (dir, rel string) {
 // processSandboxReviewSpools delivers every registered spool, then drops the
 // manifests of kicks that have ended and left nothing to deliver.
 func (c *Client) processSandboxReviewSpools(ctx context.Context, nowFn func() time.Time) {
+	// One tick over every spool shares a memory of the issues it creates, so
+	// a twin request staged in the same sweep (from this or another spool)
+	// folds into them before the open-issue listing shows them (#25187).
+	ctx = withRecentIssueCreates(ctx)
 	c.drainSandboxSpools(ctx, nowFn, func(staging string, s sandboxReviewSpool) {
 		src := c.spoolSource(s)
 		c.processReviewRequestDir(ctx, staging, src, nowFn)
