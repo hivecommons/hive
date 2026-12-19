@@ -50,7 +50,7 @@ func TestClankerAgentGrantMaxRunnersIsPerLoginAndRole(t *testing.T) {
 // TestClankerAgentMaxRunnersNegativeRefused: 0 is the documented "no cap", so
 // only a negative is invalid, and it is refused on the operator write path.
 func TestClankerAgentMaxRunnersNegativeRefused(t *testing.T) {
-	c := &Config{Agents: map[string]AgentConfig{"scanner": {Enabled: true}}}
+	c := &Config{AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{"scanner": {Enabled: true}}}}
 	roles := []string{"scanner"}
 	err := c.ValidateClankerAgentSettings(roles, []ClankerAgentGrant{{Login: "alice", Role: "scanner", MaxRunners: -1}})
 	if err == nil {
