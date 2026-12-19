@@ -22,6 +22,12 @@ type PlaudSource struct {
 	Reader connector.PlaudReader
 	// Ready reports whether the connector is signed in; nil means always.
 	Ready func(ctx context.Context) bool
+
+	// firstSeen dates recordings whose Plaud payload carries no timestamp at
+	// all with the first time this hive listed them (the ingest fallback in
+	// dates.go), so the date stays stable across polls. Once the connector
+	// syncs the fact, mergeDirect keeps the source-recorded time from it.
+	firstSeen firstSeenDates
 }
 
 // Type implements Source.
@@ -50,6 +56,7 @@ func (p *PlaudSource) List(ctx context.Context) ([]Item, error) {
 			Tags:       r.Tags,
 		})
 	}
+	p.firstSeen.stamp(out, time.Time{})
 	sortItems(out)
 	return out, nil
 }
@@ -214,6 +221,15 @@ func mergeDirect(direct, facts []Item) []Item {
 		if f, ok := byID[it.ID]; ok {
 			it.FactSlug, it.FactPath, it.Layer, it.Excerpt = f.FactSlug, f.FactPath, f.Layer, f.Excerpt
 			it.Summary, it.HasTranscript, it.Pending, it.FactState = f.Summary, f.HasTranscript, f.Pending, f.FactState
+			// The fact knows a date the live payload may not: a recording
+			// renamed upstream can lose the timestamp its name carried, and
+			// the direct listing has only its ingest stamp to show. The
+			// source's own time always wins when the payload still has one;
+			// otherwise the fact's date (which may itself be an ingest time)
+			// replaces the direct listing's.
+			if !f.RecordedAt.IsZero() && (it.RecordedAt.IsZero() || it.DateSource == DateSourceIngest) {
+				it.RecordedAt, it.DateSource = f.RecordedAt, f.DateSource
+			}
 			if it.Title == "" {
 				it.Title = f.Title
 			}
