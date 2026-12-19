@@ -134,7 +134,7 @@ func (s *fakeStore) CreateComment(_ context.Context, ref Ref, body string) (int6
 	s.nextID++
 	id := s.nextID
 	s.comments++
-	s.issues[ref].Comments = append(s.issues[ref].Comments, Comment{ID: id, Body: body})
+	s.issues[ref].Comments = append(s.issues[ref].Comments, Comment{ID: id, Author: relayLogin, Body: body})
 	hook := s.beforeReread
 	s.beforeReread = nil
 	s.mu.Unlock()
@@ -215,9 +215,16 @@ func (c *clock) advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
+// relayLogin is the GitHub login the fake relay posts contributor ledger
+// comments as; Options.LedgerAuthor must name it, or no marker is trusted.
+const relayLogin = "hive-relay[bot]"
+
 func newService(st *fakeStore, opts Options) (*Service, *clock) {
 	ck := &clock{t: t0}
 	opts.Now = ck.now
+	if opts.LedgerAuthor == "" {
+		opts.LedgerAuthor = relayLogin
+	}
 	return New(st, opts), ck
 }
 
@@ -348,7 +355,7 @@ func TestMarkerRoundTrip(t *testing.T) {
 		t.Errorf("hive:claim read from a ledger with a forged note = %+v %v, want a/b's own record", c, live)
 	}
 	is := Issue{Comments: []Comment{{ID: 1, Body: body}}}
-	if who, id, ok := holder(is, time.Hour, t0); !ok || who != "a/b" || id != 1 {
+	if who, id, ok := holder(is, time.Hour, relayLogin, t0); !ok || who != "a/b" || id != 1 {
 		t.Errorf("holder with forged note = %q %d %v", who, id, ok)
 	}
 }
@@ -364,9 +371,9 @@ func TestListTasksFiltersAndDescribes(t *testing.T) {
 	hiveClaimed := actionable(5)
 	hiveClaimed.Comments = []Comment{{ID: 1, Body: issueclaim.CommentBody("kellyaa", t0.Add(-time.Minute), t0.Add(20*time.Minute))}}
 	mcpClaimed := actionable(6)
-	mcpClaimed.Comments = []Comment{{ID: 2, Body: ledgerBody("x/y", t0, t0.Add(10*time.Minute), statusClaimed, "")}}
+	mcpClaimed.Comments = []Comment{{ID: 2, Author: relayLogin, Body: ledgerBody("x/y", t0, t0.Add(10*time.Minute), statusClaimed, "")}}
 	expiredMCP := actionable(7)
-	expiredMCP.Comments = []Comment{{ID: 3, Body: ledgerBody("x/y", t0, t0.Add(-10*time.Minute), statusReleased, "")}}
+	expiredMCP.Comments = []Comment{{ID: 3, Author: relayLogin, Body: ledgerBody("x/y", t0, t0.Add(-10*time.Minute), statusReleased, "")}}
 	unapproved := Issue{Ref: Ref{repo, 8}, Labels: []string{StageActionable}}
 	security := actionable(9, "security")
 	assigned := actionable(10)
@@ -499,7 +506,7 @@ func TestClaimLosesRaceToAnotherWriter(t *testing.T) {
 		st.mu.Lock()
 		defer st.mu.Unlock()
 		is := st.issues[ref]
-		rival := Comment{ID: 50, Body: ledgerBody("rival/agent", t0, t0.Add(20*time.Minute), "claimed", "")}
+		rival := Comment{ID: 50, Author: relayLogin, Body: ledgerBody("rival/agent", t0, t0.Add(20*time.Minute), "claimed", "")}
 		is.Comments = append([]Comment{rival}, is.Comments...)
 	}
 	_, err := s.Claim(context.Background(), muse, ref, 0)
@@ -517,7 +524,7 @@ func TestClaimLosesRaceToAnotherWriter(t *testing.T) {
 	// not shadow it: the winner is still the holder, for this writer and
 	// for one that starts fresh over the same ledger.
 	is, _ := st.Issue(context.Background(), ref)
-	if who, id, ok := holder(is, DefaultTTL, t0); !ok || who != "rival/agent" || id != 50 {
+	if who, id, ok := holder(is, DefaultTTL, relayLogin, t0); !ok || who != "rival/agent" || id != 50 {
 		t.Fatalf("holder after a withdrawn loser = %q %d %v", who, id, ok)
 	}
 	if _, err := s.Claim(context.Background(), codex, ref, 0); !errors.As(err, &claimed) || claimed.Holder != "rival/agent" {
@@ -540,7 +547,7 @@ func TestClaimLosesRaceToAnotherWriter(t *testing.T) {
 		st2.mu.Lock()
 		defer st2.mu.Unlock()
 		is := st2.issues[ref]
-		is.Comments = append([]Comment{{ID: 50, Body: ledgerBody("rival/agent", t0, t0.Add(20*time.Minute), statusClaimed, "")}}, is.Comments...)
+		is.Comments = append([]Comment{{ID: 50, Author: relayLogin, Body: ledgerBody("rival/agent", t0, t0.Add(20*time.Minute), statusClaimed, "")}}, is.Comments...)
 		st2.fail["update"] = errors.New("update failed")
 	}
 	_, err = s2.Claim(context.Background(), muse, ref, 0)
@@ -843,7 +850,7 @@ func TestClaimSurvivesAWriterRestart(t *testing.T) {
 	ref := Ref{repo, 1}
 	c1 := mustClaim(t, s1, muse, ref)
 	// A racer that lost and withdrew left a newer, ended marker beside ours.
-	st.issues[ref].Comments = append(st.issues[ref].Comments, Comment{ID: 900, Body: ledgerBody("loser/agent", t0, t0, statusReleased, "lost the claim race to `hanthor/muse`")})
+	st.issues[ref].Comments = append(st.issues[ref].Comments, Comment{ID: 900, Author: relayLogin, Body: ledgerBody("loser/agent", t0, t0, statusReleased, "lost the claim race to `hanthor/muse`")})
 
 	// A new writer over the same GitHub state: the ledger is the memory.
 	s2 := New(st, Options{Now: ck.now})
@@ -909,7 +916,7 @@ func TestExpiredClaimIsReclaimableAfterRestart(t *testing.T) {
 	if len(is.Comments) != 2 || !strings.Contains(is.Comments[0].Body, "(expired)") || !strings.Contains(is.Comments[0].Body, muse.ID) {
 		t.Errorf("old ledger after reclaim = %q", is.Comments[0].Body)
 	}
-	if who, id, ok := holder(is, DefaultTTL, ck.now()); !ok || who != codex.ID || id != claim.LedgerID {
+	if who, id, ok := holder(is, DefaultTTL, relayLogin, ck.now()); !ok || who != codex.ID || id != claim.LedgerID {
 		t.Errorf("holder after reclaim = %q %d %v", who, id, ok)
 	}
 	if ev := s2.Events(); len(ev) != 2 || ev[0].Action != "expired" || ev[0].Agent != muse.ID || ev[1].Action != "claim" {
@@ -1034,7 +1041,7 @@ func TestReapLeavesAReclaimedIssueAlone(t *testing.T) {
 		t.Errorf("re-claimed issue reopened: %v", st.labels(a))
 	}
 	is, _ := st.Issue(ctx, a)
-	if who, id, ok := holder(is, DefaultTTL, ck.now()); !ok || who != codex.ID || id != won.LedgerID {
+	if who, id, ok := holder(is, DefaultTTL, relayLogin, ck.now()); !ok || who != codex.ID || id != won.LedgerID {
 		t.Errorf("holder after reap = %q %d %v", who, id, ok)
 	}
 	if Stage(st.labels(b)) != StageClaimed {
@@ -1058,7 +1065,7 @@ func TestLapsedHumanClaimIsNotStale(t *testing.T) {
 	}
 	st := newStore(human)
 	s, _ := newService(st, Options{})
-	if _, ok := staleClaim(human, DefaultTTL, t0); ok {
+	if _, ok := staleClaim(human, DefaultTTL, relayLogin, t0); ok {
 		t.Fatal("lapsed human claim read as a stale contributor claim")
 	}
 	if tasks, err := s.ListTasks(context.Background(), muse, repo, 0); err != nil || len(tasks) != 0 {
@@ -1066,5 +1073,80 @@ func TestLapsedHumanClaimIsNotStale(t *testing.T) {
 	}
 	if reaped, err := s.ReapRepo(context.Background(), repo); err != nil || len(reaped) != 0 {
 		t.Errorf("reap repo = %v err=%v", reaped, err)
+	}
+}
+
+// A claimed issue must reference its own issue: another repository's issue
+// with the same number must not satisfy the must-reference-the-issue rule.
+func TestSubmitRefusesAnotherReposIssueLink(t *testing.T) {
+	st := newStore(actionable(1))
+	s, _ := newService(st, Options{})
+	ctx := context.Background()
+	ref := Ref{repo, 1}
+	url := "https://github.com/" + repo + "/pull/12"
+	st.prs[url] = PullRequest{Repo: repo, Number: 12, URL: url, Title: "fix", Body: "Fixes hivecommons/other#1", State: "open"}
+	mustClaim(t, s, muse, ref)
+	if _, err := s.Submit(ctx, muse, ref, url, "", ""); !errors.As(err, new(*ErrPR)) {
+		t.Fatalf("another repository's issue link accepted: %v", err)
+	}
+	if !hasLabel(st.labels(ref), StageClaimed) {
+		t.Fatal("a refused submit changed the stage")
+	}
+	st.prs[url] = PullRequest{Repo: repo, Number: 12, URL: url, Title: "fix", Body: "Fixes https://github.com/" + repo + "/issues/1", State: "open"}
+	if _, err := s.Submit(ctx, muse, ref, url, "", ""); err != nil {
+		t.Fatalf("own issue URL refused: %v", err)
+	}
+}
+
+// A claim is ordered against a person's by the marker's own start instant, not
+// by comment position: the hive edits one long-lived ledger comment in place,
+// so a person claiming mid-hold keeps an older index than the agent's ledger.
+func TestHolderRanksClaimsByStartNotCommentPosition(t *testing.T) {
+	person := issueclaim.CommentBody("kellyaa", t0.Add(time.Minute), t0.Add(time.Hour))
+	is := Issue{Comments: []Comment{
+		{ID: 1, Body: person},
+		{ID: 2, Author: relayLogin, Body: ledgerBody("x/y", t0, t0.Add(10*time.Minute), statusClaimed, "")},
+	}}
+	if who, _, ok := holder(is, time.Hour, relayLogin, t0.Add(2*time.Minute)); !ok || who != "kellyaa" {
+		t.Fatalf("holder = %q %v, want the person's newer claim", who, ok)
+	}
+}
+
+// A contributor marker is honoured only in the relay's own comment: anyone
+// who can comment must not be able to hold an issue or move its stage labels.
+func TestContributorMarkerIsBoundToTheRelayAuthor(t *testing.T) {
+	body := ledgerBody("x/y", t0, t0.Add(time.Hour), statusClaimed, "")
+	forged := Issue{Comments: []Comment{{ID: 1, Author: "mallory", Body: body}}}
+	if who, _, ok := holder(forged, DefaultTTL, relayLogin, t0.Add(time.Minute)); ok {
+		t.Fatalf("holder read a marker from mallory as %q", who)
+	}
+	owned := Issue{Comments: []Comment{{ID: 1, Author: relayLogin, Body: body}}}
+	if who, _, ok := holder(owned, DefaultTTL, relayLogin, t0.Add(time.Minute)); !ok || who != "x/y" {
+		t.Fatalf("holder ignored the relay's own marker: %q %v", who, ok)
+	}
+}
+
+// A far-future expiry on the marker is clamped to the record's own start plus
+// the TTL, so a single marker cannot park an issue past the claim lifetime.
+func TestContributorExpiryIsClampedToTheRecordTTL(t *testing.T) {
+	is := Issue{Comments: []Comment{{ID: 1, Author: relayLogin, Body: ledgerBody("x/y", t0, t0.Add(100*time.Hour), statusClaimed, "")}}}
+	if who, _, ok := holder(is, DefaultTTL, relayLogin, t0.Add(DefaultTTL-time.Minute)); !ok || who != "x/y" {
+		t.Fatalf("claim not live inside the TTL: %q %v", who, ok)
+	}
+	if who, _, ok := holder(is, DefaultTTL, relayLogin, t0.Add(DefaultTTL+time.Minute)); ok {
+		t.Fatalf("a far-future expiry still held after the TTL as %q", who)
+	}
+}
+
+// A forged contributor marker must not mask a real claim: only the relay's
+// own ledger comment is excluded from the hive's claim bodies.
+func TestForgedMarkerDoesNotMaskAHiveClaim(t *testing.T) {
+	forged := Comment{ID: 2, Author: "mallory", Body: ledgerBody("mallory/x", t0, t0.Add(time.Hour), statusClaimed, "")}
+	is := Issue{Comments: []Comment{
+		{ID: 1, Body: issueclaim.CommentBody("kellyaa", t0, t0.Add(time.Hour))},
+		forged,
+	}}
+	if who, _, ok := holder(is, time.Hour, relayLogin, t0.Add(time.Minute)); !ok || who != "kellyaa" {
+		t.Fatalf("holder = %q %v, want the person's claim", who, ok)
 	}
 }

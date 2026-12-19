@@ -140,22 +140,67 @@ func hiveClaimRecord(agent string, at, until time.Time) string {
 		at.UTC().Format(time.RFC3339), until.UTC().Format(time.RFC3339), issueclaim.MarkerSuffix)
 }
 
+// trustedLedgerComment reports whether c may carry a contributor marker: the
+// relay posts the claim ledger, so a marker in anyone else's comment must not
+// hold an issue or move its stage labels.
+func trustedLedgerComment(c Comment, ledgerAuthor string) bool {
+	if strings.TrimSpace(ledgerAuthor) == "" {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(c.Author), ledgerAuthor)
+}
+
+// ledgerStarted reads the start instant of the canonical hive:claim record
+// embedded in a contributor ledger comment. It is the marker's own `at`,
+// which every heartbeat rewrites, so it orders the claim against a person's
+// claim written into the hive's single, edited-in-place ledger comment.
+func ledgerStarted(body string) (time.Time, bool) {
+	if m, ok := issueclaim.ParseMarker(body); ok {
+		return m.StartedAt.UTC(), true
+	}
+	return time.Time{}, false
+}
+
 // holder returns who holds the issue at now: whichever is newer of the
-// newest live contributor-claim marker and the latest live hive claim
-// recorded outside the contributor ledger (issueclaim.Latest over the
-// issue body and every comment without a contributor marker), else an
-// assignee, who parks the issue for as long as the assignment stands.
-// ledgerID is the comment carrying the contributor marker, when the holder
-// is an external agent. Ended markers are skipped, not stopped at: a race
-// loser's withdrawn comment is newer than the winner's live one and must
-// not shadow it. A person's `<!-- hive:claim -->` posted after the agent's
-// ledger comment supersedes the agent's claim: comments are listed oldest
-// first and the ledger is edited in place, so position is claim order.
-func holder(is Issue, ttl time.Duration, now time.Time) (who string, ledgerID int64, ok bool) {
+// newest live contributor-claim marker the relay wrote and the latest live
+// hive claim (issueclaim.Latest over the issue body and every comment without
+// a contributor marker), else an assignee, who parks the issue for as long as
+// the assignment stands. ledgerID is the comment carrying the contributor
+// marker, when the holder is an external agent.
+//
+// Ended markers are skipped, not stopped at: a race loser's withdrawn comment
+// is newer than the winner's live one and must not shadow it.
+//
+// Claims are ordered by the marker's own start instant, not by comment
+// position: the hive writes its claims by editing one long-lived ledger
+// comment, so a person claiming after an agent keeps an older comment index
+// and would otherwise be ranked older than the agent's newer ledger comment.
+// Comment position is only the tie-break when both records start at the same
+// instant, and the fallback when a contributor ledger comment carries no
+// hive:claim record to read.
+func holder(is Issue, ttl time.Duration, ledgerAuthor string, now time.Time) (who string, ledgerID int64, ok bool) {
 	ledgerIdx := -1
 	var ledgerAgent string
+	var ledgerStart time.Time
 	for i := len(is.Comments) - 1; i >= 0; i-- {
-		if agent, expiry, found := ParseMarker(is.Comments[i].Body); found && now.Before(expiry) {
+		c := is.Comments[i]
+		if !trustedLedgerComment(c, ledgerAuthor) {
+			continue
+		}
+		agent, expiry, found := ParseMarker(c.Body)
+		if !found {
+			continue
+		}
+		if start, ok := ledgerStarted(c.Body); ok {
+			ledgerStart = start
+			// The record's own start bounds the marker: no claim can name a
+			// lifetime longer than the TTL measured from its last write, so
+			// a far-future expiry on the marker cannot park the issue.
+			if expiry.After(start.Add(ttl)) {
+				expiry = start.Add(ttl)
+			}
+		}
+		if now.Before(expiry) {
 			ledgerIdx, ledgerAgent = i, agent
 			break
 		}
@@ -163,23 +208,35 @@ func holder(is Issue, ttl time.Duration, now time.Time) (who string, ledgerID in
 	// Hive claims outside the contributor ledger, with the comment index
 	// each sits at (-1 for the issue body).
 	bodies := []string{is.Body}
-	at := []int{-1}
+	pos := []int{-1}
 	for i, c := range is.Comments {
-		if _, _, found := ParseMarker(c.Body); found {
+		// Only the relay's own ledger comment is excluded: its embedded
+		// hive:claim record is read through the marker above, and counting
+		// it twice would let it outrank a person's claim. A contributor
+		// marker in anyone else's comment is ignored, so that comment stays
+		// in the hive's bodies like any other.
+		if _, _, found := ParseMarker(c.Body); found && trustedLedgerComment(c, ledgerAuthor) {
 			continue
 		}
 		bodies = append(bodies, c.Body)
-		at = append(at, i)
+		pos = append(pos, i)
 	}
 	if c, found := issueclaim.Latest(bodies, ttl); found && c.Live(now) {
-		pos := -1
+		hivePos := -1
 		for j := len(bodies) - 1; j >= 0; j-- {
 			if m, ok := issueclaim.ParseMarker(bodies[j]); ok && m.Identity == c.Identity && m.StartedAt.Equal(c.StartedAt) {
-				pos = at[j]
+				hivePos = pos[j]
 				break
 			}
 		}
-		if ledgerIdx < 0 || pos > ledgerIdx {
+		switch {
+		case ledgerIdx < 0:
+			return c.Identity, 0, true
+		case !ledgerStart.IsZero() && !c.StartedAt.Equal(ledgerStart):
+			if c.StartedAt.After(ledgerStart) {
+				return c.Identity, 0, true
+			}
+		case hivePos > ledgerIdx:
 			return c.Identity, 0, true
 		}
 	}
@@ -200,16 +257,22 @@ func holder(is Issue, ttl time.Duration, now time.Time) (who string, ledgerID in
 // A lapsed human or hive claim that wears the same label is not this
 // package's to expire. The returned Claim names that marker (expired) so
 // the caller can write the expiry into its ledger comment.
-func staleClaim(is Issue, ttl time.Duration, now time.Time) (Claim, bool) {
+func staleClaim(is Issue, ttl time.Duration, ledgerAuthor string, now time.Time) (Claim, bool) {
 	if Stage(is.Labels) != StageClaimed || !hasLabel(is.Labels, ClaimedByLabel) {
 		return Claim{}, false
 	}
-	if _, _, held := holder(is, ttl, now); held {
+	if _, _, held := holder(is, ttl, ledgerAuthor, now); held {
 		return Claim{}, false
 	}
 	for i := len(is.Comments) - 1; i >= 0; i-- {
 		body := is.Comments[i].Body
 		if agent, expiry, found := ParseMarker(body); found {
+			if !trustedLedgerComment(is.Comments[i], ledgerAuthor) {
+				// A contributor marker only counts in the relay's own
+				// comment; one forged by another account is ignored here as
+				// it is in holder.
+				continue
+			}
 			return Claim{Ref: is.Ref, Agent: agent, ExpiresAt: expiry, LedgerID: is.Comments[i].ID}, true
 		}
 		if _, hive := issueclaim.ParseMarker(body); hive {

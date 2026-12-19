@@ -45,6 +45,12 @@ func (r Ref) String() string { return fmt.Sprintf("%s#%d", r.Repo, r.Number) }
 type Comment struct {
 	ID   int64
 	Body string
+	// Author is the GitHub login that wrote the comment. A contributor
+	// marker is honoured only in a comment by Options.LedgerAuthor.
+	Author string
+	// CreatedAt is when the comment was written; the marker's own record
+	// bounds its expiry, so this is informational.
+	CreatedAt time.Time
 }
 
 // Issue is what the service reads about one issue.
@@ -112,6 +118,12 @@ type Options struct {
 	// AllowUnapproved lets list_tasks and claim_task take issues without
 	// approved-direction. Off by default: repository policy decides.
 	AllowUnapproved bool
+	// LedgerAuthor is the GitHub login the relay posts contributor ledger
+	// comments as (the hive's App bot). A contributor marker is honoured
+	// only in a comment this author wrote: the marker is what holds an
+	// issue and lets a claim move its stage labels, so a marker written by
+	// any other account must not count. Empty trusts no contributor marker.
+	LedgerAuthor string
 	// Now replaces time.Now in tests.
 	Now func() time.Time
 }
@@ -269,7 +281,7 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 	if err != nil {
 		return nil, err
 	}
-	if who, ledgerID, ok := holder(is, s.opts.TTL, now); ok {
+	if who, ledgerID, ok := holder(is, s.opts.TTL, s.opts.LedgerAuthor, now); ok {
 		if who != agent.ID || ledgerID == 0 {
 			// Someone else, or a hive:claim marker that happens to spell
 			// this agent's name: neither is this agent's ledger entry.
@@ -296,7 +308,7 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 	if n, limit := s.liveCount(agent.ID, now), s.capFor(agent); n >= limit {
 		return nil, &ErrClaimCap{Agent: agent.ID, Cap: limit}
 	}
-	if stale, ok := staleClaim(is, s.opts.TTL, now); ok {
+	if stale, ok := staleClaim(is, s.opts.TTL, s.opts.LedgerAuthor, now); ok {
 		// A departed writer's expired claim: return the issue to 010 on
 		// labels and ledger first, so the claim below is the ordinary
 		// 010→020 edge.
@@ -431,7 +443,7 @@ func (s *Service) live(ctx context.Context, agent string, ref Ref, now time.Time
 	if err != nil {
 		return nil, nil, err
 	}
-	who, ledgerID, ok := holder(is, s.opts.TTL, now)
+	who, ledgerID, ok := holder(is, s.opts.TTL, s.opts.LedgerAuthor, now)
 	if !ok || who != agent || ledgerID == 0 {
 		return nil, nil, &ErrNoClaim{Ref: ref, Agent: agent}
 	}
@@ -504,7 +516,16 @@ func (s *Service) ReportBlocked(ctx context.Context, agent Agent, ref Ref, reaso
 	return s.end(ctx, agent, ref, StageActionable, statusBlocked, detail, nil, true)
 }
 
-var issueRefPattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9/])#(\d+)\b|/issues/(\d+)\b`)
+var (
+	// bareRefPattern is a bare `#N`, which can only mean the PR's own
+	// repository.
+	bareRefPattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9/])#(\d+)\b`)
+	// urlRefPattern is a full `<owner>/<repo>/issues/N` reference. The
+	// owner/repo is checked against the claimed issue's repository: a link
+	// to another repository's issue with the same number must not satisfy
+	// the must-reference-the-issue rule.
+	urlRefPattern = regexp.MustCompile(`([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/(\d+)\b`)
+)
 
 // Submit links the PR to the claimed issue and hands it to Hive's review
 // lanes: the issue moves to stage/040-covered-by-pr and the claim ends. The
@@ -525,7 +546,7 @@ func (s *Service) Submit(ctx context.Context, agent Agent, ref Ref, prURL, summa
 		return nil, &ErrPR{URL: prURL, Reason: "still a draft"}
 	case !strings.EqualFold(pr.Repo, ref.Repo):
 		return nil, &ErrPR{URL: prURL, Reason: "on " + pr.Repo + ", not " + ref.Repo}
-	case !referencesIssue(pr, ref.Number):
+	case !referencesIssue(pr, ref.Number, ref.Repo):
 		return nil, &ErrPR{URL: prURL, Reason: fmt.Sprintf("does not reference #%d in its title or body", ref.Number)}
 	}
 	var note strings.Builder
@@ -544,10 +565,16 @@ func (s *Service) Submit(ctx context.Context, agent Agent, ref Ref, prURL, summa
 	return &Submission{Ref: ref, Agent: agent.ID, PRURL: prURL, Stage: StageCoveredByPR}, nil
 }
 
-func referencesIssue(pr PullRequest, number int) bool {
+func referencesIssue(pr PullRequest, number int, repo string) bool {
 	want := fmt.Sprint(number)
-	for _, m := range issueRefPattern.FindAllStringSubmatch(pr.Title+"\n"+pr.Body, -1) {
-		if m[1] == want || m[2] == want {
+	text := pr.Title + "\n" + pr.Body
+	for _, m := range bareRefPattern.FindAllStringSubmatch(text, -1) {
+		if m[1] == want {
+			return true
+		}
+	}
+	for _, m := range urlRefPattern.FindAllStringSubmatch(text, -1) {
+		if m[2] == want && strings.EqualFold(m[1], repo) {
 			return true
 		}
 	}
@@ -590,7 +617,16 @@ func (s *Service) expire(ctx context.Context, labels []string, c Claim, now time
 	if c.LedgerID == 0 {
 		return true, nil
 	}
-	return true, s.store.UpdateComment(ctx, c.Ref, c.LedgerID, ledgerBody(c.Agent, now, now, statusExpired, "no heartbeat before "+c.ExpiresAt.Format(time.RFC3339)))
+	// The ended record is stamped at the lapsed claim's own expiry, never at
+	// now: the reclaiming claim is written in the same second, and
+	// issueclaim.Latest keeps the first claim on equal start times and the
+	// expired comment is earlier in comment order. A tie would therefore
+	// leave the hive reading the expired record as the holder.
+	ended := c.ExpiresAt.UTC()
+	if !ended.Before(now) {
+		ended = now.Add(-time.Second)
+	}
+	return true, s.store.UpdateComment(ctx, c.Ref, c.LedgerID, ledgerBody(c.Agent, ended, ended, statusExpired, "no heartbeat before "+c.ExpiresAt.Format(time.RFC3339)))
 }
 
 // move applies one stage transition with its label writes. An issue already
@@ -649,7 +685,7 @@ func (s *Service) Reap(ctx context.Context) ([]Ref, error) {
 			delete(s.claims, ref)
 			continue
 		}
-		if who, ledgerID, ok := holder(is, s.opts.TTL, now); ok {
+		if who, ledgerID, ok := holder(is, s.opts.TTL, s.opts.LedgerAuthor, now); ok {
 			if who == c.Agent && ledgerID == c.LedgerID {
 				// Our own marker is still live: another writer renewed it.
 				// The ledger is authoritative, so follow it.
@@ -692,7 +728,7 @@ func (s *Service) ReapRepo(ctx context.Context, repo string) ([]Ref, error) {
 	var reaped []Ref
 	var errs []error
 	for _, is := range issues {
-		stale, ok := staleClaim(is, s.opts.TTL, now)
+		stale, ok := staleClaim(is, s.opts.TTL, s.opts.LedgerAuthor, now)
 		if !ok {
 			continue
 		}

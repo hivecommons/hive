@@ -56,7 +56,7 @@ func (s *Service) offerable(is Issue, now time.Time) error {
 	if hasLabel(is.Labels, NeedsHumanLabel) || Stage(is.Labels) == StageNeedsDecision {
 		return &ErrHeld{Ref: is.Ref, Label: NeedsHumanLabel}
 	}
-	_, stale := staleClaim(is, s.opts.TTL, now)
+	_, stale := staleClaim(is, s.opts.TTL, s.opts.LedgerAuthor, now)
 	if Stage(is.Labels) != StageActionable && !stale {
 		return &ErrIllegalTransition{Ref: is.Ref, Current: Stage(is.Labels), To: StageClaimed}
 	}
@@ -65,7 +65,7 @@ func (s *Service) offerable(is Issue, now time.Time) error {
 			return &ErrClaimed{Ref: is.Ref, Holder: l}
 		}
 	}
-	if who, _, ok := holder(is, s.opts.TTL, now); ok {
+	if who, _, ok := holder(is, s.opts.TTL, s.opts.LedgerAuthor, now); ok {
 		return &ErrClaimed{Ref: is.Ref, Holder: who}
 	}
 	if !s.opts.AllowUnapproved && !hasLabel(is.Labels, ApprovedDirectionLabel) {

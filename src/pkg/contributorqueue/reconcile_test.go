@@ -68,7 +68,7 @@ func TestWithdrawnLoserDoesNotShadowWinnerForTheHive(t *testing.T) {
 		st.mu.Lock()
 		defer st.mu.Unlock()
 		is := st.issues[ref]
-		rival := Comment{ID: 50, Body: ledgerBody("rival/agent", t0.Add(-time.Second), t0.Add(20*time.Minute), statusClaimed, "")}
+		rival := Comment{ID: 50, Author: relayLogin, Body: ledgerBody("rival/agent", t0.Add(-time.Second), t0.Add(20*time.Minute), statusClaimed, "")}
 		is.Comments = append([]Comment{rival}, is.Comments...)
 	}
 	if _, err := s.Claim(context.Background(), muse, ref, 0); !errors.As(err, new(*ErrClaimed)) {
@@ -164,7 +164,7 @@ func TestNewerHiveClaimSupersedesAgentClaim(t *testing.T) {
 	st.issues[ref].Comments = append(st.issues[ref].Comments, Comment{ID: 900, Body: issueclaim.CommentBody("kellyaa", ck.now(), ck.now().Add(time.Hour))})
 	st.mu.Unlock()
 	is, _ := st.Issue(ctx, ref)
-	if who, id, ok := holder(is, DefaultTTL, ck.now()); !ok || who != "kellyaa" || id != 0 {
+	if who, id, ok := holder(is, DefaultTTL, relayLogin, ck.now()); !ok || who != "kellyaa" || id != 0 {
 		t.Fatalf("holder = %q %d %v, want kellyaa", who, id, ok)
 	}
 	if _, err := s.Heartbeat(ctx, muse, ref, "", ""); !errors.As(err, new(*ErrNoClaim)) {
@@ -199,4 +199,24 @@ func sameLabels(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// A stale claim reclaimed by another agent must read as the new claim to the
+// hive. Both records would otherwise be written in the same second, and
+// issueclaim.Latest keeps the first on an equal start time, so the expired
+// (earlier) comment would win and the reclaim's submit could never land.
+func TestStaleReclaimIsVisibleToTheHiveReconciler(t *testing.T) {
+	ctx := context.Background()
+	st := newStore(actionable(1))
+	s, ck := newService(st, Options{})
+	ref := Ref{repo, 1}
+	mustClaim(t, s, muse, ref)
+	ck.advance(DefaultTTL + time.Minute)
+	if _, err := s.Claim(ctx, codex, ref, 0); err != nil {
+		t.Fatalf("reclaim: %v", err)
+	}
+	c, live := hiveView(t, st, ref, ck.now())
+	if !live || c.Identity != codex.ID {
+		t.Fatalf("hive view after a stale reclaim = %+v live=%v, want %s", c, live, codex.ID)
+	}
 }
