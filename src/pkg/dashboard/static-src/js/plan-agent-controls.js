@@ -34,7 +34,7 @@
       if (p.designStatus === 'needs_human') return '<span class="text-danger">✎ design stuck — revisions exhausted</span>';
       if (p.designStatus === 'requested') return '<span class="text-warn">✎ ' + (p.designVia === 'spektacular' ? 'design via Spektacular — Spec checkpoint' : 'design posted') + ' — awaiting approval</span>';
       if (p.designStatus === 'queued') return '<span class="text-info">✎ ' + (p.designVia === 'spektacular' ? 'design via Spektacular queued' : 'design queued') + '</span>';
-      if (p.decomposeFailed) return '<span class="text-danger">⚠ stuck — architect produced no plan; click Plan on the issue to retry</span>';
+      if (p.decomposeFailed) return '<span class="text-danger">⚠ stuck — ' + escapeHtml(p.decomposeFailedReason || 'architect produced no plan') + '; click Plan on the issue to retry</span>';
       if (p.pendingDecompose) return '<span class="text-info">⧗ queued for architect' + (p.decomposeAttempts > 1 ? ' (attempt ' + p.decomposeAttempts + ')' : '') + '</span>';
       if (p.planStatus === 'draft') return '<span class="text-warn">● awaiting your review</span>';
       if (p.planStatus === 'approved') return '<span class="text-success">✓ approved</span>';
@@ -100,8 +100,8 @@
             <div style="display:flex;gap:var(--sp-3);align-items:center;white-space:nowrap">${controls}</div>
           </div>`;
         }).join('') || (plan.decomposeFailed
-            ? '<p class="muted-note text-danger">⚠ Stuck — the architect was asked ' + escapeHtml(String(plan.decomposeAttempts || '')) + ' times and never ran <code>bd decompose</code> for this epic. Click 📋 Plan on the issue again to retry with a fresh budget.</p>'
-            : '<p class="muted-note">No children yet — the architect has been asked to plan this epic and will hand the task list back with <code>bd decompose</code>. Check back once the PLANNING tile stops counting it as queued.</p>');
+            ? '<p class="muted-note text-danger">⚠ Stuck — ' + escapeHtml(plan.decomposeFailedReason || ('the architect was asked ' + String(plan.decomposeAttempts || '') + ' times and produced no plan')) + '. Click 📋 Plan on the issue again to retry with a fresh budget.</p>'
+            : '<p class="muted-note">No children yet — the architect has been asked to plan this epic and will write the task list to a plan file that Hive ingests on its next cycle.' + (plan.decomposeFailedReason ? ' Last attempt: ' + escapeHtml(plan.decomposeFailedReason) + '.' : '') + ' Check back once the PLANNING tile stops counting it as queued.</p>');
         const designBlocking = plan.designStatus && plan.designStatus !== 'approved';
         const gate = designBlocking
           ? ''
