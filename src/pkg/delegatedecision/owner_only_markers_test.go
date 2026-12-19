@@ -87,9 +87,6 @@ func TestOwnerOnlyPRQuestionNamingCredentialIsNotAnAsk(t *testing.T) {
 		if d := Run(in); d.Rule == "owner-only" {
 			t.Errorf("question %q decided owner-only: %+v", q, d)
 		}
-		if d := Run(in); d.KeepsPark && d.Rule == "owner-only" {
-			t.Errorf("question %q kept the park as an owner-only ask", q)
-		}
 	}
 }
 
@@ -99,6 +96,9 @@ func TestOwnerOnlyPRExplicitAskStillMatches(t *testing.T) {
 	t.Parallel()
 	for _, in := range []Input{
 		{Kind: KindPR, Number: 50, Title: "fix: release job", Question: "This needs a new repository secret REGISTRY_TOKEN; can the owner add it?"},
+		// provision/regenerate/renew are grant verbs in prOwnerGrantTitleRE,
+		// so an ask phrased with them parks too.
+		{Kind: KindPR, Number: 50, Title: "fix: release job", Question: "The owner must regenerate the client secret before this can merge."},
 		{Kind: KindPR, Number: 50, Title: "fix: release job", Reasons: []string{"needs a PAT with packages:write"}},
 		// A park reason is the lane's classification, so a credential named
 		// there still parks owner-only even without an ask word.

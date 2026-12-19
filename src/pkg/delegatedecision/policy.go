@@ -526,17 +526,22 @@ var (
 	// prOwnerSubjectRE: subjects that stay the owner's in a PR review
 	// question even without ask wording. Only the bare words token, secret
 	// and credential need prOwnerAskRE, because a code question names those
-	// in passing (hivecommons/hive#25414, #25422).
+	// in passing (hivecommons/hive#25414, #25422). Keep it in sync with
+	// ownerMarkersRE and secretsRE: it is their union minus the ask-gated
+	// words, so a new owner subject must be added to all of them or the PR
+	// question path drifts from the issue path.
 	prOwnerSubjectRE = regexp.MustCompile(`(?i)\b(?:rbac|branch protection|private vulnerability reporting|repo(?:sitory)? settings?|rotat(?:e|ed|ing|ion)|PATs?|personal access tokens?|org(?:anization)? (?:membership|permissions?|admin|owner)|token scopes?|GITHUB_TOKEN|app installation|billing)\b`)
-	// prOwnerAskRE: a PR question or park reason that asks the owner to
-	// carry out a credential or permission action. A PR is a code change,
+	// prOwnerAskRE: a PR review question that asks the owner to carry out a
+	// credential or permission action. It is matched against the question
+	// only; park reasons are read directly through ownerMarkersRE and
+	// secretsRE. A PR is a code change,
 	// so naming a token, secret or credential in its review question is not
 	// by itself an owner ask: "should this endpoint land with a new
 	// bearer-token issuer?" or "is this the intended credential-delivery
 	// rule?" are code decisions the delegate answers, and matching the bare
 	// word parked two such PRs owner-only with a "rotate the token named in
 	// the title" note that named no token (hivecommons/hive#25414, #25422).
-	prOwnerAskRE  = regexp.MustCompile(`(?i)(?:\b(?:owner|maintainer)s?\b[^\n]{0,60}\b(?:add|set|grant|rotate|re-?scope|revoke|provide|create|approve|confirm)\b|\b(?:needs?|requires?)\b[^\n]{0,30}\b(?:secrets?|PATs?|tokens?|credentials?|permissions?|membership)\b|\b(?:can|could|would|should)\s+(?:you|the owner|a maintainer)\b|\b(?:please|kindly)\b[^\n]{0,40}\b(?:add|set|grant|rotate|provide|create)\b)`)
+	prOwnerAskRE  = regexp.MustCompile(`(?i)(?:\b(?:owner|maintainer)s?\b[^\n]{0,60}\b(?:add|set|grant|rotate|provision|regenerate|renew|re-?scope|revoke|provide|create|approve|confirm)\b|\b(?:needs?|requires?)\b[^\n]{0,30}\b(?:secrets?|PATs?|tokens?|credentials?|permissions?|membership)\b|\b(?:can|could|would|should)\s+(?:you|the owner|a maintainer)\b|\b(?:please|kindly)\b[^\n]{0,40}\b(?:add|set|grant|rotate|provision|regenerate|renew|provide|create)\b)`)
 	duplicateOfRE = regexp.MustCompile(`(?i)\bduplicate of #(\d+)`)
 	blockedOnPRRE = regexp.MustCompile(`(?i)\b(review backlog|blocked on (?:its|their|the) PR)\b`)
 )
@@ -656,7 +661,9 @@ func ownerMarker(in Input) bool {
 // "credential stripping for http clients" is a code review, not "set the
 // secret named in the title" (hivecommons/hive#19226). A PR is owner-only
 // when a park reason names a secret / PAT / permission, when the question
-// asks the owner to act on one (prOwnerAskRE), or when its title leads with a
+// names any other owner subject such as RBAC or a rotation (prOwnerSubjectRE),
+// when the question asks the owner to act on a bare token, secret or
+// credential (prOwnerAskRE), or when its title leads with a
 // grant verb ("Add org membership for bot"). Naming a credential in the
 // review question is not enough on its own, or a code review of an endpoint
 // that mints tokens would be parked as an owner secret grant (#25414,
@@ -904,11 +911,11 @@ func ownerAction(in Input) string {
 	t := strings.ToLower(in.Title + " " + in.Question)
 	switch {
 	case strings.Contains(t, "org") && (strings.Contains(t, "member") || strings.Contains(t, "permission")):
-		return "grant or adjust the organization membership/permission named in the title, then remove `decision-needed` and `needs-owner`"
+		return "grant or adjust the organization membership/permission named in the title or question, then remove `decision-needed` and `needs-owner`"
 	case strings.Contains(t, "scope") || strings.Contains(t, "pat") || strings.Contains(t, "token"):
-		return "rotate or re-scope the token named in the title in the hive's secret store, then remove `decision-needed` and `needs-owner`"
+		return "rotate or re-scope the token named in the title or question in the hive's secret store, then remove `decision-needed` and `needs-owner`"
 	default:
-		return "set or rotate the secret named in the title, then remove `decision-needed` and `needs-owner`"
+		return "set or rotate the secret named in the title or question, then remove `decision-needed` and `needs-owner`"
 	}
 }
 
