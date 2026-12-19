@@ -807,6 +807,14 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// as the review queue, plus the repo-scoped reviewer grant. Registered at
 	// the tail so the api-reference citations stay put.
 	s.mux.HandleFunc("GET /api/contribute/pr-read", s.handleContributePRRead)
+	// External worker presence: a Clanker running any
+	// agent role WITHOUT a relay socket announces its instance and active
+	// items so "All agents" can list it. Same server-resolved identity and
+	// localClankerGate as role-work; DISPLAY ONLY, never a relay or a claim.
+	// GET is the read-only view of live workers and granted roles with no
+	// runner. Registered last so the api-reference citations stay put.
+	s.mux.HandleFunc("POST /api/contribute/worker-presence", s.handleExternalWorkerPresence)
+	s.mux.HandleFunc("GET /api/contribute/worker-presence", s.handleExternalWorkerPresenceList)
 }
 
 var (
