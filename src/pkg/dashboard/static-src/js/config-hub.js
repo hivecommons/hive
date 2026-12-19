@@ -175,9 +175,12 @@
             ${clankerAvailable.length === 0 ? '<span class="fs-xs text-muted">No selectable agent roles are configured.</span>' : clankerAvailable.map(function(r) {
               const checked = clankerRoles.includes(String(r).toLowerCase());
               const lane = clankerLanes[r] || {};
-              const hasLane = lane.lane === 'review_queue' || lane.lane === 'issue_lane';
+              const laneLabel = lane.lane === 'review_queue' ? 'review queue'
+                : lane.lane === 'ci_queue' ? 'CI queue (red and unstable pull requests)'
+                : lane.lane === 'issue_lane' ? 'issue lane' : '';
+              const hasLane = laneLabel !== '';
               const note = hasLane
-                ? ('work lane: ' + (lane.lane === 'review_queue' ? 'review queue' : 'issue lane') + ' (still needs a grant)')
+                ? ('work lane: ' + laneLabel + ' (still needs a grant)')
                 : ('no work lane - ' + esc(String(lane.reason || 'a ClankeR holding this role would sit idle')));
               return '<label class="clanker-role-option' + (hasLane ? '' : ' clanker-role-nolane') + '"><input type="checkbox" data-ux-tier="advanced" ' + (checked ? 'checked ' : '') + 'data-change-action="toggleClankerAgentRole" data-arg0="' + esc(r) + '" data-arg-types="s,c"> ' + esc(r) + ' <span class="clanker-role-note">' + note + '</span></label>';
             }).join('')}

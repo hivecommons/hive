@@ -146,7 +146,7 @@ the grant check above still applies.
 | `reviewer` | review queue | the ranked review queue, the same list `GET /api/review/queue` serves |
 | `scanner` | issue lane | actionable issues matching the scanner lane label, `lane_keywords` or `detect_keywords` |
 | `quality` | issue lane | actionable issues in the quality lane |
-| `ci-maintainer` | issue lane | actionable issues in the CI-maintainer lane |
+| `ci-maintainer` | CI queue | open pull requests, held ones included, whose checks are failing or unstable and whose red the hive has not triaged as unrepairable or already taken for its own fix, newest first, from the same actionable snapshot the review queue reads |
 | `architect` | issue lane | actionable issues in the architect lane |
 | `outreach` | issue lane | actionable issues in the outreach lane |
 | `guide` | issue lane | actionable issues in the documentation lane |
@@ -222,6 +222,11 @@ The claim lifecycle is bookkeeping, not a result store. The result goes where
 the hive already records results for that role:
 
 - **reviewer lane:** `POST /api/contribute/review-verdict`, described below.
+- **CI queue:** the pull request itself: the claimant commits the fix and
+  pushes it to the PR's head branch **with its own login**, and the checks on
+  the new head are the record. The claim issues no push credential, so the
+  grantee must already be able to push to that branch (see
+  [who can push](#point-clankers-at-ci-work)).
 - **issue lane:** the forge, through the contributor identity's pull request
   and the issue's own state.
 
@@ -350,30 +355,87 @@ comment from stdin; without it the report's `summary` is used.
 
 ## Point Clankers at CI work
 
-The `ci-maintainer` role is an issue lane. An operator who wants contributor
-Clankers to take CI work:
+CI work is per pull request (a failing check on a specific head), not per
+issue, so the `ci-maintainer` role has its own lane, `ci_queue`, rather than
+an issue lane. An operator who wants contributor Clankers to take CI work:
 
-1. adds `ci-maintainer` to `hub.clanker_agent_roles`;
-2. grants it per login in `hub.clanker_agent_grants`;
-3. keeps the CI-maintainer lane supplied with actionable issues. The shipped
-   agent matches titles and labels containing `workflow-failure`, `ci-failure`,
-   `nightly`, `coverage`, `regression`, `ga4` and `analytics`, and an issue
-   explicitly assigned to the `ci-maintainer` lane routes to it regardless of
-   keywords.
+1. enables the `ci-maintainer` agent and adds `ci-maintainer` to
+   `hub.clanker_agent_roles`;
+2. grants it per login in `hub.clanker_agent_grants`, to a login that can
+   push to the pull requests it will take (below).
 
-The contributor's relay then runs with `HIVE_AGENT_ROLE=ci-maintainer` and
-reads the lane with:
+Nothing about the CI lane widens the gate, and there is no second queue to
+wire: the lane is built on every read from the actionable snapshot the hive's
+last evaluation cycle stored, so a PR that went green since that cycle is
+still listed until the next enumeration lands and the claimant must re-check
+`head_sha` and the checks before pushing. The contributor's relay then runs with `HIVE_AGENT_ROLE=ci-maintainer`
+and reads the lane with:
 
 ```bash
 curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
   "$HIVE_URL/api/contribute/role-work?role=ci-maintainer"
 ```
 
-Each item contains the repository, issue number, title, URL, lane and a
-`claim_key`. Claiming is exclusive, so two Clankers cannot take the same item:
-the second gets `409` and the holder's name. The lane offers actionable issues,
-not pull requests. Pull-request repair is ordinary relay fix-pr work, which
-this surface does not serve.
+This section is the one description of the CI lane's contract; the
+operator-side guidance in [Pointing a ClankeR at CI
+work](contributor-relay.md#pointing-a-clanker-at-ci-work) links here rather
+than restating it.
+
+Each item carries `repo`, `number`, `head_sha`, `author`, the failing check
+names in `failing_checks`, their `failing_check_run_ids` (kept only in the
+process that enumerated them: after a hive restart the list is empty until
+the first evaluation cycle, and `checks_url` is the log link that always
+works), a `checks_url` log link on the PR's own forge (on GitHub the head's
+checks page; on another forge the PR's own page, where it shows its
+statuses), `ci_state` (`red` or `unstable`), the PR's `labels`, its stage when
+the stage engine has seen it, a `claim_key`, and `claimed_by` /
+`claim_expires_at` while another worker holds it. Claiming is exclusive, so
+two Clankers cannot take the same PR: the second gets `409` and the holder's
+name. The lane is re-read at claim time, so a PR whose checks went green
+between listing and claim is refused once a newer enumeration has landed (inside
+one cycle it stays claimable, so re-check `head_sha` and the checks before
+pushing).
+
+The page also says how current it is. The lane is served from the last stored
+enumeration, which can be a last-good copy for repositories GitHub refused
+transiently or the copy a restarted hive read back from disk, so each page
+carries `snapshot_generated_at` and, when any of that applies,
+`snapshot_stale: true` with `snapshot_stale_repos`, `snapshot_stale_since` or
+`snapshot_restored_at`. A worker that sees `snapshot_stale` re-reads the PR's
+head and checks on the forge before claiming, because the red it is looking at
+may already be green.
+
+**Who pushes, and who can.** The claimant pushes the fix to the PR's head
+branch with its own login; the claim issues no task credential and the hive
+lends no key on this path (the lent key of the `fix-pr` task path is
+websocket-task based and does not apply here). So a `ci-maintainer` grant
+should go to a login with `write` or `admin` on the repository, or the PR's
+author; a grantee without push rights ends every session with a refused push,
+and the lane cannot see that, so the same red PR comes back when the claim
+lapses. The push-rights table in [the contributor
+relay](contributor-relay.md#rework-queue) says who can push to
+which head branch. For the same reason a fork PR whose author did not allow
+maintainer edits is not listed at all: only its author and the fork's owner
+could push it. Neither is a red the hive has already triaged as not fixable by
+a push (checks still running, external or transient failures, a
+`[shared-ci]` incident, or every failing check also red on the base branch)
+or a PR the hive's own fix dispatcher holds a pending fix on. An item the hive
+has queued but not yet kicked its own fix for is offered with
+`fixer_queue_position` / `fixer_queue_ahead`; a hold-gated PR is offered with
+`held: true`, since its red can be repaired but its hold must not be lifted.
+Held PRs are offered on purpose and mirror what the hive's own fixer sees:
+the hold (a reporter-trust gate, a dashboard pause) is a person's decision
+about merging, not about repairing the red, and the worker must leave it in
+place.
+
+The lane offers pull requests, not issues. CI-related issues (`workflow-failure`,
+`ci-failure`, `nightly` and the like) stay on the hive's own `ci-maintainer`
+agent and are not served by this surface: a relay that connects over the
+contribute websocket with `role: ci-maintainer` is refused issue work with
+`agent_role_no_work_lane` and a message naming this route, rather than being
+handed CI-labelled issues by keyword. Operator guidance on how many CI
+Clankers to run at once is in [Pointing a ClankeR at CI
+work](contributor-relay.md#pointing-a-clanker-at-ci-work).
 
 ## Run a hive doctor
 
@@ -478,4 +540,7 @@ is not this role and does not file issues.
 
 A ClankeR running a role does not gain the resident agent's secrets, the hive's
 GitHub App token, merge rights, or permission to push to anyone else's branch.
-Its writes are attributed to the contributor's own GitHub identity.
+Its writes are attributed to the contributor's own GitHub identity. The CI
+queue is no exception: a claim there grants nothing, and the fix it asks for
+is pushed with the contributor's own login, which must already be allowed to
+push to that pull request's head branch.
