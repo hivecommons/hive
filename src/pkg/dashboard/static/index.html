@@ -35029,6 +35029,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const who = a.login || a.initials;
       return who + (a.contributorId ? ' (' + a.contributorId + ')' : '') + (facts.length ? ' · ' + facts.join(' · ') : '');
     }
+    // The accessible name of a face: the image has an empty alt and the
+    // initials are aria-hidden, so the li itself names who and in what role.
+    function stageTrackerPlanActorLabel(a) {
+      const who = a.login || a.initials || '?';
+      return a.role ? who + ', ' + a.role : who;
+    }
     // A face: the contributor's avatar only when the hive resolved BOTH a login
     // and that login's contributor id. An unresolved actor has no URL to ask
     // for, so it gets an initials tile instead - never a broken image.
@@ -35045,7 +35051,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return '<div class="ham-plan-actors-block">'
         + '<div class="ham-plan-label">Who has been on this' + (list.length > 1 ? ' (' + list.length + ')' : '') + '</div>'
         + '<ul class="ham-plan-actors" aria-label="Who has been on this item">'
-        + list.map(a => '<li class="ham-plan-actor" title="' + esc(stageTrackerPlanActorTitle(a)) + '">'
+        + list.map(a => '<li class="ham-plan-actor" title="' + esc(stageTrackerPlanActorTitle(a)) + '" aria-label="' + esc(stageTrackerPlanActorLabel(a)) + '">'
           + stageTrackerPlanActorFace(a, esc)
           + (a.role || a.action ? '<span class="ham-plan-actor-role">' + esc(a.role || a.action) + '</span>' : '')
           + '</li>').join('')

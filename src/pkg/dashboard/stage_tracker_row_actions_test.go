@@ -940,6 +940,7 @@ func stageTrackerConfirmOptOutJS(t *testing.T, html string) string {
 		jsFunc(t, html, "stageTrackerPlanClankers"),
 		jsFunc(t, html, "stageTrackerPlanActorFacts"),
 		jsFunc(t, html, "stageTrackerPlanActorTitle"),
+		jsFunc(t, html, "stageTrackerPlanActorLabel"),
 		jsFunc(t, html, "stageTrackerPlanActorFace"),
 		jsFunc(t, html, "stageTrackerPlanClankersHtml"),
 		jsFunc(t, html, "stageTrackerDelegatePlanView"),

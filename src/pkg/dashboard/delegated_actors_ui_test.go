@@ -19,6 +19,7 @@ func TestDelegatedPlanClankersHtmlJS(t *testing.T) {
 		jsFunc(t, html, "stageTrackerPlanClankers"),
 		jsFunc(t, html, "stageTrackerPlanActorFacts"),
 		jsFunc(t, html, "stageTrackerPlanActorTitle"),
+		jsFunc(t, html, "stageTrackerPlanActorLabel"),
 		jsFunc(t, html, "stageTrackerPlanActorFace"),
 		jsFunc(t, html, "stageTrackerPlanClankersHtml"),
 	}, "\n") + `
@@ -44,6 +45,10 @@ assert.ok(out.includes('>CR<'), out);
 assert.strictEqual(stageTrackerPlanActorTitle(list[0]), 'alice (c-aaaa1111) · security · reviewed · head abc1234 · 3 actions');
 assert.ok(out.includes('title="alice (c-aaaa1111) · security · reviewed · head abc1234 · 3 actions"'), out);
 assert.ok(out.includes('title="code-reviewer-sol · correctness · reviewed"'), out);
+// Screen readers: the avatar has an empty alt and the initials are hidden, so
+// each face carries its own accessible name (who, role).
+assert.ok(out.includes('aria-label="alice, security"'), out);
+assert.ok(out.includes('aria-label="code-reviewer-sol, correctness"'), out);
 
 // Server order is preserved: newest first, no client re-sort.
 assert.ok(out.indexOf('alice') < out.indexOf('code-reviewer-sol'), 'newest first: ' + out);
@@ -58,6 +63,7 @@ const evil = stageTrackerPlanClankersHtml(stageTrackerPlanClankers({ clankers: [
 assert.ok(evil.includes('a%22b'), evil);
 assert.strictEqual((evil.match(/<img/g) || []).length, 1, evil);
 assert.ok(evil.includes('&lt;b&gt;'), evil);
+assert.ok(evil.includes('aria-label="a&quot;b, &lt;b&gt;"'), evil);
 `
 	runStageTrackerRowActionsScript(t, script)
 }
