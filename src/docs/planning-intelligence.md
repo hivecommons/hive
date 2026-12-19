@@ -62,9 +62,16 @@ it appears whole. Hive ingests that file on the next eval cycle once it has been
 unmodified for `planning.PlanFileSettleAfter`: it creates the child beads,
 clears `decompose_pending`, and renames the file to `.plan.ingested`, so the
 plan lands even if the architect never runs a command. A file that yields no
-tasks is renamed to `.plan.rejected` and the parser error is recorded on the
-epic as `decompose_failed_reason`, which the plan list badge and the plan
-review panel show. Ingest only touches epics still pending with no children,
+tasks (or is empty, over 1 MiB, or not a regular file) is renamed to
+`.plan.rejected` and the cause is recorded on the epic as
+`decompose_failed_reason`. The plan review panel shows it at once; the plan
+list badge shows it once the epic is marked stuck. A store write that fails
+during the ingest is not blamed on the plan: the file stays in place and the
+next pass retries it. A pending epic that already has children just has its
+marker cleared, with or without a plan file. `plans/` and the plan files are
+opened without following symlinks, so a symlink planted there is refused (a
+symlinked `plans/` is logged and nothing in that store is ingested). Ingest
+only touches epics still pending with no children,
 and the switch out of pending is an atomic claim on the epic, so a re-run or a
 concurrent `bd decompose <epic-id> --plan <file>` never duplicates them. A
 claim older than `planning.DecomposeClaimStaleAfter` (its writer died mid-way)

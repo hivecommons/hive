@@ -55,7 +55,8 @@ func writeFreshPlanFile(t *testing.T, store *beads.Store, epicID, content string
 
 func settlePlanFile(t *testing.T, path string) {
 	t.Helper()
-	old := time.Now().Add(-2 * PlanFileSettleAfter)
+	// Relative to the clock the ingest reads, so tests that pin it agree.
+	old := decomposeNow().Add(-2 * PlanFileSettleAfter)
 	if err := os.Chtimes(path, old, old); err != nil {
 		t.Fatal(err)
 	}
@@ -477,5 +478,104 @@ func TestIngestPendingPlans_CreatesPlanDirWithNothingPending(t *testing.T) {
 	info, err := os.Stat(filepath.Join(store.Dir(), PlanFileDirName))
 	if err != nil || !info.IsDir() {
 		t.Fatalf("plan directory missing after an empty ingest pass (err=%v)", err)
+	}
+}
+
+// A pending epic that already has children only needs its marker cleared;
+// that repair must not wait for a plan file that may never be written.
+func TestIngestPendingPlans_ClearsMarkerWithChildrenAndNoPlanFile(t *testing.T) {
+	store := newStore(t)
+	epic := pendingIssueEpic(t, store, 20)
+	if _, err := DecomposeFromOutput(store, epic, ingestTestPlan, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetMetadata(epic.ID, MetaDecomposePending, "true"); err != nil {
+		t.Fatal(err)
+	}
+	res := IngestPendingPlans(store, Options{})
+	if len(res.AlreadyDecomposed) != 1 || res.AlreadyDecomposed[0] != epic.ID {
+		t.Fatalf("ingest result = %+v, want the epic already-decomposed", res)
+	}
+	if DecomposePending(reload(t, store, epic.ID)) {
+		t.Fatal("pending marker not cleared without a plan file")
+	}
+	if n := len(childrenOf(store, epic.ID)); n != 2 {
+		t.Fatalf("children = %d, want 2", n)
+	}
+}
+
+// A store write that fails is not the plan's fault: the file stays in place
+// for the next pass and the epic records no rejection.
+func TestIngestPendingPlans_StoreWriteErrorKeepsPlan(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("running as root; filesystem permission enforcement is bypassed")
+	}
+	store := newStore(t)
+	epic := pendingIssueEpic(t, store, 21)
+	path := writePlanFile(t, store, epic.ID, ingestTestPlan)
+	if err := os.Chmod(store.Dir(), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(store.Dir(), 0o700) })
+
+	res := IngestPendingPlans(store, Options{})
+	if len(res.Ingested)+len(res.Rejected) != 0 || len(res.Deferred) != 1 || res.Deferred[0].EpicID != epic.ID {
+		t.Fatalf("ingest with a read-only store = %+v, want the epic deferred", res)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("plan file moved aside on a store write error: %v", err)
+	}
+	if _, err := os.Stat(path + planRejectedSuffix); !os.IsNotExist(err) {
+		t.Fatalf("plan file rejected on a store write error (err=%v)", err)
+	}
+	if r := DecomposeFailedReason(reload(t, store, epic.ID)); strings.Contains(r, "rejected") {
+		t.Fatalf("store write error recorded as a plan rejection: %q", r)
+	}
+}
+
+// plans/ lives in an agent-writable directory. A symlink planted in its place
+// must be refused, not followed: the daemon would otherwise re-permission the
+// target and read plans from it.
+func TestIngestPendingPlans_RefusesSymlinkedPlanDir(t *testing.T) {
+	store := newStore(t)
+	epic := pendingIssueEpic(t, store, 22)
+	target := t.TempDir()
+	if err := os.Chmod(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, epic.ID+planFileExt), []byte(ingestTestPlan), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := decomposeNow().Add(-2 * PlanFileSettleAfter)
+	_ = os.Chtimes(filepath.Join(target, epic.ID+planFileExt), old, old)
+	if err := os.Symlink(target, filepath.Join(store.Dir(), PlanFileDirName)); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	res := IngestPendingPlans(store, Options{})
+	if res.DirErr == nil {
+		t.Fatal("symlinked plans/ accepted, want DirErr")
+	}
+	if len(res.Ingested)+len(res.Rejected)+len(res.AlreadyDecomposed) != 0 || len(childrenOf(store, epic.ID)) != 0 {
+		t.Fatalf("ingest through a symlinked plans/ = %+v", res)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode() & (os.ModePerm | os.ModeSetgid); got != 0o700 {
+		t.Fatalf("symlink target re-permissioned to %v", got)
+	}
+}
+
+func TestPlanFilePath_RefusesIDsThatLeavePlanDir(t *testing.T) {
+	store := newStore(t)
+	for _, id := range []string{"", ".", "..", "../x", "a/b", `a\b`, "x\x00y"} {
+		if got := PlanFilePath(store, id); got != "" {
+			t.Errorf("PlanFilePath(%q) = %q, want refused", id, got)
+		}
+	}
+	if got := PlanFilePath(store, "hive-1a2b.c_d"); got == "" {
+		t.Error("plain ID refused")
 	}
 }

@@ -19,6 +19,7 @@ package planning
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -283,7 +284,7 @@ func DecomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, op
 
 	tasks := agentparse.ParseTaskList(agentparse.SplitLines(output))
 	if len(tasks) == 0 {
-		return nil, fmt.Errorf("planning: planner output produced no tasks")
+		return nil, ErrPlanNoTasks
 	}
 
 	// The caller's epic may be a stale snapshot; the claim decides against the
@@ -317,12 +318,29 @@ func DecomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, op
 	return result, nil
 }
 
+// ErrPlanNoTasks is returned by DecomposeFromOutput when the planner output
+// contains no task lines. It is a fault of the plan itself, so the daemon
+// ingest rejects the plan file for it; any other error (a store write that
+// failed) leaves the file in place for a later pass.
+var ErrPlanNoTasks = errors.New("planning: planner output produced no tasks")
+
+// planChildEpic returns the epic b is a plan child of, or "" when b is not
+// one. Routed copies carry parent_epic too but also origin_bead; they are not
+// the epic's own children. It is the one statement of the rule for
+// hasPlanChildren and the daemon ingest.
+func planChildEpic(b *beads.Bead) string {
+	if b.Meta(MetaOriginBead) != "" {
+		return ""
+	}
+	return b.Meta(MetaParentEpic)
+}
+
 // hasPlanChildren reports whether epicID already has plan children of its own
 // (routed copies, which carry origin_bead, do not count).
 func hasPlanChildren(store *beads.Store, epicID string) bool {
 	found := false
 	store.ReadEach(beads.ListFilter{}, func(b *beads.Bead) {
-		if b.Meta(MetaParentEpic) == epicID && b.Meta(MetaOriginBead) == "" {
+		if planChildEpic(b) == epicID {
 			found = true
 		}
 	})
