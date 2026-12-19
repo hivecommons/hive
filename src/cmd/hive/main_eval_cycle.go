@@ -790,10 +790,11 @@ func runEvalCycle(
 		syncForgeIssueStages(ctx, cfg, ghClient, actionable, logger)
 	}
 	if enumFallback {
-		// Read-only claim filters only: the fallback snapshot is wholly stale
-		// and the per-item freshness guard cannot confirm it, so the ledger
-		// is what stops an already-claimed issue being re-offered.
-		applyClaimGuards(github.WithRESTCaller(ctx, "hive:duplicate_pr_guard"), cfg, ghClient, actionable, logger)
+		// Read-only claim filters only (no GitHub or ledger writes): the
+		// fallback snapshot is wholly stale and the per-item freshness guard
+		// cannot confirm it, so the recorded claims are what stop an
+		// already-claimed issue being re-offered.
+		applyReadOnlyClaimGuards(cfg, actionable, logger)
 	}
 	// Every cycle, cached ones included: heal issue stage records the
 	// claim ledger says an open PR covers but the store still holds below

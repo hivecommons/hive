@@ -96,9 +96,7 @@ func (s *Server) handleReposRescan(w http.ResponseWriter, r *http.Request) {
 	if s.repoRescanInFlight {
 		last := inProgressView(s.repoRescanLast)
 		s.repoRescanMu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusAccepted)
-		jsonResponse(w, last)
+		jsonStatusResponse(w, http.StatusAccepted, last)
 		return
 	}
 	if !s.repoRescanAt.IsZero() {
@@ -117,9 +115,7 @@ func (s *Server) handleReposRescan(w http.ResponseWriter, r *http.Request) {
 	s.repoRescanMu.Unlock()
 
 	go s.runReposRescan(requestUser(r))
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusAccepted)
-	jsonResponse(w, last)
+	jsonStatusResponse(w, http.StatusAccepted, last)
 }
 
 // handleReposRescanStatus reports the latest attempt without starting a scan.
@@ -149,7 +145,7 @@ func (s *Server) runReposRescan(user string) {
 		}
 	}()
 
-	// Bounded, and deliberately NOT derived from r.Context(): a browser tab
+	// Bounded, and deliberately NOT derived from the request's context: a browser tab
 	// closed mid-scan would otherwise cancel the enumeration after the API
 	// calls had already been spent, leaving the cards stale and the budget
 	// gone. The scan finishes and publishes; only the response is lost.
@@ -210,8 +206,9 @@ func inProgressView(last ReposRescanResult) ReposRescanResult {
 func (s *Server) finishReposRescanFailed(msg string) {
 	s.repoRescanMu.Lock()
 	defer s.repoRescanMu.Unlock()
-	s.repoRescanLast.Status = "failed"
-	s.repoRescanLast.Error = msg
-	s.repoRescanLast.Result = nil
+	// Only the failure is reported: the previous scan's counts and timestamp
+	// must not read as this attempt's result. (A later in-progress or debounce
+	// answer therefore starts from zero counts until a scan succeeds.)
+	s.repoRescanLast = ReposRescanResult{Status: "failed", Error: msg}
 	s.repoRescanInFlight = false
 }

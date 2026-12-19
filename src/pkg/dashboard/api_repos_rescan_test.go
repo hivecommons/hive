@@ -18,8 +18,8 @@ import (
 )
 
 // rescanTestServer is the smallest server the rescan handler needs: an audit
-// log (auditFromRequest dereferences it) and a Dependencies carrying the hook
-// under test.
+// log (the rescan goroutine's s.AuditLog call writes to it) and a Dependencies
+// carrying the hook under test.
 func rescanTestServer(fn func(context.Context) (*ghpkg.ActionableResult, error)) *Server {
 	return &Server{
 		audit: &AuditLog{},
