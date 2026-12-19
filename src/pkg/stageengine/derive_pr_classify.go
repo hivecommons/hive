@@ -758,7 +758,11 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		if o.Detail.SentinelAlert || len(stagelabels.Holds(o.Labels)) > 0 {
 			return stageVerdict{Stage: stagelabels.NeedsDecision, Rank: stageRankOwned, Human: true}
 		}
-		if !AuthorSideDone(o) && humanApprovalReason == "" {
+		// The trusted-bot lane rewrites a blocking verdict to "advisory"
+		// (auto_merge.trusted_bot_skip_review): the review is done and no
+		// one will push for it, so the head is not waiting for a verdict.
+		advisory := o.Detail.VerdictKnown && strings.EqualFold(strings.TrimSpace(o.Detail.Verdict.Verdict), "advisory")
+		if !AuthorSideDone(o) && !advisory && humanApprovalReason == "" {
 			return stageVerdict{Stage: stagelabels.ReviewPending, Rank: stageRankOwned}
 		}
 		return WithHumanApprovalReason(stageVerdict{Stage: stagelabels.ReadyForHumanMerge, Rank: stageRankOwned, Human: true}, humanApprovalReason)
