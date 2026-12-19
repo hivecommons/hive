@@ -11,6 +11,15 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.338.1)
+
+### Fixed
+
+- The claim liveness reaper now also releases a hive agent's issue claim once the agent runtime has reported that agent stopped, failed or no longer defined for `governor.claims.liveness_grace_s`, so an issue claimed by a replica that was scaled in or killed (like `scanner-3`) is freed instead of parked until the agent TTL, while a running, idle or paused agent, a live relay and a human keep their claims; the same verdict now also delivers on sidecar-mode hives, whose snapshot route answers 503 — not 404 — when the runtime cannot answer, so a busy manager is never read as "agent gone"; the reaper also logs once whether it is enabled or config-disabled, and claim times are recorded in UTC so `/api/claims` no longer shows a live claim's `expires_at` in the host's local offset (read as expired hours early) ([#25097](https://github.com/hivecommons/hive/issues/25097), [#25133](https://github.com/hivecommons/hive/issues/25133)).
+- The automatic takeover of a fork PR the hive declined to re-home now carries any diff fence it trips into the superseding PR, so a head that deletes tests still needs a person to merge it, and a deliberate `hold`, configured hold label or `hive-pause/<id>` pause stops the takeover instead of being silently overridden. A takeover that opens nothing is recorded as `supersede-failed` at once, and the dashboard's adoption chip no longer promises a fork head stays with its author (hivecommons/hive#25366).
+- On a repository with hive auto-merge off, a trusted bot's pull request whose review verdict is advisory (`auto_merge.trusted_bot_skip_review`) now shows `stage/090-ready-for-human-merge` once reviewed, instead of staying at `stage/050-review-pending` "waiting for a verdict" for ever ([#25439](https://github.com/hivecommons/hive/issues/25439)).
+- A reviewer's planned review kick is no longer deferred behind its own queue kick on every cycle: after two displaced cycles the review kick goes first once, so PRs stop waiting for hours on one missing perspective ([#25521](https://github.com/hivecommons/hive/issues/25521)).
+
 ## 2026-12-19 (v6.338.0)
 
 ### Added
