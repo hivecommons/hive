@@ -131,8 +131,9 @@ func ciShutdownRerunKey(repo string, number int, headSHA string) string {
 // RerunShutDownCIHead answers a runner-shutdown CI failure on one head by
 // re-running the failed jobs through the Actions API instead of letting a
 // fix task push an empty retrigger commit. It re-runs only when every
-// completed red run on the head was cancelled (a pure infrastructure
-// failure), only when the PR still gates something (never for a PR an
+// completed red run on the head was cancelled or failed on git transport
+// (runRedOnGitTransport; a pure infrastructure failure), only when the PR
+// still gates something (never for a PR an
 // open stack PR carries, #22615), only while the repository's runner
 // queue is not saturated, at most ciShutdownRerunMaxPerHead times per
 // head, and only when the write-back gate allows the write. It never
@@ -209,7 +210,7 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 		return CIShutdownRerunOutcome{Skipped: "no-failed-runs"}, nil
 	}
 	for _, run := range runs {
-		if !cause.anyRed && run.GetConclusion() != sharedCIConclusionCancelled {
+		if !cause.anyRed && run.GetConclusion() != sharedCIConclusionCancelled && !c.runRedOnGitTransport(ctx, owner, name, run) {
 			// A real failure is among the red runs: the contributor's to
 			// fix, not a re-run's.
 			return CIShutdownRerunOutcome{Skipped: "not-shutdown"}, nil
