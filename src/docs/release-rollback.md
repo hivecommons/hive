@@ -17,9 +17,12 @@ nothing about what a pod is running. A `sha256:` manifest digest names exactly
 one build, and a runtime that pulled by digest either runs that build or
 fails loudly.
 
-`latest` moves with `stable` in the same promotion call, so a rollback that
-re-points only `stable` leaves `latest` on the reverted-from digest; re-point
-both, and verify each by digest.
+`latest` follows the `v6` `stable` digest: promotion moves both in the same
+call and re-points `latest` even when `stable` already carries the soaked
+digest, but a `v5` merge can still write `latest` between runs until a v5-side
+change lands ([#25245](https://github.com/hivecommons/hive/issues/25245)). A
+rollback that re-points only `stable` therefore leaves `latest` on the
+reverted-from digest; re-point both, and verify each by digest.
 
 ## What you can roll back to
 
@@ -38,9 +41,10 @@ hub verifies `hive-hub:<sha>` rather than `hive:<sha>` before targeting its
 own upgrade). Resolve all three before you change anything, and treat a
 missing tag on any of them as "this commit is not a rollback target".
 
-For the v5 moving channels, `candidate` is the newest successful `docker.yml`
-build and `stable` chases it by digest after a 24-hour soak. The promotion
-workflow chooses the newest v5 build newer than the current `stable` generation
+For the v6 moving channels, `candidate` is the newest successful v6
+`docker.yml` build and `stable` (with `latest`) chases it by digest after a
+24-hour soak. The promotion
+workflow chooses the newest v6 build newer than the current `stable` generation
 whose own `docker.yml` completion time is at least 24 hours old; it does not
 wait for the latest `candidate` to become quiet. A selected build can still hold
 promotion when its digest, green release evidence, `release-blocker`, or

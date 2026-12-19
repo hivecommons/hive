@@ -452,31 +452,118 @@ collect_required_workflows() {
   [[ $ok == true ]]
 }
 
+# digest_or_missing prints a reference's manifest digest, or nothing when the
+# reference does not exist. Any other registry error is fatal: treating an
+# unreachable registry as a missing or stale tag would move a channel on state
+# we could not verify.
+digest_or_missing() {
+  local ref=$1 out digest
+  if ! out=$(inspect_raw --format '{{.Manifest.Digest}}' "$ref" 2>&1); then
+    if is_missing_manifest_error <<<"$out"; then
+      return 0
+    fi
+    echo "$out" >&2
+    return 1
+  fi
+  digest=$out
+  if ! [[ $digest == sha256:* ]]; then
+    digest=$(sed -n 's/^Digest:[[:space:]]*//p' <<<"$out" | head -n 1)
+  fi
+  if ! [[ $digest == sha256:* ]]; then
+    echo "could not read a manifest digest from ${ref}: ${out}" >&2
+    return 1
+  fi
+  echo "$digest"
+}
+
+# reconcile_latest_from_stable re-points :latest at the digest :stable already
+# carries, for each image where the two differ. It never moves :stable and
+# never introduces a new source digest: it only repairs the follower tag after
+# a v5 merge re-pointed it, so a "nothing to promote" run still leaves :latest
+# consistent with :stable instead of waiting for a future candidate promotion
+# that a v5 freeze can postpone indefinitely (#25245). The source is pinned by
+# digest between the inspect and the create so a concurrent stable move cannot
+# be mistaken for the inspected one.
+reconcile_latest_from_stable() {
+  local image_prefix=$1 dry_run=$2
+  shift 2
+  local images=("$@")
+  local stable_channel=${STABLE_CHANNEL:-$STABLE_CHANNEL_DEFAULT}
+  local latest_channel=${LATEST_CHANNEL:-$LATEST_CHANNEL_DEFAULT}
+  local image stable_ref latest_ref stable_digest latest_digest
+  for image in "${images[@]}"; do
+    stable_ref="${image_prefix}/${image}:${stable_channel}"
+    latest_ref="${image_prefix}/${image}:${latest_channel}"
+    stable_digest=$(digest_or_missing "$stable_ref") || return 1
+    if [[ -z $stable_digest ]]; then
+      echo "::warning::not reconciling ${latest_ref}: ${stable_ref} does not exist"
+      continue
+    fi
+    latest_digest=$(digest_or_missing "$latest_ref") || return 1
+    [[ $latest_digest == "$stable_digest" ]] && continue
+    if bool "$dry_run"; then
+      echo "DRY-RUN: would reconcile ${latest_ref} to ${stable_ref}@${stable_digest}"
+    else
+      echo "Reconciling ${latest_ref} to ${stable_ref}@${stable_digest}"
+      docker buildx imagetools create -t "$latest_ref" "${stable_ref}@${stable_digest}"
+    fi
+  done
+}
+
 publish_stable_from_source() {
   local image=$1 source_ref=$2 dry_run=${3:-true}
   local stable_channel=${STABLE_CHANNEL:-$STABLE_CHANNEL_DEFAULT}
   local stable_ref="${image}:${stable_channel}"
   local latest_channel=${LATEST_CHANNEL:-$LATEST_CHANNEL_DEFAULT}
   local latest_ref="${image}:${latest_channel}"
-  local candidate_generation stable_generation
-  candidate_generation=$(generation_for_ref "$source_ref")
+  local candidate_generation stable_generation source_digest stable_digest latest_digest
+  local move_stable=false move_latest=false refs=() promotes generation_note
+  candidate_generation=$(generation_for_ref "$source_ref") || return 1
   if (( candidate_generation == 0 )); then
     echo "::error::source ${source_ref} has no ${RUN_LABEL} metadata; refusing to move ${stable_ref}" >&2
     return 1
   fi
-  stable_generation=$(generation_for_ref "$stable_ref")
-  if (( candidate_generation <= stable_generation )); then
-    echo "::warning::not moving ${stable_ref}: candidate generation ${candidate_generation} <= stable generation ${stable_generation}"
+  source_digest=${source_ref##*@}
+  if [[ $source_digest == "$source_ref" || $source_digest != sha256:* ]]; then
+    source_digest=$(manifest_digest "$source_ref") || return 1
+  fi
+  stable_generation=$(generation_for_ref "$stable_ref") || return 1
+  stable_digest=$(digest_or_missing "$stable_ref") || return 1
+  latest_digest=$(digest_or_missing "$latest_ref") || return 1
+
+  if (( candidate_generation > stable_generation )); then
+    move_stable=true
+    move_latest=true
+  elif [[ $stable_digest == "$source_digest" && $latest_digest != "$source_digest" ]]; then
+    # :stable already carries the soaked digest - the state left behind when a
+    # v5 merge re-points :latest. Reconcile :latest here instead of waiting for
+    # a future v6 candidate promotion, which can be unbounded during a freeze.
+    move_latest=true
+  elif [[ $stable_digest == "$source_digest" ]]; then
+    echo "${stable_ref} and ${latest_ref} already point at ${source_ref}; nothing to move"
+    return 0
+  else
+    echo "::warning::not moving ${stable_ref}: candidate generation ${candidate_generation} <= stable generation ${stable_generation} and stable digest ${stable_digest:-missing} differs from source digest ${source_digest}"
     return 0
   fi
-  if bool "$dry_run"; then
-    echo "DRY-RUN: would promote ${stable_ref} and ${latest_ref} to ${source_ref} (generation ${candidate_generation} > ${stable_generation})"
+  [[ $move_stable == true ]] && refs+=(-t "$stable_ref")
+  [[ $move_latest == true ]] && refs+=(-t "$latest_ref")
+
+  if [[ $move_stable == true ]]; then
+    promotes="${stable_ref} and ${latest_ref}"
+    generation_note="generation ${candidate_generation} > ${stable_generation}"
   else
-    echo "Promoting ${stable_ref} and ${latest_ref} to ${source_ref} (generation ${candidate_generation} > ${stable_generation})"
-    # :latest follows :stable (#25245): same digest, same monotonic guard, one
-    # create call. v5's docker.yml still writes :latest on its own merges until
-    # a v5-side change lands, so the next promotion realigns it.
-    docker buildx imagetools create -t "$latest_ref" -t "$stable_ref" "$source_ref"
+    promotes="${latest_ref} (reconcile; :stable already current)"
+    generation_note="generation ${candidate_generation} = ${stable_generation}"
+  fi
+  if bool "$dry_run"; then
+    echo "DRY-RUN: would promote ${promotes} to ${source_ref} (${generation_note})"
+  else
+    echo "Promoting ${promotes} to ${source_ref} (${generation_note})"
+    # :latest follows :stable (#25245): same digest and one create call. v5's
+    # docker.yml still writes :latest on its own merges until a v5-side change
+    # lands, so this reconciliation path is what realigns it in between.
+    docker buildx imagetools create "${refs[@]}" "$source_ref"
   fi
 }
 
@@ -644,6 +731,10 @@ PYEOF
     else
       hold_with_reason "no docker.yml build newer than stable generation ${max_stable_generation} has crossed the ${SOAK_HOURS:-$SOAK_HOURS_DEFAULT}h line"
     fi
+    # There is nothing to promote, but :latest still has to follow the :stable
+    # we already have. Without this, the exact state in #25245 (stable current,
+    # latest re-pointed by a v5 merge) waits for a new v6 candidate.
+    reconcile_latest_from_stable "$image_prefix" "$dry_run" "${images[@]}" || return 1
     write_output promoted false
     return 0
   fi
@@ -720,10 +811,17 @@ PYEOF
     echo "$best_evidence"
   } | append_summary
 
+  # :latest follows :stable. A promote advances both together (and repairs
+  # :latest on an image whose :stable is already current); a hold still
+  # reconciles :latest to the :stable that is already published, so a v5 merge
+  # that re-pointed the tag does not leave it stale until a new v6 candidate
+  # arrives (#25245).
   if [[ $decision == promote ]]; then
     for image in "${images[@]}"; do
       publish_stable "${image_prefix}/${image}" "${chosen_digests[$image]}" "$dry_run"
     done
+  else
+    reconcile_latest_from_stable "$image_prefix" "$dry_run" "${images[@]}" || return 1
   fi
 }
 

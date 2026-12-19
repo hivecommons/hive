@@ -15,8 +15,8 @@ near-term work plan (Now / Next / Later, item by item), see the
 | Line | Branch | Status | Publishes channels |
 | --- | --- | --- | --- |
 | v4 | `v4` | Historical: retired from CI by [#23260](https://github.com/hivecommons/hive/pull/23260); no longer in `release_lines` | none (it published `v4-latest` and short-SHA tags only, [#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1) |
-| v5 | `v5` | Release line (cuts `v5.x.y` tags) | `latest`, plus `v5-latest`; its `docker.yml` may still retag `candidate` until [#23194](https://github.com/hivecommons/hive/pull/23194) merges |
-| v6 | `v6` (default) | Release line since 2026-11-07 (cuts `v6.x.y` tags, GitHub Releases and SBOMs from the branch; first tag `v6.0.0`); the #7563 dashboard-optional tracks are merged on the branch (see [v6 section](#v6--dashboard-optional-operation-line-open)) | `candidate` and `stable` (promoted from the v6 candidate), `edge` (plus `v6-latest`) |
+| v5 | `v5` | Release line (cuts `v5.x.y` tags) | `v5-latest`; its `docker.yml` still writes `latest` (and may retag `candidate` until [#23194](https://github.com/hivecommons/hive/pull/23194) merges) until a v5-side change lands ([#25245](https://github.com/hivecommons/hive/issues/25245)) |
+| v6 | `v6` (default) | Release line since 2026-11-07 (cuts `v6.x.y` tags, GitHub Releases and SBOMs from the branch; first tag `v6.0.0`); the #7563 dashboard-optional tracks are merged on the branch (see [v6 section](#v6--dashboard-optional-operation-line-open)) | `candidate` and `stable` (promoted from the v6 candidate), `latest` (moved with `stable`), `edge` (plus `v6-latest`) |
 | v7 | `v7` | Release line since the #23260 re-cut (cuts `v7.x.y` tags); kept current with v6 by `v7-sync.yml` | `v7-latest` and short-SHA tags only (its `docker.yml` names `v6` as the release branch, so no channel) |
 
 Operators select a line by pointing a hive at a
@@ -117,9 +117,11 @@ soak-gated promotion workflow. Structural changes were gated by public
   soak) — exist as moving GHCR tags with enforced divergence: since the
   2026-09-21 re-base, `v5` builds published `candidate` (and `latest`); since the #23260
   re-cut, `v6` builds publish `edge` and `candidate`, the stable-promotion
-  workflow advances `stable` by digest from the v6 candidate after the
-  soak/evidence/blocker/smoke gate, and `v5` keeps `latest` (it may still
-  retag `candidate` until #23194 merges); `v4` is retired. Remaining work is digest-verifiable deployment, so
+  workflow advances `stable` and `latest` by digest from the v6 candidate after
+  the soak/evidence/blocker/smoke gate (and reconciles `latest` when `stable`
+  is already current), and `v5` still writes `latest` (it may still retag
+  `candidate` until #23194 merges) until a v5-side change lands; `v4` is
+  retired. Remaining work is digest-verifiable deployment, so
   what a spoke runs is provable rather than inferred from a tag. See
   [release channels](src/docs/release-channels.md).
 - **Multi-spoke constellations.** A production external deployment

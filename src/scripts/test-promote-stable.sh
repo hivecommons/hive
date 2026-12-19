@@ -146,6 +146,19 @@ if [[ $1 == buildx && $2 == imagetools && $3 == inspect ]]; then
     echo 'dial tcp: registry unavailable' >&2
     exit 1
   fi
+  if [[ $ref == *':latest' && ${MOCK_LATEST_FAILURE:-0} == 1 ]]; then
+    echo 'dial tcp: registry unavailable' >&2
+    exit 1
+  fi
+  if [[ " $* " == *Manifest.Digest* ]]; then
+    case $ref in
+      *':stable') echo "${MOCK_STABLE_DIGEST:-sha256:stable}" ;;
+      *':latest') echo "${MOCK_LATEST_DIGEST:-sha256:latest}" ;;
+      *'@sha256:'*) echo "${ref##*@}" ;;
+      *) echo "${MOCK_OTHER_DIGEST:-sha256:other}" ;;
+    esac
+    exit 0
+  fi
   if [[ $ref == *':stable' ]]; then gen=${MOCK_STABLE_GENERATION:-100}; else gen=${MOCK_CANDIDATE_GENERATION:-200}; fi
   printf '{"config":{"Labels":{"io.kubestellar.hive.github-actions-run-number":"%s","org.opencontainers.image.revision":"abcdef"}}}\n' "$gen"
   exit 0
@@ -165,13 +178,13 @@ else
 fi
 PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" MOCK_CANDIDATE_GENERATION=300 MOCK_STABLE_GENERATION=200 \
   "$promoter" publish-stable ghcr.io/hivecommons/hive sha256:candidate false >/dev/null
-grep -qF -- '-t ghcr.io/hivecommons/hive:stable' "$capture" \
-  && grep -qF -- 'ghcr.io/hivecommons/hive@sha256:candidate' "$capture" \
-  && pass "publish-stable retags stable by digest when generation advances" \
-  || bad "publish-stable did not retag stable by digest on a forward generation"
-grep -qF -- '-t ghcr.io/hivecommons/hive:latest' "$capture" \
-  && pass "publish-stable moves latest together with stable" \
-  || bad "publish-stable did not retag latest alongside stable"
+create_line=$(grep -F -- 'ghcr.io/hivecommons/hive@sha256:candidate' "$capture" | head -n 1)
+if [[ $create_line == *'-t ghcr.io/hivecommons/hive:stable'* \
+  && $create_line == *'-t ghcr.io/hivecommons/hive:latest'* ]]; then
+  pass "publish-stable retags stable and latest together by digest when generation advances"
+else
+  bad "publish-stable did not move stable and latest in one create call (capture: ${create_line})"
+fi
 dry=$(PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$tmp/dry" MOCK_CANDIDATE_GENERATION=300 MOCK_STABLE_GENERATION=200 \
   "$promoter" publish-stable ghcr.io/hivecommons/hive sha256:candidate true)
 if [[ ! -e $tmp/dry ]] && grep -qF 'hive:latest' <<<"$dry"; then
@@ -180,6 +193,90 @@ else
   bad "publish-stable dry run touched tags or omitted latest (output: ${dry})"
 fi
 rm -f "$capture"
+
+# #25245: :stable can already carry the soaked digest (for example after a v5
+# merge re-pointed :latest) while :latest is stale. The promotion pass must
+# reconcile :latest alone, without re-moving stable and without waiting for a
+# new v6 candidate.
+PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" \
+  MOCK_CANDIDATE_GENERATION=300 MOCK_STABLE_GENERATION=300 \
+  MOCK_STABLE_DIGEST=sha256:candidate MOCK_LATEST_DIGEST=sha256:v5latest \
+  "$promoter" publish-stable ghcr.io/hivecommons/hive sha256:candidate false >/dev/null
+create_line=$(grep -F -- 'ghcr.io/hivecommons/hive@sha256:candidate' "$capture" 2>/dev/null | head -n 1 || true)
+if [[ $create_line == *'-t ghcr.io/hivecommons/hive:latest'* \
+  && $create_line != *'-t ghcr.io/hivecommons/hive:stable'* ]]; then
+  pass "publish-stable reconciles a stale latest when stable already carries the source digest"
+else
+  bad "stable-current/latest-stale did not produce a latest-only create call (capture: ${create_line:-none})"
+fi
+rm -f "$capture"
+PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" \
+  MOCK_CANDIDATE_GENERATION=300 MOCK_STABLE_GENERATION=300 \
+  MOCK_STABLE_DIGEST=sha256:candidate MOCK_LATEST_DIGEST=sha256:candidate \
+  "$promoter" publish-stable ghcr.io/hivecommons/hive sha256:candidate false >/dev/null
+if [[ -e $capture ]]; then
+  bad "publish-stable re-created tags when stable and latest already carry the source digest"
+else
+  pass "publish-stable is a no-op when stable and latest already carry the source digest"
+fi
+if PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" MOCK_LATEST_FAILURE=1 \
+    "$promoter" publish-stable ghcr.io/hivecommons/hive sha256:candidate false >/dev/null 2>&1; then
+  bad "publish-stable treated a latest inspection failure as a stale tag"
+elif [[ -e $capture ]]; then
+  bad "publish-stable created a tag after a latest inspection failure"
+else
+  pass "publish-stable fails closed on latest inspection errors"
+fi
+rm -f "$capture"
+
+# The no-candidate hold is the real #25245 state: :stable is already the newest
+# soaked build, so promote() never selects a build, yet :latest was re-pointed
+# by a v5 merge. The hold path must reconcile :latest from :stable.
+# shellcheck source=/dev/null
+source <(sed -n '/^inspect_raw()/,/^}/p' "$promoter")
+# shellcheck source=/dev/null
+source <(sed -n '/^is_missing_manifest_error()/,/^}/p' "$promoter")
+# shellcheck source=/dev/null
+source <(sed -n '/^digest_or_missing()/,/^}/p' "$promoter")
+# shellcheck source=/dev/null
+source <(sed -n '/^reconcile_latest_from_stable()/,/^}/p' "$promoter")
+bool() { [[ ${1:-} == true || ${1:-} == 1 || ${1:-} == yes ]]; }
+STABLE_CHANNEL_DEFAULT=stable
+LATEST_CHANNEL_DEFAULT=latest
+PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" \
+  MOCK_STABLE_DIGEST=sha256:stable MOCK_LATEST_DIGEST=sha256:v5latest \
+  reconcile_latest_from_stable ghcr.io/hivecommons/hive false hive
+create_line=$(grep -F -- 'ghcr.io/hivecommons/hive:stable@sha256:stable' "$capture" 2>/dev/null | head -n 1 || true)
+if [[ $create_line == *'-t ghcr.io/hivecommons/hive:latest'* ]]; then
+  pass "the hold path reconciles latest from the stable digest alone"
+else
+  bad "the hold path did not move latest to the stable digest (capture: ${create_line:-none})"
+fi
+rm -f "$capture"
+PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" \
+  MOCK_STABLE_DIGEST=sha256:stable MOCK_LATEST_DIGEST=sha256:stable \
+  reconcile_latest_from_stable ghcr.io/hivecommons/hive false hive
+if [[ -e $capture ]]; then
+  bad "the hold path re-created latest when it already matched stable"
+else
+  pass "the hold path is a no-op when latest already matches stable"
+fi
+if PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" MOCK_LATEST_FAILURE=1 \
+    reconcile_latest_from_stable ghcr.io/hivecommons/hive false hive >/dev/null 2>&1; then
+  bad "the hold path treated a latest inspection failure as stale"
+elif [[ -e $capture ]]; then
+  bad "the hold path moved latest after an inspection failure"
+else
+  pass "the hold path fails closed on a latest inspection error"
+fi
+rm -f "$capture"
+promote_body=$(sed -n '/^promote()/,/^}/p' "$promoter")
+if grep -q 'publish_stable "${image_prefix}/${image}"' <<<"$promote_body" \
+  && [[ $(grep -c 'reconcile_latest_from_stable "\$image_prefix" "\$dry_run"' <<<"$promote_body") -ge 2 ]]; then
+  pass "promote() reconciles latest on both the no-candidate and the hold paths"
+else
+  bad "promote() lost its stable/latest reconcile wiring"
+fi
 if PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" MOCK_STABLE_FAILURE=1 \
     "$promoter" publish-stable ghcr.io/hivecommons/hive sha256:candidate false >/dev/null 2>&1; then
   bad "publish-stable treated a stable inspection failure as generation zero"
