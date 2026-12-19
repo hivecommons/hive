@@ -245,7 +245,13 @@ func TestStageMachine(t *testing.T) {
 	if err := (&ErrIllegalTransition{Ref: Ref{repo, 2}, To: StageClaimed}).Error(); !strings.Contains(err, "no stage label") {
 		t.Errorf("unlabelled error = %q", err)
 	}
-	remove, err := transition(Ref{repo, 1}, []string{StageActionable, "stage/017-possible-existing"}, StageClaimed)
+	// stage/017-possible-existing is the prior-art park: a hard suppress no
+	// agent may claim through, even when a stale 010 label sits beside it.
+	_, err = transition(Ref{repo, 1}, []string{StageActionable, "stage/017-possible-existing"}, StageClaimed)
+	if !errors.As(err, &illegal) || illegal.Current != "stage/017-possible-existing" {
+		t.Fatalf("parked transition err = %v", err)
+	}
+	remove, err := transition(Ref{repo, 1}, []string{StageActionable, StageClaimed}, StagePRInProgress)
 	if err != nil || len(remove) != 2 {
 		t.Fatalf("transition remove = %v err = %v", remove, err)
 	}
