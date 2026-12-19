@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.338.3)
+
+### Fixed
+
+- The Activity Monitor's Merged odometer now rolls only on a merge this hive actually saw: the merge toast, the bee, the count and the roll share one event set, so a ledger seed, a history backfill, a re-sort, a pagination change or a page load sets the number at rest instead of spinning it while the merges-per-hour figure stays put (hivecommons/hive#25511). A merge the tab never saw open — opened and merged between two polls, or merged while the tab was away — now flies the bee and rolls the drum too, where it was silently absorbed into the all-time count before, so merge toasts can appear a little more often.
+
 ## 2026-12-19 (v6.338.2)
 
 ### Fixed
