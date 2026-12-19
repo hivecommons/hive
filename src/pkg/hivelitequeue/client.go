@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -42,12 +44,19 @@ const (
 // context sets no deadline.
 const DefaultTimeout = 30 * time.Second
 
+// MaxFrameBytes is the largest relay frame this client reads. hive-lite caps
+// its own frames at 64 KiB and advertises the cap; a larger inbound frame is
+// a protocol error, not something to buffer whole.
+const MaxFrameBytes = 64 << 10
+
 // Client claims and reports work on one hive-lite spoke over its relay
 // protocol. One Client is one contributor on one spoke; every method opens
 // its own connection and closes it before returning.
 type Client struct {
 	// URL is the spoke's relay endpoint, e.g.
-	// wss://school.tunaos.org/api/contribute/ws.
+	// wss://school.tunaos.org/api/contribute/ws. The registration token
+	// goes on the wire in the handshake, so a plain ws:// endpoint is only
+	// accepted on a loopback host.
 	URL string
 	// RegistrationToken is the contributor's hive-lite registration token.
 	// hive-lite reads the trust tier from the contributor it names.
@@ -81,7 +90,8 @@ type Lease struct {
 	// Prompt is hive-lite's task prompt: fork, branch, sign-off, closing
 	// keyword, tests first.
 	Prompt string `json:"prompt,omitempty"`
-	// ExpiresAt is when the lease ends without a heartbeat.
+	// ExpiresAt is when the lease ends without a heartbeat: ClaimTTL after
+	// the claim, moved forward by every successful Heartbeat.
 	ExpiresAt time.Time `json:"expires_at"`
 	// Spoke is the hive-lite hive_name from auth_ok.
 	Spoke string `json:"spoke,omitempty"`
@@ -136,7 +146,6 @@ type frame struct {
 	Type              string   `json:"type"`
 	Seq               int      `json:"seq,omitempty"`
 	Nonce             string   `json:"nonce,omitempty"`
-	ProtocolVersion   string   `json:"protocol_version,omitempty"`
 	ContributorID     string   `json:"contributor_id,omitempty"`
 	TrustTier         string   `json:"trust_tier,omitempty"`
 	HiveName          string   `json:"hive_name,omitempty"`
@@ -216,6 +225,7 @@ func (c *Client) Claim(ctx context.Context, want Ref) (*Lease, error) {
 
 // Heartbeat extends the lease: hive-lite ends a lease with no progress for
 // ClaimTTL. Note is for hive-lite's log only; nothing is posted on the issue.
+// On success lease.ExpiresAt moves to ClaimTTL from now.
 func (c *Client) Heartbeat(ctx context.Context, lease *Lease, note string) error {
 	return c.resumeAnd(ctx, lease, frame{Type: frameTaskProgress, Message: note})
 }
@@ -251,9 +261,18 @@ func (c *Client) Fail(ctx context.Context, lease *Lease, kind, reason string) er
 	return c.resumeAnd(ctx, lease, frame{Type: frameTaskFailed, FailureKind: kind, FailureReason: reason})
 }
 
-// resumeAnd reconnects, resumes the lease with task_accepted, sends f, and
-// waits for hive-lite to have processed both. A task_revoke in the window
-// means the lease was gone before f landed.
+// resumeAnd reconnects, resumes the lease, sends f, and waits for hive-lite
+// to have processed all of it. A task_revoke in the window means the lease
+// was gone before f landed; on success the lease's expiry moves to ClaimTTL
+// from now, since every frame counts as progress.
+//
+// The resume is two frames because the two relay handlers this client may
+// meet re-adopt a lease on different ones: hive-lite's on task_accepted (and
+// it answers with the task credential), the full hive's only on
+// task_progress, dropping an end frame for a task the connection does not
+// hold as unassigned. Sending both, task_accepted first so the credential is
+// in before f, resumes under either. When f is itself task_progress there is
+// nothing to add.
 func (c *Client) resumeAnd(ctx context.Context, lease *Lease, f frame) error {
 	if lease == nil || lease.TaskID == "" {
 		return errors.New("hivelitequeue: no lease")
@@ -269,10 +288,19 @@ func (c *Client) resumeAnd(ctx context.Context, lease *Lease, f frame) error {
 	if err := s.send(frame{Type: frameTaskAccepted, TaskID: lease.TaskID, TaskGen: lease.TaskGen}); err != nil {
 		return err
 	}
+	if f.Type != frameTaskProgress {
+		if err := s.send(frame{Type: frameTaskProgress, TaskID: lease.TaskID, TaskGen: lease.TaskGen, Message: "resuming lease"}); err != nil {
+			return err
+		}
+	}
 	if err := s.send(f); err != nil {
 		return err
 	}
-	return s.barrier(lease)
+	if err := s.barrier(lease); err != nil {
+		return err
+	}
+	lease.ExpiresAt = time.Now().Add(ClaimTTL).UTC()
+	return nil
 }
 
 func (c *Client) bound(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -299,6 +327,9 @@ func (c *Client) connect(ctx context.Context) (*session, error) {
 	if c.URL == "" || c.RegistrationToken == "" {
 		return nil, errors.New("hivelitequeue: URL and RegistrationToken are required")
 	}
+	if err := checkEndpoint(c.URL); err != nil {
+		return nil, err
+	}
 	d := c.Dialer
 	if d == nil {
 		d = websocket.DefaultDialer
@@ -310,6 +341,7 @@ func (c *Client) connect(ctx context.Context) (*session, error) {
 		}
 		return nil, fmt.Errorf("hivelitequeue: dial %s: %w", c.URL, err)
 	}
+	conn.SetReadLimit(MaxFrameBytes)
 	s := &session{conn: conn, ctx: ctx}
 	if _, err := s.readOne(frameAuthChallenge); err != nil {
 		s.close()
@@ -332,6 +364,31 @@ func (c *Client) connect(ctx context.Context) (*session, error) {
 	}
 	s.hiveName, s.trustTier = f.HiveName, f.TrustTier
 	return s, nil
+}
+
+// checkEndpoint refuses a clear-text relay endpoint off the local host: the
+// registration token is a durable credential and travels in the handshake,
+// so, as the reference relay does, only wss:// leaves the machine.
+func checkEndpoint(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("hivelitequeue: URL %q: %w", raw, err)
+	}
+	switch u.Scheme {
+	case "wss":
+		return nil
+	case "ws":
+		host := u.Hostname()
+		if strings.EqualFold(host, "localhost") {
+			return nil
+		}
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			return nil
+		}
+		return fmt.Errorf("hivelitequeue: URL %q is ws:// off loopback; the registration token needs wss://", raw)
+	default:
+		return fmt.Errorf("hivelitequeue: URL %q is not a ws:// or wss:// endpoint", raw)
+	}
 }
 
 func (s *session) close() {
