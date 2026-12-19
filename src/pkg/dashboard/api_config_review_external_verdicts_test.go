@@ -57,6 +57,126 @@ func TestReviewExternalVerdictsPutRoundTrip(t *testing.T) {
 	}
 }
 
+// The admission limits are part of the block: a raised value round-trips
+// through the PUT and the GET reports the effective number, so an owner-run
+// Clanker fleet can be given more headroom without a code change.
+func TestReviewExternalVerdictsPutStoresRaisedLimits(t *testing.T) {
+	s := covApiServer(t)
+	s.deps.Config.Review.Perspectives = []string{"correctness", "security", "tests", "api", "docs"}
+	body := map[string]any{"external_verdicts": map[string]any{
+		"enabled": true,
+		"grants": []any{
+			map[string]any{"login": "octocat", "role": config.ExternalVerdictRoleReviewer, "repos": []string{"acme/widgets"}},
+		},
+		"reviewer_limit_per_hour": 240,
+		"pr_limit_per_hour":       60,
+	}}
+	if rec := doPut(s, "/api/config/review", body); rec.Code != http.StatusOK {
+		t.Fatalf("PUT: %d %s", rec.Code, rec.Body.String())
+	}
+	reviewer, pr := s.deps.Config.Review.ExternalVerdicts.LimitsPerHour()
+	if reviewer != 240 || pr != 60 {
+		t.Fatalf("stored limits = %d,%d, want 240,60", reviewer, pr)
+	}
+
+	rec := doGet(s, "/api/config/review")
+	var got struct {
+		ExternalVerdicts struct {
+			ReviewerLimitPerHour int `json:"reviewer_limit_per_hour"`
+			PRLimitPerHour       int `json:"pr_limit_per_hour"`
+		} `json:"external_verdicts"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+		t.Fatalf("decode GET: %v", err)
+	}
+	if got.ExternalVerdicts.ReviewerLimitPerHour != 240 || got.ExternalVerdicts.PRLimitPerHour != 60 {
+		t.Fatalf("GET limits = %+v, want 240,60", got.ExternalVerdicts)
+	}
+}
+
+// A zero, negative or too-small limit is refused by name at the PUT, even with
+// the route switched off, because a silent fallback here would look exactly
+// like the rate-limit failures the limits exist to stop.
+func TestReviewExternalVerdictsPutRefusesInvalidLimits(t *testing.T) {
+	s := covApiServer(t)
+	s.deps.Config.Review.Perspectives = []string{"correctness", "security", "tests", "api", "docs"}
+	cases := []struct {
+		name  string
+		key   string
+		value int
+		want  string
+	}{
+		{name: "reviewer zero", key: "reviewer_limit_per_hour", value: 0, want: "review.external_verdicts.reviewer_limit_per_hour"},
+		{name: "reviewer negative", key: "reviewer_limit_per_hour", value: -2, want: "review.external_verdicts.reviewer_limit_per_hour"},
+		{name: "reviewer below perspectives", key: "reviewer_limit_per_hour", value: 3, want: "below the 5 configured review perspectives"},
+		{name: "pr zero", key: "pr_limit_per_hour", value: 0, want: "review.external_verdicts.pr_limit_per_hour"},
+		{name: "pr negative", key: "pr_limit_per_hour", value: -1, want: "review.external_verdicts.pr_limit_per_hour"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := doPut(s, "/api/config/review", map[string]any{
+				"external_verdicts": map[string]any{tc.key: tc.value},
+			})
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("PUT = %d, want 400: %s", rec.Code, rec.Body.String())
+			}
+			var refusal struct {
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &refusal); err != nil {
+				t.Fatalf("refusal is not JSON: %v (%s)", err, rec.Body.String())
+			}
+			if !strings.Contains(refusal.Error, tc.want) {
+				t.Fatalf("refusal does not name %q: %s", tc.want, refusal.Error)
+			}
+		})
+	}
+}
+
+// A hive that never set review.perspectives still reviews with the five
+// built-ins, so the cross-check must count those rather than skip: before
+// this a default hive could save reviewer_limit_per_hour: 2 and never fully
+// review a PR again. Covered for the stored selection being empty and for a
+// PUT that clears the selection in the same body.
+func TestReviewExternalVerdictsPutChecksLimitsAgainstBuiltinsOnDefaultHive(t *testing.T) {
+	cases := []struct {
+		name string
+		body map[string]any
+	}{
+		{name: "stored selection empty", body: map[string]any{
+			"external_verdicts": map[string]any{"reviewer_limit_per_hour": 2},
+		}},
+		{name: "incoming selection cleared", body: map[string]any{
+			"perspectives":      []string{},
+			"external_verdicts": map[string]any{"reviewer_limit_per_hour": 2},
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := covApiServer(t)
+			s.deps.Config.Review.Perspectives = nil
+			rec := doPut(s, "/api/config/review", tc.body)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("PUT = %d, want 400: %s", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), "below the 5 configured review perspectives") {
+				t.Fatalf("refusal does not name the built-in perspective count: %s", rec.Body.String())
+			}
+			if got := s.deps.Config.Review.ExternalVerdicts.ReviewerLimitPerHour; got != nil {
+				t.Fatalf("refused limit was stored: %d", *got)
+			}
+		})
+	}
+	s := covApiServer(t)
+	s.deps.Config.Review.Perspectives = nil
+	rec := doPut(s, "/api/config/review", map[string]any{
+		"external_verdicts": map[string]any{"reviewer_limit_per_hour": 5},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a limit equal to the built-in count was refused: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 // The loader and Allowed compare the login and role case-insensitively, so a
 // hand-edited grant stored as OctoCat/Reviewer still works and must remain
 // editable from the dashboard. The API normalizes it rather than refusing it,

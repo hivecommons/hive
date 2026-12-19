@@ -94,6 +94,10 @@ var clientSetterAllowlist = map[string]string{
 	"SetExternalVerdictOwnerFunc": "owned by the same external verdict route, which installs " +
 		"the live owner resolver alongside the grant resolver before submitting each verdict, " +
 		"including on a rebuilt client",
+	"SetExternalVerdictLimits": "owned by the same external verdict route, which installs the " +
+		"live reviewer and per-PR admission limits from config before submitting each verdict, " +
+		"including on a rebuilt client; the limiter is only read from that same submission, so " +
+		"the install always precedes the read",
 }
 
 // clientResyncSetters may be called directly on b.ghClient outside
