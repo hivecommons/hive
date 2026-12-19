@@ -15,9 +15,9 @@ import (
 	"github.com/hivecommons/hive/pkg/issueclaim"
 )
 
-// claimLabelServer serves one open issue wearing (while present says so)
+// claimLabelReconcileServer serves one open issue wearing (while present says so)
 // hive/claimed-by-human, its comments, and the label DELETE.
-func claimLabelServer(t *testing.T, present *atomic.Bool, comments []string, deletes *atomic.Int32) *httptest.Server {
+func claimLabelReconcileServer(t *testing.T, present *atomic.Bool, comments []string, deletes *atomic.Int32) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/repos/acme/widgets/issues/7", func(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +72,7 @@ func TestReconcileStaleHumanClaimLabel_NoLedgerClaimRemovesLabel(t *testing.T) {
 	var present atomic.Bool
 	present.Store(true)
 	var deletes atomic.Int32
-	srv := claimLabelServer(t, &present, nil, &deletes)
+	srv := claimLabelReconcileServer(t, &present, nil, &deletes)
 	defer srv.Close()
 
 	c := newTestClient(t, srv, "acme", []string{"widgets"})
@@ -112,7 +112,7 @@ func TestReconcileStaleHumanClaimLabel_OrphanAssigneeDoesNotProtect(t *testing.T
 	var present atomic.Bool
 	present.Store(true)
 	var deletes atomic.Int32
-	srv := claimLabelServer(t, &present, []string{"just talk"}, &deletes)
+	srv := claimLabelReconcileServer(t, &present, []string{"just talk"}, &deletes)
 	defer srv.Close()
 
 	c := newTestClient(t, srv, "acme", []string{"widgets"})
@@ -136,7 +136,7 @@ func TestReconcileStaleHumanClaimLabel_LiveClaimUntouched(t *testing.T) {
 	var present atomic.Bool
 	present.Store(true)
 	var deletes atomic.Int32
-	srv := claimLabelServer(t, &present, nil, &deletes)
+	srv := claimLabelReconcileServer(t, &present, nil, &deletes)
 	defer srv.Close()
 
 	c := newTestClient(t, srv, "acme", []string{"widgets"})
@@ -161,7 +161,7 @@ func TestReconcileStaleHumanClaimLabel_LiveMarkerClaimUntouched(t *testing.T) {
 	present.Store(true)
 	var deletes atomic.Int32
 	marker := issueclaim.CommentBody("clubanderson", now.Add(-time.Minute), now.Add(time.Hour))
-	srv := claimLabelServer(t, &present, []string{marker}, &deletes)
+	srv := claimLabelReconcileServer(t, &present, []string{marker}, &deletes)
 	defer srv.Close()
 
 	c := newTestClient(t, srv, "acme", []string{"widgets"})
@@ -184,7 +184,7 @@ func TestReconcileStaleHumanClaimLabel_NoLedgerLeavesLabelAlone(t *testing.T) {
 	var present atomic.Bool
 	present.Store(true)
 	var deletes atomic.Int32
-	srv := claimLabelServer(t, &present, nil, &deletes)
+	srv := claimLabelReconcileServer(t, &present, nil, &deletes)
 	defer srv.Close()
 
 	c := newTestClient(t, srv, "acme", []string{"widgets"})
