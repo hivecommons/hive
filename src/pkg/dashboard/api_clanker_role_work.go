@@ -46,9 +46,11 @@ import (
 // which is the same recovery the reviewer lane already has.
 
 const (
-	// clankerLaneClaimTTL is how long a claim is held without renewal. It
-	// matches the reviewer farm's default CLAIM_TTL, so a claim behaves the
-	// same wherever a Clanker takes work.
+	// clankerLaneClaimTTL is the fallback claim lifetime, used when the hive
+	// config does not set hub.clanker_lane_claim_ttl_s (and by tests that
+	// build a store directly). It is the reviewer farm's historical default;
+	// a running hive resolves the live value through clankerLaneClaimTTL()
+	// below, which defaults to config.DefaultClankerLaneClaimTTLS.
 	clankerLaneClaimTTL = 30 * time.Minute
 	// clankerLaneWorkDefaultLimit / MaxLimit bound one page, like the review
 	// queue's own limits.
@@ -93,14 +95,19 @@ type clankerRoleWorkItem struct {
 
 // clankerRoleWorkResponse is the lane page.
 type clankerRoleWorkResponse struct {
-	GeneratedAt time.Time             `json:"generated_at"`
-	Role        string                `json:"role"`
-	Lane        clankerLaneKind       `json:"lane"`
-	Source      string                `json:"source,omitempty"`
-	Reason      string                `json:"reason,omitempty"`
-	Limit       int                   `json:"limit"`
-	Total       int                   `json:"total"`
-	Items       []clankerRoleWorkItem `json:"items"`
+	GeneratedAt time.Time       `json:"generated_at"`
+	Role        string          `json:"role"`
+	Lane        clankerLaneKind `json:"lane"`
+	Source      string          `json:"source,omitempty"`
+	Reason      string          `json:"reason,omitempty"`
+	Limit       int             `json:"limit"`
+	Total       int             `json:"total"`
+	// ClaimTTLS is how long a claim taken from this lane lasts without
+	// renewal, so a worker renews at a third of it instead of assuming the
+	// value the hive was built with. It is the same number the claim and
+	// renew endpoints apply.
+	ClaimTTLS int                   `json:"claim_ttl_s"`
+	Items     []clankerRoleWorkItem `json:"items"`
 }
 
 // clankerRoleClaimRequest is the body shared by claim / renew / release.
@@ -114,14 +121,58 @@ type clankerRoleClaimRequest struct {
 // clankerLaneClaimStore is the per-server in-memory claim registry. One item
 // goes to one worker: Claim refuses an item held by a different live holder and
 // names them; Renew moves only the caller's own expiry; Release frees it.
+//
+// ttl is the lifetime a new or renewed claim gets. It is a field rather than a
+// constant because it is the ONLY bound on how long a dead holder can keep an
+// item away from every other worker: the server sets it from
+// hub.clanker_lane_claim_ttl_s at start (see newClankerLaneClaimStoreForConfig).
 type clankerLaneClaimStore struct {
 	mu     sync.Mutex
 	claims map[string]clankerLaneClaim
 	now    func() time.Time
+	ttl    time.Duration
+}
+
+// claimTTL returns the store's claim lifetime, falling back to
+// clankerLaneClaimTTL for a store built without one (tests, or a server with
+// no config).
+func (st *clankerLaneClaimStore) claimTTL() time.Duration {
+	if st != nil && st.ttl > 0 {
+		return st.ttl
+	}
+	return clankerLaneClaimTTL
 }
 
 func newClankerLaneClaimStore() *clankerLaneClaimStore {
 	return &clankerLaneClaimStore{claims: map[string]clankerLaneClaim{}, now: time.Now}
+}
+
+// newClankerLaneClaimStoreWithTTL builds a store whose claims live for ttl.
+// A non-positive ttl keeps the fallback, so a hive with no configured value
+// still behaves.
+func newClankerLaneClaimStoreWithTTL(ttl time.Duration) *clankerLaneClaimStore {
+	st := newClankerLaneClaimStore()
+	if ttl > 0 {
+		st.ttl = ttl
+	}
+	return st
+}
+
+// clankerLaneClaimTTLFromConfig resolves the claim lifetime from a hive
+// config, applying the documented default and floor so a running server and a
+// freshly loaded config agree without the caller repeating them.
+func clankerLaneClaimTTLFromConfig(cfg *config.Config) time.Duration {
+	if cfg == nil {
+		return time.Duration(config.DefaultClankerLaneClaimTTLS) * time.Second
+	}
+	secs := cfg.Hub.ClankerLaneClaimTTLS
+	if secs == 0 {
+		secs = config.DefaultClankerLaneClaimTTLS
+	}
+	if secs < config.MinClankerLaneClaimTTLS {
+		secs = config.MinClankerLaneClaimTTLS
+	}
+	return time.Duration(secs) * time.Second
 }
 
 // normalizeClankerLaneRepo canonicalizes an owner/name for claim keys: trimmed,
@@ -186,7 +237,7 @@ func (st *clankerLaneClaimStore) Claim(role, repo string, number int, source, ho
 			blocked := existing
 			return clankerLaneClaim{}, "held", &blocked
 		}
-		existing.ExpiresAt = now.Add(clankerLaneClaimTTL)
+		existing.ExpiresAt = now.Add(st.claimTTL())
 		existing.RenewedAt = now
 		st.claims[key] = existing
 		return existing, "renewed", nil
@@ -199,7 +250,7 @@ func (st *clankerLaneClaimStore) Claim(role, repo string, number int, source, ho
 		ClaimKey:  key,
 		Holder:    holder,
 		ClaimedAt: now,
-		ExpiresAt: now.Add(clankerLaneClaimTTL),
+		ExpiresAt: now.Add(st.claimTTL()),
 	}
 	st.claims[key] = claim
 	return claim, "claimed", nil
@@ -221,7 +272,7 @@ func (st *clankerLaneClaimStore) Renew(role, repo string, number int, holder str
 		blocked := existing
 		return clankerLaneClaim{}, "held", &blocked
 	}
-	existing.ExpiresAt = now.Add(clankerLaneClaimTTL)
+	existing.ExpiresAt = now.Add(st.claimTTL())
 	existing.RenewedAt = now
 	st.claims[key] = existing
 	return existing, "renewed", nil
@@ -264,7 +315,7 @@ func (s *Server) clankerLaneClaims() *clankerLaneClaimStore {
 		return nil
 	}
 	s.clankerLaneOnce.Do(func() {
-		s.clankerLaneStore = newClankerLaneClaimStore()
+		s.clankerLaneStore = newClankerLaneClaimStoreWithTTL(clankerLaneClaimTTLFromConfig(s.laneConfig()))
 	})
 	return s.clankerLaneStore
 }
@@ -331,6 +382,7 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		Source:      lane.Source,
 		Reason:      lane.Reason,
 		Limit:       limit,
+		ClaimTTLS:   int(clankerLaneClaimTTLFromConfig(s.laneConfig()) / time.Second),
 		Items:       []clankerRoleWorkItem{},
 	}
 	if lane.Kind == clankerLaneNone {

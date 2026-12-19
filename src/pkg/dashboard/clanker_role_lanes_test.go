@@ -496,3 +496,67 @@ func TestReviewerLaneStaysOnItsExistingQueue(t *testing.T) {
 		t.Fatalf("out-of-queue claim = %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// TestClankerLaneClaimTTLIsShortAndConfigurable pins the recovery bound: the
+// lane claim is the only thing hiding an item from every other worker, so a
+// dead holder must not be able to keep it for the old hardcoded half hour. The
+// store applies the configured lifetime, the resolver defaults it to a minute
+// and refuses anything under the floor, and the lane answer advertises the same
+// number so a worker renews on the live value rather than on a compiled-in one.
+func TestClankerLaneClaimTTLIsShortAndConfigurable(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Hub.ClankerLaneClaimTTLS = 0
+	if got, want := clankerLaneClaimTTLFromConfig(cfg), time.Duration(config.DefaultClankerLaneClaimTTLS)*time.Second; got != want {
+		t.Fatalf("default claim TTL = %v, want %v", got, want)
+	}
+	if got, want := clankerLaneClaimTTLFromConfig(nil), time.Duration(config.DefaultClankerLaneClaimTTLS)*time.Second; got != want {
+		t.Fatalf("nil-config claim TTL = %v, want %v", got, want)
+	}
+	cfg.Hub.ClankerLaneClaimTTLS = 1
+	if got, want := clankerLaneClaimTTLFromConfig(cfg), time.Duration(config.MinClankerLaneClaimTTLS)*time.Second; got != want {
+		t.Fatalf("below-floor claim TTL = %v, want the floor %v", got, want)
+	}
+	cfg.Hub.ClankerLaneClaimTTLS = 90
+	if got, want := clankerLaneClaimTTLFromConfig(cfg), 90*time.Second; got != want {
+		t.Fatalf("configured claim TTL = %v, want %v", got, want)
+	}
+
+	// The store applies the TTL it was built with, and expires on it.
+	store := newClankerLaneClaimStoreWithTTL(90 * time.Second)
+	base := time.Now()
+	store.now = func() time.Time { return base }
+	claim, status, _ := store.Claim("scanner", "myorg/repo1", 7, "issue_lane", "alice")
+	if status != "claimed" {
+		t.Fatalf("claim = %q", status)
+	}
+	if got, want := claim.ExpiresAt.Sub(base), 90*time.Second; got != want {
+		t.Fatalf("claim lifetime = %v, want %v", got, want)
+	}
+	base = base.Add(91 * time.Second)
+	store.now = func() time.Time { return base }
+	if _, held := store.liveClaim("scanner", "myorg/repo1", 7); held {
+		t.Fatal("claim outlived its configured TTL: a dead holder would strand the item")
+	}
+
+	// A store built with no TTL keeps the documented fallback.
+	if got := newClankerLaneClaimStore().claimTTL(); got != clankerLaneClaimTTL {
+		t.Fatalf("fallback claim TTL = %v, want %v", got, clankerLaneClaimTTL)
+	}
+
+	// The lane answer carries the live value so workers renew against it.
+	s := roleWorkTestServer(t,
+		map[string]any{"number": float64(1), "title": "ordinary bug", "author": "bob", "url": "https://x/1"},
+	)
+	s.deps.Config.Hub.ClankerLaneClaimTTLS = 45
+	rec := roleWorkGet(t, s, "/api/contribute/role-work?role=scanner", "alice")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp clankerRoleWorkResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.ClaimTTLS != 45 {
+		t.Fatalf("claim_ttl_s = %d, want the configured 45", resp.ClaimTTLS)
+	}
+}
