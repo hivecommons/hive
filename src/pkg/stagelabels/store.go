@@ -430,6 +430,10 @@ type Record struct {
 	// maintainer_policy; the attempt clears it (MarkAdopted).
 	AdoptForcedBy string    `json:"adopt_forced_by,omitempty"`
 	AdoptForcedAt time.Time `json:"adopt_forced_at,omitempty"`
+	// AdoptForcedNote is the operator's Adopt now comment, recorded on the
+	// hive's copy as a change request when the copy opens. Cleared with the
+	// forced mark.
+	AdoptForcedNote string `json:"adopt_forced_note,omitempty"`
 	// RerouteTo / RerouteBy / RerouteAt / RerouteReason record an
 	// operator's "Reroute to another clanker": the PR's follow-up work was
 	// offered to RerouteTo's queue instead of waiting on the author.
@@ -2554,6 +2558,7 @@ func (s *Store) MarkAdopted(key, head string, by int, now time.Time) {
 	r.AuthorRepliedHead, r.AuthorRepliedAt, r.AuthorRepliedChangesBy = "", time.Time{}, ""
 	r.AuthorRepliedApprovedBy, r.AuthorRepliedApprovedAt = "", time.Time{}
 	r.AdoptForcedBy, r.AdoptForcedAt = "", time.Time{}
+	r.AdoptForcedNote = ""
 	r.RerouteTo, r.RerouteBy, r.RerouteAt, r.RerouteReason, r.RerouteHead = "", "", time.Time{}, "", ""
 	s.items[key] = r
 	s.dirty = true
@@ -2782,6 +2787,7 @@ func (s *Store) NoteAdoptionForced(key, login string, now time.Time) {
 		return
 	}
 	r.AdoptForcedBy, r.AdoptForcedAt = login, now
+	r.AdoptForcedNote = ""
 	r.RerouteTo, r.RerouteBy, r.RerouteAt, r.RerouteReason, r.RerouteHead = "", "", time.Time{}, "", ""
 	r.AdoptBlockedHead, r.AdoptBlockedBy, r.AdoptBlockedAt = "", "", time.Time{}
 	s.items[key] = r
@@ -2798,6 +2804,21 @@ func (s *Store) ClearAdoptionForced(key string) {
 		return
 	}
 	r.AdoptForcedBy, r.AdoptForcedAt = "", time.Time{}
+	r.AdoptForcedNote = ""
+	s.items[key] = r
+	s.dirty = true
+}
+
+// NoteAdoptionForcedInstructions stores the operator's Adopt now comment on a
+// pending forced adoption; without one it does nothing.
+func (s *Store) NoteAdoptionForcedInstructions(key, text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.AdoptForcedBy == "" {
+		return
+	}
+	r.AdoptForcedNote = strings.TrimSpace(text)
 	s.items[key] = r
 	s.dirty = true
 }
