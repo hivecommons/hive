@@ -72,6 +72,20 @@ func (c *Client) SetIssueClaimLedger(fn func(repo string, number int) (issueclai
 	c.issueClaimLedger = fn
 }
 
+// SetIssueClaimLedgerReady installs the probe that says whether the hub's
+// ledger actually exists behind the SetIssueClaimLedger lookup. The lookup is
+// wired for every client and returns "no claim" while the ledger is absent
+// (governor.claims off, or not built yet at boot), which is indistinguishable
+// from a ledger that holds nothing. HasLiveIssueClaim reports installed=false
+// until the probe says true, so a hive that cannot tell never reads silence as
+// "no claim". Nil means the lookup is always backed.
+func (c *Client) SetIssueClaimLedgerReady(fn func() bool) {
+	if c == nil {
+		return
+	}
+	c.issueClaimLedgerReady = fn
+}
+
 // IssueClaimCommit is the atomic guard a `claim` request runs before it writes
 // anything to the forge. The hub installs one backed by its issue-claim
 // ledger (claims.Ledger.ClaimOnStart). It returns won=false with the current
@@ -427,6 +441,9 @@ func resolveCachedClaim(entry issueClaimCacheEntry, issue *Issue, ttl time.Durat
 // before the ledger.
 func (c *Client) HasLiveIssueClaim(repo string, number int, now time.Time) (live, installed bool) {
 	if c == nil || c.issueClaimLedger == nil {
+		return false, false
+	}
+	if c.issueClaimLedgerReady != nil && !c.issueClaimLedgerReady() {
 		return false, false
 	}
 	if number <= 0 {

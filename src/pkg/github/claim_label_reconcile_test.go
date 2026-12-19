@@ -64,7 +64,7 @@ func staleHumanLabelInput() IssueStageInput {
 	}
 }
 
-// (i) A hive/claimed-by-human label the live claim ledger holds nothing behind
+// A hive/claimed-by-human label the live claim ledger holds nothing behind
 // is removed, once, so the issue is offerable again (hivecommons/hive#24141).
 func TestReconcileStaleHumanClaimLabel_NoLedgerClaimRemovesLabel(t *testing.T) {
 	resetStaleClaimLabelReports()
@@ -105,7 +105,7 @@ func TestReconcileStaleHumanClaimLabel_NoLedgerClaimRemovesLabel(t *testing.T) {
 	}
 }
 
-// (iii) An orphan assignee — an assignment the ledger does not back — is not
+// An orphan assignee — an assignment the ledger does not back — is not
 // evidence either: it must not keep the claim label alive.
 func TestReconcileStaleHumanClaimLabel_OrphanAssigneeDoesNotProtect(t *testing.T) {
 	resetStaleClaimLabelReports()
@@ -131,7 +131,7 @@ func TestReconcileStaleHumanClaimLabel_OrphanAssigneeDoesNotProtect(t *testing.T
 	}
 }
 
-// (iv) An issue the ledger holds a claim on is untouched.
+// An issue the ledger holds a claim on is untouched.
 func TestReconcileStaleHumanClaimLabel_LiveClaimUntouched(t *testing.T) {
 	resetStaleClaimLabelReports()
 	now := claimUpdated.Add(10 * time.Minute)
@@ -198,5 +198,32 @@ func TestReconcileStaleHumanClaimLabel_NoLedgerLeavesLabelAlone(t *testing.T) {
 	}
 	if !present.Load() || deletes.Load() != 0 {
 		t.Fatal("the label was removed on a hive with no ledger")
+	}
+}
+
+// The production shape on a claims-off hive: the ledger lookup is installed on
+// every client but answers "no claim" because no ledger exists. That is "cannot
+// tell", not "no claim", so the label — the only claim signal there — stays.
+func TestReconcileStaleHumanClaimLabel_LookupWithoutLedgerLeavesLabelAlone(t *testing.T) {
+	resetStaleClaimLabelReports()
+	now := claimUpdated.Add(10 * time.Minute)
+	var present atomic.Bool
+	present.Store(true)
+	var deletes atomic.Int32
+	srv := claimLabelReconcileServer(t, &present, nil, &deletes)
+	defer srv.Close()
+
+	c := newTestClient(t, srv, "acme", []string{"widgets"})
+	c.SetMutationBoundary(replayTestBoundary(t))
+	c.SetIssueClaimLedger(func(string, int) (issueclaim.Claim, bool) { return issueclaim.Claim{}, false })
+	c.SetIssueClaimLedgerReady(func() bool { return false })
+	if c.reconcileStaleHumanClaimLabel(context.Background(), staleHumanLabelInput(), now, nil) {
+		t.Fatal("with no ledger behind the lookup the reconciler must not remove the label")
+	}
+	if !present.Load() || deletes.Load() != 0 {
+		t.Fatal("the label was removed on a hive whose ledger does not exist")
+	}
+	if _, installed := c.HasLiveIssueClaim("acme/widgets", 7, now); installed {
+		t.Fatal("an absent ledger must report installed=false")
 	}
 }

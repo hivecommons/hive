@@ -10,7 +10,7 @@ import (
 	"github.com/hivecommons/hive/pkg/issueclaim"
 )
 
-// (iii) An assignee the live claim ledger does not back must not withhold the
+// An assignee the live claim ledger does not back must not withhold the
 // issue: the claim reader ignores it, so every consumer that reads ClaimedBy
 // (the ready queue's assignment gate, the stage derivation) sees no claim
 // (hivecommons/hive#24141, #24445, #25068). The assignment itself is left on
@@ -70,6 +70,25 @@ func TestIssueClaimFor_AssigneeClaimsWithoutLedger(t *testing.T) {
 	server, _ := claimServer(t, []string{"just talk"})
 	c := newTestClient(t, server, "acme", []string{"widgets"})
 	enableClaims(c, time.Hour)
+
+	issue := claimIssue()
+	issue.Assignees = []string{"bob"}
+	claim, found, err := c.issueClaimFor(context.Background(), "acme", "widgets", &issue, time.Hour, now)
+	if err != nil || !found || claim.Identity != "bob" || claim.Source != issueclaim.SourceAssignee {
+		t.Fatalf("claim = %+v found=%v err=%v, want the assignee claim", claim, found, err)
+	}
+}
+
+// The production shape on a claims-off hive: the lookup is installed but no
+// ledger exists behind it, so the assignee still claims as it did before.
+func TestIssueClaimFor_AssigneeClaimsWhenLookupHasNoLedger(t *testing.T) {
+	resetOrphanAssigneeReports()
+	now := claimUpdated.Add(time.Minute)
+	server, _ := claimServer(t, []string{"just talk"})
+	c := newTestClient(t, server, "acme", []string{"widgets"})
+	enableClaims(c, time.Hour)
+	c.SetIssueClaimLedger(func(string, int) (issueclaim.Claim, bool) { return issueclaim.Claim{}, false })
+	c.SetIssueClaimLedgerReady(func() bool { return false })
 
 	issue := claimIssue()
 	issue.Assignees = []string{"bob"}

@@ -61,7 +61,7 @@ func revisionTestRef() stageengine.Ref {
 	return stageengine.Ref{Owner: "acme", Repo: "widgets", Number: 7, Kind: stagelabels.IssueItem}
 }
 
-// (v) A stage fact derived from a snapshot the issue reconciler has just
+// A stage fact derived from a snapshot the issue reconciler has just
 // overtaken is dropped, so the automatic writer cannot put a stage back on an
 // item the reconciler settled (hivecommons/hive#25097).
 func TestStageRevision_LabelerDoesNotOverwriteSameCycleReconciliation(t *testing.T) {

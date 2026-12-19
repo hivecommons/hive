@@ -338,6 +338,9 @@ type Client struct {
 	// carries no live marker: the 🔒 comment is budgeted and can be
 	// suppressed, and a claim the ledger holds must still read as a claim.
 	issueClaimLedger func(repo string, number int) (issueclaim.Claim, bool)
+	// issueClaimLedgerReady reports whether a ledger really backs
+	// issueClaimLedger (SetIssueClaimLedgerReady); nil means it always does.
+	issueClaimLedgerReady func() bool
 	// prClaimLookup resolves the duplicate-PR claim ledger's record for an
 	// issue (SetPRClaimLookup). An out-of-cycle fact on an issue the ledger
 	// knows an open PR covers re-derives under that PR (stage_facts_sink.go,
