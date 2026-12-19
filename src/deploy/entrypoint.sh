@@ -1196,9 +1196,9 @@ if [ "$IS_KUBERNETES" = "true" ]; then
     # enumeration below reads hive.yaml.
     #
     # Precedence: the overlay (last dashboard save) wins for everything
-    # EXCEPT the hub/admin-managed keys, which the ConfigMap owns:
-    #   - acmm_level     (set by the hub at provision / level change)
-    #   - hub.is_public  (hub-managed visibility)
+    # EXCEPT hub.is_public (hub-managed visibility), which the ConfigMap owns.
+    # acmm_level follows the overlay (issue #1856) and falls back to the seed
+    # only when the overlay has none.
     # A missing, empty, unparsable, or implausible overlay (no
     # project.org / agents) leaves the ConfigMap seed untouched.
     #
@@ -1305,6 +1305,28 @@ if 'acmm_level' not in overlay and 'acmm_level' in seed:
 # the seed still wins for it when set.
 if isinstance(seed.get('hub'), dict) and 'is_public' in seed['hub']:
     overlay.setdefault('hub', {})['is_public'] = seed['hub']['is_public']
+
+# Report drift (#25479): one WARN listing the dotted KEYS where the merged
+# config differs from the ConfigMap seed, so an operator who keeps the seed in
+# git learns it no longer describes the running hive. Keys only, never values,
+# so a secret can not leak into the boot log. Lists are compared as leaves.
+def _drift_keys(a, b, prefix=''):
+    out = []
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(set(a) | set(b), key=str):
+            out.extend(_drift_keys(a.get(k), b.get(k), prefix + str(k) + '.'))
+    elif a != b:
+        out.append(prefix[:-1])
+    return out
+
+
+_drift = _drift_keys(seed, overlay)
+if _drift:
+    sys.stderr.write(
+        "[entrypoint] WARN: running config differs from the ConfigMap seed in %d key(s): %s "
+        "(keys only; the seed in git no longer describes this hive) (#25479)\n"
+        % (len(_drift), ', '.join(_drift))
+    )
 
 # Atomic replace so a failure mid-write can never corrupt the seed.
 tmp_path = seed_path + '.merged'

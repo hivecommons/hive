@@ -337,7 +337,7 @@ func (m *Manager) applyBobCommandDenials(agentName, home string, uid int, r bobR
 		// dev:node read-only to the agent: Bob exits with EACCES on every
 		// launch and the agent never becomes ready (#24563). 0664 is the
 		// shared file's mode, reached through group node.
-		if err := os.Chmod(path, config.BobSettingsFileMode); err != nil {
+		if err := ensureBobRestrictionFileMode(path); err != nil {
 			m.logger.Warn("bob restrictions: chmod failed", "agent", agentName, "path", path, "error", err)
 		}
 		if uid > 0 {
@@ -346,6 +346,27 @@ func (m *Manager) applyBobCommandDenials(agentName, home string, uid int, r bobR
 	}
 	m.ownAgentDir(agentName, dir, uid)
 	m.logger.Info("bob command denials applied", "agent", agentName, "denied", r.DeniedCommands)
+}
+
+// bobChmod is os.Chmod; a variable so tests can simulate a file the hive
+// does not own.
+var bobChmod = os.Chmod
+
+// ensureBobRestrictionFileMode sets path to config.BobSettingsFileMode. Once
+// a launch has chowned the file to the agent UID, the hive can still rewrite
+// it through group node, but chmod needs ownership and fails with EPERM on
+// every relaunch (#25524). That is only a failure when the file lacks the
+// mode bits: a file that already grants them needs no repair.
+func ensureBobRestrictionFileMode(path string) error {
+	err := bobChmod(path, config.BobSettingsFileMode)
+	if err == nil || !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	if info, serr := os.Stat(path); serr == nil &&
+		info.Mode().Perm()&config.BobSettingsFileMode == config.BobSettingsFileMode {
+		return nil
+	}
+	return err
 }
 
 // writeBobRestrictionFile writes body to path. When the existing file is not

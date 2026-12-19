@@ -100,7 +100,7 @@ func TestConsumeSSEIdleWatchdogUnblocksRead(t *testing.T) {
 	defer ts.Close()
 
 	s := newTestBot(ts, "ch")
-	s.sseIdleTimeout = 25 * time.Millisecond
+	s.sseIdleTimeout = 250 * time.Millisecond
 	startedAt := time.Now()
 	connected, err := s.consumeSSE(context.Background())
 	if !connected {

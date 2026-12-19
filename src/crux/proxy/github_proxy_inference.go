@@ -216,7 +216,8 @@ func (p *GitHubProxy) recordInferenceError(route *InferenceRoute, agentName stri
 		keySource, keyChanged := inferenceKeyLogFields(route)
 		p.logger.Warn("inference backend auth failure",
 			"agent", agentName, "backend", route.Backend, "endpoint", route.Endpoint, "status", status,
-			"key_source", keySource, "key_changed_since_start", keyChanged)
+			"key_source", keySource, "key_changed_since_start", keyChanged,
+			"cause", inferenceAuthLogCause(route.APIKey, body))
 	}
 
 	// PROVIDER SPEND REBUFF (#4294). Checked before the 403/entitlement branch

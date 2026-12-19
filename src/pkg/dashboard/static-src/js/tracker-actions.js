@@ -544,6 +544,16 @@
     // which issue loses its marker, who may then claim it, and that a note
     // naming the operator is posted there.
     function stageTrackerFiledForHelpReleaseConfirm(items, who) {
+      const list = (items || []).filter(Boolean);
+      if (list.length > 1) {
+        // Bulk (hivecommons/hive#25437): one line per issue and its filer;
+        // a PR row names the issue it is held for.
+        const names = list.map(it => {
+          const filer = String(it.filed_for_help || 'its filer');
+          return it.kind === 'pr' ? (it.repo || '') + '#' + (Number(it.filed_for_help_issue) || 0) + ' (' + filer + ', holding ' + stageTrackerRefOf(it) + ')' : stageTrackerRefOf(it) + ' (' + filer + ')';
+        }).join(', ');
+        return { title: 'Let filers work on these (' + list.length + ')', message: 'Remove the filed-for-help marker from ' + names + ' as ' + who + '? Each filer filed its issue without --claim, which kept it off that issue. A note naming you is posted on each issue. Each filer may claim its issue on its next pass, and the merge gate stops holding each listed PR on its next pass.', confirmLabel: 'Let filers work on these' };
+      }
       const it = (items || [])[0] || {};
       const filer = String(it.filed_for_help || 'its filer');
       const pr = it.kind === 'pr';
@@ -1023,6 +1033,13 @@
       // and the menu when the whole selection is triage, as on one row.
       const triage = stageTrackerSelectionTriage(items, per);
       if (triage) { if (triage.lead) out.unshift(triage); else out.push(triage); }
+      // "Let filers work on these (N)" (hivecommons/hive#25437, #24141 P2):
+      // offered only when every selected row offers its own "Let <filer> work
+      // on this"; enabled only when each of those is enabled (the first
+      // reason otherwise). Each row is released by its own request, as on one row.
+      if (items.length && per.every(p => p.flat['decide:release-filed-for-help'])) {
+        out.push(Object.assign({ id: 'decide:release-filed-for-help', label: 'Let filers work on these (' + items.length + ')', hint: 'per issue' }, judge('decide:release-filed-for-help')));
+      }
       for (const id of STAGE_TRACKER_SEL_ACTIONS) out.push(Object.assign({ id, label: STAGE_TRACKER_ACTION_LABELS[id] + (id === 'needs-human' ? '…' : id === 'copy' ? 's' : '') }, judge(id)));
       return out;
     }
@@ -3464,6 +3481,16 @@
           const here = (Array.isArray(it.linked_prs) ? it.linked_prs : []).filter(lp => lp && (!Number(lp.drawn_under) || Number(lp.drawn_under) === Number(it.number)) && stageTrackerLinkedPROpen(lp, it));
           return here.length === 1 && carries(here[0]) ? stageTrackerLinkedPRItem(it, here[0]) : it;
         }).filter(t => t && !seen[stageTrackerItemKey(t)] && (seen[stageTrackerItemKey(t)] = true));
+      } else if (id === 'decide:release-filed-for-help') {
+        // "Let <filer> work on this" acts on the item whose decision card
+        // offers it, the same item the row's lead button is drawn from
+        // (stageTrackerLeadActions). A stuck filed-for-help issue sits at
+        // 010 with no decision target, so the generic decide:* mapping
+        // below found nothing to act on (hivecommons/hive#25435).
+        const seen = {};
+        items = items.map(it => { const dec = stageTrackerServerOption(it, id) ? stageTrackerDecisionOf(it) : null; return dec ? dec.item : null; })
+          .filter(t => t && !seen[stageTrackerItemKey(t)] && (seen[stageTrackerItemKey(t)] = true));
+        if (!items.length) { stageTrackerNothingToActOn(id, rows); return { toasts: [], pending: [] }; }
       } else if (id.indexOf('decide:') === 0) {
         // A row decides its parked PR when it has one (the issue's stage is
         // only mirrored from it); dedupe when the PR row is selected too.
