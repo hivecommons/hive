@@ -2,7 +2,6 @@ package adminmcp
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -121,24 +120,81 @@ func amRepoChecksRows(c amPlanned) []amRow {
 	return rows
 }
 
-// amRepoChecksWidening names every repository whose override is added or
-// changed: there the merge sweeps treat any check not on the list as
-// optional, so a pull request red only on such a check can merge. Removing
-// an override is not widening.
-func amRepoChecksWidening(before, after any) []string {
-	was := repoPathsValue(before)
-	now := repoPathsValue(after)
-	var notes []string
-	repos := make([]string, 0, len(now))
-	for repo := range now {
-		repos = append(repos, repo)
-	}
-	sort.Strings(repos)
-	for _, repo := range repos {
-		if b, ok := was[repo]; ok && compactJSON(b) == compactJSON(now[repo]) {
-			continue
+// amRepoChecksFinish names the widening of a repo_required_checks change. It
+// runs after every field is planned: a repository without an override uses
+// the hive-wide required_checks, which this same call may change.
+func amRepoChecksFinish(plan *amPlan, current map[string]any, beforeValues map[string]any) {
+	idx := -1
+	for i := range plan.changes {
+		if plan.changes[i].field.kind == amRepoChecks {
+			idx = i
 		}
-		notes = append(notes, amRepoChecksKey+"["+repo+"] set to "+strings.Join(now[repo], ", ")+": in "+repo+" the merge sweeps treat every other red check as optional")
+	}
+	if idx < 0 {
+		return
+	}
+	hiveBefore := stringListValueLoose(current["required_checks"])
+	hiveAfter := hiveBefore
+	for _, ch := range plan.changes {
+		if ch.field.key == "required_checks" {
+			hiveAfter = stringListValueLoose(ch.after)
+		}
+	}
+	c := &plan.changes[idx]
+	c.notes = amRepoChecksWidening(repoPathsValue(c.before), repoPathsValue(c.after), hiveBefore, hiveAfter)
+	beforeValues["required_checks"] = current["required_checks"]
+}
+
+// amRepoChecksWidening names every repository named in the change whose
+// effective required checks (its own list, else the hive-wide list) lose a
+// check, or that had no list at all and so used the branch's own required
+// checks. Adding checks is not widening.
+func amRepoChecksWidening(before, after map[string][]string, hiveBefore, hiveAfter []string) []string {
+	var notes []string
+	for _, repo := range SortKeys(amRepoChecksPatch(before, after)) {
+		was, wasOwn := amRepoChecksEffective(before, repo, hiveBefore)
+		now, nowOwn := amRepoChecksEffective(after, repo, hiveAfter)
+		field := amRepoChecksKey + "[" + repo + "]"
+		dropped := amChecksMissing(was, now)
+		switch {
+		case len(was) == 0 && len(now) > 0:
+			notes = append(notes, field+" set to "+strings.Join(now, ", ")+": "+repo+" had no required-checks list, so the merge sweeps used the branch's own required checks, which may hold checks this list does not")
+		case len(dropped) > 0 && len(now) == 0:
+			notes = append(notes, field+" removed: "+repo+" no longer requires "+strings.Join(dropped, ", ")+" and falls back to the branch's own required checks")
+		case len(dropped) > 0:
+			notes = append(notes, field+" "+amRepoChecksSource(wasOwn)+" → "+amRepoChecksSource(nowOwn)+": "+repo+" no longer requires "+strings.Join(dropped, ", ")+", so a pull request red only on those checks can merge there")
+		}
 	}
 	return notes
+}
+
+// amRepoChecksEffective is the list the merge sweeps use in repo, and
+// whether it is the repository's own override.
+func amRepoChecksEffective(overrides map[string][]string, repo string, hiveWide []string) ([]string, bool) {
+	if checks, ok := overrides[repo]; ok {
+		return checks, true
+	}
+	return hiveWide, false
+}
+
+func amRepoChecksSource(own bool) string {
+	if own {
+		return "own list"
+	}
+	return "hive-wide required_checks"
+}
+
+// amChecksMissing lists, in was's order, the checks in was that now lacks.
+func amChecksMissing(was, now []string) []string {
+	have := map[string]bool{}
+	for _, c := range now {
+		have[strings.TrimSpace(c)] = true
+	}
+	var out []string
+	for _, c := range was {
+		if c = strings.TrimSpace(c); !have[c] {
+			out = append(out, c)
+		}
+	}
+	return out
 }

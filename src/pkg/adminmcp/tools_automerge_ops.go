@@ -469,6 +469,7 @@ func planAutoMergeUpdate(ctx context.Context, args map[string]any, provider Prov
 	if err := amFenceReposFinish(&plan, current, beforeValues); err != nil {
 		return amPlan{}, err
 	}
+	amRepoChecksFinish(&plan, current, beforeValues)
 	plan.fingerprint = settingsFingerprint(beforeValues)
 	return plan, nil
 }
@@ -982,7 +983,7 @@ func autoMergePinOnlyWidening(before, after any) []string {
 // widening names what a change lets the hive merge on its own, if anything.
 func (f *amField) widening(before, after any, projectRepos []string) []string {
 	if f.kind == amRepoChecks {
-		return amRepoChecksWidening(before, after)
+		return nil // named in amRepoChecksFinish, which also needs the hive-wide list
 	}
 	note := func(what string) []string { return []string{f.key + " " + what + ": " + f.why} }
 	switch f.widen {
