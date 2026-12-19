@@ -917,7 +917,8 @@
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
               ' data-clanker-group="' + esc(persistKey) + '"' +
-              ' data-ux-tier="intermediate" data-action="ocToggleClankerInstances"' +
+              ' data-ux-tier="intermediate"' +
+              ' data-action="ocToggleClankerInstances"' +
               ' aria-expanded="' + (isCollapsed ? 'false' : 'true') + '"' +
               ' aria-controls="' + esc(domKey) + '"' +
               (cid ? ' data-clanker-contributor="' + esc(cid) + '"' : '') +
