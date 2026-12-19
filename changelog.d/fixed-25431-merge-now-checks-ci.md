@@ -1,0 +1,1 @@
+- "Merge PR…" (merge now as maintainer) in the activity monitor now re-checks the pull request when you click it: it merges nothing and says why when the head changed since the row was drawn, or a check on the head is still running, failed, or could not be read, instead of leaving that to branch protection alone. ([#25431](https://github.com/hivecommons/hive/issues/25431))

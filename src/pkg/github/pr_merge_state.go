@@ -33,6 +33,14 @@ type PRMergeState struct {
 	CIRed bool
 	// RedChecks names them.
 	RedChecks []string
+	// CIPending counts the checks and statuses on HeadSHA still running
+	// (SummarizeCommitChecks' Pending). The dashboard's merge-now refuses
+	// while it is above zero.
+	CIPending int
+	// CIKnown is true when the checks on HeadSHA were read. It is false when
+	// the PR is not open, has no head, or the read failed; merge-now fails
+	// closed on false.
+	CIKnown bool
 }
 
 // NeedsRebase reports a head GitHub will not merge as it stands: behind
@@ -101,9 +109,13 @@ func (c *Client) GetPRMergeState(ctx context.Context, repo string, number int) (
 		st.WorkflowPushPaths = slices.Compact(st.WorkflowPushPaths)
 	}
 	if strings.EqualFold(st.State, "open") && st.HeadSHA != "" {
-		if sum, err := SummarizeCommitChecks(ctx, c.client, owner, repoName, st.HeadSHA); err == nil && len(sum.Red) > 0 {
-			st.CIRed = true
-			st.RedChecks = sum.Red
+		if sum, err := SummarizeCommitChecks(ctx, c.client, owner, repoName, st.HeadSHA); err == nil {
+			st.CIKnown = true
+			st.CIPending = sum.Pending
+			if len(sum.Red) > 0 {
+				st.CIRed = true
+				st.RedChecks = sum.Red
+			}
 		}
 	}
 	return st, nil
