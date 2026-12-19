@@ -447,13 +447,21 @@
     .oc-nav-child:hover { background: var(--bg); color: var(--text); }
     .oc-nav-child:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
     .oc-nav-child-icon { flex: none; display: inline-flex; align-items: center; }
+    /* The person tile matches the Customers row's `.customers-avatar`
+       (1.75rem box, tinted background): the owner compared the two lists and
+       asked for the same size and treatment. The picture is a fill layer
+       (100% of the box), never an inline px, so a density rescale cannot
+       leave the background showing around the face. */
     .oc-nav-child-avatar {
-      flex: none; position: relative; display: inline-flex; align-items: center; justify-content: center;
-      width: var(--sp-7); height: var(--sp-7); border-radius: var(--r-pill);
-      overflow: hidden; background: var(--line); color: var(--muted);
-      font-size: var(--fs-2xs); font-weight: 600;
+      flex: none; position: relative; display: inline-grid; place-items: center;
+      width: 1.75rem; height: 1.75rem; border-radius: var(--r-pill);
+      overflow: hidden; background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+      color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-semibold);
     }
-    .oc-nav-child-avatar > img { position: absolute; inset: 0; }
+    .oc-nav-child-avatar-img {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; border-radius: var(--r-pill); background: var(--surface);
+    }
     .oc-nav-child-initial { line-height: 1; }
     .oc-nav-child-when { flex: none; font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; color: var(--muted); }
     .oc-nav-child-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

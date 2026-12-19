@@ -597,12 +597,15 @@
     .oc-nav-child:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
     .oc-nav-child-icon { flex: none; display: inline-flex; align-items: center; }
     .oc-nav-child-avatar {
-      flex: none; position: relative; display: inline-flex; align-items: center; justify-content: center;
-      width: var(--sp-7); height: var(--sp-7); border-radius: var(--r-pill);
-      overflow: hidden; background: var(--line); color: var(--muted);
-      font-size: var(--fs-2xs); font-weight: 600;
+      flex: none; position: relative; display: inline-grid; place-items: center;
+      width: 1.75rem; height: 1.75rem; border-radius: var(--r-pill);
+      overflow: hidden; background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+      color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-semibold);
     }
-    .oc-nav-child-avatar > img { position: absolute; inset: 0; }
+    .oc-nav-child-avatar-img {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; border-radius: var(--r-pill); background: var(--surface);
+    }
     .oc-nav-child-initial { line-height: 1; }
     .oc-nav-child-when { flex: none; font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; color: var(--muted); }
     .oc-nav-child-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -5016,8 +5019,8 @@
     .config-tooltip-portal { display: block; position: fixed; }
     .config-tooltip-portal[hidden] { display: none; }
     .contributor-online-tooltip {
-      --contributor-online-tooltip-min-w: 22rem;
-      --contributor-online-tooltip-max-w: 36rem;
+      --contributor-online-tooltip-min-w: 14rem;
+      --contributor-online-tooltip-max-w: 28rem;
       width: max-content;
       min-width: min(var(--contributor-online-tooltip-min-w), calc(100vw - var(--sp-8)));
       max-width: min(var(--contributor-online-tooltip-max-w), calc(100vw - var(--sp-8)));
@@ -5026,8 +5029,7 @@
     }
     .contributor-online-ids { display: block; list-style: none; margin: var(--sp-2) 0 0; padding: 0; }
     .contributor-online-ids li { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--sp-1); white-space: nowrap; }
-    .contributor-online-login, .contributor-online-id { white-space: nowrap; }
-    .contributor-online-id { color: var(--muted); font-size: var(--fs-2xs); }
+    .contributor-online-login { white-space: nowrap; }
     .contributor-online-counts { margin-left: auto; padding-left: var(--sp-2); color: var(--text-faint); font-size: var(--fs-2xs); white-space: nowrap; }
     html[data-ff="phone"] .contributor-online-tooltip,
     html[data-ff="tablet"] .contributor-online-tooltip {
@@ -5039,8 +5041,6 @@
     html[data-ff="tablet"] .contributor-online-ids li { flex-wrap: wrap; white-space: normal; row-gap: var(--sp-1); }
     html[data-ff="phone"] .contributor-online-login,
     html[data-ff="tablet"] .contributor-online-login { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-    html[data-ff="phone"] .contributor-online-id,
-    html[data-ff="tablet"] .contributor-online-id { flex: 0 1 auto; }
     html[data-ff="phone"] .contributor-online-counts,
     html[data-ff="tablet"] .contributor-online-counts { margin-left: 0; }
     .config-info:hover .config-tooltip, .config-info:focus-within .config-tooltip { display: none; }
@@ -20611,6 +20611,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // section has never loaded, and then only that one section's own fetch.
     var NAV_CHILD_LIMIT_DEFAULT = 8;
     var NAV_CALENDAR_UPCOMING_CAP = 5;
+    // The left menu's person tile. 1.75rem is the Customers row's
+    // `.customers-avatar` box, so a contributor and a customer face read as
+    // the same size; the fetch is 2x for a retina dashboard. The box size
+    // comes from CSS, never from an inline width, so a density change scales
+    // the background and the picture together.
+    var NAV_CHILD_AVATAR_PX = 28;
+    var NAV_CHILD_AVATAR_FETCH_PX = 56;
     // One entry per expandable section: the load function fetches only when
     // the renderer reports no data yet (null), never on page load.
     var OC_NAV_CHILDREN = {
@@ -20921,8 +20928,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function ocNavAvatarHtml(login, avatarURL, name) {
       var text = String(name || login || '?').trim();
       var initial = (text.charAt(0) || '?').toUpperCase();
-      var src = login && typeof ghAvatarURL === 'function' ? (avatarURL || ghAvatarURL(login, ACCESS_LIST_AVATAR_PX)) : '';
-      var img = src && typeof avatarImg === 'function' ? avatarImg(src, ACCESS_LIST_AVATAR_PX) : '';
+      var src = login && typeof ghAvatarURL === 'function' ? (avatarURL || ghAvatarURL(login, NAV_CHILD_AVATAR_FETCH_PX)) : '';
+      // The picture must fill the tile exactly, like `.customers-avatar-img`:
+      // sizing is left to CSS (`width/height: 100%` on a 1.75rem box), so the
+      // two boxes cannot drift apart when a density rescales the spacing
+      // ladder. The width/height attributes are only the pre-CSS fallback;
+      // no inline width/height is written, because an inline px would beat
+      // the CSS percentage and leave the background showing around the face.
+      var img = src ? '<img class="oc-nav-child-avatar-img" src="' + escapeHtml(src) +
+        '" alt="" width="' + NAV_CHILD_AVATAR_PX + '" height="' + NAV_CHILD_AVATAR_PX +
+        '" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-error-action="gh19">' : '';
       return '<span class="oc-nav-child-avatar" title="' + escapeHtml(String(login || '')) + '">' +
         '<span class="oc-nav-child-initial" aria-hidden="true">' + escapeHtml(initial) + '</span>' + img + '</span>';
     }
@@ -20937,14 +20952,56 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return parts.join(' · ');
     }
 
+    // ocNavContributorActiveLogins reduces the status payload's
+    // contributorPool to the logins that count as "active right now": inside
+    // the presence window (online_logins) or holding at least one item
+    // (working_by_login > 0), both keyed canonical-lowercase. It returns null
+    // when the pool is absent so the caller can fall back to the unfiltered
+    // roster instead of hiding everyone on a missing poll.
+    function ocNavContributorActiveLogins(pool) {
+      if (!pool || typeof pool !== 'object') return null;
+      var active = {};
+      var online = Array.isArray(pool.online_logins) ? pool.online_logins : [];
+      for (var i = 0; i < online.length; i++) {
+        var l = String(online[i] || '').trim().toLowerCase();
+        if (l) active[l] = true;
+      }
+      var working = pool.working_by_login;
+      if (working && typeof working === 'object') {
+        Object.keys(working).forEach(function(login) {
+          if (Number(working[login]) > 0) active[String(login || '').trim().toLowerCase()] = true;
+        });
+      }
+      return active;
+    }
+
     // `_cachedContributors` starts as `[]`, so an unfilled roster is told
     // apart from an empty one by `_contributorsLoaded`; otherwise the first
     // expand would report "No contributors" without ever fetching.
+    //
+    // The list is "active now" only: online inside the presence window or
+    // working an item. Everyone else sits behind the View all link (which
+    // navigates to the Contributors section), so the menu answers "who can
+    // take work right now" instead of repeating the whole roster. When the
+    // status payload carries no pool, the full roster is shown unchanged.
     function ocNavContributorsRows() {
       if (typeof _cachedContributors === 'undefined' || !Array.isArray(_cachedContributors)) return null;
       if (typeof _contributorsLoaded !== 'undefined' && !_contributorsLoaded) return null;
       var list = _cachedContributors.slice();
       if (!list.length) return ocNavChildEmpty('No contributors registered yet.');
+      var total = list.length;
+      var pool = window._lastStatus && window._lastStatus.contributorPool;
+      var active = ocNavContributorActiveLogins(pool);
+      if (active) {
+        list = list.filter(function(c) {
+          var login = String((c && c.github_username) || '').trim().toLowerCase();
+          return !!login && active[login] === true;
+        });
+        if (!list.length) {
+          return ocNavChildEmpty('No contributors active right now.') +
+            ocNavViewAllRow('contributors-section', 'View all contributors');
+        }
+      }
       list.sort(function(a, b) {
         var ao = a && a.online ? 0 : 1;
         var bo = b && b.online ? 0 : 1;
@@ -20966,7 +21023,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           '<span class="oc-nav-child-meta">' + escapeHtml(stats) + '</span>',
           label + (id && id !== label ? ' · ' + id : '') + ' · ' + stats);
       });
-      if (list.length > shown.length) rows.push(ocNavViewAllRow('contributors-section', 'View all contributors'));
+      if (total > shown.length) rows.push(ocNavViewAllRow('contributors-section', 'View all contributors'));
       return rows.join('');
     }
 
@@ -74295,10 +74352,12 @@ function burnAreaChart() {
         logins.map(row).join('') + '</ul>';
     }
 
-    // One online contributor in the left menu's hover: face, login, relay id,
-    // then the two numbers the operator asked for - what they are working on
-    // right now and how much they have completed. The counts come from the
-    // pool status map (api_contribute.go), so no extra request is made.
+    // One online contributor in the left menu's hover: face, login, then the
+    // two numbers the operator asked for - what they are working on right now
+    // and how much they have completed. The relay id is a debugging key, not
+    // something to read in the row, so it stays in the actor-card title only.
+    // The counts come from the pool status map (api_contribute.go), so no
+    // extra request is made.
     //
     // A count the server does not report is omitted rather than rendered as
     // 0: "unknown" and "none" are different answers, and a contributor who
@@ -74335,7 +74394,6 @@ function burnAreaChart() {
       const tip = actor && typeof actorCardText === 'function' ? actorCardText(actor) : '';
       return '<li' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + face +
         '<span class="contributor-online-login">@' + esc(login) + '</span>' +
-        (id ? ' <span class="contributor-online-id">' + esc(id) + '</span>' : '') +
         (facts.length ? ' <span class="contributor-online-counts">' + esc(facts.join(' · ')) + '</span>' : '') +
         '</li>';
     }

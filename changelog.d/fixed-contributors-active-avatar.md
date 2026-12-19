@@ -1,0 +1,1 @@
+- The left menu's Contributors list now shows only people who are online or working an item, with the rest behind "View all contributors", and its avatar tile matches the Customers row so the picture fills the background; the contributor hover no longer prints the long relay id.

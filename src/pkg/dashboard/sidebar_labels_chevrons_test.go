@@ -19,11 +19,15 @@ func TestSidebarContributorRowShowsLogin(t *testing.T) {
 		jsFunc(t, html, "ocNavChildRow"),
 		jsFunc(t, html, "ocNavViewAllRow"),
 		jsFunc(t, html, "ocNavContributorStats"),
+		jsFunc(t, html, "ocNavContributorActiveLogins"),
 		jsFunc(t, html, "ocNavContributorsRows"),
 	}, "\n") + `
 const assert = require('assert');
 // The avatar carries the picture; this test is about the label and the hover.
 function ocNavAvatarHtml() { return '<span class="oc-nav-child-avatar"></span>'; }
+// No status pool in this harness: the roster renders unfiltered, so the
+// login-less fallback row is still exercised.
+const window = {};
 const _contributorsLoaded = true;
 const _cachedContributors = [
   { github_username: 'alice', contributor_id: 'c-aaaa1111aaaa', online: true, total_tasks_completed: 14, active: true, active_tasks: [{}, {}] },

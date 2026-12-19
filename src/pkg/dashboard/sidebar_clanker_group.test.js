@@ -333,6 +333,150 @@ test('expandable nav rows: tree chevron glyph, size and rotation', () => {
     'the arrow sits flush right so the gap to the icon is the tree rows\' gap');
 });
 
+// ── Contributors child list (#25223): active-only rows and avatar box ─────
+// The left menu lists only contributors who are online inside the presence
+// window or working an item right now; the rest sit behind View all. The
+// avatar tile must also be the same box as a Customers row, with the picture
+// filling it (the old inline 20px image could not grow with a density-scaled
+// wrapper). These run the shipped source helpers against small fake globals.
+
+function constValue(text, name) {
+  const m = new RegExp('(?:var|let|const)\\s+' + name + '\\s*=\\s*([0-9]+)\\s*;').exec(text);
+  assert.ok(m, `${name} is declared in the source`);
+  return m[1];
+}
+
+function contributor(login, extra) {
+  return Object.assign({
+    github_username: login,
+    contributor_id: 'c-' + login,
+    online: false,
+    active: false,
+    active_tasks: [],
+    total_tasks_completed: 0,
+  }, extra || {});
+}
+
+// Renders ocNavContributorsRows with a roster and, when `options.pool` is
+// given, a status payload carrying that contributorPool. `pool: null` means
+// window._lastStatus exists but has no pool; omitting it leaves it unset.
+function renderContributors(roster, options) {
+  options = options || {};
+  const context = {
+    _cachedContributors: roster,
+    _contributorsLoaded: true,
+    window: Object.create(null),
+    document: { getElementById() { return null; } },
+    escapeHtml: esc,
+    ghAvatarURL: login => 'https://avatars.example/' + login,
+  };
+  if (options.pool === null) context.window._lastStatus = {};
+  else if (options.pool !== undefined) context.window._lastStatus = { contributorPool: options.pool };
+  vm.runInNewContext([
+    'const NAV_CHILD_LIMIT_DEFAULT = ' + constValue(source, 'NAV_CHILD_LIMIT_DEFAULT') + ';',
+    'const NAV_CHILD_AVATAR_PX = ' + constValue(source, 'NAV_CHILD_AVATAR_PX') + ';',
+    'const NAV_CHILD_AVATAR_FETCH_PX = ' + constValue(source, 'NAV_CHILD_AVATAR_FETCH_PX') + ';',
+    extractFunction(source, 'ocNavChildText'),
+    extractFunction(source, 'ocNavChildEmpty'),
+    extractFunction(source, 'ocNavChildRow'),
+    extractFunction(source, 'ocNavViewAllRow'),
+    extractFunction(source, 'ocNavAvatarHtml'),
+    extractFunction(source, 'ocNavContributorStats'),
+    extractFunction(source, 'ocNavContributorActiveLogins'),
+    extractFunction(source, 'ocNavContributorsRows'),
+    'globalThis.__rows = ocNavContributorsRows();',
+  ].join('\n'), context);
+  return context.__rows;
+}
+
+function contributorRows(rendered) {
+  return rendered.match(/<button type="button" class="oc-nav-child" /g) || [];
+}
+
+test('contributor avatars use the Customers row box and the image fills it', () => {
+  const avatarRule = html.match(/\.oc-nav-child-avatar \{([^}]*)\}/);
+  assert.ok(avatarRule, 'the contributor avatar has a rule');
+  assert.match(avatarRule[1], /width: 1\.75rem;/, 'same width as .customers-avatar');
+  assert.match(avatarRule[1], /height: 1\.75rem;/, 'same height as .customers-avatar');
+  const imgRule = html.match(/\.oc-nav-child-avatar-img \{([^}]*)\}/);
+  assert.ok(imgRule, 'the contributor avatar image has a rule');
+  assert.match(imgRule[1], /position: absolute;/, 'the image is the fill layer');
+  assert.match(imgRule[1], /inset: 0;/, 'no padding gap around the image');
+  assert.match(imgRule[1], /width: 100%;/, 'image width follows the box');
+  assert.match(imgRule[1], /height: 100%;/, 'image height follows the box');
+  assert.match(imgRule[1], /object-fit: cover;/, 'image covers the tile');
+  const customerRule = html.match(/\.customers-avatar \{([^}]*)\}/);
+  assert.ok(customerRule, 'the Customers avatar rule is still present');
+  assert.match(customerRule[1], /width: 1\.75rem; height: 1\.75rem;/, 'the shared size contract');
+
+  const rendered = renderContributors([contributor('alice')], { pool: { online_logins: ['alice'] } });
+  assert.match(rendered, /class="oc-nav-child-avatar"/);
+  assert.match(rendered, /<img class="oc-nav-child-avatar-img" src="https:\/\/avatars\.example\/alice"[^>]*width="28" height="28"/);
+  assert.doesNotMatch(rendered, /style="width:/, 'no inline px width that would beat the CSS fill');
+});
+
+test('only online or working contributors render in the menu', () => {
+  const roster = [
+    contributor('online1', { online: true }),
+    contributor('working1'),
+    contributor('idle1'),
+    contributor('idle2'),
+  ];
+  const rendered = renderContributors(roster, {
+    pool: {
+      online_logins: ['online1'],
+      working_by_login: { working1: 2 },
+      presence_window: '15m',
+    },
+  });
+  assert.match(rendered, /@online1/);
+  assert.match(rendered, /@working1/);
+  assert.doesNotMatch(rendered, /@idle1|@idle2/, 'idle contributors are behind View all');
+  assert.equal(contributorRows(rendered).length, 2);
+  assert.match(rendered, /View all contributors/, 'the hidden contributors stay reachable');
+});
+
+test('a missing pool falls back to the full roster', () => {
+  const roster = [contributor('a'), contributor('b'), contributor('c')];
+  for (const pool of [undefined, null]) {
+    const rendered = renderContributors(roster, pool === undefined ? {} : { pool });
+    assert.equal(contributorRows(rendered).length, 3, 'nothing is hidden without a pool');
+    assert.match(rendered, /@a/);
+    assert.match(rendered, /@b/);
+    assert.match(rendered, /@c/);
+    assert.doesNotMatch(rendered, /View all contributors/, 'no hidden rows, no link');
+  }
+});
+
+test('the view-all link is present when anyone is hidden and targets the section', () => {
+  const rendered = renderContributors(
+    [contributor('active', { online: true }), contributor('idle')],
+    { pool: { online_logins: ['active'] } });
+  assert.equal(contributorRows(rendered).length, 1);
+  const link = rendered.match(/<button[^>]*class="oc-nav-child oc-nav-children-viewall"[^>]*>/);
+  assert.ok(link, 'the link renders');
+  assert.match(link[0], /data-action="ocNavigate"/);
+  assert.match(link[0], /data-arg0="contributors-section"/, 'navigates to the Contributors section');
+  assert.match(rendered, />View all contributors</, 'clear accessible name');
+});
+
+test('the cap still applies to active rows and keeps the link', () => {
+  const roster = [];
+  for (let n = 0; n < 12; n++) roster.push(contributor('active' + String(n).padStart(2, '0'), { online: true }));
+  const rendered = renderContributors(roster, { pool: { online_logins: roster.map(p => p.github_username) } });
+  assert.equal(contributorRows(rendered).length, 8, 'the lazy-load cap is unchanged');
+  assert.match(rendered, /View all contributors/);
+});
+
+test('an all-idle pool explains itself and still links to the full roster', () => {
+  const rendered = renderContributors([contributor('idle1'), contributor('idle2')], {
+    pool: { online_logins: [], working_by_login: {} },
+  });
+  assert.equal(contributorRows(rendered).length, 0);
+  assert.match(rendered, /No contributors active right now\./);
+  assert.match(rendered, /View all contributors/);
+});
+
 test('expandable nav rows: all six disclosures still expand and collapse', () => {
   const buttons = {};
   const panels = {};
