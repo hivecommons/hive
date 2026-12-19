@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/crux/agentmode"
@@ -275,6 +276,9 @@ func (c *Client) issueClaimFor(ctx context.Context, owner, repo string, issue *I
 	if err != nil {
 		return claim, found, err
 	}
+	if found && c.orphanAssigneeClaim(owner+"/"+repo, issue.Number, claim, now) {
+		found = false
+	}
 	if found && c.ownMarkerReleasedInLedger(claim, owner, repo, issue.Number, now) {
 		if c.logger != nil {
 			c.logger.Debug("issue claim: forge marker is this hive's and the ledger has released it; treating the issue as unclaimed",
@@ -291,6 +295,73 @@ func (c *Client) issueClaimFor(ctx context.Context, owner, repo string, issue *I
 		return claim, true, nil
 	}
 	return issueclaim.Claim{}, false, nil
+}
+
+// orphanAssigneeReportsMax bounds the once-per-issue report for
+// reportOrphanAssignee. Past it the ledger is dropped wholesale, like the
+// hive's other bounded caches: a re-report after the drop costs one log line.
+const orphanAssigneeReportsMax = 4096
+
+// orphanAssigneeReports is the once-per-issue report ledger for
+// orphanAssigneeClaim, so an assignment with no ledger claim behind it logs
+// once, not on every enumeration cycle.
+var orphanAssigneeReports = struct {
+	mu       sync.Mutex
+	reported map[string]bool
+}{}
+
+// resetOrphanAssigneeReports clears the once-per-issue ledger; tests call it
+// so each case starts from "never reported".
+func resetOrphanAssigneeReports() {
+	orphanAssigneeReports.mu.Lock()
+	defer orphanAssigneeReports.mu.Unlock()
+	orphanAssigneeReports.reported = nil
+}
+
+func reportOrphanAssignee(logger *slog.Logger, repo string, number int, assignee string) {
+	key := strings.ToLower(strings.TrimSpace(repo)) + "#" + strconv.Itoa(number)
+	orphanAssigneeReports.mu.Lock()
+	if orphanAssigneeReports.reported == nil || len(orphanAssigneeReports.reported) >= orphanAssigneeReportsMax {
+		orphanAssigneeReports.reported = map[string]bool{}
+	}
+	first := !orphanAssigneeReports.reported[key]
+	orphanAssigneeReports.reported[key] = true
+	orphanAssigneeReports.mu.Unlock()
+	if !first || logger == nil {
+		return
+	}
+	logger.Info("issue claim: assignee carries no live claim in the ledger; ignoring the assignment for selection",
+		"repo", repo, "issue", number, "assignee", assignee)
+}
+
+// orphanAssigneeClaim reports whether claim is only an assignment the hub's
+// live claim ledger does not back.
+//
+// The assignee inference (issueclaim.FromAssignees) reads a claim out of an
+// issue's assignees for a TTL measured from updated_at — and updated_at moves
+// whenever anyone, the hive included, touches the issue. So a hand assignment,
+// or an assignment whose claim ended, reads as a LIVE claim for as long as the
+// issue stays active, and every reader that trusts the forge withheld the item
+// from the ready queue with no claim behind it (hivecommons/hive#24141,
+// #24445, #25068).
+//
+// An assignment is a person's own workspace signal: the hive can neither renew
+// nor end it, and clearing it would race the person who made it. So the
+// orphan is IGNORED by selection rather than deleted, and the ledger — not the
+// forge — decides whether the item is held. Without an installed ledger there
+// is nothing to compare against, so the assignment still claims exactly as it
+// did before. A marker claim is never orphaned this way: it is an explicit
+// statement by a trusted writer.
+func (c *Client) orphanAssigneeClaim(repo string, number int, claim issueclaim.Claim, now time.Time) bool {
+	if c == nil || number <= 0 || claim.Source != issueclaim.SourceAssignee {
+		return false
+	}
+	live, installed := c.HasLiveIssueClaim(repo, number, now)
+	if !installed || live {
+		return false
+	}
+	reportOrphanAssignee(c.logger, repo, number, claim.Identity)
+	return true
 }
 
 // forgeClaimFor is the forge half of issueClaimFor: the marker comment read

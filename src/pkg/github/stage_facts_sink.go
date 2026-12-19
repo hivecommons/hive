@@ -87,7 +87,7 @@ func (c *Client) defaultStageFactSink() stageengine.FactSink {
 		// /metrics and /api/status count fact-driven writes too.
 		Metrics: stageengine.DefaultCounters(),
 	})
-	return stageengine.NewFactSink(r, stageengine.FactSinkOptions{Enrich: func(ctx context.Context, f stageengine.Facts) (stageengine.Facts, error) {
+	sink := stageengine.NewFactSink(r, stageengine.FactSinkOptions{Enrich: func(ctx context.Context, f stageengine.Facts) (stageengine.Facts, error) {
 		f, err := c.enrichStageFacts(ctx, f)
 		if err != nil {
 			return f, err
@@ -97,6 +97,10 @@ func (c *Client) defaultStageFactSink() stageengine.FactSink {
 		}
 		return enrichTriageClearYield(store, f, c.logger), nil
 	}})
+	// A fact derived from a snapshot the issue reconciler has just overtaken
+	// must not put a stage back in the same cycle (stage_revision.go,
+	// hivecommons/hive#25097).
+	return revisionGatedFactSink{c: c, inner: sink}
 }
 
 // enrichTriageClearYield tells the deriver whether the hive yielded the

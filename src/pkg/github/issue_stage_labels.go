@@ -739,6 +739,14 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			res.ClaimedByLapsed++
 			in.Labels = removeIssueLabel(in.Labels, claimedByHumanLabel)
 		}
+		// The claim LABEL is derived state, not a fact: when the ledger holds
+		// no claim, a lingering hive/claimed-by-human is debris from a claim
+		// that ended and comes off now rather than withholding the issue from
+		// every queue until a human notices (hivecommons/hive#24141, #24407).
+		if client.reconcileStaleHumanClaimLabel(ctx, in, now, logger) {
+			res.ClaimedByLapsed++
+			in.Labels = removeIssueLabel(in.Labels, claimedByHumanLabel)
+		}
 		// A decomposed parent is waiting on its children, not on itself
 		// (hivecommons/hive#12857): all closed → close it; any open → it
 		// keeps its stage but is never marked stalled.
@@ -972,6 +980,12 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 				res.LegacyDecisionMigrated += n
 				legacyCarriers[in.Repo]--
 			}
+		}
+		if err == nil && out.Changed() {
+			// This pass owns the item's stage for the rest of the cycle: an
+			// out-of-cycle fact derived from the snapshot we just overtook
+			// must not write it back (stage_revision.go, #25097).
+			client.noteStageRevision(client.IssueStageRef(in.Repo, in.Number), out.Stage, time.Now())
 		}
 		if logger != nil && (out.Changed() || err != nil) {
 			logger.Info("issue stage labels reconciled", "repo", in.Repo, "issue", in.Number, "stage", out.Stage.String(), "added", out.Added, "removed", out.Removed, "healed", out.Healed, "clamped", out.Clamped, "wanted", out.Wanted.String(), "reason", reason, "bucket", in.Bucket)
