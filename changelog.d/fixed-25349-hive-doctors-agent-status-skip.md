@@ -1,1 +1,0 @@
-- The Hive Doctors sidebar list (and Clanker-run agents) now appears on a busy hive: the fast agent-status frame that carries them is no longer skipped right after every full status frame, and a change in that set is always sent, so a doctor that connects or disconnects shows up within one poll instead of only after agent activity (#25349).

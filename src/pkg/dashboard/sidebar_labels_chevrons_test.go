@@ -102,11 +102,19 @@ func TestSidebarChevronIsFirstChild(t *testing.T) {
 		}
 	}
 	// The chevron keeps its hit target and matches the tree rows' gap; the
-	// right-hand margin that pushed it to the far edge is gone.
+	// right-hand margin that pushed it to the far edge is gone. Its arrow is
+	// the tree rows' chevron: the same ▼ glyph, --fs-2xs, normal line height
+	// and down-when-expanded rotation, sized flush right so the gap to the
+	// icon is the tree rows' --oc-nav-item-gap.
 	for _, want := range []string{
 		".oc-nav-row:has(> .oc-nav-disclosure) { gap: var(--oc-nav-item-gap); padding-left: var(--sp-4); }",
 		".oc-nav-row:has(> .oc-nav-disclosure) > .oc-nav-item { padding-left: var(--sp-0); }",
-		"width: var(--sp-7); height: var(--sp-7);",
+		"width: calc(var(--sp-7) + var(--sp-4)); height: var(--sp-7);",
+		"justify-content: flex-end;",
+		"font-size: var(--fs-2xs); line-height: normal;",
+		"transform: rotate(-90deg);",
+		`.oc-nav-disclosure[aria-expanded="true"] .oc-nav-disclosure-arrow { transform: none; }`,
+		`<span class="oc-nav-disclosure-arrow" aria-hidden="true">▼</span>`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("chevron styling is missing %q", want)

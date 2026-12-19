@@ -39,11 +39,11 @@ func TestInboxReadingPaneAlignsWithFirstItem(t *testing.T) {
 		t.Fatalf(".inbox-mail-main must span the header row and the item row:\n%s", main)
 	}
 
-	reading := ruleWith(t, css, ".inbox-mail.has-reading .inbox-reading", "grid-row: 2")
+	reading := ruleWith(t, css, ".inbox-mail:is(.has-reading, .has-reading-pane) .inbox-reading", "grid-row: 2")
 	if reading == "" {
 		t.Fatal("the reading pane must start in the list's item row, not the controls row")
 	}
-	for _, body := range cssRules(css, ".inbox-mail.has-reading .inbox-reading") {
+	for _, body := range cssRules(css, ".inbox-mail:is(.has-reading, .has-reading-pane) .inbox-reading") {
 		if strings.Contains(body, "margin-top") || strings.Contains(body, "padding-top") {
 			t.Fatalf("the reading pane alignment must not use an offset constant:\n%s", body)
 		}
