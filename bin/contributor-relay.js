@@ -2746,13 +2746,10 @@ let currentTask = null;
 let adoptedScopeVersion = initialScopeVersion;
 let adoptedAt = relayStartedAt;
 let currentTaskStartedAt = null;
-// Where HEAD stood when this task's prompt was delivered (or the first time
-// its checkout was observed), and whether that baseline was ever recorded.
-// Together they are the "a head was committed and pushed" signal: a HEAD that
-// moved past the baseline AND whose branch's remote-tracking ref equals HEAD
-// (a push is the only thing that advances it locally) means the agent shipped
-// work, so the relay releases and moves on without waiting for a verdict
-// (operator contract, hivecommons/hive#25060 follow-up).
+// The end-of-turn head check does not use a local HEAD baseline: it reads the
+// forge's PR heads against taskForgeBaseline (set by
+// captureTaskForgeBaseline) and releases on what the forge reports. See
+// endOfTurnHeadOutcome for the actual judgement.
 
 function canonicalHiveID(url) {
   const parsed = new URL(url);
@@ -12359,7 +12356,11 @@ function endOfTurnHeadOutcome(task, prFinding) {
     for (const p of base.prs) {
       const now = readForgePRHead(p.repo, p.number, task);
       if (now.unknown) { unknown = true; continue; }
-      if (!p.head || now.head !== p.head) {
+      // An empty baseline head (the hub queued no head_sha) is not evidence of
+      // a push: without a starting point the movement judgement is unknown,
+      // not moved, so the release reason stays honest.
+      if (!p.head) { unknown = true; continue; }
+      if (now.head !== p.head) {
         moved = { from: p.head, to: now.head, repo: p.repo, number: p.number };
       }
     }
@@ -12371,7 +12372,9 @@ function endOfTurnHeadOutcome(task, prFinding) {
   if (base.pr) {
     const now = readForgePRHead(base.repo, prNumberFromURL(base.pr.url), task);
     if (now.unknown) return { status: 'unknown' };
-    if (!base.pr.head || now.head !== base.pr.head) {
+    // No baseline head means the movement judgement is unknown, not moved.
+    if (!base.pr.head) return { status: 'unknown' };
+    if (now.head !== base.pr.head) {
       return { status: 'moved', from: base.pr.head, to: now.head, repo: base.repo, number: prNumberFromURL(base.pr.url) };
     }
     return { status: 'unchanged' };

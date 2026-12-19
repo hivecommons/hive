@@ -1602,6 +1602,23 @@ test('an unreadable forge releases with head unknown and does not loop', () => {
   } finally { teardown(relay); }
 });
 
+test('a fix-pr queued without a head_sha releases as head unknown, not pushed', () => {
+  // No baseline means the movement judgement cannot be made: a readable forge
+  // head must not be reported as a push with an empty `from`.
+  const state = { head: FIX_PR_HEAD_NEW };
+  const relay = loadRelay({ backend: 'agy', paneText: HEAD_CHECK_VERDICT_PANE, prMeta: prMetaFor(state) });
+  try {
+    armHeadCheckTask(relay, fixPRTask('')); // the hub queued no head_sha
+    relay.__crashTick();
+    const complete = relay.__sent.find(m => m.type === 'task_complete');
+    assert.ok(complete, 'the verdict still ends the task');
+    assert.strictEqual(complete.release_reason, 'head_unknown');
+    assert.match(complete.summary, /head unknown/);
+    assert.ok(relay.__sent.some(m => m.type === 'ready'),
+      'the item is released back to the queue, never held');
+  } finally { teardown(relay); }
+});
+
 test('an issue task that opens a PR counts as a moved head', () => {
   const state = { head: FIX_PR_HEAD_NEW };
   const relay = loadRelay({ backend: 'agy', paneText: HEAD_CHECK_VERDICT_PANE, prMeta: prMetaFor(state) });
