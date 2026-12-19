@@ -161,6 +161,14 @@
          squeezed grid column beside the hidden list. The id qualifier wins
          over the two-row mail grid declared below. */
       #inbox-section .inbox-mail.has-reading .inbox-reading { grid-column: 1 / -1; grid-row: 1; }
+      /* The empty reading pane has no slot on a phone. The shell renders the
+         pane (has-reading-pane) before anything is opened; the desktop rules
+         below reserve a column for it, which would halve the list here. The
+         id qualifier outranks them, so the list keeps the single pane until an
+         item opens and has-reading takes it over above. */
+      #inbox-section .inbox-mail.has-reading-pane:not(.has-reading) { grid-template-columns: 200px minmax(0, 1fr); }
+      #inbox-section .inbox-mail.no-rail.has-reading-pane:not(.has-reading) { grid-template-columns: minmax(0, 1fr); }
+      #inbox-section .inbox-mail.has-reading-pane:not(.has-reading) .inbox-reading { display: none; }
       .inbox-reading-close { min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
       .inbox-reading { border-top: 3px solid var(--accent); }
     }

@@ -6163,6 +6163,9 @@
       .inbox-mail-main { min-width: 0; }
       .inbox-mail.has-reading .inbox-mail-main { display: none; }
       #inbox-section .inbox-mail.has-reading .inbox-reading { grid-column: 1 / -1; grid-row: 1; }
+      #inbox-section .inbox-mail.has-reading-pane:not(.has-reading) { grid-template-columns: 200px minmax(0, 1fr); }
+      #inbox-section .inbox-mail.no-rail.has-reading-pane:not(.has-reading) { grid-template-columns: minmax(0, 1fr); }
+      #inbox-section .inbox-mail.has-reading-pane:not(.has-reading) .inbox-reading { display: none; }
       .inbox-reading-close { min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
       .inbox-reading { border-top: 3px solid var(--accent); }
     }

@@ -58,6 +58,9 @@ type Service struct {
 	// Run executes a delivery; nil runs it in a goroutine. Tests set it to
 	// run inline.
 	Run func(fn func())
+	// firstSeen is the last link of the date chain (dates.go) for sources
+	// that return an item with no timestamp at all.
+	firstSeen firstSeenDates
 	// Status snapshots for the settings view.
 	spekReady    func() bool
 	dibsTokenSet func() bool
@@ -334,8 +337,8 @@ func (s *Service) Items(ctx context.Context) ([]Item, error) {
 	s.applyTranscripts(out)
 	// The last link of the date chain (dates.go): nothing that reaches the
 	// dashboard is ever undated, so sorting, date grouping and the row all
-	// use one resolved date.
-	stampUndated(out, time.Now())
+	// use one resolved date, and that date does not move between polls.
+	s.firstSeen.stamp(out, s.now())
 	sortItems(out)
 	return out, errors.Join(errs...)
 }

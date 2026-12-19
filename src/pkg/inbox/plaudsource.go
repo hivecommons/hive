@@ -23,12 +23,11 @@ type PlaudSource struct {
 	// Ready reports whether the connector is signed in; nil means always.
 	Ready func(ctx context.Context) bool
 
-	// seenMu guards firstSeen, the first time this hive listed a recording
-	// whose Plaud payload carries no timestamp at all. It is the ingest fallback
-	// (dates.go) and keeps the date stable across polls instead of moving with
-	// every refresh.
-	seenMu    sync.Mutex
-	firstSeen map[string]time.Time
+	// firstSeen dates recordings whose Plaud payload carries no timestamp at
+	// all with the first time this hive listed them (the ingest fallback in
+	// dates.go), so the date stays stable across polls. Once the connector
+	// syncs the fact, mergeDirect keeps the source-recorded time from it.
+	firstSeen firstSeenDates
 }
 
 // Type implements Source.
@@ -57,37 +56,9 @@ func (p *PlaudSource) List(ctx context.Context) ([]Item, error) {
 			Tags:       r.Tags,
 		})
 	}
-	p.stampUndated(out)
+	p.firstSeen.stamp(out, time.Time{})
 	sortItems(out)
 	return out, nil
-}
-
-// stampUndated dates recordings Plaud gave no time at all with the first
-// moment this hive listed them (the ingest fallback in dates.go). The date
-// stays put for the life of the process: an entry is never dropped, so a
-// recording that is missing from one listing (a partial Plaud answer, a
-// transient error on their side) keeps its original date when it comes back
-// instead of being re-stamped with the later poll. Once the connector syncs
-// the fact, mergeDirect keeps the source-recorded time from it.
-func (p *PlaudSource) stampUndated(items []Item) {
-	now := time.Now().UTC()
-	p.seenMu.Lock()
-	defer p.seenMu.Unlock()
-	if p.firstSeen == nil {
-		p.firstSeen = make(map[string]time.Time)
-	}
-	for i := range items {
-		if !items[i].RecordedAt.IsZero() {
-			continue
-		}
-		seen, ok := p.firstSeen[items[i].ID]
-		if !ok {
-			seen = now
-			p.firstSeen[items[i].ID] = seen
-		}
-		items[i].RecordedAt = seen
-		items[i].DateSource = DateSourceIngest
-	}
 }
 
 // Fetch implements Source.

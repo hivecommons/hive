@@ -500,6 +500,11 @@ test('the reading pane reserves its slot before anything is selected', () => {
   assert.ok(html.includes('.inbox-mail:is(.has-reading, .has-reading-pane) .inbox-reading { grid-column: 3; grid-row: 2; }'), 'the empty state is placed in the reading column');
   assert.ok(html.includes('.inbox-mail.no-rail:is(.has-reading, .has-reading-pane) .inbox-reading { grid-column: 2; }'), 'and in the right column without a rail');
   assert.ok(html.includes('.inbox-mail:is(.has-reading, .has-reading-pane) { grid-template-columns: 200px'), 'the pane column is reserved');
+  // On a phone the empty pane has no slot: the list keeps the single pane
+  // until an item opens.
+  const phone = html.slice(html.indexOf('@media (max-width: 720px)'));
+  assert.ok(phone.includes('#inbox-section .inbox-mail.has-reading-pane:not(.has-reading) .inbox-reading { display: none; }'), 'the empty pane is hidden on phones');
+  assert.ok(phone.includes('#inbox-section .inbox-mail.has-reading-pane:not(.has-reading) { grid-template-columns: 200px minmax(0, 1fr); }'), 'and its column is not reserved on phones');
 });
 
 // A renamed Plaud item with no source time is dated by the hive's ingest

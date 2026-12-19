@@ -159,19 +159,56 @@ func TestServiceItemsNeverUndated(t *testing.T) {
 	}
 }
 
-func TestStampUndatedFillsOnlyMissingDates(t *testing.T) {
+func TestFirstSeenDatesFillsOnlyMissingDates(t *testing.T) {
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	dated := time.Date(2026, 11, 10, 8, 0, 0, 0, time.UTC)
 	items := []Item{
 		{ID: "a", RecordedAt: dated},
 		{ID: "b"},
 	}
-	stampUndated(items, now)
+	var fs firstSeenDates
+	fs.stamp(items, now)
 	if !items[0].RecordedAt.Equal(dated) || items[0].DateSource != "" {
 		t.Fatalf("dated item was rewritten: %+v", items[0])
 	}
 	if !items[1].RecordedAt.Equal(now) || items[1].DateSource != DateSourceIngest {
 		t.Fatalf("undated item = %+v, want the ingest time %v", items[1], now)
+	}
+	// A later poll keeps the first-seen date; the same id under another
+	// source is a different item and gets its own.
+	later := now.Add(time.Hour)
+	again := []Item{{ID: "b"}, {Source: "email", ID: "b"}}
+	fs.stamp(again, later)
+	if !again[0].RecordedAt.Equal(now) {
+		t.Fatalf("ingest date moved between polls: %v then %v", now, again[0].RecordedAt)
+	}
+	if !again[1].RecordedAt.Equal(later) {
+		t.Fatalf("other source's item = %v, want its own first-seen time %v", again[1].RecordedAt, later)
+	}
+}
+
+// The service-level fallback remembers the first time it listed an undated
+// item, so a source that returns no timestamp at all (a meeting with a zero
+// StartedAt) does not read "ingested just now" on every refresh.
+func TestServiceItemsIngestDateStableAcrossPolls(t *testing.T) {
+	src := &fakeSource{items: []Item{{Source: "plaud", ID: "undated", Title: "Renamed note"}}}
+	svc := newTestService(t, config.InboxConfig{Sources: []string{"plaud"}}, src)
+	first := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	svc.Now = func() time.Time { return first }
+	items, err := svc.Items(context.Background())
+	if err != nil || len(items) != 1 {
+		t.Fatalf("items = %+v, err = %v", items, err)
+	}
+	if !items[0].RecordedAt.Equal(first) || items[0].DateSource != DateSourceIngest {
+		t.Fatalf("item = %+v, want the first listing time %v marked ingest", items[0], first)
+	}
+	svc.Now = func() time.Time { return first.Add(time.Hour) }
+	items, err = svc.Items(context.Background())
+	if err != nil || len(items) != 1 {
+		t.Fatalf("second items = %+v, err = %v", items, err)
+	}
+	if !items[0].RecordedAt.Equal(first) {
+		t.Fatalf("the ingest date moved between polls: %v then %v", first, items[0].RecordedAt)
 	}
 }
 
