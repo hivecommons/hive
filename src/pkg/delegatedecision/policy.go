@@ -523,8 +523,17 @@ var (
 	// conventional-commit prefix) with a verb that grants or sets
 	// something, the only title shape that is an owner ask on a PR.
 	prOwnerGrantTitleRE = regexp.MustCompile(`(?i)^[^\pL\pN]*(?:[\pL\pN]+(?:\([^)]*\))?!?:\s*)?(?:add|grant|set|rotate|provision|create|regenerate|renew|re-?scope|revoke)\b`)
-	duplicateOfRE       = regexp.MustCompile(`(?i)\bduplicate of #(\d+)`)
-	blockedOnPRRE       = regexp.MustCompile(`(?i)\b(review backlog|blocked on (?:its|their|the) PR)\b`)
+	// prOwnerAskRE: a PR question or park reason that asks the owner to
+	// carry out a credential or permission action. A PR is a code change,
+	// so naming a token, secret or credential in its review question is not
+	// by itself an owner ask: "should this endpoint land with a new
+	// bearer-token issuer?" or "is this the intended credential-delivery
+	// rule?" are code decisions the delegate answers, and matching the bare
+	// word parked two such PRs owner-only with a "rotate the token named in
+	// the title" note that named no token (hivecommons/hive#25414, #25422).
+	prOwnerAskRE  = regexp.MustCompile(`(?i)(?:\b(?:owner|maintainer)s?\b[^\n]{0,60}\b(?:add|set|grant|rotate|re-?scope|revoke|provide|create|approve|confirm)\b|\b(?:needs?|requires?)\b[^\n]{0,30}\b(?:secrets?|PATs?|tokens?|credentials?|permissions?|membership)\b|\b(?:can|could|would|should)\s+(?:you|the owner|a maintainer)\b|\b(?:please|kindly)\b[^\n]{0,40}\b(?:add|set|grant|rotate|provide|create)\b)`)
+	duplicateOfRE = regexp.MustCompile(`(?i)\bduplicate of #(\d+)`)
+	blockedOnPRRE = regexp.MustCompile(`(?i)\b(review backlog|blocked on (?:its|their|the) PR)\b`)
 )
 
 // Classifier labels.
@@ -620,8 +629,13 @@ func CapabilityGap(in Input) bool {
 // because only the owner can carry the change out.
 func ownerMarker(in Input) bool {
 	if in.Kind == KindPR {
-		asked := strings.Join(append([]string{in.Question}, in.Reasons...), "\n")
-		return ownerMarkersRE.MatchString(asked) ||
+		// A PR review question only counts as an ask when it asks the owner to
+		// act: a code question that happens to name a token or a credential
+		// parked two code reviews owner-only with a "rotate the token named in
+		// the title" note that named no token (#25414, #25422). A park reason
+		// is the lane's own classification, so it is still read directly.
+		return ownerMarkersRE.MatchString(strings.Join(in.Reasons, "\n")) ||
+			prOwnerAskRE.MatchString(in.Question) && ownerMarkersRE.MatchString(in.Question) ||
 			prOwnerGrantTitleRE.MatchString(in.Title) && ownerMarkersRE.MatchString(in.Title)
 	}
 	if ownerMarkersRE.MatchString(in.headline()) {
@@ -635,15 +649,23 @@ func ownerMarker(in Input) bool {
 // is a code change, so its title names its topic, not an ask: a PR titled
 // "credential stripping for http clients" is a code review, not "set the
 // secret named in the title" (hivecommons/hive#19226). A PR is owner-only
-// when the question or a park reason names a secret / PAT / permission, or
-// when its title leads with a grant verb ("Add org membership for bot").
+// when a park reason names a secret / PAT / permission, when the question
+// asks the owner to act on one (prOwnerAskRE), or when its title leads with a
+// grant verb ("Add org membership for bot"). Naming a credential in the
+// review question is not enough on its own, or a code review of an endpoint
+// that mints tokens would be parked as an owner secret grant (#25414,
+// #25422).
 func OwnerOnly(in Input) bool {
 	if ownerMarker(in) {
 		return true
 	}
 	if in.Kind == KindPR {
-		asked := strings.Join(append([]string{in.Question}, in.Reasons...), "\n")
-		return secretsRE.MatchString(asked) || prOwnerGrantTitleRE.MatchString(in.Title) && secretsRE.MatchString(in.Title)
+		// A park reason is the lane's classification of what the item needs,
+		// so a credential named there still parks owner-only ("GITHUB_TOKEN
+		// lacks packages:write"). A review question must ask for owner action.
+		return secretsRE.MatchString(strings.Join(in.Reasons, "\n")) ||
+			prOwnerAskRE.MatchString(in.Question) && secretsRE.MatchString(in.Question) ||
+			prOwnerGrantTitleRE.MatchString(in.Title) && secretsRE.MatchString(in.Title)
 	}
 	if secretsRE.MatchString(in.headline()) {
 		return true
