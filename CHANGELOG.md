@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.333.3)
+
+### Fixed
+
+- The hive no longer reads an agent's "cannot push to the author's branch" (or a fork) as the GitHub App lacking `contents: write`, so such items stop telling maintainers to fix the App grant and keep "Let hive decide" available ([#25426](https://github.com/hivecommons/hive/issues/25426)).
+
 ## 2026-12-19 (v6.333.2)
 
 ### Fixed
