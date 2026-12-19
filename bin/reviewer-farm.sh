@@ -200,6 +200,22 @@ Review exactly one pull request: ${repo}#${number} at head ${sha}. Do not pick
 other work. Another worker cannot claim this PR while you hold the claim, so do
 not wait for a second reviewer.
 
+How to read the pull request (do this first):
+- Read the diff and the checks from the hive, not from gh:
+    ${ROOT_DIR}/bin/hive-pr-read.sh --repo ${repo} --number ${number} --head ${sha}
+  It returns the current head, the changed files with their patch hunks, and
+  the check summary, served by the hive's own App credential. This is the
+  default read and it costs the shared GitHub budget nothing.
+- Use gh (or hive-gh on a non-GitHub forge) or a clone ONLY for a fact the
+  endpoint cannot supply: the repository at merge-base, a file the diff does
+  not touch, the callers of a changed function, a linked issue and its
+  comments, or the compare from an earlier reviewed head. If the payload says
+  patch_missing, files_truncated or checks.state none and you need that fact,
+  gh is the fallback.
+- If the payload reports head_mismatch, the PR moved since this row was
+  queued: review the current head it returned, and say in the comment that the
+  row's head was stale.
+
 Hard rules:
 - Deliver the review with ${ROOT_DIR}/bin/hive-review-verdict.sh --repo ${repo}
   --number ${number} --head ${sha} --verdict-file <verdict.json> --body-file
