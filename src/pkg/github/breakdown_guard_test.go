@@ -33,6 +33,10 @@ func newBreakdownServer(t *testing.T, subIssues []subIssueRef) (*breakdownServer
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/1482":
+			_, _ = io.WriteString(w, `{"number":1482,"state":"open","labels":[],"assignees":[],"comments":0}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/1482/comments":
+			_, _ = io.WriteString(w, `[]`)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/o/r/issues/1482/sub_issues":
 			_ = json.NewEncoder(w).Encode(s.subIssues)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sub_issues"):
@@ -377,14 +381,13 @@ func claimedByAgent(agent string) func(string, int) (issueclaim.Claim, bool) {
 	}
 }
 
-// Decomposing a root nobody has claimed is refused: no one owns the root, so
-// two agents can build the same feature (hivecommons/hive#23961).
 // An automatic decomposition of an unheld root succeeds: the same request
 // claims the root for the requesting agent, so it still needs no human and
 // no second call (hivecommons/hive#23961).
 func TestIssueRequestWatcher_DecomposeUnclaimedRootClaimsItInTheSameStep(t *testing.T) {
 	fake, srv := newBreakdownServer(t, nil)
 	c := issueTestClient(t, srv.URL)
+	c.SetIssueClaims(func() (bool, time.Duration) { return true, time.Hour })
 	var mu sync.Mutex
 	var committed []int
 	var committers []string
@@ -408,6 +411,53 @@ func TestIssueRequestWatcher_DecomposeUnclaimedRootClaimsItInTheSameStep(t *test
 	defer mu.Unlock()
 	if len(committed) != 1 || committed[0] != 1482 || committers[0] != "scanner" {
 		t.Fatalf("the decomposition request must claim the root for its agent: numbers=%v agents=%v", committed, committers)
+	}
+}
+
+// A claim write that reports no holder must not invent an earlier breakdown
+// of a fresh root. A named holder or explicit admission refusal still blocks.
+func TestIssueRequestWatcher_DecomposeFreshRootClaimRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		holder     string
+		claimErr   error
+		wantReason string
+		wantError  string
+	}{
+		{name: "no holder or admission reason"},
+		{name: "concurrent holder", holder: "scanner-2", wantReason: "parent_claimed", wantError: "claimed by scanner-2"},
+		{name: "admission denied", claimErr: &IssueClaimRefusalError{Reason: "hold"}, wantReason: "parent_claim_refused", wantError: "claim on o/r#1482 refused: hold"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake, srv := newBreakdownServer(t, nil)
+			c := issueTestClient(t, srv.URL)
+			c.SetIssueClaims(func() (bool, time.Duration) { return true, time.Hour })
+			attempted := false
+			c.SetIssueClaimCommit(func(context.Context, string, int, string) (bool, string, error) {
+				attempted = true
+				return false, tc.holder, tc.claimErr
+			})
+			recs := captureAudit(c)
+			_, resp := fileBreakdownChildAs(t, c, "scanner")
+			if !attempted {
+				t.Fatal("fresh root must reach the atomic claim gate")
+			}
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			rec, refused := findAudit(*recs, AuditActionAgentIssueRepeatBreakdownRefused)
+			if tc.wantReason == "" {
+				if !resp.OK || fake.creates != 1 || fake.links != 1 || refused {
+					t.Fatalf("fresh root must accept its first child: resp=%+v creates=%d links=%d audit=%+v", resp, fake.creates, fake.links, *recs)
+				}
+				return
+			}
+			if resp.OK || fake.creates != 0 || !strings.Contains(resp.Error, tc.wantError) || strings.Contains(resp.Error, "sub-issues") {
+				t.Fatalf("must refuse with the actual claim conflict and no children: resp=%+v creates=%d", resp, fake.creates)
+			}
+			if !refused || !strings.Contains(rec.Detail, "reason="+tc.wantReason) || !strings.Contains(rec.Detail, "open_children=0") {
+				t.Fatalf("claim refusal audit = %+v, want %s", *recs, tc.wantReason)
+			}
+		})
 	}
 }
 

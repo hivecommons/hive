@@ -1720,6 +1720,9 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 	if admittedBy != "" {
 		c.carryAdmissionToCopy(obs, admittedBy, superseding, nonEmpty(created.GetHead().GetSHA(), nonEmpty(resignedTip, obs.HeadSHA)), now)
 	}
+	if forcedBy != "" && forcedBy != stagelabels.AdoptForcedByPersonTimer && rec.AdoptForcedNote != "" {
+		c.carryAdoptionInstructionsToCopy(obs, forcedBy, rec.AdoptForcedNote, superseding, nonEmpty(created.GetHead().GetSHA(), nonEmpty(resignedTip, obs.HeadSHA)), now)
+	}
 	c.info("stage labels: contributor PR adopted", "repo", obs.Display, "pr", number, "head", obs.HeadSHA, "superseded_by", superseding, "branch", branch, "fence", rec.AdoptDiffFence, "forced_by", forcedBy, "fixer_resolves_conflicts", fixerResolves)
 	if fixerResolves {
 		c.requestAdoptionCopyRebase(ctx, store, key, obs, branch, superseding, created.GetHead().GetSHA())
@@ -3275,8 +3278,14 @@ func suppressedStageMove(body, label string, d writeback.Decision) string {
 }
 
 // adoptionCIPending reports whether the lane saw CI still running on the
-// head: a fix may be in flight, so the head is not stale yet.
+// head: a fix may be in flight, so the head is not stale yet. A required
+// check with no result on the head (required-check-missing:<check>) is not
+// running: the 074 dwell runs for it, so a check that never reports hands
+// the PR to a person instead of hiding it at 074.
 func adoptionCIPending(obs stageObservation) bool {
+	if strings.HasPrefix(obs.LaneReason, "required-check-missing:") {
+		return false
+	}
 	return classifyCIReason(obs.LaneReason) == ciReasonPending
 }
 

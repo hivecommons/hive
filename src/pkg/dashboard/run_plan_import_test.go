@@ -177,6 +177,19 @@ func TestImportRunPlanIntoDesignModeEpic(t *testing.T) {
 	if got.Meta(planning.MetaPlanStatus) != planning.PlanStatusDraft || planning.DecomposePending(got) {
 		t.Fatalf("epic after import: plan_status=%q decompose_pending=%v", got.Meta(planning.MetaPlanStatus), planning.DecomposePending(got))
 	}
+
+	// The first import took the decompose_pending claim and stamped
+	// decomposed_at; a regenerated plan must still replace the children
+	// rather than be refused as already decomposed (hivecommons/hive#25168).
+	if !planning.Decomposed(got) {
+		t.Fatal("first import of a pending design epic did not stamp decomposed_at")
+	}
+	if err := s.ImportRunPlan(spekRunKey, spekRepo, "1. [T1] a [agent_suitable]\n2. [T2] b [agent_suitable]\n3. [T3] c [agent_suitable]"); err != nil {
+		t.Fatalf("regenerated import into a design epic: %v", err)
+	}
+	if got := openRunPlanChildCount(store, epic.ID); got != 3 {
+		t.Fatalf("open children after regenerated import = %d, want 3", got)
+	}
 }
 
 func TestImportRunPlanReplacesRegeneratedPlan(t *testing.T) {

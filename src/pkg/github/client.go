@@ -60,9 +60,6 @@ type Client struct {
 	foldedTrackers foldedTrackerSet
 	// gitTransportCheck replaces runRedOnGitTransport in tests; nil in production.
 	gitTransportCheck func(ctx context.Context, owner, repo string, run *gh.WorkflowRun) bool
-	// issueFolds counts agent findings the issue-request watcher folded into
-	// an open twin since process start (IssueFoldCount, #24287).
-	issueFolds atomic.Int64
 	// stacked is the stacked-PR classification (stacked_prs.go,
 	// hivecommons/hive#22615). Zero value ready.
 	stacked stackedPRTracker
@@ -683,6 +680,12 @@ type Client struct {
 	// query between enumerations. Zero value is ready to use.
 	stackConsolidationsMu sync.RWMutex
 	stackConsolidations   map[string]StackConsolidationIndex
+	// stackRecordMu serialises rememberStackConsolidations, so an index
+	// update and the audit rows describing it are one step: two concurrent
+	// enumerations cannot interleave their rows (#25157). Writers only; it
+	// is taken before stackConsolidationsMu, so StackCarriedIn readers never
+	// wait on the audit write.
+	stackRecordMu sync.Mutex
 	// closingLinks memoises issue↔PR pairs already pushed to GitHub's
 	// Development sidebar for PRs GitHub did not link itself (hivecommons/hive#11888).
 	// Zero value is ready to use.
@@ -3884,6 +3887,13 @@ func isIgnorableCICheck(name string) bool {
 		return true
 	}
 	if strings.HasPrefix(name, "Playwright") || strings.HasPrefix(name, "Mobile Browser Tests") {
+		return true
+	}
+	// A check whose name ends in "(report only)" says it never gates a merge:
+	// dupl's job in .github/workflows/dupl.yml is named "dupl (report only)"
+	// and runs with continue-on-error. Its red conclusion must not hold a PR at
+	// check-failure when the required set is unknown (#25259).
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(name)), "(report only)") {
 		return true
 	}
 	return chromiumShardCheckRE.MatchString(name)

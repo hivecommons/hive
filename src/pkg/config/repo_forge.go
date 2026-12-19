@@ -314,6 +314,11 @@ type HeartbeatForge struct {
 	Kind    string
 	BaseURL string
 	Login   string
+	// NoGitHubRepos is AllReposOffGitHub: every repo resolves to a forge other
+	// than GitHub, so no GitHub App identity can serve this hive. Kind alone
+	// names only the primary repo's forge and cannot say that for a mixed hive
+	// (hivecommons/hive#25413).
+	NoGitHubRepos bool
 }
 
 // HeartbeatForge returns the forge of the primary repo (project.forge when no
@@ -337,5 +342,5 @@ func (c *Config) HeartbeatForge() HeartbeatForge {
 	if login == "" {
 		login = strings.TrimSpace(c.Project.AIAuthor)
 	}
-	return HeartbeatForge{Kind: kind, BaseURL: c.ForgeURLForRepo(repo), Login: login}
+	return HeartbeatForge{Kind: kind, BaseURL: c.ForgeURLForRepo(repo), Login: login, NoGitHubRepos: c.AllReposOffGitHub()}
 }

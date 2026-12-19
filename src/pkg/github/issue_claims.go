@@ -76,11 +76,32 @@ func (c *Client) SetIssueClaimLedger(fn func(repo string, number int) (issueclai
 // ledger (claims.Ledger.ClaimOnStart). It returns won=false with the current
 // holder when another worker — typically a sibling replica of the same
 // autoscaling lane — already holds the issue; the request must then back off
-// without writing a label, a stage, or a start marker. A guard that admits
-// the claim without recording it anywhere (the claims ledger is disabled)
+// without writing a label, a stage, or a start marker. An admission refusal
+// without a holder is returned as an IssueClaimRefusalError with its Reason.
+// A guard that admits the claim without recording it anywhere (the claims
+// ledger is disabled)
 // returns won=true with holder IssueClaimUnrecorded, so the relay knows no
 // ledger hook will finish the claim and does that itself.
 type IssueClaimCommit func(ctx context.Context, repo string, number int, agent string) (won bool, holder string, err error)
+
+// IssueClaimRefusalError is a terminal refusal from the atomic claim gate.
+// Holder names a competing claimant, while Reason explains an admission
+// refusal. Neither is set when the gate could not establish a claim or name
+// a holder.
+type IssueClaimRefusalError struct {
+	Holder string
+	Reason string
+}
+
+func (e *IssueClaimRefusalError) Error() string {
+	if e.Reason != "" {
+		return e.Reason
+	}
+	if e.Holder == "" {
+		return "issue claim could not be recorded"
+	}
+	return "issue is already claimed by " + e.Holder
+}
 
 // IssueClaimUnrecorded is the holder an IssueClaimCommit returns with
 // won=true when no ledger recorded the claim (hivecommons/hive#23286).

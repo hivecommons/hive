@@ -11,6 +11,116 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.337.0)
+
+### Added
+
+- The notices the hive posts when it closes or parks a pull request from an unapproved author now link this hive's contributor page, through a new `{contribute_url}` notice placeholder (`dashboard.public_url`, else `hub.dashboard_url`, plus `/contribute`). A line that carries the placeholder is left out when the hive has no public address. (#25480)
+
+### Fixed
+
+- The safety net that parks an issue the hive answered without a pull request now tells the write-back gate who filed the issue, so the hive's own issues are parked without an opt-in label, and a park the gate refuses is logged once with the reason instead of leaving the issue at `stage/010-actionable` with no explanation (#25455).
+- Forgejo close-on-merge now logs the "hive's own user lacks write" warning once per repo, login and permission state instead of on every sweep (#25478).
+- Quota detection now recognizes Anthropic's "reached your specified workspace API usage limits" refusal and OpenAI's "Your API project has reached its spend limit" CLI error, so both latch the quota hold instead of repeating failed runs (#25477).
+
+## 2026-12-19 (v6.336.1)
+
+### Fixed
+
+- An adopted pull request whose required check never reports on the adopted head is now handed to a person after the `074-adopted-by-hive` dwell, instead of staying at 074 with nobody asked because the missing check counted as CI still running ([#25434](https://github.com/hivecommons/hive/issues/25434)).
+
+## 2026-12-19 (v6.336.0)
+
+### Added
+
+- Contributor MCP hive-lite queue adapter (`pkg/hivelitequeue`): the spoke queue on reef and school is read from `hive-lite/actionable` the way hive-lite offers it (hold, needs-human, claimed-stage and claimed-by labels, live claim markers and assignees excluded, `stage/010-actionable` drift reported), and a claim is a lease taken through hive-lite's own relay protocol so its workers never double-claim the item; heartbeat, submit (the PR is reported to hive-lite, which adopts it into its review and merge lanes), release and fail resume that lease per call, and the `hive-lite/actionable` label is never touched ([#25290](https://github.com/hivecommons/hive/issues/25290)).
+
+### Fixed
+
+- "Merge PR…" (merge now as maintainer) in the activity monitor now re-checks the pull request when you click it: it merges nothing and says why when the head changed since the row was drawn (the rebase-then-merge path included), when no CI checks reported on the head, when a check on it - the DCO sign-off included - is still running or failed, or when its checks could not be read, instead of leaving that to branch protection alone. ([#25431](https://github.com/hivecommons/hive/issues/25431))
+
+## 2026-12-19 (v6.335.2)
+
+### Fixed
+
+- Fixed the hub pushing its cluster's standing GitHub App identity, key and GitHub Enterprise API URL onto a spoke whose every repo is on Forgejo, Gitea or GitLab, which polluted its config and burned installation-discovery timeouts against a host it never uses. Spokes now report `no_github_repos` on the heartbeat, and the hub skips the cluster App reconcile for them, while mixed hives with any GitHub repo still receive it Older spokes that cannot say still receive it (fail-open), and the hub now logs a warning when it delivers to a non-GitHub-forge spoke that did not report `no_github_repos` ([#25413](https://github.com/hivecommons/hive/issues/25413)).
+
+## 2026-12-19 (v6.335.1)
+
+### Fixed
+
+- The claim-escalation gate no longer reads the hive's own `hive/claimed-by-<who>` marker as progress: a claim/unclaim pair of that label alone no longer resets the no-progress run, so an issue a live holder sits on without moving anything is escalated to `needs-human` after `escalate_after_claims` instead of being re-claimable forever. Labels a person adds still count as progress (#25457).
+
+## 2026-12-19 (v6.335.0)
+
+### Added
+
+- The admin MCP tool `repository.item_decision` now accepts `release-queue`, the activity monitor's "Release to the fix queue": an operator working through MCP can put a parked pull request in the unclaimed fix queue, where any relay, hive lane or person may pick it up while the author keeps the PR (#25447).
+
+## 2026-12-19 (v6.334.0)
+
+### Added
+
+- The Activity Monitor now shows the result of the last action on a row in one line under its progress strip for ten minutes (for example `✓ Approve · done · waiting for the hive to pick it up`, or `Approve changed nothing — still in the way: …` when it did not clear the block), so the answer stays on the row after the result toast has gone; after that only the history badge remains ([#25432](https://github.com/hivecommons/hive/issues/25432)).
+
+## 2026-12-19 (v6.333.3)
+
+### Fixed
+
+- The hive no longer reads an agent's "cannot push to the author's branch" (or a fork) as the GitHub App lacking `contents: write`, so such items stop telling maintainers to fix the App grant and keep "Let hive decide" available ([#25426](https://github.com/hivecommons/hive/issues/25426)).
+
+## 2026-12-19 (v6.333.2)
+
+### Fixed
+
+- A red check whose name ends in "(report only)", such as `dupl (report only)`, no longer holds a pull request at "CI failed" when the hive does not know the branch's required checks ([#25384](https://github.com/hivecommons/hive/issues/25384)).
+
+## 2026-12-19 (v6.333.1)
+
+### Fixed
+
+- `GET /api/status` `requestWatcher.consolidated` now counts real folds (hivecommons/hive#25157). The issue-request watcher runs on the request relay's own GitHub client while the status payload read the counter from the dashboard's client, so the field stayed `0` through folds that the `agent_issue_folded` audit rows recorded. The counter is now process-wide; it still resets on restart, and `consolidator.issues_folded` remains the durable count.
+
+## 2026-12-19 (v6.333.0)
+
+### Added
+
+- The consolidator now leaves a durable audit trail for all three of its mechanisms (hivecommons/hive#25157). Work bundling writes `consolidator_bundle_grouped` / `consolidator_bundle_skipped` rows naming the root, child set and file evidence. Stack-carried recognition writes `consolidator_stack_carried` / `consolidator_stack_released` rows when a PR starts or stops being carried. `GET /api/status` gains a `consolidator` block whose counts (`bundles_grouped`, `bundles_skipped`, `stack_carried`, `stack_released`, `issues_folded`) persist in `/data/consolidator-counters.json`, so an operator can tell "nothing happened" from "never ran" after a restart. Repeated decisions are counted and written once, keyed by `event_key`.
+
+### Fixed
+
+- Fresh roots can accept their first decomposition child when the claim attempt reports no holder or admission refusal. Genuine claim conflicts and earlier breakdowns report their actual cause, with open child numbers included when present ([#25188](https://github.com/hivecommons/hive/issues/25188)).
+- A sentinel alert rewritten for a new head while the alert label is still on now records what it flagged, so a maintainer's later clearance carries over to pushes that leave the flagged changes untouched instead of re-alerting the same reviewed change ([#25395](https://github.com/hivecommons/hive/issues/25395)).
+- Fixed the Forgejo and GitLab automerge sweeps never merging: their mutation claims carried the repo's short name, which the effects boundary rejects, so every gated merge and close-comment was skipped as `mutation-denied`. Claims now carry `owner/name` and the sweeps merge again ([#25411](https://github.com/hivecommons/hive/issues/25411)).
+- The left menu's Contributors list now shows only people who are online or working an item, with the rest behind "View all contributors", and its avatar tile matches the Customers row so the picture fills the background; the contributor hover no longer prints the long relay id.
+
+## 2026-12-19 (v6.332.0)
+
+### Added
+
+- The Activity Monitor has a ☆ star at the left of each row: starred items are pinned to the top while no filter is set, a new ★ Starred chip shows only them, and stars are saved per signed-in user on the hive so they follow you across browsers ([#25246](https://github.com/hivecommons/hive/issues/25246)).
+- Cap how many ClankeR runners one contributor may run per role: a `hub.clanker_agent_grants` entry accepts `max_runners`, enforced by the hive on the relay's role claim, task selection and every heartbeat, and on concurrent role-work claims. `0` or omitted is the default and means no cap, so existing grants behave exactly as before; an over-cap runner is refused with a reason naming the limit, and lowering the cap below the live count keeps the oldest runners and refuses only the newest. The contributor card and Settings > Hub now show the cap next to each grant together with the live runner count per login and role, and `GET /api/contribute/role-trust` reports `running` and `max_runners`.
+- Add `bin/clanker-run.sh`, one launcher for several local role groups at different quantities (`--role reviewer --count 4 --role scanner --count 2`, `--status`, `--stop`, `--stop --all`). It wraps the existing entry points (the reviewer farm's worker loop and `just contribute-hive <backend> local`), gives each runner its own `HIVE_CONTRIBUTOR_INSTANCE` of `<role>-<n>`, refuses to double-start an instance whose own pid record is live, and reports what it started. Farm reviewers are HTTP-only and hold no relay connection, so `--role reviewer` is counted and capped only through the role-work claim surface, not the relay check.
+
+### Changed
+
+- An operator's Adopt now comment is now recorded on the hive's copy as a change request, the same as a dashboard direction, so the copy is held for its author agent to act on the instructions instead of merging the original commits unchanged ([#25391](https://github.com/hivecommons/hive/issues/25391)).
+
+### Fixed
+
+- A fork pull request the hive declined to re-home (`fork-rehome-refused`) is no longer a terminal "needs human" park: once its author's relay is gone the hive takes the work over through its existing supersede path, opening its own PR that carries the contributor's commits and the fix, and closing the original as superseded. A locked fork, a `.github/workflows/` change, an open sentinel alert, a hold or a step the App cannot take still leaves the PR with a person, with the exact reason recorded (hivecommons/hive#25198).
+
+## 2026-12-19 (v6.331.0)
+
+### Added
+
+- Reviewer Clankers can read a pull request from the hive instead of from GitHub: `GET /api/contribute/pr-read` returns the PR's head SHA, title, author, base, changed files with their patch hunks and the head's check summary, served through the hive's own App credential behind the same reviewer gate and repository grant as the review queue, cached per PR for 60 seconds and dropped by a webhook delivery for that PR. `bin/hive-pr-read.sh` is the off-pod caller and the reviewer policy now makes it the default read, so a review turn no longer spends dozens of `gh pr view`, `gh pr diff` and `gh pr checks` calls on the shared GitHub budget.
+- A GitHub rate-limit window no longer takes the whole fleet down: token validation now caches failures as well as successes, keyed by token hash. A rate-limited check (403 with `x-ratelimit-remaining: 0`) is remembered for 60 seconds and refused with HTTP 429 and `Retry-After` naming the rate limit, instead of being flattened into "invalid identity" so a worker discards a good credential; a genuine 401 is cached for 5 minutes, and a successful validation for 15 minutes instead of 5.
+
+### Fixed
+
+- `GET /api/review/capacity` and the review queue's capacity block now take their provider-headroom guard from the providers the reviewer lane's own backends spend (each review-capable agent's launch backend, its `review_models` pool backends, the `review.bot_author_model` backend and `review.perspective_models` pins, resolved the same way as `/api/providers/headroom`), instead of the lowest reading across every provider. A near-empty Copilot premium-request quota (provider `github`) when no reviewer runs on copilot, or a provider whose probe failed for lack of credentials, no longer throttles reviews while the reviewers' own provider is healthy, and the lane reads headroom as unknown rather than 0 when no reviewer provider can be measured (hivecommons/hive#25260).
+
 ## 2026-12-19 (v6.330.0)
 
 ### Added

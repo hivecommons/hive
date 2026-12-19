@@ -147,6 +147,48 @@ else
   pass "an operator path outside both prefixes is left alone"
 fi
 
+# --- seed drift report (#25479) ---------------------------------------------
+
+# run_drift <seed-model> <overlay-model>: prints the merge block's stderr.
+run_drift() {
+  local dir
+  dir="$(mktemp -d)"
+  cat > "$dir/seed.yaml" <<YAML
+project:
+  org: hivecommons
+acmm_level: 2
+classifier:
+  model: $1
+agents:
+  guide:
+    backend: copilot
+YAML
+  cat > "$dir/overlay.yaml" <<YAML
+project:
+  org: hivecommons
+acmm_level: 5
+classifier:
+  model: $2
+agents:
+  guide:
+    backend: copilot
+YAML
+  python3 - "$dir/seed.yaml" "$dir/overlay.yaml" < "$MERGE" 2>&1 >/dev/null || true
+  rm -rf "$dir"
+}
+
+out="$(run_drift old-model secret-new-model)"
+if grep -q -- "WARN: running config differs from the ConfigMap seed in 2 key(s): acmm_level, classifier.model" <<<"$out"; then
+  pass "drifted keys are listed in one WARN"
+else
+  fail "drifted keys are listed in one WARN" "stderr was: ${out:-<empty>}"
+fi
+if grep -q -- "secret-new-model\|old-model" <<<"$out"; then
+  fail "the drift WARN never prints values" "stderr was: $out"
+else
+  pass "the drift WARN never prints values"
+fi
+
 echo
 echo "SUMMARY: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1

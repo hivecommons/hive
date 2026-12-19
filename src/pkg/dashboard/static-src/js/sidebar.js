@@ -1040,6 +1040,13 @@
     // section has never loaded, and then only that one section's own fetch.
     var NAV_CHILD_LIMIT_DEFAULT = 8;
     var NAV_CALENDAR_UPCOMING_CAP = 5;
+    // The left menu's person tile. 1.75rem is the Customers row's
+    // `.customers-avatar` box, so a contributor and a customer face read as
+    // the same size; the fetch is 2x for a retina dashboard. The box size
+    // comes from CSS, never from an inline width, so a density change scales
+    // the background and the picture together.
+    var NAV_CHILD_AVATAR_PX = 28;
+    var NAV_CHILD_AVATAR_FETCH_PX = 56;
     // One entry per expandable section: the load function fetches only when
     // the renderer reports no data yet (null), never on page load.
     var OC_NAV_CHILDREN = {
@@ -1350,8 +1357,16 @@
     function ocNavAvatarHtml(login, avatarURL, name) {
       var text = String(name || login || '?').trim();
       var initial = (text.charAt(0) || '?').toUpperCase();
-      var src = login && typeof ghAvatarURL === 'function' ? (avatarURL || ghAvatarURL(login, ACCESS_LIST_AVATAR_PX)) : '';
-      var img = src && typeof avatarImg === 'function' ? avatarImg(src, ACCESS_LIST_AVATAR_PX) : '';
+      var src = login && typeof ghAvatarURL === 'function' ? (avatarURL || ghAvatarURL(login, NAV_CHILD_AVATAR_FETCH_PX)) : '';
+      // The picture must fill the tile exactly, like `.customers-avatar-img`:
+      // sizing is left to CSS (`width/height: 100%` on a 1.75rem box), so the
+      // two boxes cannot drift apart when a density rescales the spacing
+      // ladder. The width/height attributes are only the pre-CSS fallback;
+      // no inline width/height is written, because an inline px would beat
+      // the CSS percentage and leave the background showing around the face.
+      var img = src ? '<img class="oc-nav-child-avatar-img" src="' + escapeHtml(src) +
+        '" alt="" width="' + NAV_CHILD_AVATAR_PX + '" height="' + NAV_CHILD_AVATAR_PX +
+        '" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-error-action="gh19">' : '';
       return '<span class="oc-nav-child-avatar" title="' + escapeHtml(String(login || '')) + '">' +
         '<span class="oc-nav-child-initial" aria-hidden="true">' + escapeHtml(initial) + '</span>' + img + '</span>';
     }
@@ -1366,14 +1381,56 @@
       return parts.join(' · ');
     }
 
+    // ocNavContributorActiveLogins reduces the status payload's
+    // contributorPool to the logins that count as "active right now": inside
+    // the presence window (online_logins) or holding at least one item
+    // (working_by_login > 0), both keyed canonical-lowercase. It returns null
+    // when the pool is absent so the caller can fall back to the unfiltered
+    // roster instead of hiding everyone on a missing poll.
+    function ocNavContributorActiveLogins(pool) {
+      if (!pool || typeof pool !== 'object') return null;
+      var active = {};
+      var online = Array.isArray(pool.online_logins) ? pool.online_logins : [];
+      for (var i = 0; i < online.length; i++) {
+        var l = String(online[i] || '').trim().toLowerCase();
+        if (l) active[l] = true;
+      }
+      var working = pool.working_by_login;
+      if (working && typeof working === 'object') {
+        Object.keys(working).forEach(function(login) {
+          if (Number(working[login]) > 0) active[String(login || '').trim().toLowerCase()] = true;
+        });
+      }
+      return active;
+    }
+
     // `_cachedContributors` starts as `[]`, so an unfilled roster is told
     // apart from an empty one by `_contributorsLoaded`; otherwise the first
     // expand would report "No contributors" without ever fetching.
+    //
+    // The list is "active now" only: online inside the presence window or
+    // working an item. Everyone else sits behind the View all link (which
+    // navigates to the Contributors section), so the menu answers "who can
+    // take work right now" instead of repeating the whole roster. When the
+    // status payload carries no pool, the full roster is shown unchanged.
     function ocNavContributorsRows() {
       if (typeof _cachedContributors === 'undefined' || !Array.isArray(_cachedContributors)) return null;
       if (typeof _contributorsLoaded !== 'undefined' && !_contributorsLoaded) return null;
       var list = _cachedContributors.slice();
       if (!list.length) return ocNavChildEmpty('No contributors registered yet.');
+      var total = list.length;
+      var pool = window._lastStatus && window._lastStatus.contributorPool;
+      var active = ocNavContributorActiveLogins(pool);
+      if (active) {
+        list = list.filter(function(c) {
+          var login = String((c && c.github_username) || '').trim().toLowerCase();
+          return !!login && active[login] === true;
+        });
+        if (!list.length) {
+          return ocNavChildEmpty('No contributors active right now.') +
+            ocNavViewAllRow('contributors-section', 'View all contributors');
+        }
+      }
       list.sort(function(a, b) {
         var ao = a && a.online ? 0 : 1;
         var bo = b && b.online ? 0 : 1;
@@ -1395,7 +1452,7 @@
           '<span class="oc-nav-child-meta">' + escapeHtml(stats) + '</span>',
           label + (id && id !== label ? ' · ' + id : '') + ' · ' + stats);
       });
-      if (list.length > shown.length) rows.push(ocNavViewAllRow('contributors-section', 'View all contributors'));
+      if (total > shown.length) rows.push(ocNavViewAllRow('contributors-section', 'View all contributors'));
       return rows.join('');
     }
 

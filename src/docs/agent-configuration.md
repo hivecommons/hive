@@ -1905,7 +1905,7 @@ The same `reporter_trust` block carries the opt-in clanker-requested policy, whi
 | `…reporter_trust.clanker_requested_action` | `park` | Hive-wide action: `park`, `close` or `report`. There is no hive-wide `off`. |
 | `…reporter_trust.clanker_requested_approved_tiers` | `[trusted, merger, advisor]` when omitted | Contributor tiers that approve a verified, non-revoked author. `[]` means no tier approves. |
 | `…reporter_trust.clanker_requested_approved_users` | none | Approved accounts as `{id, login}`; matched on `id`, so a rename keeps the approval. |
-| `…reporter_trust.clanker_requested_close_message` | built-in wording | Close notice; `{linked_issues}` and `{relay_setup_url}` placeholders; max 4000 bytes. |
+| `…reporter_trust.clanker_requested_close_message` | built-in wording | Close notice; `{linked_issues}`, `{relay_setup_url}` and `{contribute_url}` placeholders; max 4000 bytes. |
 | `…reporter_trust.clanker_requested_park_message` | built-in wording | Park notice; same placeholders and limit. |
 | `project.repo_policies[].clanker_requested_action` | inherit | `off`, `park`, `close` or `report` for this repository; runs even while the hive-wide switch is off. |
 | `project.repo_policies[].clanker_requested_approved_tiers` | inherit | Replaces the hive-wide tier set here; `[]` means no tier approves in this repository. |

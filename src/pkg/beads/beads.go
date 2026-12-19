@@ -219,6 +219,15 @@ func NewStore(dir string) (*Store, error) {
 	return s, nil
 }
 
+// Dir returns the directory the store persists to. The planning ingest reads
+// architect plan files from a subdirectory of it (hivecommons/hive#25156).
+func (s *Store) Dir() string {
+	if s == nil {
+		return ""
+	}
+	return s.dir
+}
+
 // SetHiveID configures the Hive ID that will be stamped into new bead metadata.
 func (s *Store) SetHiveID(id string) {
 	s.mu.Lock()
@@ -441,8 +450,16 @@ func (s *Store) Update(id string, fn func(b *Bead)) error {
 	return s.update(id, func(b *Bead) error { fn(b); return nil })
 }
 
-// update is Update with a guard: fn may return an error to abort the write,
-// and it sees the bead after the cross-process refresh, under the lock.
+// UpdateIf is Update with a guard: fn may return an error to abort the write,
+// and it sees the bead after the cross-process refresh, under the lock. The
+// check and the write are one atomic step against other processes sharing the
+// store (see ClaimOpen), so a caller can turn a metadata value into a claim
+// token that exactly one of several racing writers obtains.
+func (s *Store) UpdateIf(id string, fn func(b *Bead) error) error {
+	return s.update(id, fn)
+}
+
+// update implements Update and UpdateIf.
 func (s *Store) update(id string, fn func(b *Bead) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

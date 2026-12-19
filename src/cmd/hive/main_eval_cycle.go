@@ -301,10 +301,10 @@ func (s labelPlanSink) KickedPlan(epic *beads.Bead) {
 
 func (s labelPlanSink) FailedPlan(epic *beads.Bead) {
 	if s.dashSrv != nil {
-		s.dashSrv.AuditLog("planning", "plan_decompose_failed", "epic="+epic.ID+" ref="+epic.ExternalRef+" attempts="+strconv.Itoa(planning.DecomposeMaxAttempts), planning.ArchitectAgentName)
+		s.dashSrv.AuditLog("planning", "plan_decompose_failed", "epic="+epic.ID+" ref="+epic.ExternalRef+" attempts="+strconv.Itoa(planning.DecomposeMaxAttempts)+" reason="+strconv.Quote(planning.DecomposeFailedReason(epic)), planning.ArchitectAgentName)
 	}
 	s.logger.Warn("plan-from-label: architect produced no plan after max attempts — epic marked stuck; re-request it from the dashboard",
-		"epic", epic.ID, "ref", epic.ExternalRef, "attempts", planning.DecomposeMaxAttempts)
+		"epic", epic.ID, "ref", epic.ExternalRef, "attempts", planning.DecomposeMaxAttempts, "reason", planning.DecomposeFailedReason(epic))
 }
 
 func (s labelPlanSink) QueuedPlan(epic *beads.Bead, paused bool) {
@@ -1598,6 +1598,15 @@ func runEvalCycle(
 	// shows them this cycle.
 	if agentMgr != nil {
 		syncSupervisorFaultBeads(agentMgr.AllStatuses(), beadStores, time.Now(), logger)
+	}
+
+	// Daemon-side plan ingest (hivecommons/hive#25156): turn any architect plan
+	// file for a pending epic into children BEFORE the label trigger decides
+	// whether to re-kick, so a plan written this cycle is never re-requested.
+	// It reads local files and writes beads only, so it is not behind the
+	// plan-from-label config or approval desk: the epic was already requested.
+	if planning.PlanningAllowedAtLevel(inferACMMLevel(cfg)) {
+		ingestArchitectPlans(beadStores, dashSrv, logger)
 	}
 
 	// Phase 4 Part B: `plan`/`epic` label trigger. An actionable issue carrying a

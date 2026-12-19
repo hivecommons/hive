@@ -2959,7 +2959,7 @@ func buildPlanningAt(stores map[string]*beads.Store, architectPaused bool, acmmL
 			}
 			// Phase 4: an issue-sourced epic still marked decompose_pending is
 			// queued for the architect (children not yet materialized).
-			if planning.DecomposePending(b) {
+			if planning.DecomposeQueued(b) {
 				if planning.DecomposeStuck(b) {
 					fp.StuckDecompose++
 				} else {
@@ -3044,12 +3044,15 @@ func copyHealthMap(m map[string]any) map[string]any {
 }
 
 // buildRequestWatcher reads the issue-request watcher's fold counter; nil
-// without a GitHub client, where no watcher runs.
+// without a GitHub client, where no watcher runs. The counter is
+// process-wide: the watcher runs on the relay supervisor's client, not on
+// ghClient, so reading it from ghClient reported 0 through real folds
+// (hivecommons/hive#25157).
 func buildRequestWatcher(ghClient *github.Client) *FrontendRequestWatcher {
 	if ghClient == nil {
 		return nil
 	}
-	return &FrontendRequestWatcher{Consolidated: ghClient.IssueFoldCount()}
+	return &FrontendRequestWatcher{Consolidated: github.IssueFoldCount()}
 }
 
 func buildHealth(ghClient *github.Client, ctx context.Context) map[string]any {
