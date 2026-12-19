@@ -225,10 +225,9 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 	// before MarkDecomposed (which clears the claim and stamps decomposed_at
 	// in one write), so any child it created is a fragment of the plan, not
 	// the plan: roll those back so the whole plan is materialized again
-	// rather than the fragment being adopted as the decomposition. Rolling
-	// back after the reclaim is safe: a writer that claims in between finds
-	// the fragment and refuses with ErrAlreadyDecomposed, so no second set is
-	// built alongside it.
+	// rather than the fragment being adopted as the decomposition. A writer
+	// that takes over the stale claim before this pass rolls the fragment
+	// back itself (decomposeFromOutput), so neither path adopts it.
 	for _, id := range sortedKeys(staleClaims) {
 		ok, err := ReclaimStaleDecomposeClaim(store, id)
 		if err != nil || !ok {
@@ -309,12 +308,19 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 		case errors.Is(err, errPlanFileInvalid), errors.Is(err, ErrPlanNoTasks), errors.Is(err, ErrPlanTooManyTasks):
 			reason := fmt.Sprintf("plan file %s rejected: %v", name, err)
 			// Record the reason before moving the file aside: the file is the
-			// only other copy of what went wrong.
-			if serr := store.SetMetadata(id, MetaDecomposeFailedReason, reason); serr != nil {
-				res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: "recording rejection: " + serr.Error()})
+			// only other copy of what went wrong. When the move fails the file
+			// stays for the next pass, so skip a reason write that would only
+			// rewrite the same value every cycle.
+			if epic.Meta(MetaDecomposeFailedReason) != reason {
+				if serr := store.SetMetadata(id, MetaDecomposeFailedReason, reason); serr != nil {
+					res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: "recording rejection: " + serr.Error()})
+					continue
+				}
+			}
+			if rerr := dir.rename(name, name+planRejectedSuffix); rerr != nil {
+				res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: "moving rejected plan aside: " + rerr.Error()})
 				continue
 			}
-			_ = dir.rename(name, name+planRejectedSuffix)
 			res.Rejected = append(res.Rejected, PlanIngestRejection{EpicID: id, Reason: reason})
 		case errors.Is(err, errMarkDecomposedFailed):
 			// The children exist but the marker write failed: keep the
