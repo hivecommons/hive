@@ -1,6 +1,7 @@
 package claims
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -777,5 +778,51 @@ func TestExpireClaimsNamesDropped(t *testing.T) {
 	}
 	if n := l.Expire(); n != 0 {
 		t.Fatalf("Expire after ExpireClaims = %d, want 0", n)
+	}
+}
+
+// Every instant the ledger records comes from its clock and is serialized
+// straight into /api/claims and the persisted ledger. It must be UTC: with the
+// process's local clock, one record carried a UTC `claimed_at` next to an
+// `expires_at` in the host's zone, and a reader that dropped the offset judged
+// a live claim expired hours early (the "#25133 expired three hours ago"
+// reading on hive's own hive). Liveness comparisons stay absolute either way;
+// this pins the presentation contract.
+func TestLedgerRecordsClaimTimesInUTC(t *testing.T) {
+	l, err := New(filepath.Join(t.TempDir(), "claims.json"), DefaultPolicy(), Hooks{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if now := l.now(); now.Location() != time.UTC {
+		t.Fatalf("ledger clock location = %v, want UTC", now.Location())
+	}
+	res, err := l.Claim(Request{Repo: "o/r", Issue: 25133, Holder: "alice", Kind: KindHuman})
+	if err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	for _, at := range []struct {
+		name string
+		when time.Time
+	}{{"claimed_at", res.Claim.ClaimedAt}, {"expires_at", res.Claim.ExpiresAt}} {
+		if at.when.Location() != time.UTC {
+			t.Errorf("%s location = %v, want UTC", at.name, at.when.Location())
+		}
+		if _, offset := at.when.Zone(); offset != 0 {
+			t.Errorf("%s zone offset = %d, want 0", at.name, offset)
+		}
+	}
+	data, err := os.ReadFile(l.path)
+	if err != nil {
+		t.Fatalf("read persisted ledger: %v", err)
+	}
+	var p persisted
+	if err := json.Unmarshal(data, &p); err != nil {
+		t.Fatalf("decode persisted ledger: %v", err)
+	}
+	if len(p.Claims) != 1 {
+		t.Fatalf("persisted claims = %d, want 1", len(p.Claims))
+	}
+	if _, offset := p.Claims[0].ExpiresAt.Zone(); offset != 0 {
+		t.Errorf("persisted expires_at zone offset = %d, want 0", offset)
 	}
 }

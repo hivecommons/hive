@@ -198,6 +198,86 @@ func TestClaimReaper_NeverReleasesHumanOrUnattributedClaims(t *testing.T) {
 	}
 }
 
+// A hive agent's claim is not connection-backed, so the reaper proves absence
+// from the agent's own process. A materialized replica that was scaled in or
+// killed (the `scanner-3` case on hive's own hive, hivecommons/hive#25097)
+// never runs again and must not park its issue until the agent TTL.
+func TestClaimReaper_ReleasesAgentClaimWhenTheAgentIsNotRunning(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	grace := hub.claimLivenessGrace()
+	t0 := time.Now()
+	// `scanner-3` is not a running agent and nothing holds the item on a
+	// connection: exactly the measured shape.
+	s.deps.AgentLiveness = func(name string) bool { return false }
+	c := reaperSeedAgentClaim(t, l, &t0, 25097, "scanner-3")
+
+	if n := hub.reapStaleContributorClaims(t0); n != 0 {
+		t.Fatalf("reaper released %d agent claims inside the grace window, want 0", n)
+	}
+	if n := hub.reapStaleContributorClaims(t0.Add(grace)); n != 1 {
+		t.Fatalf("reaper released %d dead-agent claims after the grace, want 1", n)
+	}
+	if got, ok := l.Lookup("myorg/repo1", 25097); ok {
+		t.Fatalf("claim %+v survived the grace with no running agent", got)
+	}
+	if l.HeldKeys("")[c.Key()] {
+		t.Fatal("the freed issue is still withheld as held")
+	}
+}
+
+// A running agent keeps its claim however long the reaper runs — the replica
+// is alive, just slow.
+func TestClaimReaper_LeavesRunningAgentsClaimAlone(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	grace := hub.claimLivenessGrace()
+	t0 := time.Now()
+	s.deps.AgentLiveness = func(name string) bool { return name == "scanner-2" }
+	reaperSeedAgentClaim(t, l, &t0, 25098, "scanner-2")
+
+	for _, at := range []time.Time{t0, t0.Add(grace), t0.Add(10 * grace)} {
+		if n := hub.reapStaleContributorClaims(at); n != 0 {
+			t.Fatalf("reaper released %d claims of a running agent at %v, want 0", n, at)
+		}
+	}
+	if _, ok := l.Lookup("myorg/repo1", 25098); !ok {
+		t.Fatal("a running agent's claim was released")
+	}
+}
+
+// With no agent liveness source wired the hive cannot tell a dead agent from a
+// live one, so agent claims are left to their own TTL rather than guessed at.
+func TestClaimReaper_LeavesAgentClaimsWhenLivenessIsUnknown(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	grace := hub.claimLivenessGrace()
+	t0 := time.Now()
+	s.deps.AgentLiveness = nil
+	s.deps.AgentMgr = nil
+	reaperSeedAgentClaim(t, l, &t0, 25099, "scanner-3")
+
+	for _, at := range []time.Time{t0, t0.Add(grace), t0.Add(5 * grace)} {
+		if n := hub.reapStaleContributorClaims(at); n != 0 {
+			t.Fatalf("reaper released %d agent claims with no liveness source at %v, want 0", n, at)
+		}
+	}
+	if _, ok := l.Lookup("myorg/repo1", 25099); !ok {
+		t.Fatal("an agent claim was released although its liveness was unknown")
+	}
+}
+
+// reaperSeedAgentClaim records one KindAgent claim (HolderID = the agent name,
+// as ClaimOnStart stamps it) with the ledger clock pinned to now.
+func reaperSeedAgentClaim(t *testing.T, l *claims.Ledger, now *time.Time, issue int, agent string) claims.Claim {
+	t.Helper()
+	l.SetNow(func() time.Time { return *now })
+	res, err := l.Claim(claims.Request{
+		Repo: "myorg/repo1", Issue: issue, Holder: agent, HolderID: agent, Kind: claims.KindAgent,
+	})
+	if err != nil || res.Outcome != claims.OutcomeClaimed {
+		t.Fatalf("seed agent claim #%d: outcome=%v err=%v", issue, res.Outcome, err)
+	}
+	return res.Claim
+}
+
 // reaperSeedClaim records one contributor claim with the ledger clock pinned
 // to now.
 func reaperSeedClaim(t *testing.T, l *claims.Ledger, now *time.Time, issue int, holderID, holder, session string) claims.Claim {
