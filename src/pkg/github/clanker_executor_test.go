@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // Executor tests for the clanker-requested close and report modes
@@ -498,5 +499,36 @@ func TestClanker_ParkedStaysParkedInCloseMode(t *testing.T) {
 	}
 	if n := h.commentCount(21); n != 1 {
 		t.Fatalf("comments = %d, want the single park notice", n)
+	}
+}
+
+// TestClanker_ClosesThroughDefaultWritebackGate: with a real gate at its
+// defaults, close mode labels, notices and closes the PR.
+func TestClanker_ClosesThroughDefaultWritebackGate(t *testing.T) {
+	h, c, _ := clankerCloseScenario(t, clankerStrangerPR(31))
+	c.SetWritebackGate(writeback.New(writeback.Config{}, writeback.Deps{LevelFor: func(string) int { return 6 }}, ""))
+	c.evaluateClankerRequestedPR(t.Context(), "r", ghPR(clankerStrangerPR(31)), nil, nil)
+	if !h.isClosed(31) {
+		t.Fatal("default gate must allow the clanker-requested close")
+	}
+	if n := h.commentCount(31); n != 1 {
+		t.Fatalf("comments = %d, want exactly one close notice", n)
+	}
+}
+
+// TestClanker_RefusedCloseWritesNothing: when the gate refuses the close, no
+// label and no "has been closed" notice are left on an open PR.
+func TestClanker_RefusedCloseWritesNothing(t *testing.T) {
+	h, c, _ := clankerCloseScenario(t, clankerStrangerPR(32))
+	c.SetWritebackGate(writeback.New(writeback.Config{PerRepo: map[string]writeback.RepoOverride{"o/r": {Mode: writeback.RepoModeOff}}}, writeback.Deps{LevelFor: func(string) int { return 6 }}, ""))
+	c.evaluateClankerRequestedPR(t.Context(), "r", ghPR(clankerStrangerPR(32)), nil, nil)
+	if h.isClosed(32) {
+		t.Fatal("a refused close must leave the PR open")
+	}
+	if n := h.commentCount(32); n != 0 {
+		t.Fatalf("comments = %d, want none when the close is refused", n)
+	}
+	if h.hasLabel(32, "clanker-requested") {
+		t.Fatal("a refused close must not label the PR")
 	}
 }

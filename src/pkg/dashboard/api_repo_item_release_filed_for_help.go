@@ -63,6 +63,9 @@ func (s *Server) handleRepoItemReleaseFiledForHelp(ctx context.Context, w http.R
 	case errors.Is(err, ghpkg.ErrDecisionTargetIsPR):
 		jsonError(w, "#"+strconv.Itoa(target)+" is a pull request; release the issue it names", http.StatusBadRequest)
 		return
+	case errors.Is(err, ghpkg.ErrFiledForHelpMarkerKept):
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
 	case err != nil:
 		jsonError(w, err.Error(), http.StatusBadGateway)
 		return

@@ -1,0 +1,1 @@
+- The clanker-requested policy's close mode now closes the PR: its close had no write-back kind policy, so the gate refused it after the "has been closed" notice was already posted, leaving the PR open and held. The close is now allowed wherever an owner set the repository to close, and a refused close writes nothing ([#25191](https://github.com/hivecommons/hive/issues/25191)).

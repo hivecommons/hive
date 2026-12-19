@@ -1,1 +1,0 @@
-- The hive no longer closes its own fixer-exhausted PR as superseded while the PR's closing issue is parked at `stage/045-needs-decision`; the PR now parks for the person, so a decision question that names the PR stays answerable (#25235).

@@ -230,6 +230,13 @@ func DefaultKinds() map[Kind]KindPolicy {
 		// Hold-gate upkeep's floor: the first level the hive holds its own
 		// PRs, and never a foreign one.
 		KindStackRetarget: {MinLevel: 4, OwnOnly: true},
+		// The clanker-requested close (hivecommons/hive#23935) acts only on a
+		// repository whose owner set its action to close, which is the opt-in;
+		// the PR's author is by definition someone who never added a review
+		// label, so the label rule cannot apply. Same floor reasoning as
+		// blocked_repair: wherever the owner turned it on, it may act, and an
+		// unset level still refuses.
+		KindClankerRequestedClose: {MinLevel: 1},
 	}
 }
 

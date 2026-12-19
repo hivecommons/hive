@@ -144,6 +144,44 @@
       return `<div class="agent-field"><span class="label" title="Run lease currently held by this agent">current run</span><span class="value"><button class="btn" data-action="openRunDetail" data-arg0="${escapeHtml(run.key)}" style="padding:2px 8px;font-size:0.7rem" title="${escapeHtml(run.title || label)}">${escapeHtml(label)}</button> <span class="status-badge">${escapeHtml(run.stage || 'run')}</span></span></div>`;
     }
 
+    // RUNS_DOC_URL is the one doc the Runs section points at, including from
+    // its empty state: the page that says what a run is and which setting
+    // starts one.
+    const RUNS_DOC_URL = 'https://docs.hivecommons.dev/docs/hive/spektacular-runs';
+
+    // runsEmptyReason says why the Runs grid has nothing to draw, from the
+    // same /api/status frame the cards render from:
+    //   unconfigured   - status.spektacular is absent. The hub publishes it
+    //                    only when a planning engine is enabled
+    //                    (runs.spektacular.enabled), so no stage observer is
+    //                    installed and no run can be admitted on this hive.
+    //   binary-missing - stages are enabled but the engine's CLI probe found
+    //                    no binary, so a stage would fail once launched.
+    //   idle           - stages are configured; nothing is active right now.
+    function runsEmptyReason(status) {
+      const spek = status && status.spektacular;
+      if (!spek) return 'unconfigured';
+      if (spek.present === false) return 'binary-missing';
+      return 'idle';
+    }
+
+    // runsEmptyStateHtml replaces the bare "No active runs." line: a first-time
+    // operator is told what Runs is for, why this hive has none, and where the
+    // page that explains it lives.
+    function runsEmptyStateHtml(status) {
+      const reason = runsEmptyReason(status);
+      const line = reason === 'unconfigured'
+        ? 'Run stages are not configured on this hive, so no run can start here yet (runs.spektacular.enabled).'
+        : reason === 'binary-missing'
+          ? 'Run stages are enabled, but the Spektacular CLI was not found on this hive.'
+          : 'No active runs right now.';
+      return '<div class="runs-empty">'
+        + '<div>Runs are long pieces of work Hive carries out in stages on one issue (spec → plan → implement), pausing at checkpoints for your approval.</div>'
+        + '<div class="runs-empty-why">' + escapeHtml(line) + '</div>'
+        + '<div class="runs-empty-why"><a href="' + RUNS_DOC_URL + '" target="_blank" rel="noopener">How runs work →</a></div>'
+        + '</div>';
+    }
+
     function renderRuns(runs) {
       const el = document.getElementById('runs');
       const badge = document.getElementById('runs-summary-badge');
@@ -160,10 +198,14 @@
       const activeRuns = runs.filter(run => !isFinishedRun(run));
       const finishedRuns = runs.filter(isFinishedRun);
       const human = activeRuns.filter(r => r && r.waiting_on === 'human').length;
-      if (badge) badge.textContent = activeRuns.length + ' active' + (human ? ' · ' + human + ' blocked on human' : '') + (finishedRuns.length ? ' · ' + finishedRuns.length + ' recent' : '');
+      // "0 active" stays the count; the suffix only says WHY it is zero when
+      // the hive has no run stages at all, so a configured-but-quiet hive is
+      // never mistaken for a broken one.
+      const emptyReason = runsEmptyReason(window._lastStatus || null);
+      if (badge) badge.textContent = activeRuns.length + ' active' + (human ? ' · ' + human + ' blocked on human' : '') + (finishedRuns.length ? ' · ' + finishedRuns.length + ' recent' : '') + (!runs.length && emptyReason === 'unconfigured' ? ' · not configured' : '');
       if (sideBadge) { sideBadge.style.display = activeRuns.length ? 'inline-flex' : 'none'; sideBadge.textContent = activeRuns.length; }
       if (!runs.length) {
-        setIfChanged(el, '<div style="color:var(--muted);font-size:0.85rem">No active runs.</div>');
+        setIfChanged(el, runsEmptyStateHtml(window._lastStatus || null));
         return;
       }
       const canApprove = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
