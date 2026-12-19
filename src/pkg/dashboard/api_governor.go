@@ -416,8 +416,12 @@ func (s *Server) handleGovernorConfigGet(w http.ResponseWriter, r *http.Request)
 			// empty. clanker_agent_roles_available is every configured agent
 			// role an operator may choose (supervisor excluded), so the
 			// contributor relay section can offer the full set as ticks.
-			"clanker_agent_roles":           normalizeClankerAgentRoles(cfg.Hub.ClankerAgentRoles),
-			"clanker_agent_grants":          normalizeClankerAgentGrants(cfg.Hub.ClankerAgentGrants),
+			"clanker_agent_roles":  normalizeClankerAgentRoles(cfg.Hub.ClankerAgentRoles),
+			"clanker_agent_grants": normalizeClankerAgentGrants(cfg.Hub.ClankerAgentGrants),
+			// Live runners per login and role, read-only: the settings view
+			// shows what a grant's max_runners is currently admitting, next to
+			// the cap itself.
+			"clanker_agent_runners":         s.clankerRunnerCounts(time.Now()),
 			"clanker_agent_roles_available": clankerAgentRoleChoices(cfg),
 			// Which roles have a work lane a Clanker can actually be handed
 			// (review queue, issue lane) and which have none, with the reason
@@ -1925,7 +1929,11 @@ func normalizeClankerAgentGrants(grants []config.ClankerAgentGrant) []config.Cla
 			continue
 		}
 		seen[key] = true
-		out = append(out, config.ClankerAgentGrant{Login: login, Role: role})
+		// max_runners survives normalization: it is the operator's cap, not
+		// cosmetic spelling. A negative value never reaches here, because
+		// ValidateClankerAgentSettings refuses it on both the write path and
+		// config load.
+		out = append(out, config.ClankerAgentGrant{Login: login, Role: role, MaxRunners: grant.MaxRunners})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Role != out[j].Role {

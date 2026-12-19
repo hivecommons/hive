@@ -565,7 +565,7 @@ If a hive is still exhausting its quota, look for consumers outside the hive pro
 
 ## Hub-distributed App keys (hosted fleet) — operator runbook
 
-On a hosted fleet the hub — not the hive owner — is the App-key authority. The hub keeps one PEM per cluster at `/data/saas/app-keys/<clusterID>.pem` (owner-only file modes, on the same PVC as the hub's other secrets) and reconciles it to every spoke on that cluster over the heartbeat. A claimed hive whose cluster has no stored key is delivered `key_delivered=false` at claim time and then receives nothing on any beat — it stays `Degraded` on `key-missing` forever until an operator uploads a key. **The hive owner cannot see, supply, or fix this key**; every owner-facing surface deliberately stays silent for the operator-side states (`key-missing`, `key-invalid`, `no-app-assigned`).
+On a hosted fleet the hub — not the hive owner — is the App-key authority. The hub keeps one PEM per cluster at `/data/saas/app-keys/<clusterID>.pem` (owner-only file modes, on the same PVC as the hub's other secrets) and reconciles it to every spoke on that cluster over the heartbeat. The one exception is a forge-only spoke: when the spoke reports that every one of its repos is off GitHub (`forge_kind` not `github` and `no_github_repos` set), the hub skips the cluster App for it. A mixed hive with any GitHub repo still gets the key, and an older spoke that does not send `no_github_repos` keeps the previous behaviour. A claimed hive whose cluster has no stored key is delivered `key_delivered=false` at claim time and then receives nothing on any beat — it stays `Degraded` on `key-missing` forever until an operator uploads a key. **The hive owner cannot see, supply, or fix this key**; every owner-facing surface deliberately stays silent for the operator-side states (`key-missing`, `key-invalid`, `no-app-assigned`).
 
 ### Uploading (or replacing) a cluster's App key
 
@@ -588,7 +588,7 @@ The response echoes back only the key's **fingerprint** (never the key), so you 
 {"cluster_id": "oke-frankfurt-1", "app_id": 123456, "has_key": true, "fingerprint": "sha256:..."}
 ```
 
-Compare that fingerprint with one computed locally from the PEM you meant to upload. Delivery to the spokes then happens automatically on the next heartbeats — no restart needed.
+Compare that fingerprint with one computed locally from the PEM you meant to upload. Delivery to the spokes then happens automatically on the next heartbeats — no restart needed. Forge-only spokes (see above) are skipped.
 
 ### Checking which clusters hold a key
 

@@ -205,6 +205,9 @@ func TestClaimProgress(t *testing.T) {
 		{"stage health label", github.IssueEvent{Event: "labeled", Label: "stage/stalled"}, false},
 		{"author label", github.IssueEvent{Event: "labeled", Label: "role/trusted"}, false},
 		{"preempted label", github.IssueEvent{Event: "unlabeled", Label: "preempted:alice"}, false},
+		{"claimed-by agent label", github.IssueEvent{Event: "labeled", Label: claims.ClaimedByPrefix + "scanner"}, false},
+		{"claimed-by human label", github.IssueEvent{Event: "unlabeled", Label: claims.ClaimedByHumanLabel}, false},
+		{"claimed-by retired login label", github.IssueEvent{Event: "labeled", Label: claims.ClaimedByPrefix + "alice"}, false},
 		{"needs-human added", github.IssueEvent{Event: "labeled", Label: "Needs-Human"}, false},
 		{"needs-human removed", github.IssueEvent{Event: "unlabeled", Label: "needs-human"}, true},
 		{"comment", github.IssueEvent{Event: "commented"}, false},
@@ -215,6 +218,43 @@ func TestClaimProgress(t *testing.T) {
 				t.Fatalf("claimProgress(%+v) moved=%v, want %v", tc.event, moved, tc.moved)
 			}
 		})
+	}
+}
+
+// #25457: the hive writes hive/claimed-by-<who> on every claim cycle, so a
+// claim/unclaim pair of that marker is the hive talking to itself. Counting it
+// as progress let a holder that is alive and doing nothing sit on an issue
+// forever: the claim TTL and both reapers only free a holder that is GONE.
+func TestClaimEscalationIgnoresClaimedByLabelChurn(t *testing.T) {
+	f := newEscalationFixture(t)
+	f.kickClaim("scanner")
+	f.event(github.IssueEvent{Event: "labeled", Label: claims.ClaimedByPrefix + "scanner"})
+	f.event(github.IssueEvent{Event: "unlabeled", Label: claims.ClaimedByPrefix + "scanner"})
+	f.event(github.IssueEvent{Event: "unlabeled", Label: claims.ClaimedByHumanLabel})
+	f.kickClaim("scanner")
+
+	holder, held := f.lookup()
+	if !held || !strings.Contains(holder, "needs-human") || !strings.Contains(holder, "scanner") {
+		t.Fatalf("claimed-by churn: held=%v holder=%q, want withheld and escalated", held, holder)
+	}
+	if len(f.escalated) != 1 || f.escalated[0].Holder != "scanner" || len(f.escalated[0].Attempts) != 2 {
+		t.Fatalf("escalations=%+v, want one for scanner's two claims", f.escalated)
+	}
+}
+
+// A person adding a label to the issue is the issue moving; the gate must not
+// treat the hive's own bookkeeping exemption as a blanket "labels never count".
+func TestClaimEscalationCountsHumanLabelAsProgress(t *testing.T) {
+	f := newEscalationFixture(t)
+	f.kickClaim("scanner")
+	f.event(github.IssueEvent{Event: "labeled", Label: "priority/high"})
+	f.kickClaim("scanner")
+
+	if holder, held := f.lookup(); held {
+		t.Fatalf("a person labelled the issue: held with %q, want the claim allowed", holder)
+	}
+	if len(f.escalated) != 0 {
+		t.Fatalf("escalated despite a human label: %+v", f.escalated)
 	}
 }
 

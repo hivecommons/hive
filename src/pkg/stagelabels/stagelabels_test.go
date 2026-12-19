@@ -1505,6 +1505,54 @@ func TestStoreAdoptionEscapeBookkeeping(t *testing.T) {
 	}
 }
 
+// The fork-re-home refusal is per head and the hive lifts it when it stops
+// declining the head (it is taking the work over through the supersede
+// path, so the refusal no longer describes what the engine will do). Both
+// writes are no-ops that leave the record undirtied when there is nothing
+// to change, so a sweep that reads a settled PR never rewrites the store.
+func TestStoreForkRehomeRefusal(t *testing.T) {
+	s := NewStore("", func() time.Time { return time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC) })
+	key := Key("hivecommons/hive", 25366)
+	s.Observe(key, Fixing, "")
+
+	s.MarkForkRehomeRefused("missing", "aaa")
+	if _, ok := s.Get("missing"); ok {
+		t.Fatal("MarkForkRehomeRefused created a record")
+	}
+	s.MarkForkRehomeRefused(key, "")
+	if r, _ := s.Get(key); r.ForkRehomeRefused("aaa") || r.ForkRehomeRefusedHead != "" {
+		t.Fatalf("empty head refused: %+v", r)
+	}
+	s.MarkForkRehomeRefused(key, "aaa")
+	if r, _ := s.Get(key); !r.ForkRehomeRefused("aaa") || r.ForkRehomeRefused("bbb") {
+		t.Fatalf("refusal not recorded on its head: %+v", r)
+	}
+	s.dirty = false
+	s.MarkForkRehomeRefused(key, "aaa")
+	if s.dirty {
+		t.Fatal("re-marking the same refusal dirtied the store")
+	}
+
+	s.ClearForkRehomeRefused("missing")
+	s.ClearForkRehomeRefused(key)
+	r, _ := s.Get(key)
+	if r.ForkRehomeRefused("aaa") || r.ForkRehomeRefusedHead != "" {
+		t.Fatalf("refusal not lifted: %+v", r)
+	}
+	s.dirty = false
+	s.ClearForkRehomeRefused(key)
+	if s.dirty {
+		t.Fatal("clearing a lifted refusal dirtied the store")
+	}
+
+	// A new head starts a fresh refusal: the lift above is for the head the
+	// hive tried, not a standing permission for the next push.
+	s.MarkForkRehomeRefused(key, "bbb")
+	if r, _ = s.Get(key); !r.ForkRehomeRefused("bbb") || r.ForkRehomeRefused("aaa") {
+		t.Fatalf("refusal not re-armed on the new head: %+v", r)
+	}
+}
+
 // A note marked for one head starts over on the next, and a record written
 // before the noted reasons were kept reads as noted for every reason on its
 // head (no mass repost after an upgrade) but for nothing on another head.

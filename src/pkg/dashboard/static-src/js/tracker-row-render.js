@@ -173,7 +173,7 @@
       let leadHtml;
       if (isIssue) {
         leadHtml = `<div class="ham-head-main">
-            ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
+            ${typeof stageTrackerIssueLeadIcon === 'function' ? stageTrackerIssueLeadIcon(item) : stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
             <a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" title="${esc(stageTrackerTooltip(shown, nowMs))}" aria-label="#${Number(item.number) || 0} (opens GitHub in a new tab)">#${Number(item.number) || 0}</a>
             ${typeof stageTrackerCreditHtml === 'function' ? stageTrackerCreditHtml(item.credits) : ''}
             ${typeof stageTrackerPipelineNoteHtml === 'function' ? stageTrackerPipelineNoteHtml(item.pipeline) : ''}
@@ -191,6 +191,10 @@
         titleLine = title ? stageTrackerTitleHtml(title) : '';
         prRefs = [stageTrackerPRRef(item.number, item.url, item.author_kind || '', item.author, title, (title ? title + ' · ' : '') + stageTrackerTooltip(shown, nowMs), false) + (item.lineage && typeof stageTrackerLineageChipHtml === 'function' ? ' ' + stageTrackerLineageChipHtml(item, nowMs) : '') + (typeof stageTrackerCreditHtml === 'function' && item.credits && item.credits.length ? ' ' + stageTrackerCreditHtml(item.credits) : '') + (typeof stageTrackerPipelineNoteHtml === 'function' ? ' ' + stageTrackerPipelineNoteHtml(item.pipeline) : '')];
         leadHtml = li.number
+          // The linked issue's slot keeps the plain glyph: `item` here is the
+          // PR, so its claimant and author are the PR's, not the issue's, and
+          // linked_issues carries no holder of its own. A face from `item`
+          // would attribute the issue to the PR's holder.
           ? `<div class="ham-head-main${li.closed ? ' ham-issue-closed' : ''}">
             ${stageTrackerIcon('issue', 'ham-kind-ico')}${chip}
             <a class="ham-ref" href="${esc(li.url || '#')}" target="_blank" rel="noopener" aria-label="#${li.number} (opens GitHub in a new tab)">#${li.number}</a>
@@ -222,7 +226,8 @@
       // execution/review notes, notes panel and nested PR sub-rows) is shared
       // with the phone row, so a phone render keeps every panel the strip
       // layout has. The phone row itself is built by tracker-row-phone.js.
-      const rowTail = humanNote
+      const rowTail = (typeof stageTrackerRowResultHtml === 'function' ? stageTrackerRowResultHtml(item, nowMs) : '')
+        + humanNote
         + (typeof stageTrackerCurrentStageHtml === 'function' ? stageTrackerCurrentStageHtml(shown, stages, range, nowMs) : '')
         + (typeof stageTrackerPreparationCommentHtml === 'function' ? stageTrackerPreparationCommentHtml(shown, noteCtx, rowKey) : typeof stageTrackerEventHtml === 'function' ? stageTrackerEventHtml(rowKey, noteCtx) : '')
         + (typeof stageTrackerExecutionHtml === 'function' ? stageTrackerExecutionHtml(shown) : '')

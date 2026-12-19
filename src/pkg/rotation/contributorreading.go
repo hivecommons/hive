@@ -49,14 +49,15 @@ import (
 
 // contributorGuardProviders is the set of rotation providers whose normalized
 // windowed readings the contributor quota guard understands: the subscription
-// backends with an adapter (Codex/#6964, Claude/#6965, Agy/#6966). Metered
-// providers like DeepSeek report a credit balance, not reset windows, so they
-// are not published as quota readings.
+// backends with an adapter (Codex/#6964, Claude/#6965, Agy/#6966,
+// Copilot/#6980). Metered providers like DeepSeek report a credit balance,
+// not reset windows, so they are not published as quota readings.
 var contributorGuardProviders = map[string]bool{
 	"anthropic": true,
 	"openai":    true,
 	"google":    true,
 	"aws-kiro":  true,
+	"github":    true,
 }
 
 // contributorGuardDefaultBackends maps each guard-supported provider to the
@@ -65,7 +66,7 @@ var contributorGuardProviders = map[string]bool{
 // disabled there is no operator-authored Providers map to read Backends from,
 // yet the publisher still needs to know which pool-keyed files to write. The
 // flattened backend set MUST equal QUOTA_GUARD_SUPPORTED_BACKENDS in
-// bin/contributor-relay.js ({claude, codex, agy, gemini, kiro}) — a backend
+// bin/contributor-relay.js ({claude, codex, agy, gemini, kiro, copilot}) — a backend
 // listed there but absent here gets no reading and stays on the unprovisioned
 // admit; a backend here but not there writes files nothing reads. A parity
 // test pins the set.
@@ -78,6 +79,7 @@ var contributorGuardDefaultBackends = map[string][]string{
 	"openai":    {"codex"},
 	"google":    {"agy", "gemini"},
 	"aws-kiro":  {"kiro"},
+	"github":    {"copilot"},
 }
 
 // contributorReadingFileSuffix names the per-pool reading file inside the pool
@@ -364,14 +366,19 @@ func (m *Manager) EnableContributorReadingPublish(dir, account string) {
 func NewContributorReadingPublisher(dir, account string) *Manager {
 	providers := make(map[string]config.ProviderRotationConfig, len(contributorGuardDefaultBackends))
 	for provider, backends := range contributorGuardDefaultBackends {
+		// The default hive publisher has no Copilot allowance and uses a
+		// display-only source below, outside the contributor quota pools.
+		if provider == copilotDisplayProvider {
+			continue
+		}
 		providers[provider] = config.ProviderRotationConfig{
 			Class:    ClassSubscription,
 			Backends: append([]string(nil), backends...),
 		}
 	}
 	m := NewManager(config.RotationConfig{Providers: providers})
-	// A Copilot reading for the owner's usage gauge. "github" is not a guard
-	// provider, so it is stored and served but never published to a pool.
+	// A Copilot reading for the owner's usage gauge, with no configured
+	// contributor backend pool to publish to.
 	m.probers = append(m.probers, newCopilotDisplaySource(m.cfg.EffectiveThreshold()))
 	m.contributorPublishDir = dir
 	m.contributorPublishAccount = account

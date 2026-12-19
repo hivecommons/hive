@@ -581,14 +581,47 @@
     /* The author `display: block` above outranks the UA `[hidden] { display: none }`
        rule, so without this the portal stayed on screen after `portal.hidden = true`. */
     .config-tooltip-portal[hidden] { display: none; }
-    .contributor-online-tooltip { max-height: calc(100vh - var(--sp-8)); overflow-y: auto; pointer-events: auto; overflow-wrap: anywhere; }
+    /* The contributor hover is a roster, not prose: every row is one line
+       (face, @login, then the two counts), so it sizes to its content instead
+       of inheriting the shared 240px help-tooltip width. Without the relay id
+       the content is narrower, so the old 22rem floor would only add gutter;
+       min-width keeps a short roster from looking cramped and max-width keeps
+       a long login inside the viewport. Tokens for spacing, rems for bounds. */
+    .contributor-online-tooltip {
+      --contributor-online-tooltip-min-w: 14rem;
+      --contributor-online-tooltip-max-w: 28rem;
+      width: max-content;
+      min-width: min(var(--contributor-online-tooltip-min-w), calc(100vw - var(--sp-8)));
+      max-width: min(var(--contributor-online-tooltip-max-w), calc(100vw - var(--sp-8)));
+      max-height: calc(100vh - var(--sp-8)); overflow-y: auto; pointer-events: auto;
+      overflow-wrap: normal; word-break: normal;
+    }
     .contributor-online-ids { display: block; list-style: none; margin: var(--sp-2) 0 0; padding: 0; }
-    /* One line per online contributor: face, login, relay id, then the two
-       counts. The counts sit right-aligned so they line up down the list and
-       read as a column rather than trailing prose. Tokens only. */
-    .contributor-online-ids li { display: flex; align-items: center; gap: var(--sp-1); }
-    .contributor-online-id { color: var(--muted); font-size: var(--fs-2xs); }
+    /* One line per online contributor: face, login, then the two counts. The
+       counts sit right-aligned so they line up down the list and read as a
+       column rather than trailing prose. No field may wrap: a login broken
+       mid-token is unreadable. The relay id is title-only, never rendered. */
+    .contributor-online-ids li { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--sp-1); white-space: nowrap; }
+    .contributor-online-login { white-space: nowrap; }
     .contributor-online-counts { margin-left: auto; padding-left: var(--sp-2); color: var(--text-faint); font-size: var(--fs-2xs); white-space: nowrap; }
+    /* Phone / tablet form factors (RFC #22969 S-22: key on data-ff, never a
+       raw max-width query): the roster becomes a sheet-width popover and a
+       row may wrap BETWEEN fields (never inside a login), so a long count
+       drops to its own line instead of breaking mid-token. Tablet covers
+       every coarse pointer; a narrow fine-pointer window stays on the
+       content-sized rule above, which is already viewport-bounded. */
+    html[data-ff="phone"] .contributor-online-tooltip,
+    html[data-ff="tablet"] .contributor-online-tooltip {
+      width: calc(100vw - var(--sp-6));
+      min-width: 0;
+      max-width: calc(100vw - var(--sp-6));
+    }
+    html[data-ff="phone"] .contributor-online-ids li,
+    html[data-ff="tablet"] .contributor-online-ids li { flex-wrap: wrap; white-space: normal; row-gap: var(--sp-1); }
+    html[data-ff="phone"] .contributor-online-login,
+    html[data-ff="tablet"] .contributor-online-login { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    html[data-ff="phone"] .contributor-online-counts,
+    html[data-ff="tablet"] .contributor-online-counts { margin-left: 0; }
     .config-info:hover .config-tooltip, .config-info:focus-within .config-tooltip { display: none; }
     .section-help-mark { text-decoration: none; }
     .section-help-mark .section-help-tip-action { display: block; margin-top: var(--sp-2); color: var(--muted); }
@@ -773,6 +806,13 @@
     .clanker-grant-remove:hover, .clanker-grant-remove:focus-visible { opacity: 1; }
     .clanker-grant-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
     .clanker-grant-login { max-width: 16rem; }
+    .clanker-grant-running { color: var(--muted); }
+    .clanker-grant-cap-label { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--muted); }
+    /* Inline cap fields: the shared .config-field input recipe stretches to the
+       field width, which would blow the chip and the role row apart. */
+    .config-field input[type="number"].clanker-grant-cap,
+    .config-field .clanker-runner-cap input[type="number"] { width: 4.5rem; min-width: 0; padding: 0 var(--sp-1); font-size: var(--fs-2xs); }
+    .clanker-runner-cap { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--muted); font-size: var(--fs-2xs); }
 
     /* The same grant controls on a Contributor card (Contributors section).
        The card is narrow, so the role note wraps under the tick instead of

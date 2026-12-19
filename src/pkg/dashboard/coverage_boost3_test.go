@@ -175,8 +175,11 @@ func TestHandleContributeReissueToken_NoAuth(t *testing.T) {
 
 func TestHandleContributeReissueToken_InvalidToken(t *testing.T) {
 	srv := newFullServer(t)
+	// GitHub rejects the token (401 mock); an unreachable GitHub would be 503.
+	ghMock, _ := tokenCheckMock(t, http.StatusUnauthorized, nil, "")
+	srv.deps.Config.GitHub.OAuthAPIURLOverride = ghMock.URL
 	req := httptest.NewRequest("POST", "/api/contribute/reissue-token", nil)
-	req.Header.Set("Authorization", "Bearer fake-invalid-token")
+	req.Header.Set("Authorization", "Bearer fake-invalid-token-boost3")
 	w := httptest.NewRecorder()
 	srv.handleContributeReissueToken(w, req)
 

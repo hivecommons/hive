@@ -262,6 +262,11 @@ type RegistryEntry struct {
 	// /api/registry copies only, never persisted. Nil means the hub has not
 	// probed it yet.
 	PublicReachable *bool `json:"publicReachable,omitempty"`
+	// TunnelContributeURL is the hub-side relay URL for a connected spoke
+	// tunnel (<hub>/h/<id>/contribute). Derived at read time on /api/registry
+	// and /api/saas/my-hives copies only, never persisted and not part of the
+	// heartbeat rebuild. Empty means no usable tunnel.
+	TunnelContributeURL string `json:"tunnelContributeUrl,omitempty"`
 	// RouteExists is the spoke's in-cluster confirmation that an Ingress or
 	// OpenShift Route exists for DashboardURL's host. Nil means an old spoke
 	// did not report it; unknown means it could not verify (for example RBAC).
@@ -4122,6 +4127,7 @@ func (s *HubServer) handleRegistry(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	filtered := Registry{UpdatedAt: s.registry.UpdatedAt, Hives: s.publicRegistryHivesLocked(livePrivate)}
 	for i := range filtered.Hives {
+		filtered.Hives[i].TunnelContributeURL = s.tunnelContributeURL(filtered.Hives[i])
 		if ok, probed := reach[filtered.Hives[i].ID]; probed {
 			filtered.Hives[i].PublicReachable = &ok
 		}

@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -46,9 +47,12 @@ import (
 // which is the same recovery the reviewer lane already has.
 
 const (
-	// clankerLaneClaimTTL is how long a claim is held without renewal. It
-	// matches the reviewer farm's default CLAIM_TTL, so a claim behaves the
-	// same wherever a Clanker takes work.
+	// clankerLaneClaimTTL is the fallback claim lifetime, used when the hive
+	// config does not set hub.clanker_lane_claim_ttl_s (and by tests that
+	// build a store directly). It is the reviewer farm's historical default;
+	// a running hive resolves the live value through
+	// clankerLaneClaimTTLFromConfig, which defaults to
+	// config.DefaultClankerLaneClaimTTLS.
 	clankerLaneClaimTTL = 30 * time.Minute
 	// clankerLaneWorkDefaultLimit / MaxLimit bound one page, like the review
 	// queue's own limits.
@@ -93,14 +97,20 @@ type clankerRoleWorkItem struct {
 
 // clankerRoleWorkResponse is the lane page.
 type clankerRoleWorkResponse struct {
-	GeneratedAt time.Time             `json:"generated_at"`
-	Role        string                `json:"role"`
-	Lane        clankerLaneKind       `json:"lane"`
-	Source      string                `json:"source,omitempty"`
-	Reason      string                `json:"reason,omitempty"`
-	Limit       int                   `json:"limit"`
-	Total       int                   `json:"total"`
-	Items       []clankerRoleWorkItem `json:"items"`
+	GeneratedAt time.Time       `json:"generated_at"`
+	Role        string          `json:"role"`
+	Lane        clankerLaneKind `json:"lane"`
+	Source      string          `json:"source,omitempty"`
+	Reason      string          `json:"reason,omitempty"`
+	Limit       int             `json:"limit"`
+	Total       int             `json:"total"`
+	// ClaimTTLS is how long a claim taken from this lane lasts without
+	// renewal, so a worker renews at a third of it instead of assuming the
+	// value the hive was built with. It is read from the claim store itself
+	// (clankerLaneClaimStore.claimTTL), so it is the same number the claim
+	// and renew endpoints apply, including after a hive.yaml hot reload.
+	ClaimTTLS int                   `json:"claim_ttl_s"`
+	Items     []clankerRoleWorkItem `json:"items"`
 }
 
 // clankerRoleClaimRequest is the body shared by claim / renew / release.
@@ -114,14 +124,70 @@ type clankerRoleClaimRequest struct {
 // clankerLaneClaimStore is the per-server in-memory claim registry. One item
 // goes to one worker: Claim refuses an item held by a different live holder and
 // names them; Renew moves only the caller's own expiry; Release frees it.
+//
+// The claim lifetime is the ONLY bound on how long a dead holder can keep an
+// item away from every other worker, so it is configurable. ttlSource, when
+// set, is consulted on every claim and renew: the server points it at the
+// live hive config (hub.clanker_lane_claim_ttl_s), which hive.yaml hot reload
+// replaces in place, so an edited value takes effect without a restart and the
+// lane answer never advertises a number the store no longer applies. ttl is a
+// fixed lifetime for a store built directly (newClankerLaneClaimStoreWithTTL).
 type clankerLaneClaimStore struct {
-	mu     sync.Mutex
-	claims map[string]clankerLaneClaim
-	now    func() time.Time
+	mu        sync.Mutex
+	claims    map[string]clankerLaneClaim
+	now       func() time.Time
+	ttl       time.Duration
+	ttlSource func() time.Duration
+}
+
+// claimTTL returns the lifetime a claim taken or renewed now gets: the live
+// ttlSource value when there is one, else the fixed ttl, else the
+// clankerLaneClaimTTL fallback (tests, or a server with no config).
+func (st *clankerLaneClaimStore) claimTTL() time.Duration {
+	if st == nil {
+		return clankerLaneClaimTTL
+	}
+	if st.ttlSource != nil {
+		if ttl := st.ttlSource(); ttl > 0 {
+			return ttl
+		}
+	}
+	if st.ttl > 0 {
+		return st.ttl
+	}
+	return clankerLaneClaimTTL
 }
 
 func newClankerLaneClaimStore() *clankerLaneClaimStore {
 	return &clankerLaneClaimStore{claims: map[string]clankerLaneClaim{}, now: time.Now}
+}
+
+// newClankerLaneClaimStoreWithTTL builds a store whose claims live for ttl.
+// A non-positive ttl keeps the fallback, so a hive with no configured value
+// still behaves.
+func newClankerLaneClaimStoreWithTTL(ttl time.Duration) *clankerLaneClaimStore {
+	st := newClankerLaneClaimStore()
+	if ttl > 0 {
+		st.ttl = ttl
+	}
+	return st
+}
+
+// clankerLaneClaimTTLFromConfig resolves the claim lifetime from a hive
+// config, applying the documented default and floor so a running server and a
+// freshly loaded config agree without the caller repeating them.
+func clankerLaneClaimTTLFromConfig(cfg *config.Config) time.Duration {
+	if cfg == nil {
+		return time.Duration(config.DefaultClankerLaneClaimTTLS) * time.Second
+	}
+	secs := cfg.Hub.ClankerLaneClaimTTLS
+	if secs == 0 {
+		secs = config.DefaultClankerLaneClaimTTLS
+	}
+	if secs < config.MinClankerLaneClaimTTLS {
+		secs = config.MinClankerLaneClaimTTLS
+	}
+	return time.Duration(secs) * time.Second
 }
 
 // normalizeClankerLaneRepo canonicalizes an owner/name for claim keys: trimmed,
@@ -176,33 +242,50 @@ func lastActivity(c clankerLaneClaim) time.Time {
 // outcome ("claimed", "renewed" or "held") plus the blocking claim when the
 // item belongs to someone else.
 func (st *clankerLaneClaimStore) Claim(role, repo string, number int, source, holder string) (clankerLaneClaim, string, *clankerLaneClaim) {
+	claim, status, blocked, _ := st.ClaimCapped(role, repo, number, source, holder, 0)
+	return claim, status, blocked
+}
+
+// ClaimCapped is Claim with the holder's max_runners limit applied: when limit
+// is positive and holder already holds limit live claims for role, the outcome
+// is "at_cap" and nothing is taken. The count and the take happen under the
+// one lock, so N racing claims from a login holding none cannot each observe
+// room and all succeed. A renewal of an item the holder already has is never
+// refused: it is not a new runner. The last result is the holder's live claim
+// count for role after the call (the running figure a refusal reports).
+func (st *clankerLaneClaimStore) ClaimCapped(role, repo string, number int, source, holder string, limit int) (clankerLaneClaim, string, *clankerLaneClaim, int) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	now := st.now()
 	st.pruneLocked(now)
 	key := clankerLaneClaimKey(role, repo, number)
+	normRole := normalizeAgentRole(role)
 	if existing, ok := st.claims[key]; ok {
 		if !strings.EqualFold(existing.Holder, holder) {
 			blocked := existing
-			return clankerLaneClaim{}, "held", &blocked
+			return clankerLaneClaim{}, "held", &blocked, st.countByHolderLocked(normRole, holder)
 		}
-		existing.ExpiresAt = now.Add(clankerLaneClaimTTL)
+		existing.ExpiresAt = now.Add(st.claimTTL())
 		existing.RenewedAt = now
 		st.claims[key] = existing
-		return existing, "renewed", nil
+		return existing, "renewed", nil, st.countByHolderLocked(normRole, holder)
+	}
+	running := st.countByHolderLocked(normRole, holder)
+	if limit > 0 && running >= limit {
+		return clankerLaneClaim{}, "at_cap", nil, running
 	}
 	claim := clankerLaneClaim{
-		Role:      normalizeAgentRole(role),
+		Role:      normRole,
 		Repo:      normalizeClankerLaneRepo(repo),
 		Number:    number,
 		Source:    source,
 		ClaimKey:  key,
 		Holder:    holder,
 		ClaimedAt: now,
-		ExpiresAt: now.Add(clankerLaneClaimTTL),
+		ExpiresAt: now.Add(st.claimTTL()),
 	}
 	st.claims[key] = claim
-	return claim, "claimed", nil
+	return claim, "claimed", nil, running + 1
 }
 
 // Renew moves only the caller's own claim's expiry; a claim held by someone
@@ -221,7 +304,7 @@ func (st *clankerLaneClaimStore) Renew(role, repo string, number int, holder str
 		blocked := existing
 		return clankerLaneClaim{}, "held", &blocked
 	}
-	existing.ExpiresAt = now.Add(clankerLaneClaimTTL)
+	existing.ExpiresAt = now.Add(st.claimTTL())
 	existing.RenewedAt = now
 	st.claims[key] = existing
 	return existing, "renewed", nil
@@ -246,6 +329,29 @@ func (st *clankerLaneClaimStore) Release(role, repo string, number int, holder s
 	return "released", nil
 }
 
+// CountByHolder counts the live claims holder holds for role. A runner takes
+// one item at a time, so this is the role-work surface's reading of "how many
+// runners of this role this login has working": anything above it is a login
+// holding more concurrent role work than its grant permits.
+func (st *clankerLaneClaimStore) CountByHolder(role, holder string) int {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.pruneLocked(st.now())
+	return st.countByHolderLocked(normalizeAgentRole(role), holder)
+}
+
+// countByHolderLocked is CountByHolder with st.mu held and role already
+// normalized, so ClaimCapped can count and take under the one lock.
+func (st *clankerLaneClaimStore) countByHolderLocked(role, holder string) int {
+	n := 0
+	for _, claim := range st.claims {
+		if claim.Role == role && strings.EqualFold(claim.Holder, holder) {
+			n++
+		}
+	}
+	return n
+}
+
 // liveClaim returns the claim for the item when a live one exists, and clears
 // an expired one.
 func (st *clankerLaneClaimStore) liveClaim(role, repo string, number int) (clankerLaneClaim, bool) {
@@ -264,7 +370,12 @@ func (s *Server) clankerLaneClaims() *clankerLaneClaimStore {
 		return nil
 	}
 	s.clankerLaneOnce.Do(func() {
-		s.clankerLaneStore = newClankerLaneClaimStore()
+		st := newClankerLaneClaimStore()
+		// Resolve on every claim/renew rather than once here: hive.yaml is
+		// hot-reloaded in place, and a TTL frozen at first use would make the
+		// lane answer advertise a value claim/renew no longer apply.
+		st.ttlSource = func() time.Duration { return clankerLaneClaimTTLFromConfig(s.laneConfig()) }
+		s.clankerLaneStore = st
 	})
 	return s.clankerLaneStore
 }
@@ -331,6 +442,7 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		Source:      lane.Source,
 		Reason:      lane.Reason,
 		Limit:       limit,
+		ClaimTTLS:   int(s.clankerLaneClaims().claimTTL() / time.Second),
 		Items:       []clankerRoleWorkItem{},
 	}
 	if lane.Kind == clankerLaneNone {
@@ -461,7 +573,7 @@ func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clan
 // with it. Every refusal names why.
 func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneClaim, blocked *clankerLaneClaim, extra map[string]any) {
 	out := map[string]any{
-		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane",
+		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap",
 		"status": status,
 	}
 	if claim.ClaimKey != "" {
@@ -476,6 +588,10 @@ func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneCla
 			out["held_by"] = blocked.Holder
 			out["expires_at"] = blocked.ExpiresAt
 		}
+	case "at_cap":
+		// The caller's own plain-language reason is supplied in extra; 429 is
+		// the shape a retrying client already understands for "too many".
+		code = http.StatusTooManyRequests
 	case "not_held":
 		out["reason"] = "no claim to renew or release for this item"
 	case "not_in_lane":
@@ -605,8 +721,19 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		jsonError(w, "claim store unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	claim, status, blocked := claims.Claim(role, canonicalRepo, req.Number, string(lane.Kind), username)
-	writeClaimResult(w, status, claim, blocked, map[string]any{"role": role, "repo": canonicalRepo, "number": req.Number})
+	// The role-work surface honors the same per-login cap the relay admits
+	// against. The count and the take are one locked step inside the store,
+	// so racing claims cannot each see room; a runner that already holds this
+	// item is renewing, not adding a runner, and is never refused.
+	limit := s.clankerGrantMaxRunners(username, role)
+	claim, status, blocked, running := claims.ClaimCapped(role, canonicalRepo, req.Number, string(lane.Kind), username, limit)
+	extra := map[string]any{"role": role, "repo": canonicalRepo, "number": req.Number}
+	if status == "at_cap" {
+		extra["max_runners"] = limit
+		extra["running"] = running
+		extra["reason"] = fmt.Sprintf("contributor %q is already holding %d claim(s) of agent role %q, the max_runners limit of %d on its hub.clanker_agent_grants entry; finish or release one, or ask an operator to raise the limit", username, running, role, limit)
+	}
+	writeClaimResult(w, status, claim, blocked, extra)
 }
 
 // handleClankerRoleWorkRenew serves POST /api/contribute/role-work/renew.

@@ -249,6 +249,16 @@ func (s *Server) trackerRefresher() *webhookTrackerRefresher {
 // how many items were queued.
 func (s *Server) scheduleWebhookTrackerRefresh(res github.WebhookEventResult, deliveryID string) int {
 	s.evictClosedWebhookItem(res, deliveryID, time.Now())
+	// A delivery naming a PR makes that PR's memoised /api/contribute/pr-read
+	// payload stale the same way it makes the tracker row stale, so a
+	// reviewer reading right after a push sees the new head and hunks.
+	if keys := webhookTrackerKeys(res); len(keys) > 0 {
+		for _, key := range keys {
+			if key.pr {
+				s.invalidatePRReadCache(key.repo, key.number)
+			}
+		}
+	}
 	if !s.webhookTrackerRefreshEnabled() {
 		return 0
 	}
@@ -277,6 +287,9 @@ func (s *Server) RefreshCIEvidence(repo, head string) {
 		return
 	}
 	s.invalidateStageTrackerForWebhook()
+	// Check evidence moved for repo's head, which is exactly what a
+	// reviewer's pr-read payload reports in its check summary.
+	s.invalidatePRReadRepo(repo)
 }
 
 // selfEditDeliveryID tags the re-reads the hive's own GitHub edits ask for,

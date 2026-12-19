@@ -182,10 +182,11 @@ func (g *claimEscalationGate) remember(key string, v progressVerdict) {
 // claimProgress reports the first timeline event that counts as the issue
 // moving: a pull request referencing or linked to it, a commit referencing it,
 // an assignee change, a close/reopen, or a label change. The claim machinery's
-// own labels (claimed, preempted:*) and the gate's own needs-human label being
-// ADDED do not count — otherwise every re-claim, and every escalation, would
-// read as progress. needs-human being REMOVED does count: that is a person
-// sending the issue back.
+// own labels (claimed, preempted:*, the claimed-by holder marker) and the
+// gate's own needs-human label being ADDED do not count — otherwise every
+// re-claim, and every escalation, would read as progress (#25457). needs-human
+// being REMOVED does count: that is a person sending the issue back. Labels a
+// person adds are real progress and always count.
 func claimProgress(events []github.IssueEvent) (string, bool) {
 	for _, e := range events {
 		switch e.Event {
@@ -203,11 +204,14 @@ func claimProgress(events []github.IssueEvent) (string, bool) {
 			return "it was " + e.Event, true
 		case "labeled", "unlabeled":
 			// Hive-owned mirrors (stage/author labels, their retired
-			// spellings, preempted markers) are the hive's own bookkeeping,
-			// not the issue moving (#12436).
+			// spellings, preempted markers, the claimed-by holder marker) are
+			// the hive's own bookkeeping, not the issue moving (#12436,
+			// #25457). stage/stalled and stage/030-pr-in-progress ride the
+			// stage family, so stagelabels.Owned covers them too.
 			if stagelabels.Owned(e.Label) || strings.EqualFold(e.Label, claims.LegacyLabelClaimed) ||
 				strings.EqualFold(e.Label, claims.LegacyLabelInProgress) ||
-				strings.HasPrefix(strings.ToLower(e.Label), claims.LabelPreemptedPrefix) {
+				strings.HasPrefix(strings.ToLower(e.Label), claims.LabelPreemptedPrefix) ||
+				claims.IsClaimedByLabel(e.Label) {
 				continue
 			}
 			if e.Event == "labeled" && strings.EqualFold(e.Label, escalation.NeedsHumanLabel) {

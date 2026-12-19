@@ -329,8 +329,18 @@ func (a *AuditLog) ReleaseWriterLease() {
 	if a == nil {
 		return
 	}
+	// consolidatorWriteMu first (it orders before mu): an in-flight debounced
+	// flush has snapshotted older counts and may still be renaming them into
+	// place, so the shutdown write must wait for it rather than be overwritten
+	// by it (#25157).
+	a.consolidatorWriteMu.Lock()
+	defer a.consolidatorWriteMu.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// Shutdown: write any debounced consolidator counts now (#25157).
+	if a.consolidatorFlushPending {
+		a.persistConsolidatorCountersLocked()
+	}
 	if a.logPath == "" || a.leaseReleased {
 		return
 	}

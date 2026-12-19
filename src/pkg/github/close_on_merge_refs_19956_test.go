@@ -32,6 +32,12 @@ func TestCloseOnMergeRefsOnlyAndPartiallyAddressedStayOpen(t *testing.T) {
 		{name: "claim and issue branch with Refs", body: "Refs #7 (partial)", head: "scanner/fix-7", claimMetadata: true, wantAction: CloseOnMergeSkipped, wantReason: "partially_addressed"},
 		{name: "issue branch alone with Refs", body: "Refs #7", head: "scanner/fix-7", wantAction: CloseOnMergeSkipped, wantReason: "partially_addressed"},
 		{name: "claim with closing keyword still closes", body: "Fixes #7", head: "scanner/fix-7", claimMetadata: true, wantClosed: true, wantAction: CloseOnMergeClosed, wantReason: "closed_completed"},
+		// (c) #25114: a branch or claim never closes an issue when the PR closes a different one.
+		{name: "issue branch and claim with a PR that closes another issue", body: "Closes #8\n\nRelated: #7 (not closed by this PR)", head: "scanner/fix-7", claimMetadata: true, wantAction: CloseOnMergeSkipped, wantReason: "closes_other_issue"},
+		{name: "issue branch with closing keywords for both issues closes", body: "Closes #8\nCloses #7", head: "scanner/fix-7", claimMetadata: true, wantClosed: true, wantAction: CloseOnMergeClosed, wantReason: "closed_completed"},
+		{name: "issue branch with a prose closing keyword for another issue", body: "Fixes the crash in #8", head: "scanner/fix-7", claimMetadata: true, wantAction: CloseOnMergeSkipped, wantReason: "closes_other_issue"},
+		{name: "issue branch with a cross-repo closing keyword", body: "Closes other/repo#7", head: "scanner/fix-7", claimMetadata: true, wantAction: CloseOnMergeSkipped, wantReason: "closes_other_issue"},
+		{name: "issue branch with a prose closing keyword for this issue closes", body: "Closes #8\nFixes the crash in #7", head: "scanner/fix-7", claimMetadata: true, wantClosed: true, wantAction: CloseOnMergeClosed, wantReason: "closed_completed"},
 		// (b) hive/partially-addressed needs a closing keyword for the issue.
 		{name: "partially addressed with claim only", body: "work", head: "scanner/other", claimMetadata: true, labels: []string{PartiallyAddressedLabel}, wantAction: CloseOnMergeSkipped, wantReason: "issue_marked_open"},
 		{name: "partially addressed with issue branch only", body: "work", head: "scanner/fix-7", labels: []string{PartiallyAddressedLabel}, wantAction: CloseOnMergeSkipped, wantReason: "issue_marked_open"},

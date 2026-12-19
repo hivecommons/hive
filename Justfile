@@ -604,12 +604,17 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ "{{hive_hub}}" == "wss://hive.hivecommons.dev/contribute" || "{{hive_hub}}" == "{{legacy_hive_hub}}" ]]; then
+      # Origin of the registry this recipe queries. A tunnel URL from the
+      # registry is only trusted when it is on this same origin, so a hub with a
+      # non-default HIVE_HUB_PUBLIC_URL can set HIVE_REGISTRY_ORIGIN to match.
+      _REGISTRY_ORIGIN="${HIVE_REGISTRY_ORIGIN:-https://hive.hivecommons.dev}"
+      _REGISTRY_ORIGIN="${_REGISTRY_ORIGIN%/}"
       echo "HIVE_HUB not set — looking up your hives..."
       echo ""
       _TOKEN=$(gh auth token 2>/dev/null || echo "")
       HIVE_LIST=""
       if [[ -n "$_TOKEN" ]]; then
-        MY_HIVES=$(curl -sf -H "Authorization: Bearer ${_TOKEN}" "https://hive.hivecommons.dev/api/saas/my-hives" 2>/dev/null || echo "")
+        MY_HIVES=$(curl -sf -H "Authorization: Bearer ${_TOKEN}" "${_REGISTRY_ORIGIN}/api/saas/my-hives" 2>/dev/null || echo "")
         if [[ -n "$MY_HIVES" ]]; then
           # /api/saas/my-hives answers with "hives": null for an account that
           # owns no SaaS-hosted hive — the normal case for a contributor who
@@ -630,8 +635,8 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
         fi
       fi
       if [[ -z "$HIVE_LIST" ]]; then
-        HIVES_JSON=$(curl -sf "https://hive.hivecommons.dev/api/registry" 2>/dev/null) || {
-          echo "ERROR: Could not reach hive.hivecommons.dev"
+        HIVES_JSON=$(curl -sf "${_REGISTRY_ORIGIN}/api/registry" 2>/dev/null) || {
+          echo "ERROR: Could not reach ${_REGISTRY_ORIGIN}"
           echo "Set HIVE_HUB manually: export HIVE_HUB=wss://<hive>/contribute"
           exit 1
         }
@@ -640,7 +645,7 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
         HIVE_LIST=$(echo "$HIVES_JSON" | jq -r '(.hives // empty) | select(type == "array") | .[] | select(type == "object" and .online == true) | "\(.id)|\(.name // .id)"' 2>/dev/null || true)
       fi
       if [[ -z "$HIVE_LIST" ]]; then
-        echo "No hives available. Check https://hive.hivecommons.dev"
+        echo "No hives available. Check ${_REGISTRY_ORIGIN}"
         echo "Or set the hub directly: export HIVE_HUB=wss://<hive>/contribute"
         exit 1
       fi
@@ -666,7 +671,24 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
       # serves them correctly. Fall back to the derived <id> host only when
       # the registry has no dashboardUrl for this entry.
       DASH_URL=$(echo "$HIVES_JSON" | jq -r --arg id "$SELECTED" '.hives[] | select(.id==$id) | .dashboardUrl' 2>/dev/null || echo "")
-      if [[ -n "$DASH_URL" && "$DASH_URL" != "null" ]]; then
+      TUNNEL_URL=$(echo "$HIVES_JSON" | jq -r --arg id "$SELECTED" '.hives[] | select(.id==$id) | .tunnelContributeUrl // empty' 2>/dev/null || echo "")
+      # Only accept a hub-derived tunnel URL on the registry's own origin.
+      TUNNEL_REPORTED=$(echo "$HIVES_JSON" | jq -r --arg id "$SELECTED" '.hives[] | select(.id==$id) | .hubTunnel != null' 2>/dev/null || echo "false")
+      if [[ "$SELECTED" == byo-* && "$TUNNEL_URL" == "${_REGISTRY_ORIGIN}/h/${SELECTED}/contribute" ]]; then
+        # The offer follows the hub's public origin, which may be plain http
+        # for a private hub; the relay only accepts ws/wss.
+        TUNNEL_URL=$(echo "$TUNNEL_URL" | sed 's|^http://|ws://|;s|^https://|wss://|')
+        export HIVE_HUB="$TUNNEL_URL"
+      elif [[ "$SELECTED" == byo-* && -n "$TUNNEL_URL" ]]; then
+        echo "ERROR: This hive's tunnel offer does not match the registry origin and selected hive."
+        echo "Expected: ${_REGISTRY_ORIGIN}/h/${SELECTED}/contribute"
+        echo "Got:      ${TUNNEL_URL}"
+        echo "If the hub's public URL differs, run: export HIVE_REGISTRY_ORIGIN=https://<hub>"
+        exit 1
+      elif [[ "$SELECTED" == byo-* && "$TUNNEL_REPORTED" == "true" && ( -z "$DASH_URL" || "$DASH_URL" == "null" ) ]]; then
+        echo "ERROR: This hive's tunnel is unreachable. Try again after it reconnects."
+        exit 1
+      elif [[ -n "$DASH_URL" && "$DASH_URL" != "null" ]]; then
         DASH_URL=$(echo "$DASH_URL" | sed 's|^http://|ws://|;s|^https://|wss://|')
         export HIVE_HUB="${DASH_URL}/contribute"
       else
@@ -3144,6 +3166,7 @@ contribute-hive backend="" mode="docker": check-version
         "${QUOTA_POOL_ARGS[@]}" \
         ${CONTRIBUTOR_MODE:+-e CONTRIBUTOR_MODE="${CONTRIBUTOR_MODE}"} \
         ${HIVE_CODEX_AUTO_USE_BANKED_RESET:+-e HIVE_CODEX_AUTO_USE_BANKED_RESET="${HIVE_CODEX_AUTO_USE_BANKED_RESET}"} \
+        ${HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE:+-e HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE="${HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE}"} \
         ${HIVE_SESSION+-e HIVE_SESSION="${HIVE_SESSION}"} \
         ${HIVE_MAX_NEW_TASKS:+-e HIVE_MAX_NEW_TASKS="${HIVE_MAX_NEW_TASKS}"} \
         ${HIVE_FIX_ONLY:+-e HIVE_FIX_ONLY="${HIVE_FIX_ONLY}"} \

@@ -175,6 +175,25 @@ jobs:
             exit 1
           fi
 
+      # docs/README.md must link every top-level docs/*.md page. The Go test
+      # TestRepoDocsIndexListsEveryPage (src/pkg/config/docs_index_completeness_test.go)
+      # enforces the same rule, but v2-tests skips its shards on docs-only PRs, so
+      # #25202 merged an unlinked page and v6 went red (#25385). Pure shell.
+      - name: Every top-level docs page is linked from docs/README.md
+        if: ${{ steps.sync_branch.outputs.skip != 'true' }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for f in docs/*.md; do
+            name=$(basename "$f")
+            [ "$name" = "README.md" ] && continue
+            if ! grep -qF "](${name})" docs/README.md && ! grep -qF "](./${name})" docs/README.md; then
+              echo "::error file=docs/README.md::docs/README.md does not link docs/${name}; add it to the section it belongs in"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
 
       # Most guard failures are humans who never heard of changelog.d. For
       # same-repo PRs (the author already has push rights to the branch, so

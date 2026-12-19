@@ -221,8 +221,13 @@ type ContributorConnection struct {
 	// that survives the demotion and distinguishes this connection from an
 	// ordinary relay, for which the Clanker admission does not apply.
 	clankerAgentAdmitted bool
-	connectedAt          time.Time
-	currentTask          *WSTaskAssign
+	// roleSince is when this connection took its current role: connectedAt
+	// for the role it was admitted with, reset by a live role change. The
+	// max_runners cap ranks a login's runners of one role by it, so lowering
+	// the cap keeps the longest-serving runners and refuses only the newest.
+	roleSince   time.Time
+	connectedAt time.Time
+	currentTask *WSTaskAssign
 	// fixTasks are the fix-pr tasks in flight on this connection, keyed by
 	// task id (hivecommons/hive#12436). They never replace currentTask: a
 	// spawned fix runs beside the primary task and a preempting one parks it.
@@ -2185,6 +2190,10 @@ type ContributeWSHub struct {
 	// contributorFlapState counts disconnect releases per issue for the
 	// contributor flap cool-off (hivecommons/hive#13579, contribute_flap.go).
 	contributorFlapState
+	// claimLivenessReaperState remembers when a contributor claim started
+	// waiting out liveness_grace_s with no live connection
+	// for its holder (claims_reaper.go).
+	claimLivenessReaperState
 	// contributorRepoPushHoldState holds, per contributor identity and
 	// repository, the push hold booked when a task ended because the
 	// contributor could not push to their fork (contribute_repo_push_hold.go).
@@ -3439,8 +3448,15 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 		}
 		wasClanker := c.clankerAgent
 		oldRole := c.role
+		oldRoleSince := c.roleSince
 		c.assignedRole = assignedRole
 		c.role = effectiveRole
+		if effectiveRole != oldRole {
+			// A re-pointed runner is the newest of its new role for the
+			// max_runners ranking, so it never displaces a runner already
+			// inside that role's cap.
+			c.roleSince = time.Now()
+		}
 		c.mu.Unlock()
 		// A live Clanker cannot be re-pointed at a role its grant does not
 		// name: the admission gate runs again for the NEW role, and a refusal
@@ -3449,6 +3465,7 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 			if ok, reason := h.roleClaimAllowedForRunner(c, effectiveRole, true); !ok {
 				c.mu.Lock()
 				c.role = oldRole
+				c.roleSince = oldRoleSince
 				c.mu.Unlock()
 				h.logger.Warn("[contribute-ws] refusing live Clanker role change",
 					"id", c.connID, "username", identityOf(c), "role", effectiveRole, "reason", reason)
@@ -4264,6 +4281,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 			"client_version", declared.RelayProtocolVersion, "hub_version", contributorProtocolVersion)
 	}
 
+	now := time.Now()
 	contributor := &ContributorConnection{
 		ws:                    s.conn,
 		connID:                s.connID,
@@ -4290,8 +4308,9 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		assignedRole:          assignedRole,
 		clankerAgent:          clankerAgent,
 		clankerAgentAdmitted:  clankerAgent,
-		connectedAt:           time.Now(),
-		lastPong:              time.Now(),
+		connectedAt:           now,
+		roleSince:             now,
+		lastPong:              now,
 		capabilities:          caps,
 		relayVersion:          declared.RelayVersion,
 		relayVersionLastSeen:  time.Now(),
@@ -4322,6 +4341,20 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 			"id", s.connID, "username", profile.GitHubUsername)
 		closeWithReason(s.conn, websocket.CloseServiceRestart, wsDrainReason)
 		return true
+	}
+	// The probe above counted the live runners without the lock, so two
+	// runners authenticating at once could both see room under a max_runners
+	// cap. Re-count here, under the same write lock that registers the
+	// connection, so the count and the registration are one step.
+	if clankerAgent && requestedRole != "" {
+		if reason := h.clankerRunnerCapReasonLocked(profile.GitHubUsername, requestedRole, contributor); reason != "" {
+			h.mu.Unlock()
+			_ = sendJSON(s.conn, WSMessage{Type: "auth_failed", Reason: reason, Role: requestedRole})
+			h.logRoleClaimRejected(profile.GitHubUsername, profile.TrustTier, requestedRole, reason)
+			h.auditRelayAs(profile.GitHubUsername, "", agentaudit.AuditRelayRejected, nil, "reason", "role_claim_rejected")
+			closeWithReason(s.conn, websocket.ClosePolicyViolation, "agent role claim rejected")
+			return true
+		}
 	}
 	h.connections[s.connID] = contributor
 	h.mu.Unlock()
@@ -7437,6 +7470,17 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// otherwise keep its issue out of the assignment pool until the process
 	// ended.
 	h.pruneExpiredLeases(now)
+
+	// The claim half of the same problem, for a holder that vanished without
+	// a connection to tear down (a killed relay, a restarted spoke or hub):
+	// a contributor claim whose holder has had no live connection for
+	// liveness_grace_s is released through the same
+	// releaseClaimForLeaseRevision path the disconnect and lease-expiry
+	// releases use (claims_reaper.go), so the forge marker, labels and stage
+	// fact move and the issue is claimable on the next eval cycle.
+	if n := h.reapStaleContributorClaims(now); n > 0 {
+		h.logger.Info("[claims] stale contributor claims released: no live connection for the holder", "count", n)
+	}
 }
 
 // Close terminates the hub's background cleanup loop and blocks until it

@@ -430,6 +430,10 @@ type Record struct {
 	// maintainer_policy; the attempt clears it (MarkAdopted).
 	AdoptForcedBy string    `json:"adopt_forced_by,omitempty"`
 	AdoptForcedAt time.Time `json:"adopt_forced_at,omitempty"`
+	// AdoptForcedNote is the operator's Adopt now comment, recorded on the
+	// hive's copy as a change request when the copy opens. Cleared with the
+	// forced mark.
+	AdoptForcedNote string `json:"adopt_forced_note,omitempty"`
 	// RerouteTo / RerouteBy / RerouteAt / RerouteReason record an
 	// operator's "Reroute to another clanker": the PR's follow-up work was
 	// offered to RerouteTo's queue instead of waiting on the author.
@@ -442,6 +446,10 @@ type Record struct {
 	RerouteReason     string    `json:"reroute_reason,omitempty"`
 	RerouteHead       string    `json:"reroute_head,omitempty"`
 	RerouteFallbackAt time.Time `json:"reroute_fallback_at,omitempty"`
+	// ReroutedAt is when an operator last rerouted this PR's work. Unlike
+	// RerouteAt it survives ClearReroute, so the fork escalation can tell
+	// that someone other than the author was asked to carry the work.
+	ReroutedAt time.Time `json:"rerouted_at,omitempty"`
 	// DCORepairHead is the in-place-adopted head whose unsigned hive
 	// commits the hive last rewrote with its sign-off on the contributor
 	// branch (hivecommons/hive#14666); one attempt per head.
@@ -2193,6 +2201,23 @@ func (s *Store) MarkForkRehomeRefused(key, head string) {
 	s.dirty = true
 }
 
+// ClearForkRehomeRefused lifts the fork-re-home refusal: the hive has
+// stopped declining the head and is taking it over through the ordinary
+// supersede path, so the refusal no longer describes what the engine will
+// do with it. A failed takeover is then recorded as supersede-failed, the
+// same as any other supersede that opened nothing.
+func (s *Store) ClearForkRehomeRefused(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.ForkRehomeRefusedHead == "" {
+		return
+	}
+	r.ForkRehomeRefusedHead = ""
+	s.items[key] = r
+	s.dirty = true
+}
+
 // AuthorReplied reports whether the hive held head's automatic adoption
 // because the author replied on the PR after the nudge.
 func (r Record) AuthorReplied(head string) bool {
@@ -2533,6 +2558,7 @@ func (s *Store) MarkAdopted(key, head string, by int, now time.Time) {
 	r.AuthorRepliedHead, r.AuthorRepliedAt, r.AuthorRepliedChangesBy = "", time.Time{}, ""
 	r.AuthorRepliedApprovedBy, r.AuthorRepliedApprovedAt = "", time.Time{}
 	r.AdoptForcedBy, r.AdoptForcedAt = "", time.Time{}
+	r.AdoptForcedNote = ""
 	r.RerouteTo, r.RerouteBy, r.RerouteAt, r.RerouteReason, r.RerouteHead = "", "", time.Time{}, "", ""
 	s.items[key] = r
 	s.dirty = true
@@ -2761,6 +2787,7 @@ func (s *Store) NoteAdoptionForced(key, login string, now time.Time) {
 		return
 	}
 	r.AdoptForcedBy, r.AdoptForcedAt = login, now
+	r.AdoptForcedNote = ""
 	r.RerouteTo, r.RerouteBy, r.RerouteAt, r.RerouteReason, r.RerouteHead = "", "", time.Time{}, "", ""
 	r.AdoptBlockedHead, r.AdoptBlockedBy, r.AdoptBlockedAt = "", "", time.Time{}
 	s.items[key] = r
@@ -2777,6 +2804,21 @@ func (s *Store) ClearAdoptionForced(key string) {
 		return
 	}
 	r.AdoptForcedBy, r.AdoptForcedAt = "", time.Time{}
+	r.AdoptForcedNote = ""
+	s.items[key] = r
+	s.dirty = true
+}
+
+// NoteAdoptionForcedInstructions stores the operator's Adopt now comment on a
+// pending forced adoption; without one it does nothing.
+func (s *Store) NoteAdoptionForcedInstructions(key, text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.AdoptForcedBy == "" {
+		return
+	}
+	r.AdoptForcedNote = strings.TrimSpace(text)
 	s.items[key] = r
 	s.dirty = true
 }
@@ -2797,6 +2839,7 @@ func (s *Store) NoteReroute(key, head, login, by, reason string, now time.Time) 
 		return
 	}
 	r.RerouteTo, r.RerouteBy, r.RerouteAt, r.RerouteReason, r.RerouteHead = login, by, now, reason, head
+	r.ReroutedAt = now
 	r.RerouteFallbackAt = time.Time{}
 	s.items[key] = r
 	s.resetDampenerLocked(key)

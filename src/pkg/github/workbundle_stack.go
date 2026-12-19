@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -480,16 +481,23 @@ func (c *Client) rememberStackConsolidations(repo string, carried map[int]int, v
 	if c == nil {
 		return
 	}
+	next := StackConsolidationIndex{}
+	if len(carried) > 0 {
+		next = StackConsolidationIndex{carried: maps.Clone(carried), via: maps.Clone(via)}
+	}
+	// The index swap and its audit rows happen under stackRecordMu, so the
+	// rows follow the order the index was committed in.
+	c.stackRecordMu.Lock()
+	defer c.stackRecordMu.Unlock()
 	c.stackConsolidationsMu.Lock()
-	defer c.stackConsolidationsMu.Unlock()
 	if c.stackConsolidations == nil {
 		c.stackConsolidations = map[string]StackConsolidationIndex{}
 	}
-	if len(carried) == 0 {
-		c.stackConsolidations[strings.ToLower(repo)] = StackConsolidationIndex{}
-		return
-	}
-	c.stackConsolidations[strings.ToLower(repo)] = StackConsolidationIndex{carried: carried, via: via}
+	key := strings.ToLower(repo)
+	prev := c.stackConsolidations[key]
+	c.stackConsolidations[key] = next
+	c.stackConsolidationsMu.Unlock()
+	c.auditStackTransitions(repo, prev, next)
 }
 
 // StackCarriedIn reports the open stack PR carrying repo#number according

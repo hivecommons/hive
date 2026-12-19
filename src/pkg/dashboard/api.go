@@ -392,6 +392,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// every watched repo's open issues/PRs now instead of waiting out the
 	// governor's eval interval. Read-only — see handleReposRescan.
 	s.mux.HandleFunc("POST /api/repos/rescan", s.handleReposRescan)
+	s.mux.HandleFunc("GET /api/repos/rescan", s.handleReposRescanStatus)
 
 	// Per-repo agent pause (#6203): quiet one repo without stopping the hive.
 	// The repo travels in the request body, not the path, because a repos entry
@@ -428,6 +429,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/notes", s.handleMaintainerNotesList)
 	s.mux.HandleFunc("POST /api/notes", s.handleMaintainerNotesAdd)
 	s.mux.HandleFunc("DELETE /api/notes/{id}", s.handleMaintainerNotesDelete)
+	// Per-user Activity Monitor stars (api_stars.go); never written to GitHub.
+	s.mux.HandleFunc("GET /api/stars", s.handleStarsList)
+	s.mux.HandleFunc("PUT /api/stars", s.handleStarsSet)
 	s.mux.HandleFunc("POST /api/repos/{owner}/{repo}/items/{number}/decide-delegated", s.recordOperatorAction(s.handleRepoItemDecideDelegated))
 	s.mux.HandleFunc("POST /api/repos/{owner}/{repo}/issues/{number}/release", s.recordOperatorAction(s.handleRepoIssueRelease))
 	s.mux.HandleFunc("GET /api/repos/{owner}/{repo}/items/{number}/decide-delegated", s.handleRepoItemDecideDelegatedStatus)
@@ -795,6 +799,14 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// api_governor_budget_pace.go). Registered last so the api-reference
 	// citations stay put.
 	s.registerGovernorBudgetPaceRoutes()
+	// Single-PR read for an off-pod Clanker reviewer: the PR's metadata,
+	// changed files with their patch hunks and the head's check summary,
+	// served through the hive's own App credential so a review turn does not
+	// spend the shared GitHub budget on `gh pr view`, `gh pr diff` and
+	// `gh pr checks` (api_contribute_pr_read.go). Same Clanker reviewer gate
+	// as the review queue, plus the repo-scoped reviewer grant. Registered at
+	// the tail so the api-reference citations stay put.
+	s.mux.HandleFunc("GET /api/contribute/pr-read", s.handleContributePRRead)
 }
 
 var (

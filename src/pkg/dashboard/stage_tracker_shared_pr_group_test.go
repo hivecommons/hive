@@ -145,8 +145,8 @@ assert.deepStrictEqual(stageTrackerLoadSharedCollapsed(), {}, 'a malformed value
 func TestStageTrackerSharedPRGroupWiring(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
-		`ctx.shared = sharing ? Object.assign(stageTrackerSharedPRGroups(prepared, stages), { collapsed: _stageTrackerSharedCollapsed }) : null;`,
-		`const ordered = sharing ? stageTrackerSharedPRContiguous(prepared, stages, _stageTrackerSharedCollapsed) : prepared;`,
+		`ctx.shared = sharing ? Object.assign(stageTrackerSharedPRGroups(preparedPinned, stages), { collapsed: _stageTrackerSharedCollapsed }) : null;`,
+		`const ordered = sharing ? stageTrackerSharedPRContiguous(preparedPinned, stages, _stageTrackerSharedCollapsed) : preparedPinned;`,
 		`if (foldedShared > 0) page.total += foldedShared;`,
 		`if (typeof stageTrackerLoadSharedCollapsed === 'function') _stageTrackerSharedCollapsed = stageTrackerLoadSharedCollapsed();`,
 		`function hamSharedToggle(key) {`,

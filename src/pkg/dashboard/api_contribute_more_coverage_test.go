@@ -108,10 +108,13 @@ func TestCovK2_HandleAPIv1(t *testing.T) {
 		t.Fatalf("apiv1 no-auth: expected 401, got %d", rec.Code)
 	}
 
-	// Bearer with a bogus token (validated offline → "") → 401. Exercises the
-	// Bearer-prefix parsing branch.
+	// Bearer with a token GitHub rejects → 401. Exercises the Bearer-prefix
+	// parsing branch. The check is pointed at a mock answering 401: an
+	// unreachable GitHub is reported as 503, not as a bad credential.
+	ghMock, _ := tokenCheckMock(t, http.StatusUnauthorized, nil, "")
+	s.deps.Config.GitHub.OAuthAPIURLOverride = ghMock.URL
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
-	req.Header.Set("Authorization", "Bearer ghp_bogus")
+	req.Header.Set("Authorization", "Bearer ghp_bogus_covk2_apiv1")
 	rec := httptest.NewRecorder()
 	s.mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {

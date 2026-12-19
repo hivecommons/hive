@@ -47,21 +47,29 @@ function load(role) {
   vm.runInContext(`
     var _clankerAgent = null;
     var _clankerGrantsByLogin = new Map();
+    var _clankerGrantLimits = new Map();
+    var _clankerRunners = new Map();
     const CONTRIB_CLANKER_TIER_RANK = { newcomer: 0, advisor: 0, contributor: 1, trusted: 2, merger: 3 };
     const _clankerRolesOpen = new Set();
     ${fn('contributorCanGrantClankerRole')}
     ${fn('contributorClankerGranted')}
+    ${fn('contributorClankerNumberMap')}
+    ${fn('contributorClankerLimit')}
+    ${fn('contributorClankerRunning')}
     ${fn('contributorClankerInputID')}
     ${fn('contributorClankerRolesBodyID')}
     ${fn('contributorClankerSection')}
     ${fn('contributorClankerWrite')}
     ${fn('setContributorClankerGrant')}
     ${fn('removeContributorClankerGrant')}
+    ${fn('setContributorClankerMaxRunners')}
     globalThis.harness = {
-      setState(agent, grants) {
+      setState(agent, grants, limits, runners) {
         _clankerAgent = agent;
         _clankerGrantsByLogin = new Map();
         Object.keys(grants || {}).forEach(k => _clankerGrantsByLogin.set(k, new Set(grants[k])));
+        _clankerGrantLimits = contributorClankerNumberMap(limits, true);
+        _clankerRunners = contributorClankerNumberMap(runners, false);
       },
       grantsSnapshot() {
         const out = {};
@@ -71,6 +79,7 @@ function load(role) {
       section: contributorClankerSection,
       grant: setContributorClankerGrant,
       remove: removeContributorClankerGrant,
+      setMax: setContributorClankerMaxRunners,
     };
   `, ctx);
   return { h: ctx.harness, calls };
@@ -150,4 +159,42 @@ test('removing a grant is one action and keeps every other grant', async () => {
     { login: 'bob', role: 'scanner' },
   ]);
   assert.deepEqual(JSON.parse(JSON.stringify(h.grantsSnapshot())), { alice: ['scanner'], bob: ['scanner'] });
+});
+
+test('a granted role shows its runner cap and how many are running', () => {
+  const { h } = load('owner');
+  h.setState(AGENT, { alice: ['reviewer'] }, { alice: { reviewer: 2 } }, { alice: { reviewer: 1 } });
+  const html = h.section({ trust_tier: 'trusted' }, 'alice');
+  assert.match(html, /data-change-action="setContributorClankerMaxRunners"[^>]*data-arg0="alice"/);
+  assert.match(html, /value="2"/);
+  assert.match(html, /running 1/);
+});
+
+test('an ungranted role offers no cap control, and no cap reads as no cap', () => {
+  const { h } = load('owner');
+  h.setState(AGENT, { alice: ['reviewer'] });
+  const html = h.section({ trust_tier: 'trusted' }, 'alice');
+  // Only the granted reviewer row carries the numeric control.
+  assert.equal((html.match(/setContributorClankerMaxRunners/g) || []).length, 1);
+});
+
+test('setting a cap writes every grant and keeps the other caps', async () => {
+  const { h, calls } = load('owner');
+  h.setState(AGENT, { alice: ['reviewer'], bob: ['scanner'] }, { bob: { scanner: 3 } });
+  h.setMax('alice', 'reviewer', '4');
+  await new Promise(r => setImmediate(r));
+  const sent = JSON.parse(calls[0].opts.body);
+  assert.deepEqual(sent.clanker_agent_grants, [
+    { login: 'alice', role: 'reviewer', max_runners: 4 },
+    { login: 'bob', role: 'scanner', max_runners: 3 },
+  ]);
+});
+
+test('clearing a cap writes the grant without max_runners', async () => {
+  const { h, calls } = load('owner');
+  h.setState(AGENT, { alice: ['reviewer'] }, { alice: { reviewer: 2 } });
+  h.setMax('alice', 'reviewer', '');
+  await new Promise(r => setImmediate(r));
+  const sent = JSON.parse(calls[0].opts.body);
+  assert.deepEqual(sent.clanker_agent_grants, [{ login: 'alice', role: 'reviewer' }]);
 });
