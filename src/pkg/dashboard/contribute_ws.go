@@ -868,8 +868,8 @@ type WSMessage struct {
 	StandbyLane string `json:"standby_lane,omitempty"`
 	StandbyTier string `json:"standby_tier,omitempty"`
 	Prompt      string `json:"prompt,omitempty"`
-	// The review assignment and result use a pinned head and two artifacts.
-	HeadSHA      string `json:"head_sha,omitempty"`
+	// The review assignment and result carry two artifacts; the pinned head
+	// travels in HeadSHA below.
 	ReviewReport string `json:"review_report,omitempty"`
 	ReviewBody   string `json:"review_body,omitempty"`
 	// PlainTextAgentFooter is the assigning hub's setting for this task.
@@ -1099,8 +1099,8 @@ type WSMessage struct {
 	// from the headless path, which takes the CLI's exit code instead.
 	CompletionSignal string `json:"completion_signal,omitempty"`
 	// HeadSHA is the head a relay reports pushing on task_complete
-	// (completion_signal head_pushed). Optional and additive; an older relay
-	// omits it.
+	// (completion_signal head_pushed). On a review assignment it is the head
+	// the review is pinned to. Optional and additive; an older relay omits it.
 	HeadSHA string `json:"head_sha,omitempty"`
 	// ReleaseReason is the relay's own account of how the task ended:
 	// head_pushed (released for CI/review after a push) or no_head (finished
