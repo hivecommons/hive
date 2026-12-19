@@ -1997,9 +1997,9 @@ The hive takes over a PR only when **all** of these hold:
    hive restarts it. The hive's own comments, label writes and CI results do
    not. Leaving 071 / 072 ends the run; coming back starts a new one.
 3. Nothing says stop: no `hold`, `do-not-merge`, `needs-human` or
-   `hive/keep-open` label. The head is not on a fork: Adopt now makes a hive
-   copy, and a fork's code is never moved into one, so the timer never
-   promises a takeover it cannot make. No operator's Adopt now or reroute
+   `hive/keep-open` label. The head is not on a fork: a fork head takes the
+   fork takeover route (the `072` dwell, with its guards) instead of this
+   timer, so the timer never promises a takeover it cannot make. No operator's Adopt now or reroute
    to another clanker is pending.
 4. It is work the hive can do. The PR was sent back for a merge conflict, a
    failed check, or a change request from the review swarm or a review bot.

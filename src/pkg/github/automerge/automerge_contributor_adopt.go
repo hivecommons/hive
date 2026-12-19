@@ -1511,8 +1511,9 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 	}
 	if adoptionFromFork(obs) && !c.forkSupersedeAllowed(ctx, obs, policy, reason) {
 		// Every automatic supersede path (grace, offline, dco-rehome,
-		// in-place-stalled) ends here: the hive never copies fork code into
-		// the base repository on its own. The escalation pass parks the PR at
+		// in-place-stalled) ends here: only the guarded fork takeover
+		// (forkRehomeSupersedeEligible) copies fork code into the base
+		// repository on its own. The escalation pass parks the PR at
 		// 085 with adoptionBlockerText's maintainer ask. An operator's adopt
 		// (the "adoption/supersede" request or the forced mark) is the
 		// person's decision and may supersede an editable fork, the same

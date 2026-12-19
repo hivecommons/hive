@@ -47,7 +47,10 @@ automatically onto `hive/adopt-<n>` through `supersedeAdoptedPR` after the
 and only while every guard holds: an editable fork, a PR diff that
 publishes no `.github/workflows/` change, no sentinel alert, hold (including
 `hive-pause/<id>`) or reviewer hand-off to a person, and any test-deleting
-diff fence carried so the merge stays a person's. A head that cannot be
+diff fence carried so the merge stays a person's. The trade-off is
+deliberate (owner decision, hivecommons/hive#25415): the same-repository copy
+runs the fork's code with repository secrets, and the recorded diff fence plus
+the carried-fence gate are what make that safe. A head that cannot be
 taken over stays with its author and escalates to a person at `085` with
 `adoption-stalled:fork-rehome-refused`.
 

@@ -2737,7 +2737,12 @@ workflow or action files is still never published from the hive), a diff
 fence it trips (a test deletion) is carried in the copy's body so its merge
 stays a person's, and no sentinel alert, hold (a `hold`-class label, a
 configured hold or a `hive-pause/<id>` pause) or reviewer hand-off to a
-person stands. A head that cannot be taken over parks at `085` as
+person stands. **Trade-off (owner decision, 2026-12-19,
+hivecommons/hive#25415):** the copy is a same-repository branch, so the
+fork's code runs with the repository's secrets and write tokens. What makes
+that acceptable is the recorded diff fence plus the carried-fence gate (a
+fenced diff keeps its merge a person's) together with the guards above.
+A head that cannot be taken over parks at `085` as
 `adoption-stalled:fork-rehome-refused` with a maintainer ask naming the
 guard. The ask also names why the fork's own branch could not be updated
 when the hive can read it: a base-side change
