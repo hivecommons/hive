@@ -115,33 +115,41 @@ func TestResolvePlan_ExternalReadingSourceIsNotCompetedWith(t *testing.T) {
 // calls out is a contributor stranded waiting for a reading that can never be
 // produced, so this must be an explicit, named state.
 func TestResolvePlan_UnsupportedBackendIsNamed(t *testing.T) {
-	p := resolvePlan(envMap(map[string]string{"AGENT_BACKEND": "bob"}), fixedPoolDir("/pool"))
+	p := resolvePlan(envMap(map[string]string{"AGENT_BACKEND": "deepseek"}), fixedPoolDir("/pool"))
 	if p.publish {
-		t.Fatal("bob has no guard-supported quota reading; publishing must not start")
+		t.Fatal("deepseek has no guard-supported quota reading; publishing must not start")
 	}
-	if !strings.Contains(p.reason, "bob") || !strings.Contains(p.reason, "not a supported") {
+	if !strings.Contains(p.reason, "deepseek") || !strings.Contains(p.reason, "not a supported") {
 		t.Fatalf("reason %q must name the backend and say it is unsupported", p.reason)
 	}
 }
 
-// Copilot has no quota reader at all, so the relay holds it as
-// quota_unmeasurable from the first start. The publisher's stand-down reason
-// must say that and point at the ways out, not the generic "not supported".
-func TestResolvePlanCopilotNamesMissingReader(t *testing.T) {
-	p := resolvePlan(envMap(map[string]string{"AGENT_BACKEND": "copilot"}), fixedPoolDir("/tmp/pool"))
-	if p.publish {
-		t.Fatal("copilot has no quota reader; publishing must not start")
+// A missing or invalid allowance must leave the reading unprovisioned so
+// contributors can still use the existing budget and admit options.
+func TestResolvePlan_CopilotNeedsAllowance(t *testing.T) {
+	for _, raw := range []string{"", "0", "-5", "abc"} {
+		p := resolvePlan(envMap(map[string]string{
+			"AGENT_BACKEND": "copilot",
+			"HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE": raw,
+		}), fixedPoolDir("/pool"))
+		if p.publish || !strings.Contains(p.reason, "HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE") {
+			t.Fatalf("allowance %q: plan = %+v, want stand-down naming the allowance variable", raw, p)
+		}
 	}
-	if !strings.Contains(p.reason, "copilot has no built-in quota reader") {
-		t.Fatalf("reason %q must name the missing Copilot reader", p.reason)
+	p := resolvePlan(envMap(map[string]string{
+		"AGENT_BACKEND": "copilot",
+		"HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE": "300",
+	}), fixedPoolDir("/pool"))
+	if !p.publish || p.copilotAllowance != 300 {
+		t.Fatalf("plan = %+v, want publishing with allowance 300", p)
 	}
 }
 
 // Every guard-supported backend the relay knows must resolve to a publisher,
 // or that backend is stranded on the unprovisioned admit.
 func TestResolvePlan_EveryGuardSupportedBackendPublishes(t *testing.T) {
-	for _, backend := range []string{"claude", "codex", "agy", "gemini", "kiro"} {
-		p := resolvePlan(envMap(map[string]string{"AGENT_BACKEND": backend}), fixedPoolDir("/pool"))
+	for _, backend := range []string{"claude", "codex", "agy", "gemini", "kiro", "copilot"} {
+		p := resolvePlan(envMap(map[string]string{"AGENT_BACKEND": backend, "HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE": "300"}), fixedPoolDir("/pool"))
 		if !p.publish {
 			t.Fatalf("backend %s must publish, got reason %q", backend, p.reason)
 		}
@@ -277,9 +285,9 @@ func TestStartPublisher_SupportedBackendRunsAndStops(t *testing.T) {
 func TestStartPublisher_UnsupportedBackendStartsNothing(t *testing.T) {
 	ctx, cancel := cancelledCtx()
 	defer cancel()
-	done, ok := startPublisher(ctx, plan{backend: "copilot", poolDir: t.TempDir()})
+	done, ok := startPublisher(ctx, plan{backend: "deepseek", poolDir: t.TempDir()})
 	if ok {
-		t.Fatal("copilot must not get a publisher")
+		t.Fatal("deepseek must not get a publisher")
 	}
 	if done != nil {
 		t.Fatal("a refused backend must not hand back a channel to wait on")

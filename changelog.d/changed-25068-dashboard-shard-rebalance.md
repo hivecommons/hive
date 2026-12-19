@@ -1,1 +1,0 @@
-- The pkg/dashboard test lanes in v2 Tests now run as 7 ordered slices (was 6) and 6 shuffled slices (was 5), cutting the slowest dashboard shard from about 340s to about 290s per PR without removing any test or coverage profile; the `test` and `coverage` check names are unchanged ([#25068](https://github.com/hivecommons/hive/issues/25068)).

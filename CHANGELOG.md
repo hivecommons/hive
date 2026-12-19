@@ -11,6 +11,75 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.326.0)
+
+### Added
+
+- Contributor relays with Git 2.31 or newer can use a hive-lent key to push signed rework commits to the existing PR branch without replacing the contributor's normal credentials. The push command refuses workflow-file changes, never force-pushes, and reports a refusal to the hive only when GitHub itself refused the push, so a network failure or timeout asks the agent to retry and the hive keeps lending the PR ([#25022](https://github.com/hivecommons/hive/issues/25022)).
+
+### Fixed
+
+- Governor wakes retry stale repository enumerations and can dispatch last-good work after a hive-wide enumeration failure (the open-PR and issue-claim guards still apply to it), with a dashboard alert for repeated freshness blackouts. Manual repository rescans now return immediately and report completion asynchronously, including from the stage tracker's retry action; a panic in the background scan is recovered and reported as failed instead of leaving the Rescan button stuck ([#25195](https://github.com/hivecommons/hive/issues/25195), [#25315](https://github.com/hivecommons/hive/pull/25315)).
+
+## 2026-12-19 (v6.325.1)
+
+### Fixed
+
+- The clanker-requested policy's close mode now closes the PR: its close had no write-back kind policy, so the gate refused it after the "has been closed" notice was already posted, leaving the PR open and held. The close is now allowed wherever an owner set the repository to close, and a refused close writes nothing ([#25191](https://github.com/hivecommons/hive/issues/25191)).
+- Live ClankeR-run agents now appear in the dashboard's "All agents" sidebar section on page load, because `/api/status` and the initial SSE status frame carry the server-derived `clankerAgents` and `doctors` rows instead of leaving them only on the fast agent-status frame, which a busy hive's frequent full-status broadcasts suppress. The sidebar also repaints them on every full-status render, so a quiet agent-status stream can no longer leave live agents invisible.
+
+## 2026-12-19 (v6.325.0)
+
+### Added
+
+- Contributor MCP usage model (`pkg/contributorusage`): an external agent's usage state (`ok`, `limited`, `frozen`, `unknown`) and `resets_at`, from ccleft where the hive can measure the account and from the agent's own report otherwise (a reading's identity and source are set by the caller's trusted context, never by the report itself, a failed ccleft probe keeps the last ccleft verdict rather than deferring to the self-report, and no frozen reading stands longer than seven days unless repeated), plus the takeover predicate: a frozen holder's task is takeover-eligible when it is High priority and the holder has been frozen for multiple days, when it is due before the holder's usage resets, or when it has any due date and the holder is frozen with no reset. An `unknown` state is never eligible. Claim readers are not wired to it yet, so claims still release on their TTL alone ([#25288](https://github.com/hivecommons/hive/issues/25288)).
+
+### Fixed
+
+- Date every Inbox item: a Plaud recording renamed upstream no longer loses the date its old name carried. The fact keeps the recording time it already knew (and records which field it came from), and a source that never dated an item is shown under the hive's own ingest time, labelled as such on hover, instead of a "no date" row and an undated group that also split the sort from the grouping. An item can no longer reach the list without a date, and that ingest date stays put between refreshes for every source rather than reading as "just now" on each poll. A dibs idea or spek seed file sent from the Inbox no longer states that ingest date as the recording time (#25208).
+- Fix the Inbox reading pane's empty state painting under the item list: the pane's column is now reserved whether or not an item is open, so the empty state sits exactly where a selected item's content will and the layout no longer jumps on the first selection. On a phone the empty pane takes no column at all; the list keeps the full width until an item is opened (#25208).
+- The six expandable left-menu rows (Inbox, Calendar, Customers, Inception, Projects, Contributors) now use the same chevron as All agents and Hive Doctors: the same glyph and size, and it sits next to the row's icon instead of being marooned in a wide centred button box. The control is still a native button with `aria-expanded`/`aria-controls` and its Show/Hide name, and on touch screens its tap target grows with the row. Follow-up to [#25223](https://github.com/hivecommons/hive/pull/25223) and [#25342](https://github.com/hivecommons/hive/pull/25342).
+
+## 2026-12-19 (v6.324.1)
+
+### Fixed
+
+- A relay contributor's issue claim could outlive every trace of its holder: the disconnect release needs the live connection it tears down, so a killed relay process, a restarted spoke or a restarted hub left the issue rendering "Claimed · @x's clanker" with no socket behind it and no other producer willing to take it ([#25250](https://github.com/hivecommons/hive/issues/25250)). The hub now reaps a contributor claim whose holder has had no live contributor connection for `governor.claims.liveness_grace_s` (default 5m; negative turns it off), through the same release path as a disconnect release, so the forge marker and labels move and the issue is claimable on the next cycle; human, hive-agent, PR-held and re-asserted claims are never touched.
+- The stalled-adoption note on a fork PR no longer tells a maintainer to reply `/hive decision reroute` when the write-back gate keeps stage labels off the PR; it points at the dashboard row's Reroute and the admin MCP `repository.item_decision` operation, which do work there (#25305).
+
+## 2026-12-19 (v6.324.0)
+
+### Added
+
+- A Copilot contributor relay can now be quota-guarded: set `HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE` to the plan's included premium requests per month, and the quota publisher reads Copilot premium-request usage instead of leaving the relay held as `quota_unmeasurable`. Fixes hivecommons/hive#25129.
+
+## 2026-12-19 (v6.323.2)
+
+### Changed
+
+- The left menu's All agents section now draws one line per person and role for ClankeR-run agents: a contributor running several relay instances of the same role (for example seven `scanner` connections) sees a single row with a `×N` suffix instead of N identical rows, and the row's hover lists every `c-` relay id oldest first so the individual instances stay identifiable. A single instance keeps the existing row unchanged, and the section's "(n)" count still counts instances, not rows.
+
+### Fixed
+
+- A stage-072 PR that briefly leaves 072 and comes back on the same head no longer gets a fresh rework requeue budget: the hub now keeps the 15-minute spacing and the three-requeue cap per head across stage flaps ([#25169](https://github.com/hivecommons/hive/issues/25169)).
+
+## 2026-12-19 (v6.323.1)
+
+### Fixed
+
+- The hourly coverage monitor (`coverage-hourly.yml`) kept measuring `v5` after `v6` became the default branch, so it filed [#25272](https://github.com/hivecommons/hive/issues/25272) for a work-budget ack flake that `v6` had already fixed. It now measures `v6`, and the quality report (`quality-report.yml`, `quality-report.py`) publishes from and queries `v6` to match, so coverage-drop issues and the README badges reflect the branch operators actually ship from ([#25274](https://github.com/hivecommons/hive/pull/25274)).
+- The Hive Doctors sidebar list (and Clanker-run agents) now appears on a busy hive: the fast agent-status frame that carries them is no longer skipped right after every full status frame, and a change in that set is always sent, so a doctor that connects or disconnects shows up within one poll instead of only after agent activity (#25349).
+
+## 2026-12-19 (v6.323.0)
+
+### Added
+
+- Settings → Features now warns when a self-hosted hive's hub can ask Ask Hive questions as the owner's hub login over the hub tunnel, which applies whenever Ask is on in hub or direct mode, and `governor.feature_settings` in the admin MCP can turn Ask on or off and set its mode, naming the tunnel in its preview ([#25134](https://github.com/hivecommons/hive/issues/25134)).
+
+### Changed
+
+- The pkg/dashboard test lanes in v2 Tests now run as 7 ordered slices (was 6) and 6 shuffled slices (was 5), cutting the slowest dashboard shard from about 340s to about 290s per PR without removing any test or coverage profile; the `test` and `coverage` check names are unchanged ([#25068](https://github.com/hivecommons/hive/issues/25068)).
+
 ## 2026-12-19 (v6.322.1)
 
 ### Changed

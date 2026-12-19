@@ -2045,6 +2045,12 @@ func (r *ActionableResult) Stale() bool {
 	return r != nil && len(r.StaleRepos) > 0
 }
 
+// AllStale reports whether every repo's share of the result was served from
+// the last-good enumeration, i.e. nothing in it was fetched this pass.
+func (r *ActionableResult) AllStale() bool {
+	return r.Stale() && len(r.StaleRepos) == len(r.TotalByRepo)
+}
+
 type RepoCounts struct {
 	Issues int `json:"issues"`
 	PRs    int `json:"prs"`

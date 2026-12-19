@@ -324,7 +324,9 @@ set yourself is never rewritten, so an explicit `@latest` still floats.
   recordings is two or three MCP calls each, so the bar is what tells you
   it is moving.
 - Facts carry `source: plaud`, `attr_plaud_file_id`, `attr_recorded_at`,
-  `attr_duration_ms`, `attr_device_serial` and `attr_plaud_content`
+  `attr_recorded_at_source` (which Plaud field dated it: `start`,
+  `created`, `modified` or `name`), `attr_duration_ms`,
+  `attr_device_serial` and `attr_plaud_content`
   (`ready`, or `pending` while Plaud has produced neither a summary nor a
   transcript; pending facts are re-fetched on every sync, 25 at most). The
   body has `## Summary (Plaud)`, `## Transcript` (the best block the

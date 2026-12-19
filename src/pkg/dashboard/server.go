@@ -360,8 +360,10 @@ type Server struct {
 	// Operator-initiated repository rescan (POST /api/repos/rescan). The
 	// mutex guards all three: repoRescanInFlight collapses concurrent
 	// presses onto one GitHub sweep, repoRescanAt is the debounce clock, and
-	// repoRescanLast is the counts a debounced/in-flight caller is answered
-	// with so the UI never has to render an empty result.
+	// repoRescanLast is the latest attempt: the GET endpoint's answer (status
+	// rescanned, or failed with an Error and zero counts), and the counts a
+	// debounced/in-flight caller is answered with so the UI never has to
+	// render an empty result.
 	repoRescanMu       sync.Mutex
 	repoRescanInFlight bool
 	repoRescanAt       time.Time
@@ -453,6 +455,9 @@ type Server struct {
 
 	// lastFullBroadcast is guarded by statusMu (set/read alongside s.status).
 	lastFullBroadcast time.Time
+	// lastAgentRunnersSig is the doctor and Clanker-run agent set last sent in
+	// an agent-status frame. Guarded by statusMu.
+	lastAgentRunnersSig string
 
 	// statusSeq / statusMutationEpoch power the stale-snapshot guard (#4348).
 	// statusSeq increments on every published full snapshot and travels in the
@@ -974,7 +979,19 @@ type StatusPayload struct {
 	// HiddenAgentInfo (status_builder.go).
 	HiddenAgents     []HiddenAgentInfo         `json:"hiddenAgents,omitempty"`
 	ConfiguredAgents []FrontendConfiguredAgent `json:"configuredAgents"`
-	Governor         FrontendGovernor          `json:"governor"`
+	// ClankerAgents lists the hive agents live Clanker connections are running
+	// right now, keyed by connection like the agent-status payload's copy (see
+	// ContributeWSHub.ClankerAgents). Stamped on the response copy at serve
+	// time, never on the cached snapshot: a page load or a status poll alone
+	// must show the live Clanker rows even when the fast agent-status stream is
+	// quiet (it can be starved by full-broadcast suppression; see
+	// BroadcastAgentStatus).
+	ClankerAgents []FrontendClankerAgent `json:"clankerAgents,omitempty"`
+	// Doctors lists the Clanker-run hive doctors currently connected (see
+	// ContributeWSHub.ClankerDoctors), stamped at serve time for the same
+	// reason as ClankerAgents.
+	Doctors  []FrontendDoctor `json:"doctors,omitempty"`
+	Governor FrontendGovernor `json:"governor"`
 	// YourTurn is the hive-wide your-turn count and its collapsed root
 	// causes (computeCriticalPath); the phone widget's YOUR TURN cells read
 	// the root causes.
@@ -4425,9 +4442,36 @@ func (s *Server) buildFrontendInception() *FrontendInception {
 	return &FrontendInception{Active: false}
 }
 
+// agentRunnersSignature identifies the doctor and Clanker-run agent set in an
+// agent-status payload, so a change in it can be told apart from a redundant
+// liveness frame.
+func agentRunnersSignature(p *AgentStatusPayload) string {
+	if p == nil {
+		return ""
+	}
+	return fmt.Sprintf("%v|%v", p.Doctors, p.ClankerAgents)
+}
+
+// agentStatusSkippedAfterFull reports whether the fast agent-status frame is
+// redundant because a full status frame just went out. The sidebar now also
+// reads both lists from the full status payload (see statusForDashboard), so a
+// skip here can no longer empty the section; a frame that still lists any of
+// them, or whose set changed since the last frame sent (a doctor that
+// disconnected), is never skipped, so the fast path keeps its liveness role.
+func agentStatusSkippedAfterFull(recentFull bool, p *AgentStatusPayload, runnersChanged bool) bool {
+	if !recentFull {
+		return false
+	}
+	if p != nil && (len(p.Doctors) > 0 || len(p.ClankerAgents) > 0) {
+		return false
+	}
+	return !runnersChanged
+}
+
 // BroadcastAgentStatus sends a lightweight agent-only SSE event on a fast
 // cadence. Skipped if a full status was broadcast within the last 5 seconds
-// to avoid redundant renders on the frontend.
+// to avoid redundant renders on the frontend, except when it carries doctors
+// or Clanker-run agents (see agentStatusSkippedAfterFull).
 func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
 	// The fast agent-only payload is built without the hub, so stamp the
 	// server's runner record here before it is cached or sent: an agent a
@@ -4443,10 +4487,15 @@ func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
 	// left serving eval-cycle-old liveness (#7526).
 	s.RefreshAgentSnapshot(payload)
 
-	s.statusMu.RLock()
+	sig := agentRunnersSignature(payload)
+	s.statusMu.Lock()
 	recentFull := time.Since(s.lastFullBroadcast) < agentSkipAfterFullBroadcastS
-	s.statusMu.RUnlock()
-	if recentFull {
+	skip := agentStatusSkippedAfterFull(recentFull, payload, s.lastAgentRunnersSig != sig)
+	if !skip {
+		s.lastAgentRunnersSig = sig
+	}
+	s.statusMu.Unlock()
+	if skip {
 		return
 	}
 

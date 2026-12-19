@@ -314,6 +314,10 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
       execFile: fakeExecFile,
       spawn: fakeSpawn,
       execFileSync: fakeExecFileSync,
+      spawnSync: (bin, args) => {
+        assert.deepStrictEqual([bin, args], ['git', ['--version']]);
+        return { stdout: 'git version 2.45.0\n' };
+      },
     },
     ws: class FakeWebSocket {
       static get OPEN() { return 1; }
@@ -5089,6 +5093,60 @@ function attachHubSinks(relay) {
   hubs[1].ws = { readyState: 1, send: p => sentB.push(JSON.parse(p)) };
   return { hubs, sentA, sentB };
 }
+
+test('#25022 lent credentials stay bound to the task and issuing hub', () => {
+  const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_REWORK_FANOUT: '1' } });
+  try {
+    const { hubs: [owner, other], sentA } = attachHubSinks(relay);
+    const task = {
+      kind: 'fix-pr', task_id: 'lent-42', task_gen: 12, host: 'github.com',
+      prompt: 'Run $HIVE_FIX_PUSH --pr base/project#42',
+      fix_prs: [{
+        repo: 'base/project', number: 42, lent_push: true,
+        head_repo: 'fork/project', head_ref: 'fix/branch', head_sha: 'a'.repeat(40),
+      }],
+    };
+    const token = 'ghs_test_lent_push';
+    const frame = {
+      type: 'fix_push_credential', task_id: task.task_id, task_gen: task.task_gen,
+      repo: 'base/project', number: 42, github_token: token,
+      token_expires_at: new Date(Date.now() + 600000).toISOString(),
+    };
+    const receive = (msg, hub = owner) => relay.handleMessage(JSON.stringify(msg), hub);
+    fs.writeFileSync(relay.GH_TOKEN_CACHE, 'the primary key', { mode: 0o600 });
+    receive(frame);
+    assert.ok(!fs.existsSync(relay.FIX_PUSH_DIR));
+    relay.deferredFixes.push({ task, hub: owner });
+    relay.setCliReady(true);
+    assert.equal(relay.startReworkFanout(owner, 'test'), false);
+    assert.equal(relay.deferredFixes[0].task, task);
+    assert.match(relay.resolveTaskPrompt(task), /fix-push\.js' --pr base\/project#42/);
+    receive(frame, other);
+    receive({ ...frame, task_gen: 13 });
+    assert.ok(!fs.existsSync(relay.FIX_PUSH_DIR));
+    receive(frame);
+    assert.equal(fs.readFileSync(relay.GH_TOKEN_CACHE, 'utf8'), 'the primary key');
+    const file = path.join(relay.FIX_PUSH_DIR, 'hive-fix-push-lent-42.json');
+    assert.ok(fs.existsSync(file));
+
+    fs.writeFileSync(`${file}.result`, JSON.stringify({ result: 'refused', detail: `refused ${token}` }), { mode: 0o600 });
+    const done = { type: 'task_complete', task_id: task.task_id, task_gen: task.task_gen, seq: 1 };
+    relay.sendTo(other, done);
+    assert.ok(fs.existsSync(file));
+    relay.sendTo(owner, done);
+    const report = sentA.find(msg => msg.type === 'task_complete');
+    assert.equal(report.lent_push_result, 'refused');
+    assert.equal(report.lent_push_detail, 'refused ***');
+    assert.deepEqual(fs.readdirSync(relay.FIX_PUSH_DIR), []);
+
+    receive(frame);
+    receive({ type: 'task_revoke', task_id: task.task_id }, other);
+    assert.ok(fs.existsSync(file));
+    receive({ type: 'task_revoke', task_id: task.task_id });
+    assert.deepEqual(relay.deferredFixes, []);
+    assert.deepEqual(fs.readdirSync(relay.FIX_PUSH_DIR), []);
+  } finally { teardown(relay); }
+});
 
 function withImmediateTimers(fn) {
   const origSetTimeout = global.setTimeout;
@@ -16026,6 +16084,11 @@ test('#22731 a fix-pr task\'s own target PR is attributed once its head moves', 
       task: { ...task, fix_prs: [{ ...task.fix_prs[0], rerouted_from: 'someone-else' }] },
     });
     assert.strictEqual(rerouted.status, relay.PR_ATTRIBUTION_CONFIRMED, 'a reroute grants another contributor\'s PR');
+    const lent = relay.prAttributionEvidence(meta('6c4de6c0000000', { author: { login: 'someone-else' } }), {
+      ...opts,
+      task: { ...task, fix_prs: [{ ...task.fix_prs[0], lent_push: true }] },
+    });
+    assert.strictEqual(lent.status, relay.PR_ATTRIBUTION_CONFIRMED, 'a lent key grants another contributor\'s PR');
 
     // Any other PR on a fix-pr task's pane is judged by the ordinary rules.
     const other = relay.prAttributionEvidence(
@@ -18861,6 +18924,33 @@ test('#6967 a supported backend reads the published pool-keyed reading (healthy 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('#25129 copilot is a guard-supported backend', () => {
+  const dir = poolDir6967();
+  publishReading6967(dir, 'copilot', JSON.stringify({ state: 'available', limits: [{ id: 'monthly-premium-requests', kind: 'monthly', pct_remaining: 55 }] }));
+  const relay = loadRelay({ backend: 'copilot', env: { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: dir, HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED: '', HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE: '300' } });
+  try {
+    assert.strictEqual(relay.readContributorQuotaReading().state, 'available');
+    assert.strictEqual(relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' }).admit, true);
+  } finally {
+    teardown(relay);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('#25129 copilot without a valid allowance stays unprovisioned with an explicit pool dir', () => {
+  for (const raw of ['', '0', 'abc', '-1', '1.5', '9223372036854775808']) {
+    const dir = poolDir6967();
+    const relay = loadRelay({ backend: 'copilot', env: { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: dir, HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE: raw } });
+    try {
+      assert.strictEqual(relay.readContributorQuotaReading().state, 'unprovisioned', `allowance ${JSON.stringify(raw)}`);
+      assert.strictEqual(relay.evaluateContributorQuota({ title: 'x', complexity: 'medium' }).admit, true);
+    } finally {
+      teardown(relay);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 test('#6967 a supported backend holds on a below-reserve published reading', () => {
   const dir = poolDir6967();
   publishReading6967(dir, 'codex', JSON.stringify({ state: 'available', limits: [{ id: 'five_hour', kind: 'five_hour', pct_remaining: 5 }] }));
@@ -18908,11 +18998,11 @@ test('#6967 a probe-error reading (state unknown) published by Go holds, never a
 });
 
 test('#6967 an unsupported backend keeps unprovisioned/admit even with a pool dir (AC#7)', () => {
-  // copilot has no quota adapter; the flip must not strand it holding. With a
+  // pi has no quota adapter; the flip must not strand it holding. With a
   // pool dir set but no reading, it stays `unprovisioned` and admits, exactly
   // as before — the guard is unavailable, not on.
   const dir = poolDir6967();
-  const relay = loadRelay({ backend: 'copilot', env: { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: dir } });
+  const relay = loadRelay({ backend: 'pi', env: { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: dir } });
   assert.strictEqual(relay.readContributorQuotaReading().state, 'unprovisioned',
     'an unsupported backend never adopts the published-reading hold');
   assert.strictEqual(relay.evaluateContributorQuota({ title: 'x' }).admit, true);
@@ -19093,12 +19183,12 @@ test('#7002 unknown readings still hold', () => {
 });
 
 test('#6987 an unsupported backend is unchanged under the default derivation (AC#7)', () => {
-  // copilot has no adapter. Even with a reading sitting in the derived dir, an
+  // pi has no adapter. Even with a reading sitting in the derived dir, an
   // unsupported backend never adopts it: it stays unprovisioned/admit, so the
   // default-on change never strands a backend with no adapter (#6833 criterion 8).
   const base = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'xdg6987-'));
-  publishDefaultReading6987(base, 'copilot', JSON.stringify({ state: 'available', limits: [{ id: 'weekly', kind: 'weekly', pct_remaining: 3 }] }));
-  const relay = loadRelay({ backend: 'copilot', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' } });
+  publishDefaultReading6987(base, 'pi', JSON.stringify({ state: 'available', limits: [{ id: 'weekly', kind: 'weekly', pct_remaining: 3 }] }));
+  const relay = loadRelay({ backend: 'pi', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' } });
   assert.strictEqual(relay.readContributorQuotaReading().state, 'unprovisioned',
     'an unsupported backend ignores the published reading and stays guard-unavailable');
   assert.strictEqual(relay.evaluateContributorQuota({ title: 'x' }).admit, true);
@@ -19273,12 +19363,12 @@ test('#22729 a stale reading in an EXPLICIT pool dir still holds', () => {
 });
 
 test('#6987 the marker never affects an unsupported backend', () => {
-  // copilot has no adapter, so no publisher will ever feed its pool; even a
+  // pi has no adapter, so no publisher will ever feed its pool; even a
   // fresh marker (e.g. leftover from a mis-keyed write) must not hold it
   // (#6833 criterion 8 — unchanged behaviour for backends with no adapter).
   const base = fs.mkdtempSync(path.join(__dirname, '..', '.relay-test-tmp', 'xdg6987b-'));
-  publishDefaultMarker6987(base, 'copilot');
-  const relay = loadRelay({ backend: 'copilot', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' } });
+  publishDefaultMarker6987(base, 'pi');
+  const relay = loadRelay({ backend: 'pi', env: { XDG_CONFIG_HOME: base, HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' } });
   assert.strictEqual(relay.readContributorQuotaReading().state, 'unprovisioned');
   assert.strictEqual(relay.evaluateContributorQuota({ title: 'x' }).admit, true);
   teardown(relay);
@@ -26749,9 +26839,9 @@ test('#24538 no quota reading holds by default as quota_unmeasurable, and the op
   } finally { console.warn = warn; console.log = log; teardown(admit); }
 });
 
-// #25126: copilot has no built-in quota reader, so the unprovisioned warning
-// must say so and name the three ways out instead of the generic message.
-test('#25126 copilot unprovisioned warning names the missing reader and the three options', () => {
+// #25126/#25129: an unprovisioned Copilot relay names the built-in
+// allowance option alongside the existing ways to proceed.
+test('#25126 copilot unprovisioned warning names the missing reading and the four options', () => {
   const none = { HIVE_CONTRIBUTOR_QUOTA_POOL_DIR: '', HIVE_CONTRIBUTOR_QUOTA_READING_FILE: '', HIVE_CONTRIBUTOR_QUOTA_READING_JSON: '' };
   const warn = console.warn;
   const log = console.log; console.log = () => {};
@@ -26761,9 +26851,9 @@ test('#25126 copilot unprovisioned warning names the missing reader and the thre
   try {
     const d = held.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
     assert.deepStrictEqual([d.admit, d.reason], [false, 'quota_unmeasurable']);
-    const copilot = warned.filter(w => w.includes('copilot backend has no built-in quota reader'));
+    const copilot = warned.filter(w => w.includes('copilot backend has no quota reading configured'));
     assert.strictEqual(copilot.length, 1, `want one copilot warning, got ${JSON.stringify(warned)}`);
-    for (const needle of ['--budget-kind pay_per_use', 'HIVE_CONTRIBUTOR_QUOTA_READING_FILE', 'HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit']) {
+    for (const needle of ['HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE=<n>', '--budget-kind pay_per_use', 'HIVE_CONTRIBUTOR_QUOTA_READING_FILE', 'HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit']) {
       assert.ok(copilot[0].includes(needle), `warning must mention ${needle}: ${copilot[0]}`);
     }
   } finally { teardown(held); }
@@ -26772,7 +26862,7 @@ test('#25126 copilot unprovisioned warning names the missing reader and the thre
   try {
     const d = admit.evaluateContributorQuota({ title: 'x', complexity: 'medium' });
     assert.deepStrictEqual([d.admit, d.reason], [true, 'unprovisioned']);
-    const copilot = warned.filter(w => w.includes('copilot backend has no built-in quota reader'));
+    const copilot = warned.filter(w => w.includes('copilot backend has no quota reading configured'));
     assert.strictEqual(copilot.length, 1, `want one copilot warning, got ${JSON.stringify(warned)}`);
     assert.ok(copilot[0].includes('may consume paid premium requests'), copilot[0]);
   } finally { console.warn = warn; console.log = log; teardown(admit); }
