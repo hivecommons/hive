@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.329.1)
+
+### Fixed
+
+- A fork pull request whose work an owner rerouted to another clanker is no longer parked again for a decision 25 minutes after that clanker pushes just because the original author is offline; it now waits for the normal returned-to-contributor dwell ([#25387](https://github.com/hivecommons/hive/issues/25387)).
+
 ## 2026-12-19 (v6.329.0)
 
 ### Added
