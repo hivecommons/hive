@@ -277,6 +277,36 @@ func TestExternalReviewVerdictArrayRefusesDuplicatePerspective(t *testing.T) {
 	}
 }
 
+// The route installs the configured admission limits on the GitHub client on
+// every request, so a limit raised or lowered in the dashboard applies to the
+// next verdict without a hive restart. This install is the only place the live
+// limits reach the client, so the test asserts the value the config holds: a
+// limit of 1 admits one verdict and refuses the second, which the default of
+// 30 would not do.
+func TestExternalReviewVerdictRouteInstallsLiveAdmissionLimits(t *testing.T) {
+	posted := 0
+	srv := newExternalVerdictRouteServer(t, &posted)
+	one := 1
+	srv.deps.Config.Review.ExternalVerdicts.ReviewerLimitPerHour = &one
+
+	first := postExternalVerdictAsReviewer(srv, externalVerdictRouteBody(t, "o/r", 56, externalVerdictRouteReport("o/r", 56, "correctness")))
+	if first.Code != http.StatusOK {
+		t.Fatalf("first status = %d, want %d; body=%s", first.Code, http.StatusOK, first.Body.String())
+	}
+
+	second := postExternalVerdictAsReviewer(srv, externalVerdictRouteBody(t, "o/r", 57, externalVerdictRouteReport("o/r", 57, "correctness")))
+	if second.Code != http.StatusTooManyRequests {
+		t.Fatalf("second status = %d, want %d; body=%s", second.Code, http.StatusTooManyRequests, second.Body.String())
+	}
+	resp := decodeExternalVerdictResponse(t, second)
+	if reason, _ := resp["reason"].(string); !strings.Contains(reason, "review.external_verdicts.reviewer_limit_per_hour") {
+		t.Fatalf("refusal reason = %q, want the configured limit named", reason)
+	}
+	if posted != 1 {
+		t.Fatalf("posted %d reviews, want only the admitted one", posted)
+	}
+}
+
 // The single-object path is unchanged: one perspective field, no perspective
 // set, and one review.
 func TestExternalReviewVerdictSingleObjectPathUnchanged(t *testing.T) {

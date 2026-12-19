@@ -104175,13 +104175,31 @@ function burnAreaChart() {
     // ── Review Gate → External review verdicts (review.external_verdicts) ──
     // The route by which a reviewer outside the hive records a verdict. The
     // block is owner-only and off by default; an empty grant list admits nobody
-    // even while it is on. The grant editor stages the whole block (enabled
-    // plus every grant) because the server replaces it whole on each PUT.
+    // even while it is on. The editor stages the whole block (enabled, the two
+    // admission limits and every grant) because the server replaces it whole
+    // on each PUT, so dropping a key would clear it.
+    //
+    // externalVerdictLimitNumber returns the whole number an admission-limit
+    // input holds, or null when it is empty (meaning "use the server default").
+    // A value that is not a number is passed through as typed so the server
+    // refuses it by field name rather than the editor silently substituting
+    // a different limit.
+    function externalVerdictLimitNumber(value) {
+      if (value === null || value === undefined || String(value).trim() === '') return null;
+      const n = Number(value);
+      return Number.isFinite(n) ? n : String(value).trim();
+    }
+
     function externalVerdictsNormalized(value) {
       const ev = value || {};
       const grants = Array.isArray(ev.grants) ? ev.grants : [];
       return {
         enabled: ev.enabled === true,
+        // The admission limits are a backstop against a runaway client, not a
+        // budget. They belong to the block and travel with every edit, or a
+        // grant change would clear a raised limit.
+        reviewer_limit_per_hour: externalVerdictLimitNumber(ev.reviewer_limit_per_hour),
+        pr_limit_per_hour: externalVerdictLimitNumber(ev.pr_limit_per_hour),
         grants: grants.filter(g => g && typeof g === 'object').map(g => ({
           login: String(g.login || '').trim(),
           // The stored role is preserved, never forced to reviewer: the
@@ -104238,12 +104256,19 @@ function burnAreaChart() {
 
     function externalVerdictsFromDOM() {
       const sw = document.getElementById('rv-external-verdicts-switch');
+      const reviewerLimit = document.getElementById('rv-external-verdicts-reviewer-limit');
+      const prLimit = document.getElementById('rv-external-verdicts-pr-limit');
       const grants = Array.from(document.querySelectorAll('#rv-external-verdicts .ev-grant-row')).map(row => ({
         login: (row.querySelector('.ev-grant-login') || {}).value || '',
         role: (() => { const el = row.querySelector('.ev-grant-role'); return el ? (el.dataset.role || '') : 'reviewer'; })(),
         repos: Array.from(row.querySelectorAll('.ev-repo-chip')).map(chip => chip.dataset.repo || '')
       }));
-      return externalVerdictsNormalized({ enabled: !!(sw && sw.classList.contains('on')), grants });
+      return externalVerdictsNormalized({
+        enabled: !!(sw && sw.classList.contains('on')),
+        reviewer_limit_per_hour: reviewerLimit ? reviewerLimit.value : null,
+        pr_limit_per_hour: prLimit ? prLimit.value : null,
+        grants
+      });
     }
 
     function externalVerdictsStage(next, opts) {
@@ -104294,6 +104319,14 @@ function burnAreaChart() {
           <div class="config-toggle">
             <div class="config-toggle-switch ${ev.enabled ? 'on' : ''}" id="rv-external-verdicts-switch" data-ux-tier="advanced" data-action="gh106" role="switch" aria-checked="${ev.enabled ? 'true' : 'false'}"></div>
             <span class="config-toggle-label">Allow granted outside reviewers to record a verdict ${settingHelpMark('review-swarm', 'configuration', 'Allow granted outside reviewers to record a verdict', `Turn on to let a login on the grant list record a review verdict. The default stays off, and an empty grant list admits nobody even while this is on.`)}</span>
+          </div>
+          <div class="config-field">
+            <label for="rv-external-verdicts-reviewer-limit">Reviewer limit per hour ${yamlHint('review.external_verdicts.reviewer_limit_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict reviewer limit per hour', `How many external verdicts one reviewer may submit in an hour, across every PR. Default 30. This is a backstop against a runaway client, not a review budget: raise it to whatever an owner-run Clanker fleet needs. Each perspective verdict is one admission, so the value must be at least the number of configured perspectives or a PR could never be fully reviewed.`)}</label>
+            <input id="rv-external-verdicts-reviewer-limit" type="number" min="1" step="1" data-ux-tier="advanced" value="${esc(String(ev.reviewer_limit_per_hour == null ? '' : ev.reviewer_limit_per_hour))}" placeholder="30" data-change-action="gh112">
+          </div>
+          <div class="config-field">
+            <label for="rv-external-verdicts-pr-limit">Per-PR limit per hour ${yamlHint('review.external_verdicts.pr_limit_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict per-PR limit per hour', `How many external verdicts all external reviewers together may submit for one PR in an hour. Default 10. Same backstop as the reviewer limit: it protects the forge and the PR thread from a runaway client, not a review budget. Each perspective verdict is one admission, so the value must be at least the number of configured perspectives.`)}</label>
+            <input id="rv-external-verdicts-pr-limit" type="number" min="1" step="1" data-ux-tier="advanced" value="${esc(String(ev.pr_limit_per_hour == null ? '' : ev.pr_limit_per_hour))}" placeholder="10" data-change-action="gh112">
           </div>
           <p class="config-help" id="rv-external-verdicts-copy">A granted login may record a review verdict for the named repositories only. The hive posts the review as a comment under its own App identity, with a footer naming that contributor. It never approves and never merges. The route refuses an ungranted login, an out-of-grant repository, a pull request the login authored, and a stale head. The grant requires the reviewer role. The hive does not check a contributor tier on this route, so grant only a login you already trust. An empty grant list admits nobody even while the switch is on.</p>
           <table class="ev-grant-table" aria-describedby="rv-external-verdicts-copy">
@@ -114746,9 +114779,15 @@ function burnAreaChart() {
       // added or removed row is visible with the staged value.
       gh106: function (event, A) {
         const ev = externalVerdictsCurrent();
-        externalVerdictsStage({ enabled: !ev.enabled, grants: ev.grants }, { focus: '#rv-external-verdicts-switch' });
+        externalVerdictsStage({
+          enabled: !ev.enabled,
+          grants: ev.grants,
+          reviewer_limit_per_hour: ev.reviewer_limit_per_hour,
+          pr_limit_per_hour: ev.pr_limit_per_hour
+        }, { focus: '#rv-external-verdicts-switch' });
       },
       gh107: function (event, A) { markDirty('review', 'external_verdicts', externalVerdictsFromDOM()); },
+      gh112: function (event, A) { markDirty('review', 'external_verdicts', externalVerdictsFromDOM()); },
       gh108: function (event, A) {
         externalVerdictsStage(externalVerdictsWithoutGrant(externalVerdictsCurrent(), parseInt(A[0], 10)), { focus: '#rv-external-verdicts' });
       },

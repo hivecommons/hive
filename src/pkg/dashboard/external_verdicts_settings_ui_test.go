@@ -37,7 +37,7 @@ assert(html.includes('<code>reviewer</code>'), html);
 assert(html.includes('data-action="gh108"') && html.includes('data-action="gh110"') && html.includes('data-action="gh109"'), html);
 assert(html.includes('id="ev-grant-repo-0"'), html);
 // Every shipped control carries an experience tag (the untagged-control ratchet).
-for (const action of ['gh106', 'gh107', 'gh108', 'gh109', 'gh110', 'gh111']) {
+for (const action of ['gh106', 'gh107', 'gh108', 'gh109', 'gh110', 'gh111', 'gh112']) {
   const at = html.indexOf('data-action="' + action + '"') >= 0 ? html.indexOf('data-action="' + action + '"') : html.indexOf('data-change-action="' + action + '"');
   assert(at >= 0, action);
   const tagStart = html.lastIndexOf('<', at);
@@ -57,9 +57,27 @@ assert(off.includes('No grants. Add one to name a reviewer.'), off);
 // Every YAML key the block stores has a hint, which is what the settings
 // parity guard looks for. The leaf names are assembled so this test file does
 // not itself satisfy the corpus scan the parity guard performs.
-for (const key of ['enabled', 'grants[].login', 'grants[].repos[]', 'grants[].role'].map(k => 'review.external_verdicts.' + k)) {
+for (const key of ['enabled', 'grants[].login', 'grants[].repos[]', 'grants[].role', 'reviewer_limit_per_hour', 'pr_limit_per_hour'].map(k => 'review.external_verdicts.' + k)) {
   assert(html.includes('[' + key + ']'), key);
 }
+
+// The admission limits are visible, prefilled with the effective values the
+// server reports, and staged with the block so an edit cannot silently drop a
+// raised limit.
+const limited = renderExternalVerdictsSection({ external_verdicts: { enabled: true, grants: [], reviewer_limit_per_hour: 240, pr_limit_per_hour: 60 } }, true);
+assert(limited.includes('id="rv-external-verdicts-reviewer-limit"'), limited);
+assert(limited.includes('id="rv-external-verdicts-pr-limit"'), limited);
+assert(limited.includes('value="240"'), limited);
+assert(limited.includes('value="60"'), limited);
+let withLimits = externalVerdictsNormalized({ enabled: true, grants: [], reviewer_limit_per_hour: 240, pr_limit_per_hour: 60 });
+assert.equal(withLimits.reviewer_limit_per_hour, 240);
+assert.equal(withLimits.pr_limit_per_hour, 60);
+const viaGrant = externalVerdictsWithGrant(withLimits, 'bob', ['o/r']);
+assert.equal(viaGrant.reviewer_limit_per_hour, 240, 'adding a grant must keep a raised limit');
+assert.equal(viaGrant.pr_limit_per_hour, 60, 'adding a grant must keep a raised limit');
+assert.equal(externalVerdictsNormalized({}).reviewer_limit_per_hour, null, 'an empty field means the server default');
+assert.equal(externalVerdictLimitNumber(''), null);
+assert.equal(externalVerdictLimitNumber('  30 '), 30);
 
 // The security copy is exact about what enabling does and refuses.
 for (const line of [
@@ -122,6 +140,7 @@ func TestExternalVerdictsSettingsSectionOwnerOnlyAndComplete(t *testing.T) {
 	helpers := ""
 	for _, name := range []string{
 		"externalVerdictsNormalized",
+		"externalVerdictLimitNumber",
 		"externalVerdictRepoName",
 		"externalVerdictsWithGrant",
 		"externalVerdictsWithoutGrant",
@@ -144,7 +163,7 @@ func TestExternalVerdictsSettingsParityCoverage(t *testing.T) {
 	html := indexHTML(t)
 	// The leaf names are assembled rather than written out so this test does
 	// not satisfy the parity guard's corpus scan by itself: the UI must.
-	leaves := []string{"enabled", "grants[].login", "grants[].repos[]", "grants[].role"}
+	leaves := []string{"enabled", "grants[].login", "grants[].repos[]", "grants[].role", "reviewer_limit_per_hour", "pr_limit_per_hour"}
 	allow, err := os.ReadFile(filepath.Join("settings_parity_allowlist.txt"))
 	if err != nil {
 		t.Fatalf("read settings parity allowlist: %v", err)
