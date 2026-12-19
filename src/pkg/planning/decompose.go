@@ -203,13 +203,22 @@ func BuildPrompt(epic *beads.Bead) string {
 	// file, a second writer could only duplicate the children
 	// (hivecommons/hive#25168). The write goes through a temp file and rename
 	// so the ingest never reads a half-written plan.
-	b.WriteString("  6. When the plan is final, write it to this exact file:\n")
-	b.WriteString("       ")
-	b.WriteString(PlanFilePrompt(epic.ID))
-	b.WriteString("\n")
-	b.WriteString("     Write it to a temporary name in the same directory first, then `mv` it to that path, so it appears complete in one step.\n")
-	b.WriteString("     Hive reads that file on its next cycle and creates the child tasks itself. Do NOT run `bd decompose` as well; the file is the hand-off.\n")
-	b.WriteString("     Until the file exists, the plan does not exist.\n")
+	if planFileName(epic.ID) == "" {
+		// The ingest refuses to name a plan file for this ID (see
+		// planFileName), so the only hand-off that works is the CLI; naming
+		// the file here would send the plan where nothing reads it.
+		b.WriteString("  6. When the plan is final, write it to a file and run:\n")
+		b.WriteString("       bd decompose " + epic.ID + " --plan <file>\n")
+		b.WriteString("     Hive cannot ingest a plan file for this epic ID; that command creates the child tasks.\n")
+	} else {
+		b.WriteString("  6. When the plan is final, write it to this exact file:\n")
+		b.WriteString("       ")
+		b.WriteString(PlanFilePrompt(epic.ID))
+		b.WriteString("\n")
+		b.WriteString("     Write it to a temporary name in the same directory first, then `mv` it to that path, so it appears complete in one step.\n")
+		b.WriteString("     Hive reads that file on its next cycle and creates the child tasks itself. Do NOT run `bd decompose` as well; the file is the hand-off.\n")
+		b.WriteString("     Until the file exists, the plan does not exist.\n")
+	}
 	b.WriteString("  7. Where you can, tag each sub-task with \"[verify:<check>]\" (no spaces) naming the test or check that fails before it lands and passes after. It must observe the changed behaviour; a golden or drift test that compares an output with itself does not prove the step landed.\n\n")
 
 	b.WriteString("FORMAT (one task per line, nothing else in the file):\n")
@@ -269,15 +278,28 @@ func Decompose(ctx context.Context, store *beads.Store, epic *beads.Bead, planne
 //  4. tag children with parent_epic + execution (+ plan_ref),
 //  5. mark the epic plan_status=draft (Phase 2 readiness convention).
 //
-// It returns an error if the epic is invalid or the output yields no tasks.
+// It returns an error if the epic is invalid or the output yields no tasks or
+// more than MaxPlanTasks.
 //
 // For an epic that is decompose_pending the materialization is exclusive: the
-// pending marker is claimed atomically (ClaimDecompose) before any child is
-// created, so the daemon ingest and a concurrent `bd decompose` of the same
-// plan cannot both build a child set (hivecommons/hive#25168). The loser gets
+// pending marker is claimed atomically before any child is created, decided
+// against the store's current state rather than the caller's copy of the
+// epic, so the daemon ingest and a concurrent `bd decompose` of the same plan
+// cannot both build a child set (hivecommons/hive#25168). The loser gets
 // ErrDecomposeNotPending; a pending epic that already has plan children gets
-// ErrAlreadyDecomposed. Either way the store is left as it was found.
+// ErrAlreadyDecomposed, and so does an epic whose requested decomposition has
+// already finished (decomposed_at set, children present) even though the
+// marker is gone. A materialization that fails part-way rolls back the
+// children it created. Either way the store is left as it was found.
 func DecomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, opts Options) (*Result, error) {
+	return decomposeFromOutput(store, epic, output, opts, false)
+}
+
+// decomposeFromOutput is DecomposeFromOutput; with requireClaim the epic must
+// still be decompose_pending (the daemon ingest only ever materializes a
+// requested plan, so an epic whose request was withdrawn between the ingest's
+// snapshot and the claim gets ErrDecomposeNotPending instead of children).
+func decomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, opts Options, requireClaim bool) (*Result, error) {
 	if err := validateEpic(store, epic); err != nil {
 		return nil, err
 	}
@@ -286,23 +308,42 @@ func DecomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, op
 	if len(tasks) == 0 {
 		return nil, ErrPlanNoTasks
 	}
+	if len(tasks) > MaxPlanTasks {
+		return nil, fmt.Errorf("%w: %d tasks, limit %d", ErrPlanTooManyTasks, len(tasks), MaxPlanTasks)
+	}
 
 	// The caller's epic may be a stale snapshot; the claim decides against the
 	// refreshed on-disk state, so a pointer that still says "true" after another
-	// writer finished is refused here rather than duplicating its children.
-	claimed := false
-	if epic.Meta(MetaDecomposePending) != "" {
-		if err := ClaimDecompose(store, epic.ID); err != nil {
-			return nil, err
-		}
-		claimed = true
+	// writer finished is refused here rather than duplicating its children, and
+	// a pointer that never saw the marker still claims when the store has one.
+	claimed, err := claimDecomposeIfPending(store, epic.ID)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case claimed:
 		if hasPlanChildren(store, epic.ID) {
 			_ = ReleaseDecomposeClaim(store, epic.ID)
+			return nil, ErrAlreadyDecomposed
+		}
+	case requireClaim:
+		return nil, ErrDecomposeNotPending
+	default:
+		// The requested decomposition already ran (the daemon ingested the
+		// plan file); a `bd decompose` of a copy of that plan must not build
+		// a second set. Epics never requested through decompose_pending carry
+		// no decomposed_at and keep their re-import behaviour.
+		if fresh, gerr := store.Get(epic.ID); gerr == nil && Decomposed(fresh) && hasPlanChildren(store, epic.ID) {
 			return nil, ErrAlreadyDecomposed
 		}
 	}
 	result, err := materializeTasks(store, epic, tasks, opts)
 	if err != nil {
+		// Whatever was built before the failure must not survive: the next
+		// pass would otherwise find children and treat the truncated plan as
+		// decomposed. The untag runs in memory even when the disk write that
+		// failed here fails again, so the in-memory store agrees with disk.
+		rollbackPlanChildren(store, epic.ID, result)
 		if claimed {
 			_ = ReleaseDecomposeClaim(store, epic.ID)
 		}
@@ -310,13 +351,60 @@ func DecomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, op
 	}
 	// Children now exist: clear the decompose_pending marker (and the claim) set
 	// when the epic was minted from an issue (Phase 4), so the queued request no
-	// longer shows as "waiting on the architect". Best-effort — the marker is
-	// advisory.
+	// longer shows as "waiting on the architect", and stamp decomposed_at so a
+	// later materialization of the same plan is refused. Best-effort — the
+	// marker is advisory.
 	if claimed {
-		_ = ClearDecomposePending(store, epic.ID)
+		_ = MarkDecomposed(store, epic.ID)
 	}
 	return result, nil
 }
+
+// MaxPlanTasks caps the tasks one plan may materialize. Every child costs a
+// Create and several SetMetadata calls, each rewriting the whole store under
+// its lock; a plan file built from untrusted issue text could otherwise turn
+// one eval cycle into an unbounded run of full-store persists
+// (hivecommons/hive#25168).
+const MaxPlanTasks = 200
+
+// ErrPlanTooManyTasks is returned by DecomposeFromOutput for a plan with more
+// than MaxPlanTasks tasks. Like ErrPlanNoTasks it is a fault of the plan
+// itself, so the daemon ingest rejects the plan file for it.
+var ErrPlanTooManyTasks = errors.New("planning: plan has too many tasks")
+
+// rollbackPlanChildren detaches and closes the children a failed
+// materializeTasks created, so hasPlanChildren and the daemon ingest no longer
+// see a partial child set for the epic. Best-effort: each child is handled
+// on its own, and store.Update applies in memory even when the persist fails.
+func rollbackPlanChildren(store *beads.Store, epicID string, partial *Result) {
+	if partial == nil {
+		return
+	}
+	for _, child := range partial.Children {
+		if child == nil {
+			continue
+		}
+		_ = store.Update(child.ID, func(b *beads.Bead) {
+			if b.Metadata == nil {
+				b.Metadata = map[string]interface{}{}
+			}
+			delete(b.Metadata, MetaParentEpic)
+			b.Metadata[MetaRolledBackFrom] = epicID
+			b.Status = beads.StatusClosed
+		})
+	}
+}
+
+// materializeAfterChild, when set, runs after each child of a plan has been
+// created and tagged; a non-nil error aborts the materialization. Tests use it
+// to stand in for a store write that fails part-way, which cannot be timed
+// from outside the loop.
+var materializeAfterChild func(created int) error
+
+// MetaRolledBackFrom marks a child bead that DecomposeFromOutput created and
+// then detached because materializing the rest of its plan failed; it names
+// the epic the child briefly belonged to.
+const MetaRolledBackFrom = "plan_rolled_back_from"
 
 // ErrPlanNoTasks is returned by DecomposeFromOutput when the planner output
 // contains no task lines. It is a fault of the plan itself, so the daemon
@@ -349,8 +437,10 @@ func hasPlanChildren(store *beads.Store, epicID string) bool {
 
 // materializeTasks creates one child bead per task, wires dependencies and
 // wave barriers, and sets the epic's plan_status. It does not touch the
-// decompose_pending marker; DecomposeFromOutput owns that.
-func materializeTasks(store *beads.Store, epic *beads.Bead, tasks []agentparse.Task, opts Options) (*Result, error) {
+// decompose_pending marker; DecomposeFromOutput owns that. On an error the
+// returned Result still lists the children created so far, so the caller can
+// roll them back.
+func materializeTasks(store *beads.Store, epic *beads.Bead, tasks []agentparse.Task, opts Options) (res *Result, err error) {
 	actor := opts.Actor
 	if actor == "" {
 		actor = deriveActor(epic)
@@ -363,6 +453,11 @@ func materializeTasks(store *beads.Store, epic *beads.Bead, tasks []agentparse.T
 	}
 
 	children := make([]*beads.Bead, 0, len(tasks))
+	defer func() {
+		if err != nil {
+			res = &Result{Children: children}
+		}
+	}()
 	// refToID maps a task's local ref (e.g. "T1") to the created child bead id,
 	// so dependency clauses can be resolved after all children exist.
 	refToID := make(map[string]string, len(tasks))
@@ -409,6 +504,11 @@ func materializeTasks(store *beads.Store, epic *beads.Bead, tasks []agentparse.T
 		if wave, ok := planWaveValue(annotations[MetaPlanWave]); ok {
 			childWaves[child.ID] = wave
 			waveChildren[wave] = append(waveChildren[wave], child.ID)
+		}
+		if materializeAfterChild != nil {
+			if err := materializeAfterChild(len(children)); err != nil {
+				return nil, err
+			}
 		}
 	}
 

@@ -108,7 +108,13 @@ cat plan.txt | bd decompose <epic-id>          # or read the plan from stdin
 stdin. For epics minted from an issue, Hive's daemon ingests the architect's
 plan file (`$BD_DIR/plans/<epic-id>.plan`) on each eval cycle, so you only run
 `bd decompose` to materialize a plan by hand; see
-[planning-intelligence.md](planning-intelligence.md).
+[planning-intelligence.md](planning-intelligence.md). Because the daemon and
+the CLI share one atomic claim on the epic, the command exits with an error
+instead of duplicating children when: another writer is materializing the
+epic right now (`not decompose_pending: already decomposed or being
+decomposed`); the epic already has plan children, whether it is still marked
+pending or the daemon has already ingested it (`already has plan children`);
+or the plan has no tasks or more than `planning.MaxPlanTasks` tasks.
 
 Decomposed children live in the architect's store (`/data/beads/architect`).
 Once the plan is approved, `bd ready` run by any other agent also lists that
