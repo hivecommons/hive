@@ -1828,6 +1828,12 @@ type ContributeWSHub struct {
 	// to this contributor" from (hivecommons/hive#12502). Nil means the
 	// process-wide stagelabels.Shared(); tests inject an in-memory store.
 	stageStore *stagelabels.Store
+	// reworkOffers is the open rework call per item key (claims_rework.go), and
+	// reworkUnclaimed counts the claims this rule has released since start.
+	// Guarded by reworkMu.
+	reworkOffers    map[string]*reworkOfferState
+	reworkUnclaimed int
+	reworkMu        sync.Mutex
 	// claimCommenter is the forge seam issue claims are posted through
 	// (hivecommons/hive#8380). Nil means "use the wired GitHub client"; tests
 	// inject a recorder. See contribute_claims.go.
@@ -2270,6 +2276,7 @@ func NewContributeWSHub(logger *slog.Logger, server *Server) *ContributeWSHub {
 		contributorsDir = server.contributorsDirOrDefault()
 	}
 	hub := &ContributeWSHub{
+		reworkOffers:              make(map[string]*reworkOfferState),
 		connections:               make(map[string]*ContributorConnection),
 		completedTasks:            make(map[string]time.Time),
 		completedTaskCooldown:     make(map[string]time.Duration),
@@ -7347,6 +7354,10 @@ func (h *ContributeWSHub) blockedClaimsLoop(interval time.Duration) {
 
 func (h *ContributeWSHub) cleanupLoop() {
 	go h.blockedClaimsLoop(5 * time.Minute)
+	// The rework call (claims_rework.go) has its own, finer clock: the
+	// acceptance window's documented floor is 15s, so a 30s cleanup tick could
+	// miss a whole window.
+	go h.reworkOfferLoop(reworkOfferTickInterval)
 	go h.authorReplyReleaseLoop(authorReplyReleaseInterval)
 	go h.unverifiedAlreadyDoneCleanupLoop(unverifiedAlreadyDoneCleanupInterval)
 	go h.heldTaskReconcileLoop(heldTaskReconcileInterval)

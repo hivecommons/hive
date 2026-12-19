@@ -70,6 +70,10 @@ func (s *Server) InstallClaimHooks(base claims.Hooks) {
 	prevTaken := base.OnTakenOver
 	prevClaimed, prevReleased, prevOverride := base.OnClaimed, base.OnReleased, base.OnOwnerOverride
 	base.OnClaimed = func(c claims.Claim, outcome claims.Outcome) {
+		// An open rework call is accepted by the holder renewing or re-claiming
+		// through this same claim path (claims_rework.go), so no new wire
+		// mechanism is needed for the acceptance signal.
+		s.contributeHub.noteReworkAccepted(c, outcome)
 		s.integrationClaimObserved(c)
 		if prevClaimed != nil {
 			prevClaimed(c, outcome)
@@ -698,7 +702,27 @@ func (s *Server) handleClaimsList(w http.ResponseWriter, r *http.Request) {
 	if list == nil {
 		list = []claims.Claim{}
 	}
-	writeClaimsJSON(w, http.StatusOK, map[string]any{"enabled": true, "claims": list})
+	payload := map[string]any{"enabled": true, "claims": list}
+	s.addReworkOffersToClaimsPayload(payload)
+	writeClaimsJSON(w, http.StatusOK, payload)
+}
+
+// addReworkOffersToClaimsPayload makes the rework call inspectable next to the
+// claims it is made against (claims_rework.go): "rework offered to @x, 43s
+// left", plus the number of claims the rule has released since start. The
+// offers are added only when the hub holds some, so a hive that never has a
+// rework call keeps today's payload byte-for-byte.
+func (s *Server) addReworkOffersToClaimsPayload(payload map[string]any) {
+	hub := s.contributeHub
+	if hub == nil {
+		return
+	}
+	if offers := hub.reworkOffersForView(time.Now()); len(offers) > 0 {
+		payload["rework_offers"] = offers
+	}
+	if n := hub.reworkUnclaimedCount(); n > 0 {
+		payload["rework_unclaimed_total"] = n
+	}
 }
 
 func (s *Server) handleClaimGet(w http.ResponseWriter, r *http.Request) {
@@ -717,7 +741,13 @@ func (s *Server) handleClaimGet(w http.ResponseWriter, r *http.Request) {
 		writeClaimsJSON(w, http.StatusOK, map[string]any{"held": false})
 		return
 	}
-	writeClaimsJSON(w, http.StatusOK, map[string]any{"held": true, "claim": c})
+	payload := map[string]any{"held": true, "claim": c}
+	if s.contributeHub != nil {
+		if offer, offered := s.contributeHub.reworkOfferForKey(c.Key(), time.Now()); offered {
+			payload["rework_offer"] = offer
+		}
+	}
+	writeClaimsJSON(w, http.StatusOK, payload)
 }
 
 func (s *Server) handleClaimCreate(w http.ResponseWriter, r *http.Request) {
