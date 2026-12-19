@@ -81,6 +81,9 @@ type ClankerPolicy struct {
 	// Addendum is the existing clanker_requested_addendum, appended after
 	// both notices.
 	Addendum string
+	// ContributeURL is this hive's contributor page (the dashboard's public
+	// origin plus /contribute), or "" when the hive knows no public origin.
+	ContributeURL string
 }
 
 // ClankerRequestedPolicyForRepo resolves the clanker-requested policy for
@@ -96,8 +99,9 @@ func (c *Config) ClankerRequestedPolicyForRepo(repo string) ClankerPolicy {
 	}
 	rt := c.Project.IssueFilter.ReporterTrust
 	p := ClankerPolicy{
-		Label:    rt.EffectiveClankerRequestedLabel(),
-		Addendum: rt.ClankerRequestedAddendum,
+		Label:         rt.EffectiveClankerRequestedLabel(),
+		Addendum:      rt.ClankerRequestedAddendum,
+		ContributeURL: c.ClankerContributeURL(),
 	}
 	if rp, ok := c.RepoPolicyFor(repo); ok {
 		if rp.ClankerRequestedAction != nil {
@@ -134,6 +138,22 @@ func (c *Config) ClankerRequestedPolicyForRepo(repo string) ClankerPolicy {
 		p.ApprovedIDs = clankerApprovedIDMap(rt.ClankerRequestedApprovedUsers, nil)
 	}
 	return p
+}
+
+// ClankerContributeURL returns this hive's contributor page: the first of
+// dashboard.public_url and hub.dashboard_url that is set, plus /contribute.
+// It returns "" when neither is set, so a notice never links a page nobody
+// can reach. The order matches the first-time contributor welcome.
+func (c *Config) ClankerContributeURL() string {
+	if c == nil {
+		return ""
+	}
+	for _, u := range []string{c.Dashboard.PublicURL, c.Hub.DashboardURL} {
+		if u = strings.TrimRight(strings.TrimSpace(u), "/"); u != "" {
+			return u + "/contribute"
+		}
+	}
+	return ""
 }
 
 // clankerRequestedActionValue returns the raw hive-wide action setting, "" when

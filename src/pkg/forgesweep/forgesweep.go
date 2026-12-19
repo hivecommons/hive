@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/crux/effects"
@@ -54,6 +55,14 @@ const (
 // merged pull request only proves its author could open one, which takes no
 // write, so closing someone's issue needs a permission the API vouches for.
 // trustedAuthor warns once per author when it refuses that answer.
+// selfWriteWarned remembers the repo/login/permission states whose "lacks
+// write" warning was already logged. A Sweeper is rebuilt for every pass, so
+// the memory lives at package level: the warning fires once per state per
+// process instead of on every sweep (#25478). The check itself still runs
+// each sweep, so a fixed permission is noticed, and a changed login or
+// permission warns again.
+var selfWriteWarned sync.Map
+
 var writeAccess = map[string]bool{"write": true, "admin": true, "owner": true}
 
 // releaseAccess are the levels that may release a merge with the automerge
@@ -423,7 +432,10 @@ func (s *Sweeper) CloseOnMerge(ctx context.Context) []CloseOutcome {
 				selfChecked = true
 				perm, err := api.Permission(ctx, repo, self)
 				selfTrusted = err == nil && writeAccess[perm]
-				if !selfTrusted {
+				warnKey := repo + "\x00" + self + "\x00" + perm + "\x00" + fmt.Sprint(err)
+				if selfTrusted {
+					selfWriteWarned.Delete(repo + "\x00" + self)
+				} else if prev, _ := selfWriteWarned.Swap(repo+"\x00"+self, warnKey); prev != warnKey {
 					s.log().Warn("forgejo close-on-merge: the hive's own user lacks write on the repo; check forgejo.login", "repo", repo, "login", self, "permission", perm, "error", err)
 				}
 			}

@@ -39,8 +39,8 @@ type bootHeartbeatFake struct {
 func newBootHeartbeatFake() *bootHeartbeatFake {
 	f := &bootHeartbeatFake{}
 	f.deps = bootHeartbeatDeps{
-		publishIdentity: func(hiveID, org, primaryRepo string, repos []string, reporter, startedAt, gitHash string) {
-			f.identity = []any{hiveID, org, primaryRepo, repos, reporter, startedAt, gitHash}
+		publishIdentity: func(hiveID, org, primaryRepo string, repos []string, reporter, startedAt, gitHash string, forge config.HeartbeatForge) {
+			f.identity = []any{hiveID, org, primaryRepo, repos, reporter, startedAt, gitHash, forge}
 		},
 		startHeartbeat: func(_ context.Context, hubURL string, collect spoke.StatusCollector, interval time.Duration, _ *slog.Logger, callbacks ...any) {
 			f.heartbeatStarts++

@@ -2064,7 +2064,11 @@ func (h *ContributeWSHub) FixWorkFor(username, repo string, number int) (StageTr
 	}
 	key := fixqueue.Key(repo, number)
 	sched := h.fixQueue()
-	for _, d := range sched.InFlight("") {
+	// LiveInFlight, not InFlight: a dispatch whose lease expired — or that
+	// nobody ever leased inside the acceptance window — is not work in
+	// progress and must not read as the lane holding the rework
+	// (hivecommons/hive#25168).
+	for _, d := range sched.LiveInFlight(time.Now(), h.reworkAcceptWindow()) {
 		for _, it := range d.Items {
 			if it.Key() == key {
 				return StageTrackerFixWork{InFlight: true, DispatchedAt: d.At, Mode: string(d.Mode), LentPush: h.fixTaskLent(d.ID)}, true

@@ -101,6 +101,36 @@ func TestFleetHiveWorkIncludesOnlyItemHoldingAgents(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#25451: a fix the planner dispatched hours ago stayed on
+// Fleet work as "fixing PR" while the agent worked on something else.
+func TestFleetHiveWorkHidesStaleFixDispatch(t *testing.T) {
+	now := time.Now()
+	ds := review.DispatchState{Fixes: []review.PendingFix{
+		{Repo: "hivecommons/hive", Number: 25382, Agent: "scanner", HeadSHA: "fresh", Dispatched: now.Add(-30 * time.Minute)},
+		{Repo: "hivecommons/hive", Number: 25338, Agent: "scanner", HeadSHA: "old", Dispatched: now.Add(-11 * time.Hour)},
+		{Repo: "hivecommons/hive", Number: 25339, Agent: "scanner", HeadSHA: "old2", Dispatched: now.Add(-4 * time.Hour)},
+		{Repo: "hivecommons/hive", Number: 25340, Agent: "scanner", HeadSHA: "nodate"},
+		{Repo: "hivecommons/hive", Number: 25341, Agent: "scanner", HeadSHA: "future", Dispatched: now.Add(time.Hour)},
+	}}
+	rows := fleetHiveWork(fleetHiveStatus(now), ds, fleetHiveStages)
+	var fresh *FleetWorkItem
+	for i := range rows {
+		switch rows[i].Number {
+		case 25382:
+			fresh = &rows[i]
+		case 25338, 25339, 25340, 25341:
+			t.Errorf("stale, undated or future fix dispatch got a row: %+v", rows[i])
+		}
+	}
+	if fresh == nil {
+		t.Fatalf("fresh fix dispatch #25382 has no row: %+v", rows)
+	}
+	if fresh.Activity != FleetActivityRework || fresh.WorkKind != FleetWorkKindRework ||
+		fresh.StartedAt != now.Add(-30*time.Minute).UTC().Format(time.RFC3339) {
+		t.Errorf("fresh fix row: %+v", *fresh)
+	}
+}
+
 func TestFleetHiveActivity(t *testing.T) {
 	cases := []struct {
 		role, action string

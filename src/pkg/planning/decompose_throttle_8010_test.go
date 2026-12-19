@@ -84,6 +84,9 @@ func TestPlanIssuesFromLabels_AttemptCapMarksFailed(t *testing.T) {
 	if len(sink.failed) != 1 {
 		t.Fatalf("sink.failed = %v, want exactly one FailedPlan callback", sink.failed)
 	}
+	if want := "no plan arrived after"; !strings.Contains(sink.failedReason[0], want) {
+		t.Fatalf("FailedPlan saw reason %q, want the recorded reason containing %q", sink.failedReason[0], want)
+	}
 	epic := store.FindByExternalRef("gh-a/b#1")
 	if !DecomposeFailed(epic) || !DecomposePending(epic) {
 		t.Fatalf("epic should be failed AND still pending: failed=%v pending=%v", DecomposeFailed(epic), DecomposePending(epic))
@@ -159,7 +162,7 @@ func TestClearDecomposePending_DropsThrottleMarkers(t *testing.T) {
 	}
 }
 
-func TestBuildPrompt_TellsArchitectToRunBdDecompose(t *testing.T) {
+func TestBuildPrompt_TellsArchitectToWriteThePlanFile(t *testing.T) {
 	store := newStore(t)
 	epic, err := EpicFromIssue(store, github.Issue{Repo: "a/b", Number: 7, Title: "Big thing", URL: "https://github.com/a/b/issues/7", Labels: []string{"hive-plan"}}, "")
 	if err != nil {
@@ -170,7 +173,8 @@ func TestBuildPrompt_TellsArchitectToRunBdDecompose(t *testing.T) {
 		"EPIC ID: " + epic.ID,
 		"ISSUE: https://github.com/a/b/issues/7",
 		"gh issue view",
-		"bd decompose " + epic.ID + " --plan <file>",
+		PlanFilePrompt(epic.ID),
+		"`mv`",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt missing %q\n---\n%s", want, p)
@@ -179,12 +183,27 @@ func TestBuildPrompt_TellsArchitectToRunBdDecompose(t *testing.T) {
 	if strings.Contains(p, "output only the plan") {
 		t.Error("prompt still tells the architect to only output the plan — the loop is not closed")
 	}
+	// hivecommons/hive#25168: the daemon ingests the file; asking for `bd
+	// decompose` too would invite a second child set. The CLI is named only
+	// as the fallback for an architect whose environment has no BD_DIR, so
+	// the plan still lands somewhere the daemon reads.
+	if strings.Contains(p, "also run") || !strings.Contains(p, "Do NOT run `bd decompose` as well") {
+		t.Errorf("prompt still asks the architect to run bd decompose alongside the plan file\n---\n%s", p)
+	}
+	if !strings.Contains(p, "If `$BD_DIR` is NOT set: do not write that file") || !strings.Contains(p, "run `bd decompose "+epic.ID+" --plan <file>` instead") {
+		t.Errorf("prompt has no hand-off for an architect without BD_DIR\n---\n%s", p)
+	}
+	// The "do not run bd decompose" rule binds only the BD_DIR case, so an
+	// architect without BD_DIR is not told both to run it and not to.
+	if !strings.Contains(p, "If `$BD_DIR` is set: Hive reads that file on its next cycle and creates the child tasks itself. Do NOT run `bd decompose` as well") {
+		t.Errorf("prompt does not scope the no-CLI rule to the BD_DIR case\n---\n%s", p)
+	}
 	// A bd-created epic with no issue gets no ISSUE line or read-first step.
 	bare := BuildPrompt(&beads.Bead{ID: "e9", Title: "Local epic", Type: beads.TypeEpic})
 	if strings.Contains(bare, "ISSUE:") || strings.Contains(bare, "gh issue view") {
 		t.Error("bare epic prompt should not reference an issue")
 	}
-	if !strings.Contains(bare, "bd decompose e9 --plan <file>") {
-		t.Error("bare epic prompt must still close the loop via bd decompose")
+	if !strings.Contains(bare, PlanFilePrompt("e9")) {
+		t.Error("bare epic prompt must still close the loop via the plan file")
 	}
 }

@@ -280,6 +280,11 @@ type dispatch struct {
 	// (hivecommons/hive#24852).
 	armedAt    time.Time
 	progressAt time.Time
+	// releasedAt is when the dispatch's lease was released (zero if never).
+	// The lease pointer itself is cleared on release, so this stamp is what
+	// keeps liveAt from reading the dispatch as a fresh unleased handout
+	// inside the acceptance window after ReleaseLease.
+	releasedAt time.Time
 }
 
 // LogFunc receives one line per enqueue/dispatch/dequeue/overflow.
@@ -906,6 +911,65 @@ func (s *Scheduler) InFlight(user string) []Dispatch {
 	return out
 }
 
+// LiveInFlight returns the dispatches somebody is actually working at now:
+// one whose lease is live, or one handed out within unleasedGrace that its
+// relay has not leased yet. InFlight is the raw scheduler view; this is the
+// honest one, and the difference matters because an entry is not removed
+// when it dies. ReleaseExpiredLeases has no caller (an expired lease is
+// reported, never settled), so a relay that dropped its socket, died, or
+// never came back left its dispatch in s.inflight for the life of the
+// process. Read raw, that dispatch kept answering "the lane holds the
+// rework" for hours, and every takeover surface — Adopt now, Reroute,
+// Release to the fix queue — stayed disabled on a PR nobody was working
+// (hivecommons/hive#25168: a dispatch handed out at 10:51, never leased and
+// never pushed, held PR #25168's adoption until an operator was paged).
+//
+// unleasedGrace is the acceptance window: how long a relay has to take a
+// dispatch it was handed before it counts as unattended. The dashboard's
+// call sites pass the documented 60s default; the hub.rework_accept_window_s
+// operator knob arrives with the claims rework call
+// (hivecommons/hive#25423). A non-positive value falls back to
+// DefaultLeaseTTL so a zero window cannot resurrect the forever hold.
+func (s *Scheduler) LiveInFlight(now time.Time, unleasedGrace time.Duration) []Dispatch {
+	if unleasedGrace <= 0 {
+		unleasedGrace = DefaultLeaseTTL
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Dispatch, 0, len(s.inflight))
+	for _, d := range s.inflight {
+		if !d.liveAt(now, unleasedGrace) {
+			continue
+		}
+		out = append(out, d.public())
+	}
+	return out
+}
+
+// liveAt reports whether d is being worked at now. A lease is the relay's
+// contract: released or expired means nobody holds the work. A dispatch
+// whose lease was released is dead for good — without the releasedAt stamp
+// it would fall through to the acceptance-window branch and read as live
+// again while still young, resurrecting the hold ReleaseLease ended. A
+// dispatch with no lease at all is live only inside the acceptance window
+// after it was handed out — after that nobody took it.
+func (d *dispatch) liveAt(now time.Time, unleasedGrace time.Duration) bool {
+	if d.lease != nil {
+		return d.lease.ReleasedAt.IsZero() && !d.lease.IsExpired(now)
+	}
+	if !d.releasedAt.IsZero() {
+		// The lease was released: the relay finished or handed the work
+		// back, so nobody is working this dispatch however young it is.
+		return false
+	}
+	if d.at.IsZero() {
+		// No handed-out stamp to age: refuse to hide work this scheduler
+		// cannot date.
+		return true
+	}
+	return !d.at.After(now) && now.Sub(d.at) <= unleasedGrace
+}
+
 // SetLease sets or renews the lease on a dispatch. It clamps the TTL to
 // [LeaseTTLMin, LeaseTTLMax]. Returns true if the dispatch was found and the
 // lease was set.
@@ -928,6 +992,7 @@ func (s *Scheduler) SetLease(user, dispatchID, owner, relayID string, ttl time.D
 				ExpiresAt: now.Add(ttl),
 			}
 			d.armedAt = now
+			d.releasedAt = time.Time{}
 			return true
 		}
 	}
@@ -992,6 +1057,7 @@ func (s *Scheduler) ReleaseLease(user, dispatchID, reason, releasedBy string) *L
 			d.lease.ReleasedBy = releasedBy
 			released := d.lease
 			d.lease = nil
+			d.releasedAt = now
 			return released
 		}
 	}

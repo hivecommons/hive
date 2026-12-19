@@ -2120,7 +2120,7 @@ the contributor relay. Its settings, in brief:
   PRs are never parked, closed or reported. No repository setting removes
   them or association approval.
 - **Editable notices.** Close and park notices, hive-wide and per repository,
-  with the `{linked_issues}` and `{relay_setup_url}` placeholders and a
+  with the `{linked_issues}`, `{relay_setup_url}` and `{contribute_url}` placeholders and a
   4000-byte limit. No PR receives the same kind of notice twice.
 - **Safety limit.** At most 60 automatic closes per repository per hour;
   beyond that the PR is parked and a `clanker_requested_safety_deferred` entry

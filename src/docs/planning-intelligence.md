@@ -55,16 +55,92 @@ issue pill. On the next eval cycle Hive:
   immediately in the dashboard as queued, and
 - hands it to the architect to decompose.
 
-The architect closes the loop itself: its kick prompt names the epic and issue
-URL, asks it to read the issue, write the task list to a file, and run
-`bd decompose <epic-id> --plan <file>`. That command is the only thing that
-creates child beads and clears `decompose_pending`; once it runs, the plan
-appears in the plan-review view for your approval.
+The architect's kick prompt names the epic and issue URL, asks it to read the
+issue, and write the task list to `$BD_DIR/plans/<epic-id>.plan` (the `plans/`
+directory of the bead store that holds the epic), via a temp file and rename so
+it appears whole. `$BD_DIR` is only in an agent's environment when that agent
+has a configured `beads_dir` (see [env-vars.md](env-vars.md)); the prompt tells
+an architect without it to run `bd decompose <epic-id> --plan <file>` instead,
+so give the architect a `beads_dir` if you want the daemon to close the loop
+on its own. Hive ingests that file on the next eval cycle once it has been
+unmodified for `planning.PlanFileSettleAfter` (a file still settling, or dated
+ahead of the daemon's clock, is logged as deferred each pass; one dated more
+than `planning.PlanFileFutureSkewTolerance` ahead is read as settled rather
+than waited on forever): it creates the child beads, clears
+`decompose_pending`, and renames the file to `.plan.ingested`, so the plan
+lands even if the architect never runs a command. Once the children exist,
+the plan appears in the plan-review view for your approval.
+
+**Rejected plans.** Ingested and rejected files are kept under `plans/` as a
+record and are never pruned; delete them when you no longer need them. A file
+that yields no tasks (or is empty, over 1 MiB, or not a regular file) is
+renamed to `.plan.rejected` and the cause is recorded on the epic as
+`decompose_failed_reason`; so is a plan with more than `planning.MaxPlanTasks`
+tasks, since every child is a full rewrite of the store. The plan review panel
+shows the reason at once; the plan list badge shows it once the epic is marked
+stuck.
+
+**Store write failures.** A store write that fails during the ingest is not
+blamed on the plan: the children built before the failure are detached and
+closed, the file stays in place and the next pass retries the whole plan. If
+only the final write fails (clearing `decompose_pending` after the children
+exist), the children stand and the file also stays in place: a daemon restart
+before that write reaches disk reads the epic as an abandoned claim, rolls the
+children back and rebuilds them from the file; otherwise the file is simply
+left behind, and you can delete it once the plan shows in review.
+
+**Links.** `plans/` and the plan files are opened without following symlinks.
+A symlinked `plans/`, or a `plans/` whose mode the daemon cannot enforce, is
+refused for the whole store: the refusal is logged and nothing in that store is
+ingested that pass. A symlinked plan file, or one with more than one hard link,
+fails only its own epic: it is rejected like any other unusable plan file, and
+the store's other epics are still ingested.
+
+**Claims.** Ingest only acts on epics still pending: one that already has
+children only has its marker cleared, with or without a plan file; one without
+children is materialized, and the switch out of pending is an atomic claim on
+the epic decided against the store's current state, so a re-run or a
+concurrent `bd decompose <epic-id> --plan <file>` never duplicates the
+children. A claim older than `planning.DecomposeClaimStaleAfter` (its writer
+died mid-way) is taken over by whichever reclaimer reaches it first: the next
+ingest pass hands it back to pending, and a `bd decompose` or a dashboard
+run-plan import of the epic takes it over directly (even while planning is
+disallowed), so the epic is not left stuck. Either way, any children that
+writer created after taking the claim are a fragment of the plan, so they are
+detached and closed (tagged `plan_rolled_back_from`) while the reclaimer holds
+the claim. Children older than the claim are kept; if none are left the whole
+plan is materialized again, and if any are, the epic counts as already
+decomposed (the ingest clears its marker, `bd decompose` exits with `already
+has plan children`). If closing the fragment cannot be written to the store,
+the abandoned claim is left in place and nothing is built on top of it: the
+ingest logs the epic as deferred and retries next pass, and `bd decompose`
+exits with the error.
+
+**Visibility.** While a claim is held the epic still counts as queued in the
+plan list and on the PLANNING tile, and the auto-approve sweep leaves its draft
+alone; once the claim is stale the epic shows as stuck, so an epic whose claim
+was abandoned while planning is disallowed (and the ingest does not run) is
+still visible. The ingest pass also creates `plans/`, even when nothing is
+pending, so it exists before any kick made from an eval cycle; an architect
+kicked from the dashboard before a freshly upgraded hive has run its first
+cycle can find it missing.
+
+**When the prompt names `bd decompose`.** The prompt asks the architect to run
+`bd decompose` only when it cannot use the file: for an epic whose ID cannot
+name a file under `plans/` (an imported bead with a path separator in its ID;
+the ingest logs that every pass), and when `$BD_DIR` is not set in its
+environment. Otherwise it is told to write the file and not to run
+`bd decompose` as well. Operators can still run it on a plan file to
+materialize the children immediately; once the daemon has ingested an epic a
+later `bd decompose` of it is refused (`decomposed_at` stays on the epic)
+rather than building a second child set.
 
 The label trigger does **not** kick the architect every cycle. A pending epic is
 kicked once, then left alone for 30 minutes (`planning.DecomposeRekickAfter`)
 before it may be kicked again, and after 3 kicks with no children
-(`planning.DecomposeMaxAttempts`) it is marked **stuck** (`decompose_failed`).
+(`planning.DecomposeMaxAttempts`) it is marked **stuck** (`decompose_failed`),
+with the reason in `decompose_failed_reason`: the rejected plan file, or that no
+plan arrived.
 Stuck plans show as **⚠** on the PLANNING tile and first in the plan list;
 clicking **📋 Plan** on the issue again resets the budget and kicks immediately.
 
@@ -133,9 +209,9 @@ in the **⧉ Plan** toast, and on the governor **PLANNING** tile:
 
 You paused it deliberately; this message makes sure you know that is *why*
 nothing is happening, and points you at the fix. Resume the architect (or let its
-cadence fire) and it picks up every queued plan on the next cycle, clears the
-`decompose_pending` marker as it materializes children, and the normal
-plan-review flow takes over.
+cadence fire) and it writes a plan file for every queued plan on its next
+cycle; the daemon's ingest then materializes the children and clears the
+`decompose_pending` marker, and the normal plan-review flow takes over.
 
 Everything here drives the architect through the same out-of-band kick path the
 governor already uses (`SendKick` / `IsPaused`); it never touches the
@@ -227,7 +303,7 @@ modal uses, compressed to fit next to the issue number:
 | `✎` | design / design_review | design queued or posted, waiting for approval |
 | `✎⚠` | design_stuck | design revisions exhausted — needs a human |
 | `⧗` | queued | accepted, waiting for the architect to break it into tasks |
-| `⚠` | stuck | the architect exhausted its attempts, or its last kick is over 12h old (`DecomposeStuckAfter`) with nothing built — click to retry |
+| `⚠` | stuck | the architect exhausted its attempts, its last kick is over 12h old (`DecomposeStuckAfter`) with nothing built, or a materialization claim was abandoned (older than `DecomposeClaimStaleAfter`) — click to retry |
 | `● N` | review | N tasks drafted, waiting for your approval |
 | `▶ d/N` | executing | approved; d of N tasks done |
 | `✓ N` | done | approved and every task closed |
@@ -255,7 +331,8 @@ The governor's **PLANNING** metric summarizes plan state across all bead stores:
 - **review** — drafts awaiting human approval,
 - **queued** — issue-sourced epics not yet built by the architect
   (`decompose_pending`),
-- **⚠N** — plans stuck after the architect's attempt budget ran out,
+- **⚠N** — plans stuck: the architect's attempt budget ran out, its plan file
+  was rejected, or a materialization was abandoned mid-way,
 - and a **⏸** marker plus a warning tooltip when queued work is blocked on a
   paused architect.
 
