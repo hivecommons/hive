@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.338.0)
+
+### Added
+
+- The Activity monitor's selection bar and bulk ⋯ menu offer **Let filers work on these (N)** when every selected row offers **Let \<agent\> work on this**: one confirm lists each issue and its filer, then each row is released by its own request ([#25437](https://github.com/hivecommons/hive/issues/25437)).
+- External Clanker runners that never open a contributor relay socket can now announce themselves, and the items they are working on, through `POST /api/contribute/worker-presence`; the left menu's All agents view lists them with a `transport: "external"` marker and a TTL-bounded row, `bin/reviewer-farm.sh` heartbeats automatically, and `GET /api/contribute/worker-presence` names granted roles with no registered runner. A stored row is re-checked against the live role, grant and trust tier on every render, so a revoked worker disappears at once rather than at TTL expiry; an omitted `items` list refreshes the lease without wiping the work (an empty array still clears it), and per-announcement item count, repo length and total rendered items are bounded. The GET requires the same server-verified identity as the POST. Presence is display only: it never counts as a live relay, a lane claim, a runner for `max_runners` or liveness.
+
+### Changed
+
+- **Operations: a contributor card no longer lists the PRs waiting for fixes** ([#25450](https://github.com/hivecommons/hive/issues/25450)). The list was the hive's one shared fix queue printed on every contributor's card, so the same PR showed under several people and read as theirs. The card now shows a count and a pointer, "⚠ N pull requests waiting for fixes → Rework queue", and the button scrolls to the Rework queue card, which lists each PR once with who owes the fix and who is working on it. `pending_rework_prs` on `/api/contribute/fleet` is unchanged.
+
 ## 2026-12-19 (v6.337.5)
 
 ### Fixed
