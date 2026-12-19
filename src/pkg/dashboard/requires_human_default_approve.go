@@ -101,13 +101,13 @@ type requiresHumanEligibility struct {
 	// open question: the delegate may default-approve without re-asking.
 	Answered bool
 	// OwnerAuthored is true when the hive owner authored the pull request.
-	// The delegate never treats a question as answered there: GitHub
-	// refuses the owner's own Approve review, so the answer standing on the
-	// head is the owner's own word, and the delegate default-approving
-	// would stand in as the second trusted account with no second human
-	// involved. The ownership pass waits on a person instead
-	// (ownership_review_holds.go); another trusted account's GitHub
-	// Approve review or `/hive approve` reply still lifts the hold.
+	// The delegate never default-approves it, question or no question:
+	// GitHub refuses the owner's own Approve review, so any answer standing
+	// on the head is the owner's own word, and the delegate
+	// default-approving would stand in as the second trusted account with
+	// no second human involved. The ownership pass waits on a person
+	// instead (ownership_review_holds.go); another trusted account's
+	// GitHub Approve review or `/hive approve` reply still lifts the hold.
 	OwnerAuthored bool
 	// Soak and SensitiveSoak are the configured soaks, from
 	// decisions.delegate.requires_human_default_approve.soak and
@@ -138,8 +138,8 @@ func requiresHumanDefaultApproveEligible(e requiresHumanEligibility) (bool, stri
 		return false, "the review has findings on the head"
 	case requiresHumanOpenQuestion(agg) && !e.Answered:
 		return false, "the review ends in an open question"
-	case requiresHumanOpenQuestion(agg) && e.OwnerAuthored:
-		return false, "the answered question is on the owner's own pull request, which stays a person's"
+	case e.OwnerAuthored:
+		return false, "the head is the owner's own pull request, which stays a person's"
 	case requiresHumanProvenanceCall(agg):
 		return false, "the review is a provenance or licence call"
 	case !stageTrackerHasLabel(e.Labels, stagelabels.RolePrefix+"trusted"):
@@ -241,9 +241,9 @@ func (s *Server) autoApproveRequiresHuman(ctx context.Context, cands []requiresH
 		e := requiresHumanEligibility{
 			Head: c.Head, Labels: c.Labels, SentinelAlert: c.SentinelAlert, CIGreen: true,
 			Since: c.StageSince, Now: now, Soak: soak, SensitiveSoak: sensitiveSoak,
-			// The owner's own PR never takes the answered-question bypass:
-			// the delegate must not stand in as the second trusted account
-			// the ownership pass waits on there.
+			// The owner's own PR never takes the delegate's default-approve,
+			// question or no question: the delegate must not stand in as
+			// the second trusted account the ownership pass waits on there.
 			OwnerAuthored: s.isOwnerLogin(c.Author),
 		}
 		if lookup != nil {
