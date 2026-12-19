@@ -449,7 +449,9 @@ func TestClankerReviewReleasedWhenRelayDoesNotReconnect(t *testing.T) {
 	h.connections["alice"] = session.contributor
 	h.mu.Unlock()
 	h.releaseClankerReviewsAfterDisconnect(identity)
-	time.Sleep(50 * time.Millisecond)
+	// Deliberate negative wait: nothing observable happens when the release
+	// correctly does not fire, so wait out several grace periods.
+	<-time.After(50 * time.Millisecond)
 	if !h.clankerReviewInFlight(session.contributor, time.Now()) {
 		t.Fatal("offer released while its relay session is still connected")
 	}
