@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.318.1)
+
+### Fixed
+
+- The reporter-trust wait notice now creates the admission label it names (`triage/accepted` by default) when the repository does not have it, so a maintainer with triage rights can admit the issue as the notice says (#25302).
+- The Settings → Notifications → Operator PR notices panel no longer reads the viewer's role once and never again: while `/api/role` is still settling the four role-gated blocks show a neutral "Checking your role…" state, and the panel re-renders itself when the role settles, so an owner who opens the tab early gets the owner and write controls instead of "Read-write role required" until they reopen Settings (#25307).
+- The Activity Monitor's Review chevrons now advance for an external ClankeR verdict as soon as the verdict is recorded, instead of showing a stale "Review n/5 · queued" until the tracker cache expired. An external verdict binds no review dispatch, so the relay's dispatch-gated governor wake never fired for it; the external verdict route now requests the same wake a resident verdict does, and that cycle aggregates the report and republishes the tracker.
+
 ## 2026-12-19 (v6.318.0)
 
 ### Added
