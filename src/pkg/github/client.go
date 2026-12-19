@@ -60,9 +60,6 @@ type Client struct {
 	foldedTrackers foldedTrackerSet
 	// gitTransportCheck replaces runRedOnGitTransport in tests; nil in production.
 	gitTransportCheck func(ctx context.Context, owner, repo string, run *gh.WorkflowRun) bool
-	// issueFolds counts agent findings the issue-request watcher folded into
-	// an open twin since process start (IssueFoldCount, #24287).
-	issueFolds atomic.Int64
 	// stacked is the stacked-PR classification (stacked_prs.go,
 	// hivecommons/hive#22615). Zero value ready.
 	stacked stackedPRTracker

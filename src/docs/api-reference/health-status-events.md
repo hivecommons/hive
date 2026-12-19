@@ -6,6 +6,8 @@
 findings folded into existing issues since process start. A re-file that
 reuses an existing fold without posting a comment does not increment the
 counter. `requestWatcher` is omitted when no GitHub client is configured.
+The count covers every fold in the process, whichever GitHub client the
+request relay is running the watcher on.
 
 ## Consolidator counters
 
