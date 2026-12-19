@@ -2665,8 +2665,8 @@ func (r HeadroomResponse) lowestPctRemaining(match func(Headroom) bool) (float64
 // credentials for it, its CLI is not installed, it is signed in with a
 // metered API key, or its usage envelope did not parse says nothing about how
 // much quota a lane has left, so it must never contribute a reading that
-// throttles a lane. Only a transient read failure (rate limit, timeout, any
-// other probe failure) may fall back to the last-good reading it kept, and
+// throttles a lane. Any other failure (rate limit, timeout, transport, an
+// unclassified cause) may fall back to the last-good reading it kept, and
 // that stale reading still counts — it did measure the plan.
 func headroomReading(h Headroom) (float64, bool) {
 	if h.ProbeErr != nil {
@@ -2682,15 +2682,17 @@ func headroomReading(h Headroom) (float64, bool) {
 
 // transientProbeCause reports whether cause is a read that failed
 // transiently, where a kept last-good reading is still a measurement of the
-// same plan: the provider throttled the read-only probe, it timed out, or the
-// transport failed. A credential, installation, auth-mode or schema cause is
-// not, because nothing about the plan was measured.
+// same plan: the provider throttled the read-only probe, it timed out, the
+// transport failed, or the cause was not classified (#21830: a stale reading
+// counts). Only a credential, installation, auth-mode, schema or
+// usage-unavailable cause is not, because nothing about the plan was measured.
 func transientProbeCause(cause ProbeErrorCause) bool {
 	switch cause {
-	case ProbeCauseRateLimited, ProbeCauseTimeout, ProbeCauseProbeFailed:
-		return true
+	case ProbeCauseNoCredentials, ProbeCauseNotInstalled, ProbeCauseAPIKeyLogin,
+		ProbeCauseUnrecognizedSchema, ProbeCauseUsageUnavailable:
+		return false
 	}
-	return false
+	return true
 }
 
 // HeadroomResponse snapshots the last known headroom for every provider.
