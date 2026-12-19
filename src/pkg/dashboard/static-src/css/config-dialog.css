@@ -604,20 +604,26 @@
     .contributor-online-login, .contributor-online-id { white-space: nowrap; }
     .contributor-online-id { color: var(--muted); font-size: var(--fs-2xs); }
     .contributor-online-counts { margin-left: auto; padding-left: var(--sp-2); color: var(--text-faint); font-size: var(--fs-2xs); white-space: nowrap; }
-    /* Narrow / touch viewports: the roster becomes a sheet-width popover and a
+    /* Phone / tablet form factors (RFC #22969 S-22: key on data-ff, never a
+       raw max-width query): the roster becomes a sheet-width popover and a
        row may wrap BETWEEN fields (never inside a login or relay id), so a
-       long c- id drops to its own line instead of breaking mid-id. */
-    @media (max-width: 768px), (pointer: coarse) {
-      .contributor-online-tooltip {
-        width: calc(100vw - var(--sp-6));
-        min-width: 0;
-        max-width: calc(100vw - var(--sp-6));
-      }
-      .contributor-online-ids li { flex-wrap: wrap; white-space: normal; row-gap: var(--sp-1); }
-      .contributor-online-login { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-      .contributor-online-id { flex: 0 1 auto; }
-      .contributor-online-counts { margin-left: 0; }
+       long c- id drops to its own line instead of breaking mid-id. Tablet
+       covers every coarse pointer; a narrow fine-pointer window stays on the
+       content-sized rule above, which is already viewport-bounded. */
+    html[data-ff="phone"] .contributor-online-tooltip,
+    html[data-ff="tablet"] .contributor-online-tooltip {
+      width: calc(100vw - var(--sp-6));
+      min-width: 0;
+      max-width: calc(100vw - var(--sp-6));
     }
+    html[data-ff="phone"] .contributor-online-ids li,
+    html[data-ff="tablet"] .contributor-online-ids li { flex-wrap: wrap; white-space: normal; row-gap: var(--sp-1); }
+    html[data-ff="phone"] .contributor-online-login,
+    html[data-ff="tablet"] .contributor-online-login { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    html[data-ff="phone"] .contributor-online-id,
+    html[data-ff="tablet"] .contributor-online-id { flex: 0 1 auto; }
+    html[data-ff="phone"] .contributor-online-counts,
+    html[data-ff="tablet"] .contributor-online-counts { margin-left: 0; }
     .config-info:hover .config-tooltip, .config-info:focus-within .config-tooltip { display: none; }
     .section-help-mark { text-decoration: none; }
     .section-help-mark .section-help-tip-action { display: block; margin-top: var(--sp-2); color: var(--muted); }

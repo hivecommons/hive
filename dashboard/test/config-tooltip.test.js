@@ -372,12 +372,12 @@ test('Contributors tooltip targets the count pill and supports focus without cha
   assert.match(indexHtml, /--contributor-online-tooltip-min-w: 22rem;/, 'sane minimum width');
   assert.match(indexHtml, /min-width: min\(var\(--contributor-online-tooltip-min-w\), calc\(100vw - var\(--sp-8\)\)\);/, 'minimum never exceeds the viewport');
   assert.match(indexHtml, /max-width: min\(var\(--contributor-online-tooltip-max-w\), calc\(100vw - var\(--sp-8\)\)\);/, 'maximum bounded by the viewport');
-  // Narrow / coarse-pointer fallback: a sheet-width box that may wrap between
-  // fields (never inside one) so a long c- id drops to its own line.
-  const narrow = indexHtml.match(/@media \(max-width: 768px\), \(pointer: coarse\) \{[\s\S]*?\n    \}/);
-  assert.ok(narrow, 'narrow-viewport media query exists');
-  assert.match(narrow[0], /\.contributor-online-tooltip \{\s*width: calc\(100vw - var\(--sp-6\)\);/, 'full-width sheet on narrow viewports');
-  assert.match(narrow[0], /\.contributor-online-ids li \{ flex-wrap: wrap; white-space: normal; row-gap: var\(--sp-1\); \}/, 'rows wrap between fields on narrow viewports');
+  // Narrow / coarse-pointer fallback keyed on the form factor (data-ff, the
+  // S-22 ratchet forbids new raw max-width queries): a sheet-width box that
+  // may wrap between fields (never inside one) so a long c- id drops to its
+  // own line.
+  assert.match(indexHtml, /html\[data-ff="phone"\] \.contributor-online-tooltip,\s*html\[data-ff="tablet"\] \.contributor-online-tooltip \{\s*width: calc\(100vw - var\(--sp-6\)\);/, 'full-width sheet on phone/tablet');
+  assert.match(indexHtml, /html\[data-ff="phone"\] \.contributor-online-ids li,\s*html\[data-ff="tablet"\] \.contributor-online-ids li \{ flex-wrap: wrap; white-space: normal; row-gap: var\(--sp-1\); \}/, 'rows wrap between fields on phone/tablet');
 
   const h = harness();
   const pill = new FakeElement('span', 'badge-count oc-nav-count contributor-online-trigger');
