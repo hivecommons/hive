@@ -174,6 +174,76 @@ func TestRepeatedRefusalsTripAbuseCooldown(t *testing.T) {
 	}
 }
 
+func TestAbuseCooldownStillAllowsReadsAndWindDown(t *testing.T) {
+	p := New(Caps{}, RateLimits{AbuseDenials: 3, AbuseCooldown: time.Hour}, false)
+	r := claim(TierNewcomer)
+	for i := 0; i < 3; i++ {
+		mustDeny(t, p.Authorize(r), "approved-direction")
+	}
+	if _, ok := p.Limiter.CooledUntil("hanthor/muse", t0); !ok {
+		t.Fatal("agent must be in cooldown")
+	}
+	// A cooled agent can still hand its work back and see why it is refused.
+	for _, a := range []Action{ActionRelease, ActionReportBlocked, ActionWhoami, ActionUsageStatus, ActionListTasks} {
+		mustAllow(t, p.Authorize(Request{Agent: "hanthor/muse", Repo: "hivecommons/hive", Issue: 42, Action: a, Tier: TierNewcomer, Now: t0}))
+	}
+	// Everything else stays refused for the cooldown.
+	for _, a := range []Action{ActionClaim, ActionHeartbeat, ActionSubmit, ActionFileIssue, ActionSetLabels, ActionReportUsage} {
+		d := p.Authorize(Request{Agent: "hanthor/muse", Repo: "hivecommons/hive", Issue: 42, Action: a, Tier: TierNewcomer, IssueLabels: []string{LabelApprovedDirection}, Now: t0})
+		mustDeny(t, d, "rate limit")
+		if d.RetryAfter != time.Hour {
+			t.Fatalf("%s RetryAfter = %v, want the cooldown", a, d.RetryAfter)
+		}
+	}
+	// The exemption is from the cooldown only: the per-minute budgets still bind.
+	tight := New(Caps{}, RateLimits{WritesPerMinute: 1, AbuseDenials: 1000}, false)
+	rel := Request{Agent: "hanthor/muse", Repo: "o/r", Issue: 1, Action: ActionRelease, Tier: TierNewcomer, Now: t0}
+	mustAllow(t, tight.Authorize(rel))
+	mustDeny(t, tight.Authorize(rel), "rate limit")
+}
+
+func TestForbiddenAuthoritiesSpendBudgetAndHonourCooldown(t *testing.T) {
+	// A flood of merge requests cannot bypass the limiter or churn the audit
+	// log without bound: each spends the request budget.
+	p := New(Caps{}, RateLimits{RequestsPerMinute: 1, AbuseDenials: 1000}, false)
+	merge := Request{Agent: "hanthor/muse", Repo: "o/r", Issue: 7, Action: ActionMerge, Tier: TierMaintainerSponsored, Now: t0}
+	mustDeny(t, p.Authorize(merge), "not an authority")
+	mustDeny(t, p.Authorize(merge), "rate limit")
+
+	// And once the key is in cooldown, the cooldown answers, not the guardrail.
+	cooled := New(Caps{}, RateLimits{AbuseDenials: 2, AbuseCooldown: time.Hour}, false)
+	mustDeny(t, cooled.Authorize(merge), "not an authority")
+	mustDeny(t, cooled.Authorize(merge), "not an authority")
+	d := cooled.Authorize(merge)
+	mustDeny(t, d, "rate limit")
+	if d.RetryAfter != time.Hour {
+		t.Fatalf("RetryAfter = %v, want the cooldown", d.RetryAfter)
+	}
+}
+
+func TestUnknownActionsAreRefused(t *testing.T) {
+	p := newTestPolicy()
+	for _, a := range []Action{"merge_pr", "deploy-prod", "claim_tasks", ""} {
+		r := Request{Agent: "hanthor/muse", Repo: "o/r", Issue: 7, Action: a, Tier: TierMaintainerSponsored, Now: t0}
+		mustDeny(t, p.Authorize(r), "unknown actions are refused")
+	}
+	for _, a := range []Action{ActionListTasks, ActionWhoami, ActionUsageStatus, ActionClaim, ActionHeartbeat, ActionReportBlocked, ActionSubmit, ActionRelease, ActionReportUsage, ActionFileIssue, ActionSetLabels, ActionMerge, ActionPublish, ActionSign, ActionDeploy} {
+		if !a.Known() {
+			t.Fatalf("%s must be a known action", a)
+		}
+	}
+}
+
+func TestLabelAllowListBindsEveryTool(t *testing.T) {
+	p := New(Caps{AllowedLabels: []string{"good first issue"}}, RateLimits{AbuseDenials: 1000}, false)
+	for _, a := range []Action{ActionFileIssue, ActionClaim, ActionSubmit, ActionHeartbeat} {
+		r := Request{Agent: "hanthor/muse", Repo: "o/r", Issue: 7, Action: a, Tier: TierMaintainerSponsored, Labels: []string{"kind/bug", "priority/p0"}, Now: t0}
+		mustDeny(t, p.Authorize(r), `"priority/p0" is not on the label allow-list`)
+		r.Labels = []string{"kind/bug", "good first issue"}
+		mustAllow(t, p.Authorize(r))
+	}
+}
+
 func TestDryRunAllowsWithoutWriting(t *testing.T) {
 	p := New(Caps{}, RateLimits{}, true)
 	d := p.Authorize(claim(TierContributor))
@@ -225,8 +295,8 @@ func TestSetLabelsAllowListAndProtectedLabels(t *testing.T) {
 		return Request{Agent: "hanthor/muse", Repo: "o/r", Issue: 7, Action: ActionSetLabels, Tier: TierMaintainerSponsored, Labels: add, RemoveLabels: remove, Now: t0}
 	}
 	mustAllow(t, p.Authorize(set([]string{"kind/bug", "Area/Dashboard", "good first issue"}, nil)))
-	mustDeny(t, p.Authorize(set([]string{"kind/bug", "priority/p0"}, nil)), `"priority/p0" is not on the set_labels allow-list`)
-	mustDeny(t, p.Authorize(set([]string{"kind/"}, nil)), "not on the set_labels allow-list")
+	mustDeny(t, p.Authorize(set([]string{"kind/bug", "priority/p0"}, nil)), `"priority/p0" is not on the label allow-list`)
+	mustDeny(t, p.Authorize(set([]string{"kind/"}, nil)), "not on the label allow-list")
 	for _, l := range []string{"lgtm", "approved", "hold", LabelNeedsHuman, "stage/090-ready-for-human-merge", "do-not-merge/hold", "tide/merge-method-squash", "kind/security"} {
 		mustDeny(t, p.Authorize(set([]string{l}, nil)), "cannot add it")
 		mustDeny(t, p.Authorize(set(nil, []string{l})), "cannot remove it")

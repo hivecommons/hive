@@ -2,7 +2,9 @@ package contributortrust
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -229,9 +231,65 @@ func TestKillSwitchPersistsThroughOnChangeAndRestore(t *testing.T) {
 	}
 
 	fresh := NewKillSwitch()
-	fresh.Restore(saved)
+	if !fresh.Restore(saved) {
+		t.Fatal("Restore of a persisted set must report success")
+	}
 	if s, ok := fresh.Stopped("Hanthor/Muse", "any/repo"); !ok || s.Reason != "misbehaving" {
 		t.Fatalf("restored switch = %+v ok=%v", s, ok)
+	}
+	// A failed load hands Restore nil; that must not lift the switches.
+	if fresh.Restore(nil) {
+		t.Fatal("Restore(nil) must be refused")
+	}
+	if _, ok := fresh.Stopped("hanthor/muse", "any/repo"); !ok {
+		t.Fatal("Restore(nil) lifted a switch")
+	}
+	// An empty, non-nil set is a genuine empty set.
+	if !fresh.Restore([]Switch{}) {
+		t.Fatal("Restore of an empty set must succeed")
+	}
+	if _, ok := fresh.Stopped("hanthor/muse", "any/repo"); ok {
+		t.Fatal("Restore of an empty set left a switch")
+	}
+	// Clear is the explicit way to lift everything, and it persists.
+	fresh.Restore(saved)
+	var cleared []Switch
+	fresh.OnChange = func(s []Switch) { cleared = s }
+	fresh.Clear()
+	if cleared == nil || len(cleared) != 0 || fresh.Snapshot() == nil || len(fresh.Snapshot()) != 0 {
+		t.Fatalf("Clear persisted %+v, want an empty set", cleared)
+	}
+}
+
+func TestKillSwitchOnChangeSnapshotsArriveInChangeOrder(t *testing.T) {
+	k := NewKillSwitch()
+	var mu sync.Mutex
+	var last []Switch
+	k.OnChange = func(s []Switch) {
+		mu.Lock()
+		defer mu.Unlock()
+		last = s
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(2)
+		agent := "agent/" + strconv.Itoa(i)
+		go func() {
+			defer wg.Done()
+			k.Stop(agent, "", "flood", "andy", t0)
+		}()
+		go func() {
+			defer wg.Done()
+			k.Stop("", "repo/"+agent, "flood", "andy", t0)
+		}()
+	}
+	wg.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	// The last snapshot delivered must be the full set: no concurrent change
+	// may have been persisted out of order and dropped a switch.
+	if len(last) != 100 || len(k.List()) != 100 {
+		t.Fatalf("last OnChange snapshot has %d switches, want 100 (set has %d)", len(last), len(k.List()))
 	}
 }
 

@@ -74,7 +74,9 @@ The server re-evaluates the record whenever it changes (a merge, a reap, a
 sponsorship grant) and calls `RecordTierChange`; when the tier moved, that
 writes an audit entry under the `tier_change` action naming the old and new
 tier and the record that caused it, so every promotion and demotion is
-queryable like any decision and shows on the agent's `whoami` output.
+queryable like any decision and shows on the agent's `whoami` output. An
+agent's first evaluation (no tier recorded yet) is an assignment, not a
+promotion, and is not logged as one.
 
 The tier is derived inside the policy: a request that carries the agent's
 `Record` has its tier computed by `Evaluate`, and any tier the caller asserted
@@ -85,26 +87,37 @@ for having computed it the same way.
 
 Checked in this order, and the first refusal wins:
 
-1. **Forbidden authorities.** `merge`, `publish`, `sign`, `deploy`: refused.
-2. **Rate limits** (below), on reads and writes alike.
-3. **Kill switch** (below), on writes other than `release_task` and
+1. **Rate limits** (below), on reads and writes alike. They run first so
+   every request, including one for a forbidden authority or an unknown tool,
+   spends the caller's budget and is refused outright by an active abuse
+   cooldown; a flood of refused `merge` calls cannot churn the audit log past
+   the limiter. Reads and the wind-down tools pass the cooldown (never the
+   per-minute budgets) so a cooled agent can still see why and hand its
+   claims back.
+2. **Unknown tools.** An action name this policy does not know is refused, so
+   a misspelling or a tool added to the server without updating the policy
+   fails closed.
+3. **Forbidden authorities.** `merge`, `publish`, `sign`, `deploy`: refused.
+4. **Kill switch** (below), on writes other than `release_task` and
    `report_blocked`. Reads keep working so a stopped agent can see that it is
    stopped and why, and a stopped agent can still hand its claims back rather
    than have them reaped as abandoned and counted as strikes.
-4. **No self-granted `approved-direction`.** No tool may add the
+5. **No self-granted `approved-direction`.** No tool may add the
    `approved-direction` label; it is a maintainer's statement.
-5. **Protected labels.** No tool may add or remove `approved-direction`,
-   `needs-human`, `needs-triage`, `hold`, `lgtm`, `approved`, the `security`
-   labels, or any `stage/*`, `do-not-merge*`, `merge-method/*`, `tide/*`,
-   `hive-*` or `adoption/*` label: removing one would let an agent claim what
-   the guardrails refuse or merge its own PR, adding one would let it approve
-   itself.
-6. **`set_labels` allow-list.** Beyond the protected set, `set_labels` may only
-   add classification labels: `kind/*` and `area/*` by default, plus exact
-   labels an operator lists in `allowed_labels`. A protected label listed
-   there is still refused; the allow-list widens classification, never
-   authority.
-7. **Claims:**
+6. **Protected labels.** No tool may add or remove `approved-direction`,
+   `needs-human`, `needs-triage`, `hold`, `lgtm`, `approved`, `approve`, the
+   `security` labels, or any `stage/*`, `do-not-merge*`, `merge-method/*`,
+   `tide/*`, `hive-*` or `adoption/*` label: removing one would let an agent
+   claim what the guardrails refuse or merge its own PR, adding one would let
+   it approve itself.
+7. **Label allow-list.** Beyond the protected set, any tool that adds labels
+   (`set_labels`, `file_issue`, or any other) may only add classification
+   labels: `kind/*` and `area/*` by default, plus exact labels an operator
+   lists in `allowed_labels`. A protected label listed there is still
+   refused; the allow-list widens classification, never authority. The check
+   binds the request's labels on every action, so `file_issue` cannot apply
+   what `set_labels` would refuse.
+8. **Claims:**
    - the tier's concurrent claim cap (an operator may lower a cap per tier,
      never raise it above the tier's built-in value);
    - `needs-human` and `security`/`kind/security`/`area/security` issues need
@@ -112,7 +125,7 @@ Checked in this order, and the first refusal wins:
    - `needs-triage` issues need `maintainer-sponsored` **and** a note saying
      why the issue is ready to work;
    - `newcomer` may only claim issues labelled `approved-direction`.
-8. **Filings per day.** An agent files at most 10 new issues per rolling day
+9. **Filings per day.** An agent files at most 10 new issues per rolling day
    by default (operator-tunable, at most 1000).
 
 Free text an agent attaches (claim notes, heartbeat notes, blocked reasons) is
@@ -146,23 +159,37 @@ The switch set is held in memory and must survive a restart, or a restart
 would silently lift every stop. The kill switch hands the full set to an
 `OnChange` hook after every stop and resume, and the server reloads it with
 `Restore` at start-up; this is the same shape the audit log's sink uses.
+Changes are serialised through the hook, so snapshots arrive in change order
+and the last one written is always the current set. `Restore` refuses a nil
+slice (the shape a failed load produces) and leaves the set untouched, so a
+transient read error at start-up cannot lift a global stop; an empty, non-nil
+slice is a genuine empty set, and `Clear` is the explicit way to lift
+everything.
 
 ## Rate limits and abuse controls
 
 The limiter is keyed by agent identity, or by client address for
-unauthenticated calls, with sliding one-minute windows:
+unauthenticated calls, with sliding one-minute windows. The server derives
+the key from the verified identity or the connection, never from a value the
+client asserts, or a caller could rotate keys past a cooldown.
 
 | Limit | Default |
 |-------|---------|
 | requests per minute, all tools | 60 |
-| writes per minute (claim, heartbeat, submit, release, blocked, file) | 20 |
+| writes per minute (every mutating tool, i.e. everything except `list_tasks`, `whoami` and `usage_status`) | 20 |
 | denials inside 5 minutes before an abuse cooldown | 10 |
 | abuse cooldown | 15 minutes |
 
-A refusal of any kind (rate limit, guardrail, authentication) counts as a
-denial. A key that collects 10 denials in 5 minutes is put in a 15-minute
-cooldown and refused outright, so a client hammering a refused endpoint stops
-costing GitHub calls. Rate-limit and cooldown refusals carry a retry-after;
+A refusal of any kind counts as a denial: rate-limit and guardrail refusals
+are counted by the policy itself, and the server counts an authentication
+failure it refuses before reaching the policy with `Penalize`. A key that
+collects 10 denials in 5 minutes is put in a 15-minute cooldown and refused
+outright, so a client hammering a refused endpoint stops costing GitHub calls.
+The cooldown exempts the three reads and the wind-down tools `release_task`
+and `report_blocked`, which still spend the per-minute budgets: a cooled agent
+can see why it is refused and hand its claims back instead of having them
+reaped as abandoned and counted as strikes, which is what the exemption on the
+kill switch exists to prevent. Rate-limit and cooldown refusals carry a retry-after;
 guardrail refusals do not, since waiting would not change the answer. An
 operator can clear a false positive with `Forget`. Configured budgets are
 clamped at 10000 per minute so a typo cannot turn the limiter off.

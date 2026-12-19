@@ -34,7 +34,23 @@ const (
 	ActionDeploy  Action = "deploy"
 )
 
+// Known reports whether a names a tool this package recognises. Authorize
+// refuses unknown actions, so a misspelt name or a tool added to the server
+// without updating this package fails closed instead of passing with only
+// the rate-limit, kill-switch and label checks.
+func (a Action) Known() bool {
+	switch a {
+	case ActionListTasks, ActionWhoami, ActionUsageStatus,
+		ActionClaim, ActionHeartbeat, ActionReportBlocked, ActionSubmit,
+		ActionRelease, ActionReportUsage, ActionFileIssue, ActionSetLabels,
+		ActionMerge, ActionPublish, ActionSign, ActionDeploy:
+		return true
+	}
+	return false
+}
+
 // Mutating reports whether the action writes to GitHub or to the queue.
+// Unknown actions count as mutating so they spend the write budget.
 func (a Action) Mutating() bool {
 	switch a {
 	case ActionListTasks, ActionWhoami, ActionUsageStatus:
@@ -53,9 +69,10 @@ func (a Action) Forbidden() bool {
 }
 
 // WindsDown reports whether the action only shrinks the agent's footprint
-// (releasing a claim, reporting it blocked). The kill switch lets these
-// through so a stopped agent can hand its work back instead of having its
-// claims reaped as abandoned and counted as strikes.
+// (releasing a claim, reporting it blocked). The kill switch and the abuse
+// cooldown let these through so a stopped or cooled agent can hand its work
+// back instead of having its claims reaped as abandoned and counted as
+// strikes.
 func (a Action) WindsDown() bool {
 	switch a {
 	case ActionRelease, ActionReportBlocked:
@@ -87,18 +104,17 @@ var securityLabels = []string{"security", "kind/security", "area/security"}
 // triage and security markers the claim guardrails key on, and the Prow
 // merge gates. Removing one would let an agent claim what the guardrails
 // refuse or merge its own PR; adding one would let it approve itself.
-var protectedLabels = []string{
+var protectedLabels = append([]string{
 	LabelApprovedDirection, LabelNeedsHuman, LabelNeedsTriage,
 	"hold", "lgtm", "approved", "approve",
-	"security", "kind/security", "area/security",
-}
+}, securityLabels...)
 
 // protectedLabelPrefixes are label families no agent may touch: the stage
 // state machine (#25286), merge-method and merge-blocking labels belong to
 // the server and the maintainers.
 var protectedLabelPrefixes = []string{"stage/", "do-not-merge", "merge-method/", "tide/", "hive-", "adoption/"}
 
-// DefaultAllowedLabelPrefixes are the label families set_labels may add when
+// DefaultAllowedLabelPrefixes are the label families any tool may add when
 // Caps.AllowedLabels does not list the label itself: classification an
 // agent can honestly supply about an issue it works.
 var DefaultAllowedLabelPrefixes = []string{"kind/", "area/"}
@@ -134,13 +150,15 @@ type Caps struct {
 	// non-positive entry keeps the tier's built-in cap. An override may
 	// lower a cap but never raise it above the tier's built-in value.
 	ClaimCaps map[Tier]int `yaml:"claim_caps,omitempty" json:"claim_caps,omitempty"`
-	// AllowedLabels are exact labels set_labels may add on top of
+	// AllowedLabels are exact labels any tool may add on top of
 	// DefaultAllowedLabelPrefixes. A protected label listed here is still
 	// refused: the allow-list can widen classification, never authority.
 	AllowedLabels []string `yaml:"allowed_labels,omitempty" json:"allowed_labels,omitempty"`
 }
 
-// MayAddLabel reports whether set_labels may add l under c.
+// MayAddLabel reports whether a tool may add l under c. The check applies
+// to Request.Labels on every action, not only set_labels, so file_issue
+// cannot apply a label set_labels would refuse.
 func (c Caps) MayAddLabel(l string) bool {
 	if ProtectedLabel(l) {
 		return false
@@ -181,7 +199,10 @@ type Request struct {
 	// Agent is the sponsor/agent identity (e.g. hanthor/muse).
 	Agent string
 	// ClientKey is the rate-limit key for the caller; the agent identity
-	// when empty. Unauthenticated calls pass the client address.
+	// when empty. Unauthenticated calls pass the client address. The
+	// server must derive it (from the verified identity or the connection),
+	// never from a value the client asserts, or a caller could rotate keys
+	// past a cooldown.
 	ClientKey string
 	// Repo is the owner/repo the action targets, if any.
 	Repo string
@@ -265,7 +286,9 @@ func New(caps Caps, limits RateLimits, dryRun bool) *Policy {
 }
 
 // Authorize decides r. Every call is audited, including refusals, and every
-// refusal counts toward the caller's abuse cooldown.
+// refusal counts toward the caller's abuse cooldown. Authorize does not
+// authenticate: an authentication failure the server refuses before calling
+// it is counted with Limiter.Penalize.
 func (p *Policy) Authorize(r Request) Decision {
 	now := r.Now
 	if now.IsZero() {
@@ -277,12 +300,12 @@ func (p *Policy) Authorize(r Request) Decision {
 	note, redactions := ScrubNote(r.Note)
 	d := Decision{Note: note, NoteRedactions: redactions}
 
-	reason, retry := p.check(r, note, now)
+	ref := p.check(r, note, now)
 	switch {
-	case reason != "":
-		d.Reason = reason
-		d.RetryAfter = retry
-		if !strings.HasPrefix(reason, rateLimitPrefix) {
+	case ref.reason != "":
+		d.Reason = ref.reason
+		d.RetryAfter = ref.retryAfter
+		if !ref.rateLimited {
 			// Rate-limit refusals already counted in the limiter.
 			p.Limiter.Penalize(r.key(), now)
 		}
@@ -346,60 +369,82 @@ func (d Decision) outcome() Outcome {
 	return OutcomeAllowed
 }
 
-// rateLimitPrefix starts every rate-limit reason so Authorize can tell them
-// from guardrail refusals without a second return value.
-const rateLimitPrefix = "rate limit: "
-
-func reasonRateLimited(retry time.Duration) string {
-	if retry <= 0 {
-		return ""
-	}
-	return rateLimitPrefix + "retry after " + retry.Round(time.Second).String()
+// refusal is check's answer: an empty reason means the request passes.
+type refusal struct {
+	reason string
+	// retryAfter is set only for rate-limit refusals.
+	retryAfter time.Duration
+	// rateLimited marks a refusal the limiter already counted, so Authorize
+	// does not penalise it a second time.
+	rateLimited bool
 }
 
-// check returns the refusal reason, or "" when the request passes. retry is
-// set only for rate-limit refusals.
-func (p *Policy) check(r Request, note string, now time.Time) (reason string, retry time.Duration) {
-	if r.Action.Forbidden() {
-		return fmt.Sprintf("%s is not an authority any contributor tier grants (merge, publish, signing and production stay with maintainers)", r.Action), 0
+func refuse(format string, args ...any) refusal {
+	return refusal{reason: fmt.Sprintf(format, args...)}
+}
+
+func rateLimited(retry time.Duration) refusal {
+	if retry <= 0 {
+		retry = time.Second
 	}
-	if v := p.Limiter.Allow(r.key(), r.Action.Mutating(), now); !v.Allowed {
-		retry = v.RetryAfter
-		if retry <= 0 {
-			retry = time.Second
-		}
-		return reasonRateLimited(retry), retry
+	return refusal{reason: "rate limit: retry after " + retry.Round(time.Second).String(), retryAfter: retry, rateLimited: true}
+}
+
+// check evaluates the guardrails in order; the first refusal wins. The
+// limiter runs first so every request, including one for a forbidden
+// authority or an unknown tool, spends the caller's budget and is refused
+// outright by an active abuse cooldown; reads and wind-down actions pass
+// the cooldown (but not the per-minute budgets) so a cooled agent can see
+// why it is refused and hand its claims back.
+func (p *Policy) check(r Request, note string, now time.Time) refusal {
+	var v Verdict
+	if !r.Action.Mutating() || r.Action.WindsDown() {
+		v = p.Limiter.AllowThroughCooldown(r.key(), r.Action.Mutating(), now)
+	} else {
+		v = p.Limiter.Allow(r.key(), r.Action.Mutating(), now)
+	}
+	if !v.Allowed {
+		return rateLimited(v.RetryAfter)
+	}
+	if !r.Action.Known() {
+		return refuse("%q is not a contributor MCP tool this policy knows; unknown actions are refused", r.Action)
+	}
+	if r.Action.Forbidden() {
+		return refuse("%s is not an authority any contributor tier grants (merge, publish, signing and production stay with maintainers)", r.Action)
 	}
 	if !r.Action.Mutating() {
-		return "", 0
+		return refusal{}
 	}
 	if s, ok := p.Kill.Stopped(r.Agent, r.Repo); ok && !r.Action.WindsDown() {
-		return fmt.Sprintf("stopped by %s (%s): %s", s.By, s.Scope(), s.Reason), 0
+		return refuse("stopped by %s (%s): %s", s.By, s.Scope(), s.Reason)
 	}
 	if hasLabel(r.Labels, LabelApprovedDirection) {
-		return "approved-direction is granted by a maintainer; an agent cannot add it to its own task", 0
+		return refuse("approved-direction is granted by a maintainer; an agent cannot add it to its own task")
 	}
 	if l, ok := firstProtected(r.Labels); ok {
-		return fmt.Sprintf("label %q is set by maintainers or by the hive; an agent cannot add it", l), 0
+		return refuse("label %q is set by maintainers or by the hive; an agent cannot add it", l)
 	}
 	if l, ok := firstProtected(r.RemoveLabels); ok {
-		return fmt.Sprintf("label %q is set by maintainers or by the hive; an agent cannot remove it", l), 0
+		return refuse("label %q is set by maintainers or by the hive; an agent cannot remove it", l)
+	}
+	// The allow-list binds every tool that adds labels, not only set_labels,
+	// so file_issue cannot apply what set_labels would refuse.
+	for _, l := range r.Labels {
+		if !p.Caps.MayAddLabel(l) {
+			return refuse("label %q is not on the label allow-list (%s prefixes%s)", strings.TrimSpace(l), strings.Join(DefaultAllowedLabelPrefixes, ", "), allowedSuffix(p.Caps.AllowedLabels))
+		}
 	}
 	switch r.Action {
 	case ActionClaim:
-		return p.checkClaim(r, note), 0
-	case ActionSetLabels:
-		for _, l := range r.Labels {
-			if !p.Caps.MayAddLabel(l) {
-				return fmt.Sprintf("label %q is not on the set_labels allow-list (%s prefixes%s)", strings.TrimSpace(l), strings.Join(DefaultAllowedLabelPrefixes, ", "), allowedSuffix(p.Caps.AllowedLabels)), 0
-			}
+		if reason := p.checkClaim(r, note); reason != "" {
+			return refusal{reason: reason}
 		}
 	case ActionFileIssue:
 		if limit := p.Caps.filingsPerDay(); r.FilingsToday >= limit {
-			return fmt.Sprintf("filing cap reached: %d issues per day", limit), 0
+			return refuse("filing cap reached: %d issues per day", limit)
 		}
 	}
-	return "", 0
+	return refusal{}
 }
 
 func (p *Policy) checkClaim(r Request, note string) string {

@@ -237,10 +237,12 @@ type TierChange struct {
 }
 
 // Diff reports the change between a previously recorded tier and the one the
-// record earns now; ok is false when nothing changed.
+// record earns now; ok is false when nothing changed. An unknown previous
+// tier (the zero value for an agent evaluated for the first time) is no
+// change either: a first assignment is not a promotion.
 func Diff(previous Tier, r Record, now time.Time) (change TierChange, ok bool) {
 	next := Evaluate(r, now)
-	if next == previous {
+	if next == previous || previous.Rank() == 0 {
 		return TierChange{}, false
 	}
 	return TierChange{From: previous, To: next, Promotion: next.Rank() > previous.Rank()}, true

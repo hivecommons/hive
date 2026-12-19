@@ -14,12 +14,13 @@ const (
 	DefaultRequestsPerMinute = 60
 
 	// DefaultWritesPerMinute is the per-agent budget for mutating tools
-	// (claim, heartbeat, submit, release, blocked, file) per rolling minute.
+	// (every tool except the three reads) per rolling minute.
 	DefaultWritesPerMinute = 20
 
 	// DefaultAbuseDenials is the number of denied requests inside
 	// DefaultAbuseWindow after which the key is put in a cooldown, so a
-	// client hammering a refused endpoint stops costing GitHub calls.
+	// client hammering a refused endpoint stops costing GitHub calls. Reads
+	// and the wind-down tools pass the cooldown (see AllowThroughCooldown).
 	DefaultAbuseDenials = 10
 
 	// DefaultAbuseWindow is the window the denial count is taken over.
@@ -115,18 +116,34 @@ type Verdict struct {
 
 // Allow records one request for key at now and reports whether it may
 // proceed. write is true for mutating tools, which count against both the
-// request budget and the smaller write budget.
+// request budget and the smaller write budget. A key in an abuse cooldown
+// is refused outright.
 func (l *Limiter) Allow(key string, write bool, now time.Time) Verdict {
+	return l.allow(key, write, false, now)
+}
+
+// AllowThroughCooldown is Allow for requests an abuse cooldown must not
+// refuse: reads, so a cooled agent can see why it is refused, and the
+// wind-down tools release_task and report_blocked, so its claims are handed
+// back instead of reaped as strikes. The request still spends the per-minute
+// budgets, so a cooled key cannot flood these either.
+func (l *Limiter) AllowThroughCooldown(key string, write bool, now time.Time) Verdict {
+	return l.allow(key, write, true, now)
+}
+
+func (l *Limiter) allow(key string, write, throughCooldown bool, now time.Time) Verdict {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.maybeSweep(now)
 
 	if until, ok := l.cooled[key]; ok {
-		if now.Before(until) {
+		switch {
+		case !now.Before(until):
+			delete(l.cooled, key)
+			delete(l.denials, key)
+		case !throughCooldown:
 			return Verdict{RetryAfter: until.Sub(now), Reason: "abuse-cooldown"}
 		}
-		delete(l.cooled, key)
-		delete(l.denials, key)
 	}
 
 	minute := now.Add(-time.Minute)

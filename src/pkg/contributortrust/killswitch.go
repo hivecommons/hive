@@ -46,11 +46,17 @@ func (s Switch) Scope() string {
 // The switch set lives in memory; a restart would otherwise lift every
 // switch. The server persists it through OnChange, which receives the full
 // set after every Stop and Resume, and reloads it with Restore at start-up
-// (the same shape the Audit Sink uses for the log).
+// (the same shape the Audit Sink uses for the log). Changes are serialised:
+// each OnChange call sees the set as it was right after its own change and
+// no later call is delivered before an earlier one, so the last snapshot
+// written is always the current set. Reads never wait on OnChange.
 type KillSwitch struct {
 	// OnChange, when set, is called with Snapshot() after every change.
 	OnChange func([]Switch)
 
+	// changeMu serialises Stop, Resume, Restore and Clear through their
+	// OnChange delivery; mu guards the map for readers.
+	changeMu sync.Mutex
 	mu       sync.RWMutex
 	switches map[string]Switch
 }
@@ -60,20 +66,44 @@ func NewKillSwitch() *KillSwitch {
 	return &KillSwitch{switches: map[string]Switch{}}
 }
 
-// Restore replaces the switch set with switches, as persisted by OnChange.
-// It does not call OnChange.
-func (k *KillSwitch) Restore(switches []Switch) {
+// Restore replaces the switch set with switches, as persisted by OnChange,
+// and reports whether it did. A nil slice is refused and leaves the set
+// untouched, so an integrator that calls Restore with the result of a failed
+// load cannot lift every switch by accident; an empty, non-nil slice is a
+// genuine empty set. Use Clear to lift everything on purpose. Restore does
+// not call OnChange.
+func (k *KillSwitch) Restore(switches []Switch) bool {
+	if switches == nil {
+		return false
+	}
+	k.changeMu.Lock()
+	defer k.changeMu.Unlock()
 	k.mu.Lock()
 	k.switches = make(map[string]Switch, len(switches))
 	for _, s := range switches {
 		k.switches[switchKey(s.Agent, s.Repo)] = s
 	}
 	k.mu.Unlock()
+	return true
+}
+
+// Clear lifts every switch and calls OnChange with the empty set. It is the
+// explicit operator action Restore(nil) refuses to be.
+func (k *KillSwitch) Clear() {
+	k.changeMu.Lock()
+	defer k.changeMu.Unlock()
+	k.mu.Lock()
+	k.switches = map[string]Switch{}
+	k.mu.Unlock()
+	k.changed()
 }
 
 // Snapshot is List under another name for persistence callers.
 func (k *KillSwitch) Snapshot() []Switch { return k.List() }
 
+// changed delivers the current set to OnChange. Callers hold changeMu, not
+// mu, so the snapshot is the state right after their change and delivery
+// order matches change order.
 func (k *KillSwitch) changed() {
 	if k.OnChange != nil {
 		k.OnChange(k.List())
@@ -88,6 +118,8 @@ func switchKey(agent, repo string) string {
 // A second Stop for the same scope replaces the first.
 func (k *KillSwitch) Stop(agent, repo, reason, by string, now time.Time) Switch {
 	s := Switch{Agent: strings.TrimSpace(agent), Repo: strings.TrimSpace(repo), Reason: strings.TrimSpace(reason), By: by, At: now}
+	k.changeMu.Lock()
+	defer k.changeMu.Unlock()
 	k.mu.Lock()
 	k.switches[switchKey(agent, repo)] = s
 	k.mu.Unlock()
@@ -99,6 +131,8 @@ func (k *KillSwitch) Stop(agent, repo, reason, by string, now time.Time) Switch 
 // was set. Lifting a repository switch does not lift agent switches inside
 // it, so an operator can never widen access by mistake.
 func (k *KillSwitch) Resume(agent, repo string) bool {
+	k.changeMu.Lock()
+	defer k.changeMu.Unlock()
 	k.mu.Lock()
 	key := switchKey(agent, repo)
 	_, ok := k.switches[key]

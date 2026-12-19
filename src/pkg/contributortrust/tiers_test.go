@@ -54,6 +54,13 @@ func TestDiffReportsPromotionAndDemotion(t *testing.T) {
 	if _, ok := Diff(TierNewcomer, Record{}, t0); ok {
 		t.Fatal("no change reported as a change")
 	}
+	// A first assignment (no tier recorded yet) is not a promotion.
+	if ch, ok := Diff("", Record{}, t0); ok {
+		t.Fatalf("initial assignment reported as a change: %+v", ch)
+	}
+	if ch, ok := Diff("", Record{Sponsored: true}, t0); ok {
+		t.Fatalf("initial sponsored assignment reported as a change: %+v", ch)
+	}
 }
 
 func TestTierCapabilities(t *testing.T) {
