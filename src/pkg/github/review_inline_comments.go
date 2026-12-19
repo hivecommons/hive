@@ -317,10 +317,9 @@ func (c *Client) logInlineFold(req ReviewRequest, n int, reason string) {
 }
 
 // FoldInlineComments is foldInlineComments for the relays outside this
-// package (the forge request relay, hivecommons/hive#22074): a forge adapter
-// posts no line-anchored threads, so every inline comment rides the review
-// body instead, named with its location, exactly as a comment the GitHub diff
-// could not anchor does.
+// package. The forge request relay uses it when retrying a review after
+// a create-review validation refusal, keeping the location and body of
+// every finding in the summary.
 func FoldInlineComments(body string, comments []ReviewInlineComment) string {
 	return foldInlineComments(body, comments)
 }

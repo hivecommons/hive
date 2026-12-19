@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.338.3)
+
+### Fixed
+
+- The Activity Monitor's Merged odometer now rolls only on a merge this hive actually saw: the merge toast, the bee, the count and the roll share one event set, so a ledger seed, a history backfill, a re-sort, a pagination change or a page load sets the number at rest instead of spinning it while the merges-per-hour figure stays put (hivecommons/hive#25511). A merge the tab never saw open — opened and merged between two polls, or merged while the tab was away — now flies the bee and rolls the drum too, where it was silently absorbed into the all-time count before, so merge toasts can appear a little more often.
+
+## 2026-12-19 (v6.338.2)
+
+### Fixed
+
+- The `inference backend auth failure` warning now carries a `cause` field with the gateway's 401 body (one line, bounded, key and secrets redacted), so a fleet selfreport names why the key was refused, such as a LiteLLM gateway expecting an `sk-` virtual key, without a live pod inspection ([#25523](https://github.com/hivecommons/hive/issues/25523)).
+- Bob agents with command deny rules no longer log `bob restrictions: chmod failed` on every relaunch: when the agent UID already owns its restricted settings file and it already carries the group-writable mode, the hive's EPERM from chmod is treated as nothing to repair ([#25524](https://github.com/hivecommons/hive/issues/25524)).
+
 ## 2026-12-19 (v6.338.1)
 
 ### Fixed

@@ -36,7 +36,7 @@ const RELAY_PATH = path.join(__dirname, 'contributor-relay.js');
 // bash and no WebSocket are ever touched.
 // ---------------------------------------------------------------------------
 
-function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, sessionProbeTimeout = false, newSessionFails = false, newSessionError = null, gitStatus = '', ghIssueEditFailures = 0, subIssuesSummary = null, mlxPreflightError = null, forgejoResponse = null } = {}) {
+function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, sessionProbeTimeout = false, newSessionFails = false, newSessionError = null, gitStatus = '', gitReplies = null, ghIssueEditFailures = 0, subIssuesSummary = null, mlxPreflightError = null, forgejoResponse = null } = {}) {
   const commands = [];
   const tmuxNewSessions = [];
   // #7924: how many `gh issue edit` calls fail before one succeeds — models a
@@ -296,6 +296,12 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
     if (bin === 'git') {
       if (commands.length < MAX_RECORDED_COMMANDS) commands.push(`git ${args.join(' ')}`);
       if (gitStatus instanceof Error) throw gitStatus;
+      // A test may answer specific git reads (HEAD, upstream, ...) so the
+      // pushed-head signal can be driven without a real checkout.
+      if (typeof gitReplies === 'function') {
+        const answer = gitReplies(args);
+        if (answer !== null && answer !== undefined) return answer;
+      }
       if (args.includes('status')) return gitStatus;
       return '';
     }
@@ -1481,6 +1487,150 @@ test('agy Gemini idle pane reports its visible PR as task_complete', () => {
     assert.strictEqual(complete.pr_url, 'https://github.com/foo/bar/pull/9');
     assert.strictEqual(complete.completion_signal, 'chrome_idle',
       'a completion inferred from chrome must be labelled as such');
+  } finally { teardown(relay); }
+});
+
+// --- Operator contract: end of turn with a moved head is the completion
+// signal (hivecommons/hive#25060 follow-up) --------------------------------
+//
+// The relay releases when the TURN ends, not on a mid-turn push and not on a
+// self-report alone. The start state comes from what the hub handed the task
+// (fix-pr: the queued head_sha); at end of turn the FORGE is re-read through
+// the hub/App credential and compared. Three outcomes all release:
+// moved -> head_pushed, unchanged -> no_head, unreadable -> head_unknown.
+
+const FIX_PR_HEAD_OLD = 'a'.repeat(40);
+const FIX_PR_HEAD_NEW = 'b'.repeat(40);
+const FIX_PR_URL = 'https://github.com/foo/bar/pull/9';
+
+function fixPRTask(headSha = FIX_PR_HEAD_OLD) {
+  return {
+    task_id: 'ct-head-check',
+    task_gen: 1,
+    kind: 'fix-pr',
+    repo: 'foo/bar',
+    number: 9,
+    title: 'fix the red PR',
+    fix_prs: [{ repo: 'foo/bar', number: 9, head_sha: headSha }],
+  };
+}
+
+// armHeadCheckTask installs the task and the start state exactly as dispatch
+// would, with the prompt already delivered and no stale verdict baseline.
+function armHeadCheckTask(relay, task) {
+  relay.setCliReady(true);
+  relay.setCurrentTask(task);
+  relay.captureTaskForgeBaseline(task);
+  relay.setTaskPromptDelivered(true);
+  relay.setDeliveredVerdictBaseline(null);
+}
+
+const HEAD_CHECK_VERDICT_PANE = `HIVE_VERDICT: complete — fixed it\nThe PR is ${FIX_PR_URL}\nGemini 3.7 Flash · high`;
+
+function prMetaFor(state) {
+  return () => ({
+    headRefOid: state.head,
+    state: 'OPEN',
+    url: FIX_PR_URL,
+    author: { login: 'worker' },
+  });
+}
+
+test('end of turn with a moved head releases, records pushed old -> new, and asks for the next task', () => {
+  const state = { head: FIX_PR_HEAD_OLD };
+  const relay = loadRelay({ backend: 'agy', paneText: HEAD_CHECK_VERDICT_PANE, prMeta: prMetaFor(state) });
+  try {
+    armHeadCheckTask(relay, fixPRTask());
+    state.head = FIX_PR_HEAD_NEW; // the agent pushed during the turn
+    relay.__crashTick();
+    const complete = relay.__sent.find(m => m.type === 'task_complete');
+    assert.ok(complete, 'the turn ended (verdict) and the head moved: the task must complete');
+    assert.strictEqual(complete.release_reason, 'head_pushed');
+    assert.strictEqual(complete.head_sha, FIX_PR_HEAD_NEW);
+    assert.match(complete.summary, new RegExp(`pushed ${FIX_PR_HEAD_OLD.slice(0, 12)} -> ${FIX_PR_HEAD_NEW.slice(0, 12)}`),
+      'the record must say which head replaced which');
+    assert.ok(relay.__sent.some(m => m.type === 'ready'),
+      'releasing must immediately ask for the next task');
+  } finally { teardown(relay); }
+});
+
+test('a commit-then-continue does NOT release mid-turn', () => {
+  // The relay must not complete on a push alone: this tick sees a WORKING
+  // pane (the agent is still going) and the forge already at the new head.
+  const state = { head: FIX_PR_HEAD_NEW };
+  const relay = loadRelay({ backend: 'agy', paneText: AGY_GEMINI_WORKING_PANE, prMeta: prMetaFor(state) });
+  try {
+    armHeadCheckTask(relay, fixPRTask());
+    relay.setTaskAgentActivityObserved(true);
+    relay.__crashTick();
+    assert.ok(!relay.__sent.some(m => m.type === 'task_complete'),
+      'a mid-turn push must not release the item');
+    assert.ok(relay.getCurrentTask(), 'the agent keeps its item until the turn ends');
+  } finally { teardown(relay); }
+});
+
+test('turn end with no head releases and records no head produced', () => {
+  const state = { head: FIX_PR_HEAD_OLD }; // unchanged at the forge
+  const relay = loadRelay({ backend: 'agy', paneText: HEAD_CHECK_VERDICT_PANE, prMeta: prMetaFor(state) });
+  try {
+    armHeadCheckTask(relay, fixPRTask());
+    relay.__crashTick();
+    const complete = relay.__sent.find(m => m.type === 'task_complete');
+    assert.ok(complete, 'the verdict still ends the task');
+    assert.strictEqual(complete.release_reason, 'no_head');
+    assert.strictEqual(complete.head_sha, undefined);
+    assert.match(complete.summary, /no head produced/);
+    assert.ok(relay.__sent.some(m => m.type === 'ready'),
+      'the item is released back to the queue, never held');
+  } finally { teardown(relay); }
+});
+
+test('an unreadable forge releases with head unknown and does not loop', () => {
+  const relay = loadRelay({
+    backend: 'agy',
+    paneText: HEAD_CHECK_VERDICT_PANE,
+    prMeta: () => new Error('gh: could not query GitHub'),
+  });
+  try {
+    armHeadCheckTask(relay, fixPRTask());
+    relay.__crashTick();
+    const completions = relay.__sent.filter(m => m.type === 'task_complete');
+    assert.strictEqual(completions.length, 1, 'detection failure must not retry in a loop');
+    assert.strictEqual(completions[0].release_reason, 'head_unknown');
+    assert.match(completions[0].summary, /head unknown/);
+    assert.ok(relay.__sent.some(m => m.type === 'ready'));
+  } finally { teardown(relay); }
+});
+
+test('a fix-pr queued without a head_sha releases as head unknown, not pushed', () => {
+  // No baseline means the movement judgement cannot be made: a readable forge
+  // head must not be reported as a push with an empty `from`.
+  const state = { head: FIX_PR_HEAD_NEW };
+  const relay = loadRelay({ backend: 'agy', paneText: HEAD_CHECK_VERDICT_PANE, prMeta: prMetaFor(state) });
+  try {
+    armHeadCheckTask(relay, fixPRTask('')); // the hub queued no head_sha
+    relay.__crashTick();
+    const complete = relay.__sent.find(m => m.type === 'task_complete');
+    assert.ok(complete, 'the verdict still ends the task');
+    assert.strictEqual(complete.release_reason, 'head_unknown');
+    assert.match(complete.summary, /head unknown/);
+    assert.ok(relay.__sent.some(m => m.type === 'ready'),
+      'the item is released back to the queue, never held');
+  } finally { teardown(relay); }
+});
+
+test('an issue task that opens a PR counts as a moved head', () => {
+  const state = { head: FIX_PR_HEAD_NEW };
+  const relay = loadRelay({ backend: 'agy', paneText: HEAD_CHECK_VERDICT_PANE, prMeta: prMetaFor(state) });
+  try {
+    const task = { task_id: 'ct-issue-pr', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 421, title: 'ship it' };
+    armHeadCheckTask(relay, task); // no PR existed at dispatch
+    relay.__crashTick();
+    const complete = relay.__sent.find(m => m.type === 'task_complete');
+    assert.ok(complete);
+    assert.strictEqual(complete.release_reason, 'head_pushed');
+    assert.strictEqual(complete.head_sha, FIX_PR_HEAD_NEW);
+    assert.match(complete.summary, /pushed none -> /);
   } finally { teardown(relay); }
 });
 
@@ -16273,6 +16423,7 @@ const UTAH131_META = (taskStartedAt) => ({
   [UTAH131_SHIPPED]: {
     url: UTAH131_SHIPPED, author: { login: 'Danathar' },
     createdAt: new Date(taskStartedAt + 20 * 60 * 1000).toISOString(), mergedAt: null, state: 'OPEN',
+    headRefOid: FIX_PR_HEAD_NEW,
   },
 });
 const UTAH131_PANE = [
@@ -16312,6 +16463,8 @@ test('#7789 the PR the agent shipped is credited even when a researched PR sits 
     assert.strictEqual(completed.length, 1);
     assert.strictEqual(completed[0].pr_url, UTAH131_SHIPPED,
       'the PR this task opened must be credited, whatever the agent read before opening it');
+    assert.strictEqual(completed[0].head_sha, FIX_PR_HEAD_NEW);
+    assert.strictEqual(completed[0].release_reason, 'head_pushed');
     assert.strictEqual(completed[0].verdict, undefined,
       'the retracted no_work_needed must not be reported: the task shipped');
     assert.ok(logged.some(l => l.includes(`Detected PR for ct-foo/bar-131: ${UTAH131_SHIPPED}`)),
@@ -18023,6 +18176,27 @@ test('concurrent instances: the pid record names its instance, and auth_response
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// awaitRelayLikeChildArgv blocks until a just-spawned stand-in relay's
+// /proc/<pid>/cmdline names contributor-relay. spawn() returns once the
+// child's close-on-exec pipe closes, which the kernel does before it lays out
+// the new image's argv: in that window cmdline reads empty, the relay's real
+// liveness probe judges the live child dead, and a test asserting it is
+// treated as live flakes. Where /proc is absent the probe falls back to the
+// harness's `ps` stub, so there is nothing to wait for.
+function awaitRelayLikeChildArgv(child) {
+  const cmdline = `/proc/${child.pid}/cmdline`;
+  if (!fs.existsSync('/proc/self/cmdline')) return;
+  const deadline = Date.now() + 5000;
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  while (Date.now() < deadline) {
+    let argv = '';
+    try { argv = fs.readFileSync(cmdline, 'utf8'); } catch (_) {}
+    if (argv.includes('contributor-relay')) return;
+    Atomics.wait(nap, 0, 0, 5);
+  }
+  throw new Error(`stand-in relay ${child.pid} never showed its argv in ${cmdline}`);
+}
+
 test('concurrent instances: claiming a record held by a live relay is refused; a stale record is replaced', () => {
   const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-claim-'));
   const pidFile = path.join(dir, 'contributor-relay.acme.pid');
@@ -18032,6 +18206,7 @@ test('concurrent instances: claiming a record held by a live relay is refused; a
     // A real process whose command line names contributor-relay, so the
     // liveness check cannot be satisfied by a recycled pid.
     child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+    awaitRelayLikeChildArgv(child);
     const heldPid = child.pid;
     fs.writeFileSync(pidFile, JSON.stringify({ pid: heldPid, started_at: 'then', instance: 'other' }) + '\n');
     const relay = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
@@ -18093,6 +18268,7 @@ test('concurrent instances: replacing a stale record claims exclusively and neve
 
     // A live record from another process: refused, and left on disk.
     child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+    awaitRelayLikeChildArgv(child);
     const live = JSON.stringify({ pid: child.pid, started_at: 'now', instance: 'acme' }) + '\n';
     fs.writeFileSync(pidFile, live);
     const second = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
@@ -18153,6 +18329,7 @@ test('concurrent instances: the stale-record replace unlinks only what it judged
       // A lock naming a live holder is waited out, not stolen: the record is
       // left on the path for the holder's claim, and the lock stands.
       child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+      awaitRelayLikeChildArgv(child);
       relay.__markLivePid(child.pid);
       relay.__setPidLockTimings({ waitMs: 5 });
       fs.writeFileSync(pidFile, stale);
@@ -18208,6 +18385,7 @@ test('concurrent instances: racing stealers and a wedged releaser cannot delete 
       // A real process whose command line names contributor-relay, so the
       // re-judged capture sees a holder the liveness probe reports as live.
       child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+      awaitRelayLikeChildArgv(child);
       relay.__markLivePid(child.pid);
       const fresh = `${child.pid}\n`;
 

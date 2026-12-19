@@ -489,9 +489,15 @@ func (s *Server) handleExternalWorkerPresenceList(w http.ResponseWriter, r *http
 // and Number identify the item; Kind names what it is (task, fix-pr, review,
 // issue, ...) and State is the runner's own word for its progress. It is a
 // display record only.
+//
+// Title, URL and TaskID are set only for a relay row, where the hub holds the
+// task; an external announcement carries none of them.
 type FrontendClankerAgentItem struct {
 	Repo   string `json:"repo"`
 	Number int    `json:"number"`
 	Kind   string `json:"kind,omitempty"`
 	State  string `json:"state,omitempty"`
+	Title  string `json:"title,omitempty"`
+	URL    string `json:"url,omitempty"`
+	TaskID string `json:"taskId,omitempty"`
 }

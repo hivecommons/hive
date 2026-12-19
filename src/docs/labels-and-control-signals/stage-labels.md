@@ -2181,6 +2181,10 @@ the relay task and records the person as the claim holder; see
 [Maintainer commands](../maintainer-commands.md#claiming-an-issue). The hive's
 own `hive/claimed-by-human` label (applied for a person's or a contributor's
 ledger claim) is never read as a person's claim; only a hand-applied one is.
+On a hive with `governor.claims.enabled` on, the label mirrors the ledger: the
+stage sweep removes it from an issue the ledger holds no live claim on and that
+carries no live `hive:claim` marker, so a hand-applied label alone does not
+survive there. Claims-off hives leave it alone.
 
 A backend or model name (`copilot`, `claude`, `codex`, `gemini`, `pi`) is
 **never** a suffix: it names the tool, not who answers for the work. A

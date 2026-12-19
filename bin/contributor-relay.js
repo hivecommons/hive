@@ -2746,6 +2746,10 @@ let currentTask = null;
 let adoptedScopeVersion = initialScopeVersion;
 let adoptedAt = relayStartedAt;
 let currentTaskStartedAt = null;
+// The end-of-turn head check does not use a local HEAD baseline: it reads the
+// forge's PR heads against taskForgeBaseline (set by
+// captureTaskForgeBaseline) and releases on what the forge reports. See
+// endOfTurnHeadOutcome for the actual judgement.
 
 function canonicalHiveID(url) {
   const parsed = new URL(url);
@@ -11016,6 +11020,9 @@ let evalChild = null;
 
 function runHeadlessTask(task) {
   const prompt = resolveTaskPrompt(task);
+  // Start state for the end-of-turn head check: the one-shot child's exit IS
+  // the end of the turn.
+  captureTaskForgeBaseline(task);
   if (!headlessSupportsBackend()) {
     // No non-interactive entry point for this backend: fail LOUDLY rather than
     // stall. This is the #2538 guarantee — a headless run never waits silently.
@@ -11204,8 +11211,16 @@ function runHeadlessTask(task) {
         return;
       }
       setPiInvocationState('succeeded');
-      console.log(`Headless task ${task.task_id} completed (exit 0)`);
-      writeHeadlessStatus(HEADLESS_STATE_DONE, { task_id: task.task_id, task_gen: task.task_gen, result: 'completed', pr_url: prURL });
+      // End of turn: compare the forge against the dispatch state before the
+      // claim is released. All three outcomes release; the reason is recorded.
+      const headOutcome = endOfTurnHeadOutcome(task, prFinding);
+      const headSummary = headCheckSummary(headOutcome);
+      const releaseReason = headOutcome && headOutcome.status === 'moved'
+        ? 'head_pushed'
+        : (headOutcome && headOutcome.status === 'unchanged' ? 'no_head' : 'head_unknown');
+      const headSha = headOutcome && headOutcome.status === 'moved' ? headOutcome.to : '';
+      console.log(`Headless task ${task.task_id} completed (exit 0) — head check: ${headSummary} (release_reason=${releaseReason})`);
+      writeHeadlessStatus(HEADLESS_STATE_DONE, { task_id: task.task_id, task_gen: task.task_gen, result: 'completed', pr_url: prURL, head_sha: headSha, release_reason: releaseReason });
       // #7924: the label goes on with the task credential, so it must be
       // applied BEFORE stopAgentForTaskExit drops it below.
       if (noWork && noWork.verdict === HIVE_VERDICT_BLOCKED) markIssueBlocked(task, noWork.reason);
@@ -11216,7 +11231,7 @@ function runHeadlessTask(task) {
       // was given stays valid for the rest of wsTokenTTL. Drop it with the
       // task, so a credential never outlives the assignment it belongs to.
       stopAgentForTaskExit();
-      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: 'Headless one-shot invocation exited 0', tmux_output: outTail, pr_url: prURL, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields() });
+      send({ type: 'task_complete', seq: nextSeq(), task_id: task.task_id, task_gen: task.task_gen, result: 'completed', summary: `Headless one-shot invocation exited 0\n\nHead check: ${headSummary}`, tmux_output: outTail, pr_url: prURL, head_sha: headSha || undefined, release_reason: releaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: task.kind, prURL, noWork, verdict: detectHiveVerdict(outTail, HIVE_VERDICT_TOKENS) }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields() });
       currentTask = null;
       currentTaskStartedAt = null;
       writeRelayStatus();
@@ -12229,6 +12244,166 @@ function fetchRemoteSha(repoRoot, branch, timeoutMs) {
     return sha;
   } catch (e) {
     return null;
+  }
+}
+
+// ── End of turn with a moved head: the authoritative completion signal ──────
+//
+// The operator's contract: a task releases its claim and moves on when its
+// TURN ENDS, and the head check decides whether work was produced. It is not
+// released on a mid-turn push (an agent that commits and keeps committing
+// keeps the item until its turn is over), and not on a self-report alone.
+//
+// Start state is captured from what the hub already handed us:
+//   - fix-pr: the head_sha the hub queued for each PR;
+//   - issue: any PR the hub linked at dispatch (usually none).
+// At end of turn the FORGE is re-read through the hub/App credential — never
+// the local checkout — and compared:
+//   - fix-pr: a head different from the queued head means a commit landed;
+//   - issue: a PR that now exists, or a linked PR whose head moved, is a head.
+//
+// Three outcomes all release the claim:
+//   - moved    -> record `pushed <old> -> <new>`;
+//   - unchanged-> record `no head produced` (the case that used to sit for an
+//                 hour and then be booked as a silent success);
+//   - unknown  -> record `head unknown` (forge unreadable) and release anyway,
+//                 once, with no retry loop.
+//
+// HIVE_VERDICT remains a fallback marker: an agent that finishes by reporting
+// instead of pushing still completes. The head comparison is the primary
+// check, and the idle-grace heuristic is only how the turn's END is detected —
+// it no longer declares success silently.
+let taskForgeBaseline = null;
+
+// shortSHA renders a commit id for a log/summary line.
+function shortSHA(sha) {
+  const s = String(sha || '');
+  return s ? s.slice(0, 12) : 'none';
+}
+
+// captureTaskForgeBaseline records the observable starting state at dispatch.
+function captureTaskForgeBaseline(task) {
+  taskForgeBaseline = null;
+  if (!task || task.kind === 'eval' || isLocalOnlyTask(task)) return;
+  if (task.kind === FIX_PR_KIND) {
+    const prs = Array.isArray(task.fix_prs) && task.fix_prs.length
+      ? task.fix_prs
+      : [{ repo: task.repo, number: task.number, head_sha: task.head_sha }];
+    taskForgeBaseline = {
+      kind: 'fix-pr',
+      prs: prs.filter(p => p && p.repo && p.number).map(p => ({
+        repo: p.repo,
+        number: p.number,
+        head: String(p.head_sha || '').trim().toLowerCase(),
+      })),
+    };
+    return;
+  }
+  // An issue task: a PR the hub linked at dispatch is the starting state. The
+  // hub does not link PRs to issue tasks today, so this is normally null and
+  // any PR found at end of turn is new work.
+  const linked = typeof task.pr_url === 'string' && /^https:\/\//.test(task.pr_url)
+    ? { url: task.pr_url, head: String(task.head_sha || '').trim().toLowerCase() }
+    : null;
+  taskForgeBaseline = { kind: 'issue', repo: task.repo, number: task.number, pr: linked };
+}
+
+// prNumberFromURL reads the pull-request number out of a GitHub URL.
+function prNumberFromURL(url) {
+  const m = /\/pull\/(\d+)(?:[/?#]|$)/.exec(String(url || ''));
+  return m ? Number(m[1]) : 0;
+}
+
+// readForgePRHead reads one PR's current head from the forge. Returns
+// { head, state, url } or { unknown: true } when the forge cannot be read.
+// This is the hub/App-credential view, not the local checkout.
+function readForgePRHead(repo, number, task) {
+  if (!repo || !number) return { unknown: true };
+  if (task && task.forge === 'forgejo') {
+    try {
+      const pr = forgejoAPI(task, 'GET', `/repos/${task.repo}/pulls/${number}`);
+      const head = pr && pr.head && typeof pr.head.sha === 'string' ? pr.head.sha.toLowerCase() : '';
+      if (!head) return { unknown: true };
+      return { head, state: pr.state, url: pr.html_url || '' };
+    } catch (_) {
+      return { unknown: true };
+    }
+  }
+  try {
+    const raw = execSync(
+      `gh pr view ${shellQuote(String(number))} --repo ${shellQuote(repo)} --json headRefOid,state,url`,
+      { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    const meta = JSON.parse(raw);
+    const head = String(meta.headRefOid || '').trim().toLowerCase();
+    if (!head) return { unknown: true };
+    return { head, state: meta.state, url: meta.url };
+  } catch (_) {
+    return { unknown: true };
+  }
+}
+
+// endOfTurnHeadOutcome compares the task's start state with the forge now.
+// Call it ONLY once the turn is over: it is the end-of-turn judgement.
+// prFinding is the issue task's resolved PR (resolveTaskPR), if any.
+function endOfTurnHeadOutcome(task, prFinding) {
+  const base = taskForgeBaseline;
+  if (!base) return { status: 'unknown' };
+  if (base.kind === 'fix-pr') {
+    if (!base.prs || base.prs.length === 0) return { status: 'unknown' };
+    let moved = null;
+    let unknown = false;
+    for (const p of base.prs) {
+      const now = readForgePRHead(p.repo, p.number, task);
+      if (now.unknown) { unknown = true; continue; }
+      // An empty baseline head (the hub queued no head_sha) is not evidence of
+      // a push: without a starting point the movement judgement is unknown,
+      // not moved, so the release reason stays honest.
+      if (!p.head) { unknown = true; continue; }
+      if (now.head !== p.head) {
+        moved = { from: p.head, to: now.head, repo: p.repo, number: p.number };
+      }
+    }
+    if (moved) return { status: 'moved', ...moved };
+    return { status: unknown ? 'unknown' : 'unchanged' };
+  }
+  // Issue task: an existing linked PR whose head moved, or a PR that now
+  // exists (the task opened one), is a moved head.
+  if (base.pr) {
+    const now = readForgePRHead(base.repo, prNumberFromURL(base.pr.url), task);
+    if (now.unknown) return { status: 'unknown' };
+    // No baseline head means the movement judgement is unknown, not moved.
+    if (!base.pr.head) return { status: 'unknown' };
+    if (now.head !== base.pr.head) {
+      return { status: 'moved', from: base.pr.head, to: now.head, repo: base.repo, number: prNumberFromURL(base.pr.url) };
+    }
+    return { status: 'unchanged' };
+  }
+  if (prFinding && prFinding.url) {
+    if (prFinding.evidence && prFinding.evidence.status === PR_ATTRIBUTION_UNKNOWN) {
+      // The pane cited a PR but the forge could not confirm it: detection
+      // failed, which is its own recorded outcome.
+      return { status: 'unknown' };
+    }
+    // resolveTaskPR just read this PR from the forge at turn end. Use
+    // that same verified head so attribution and release agree.
+    const head = prFinding.evidence && prFinding.evidence.headSha;
+    if (!head) return { status: 'unknown' };
+    return { status: 'moved', from: '', to: head, repo: base.repo, number: prNumberFromURL(prFinding.url) };
+  }
+  return { status: 'unchanged' };
+}
+
+// headCheckSummary is the one-line record of the end-of-turn head verdict.
+function headCheckSummary(outcome) {
+  if (!outcome) return 'head unknown';
+  switch (outcome.status) {
+    case 'moved':
+      return `pushed ${shortSHA(outcome.from)} -> ${shortSHA(outcome.to)}`;
+    case 'unchanged':
+      return 'no head produced';
+    default:
+      return 'head unknown';
   }
 }
 
@@ -13313,7 +13488,11 @@ function verifyTaskPR(url, opts) {
       reason: `could not query GitHub for ${url}: ${prLookupErrorDetail(e)}`,
     };
   }
-  return prAttributionEvidence(meta, opts);
+  const evidence = prAttributionEvidence(meta, opts);
+  if (evidence.status === PR_ATTRIBUTION_CONFIRMED && meta && meta.headRefOid) {
+    evidence.headSha = String(meta.headRefOid).trim().toLowerCase();
+  }
+  return evidence;
 }
 
 // resolveTaskPR turns a pane scrape into the two decisions the completion site
@@ -15839,7 +16018,7 @@ function markIssueAlreadyDone(task, reason) {
   console.log(`Applied the '${ALREADY_DONE_WORKFLOW_LABEL}' label to ${task.repo}#${task.number} (#8477): ${reason || '(no reason given)'} — a human removes it if work remains`);
 }
 
-function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork, verdict = null, unaddressedNotes = [] }) {
+function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork, verdict = null, unaddressedNotes = [], headSha = '', releaseReason = '' }) {
   if (!currentTask) return;
   // hivecommons/hive#14832: the agent ended the task because its own runtime
   // cannot run commands. That is not a completion: hand it back as an
@@ -15878,7 +16057,13 @@ function finishCurrentTask({ completionSignal, summary, tmuxLines, prURL, noWork
   // launches in flight. Its credential is still dropped.
   const bobAlreadyExited = BACKEND === 'bob' && !bobIsRunning();
   stopAgentForTaskExit({ skipCLI: bobAlreadyExited });
-  send({ type: 'task_complete', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, result: 'completed', summary, tmux_output: tmuxLines, pr_url: prURL, completion_signal: completionSignal, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: currentTask.kind, prURL, noWork, verdict }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields() });
+  // The task's own result signal travels with the completion so the hub can
+  // record HOW it ended, not merely that it did: the pushed head (when there
+  // is one) and the release reason. A task that finished without a head is
+  // released with reason "no_head" — recorded, never silently held or dropped.
+  const effectiveReleaseReason = releaseReason || (prURL ? 'head_pushed' : 'no_head');
+  send({ type: 'task_complete', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, result: 'completed', summary, tmux_output: tmuxLines, pr_url: prURL, completion_signal: completionSignal, head_sha: headSha || undefined, release_reason: effectiveReleaseReason, ...verdictWireFields(noWork), ...idleReasonWireFields({ kind: currentTask.kind, prURL, noWork, verdict }), ...effectiveSelectionFields(), ...modelSourceFields(), ...usageFields() });
+  taskForgeBaseline = null;
   // bob exits after each turn, so the pane is now a bare shell. Bring it
   // back up before the next task, or the prompt would be typed into bash
   // ("-bash: <prompt>: command not found") and silently lost.
@@ -15968,6 +16153,9 @@ function startProgressReporting() {
   if (progressInterval) clearInterval(progressInterval);
   if (taskTimeoutHandle) clearTimeout(taskTimeoutHandle);
   if (!taskAssignedAt) taskAssignedAt = Date.now();
+  // A new task starts a new start state; the previous task's says nothing
+  // about this one.
+  captureTaskForgeBaseline(currentTask);
   lastProgressTick = Date.now();
   // Every task starts with a clean stall clock — the previous task's pane
   // fingerprint says nothing about this one.
@@ -16889,6 +17077,13 @@ function progressTick() {
     })
     : null;
 
+  // The end-of-turn head check (operator contract). It runs ONLY here, where
+  // the turn is over — a verdict, or the bounded idle grace — never on a
+  // mid-turn poll, so an agent that commits and keeps committing keeps its
+  // item until its turn ends. The forge is re-read through the hub/App
+  // credential; the comparison decides the release reason.
+  const headOutcome = finalizing ? endOfTurnHeadOutcome(currentTask, prFinding) : null;
+
   // #7862: and its one chance to back a `complete` with the PR it implies.
   // A PR opened in the agent's own fork: its one chance to reopen it upstream.
   // Ahead of #7862, whose "no PR exists" would be the vaguer of the two.
@@ -16914,6 +17109,14 @@ function progressTick() {
     // Successful completion clears this work item's crash-retry budget.
     cliRestartCounts.delete(taskKey(currentTask));
     const prURL = prFinding.url;
+    // The authoritative end-of-turn verdict: whether a head was produced. All
+    // three outcomes release the claim; the reason is what the hub records.
+    const headSummary = headCheckSummary(headOutcome);
+    const releaseReason = headOutcome && headOutcome.status === 'moved'
+      ? 'head_pushed'
+      : (headOutcome && headOutcome.status === 'unchanged' ? 'no_head' : 'head_unknown');
+    const headSha = headOutcome && headOutcome.status === 'moved' ? headOutcome.to : '';
+    console.log(`Task ${currentTask.task_id}: end-of-turn head check — ${headSummary} (release_reason=${releaseReason})`);
     // #6717 item 4: make the weakest completion the loudest line in the log.
     // A chrome_idle completion with no verdict AND no PR is the exact shape of
     // the false completion in that issue, and the relay used to record it in
@@ -16966,7 +17169,8 @@ function progressTick() {
       console.log(`Task ${currentTask.task_id}: ${unaddressedNotes.length} advisor note(s) under the final verdict were not addressed before completion — recording them (#7879)`);
       completionSummary += `\n\n${UNADDRESSED_ADVISOR_NOTES_HEADING}:\n${unaddressedNotes.map(n => `- ${n}`).join('\n')}`;
     }
-    finishCurrentTask({ completionSignal, summary: completionSummary, tmuxLines, prURL, noWork, verdict: completionVerdict, unaddressedNotes });
+    completionSummary += `\n\nHead check: ${headSummary}`;
+    finishCurrentTask({ completionSignal, summary: completionSummary, tmuxLines, prURL, noWork, verdict: completionVerdict, unaddressedNotes, headSha, releaseReason });
   } else if (paneState === PANE_STATE_IDLE_COMPLETE) {
     // Idle chrome, no verdict, grace not yet elapsed (#5376). Report progress
     // and wait — this is the tick or two in which a momentary misread (a
@@ -18766,6 +18970,12 @@ if (CHECK_ADMISSION) {
     getLastResetAtCount: () => lastResetAtCount,
     getCurrentTask: () => currentTask,
     setCurrentTask: (v) => { currentTask = v; },
+    // Operator contract (#25060 follow-up): a pushed head ends the task.
+    captureTaskForgeBaseline,
+    endOfTurnHeadOutcome,
+    headCheckSummary,
+    readForgePRHead,
+    getTaskForgeBaseline: () => taskForgeBaseline,
     // #22607: console diagnostics emit-time context, for routing tests.
     __consoleContext: () => consoleContext(),
     __inConsoleHub: (hub, fn) => inConsoleHub(hub, fn),
