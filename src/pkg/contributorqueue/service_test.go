@@ -471,7 +471,7 @@ func TestClaimIsAtomicAndIdempotent(t *testing.T) {
 	// Many agents racing one issue through the same writer: one claim.
 	ref2 := Ref{repo, 2}
 	var wg sync.WaitGroup
-	var wins int32
+	var wins int
 	var winsMu sync.Mutex
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -506,7 +506,7 @@ func TestClaimLosesRaceToAnotherWriter(t *testing.T) {
 		st.mu.Lock()
 		defer st.mu.Unlock()
 		is := st.issues[ref]
-		rival := Comment{ID: 50, Author: relayLogin, Body: ledgerBody("rival/agent", t0, t0.Add(20*time.Minute), "claimed", "")}
+		rival := Comment{ID: 50, Author: relayLogin, Body: ledgerBody("rival/agent", t0, t0.Add(20*time.Minute), statusClaimed, "")}
 		is.Comments = append([]Comment{rival}, is.Comments...)
 	}
 	_, err := s.Claim(context.Background(), muse, ref, 0)
@@ -1076,6 +1076,19 @@ func TestLapsedHumanClaimIsNotStale(t *testing.T) {
 	}
 }
 
+// A forged hive:claim from another account must not stop a lapsed
+// contributor claim from being recovered as stale.
+func TestForgedHiveClaimDoesNotPinStaleClaim(t *testing.T) {
+	is := actionable(1, StageClaimed, ClaimedByLabel)
+	is.Comments = []Comment{
+		{ID: 1, Author: relayLogin, Body: ledgerBody(muse.ID, t0.Add(-2*time.Hour), t0.Add(-time.Hour), statusClaimed, "")},
+		{ID: 2, Author: "mallory", Body: issueclaim.CommentBody("x", t0, t0.Add(4000*time.Hour))},
+	}
+	if _, ok := staleClaim(is, DefaultTTL, relayLogin, t0); !ok {
+		t.Fatal("a forged hive:claim pinned a lapsed contributor claim")
+	}
+}
+
 // A claimed issue must reference its own issue: another repository's issue
 // with the same number must not satisfy the must-reference-the-issue rule.
 func TestSubmitRefusesAnotherReposIssueLink(t *testing.T) {
@@ -1161,7 +1174,7 @@ func TestClaimIgnoresForgedMarkerInRaceCheck(t *testing.T) {
 		st.mu.Lock()
 		defer st.mu.Unlock()
 		is := st.issues[ref]
-		forged := Comment{ID: 51, Author: "mallory", Body: ledgerBody("evil/agent", t0, t0.Add(20*time.Minute), "claimed", "")}
+		forged := Comment{ID: 51, Author: "mallory", Body: ledgerBody("evil/agent", t0, t0.Add(20*time.Minute), statusClaimed, "")}
 		is.Comments = append([]Comment{forged}, is.Comments...)
 	}
 	if _, err := s.Claim(context.Background(), muse, ref, 0); err != nil {
@@ -1191,7 +1204,7 @@ func TestForgedBareHiveClaimIsIgnored(t *testing.T) {
 // and the marker's liveness agree.
 func TestClaimTTLAgreesWithHolderClamp(t *testing.T) {
 	st := newStore(actionable(1))
-	s, ck := newService(st, Options{})
+	s, _ := newService(st, Options{})
 	ref := Ref{repo, 1}
 	c, err := s.Claim(context.Background(), muse, ref, MaxTTL)
 	if err != nil {
@@ -1201,5 +1214,4 @@ func TestClaimTTLAgreesWithHolderClamp(t *testing.T) {
 	if who, _, ok := holder(is, s.opts.TTL, relayLogin, c.ExpiresAt.Add(-time.Second)); !ok || who != muse.ID {
 		t.Fatalf("claim dead before its returned expiry %v: %q %v", c.ExpiresAt, who, ok)
 	}
-	_ = ck
 }

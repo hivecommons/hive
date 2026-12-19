@@ -20,7 +20,7 @@ const (
 	// per-writer limit: the trust layer (#25287) owns the cross-writer cap.
 	DefaultClaimCap = 3
 	// MaxTTL is the hard ceiling on a claim_task request; the service TTL
-	// (Options.TTL) caps it further, because that is how long every ledger
+	// (Options.TTL) caps it too when lower, because that is how long every ledger
 	// reader keeps a claim live.
 	MaxTTL = 2 * time.Hour
 )

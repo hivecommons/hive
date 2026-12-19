@@ -281,6 +281,11 @@ func staleClaim(is Issue, ttl time.Duration, ledgerAuthor string, now time.Time)
 			return Claim{Ref: is.Ref, Agent: agent, ExpiresAt: expiry, LedgerID: is.Comments[i].ID}, true
 		}
 		if _, hive := issueclaim.ParseMarker(body); hive {
+			if !trustedLedgerComment(is.Comments[i], ledgerAuthor) {
+				// holder ignores a hive:claim from any other account, so
+				// it must not pin the issue as "not ours" here either.
+				continue
+			}
 			// The newest claim record is the hive's own: not ours.
 			return Claim{}, false
 		}

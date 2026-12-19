@@ -48,7 +48,7 @@ func (e *ErrRepoNotGranted) Error() string {
 	return fmt.Sprintf("%s is not enrolled for %s", e.Agent, e.Repo)
 }
 
-// Trust tiers, lowest first: the ladder pkg/contributortrust (#25287)
+// Trust tiers, lowest first: the ladder the enrollment layer (#25287)
 // computes. An Agent whose Tier is empty or unknown is treated as a
 // newcomer, so a missing enrollment field never widens what it may claim.
 const (

@@ -63,8 +63,8 @@ reconciler derives the same `020` the queue wrote instead of replacing it. The
 `at=` and `until=` fields are load-bearing: `at=` is restamped on every
 heartbeat and bounds the claim's lifetime to the TTL from its last write, and a
 record copied without them reads as lapsed. The queue honours `hive:claim` and
-contributor markers only in comments by the hive's App bot, as the reconciler
-does; a marker from any other account is ignored.
+contributor markers only in comments by the configured `LedgerAuthor` login (set it to the
+same App bot login the reconciler trusts); a marker from any other account is ignored.
 
 The hub's label writes are also journaled against the item's `updated_at`
 from the reconcile's fresh re-read (`Enforce`, above): the mutation journal otherwise treats "remove `stage/020`
@@ -2171,7 +2171,7 @@ reported from #13041 / #13042 where `hive/claimed-by-clubanderson` appeared):
 a per-login label mints one label per person in every repo and leaks
 identities into the label vocabulary. The claimant's login lives in the
 claim record (ledger), the `<!-- hive:claim who=<login> … -->` marker
-comment and the dashboard claim detail (`@login` next to the claim).
+comment (an MCP-queue agent claim writes `who=<sponsor>/<name>` instead, never a login, so it does not satisfy the contributor-lane claim-marker path and relies on the registry path) and the dashboard claim detail (`@login` next to the claim).
 
 | Claim | Marker | Label |
 |---|---|---|
