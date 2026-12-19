@@ -1,0 +1,1 @@
+- A PR the fix loop escalated is returned to the automated lane once its head is green, even when `native-queue-policy` is still red only because of the hive's own `needs-human` label; before, that label kept the PR counted as red and parked until a person removed it ([#25403](https://github.com/hivecommons/hive/issues/25403)).
