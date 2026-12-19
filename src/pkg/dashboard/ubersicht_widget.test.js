@@ -595,7 +595,7 @@ test('activity: the two empty run states render distinctly, never as silence', (
   const quiet = runsEmptyNote(true);
   const legacy = runsEmptyNote(undefined);
   assert.equal(unavailable, 'run history unavailable', 'a missing run-history source says so');
-  assert.equal(quiet, 'no agent runs in this period', 'a present-but-quiet history says what is absent');
+  assert.equal(quiet, 'no finished runs yet', 'a present-but-quiet history says what is absent, and says "yet": the list is never window-filtered');
   assert.notEqual(unavailable, quiet, 'the two states never share wording');
   assert.equal(legacy, 'no recent runs', 'a payload from before runsKnown keeps the legacy wording');
   assert.match(activitySource, /hiveActivityRunsEmptyNote\(d\.runsKnown\)/, 'the render passes the payload distinction through');

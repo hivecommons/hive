@@ -599,7 +599,11 @@ let refreshed = 0; function stageTrackerAfterActions() { refreshed++; }
   const sum = stageTrackerActionSummary('Hold', [{ item: i1, ok: true }, { item: p2, ok: false, error: 'a' }, { item: i3, ok: false, error: 'b' }, { item: { repo: 'o/r', number: 4 }, ok: false, error: 'c' }, { item: { repo: 'o/r', number: 5 }, ok: false, error: 'd' }]);
   assert.strictEqual(sum.msg, 'Hold: 1/5 done. Failed: o/r#2 — a; o/x#3 — b; o/r#4 — c; +1 more');
   assert.strictEqual(stageTrackerActionSummary('Release hold', [{ item: i1, ok: true }]).type, 'success');
-  assert.ok(stageTrackerActionSummary('Refresh from GitHub', [{ item: i1, ok: true, data: { status: 'debounced' } }]).msg.includes('already running'));
+  for (const status of ['debounced', 'in-progress']) {
+    const summary = stageTrackerActionSummary('Refresh from GitHub', [{ item: i1, ok: true, data: { status } }]);
+    assert.strictEqual(summary.msg, 'Refresh from GitHub: 1/1 done (a rescan is running or recently finished; results appear on refresh)');
+    assert.strictEqual(summary.type, 'success');
+  }
 })().catch(e => { console.error(e); process.exit(1); });
 `)
 }

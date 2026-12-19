@@ -279,6 +279,7 @@ gated. Defaults (override under `writeback.kinds.<kind>`):
 | `welcome_comment` | — | — | opt-in label | all items |
 | `issue_file` (new hive-authored issues) | L3+ | yes | yes | yes |
 | `blocked_repair` (a `blocked` label the hive applied itself, with no blocker named) | L1+ | yes | yes | yes |
+| `clanker_requested_close` (close a PR from an author the clanker-requested policy does not approve, only in a repository whose action is `close`) | L1+ | yes | yes | yes |
 
 `ci_rerun` also covers the one transient re-run of a red PR from
 `auto_merge.trusted_bot_authors` (a hive PR is its own item and is not gated):

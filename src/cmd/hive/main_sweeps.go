@@ -2414,9 +2414,6 @@ func recheckSoakHubURL(cfg *config.Config) string {
 	return cfg.Hub.URL
 }
 
-// applyDuplicatePRGuard filters issues already claimed by an open hive-authored
-// PR out of the actionable set. Failures are logged, never fatal: the guard is
-// a safety net, and a broken net must not take the hive down with it.
 // reconcileLedgerCoverRecords runs github.BackfillCoveredByLedger with the
 // cycle's red+stale valve. It is not an optional step: with webhook-driven
 // cached cycles the reconcile pass (and the stage sweep with it) can be
@@ -2437,6 +2434,37 @@ func reconcileLedgerCoverRecords(ctx context.Context, cfg *config.Config, ghClie
 	}
 }
 
+// applyReadOnlyClaimGuards filters the actionable set by the claims already
+// recorded: open-PR claims from the persisted ledger and live contributor
+// issue claims. It is read-only toward GitHub and the ledger (no claim scan,
+// no label or closing-link writes, no stage facts), so it is safe on a cycle
+// planning from a wholly stale snapshot, where it is the only protection
+// against re-offering an issue claimed since the last good enumeration. It
+// deliberately does NOT run github.ApplyDuplicatePRGuardScoped, whose
+// SyncIssuePRClaimLabels step writes to GitHub from the snapshot's membership.
+func applyReadOnlyClaimGuards(
+	cfg *config.Config,
+	actionable *github.ActionableResult,
+	logger *slog.Logger,
+) {
+	if actionable == nil {
+		return
+	}
+	if ledger := getClaimLedger(logger); ledger != nil {
+		restoreForge := withholdForgeIssues(cfg, actionable)
+		github.FilterClaimedIssues(actionable, ledger, claimingPRRedStale(cfg, actionable), logger)
+		restoreForge()
+	}
+	if cfg != nil && cfg.Governor.Claims.Enabled {
+		if withheld := contributorClaimGuard.Load().FilterLiveIssueClaims(actionable, time.Now(), logger); withheld > 0 && logger != nil {
+			logger.Info("issue-claim guard applied", "withheld", withheld)
+		}
+	}
+}
+
+// applyDuplicatePRGuard filters issues already claimed by an open hive-authored
+// PR out of the actionable set. Failures are logged, never fatal: the guard is
+// a safety net, and a broken net must not take the hive down with it.
 func applyDuplicatePRGuard(
 	ctx context.Context,
 	cfg *config.Config,

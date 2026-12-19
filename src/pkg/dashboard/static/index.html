@@ -354,6 +354,7 @@
     .oc-clanker-agent-list { display: flex; flex-direction: column; gap: var(--sp-1); }
     .oc-clanker-agent { cursor: default; }
     .oc-clanker-owner { color: var(--muted); font-size: var(--fs-2xs); }
+    .oc-clanker-count { flex-shrink: 0; margin-left: var(--sp-1); color: var(--muted); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
     .oc-doctor-row { width: 100%; text-align: left; background: transparent; border: 0; cursor: pointer; font: inherit; }
     .oc-doctor-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .oc-doctor-empty { padding: var(--sp-2) var(--sp-4); color: var(--muted); font-size: var(--fs-2xs); }
@@ -557,18 +558,27 @@
     .oc-nav-expandable { display: block; }
     .oc-nav-row { display: flex; align-items: center; gap: var(--sp-1); }
     .oc-nav-row > .oc-nav-item { flex: 1 1 auto; min-width: 0; }
+    .oc-nav-row:has(> .oc-nav-disclosure) { gap: var(--oc-nav-item-gap); padding-left: var(--sp-4); }
+    .oc-nav-row:has(> .oc-nav-disclosure) > .oc-nav-item { padding-left: var(--sp-0); }
     .oc-nav-disclosure {
-      flex: none; width: var(--sp-7); height: var(--sp-7);
-      padding: var(--sp-0); margin: 1px 8px 1px 0;
+      flex: none; width: calc(var(--sp-7) + var(--sp-4)); height: var(--sp-7);
+      padding: var(--sp-0); margin: 1px 0;
+      margin-right: calc(-1 * var(--sp-4));
       border: 1px solid transparent; border-radius: var(--r-sm);
       background: transparent; color: var(--muted);
       font: inherit; line-height: 1; cursor: pointer;
-      display: inline-flex; align-items: center; justify-content: center;
+      display: inline-flex; align-items: center; justify-content: flex-end;
     }
     .oc-nav-disclosure:hover { color: var(--text); background: var(--surface-2); }
     .oc-nav-disclosure:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
-    .oc-nav-disclosure-arrow { font-size: var(--fs-2xs); display: inline-block; transition: transform 0.15s; }
-    .oc-nav-disclosure[aria-expanded="true"] .oc-nav-disclosure-arrow { transform: rotate(90deg); }
+    .oc-nav-disclosure-arrow {
+      font-size: var(--fs-2xs); line-height: normal;
+      display: inline-block; transition: transform 0.15s; transform: rotate(-90deg);
+    }
+    .oc-nav-disclosure[aria-expanded="true"] .oc-nav-disclosure-arrow { transform: none; }
+    @media (hover: none), (pointer: coarse) {
+      .oc-nav-disclosure { height: auto; align-self: stretch; }
+    }
     .oc-nav-children { padding: var(--sp-1) var(--sp-0) var(--sp-2); }
     .oc-nav-children.collapsed { display: none; }
     .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item[hidden]),
@@ -597,6 +607,7 @@
     .oc-nav-child-when { flex: none; font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; color: var(--muted); }
     .oc-nav-child-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .oc-nav-child-meta { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-2xs); color: var(--muted); }
+    .oc-nav-child-pills { display: inline-flex; align-items: center; gap: var(--sp-1); }
     .oc-nav-child-count { margin-left: auto; flex: none; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
     .oc-nav-children-viewall { color: var(--blue); }
     .oc-nav-child-empty, .oc-nav-child-error {
@@ -2619,6 +2630,8 @@
     .backend-select option:disabled { color: var(--muted); }
 
     .governor { margin-bottom: var(--sp-8); }
+    .runs-empty { color: var(--text-muted); font-size: var(--fs-sm); max-width: 70ch; }
+    .runs-empty-why { margin-top: var(--sp-1); }
     .gov-title { font-size: var(--fs-lg); font-weight: 700; margin-bottom: var(--sp-4); }
     .gov-boost { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: var(--sp-3) 0; }
     .gov-boost-active { padding: var(--sp-2) var(--sp-3); border: 1px solid var(--green); border-radius: 6px; }
@@ -4998,11 +5011,34 @@
     }
     .config-tooltip-portal { display: block; position: fixed; }
     .config-tooltip-portal[hidden] { display: none; }
-    .contributor-online-tooltip { max-height: calc(100vh - var(--sp-8)); overflow-y: auto; pointer-events: auto; overflow-wrap: anywhere; }
+    .contributor-online-tooltip {
+      --contributor-online-tooltip-min-w: 22rem;
+      --contributor-online-tooltip-max-w: 36rem;
+      width: max-content;
+      min-width: min(var(--contributor-online-tooltip-min-w), calc(100vw - var(--sp-8)));
+      max-width: min(var(--contributor-online-tooltip-max-w), calc(100vw - var(--sp-8)));
+      max-height: calc(100vh - var(--sp-8)); overflow-y: auto; pointer-events: auto;
+      overflow-wrap: normal; word-break: normal;
+    }
     .contributor-online-ids { display: block; list-style: none; margin: var(--sp-2) 0 0; padding: 0; }
-    .contributor-online-ids li { display: flex; align-items: center; gap: var(--sp-1); }
+    .contributor-online-ids li { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--sp-1); white-space: nowrap; }
+    .contributor-online-login, .contributor-online-id { white-space: nowrap; }
     .contributor-online-id { color: var(--muted); font-size: var(--fs-2xs); }
     .contributor-online-counts { margin-left: auto; padding-left: var(--sp-2); color: var(--text-faint); font-size: var(--fs-2xs); white-space: nowrap; }
+    html[data-ff="phone"] .contributor-online-tooltip,
+    html[data-ff="tablet"] .contributor-online-tooltip {
+      width: calc(100vw - var(--sp-6));
+      min-width: 0;
+      max-width: calc(100vw - var(--sp-6));
+    }
+    html[data-ff="phone"] .contributor-online-ids li,
+    html[data-ff="tablet"] .contributor-online-ids li { flex-wrap: wrap; white-space: normal; row-gap: var(--sp-1); }
+    html[data-ff="phone"] .contributor-online-login,
+    html[data-ff="tablet"] .contributor-online-login { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    html[data-ff="phone"] .contributor-online-id,
+    html[data-ff="tablet"] .contributor-online-id { flex: 0 1 auto; }
+    html[data-ff="phone"] .contributor-online-counts,
+    html[data-ff="tablet"] .contributor-online-counts { margin-left: 0; }
     .config-info:hover .config-tooltip, .config-info:focus-within .config-tooltip { display: none; }
     .section-help-mark { text-decoration: none; }
     .section-help-mark .section-help-tip-action { display: block; margin-top: var(--sp-2); color: var(--muted); }
@@ -6267,6 +6303,9 @@
       .inbox-mail-main { min-width: 0; }
       .inbox-mail.has-reading .inbox-mail-main { display: none; }
       #inbox-section .inbox-mail.has-reading .inbox-reading { grid-column: 1 / -1; grid-row: 1; }
+      #inbox-section .inbox-mail.has-reading-pane:not(.has-reading) { grid-template-columns: 200px minmax(0, 1fr); }
+      #inbox-section .inbox-mail.no-rail.has-reading-pane:not(.has-reading) { grid-template-columns: minmax(0, 1fr); }
+      #inbox-section .inbox-mail.has-reading-pane:not(.has-reading) .inbox-reading { display: none; }
       .inbox-reading-close { min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
       .inbox-reading { border-top: 3px solid var(--accent); }
     }
@@ -6276,21 +6315,21 @@
     .inbox-share-more:hover, .inbox-share-more:focus-visible { text-decoration: underline; }
     .inbox-mail { display: grid; grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: var(--sp-5); row-gap: 0; align-items: start; }
     .inbox-mail.no-rail { grid-template-columns: minmax(0, 1fr); }
-    .inbox-mail.has-reading { grid-template-columns: 200px minmax(0, 1.1fr) minmax(0, 1fr); }
-    .inbox-mail.no-rail.has-reading { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+    .inbox-mail:is(.has-reading, .has-reading-pane) { grid-template-columns: 200px minmax(0, 1.1fr) minmax(0, 1fr); }
+    .inbox-mail.no-rail:is(.has-reading, .has-reading-pane) { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
     .inbox-folders-rail { grid-column: 1; grid-row: 1 / span 2; }
     .inbox-mail-main { display: grid; grid-template-rows: subgrid; grid-column: 2; grid-row: 1 / span 2; min-width: 0; }
     .inbox-mail.no-rail .inbox-mail-main { grid-column: 1; }
     .inbox-list-header { min-width: 0; }
     .inbox-list-header .inbox-date-group { margin-bottom: var(--sp-3); }
     .inbox-list-header.has-lead + .inbox-list > .kb-fact-item:first-child { border-top: 0; }
-    .inbox-mail.has-reading .inbox-reading { grid-column: 3; grid-row: 2; }
-    .inbox-mail.no-rail.has-reading .inbox-reading { grid-column: 2; }
+    .inbox-mail:is(.has-reading, .has-reading-pane) .inbox-reading { grid-column: 3; grid-row: 2; }
+    .inbox-mail.no-rail:is(.has-reading, .has-reading-pane) .inbox-reading { grid-column: 2; }
     .inbox-reading { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); }
     .inbox-reading-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
     .inbox-reading-title-label { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
     .inbox-reading-item { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
-    .inbox-reading-empty { align-self: center; margin: var(--sp-8) var(--sp-0); }
+    .inbox-reading-empty { align-self: center; margin: var(--sp-0); }
     .inbox-reading-section { margin-top: var(--sp-2); }
     .inbox-reading-text { white-space: pre-wrap; font-size: var(--fs-sm); overflow-wrap: anywhere; }
     .inbox-reading-pre { font-family: inherit; font-size: var(--fs-sm); max-height: 40em; overflow: auto; margin: var(--sp-1) 0 0; padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--r); background: var(--bg); }
@@ -11267,30 +11306,30 @@ html[data-ff="phone"] .hive-row-menu {
            sidebar.js. -->
       <div class="oc-nav-expandable" data-nav-expandable="inbox-section">
         <div class="oc-nav-row">
+          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="inbox-section" data-nav-label="Inbox folders" aria-expanded="false" aria-controls="oc-nav-children-inbox-section" aria-label="Show Inbox folders" title="Show Inbox folders"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▼</span></button>
           <a class="oc-nav-item" data-section="inbox-section" data-action="ocNavigate" data-arg0="inbox-section"><span class="oc-nav-emoji">📥</span><span class="oc-nav-text">Inbox</span><span id="inbox-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0</span></a>
-          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="inbox-section" data-nav-label="Inbox folders" aria-expanded="false" aria-controls="oc-nav-children-inbox-section" aria-label="Show Inbox folders" title="Show Inbox folders"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▸</span></button>
         </div>
         <div class="oc-nav-children collapsed" id="oc-nav-children-inbox-section" role="group" aria-label="Inbox folders" hidden></div>
       </div>
       <div class="oc-nav-expandable" data-nav-expandable="calendar-section">
         <div class="oc-nav-row">
+          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="calendar-section" data-nav-label="upcoming meetings" aria-expanded="false" aria-controls="oc-nav-children-calendar-section" aria-label="Show upcoming meetings" title="Show upcoming meetings"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▼</span></button>
           <a class="oc-nav-item" data-section="calendar-section" data-action="ocNavigate" data-arg0="calendar-section"><span class="oc-nav-emoji">📅</span><span class="oc-nav-text">Calendar</span><span id="calendar-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0</span></a>
-          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="calendar-section" data-nav-label="upcoming meetings" aria-expanded="false" aria-controls="oc-nav-children-calendar-section" aria-label="Show upcoming meetings" title="Show upcoming meetings"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▸</span></button>
         </div>
         <div class="oc-nav-children collapsed" id="oc-nav-children-calendar-section" role="group" aria-label="Upcoming meetings" hidden></div>
       </div>
       <a class="oc-nav-item" data-section="meetings-section" data-action="ocNavigate" data-arg0="meetings-section"><span class="oc-nav-emoji">🎙</span><span class="oc-nav-text">Meetings</span></a>
       <div class="oc-nav-expandable" data-nav-expandable="customers-section">
         <div class="oc-nav-row">
+          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="customers-section" data-nav-label="customers" aria-expanded="false" aria-controls="oc-nav-children-customers-section" aria-label="Show customers" title="Show customers"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▼</span></button>
           <a class="oc-nav-item" data-section="customers-section" data-action="ocNavigate" data-arg0="customers-section" hidden><span class="oc-nav-emoji">🪪</span><span class="oc-nav-text">Customers</span></a>
-          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="customers-section" data-nav-label="customers" aria-expanded="false" aria-controls="oc-nav-children-customers-section" aria-label="Show customers" title="Show customers"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▸</span></button>
         </div>
         <div class="oc-nav-children collapsed" id="oc-nav-children-customers-section" role="group" aria-label="Customers" hidden></div>
       </div>
       <div class="oc-nav-expandable" data-nav-expandable="sessions-section">
         <div class="oc-nav-row">
+          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="sessions-section" data-nav-label="Inception sessions" aria-expanded="false" aria-controls="oc-nav-children-sessions-section" aria-label="Show Inception sessions" title="Show Inception sessions"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▼</span></button>
           <a class="oc-nav-item" data-section="sessions-section" data-action="ocNavigate" data-arg0="sessions-section" hidden><span class="oc-nav-emoji">💡</span><span class="oc-nav-text">Inception (spek)</span><span class="oc-nav-live" role="status" aria-label="A jam session is running" hidden><span class="run-live-dot active" aria-hidden="true"></span>live</span></a>
-          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="sessions-section" data-nav-label="Inception sessions" aria-expanded="false" aria-controls="oc-nav-children-sessions-section" aria-label="Show Inception sessions" title="Show Inception sessions"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▸</span></button>
         </div>
         <div class="oc-nav-children collapsed" id="oc-nav-children-sessions-section" role="group" aria-label="Inception sessions" hidden></div>
       </div>
@@ -11350,15 +11389,15 @@ html[data-ff="phone"] .hive-row-menu {
       <div class="oc-nav-label">Resources</div>
       <div class="oc-nav-expandable" data-nav-expandable="repos-section">
         <div class="oc-nav-row">
+          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="repos-section" data-nav-label="projects" aria-expanded="false" aria-controls="oc-nav-children-repos-section" aria-label="Show projects" title="Show projects"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▼</span></button>
           <a class="oc-nav-item" data-section="repos-section" data-action="ocNavigate" data-arg0="repos-section"><span class="oc-nav-emoji">📦</span><span class="oc-nav-text">Projects</span><span id="repos-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
-          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="repos-section" data-nav-label="projects" aria-expanded="false" aria-controls="oc-nav-children-repos-section" aria-label="Show projects" title="Show projects"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▸</span></button>
         </div>
         <div class="oc-nav-children collapsed" id="oc-nav-children-repos-section" role="group" aria-label="Projects" hidden></div>
       </div>
       <div class="oc-nav-expandable" data-nav-expandable="contributors-section">
         <div class="oc-nav-row">
+          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="contributors-section" data-nav-label="contributors" aria-expanded="false" aria-controls="oc-nav-children-contributors-section" aria-label="Show contributors" title="Show contributors"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▼</span></button>
           <a class="oc-nav-item" data-section="contributors-section" data-action="ocNavigate" data-arg0="contributors-section"><span class="oc-nav-emoji">👥</span><span class="oc-nav-text">Contributors</span><span id="contributors-sidebar-badge" class="badge-count oc-nav-count contributor-online-trigger" tabindex="0" role="link" aria-label="Contributors" data-keydown-action="ocNavigate" data-arg0="contributors-section" data-zero hidden>0/0</span></a>
-          <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="contributors-section" data-nav-label="contributors" aria-expanded="false" aria-controls="oc-nav-children-contributors-section" aria-label="Show contributors" title="Show contributors"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▸</span></button>
         </div>
         <div class="oc-nav-children collapsed" id="oc-nav-children-contributors-section" role="group" aria-label="Contributors" hidden></div>
       </div>
@@ -20148,6 +20187,59 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // for a face does not change the row height.
     const OC_NAV_AVATAR_PX = 18;
 
+    // One Clanker row per PERSON + ROLE. A contributor running several relay
+    // instances of the same role is one line with a "×N" suffix, not N
+    // identical lines. Grouping is presentational only: the "All agents (n)"
+    // count still sums the represented entries the way it always has, which
+    // is by instance (agents.length + clankerAgents.length).
+    function _clankerGroupKey(a) {
+      // Missing fields are folded with String(), so a malformed entry groups
+      // with its malformed peers instead of throwing during a render.
+      return String((a && a.role) || '') + ':' + String((a && a.login) || '');
+    }
+
+    // A relay's connection time, for "oldest first" hover ordering. A missing
+    // or unparseable `since` sorts last, so an older payload without it keeps
+    // the order the server sent.
+    function _clankerSinceMs(a) {
+      const t = Date.parse(String((a && a.since) || ''));
+      return isNaN(t) ? Number.MAX_SAFE_INTEGER : t;
+    }
+
+    // Groups in first-appearance order; each group keeps its pairs of
+    // instances so the caller can sort and describe them without the relay
+    // information being lost.
+    function _clankerRowGroups(list) {
+      const order = [];
+      const byKey = {};
+      (Array.isArray(list) ? list : []).forEach(function(a) {
+        const key = _clankerGroupKey(a);
+        if (!byKey[key]) { byKey[key] = []; order.push(key); }
+        byKey[key].push(a);
+      });
+      return order.map(function(key) { return byKey[key]; });
+    }
+
+    // The live roster reaches the menu through two channels: the status render
+    // and the fast agent-status frame assign window._lastClankerAgents /
+    // window._lastDoctors, and a full status snapshot (window._lastStatus)
+    // carries the same server-stamped lists. Prefer the explicit assignment,
+    // because an empty list there is the server saying "none" and stale rows
+    // must clear; fall back to the snapshot only when nothing assigned it, so
+    // the section still fills from a status payload the fast stream never
+    // reached (hivecommons/hive#25349).
+    function _sidebarClankerAgents() {
+      if (Array.isArray(window._lastClankerAgents)) return window._lastClankerAgents;
+      const status = window._lastStatus || {};
+      return Array.isArray(status.clankerAgents) ? status.clankerAgents : [];
+    }
+
+    function _sidebarDoctors() {
+      if (Array.isArray(window._lastDoctors)) return window._lastDoctors;
+      const status = window._lastStatus || {};
+      return Array.isArray(status.doctors) ? status.doctors : [];
+    }
+
     function ocUpdateSidebarAgents() {
       const tree = document.getElementById('oc-agent-tree');
       if (!tree) return;
@@ -20155,8 +20247,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // "All agents (n)": the live count beside the collapsible agent list.
       // A doctor is listed in its own section below, so it is not repeated
       // among the Clanker-run agent rows.
-      const doctorKeys = new Set((window._lastDoctors || []).map(function(d) { return String((d && d.role) || '') + ':' + String((d && d.login) || ''); }));
-      const clankerAgents = (Array.isArray(window._lastClankerAgents) ? window._lastClankerAgents : [])
+      const doctorKeys = new Set(_sidebarDoctors().map(function(d) { return String((d && d.role) || '') + ':' + String((d && d.login) || ''); }));
+      const clankerAgents = _sidebarClankerAgents()
         .filter(function(a) { return !doctorKeys.has(String((a && a.role) || '') + ':' + String((a && a.login) || '')); });
       const count = document.getElementById('oc-agent-tree-count');
       if (count) count.textContent = '(' + (agents.length + clankerAgents.length) + ')';
@@ -20186,29 +20278,54 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         }
       }
 
-      // Clanker-run agents are their own rows, keyed by connection (role plus
-      // the person running it), never a relabel of the hive's in-process
-      // agent of that role. An in-hive agent row therefore stays unmarked.
+      // Clanker-run agents are their own rows, keyed by person and role, never
+      // a relabel of the hive's in-process agent of that role. One row per
+      // person+role: several relay instances of the same role collapse into a
+      // single line with a "×N" suffix, and the hover names every relay id,
+      // oldest first, so the individual instances are still identifiable.
+      // A grouped row is not an activation target: like every Clanker row it
+      // carries no data-action or click handler (`.oc-clanker-agent` is
+      // cursor:default), so collapsing N rows never widens a row action to
+      // all N instances. A future action must pick the first member
+      // explicitly, not fan out.
       if (clankerAgents.length) {
         html += '<div class="oc-clanker-agent-list" role="group" aria-label="Hive agents running in a ClankeR">' +
-          clankerAgents.map(function(a) {
-            const login = String((a && a.login) || '');
-            const role = String((a && a.role) || '');
+          _clankerRowGroups(clankerAgents).map(function(group) {
+            const first = group[0] || {};
+            const login = String((first && first.login) || '');
+            const role = String((first && first.role) || '');
+            const n = group.length;
             // The contributor id is a relay identity (c-<hex>) with no avatar
             // of its own; the face is drawn from the login, and the id rides
-            // the hover so the operator can tie the row to its relay.
-            const cid = String((a && a.contributorId) || '');
+            // the hover so the operator can tie the row to its relay. A group
+            // has many ids, so it carries none of its own: the hover lists
+            // them instead.
+            const cid = n === 1 ? String((first && first.contributorId) || '') : '';
             // The shared actor card when it is on the page; the row's own
-            // sentence otherwise. A run is admitted unless the server said not.
-            const admitted = !(a && a.admitted === false);
+            // sentence otherwise. A run is admitted unless the server said not;
+            // for a group, any ordinary relay claim makes the caveat apply.
+            const unadmitted = group.filter(function(m) { return m && m.admitted === false; }).length;
+            const admitted = unadmitted === 0;
             const cardActor = typeof actorCardForLogin === 'function' && typeof actorCardText === 'function'
               ? actorCardForLogin(login, Object.assign({ kind: 'clanker', role, admitted }, cid ? { id: cid } : {}))
               : null;
             const cardText = cardActor ? actorCardText(cardActor) : '';
-            const tip = cardText
-              ? cardText + (admitted ? '' : '\nan ordinary relay role claim, not a granted agent')
+            const caveat = admitted
+              ? ''
+              : (n > 1 && unadmitted < n
+                ? '\n' + unadmitted + ' of ' + n + ' runs are an ordinary relay role claim, not a granted agent'
+                : '\nan ordinary relay role claim, not a granted agent');
+            let tip = cardText
+              ? cardText + caveat
               : role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
                 (admitted ? '' : ' - an ordinary relay role claim, not a granted agent');
+            if (n > 1) {
+              // Oldest first: the payload arrives in server order, so the
+              // connection time (not the array position) orders the ids.
+              const ids = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
+                .map(function(m) { return String((m && m.contributorId) || '') || '(relay id unavailable)'; });
+              tip += '\n' + n + ' relay instances, oldest first: ' + ids.join(', ');
+            }
             // The face is drawn from the login through the shared avatar
             // helpers, so it is escaped, sized and error-handled like every
             // other avatar on the dashboard. No login -> the robot glyph.
@@ -20216,9 +20333,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
               ? avatarImg(ghAvatarURL(login, OC_NAV_AVATAR_PX * 2), OC_NAV_AVATAR_PX, 'margin-right:var(--sp-1);flex:0 0 auto')
               : '<span class="oc-nav-emoji" aria-hidden="true">🤖</span>';
             return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '"' +
-              (cid ? ' data-clanker-contributor="' + esc(cid) + '"' : '') + ' title="' + esc(tip) + '">' +
+              (cid ? ' data-clanker-contributor="' + esc(cid) + '"' : '') +
+              (n > 1 ? ' data-clanker-count="' + esc(String(n)) + '"' : '') +
+              ' title="' + esc(tip) + '">' +
               face +
-              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">' + esc(login) + '</span></span>' +
+              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
+              (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
               '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span></div>';
           }).join('') + '</div>';
       }
@@ -20312,7 +20432,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function ocUpdateSidebarDoctors() {
       const tree = document.getElementById('oc-doctor-tree');
       if (!tree) return;
-      const doctors = Array.isArray(window._lastDoctors) ? window._lastDoctors : [];
+      const doctors = _sidebarDoctors();
       const count = document.getElementById('oc-doctor-tree-count');
       if (count) count.textContent = '(' + doctors.length + ')';
       const toggle = document.getElementById('oc-doctor-tree-toggle');
@@ -20728,9 +20848,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         var name = String((p && p.name) || id || 'Customer');
         var login = typeof customersGithubLogin === 'function' ? customersGithubLogin(p) : '';
         var avatar = typeof customersAvatarHtml === 'function' ? customersAvatarHtml(name, login, '', id) : '';
+        // What kind of customer this is, not their internal id: the same
+        // confirmed tag pills the section list uses. A customer with no tag
+        // gets no pill at all rather than a fabricated one; the id stays in
+        // the hover for debugging.
+        var pills = typeof customersTagPills === 'function' ? customersTagPills(p) : '';
         return ocNavChildRow('ocNavOpenCustomer', id,
           avatar + ocNavChildText(name) +
-          (id ? '<span class="oc-nav-child-meta">' + escapeHtml(id) + '</span>' : ''),
+          (pills ? '<span class="oc-nav-child-meta oc-nav-child-pills">' + pills + '</span>' : ''),
           name + (id ? ' · ' + id : ''));
       });
       if (people.length > shown.length) rows.push(ocNavViewAllRow('customers-section', 'View all customers'));
@@ -20820,13 +20945,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       var shown = list.slice(0, NAV_CHILD_LIMIT_DEFAULT);
       var rows = shown.map(function(c) {
         var login = String((c && c.github_username) || '');
-        var id = String((c && c.contributor_id) || login);
+        var id = String((c && c.contributor_id) || '');
         var stats = ocNavContributorStats(c);
         var avatar = ocNavAvatarHtml(login, (c && c.avatar_url) || '', login);
+        // The login is the name a person reads; the relay id is a debugging
+        // key, so it rides the hover only. A profile with no login still shows
+        // its id rather than an empty row.
+        var label = login ? '@' + login : (id || 'unknown');
         return ocNavChildRow('ocNavigate', 'contributors-section',
-          avatar + ocNavChildText(id) +
+          avatar + ocNavChildText(label) +
           '<span class="oc-nav-child-meta">' + escapeHtml(stats) + '</span>',
-          (login ? '@' + login + ' · ' : '') + id + ' · ' + stats);
+          label + (id && id !== label ? ' · ' + id : '') + ' · ' + stats);
       });
       if (list.length > shown.length) rows.push(ocNavViewAllRow('contributors-section', 'View all contributors'));
       return rows.join('');
@@ -35700,7 +35829,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       let msg = label + ': ' + (id === 'decide:delegate' || id === 'decide:delegate-all' ? stageTrackerDelegateTally(results) : ok + '/' + n + ' done');
       if (id === 'accept-triage' && n > 1) msg = 'Accepted ' + ok + (fails.length ? ' of ' + n : '') + ' issue' + (ok === 1 && !fails.length ? '' : 's');
       const debounced = results.some(r => r.ok && r.data && (r.data.status === 'debounced' || r.data.status === 'in-progress'));
-      if (debounced) msg += ' (a rescan was already running — the next one is queued by the hive)';
+      if (debounced) msg += ' (a rescan is running or recently finished; results appear on refresh)';
       if (fails.length) {
         msg += '. Failed: ' + fails.slice(0, STAGE_TRACKER_MENU_FAIL_LINES).map(r => stageTrackerRefOf(r.item) + ' — ' + r.error).join('; ');
         if (fails.length > STAGE_TRACKER_MENU_FAIL_LINES) msg += '; +' + (fails.length - STAGE_TRACKER_MENU_FAIL_LINES) + ' more';
@@ -35843,6 +35972,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             data = await r.json().catch(() => ({}));
           }
           if (!r.ok) throw new Error(stageTrackerActionError(r.status, data));
+          // The hive-wide rescan answers 202 and runs in the background: wait
+          // for it to settle so a scan that fails after the 202 is a failure here too.
+          if (id === 'retry' && typeof reposRescanSettle === 'function') data = await reposRescanSettle(data, {});
           if (id === 'accept-triage' && data.ok !== true) throw new Error(data.error || 'The server did not confirm the triage handoff');
           if (id === 'claim:release' && data.released !== true) throw new Error(data.error || 'Nobody holds a claim on this issue now');
           if (id === 'decide:close-issue' && data.status !== 'closed' && data.status !== 'refused') throw new Error(data.error || 'The server did not confirm that the issue closed');
@@ -44821,6 +44953,44 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<div class="agent-field"><span class="label" title="Run lease currently held by this agent">current run</span><span class="value"><button class="btn" data-action="openRunDetail" data-arg0="${escapeHtml(run.key)}" style="padding:2px 8px;font-size:0.7rem" title="${escapeHtml(run.title || label)}">${escapeHtml(label)}</button> <span class="status-badge">${escapeHtml(run.stage || 'run')}</span></span></div>`;
     }
 
+    // RUNS_DOC_URL is the one doc the Runs section points at, including from
+    // its empty state: the page that says what a run is and which setting
+    // starts one.
+    const RUNS_DOC_URL = 'https://docs.hivecommons.dev/docs/hive/spektacular-runs';
+
+    // runsEmptyReason says why the Runs grid has nothing to draw, from the
+    // same /api/status frame the cards render from:
+    //   unconfigured   - status.spektacular is absent. The hub publishes it
+    //                    only when a planning engine is enabled
+    //                    (runs.spektacular.enabled), so no stage observer is
+    //                    installed and no run can be admitted on this hive.
+    //   binary-missing - stages are enabled but the engine's CLI probe found
+    //                    no binary, so a stage would fail once launched.
+    //   idle           - stages are configured; nothing is active right now.
+    function runsEmptyReason(status) {
+      const spek = status && status.spektacular;
+      if (!spek) return 'unconfigured';
+      if (spek.present === false) return 'binary-missing';
+      return 'idle';
+    }
+
+    // runsEmptyStateHtml replaces the bare "No active runs." line: a first-time
+    // operator is told what Runs is for, why this hive has none, and where the
+    // page that explains it lives.
+    function runsEmptyStateHtml(status) {
+      const reason = runsEmptyReason(status);
+      const line = reason === 'unconfigured'
+        ? 'Run stages are not configured on this hive, so no run can start here yet (runs.spektacular.enabled).'
+        : reason === 'binary-missing'
+          ? 'Run stages are enabled, but the Spektacular CLI was not found on this hive.'
+          : 'No active runs right now.';
+      return '<div class="runs-empty">'
+        + '<div>Runs are long pieces of work Hive carries out in stages on one issue (spec → plan → implement), pausing at checkpoints for your approval.</div>'
+        + '<div class="runs-empty-why">' + escapeHtml(line) + '</div>'
+        + '<div class="runs-empty-why"><a href="' + RUNS_DOC_URL + '" target="_blank" rel="noopener">How runs work →</a></div>'
+        + '</div>';
+    }
+
     function renderRuns(runs) {
       const el = document.getElementById('runs');
       const badge = document.getElementById('runs-summary-badge');
@@ -44837,10 +45007,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const activeRuns = runs.filter(run => !isFinishedRun(run));
       const finishedRuns = runs.filter(isFinishedRun);
       const human = activeRuns.filter(r => r && r.waiting_on === 'human').length;
-      if (badge) badge.textContent = activeRuns.length + ' active' + (human ? ' · ' + human + ' blocked on human' : '') + (finishedRuns.length ? ' · ' + finishedRuns.length + ' recent' : '');
+      // "0 active" stays the count; the suffix only says WHY it is zero when
+      // the hive has no run stages at all, so a configured-but-quiet hive is
+      // never mistaken for a broken one.
+      const emptyReason = runsEmptyReason(window._lastStatus || null);
+      if (badge) badge.textContent = activeRuns.length + ' active' + (human ? ' · ' + human + ' blocked on human' : '') + (finishedRuns.length ? ' · ' + finishedRuns.length + ' recent' : '') + (!runs.length && emptyReason === 'unconfigured' ? ' · not configured' : '');
       if (sideBadge) { sideBadge.style.display = activeRuns.length ? 'inline-flex' : 'none'; sideBadge.textContent = activeRuns.length; }
       if (!runs.length) {
-        setIfChanged(el, '<div style="color:var(--muted);font-size:0.85rem">No active runs.</div>');
+        setIfChanged(el, runsEmptyStateHtml(window._lastStatus || null));
         return;
       }
       const canApprove = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
@@ -52321,6 +52495,27 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // budget, and a debounced reply means "already this fresh" — it is
     // reported as such, never as a failure. The scan is read-only: it
     // re-enumerates issues and PRs and does NOT kick any agent.
+    // The rescan runs in the background (POST answers 202), so completion is
+    // read from GET. Polls until the scan leaves 'in-progress', bounded so a
+    // stuck server flag cannot become an endless request loop, and throws for
+    // anything but a finished scan: a failure, or an 'idle' answer (the hive
+    // restarted mid-scan and forgot it) that must not read as 'scanned 0'.
+    const REPOS_RESCAN_POLL_MS = 1000;
+    const REPOS_RESCAN_POLL_MAX = 120;
+    async function reposRescanSettle(first, headers) {
+      let d = first || {};
+      for (let i = 0; d.status === 'in-progress'; i++) {
+        if (i >= REPOS_RESCAN_POLL_MAX) throw new Error('the scan is still running - check back shortly');
+        await new Promise(resolve => setTimeout(resolve, REPOS_RESCAN_POLL_MS));
+        const status = await fetch('/api/repos/rescan', { headers: headers || {} });
+        if (!status.ok) throw new Error('HTTP ' + status.status);
+        d = await status.json();
+      }
+      if (d.status === 'failed') throw new Error(d.error || 'Scan failed');
+      if (d.status === 'idle') throw new Error('the scan was interrupted - run it again');
+      return d;
+    }
+
     async function reposForceRescan() {
       const btn = document.getElementById('repos-rescan-btn');
       if (btn && btn.disabled) return;
@@ -52334,13 +52529,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           showToast('Project rescan failed: ' + (d.error || ('HTTP ' + r.status)), 'error');
           return;
         }
+        d = await reposRescanSettle(d, _inceptionAuthHeaders());
         // The server republishes the status snapshot as part of the scan, so
         // re-fetch it here rather than waiting for the next poll to repaint.
         await refreshStatus();
         if (d.status === 'debounced') {
           showToast('Projects are already up to date - next scan in ' + (d.retry_after_s || 0) + 's', 'info');
-        } else if (d.status === 'in-progress') {
-          showToast('A project scan is already running', 'info');
         } else {
           const n = d.repos || 0;
           showToast('Scanned ' + n + ' project' + (n === 1 ? '' : 's') + ' - ' + (d.issues || 0) + ' issues, ' + (d.prs || 0) + ' PRs', 'success');
@@ -64158,13 +64352,37 @@ function burnAreaChart() {
       renderInbox();
     }
 
+    // ── Item dates ── Every item has a date. The server resolves it
+    // (pkg/inbox/dates.go) and sets date_source to "ingest" when the item's
+    // own source never dated it, so the row shows the time this hive ingested
+    // the item and says so on hover instead of claiming a recording time.
+    const INBOX_INGEST_DATE_TITLE = 'The source gave no time for this item; this is when the hive ingested it';
+    function inboxItemDate(it) {
+      const raw = it && it.recorded_at;
+      if (!raw || String(raw).startsWith('0001')) return '';
+      return isNaN(Date.parse(raw)) ? '' : raw;
+    }
+    function inboxDateIsIngest(it) { return !!(it && it.date_source === 'ingest'); }
+    // The visible date fragment of a meta line. A source date stays plain
+    // text; the ingest fallback is marked and carries a title saying so, so
+    // the viewer is never shown a wrong recording date.
+    function inboxDateHtml(it, text) {
+      if (!inboxDateIsIngest(it)) return escapeHtml(text);
+      return '<span class="inbox-date-ingest" title="' + INBOX_INGEST_DATE_TITLE + '">' + escapeHtml(text) + '</span>';
+    }
+
     function inboxItemHtml(it) {
       const key = inboxItemKey(it);
       // Filing into folders needs the folder payload and a writable viewer
       // (inbox-folders.js); only then is the item draggable.
       const canFile = typeof inboxFoldersCanFile === 'function' && inboxFoldersCanFile();
       const checked = _inboxSelected.has(key) ? ' checked' : '';
-      const when = it.recorded_at && !String(it.recorded_at).startsWith('0001') ? relativeTimeShort(it.recorded_at) : '';
+      const dateAt = inboxItemDate(it);
+      const when = dateAt ? relativeTimeShort(dateAt) : '';
+      // An ingest-dated item says "ingested", never "recorded": the time is
+      // when the hive first saw it, not when it was recorded.
+      const whenHtml = when ? inboxDateHtml(it, when) : '';
+      const whenVerb = inboxDateIsIngest(it) ? 'ingested' : (it.source === 'upload' ? 'added' : it.source === 'email' ? 'received' : 'recorded');
       const dur = inboxFmtDuration(it.duration_ms);
       // The backing Knowledge fact is a plain link in the metadata line, not
       // an action: it only opens the fact.
@@ -64184,18 +64402,17 @@ function burnAreaChart() {
       const idMeta = tp.id ? '<span class="inbox-meta-id" title="Recording id">' + escapeHtml(tp.id) + '</span>' : '';
       const originalMeta = renamed ? '<span class="inbox-meta-original" title="The source\'s own title, kept so a renamed item still traces to its origin">original: ' + escapeHtml(inboxRenameOriginal(it)) + '</span>' : '';
       const state = inboxFactStateHtml(it);
-      // An item whose source never provided a timestamp says so in its row
-      // (an explicit "no date" marker in the meta line), never an empty
-      // space where the date belongs; the date groups close the list with
-      // the same label (inbox-folders.js).
-      const noDate = '<span class="inbox-no-date" title="This item\'s source never provided a timestamp, so it sorts last as undated">no date</span>';
+      // The date is resolved by the server (an item whose source never dated
+      // it carries the hive's ingest time, marked as such). A payload from an
+      // older hive that sends no timestamp renders without the date fragment, not
+      // as an undated marker.
       // Files and links someone added show where they came from and who
       // added them ("upload · notes.md · added 2h ago by ana").
       const meta = it.source === 'upload'
-        ? [escapeHtml(it.origin || 'upload'), when ? 'added ' + when : noDate, it.added_by ? 'by ' + escapeHtml(it.added_by) : '', dur, originalMeta, idMeta, state, factLink].filter(Boolean).join(' · ')
+        ? [escapeHtml(it.origin || 'upload'), when ? whenVerb + ' ' + whenHtml : '', it.added_by ? 'by ' + escapeHtml(it.added_by) : '', dur, originalMeta, idMeta, state, factLink].filter(Boolean).join(' · ')
         : it.source === 'email'
-          ? ['email', it.sender ? 'from ' + escapeHtml(it.sender) : '', when ? 'received ' + when : noDate, escapeHtml(it.upload_kind || ''), originalMeta, idMeta, state].filter(Boolean).join(' · ')
-          : [escapeHtml(it.source), when ? 'recorded ' + when : noDate, it.recorded_by ? 'by ' + escapeHtml(it.recorded_by) : '', dur, originalMeta, idMeta, state, factLink].filter(Boolean).join(' · ');
+          ? ['email', it.sender ? 'from ' + escapeHtml(it.sender) : '', when ? whenVerb + ' ' + whenHtml : '', escapeHtml(it.upload_kind || ''), originalMeta, idMeta, state].filter(Boolean).join(' · ')
+          : [escapeHtml(it.source), when ? whenVerb + ' ' + whenHtml : '', it.recorded_by ? 'by ' + escapeHtml(it.recorded_by) : '', dur, originalMeta, idMeta, state, factLink].filter(Boolean).join(' · ');
       const routes = it.routes || {};
       let pills = '';
       for (const d of Object.keys(routes)) pills += inboxStatePill(d, routes[d]) + ' ';
@@ -65704,13 +65921,20 @@ function burnAreaChart() {
     }
 
     // The mail layout, three panes: the rail (when the payload has
-    // folders), the message list, and the reading pane for the item opened
-    // last. On phone widths the rail becomes a drawer behind the Folders
-    // toolbar button and the reading pane replaces the list.
+    // folders), the message list, and the reading pane. On phone widths the
+    // rail becomes a drawer behind the Folders toolbar button and an opened
+    // item replaces the list.
+    //
+    // has-reading-pane marks that the reading pane is rendered at all, empty
+    // state included: its slot (the list column's second grid row, where the
+    // first item card starts) is reserved whether or not an item is open, so
+    // the empty state sits exactly where the item content will and nothing
+    // jumps on the first selection. has-reading is only the opened-item
+    // state, which on phone widths hides the list.
     function inboxMailShellHtml(inner) {
       const rail = inboxFoldersEnabled() ? inboxFoldersRailHtml() : '';
       const reading = typeof inboxReadingPaneHtml === 'function' ? inboxReadingPaneHtml() : '';
-      return '<div class="inbox-mail' + (rail ? '' : ' no-rail') + (_inboxReadingKey ? ' has-reading' : '') + (_inboxFolderDrawerOpen ? ' drawer-open' : '') + '">' + rail +
+      return '<div class="inbox-mail' + (rail ? '' : ' no-rail') + (_inboxReadingKey ? ' has-reading' : '') + (reading ? ' has-reading-pane' : '') + (_inboxFolderDrawerOpen ? ' drawer-open' : '') + '">' + rail +
         '<div class="inbox-mail-main">' + inner + '</div>' + reading + '</div>';
     }
 
@@ -65770,7 +65994,11 @@ function burnAreaChart() {
         ? { title: inboxRenameName(it), id: '', full: inboxRenameOriginal(it) }
         : inboxTitleParts(it.title || it.id);
       const originalMeta = renamed ? 'original: ' + escapeHtml(inboxRenameOriginal(it)) : '';
-      const when = it.recorded_at && !String(it.recorded_at).startsWith('0001') ? formatDashboardDateTime(it.recorded_at) : 'no date';
+      // The same resolved date the list row and its date group use. An item
+      // the source never dated carries the hive's ingest time and says so.
+      const dateAt = typeof inboxItemDate === 'function' ? inboxItemDate(it) : it.recorded_at;
+      const when = dateAt ? formatDashboardDateTime(dateAt) : '';
+      const whenMeta = when ? (typeof inboxDateHtml === 'function' ? inboxDateHtml(it, when) : escapeHtml(when)) : '';
       let body = '';
       if (c.error) body += '<div class="kc-error muted-xs" role="alert">' + escapeHtml(c.error) + '</div>';
       if (!c.error && !c.transcript && !c.summary && !c.markdown && !c.pending && !c.highlights) body += '<div class="muted-xs">Loading…</div>';
@@ -65782,7 +66010,7 @@ function burnAreaChart() {
       return '<aside class="inbox-reading" id="inbox-reading" aria-label="Reading pane">' + head +
         '<div class="inbox-reading-item">' +
         '<div class="kb-fact-title inbox-title">' + escapeHtml(tp.title) + '</div>' +
-        '<div class="muted-xs inbox-meta">' + [escapeHtml(it.source), when, it.sender ? 'from ' + escapeHtml(it.sender) : '', it.origin ? escapeHtml(it.origin) : '', originalMeta].filter(Boolean).join(' · ') + '</div>' +
+        '<div class="muted-xs inbox-meta">' + [escapeHtml(it.source), whenMeta, it.sender ? 'from ' + escapeHtml(it.sender) : '', it.origin ? escapeHtml(it.origin) : '', originalMeta].filter(Boolean).join(' · ') + '</div>' +
         (it.excerpt && !c.summary && !c.transcript ? '<div class="kb-fact-snippet">' + escapeHtml(it.excerpt) + '</div>' : '') +
         '<div class="inbox-media" data-inbox-reading-media="' + escapeHtml(key) + '"></div>' +
         (it.source === 'email' && it.upload_kind === 'image' && inboxViewerCanPlay() ? '<img class="inbox-email-image" loading="lazy" src="' + escapeHtml(inboxEmailFileUrl(it)) + '" alt="' + escapeHtml(it.title || 'mailed-in image') + '">' : '') +
@@ -65791,11 +66019,15 @@ function burnAreaChart() {
 
     // Date groups, Apple Mail style: Today, Yesterday, then the date. Only
     // the date orders group (a title or source order would interleave the
-    // groups); items the source never dated close the list as "No date".
+    // groups). The label is derived from the same resolved date every other
+    // view uses (inboxItemDate): items the server dated by ingest time group
+    // under that date, and no group is ever labelled as undated. A payload
+    // with no usable timestamp at all (an older hive that predates the
+    // ingest stamp) falls into the trailing **Earlier** group rather than
+    // an undated heading; a current hive never produces it.
     function inboxDateGroupLabel(ts) {
-      if (!ts || String(ts).startsWith('0001')) return 'No date';
-      const t = Date.parse(ts);
-      if (isNaN(t)) return 'No date';
+      const t = Date.parse(ts || '');
+      if (!ts || String(ts).startsWith('0001') || isNaN(t)) return 'Earlier';
       const day = new Date(t); day.setHours(0, 0, 0, 0);
       const today = new Date(); today.setHours(0, 0, 0, 0);
       const diff = Math.round((today - day) / INBOX_DAY_MS);
@@ -65834,7 +66066,7 @@ function burnAreaChart() {
       let lead = '', html = '', label = null, group = [];
       const flushGroup = () => { html += inboxThreadWrap(group); group = []; };
       for (const it of list) {
-        const l = inboxDateGroupLabel(it.recorded_at);
+        const l = inboxDateGroupLabel(typeof inboxItemDate === 'function' ? inboxItemDate(it) : it.recorded_at);
         if (l !== label) {
           flushGroup(); label = l;
           const heading = '<div class="inbox-date-group" role="heading" aria-level="3">' + escapeHtml(l) + '</div>';
@@ -74589,6 +74821,13 @@ function burnAreaChart() {
       window._healthData = data.health || {};
       window._tokensByAgent = (data.tokens || {}).byAgent || {};
       window._lastAgents = data.agents || [];
+      // A full-status render (page load, /api/status poll, the initial SSE
+      // frame, or a full status publish) carries the server-stamped Clanker
+      // runs, so the sidebar self-heals here even while the fast agent-status
+      // stream is quiet. Both lists default to empty: an older spoke that
+      // does not send them must clear stale rows, not keep them.
+      window._lastDoctors = data.doctors || [];
+      window._lastClankerAgents = data.clankerAgents || [];
       window._configuredAgents = data.configuredAgents || [];
       window._lastRuns = dashboardRunsFromStatus(data);
       const prevWorkers = window._lastStatus && typeof stageTrackerWorkers === 'function' ? JSON.stringify(stageTrackerWorkers(window._lastStatus)) : '';
@@ -106412,13 +106651,14 @@ function burnAreaChart() {
         <div class="settings-subsection">
           <div class="config-toggle">
             <div class="config-toggle-switch ${f.askEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="askEnabled"></div>
-            <span class="config-toggle-label">Ask Hive ${yamlHint('ask.enabled')} ${settingHelpMark('settings', 'features', 'Ask Hive', `ON by default on a hosted hive (hub mode, through the hub relay, no key kept here); OFF by default on a self-hosted hive, which needs direct mode and its own key. Shows an Ask Hive panel, also in the Help menu, that answers questions about using this dashboard from the Hive docs. What is sent: the question a person types, and the label of the dashboard section they are in (from a fixed list, never anything on screen), to Kapa.ai, an AI service; the project's Kapa administrators can read questions in their analytics. Nothing else leaves: no login, email, page content, URL, repo, hive or agent name. Each person confirms a notice before their first question and can withdraw. Questions that look like a password, token or key are refused and not sent. Answers show their sources and an "AI generated, may be wrong" label. Turning it off here saves ask.enabled: false, which stays off. Needs a mode: hub (hosted hives, through the hub relay; no key on this hive; the default on a hosted hive) or direct (this hive calls Kapa.ai with its own key, set as ask.kapa.project_id, ask.kapa.integration_id and ask.kapa.api_key_file in hive.yaml or HIVE_ASK_* env). Limits: ask.limits.person_per_minute, ask.limits.person_per_hour, ask.limits.hive_per_hour, ask.limits.global_per_minute, ask.limits.in_flight, ask.limits.daily. HIVE_ASK_ENABLED overrides the switch. See src/docs/design/dashboard-ask-ai-help.md.`)}</span>
+            <span class="config-toggle-label">Ask Hive ${yamlHint('ask.enabled')} ${settingHelpMark('settings', 'features', 'Ask Hive', `ON by default on a hosted hive (hub mode, through the hub relay, no key kept here); OFF by default on a self-hosted hive, which opts in with hub mode (through a hub that serves registered hives) or direct mode (its own key). Shows an Ask Hive panel, also in the Help menu, that answers questions about using this dashboard from the Hive docs. What is sent: the question a person types, and the label of the dashboard section they are in (from a fixed list, never anything on screen), to Kapa.ai, an AI service; the project's Kapa administrators can read questions in their analytics. Nothing else leaves: no login, email, page content, URL, repo, hive or agent name. Each person confirms a notice before their first question and can withdraw. Questions that look like a password, token or key are refused and not sent. Answers show their sources and an "AI generated, may be wrong" label. Turning it off here saves ask.enabled: false, which stays off. Needs a mode: hub (hosted hives, through the hub relay; no key on this hive; the default on a hosted hive) or direct (this hive calls Kapa.ai with its own key, set as ask.kapa.project_id, ask.kapa.integration_id and ask.kapa.api_key_file in hive.yaml or HIVE_ASK_* env). Limits: ask.limits.person_per_minute, ask.limits.person_per_hour, ask.limits.hive_per_hour, ask.limits.global_per_minute, ask.limits.in_flight, ask.limits.daily. HIVE_ASK_ENABLED overrides the switch. See src/docs/design/dashboard-ask-ai-help.md.`)}</span>
           </div>
           ${f.askEnabled && !f.askEffective ? `<p class="config-help">Ask stays off: ${esc(f.askProblem || 'HIVE_ASK_ENABLED overrides this setting')}.</p>` : ''}
           ${!f.askEnabled && f.askEffective ? `<p class="config-help">HIVE_ASK_ENABLED overrides this setting: Ask is currently <b>on</b>.</p>` : ''}
           ${f.askDefaulted && f.askEffective ? `<p class="config-help">On by default for this hosted hive. Turn it off to save ask.enabled: false.</p>` : ''}
-          <div class="config-field"><label>Ask mode ${yamlHint('ask.mode')} ${settingHelpMark('settings', 'features', 'Ask mode', `off does nothing. hub (hosted hives, and their default) asks through the hub relay with this hive's existing hub credential, so no Kapa key is kept here. direct calls Kapa.ai with this hive's own key file. HIVE_ASK_MODE overrides it.`)}</label><select data-change-action="markDirty" data-arg0="features" data-arg1="askMode" data-arg-types="s,s,v">${['off', 'hub', 'direct'].map(m => `<option value="${esc(m)}"${(f.askMode || 'off') === m ? ' selected' : ''}>${esc(m === 'hub' ? (f.askHubLinked ? 'hub (recommended: served by your hub; no key on this hive)' : 'hub (served by your hub; needs hub registration)') : m)}</option>`).join('')}</select></div>
+          <div class="config-field"><label>Ask mode ${yamlHint('ask.mode')} ${settingHelpMark('settings', 'features', 'Ask mode', `off does nothing. hub (the default on a hosted hive; a self-hosted hive opts in with it, through a hub that serves registered hives) asks through the hub relay with this hive's existing hub credential, so no Kapa key is kept here. direct calls Kapa.ai with this hive's own key file. HIVE_ASK_MODE overrides it.`)}</label><select data-change-action="markDirty" data-arg0="features" data-arg1="askMode" data-arg-types="s,s,v">${['off', 'hub', 'direct'].map(m => `<option value="${esc(m)}"${(f.askMode || 'off') === m ? ' selected' : ''}>${esc(m === 'hub' ? (f.askHubLinked ? 'hub (recommended: served by your hub; no key on this hive)' : 'hub (served by your hub; needs hub registration)') : m)}</option>`).join('')}</select></div>
           <p class="config-help">Effective now: Ask is <b>${f.askEffective ? 'on' : 'off'}</b>${f.askEffective ? ' (' + esc(f.askModeEffective || '') + ' mode)' : ''}.${f.askHubLinked ? '' : ' This hive has no hub link: register it with the hub to use hub mode. <a href="#" data-action="askOpenHubSettings" data-prevent="1">Open Hub settings</a>.'}${f.askHubLinked && !f.askHubAvailable && f.askHubProblem ? ' Hub mode is not available yet: ' + esc(f.askHubProblem) + '.' : ''}</p>
+          ${f.askHubVouches ? `<p class="config-help config-toggle-note-warn">Your hub can ask questions on this hive as your hub login, over the hub tunnel, and can grant or withdraw that login's Ask consent. This applies whenever Ask is on, in hub or direct mode; in direct mode those questions use this hive's own Kapa.ai key. Ask uses that login's role from the dashboard access list (<code>dashboard.authorized_users</code>). With no list, the login gets the owner role for Ask only, with no other dashboard access. To stop this, turn Ask Hive off, or turn off the hub tunnel in hive.yaml.</p>` : ''}
           <p class="config-help">Direct mode (your own Kapa.ai project and key) is configured only in hive.yaml (<code>ask.kapa.project_id</code>, <code>ask.kapa.integration_id</code>, <code>ask.kapa.api_key_file</code>) or <code>HIVE_ASK_KAPA_*</code> env. Hive does not distribute its own Kapa key to hives, and the dashboard never stores or shows a key.</p>
           <div class="config-toggle">
             <div class="config-toggle-switch ${f.askSendSectionLabel ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="askSendSectionLabel"></div>
