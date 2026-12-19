@@ -94,3 +94,20 @@ func TestObservePaceOffloadReportsEachChangeOnce(t *testing.T) {
 		t.Fatalf("roster emptied: changed=%v recommendation %+v, want a change to none", changed, st.Recommendation)
 	}
 }
+
+func TestPaceOffloadStatusPacesTheSubscriptionWindow(t *testing.T) {
+	g := paceStatusGovernor(t, config.PaceOffloadRecommend)
+	g.mu.Lock()
+	g.budget.WeeklyLimit = 0
+	g.mu.Unlock()
+	g.SetPaceUsageGauge(func(time.Time) (PaceGaugeReading, bool) {
+		return PaceGaugeReading{PctUsed: 60, WindowStart: paceT0, WindowEnd: paceT0.Add(7 * 24 * time.Hour)}, true
+	})
+	st := g.PaceOffloadStatus()
+	if !st.PaceOK || st.Pace == nil || st.Pace.Source != PaceSourceUsageGauge || !near(st.Pace.Ratio, 2.1) {
+		t.Fatalf("ok=%v pace=%+v reason=%q, want a usage_gauge pace of 2.1", st.PaceOK, st.Pace, st.NoPaceReason)
+	}
+	if st.Recommendation.Apply || st.Acting {
+		t.Fatalf("the pace must stay advice only: %+v", st.Recommendation)
+	}
+}
