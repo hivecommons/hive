@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.324.0)
+
+### Added
+
+- A Copilot contributor relay can now be quota-guarded: set `HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE` to the plan's included premium requests per month, and the quota publisher reads Copilot premium-request usage instead of leaving the relay held as `quota_unmeasurable`. Fixes hivecommons/hive#25129.
+
 ## 2026-12-19 (v6.323.2)
 
 ### Changed
