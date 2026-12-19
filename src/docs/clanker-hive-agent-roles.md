@@ -102,7 +102,9 @@ curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
 ```
 
 The response carries `generated_at`, `role`, `lane`, `source`, `reason`,
-`limit`, `total`, and `items`. Each item has `source`, `role`, `repo`,
+`limit`, `total`, `claim_ttl_s`, and `items`. `claim_ttl_s` is how many
+seconds a claim taken from this lane lasts without renewal; renew at a third
+of it rather than at a compiled-in interval. Each item has `source`, `role`, `repo`,
 `number`, `title`, `url`, `lane`, `claim_key`, and, while another worker holds
 a live claim, `claimed_by` and `claim_expires_at`.
 
@@ -143,8 +145,13 @@ ever.
 
 ## Claim an item
 
-Claims are keyed by role, repository and item number, and are held for 30
-minutes without renewal.
+Claims are keyed by role, repository and item number, and are held without
+renewal for `hub.clanker_lane_claim_ttl_s` seconds (default 60, floor 15; the
+lane answer's `claim_ttl_s` reports the live value). The claim is the only
+thing keeping an item away from other workers, so the lifetime is short: a
+worker that dies without releasing strands its items for at most this long. A
+running worker renews at a third of `claim_ttl_s`. A hive.yaml hot reload
+applies a changed value to the next claim or renew.
 
 ```bash
 # take, or renew your own, one item

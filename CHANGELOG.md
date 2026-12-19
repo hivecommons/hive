@@ -11,6 +11,41 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.327.2)
+
+### Changed
+
+- Clanker lane claims now expire on a configurable, much shorter clock (`hub.clanker_lane_claim_ttl_s`, default 60s, floor 15s) instead of a hardcoded 30 minutes, and the lane answer reports `claim_ttl_s` so a worker renews at a third of the live value. The lane claim is the only thing hiding an item from every other worker, so a Clanker that died without releasing used to strand its items for half an hour.
+
+## 2026-12-19 (v6.327.1)
+
+### Fixed
+
+- Close-on-merge no longer closes an issue just because the merged PR's branch is named after it, a claim-ledger row links the two or a covered-by-PR comment does, when the PR text closes a different issue (recorded as `closes_other_issue`); #25114 was closed this way by a PR that only closed #25115 ([#25335](https://github.com/hivecommons/hive/issues/25335)).
+
+## 2026-12-19 (v6.327.0)
+
+### Added
+
+- Added the contributor MCP trust layer (`src/pkg/contributortrust`), the policy the claim/submit tools of #25286 wire in: newcomer/contributor/maintainer-sponsored tiers with 1/3/5 claim caps enforced server-side from the agent's record, promotion by merged PRs and 30-day strike demotion with every tier change audited, a terminal `revoked` tier that is refused every write, a `set_labels` allow-list that refuses the maintainer and merge-gate labels, a persistable per-agent/per-repo kill switch that still lets a stopped agent release its claims, public-endpoint rate limits with an abuse cooldown and idle-key eviction, a queryable audit log and notes scrubbed of secrets and invisible bidi/zero-width characters before truncation, so external agents can work Hive tasks through one audited door without gaining merge, publish, signing or production authority ([#25287](https://github.com/hivecommons/hive/issues/25287)).
+
+## 2026-12-19 (v6.326.0)
+
+### Added
+
+- Contributor relays with Git 2.31 or newer can use a hive-lent key to push signed rework commits to the existing PR branch without replacing the contributor's normal credentials. The push command refuses workflow-file changes, never force-pushes, and reports a refusal to the hive only when GitHub itself refused the push, so a network failure or timeout asks the agent to retry and the hive keeps lending the PR ([#25022](https://github.com/hivecommons/hive/issues/25022)).
+
+### Fixed
+
+- Governor wakes retry stale repository enumerations and can dispatch last-good work after a hive-wide enumeration failure (the open-PR and issue-claim guards still apply to it), with a dashboard alert for repeated freshness blackouts. Manual repository rescans now return immediately and report completion asynchronously, including from the stage tracker's retry action; a panic in the background scan is recovered and reported as failed instead of leaving the Rescan button stuck ([#25195](https://github.com/hivecommons/hive/issues/25195), [#25315](https://github.com/hivecommons/hive/pull/25315)).
+
+## 2026-12-19 (v6.325.1)
+
+### Fixed
+
+- The clanker-requested policy's close mode now closes the PR: its close had no write-back kind policy, so the gate refused it after the "has been closed" notice was already posted, leaving the PR open and held. The close is now allowed wherever an owner set the repository to close, and a refused close writes nothing ([#25191](https://github.com/hivecommons/hive/issues/25191)).
+- Live ClankeR-run agents now appear in the dashboard's "All agents" sidebar section on page load, because `/api/status` and the initial SSE status frame carry the server-derived `clankerAgents` and `doctors` rows instead of leaving them only on the fast agent-status frame, which a busy hive's frequent full-status broadcasts suppress. The sidebar also repaints them on every full-status render, so a quiet agent-status stream can no longer leave live agents invisible.
+
 ## 2026-12-19 (v6.325.0)
 
 ### Added

@@ -26834,7 +26834,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Role work page with generated_at, role, lane, source, limit, total and items.",
+            "description": "Role work page with generated_at, role, lane, source, limit, total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it) and items.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26867,6 +26867,10 @@
                     },
                     "total": {
                       "type": "integer"
+                    },
+                    "claim_ttl_s": {
+                      "type": "integer",
+                      "description": "Live claim lifetime in seconds (hub.clanker_lane_claim_ttl_s); renew at a third of it."
                     },
                     "items": {
                       "type": "array",
@@ -27019,7 +27023,7 @@
           "Contribute"
         ],
         "summary": "Claim an item in a local Clanker role's lane",
-        "description": "Acquires a 30-minute claim or extends the caller's existing claim. Uses the same identity and role grant as GET /api/contribute/role-work.",
+        "description": "Acquires a claim lasting hub.clanker_lane_claim_ttl_s seconds (default 60; reported as claim_ttl_s by GET /api/contribute/role-work) or extends the caller's existing claim. Uses the same identity and role grant as GET /api/contribute/role-work.",
         "requestBody": {
           "$ref": "#/components/requestBodies/ClankerRoleClaim"
         },
@@ -27051,7 +27055,7 @@
           "Contribute"
         ],
         "summary": "Renew the caller's active Clanker role-work claim",
-        "description": "Extends the caller's claim by 30 minutes from renewal. Uses the same identity and role grant as GET /api/contribute/role-work.",
+        "description": "Extends the caller's claim by hub.clanker_lane_claim_ttl_s seconds (default 60; reported as claim_ttl_s by GET /api/contribute/role-work) from renewal. Uses the same identity and role grant as GET /api/contribute/role-work.",
         "requestBody": {
           "$ref": "#/components/requestBodies/ClankerRoleClaim"
         },
@@ -43905,15 +43909,15 @@
       }
     },
     "/api/repos/rescan": {
-      "post": {
+      "get": {
         "tags": [
           "Status"
         ],
-        "summary": "Rescan the monitored repositories for issue/PR changes",
-        "description": "Re-enumerates every monitored repository's open issues and pull requests against the forge and republishes the status snapshot, so the dashboard's REPOSITORIES cards reflect the current tickets without waiting out the governor's eval interval. Read-only with respect to the hive: it runs the enumeration half of the eval cycle only - no governor mode change, no agent kicks, no advisory posting. Server-debounced (30s): a call inside the window returns the previous scan's counts with status \"debounced\" and retry_after_s, and a call while a scan is running returns status \"in-progress\".",
+        "summary": "Report the latest repository rescan without starting one",
+        "description": "Returns the outcome of the most recent POST /api/repos/rescan: status \"in-progress\" while a background scan runs, \"rescanned\" with that scan's counts once it finishes, \"failed\" with error when the forge enumeration failed, or \"idle\" when no scan has been requested since the dashboard started. The dashboard polls this after a 202 from POST.",
         "responses": {
           "200": {
-            "description": "Scan result, or the previous scan's counts when debounced/in-progress",
+            "description": "Latest rescan status and counts",
             "content": {
               "application/json": {
                 "schema": {
@@ -43923,8 +43927,121 @@
                       "type": "string",
                       "enum": [
                         "rescanned",
-                        "debounced",
-                        "in-progress"
+                        "in-progress",
+                        "failed",
+                        "idle"
+                      ]
+                    },
+                    "error": {
+                      "type": "string",
+                      "description": "Why the latest attempt failed (status \"failed\" only)."
+                    },
+                    "issues": {
+                      "type": "integer",
+                      "description": "Actionable open issues across all monitored repositories."
+                    },
+                    "prs": {
+                      "type": "integer",
+                      "description": "Open pull requests across all monitored repositories."
+                    },
+                    "hold": {
+                      "type": "integer",
+                      "description": "Items suppressed by a hold label."
+                    },
+                    "repos": {
+                      "type": "integer",
+                      "description": "Number of repositories scanned."
+                    },
+                    "scanned_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "retry_after_s": {
+                      "type": "integer",
+                      "description": "Seconds until another scan is allowed (debounced responses only)."
+                    },
+                    "result": {
+                      "type": "object",
+                      "description": "Shared row-action outcome for the dashboard toast."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Rescan the monitored repositories for issue/PR changes",
+        "description": "Re-enumerates every monitored repository's open issues and pull requests against the forge and republishes the status snapshot, so the dashboard's REPOSITORIES cards reflect the current tickets without waiting out the governor's eval interval. Read-only with respect to the hive: it runs the enumeration half of the eval cycle only - no governor mode change, no agent kicks, no advisory posting. Server-debounced (30s): a call inside the window returns the previous scan's counts with status \"debounced\" and retry_after_s, and a call while a scan is running returns status \"in-progress\". The scan runs in the background: a request that starts or joins one answers 202 with status \"in-progress\" immediately; poll GET /api/repos/rescan for the outcome.",
+        "responses": {
+          "202": {
+            "description": "A scan was started or is already running; the counts are the previous scan's. Poll GET /api/repos/rescan for the result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "rescanned",
+                        "in-progress",
+                        "failed",
+                        "idle"
+                      ]
+                    },
+                    "error": {
+                      "type": "string",
+                      "description": "Why the latest attempt failed (status \"failed\" only)."
+                    },
+                    "issues": {
+                      "type": "integer",
+                      "description": "Actionable open issues across all monitored repositories."
+                    },
+                    "prs": {
+                      "type": "integer",
+                      "description": "Open pull requests across all monitored repositories."
+                    },
+                    "hold": {
+                      "type": "integer",
+                      "description": "Items suppressed by a hold label."
+                    },
+                    "repos": {
+                      "type": "integer",
+                      "description": "Number of repositories scanned."
+                    },
+                    "scanned_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "retry_after_s": {
+                      "type": "integer",
+                      "description": "Seconds until another scan is allowed (debounced responses only)."
+                    },
+                    "result": {
+                      "type": "object",
+                      "description": "Shared row-action outcome for the dashboard toast."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Previous scan's counts when debounced; the only 200 outcome. failed and idle are never returned by POST - read them from GET.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "debounced"
                       ]
                     },
                     "issues": {
@@ -43950,14 +44067,15 @@
                     "retry_after_s": {
                       "type": "integer",
                       "description": "Seconds until another scan is allowed (debounced responses only)."
+                    },
+                    "result": {
+                      "type": "object",
+                      "description": "Shared row-action outcome for the dashboard toast."
                     }
                   }
                 }
               }
             }
-          },
-          "502": {
-            "description": "Forge enumeration failed"
           },
           "503": {
             "description": "Rescan is not wired on this deployment (no forge credentials)"

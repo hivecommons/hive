@@ -314,6 +314,10 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
       execFile: fakeExecFile,
       spawn: fakeSpawn,
       execFileSync: fakeExecFileSync,
+      spawnSync: (bin, args) => {
+        assert.deepStrictEqual([bin, args], ['git', ['--version']]);
+        return { stdout: 'git version 2.45.0\n' };
+      },
     },
     ws: class FakeWebSocket {
       static get OPEN() { return 1; }
@@ -5089,6 +5093,60 @@ function attachHubSinks(relay) {
   hubs[1].ws = { readyState: 1, send: p => sentB.push(JSON.parse(p)) };
   return { hubs, sentA, sentB };
 }
+
+test('#25022 lent credentials stay bound to the task and issuing hub', () => {
+  const relay = loadRelay({ env: { ...MULTI_HUB_ENV, HIVE_REWORK_FANOUT: '1' } });
+  try {
+    const { hubs: [owner, other], sentA } = attachHubSinks(relay);
+    const task = {
+      kind: 'fix-pr', task_id: 'lent-42', task_gen: 12, host: 'github.com',
+      prompt: 'Run $HIVE_FIX_PUSH --pr base/project#42',
+      fix_prs: [{
+        repo: 'base/project', number: 42, lent_push: true,
+        head_repo: 'fork/project', head_ref: 'fix/branch', head_sha: 'a'.repeat(40),
+      }],
+    };
+    const token = 'ghs_test_lent_push';
+    const frame = {
+      type: 'fix_push_credential', task_id: task.task_id, task_gen: task.task_gen,
+      repo: 'base/project', number: 42, github_token: token,
+      token_expires_at: new Date(Date.now() + 600000).toISOString(),
+    };
+    const receive = (msg, hub = owner) => relay.handleMessage(JSON.stringify(msg), hub);
+    fs.writeFileSync(relay.GH_TOKEN_CACHE, 'the primary key', { mode: 0o600 });
+    receive(frame);
+    assert.ok(!fs.existsSync(relay.FIX_PUSH_DIR));
+    relay.deferredFixes.push({ task, hub: owner });
+    relay.setCliReady(true);
+    assert.equal(relay.startReworkFanout(owner, 'test'), false);
+    assert.equal(relay.deferredFixes[0].task, task);
+    assert.match(relay.resolveTaskPrompt(task), /fix-push\.js' --pr base\/project#42/);
+    receive(frame, other);
+    receive({ ...frame, task_gen: 13 });
+    assert.ok(!fs.existsSync(relay.FIX_PUSH_DIR));
+    receive(frame);
+    assert.equal(fs.readFileSync(relay.GH_TOKEN_CACHE, 'utf8'), 'the primary key');
+    const file = path.join(relay.FIX_PUSH_DIR, 'hive-fix-push-lent-42.json');
+    assert.ok(fs.existsSync(file));
+
+    fs.writeFileSync(`${file}.result`, JSON.stringify({ result: 'refused', detail: `refused ${token}` }), { mode: 0o600 });
+    const done = { type: 'task_complete', task_id: task.task_id, task_gen: task.task_gen, seq: 1 };
+    relay.sendTo(other, done);
+    assert.ok(fs.existsSync(file));
+    relay.sendTo(owner, done);
+    const report = sentA.find(msg => msg.type === 'task_complete');
+    assert.equal(report.lent_push_result, 'refused');
+    assert.equal(report.lent_push_detail, 'refused ***');
+    assert.deepEqual(fs.readdirSync(relay.FIX_PUSH_DIR), []);
+
+    receive(frame);
+    receive({ type: 'task_revoke', task_id: task.task_id }, other);
+    assert.ok(fs.existsSync(file));
+    receive({ type: 'task_revoke', task_id: task.task_id });
+    assert.deepEqual(relay.deferredFixes, []);
+    assert.deepEqual(fs.readdirSync(relay.FIX_PUSH_DIR), []);
+  } finally { teardown(relay); }
+});
 
 function withImmediateTimers(fn) {
   const origSetTimeout = global.setTimeout;
@@ -16026,6 +16084,11 @@ test('#22731 a fix-pr task\'s own target PR is attributed once its head moves', 
       task: { ...task, fix_prs: [{ ...task.fix_prs[0], rerouted_from: 'someone-else' }] },
     });
     assert.strictEqual(rerouted.status, relay.PR_ATTRIBUTION_CONFIRMED, 'a reroute grants another contributor\'s PR');
+    const lent = relay.prAttributionEvidence(meta('6c4de6c0000000', { author: { login: 'someone-else' } }), {
+      ...opts,
+      task: { ...task, fix_prs: [{ ...task.fix_prs[0], lent_push: true }] },
+    });
+    assert.strictEqual(lent.status, relay.PR_ATTRIBUTION_CONFIRMED, 'a lent key grants another contributor\'s PR');
 
     // Any other PR on a fix-pr task's pane is judged by the ordinary rules.
     const other = relay.prAttributionEvidence(
