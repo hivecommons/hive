@@ -760,6 +760,16 @@ func (l *Ledger) ForceReleaseClaim(c Claim, actor, reason string) bool {
 	return true
 }
 
+// ReleaseClaimRevision drops c only while the ledger still holds that exact
+// revision of it (see ForceReleaseClaim): a renewal, a takeover or a PR hold
+// that landed after the caller observed c leaves the successor in place. It is
+// the release primitive for a decision made about an OBSERVED claim — the
+// liveness reaper's grace window is the motivating case — where releasing
+// whatever the key holds now would undo a claim re-asserted in the meantime.
+func (l *Ledger) ReleaseClaimRevision(c Claim, reason string) bool {
+	return l.ForceReleaseClaim(c, "", reason)
+}
+
 // ReleaseBlocked rechecks non-human claims against the admission gate. Failed
 // lookups preserve claims. A concurrent renewal or takeover also preserves the
 // new claim: only the exact snapshot checked outside the lock may be removed.
