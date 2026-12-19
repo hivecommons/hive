@@ -324,7 +324,7 @@ func TestStageTrackerActivityKeepsTide(t *testing.T) {
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 	const head = "47598f58eb89a09f9bc94895773c88849cdf2cf2"
 	a := stageTrackerCIActivity(github.PullRequest{HeadSHA: head, CIActivity: &github.PRCIActivity{
-		Head: head, Required: []string{"build"}, RequiredKnown: true, RequiredChecks: []github.PRRequiredCheck{{Name: "build"}},
+		Head: head, Required: []string{"build"}, RequiredKnown: true, RequiredSource: "protection", RequiredChecks: []github.PRRequiredCheck{{Name: "build", AppKnown: true}},
 		Checks: []github.PRActivityCheck{
 			{Name: "build", State: "completed", Conclusion: "success", Head: head},
 			{Name: stageTrackerTideContext, State: "pending", Kind: "commit_status", Head: head, Description: "Not mergeable. Needs approved, lgtm labels."},
