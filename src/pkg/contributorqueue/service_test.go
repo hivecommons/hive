@@ -369,7 +369,7 @@ func TestListTasksFiltersAndDescribes(t *testing.T) {
 	parked := actionable(3, NeedsHumanLabel)
 	claimedLabel := actionable(4, "hive/claimed-by-human")
 	hiveClaimed := actionable(5)
-	hiveClaimed.Comments = []Comment{{ID: 1, Body: issueclaim.CommentBody("kellyaa", t0.Add(-time.Minute), t0.Add(20*time.Minute))}}
+	hiveClaimed.Comments = []Comment{{ID: 1, Author: relayLogin, Body: issueclaim.CommentBody("kellyaa", t0.Add(-time.Minute), t0.Add(20*time.Minute))}}
 	mcpClaimed := actionable(6)
 	mcpClaimed.Comments = []Comment{{ID: 2, Author: relayLogin, Body: ledgerBody("x/y", t0, t0.Add(10*time.Minute), statusClaimed, "")}}
 	expiredMCP := actionable(7)
@@ -938,7 +938,7 @@ func TestExpiredClaimIsReclaimableAfterRestart(t *testing.T) {
 	}
 	// A hive claim on a 020 issue is not stale, whatever the external label says.
 	hive := actionable(4, StageClaimed, ClaimedByLabel)
-	hive.Comments = []Comment{{ID: 1, Body: issueclaim.CommentBody("kellyaa", ck.now(), ck.now().Add(time.Hour))}}
+	hive.Comments = []Comment{{ID: 1, Author: relayLogin, Body: issueclaim.CommentBody("kellyaa", ck.now(), ck.now().Add(time.Hour))}}
 	st.issues[hive.Ref] = &hive
 	if _, err := s2.Claim(ctx, codex, hive.Ref, 0); !errors.As(err, new(*ErrClaimed)) {
 		t.Errorf("claim over a hive claim err = %v", err)
@@ -1061,7 +1061,7 @@ func TestLapsedHumanClaimIsNotStale(t *testing.T) {
 	human := actionable(1, StageClaimed, ClaimedByLabel)
 	human.Comments = []Comment{
 		{ID: 1, Body: ledgerBody(muse.ID, t0.Add(-2*time.Hour), t0.Add(-2*time.Hour), statusReleased, "")},
-		{ID: 2, Body: issueclaim.CommentBody("kellyaa", t0.Add(-3*time.Hour), t0.Add(-time.Hour))},
+		{ID: 2, Author: relayLogin, Body: issueclaim.CommentBody("kellyaa", t0.Add(-3*time.Hour), t0.Add(-time.Hour))},
 	}
 	st := newStore(human)
 	s, _ := newService(st, Options{})

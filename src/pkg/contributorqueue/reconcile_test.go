@@ -161,7 +161,7 @@ func TestNewerHiveClaimSupersedesAgentClaim(t *testing.T) {
 	mustClaim(t, s, muse, ref)
 	ck.advance(time.Minute)
 	st.mu.Lock()
-	st.issues[ref].Comments = append(st.issues[ref].Comments, Comment{ID: 900, Body: issueclaim.CommentBody("kellyaa", ck.now(), ck.now().Add(time.Hour))})
+	st.issues[ref].Comments = append(st.issues[ref].Comments, Comment{ID: 900, Author: relayLogin, Body: issueclaim.CommentBody("kellyaa", ck.now(), ck.now().Add(time.Hour))})
 	st.mu.Unlock()
 	is, _ := st.Issue(ctx, ref)
 	if who, id, ok := holder(is, DefaultTTL, relayLogin, ck.now()); !ok || who != "kellyaa" || id != 0 {
@@ -172,7 +172,7 @@ func TestNewerHiveClaimSupersedesAgentClaim(t *testing.T) {
 	}
 	// An older hive claim does not outrank the agent's ledger.
 	st2 := newStore(actionable(2))
-	st2.issues[Ref{repo, 2}].Comments = []Comment{{ID: 1, Body: issueclaim.CommentBody("kellyaa", t0.Add(-time.Hour), t0.Add(-time.Minute))}}
+	st2.issues[Ref{repo, 2}].Comments = []Comment{{ID: 1, Author: relayLogin, Body: issueclaim.CommentBody("kellyaa", t0.Add(-time.Hour), t0.Add(-time.Minute))}}
 	s2, _ := newService(st2, Options{})
 	mustClaim(t, s2, muse, Ref{repo, 2})
 	if _, err := s2.Heartbeat(ctx, muse, Ref{repo, 2}, "", ""); err != nil {
