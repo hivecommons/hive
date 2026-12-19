@@ -796,6 +796,14 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// api_governor_budget_pace.go). Registered last so the api-reference
 	// citations stay put.
 	s.registerGovernorBudgetPaceRoutes()
+	// Single-PR read for an off-pod Clanker reviewer: the PR's metadata,
+	// changed files with their patch hunks and the head's check summary,
+	// served through the hive's own App credential so a review turn does not
+	// spend the shared GitHub budget on `gh pr view`, `gh pr diff` and
+	// `gh pr checks` (api_contribute_pr_read.go). Same Clanker reviewer gate
+	// as the review queue, plus the repo-scoped reviewer grant. Registered at
+	// the tail so the api-reference citations stay put.
+	s.mux.HandleFunc("GET /api/contribute/pr-read", s.handleContributePRRead)
 }
 
 var (
