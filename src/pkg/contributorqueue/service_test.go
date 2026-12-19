@@ -1150,3 +1150,21 @@ func TestForgedMarkerDoesNotMaskAHiveClaim(t *testing.T) {
 		t.Fatalf("holder = %q %v, want the person's claim", who, ok)
 	}
 }
+
+// A contributor marker forged by another account must not make a claim lose
+// its race: only the relay's own ledger comments count.
+func TestClaimIgnoresForgedMarkerInRaceCheck(t *testing.T) {
+	st := newStore(actionable(1))
+	s, _ := newService(st, Options{})
+	ref := Ref{repo, 1}
+	st.beforeReread = func(ref Ref) {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		is := st.issues[ref]
+		forged := Comment{ID: 51, Author: "mallory", Body: ledgerBody("evil/agent", t0, t0.Add(20*time.Minute), "claimed", "")}
+		is.Comments = append([]Comment{forged}, is.Comments...)
+	}
+	if _, err := s.Claim(context.Background(), muse, ref, 0); err != nil {
+		t.Fatalf("claim blocked by a forged marker: %v", err)
+	}
+}

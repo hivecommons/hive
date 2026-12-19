@@ -338,7 +338,7 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 	if err != nil {
 		return nil, errors.Join(err, s.rollbackClaim(ctx, agent.ID, ref, id, now, "re-read failed", false, nil))
 	}
-	if who, _, ok := firstLiveMarker(again, now); ok && who != agent.ID {
+	if who, _, ok := firstLiveMarker(again, s.opts.LedgerAuthor, now); ok && who != agent.ID {
 		lost := &ErrClaimed{Ref: ref, Holder: who}
 		if err := s.withdraw(ctx, agent.ID, ref, id, now, "lost the claim race to `"+who+"`"); err != nil {
 			// Our marker is still live and newest: until it is withdrawn a
@@ -415,8 +415,13 @@ func labelsAfterExpiry(labels []string) []string {
 
 // firstLiveMarker returns the oldest live contributor-claim marker on the
 // issue: in a race, the comment GitHub stored first is the claim that stands.
-func firstLiveMarker(is Issue, now time.Time) (string, int64, bool) {
+// Only the relay's own ledger comments count (as in holder), so a marker
+// forged by another account cannot make a claim lose its race.
+func firstLiveMarker(is Issue, ledgerAuthor string, now time.Time) (string, int64, bool) {
 	for _, c := range is.Comments {
+		if !trustedLedgerComment(c, ledgerAuthor) {
+			continue
+		}
 		if agent, expiry, ok := ParseMarker(c.Body); ok && now.Before(expiry) {
 			return agent, c.ID, true
 		}
