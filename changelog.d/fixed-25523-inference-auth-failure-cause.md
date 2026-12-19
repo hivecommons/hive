@@ -1,1 +1,0 @@
-- The `inference backend auth failure` warning now carries a `cause` field with the gateway's 401 body (one line, bounded, key and secrets redacted), so a fleet selfreport names why the key was refused, such as a LiteLLM gateway expecting an `sk-` virtual key, without a live pod inspection ([#25523](https://github.com/hivecommons/hive/issues/25523)).

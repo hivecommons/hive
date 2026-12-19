@@ -50,8 +50,7 @@ func TestExplicitGroupGapRecoverySurvivesResponseLossAndRestart(t *testing.T) {
 	ctx := context.Background()
 	s, opts := testServer(t)
 	cfg := testConfig(s.ClientURL())
-	shortRetention(&cfg)
-	cfg.Retention, cfg.Lease, cfg.AckRetention = 2*time.Second, 2*time.Second, 2*time.Second
+	cfg.Lease, cfg.Dedup, cfg.Timeout = MinLease, MinDedup, MaxTimeout
 	b, err := Open(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +59,25 @@ func TestExplicitGroupGapRecoverySurvivesResponseLossAndRestart(t *testing.T) {
 	publish(t, b, "expired-work", api.LaneWork)
 	old := claim(t, b, "atlas", "workers")
 	gap := publish(t, b, "expired-unread-event", api.LaneEvent)
+	// Expire the old prefix through JetStream, then restore normal retention
+	// before publishing the work that must survive the restart. A short
+	// namespace-wide retention also expires the recovery response and fresh
+	// work while a loaded runner is shutting down and reopening the broker.
+	info, err := b.streams["shared"].Info(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	streamConfig := info.Config
+	streamConfig.MaxAge = MinRetention
+	if _, err := b.js.UpdateStream(ctx, streamConfig); err != nil {
+		t.Fatal(err)
+	}
 	waitExpiredPrefix(t, b, gap.Sequence)
+	awaitCondition(t, func() (bool, error) { return !old.Expires.After(time.Now()), nil })
+	streamConfig.MaxAge = cfg.Retention
+	if _, err := b.js.UpdateStream(ctx, streamConfig); err != nil {
+		t.Fatal(err)
+	}
 	fresh := publish(t, b, "retained-work", api.LaneWork)
 	if _, err := b.Claim(ctx, "atlas", "shared", "workers"); !errors.Is(err, ErrCursor) {
 		t.Fatal("gap was silently skipped", err)

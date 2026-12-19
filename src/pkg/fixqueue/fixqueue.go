@@ -388,14 +388,21 @@ func (s *Scheduler) Enqueue(user string, it Item) bool {
 	return true
 }
 
-// sortQueue orders human changes_requested first, then oldest PR first.
+// sortQueue orders the queue the way the lane offers it: the OLDEST PR first,
+// whether it failed CI or review. Age is the operator's priority signal, so a
+// review-requested PR is no longer lifted above an older CI-red one — it only
+// breaks a tie between two items of the same age. A PR's age is its own
+// creation age (OpenedAt), not the age of its failing head: the head moves on
+// every push, including an attempted fix, and would keep resetting the age.
+// The same comparator is mirrored by the lane's unclaimed order
+// (pkg/dashboard/unclaimed_order.go).
 func sortQueue(q []Item) {
 	sort.SliceStable(q, func(i, j int) bool {
-		if q[i].HumanChangesRequested != q[j].HumanChangesRequested {
-			return q[i].HumanChangesRequested
-		}
 		if !q[i].OpenedAt.Equal(q[j].OpenedAt) {
 			return q[i].OpenedAt.Before(q[j].OpenedAt)
+		}
+		if q[i].HumanChangesRequested != q[j].HumanChangesRequested {
+			return q[i].HumanChangesRequested
 		}
 		return q[i].Number < q[j].Number
 	})

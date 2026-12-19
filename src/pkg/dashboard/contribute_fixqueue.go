@@ -1288,6 +1288,8 @@ func (h *ContributeWSHub) completeFixTaskFrame(c *ContributorConnection, msg WSM
 	res := fixRunResult{
 		Outcome:          outcomeCompleted,
 		CompletionSignal: msg.CompletionSignal,
+		HeadSHA:          msg.HeadSHA,
+		ReleaseReason:    msg.ReleaseReason,
 		Reason:           strings.TrimSpace(reason),
 		ModelVersion:     msg.ModelVersion,
 		LentPush:         lentKey != nil,
