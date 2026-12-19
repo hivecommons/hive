@@ -145,6 +145,12 @@ type Options struct {
 	// the planner enough to skip the review gate; lower levels leave it false so
 	// the plan stays draft pending human approval. Default false.
 	AutoApprove bool
+	// Replace marks a caller that retires the epic's previous plan children
+	// itself once the new set exists (ImportRunPlan replacing a regenerated
+	// engine plan). Such a call is not refused because an earlier requested
+	// decomposition of the epic already finished; the claim rules still
+	// apply. Default false.
+	Replace bool
 }
 
 // Result summarizes a decomposition.
@@ -290,7 +296,7 @@ func Decompose(ctx context.Context, store *beads.Store, epic *beads.Bead, planne
 // ErrDecomposeNotPending; a pending epic that already has plan children gets
 // ErrAlreadyDecomposed, and so does an epic whose requested decomposition has
 // already finished (decomposed_at set, children present) even though the
-// marker is gone. A materialization that fails part-way rolls back the
+// marker is gone, unless opts.Replace says the caller retires that set. A materialization that fails part-way rolls back the
 // children it created. Either way the store is left as it was found.
 func DecomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, opts Options) (*Result, error) {
 	return decomposeFromOutput(store, epic, output, opts, false)
@@ -333,7 +339,12 @@ func decomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, op
 		// The requested decomposition already ran (the daemon ingested the
 		// plan file); a `bd decompose` of a copy of that plan must not build
 		// a second set. Epics never requested through decompose_pending carry
-		// no decomposed_at and keep their re-import behaviour.
+		// no decomposed_at, and a Replace caller (a run-plan import of a
+		// regenerated plan, including design-via-Spektacular epics minted
+		// pending) retires the old set itself, so both keep re-importing.
+		if opts.Replace {
+			break
+		}
 		if fresh, gerr := store.Get(epic.ID); gerr == nil && Decomposed(fresh) && hasPlanChildren(store, epic.ID) {
 			return nil, ErrAlreadyDecomposed
 		}
@@ -353,13 +364,29 @@ func decomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, op
 	// Children now exist: clear the decompose_pending marker (and the claim) set
 	// when the epic was minted from an issue (Phase 4), so the queued request no
 	// longer shows as "waiting on the architect", and stamp decomposed_at so a
-	// later materialization of the same plan is refused. Best-effort — the
-	// marker is advisory.
+	// later materialization of the same plan is refused. Best-effort for
+	// callers other than the daemon ingest.
 	if claimed {
-		_ = MarkDecomposed(store, epic.ID)
+		if merr := markDecomposed(store, epic.ID); merr != nil && requireClaim {
+			// The children stand, but the claim and the missing
+			// decomposed_at may be all that reaches disk: after a restart
+			// the next pass reads them as an abandoned fragment, rolls them
+			// back and rebuilds from the plan file. The daemon ingest
+			// therefore keeps the file in place.
+			return result, fmt.Errorf("%w: %v", errMarkDecomposedFailed, merr)
+		}
 	}
 	return result, nil
 }
+
+// markDecomposed is MarkDecomposed; tests replace it to fail the final
+// marker write.
+var markDecomposed = MarkDecomposed
+
+// errMarkDecomposedFailed wraps a failed MarkDecomposed after the children
+// were materialized; only the daemon ingest sees it (other callers treat the
+// marker as advisory).
+var errMarkDecomposedFailed = errors.New("planning: children materialized but the decomposed marker was not written")
 
 // MaxPlanTasks caps the tasks one plan may materialize. Every child costs a
 // Create and several SetMetadata calls, each rewriting the whole store under

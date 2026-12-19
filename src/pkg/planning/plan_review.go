@@ -193,7 +193,7 @@ func GetPlanTree(store *beads.Store, epicID string) (*PlanTree, error) {
 				DesignRevision:        DesignRevision(b),
 				DesignVia:             b.Meta(MetaDesignVia),
 				RunKey:                b.Meta(MetaRunKey),
-				PendingDecompose:      DecomposePending(b),
+				PendingDecompose:      DecomposeQueued(b),
 				DecomposeFailed:       DecomposeStuck(b),
 				DecomposeAttempts:     DecomposeAttempts(b),
 				DecomposeFailedReason: DecomposeFailedReason(b),

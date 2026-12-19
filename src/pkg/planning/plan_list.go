@@ -183,7 +183,7 @@ func ListPlans(stores map[string]*beads.Store) []PlanSummary {
 					EpicTitle:             b.Title,
 					Agent:                 name,
 					PlanStatus:            b.Meta(MetaPlanStatus),
-					PendingDecompose:      DecomposePending(b),
+					PendingDecompose:      DecomposeQueued(b),
 					DecomposeFailed:       DecomposeStuck(b),
 					DecomposeAttempts:     DecomposeAttempts(b),
 					DecomposeFailedReason: DecomposeFailedReason(b),

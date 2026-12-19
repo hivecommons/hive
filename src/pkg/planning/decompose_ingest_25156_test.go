@@ -912,3 +912,90 @@ func TestIngestPendingPlans_UnnameableEpicIDIsReportedAndPromptFallsBack(t *test
 		t.Fatalf("ingest acted on an unnameable epic: %+v", res)
 	}
 }
+
+// A Replace caller (ImportRunPlan replacing a regenerated plan) retires the
+// previous children itself, so a finished requested decomposition does not
+// refuse it, while a plain call still gets ErrAlreadyDecomposed.
+func TestDecomposeFromOutput_ReplaceReimportsAfterRequestedDecomposition(t *testing.T) {
+	store := newStore(t)
+	epic := pendingIssueEpic(t, store, 41)
+	if _, err := DecomposeFromOutput(store, epic, ingestTestPlan, Options{}); err != nil {
+		t.Fatalf("first decompose: %v", err)
+	}
+	fresh := reload(t, store, epic.ID)
+	if !Decomposed(fresh) {
+		t.Fatal("requested decomposition did not stamp decomposed_at")
+	}
+	if _, err := DecomposeFromOutput(store, fresh, ingestTestPlan, Options{}); !errors.Is(err, ErrAlreadyDecomposed) {
+		t.Fatalf("plain re-decompose err = %v, want ErrAlreadyDecomposed", err)
+	}
+	if _, err := DecomposeFromOutput(store, fresh, ingestTestPlan, Options{Replace: true}); err != nil {
+		t.Fatalf("Replace re-import: %v", err)
+	}
+	if n := len(childrenOf(store, epic.ID)); n != 4 {
+		t.Fatalf("children after Replace re-import = %d, want 4 (caller retires the old set)", n)
+	}
+}
+
+// The claim reuses decompose_pending, so DecomposePending is false while it
+// is held. A claimed epic must still count as queued, an abandoned claim must
+// show as stuck, and the auto-approve sweep must not release its draft.
+func TestDecomposeStuck_ClaimedEpicStaysVisible(t *testing.T) {
+	store := newStore(t)
+	now := withDecomposeClock(t, time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC))
+	epic := pendingIssueEpic(t, store, 42)
+	if err := store.SetMetadata(epic.ID, MetaPlanStatus, PlanStatusDraft); err != nil {
+		t.Fatal(err)
+	}
+	if err := ClaimDecompose(store, epic.ID); err != nil {
+		t.Fatalf("ClaimDecompose: %v", err)
+	}
+	got := reload(t, store, epic.ID)
+	if DecomposePending(got) || !DecomposeQueued(got) {
+		t.Fatalf("claimed epic: pending=%v queued=%v, want false/true", DecomposePending(got), DecomposeQueued(got))
+	}
+	if DecomposeStuck(got) {
+		t.Fatal("a live claim is reported stuck")
+	}
+	if approved := AutoApproveDrafts(store); len(approved) != 0 {
+		t.Fatalf("auto-approve released a claimed draft: %v", approved)
+	}
+
+	*now = now.Add(DecomposeClaimStaleAfter + time.Minute)
+	got = reload(t, store, epic.ID)
+	if !DecomposeClaimAbandoned(got) || !DecomposeStuck(got) {
+		t.Fatalf("abandoned claim: abandoned=%v stuck=%v, want both true", DecomposeClaimAbandoned(got), DecomposeStuck(got))
+	}
+}
+
+// A failed decomposed-marker write after the children exist must not move the
+// plan file aside: if only the claim reached disk, the next pass after a
+// restart rolls those children back as a fragment and needs the file to
+// rebuild them.
+func TestIngestPendingPlans_MarkDecomposedFailureKeepsPlanFile(t *testing.T) {
+	store := newStore(t)
+	epic := pendingIssueEpic(t, store, 43)
+	path := writePlanFile(t, store, epic.ID, ingestTestPlan)
+	prev := markDecomposed
+	markDecomposed = func(*beads.Store, string) error {
+		return errors.New("write beads.json: no space left on device")
+	}
+	t.Cleanup(func() { markDecomposed = prev })
+
+	res := IngestPendingPlans(store, Options{})
+	if len(res.Ingested) != 0 || len(res.Deferred) != 1 || !strings.Contains(res.Deferred[0].Reason, "no space left") {
+		t.Fatalf("ingest with a failed marker write = %+v, want the epic deferred", res)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("plan file moved aside after a failed marker write: %v", err)
+	}
+	if n := len(childrenOf(store, epic.ID)); n != 2 {
+		t.Fatalf("children = %d, want 2 (they stand; the marker failed)", n)
+	}
+
+	// Other callers keep treating the marker as advisory.
+	other := pendingIssueEpic(t, store, 44)
+	if _, err := DecomposeFromOutput(store, other, ingestTestPlan, Options{}); err != nil {
+		t.Fatalf("DecomposeFromOutput with a failed marker write: %v", err)
+	}
+}

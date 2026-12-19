@@ -316,6 +316,11 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 			}
 			_ = dir.rename(name, name+planRejectedSuffix)
 			res.Rejected = append(res.Rejected, PlanIngestRejection{EpicID: id, Reason: reason})
+		case errors.Is(err, errMarkDecomposedFailed):
+			// The children exist but the marker write failed: keep the
+			// file, so a restart that reclaims the claim and rolls the
+			// children back can rebuild them from it.
+			res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: err.Error()})
 		default:
 			// A store write failed part-way (DecomposeFromOutput rolled back
 			// the children it had built and released its claim): the plan is
