@@ -23,10 +23,13 @@ else
   fail "the run passes -e TZ from HOST_TZ"
 fi
 
-# 2. The derivation, read from the Justfile and run with TZ set.
-SNIPPET="$(awk '/# BEGIN host-tz/{on=1} on{print} /# END host-tz/{exit}' "$JUSTFILE")"
+# 2. The derivation, read from the Justfile and run with TZ set. The block is
+# extracted by its content (HOST_TZ= through the esac that sanitises it), the
+# same structural anchoring test_attach_hint_runtime.sh uses on the run block,
+# not by marker comments.
+SNIPPET="$(awk '/HOST_TZ="\$\{TZ:-\}"/{on=1} on{print} on && /esac/{exit}' "$JUSTFILE")"
 if [ -z "$SNIPPET" ]; then
-  fail "locate the host-tz block" "no '# BEGIN host-tz' ... '# END host-tz' block in the Justfile"
+  fail "locate the host-tz derivation" "no HOST_TZ=... esac derivation in the Justfile"
 else
   derive() { TZ="$1" bash -c "$SNIPPET"$'\n''printf %s "$HOST_TZ"'; }
   check() {

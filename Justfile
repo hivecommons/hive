@@ -3132,8 +3132,8 @@ contribute-hive backend="" mode="docker": check-version
           exit 1
         fi
       fi
-      # BEGIN host-tz (hivecommons/hive#25504): give the container the
-      # host's time zone, so clocks the agent CLIs print match the host's.
+      # Give the container the host's time zone, so clocks the agent CLIs
+      # print match the host's (hivecommons/hive#25504).
       HOST_TZ="${TZ:-}"
       if [[ -z "$HOST_TZ" && -L /etc/localtime ]]; then
         HOST_TZ="$(readlink -f /etc/localtime 2>/dev/null || true)"
@@ -3143,7 +3143,6 @@ contribute-hive backend="" mode="docker": check-version
       case "$HOST_TZ" in
         ""|/*|*..*|*[!A-Za-z0-9_+/-]*) HOST_TZ="" ;;
       esac
-      # END host-tz
       "$RUNTIME" run -d \
         --name "${CONTAINER_NAME}" \
         ${RUNTIME_FLAGS} \
