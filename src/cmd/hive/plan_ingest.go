@@ -14,9 +14,10 @@ import (
 // files (BD_DIR/plans/<epic>.plan) for pending epics into child beads, so a
 // plan lands even when the architect never runs `bd decompose`. Children are
 // created as a draft plan; the ACMM pack's plan auto-approve sweep, which runs
-// after it on the same cycle, decides whether they are released.
-func ingestArchitectPlans(beadStores map[string]*beads.Store, dashSrv *dashboard.Server, logger *slog.Logger) planning.PlanIngestResult {
-	var total planning.PlanIngestResult
+// after it on the same cycle, decides whether they are released. Every
+// outcome is logged (and the ingests and rejections audited) here; the store
+// is the record of what happened.
+func ingestArchitectPlans(beadStores map[string]*beads.Store, dashSrv *dashboard.Server, logger *slog.Logger) {
 	names := make([]string, 0, len(beadStores))
 	for name := range beadStores {
 		names = append(names, name)
@@ -32,7 +33,7 @@ func ingestArchitectPlans(beadStores map[string]*beads.Store, dashSrv *dashboard
 			logger.Warn("plan-ingest: plan directory unusable; architect plans in this store cannot be ingested", "store", name, "error", res.DirErr)
 		}
 		for _, d := range res.Deferred {
-			logger.Warn("plan-ingest: plan file left for a later pass", "epic", d.EpicID, "store", name, "reason", d.Reason)
+			logger.Warn("plan-ingest: epic left for a later pass", "epic", d.EpicID, "store", name, "reason", d.Reason)
 		}
 		for _, id := range res.Ingested {
 			if dashSrv != nil {
@@ -43,23 +44,11 @@ func ingestArchitectPlans(beadStores map[string]*beads.Store, dashSrv *dashboard
 		for _, id := range res.AlreadyDecomposed {
 			logger.Info("plan-ingest: epic already had children, cleared pending marker", "epic", id, "store", name)
 		}
-		for _, id := range res.Rejected {
-			reason := ""
-			if epic, err := store.Get(id); err == nil {
-				reason = planning.DecomposeFailedReason(epic)
-			}
+		for _, r := range res.Rejected {
 			if dashSrv != nil {
-				dashSrv.AuditLog("planning", "plan_ingest_rejected", "epic="+id+" store="+name+" reason="+reason, planning.ArchitectAgentName)
+				dashSrv.AuditLog("planning", "plan_ingest_rejected", "epic="+r.EpicID+" store="+name+" reason="+r.Reason, planning.ArchitectAgentName)
 			}
-			logger.Warn("plan-ingest: architect plan file rejected", "epic", id, "store", name, "reason", reason)
-		}
-		total.Ingested = append(total.Ingested, res.Ingested...)
-		total.AlreadyDecomposed = append(total.AlreadyDecomposed, res.AlreadyDecomposed...)
-		total.Rejected = append(total.Rejected, res.Rejected...)
-		total.Deferred = append(total.Deferred, res.Deferred...)
-		if total.DirErr == nil {
-			total.DirErr = res.DirErr
+			logger.Warn("plan-ingest: architect plan file rejected", "epic", r.EpicID, "store", name, "reason", r.Reason)
 		}
 	}
-	return total
 }

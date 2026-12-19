@@ -2,6 +2,7 @@ package planning
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -267,8 +268,11 @@ func TestIngestPendingPlans_SkipsSymlinkAndDesignGated(t *testing.T) {
 	if len(childrenOf(store, linked.ID))+len(childrenOf(store, gated.ID)) != 0 {
 		t.Fatal("children created from a symlinked or design-gated plan")
 	}
-	if len(res.Rejected) != 1 || res.Rejected[0] != linked.ID {
+	if len(res.Rejected) != 1 || res.Rejected[0].EpicID != linked.ID {
 		t.Fatalf("rejected = %v, want the symlinked epic only", res.Rejected)
+	}
+	if !strings.Contains(res.Rejected[0].Reason, "not a regular file") || DecomposeFailedReason(reload(t, store, linked.ID)) != res.Rejected[0].Reason {
+		t.Fatalf("rejection reason %q not the one recorded on the epic (%q)", res.Rejected[0].Reason, DecomposeFailedReason(reload(t, store, linked.ID)))
 	}
 }
 
@@ -321,10 +325,11 @@ func TestDecomposeFromOutput_RefusesAfterDaemonIngestedTheSameEpic(t *testing.T)
 		t.Fatalf("plan_status after auto-approved ingest = %q", got)
 	}
 
-	// The CLI still holds the pre-ingest epic (decompose_pending=true).
+	// The CLI still holds the pre-ingest epic (decompose_pending=true); the
+	// store says the request is done and the children exist.
 	_, err := DecomposeFromOutput(store, epic, ingestTestPlan, Options{})
-	if !errors.Is(err, ErrDecomposeNotPending) {
-		t.Fatalf("second decompose err = %v, want ErrDecomposeNotPending", err)
+	if !errors.Is(err, ErrAlreadyDecomposed) {
+		t.Fatalf("second decompose err = %v, want ErrAlreadyDecomposed", err)
 	}
 	if n := len(childrenOf(store, epic.ID)); n != 2 {
 		t.Fatalf("children after refused decompose = %d, want 2", n)
@@ -577,5 +582,215 @@ func TestPlanFilePath_RefusesIDsThatLeavePlanDir(t *testing.T) {
 	}
 	if got := PlanFilePath(store, "hive-1a2b.c_d"); got == "" {
 		t.Error("plain ID refused")
+	}
+}
+
+// withMaterializeFailure makes materializeTasks fail once the given number of
+// children exist, standing in for a store write that fails part-way through
+// a plan.
+func withMaterializeFailure(t *testing.T, after int, err error) {
+	t.Helper()
+	prev := materializeAfterChild
+	materializeAfterChild = func(created int) error {
+		if created == after {
+			return err
+		}
+		return nil
+	}
+	t.Cleanup(func() { materializeAfterChild = prev })
+}
+
+// A store write that fails after some children exist must not leave those
+// children behind: the next pass would see them, clear the marker and treat
+// the truncated plan as decomposed, with the remaining tasks never created.
+func TestIngestPendingPlans_PartialMaterializationIsRolledBackAndRetried(t *testing.T) {
+	store := newStore(t)
+	epic := pendingIssueEpic(t, store, 30)
+	path := writePlanFile(t, store, epic.ID, ingestTestPlan)
+	diskFull := errors.New("write beads.json: no space left on device")
+	withMaterializeFailure(t, 1, diskFull)
+
+	res := IngestPendingPlans(store, Options{})
+	if len(res.Ingested)+len(res.Rejected)+len(res.AlreadyDecomposed) != 0 || len(res.Deferred) != 1 || !strings.Contains(res.Deferred[0].Reason, "no space left") {
+		t.Fatalf("ingest with a mid-plan write failure = %+v, want the epic deferred with the write error", res)
+	}
+	if kids := childrenOf(store, epic.ID); len(kids) != 0 {
+		t.Fatalf("partial children left attached to the epic: %d", len(kids))
+	}
+	rolledBack := 0
+	store.ReadEach(beads.ListFilter{}, func(b *beads.Bead) {
+		if b.Meta(MetaRolledBackFrom) == epic.ID {
+			rolledBack++
+			if b.Status != beads.StatusClosed {
+				t.Errorf("rolled-back child %s left %s, want closed", b.ID, b.Status)
+			}
+		}
+	})
+	if rolledBack != 1 {
+		t.Fatalf("rolled-back children = %d, want the one that was created", rolledBack)
+	}
+	got := reload(t, store, epic.ID)
+	if !DecomposePending(got) || Decomposed(got) {
+		t.Fatalf("epic after a failed materialization: pending=%q decomposed_at=%q, want pending and not decomposed", got.Meta(MetaDecomposePending), got.Meta(MetaDecomposedAt))
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("plan file moved aside after a failed materialization: %v", err)
+	}
+
+	// The write succeeds on the next pass: the whole plan lands, not just
+	// the tasks after the one that had been created.
+	materializeAfterChild = nil
+	res = IngestPendingPlans(store, Options{})
+	if len(res.Ingested) != 1 || len(res.AlreadyDecomposed) != 0 {
+		t.Fatalf("retry pass = %+v, want the epic ingested (not already-decomposed)", res)
+	}
+	if n := len(childrenOf(store, epic.ID)); n != 2 {
+		t.Fatalf("children after retry = %d, want the full plan (2)", n)
+	}
+	got = reload(t, store, epic.ID)
+	if DecomposePending(got) || !Decomposed(got) {
+		t.Fatalf("epic after retry: pending=%q decomposed_at=%q", got.Meta(MetaDecomposePending), got.Meta(MetaDecomposedAt))
+	}
+}
+
+// After the daemon ingested the plan, `bd decompose` reloads the epic freshly
+// (no decompose_pending any more) and runs on its own copy of the plan. That
+// must be refused too, not only the stale-snapshot case.
+func TestDecomposeFromOutput_RefusesFreshEpicAfterDaemonIngest(t *testing.T) {
+	store := newStore(t)
+	epic := pendingIssueEpic(t, store, 31)
+	writePlanFile(t, store, epic.ID, ingestTestPlan)
+	if res := IngestPendingPlans(store, Options{AutoApprove: true}); len(res.Ingested) != 1 {
+		t.Fatalf("ingest = %+v", res)
+	}
+	fresh := reload(t, store, epic.ID)
+	if DecomposePending(fresh) || !Decomposed(fresh) {
+		t.Fatalf("ingested epic: pending=%q decomposed_at=%q", fresh.Meta(MetaDecomposePending), fresh.Meta(MetaDecomposedAt))
+	}
+
+	// The CLI path: a fresh store.Get, stdin copy of the same plan.
+	if _, err := DecomposeFromOutput(store, fresh, ingestTestPlan, Options{}); !errors.Is(err, ErrAlreadyDecomposed) {
+		t.Fatalf("bd decompose after ingest err = %v, want ErrAlreadyDecomposed", err)
+	}
+	if n := len(childrenOf(store, epic.ID)); n != 2 {
+		t.Fatalf("children after refused decompose = %d, want 2", n)
+	}
+	if got := reload(t, store, epic.ID).Meta(MetaPlanStatus); got != PlanStatusApproved {
+		t.Fatalf("refused decompose reset plan_status to %q", got)
+	}
+
+	// An epic never requested through decompose_pending (a run-plan import)
+	// carries no decomposed_at and keeps its re-import behaviour.
+	local, err := store.Create("Local epic", beads.TypeEpic, beads.PriorityMedium, "architect", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := DecomposeFromOutput(store, local, ingestTestPlan, Options{}); err != nil {
+			t.Fatalf("re-import %d of a never-requested epic: %v", i+1, err)
+		}
+	}
+	if n := len(childrenOf(store, local.ID)); n != 4 {
+		t.Fatalf("re-imported children = %d, want 4", n)
+	}
+}
+
+// The claim decides from the refreshed store, not from the caller's pointer:
+// a snapshot taken before the marker was set (or a Get that returned a copy
+// refreshed by another writer) must still claim and clear it.
+func TestDecomposeFromOutput_ClaimsFromStoreStateNotCallerSnapshot(t *testing.T) {
+	store := newStore(t)
+	epic := pendingIssueEpic(t, store, 32)
+	snapshot := *epic
+	snapshot.Metadata = map[string]interface{}{}
+	for k, v := range epic.Metadata {
+		if k != MetaDecomposePending {
+			snapshot.Metadata[k] = v
+		}
+	}
+
+	if _, err := DecomposeFromOutput(store, &snapshot, ingestTestPlan, Options{}); err != nil {
+		t.Fatalf("decompose from a snapshot without the marker: %v", err)
+	}
+	got := reload(t, store, epic.ID)
+	if DecomposePending(got) || DecomposeClaimed(got) || !Decomposed(got) {
+		t.Fatalf("store marker not claimed and cleared: pending=%q decomposed_at=%q", got.Meta(MetaDecomposePending), got.Meta(MetaDecomposedAt))
+	}
+	// The same snapshot again is now the post-ingest CLI case.
+	if _, err := DecomposeFromOutput(store, &snapshot, ingestTestPlan, Options{}); !errors.Is(err, ErrAlreadyDecomposed) {
+		t.Fatalf("second decompose err = %v, want ErrAlreadyDecomposed", err)
+	}
+	if n := len(childrenOf(store, epic.ID)); n != 2 {
+		t.Fatalf("children = %d, want 2", n)
+	}
+}
+
+// The 1 MiB file cap does not bound the task count; a plan of tens of
+// thousands of one-line tasks would turn one eval cycle into as many
+// full-store persists. The plan is rejected, with the reason recorded.
+func TestIngestPendingPlans_RejectsPlanWithTooManyTasks(t *testing.T) {
+	store := newStore(t)
+	epic := pendingIssueEpic(t, store, 33)
+	var plan strings.Builder
+	for i := 1; i <= MaxPlanTasks+1; i++ {
+		fmt.Fprintf(&plan, "%d. [T%d] task %d [agent_suitable]\n", i, i, i)
+	}
+	path := writePlanFile(t, store, epic.ID, plan.String())
+
+	res := IngestPendingPlans(store, Options{})
+	if len(res.Rejected) != 1 || len(res.Ingested) != 0 {
+		t.Fatalf("ingest of an oversized plan = %+v, want one rejection", res)
+	}
+	if n := len(childrenOf(store, epic.ID)); n != 0 {
+		t.Fatalf("children from a rejected plan = %d, want 0", n)
+	}
+	if reason := DecomposeFailedReason(reload(t, store, epic.ID)); !strings.Contains(reason, "too many tasks") {
+		t.Fatalf("reason = %q, want the task cap", reason)
+	}
+	if _, err := os.Stat(path + planRejectedSuffix); err != nil {
+		t.Fatalf("oversized plan not moved aside: %v", err)
+	}
+	if _, err := DecomposeFromOutput(store, reload(t, store, epic.ID), plan.String(), Options{}); !errors.Is(err, ErrPlanTooManyTasks) {
+		t.Fatalf("CLI decompose of an oversized plan err = %v, want ErrPlanTooManyTasks", err)
+	}
+}
+
+// An epic whose ID cannot name a plan file is told to use the CLI, and the
+// ingest says so every pass instead of letting the attempt cap report that
+// no plan arrived.
+func TestIngestPendingPlans_UnnameableEpicIDIsReportedAndPromptFallsBack(t *testing.T) {
+	store := newStore(t)
+	epic := pendingIssueEpic(t, store, 34)
+	badID := "bad/" + epic.ID[4:]
+	// Bead IDs are not validated on load: rewrite the store file so the epic
+	// carries an ID with a path separator, as an imported store might.
+	file := filepath.Join(store.Dir(), "beads.json")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(strings.ReplaceAll(string(data), epic.ID, badID)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := beads.NewStore(store.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := reload(t, reopened, badID)
+	if !DecomposePending(bad) {
+		t.Fatalf("rewritten epic lost decompose_pending: %+v", bad.Metadata)
+	}
+
+	prompt := BuildPrompt(bad)
+	if strings.Contains(prompt, planFilePromptPrefix) || !strings.Contains(prompt, "bd decompose "+badID+" --plan") {
+		t.Fatalf("prompt for an unnameable ID must send the architect to the CLI, not a plan file:\n%s", prompt)
+	}
+
+	res := IngestPendingPlans(reopened, Options{})
+	if len(res.Deferred) != 1 || res.Deferred[0].EpicID != badID || !strings.Contains(res.Deferred[0].Reason, "cannot name a plan file") {
+		t.Fatalf("ingest = %+v, want the unnameable epic deferred with a reason", res)
+	}
+	if len(res.Ingested)+len(res.Rejected)+len(res.AlreadyDecomposed) != 0 {
+		t.Fatalf("ingest acted on an unnameable epic: %+v", res)
 	}
 }

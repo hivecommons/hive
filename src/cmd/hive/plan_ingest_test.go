@@ -36,18 +36,12 @@ func TestIngestArchitectPlans_MaterializesPlanFileWithoutCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res := ingestArchitectPlans(stores, nil, restoreTestLogger())
-	if len(res.Ingested) != 1 || res.Ingested[0] != epic.ID {
-		t.Fatalf("ingest = %+v, want epic %s", res, epic.ID)
+	ingestArchitectPlans(stores, nil, restoreTestLogger())
+	if n := planChildCount(architect, epic.ID); n != 3 {
+		t.Fatalf("children = %d, want 3", n)
 	}
-	children := 0
-	for _, b := range architect.List(beads.ListFilter{}) {
-		if b.Meta(planning.MetaParentEpic) == epic.ID {
-			children++
-		}
-	}
-	if children != 3 {
-		t.Fatalf("children = %d, want 3", children)
+	if _, err := os.Stat(path + ".ingested"); err != nil {
+		t.Fatalf("plan file not moved aside after ingest: %v", err)
 	}
 	got, err := architect.Get(epic.ID)
 	if err != nil {
@@ -61,7 +55,18 @@ func TestIngestArchitectPlans_MaterializesPlanFileWithoutCLI(t *testing.T) {
 	}
 
 	// A second cycle is a no-op.
-	if again := ingestArchitectPlans(stores, nil, restoreTestLogger()); len(again.Ingested) != 0 {
-		t.Fatalf("second cycle ingested %v", again.Ingested)
+	ingestArchitectPlans(stores, nil, restoreTestLogger())
+	if n := planChildCount(architect, epic.ID); n != 3 {
+		t.Fatalf("children after second cycle = %d, want 3", n)
 	}
+}
+
+func planChildCount(store *beads.Store, epicID string) int {
+	n := 0
+	for _, b := range store.List(beads.ListFilter{}) {
+		if b.Meta(planning.MetaParentEpic) == epicID {
+			n++
+		}
+	}
+	return n
 }

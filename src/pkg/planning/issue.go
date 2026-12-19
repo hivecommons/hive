@@ -74,6 +74,13 @@ const (
 	// arriving before the attempt cap (hivecommons/hive#25156). It is shown with
 	// the stuck state so an operator sees the cause, not only the symptom.
 	MetaDecomposeFailedReason = "decompose_failed_reason"
+	// MetaDecomposedAt is the RFC3339 time a requested (decompose_pending)
+	// decomposition finished materializing its children. It outlives the
+	// pending marker so a later `bd decompose` of the same epic, on a copy of
+	// the plan the daemon already ingested, is refused instead of building a
+	// second child set (hivecommons/hive#25168). Epics never requested through
+	// decompose_pending (run-plan imports) do not carry it and keep re-importing.
+	MetaDecomposedAt = "decomposed_at"
 )
 
 // DecomposeRekickAfter is how long a pending epic waits after an architect kick
@@ -256,10 +263,30 @@ var ErrAlreadyDecomposed = errors.New("planning: epic already has plan children"
 // gets ErrDecomposeNotPending (hivecommons/hive#25168). A claim older than
 // DecomposeClaimStaleAfter is treated as abandoned and taken over.
 func ClaimDecompose(store *beads.Store, epicID string) error {
+	claimed, err := claimDecomposeIfPending(store, epicID)
+	if err == nil && !claimed {
+		return ErrDecomposeNotPending
+	}
+	return err
+}
+
+// errDecomposeNotRequested aborts the claim update for an epic that carries no
+// decompose_pending value at all; nothing is written.
+var errDecomposeNotRequested = errors.New("planning: epic was not requested for decomposition")
+
+// claimDecomposeIfPending is ClaimDecompose for a caller that does not know
+// whether the epic was requested: it decides from the refreshed on-disk marker
+// under the store lock, never from the caller's snapshot. It reports claimed
+// when the marker was "true" (or a stale claim) and is now this writer's claim;
+// (false, nil) when the epic carries no marker, so there is nothing to claim;
+// and ErrDecomposeNotPending when another writer holds a live claim.
+func claimDecomposeIfPending(store *beads.Store, epicID string) (bool, error) {
 	now := decomposeNow()
-	return store.UpdateIf(epicID, func(b *beads.Bead) error {
+	err := store.UpdateIf(epicID, func(b *beads.Bead) error {
 		v := metaString(b, MetaDecomposePending)
 		switch {
+		case v == "":
+			return errDecomposeNotRequested
 		case v == "true":
 		case strings.HasPrefix(v, decomposeClaimPrefix):
 			// One staleness rule for the claim and the ingest's reclaim:
@@ -277,6 +304,10 @@ func ClaimDecompose(store *beads.Store, epicID string) error {
 		b.Metadata[MetaDecomposePending] = decomposeClaimPrefix + now.UTC().Format(time.RFC3339)
 		return nil
 	})
+	if errors.Is(err, errDecomposeNotRequested) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // ReleaseDecomposeClaim hands a claimed epic back to the pending queue after a
@@ -340,14 +371,37 @@ func DecomposeClaimed(epic *beads.Bead) bool {
 // failure is non-fatal (the marker is advisory — the tile would just show the
 // epic as pending one cycle longer).
 func ClearDecomposePending(store *beads.Store, epicID string) error {
+	return store.Update(epicID, clearDecomposePendingKeys)
+}
+
+func clearDecomposePendingKeys(b *beads.Bead) {
+	if b.Metadata == nil {
+		return
+	}
+	for _, k := range []string{MetaDecomposePending, MetaDecomposeKickedAt, MetaDecomposeAttempts, MetaDecomposeFailed, MetaDecomposeFailedReason} {
+		delete(b.Metadata, k)
+	}
+}
+
+// MarkDecomposed is ClearDecomposePending for a requested decomposition whose
+// children now exist: besides dropping the pending markers it stamps
+// decomposed_at, which DecomposeFromOutput reads to refuse a second
+// materialization of the same epic once the marker is gone
+// (hivecommons/hive#25168).
+func MarkDecomposed(store *beads.Store, epicID string) error {
 	return store.Update(epicID, func(b *beads.Bead) {
+		clearDecomposePendingKeys(b)
 		if b.Metadata == nil {
-			return
+			b.Metadata = map[string]interface{}{}
 		}
-		for _, k := range []string{MetaDecomposePending, MetaDecomposeKickedAt, MetaDecomposeAttempts, MetaDecomposeFailed, MetaDecomposeFailedReason} {
-			delete(b.Metadata, k)
-		}
+		b.Metadata[MetaDecomposedAt] = decomposeNow().UTC().Format(time.RFC3339)
 	})
+}
+
+// Decomposed reports whether epic's requested decomposition has already
+// materialized children (see MarkDecomposed).
+func Decomposed(epic *beads.Bead) bool {
+	return epic != nil && epic.Meta(MetaDecomposedAt) != ""
 }
 
 // DecomposeFailed reports whether the architect was asked DecomposeMaxAttempts
