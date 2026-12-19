@@ -363,7 +363,21 @@ test('Contributors tooltip targets the count pill and supports focus without cha
   assert.match(badge, /data-keydown-action="ocNavigate" data-arg0="contributors-section"/);
   assert.match(indexHtml, /data-action="ocNavigate" data-arg0="contributors-section"><span class="oc-nav-emoji">👥/);
   // One contributor per line: face, login, relay id, counts (2026-12).
-  assert.match(indexHtml, /\.contributor-online-ids li \{ display: flex; align-items: center; gap: var\(--sp-1\); \}/, 'one ID per line');
+  // A row is nowrap so a login or a c- relay id can never break mid-token.
+  assert.match(indexHtml, /\.contributor-online-ids li \{ display: flex; align-items: center; flex-wrap: nowrap; gap: var\(--sp-1\); white-space: nowrap; \}/, 'one ID per line');
+  assert.match(indexHtml, /\.contributor-online-login, \.contributor-online-id \{ white-space: nowrap; \}/, 'login and relay id never wrap');
+  // The box grows to the roster's content instead of the shared 240px
+  // help-tooltip width, bounded by a readable minimum and the viewport.
+  assert.match(indexHtml, /\.contributor-online-tooltip \{[^}]*width: max-content;/, 'sizes to content');
+  assert.match(indexHtml, /--contributor-online-tooltip-min-w: 22rem;/, 'sane minimum width');
+  assert.match(indexHtml, /min-width: min\(var\(--contributor-online-tooltip-min-w\), calc\(100vw - var\(--sp-8\)\)\);/, 'minimum never exceeds the viewport');
+  assert.match(indexHtml, /max-width: min\(var\(--contributor-online-tooltip-max-w\), calc\(100vw - var\(--sp-8\)\)\);/, 'maximum bounded by the viewport');
+  // Narrow / coarse-pointer fallback: a sheet-width box that may wrap between
+  // fields (never inside one) so a long c- id drops to its own line.
+  const narrow = indexHtml.match(/@media \(max-width: 768px\), \(pointer: coarse\) \{[\s\S]*?\n    \}/);
+  assert.ok(narrow, 'narrow-viewport media query exists');
+  assert.match(narrow[0], /\.contributor-online-tooltip \{\s*width: calc\(100vw - var\(--sp-6\)\);/, 'full-width sheet on narrow viewports');
+  assert.match(narrow[0], /\.contributor-online-ids li \{ flex-wrap: wrap; white-space: normal; row-gap: var\(--sp-1\); \}/, 'rows wrap between fields on narrow viewports');
 
   const h = harness();
   const pill = new FakeElement('span', 'badge-count oc-nav-count contributor-online-trigger');

@@ -4993,11 +4993,31 @@
     }
     .config-tooltip-portal { display: block; position: fixed; }
     .config-tooltip-portal[hidden] { display: none; }
-    .contributor-online-tooltip { max-height: calc(100vh - var(--sp-8)); overflow-y: auto; pointer-events: auto; overflow-wrap: anywhere; }
+    .contributor-online-tooltip {
+      --contributor-online-tooltip-min-w: 22rem;
+      --contributor-online-tooltip-max-w: 36rem;
+      width: max-content;
+      min-width: min(var(--contributor-online-tooltip-min-w), calc(100vw - var(--sp-8)));
+      max-width: min(var(--contributor-online-tooltip-max-w), calc(100vw - var(--sp-8)));
+      max-height: calc(100vh - var(--sp-8)); overflow-y: auto; pointer-events: auto;
+      overflow-wrap: normal; word-break: normal;
+    }
     .contributor-online-ids { display: block; list-style: none; margin: var(--sp-2) 0 0; padding: 0; }
-    .contributor-online-ids li { display: flex; align-items: center; gap: var(--sp-1); }
+    .contributor-online-ids li { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--sp-1); white-space: nowrap; }
+    .contributor-online-login, .contributor-online-id { white-space: nowrap; }
     .contributor-online-id { color: var(--muted); font-size: var(--fs-2xs); }
     .contributor-online-counts { margin-left: auto; padding-left: var(--sp-2); color: var(--text-faint); font-size: var(--fs-2xs); white-space: nowrap; }
+    @media (max-width: 768px), (pointer: coarse) {
+      .contributor-online-tooltip {
+        width: calc(100vw - var(--sp-6));
+        min-width: 0;
+        max-width: calc(100vw - var(--sp-6));
+      }
+      .contributor-online-ids li { flex-wrap: wrap; white-space: normal; row-gap: var(--sp-1); }
+      .contributor-online-login { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      .contributor-online-id { flex: 0 1 auto; }
+      .contributor-online-counts { margin-left: 0; }
+    }
     .config-info:hover .config-tooltip, .config-info:focus-within .config-tooltip { display: none; }
     .section-help-mark { text-decoration: none; }
     .section-help-mark .section-help-tip-action { display: block; margin-top: var(--sp-2); color: var(--muted); }
