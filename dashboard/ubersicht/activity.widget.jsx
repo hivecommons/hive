@@ -343,8 +343,14 @@ function hiveActivitySubtitle(windowHours) {
 // (the status snapshot carries no RunHistory); true when it projected and
 // found no finished runs; undefined on a payload from before the field, where
 // the two cannot be told apart and the legacy wording stays.
+//
+// The "true" wording says "yet" rather than naming a period: RecentRuns is the
+// most recent finished runs whenever they completed, never narrowed to a time
+// range, so a period phrase would claim a span the list does not have.
+// "Finished" is also the distinction that matters here: a run in flight is a
+// Runs-section card, not a footer row.
 function hiveActivityRunsEmptyNote(runsKnown) {
-  if (runsKnown === true) return "no agent runs in this period";
+  if (runsKnown === true) return "no finished runs yet";
   if (runsKnown === false) return "run history unavailable";
   return HIVE_ACTIVITY_LEGACY_RUNS_NOTE;
 }

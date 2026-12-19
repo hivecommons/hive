@@ -150,7 +150,7 @@ func (planRejectOp) Preview(_ context.Context, args map[string]any) (WritePrevie
 
 func (featureSettingsOp) Name() string { return WriteOpFeatureSettings }
 func (featureSettingsOp) Description() string {
-	return "Update governor feature settings through PUT /api/config/governor/features. This includes workflow-run approval (governor.ci: ciAutoApproveWorkflows, ciAutoApproveWorkflowActors), the shared-CI rerun sweep (shared_ci_rerun.enabled: sharedCiRerunEnabled), the planning-engine selector (runs.engine: runsEngine, spektacular by default with openspec and speckit optional, plus their runs.openspec / runs.speckit blocks through openspecEnabled, openspecBinary, openspecPollIntervalS, speckitEnabled, speckitBinary and speckitPollIntervalS), the consolidator's stack-carried recognition (consolidator.stack_prs.enabled: consolidatorStackPRsEnabled) and write-back containment's unsolicited knobs (writeback.unsolicited: writebackMinLevel, writebackRequireLabels, writebackBackfill); the per-kind overrides have their own operation, writeback.kind_policy."
+	return "Update governor feature settings through PUT /api/config/governor/features. This includes workflow-run approval (governor.ci: ciAutoApproveWorkflows, ciAutoApproveWorkflowActors), the shared-CI rerun sweep (shared_ci_rerun.enabled: sharedCiRerunEnabled), the planning-engine selector (runs.engine: runsEngine, spektacular by default with openspec and speckit optional, plus their runs.openspec / runs.speckit blocks through openspecEnabled, openspecBinary, openspecPollIntervalS, speckitEnabled, speckitBinary and speckitPollIntervalS), the consolidator's stack-carried recognition (consolidator.stack_prs.enabled: consolidatorStackPRsEnabled) and write-back containment's unsolicited knobs (writeback.unsolicited: writebackMinLevel, writebackRequireLabels, writebackBackfill) and Ask Hive (ask.enabled: askEnabled, ask.mode: askMode); the per-kind overrides have their own operation, writeback.kind_policy."
 
 }
 func (featureSettingsOp) InputSchema() map[string]any {
@@ -178,6 +178,9 @@ func (featureSettingsOp) InputSchema() map[string]any {
 	props["speckitPollIntervalS"] = map[string]any{"type": "integer", "minimum": 1, "description": "runs.speckit.poll_interval_s: seconds between status calls per active Spec Kit stage. Must be at least 1."}
 	props["sharedCiRerunEnabled"] = map[string]any{"type": "boolean", "description": "shared_ci_rerun.enabled: re-run the failed jobs of PRs a [shared-ci] incident held red once it is over (default true; needs Actions write on the App, which is optional)."}
 	props["consolidatorStackPRsEnabled"] = map[string]any{"type": "boolean", "description": "consolidator.stack_prs.enabled: recognize the open PRs a maintainer's stack PR carries each enumeration, so the governor's skip rules and the runner-shutdown CI re-run can act on the carry (default true)."}
+	// Ask Hive (Settings → Features → Ask Hive, #25134).
+	props["askEnabled"] = map[string]any{"type": "boolean", "description": "ask.enabled: show the Ask Hive panel. Off by default on a self-hosted hive, on by default in hub mode on a hosted hive. false saves ask.enabled: false, which stays off. On a self-hosted hive with hub.tunnel on, Ask on (hub or direct mode) lets the hub ask as the owner's hub login over the tunnel."}
+	props["askMode"] = map[string]any{"type": "string", "enum": []string{"off", "hub", "direct"}, "description": "ask.mode: off, hub (through the hub relay; no key on this hive) or direct (this hive's own Kapa.ai key, set in hive.yaml)."}
 	props["otelHeaders"] = map[string]any{"type": "object", "additionalProperties": stringSchema()}
 	props["rotationProviders"] = map[string]any{"type": "object"}
 	props["rotationAgents"] = map[string]any{"type": "object", "additionalProperties": stringSchema()}
@@ -262,6 +265,29 @@ func featureDisclosure(args map[string]any) string {
 	}
 	if _, ok := args["writebackMinLevel"]; ok {
 		warnings = append(warnings, "writebackMinLevel changes the ACMM floor for unsolicited write-backs (it raises per-kind floors, never lowers them; 0 restores the default)")
+	}
+	// Ask Hive (#25134): turning it on sends typed questions to Kapa.ai and,
+	// on a self-hosted hive with hub.tunnel on, lets the hub ask as the
+	// owner's hub login over the tunnel in hub or direct mode. Hub mode sends
+	// questions through the hub relay.
+	if v, ok := args["askEnabled"].(bool); ok && v {
+		warnings = append(warnings, "askEnabled turns on Ask Hive: the questions people type, and their dashboard section label, are sent to Kapa.ai, an AI service; on a self-hosted hive with hub.tunnel on, the hub can then ask, and grant or withdraw Ask consent, as the owner's hub login over the tunnel, in hub or direct mode, and with no dashboard access list that login gets the owner role for Ask only")
+	}
+	// ask.mode is saved on its own: with ask.enabled already true, moving the
+	// mode from off to hub or direct is what turns Ask on, so a mode-only
+	// update gets the same tunnel disclosure as askEnabled: true.
+	if v, ok := args["askMode"].(string); ok {
+		mode := strings.ToLower(strings.TrimSpace(v))
+		askOn, askSet := args["askEnabled"].(bool)
+		// An explicit askEnabled: false in the same call turns Ask off, so
+		// neither mode line applies: the call removes the authority.
+		askOff := askSet && !askOn
+		if mode == "hub" && !askOff {
+			warnings = append(warnings, "askMode hub: questions go through the hub's Ask relay, authenticated with this hive's hub credential")
+		}
+		if (mode == "hub" || mode == "direct") && !askSet {
+			warnings = append(warnings, "askMode "+mode+" turns on Ask Hive when ask.enabled is already saved true: the questions people type, and their dashboard section label, are sent to Kapa.ai, an AI service; on a self-hosted hive with hub.tunnel on, the hub can then ask, and grant or withdraw Ask consent, as the owner's hub login over the tunnel, in hub or direct mode, and with no dashboard access list that login gets the owner role for Ask only")
+		}
 	}
 	if len(warnings) == 0 {
 		return "No obvious authority widening detected from the provided feature fields."
