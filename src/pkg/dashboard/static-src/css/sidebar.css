@@ -438,6 +438,9 @@
     .oc-nav-child-when { flex: none; font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; color: var(--muted); }
     .oc-nav-child-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .oc-nav-child-meta { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-2xs); color: var(--muted); }
+    /* The customer classification column: the section list's pills, kept inline
+       so several read as one classification instead of a run of words. */
+    .oc-nav-child-pills { display: inline-flex; align-items: center; gap: var(--sp-1); }
     .oc-nav-child-count { margin-left: auto; flex: none; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
     .oc-nav-children-viewall { color: var(--blue); }
     .oc-nav-child-empty, .oc-nav-child-error {
