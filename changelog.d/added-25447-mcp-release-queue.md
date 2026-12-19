@@ -1,0 +1,1 @@
+- The admin MCP tool `repository.item_decision` now accepts `release-queue`, the activity monitor's "Release to the fix queue": an operator working through MCP can put a parked pull request in the unclaimed fix queue, where any relay, hive lane or person may pick it up while the author keeps the PR (#25447).
