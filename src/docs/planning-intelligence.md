@@ -80,16 +80,20 @@ shows it once the epic is marked stuck. A store write that fails during the
 ingest is not blamed on the plan: the children built before the failure are
 detached and closed, the file stays in place and the next pass retries the
 whole plan. `plans/` and the plan files are opened without following
-symlinks, so a symlink planted there is refused, and a `plans/` whose mode the
-daemon cannot enforce is refused the same way (either is logged and nothing in
-that store is ingested). Ingest only acts on epics still pending: one that
+symlinks. A symlinked `plans/`, or a `plans/` whose mode the daemon cannot
+enforce, is refused for the whole store: the refusal is logged and nothing in
+that store is ingested that pass. A symlinked plan file fails only its own
+epic: it is rejected like any other unusable plan file, and the store's other
+epics are still ingested. Ingest only acts on epics still pending: one that
 already has children only has its marker cleared, with or without a plan file;
 one without children is materialized, and the switch out of pending is an
 atomic claim on the epic decided against the store's current state, so a
 re-run or a concurrent `bd decompose <epic-id> --plan <file>` never duplicates
 the children. A claim older than `planning.DecomposeClaimStaleAfter` (its
 writer died mid-way) is handed back to pending on the next ingest pass, so the
-epic is not left stuck. The ingest pass also creates `plans/` before the first
+epic is not left stuck. Any children that writer created after taking the
+claim are a fragment of the plan, so they are detached and closed and the
+whole plan is materialized again; children older than the claim are kept. The ingest pass also creates `plans/` before the first
 kick. The prompt no longer asks the architect to run `bd decompose`; operators
 can still run it on a plan file to materialize the children immediately, and
 once the daemon has ingested an epic a later `bd decompose` of it is refused

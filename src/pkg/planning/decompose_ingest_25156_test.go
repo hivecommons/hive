@@ -491,6 +491,88 @@ func TestIngestPendingPlans_ReclaimsStaleClaim(t *testing.T) {
 	}
 }
 
+// abandonedFragmentChild stands in for a child a writer created before it
+// died holding the claim: tagged to the epic, created at createdAt.
+func abandonedFragmentChild(t *testing.T, store *beads.Store, epicID string, createdAt time.Time) *beads.Bead {
+	t.Helper()
+	child, err := store.Create("fragment", beads.TypeTask, 2, "hive", "")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := store.Update(child.ID, func(b *beads.Bead) {
+		if b.Metadata == nil {
+			b.Metadata = map[string]interface{}{}
+		}
+		b.Metadata[MetaParentEpic] = epicID
+		b.CreatedAt.Time = createdAt
+	}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	return child
+}
+
+// A writer killed inside materializeTasks leaves its claim and the children
+// it had built. When the claim goes stale those children must not be adopted
+// as the decomposition: they are rolled back and the whole plan is ingested.
+func TestIngestPendingPlans_StaleClaimWithFragmentRollsBackAndReingests(t *testing.T) {
+	store := newStore(t)
+	start := time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC)
+	now := withDecomposeClock(t, start)
+	epic := pendingIssueEpic(t, store, 40)
+	if err := ClaimDecompose(store, epic.ID); err != nil {
+		t.Fatalf("ClaimDecompose: %v", err)
+	}
+	fragment := abandonedFragmentChild(t, store, epic.ID, start.Add(time.Second))
+	path := writePlanFile(t, store, epic.ID, ingestTestPlan)
+
+	*now = now.Add(DecomposeClaimStaleAfter + time.Minute)
+	res := IngestPendingPlans(store, Options{})
+	if len(res.Ingested) != 1 || res.Ingested[0] != epic.ID || len(res.AlreadyDecomposed) != 0 {
+		t.Fatalf("ingest after a writer died mid-plan = %+v, want the epic ingested, not already-decomposed", res)
+	}
+	kids := childrenOf(store, epic.ID)
+	if len(kids) != 2 {
+		t.Fatalf("children = %d, want the full plan (2)", len(kids))
+	}
+	for _, k := range kids {
+		if k.ID == fragment.ID {
+			t.Fatal("the abandoned fragment child is still attached to the epic")
+		}
+	}
+	gone := reload(t, store, fragment.ID)
+	if gone.Status != beads.StatusClosed || gone.Meta(MetaRolledBackFrom) != epic.ID {
+		t.Fatalf("fragment child: status=%s rolled_back_from=%q, want closed and tagged", gone.Status, gone.Meta(MetaRolledBackFrom))
+	}
+	if got := reload(t, store, epic.ID); DecomposePending(got) || !Decomposed(got) {
+		t.Fatalf("epic: pending=%q decomposed_at=%q, want cleared and stamped", got.Meta(MetaDecomposePending), got.Meta(MetaDecomposedAt))
+	}
+	if _, err := os.Stat(path + planIngestedSuffix); err != nil {
+		t.Fatalf("plan file not moved aside as ingested: %v", err)
+	}
+}
+
+// Children that predate the abandoned claim were not built by the writer that
+// died, so the reclaim keeps them and only clears the marker.
+func TestIngestPendingPlans_StaleClaimKeepsChildrenOlderThanClaim(t *testing.T) {
+	store := newStore(t)
+	start := time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC)
+	now := withDecomposeClock(t, start)
+	epic := pendingIssueEpic(t, store, 41)
+	older := abandonedFragmentChild(t, store, epic.ID, start.Add(-time.Hour))
+	if err := ClaimDecompose(store, epic.ID); err != nil {
+		t.Fatalf("ClaimDecompose: %v", err)
+	}
+
+	*now = now.Add(DecomposeClaimStaleAfter + time.Minute)
+	res := IngestPendingPlans(store, Options{})
+	if len(res.AlreadyDecomposed) != 1 || len(res.Ingested) != 0 {
+		t.Fatalf("ingest = %+v, want the epic already decomposed", res)
+	}
+	if kids := childrenOf(store, epic.ID); len(kids) != 1 || kids[0].ID != older.ID {
+		t.Fatalf("children = %v, want the pre-claim child kept", kids)
+	}
+}
+
 // With no plan file yet, a stale claim still goes back to plain pending, so
 // the label trigger can re-kick it and the stuck view can report it.
 func TestReclaimStaleDecomposeClaim_ReturnsEpicToPending(t *testing.T) {
