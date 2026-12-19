@@ -4,7 +4,9 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
+	"strings"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
@@ -18,8 +20,9 @@ import (
 // token or per-user data. Buzzsaw reads it instead of re-deriving the floor
 // from /api/providers/headroom, which needs write access.
 type reviewCapacity struct {
-	// HeadroomPct is the lowest remaining provider quota with a reading, or
-	// null when no provider has one (never 0 for "unknown").
+	// HeadroomPct is the lowest remaining quota among the providers the
+	// reviewer lane's own backends spend (reviewerUsageProviders), or null
+	// when none of them has a reading (never 0 for "unknown").
 	HeadroomPct *float64 `json:"headroom_pct"`
 	// HeadroomFloorPct is autoscale.MinProviderHeadroomPct: below it no new
 	// reviews are dispatched.
@@ -50,7 +53,13 @@ type reviewAutoscaleBand struct {
 // reviewCapacityInput is everything buildReviewCapacity reads, so the shape
 // can be tested without a Server.
 type reviewCapacityInput struct {
-	Headroom            rotation.HeadroomResponse
+	Headroom rotation.HeadroomResponse
+	// ReviewerProviders are the usage providers the reviewer lane's own
+	// backends spend (reviewerUsageProviders). The headroom guard reads only
+	// these: a provider no reviewer spends must not hold the lane's floor.
+	// Empty means no reviewer backend resolved to a provider, which is
+	// unknown headroom (no reading), never 0.
+	ReviewerProviders   []string
 	BudgetExceeded      bool
 	MaxParallelReviews  int
 	Pending             []review.PendingReview
@@ -78,8 +87,14 @@ func buildReviewCapacity(in reviewCapacityInput) reviewCapacity {
 		FreeReviewerSlots:   max(0, total-len(heads)),
 		PerspectivesPerHead: perspectives,
 	}
+	// The review lane's floor is the lowest quota among the providers its own
+	// reviewers spend (hivecommons/hive#25260). Measuring across every
+	// provider let the GitHub REST budget — which no reviewer spends — throttle
+	// reviews, and left failed probes free to read as 0. With no readable
+	// reviewer provider the floor is unknown (-1), which never fires, rather
+	// than 0, which would stop the lane on a missing probe.
 	guardPct := float64(-1)
-	if pct, ok := in.Headroom.LowestPctRemaining(); ok {
+	if pct, ok := in.Headroom.LowestPctRemainingForProviders(in.ReviewerProviders); ok {
 		c.HeadroomPct = &pct
 		guardPct = pct
 	}
@@ -105,6 +120,10 @@ func (s *Server) reviewCapacityNow(dispatch review.DispatchState) reviewCapacity
 		case !headroomReporterDisabled(s.deps.HeadroomPublisher):
 			in.Headroom = s.deps.HeadroomPublisher.HeadroomResponse()
 		}
+		// The same runtime route snapshot /api/providers/headroom groups its
+		// rows by (currentAgentRoutes reuses refreshAgentRoutes' snapshot for
+		// agentRoutesTTL), so both read the lane's providers the same way.
+		in.ReviewerProviders = s.reviewerUsageProviders(s.currentAgentRoutes())
 		if cfg := s.deps.Config; cfg != nil {
 			in.MaxParallelReviews = cfg.Review.EffectiveMaxParallelReviews()
 			names, _ := cfg.Review.EffectivePerspectives()
@@ -116,6 +135,54 @@ func (s *Server) reviewCapacityNow(dispatch review.DispatchState) reviewCapacity
 		}
 	}
 	return buildReviewCapacity(in)
+}
+
+// reviewerUsageProviders lists the usage providers the reviewer lane actually
+// spends: every enabled review-capable agent's effective backend from the
+// runtime route snapshot (the per-agent override the launcher uses, not just
+// the saved config) plus every review.perspective_models backend pin, each
+// resolved by the same rotation.UsageProviderForBackend the
+// /api/providers/headroom gauge groups agents with. Sorted and de-duplicated;
+// empty when no reviewer backend resolves to a provider, which reads as
+// unknown headroom rather than "nothing left".
+func (s *Server) reviewerUsageProviders(routes map[string]agentRoute) []string {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return nil
+	}
+	cfg := s.deps.Config
+	backends := map[string]bool{}
+	for name, ac := range cfg.EnabledAgents() {
+		if !dashboardAgentReviewCapable(name, ac, cfg.Review.ReviewerAgents) {
+			continue
+		}
+		backend := ac.Backend
+		if r, ok := routes[name]; ok && strings.TrimSpace(r.Backend) != "" {
+			backend = r.Backend
+		}
+		if b := strings.TrimSpace(backend); b != "" {
+			backends[b] = true
+		}
+	}
+	// A perspective pinned to its own backend spends that backend's provider,
+	// not the reviewer agent's (review.perspective_models, and the
+	// review.final_review pin EffectivePerspectiveModels folds in).
+	for _, entry := range cfg.Review.EffectivePerspectiveModels() {
+		if b := strings.TrimSpace(entry.Backend); b != "" {
+			backends[b] = true
+		}
+	}
+	providers := map[string]bool{}
+	for backend := range backends {
+		if provider := rotation.UsageProviderForBackend(backend, cfg.Governor.Rotation.Providers); provider != "" {
+			providers[provider] = true
+		}
+	}
+	out := make([]string, 0, len(providers))
+	for provider := range providers {
+		out = append(out, provider)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // handleReviewCapacity serves GET /api/review/capacity: the reviewer headroom
