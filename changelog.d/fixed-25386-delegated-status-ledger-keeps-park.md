@@ -1,1 +1,0 @@
-- The "Let hive decide" status read for an older decision now reports `keeps_park` correctly and says the full recommendation is the hive's comment on the item, instead of showing a recommend-only decision with no recommendation ([#25386](https://github.com/hivecommons/hive/issues/25386)).
