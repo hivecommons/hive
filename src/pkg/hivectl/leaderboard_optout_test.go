@@ -84,7 +84,12 @@ func TestSetContributorLeaderboardOptOutBadHubAndTimeout(t *testing.T) {
 	if _, err := SetContributorLeaderboardOptOut(context.Background(), "not a url", "tok", true, time.Second); err == nil {
 		t.Fatal("want an error for an invalid hub URL")
 	}
+	// The PUT carries a body, and the server only arms the background read
+	// that notices a client disconnect once the body hits EOF, so drain it
+	// before blocking: without the drain the handler never sees the abort
+	// and the deferred srv.Close() waits forever (#25507).
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
 		<-r.Context().Done()
 	}))
 	defer srv.Close()
