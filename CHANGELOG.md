@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.336.0)
+
+### Added
+
+- Contributor MCP hive-lite queue adapter (`pkg/hivelitequeue`): the spoke queue on reef and school is read from `hive-lite/actionable` the way hive-lite offers it (hold, needs-human, claimed-stage and claimed-by labels, live claim markers and assignees excluded, `stage/010-actionable` drift reported), and a claim is a lease taken through hive-lite's own relay protocol so its workers never double-claim the item; heartbeat, submit (the PR is reported to hive-lite, which adopts it into its review and merge lanes), release and fail resume that lease per call, and the `hive-lite/actionable` label is never touched ([#25290](https://github.com/hivecommons/hive/issues/25290)).
+
+### Fixed
+
+- "Merge PR…" (merge now as maintainer) in the activity monitor now re-checks the pull request when you click it: it merges nothing and says why when the head changed since the row was drawn (the rebase-then-merge path included), when no CI checks reported on the head, when a check on it - the DCO sign-off included - is still running or failed, or when its checks could not be read, instead of leaving that to branch protection alone. ([#25431](https://github.com/hivecommons/hive/issues/25431))
+
 ## 2026-12-19 (v6.335.2)
 
 ### Fixed
