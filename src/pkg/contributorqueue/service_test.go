@@ -213,16 +213,20 @@ func TestStageMachine(t *testing.T) {
 		{StageClaimed, StagePRInProgress, true},
 		{StageClaimed, StageCoveredByPR, true},
 		{StageClaimed, StageActionable, true},
-		{StageClaimed, StageNeedsHuman, true},
+		{StageClaimed, StageNeedsDecision, true},
 		{StageClaimed, StageReviewPending, false},
 		{StagePRInProgress, StageCoveredByPR, true},
+		{StagePRInProgress, StageActionable, true},
 		{StageCoveredByPR, StageReviewPending, true},
 		{StageReviewPending, StageFixing, true},
 		{StageFixing, StageAwaitingMergeAdmission, true},
 		{StageAwaitingMergeAdmission, StageMergeQueue, true},
 		{StageMergeQueue, StageActionable, false},
-		{StageNeedsHuman, StageActionable, true},
-		{StageNeedsHuman, StageClaimed, false},
+		{StageNeedsDecision, StageActionable, true},
+		{StageNeedsDecision, StageClaimed, false},
+		// stage/090 is a PR-only stage since #12528; the issue park is 045.
+		{"stage/090-needs-human", StageActionable, false},
+		{StageClaimed, "stage/090-needs-human", false},
 		{"", StageClaimed, false},
 	}
 	for _, e := range edges {
@@ -236,6 +240,9 @@ func TestStageMachine(t *testing.T) {
 	}
 	if got := Stage([]string{StageActionable, StageClaimed, "size/M"}); got != StageClaimed {
 		t.Errorf("Stage picks %q, want the highest", got)
+	}
+	if StageNeedsDecision != "stage/045-needs-decision" || StageActionable != "stage/010-actionable" || StageMergeQueue != "stage/100-merge-queue" {
+		t.Errorf("stage labels = %q %q %q", StageNeedsDecision, StageActionable, StageMergeQueue)
 	}
 	_, err := transition(Ref{repo, 1}, []string{StageMergeQueue}, StageActionable)
 	var illegal *ErrIllegalTransition
@@ -270,16 +277,46 @@ func TestMarkerRoundTrip(t *testing.T) {
 		"<!-- contributor-claim: han thor:2026-12-19T01:00:00Z -->",
 		"<!-- contributor-claim: hanthor/muse:yesterday -->",
 		"<!-- contributor-claim: hanthor/muse:2026-12-19T01:00:00Z",
+		"<!-- contributor-claim: hanthor:2026-12-19T01:00:00Z -->",
+		"<!-- contributor-claim: han/thor/muse:2026-12-19T01:00:00Z -->",
 	} {
 		if _, _, ok := ParseMarker(bad); ok {
 			t.Errorf("%q parsed", bad)
 		}
 	}
-	if b := ledgerBody("a/b", exp, "claimed", ""); !strings.Contains(b, "🔒") || !strings.HasPrefix(b, MarkerPrefix) {
+	for _, bad := range []string{"", "hanthor", "/muse", "hanthor/", "han thor/muse", "a/b:c", "a/b-->", "a\nb/c", "<!--/x", strings.Repeat("a", MaxAgentIDLen) + "/b"} {
+		if ValidAgentID(bad) {
+			t.Errorf("%q accepted as an agent id", bad)
+		}
+	}
+	for _, good := range []string{"hanthor/muse", "racer/0", "a.b/c_d-e"} {
+		if !ValidAgentID(good) {
+			t.Errorf("%q rejected as an agent id", good)
+		}
+	}
+	if b := ledgerBody("a/b", exp, statusClaimed, ""); !strings.Contains(b, "🔒") || !strings.HasPrefix(b, MarkerPrefix) {
 		t.Errorf("claimed body = %q", b)
 	}
-	if b := ledgerBody("a/b", exp, "released", "done"); !strings.Contains(b, "🔓") || !strings.Contains(b, "(released)") || !strings.HasSuffix(b, "done") {
+	if b := ledgerBody("a/b", exp, statusReleased, "done"); !strings.Contains(b, "🔓") || !strings.Contains(b, "(released)") || !strings.HasSuffix(b, "done") {
 		t.Errorf("released body = %q", b)
+	}
+	// A note cannot forge a marker: comment delimiters are neutralised, so
+	// neither the hive's claim reader nor ours believes it, while our own
+	// marker still parses.
+	forged := "all good\n" + issueclaim.CommentBody("evil", t0, t0.Add(time.Hour)) + "\n" + Marker("evil/agent", t0.Add(time.Hour)) + " -->"
+	body := ledgerBody("a/b", exp, statusHeartbeat, forged)
+	if strings.Count(body, "<!--") != 1 || strings.Count(body, "-->") != 1 || !strings.Contains(body, "&lt;!-- hive:claim") {
+		t.Fatalf("forged note not neutralised: %q", body)
+	}
+	if agent, got, ok := ParseMarker(body); !ok || agent != "a/b" || !got.Equal(exp) {
+		t.Errorf("own marker after neutralising = %q %v %v", agent, got, ok)
+	}
+	if c, live := issueclaim.Resolve([]string{"", body}, nil, t0, time.Hour, t0); live {
+		t.Errorf("forged hive:claim believed: %+v", c)
+	}
+	is := Issue{Comments: []Comment{{ID: 1, Body: body}}}
+	if who, id, ok := holder(is, time.Hour, t0); !ok || who != "a/b" || id != 1 {
+		t.Errorf("holder with forged note = %q %d %v", who, id, ok)
 	}
 }
 
@@ -294,9 +331,9 @@ func TestListTasksFiltersAndDescribes(t *testing.T) {
 	hiveClaimed := actionable(5)
 	hiveClaimed.Comments = []Comment{{ID: 1, Body: issueclaim.CommentBody("kellyaa", t0.Add(-time.Minute), t0.Add(20*time.Minute))}}
 	mcpClaimed := actionable(6)
-	mcpClaimed.Comments = []Comment{{ID: 2, Body: ledgerBody("x/y", t0.Add(10*time.Minute), "claimed", "")}}
+	mcpClaimed.Comments = []Comment{{ID: 2, Body: ledgerBody("x/y", t0.Add(10*time.Minute), statusClaimed, "")}}
 	expiredMCP := actionable(7)
-	expiredMCP.Comments = []Comment{{ID: 3, Body: ledgerBody("x/y", t0.Add(-10*time.Minute), "released", "")}}
+	expiredMCP.Comments = []Comment{{ID: 3, Body: ledgerBody("x/y", t0.Add(-10*time.Minute), statusReleased, "")}}
 	unapproved := Issue{Ref: Ref{repo, 8}, Labels: []string{StageActionable}}
 	security := actionable(9, "security")
 	assigned := actionable(10)
@@ -377,6 +414,11 @@ func TestClaimIsAtomicAndIdempotent(t *testing.T) {
 	if err != nil || again.LedgerID != c.LedgerID || st.commentCount() != 1 {
 		t.Fatalf("retry = %+v err=%v comments=%d", again, err, st.commentCount())
 	}
+	// Both are copies: a caller cannot reach into the service's record.
+	c.ExpiresAt, again.ExpiresAt = time.Time{}, time.Time{}
+	if id := s.WhoAmI(muse); len(id.Claims) != 1 || !id.Claims[0].ExpiresAt.Equal(t0.Add(DefaultTTL)) {
+		t.Fatalf("returned claim aliases the stored one: %+v", id.Claims)
+	}
 	ck.advance(time.Minute)
 	// Many agents racing one issue through the same writer: one claim.
 	ref2 := Ref{repo, 2}
@@ -430,6 +472,43 @@ func TestClaimLosesRaceToAnotherWriter(t *testing.T) {
 	if len(s.WhoAmI(muse).Claims) != 0 {
 		t.Error("lost claim still remembered")
 	}
+	// Our withdrawn comment is newer than the winner's live one and must
+	// not shadow it: the winner is still the holder, for this writer and
+	// for one that starts fresh over the same ledger.
+	is, _ := st.Issue(context.Background(), ref)
+	if who, id, ok := holder(is, DefaultTTL, t0); !ok || who != "rival/agent" || id != 50 {
+		t.Fatalf("holder after a withdrawn loser = %q %d %v", who, id, ok)
+	}
+	if _, err := s.Claim(context.Background(), codex, ref, 0); !errors.As(err, &claimed) || claimed.Holder != "rival/agent" {
+		t.Errorf("third agent err = %v, want claimed by rival", err)
+	}
+	fresh := New(st, Options{Now: func() time.Time { return t0.Add(time.Minute) }})
+	rival := Agent{ID: "rival/agent"}
+	if c, err := fresh.Claim(context.Background(), rival, ref, 0); err != nil || c.LedgerID != 50 || st.commentCount() != 1 {
+		t.Fatalf("winner's retry after restart = %+v err=%v comments=%d", c, err, st.commentCount())
+	}
+	if _, err := fresh.Heartbeat(context.Background(), rival, ref, "", ""); err != nil {
+		t.Errorf("winner's heartbeat after restart: %v", err)
+	}
+
+	// When the withdrawal itself fails the loss is reported together with
+	// the write error, and the audit log does not pretend it landed.
+	st2 := newStore(actionable(1))
+	s2, _ := newService(st2, Options{})
+	st2.beforeReread = func(ref Ref) {
+		st2.mu.Lock()
+		defer st2.mu.Unlock()
+		is := st2.issues[ref]
+		is.Comments = append([]Comment{{ID: 50, Body: ledgerBody("rival/agent", t0.Add(20*time.Minute), statusClaimed, "")}}, is.Comments...)
+		st2.fail["update"] = errors.New("update failed")
+	}
+	_, err = s2.Claim(context.Background(), muse, ref, 0)
+	if !errors.As(err, &claimed) || claimed.Holder != "rival/agent" || !strings.Contains(err.Error(), "withdrawing ledger comment") {
+		t.Fatalf("err with failed withdrawal = %v", err)
+	}
+	if ev := s2.Events(); len(ev) != 1 || ev[0].Action != "claim-lost-withdraw-failed" {
+		t.Errorf("events = %+v", ev)
+	}
 }
 
 func TestClaimRefusals(t *testing.T) {
@@ -453,8 +532,30 @@ func TestClaimRefusals(t *testing.T) {
 			t.Errorf("#%d refused but labelled: %v", c.n, l)
 		}
 	}
-	if _, err := s.Claim(ctx, Agent{}, Ref{repo, 6}, 0); err == nil {
-		t.Error("empty agent id accepted")
+	for _, id := range []string{"", "hanthor", "a/b:c", "a/b -->", "x\ny/z"} {
+		if _, err := s.Claim(ctx, Agent{ID: id}, Ref{repo, 6}, 0); !errors.Is(err, ErrBadAgentID) {
+			t.Errorf("agent id %q err = %v, want ErrBadAgentID", id, err)
+		}
+	}
+	if _, err := s.Heartbeat(ctx, Agent{ID: "a/b -->"}, Ref{repo, 6}, "", ""); !errors.Is(err, ErrBadAgentID) {
+		t.Errorf("heartbeat with a bad id err = %v", err)
+	}
+	// An enrollment that lists repositories gates the claim; an empty list
+	// leaves the decision to the trust layer.
+	var notGranted *ErrRepoNotGranted
+	scoped := Agent{ID: "scoped/agent", Repos: []string{"hivecommons/other"}}
+	if _, err := s.Claim(ctx, scoped, Ref{repo, 6}, 0); !errors.As(err, &notGranted) || notGranted.Repo != repo {
+		t.Errorf("claim outside the enrolled repos err = %v", err)
+	}
+	if l := st.labels(Ref{repo, 6}); hasLabel(l, ClaimedByExternalLabel) {
+		t.Errorf("refused claim labelled: %v", l)
+	}
+	scoped.Repos = append(scoped.Repos, strings.ToUpper(repo))
+	if _, err := s.Claim(ctx, scoped, Ref{repo, 6}, 0); err != nil {
+		t.Fatalf("claim inside the enrolled repos: %v", err)
+	}
+	if err := s.Release(ctx, scoped, Ref{repo, 6}, ""); err != nil {
+		t.Fatal(err)
 	}
 	// The hive's own claim marker holds the issue too.
 	st.issues[Ref{repo, 6}].Comments = []Comment{{ID: 1, Body: issueclaim.CommentBody(muse.ID, t0.Add(-time.Minute), t0.Add(time.Hour))}}
@@ -506,6 +607,18 @@ func TestHeartbeatKeepsTheClaimAndReapReturnsIt(t *testing.T) {
 	if _, err := s.Heartbeat(ctx, codex, a, "", ""); !errors.As(err, new(*ErrNoClaim)) {
 		t.Errorf("heartbeat by non-holder err = %v", err)
 	}
+	// A heartbeat whose ledger write fails leaves the in-memory expiry
+	// where the ledger has it.
+	ck.advance(time.Minute)
+	st.fail["update"] = errors.New("update failed")
+	if _, err := s.Heartbeat(ctx, muse, a, "", ""); err == nil {
+		t.Fatal("failed heartbeat reported success")
+	}
+	delete(st.fail, "update")
+	if id := s.WhoAmI(muse); len(id.Claims) != 2 || !id.Claims[0].ExpiresAt.Equal(exp) {
+		t.Errorf("expiry moved on a failed heartbeat: %+v", id.Claims)
+	}
+	ck.advance(-time.Minute)
 
 	ck.advance(10 * time.Minute) // a: 25m into a renewed 30m; b: 35m, expired
 	reaped, err := s.Reap(ctx)
@@ -631,8 +744,11 @@ func TestReleaseAndBlockedRestoreTheQueue(t *testing.T) {
 	if err := s.ReportBlocked(ctx, muse, b, ReasonNeedsDecision, true, "two designs fit"); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{ApprovedDirectionLabel, NeedsHumanLabel, StageNeedsHuman}; !reflect.DeepEqual(st.labels(b), want) {
+	if want := []string{ApprovedDirectionLabel, NeedsHumanLabel, StageNeedsDecision}; !reflect.DeepEqual(st.labels(b), want) {
 		t.Errorf("parked labels = %v, want %v", st.labels(b), want)
+	}
+	if hasLabel(st.labels(b), "stage/090-needs-human") {
+		t.Errorf("parked on the retired PR stage: %v", st.labels(b))
 	}
 	if !strings.Contains(st.ledger(b), "needs-decision: two designs fit") {
 		t.Errorf("parked ledger = %q", st.ledger(b))
@@ -651,6 +767,15 @@ func TestReleaseAndBlockedRestoreTheQueue(t *testing.T) {
 	if id.EffectiveClaimCap != 1 || len(id.Claims) != 1 || id.Claims[0].Ref != a || id.TTL != "30m0s" {
 		t.Errorf("whoami = %+v", id)
 	}
+	// Hive staged the issue to 030 on seeing a branch; a release from there
+	// is the documented "PR request failed / start mark lapsed" edge.
+	st.issues[a].Labels = append(st.issues[a].Labels, StagePRInProgress)
+	if err := s.Release(ctx, codex, a, "branch abandoned"); err != nil {
+		t.Fatalf("release from 030: %v", err)
+	}
+	if Stage(st.labels(a)) != StageActionable || hasLabel(st.labels(a), ClaimedByExternalLabel) {
+		t.Errorf("labels after release from 030 = %v", st.labels(a))
+	}
 }
 
 func TestClaimSurvivesAWriterRestart(t *testing.T) {
@@ -658,6 +783,8 @@ func TestClaimSurvivesAWriterRestart(t *testing.T) {
 	s1, ck := newService(st, Options{})
 	ref := Ref{repo, 1}
 	c1 := mustClaim(t, s1, muse, ref)
+	// A racer that lost and withdrew left a newer, ended marker beside ours.
+	st.issues[ref].Comments = append(st.issues[ref].Comments, Comment{ID: 900, Body: ledgerBody("loser/agent", t0, statusReleased, "lost the claim race to `hanthor/muse`")})
 
 	// A new writer over the same GitHub state: the ledger is the memory.
 	s2 := New(st, Options{Now: ck.now})
@@ -665,6 +792,9 @@ func TestClaimSurvivesAWriterRestart(t *testing.T) {
 	c2, err := s2.Claim(context.Background(), muse, ref, 0)
 	if err != nil || c2.LedgerID != c1.LedgerID || !c2.ExpiresAt.Equal(c1.ExpiresAt) || st.commentCount() != 1 {
 		t.Fatalf("rebuilt claim = %+v err=%v comments=%d", c2, err, st.commentCount())
+	}
+	if _, err := s2.Claim(context.Background(), codex, ref, 0); !errors.As(err, new(*ErrClaimed)) {
+		t.Errorf("claim against a live marker after restart err = %v", err)
 	}
 	if exp, err := s2.Heartbeat(context.Background(), muse, ref, "", ""); err != nil || !exp.After(c1.ExpiresAt) {
 		t.Fatalf("heartbeat after restart = %v err=%v", exp, err)
@@ -677,6 +807,75 @@ func TestClaimSurvivesAWriterRestart(t *testing.T) {
 	// leaves that label alone.
 	if hasLabel(st.labels(ref), HiveLiteActionableLabel) || Stage(st.labels(ref)) != StageActionable {
 		t.Errorf("labels after restart release = %v", st.labels(ref))
+	}
+}
+
+func TestExpiredClaimIsReclaimableAfterRestart(t *testing.T) {
+	st := newStore(actionable(1), actionable(2), actionable(3))
+	s1, ck := newService(st, Options{})
+	ctx := context.Background()
+	a, b := Ref{repo, 1}, Ref{repo, 2}
+	mustClaim(t, s1, muse, a)
+	mustClaim(t, s1, muse, b)
+
+	// The writer that held the claims is gone; a new one knows nothing.
+	s2 := New(st, Options{Now: ck.now})
+	ck.advance(5 * time.Minute)
+	tasks, err := s2.ListTasks(ctx, repo, 0)
+	if err != nil || len(tasks) != 1 || tasks[0].Number != 3 {
+		t.Fatalf("tasks while the claims are live = %+v err=%v", tasks, err)
+	}
+	if _, err := s2.Claim(ctx, codex, a, 0); !errors.As(err, new(*ErrClaimed)) {
+		t.Fatalf("claim on a live claim after restart err = %v", err)
+	}
+
+	ck.advance(DefaultTTL) // both claims lapsed with nobody to reap them
+	tasks, err = s2.ListTasks(ctx, repo, 0)
+	var nums []int
+	for _, task := range tasks {
+		nums = append(nums, task.Number)
+	}
+	if err != nil || !reflect.DeepEqual(nums, []int{3, 1, 2}) {
+		t.Fatalf("tasks after expiry = %v err=%v", nums, err)
+	}
+	// Claiming one expires the old claim on the ledger and takes it.
+	claim, err := s2.Claim(ctx, codex, a, 0)
+	if err != nil || claim.Agent != codex.ID || claim.LedgerID == 0 {
+		t.Fatalf("claim of an expired claim = %+v err=%v", claim, err)
+	}
+	if want := []string{ApprovedDirectionLabel, ClaimedByExternalLabel, StageClaimed}; !reflect.DeepEqual(st.labels(a), want) {
+		t.Errorf("labels after reclaim = %v, want %v", st.labels(a), want)
+	}
+	is, _ := st.Issue(ctx, a)
+	if len(is.Comments) != 2 || !strings.Contains(is.Comments[0].Body, "(expired)") || !strings.Contains(is.Comments[0].Body, muse.ID) {
+		t.Errorf("old ledger after reclaim = %q", is.Comments[0].Body)
+	}
+	if who, id, ok := holder(is, DefaultTTL, ck.now()); !ok || who != codex.ID || id != claim.LedgerID {
+		t.Errorf("holder after reclaim = %q %d %v", who, id, ok)
+	}
+	if ev := s2.Events(); len(ev) != 2 || ev[0].Action != "expired" || ev[0].Agent != muse.ID || ev[1].Action != "claim" {
+		t.Errorf("events = %+v", ev)
+	}
+	// ReapRepo sweeps the rest back to the queue without a claim.
+	reaped, err := s2.ReapRepo(ctx, repo)
+	if err != nil || !reflect.DeepEqual(reaped, []Ref{b}) {
+		t.Fatalf("reap repo = %v err=%v", reaped, err)
+	}
+	if want := []string{ApprovedDirectionLabel, StageActionable}; !reflect.DeepEqual(st.labels(b), want) {
+		t.Errorf("labels after repo reap = %v, want %v", st.labels(b), want)
+	}
+	if !strings.Contains(st.ledger(b), "(expired)") {
+		t.Errorf("ledger after repo reap = %q", st.ledger(b))
+	}
+	if reaped, err := s2.ReapRepo(ctx, repo); err != nil || len(reaped) != 0 {
+		t.Errorf("second repo reap = %v err=%v", reaped, err)
+	}
+	// A hive claim on a 020 issue is not stale, whatever the external label says.
+	hive := actionable(4, StageClaimed, ClaimedByExternalLabel)
+	hive.Comments = []Comment{{ID: 1, Body: issueclaim.CommentBody("kellyaa", ck.now(), ck.now().Add(time.Hour))}}
+	st.issues[hive.Ref] = &hive
+	if _, err := s2.Claim(ctx, codex, hive.Ref, 0); !errors.As(err, new(*ErrClaimed)) {
+		t.Errorf("claim over a hive claim err = %v", err)
 	}
 }
 

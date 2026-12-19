@@ -17,24 +17,32 @@ package contributorqueue
 import (
 	"fmt"
 	"strings"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-// Stage labels the contributor MCP reads and writes. They are the full
-// hive's queue vocabulary, so a transition made here is one Hive's own lanes
-// would have made.
-const (
-	StageActionable             = "stage/010-actionable"
-	StageClaimed                = "stage/020-claimed"
-	StagePRInProgress           = "stage/030-pr-in-progress"
-	StageCoveredByPR            = "stage/040-covered-by-pr"
-	StageReviewPending          = "stage/050-review-pending"
-	StageFixing                 = "stage/070-fixing"
-	StageAwaitingMergeAdmission = "stage/080-awaiting-merge-admission"
-	StageNeedsHuman             = "stage/090-needs-human"
-	StageMergeQueue             = "stage/100-merge-queue"
+// Stage labels the contributor MCP reads and writes, spelled by
+// pkg/stagelabels' Table so a renamed or retired stage cannot be
+// re-declared here. They are the full hive's queue vocabulary, so a
+// transition made here is one Hive's own lanes would have made.
+var (
+	StageActionable   = stagelabels.Actionable.Label()
+	StageClaimed      = stagelabels.Claimed.Label()
+	StagePRInProgress = stagelabels.PRInProgress.Label()
+	StageCoveredByPR  = stagelabels.CoveredByPR.Label()
+	// StageNeedsDecision is the issue-side park, stage/045-needs-decision:
+	// where report_blocked with needs_human leaves an issue. (stage/090 is
+	// a PR-only stage since hivecommons/hive#12528 and is never written.)
+	StageNeedsDecision          = stagelabels.IssueNeedsDecision.Label()
+	StageReviewPending          = stagelabels.ReviewPending.Label()
+	StageFixing                 = stagelabels.Fixing.Label()
+	StageAwaitingMergeAdmission = stagelabels.AwaitingMergeAdmission.Label()
+	StageMergeQueue             = stagelabels.MergeQueue.Label()
+)
 
+const (
 	// StagePrefix opens every stage label.
-	StagePrefix = "stage/"
+	StagePrefix = stagelabels.Prefix
 	// ClaimedByExternalLabel marks an issue an external agent holds through
 	// this package, so dashboards and lanes can tell it from a hive claim.
 	ClaimedByExternalLabel = "hive/claimed-by-external"
@@ -43,7 +51,7 @@ const (
 	// ApprovedDirectionLabel is the maintainer's go-ahead list_tasks requires
 	// by default. Nothing here ever adds it.
 	ApprovedDirectionLabel = "approved-direction"
-	// NeedsHumanLabel is the plain form of StageNeedsHuman.
+	// NeedsHumanLabel is the plain park label that derives StageNeedsDecision.
 	NeedsHumanLabel = "needs-human"
 	// HiveLiteActionableLabel pools an issue for hive-lite's own workers. A
 	// claim removes it so hive-lite does not work the item in parallel; a
@@ -55,18 +63,19 @@ const (
 
 // legal lists, for each stage, the stages a contributor MCP tool may move
 // it to. The edges are the queue's own order (010→020→030/040→050→070→080
-// →100), the park edge to 090 from any working stage, and the two edges back
-// to 010 (release, reap, un-park).
-var legal = map[string][]string{
-	StageActionable:             {StageClaimed},
-	StageClaimed:                {StagePRInProgress, StageCoveredByPR, StageActionable, StageNeedsHuman},
-	StagePRInProgress:           {StageCoveredByPR, StageReviewPending, StageNeedsHuman},
-	StageCoveredByPR:            {StageReviewPending, StageNeedsHuman},
-	StageReviewPending:          {StageFixing, StageAwaitingMergeAdmission, StageNeedsHuman},
-	StageFixing:                 {StageReviewPending, StageAwaitingMergeAdmission, StageNeedsHuman},
-	StageAwaitingMergeAdmission: {StageMergeQueue, StageFixing, StageNeedsHuman},
-	StageMergeQueue:             {},
-	StageNeedsHuman:             {StageActionable},
+// →100), the park edge to 045 from any working stage, and the edges back
+// to 010 (release, reap, a lapsed PR start, un-park), as
+// docs/labels-and-control-signals/stage-labels.md draws them.
+var legal = map[stagelabels.Stage][]stagelabels.Stage{
+	stagelabels.Actionable:             {stagelabels.Claimed},
+	stagelabels.Claimed:                {stagelabels.PRInProgress, stagelabels.CoveredByPR, stagelabels.Actionable, stagelabels.IssueNeedsDecision},
+	stagelabels.PRInProgress:           {stagelabels.CoveredByPR, stagelabels.ReviewPending, stagelabels.Actionable, stagelabels.IssueNeedsDecision},
+	stagelabels.CoveredByPR:            {stagelabels.ReviewPending, stagelabels.IssueNeedsDecision},
+	stagelabels.ReviewPending:          {stagelabels.Fixing, stagelabels.AwaitingMergeAdmission, stagelabels.IssueNeedsDecision},
+	stagelabels.Fixing:                 {stagelabels.ReviewPending, stagelabels.AwaitingMergeAdmission, stagelabels.IssueNeedsDecision},
+	stagelabels.AwaitingMergeAdmission: {stagelabels.MergeQueue, stagelabels.Fixing, stagelabels.IssueNeedsDecision},
+	stagelabels.MergeQueue:             {},
+	stagelabels.IssueNeedsDecision:     {stagelabels.Actionable},
 }
 
 // ErrIllegalTransition is a stage change the state machine does not allow.
@@ -86,24 +95,23 @@ func (e *ErrIllegalTransition) Error() string {
 	return fmt.Sprintf("%s: illegal stage transition to %s (current stage %s)", e.Ref, e.To, cur)
 }
 
-// Stage returns the issue's current stage label, or "" when it carries
-// none. An issue with several stage labels reports the highest, because
-// that is the one Hive's lanes act on.
+// Stage returns the issue's current stage label in its canonical spelling,
+// or "" when it carries none the Table knows. An issue with several stage
+// labels reports the furthest along, because that is the one Hive's lanes
+// act on (stagelabels.Current).
 func Stage(labels []string) string {
-	cur := ""
-	for _, l := range labels {
-		if strings.HasPrefix(strings.ToLower(l), StagePrefix) && l > cur {
-			cur = l
-		}
-	}
-	return cur
+	return stagelabels.Current(labels).Label()
 }
 
 // Legal reports whether the state machine has an edge from the stage the
-// labels carry to the given stage.
+// labels carry to the given stage label.
 func Legal(labels []string, to string) bool {
-	for _, next := range legal[Stage(labels)] {
-		if next == to {
+	want, ok := stagelabels.StageOfLabel(to)
+	if !ok {
+		return false
+	}
+	for _, next := range legal[stagelabels.Current(labels)] {
+		if next == want {
 			return true
 		}
 	}
@@ -116,12 +124,18 @@ func transition(ref Ref, labels []string, to string) (remove []string, err error
 	if !Legal(labels, to) {
 		return nil, &ErrIllegalTransition{Ref: ref, Current: Stage(labels), To: to}
 	}
+	return stageLabelsExcept(labels, to), nil
+}
+
+// stageLabelsExcept returns every stage label in labels other than keep.
+func stageLabelsExcept(labels []string, keep string) []string {
+	var out []string
 	for _, l := range labels {
-		if strings.HasPrefix(strings.ToLower(l), StagePrefix) && l != to {
-			remove = append(remove, l)
+		if strings.HasPrefix(strings.ToLower(l), StagePrefix) && !strings.EqualFold(l, keep) {
+			out = append(out, l)
 		}
 	}
-	return remove, nil
+	return out
 }
 
 // hasLabel reports whether labels carries want, case-insensitively.

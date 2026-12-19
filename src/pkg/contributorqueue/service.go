@@ -73,7 +73,14 @@ type PullRequest struct {
 
 // Store is the GitHub side of the service: reads and the label and comment
 // writes a server-side GitHub App performs on the agent's behalf. The agent
-// itself never needs repository write access.
+// itself never needs repository write access. Every write must go through
+// pkg/writeback's gate like the hive's own writers.
+//
+// PullRequest resolves a caller-supplied URL. Submit checks only that it is
+// https; the implementation must accept URLs on the GitHub host it serves
+// (github.com or its GHES host) and nothing else, so an agent cannot point
+// the service at a server of its choosing, and must report the PR's
+// repository as GitHub names it so Submit's repository check holds.
 type Store interface {
 	ListIssues(ctx context.Context, repo, label string) ([]Issue, error)
 	Issue(ctx context.Context, ref Ref) (Issue, error)
@@ -193,6 +200,17 @@ func (e *ErrClaimCap) Error() string {
 	return fmt.Sprintf("%s already holds %d live claims; release or submit one first", e.Agent, e.Cap)
 }
 
+// ErrRepoNotGranted is a claim in a repository the agent's enrollment does
+// not list.
+type ErrRepoNotGranted struct {
+	Agent string
+	Repo  string
+}
+
+func (e *ErrRepoNotGranted) Error() string {
+	return fmt.Sprintf("%s is not enrolled for %s", e.Agent, e.Repo)
+}
+
 // ErrHeld is a claim on an issue a hold or needs-human label parks.
 type ErrHeld struct {
 	Ref   Ref
@@ -277,20 +295,28 @@ func (s *Service) liveCount(agent string, now time.Time) int {
 	return n
 }
 
-// ListTasks reads the issues at stage/010-actionable in repo and returns the
-// ones a claim may take: approved (unless AllowUnapproved), not held, not
-// parked for a person, not claimed by anyone. limit > 0 truncates.
+// ListTasks reads the issues at stage/010-actionable in repo, plus the ones
+// at stage/020-claimed whose external claim has expired (staleClaim), and
+// returns the ones a claim may take: approved (unless AllowUnapproved), not
+// held, not parked for a person, not claimed by anyone. limit > 0 truncates.
 func (s *Service) ListTasks(ctx context.Context, repo string, limit int) ([]Task, error) {
 	issues, err := s.store.ListIssues(ctx, repo, StageActionable)
 	if err != nil {
 		return nil, err
 	}
+	claimed, err := s.store.ListIssues(ctx, repo, StageClaimed)
+	if err != nil {
+		return nil, err
+	}
+	issues = append(issues, claimed...)
 	now := s.opts.Now()
 	var tasks []Task
+	seen := map[Ref]bool{}
 	for _, is := range issues {
-		if s.offerable(is, now) != nil {
+		if seen[is.Ref] || s.offerable(is, now) != nil {
 			continue
 		}
+		seen[is.Ref] = true
 		tasks = append(tasks, describe(is))
 		if limit > 0 && len(tasks) == limit {
 			break
@@ -299,19 +325,22 @@ func (s *Service) ListTasks(ctx context.Context, repo string, limit int) ([]Task
 	return tasks, nil
 }
 
-// offerable returns why the issue may not be claimed right now, or nil.
+// offerable returns why the issue may not be claimed right now, or nil. An
+// issue a departed writer left at stage/020-claimed with an expired
+// external claim is offerable: Claim expires it on the way in.
 func (s *Service) offerable(is Issue, now time.Time) error {
 	if l := holdLabel(is.Labels); l != "" {
 		return &ErrHeld{Ref: is.Ref, Label: l}
 	}
-	if hasLabel(is.Labels, NeedsHumanLabel) || hasLabel(is.Labels, StageNeedsHuman) {
+	if hasLabel(is.Labels, NeedsHumanLabel) || Stage(is.Labels) == StageNeedsDecision {
 		return &ErrHeld{Ref: is.Ref, Label: NeedsHumanLabel}
 	}
-	if Stage(is.Labels) != StageActionable {
+	_, stale := staleClaim(is, s.opts.TTL, now)
+	if Stage(is.Labels) != StageActionable && !stale {
 		return &ErrIllegalTransition{Ref: is.Ref, Current: Stage(is.Labels), To: StageClaimed}
 	}
 	for _, l := range is.Labels {
-		if strings.HasPrefix(strings.ToLower(l), ClaimedByPrefix) {
+		if strings.HasPrefix(strings.ToLower(l), ClaimedByPrefix) && !(stale && strings.EqualFold(l, ClaimedByExternalLabel)) {
 			return &ErrClaimed{Ref: is.Ref, Holder: l}
 		}
 	}
@@ -378,14 +407,33 @@ func describe(is Issue) Task {
 	return t
 }
 
+// checkAgent refuses an identity outside the `<sponsor>/<name>` shape and,
+// when the enrollment lists repositories, a repository outside them.
+func checkAgent(agent Agent, repo string) error {
+	if !ValidAgentID(agent.ID) {
+		return ErrBadAgentID
+	}
+	if len(agent.Repos) == 0 {
+		return nil
+	}
+	for _, r := range agent.Repos {
+		if strings.EqualFold(strings.TrimSpace(r), repo) {
+			return nil
+		}
+	}
+	return &ErrRepoNotGranted{Agent: agent.ID, Repo: repo}
+}
+
 // Claim takes ref for agent. It is an atomic compare-and-set against the
 // issue as GitHub shows it: the claim lands only while the issue is still
-// at stage/010-actionable with no live holder. A retry by the same agent
-// returns the existing claim without writing. ttl <= 0 takes the service
-// TTL; larger than MaxTTL is clamped.
+// at stage/010-actionable with no live holder, or at stage/020-claimed
+// under an external claim that expired while no writer was running (that
+// claim is expired first). A retry by the same agent returns a copy of the
+// existing claim without writing. ttl <= 0 takes the service TTL; larger
+// than MaxTTL is clamped.
 func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Duration) (*Claim, error) {
-	if agent.ID == "" {
-		return nil, errors.New("contributorqueue: agent id is required")
+	if err := checkAgent(agent, ref.Repo); err != nil {
+		return nil, err
 	}
 	if ttl <= 0 {
 		ttl = s.opts.TTL
@@ -408,20 +456,32 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 			return nil, &ErrClaimed{Ref: ref, Holder: who}
 		}
 		if c := s.claims[ref]; c != nil && c.Agent == agent.ID {
-			return c, nil
+			cp := *c
+			return &cp, nil
 		}
 		// A claim this writer does not remember (a restart) but the ledger
 		// does: rebuild it from the marker so the retry is still idempotent.
 		_, expiry, _ := ParseMarker(ledgerComment(is, ledgerID))
 		c := &Claim{Ref: ref, Agent: agent.ID, ClaimedAt: now, ExpiresAt: expiry, LedgerID: ledgerID}
 		s.claims[ref] = c
-		return c, nil
+		cp := *c
+		return &cp, nil
 	}
 	if err := s.offerable(is, now); err != nil {
 		return nil, err
 	}
 	if n, limit := s.liveCount(agent.ID, now), s.capFor(agent); n >= limit {
 		return nil, &ErrClaimCap{Agent: agent.ID, Cap: limit}
+	}
+	if stale, ok := staleClaim(is, s.opts.TTL, now); ok {
+		// A departed writer's expired claim: return the issue to 010 on
+		// labels and ledger first, so the claim below is the ordinary
+		// 010→020 edge.
+		if _, err := s.expire(ctx, is.Labels, stale, now); err != nil {
+			return nil, err
+		}
+		delete(s.claims, ref)
+		is.Labels = labelsAfterExpiry(is.Labels)
 	}
 	remove, err := transition(ref, is.Labels, StageClaimed)
 	if err != nil {
@@ -441,7 +501,7 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 		}
 	}
 	expiry := now.Add(ttl)
-	id, err := s.store.CreateComment(ctx, ref, ledgerBody(agent.ID, expiry, "claimed", ""))
+	id, err := s.store.CreateComment(ctx, ref, ledgerBody(agent.ID, expiry, statusClaimed, ""))
 	if err != nil {
 		return nil, err
 	}
@@ -452,14 +512,34 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 		return nil, err
 	}
 	if who, _, ok := firstLiveMarker(again, now); ok && who != agent.ID {
-		_ = s.store.UpdateComment(ctx, ref, id, ledgerBody(agent.ID, now, "released", "lost the claim race to `"+who+"`"))
+		lost := &ErrClaimed{Ref: ref, Holder: who}
+		if err := s.store.UpdateComment(ctx, ref, id, ledgerBody(agent.ID, now, statusReleased, "lost the claim race to `"+who+"`")); err != nil {
+			// Our marker is still live and newest: until it is withdrawn a
+			// restarted writer would read us as the holder. Say so rather
+			// than record the loss as if the withdrawal had landed.
+			s.record(agent.ID, ref, "claim-lost-withdraw-failed", who)
+			return nil, errors.Join(lost, fmt.Errorf("withdrawing ledger comment %d: %w", id, err))
+		}
 		s.record(agent.ID, ref, "claim-lost", who)
-		return nil, &ErrClaimed{Ref: ref, Holder: who}
+		return nil, lost
 	}
 	c := &Claim{Ref: ref, Agent: agent.ID, ClaimedAt: now, ExpiresAt: expiry, LedgerID: id, restoreHiveLite: restore}
 	s.claims[ref] = c
 	s.record(agent.ID, ref, "claim", expiry.Format(time.RFC3339))
-	return c, nil
+	cp := *c
+	return &cp, nil
+}
+
+// labelsAfterExpiry is the label set expire leaves: every stage label and
+// the external-claim label gone, stage/010-actionable present.
+func labelsAfterExpiry(labels []string) []string {
+	out := []string{StageActionable}
+	for _, l := range labels {
+		if !strings.HasPrefix(strings.ToLower(l), StagePrefix) && !strings.EqualFold(l, ClaimedByExternalLabel) {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // firstLiveMarker returns the oldest live contributor-claim marker on the
@@ -506,6 +586,9 @@ func (s *Service) live(ctx context.Context, agent string, ref Ref, now time.Time
 // Heartbeat extends the agent's claim on ref by the service TTL and writes
 // the new expiry into the ledger comment in place. No new comment is posted.
 func (s *Service) Heartbeat(ctx context.Context, agent Agent, ref Ref, status, note string) (time.Time, error) {
+	if !ValidAgentID(agent.ID) {
+		return time.Time{}, ErrBadAgentID
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.opts.Now().UTC()
@@ -513,16 +596,19 @@ func (s *Service) Heartbeat(ctx context.Context, agent Agent, ref Ref, status, n
 	if err != nil {
 		return time.Time{}, err
 	}
-	c.ExpiresAt = now.Add(s.opts.TTL)
+	next := now.Add(s.opts.TTL)
 	line := strings.TrimSpace(status)
 	if note = strings.TrimSpace(note); note != "" {
 		line = strings.TrimSpace(line + ": " + note)
 	}
-	if err := s.store.UpdateComment(ctx, ref, c.LedgerID, ledgerBody(agent.ID, c.ExpiresAt, "heartbeat", line)); err != nil {
+	// The ledger is authoritative: the in-memory expiry moves only once
+	// the write has landed.
+	if err := s.store.UpdateComment(ctx, ref, c.LedgerID, ledgerBody(agent.ID, next, statusHeartbeat, line)); err != nil {
 		return time.Time{}, err
 	}
+	c.ExpiresAt = next
 	s.record(agent.ID, ref, "heartbeat", line)
-	return c.ExpiresAt, nil
+	return next, nil
 }
 
 // Release gives the claim back: the issue returns to stage/010-actionable
@@ -530,12 +616,12 @@ func (s *Service) Heartbeat(ctx context.Context, agent Agent, ref Ref, status, n
 func (s *Service) Release(ctx context.Context, agent Agent, ref Ref, reason string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.end(ctx, agent.ID, ref, StageActionable, "released", reason, nil, true)
+	return s.end(ctx, agent, ref, StageActionable, statusReleased, reason, nil, true)
 }
 
 // ReportBlocked ends the claim with a structured reason. With needsHuman
-// the issue parks at stage/090-needs-human and needs-human; otherwise it
-// returns to stage/010-actionable for the next agent.
+// the issue parks at stage/045-needs-decision with needs-human; otherwise
+// it returns to stage/010-actionable for the next agent.
 func (s *Service) ReportBlocked(ctx context.Context, agent Agent, ref Ref, reason string, needsHuman bool, note string) error {
 	switch reason {
 	case ReasonMissingInfo, ReasonNeedsDecision, ReasonInfra, ReasonQuotaFrozen, ReasonDuplicate:
@@ -549,9 +635,9 @@ func (s *Service) ReportBlocked(ctx context.Context, agent Agent, ref Ref, reaso
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if needsHuman {
-		return s.end(ctx, agent.ID, ref, StageNeedsHuman, "blocked", detail, []string{NeedsHumanLabel}, false)
+		return s.end(ctx, agent, ref, StageNeedsDecision, statusBlocked, detail, []string{NeedsHumanLabel}, false)
 	}
-	return s.end(ctx, agent.ID, ref, StageActionable, "blocked", detail, nil, true)
+	return s.end(ctx, agent, ref, StageActionable, statusBlocked, detail, nil, true)
 }
 
 var issueRefPattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9/])#(\d+)\b|/issues/(\d+)\b`)
@@ -588,7 +674,7 @@ func (s *Service) Submit(ctx context.Context, agent Agent, ref Ref, prURL, summa
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.end(ctx, agent.ID, ref, StageCoveredByPR, "submitted", note.String(), nil, false); err != nil {
+	if err := s.end(ctx, agent, ref, StageCoveredByPR, statusSubmitted, note.String(), nil, false); err != nil {
 		return nil, err
 	}
 	return &Submission{Ref: ref, Agent: agent.ID, PRURL: prURL, Stage: StageCoveredByPR}, nil
@@ -607,21 +693,40 @@ func referencesIssue(pr PullRequest, number int) bool {
 // end finishes the agent's claim on ref by moving the issue to stage `to`,
 // dropping the external-claim label, optionally restoring hive-lite's pool
 // label, and writing the outcome into the ledger comment. Caller holds mu.
-func (s *Service) end(ctx context.Context, agent string, ref Ref, to, status, note string, extra []string, restore bool) error {
+func (s *Service) end(ctx context.Context, agent Agent, ref Ref, to string, status ledgerStatus, note string, extra []string, restore bool) error {
+	if !ValidAgentID(agent.ID) {
+		return ErrBadAgentID
+	}
 	now := s.opts.Now().UTC()
-	c, is, err := s.live(ctx, agent, ref, now)
+	c, is, err := s.live(ctx, agent.ID, ref, now)
 	if err != nil {
 		return err
 	}
 	if err := s.move(ctx, ref, is.Labels, to, extra, restore && c.restoreHiveLite); err != nil {
 		return err
 	}
-	if err := s.store.UpdateComment(ctx, ref, c.LedgerID, ledgerBody(agent, now, status, note)); err != nil {
+	if err := s.store.UpdateComment(ctx, ref, c.LedgerID, ledgerBody(agent.ID, now, status, note)); err != nil {
 		return err
 	}
 	delete(s.claims, ref)
-	s.record(agent, ref, status, note)
+	s.record(agent.ID, ref, string(status), note)
 	return nil
+}
+
+// expire returns a claim's issue to stage/010-actionable and writes the
+// expiry into its ledger comment, when that comment still exists. moved
+// reports whether the labels changed: a label write error leaves the issue
+// as it was, a ledger write error comes after the issue has been reopened.
+// Caller holds mu.
+func (s *Service) expire(ctx context.Context, labels []string, c Claim, now time.Time) (moved bool, err error) {
+	if err := s.move(ctx, c.Ref, labels, StageActionable, nil, c.restoreHiveLite); err != nil {
+		return false, err
+	}
+	s.record(c.Agent, c.Ref, string(statusExpired), "")
+	if c.LedgerID == 0 {
+		return true, nil
+	}
+	return true, s.store.UpdateComment(ctx, c.Ref, c.LedgerID, ledgerBody(c.Agent, now, statusExpired, "no heartbeat before "+c.ExpiresAt.Format(time.RFC3339)))
 }
 
 // move applies one stage transition with its label writes.
@@ -672,21 +777,59 @@ func (s *Service) Reap(ctx context.Context) ([]Ref, error) {
 			delete(s.claims, ref)
 			continue
 		}
-		if err := s.move(ctx, ref, is.Labels, StageActionable, nil, c.restoreHiveLite); err != nil {
+		moved, err := s.expire(ctx, is.Labels, *c, now)
+		if err != nil {
 			errs = append(errs, err)
+		}
+		if !moved {
 			continue
 		}
-		if err := s.store.UpdateComment(ctx, ref, c.LedgerID, ledgerBody(c.Agent, now, "expired", "no heartbeat before "+c.ExpiresAt.Format(time.RFC3339))); err != nil {
-			errs = append(errs, err)
-		}
 		delete(s.claims, ref)
-		s.record(c.Agent, ref, "expired", "")
 		reaped = append(reaped, ref)
 	}
-	sort.Slice(reaped, func(i, j int) bool {
-		return reaped[i].Repo < reaped[j].Repo || reaped[i].Repo == reaped[j].Repo && reaped[i].Number < reaped[j].Number
-	})
+	sortRefs(reaped)
 	return reaped, errors.Join(errs...)
+}
+
+// ReapRepo sweeps repo for issues a writer that no longer runs left at
+// stage/020-claimed under an expired external claim (staleClaim) and
+// returns each to stage/010-actionable with a ledger note. It is the
+// restart-safe counterpart of Reap, which only knows this process's claims.
+// A reopened issue does not get hive-lite/actionable back: no record says
+// whether the claim removed it.
+func (s *Service) ReapRepo(ctx context.Context, repo string) ([]Ref, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.opts.Now().UTC()
+	issues, err := s.store.ListIssues(ctx, repo, StageClaimed)
+	if err != nil {
+		return nil, err
+	}
+	var reaped []Ref
+	var errs []error
+	for _, is := range issues {
+		stale, ok := staleClaim(is, s.opts.TTL, now)
+		if !ok {
+			continue
+		}
+		moved, err := s.expire(ctx, is.Labels, stale, now)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if !moved {
+			continue
+		}
+		delete(s.claims, is.Ref)
+		reaped = append(reaped, is.Ref)
+	}
+	sortRefs(reaped)
+	return reaped, errors.Join(errs...)
+}
+
+func sortRefs(refs []Ref) {
+	sort.Slice(refs, func(i, j int) bool {
+		return refs[i].Repo < refs[j].Repo || refs[i].Repo == refs[j].Repo && refs[i].Number < refs[j].Number
+	})
 }
 
 // WhoAmI reports the agent's identity, effective caps and live claims.
