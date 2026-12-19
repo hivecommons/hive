@@ -1,0 +1,1 @@
+- Let hive decide no longer parks a pull request owner-only just because its review question names a token or a credential: on a PR the delegate now requires an explicit ask for an owner action, so code reviews of a token-issuing endpoint or a credential-delivery rule get a decision instead of a "rotate the token named in the title" note (hivecommons/hive#25414, #25422).
