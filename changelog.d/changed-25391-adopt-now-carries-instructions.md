@@ -1,0 +1,1 @@
+- An operator's Adopt now comment is now recorded on the hive's copy as a change request, the same as a dashboard direction, so the copy is held for its author agent to act on the instructions instead of merging the original commits unchanged ([#25391](https://github.com/hivecommons/hive/issues/25391)).

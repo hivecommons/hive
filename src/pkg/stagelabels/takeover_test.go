@@ -94,3 +94,32 @@ func TestStoreTakeover(t *testing.T) {
 		t.Fatalf("reloaded: %+v", r)
 	}
 }
+
+// The operator's Adopt now comment (hivecommons/hive#25391) rides on the
+// pending forced mark: stored only while one is pending, trimmed, and
+// cleared by a fresh Adopt now and by the adoption attempt, so a later
+// takeover never replays an old operator's instructions.
+func TestStoreAdoptionForcedInstructions(t *testing.T) {
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	st := NewStore(filepath.Join(t.TempDir(), "s.json"), func() time.Time { return now })
+	key := Key("hivecommons/hive", 25239)
+	st.Observe(key, ReturnedToContributor, "waiting")
+	st.NoteAdoptionForcedInstructions(key, "fix X")
+	if r, _ := st.Get(key); r.AdoptForcedNote != "" {
+		t.Fatalf("instructions stored without a forced adoption: %+v", r)
+	}
+	st.NoteAdoptionForced(key, "op", now)
+	st.NoteAdoptionForcedInstructions(key, "  fix X  ")
+	if r, _ := st.Get(key); r.AdoptForcedNote != "fix X" {
+		t.Fatalf("note = %q", r.AdoptForcedNote)
+	}
+	st.NoteAdoptionForced(key, "op", now)
+	if r, _ := st.Get(key); r.AdoptForcedNote != "" {
+		t.Fatalf("a new Adopt now kept the old note: %q", r.AdoptForcedNote)
+	}
+	st.NoteAdoptionForcedInstructions(key, "fix Y")
+	st.MarkAdopted(key, "aaa", 9, now)
+	if r, _ := st.Get(key); r.AdoptForcedNote != "" {
+		t.Fatalf("MarkAdopted kept the note: %q", r.AdoptForcedNote)
+	}
+}
