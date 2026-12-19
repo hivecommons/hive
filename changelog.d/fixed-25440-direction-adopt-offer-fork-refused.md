@@ -1,1 +1,0 @@
-- After "Let hive decide" gives a direction on a fork PR the hive cannot adopt (`fork-rehome-refused`), the Activity Monitor no longer shows "adopt due to no response" on `070-fixing` once the author stays silent; the row keeps its decision park and says the hive cannot adopt this fork head ([#25440](https://github.com/hivecommons/hive/issues/25440)).
