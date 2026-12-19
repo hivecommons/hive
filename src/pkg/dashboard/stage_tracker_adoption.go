@@ -482,7 +482,7 @@ func stageTrackerAdoptionBlockedText(blockedBy, policy string) string {
 		}
 		return "author maintains this repository"
 	case stagelabels.AdoptBlockedForkRehomeRefused:
-		return "the hive cannot push to this fork's branch, so it will not adopt it; it stays with its author"
+		return "the hive cannot push to this fork's branch, so it will not adopt it; an idle head the hive can move is taken over onto its own branch, otherwise it stays with its author"
 	case stagelabels.AdoptBlockedHumanClaim:
 		return "an owner or maintainer has claimed the issue: the hive will not adopt this PR unless they release the claim"
 	case stagelabels.AdoptBlockedOperatorAdmission:

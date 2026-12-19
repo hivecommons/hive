@@ -147,7 +147,7 @@ func decisionForWaitingOnContributor(it StageTrackerItem, held bool, now time.Ti
 		// adopts a fork head the hive cannot push to, so the question
 		// offers no takeover and the timer's promise is dropped.
 		d.Question = who + " " + gone + ". The hive cannot push to this fork's branch, so it will not adopt the PR and Adopt now cannot take it over; reroute its follow-up work to another clanker, or leave it with its author?"
-		d.Blocker = "The PR waits on " + who + "'s hive; the hive cannot push to this fork's branch, so it will not adopt it (" + a.BlockedBy + "). It stays with its author."
+		d.Blocker = "The PR waits on " + who + "'s hive; the hive cannot push to this fork's branch, so it will not adopt it (" + a.BlockedBy + "). An idle head the hive can move is taken over onto its own branch; otherwise it stays with its author."
 	}
 	if held {
 		d.Blocker += " " + decisionHeldBlocker(it.Hold)
