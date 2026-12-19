@@ -374,6 +374,12 @@ func stageTrackerDecisionForRow(it StageTrackerItem, verdict *review.Aggregate, 
 		// Parked because its agent filed the issue it works on for outside
 		// help: only releasing that issue moves it (hivecommons/hive#24141).
 		return decisionForFiledForHelpPR(it, held)
+	case it.Kind == "pr" && stageTrackerReviewDecisionAnsweredHere(it):
+		// The reviewer's question was answered on this head: what is left is
+		// another trusted account's approval, which the review hold's own
+		// wait names. Asking for the decision again would re-park a question
+		// that is already answered (hivecommons/hive#25370).
+		return nil
 	case it.Kind == "pr" && (it.Stage == stagelabels.NeedsDecision.Number() || slices.Contains(it.Modifiers, modNeedsDecision)):
 		return decisionForPR(it, verdict, sentinelLabel, held)
 	case it.Kind == "pr" && it.Stage == stagelabels.ReadyForHumanMerge.Number() && stageTrackerSentinelHeld(it):
@@ -440,6 +446,12 @@ func stageTrackerDecisionForRow(it StageTrackerItem, verdict *review.Aggregate, 
 			// The author pushed and CI / the re-review for the new head
 			// still run: nothing to decide until the hive has looked
 			// (hivecommons/hive#16021).
+			return nil
+		}
+		if stageTrackerAuthorWorkOnly(it) {
+			// The only named blocker is the head's own CI: that is work for
+			// the author's push or a hive fix, never a decision the board
+			// asks for (stageTrackerAuthorWorkOnly).
 			return nil
 		}
 		return decisionForWaitingOnAuthor(it, held)

@@ -1255,6 +1255,16 @@ func cardPRWaitingBand(row cardPRRow, o *Ownership) OverviewCardBand {
 		// first (ownership_hand_merge_blocked.go).
 		return cardBand(cardBandAuthorUpdate, "wait:"+o.ReasonCode, o.Reason)
 	}
+	if o.ReasonCode == OwnershipReasonReviewSecondApprover {
+		// GitHub refuses the author's own approval, so a recorded answer
+		// waits on another trusted account, not on the author pushing
+		// (ownership_review_holds.go).
+		return cardBand(cardBandWaitingOnItem, "wait:"+o.ReasonCode, o.Reason)
+	}
+	if o.ReasonCode == OwnershipReasonForkRehomeTakeover {
+		// The hive's own supersede carries the fork PR; no person is asked.
+		return cardBand(cardBandWorking, "wait:"+o.ReasonCode, o.Reason)
+	}
 	if kind, ok := hivePRFixDeferredWaiting(o); ok {
 		// A stalled 070 hive PR whose red is deferred to an open shared-CI
 		// incident or to external CI (ownership_hive_fix_stalled.go): the

@@ -54,6 +54,7 @@ func TestAnsweredRequiresHumanLeavesYourTurn(t *testing.T) {
 		dispatch review.DispatchState
 		reqs     []review.HumanChangeRequest
 		code     string // "" = waiting on the hive
+		waiting  string // a waiting-elsewhere code (never your turn)
 	}{
 		{name: "instruction on the current head", verdicts: []review.Aggregate{asked},
 			reqs: []review.HumanChangeRequest{decisionAnswer(pr, "head-2", review.HumanChangeRequestKindChanges, answered)}},
@@ -68,8 +69,8 @@ func TestAnsweredRequiresHumanLeavesYourTurn(t *testing.T) {
 		{name: "no answer", verdicts: []review.Aggregate{asked}, code: OwnershipReasonReviewRequiresHuman},
 		{name: "answer on another head", verdicts: []review.Aggregate{asked},
 			reqs: []review.HumanChangeRequest{decisionAnswer(pr, "head-1", review.HumanChangeRequestKindChanges, answered)}, code: OwnershipReasonReviewRequiresHuman},
-		{name: "a bare approval is left to the release rules", verdicts: []review.Aggregate{asked},
-			reqs: []review.HumanChangeRequest{decisionAnswer(pr, "head-2", review.HumanChangeRequestKindApprove, answered)}, code: OwnershipReasonReviewRequiresHuman},
+		{name: "a bare approval is answered; a second account lifts the hold", verdicts: []review.Aggregate{asked},
+			reqs: []review.HumanChangeRequest{decisionAnswer(pr, "head-2", review.HumanChangeRequestKindApprove, answered)}, waiting: OwnershipReasonReviewSecondApprover},
 		{name: "the swarm asked again after the answer", verdicts: []review.Aggregate{askedAgain},
 			reqs: []review.HumanChangeRequest{decisionAnswer(pr, "head-2", review.HumanChangeRequestKindChanges, answered)}, code: OwnershipReasonReviewRequiresHuman},
 		{name: "a dispatcher hold is still the owner's", verdicts: []review.Aggregate{asked}, dispatch: fixCap,
@@ -79,6 +80,12 @@ func TestAnsweredRequiresHumanLeavesYourTurn(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := decidePROwnership(pr, false, answeredEnv(t, tc.verdicts, tc.dispatch, tc.reqs...))
+			if tc.waiting != "" {
+				if got.YourTurn || !got.WaitingElsewhere || got.ReasonCode != tc.waiting {
+					t.Fatalf("got %+v, want waiting elsewhere %s", got, tc.waiting)
+				}
+				return
+			}
 			if tc.code != "" {
 				checkOwnership11565(t, got, want11565{OwnershipVerbReview, tc.code})
 				return
@@ -151,9 +158,9 @@ func TestAnsweredReviewOnUnpushableAdoptedBranchStaysYourTurn(t *testing.T) {
 
 // A `/hive decision approve` comment recorded on the head answers the
 // review's question, but the board lifts the hold only by the release rules
-// (#12962), which do not read the comment. The row stays the owner's and
-// names the recorded approval and what lifts the hold, instead of saying
-// nobody answered while the PR's reply says the approval is kept.
+// (#12962), which do not read the comment. The row names the recorded
+// approval and what lifts the hold and waits on that second account, instead
+// of re-parking a decision that is already made.
 func TestRecordedDecisionApprovalNamedOnTheReviewHold(t *testing.T) {
 	pr := withHead12329(hivePR11565("stage/070-fixing"), "head-2")
 	asked := verdict12377(pr, "head-2", review.VerdictRequiresHuman) // recorded now-2h
@@ -177,9 +184,18 @@ func TestRecordedDecisionApprovalNamedOnTheReviewHold(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := decidePROwnership(pr, false, answeredEnv(t, tc.verdicts, review.DispatchState{}, tc.reqs...))
-			checkOwnership11565(t, got, want11565{OwnershipVerbReview, OwnershipReasonReviewRequiresHuman})
-			if named := strings.Contains(got.Reason, "@Danathar's /hive decision approve on this head is recorded"); named != tc.named {
-				t.Fatalf("reason %q names the recorded approval = %v, want %v", got.Reason, named, tc.named)
+			// The recorded approval answers the question; what is left is a
+			// second trusted account's approval, which the row names instead
+			// of re-parking the decision as a person's to make.
+			if !tc.named {
+				checkOwnership11565(t, got, want11565{OwnershipVerbReview, OwnershipReasonReviewRequiresHuman})
+				return
+			}
+			if got.YourTurn || !got.WaitingElsewhere || got.ReasonCode != OwnershipReasonReviewSecondApprover {
+				t.Fatalf("got %+v, want waiting elsewhere %s", got, OwnershipReasonReviewSecondApprover)
+			}
+			if !strings.Contains(got.Reason, "@Danathar's decision is recorded on this head") {
+				t.Fatalf("reason %q does not name the recorded approval", got.Reason)
 			}
 		})
 	}

@@ -670,6 +670,11 @@ type StageTrackerItem struct {
 	// as not planned, so the PR may be moot. Unexported: the adopt offering
 	// gate reads it and points at closing the PR instead.
 	linkedIssueNotPlanned bool
+	// reviewAnswered is true when a person's recorded decision stands on this
+	// head after the review verdict that asked it (the same ledger ownership
+	// reads). Unexported: stageTrackerReviewDecisionAnsweredHere reads it so
+	// an answered question is not asked again.
+	reviewAnswered bool
 	// ciReportingStalled is the your-turn decision's instruction for a PR
 	// whose required check GitHub still reports unfinished after its job
 	// finished (ownership_ci_reporting.go), and ciReportingStalledHead the

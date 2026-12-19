@@ -657,6 +657,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			a.Repo = activityPR.Repo
 			currentAggregate = &a
 		}
+		// A person's recorded decision on this head answers the verdict that
+		// asked it, so the row must not ask again (hivecommons/hive#25370).
+		it.reviewAnswered = stageTrackerRecordedReviewAnswer([]string{activityPR.Repo, repoName}, pr.Number, pr.HeadSHA, currentAggregate)
 		it.ReviewActivity = stageTrackerReviewActivity(activityPR, bundle, currentAggregate, dispatchState, status, now)
 		stageTrackerCountPerspectives(it.ReviewActivity, activityPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
 		stageTrackerReviewPendingState(it.ReviewActivity, it.Stage, it.StageSince, reviewerLane)
@@ -836,7 +839,10 @@ var stageTrackerNeedsHumanMods = []string{modNeedsHuman, modNeedsDecision, modUn
 // ownership decision (stageTrackerHumanCounts), as does the SPA's mirror
 // (dashboard stageTrackerItemNeedsHuman): a human decision or action is the
 // only thing that advances the item. A hold wins: a held item is paused, not
-// waiting on a person (hivecommons/hive#15008).
+// waiting on a person (hivecommons/hive#15008). An author-stage row whose only
+// named blocker is CI, or a fork the hive can now supersede, is work for the
+// fix lane rather than a decision (stageTrackerAuthorWorkOnly,
+// stageTrackerForkTakeoverInReach).
 func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	// An advisory waits on nobody: reading and closing it is a courtesy,
 	// not a decision the pipeline is parked on (hivecommons/hive#15381).
@@ -849,6 +855,11 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	if stageTrackerIssueWaitingOnCoveringPR(it) {
 		return false
 	}
+	// A review question a person already answered on this head is not a
+	// decision still owed (stageTrackerReviewDecisionAnsweredHere).
+	if stageTrackerReviewDecisionAnsweredHere(it) {
+		return false
+	}
 	if it.BlockedOwnerReason != "" || stageTrackerFiledForHelpStuckReason(it) != "" {
 		return true
 	}
@@ -859,7 +870,14 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 		return true
 	}
 	humanOwner := it.AuthorKind == authorKindHuman || (it.Adoption != nil && it.Adoption.BlockedBy == stagelabels.AdoptBlockedAuthorPerson)
-	return slices.Contains(stageTrackerNeedsHumanAuthorStages, it.Stage) && humanOwner && !stageTrackerPushPending(it)
+	if !slices.Contains(stageTrackerNeedsHumanAuthorStages, it.Stage) || !humanOwner || stageTrackerPushPending(it) {
+		return false
+	}
+	// A row whose only named blocker is the head's own CI is work, not a
+	// decision: the fix lane, or the author's own push, moves it
+	// (stageTrackerAuthorWorkOnly). A fork-rehome-refused row the hive can now
+	// supersede is the hive's too (stageTrackerForkTakeoverInReach).
+	return !stageTrackerAuthorWorkOnly(it) && !stageTrackerForkTakeoverInReach(it)
 }
 
 // stageTrackerOnHold is the hold-pill fallback, read for rows without an
