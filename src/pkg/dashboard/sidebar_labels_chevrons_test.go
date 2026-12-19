@@ -116,15 +116,3 @@ func TestSidebarChevronIsFirstChild(t *testing.T) {
 		t.Error("the disclosure still carries the right-edge margin that put the chevron last")
 	}
 }
-
-// jsVarLine returns a single-line `var NAME = …;` declaration, so a test runs
-// against the shipped value instead of a copy of it.
-func jsVarLine(t *testing.T, html, name string) string {
-	t.Helper()
-	re := regexp.MustCompile(`(?m)^\s*var ` + regexp.QuoteMeta(name) + ` = [^;]+;`)
-	line := re.FindString(html)
-	if line == "" {
-		t.Fatalf("index.html does not declare var %s", name)
-	}
-	return line
-}
