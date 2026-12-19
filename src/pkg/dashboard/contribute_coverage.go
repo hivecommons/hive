@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/governor"
 )
 
@@ -121,8 +122,9 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 	ordinals := make(map[string]int, len(served))
 	for _, s := range served {
 		// Ordinal per (role, login): exactly the pairs the sidebar collapses
-		// into one aggregate row. The id stays stable while the connection
-		// lives because the order above is deterministic.
+		// into one aggregate row. The order above is deterministic, but the
+		// ordinal is recomputed on every poll, so it renumbers when an earlier
+		// sibling disconnects; treat the id as a display label, not identity.
 		group := s.row.Role + "\x00" + s.row.Login
 		ordinals[group]++
 		s.row.InstanceID = clankerInstanceID(s.row.ContributorID, s.row.Login, ordinals[group])
@@ -131,8 +133,9 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 	return out
 }
 
-// clankerInstanceID is the stable, human-distinguishable identity of one
-// instance: the contributor id plus a one-based ordinal within its
+// clankerInstanceID is a human-distinguishable label for one instance (not a
+// durable identity: the ordinal renumbers when a sibling leaves): the
+// contributor id plus a one-based ordinal within its
 // (role, login) group. The login is the fallback when the profile carries no
 // contributor id.
 func clankerInstanceID(contributorID, login string, ordinal int) string {
@@ -192,6 +195,44 @@ func clankerActiveItemKey(t *WSTaskAssign) string {
 	return "task:" + t.TaskID
 }
 
+// clankerFallbackItemURL builds a link for a held task that carries no URL
+// (a resumed task is rebuilt with ForgeURL set and URL empty). It follows the
+// task's own forge: GitHub (the default) links to github.com, GitLab, Gitea
+// and Forgejo link under the task's ForgeURL with each forge's path shape.
+// A non-GitHub task with no ForgeURL gets no link rather than a fabricated
+// github.com one, and the sidebar renders the item as plain text.
+func clankerFallbackItemURL(t *WSTaskAssign, isPR bool) string {
+	if t == nil || t.Repo == "" || t.Number <= 0 {
+		return ""
+	}
+	num := strconv.Itoa(t.Number)
+	forge := strings.ToLower(strings.TrimSpace(t.Forge))
+	switch forge {
+	case "", config.ForgeGitHub:
+		segment := "issues"
+		if isPR {
+			segment = "pull"
+		}
+		return "https://github.com/" + t.Repo + "/" + segment + "/" + num
+	case config.ForgeGitLab, config.ForgeGitea, config.ForgeForgejo:
+		base := strings.TrimRight(strings.TrimSpace(t.ForgeURL), "/")
+		if !strings.HasPrefix(strings.ToLower(base), "http://") && !strings.HasPrefix(strings.ToLower(base), "https://") {
+			return ""
+		}
+		switch {
+		case forge == config.ForgeGitLab && isPR:
+			return base + "/" + t.Repo + "/-/merge_requests/" + num
+		case forge == config.ForgeGitLab:
+			return base + "/" + t.Repo + "/-/issues/" + num
+		case isPR:
+			return base + "/" + t.Repo + "/pulls/" + num
+		default:
+			return base + "/" + t.Repo + "/issues/" + num
+		}
+	}
+	return ""
+}
+
 // frontendClankerItem copies the operator-visible fields of a held task. The
 // projection is field-by-field so a token, prompt or other task plumbing can
 // never ride along.
@@ -201,12 +242,8 @@ func frontendClankerItem(t *WSTaskAssign, fallbackKind string) FrontendClankerAg
 		kind = fallbackKind
 	}
 	url := strings.TrimSpace(t.URL)
-	if url == "" && t.Repo != "" && t.Number > 0 {
-		segment := "issues"
-		if kind == taskKindFixPR || kind == "pr" {
-			segment = "pull"
-		}
-		url = "https://github.com/" + t.Repo + "/" + segment + "/" + strconv.Itoa(t.Number)
+	if url == "" {
+		url = clankerFallbackItemURL(t, kind == taskKindFixPR || kind == "pr")
 	}
 	return FrontendClankerAgentItem{
 		Repo: t.Repo, Number: t.Number, Kind: kind, State: "working",

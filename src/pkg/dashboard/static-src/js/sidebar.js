@@ -732,15 +732,10 @@
       return /^https?:\/\//i.test(url) ? url : '';
     }
 
+    // The server owns the link (it knows the task's forge); the client never
+    // guesses a host. An item with no URL renders as plain text.
     function _clankerActiveItemURL(item) {
-      const direct = _clankerSafeURL(item && item.url);
-      if (direct) return direct;
-      const repo = String((item && item.repo) || '');
-      const number = Number((item && item.number) || 0) || 0;
-      if (!repo || !number) return '';
-      const kind = String((item && item.kind) || '');
-      const segment = (kind === 'pr' || kind === 'fix-pr') ? 'pull' : 'issues';
-      return 'https://github.com/' + repo + '/' + segment + '/' + number;
+      return _clankerSafeURL(item && item.url);
     }
 
     // One active item: repo#number, title and the state word. Titles and refs
@@ -758,7 +753,7 @@
       const url = _clankerActiveItemURL(item);
       if (!url) return '<div class="oc-clanker-active-item">' + inner + '</div>';
       return '<a class="oc-clanker-active-item" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"' +
-        ' title="' + esc((title ? title + ' - ' : '') + ref + ' on GitHub') + '">' + inner + '</a>';
+        ' title="' + esc((title ? title + ' - ' : '') + ref) + '">' + inner + '</a>';
     }
 
     // One instance row. Its id (contributor id + ordinal) is what tells two

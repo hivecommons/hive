@@ -50,7 +50,7 @@ func TestClankerAgentPayloadIsPerInstanceWithActiveItems(t *testing.T) {
 	if len(runs) != 2 {
 		t.Fatalf("ClankerAgents = %+v, want one entry per connection (2), not one per login", runs)
 	}
-	// Deterministic order: oldest connection first, so ordinals are stable.
+	// Deterministic order: oldest connection first, so ordinals are deterministic.
 	if runs[0].InstanceID != "c-alice-1" || runs[1].InstanceID != "c-alice-2" {
 		t.Fatalf("instance ids = %q, %q; want c-alice-1 and c-alice-2", runs[0].InstanceID, runs[1].InstanceID)
 	}
@@ -114,6 +114,20 @@ func TestClankerItemProjectionAndIds(t *testing.T) {
 	item := frontendClankerItem(&WSTaskAssign{TaskID: "t", Kind: "pr", Repo: "acme/x", Number: 3, Title: "T"}, "task")
 	if item.URL != "https://github.com/acme/x/pull/3" {
 		t.Errorf("pr item = %+v, want a pull URL", item)
+	}
+	// A Forgejo task links under its own forge, never github.com; with no
+	// forge URL it gets no link at all.
+	item = frontendClankerItem(&WSTaskAssign{TaskID: "f", Kind: "pr", Repo: "o/r", Number: 5, Forge: "forgejo", ForgeURL: "https://codeberg.example/"}, "task")
+	if item.URL != "https://codeberg.example/o/r/pulls/5" {
+		t.Errorf("forgejo pr URL = %q", item.URL)
+	}
+	item = frontendClankerItem(&WSTaskAssign{TaskID: "f2", Kind: "issue", Repo: "o/r", Number: 6, Forge: "gitlab", ForgeURL: "https://gl.example"}, "task")
+	if item.URL != "https://gl.example/o/r/-/issues/6" {
+		t.Errorf("gitlab issue URL = %q", item.URL)
+	}
+	item = frontendClankerItem(&WSTaskAssign{TaskID: "f3", Kind: "issue", Repo: "o/r", Number: 7, Forge: "forgejo"}, "task")
+	if item.URL != "" {
+		t.Errorf("forgejo task without forge URL got %q, want no link", item.URL)
 	}
 	// A target-less task still projects its kind and title without inventing
 	// a URL.

@@ -1326,9 +1326,11 @@ type FrontendClankerAgent struct {
 	// someone's laptop, so it is listed too, with Admitted false.
 	Admitted bool `json:"admitted"`
 	// InstanceID names THIS instance among the ones the same person runs for
-	// the same role: the contributor id plus a stable, one-based ordinal
-	// (c-<hex>-1, c-<hex>-2). It is what lets the sidebar list each live
-	// relay instance separately instead of only a ×N count. Empty for an
+	// the same role: the contributor id plus a one-based ordinal
+	// (c-<hex>-1, c-<hex>-2) in connection order. The ordinal is recomputed
+	// each poll, so it renumbers when an earlier sibling leaves: a display
+	// label, not a durable identity. It is what lets the sidebar list each
+	// live relay instance separately instead of only a ×N count. Empty for an
 	// external row, which is named by Instance.
 	InstanceID string `json:"instanceId,omitempty"`
 	// Transport says how this runner reached the hive: "relay" for a live
