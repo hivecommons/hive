@@ -501,8 +501,8 @@ func TestCIQueueForkExclusion(t *testing.T) {
 			t.Fatalf("locked fork PR #1 must be absent from the lane: %+v", item)
 		}
 	}
-	if resp.Items[0].Number != 2 || resp.Items[1].Number != 3 {
-		t.Fatalf("lane = [%d, %d], want fork #2 then same-repo #3, newest first", resp.Items[0].Number, resp.Items[1].Number)
+	if resp.Items[0].Number != 3 || resp.Items[1].Number != 2 {
+		t.Fatalf("lane = [%d, %d], want same-repo #3 then fork #2, newest first", resp.Items[0].Number, resp.Items[1].Number)
 	}
 
 	// The locked fork is also refused at claim time: the claim-time re-check
