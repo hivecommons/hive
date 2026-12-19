@@ -26925,11 +26925,11 @@
                               "type": "integer",
                               "format": "int64"
                             },
-                            "description": "CI lane only: check run ids pinning the failing runs."
+                            "description": "CI lane only: check run ids pinning the failing runs. Not persisted across a hive restart, so empty until the process's first enumeration cycle; checks_url still gives a log link."
                           },
                           "checks_url": {
                             "type": "string",
-                            "description": "CI lane only: link to the PR's checks log."
+                            "description": "CI lane only: link to the failing checks on the PR's own forge. On GitHub, the head's checks page; on another forge, the PR's own page where it shows its statuses."
                           },
                           "labels": {
                             "type": "array",
@@ -26963,6 +26963,32 @@
                           }
                         }
                       }
+                    },
+                    "snapshot_generated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "CI lane only: when the enumeration the page was built from ran."
+                    },
+                    "snapshot_stale_repos": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "CI lane only: repos whose share of the page is the previous successful enumeration (GitHub refused the fetch transiently)."
+                    },
+                    "snapshot_stale_since": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "CI lane only: when the stale share was last read for real."
+                    },
+                    "snapshot_restored_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "CI lane only: set while the page is built from the snapshot a restarted hive read back from disk, before its first enumeration."
+                    },
+                    "snapshot_stale": {
+                      "type": "boolean",
+                      "description": "CI lane only: true when the page is older than the last enumeration cycle (a last-good or restored snapshot); re-check head_sha and the checks on the forge before pushing."
                     }
                   }
                 }

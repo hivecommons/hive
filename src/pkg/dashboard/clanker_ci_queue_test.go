@@ -157,6 +157,67 @@ func TestCIQueueItemShape(t *testing.T) {
 	if it.ClaimedBy != "" || it.ClaimKey == "" {
 		t.Fatalf("fresh item should be unclaimed with a key: %+v", it)
 	}
+	if resp.SnapshotStale {
+		t.Fatalf("a snapshot with no stale markers must not read stale: %+v", resp.clankerLaneSnapshotMeta)
+	}
+}
+
+// TestCIQueueChecksURLFollowsForge pins that checks_url is built on the PR's
+// own forge host: a PR on another forge must not be linked to a same-named
+// repository on github.com, and GitHub's /checks path is used only there.
+func TestCIQueueChecksURLFollowsForge(t *testing.T) {
+	now := time.Now()
+	forge := ciQueueRedPR(2, now.Add(-time.Hour))
+	forge.URL = "https://codeberg.org/myorg/repo1/pulls/2"
+	s := ciQueueTestServer(t, ciQueueRedPR(1, now.Add(-2*time.Hour)), forge)
+
+	resp := ciQueueList(t, s, "alice")
+	if len(resp.Items) != 2 {
+		t.Fatalf("items = %+v, want two", resp.Items)
+	}
+	if got := resp.Items[0].ChecksURL; got != "https://codeberg.org/myorg/repo1/pulls/2" {
+		t.Fatalf("forge checks_url = %q, want the PR's own page", got)
+	}
+	if got := resp.Items[1].ChecksURL; got != "https://github.com/myorg/repo1/commit/head1/checks" {
+		t.Fatalf("github checks_url = %q", got)
+	}
+	if got := clankerCIChecksURL("myorg/repo1", "", "https://github.com/myorg/repo1/pull/9", 9); got != "https://github.com/myorg/repo1/pull/9/checks" {
+		t.Fatalf("no-head github checks_url = %q", got)
+	}
+}
+
+// TestCIQueueSnapshotStalenessSignalled pins that a page built from a
+// last-good or restored snapshot says so, so a worker knows to re-check the
+// head on the forge instead of reading a possibly-green PR as red.
+func TestCIQueueSnapshotStalenessSignalled(t *testing.T) {
+	now := time.Now()
+	s := ciQueueTestServer(t, ciQueueRedPR(1, now.Add(-time.Hour)))
+	generated := now.Add(-10 * time.Minute)
+	staleSince := now.Add(-time.Hour)
+	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{
+		GeneratedAt: generated,
+		StaleRepos:  []string{"myorg/repo1"},
+		StaleSince:  staleSince,
+		PRs:         ghpkg.PRResult{Items: []ghpkg.PullRequest{ciQueueRedPR(1, now.Add(-time.Hour))}},
+	}}
+	resp := ciQueueList(t, s, "alice")
+	if !resp.SnapshotStale || !resp.SnapshotGeneratedAt.Equal(generated) || !resp.SnapshotStaleSince.Equal(staleSince) {
+		t.Fatalf("stale snapshot not signalled: %+v", resp.clankerLaneSnapshotMeta)
+	}
+	if len(resp.SnapshotStaleRepos) != 1 || resp.SnapshotStaleRepos[0] != "myorg/repo1" {
+		t.Fatalf("snapshot_stale_repos = %v", resp.SnapshotStaleRepos)
+	}
+
+	restored := now.Add(-time.Minute)
+	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{
+		GeneratedAt: generated,
+		RestoredAt:  restored,
+		PRs:         ghpkg.PRResult{Items: []ghpkg.PullRequest{ciQueueRedPR(1, now.Add(-time.Hour))}},
+	}}
+	resp = ciQueueList(t, s, "alice")
+	if !resp.SnapshotStale || !resp.SnapshotRestoredAt.Equal(restored) {
+		t.Fatalf("restored snapshot not signalled: %+v", resp.clankerLaneSnapshotMeta)
+	}
 }
 
 // TestCIQueueNewestFirstAndGreenDisappears pins the ordering and the core

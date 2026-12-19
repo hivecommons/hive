@@ -38,10 +38,12 @@ import (
 //
 // Completion is not a second result store. For the reviewer lane the result
 // path is POST /api/contribute/review-verdict, which records into the hive's
-// existing review verdict artifact; release reports that. For an issue lane the
-// hive already records the result where it records every contributor result:
-// on the forge, through the contributor identity's PR and the issue's own
-// state. The claim lifecycle here (claimed / renewed / released) is claim
+// existing review verdict artifact; release reports that. For the CI lane
+// (clanker_ci_queue.go) the result is the fix itself: a commit the claimant
+// pushes to the PR's head with their own login, whose checks go green on the
+// forge. For an issue lane the hive already records the result where it
+// records every contributor result: on the forge, through the contributor
+// identity's PR and the issue's own state. The claim lifecycle here (claimed / renewed / released) is claim
 // bookkeeping, not a result store. It is in-memory, like the reviewer farm's
 // claim files, so a restart forgets live claims; an item is then re-offered,
 // which is the same recovery the reviewer lane already has.
@@ -124,6 +126,9 @@ type clankerRoleWorkResponse struct {
 	Limit       int                   `json:"limit"`
 	Total       int                   `json:"total"`
 	Items       []clankerRoleWorkItem `json:"items"`
+	// Snapshot staleness, set on the CI lane, which is served from the last
+	// stored enumeration rather than a live forge read.
+	clankerLaneSnapshotMeta
 }
 
 // clankerRoleClaimRequest is the body shared by claim / renew / release.
@@ -395,7 +400,7 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 			resp.Items = append(resp.Items, item)
 		}
 	case clankerLaneCIQueue:
-		resp.Items, resp.Total = s.clankerCIQueueItems(role, limit)
+		resp.Items, resp.Total, resp.clankerLaneSnapshotMeta = s.clankerCIQueueItems(role, limit)
 	case clankerLaneIssues:
 		resp.Items = s.clankerIssueLaneItems(role, limit)
 		resp.Total = len(resp.Items)
@@ -680,7 +685,8 @@ func (s *Server) handleClankerRoleWorkRenew(w http.ResponseWriter, r *http.Reque
 // handleClankerRoleWorkRelease serves POST /api/contribute/role-work/release.
 // Outcome is advisory ("completed", "failed", "abandoned"); the result itself
 // is recorded where the hive already records it for the role: the review
-// verdict artifact for the reviewer lane, the forge for an issue lane.
+// verdict artifact for the reviewer lane, the pushed head's checks for the CI
+// lane, the forge for an issue lane.
 func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Request) {
 	req, ok := decodeClankerRoleClaimRequest(w, r)
 	if !ok {
@@ -706,9 +712,10 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 	case clankerLaneReviewQueue:
 		extra["result_path"] = "/api/contribute/review-verdict"
 	case clankerLaneCIQueue:
-		// The CI result is the fix itself: a push whose failing checks go
-		// green on the forge. Release only frees the claim.
-		extra["result_path"] = "forge: a push that turns the failing checks green"
+		// The CI result is the fix itself: a push by the claimant's own
+		// login whose failing checks go green on the forge. Release only
+		// frees the claim.
+		extra["result_path"] = "forge: a push to the PR head, with the claimant's own login, that turns the failing checks green"
 	default:
 		extra["result_path"] = "forge"
 	}

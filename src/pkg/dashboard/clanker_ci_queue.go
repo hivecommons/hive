@@ -3,6 +3,8 @@ package dashboard
 import (
 	"fmt"
 	"sort"
+	"strings"
+	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
@@ -32,11 +34,14 @@ const (
 	// check lies outside the base branch's required set. It is still CI work
 	// (the advisory job is red), just not merge-blocking.
 	clankerCIQueueUnstable = "unstable"
-	// Log links for a CI item. The per-head checks page survives a run id not
-	// being kept (FailingCheckRunIDs is never persisted to last-actionable),
-	// so a worker always has somewhere to read the failure.
-	clankerCIChecksURLTemplate   = "https://github.com/%s/commit/%s/checks"
-	clankerCIPRChecksURLTemplate = "https://github.com/%s/pull/%d/checks"
+	// Log links for a CI item on GitHub. The per-head checks page survives a
+	// run id not being kept (FailingCheckRunIDs is never persisted to
+	// last-actionable), so a worker always has somewhere to read the failure.
+	// The /checks paths are GitHub's; a PR on another forge links its own PR
+	// page instead (clankerCIChecksURL).
+	clankerCIGitHubHost          = "github.com"
+	clankerCIChecksURLTemplate   = "https://%s/%s/commit/%s/checks"
+	clankerCIPRChecksURLTemplate = "https://%s/%s/pull/%d/checks"
 )
 
 // clankerCIQueuePRState classifies one PR for the CI lane: "red" when a
@@ -108,18 +113,32 @@ func clankerCIQueueExclusion(pr ghpkg.PullRequest) string {
 	return ""
 }
 
-// clankerCIChecksURL is the log link carried on a CI item. It prefers the
-// per-head checks page, which is stable even when no run id was kept, and
-// falls back to the PR's checks page when the head is unknown.
-func clankerCIChecksURL(repo, headSHA string, number int) string {
+// clankerCIChecksURL is the log link carried on a CI item. The host comes
+// from the PR's own web URL, never assumed: on a mixed-forge hive a PR that
+// lives on Gitea or Forgejo must not be linked to a same-named repository on
+// github.com. On GitHub it prefers the per-head checks page, which is stable
+// even when no run id was kept, and falls back to the PR's checks page when
+// the head is unknown. On any other forge the /checks paths do not exist, so
+// the PR's own page, where that forge shows its statuses, is the link.
+func clankerCIChecksURL(repo, headSHA, prURL string, number int) string {
 	if repo == "" {
 		return ""
 	}
+	host := ghpkg.DependencyBotRedURLHost(prURL)
+	switch {
+	case host == "":
+		// No readable URL on the record: the snapshot came from the GitHub
+		// enumerator, whose records always carry one, so a blank means a
+		// hand-built or legacy record and github.com is the only reading.
+		host = clankerCIGitHubHost
+	case !strings.EqualFold(host, clankerCIGitHubHost):
+		return strings.TrimSpace(prURL)
+	}
 	if headSHA != "" {
-		return fmt.Sprintf(clankerCIChecksURLTemplate, repo, headSHA)
+		return fmt.Sprintf(clankerCIChecksURLTemplate, host, repo, headSHA)
 	}
 	if number > 0 {
-		return fmt.Sprintf(clankerCIPRChecksURLTemplate, repo, number)
+		return fmt.Sprintf(clankerCIPRChecksURLTemplate, host, repo, number)
 	}
 	return ""
 }
@@ -180,10 +199,10 @@ func (s *Server) clankerCIQueueCandidates() []clankerCIQueueCandidate {
 			if state == "" {
 				continue
 			}
-			// A fork head the hive's App token cannot push, and whose author
-			// did not allow maintainer edits, is not repairable here. Listing
-			// it would spend a worker's whole session on an unpushable branch
-			// (hivecommons/hive#7386).
+			// A fork head nobody but its author and the fork's owner can
+			// push (maintainer edits off) is not repairable by a claimant
+			// pushing with their own login. Listing it would spend a worker's
+			// whole session on an unpushable branch (hivecommons/hive#7386).
 			if pr.FromFork && !pr.MaintainerCanModify {
 				continue
 			}
@@ -241,10 +260,53 @@ func clankerCIQueueStage(repo string, number int) string {
 	return rec.Stage.String()
 }
 
+// clankerLaneSnapshotMeta says how current the snapshot a lane page was built
+// from is. The CI lane is served from the last stored enumeration, which can
+// be a last-good copy for repos GitHub refused transiently or the copy
+// restored from disk at startup; without this a worker reads a stale red as
+// live and spends a session on a PR that is already green.
+type clankerLaneSnapshotMeta struct {
+	// SnapshotGeneratedAt is when the enumeration the page was built from
+	// ran. Zero when no snapshot exists yet.
+	SnapshotGeneratedAt time.Time `json:"snapshot_generated_at,omitzero"`
+	// SnapshotStaleRepos lists repos whose share of the page is the previous
+	// successful enumeration rather than this one (ActionableResult.StaleRepos).
+	SnapshotStaleRepos []string `json:"snapshot_stale_repos,omitempty"`
+	// SnapshotStaleSince is when that stale share was last read for real.
+	SnapshotStaleSince time.Time `json:"snapshot_stale_since,omitzero"`
+	// SnapshotRestoredAt is set while the page is built from the snapshot a
+	// restarted process read back from disk, before its first enumeration.
+	SnapshotRestoredAt time.Time `json:"snapshot_restored_at,omitzero"`
+	// SnapshotStale is true when any of the above makes the page older than
+	// the last enumeration cycle: a worker must re-check the head and the
+	// checks on the forge before pushing.
+	SnapshotStale bool `json:"snapshot_stale,omitempty"`
+}
+
+// clankerCISnapshotMeta reads the staleness markers off the actionable
+// snapshot the CI lane is built from.
+func clankerCISnapshotMeta(actionable *ghpkg.ActionableResult) clankerLaneSnapshotMeta {
+	meta := clankerLaneSnapshotMeta{}
+	if actionable == nil {
+		return meta
+	}
+	meta.SnapshotGeneratedAt = actionable.GeneratedAt
+	meta.SnapshotStaleRepos = actionable.StaleRepos
+	meta.SnapshotStaleSince = actionable.StaleSince
+	meta.SnapshotRestoredAt = actionable.RestoredAt
+	meta.SnapshotStale = len(actionable.StaleRepos) > 0 || !actionable.StaleSince.IsZero() || !actionable.RestoredAt.IsZero()
+	return meta
+}
+
 // clankerCIQueueItems lists the CI lane's items and the lane's total depth
-// (before the page limit), each marked with its live claim when held.
-func (s *Server) clankerCIQueueItems(role string, limit int) ([]clankerRoleWorkItem, int) {
+// (before the page limit), each marked with its live claim when held, and
+// how current the snapshot they came from is.
+func (s *Server) clankerCIQueueItems(role string, limit int) ([]clankerRoleWorkItem, int, clankerLaneSnapshotMeta) {
 	items := []clankerRoleWorkItem{}
+	meta := clankerLaneSnapshotMeta{}
+	if s != nil {
+		meta = clankerCISnapshotMeta(s.lastActionableForPRModels())
+	}
 	cands := s.clankerCIQueueCandidates()
 	claims := s.clankerLaneClaims()
 	for _, c := range cands {
@@ -265,7 +327,7 @@ func (s *Server) clankerCIQueueItems(role string, limit int) ([]clankerRoleWorkI
 			CIState:            c.state,
 			FailingChecks:      c.pr.FailingChecks,
 			FailingCheckRunIDs: c.pr.FailingCheckRunIDs,
-			ChecksURL:          clankerCIChecksURL(c.repo, c.pr.HeadSHA, c.pr.Number),
+			ChecksURL:          clankerCIChecksURL(c.repo, c.pr.HeadSHA, c.pr.URL, c.pr.Number),
 			Labels:             c.pr.Labels,
 			Stage:              clankerCIQueueStage(c.repo, c.pr.Number),
 			Held:               c.held,
@@ -279,5 +341,5 @@ func (s *Server) clankerCIQueueItems(role string, limit int) ([]clankerRoleWorkI
 		}
 		items = append(items, item)
 	}
-	return items, len(cands)
+	return items, len(cands), meta
 }
