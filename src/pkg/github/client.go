@@ -3892,6 +3892,13 @@ func isIgnorableCICheck(name string) bool {
 	if strings.HasPrefix(name, "Playwright") || strings.HasPrefix(name, "Mobile Browser Tests") {
 		return true
 	}
+	// A check whose name ends in "(report only)" says it never gates a merge:
+	// dupl's job in .github/workflows/dupl.yml is named "dupl (report only)"
+	// and runs with continue-on-error. Its red conclusion must not hold a PR at
+	// check-failure when the required set is unknown (#25259).
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(name)), "(report only)") {
+		return true
+	}
 	return chromiumShardCheckRE.MatchString(name)
 }
 
