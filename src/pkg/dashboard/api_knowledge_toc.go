@@ -129,6 +129,12 @@ func (s *Server) handleKnowledgeEntry(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "knowledge entry not found", http.StatusNotFound)
 		return
 	}
+	// An inbox-backed entry hidden from this caller must not be readable by
+	// guessing its id, matching the list and fact routes.
+	if visible := s.filterHiddenInboxFacts(r, []knowledge.Fact{*fact}); len(visible) == 0 {
+		jsonError(w, "knowledge entry not found", http.StatusNotFound)
+		return
+	}
 	state := fact.EffectiveState()
 	fact.State = state
 	jsonResponse(w, map[string]interface{}{

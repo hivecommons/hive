@@ -662,6 +662,7 @@ func (s *Server) handleKnowledgeLayer(w http.ResponseWriter, r *http.Request) {
 		if facts == nil {
 			facts = []knowledge.Fact{}
 		}
+		facts = s.filterHiddenInboxFacts(r, facts)
 		jsonResponse(w, map[string]interface{}{
 			"layer": layer,
 			"count": len(facts),
@@ -672,6 +673,7 @@ func (s *Server) handleKnowledgeLayer(w http.ResponseWriter, r *http.Request) {
 
 	knowledgeLayer := knowledge.LayerType(layer)
 	facts := knowledge.FilterByLifecycle(s.deps.Knowledge.LayerFacts(s.deps.Ctx, knowledgeLayer, typeFilter), includeStates)
+	facts = s.filterHiddenInboxFacts(r, facts)
 	jsonResponse(w, map[string]interface{}{
 		"layer": layer,
 		"count": len(facts),
@@ -704,6 +706,7 @@ func (s *Server) handleKnowledgeFact(w http.ResponseWriter, r *http.Request) {
 	}
 	// A fact hidden from lists must not be readable by guessing its slug.
 	visible := knowledge.FilterByLifecycle([]knowledge.Fact{*fact}, includeStates)
+	visible = s.filterHiddenInboxFacts(r, visible)
 	if len(visible) == 0 {
 		jsonError(w, "fact not found", http.StatusNotFound)
 		return
@@ -1175,7 +1178,9 @@ func (s *Server) handleVaultFacts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	jsonResponse(w, knowledge.FilterByLifecycle(s.deps.Knowledge.VaultFacts(name), includeStates))
+	facts := knowledge.FilterByLifecycle(s.deps.Knowledge.VaultFacts(name), includeStates)
+	facts = s.filterHiddenInboxFacts(r, facts)
+	jsonResponse(w, facts)
 }
 
 func (s *Server) handleGitSourcesList(w http.ResponseWriter, r *http.Request) {

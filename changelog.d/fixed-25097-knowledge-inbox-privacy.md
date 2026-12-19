@@ -1,0 +1,1 @@
+- The Knowledge layer, fact, entry and vault-facts read routes now honour Inbox privacy lists, so a private Inbox item's transcript can no longer be read outside its access list by listing a layer, guessing a fact slug or entry id, or reading a vault's facts ([#25097](https://github.com/hivecommons/hive/issues/25097)).
