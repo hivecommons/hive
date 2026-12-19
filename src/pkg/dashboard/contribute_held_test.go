@@ -28,10 +28,16 @@ func humanLabeledIssue(number int, title string) map[string]any {
 	return issue
 }
 
-// A human-claimed issue (the hive/claimed-by-human label, or a person's claim
-// in the ledger) is withheld from the queue with its hold, never offerable.
+// A human-claimed issue (the hive/claimed-by-human label backed by a person's
+// claim in the ledger, or that claim alone) is withheld from the queue with
+// its hold, never offerable.
 func TestIssueHolds_HumanClaimedIssueNotOfferableInQueue(t *testing.T) {
 	hub, s, l := claimsHub(t)
+	// #1 wears the label a person's claim left behind; the claim itself is in
+	// the ledger, so the issue is held.
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 1, Holder: "bob", Kind: claims.KindHuman}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 3, Holder: "alice", Kind: claims.KindHuman}); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +56,7 @@ func TestIssueHolds_HumanClaimedIssueNotOfferableInQueue(t *testing.T) {
 	if len(snap.queue) != 1 || snap.queue[0].Number != 2 {
 		t.Fatalf("queue = %+v, want only #2", snap.queue)
 	}
-	for number, want := range map[int]string{1: claims.ClaimedByHumanLabel, 3: "alice"} {
+	for number, want := range map[int]string{1: "bob", 3: "alice"} {
 		key := "myorg/repo1#" + itoa(number)
 		item, ok := findWithheld(snap.withheld, key)
 		if !ok || item.Reason != withheldReasonInFlight || !strings.Contains(item.Detail, want) {
@@ -63,6 +69,9 @@ func TestIssueHolds_HumanClaimedIssueNotOfferableInQueue(t *testing.T) {
 // admissible issue on the same ready.
 func TestIssueHolds_SelectTaskSkipsHumanLabeledTopCandidate(t *testing.T) {
 	hub, s, l := claimsHub(t)
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 1, Holder: "bob", Kind: claims.KindHuman}); err != nil {
+		t.Fatal(err)
+	}
 	setStatusIssues(s,
 		humanLabeledIssue(1, "a person holds this"),
 		intgIssue(2, "free", "someone", nil),
@@ -141,6 +150,36 @@ func TestIssueHolds_RefusedAtCommitRecordsPersonsClaim(t *testing.T) {
 	}
 	if _, held := hub.issueHolds("c-other", nil, time.Now())["myorg/repo1#1"]; !held {
 		t.Fatal("assigner would still offer #1 to another contributor")
+	}
+}
+
+// A hive/claimed-by-human label (beside an assignment) with no live claim in
+// the ledger is debris from a claim that ended: #24141's exact shape. The
+// ledger is the authority for "is it held", so neither the label nor the
+// orphan assignment may keep the issue out of the ready queue or off the
+// contributor it is offered to (hivecommons/hive#24141, #24407, #25068).
+func TestIssueHolds_StaleHumanLabelDoesNotWithhold(t *testing.T) {
+	hub, s, _ := claimsHub(t)
+	setStatusIssues(s,
+		humanLabeledIssue(1, "a claim that ended"),
+		intgIssue(2, "free", "someone", nil),
+	)
+
+	snap := hub.admissionQueueSnapshot(readyQueueDefaultLimit, withheldAll)
+	offered := map[int]bool{}
+	for _, item := range snap.queue {
+		offered[item.Number] = true
+	}
+	if !offered[1] {
+		t.Fatalf("issue #1 with a stale claim label is not offerable: queue=%+v withheld=%+v", snap.queue, snap.withheld)
+	}
+	for _, item := range snap.withheld {
+		if item.Number == 1 {
+			t.Fatalf("issue #1 is withheld for a claim the ledger does not hold: %+v", item)
+		}
+	}
+	if msg := hub.selectTask(heldTestConn(hub)); msg == nil || msg.Type != "task_assign" || msg.Number != 1 {
+		t.Fatalf("assigner skipped the issue with a stale claim label: %+v", msg)
 	}
 }
 
