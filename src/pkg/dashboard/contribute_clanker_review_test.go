@@ -283,6 +283,42 @@ func TestClankerReviewResultSubmitsAsConnectionLogin(t *testing.T) {
 	}, "claim not released")
 }
 
+func TestClankerReviewResultSubmitsAfterLaneClaimLapsed(t *testing.T) {
+	h, session, msg := reviewResultFixture(t)
+	// The configured claim lifetime is shorter than a review: the claim taken at
+	// offer time is gone by the time the result arrives.
+	h.server.clankerLaneClaims().Release(clankerReviewRole, msg.Repo, msg.Number, "alice")
+	requests := make(chan ghpkg.ExternalVerdictRequest, 1)
+	h.clankerReviewSubmit = func(_ context.Context, req ghpkg.ExternalVerdictRequest) (ghpkg.ExternalVerdictResult, error) {
+		requests <- req
+		return ghpkg.ExternalVerdictResult{OK: true}, nil
+	}
+	session.handleClankerReviewResult(msg)
+	select {
+	case <-requests:
+	case <-time.After(time.Second):
+		t.Fatal("verdict dropped after the lane claim lapsed")
+	}
+}
+
+func TestClankerReviewResultDroppedWhenAnotherWorkerHoldsPR(t *testing.T) {
+	h, session, msg := reviewResultFixture(t)
+	claims := h.server.clankerLaneClaims()
+	claims.Release(clankerReviewRole, msg.Repo, msg.Number, "alice")
+	claims.Claim(clankerReviewRole, msg.Repo, msg.Number, string(clankerLaneReviewQueue), "bob")
+	h.clankerReviewSubmit = func(context.Context, ghpkg.ExternalVerdictRequest) (ghpkg.ExternalVerdictResult, error) {
+		t.Error("submitted while another worker holds the PR")
+		return ghpkg.ExternalVerdictResult{}, nil
+	}
+	session.handleClankerReviewResult(msg)
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		h.clankerReviewMu.Lock()
+		defer h.clankerReviewMu.Unlock()
+		_, ok := h.clankerReviewOffers[msg.TaskID]
+		return !ok
+	}, "offer not finished")
+}
+
 func TestClankerReviewResultFromWrongContributorIsRefused(t *testing.T) {
 	h, session, msg := reviewResultFixture(t)
 	session.contributor.profile.GitHubUsername = "mallory"
@@ -308,7 +344,7 @@ func TestClankerReviewFailedResultSkipsHead(t *testing.T) {
 	}
 }
 
-func TestClankerReviewAbandonedOfferExpiresWithClaim(t *testing.T) {
+func TestClankerReviewAbandonedOfferExpires(t *testing.T) {
 	h, s := clankerTestHub(t)
 	reviewerGrantConfig(s.deps.Config)
 	c := reviewRelay()
@@ -317,8 +353,8 @@ func TestClankerReviewAbandonedOfferExpiresWithClaim(t *testing.T) {
 		t.Fatalf("first offer: %+v", first)
 	}
 	// The relay restarted during the review and never sent a result. Once the
-	// shared lane claim has lapsed, the same login must get review work again.
-	later := start.Add(clankerLaneClaimTTL + time.Minute)
+	// offer has lapsed, the same login must get review work again.
+	later := start.Add(clankerReviewOfferTTL + time.Minute)
 	next := h.claimClankerReview(c, []ghpkg.ReviewQueueEntry{reviewEntry(2)}, later)
 	if next.Type != clankerReviewAssignType || next.Number != 2 {
 		t.Fatalf("login still fenced by an abandoned offer: %+v", next)

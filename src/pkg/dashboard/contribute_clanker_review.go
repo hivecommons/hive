@@ -21,7 +21,11 @@ const (
 	clankerReviewRole         = scheduler.RoleReviewer
 	clankerReviewSkipFor      = time.Hour
 	clankerReviewDeclineFor   = time.Minute
-	clankerReviewOfferTTL     = clankerLaneClaimTTL // an offer is useless once its lane claim has lapsed
+	// clankerReviewOfferTTL bounds how long an unanswered offer fences its PR
+	// and login. It is deliberately independent of the lane claim lifetime
+	// (hub.clanker_lane_claim_ttl_s, default 60 s): a review runs far longer
+	// than one claim period, and the claim is retaken when the result lands.
+	clankerReviewOfferTTL = 2 * time.Hour
 )
 
 // clankerReviewDisconnectGrace is how long an offer outlives the last
@@ -442,9 +446,12 @@ func (s *wsSession) handleClankerReviewResult(msg WSMessage) {
 			dropped("reviewer admission no longer allowed: " + reason)
 			return
 		}
-		// A delayed result must still own the shared lane claim.
-		if _, status, _ := h.server.clankerLaneClaims().Renew(clankerReviewRole, offer.Repo, offer.Number, login); status != "renewed" {
-			dropped("lane claim not renewed: " + status)
+		// The configured claim lifetime is usually shorter than a review, so the
+		// claim taken at offer time has normally lapsed by now. Retake it: this
+		// succeeds when the claim is still ours or nobody else took the PR, and
+		// refuses only when another worker legitimately holds it.
+		if _, status, _ := h.server.clankerLaneClaims().Claim(clankerReviewRole, offer.Repo, offer.Number, string(clankerLaneReviewQueue), login); status != "claimed" && status != "renewed" {
+			dropped("lane claim held elsewhere: " + status)
 			return
 		}
 		submit := h.clankerReviewSubmit

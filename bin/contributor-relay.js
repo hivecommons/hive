@@ -828,6 +828,13 @@ const MAX_TASK_DURATION_MS = 1800000;
 // runtime, not about the agent's work, so it is reported as an `environment`
 // failure (see the failCurrentTask contract).
 const ABSOLUTE_TASK_DEADLINE_MS = Number(process.env.HIVE_ABSOLUTE_TASK_DEADLINE_MS) || 4 * 60 * 60 * 1000;
+// A ClankeR review must report before the hub's 30-minute task watchdog, so the
+// review child is killed at this ceiling. The hub retakes the review lane claim
+// when the result lands, so this no longer depends on the claim lifetime.
+const REVIEW_DEADLINE_MS = Number(process.env.HIVE_REVIEW_DEADLINE_MS) || 25 * 60 * 1000;
+// Bounds for the review's scratch-clone git calls and its logged output tail.
+const REVIEW_GIT_TIMEOUT_MS = 120 * 1000;
+const REVIEW_DIAGNOSTIC_TAIL_BYTES = 4096;
 
 // Hard ceiling on a single headless one-shot invocation (kubestellar/hive#2538).
 // The interactive path has no pane to scrape for progress on the headless path,
@@ -11060,7 +11067,7 @@ function prepareClankerReviewWorktree(task, scratchRoot) {
   const dir = path.join(scratchRoot, 'review-checkout');
   // The git subprocess needs neither the provider login nor any ~/.netrc.
   const env = clankerReviewEnv(scratchRoot);
-  const run = args => execFileSync('git', args, { encoding: 'utf8', env, timeout: 120000 });
+  const run = args => execFileSync('git', args, { encoding: 'utf8', env, timeout: REVIEW_GIT_TIMEOUT_MS });
   const baseRef = `refs/heads/${task.base_branch}`;
   run(['check-ref-format', baseRef]);
   run(['clone', '--quiet', '--filter=blob:none', '--no-checkout', '--single-branch',
@@ -11224,11 +11231,11 @@ function runClankerReviewTask(task, hub) {
     const env = { ...clankerReviewEnv(scratchRoot), ...Object.fromEntries(providerCredentials) };
     child = spawn(built.bin, built.args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: worktree.dir, env });
     evalChild = child;
-    // Leave time to report the result before the shared 30-minute claim expires.
+    // Leave time to report the result before the hub's 30-minute watchdog.
     timeout = setTimeout(() => {
       timedOut = true;
       if (!child.killed) child.kill('SIGKILL');
-    }, Math.max(1, Math.min(HEADLESS_TASK_TIMEOUT_MS, 25 * 60 * 1000 - (Date.now() - startedAt))));
+    }, Math.max(1, Math.min(HEADLESS_TASK_TIMEOUT_MS, REVIEW_DEADLINE_MS - (Date.now() - startedAt))));
     if (timeout.unref) timeout.unref();
     if (child.stdout) child.stdout.on('data', chunk => output.append(chunk));
     if (child.stderr) child.stderr.on('data', chunk => output.append(chunk));
@@ -11242,7 +11249,7 @@ function runClankerReviewTask(task, hub) {
         (code !== 0 || signal) ? `review CLI exited with ${signal || code}` : '';
       if (reason && !settled) {
         // Keep diagnostics local, bounded and scrubbed before logging them.
-        const tail = redactReviewText(output.text()).trim().slice(-4096);
+        const tail = redactReviewText(output.text()).trim().slice(-REVIEW_DIAGNOSTIC_TAIL_BYTES);
         if (tail) console.error(`ClankeR ${reason}; output tail:\n${tail}`);
       }
       finish(reason);
