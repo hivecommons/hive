@@ -985,7 +985,7 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			// This pass owns the item's stage for the rest of the cycle: an
 			// out-of-cycle fact derived from the snapshot we just overtook
 			// must not write it back (stage_revision.go, #25097).
-			client.noteStageRevision(client.IssueStageRef(in.Repo, in.Number), out.Stage, time.Now())
+			client.noteStageRevision(client.IssueStageRef(in.Repo, in.Number), out.Stage, now)
 		}
 		if logger != nil && (out.Changed() || err != nil) {
 			logger.Info("issue stage labels reconciled", "repo", in.Repo, "issue", in.Number, "stage", out.Stage.String(), "added", out.Added, "removed", out.Removed, "healed", out.Healed, "clamped", out.Clamped, "wanted", out.Wanted.String(), "reason", reason, "bucket", in.Bucket)

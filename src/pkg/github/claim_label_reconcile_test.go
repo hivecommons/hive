@@ -76,6 +76,7 @@ func TestReconcileStaleHumanClaimLabel_NoLedgerClaimRemovesLabel(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv, "acme", []string{"widgets"})
+	c.SetMutationBoundary(replayTestBoundary(t))
 	c.SetIssueClaimLedger(func(string, int) (issueclaim.Claim, bool) { return issueclaim.Claim{}, false })
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))
@@ -116,6 +117,7 @@ func TestReconcileStaleHumanClaimLabel_OrphanAssigneeDoesNotProtect(t *testing.T
 	defer srv.Close()
 
 	c := newTestClient(t, srv, "acme", []string{"widgets"})
+	c.SetMutationBoundary(replayTestBoundary(t))
 	enableClaims(c, time.Hour)
 	c.SetIssueClaimLedger(func(string, int) (issueclaim.Claim, bool) { return issueclaim.Claim{}, false })
 
@@ -140,6 +142,7 @@ func TestReconcileStaleHumanClaimLabel_LiveClaimUntouched(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv, "acme", []string{"widgets"})
+	c.SetMutationBoundary(replayTestBoundary(t))
 	c.SetIssueClaimLedger(func(string, int) (issueclaim.Claim, bool) {
 		return issueclaim.Claim{Identity: "clubanderson", ExpiresAt: now.Add(time.Hour), Source: issueclaim.SourceLease}, true
 	})
@@ -165,6 +168,7 @@ func TestReconcileStaleHumanClaimLabel_LiveMarkerClaimUntouched(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv, "acme", []string{"widgets"})
+	c.SetMutationBoundary(replayTestBoundary(t))
 	enableClaims(c, time.Hour)
 	c.SetIssueClaimLedger(func(string, int) (issueclaim.Claim, bool) { return issueclaim.Claim{}, false })
 
@@ -188,6 +192,7 @@ func TestReconcileStaleHumanClaimLabel_NoLedgerLeavesLabelAlone(t *testing.T) {
 	defer srv.Close()
 
 	c := newTestClient(t, srv, "acme", []string{"widgets"})
+	c.SetMutationBoundary(replayTestBoundary(t))
 	if c.reconcileStaleHumanClaimLabel(context.Background(), staleHumanLabelInput(), now, nil) {
 		t.Fatal("without a ledger the reconciler must not remove the label")
 	}

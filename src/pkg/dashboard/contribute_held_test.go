@@ -82,8 +82,8 @@ func TestIssueHolds_SelectTaskSkipsHumanLabeledTopCandidate(t *testing.T) {
 	if msg == nil || msg.Type != "task_assign" || msg.Number != 2 {
 		t.Fatalf("expected #2 (the issue nobody holds), got %+v", msg)
 	}
-	if _, ok := l.Lookup("myorg/repo1", 1); ok {
-		t.Fatal("human-claimed issue was claimed for the contributor")
+	if got, ok := l.Lookup("myorg/repo1", 1); !ok || got.Holder != "bob" {
+		t.Fatalf("human-claimed issue was claimed for the contributor: %+v (found %v)", got, ok)
 	}
 }
 

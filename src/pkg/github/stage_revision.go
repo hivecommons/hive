@@ -130,13 +130,20 @@ func reportStageRevisionHeld(logger *slog.Logger, ref stageengine.Ref, stage sta
 type revisionGatedFactSink struct {
 	c     *Client
 	inner stageengine.FactSink
+	// now is the clock the hold window is read against; nil means time.Now.
+	// Tests that stamp a revision with a fixed time set it.
+	now func() time.Time
 }
 
 func (s revisionGatedFactSink) allow(ref stageengine.Ref) bool {
 	if s.c == nil || s.inner == nil {
 		return false
 	}
-	if stage, held := s.c.stageRevisionHeld(ref, time.Now()); held {
+	at := time.Now()
+	if s.now != nil {
+		at = s.now()
+	}
+	if stage, held := s.c.stageRevisionHeld(ref, at); held {
 		reportStageRevisionHeld(s.c.logger, ref, stage)
 		return false
 	}

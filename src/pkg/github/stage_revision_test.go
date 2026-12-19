@@ -72,7 +72,7 @@ func TestStageRevision_LabelerDoesNotOverwriteSameCycleReconciliation(t *testing
 	var buf bytes.Buffer
 	c.logger = slog.New(slog.NewTextHandler(&buf, nil))
 	probe := &revisionProbeSink{}
-	gated := revisionGatedFactSink{c: c, inner: probe}
+	gated := revisionGatedFactSink{c: c, inner: probe, now: func() time.Time { return now.Add(30 * time.Second) }}
 
 	c.noteStageRevision(ref, stagelabels.Actionable, now)
 	if err := gated.ClaimReleased(context.Background(), ref, "clubanderson"); err != nil {
