@@ -84,7 +84,13 @@
       <div class="oc-tree-children" id="oc-agent-tree-body">
         <div id="oc-agent-qe-chips" class="oc-qe-chips" role="group" aria-label="Filter agents by queue effect"></div>
         <div id="oc-agent-tree">
-          <!-- Agent items rendered dynamically by ocUpdateSidebarAgents() -->
+          <!-- Agent items rendered dynamically by ocUpdateSidebarAgents().
+               That renderer also draws the Clanker rows: one expandable
+               person+role row (×N) whose disclosure lists each live instance
+               (live relay or external presence) and, under it, the items that
+               instance is working on right now, plus quiet "unregistered"
+               rows for grants with no live instance. No Clanker markup is
+               static here because every row is live connection state. -->
         </div>
         <div class="oc-agent-actions" aria-label="Agent actions">
           <button type="button" class="hv-btn btn-primary btn-sm oc-agent-add-btn" data-action="openAddAgentDialog" title="Add a new agent from a template or from scratch">＋ Add agent</button>
