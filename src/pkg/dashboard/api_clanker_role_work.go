@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
 
@@ -38,10 +39,12 @@ import (
 //
 // Completion is not a second result store. For the reviewer lane the result
 // path is POST /api/contribute/review-verdict, which records into the hive's
-// existing review verdict artifact; release reports that. For an issue lane the
-// hive already records the result where it records every contributor result:
-// on the forge, through the contributor identity's PR and the issue's own
-// state. The claim lifecycle here (claimed / renewed / released) is claim
+// existing review verdict artifact; release reports that. For the CI lane
+// (clanker_ci_queue.go) the result is the fix itself: a commit the claimant
+// pushes to the PR's head with their own login, whose checks go green on the
+// forge. For an issue lane the hive already records the result where it
+// records every contributor result: on the forge, through the contributor
+// identity's PR and the issue's own state. The claim lifecycle here (claimed / renewed / released) is claim
 // bookkeeping, not a result store. It is in-memory, like the reviewer farm's
 // claim files, so a restart forgets live claims; an item is then re-offered,
 // which is the same recovery the reviewer lane already has.
@@ -88,7 +91,29 @@ type clankerRoleWorkItem struct {
 	Title    string `json:"title,omitempty"`
 	URL      string `json:"url,omitempty"`
 	Lane     string `json:"lane,omitempty"`
+	Author   string `json:"author,omitempty"`
 	ClaimKey string `json:"claim_key"`
+	// CIState, FailingChecks, FailingCheckRunIDs, ChecksURL, Labels and Stage
+	// are populated only on the CI lane (clankerLaneCIQueue). They are the
+	// detail a CI worker needs to start: which checks are red on this exact
+	// head, the run id that pins one triage, a log link that survives a run
+	// id not being kept, and the stage/label state so a worker does not
+	// collide with a merge train or a held PR.
+	CIState            string   `json:"ci_state,omitempty"`
+	FailingChecks      []string `json:"failing_checks,omitempty"`
+	FailingCheckRunIDs []int64  `json:"failing_check_run_ids,omitempty"`
+	ChecksURL          string   `json:"checks_url,omitempty"`
+	Labels             []string `json:"labels,omitempty"`
+	Stage              string   `json:"stage,omitempty"`
+	// Held marks a CI item that is hold-gated (it came from the snapshot's
+	// held list, hivecommons/hive#7438): its red can be repaired, but the
+	// hold itself is a person's gate the worker must not lift.
+	Held bool `json:"held,omitempty"`
+	// FixerQueueStatus is the hive fix dispatcher's standing on a CI item:
+	// the position and count ahead when the hive has queued its own fix but
+	// not yet kicked it, so a worker knows the hive also intends to take it.
+	// A PR the hive fixer is ALREADY on is not offered at all.
+	governor.FixerQueueStatus
 	// ClaimedBy / ClaimExpiresAt are set only while another worker holds a
 	// live claim; the item is then not offered to this caller.
 	ClaimedBy      string    `json:"claimed_by,omitempty"`
@@ -111,6 +136,9 @@ type clankerRoleWorkResponse struct {
 	// and renew endpoints apply, including after a hive.yaml hot reload.
 	ClaimTTLS int                   `json:"claim_ttl_s"`
 	Items     []clankerRoleWorkItem `json:"items"`
+	// Snapshot staleness, set on the CI lane, which is served from the last
+	// stored enumeration rather than a live forge read.
+	clankerLaneSnapshotMeta
 }
 
 // clankerRoleClaimRequest is the body shared by claim / renew / release.
@@ -483,6 +511,8 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 			}
 			resp.Items = append(resp.Items, item)
 		}
+	case clankerLaneCIQueue:
+		resp.Items, resp.Total, resp.clankerLaneSnapshotMeta = s.clankerCIQueueItems(role, limit)
 	case clankerLaneIssues:
 		resp.Items = s.clankerIssueLaneItems(role, limit)
 		resp.Total = len(resp.Items)
@@ -629,21 +659,52 @@ func (s *Server) claimInLane(role, repo string, number int) (string, bool) {
 	if s == nil {
 		return "", false
 	}
-	lane := resolveClankerLane(s.laneConfig(), role)
-	if lane.Kind == clankerLaneReviewQueue {
-		snapshot, err := s.reviewQueueSnapshot(time.Now())
-		if err != nil {
-			return "", false
-		}
-		want := normalizeClankerLaneRepo(repo)
-		for _, entry := range snapshot.Queue {
-			have := normalizeClankerLaneRepo(entry.Repo)
-			if entry.Number == number && (have == want || strings.HasSuffix(have, "/"+want)) {
-				return entry.Repo, true
-			}
-		}
+	switch resolveClankerLane(s.laneConfig(), role).Kind {
+	case clankerLaneReviewQueue:
+		return s.claimInReviewQueueLane(repo, number)
+	case clankerLaneCIQueue:
+		return s.claimInCIQueueLane(repo, number)
+	}
+	return s.claimInIssueLane(role, repo, number)
+}
+
+// laneRepoMatches reports whether a lane item's repo spelling names the
+// wanted repository, short or qualified.
+func laneRepoMatches(have, want string) bool {
+	have = normalizeClankerLaneRepo(have)
+	return have == want || strings.HasSuffix(have, "/"+want)
+}
+
+func (s *Server) claimInReviewQueueLane(repo string, number int) (string, bool) {
+	snapshot, err := s.reviewQueueSnapshot(time.Now())
+	if err != nil {
 		return "", false
 	}
+	want := normalizeClankerLaneRepo(repo)
+	for _, entry := range snapshot.Queue {
+		if entry.Number == number && laneRepoMatches(entry.Repo, want) {
+			return entry.Repo, true
+		}
+	}
+	return "", false
+}
+
+// claimInCIQueueLane re-reads the lane at CLAIM time from the snapshot the
+// last enumeration stored (not a live forge read). A PR whose newer
+// enumeration shows it green is no longer a candidate, so the claim is
+// refused rather than handed out; inside one enumeration cycle the PR is
+// still claimable, which the role doc states.
+func (s *Server) claimInCIQueueLane(repo string, number int) (string, bool) {
+	want := normalizeClankerLaneRepo(repo)
+	for _, c := range s.clankerCIQueueCandidates() {
+		if c.pr.Number == number && laneRepoMatches(c.repo, want) {
+			return c.repo, true
+		}
+	}
+	return "", false
+}
+
+func (s *Server) claimInIssueLane(role, repo string, number int) (string, bool) {
 	s.statusMu.RLock()
 	status := s.status
 	s.statusMu.RUnlock()
@@ -710,9 +771,16 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	lane := resolveClankerLane(s.laneConfig(), role)
 	canonicalRepo, inLane := s.claimInLane(role, req.Repo, req.Number)
 	if !inLane {
+		reason := "item is not in the " + role + " lane"
+		if lane.Kind == clankerLaneCIQueue {
+			// Name the most likely cause, so a worker that loses a
+			// red-to-green race knows to pick another item instead of
+			// retrying this one.
+			reason = "item is not currently in the CI queue: its checks may have gone green, or a hive fixer may have taken it, since it was listed"
+		}
 		writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, map[string]any{
 			"role": role, "repo": req.Repo, "number": req.Number,
-			"reason": "item is not in the " + role + " lane",
+			"reason": reason,
 		})
 		return
 	}
@@ -760,7 +828,8 @@ func (s *Server) handleClankerRoleWorkRenew(w http.ResponseWriter, r *http.Reque
 // handleClankerRoleWorkRelease serves POST /api/contribute/role-work/release.
 // Outcome is advisory ("completed", "failed", "abandoned"); the result itself
 // is recorded where the hive already records it for the role: the review
-// verdict artifact for the reviewer lane, the forge for an issue lane.
+// verdict artifact for the reviewer lane, the pushed head's checks for the CI
+// lane, the forge for an issue lane.
 func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Request) {
 	req, ok := decodeClankerRoleClaimRequest(w, r)
 	if !ok {
@@ -782,9 +851,15 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		"role": role, "repo": repo, "number": req.Number,
 		"outcome": strings.TrimSpace(req.Outcome),
 	}
-	if lane := resolveClankerLane(s.laneConfig(), role); lane.Kind == clankerLaneReviewQueue {
+	switch lane := resolveClankerLane(s.laneConfig(), role); lane.Kind {
+	case clankerLaneReviewQueue:
 		extra["result_path"] = "/api/contribute/review-verdict"
-	} else {
+	case clankerLaneCIQueue:
+		// The CI result is the fix itself: a push by the claimant's own
+		// login whose failing checks go green on the forge. Release only
+		// frees the claim.
+		extra["result_path"] = "forge: a push to the PR head, with the claimant's own login, that turns the failing checks green"
+	default:
 		extra["result_path"] = "forge"
 	}
 	writeClaimResult(w, status, clankerLaneClaim{}, blocked, extra)
