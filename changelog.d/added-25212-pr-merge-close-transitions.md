@@ -1,1 +1,0 @@
-- Operator PR notifications now receive one `pr_merged` per deduped merge (naming the merger and the sweep, queue, relay, forge, dashboard or external path) and one `pr_closed` per close without a merge, with the PR's title, URL and author filled from the stage tracker when the audit entry carries none (#25212).

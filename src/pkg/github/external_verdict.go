@@ -31,6 +31,13 @@ import (
 // the hive's App identity, and records the verdict through the SAME
 // recordReviewVerdict path a resident verdict uses. Nothing here keeps a
 // second counter or writes a second artifact.
+//
+// An external verdict binds no dispatch record, so the relay's
+// dispatch-gated governor wake does not fire for it. SubmitExternalVerdict
+// therefore asks for the same wake itself: that eval cycle aggregates the
+// report into review-verdicts.json and republishes the Activity Monitor's
+// tracker, so the "Review n/5" chevrons advance within the same timeframe as
+// a resident verdict's instead of waiting for the next scheduled cycle.
 
 // ExternalVerdictStatus is the outcome kind of an external verdict
 // submission. The dashboard maps it to an HTTP status; the client always
@@ -57,13 +64,15 @@ const (
 // author/author_is_owner pairs name why.
 const externalVerdictOwnerSelfReviewAudit = "external_verdict_owner_self_review"
 
-// Rate limits. They are deliberately small enough to make an abusive client
-// expensive to run and large enough for a normal reviewer farm working a
-// queue: one review is one verdict, and a worker cannot legitimately submit
-// more than a handful for one PR.
+// Rate limits. They are a backstop against a runaway client, not a review
+// budget: an operator running their own Clanker fleet can raise them through
+// review.external_verdicts without a code change. The values here are the
+// defaults an unconfigured hive uses, and they match
+// config.DefaultExternalVerdictReviewerLimitPerHour and
+// config.DefaultExternalVerdictPRLimitPerHour.
 const (
-	// externalVerdictReviewerLimit is the verdicts one reviewer may submit
-	// in externalVerdictReviewerWindow, across every PR.
+	// externalVerdictReviewerLimit is the default verdicts one reviewer may
+	// submit in externalVerdictReviewerWindow, across every PR.
 	externalVerdictReviewerLimit  = 30
 	externalVerdictReviewerWindow = time.Hour
 	// externalVerdictPRLimit is the verdicts all external reviewers together
@@ -117,6 +126,11 @@ type externalVerdictState struct {
 	post func(ctx context.Context, repo string, number int, review *gh.PullRequestReviewRequest) error
 	// limiter enforces the per-reviewer and per-PR rate limits.
 	limiter externalVerdictLimiter
+	// reviewerLimit and prLimit are the per-hour admissions from
+	// review.external_verdicts. Zero means the package default, which is
+	// what an unconfigured hive uses.
+	reviewerLimit int
+	prLimit       int
 	// submitMu serialises the duplicate check through the record, so two
 	// identical submissions racing cannot both post.
 	submitMu sync.Mutex
@@ -184,6 +198,41 @@ func (c *Client) externalVerdictOwner(login string) bool {
 		return false
 	}
 	return fn(login)
+}
+
+// SetExternalVerdictLimits installs the per-hour admission limits from
+// review.external_verdicts (reviewer_limit_per_hour, pr_limit_per_hour). A
+// value of zero or less leaves the package default in place, so an
+// unconfigured hive keeps its historic behaviour. Safe to call while handlers
+// read: a raised limit applies to the next verdict.
+func (c *Client) SetExternalVerdictLimits(reviewerLimit, prLimit int) {
+	state := c.externalVerdictState()
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	state.reviewerLimit = reviewerLimit
+	state.prLimit = prLimit
+	state.mu.Unlock()
+}
+
+// externalVerdictLimits returns the admission limits to apply, falling back to
+// the package defaults only for an unset value.
+func (c *Client) externalVerdictLimits() (reviewer, pr int) {
+	reviewer, pr = externalVerdictReviewerLimit, externalVerdictPRLimit
+	state := c.externalVerdictState()
+	if state == nil {
+		return reviewer, pr
+	}
+	state.mu.RLock()
+	defer state.mu.RUnlock()
+	if state.reviewerLimit > 0 {
+		reviewer = state.reviewerLimit
+	}
+	if state.prLimit > 0 {
+		pr = state.prLimit
+	}
+	return reviewer, pr
 }
 
 func (c *Client) externalReviewerAllowed(login, repo string) (bool, string) {
@@ -345,10 +394,11 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	// same five admissions five single submissions would. A partial admission
 	// counts the attempts it granted, which is the conservative direction for
 	// a backstop.
+	reviewerLimit, prLimit := c.externalVerdictLimits()
 	for range reports {
 		if reason, ok := state.limiter.admit(login, externalVerdictPRKey(repo, req.Number), time.Now().UTC(),
-			externalVerdictReviewerLimit, externalVerdictReviewerWindow,
-			externalVerdictPRLimit, externalVerdictPRWindow); !ok {
+			reviewerLimit, externalVerdictReviewerWindow,
+			prLimit, externalVerdictPRWindow); !ok {
 			return result(ExternalVerdictRefusedRateLimit, reason)
 		}
 	}
@@ -494,6 +544,17 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		}
 		return out, nil
 	}
+	// The same wake the resident watcher gets: recordReviewVerdict notifies the
+	// governor only for a verdict bound to a dispatch record, and an external
+	// verdict binds none (advisoryVerdictAuthorized, Dispatched=false), so it
+	// would record and then wait for the next scheduled eval cycle. That cycle
+	// is what turns the per-perspective report into the review-verdicts.json
+	// aggregate the Activity Monitor reads and what publishes the status that
+	// drops the tracker cache, so without this wake the PR kept its old
+	// "Review n/5" chevrons long after the verdict was recorded. The waker
+	// coalesces, so the overlap with a dispatched external verdict costs one
+	// cycle at most.
+	c.notifyReviewVerdict(repo, req.Number)
 	// The same follow-through the resident watcher performs after a recorded
 	// verdict: the evidence bundle and the activity notification.
 	now := time.Now().UTC()
@@ -695,12 +756,12 @@ func (l *externalVerdictLimiter) admit(login, prKey string, now time.Time,
 	prTimes := pruneExternalVerdictTimes(l.pr[prKey], now.Add(-prWindow))
 	if len(reviewerTimes) >= reviewerLimit {
 		l.reviewer[login] = reviewerTimes
-		return fmt.Sprintf("rate limit: reviewer %q is limited to %d external verdicts per %s (external_verdict_reviewer_limit)",
+		return fmt.Sprintf("rate limit: reviewer %q is limited to %d external verdicts per %s; raise review.external_verdicts.reviewer_limit_per_hour to admit more (external_verdict_reviewer_limit)",
 			login, reviewerLimit, reviewerWindow), false
 	}
 	if len(prTimes) >= prLimit {
 		l.pr[prKey] = prTimes
-		return fmt.Sprintf("rate limit: %s is limited to %d external verdicts per %s (external_verdict_pr_limit)",
+		return fmt.Sprintf("rate limit: %s is limited to %d external verdicts per %s; raise review.external_verdicts.pr_limit_per_hour to admit more (external_verdict_pr_limit)",
 			prKey, prLimit, prWindow), false
 	}
 	l.reviewer[login] = append(reviewerTimes, now)
