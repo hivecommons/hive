@@ -56,6 +56,10 @@ type repoItemDecisionMock struct {
 	// prCIRunning is hivecommons/hive#18889's head: a real check still
 	// running with none failed (GitHub: "unstable"/"blocked", status pending).
 	prCIRunning bool
+	// prDCORed / prDCOPending shape the head's DCO context alongside a green
+	// ci/test: a failing sign-off and one that has not concluded.
+	prDCORed     bool
+	prDCOPending bool
 	// priorComments are the comment bodies GET /comments lists (a prior
 	// delegated decision makes a repeat click a no-op).
 	priorComments []string
@@ -234,6 +238,10 @@ func newRepoItemDecisionServer(t *testing.T, m *repoItemDecisionMock) *Server {
 				_, _ = io.WriteString(w, `{"state":"pending","statuses":[{"context":"ci/test","state":"pending"}]}`)
 			case m.prTidePending:
 				_, _ = io.WriteString(w, `{"state":"pending","statuses":[{"context":"ci/test","state":"success"},{"context":"tide","state":"pending"}]}`)
+			case m.prDCORed:
+				_, _ = io.WriteString(w, `{"state":"failure","statuses":[{"context":"ci/test","state":"success"},{"context":"DCO","state":"failure"}]}`)
+			case m.prDCOPending:
+				_, _ = io.WriteString(w, `{"state":"pending","statuses":[{"context":"ci/test","state":"success"},{"context":"DCO","state":"pending"}]}`)
 			default:
 				_, _ = io.WriteString(w, `{"state":"success","statuses":[{"context":"ci/test","state":"success"}]}`)
 			}
