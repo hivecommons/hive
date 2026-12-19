@@ -142,6 +142,9 @@
     let _contributorFilters = new Set();
     // Cache the last fetched contributor list for re-rendering on filter change
     let _cachedContributors = [];
+    // Set once the roster has been read at least once; the left-menu
+    // Contributors disclosure uses it to tell "never loaded" from "empty".
+    let _contributorsLoaded = false;
     let _contributorFetchID = 0;
     // Clanker grant state for the contributor cards. The server sends this
     // block only to a verified owner; null means "no card control". The grant
@@ -229,6 +232,7 @@
           });
         }
         _cachedContributors = data.contributors;
+        _contributorsLoaded = true;
         renderContributorFilters(_cachedContributors);
         renderContributors(_cachedContributors);
         updateContributorBadge(data.contributorPool);
@@ -949,7 +953,16 @@
       const facts = [];
       if (Number.isFinite(work)) facts.push(work + ' working');
       if (Number.isFinite(done)) facts.push(done + ' completed');
-      return '<li>' + face +
+      // The shared actor card (actor-card.js) rides the row as its hover:
+      // id, tier and the person counts from the tracker's People block.
+      const actor = typeof actorCardForLogin === 'function'
+        ? actorCardForLogin(login, Object.assign({},
+          id ? { id } : {},
+          Number.isFinite(work) ? { working: work } : {},
+          Number.isFinite(done) ? { completed: done } : {}))
+        : null;
+      const tip = actor && typeof actorCardText === 'function' ? actorCardText(actor) : '';
+      return '<li' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + face +
         '<span class="contributor-online-login">@' + esc(login) + '</span>' +
         (id ? ' <span class="contributor-online-id">' + esc(id) + '</span>' : '') +
         (facts.length ? ' <span class="contributor-online-counts">' + esc(facts.join(' · ')) + '</span>' : '') +

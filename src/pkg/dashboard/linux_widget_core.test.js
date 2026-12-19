@@ -363,7 +363,7 @@ test('activity: the two empty run states render distinctly, never as silence', (
   // A missing run-history source says the history is unavailable; a present
   // but quiet one says what is absent; neither reads as "nothing happened".
   assert.equal(note({ recentRuns: [], runsKnown: false }), 'run history unavailable');
-  assert.equal(note({ recentRuns: [], runsKnown: true }), 'no agent runs in this period');
+  assert.equal(note({ recentRuns: [], runsKnown: true }), 'no finished runs yet');
   assert.notEqual(note({ recentRuns: [], runsKnown: false }), note({ recentRuns: [], runsKnown: true }));
   // A payload from before runsKnown keeps the legacy wording.
   const legacy = Object.assign({}, quiet, { recentRuns: [] });

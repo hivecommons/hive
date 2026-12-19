@@ -2198,6 +2198,10 @@ type ContributeWSHub struct {
 	// contributorFlapState counts disconnect releases per issue for the
 	// contributor flap cool-off (hivecommons/hive#13579, contribute_flap.go).
 	contributorFlapState
+	// claimLivenessReaperState remembers when a contributor claim started
+	// waiting out liveness_grace_s with no live connection
+	// for its holder (claims_reaper.go).
+	claimLivenessReaperState
 	// contributorRepoPushHoldState holds, per contributor identity and
 	// repository, the push hold booked when a task ended because the
 	// contributor could not push to their fork (contribute_repo_push_hold.go).
@@ -7492,6 +7496,17 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// otherwise keep its issue out of the assignment pool until the process
 	// ended.
 	h.pruneExpiredLeases(now)
+
+	// The claim half of the same problem, for a holder that vanished without
+	// a connection to tear down (a killed relay, a restarted spoke or hub):
+	// a contributor claim whose holder has had no live connection for
+	// liveness_grace_s is released through the same
+	// releaseClaimForLeaseRevision path the disconnect and lease-expiry
+	// releases use (claims_reaper.go), so the forge marker, labels and stage
+	// fact move and the issue is claimable on the next eval cycle.
+	if n := h.reapStaleContributorClaims(now); n > 0 {
+		h.logger.Info("[claims] stale contributor claims released: no live connection for the holder", "count", n)
+	}
 }
 
 // Close terminates the hub's background cleanup loop and blocks until it

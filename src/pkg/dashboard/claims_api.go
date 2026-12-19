@@ -422,19 +422,35 @@ func expiredClaimNames(dropped []claims.Claim) []string {
 // a PR-held claim instead (hivecommons/hive#17300): the work is not abandoned,
 // and dropping the claim made every ledger-only reader see the issue as free.
 func (h *ContributeWSHub) releaseClaimForLease(identity, key, reason string) {
+	h.releaseClaimForLeaseRevision(identity, key, reason, nil)
+}
+
+// releaseClaimForLeaseRevision is releaseClaimForLease with an optional
+// observed-claim snapshot. When revision is non-nil only that exact claim
+// revision may be released: a renewal (ExpiresAt moved), a takeover (holder or
+// kind changed) or a PR hold (PRNumber set) that landed after the caller
+// observed it leaves the successor in place. The liveness reaper
+// (claims_reaper.go) passes one so a claim a relay re-asserted inside its grace
+// window survives. Returns how many claims were released.
+func (h *ContributeWSHub) releaseClaimForLeaseRevision(identity, key, reason string, revision *claims.Claim) int {
 	l := h.claimsLedger()
 	if l == nil || identity == "" {
 		if l == nil && identity != "" {
 			h.removeLegacyClaimLabelForLease(identity, key)
 		}
-		return
+		return 0
 	}
 	if c, ok := l.LookupKey(key); ok && c.HolderID == identity && c.Kind == claims.KindContributor {
+		if revision != nil && c != *revision {
+			h.logger.Info("[claims] contributor claim release skipped: claim renewed or replaced since it was observed",
+				"issue", c.Key(), "holder", c.Holder, "reason", reason)
+			return 0
+		}
 		if pr, covered := h.coveringPRByHolder(c); covered {
 			if held, ok := l.HoldForPR(identity, key, coveringPRRepo(pr), pr.PRNumber); ok {
 				h.logger.Info("[claims] contributor claim kept for covering PR", "issue", held.Key(), "holder", held.Holder,
 					"pr", pr.PRNumber, "pr_url", pr.PRURL, "lease_reason", reason)
-				return
+				return 0
 			}
 		}
 	}
@@ -444,11 +460,20 @@ func (h *ContributeWSHub) releaseClaimForLease(identity, key, reason string) {
 		if c, ok := l.LookupKey(key); ok && c.HolderID == identity {
 			h.logger.Info("[claims] claim kept on a no_work_needed completion", "issue", c.Key(), "holder", c.Holder, "lease_reason", reason)
 		}
-		return
+		return 0
 	}
+	if revision != nil {
+		if l.ReleaseClaimRevision(*revision, reason) {
+			return 1
+		}
+		return 0
+	}
+	released := 0
 	for _, c := range l.ReleaseByHolderID(identity, reason, key) {
+		released++
 		h.logger.Info("[claims] contributor claim released with lease", "issue", c.Key(), "holder", c.Holder, "reason", reason)
 	}
+	return released
 }
 
 // coveringPRByHolder reports the open pull request, authored by the claim's

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,9 +41,11 @@ type reauthorTarget struct {
 	// set), 0 when this would be the first; -1 when only the label says
 	// so and the store has no record of which PR.
 	PriorPR int
-	// Blocked names why the fresh PR could not be opened now (another
-	// principal holds the issue's claim, or the claim lookup failed);
-	// "" when nothing stands in the way (hivecommons/hive#21806).
+	// Blocked names why the fresh PR could not be opened now: another
+	// principal holds the issue's claim, the claim lookup failed, or the
+	// closing issue is parked on a human decision (045-needs-decision,
+	// hivecommons/hive#25235); "" when nothing stands in the way
+	// (hivecommons/hive#21806).
 	Blocked string
 }
 
@@ -165,6 +168,18 @@ func (c *Engine) autoReauthorTarget(ctx context.Context, store *stagelabels.Stor
 			t.PriorPR = -1
 			return t
 		}
+	}
+	// A person's decision parked on the closing issue holds the PR too
+	// (the agent's question may name this PR): never close it under that
+	// question. The park set is the merge gate's (linkedIssueParkLabels:
+	// 045, 085, needs-human and the retired spellings) so the two
+	// judgements agree. The gate's approval release does not apply here:
+	// an approval on the exhausted head makes it mergeable, and this path
+	// only runs once the fixer gave up on an unmergeable one.
+	if label := linkedIssueParkLabel(labelNames(issue.Labels)); label != "" {
+		c.info("stage labels: closing issue is parked for a person's decision; leaving the exhausted PR open", "repo", obs.Display, "pr", obs.Number, "issue", t.Issue, "label", label)
+		t.Blocked = "closing issue #" + strconv.Itoa(t.Issue) + " is parked for a person's decision (" + label + ")"
+		return t
 	}
 	if blocked := c.reauthorBlockReason(ctx, obs, t.Issue); blocked != "" {
 		c.info("stage labels: fresh PR for the issue could not be opened now; leaving the exhausted PR open", "repo", obs.Display, "pr", obs.Number, "issue", t.Issue, "blocked", blocked)

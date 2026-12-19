@@ -493,3 +493,46 @@ func TestAskNeedsHubAndHubFields(t *testing.T) {
 		t.Error("a hive with Ask on must not need the hub")
 	}
 }
+
+// TestAskHubVouchesField: Settings warns when a self-hosted hive with the hub
+// tunnel on has Ask on in hub or direct mode (#25134).
+func TestAskHubVouchesField(t *testing.T) {
+	hubMode := config.AskConfig{Enabled: askTrue(), Mode: config.AskModeHub}
+	tunnel := config.HubConfig{URL: "https://hub.example", Tunnel: true}
+	cases := []struct {
+		name string
+		ask  config.AskConfig
+		hub  config.HubConfig
+		want bool
+	}{
+		{"self-hosted hub mode with tunnel", hubMode, tunnel, true},
+		{"tunnel on but no hub url", hubMode, config.HubConfig{Tunnel: true}, false},
+		{"no tunnel", hubMode, config.HubConfig{URL: "https://hub.example"}, false},
+		{"direct mode", askDirect, tunnel, true},
+		{"mode off", config.AskConfig{Enabled: askTrue(), Mode: config.AskModeOff}, tunnel, false},
+		{"ask not switched on", config.AskConfig{Mode: config.AskModeHub}, tunnel, false},
+		{"hosted hive", hubMode, config.HubConfig{URL: "https://hub.example", Tunnel: true, HiveType: config.HiveTypeHosted}, false},
+	}
+	for _, tc := range cases {
+		s, _ := askTestServer(t, tc.ask, tc.hub, "")
+		if got := featuresAskResponse(s.deps.Config)["askHubVouches"]; got != tc.want {
+			t.Errorf("%s: askHubVouches = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	// HIVE_ASK_ENABLED turns Ask on with nothing saved in hive.yaml; the hub
+	// can still ask over the tunnel, so the warning shows.
+	s, _ := askTestServer(t, config.AskConfig{Mode: config.AskModeHub}, tunnel, "")
+	t.Setenv(config.EnvAskEnabled, "true")
+	if got := featuresAskResponse(s.deps.Config)["askHubVouches"]; got != true {
+		t.Errorf("env override: askHubVouches = %v, want true", got)
+	}
+	// An env override that turns Ask off wins over a saved hub mode: the
+	// tunnel Ask route 404s, so no warning.
+	for _, env := range []struct{ k, v string }{{config.EnvAskEnabled, "false"}, {config.EnvAskMode, "off"}} {
+		s, _ := askTestServer(t, hubMode, tunnel, "")
+		t.Setenv(env.k, env.v)
+		if got := featuresAskResponse(s.deps.Config)["askHubVouches"]; got != false {
+			t.Errorf("%s=%s: askHubVouches = %v, want false", env.k, env.v, got)
+		}
+	}
+}

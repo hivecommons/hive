@@ -93,7 +93,8 @@ func (h *ContributeWSHub) holdFixRecovery(key string, now time.Time) {
 	store.SetReworkRequeue(key, st)
 }
 
-// forgetFixRecoveryLocked drops key's requeue budget: the PR left 072.
+// forgetFixRecoveryLocked drops key's requeue budget: the PR closed or
+// merged. Leaving 072 alone keeps it (hivecommons/hive#25169).
 // Call with fixQueueMu held.
 func (h *ContributeWSHub) forgetFixRecoveryLocked(key string) {
 	h.stageStoreOrShared().SetReworkRequeue(key, stagelabels.ReworkRequeue{})
