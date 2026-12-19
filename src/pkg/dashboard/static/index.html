@@ -1708,6 +1708,7 @@
     .ham-badge-waiting { color: var(--text-faint); border-color: var(--line-subtle); }
     .ham-push-stale { color: color-mix(in srgb, var(--status-warn) 70%, var(--text-faint)); }
     .ham-badge-sha-hold { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); }
+    .ham-badge.ham-watch-eye { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
     .ham-badge-sha-hold.ham-sha-waived { color: var(--text-muted); border-color: color-mix(in srgb, var(--text-muted) 45%, transparent); }
     .ham-badge.ham-badge-customer { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-push { text-decoration: none; }
@@ -1939,6 +1940,7 @@
     .ham-sticky-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     :root { --ham-merged-bee: 28px; --ham-odo-digit: var(--fs-xs); --ham-odo-track: color-mix(in srgb, var(--panel) 95%, black); --ham-odo-divider: color-mix(in srgb, var(--text) 10%, transparent); }
     .ham-merged-count { position: relative; display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--ham-merged-bee); box-sizing: border-box; padding-top: 0; padding-bottom: 0; color: var(--text); cursor: pointer; }
+    .ham-merged-line { display: contents; }
     .ham-merged-count:hover { border-color: var(--line-strong); }
     .ham-merged-count .ham-merged-ico { flex: 0 0 auto; width: var(--ham-merged-bee); height: calc(var(--ham-merged-bee) - 2 * var(--line-width)); padding: calc(var(--ham-merged-bee) / 6) calc(var(--ham-merged-bee) / 10); box-sizing: border-box; color: var(--accent); overflow: visible; }
     .ham-merged-count .ham-merged-ico .oc-version-bee-body { fill: var(--accent); stroke: var(--panel); }
@@ -2333,14 +2335,20 @@
       .ham-menu-sheet .ham-menu-sep { margin: var(--sp-2) 0; }
       .ham-sheet .ham-sheet-body { padding-bottom: var(--safe-area-bottom); }
     }
-    @media (max-width: 480px) {
-      #activity-monitor-section .dash-card-title { flex: 1 1 auto; flex-wrap: wrap; row-gap: var(--sp-1); }
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
+      #activity-monitor-section .dash-card-header { flex-wrap: nowrap; gap: var(--sp-2); }
+      #activity-monitor-section .dash-card-title { flex: 1 1 0; flex-wrap: nowrap; align-items: center; row-gap: 0; min-width: 0; }
       #activity-monitor-section .dash-card-header > :is(.dash-card-badges, .dash-card-actions):empty { display: none; }
-      #activity-monitor-section .dash-card-title-text { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: var(--lh-control); }
+      #activity-monitor-section .dash-card-title-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: var(--lh-control); }
+      #activity-monitor-section .dash-card-title > .section-help-mark,
+      #activity-monitor-section .dash-card-title > .section-settings-gear:not(.ham-header-more),
+      #activity-monitor-section .dash-card-title > .ham-header-tool:not(.ham-header-more) { display: none; }
+      #activity-monitor-section .ham-header-more { display: inline-flex; }
     }
+    .ham-header-more { display: none; }
 
     .ham-fresh { display: none; }
-    @media (max-width: 480px) {
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
       #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: column; gap: var(--ham-phone-row-gap); padding: var(--ham-phone-row-pad-y) var(--sp-4); }
       .ham-phone-title { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
       .ham-phone-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--ham-phone-chip-fs); color: var(--ham-phone-meta-ink); }
@@ -2366,16 +2374,20 @@
       .ham-phone-claim .ham-claim-ico { width: var(--fs-xs); height: var(--fs-xs); flex: 0 0 auto; }
       .ham-phone-claim .ham-claim-age { opacity: 0.8; font-variant-numeric: tabular-nums; }
       .ham-phone-actions { display: flex; align-items: center; gap: var(--ham-phone-action-gap); margin-top: var(--ham-phone-state-action-gap); min-height: var(--tap-target-touch); }
-      .ham-phone-actions .ham-lead-act { position: relative; flex: 1 1 0; min-width: 0; min-height: var(--ham-phone-action-h); justify-content: center; border-radius: var(--r-lg); padding: 0 var(--sp-3); font-size: var(--ham-phone-act-fs); font-weight: var(--fw-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      #activity-monitor-section .ham-phone-actions .ham-lead-act { height: var(--ham-phone-action-h); min-height: var(--ham-phone-action-h); max-height: var(--ham-phone-action-h); min-width: 0; }
-      .ham-phone-actions .ham-lead-act::after { content: none; }
-      .ham-phone-actions .ham-lead-act.ham-act-primary { background: var(--ham-phone-soft-bg); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
-      .ham-phone-actions .ham-lead-act.ham-act-secondary { background: var(--panel); border-color: var(--ham-phone-soft-line); color: var(--ham-phone-soft-ink); }
-      .ham-phone-actions .ham-lead-act[aria-disabled="true"] { flex: 1 1 100%; background: var(--panel-strong); border-color: var(--line-strong); color: var(--ham-phone-meta-ink); opacity: var(--opacity-disabled); }
-      .ham-phone-actions .ham-lead-act::before { content: ""; position: absolute; left: 0; right: 0; top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act { position: relative; flex: 1 1 0; min-width: 0; height: var(--tap-target-touch); min-height: var(--tap-target-touch); max-height: var(--tap-target-touch); justify-content: center; padding: 0; border: 0; border-radius: var(--r-lg); background: transparent; color: var(--ham-act-ink); overflow: visible; }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { display: inline-flex; align-items: center; justify-content: center; width: 100%; min-width: 0; max-width: 100%; height: var(--ham-phone-action-h); padding: 0 var(--sp-3); border: var(--line-width) solid var(--ham-act-fill); border-radius: var(--r-lg); background: var(--ham-act-fill); color: var(--ham-act-ink); font-size: var(--ham-phone-act-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act::after { content: none; }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act.ham-act-primary { --ham-act-fill: var(--ham-phone-soft-bg); --ham-act-line: var(--ham-phone-soft-line); --ham-act-ink: var(--ham-phone-soft-ink); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act.ham-act-secondary { --ham-act-fill: var(--panel); --ham-act-line: var(--ham-phone-soft-line); --ham-act-ink: var(--ham-phone-soft-ink); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] { flex: 1 1 100%; --ham-act-fill: var(--panel-strong); --ham-act-line: var(--line-strong); --ham-act-ink: var(--ham-phone-meta-ink); opacity: var(--opacity-disabled); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act .ham-act-label { border-color: var(--ham-act-line, var(--ham-act-fill)); }
+      #activity-monitor-section .ham-phone-actions .ham-lead-act[aria-disabled="true"] .ham-act-label { border-style: dashed; }
       .ham-phone-actions .ham-row-tools { position: static; left: auto; right: auto; top: auto; width: auto; flex: 0 0 auto; display: inline-flex; flex-direction: row; align-items: center; gap: var(--ham-phone-action-gap); }
       .ham-phone-actions .ham-row-tools .ham-sel { display: none; }
       .ham-select-mode .ham-phone-actions .ham-row-tools .ham-sel { display: inline-flex; }
+      #activity-monitor-section .ham-row .ham-sel, #activity-monitor-section .ham-sub .ham-sel { display: none; }
+      #activity-monitor-section #activity-monitor-panel.ham-select-mode .ham-row .ham-sel,
+      #activity-monitor-section #activity-monitor-panel.ham-select-mode .ham-sub .ham-sel { display: inline-flex; }
       .ham-phone-meta { margin-top: var(--ham-phone-row-gap); color: var(--ham-phone-meta-ink); font-size: var(--ham-phone-body-fs); line-height: var(--lh-control); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       #activity-monitor-section[data-ham-density="comfortable"] { --ham-phone-action-h: var(--ham-phone-action-h-comfortable); --ham-phone-body-fs: var(--ham-phone-body-fs-comfortable); }
       #activity-monitor-section[data-ham-density="comfortable"] .ham-row-phone { padding-top: var(--ham-phone-row-pad-y-comfortable); padding-bottom: var(--ham-phone-row-pad-y-comfortable); }
@@ -2389,16 +2401,26 @@
       .ham-fresh .ham-fresh-dot { color: var(--status-ok); }
       .ham-fresh .ham-fresh-pull { appearance: none; -webkit-appearance: none; margin: 0; padding: var(--sp-1) var(--sp-2); min-height: var(--tap-target-touch); border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ham-phone-meta-ink); font: inherit; font-size: var(--ham-phone-chip-fs); cursor: pointer; white-space: nowrap; }
       .ham-fresh .ham-fresh-pull:hover, .ham-fresh .ham-fresh-pull:focus-visible { background: var(--panel-strong); color: var(--text); }
+      #activity-monitor-section #activity-monitor-meta .ham-fresh { display: inline-flex; width: auto; min-height: 0; margin-left: auto; padding: 0 0 0 var(--sp-2); border: 0; background: transparent; gap: var(--sp-2); white-space: nowrap; overflow: hidden; }
+      #activity-monitor-section #activity-monitor-meta .ham-fresh .ham-density,
+      #activity-monitor-section #activity-monitor-meta .ham-fresh .ham-fresh-pull { display: none; }
+      #activity-monitor-section #activity-monitor-meta .ham-fresh .ham-fresh-age { flex: 0 0 auto; }
+      #activity-monitor-section .ham-merged-count { flex-wrap: wrap; align-content: center; padding-top: var(--sp-1); padding-bottom: var(--sp-1); row-gap: 0; }
+      #activity-monitor-section .ham-merged-line { display: flex; flex: 1 1 100%; order: 10; align-items: center; min-width: 0; overflow: hidden; font-size: var(--ham-odo-summary-fs); line-height: var(--lh-control); white-space: nowrap; }
+      #activity-monitor-section .ham-merged-sub, #activity-monitor-section .ham-merged-vel { display: inline; padding-left: 0; border-left: 0; font-size: var(--ham-odo-summary-fs); }
+      #activity-monitor-section .ham-merged-vel[hidden] { display: none; }
+      #activity-monitor-section .ham-merged-vel:not([hidden])::before { content: "· "; }
+      #activity-monitor-section #activity-monitor-panel { padding-bottom: var(--chat-fab-clearance); }
     }
-    @media (max-width: 480px) {
+    @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)) {
       #activity-monitor-section .ham-row.ham-row-phone { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: var(--sp-2); row-gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); }
       #activity-monitor-section .ham-phone-title { flex: 1 1 100%; flex-direction: row; align-items: center; gap: var(--sp-2); min-height: var(--tap-target); }
       #activity-monitor-section .ham-phone-line { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; }
       #activity-monitor-section .ham-phone-line .ham-repo-chip { position: relative; min-height: 0; height: auto; padding: var(--sp-1) var(--sp-2); }
-      #activity-monitor-section .ham-phone-line .ham-repo-chip::after { content: ""; position: absolute; left: calc(-1 * var(--sp-1)); right: calc(-1 * var(--sp-1)); top: 50%; height: var(--tap-target); transform: translateY(-50%); }
+      #activity-monitor-section .ham-phone-line .ham-repo-chip::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: var(--tap-target); transform: translateY(-50%); }
       #activity-monitor-section .ham-phone-num { display: inline-flex; align-items: center; min-height: var(--tap-target); }
-      #activity-monitor-section .ham-phone-title-text { display: block; flex: 1 1 0; min-width: 0; max-height: var(--tap-target); -webkit-line-clamp: 1; line-height: var(--tap-target); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; white-space: normal; overflow: visible; }
+      #activity-monitor-section .ham-phone-title-text { display: -webkit-box; flex: 1 1 0; min-width: 0; max-height: calc(var(--ham-phone-title-lh) * var(--ham-phone-title-clamp) * 1em); -webkit-box-orient: vertical; -webkit-line-clamp: var(--ham-phone-title-clamp); line-clamp: var(--ham-phone-title-clamp); line-height: var(--ham-phone-title-lh); white-space: normal; overflow: hidden; }
+      #activity-monitor-section .ham-phone-title-text.ham-title-expanded { display: block; max-height: none; line-height: var(--ham-phone-title-lh); -webkit-line-clamp: unset; line-clamp: unset; white-space: normal; overflow: visible; }
       #activity-monitor-section .ham-phone-state { display: contents; }
       #activity-monitor-section .ham-phone-person, #activity-monitor-section .ham-phone-claim { display: none; }
       #activity-monitor-section .ham-phone-strip { order: 2; flex: 0 1 auto; min-width: 0; }
@@ -2411,6 +2433,23 @@
       #activity-monitor-section .ham-row-phone.ham-shared-child { padding-left: var(--sp-3); }
       #activity-monitor-section .ham-row-phone.ham-shared-child::before, #activity-monitor-section .ham-row-phone.ham-shared-child::after, #activity-monitor-section .ham-row-phone.ham-shared-head::before { content: none; }
     }
+
+    .ham-skeleton { display: grid; gap: var(--sp-3); padding: var(--sp-3) 0; }
+    .ham-skeleton-row { display: grid; gap: var(--sp-2); padding: var(--sp-4) var(--sp-3); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r-lg); background: var(--panel); }
+    .ham-skeleton-line { height: var(--sp-4); border-radius: var(--r-sm); background: linear-gradient(90deg, var(--panel-strong) 0, var(--line) 50%, var(--panel-strong) 100%); background-size: 200% 100%; animation: ham-skeleton-shimmer var(--ham-skeleton-cycle) linear infinite; }
+    .ham-skeleton-line-lead { width: var(--ham-skeleton-lead-w); }
+    @keyframes ham-skeleton-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+    @media (prefers-reduced-motion: reduce) { .ham-skeleton-line { animation: none; } }
+    .ham-header-count[data-ham-skeleton] { min-width: calc(var(--sp-7) + var(--sp-3)); color: transparent; background: linear-gradient(90deg, var(--panel-strong) 0, var(--line) 50%, var(--panel-strong) 100%); background-size: 200% 100%; animation: ham-skeleton-shimmer var(--ham-skeleton-cycle) linear infinite; }
+
+    .ham-header-tools { display: grid; gap: var(--sp-2); padding: var(--sp-2) 0; }
+    .ham-header-tools-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); min-height: var(--tap-target-touch); }
+    .ham-header-tools-label { color: var(--text); font-size: var(--fs-touch); }
+    .ham-header-tools .ham-header-tools-item { width: var(--tap-target-touch); height: var(--tap-target-touch); min-width: var(--tap-target-touch); min-height: var(--tap-target-touch); }
+
+    .ham-filter-sheet-extra { display: grid; gap: var(--sp-2); padding: var(--sp-3) 0; border-top: var(--line-width) solid var(--line); }
+    .ham-filter-sheet-title { color: var(--text-muted); font-size: var(--fs-sm); }
+    .ham-filter-sheet-extra .ham-chip { min-height: var(--tap-target-touch); }
     .ham-native-rail { margin: var(--sp-3) 0; padding: 0 var(--sp-2) var(--sp-3) var(--sp-5); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; position: relative; --ham-train-accent: var(--line-strong); }
     .ham-native-rail::before { content: ''; position: absolute; left: calc(var(--sp-2) + 2px); top: var(--sp-5); bottom: var(--sp-3); border-left: var(--line-width) solid var(--ham-train-accent); }
     .ham-native-rail .ham-native-head { flex-wrap: wrap; padding-left: 0; margin-top: 0; }
@@ -4905,7 +4944,9 @@
     .config-tooltip-portal[hidden] { display: none; }
     .contributor-online-tooltip { max-height: calc(100vh - var(--sp-8)); overflow-y: auto; pointer-events: auto; overflow-wrap: anywhere; }
     .contributor-online-ids { display: block; list-style: none; margin: var(--sp-2) 0 0; padding: 0; }
-    .contributor-online-ids li { display: block; }
+    .contributor-online-ids li { display: flex; align-items: center; gap: var(--sp-1); }
+    .contributor-online-id { color: var(--muted); font-size: var(--fs-2xs); }
+    .contributor-online-counts { margin-left: auto; padding-left: var(--sp-2); color: var(--text-faint); font-size: var(--fs-2xs); white-space: nowrap; }
     .config-info:hover .config-tooltip, .config-info:focus-within .config-tooltip { display: none; }
     .section-help-mark { text-decoration: none; }
     .section-help-mark .section-help-tip-action { display: block; margin-top: var(--sp-2); color: var(--muted); }
@@ -5085,6 +5126,12 @@
 
     .contrib-clanker { margin-top: var(--sp-5); padding-top: var(--sp-4); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: var(--sp-2); }
     .contrib-clanker-title { font-size: var(--fs-2xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .contrib-clanker-toggle { display: flex; align-items: center; gap: var(--sp-1); width: 100%; padding: 0; background: transparent; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+    .contrib-clanker-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .contrib-clanker-caret { color: var(--muted); font-size: var(--fs-2xs); }
+    .contrib-clanker-summary { margin-left: auto; color: var(--muted); font-size: var(--fs-2xs); font-weight: 400; text-transform: none; letter-spacing: 0; }
+    .contrib-clanker-body { display: flex; flex-direction: column; gap: var(--sp-2); }
+    .contrib-clanker-body[hidden] { display: none; }
     .contrib-clanker .clanker-role-option { flex-wrap: wrap; }
     .contrib-clanker .clanker-role-note { flex-basis: 100%; }
     .contrib-clanker .clanker-grant-remove { background: none; border: 0; padding: 0; color: inherit; font: inherit; }
@@ -5460,8 +5507,8 @@
     .wf-mkt-flag { display: inline-block; margin-top: var(--sp-1); font-size: var(--fs-xs); font-weight: 700; color: var(--status-warn); white-space: nowrap; }
     .wf-mkt-table td { vertical-align: top; }
     .hive-chat-fab {
-      position: fixed; bottom: 24px; right: 24px; z-index: 9000;
-      width: 48px; height: 48px; border-radius: 50%;
+      position: fixed; bottom: var(--chat-fab-inset); right: var(--chat-fab-inset); z-index: 9000;
+      width: var(--chat-fab-size); height: var(--chat-fab-size); border-radius: 50%;
       background: var(--purple); color: var(--bg); border: none; cursor: pointer;
       display: flex; align-items: center; justify-content: center;
       font-size: 1.3rem; box-shadow: 0 4px 16px rgba(0,0,0,0.4);
@@ -5611,7 +5658,7 @@
     }
     @media (max-width: 500px) {
       .hive-chat-panel { width: calc(100vw - 32px); right: 16px; bottom: 72px; }
-      .hive-chat-fab { width: 40px; height: 40px; bottom: 12px; right: 12px; font-size: 1.1rem; }
+      .hive-chat-fab { font-size: 1.1rem; }
       body { padding-bottom: 64px; }
       .audit-controls-row { padding-right: 52px; }
     }
@@ -6332,6 +6379,9 @@
     .meetings-settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-4); }
     .meetings-effective { font-size: var(--fs-xs); }
     .meetings-effective td { padding: 0 var(--sp-2) 0 0; vertical-align: top; }
+    #meetings-improve-panel .dash-card { --dash-card-padding: var(--sp-4); --dash-card-header-gap: var(--sp-3); }
+    #meetings-improve-panel .dash-card-summary { white-space: normal; overflow-wrap: anywhere; }
+    .meetings-improve-empty { margin: 0; }
     @media (max-width: 720px) {
       .meetings-join-fields, .meetings-live, .meetings-settings-grid { grid-template-columns: 1fr; }
       .meetings-panel .row-chevron { min-height: 0; }
@@ -7006,11 +7056,11 @@
       .hive-dialog.modal-sheet .modal-sheet-close { display: inline-flex; }
       #activity-monitor-section { --ham-sticky-bar-h: calc(var(--tap-target) + 2 * var(--sp-1)); }
       #activity-monitor-section .section-body > .ham-toolbar, #activity-monitor-section .section-body > .ham-labels { display: none; }
-      #activity-monitor-meta > :not(.ham-count) { display: none; }
+      #activity-monitor-meta > :not(.ham-count):not(.ham-fresh) { display: none; }
       #activity-monitor-section .ham-meta-foot { flex-direction: column; align-items: flex-start; gap: var(--sp-2); scroll-margin-bottom: var(--sp-4); }
       #activity-monitor-section .dash-card-body { overflow: clip; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
-      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel, .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
+      .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
@@ -7037,6 +7087,9 @@
       #activity-monitor-section .ham-compact .ham-chip { padding-left: var(--sp-2); padding-right: var(--sp-2); }
       #activity-monitor-section .ham-compact .ham-merged-count { flex: 0 0 auto; margin-left: auto; gap: var(--sp-1); padding-left: var(--sp-1); padding-right: var(--sp-1); }
       #activity-monitor-section .ham-compact .ham-merged-ico { display: none; }
+      #activity-monitor-compact-waiting { order: 1; }
+      #activity-monitor-section .ham-compact .ham-merged-count { order: 2; padding-left: 0; padding-right: 0; }
+      #activity-monitor-section .ham-compact .ham-merged-line { letter-spacing: -0.02em; }
     }
     @media (max-width: 768px) {
       .agent-activity-table { width: max-content; min-width: 100%; }
@@ -7755,12 +7808,12 @@
       }
       #activity-monitor-section { --ham-sticky-bar-h: calc(var(--tap-target) + 2 * var(--sp-1)); }
       #activity-monitor-section .section-body > .ham-toolbar, #activity-monitor-section .section-body > .ham-labels { display: none; }
-      #activity-monitor-meta > :not(.ham-count) { display: none; }
+      #activity-monitor-meta > :not(.ham-count):not(.ham-fresh) { display: none; }
       #activity-monitor-section .ham-meta-foot { flex-direction: column; align-items: flex-start; gap: var(--sp-2); scroll-margin-bottom: var(--sp-4); }
       #activity-monitor-section .dash-card-body { overflow: clip; }
       #activity-monitor-panel .ham-cols { display: none; }
       .ham-sticky { justify-content: flex-start; gap: var(--sp-4); padding-left: max(var(--sp-2), var(--safe-area-left)); padding-right: max(var(--sp-2), var(--safe-area-right)); }
-      .ham-sticky .ham-merged-sub, .ham-sticky .ham-merged-vel, .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
+      .ham-sticky .ham-merged-proj, .ham-sticky .ham-merged-spark { display: none; }
       .ham-sticky .ham-merged-count, .ham-sticky .ham-queue-chip { flex: 0 0 auto; min-height: var(--tap-target); }
       .ham-compact { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); }
       .ham-compact-scroll { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: var(--sp-4); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
@@ -9589,19 +9642,6 @@ body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(-
   html[data-skin-active] #activity-monitor-section .ham-phone-actions {
     min-height: var(--ham-phone-tap-target);
   }
-
-  html[data-skin-active] #activity-monitor-section .ham-phone-actions .ham-lead-act {
-    min-height: var(--ham-phone-action-h);
-  }
-
-  html[data-skin-active] #activity-monitor-section .ham-phone-actions .ham-lead-act::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2);
-    bottom: calc((var(--ham-phone-action-h) - var(--tap-target-touch)) / 2);
-  }
 }
 
 @media (max-width: 768px) {
@@ -11214,8 +11254,9 @@ html[data-ff="phone"] .hive-row-menu {
       </div>
       <div class="oc-tree-children" id="oc-doctor-tree-body">
         <div id="oc-doctor-tree">
-          <!-- Doctor rows rendered dynamically by ocUpdateSidebarDoctors(). -->
-          <div class="oc-nav-item oc-doctor-empty">none connected</div>
+          <!-- Doctor rows rendered dynamically by ocUpdateSidebarDoctors(). An
+               empty section keeps its header and (0) count and renders NO
+               placeholder line: the count already says it is empty. -->
         </div>
       </div>
     </div>
@@ -11923,8 +11964,7 @@ html[data-ff="phone"] .hive-row-menu {
         <button type="button" class="ham-chip ham-sound" id="activity-monitor-sound" data-action="hamSoundToggle" aria-pressed="false" aria-label="Sound off — turn on (merge zap + new-item buzz; plays a test of each)" title="Sound off — turn on (merge zap + new-item buzz; plays a test of each)">🔇</button>
       </div>
       <div class="ham-labels" id="activity-monitor-labels" role="group" aria-label="Filter by label"></div>
-      <div class="ham-meta" id="activity-monitor-meta" aria-live="polite"></div>
-      <div class="ham-selbar" id="activity-monitor-selbar" role="toolbar" aria-label="Selected rows" hidden></div>
+      <div class="ham-meta" id="activity-monitor-meta" aria-live="polite"></div>      <div class="ham-selbar" id="activity-monitor-selbar" role="toolbar" aria-label="Selected rows" hidden></div>
       <div class="ham-sticky" id="activity-monitor-sticky">
         <!-- Phone-only compact filter bar (#17159): the toolbar above is
              hidden under the .modal-sheet tier and these chips take over;
@@ -11943,14 +11983,14 @@ html[data-ff="phone"] .hive-row-menu {
           <button type="button" class="ham-chip ham-compact-more" id="activity-monitor-filters" data-action="openStageTrackerFilterSheet" aria-haspopup="dialog" aria-expanded="false" title="Repo, search, since, author, decisions, sort, group, per page and labels">⋯ Filters<span class="ham-chip-n" hidden>0</span></button>
         </div>
         <span class="ham-sticky-live" id="activity-monitor-merged-live" role="status" aria-live="polite"></span>
-        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg><span class="ham-merged-word">Merged </span><span class="ham-merged-n">0</span><span class="ham-merged-sub">0 today · 0 this week</span><span class="ham-merged-vel" hidden></span><span class="ham-merged-proj" hidden></span><span class="ham-merged-spark" hidden></span></button>
+        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg><span class="ham-merged-word">Merged </span><span class="ham-merged-n">0</span><span class="ham-merged-line"><span class="ham-merged-sub">0 today · 0 this week</span><span class="ham-merged-vel" hidden></span></span><span class="ham-merged-proj" hidden></span><span class="ham-merged-spark" hidden></span></button>
         <div class="ham-merged-pop" id="activity-monitor-merged-pop" role="dialog" aria-label="Recent merges" hidden></div>
         <button type="button" class="ham-chip ham-queue-chip" id="activity-monitor-queue" data-action="hamQueueToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-queue-pop" title="Merge queue: empty" hidden>⛓ Merge queue <span class="ham-queue-n">0</span></button>
         <div class="ham-merged-pop ham-queue-pop" id="activity-monitor-queue-pop" role="dialog" aria-label="Merge queue" hidden></div>
       </div>
       <div class="ham-attn-wrap" id="activity-monitor-attn-line"></div>
       <div id="activity-monitor-native-queue" class="ham-native-rail" role="region" aria-label="GitHub merge queues" hidden></div>
-      <div id="activity-monitor-panel"><div class="ham-empty">Loading the tracker…</div></div>
+      <div id="activity-monitor-panel"><div class="ham-skeleton" role="status" aria-busy="true" aria-label="Loading the activity monitor"><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div><div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div></div></div>
       <div class="ham-meta ham-meta-foot" id="activity-monitor-meta-foot"></div>
     </div>
   </div>
@@ -14194,12 +14234,18 @@ html[data-ff="phone"] .hive-row-menu {
     const STAGE_TRACKER_HEADER_TOOLS_HTML = '<button type="button" class="config-info section-settings-gear ham-header-tool ham-popout-btn" id="activity-monitor-popout" data-action="openStageTrackerPopout" data-stop="1" title="Pop out — open the activity monitor in its own window, for another monitor" aria-label="Pop out the Hive activity monitor into its own window">⧉</button>'
       + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-fullscreen-btn" id="activity-monitor-fullscreen" data-action="toggleStageTrackerFullscreen" data-stop="1" aria-pressed="false" title="Full screen — fill the screen with the activity monitor (f, Esc exits)" aria-label="Full screen — fill the screen with the activity monitor (f, Esc exits)">⛶</button>'
       + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-display-btn" id="activity-monitor-display" data-action="toggleStageTrackerDisplay" data-stop="1" aria-pressed="false" title="Display — show the activity monitor as a wall view with no row actions (d; Esc or d leaves)" aria-label="Display — show the activity monitor as a wall view with no row actions (d; Esc or d leaves)">📺</button>'
-      + '<button type="button" class="ham-popout-return" id="activity-monitor-return" data-action="stageTrackerReturnToDashboard" data-stop="1" title="Focus the main dashboard window and close this pop-out">⤶ Return to dashboard</button>';
+      + '<button type="button" class="ham-popout-return" id="activity-monitor-return" data-action="stageTrackerReturnToDashboard" data-stop="1" title="Focus the main dashboard window and close this pop-out">⤶ Return to dashboard</button>'
+      // One overflow control replaces the five tools in the phone tier. It is
+      // in the header at every width but paints only where tracker.css shows
+      // it, so desktop markup and measurements do not move.
+      + '<button type="button" class="config-info section-settings-gear ham-header-tool ham-header-more" id="activity-monitor-header-more" data-action="openStageTrackerHeaderTools" data-ux-tier="beginner" data-stop="1" aria-haspopup="dialog" aria-expanded="false" title="More activity monitor tools — help, settings, pop out, full screen, display" aria-label="More activity monitor tools">⋯</button>';
     // The monitor's own item count (hivecommons/hive#16243): the sidebar
     // badge's twin, written by the same navCountBind call in
     // renderStageTracker so kiosk, pop-out, display and full screen — which
     // hide the sidebar — still show the count and its ↑/↓ cue.
-    const STAGE_TRACKER_HEADER_COUNT_HTML = '<span id="activity-monitor-header-badge" class="badge-count ham-header-count" data-zero title="Open items in the hive activity monitor" aria-label="0 items">0</span>';
+    // A cold load has no count yet: the pill starts as a skeleton (no "0"),
+    // and navCountBind clears data-ham-skeleton on the first real payload.
+    const STAGE_TRACKER_HEADER_COUNT_HTML = '<span id="activity-monitor-header-badge" class="badge-count ham-header-count" data-zero data-ham-skeleton="1" title="Open items in the hive activity monitor" aria-label="Loading open items"></span>';
     // Display controls (hivecommons/hive#15929): the overlay
     // stageTrackerDisplayControlsInit() appends to the body in display mode
     // only. Full screen and Keep awake are explicit clicks; their disabled /
@@ -19999,6 +20045,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
     }
 
+    // Rendered size of a Clanker row's contributor face, in CSS pixels. It
+    // matches the 18px emoji slot the row used before, so swapping the glyph
+    // for a face does not change the row height.
+    const OC_NAV_AVATAR_PX = 18;
+
     function ocUpdateSidebarAgents() {
       const tree = document.getElementById('oc-agent-tree');
       if (!tree) return;
@@ -20045,8 +20096,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           clankerAgents.map(function(a) {
             const login = String((a && a.login) || '');
             const role = String((a && a.role) || '');
-            return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '" title="' + esc(role + ' is running in ' + login + "'s ClankeR") + '">' +
-              '<span class="oc-nav-emoji" aria-hidden="true">🤖</span>' +
+            // The contributor id is a relay identity (c-<hex>) with no avatar
+            // of its own; the face is drawn from the login, and the id rides
+            // the hover so the operator can tie the row to its relay.
+            const cid = String((a && a.contributorId) || '');
+            const tip = role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
+              (a && a.admitted === false ? ' - an ordinary relay role claim, not a granted agent' : '');
+            // The face is drawn from the login through the shared avatar
+            // helpers, so it is escaped, sized and error-handled like every
+            // other avatar on the dashboard. No login -> the robot glyph.
+            const face = login && typeof avatarImg === 'function' && typeof ghAvatarURL === 'function'
+              ? avatarImg(ghAvatarURL(login, OC_NAV_AVATAR_PX * 2), OC_NAV_AVATAR_PX, 'margin-right:var(--sp-1);flex:0 0 auto')
+              : '<span class="oc-nav-emoji" aria-hidden="true">🤖</span>';
+            return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '"' +
+              (cid ? ' data-clanker-contributor="' + esc(cid) + '"' : '') + ' title="' + esc(tip) + '">' +
+              face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">' + esc(login) + '</span></span>' +
               '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span></div>';
           }).join('') + '</div>';
@@ -20147,7 +20211,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const toggle = document.getElementById('oc-doctor-tree-toggle');
       if (toggle) toggle.classList.toggle('oc-doctor-idle', doctors.length === 0);
       if (!doctors.length) {
-        tree.innerHTML = '<div class="oc-nav-item oc-doctor-empty">none connected</div>';
+        // Empty is empty: the header and its (0) count say so. No placeholder
+        // row, so a live update that empties the list cannot flash a sentence
+        // back in either.
+        tree.innerHTML = '';
         return;
       }
       tree.innerHTML = doctors.map(function(d) {
@@ -27664,7 +27731,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // The person chip leads, then the end-user mark (an issue a customer
       // filed), then the sentinel and the other chips.
       const endUser = typeof stageTrackerEndUserChipHtml === 'function' ? stageTrackerEndUserChipHtml(item) : '';
-      const lead = person + endUser + sentinel;
+      // The viewer's own watch on a PR (#25219): the eye badge beside the
+      // stage chip, only for the operator who watches it (the list is
+      // per-viewer, from GET /api/pr-follow).
+      const watch = typeof stageTrackerWatchBadgeHtml === 'function' ? stageTrackerWatchBadgeHtml(item) : '';
+      const lead = person + endUser + sentinel + watch;
       const mods = allMods.slice()
         .filter(m => !personMod(m))
         .filter(m => !gated || STAGE_TRACKER_GATE_MODS.indexOf(m) < 0)
@@ -29201,13 +29272,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + (typeof stageTrackerNotesPanelHtml === 'function' ? stageTrackerNotesPanelHtml(item, hamNotesCtx(item)) : '')
         + subs;
       const trainClass = typeof stageTrackerTrainRowClass === 'function' ? stageTrackerTrainRowClass(item, ctx.prevRow || null, ctx.nextRow || null, ctx.trainIndex && trainKey ? ctx.trainIndex[trainKey] : undefined) : '';
-      // Preparation fronts keep their rail and connector dot markup: the rail
-      // is a cross-row geometry contract (dashboard-preparation-rail.mjs), and
-      // the phone card reflow already handles it. Only ordinary rows take the
-      // new stacked phone layout.
+      // Preparation fronts keep their rail and connector classes; the phone
+      // row carries them on extraClass and its panels on extra.tail, so the
+      // compact header, title, meta and verbs are the same as an ordinary
+      // row's (the rail geometry itself is a desktop contract).
       const prepClass = typeof stageTrackerPreparationRowClass === 'function' ? stageTrackerPreparationRowClass(item, stages, ctx) : '';
-      const prepTree = !!prepClass || (typeof subs === 'string' && subs.indexOf('ham-preparation-member') >= 0);
-      if (typeof stageTrackerPhoneRowHtml === 'function' && stageTrackerPhoneLayout() && !prepTree) {
+      // Every row kind, train/connector rows included, draws the phone form
+      // in the phone tier: the preparation classes ride extraClass and its
+      // panels ride extra.tail, so the compact header, title, meta and verbs
+      // are the same as an ordinary row's. Desktop never reaches this branch.
+      if (typeof stageTrackerPhoneRowHtml === 'function' && stageTrackerPhoneLayout()) {
         return stageTrackerPhoneRowHtml(item, shown, stages, nowMs, ctx, {
           extraClass: trainClass + prepClass + sharedCls,
           prs, trainKey, sharedUnder, subRows, tail: rowTail,
@@ -29247,7 +29321,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        one dimmed meta line. Built only under STAGE_TRACKER_PHONE_ROW_QUERY;
        every other width keeps stageTrackerRowHtml's strip layout byte for
        byte, so desktop is unchanged. Tokens only (ADR-0018). */
-    const STAGE_TRACKER_PHONE_ROW_QUERY = '(max-width: 480px)';
+    /* The compact/tablet tier plus the landscape phone tier. Kept identical
+       to the phone-row media query in tracker.css: a 768px coarse tablet and
+       an 844x390 landscape phone draw the same row as a 390px portrait one. */
+    const STAGE_TRACKER_PHONE_ROW_QUERY = '(max-width: 640px), ((pointer: coarse) and (max-width: 820px)), ((max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse))';
     const STAGE_TRACKER_PHONE_HIVE_HAS_IT = 'Hive has it';
     const STAGE_TRACKER_PHONE_CLAIM_PREFIX = 'claimed by';
     const STAGE_TRACKER_PHONE_CLAIM_MINUTE_MS = 60000;
@@ -29312,6 +29389,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const isComfortable = density === STAGE_TRACKER_DENSITY_COMFORTABLE;
       if (compact) compact.setAttribute('aria-pressed', isComfortable ? 'false' : 'true');
       if (comfortableChip) comfortableChip.setAttribute('aria-pressed', isComfortable ? 'true' : 'false');
+      // The ⋯ Filters sheet carries the same density pair on a phone; keep
+      // every marked control in step with the preference.
+      if (document.querySelectorAll) document.querySelectorAll('[data-ham-density-opt]').forEach(b => b.setAttribute('aria-pressed', b.getAttribute('data-ham-density-opt') === density ? 'true' : 'false'));
+      // Density changes the row and bar heights; republish the sticky bar's
+      // height so whatever sticks below it follows.
+      if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       return density;
     }
     function stageTrackerSetDensity(value) {
@@ -29339,12 +29422,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const compact = document.getElementById('activity-monitor-compact');
       const merged = document.getElementById('activity-monitor-merged');
       const sticky = document.getElementById('activity-monitor-sticky');
+      const section = document.getElementById('activity-monitor-section');
       const live = document.getElementById('activity-monitor-merged-live');
-      if (!compact || !merged || !sticky) return false;
+      if (!compact || !merged || !sticky || !section) return false;
       if (stageTrackerPhoneLayout()) {
         if (merged.parentElement !== compact) compact.appendChild(merged);
+        // The bar now carries the odometer's counts line and the freshness
+        // row, so its height varies. Publish it so the attention banner and
+        // the column header stick below the real bar, not the tier default.
+        section.style.removeProperty('--ham-sticky-bar-h');
+        section.style.setProperty('--ham-sticky-bar-h', sticky.offsetHeight + 'px');
         return true;
       }
+      section.style.removeProperty('--ham-sticky-bar-h');
       if (merged.parentElement === compact) sticky.insertBefore(merged, live && live.nextSibling ? live.nextSibling : null);
       return false;
     }
@@ -29397,11 +29487,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           return chosen.map((v, idx) => {
             const state = typeof stageTrackerHumanGateVerbState === 'function' ? stageTrackerHumanGateVerbState(v.id, item, ctx || {}, []) : { enabled: true, why: '' };
             const tip = state.enabled ? (v.posts || '') : (state.why || '');
-            return `<button type="button" class="ham-lead-act ${idx === 0 ? 'ham-act-primary' : 'ham-act-secondary'}" data-ham-act="${esc(v.id)}"${state.enabled ? '' : ' aria-disabled="true"'}${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(v.label + (ref ? ' — ' + ref : ''))}">${esc(v.label)}</button>`;
+            return `<button type="button" class="ham-lead-act ${idx === 0 ? 'ham-act-primary' : 'ham-act-secondary'}" data-ham-act="${esc(v.id)}"${state.enabled ? '' : ' aria-disabled="true"'}${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(v.label + (ref ? ' — ' + ref : ''))}"><span class="ham-act-label">${esc(v.label)}</span></button>`;
           }).join('');
         }
       }
-      return fallbackHtml || '';
+      return stageTrackerPhoneActionLabels(fallbackHtml || '');
+    }
+
+    // The desktop lead pills draw their label straight in the button. The
+    // phone action bar paints at 26px and no longer clips its own overflow
+    // (that clipping also cut the 44px tap slop), so each label moves into
+    // an inner span the bar can ellipsize. Markup only; desktop is untouched.
+    function stageTrackerPhoneActionLabels(html) {
+      return String(html || '').replace(/(<button\b[^>]*\bclass="[^"]*\bham-lead-act\b[^"]*"[^>]*>)([\s\S]*?)(<\/button>)/g,
+        (m, open, inner) => inner.indexOf('ham-act-label') >= 0 || !inner.trim() ? m : open + '<span class="ham-act-label">' + inner + '</span>' + '</button>');
     }
 
     // One phone row. `shown` is the item the strip already reduced (a
@@ -29451,7 +29550,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const actions = stageTrackerPhoneActionsHtml(item, ctx, nowMs, extra.subRows, extra.actionsHtml);
       const stageActor = shown.stage_actor && shown.stage_actor.kind ? shown.stage_actor.kind : '';
       const hiveOwns = !actions && !reasons.length && (!!(claimant && (claimant.kind === 'hive-agent' || claimant.kind === 'clanker')) || stageActor === 'hive');
-      const actionHtml = actions || (hiveOwns ? `<button type="button" class="ham-lead-act ham-act-primary" aria-disabled="true" disabled>${esc(STAGE_TRACKER_PHONE_HIVE_HAS_IT)}</button>` : '');
+      const actionHtml = actions || (hiveOwns ? `<button type="button" class="ham-lead-act ham-act-primary" aria-disabled="true" disabled><span class="ham-act-label">${esc(STAGE_TRACKER_PHONE_HIVE_HAS_IT)}</span></button>` : '');
       const tools = typeof stageTrackerRowToolsHtml === 'function' ? stageTrackerRowToolsHtml(item) : '';
       const meta = String(shown.caption || shown.reason || '').trim();
 
@@ -30717,6 +30816,24 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       });
     }
 
+    // Row counts for the Repo filter's options. Each option is counted with
+    // every filter applied EXCEPT the Repo filter itself, so a number answers
+    // "how many rows would I see if I picked this?" — it moves with the kind
+    // tabs, search, chips, author, age and decisions, and holds still while
+    // the Repo filter is the thing that changed. The All repos option is the
+    // same rule with no repo, so it is what the view draws once the Repo
+    // filter is cleared. Counted over stageTrackerVisible, the same row rule
+    // as the monitor, so a PR drawn on its issue's row counts once. A repo
+    // whose rows are all filtered out still lists, at 0.
+    function stageTrackerRepoCounts(items, filter, ctx) {
+      const f = stageTrackerNormalizeFilter(filter || _stageTrackerFilter);
+      const repos = Array.from(new Set((items || []).map(it => it && it.repo).filter(Boolean))).sort();
+      const byRepo = {};
+      for (const repo of repos) byRepo[repo] = stageTrackerVisible(items, Object.assign({}, f, { repo }), ctx).length;
+      const all = stageTrackerVisible(items, Object.assign({}, f, { repo: '' }), ctx).length;
+      return { repos, all, byRepo };
+    }
+
     // Pure: an issue the tracker folds as a review note (see stageTrackerVisible).
     function stageTrackerIsReviewNote(it) {
       return !!(it && it.kind === 'issue' && Number(it.review_note_of) > 0);
@@ -31601,6 +31718,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         body.appendChild(node);
         return { node, home };
       });
+      // Row density and a manual refresh live here on a phone: the meta line
+      // carries only the 13px age (the sticky bar is at its 100px budget), so
+      // the 44px controls would cost the fold if they stayed in the chrome.
+      const density = typeof stageTrackerDensity === 'function' ? stageTrackerDensity() : 'compact';
+      const extra = document.createElement('div');
+      extra.className = 'ham-filter-sheet-extra';
+      extra.innerHTML = '<div class="ham-filter-sheet-title">Row density</div>'
+        + '<div class="ham-chips" role="group" aria-label="Row density">'
+        + '<button type="button" class="ham-chip" data-ux-tier="intermediate" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" data-ham-density-opt="compact" aria-pressed="' + (density === 'compact' ? 'true' : 'false') + '">Compact</button>'
+        + '<button type="button" class="ham-chip" data-ux-tier="intermediate" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" data-ham-density-opt="comfortable" aria-pressed="' + (density === 'comfortable' ? 'true' : 'false') + '">Comfortable</button>'
+        + '</div>'
+        + '<button type="button" class="ham-chip" data-ux-tier="intermediate" data-action="hamFreshRefresh">Refresh now</button>';
+      body.appendChild(extra);
       document.body.appendChild(overlay);
       const more = document.getElementById('activity-monitor-filters');
       if (more) more.setAttribute('aria-expanded', 'true');
@@ -31775,6 +31905,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const el = document.getElementById(id);
         if (!el) continue;
         if (known) {
+          el.removeAttribute('data-ham-skeleton');
           el.textContent = String(count);
           el.title = label;
           if (count) el.removeAttribute('data-zero'); else el.setAttribute('data-zero', '');
@@ -32416,7 +32547,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!at) return '';
       const density = typeof stageTrackerDensity === 'function' ? stageTrackerDensity() : 'compact';
       const comfortable = density === 'comfortable';
-      return `<div class="ham-fresh"><span class="ham-fresh-age"><span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, nowMs))} ago</span><span class="ham-density" role="group" aria-label="Row density"><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-compact" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" aria-pressed="${comfortable ? 'false' : 'true'}" title="Compact rows (default)">Compact</button><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-comfortable" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" aria-pressed="${comfortable ? 'true' : 'false'}" title="Comfortable rows: larger text and taller actions">Comfortable</button></span><button type="button" class="ham-fresh-pull" data-action="hamFreshRefresh" title="Refresh the activity monitor now">pull to refresh</button></div>`;
+      return `<div class="ham-fresh" aria-live="off"><span class="ham-fresh-age"><span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, nowMs))} ago</span><span class="ham-density" role="group" aria-label="Row density"><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-compact" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" data-ham-density-opt="compact" aria-pressed="${comfortable ? 'false' : 'true'}" title="Compact rows (default)">Compact</button><button type="button" class="ham-chip ham-density-opt" id="activity-monitor-density-comfortable" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" data-ham-density-opt="comfortable" aria-pressed="${comfortable ? 'true' : 'false'}" title="Comfortable rows: larger text and taller actions">Comfortable</button></span><button type="button" class="ham-fresh-pull" data-action="hamFreshRefresh" title="Refresh the activity monitor now">pull to refresh</button></div>`;
     }
     function hamFreshRefresh() {
       if (typeof fetchStageTracker === 'function') fetchStageTracker();
@@ -32425,6 +32556,30 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (page.pages <= 1) return '';
       return `<nav class="ham-pager" aria-label="Tracker pages"><button type="button" class="ham-chip" data-action="hamFilter" data-arg0="page" data-arg1="prev"${page.page <= 1 ? ' disabled' : ''} aria-label="Previous page">‹ Prev</button><span>page ${page.page} of ${page.pages}</span><button type="button" class="ham-chip" data-action="hamFilter" data-arg0="page" data-arg1="next"${page.page >= page.pages ? ' disabled' : ''} aria-label="Next page">Next ›</button></nav>`;
     }
+
+    // The Repo filter's options: `owner/repo (12)`, each number the rows that
+    // option would draw under the other filters in force (never the Repo
+    // filter itself). A project with nothing matching still lists, at (0), so
+    // an idle repository stays visible rather than vanishing from the menu.
+    function stageTrackerRepoOptionsHtml(counts, active) {
+      const repo = r => `<option value="${esc(r)}"${r === active ? ' selected' : ''}>${esc(r)} (${Number(counts.byRepo[r]) || 0})</option>`;
+      const all = `<option value=""${active ? '' : ' selected'}>All repos (${Number(counts.all) || 0})</option>`;
+      return all + counts.repos.map(repo).join('');
+    }
+
+    // The empty state before the first payload: the shape of a row list, not
+    // a zero. Named so the mock/probe row count is one constant.
+    const STAGE_TRACKER_SKELETON_ROWS = 4;
+    function stageTrackerSkeletonHtml() {
+      let out = '<div class="ham-skeleton" role="status" aria-busy="true" aria-label="Loading the activity monitor">';
+      for (let i = 0; i < STAGE_TRACKER_SKELETON_ROWS; i++) {
+        out += '<div class="ham-skeleton-row"><span class="ham-skeleton-line ham-skeleton-line-lead"></span><span class="ham-skeleton-line"></span></div>';
+      }
+      return out + '</div>';
+    }
+    // One hydrate attempt per page: a missing cache falls through to the
+    // skeleton, and a cached payload renders through the normal path once.
+    var _stageTrackerCacheHydrated = false;
 
     // "updated 12s ago · cache" — re-stamped every STAGE_TRACKER_CLOCK_MS
     // without a fetch; amber once the payload is older than two TTLs or
@@ -32459,7 +32614,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + '</span>';
     }
     function stageTrackerTickClock() {
-      const fresh = document.querySelector('#activity-monitor-attn-line .ham-fresh-age');
+      // The line lives in the attention block on desktop and in the sticky
+      // bar's slot on a phone; one class query covers both hosts.
+      const fresh = document.querySelector('.ham-fresh-age');
       if (fresh && _stageTracker) {
         const at = Date.parse(_stageTracker.generated_at || '') || 0;
         if (at) fresh.innerHTML = `<span class="ham-fresh-dot" aria-hidden="true">●</span> updated ${esc(stageTrackerFreshAgeText(at, Date.now()))} ago`;
@@ -32493,23 +32650,27 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const held = typeof stageTrackerMergingHoldView === 'function' ? stageTrackerMergingHoldView(_stageTracker, _stageTrackerMergingHold, nowMs) : _stageTracker;
       const d = typeof stageTrackerTerminalView === 'function' ? stageTrackerTerminalView(held, nowMs) : held;
       if (!d || d.status === 'initializing' || !Array.isArray(d.items)) {
+        // A reload used to paint "Waiting for the first scan…" and a 0 badge
+        // for as long as the first poll took, even with rows from a moment
+        // ago. If the previous payload is still cached, draw it (honestly
+        // stale, via its own generated_at) instead of the empty state; with
+        // no cache at all, draw the rows' shape, never a zero count.
+        if (!_stageTracker && !_stageTrackerCacheHydrated && typeof stageTrackerCacheLoad === 'function') {
+          _stageTrackerCacheHydrated = true;
+          const cached = stageTrackerCacheLoad();
+          if (cached) { renderStageTracker(cached); return; }
+        }
         if (typeof stageTrackerPreparationVisualSync === 'function') stageTrackerPreparationVisualSync(null, [], [], [], nowMs);
         if (typeof stageTrackerNativeQueueSync === 'function') stageTrackerNativeQueueSync(null, [], nowMs, '');
         if (typeof stageTrackerExecutionSync === 'function') stageTrackerExecutionSync(null, nowMs);
         stageTrackerSidebarCountsUnknown();
-        const waitReason = typeof githubReachabilityWaitReason === 'function' ? githubReachabilityWaitReason() : '';
-        setIfChanged(el, '<div class="ham-empty">' + (waitReason ? escapeHtml(waitReason) : 'Waiting for the first scan…') + '</div>');
+        setIfChanged(el, typeof stageTrackerSkeletonHtml === 'function' ? stageTrackerSkeletonHtml() : '');
         return;
       }
       const f = _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       if (typeof stageTrackerTerminalEvents === 'function') stageTrackerTerminalEvents(nowMs);
       const stages = d.stages || [];
       const repos = Array.from(new Set(d.items.map(it => it.repo).filter(Boolean))).sort();
-      const sel = document.getElementById('activity-monitor-repo');
-      if (sel) {
-        const want = '<option value="">All repos</option>' + repos.map(r => `<option value="${esc(r)}"${r === f.repo ? ' selected' : ''}>${esc(r)}</option>`).join('');
-        if (sel.innerHTML !== want) sel.innerHTML = want;
-      }
       const viewerLogin = window._hiveGitHubLogin || '';
       const filer = document.getElementById('activity-monitor-filed-by');
       if (filer) {
@@ -32531,6 +32692,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ctx.noteTuck = stageTrackerNoteTuckSetting();
       ctx.sharedPRs = stageTrackerSharedPRs(d.items);
       ctx.items = d.items;
+      // The Repo filter's own options, each carrying the row count it would
+      // draw under every other filter in force (#HAM repo counts). Populated
+      // here, not above, because the count needs the finished ctx.
+      const sel = document.getElementById('activity-monitor-repo');
+      if (sel) {
+        const want = stageTrackerRepoOptionsHtml(stageTrackerRepoCounts(d.items, f, ctx), f.repo);
+        if (sel.innerHTML !== want) sel.innerHTML = want;
+      }
       // Repo chips ride the setting against how many repos the payload spans.
       if (stageTrackerRepoChipOn(stageTrackerRepoChipSetting(), repos.length)) ctx.repoChips = { primary: stageTrackerPrimaryRepo(), active: f.repo };
       const visible = stageTrackerVisible(d.items, f, ctx);
@@ -32599,15 +32768,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       setSectionSummary('activity-monitor-section', (countsStale ? '<span class="text-warn">Counts stale</span> · ' : '') + counts.header.replace(/(\d+) needs? attention/, m => `<span class="text-warn">${m}</span>`));
       navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, countsStale ? `Counts stale: ${countsStale} ${counts.badgeTitle}` : counts.badgeTitle, !countsStale && (!!data || countRefresh));
       stageTrackerRenderWaiting(d, nowMs, !!data || countRefresh);
+      // Freshness: on a phone it rides the meta line just above the sticky
+      // bar (whose 100px acceptance budget the two filter rows already fill),
+      // so the fold is unchanged; desktop keeps it in the attention block.
+      const phoneFresh = typeof stageTrackerPhoneLayout === 'function' && stageTrackerPhoneLayout();
       const attnLine = document.getElementById('activity-monitor-attn-line');
-      if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerYourTurn(d).count || 0, attentionAll, f.waitingOnYou, stageTrackerFreshHtml(d, nowMs)));
+      let freshHtml = '';
+      if (typeof stageTrackerFreshHtml === 'function' && (attnLine || phoneFresh)) freshHtml = stageTrackerFreshHtml(d, nowMs);
+      if (attnLine) setIfChanged(attnLine, stageTrackerAttentionLineHtml(stageTrackerYourTurn(d).count || 0, attentionAll, f.waitingOnYou, phoneFresh ? '' : freshHtml));
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       if (typeof stageTrackerPhoneBarSync === 'function') stageTrackerPhoneBarSync();
       const labelsEl = document.getElementById('activity-monitor-labels');
       if (labelsEl) setIfChanged(labelsEl, stageTrackerLabelsHtml(stageTrackerLabelFacets(d.items, f, stageTrackerYourTurn(d).count)));
       stageTrackerRenderLabelDialog();
       const meta = document.getElementById('activity-monitor-meta');
-      if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}`);
+      if (meta) setIfChanged(meta, `<span class="ham-count"${counts.note ? ` title="${esc(counts.note)}"` : ''}>${esc(counts.showing)}</span>${stageTrackerEngineHtml(d)}${stageTrackerUpdatedHtml(d, nowMs, _stageTrackerPollError, _stageTrackerPollErrorSince)}${stageTrackerPagerHtml(page)}${phoneFresh ? freshHtml : ''}`);
       const foot = document.getElementById('activity-monitor-meta-foot');
       if (foot) setIfChanged(foot, tv ? stageTrackerDisplayMoreHtml(page.more) : page.pages > 1 ? `<span class="ham-count">${esc(counts.showing)}</span>${stageTrackerPagerHtml(page)}` : '');
       let effect = stageTrackerMotionEffect(stageTrackerMotionSetting(), stageTrackerReducedMotion());
@@ -32706,6 +32881,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _stageTrackerNudgeAt = Date.now();
       fetchStageTracker();
     }
+    // The last payload this tab saw, kept across a reload so the monitor can
+    // paint rows (and an honest "updated … from cache" age) while the first
+    // poll is still in flight. sessionStorage, not localStorage: a new tab
+    // starts cold. The server payload and API are untouched.
+    const STAGE_TRACKER_CACHE_KEY = 'hive.tracker.payload';
+    function stageTrackerCacheSave(text) {
+      try { if (text) sessionStorage.setItem(STAGE_TRACKER_CACHE_KEY, text); } catch (e) { /* private mode / quota */ }
+    }
+    function stageTrackerCacheLoad() {
+      try {
+        const text = sessionStorage.getItem(STAGE_TRACKER_CACHE_KEY);
+        if (!text) return null;
+        const d = JSON.parse(text);
+        return d && Array.isArray(d.items) ? d : null;
+      } catch (e) { return null; }
+    }
     async function fetchStageTracker() {
       try {
         if (!_stageTrackerSig && !_stageTrackerEtag) stageTrackerLoadGrouping();
@@ -32730,6 +32921,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         stageTrackerPollOk();
         if (text === _stageTrackerSig) { stageTrackerTickClock(); return; }
         _stageTrackerSig = text;
+        stageTrackerCacheSave(text);
         renderStageTracker(JSON.parse(text));
         if (!_hamNotesLoaded && typeof hamNotesLoad === 'function') hamNotesLoad();
         dashboardSetInterval('stage-tracker-clock', stageTrackerTickClock, STAGE_TRACKER_CLOCK_MS);
@@ -32936,6 +33128,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       'decide:adopt-now': 'Adopt now — hive takes it over', 'decide:reroute': 'Reroute to another clanker',
       'decide:release-queue': 'Release to the fix queue (any lane may take it)',
       hold: 'Hold', release: 'Release hold', retry: 'Refresh from GitHub', 'accept-triage': 'Accept triage', 'needs-human': 'Mark needs-human',
+      // This operator's own PR notices (#25219); the entry's label flips
+      // with the watch state.
+      watch: 'Watch', unwatch: 'Unwatch',
       'claim:release': 'Release claim',
       open: 'Open on GitHub', copy: 'Copy link',
       // A PR at 090 renders its diff for the person who merges it
@@ -33146,6 +33341,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const role = window._hiveRole || 'read';
       const owner = dashboardRoleAtLeast(role, 'owner');
       const user = !!window._hiveUser || owner;
+      // The viewer's PR watches load once, after the first paint that knows
+      // who is looking (#25219); the load re-renders when it answers.
+      if (typeof stageTrackerLoadWatches === 'function') stageTrackerLoadWatches(false);
       if (typeof ensureRepoHoldPermission === 'function') ensureRepoHoldPermission(repo);
       const canHold = owner || (typeof repoHoldPermissionKnown === 'function' && repoHoldPermissionKnown(repo)) ? true : (user ? null : false);
       return { user, canHold, canHuman: user && dashboardRoleAtLeast(role, 'merger'), owner, login: String(window._hiveUser || ''), governor };
@@ -33430,6 +33628,103 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const after = pr ? ' The merge gate then stops holding ' + stageTrackerRefOf(it) + ' for it on its next pass.' : ' ' + filer + ' may claim it on its next pass.';
       return { title: 'Let ' + filer + ' work on this', message: 'Remove the filed-for-help marker from ' + issue + ' as ' + who + '? ' + filer + ' filed it without --claim, which kept ' + filer + ' off it. A note naming you is posted on the issue.' + after, confirmLabel: 'Let ' + filer + ' work on it' };
     }
+    /* ---- The viewer's own PR watches (hivecommons/hive#25219) ------------
+       A watch is per operator, so it never rides the shared
+       /api/stage-tracker body: the SPA loads GET /api/pr-follow once for
+       this viewer, keeps the canonical "owner/repo#number" keys in a Set,
+       and refreshes it whenever the SSE `stage-tracker` frame carries a new
+       seq. null means "not loaded yet" and reads as not watched; the POST's
+       answer flips the row at once. */
+    let _stageTrackerWatches = null;
+    let _stageTrackerWatchesLoading = false;
+    let _stageTrackerWatchesTried = false;
+    let _stageTrackerWatchesSeq = -1;
+    // Pure: the canonical key a watch uses ("owner/repo#number", lower-case);
+    // '' for anything that is not a PR with a repo and number.
+    function stageTrackerWatchKey(item) {
+      const repo = String(item && item.repo || '').trim().toLowerCase();
+      const number = Number(item && item.number) || 0;
+      return repo && number > 0 ? repo + '#' + number : '';
+    }
+    // Pure: does this viewer watch the item? Only the caller's own list is
+    // ever loaded, so another operator's watch can never show here. An issue
+    // shares its number with no PR: only a PR row can be watched.
+    function stageTrackerWatched(item) {
+      if (!item || item.kind !== 'pr') return false;
+      const key = stageTrackerWatchKey(item);
+      return !!key && !!_stageTrackerWatches && _stageTrackerWatches.has(key);
+    }
+    function stageTrackerSetWatched(item, watching) {
+      const key = stageTrackerWatchKey(item);
+      if (!key) return;
+      if (!_stageTrackerWatches) _stageTrackerWatches = new Set();
+      if (watching) _stageTrackerWatches.add(key); else _stageTrackerWatches.delete(key);
+    }
+    // Load (or refresh) this viewer's watches. A first attempt is made once
+    // auth has answered; `force` is the SSE refresh and the click that just
+    // changed one. A failed read is not retried on every render — the next
+    // stage-tracker seq, or the operator's own click, tries again.
+    async function stageTrackerLoadWatches(force) {
+      if (_stageTrackerWatchesLoading) return;
+      if (!force && _stageTrackerWatchesTried) return;
+      if (stageTrackerAuthPending()) return;
+      _stageTrackerWatchesLoading = true;
+      _stageTrackerWatchesTried = true;
+      try {
+        const r = await fetch('/api/pr-follow');
+        if (!r.ok) { if (!_stageTrackerWatches) _stageTrackerWatches = new Set(); return; }
+        const data = await r.json().catch(() => null);
+        const list = data && Array.isArray(data.watches) ? data.watches : null;
+        if (!list) return;
+        _stageTrackerWatches = new Set(list.map(w => String(w || '').trim().toLowerCase()).filter(Boolean));
+        if (typeof renderStageTracker === 'function' && _stageTracker) renderStageTracker(_stageTracker);
+      } catch (e) {
+        // Keep the previous set: a dropped connection is not "no watches".
+      } finally {
+        _stageTrackerWatchesLoading = false;
+      }
+    }
+    // Pure: the seq an SSE `stage-tracker` frame names (-1 when it names
+    // none, so a malformed frame still triggers one refresh).
+    function stageTrackerWatchFrameSeq(e) {
+      try { const seq = Number((JSON.parse((e && e.data) || '{}') || {}).seq); return Number.isFinite(seq) ? seq : -1; } catch (err) { return -1; }
+    }
+    // The SSE hook: a newly published stage tracker means the hive may have
+    // changed this viewer's list elsewhere (another tab, the MCP), so refetch
+    // it. The same seq is a no-op.
+    function stageTrackerRefreshWatches(e) {
+      const seq = stageTrackerWatchFrameSeq(e);
+      if (seq >= 0 && seq === _stageTrackerWatchesSeq) return;
+      _stageTrackerWatchesSeq = seq;
+      stageTrackerLoadWatches(true);
+    }
+    // Pure: the Watch / Unwatch entry (hivecommons/hive#25219). The route is
+    // read-write and above, so a read-only viewer never sees it; while auth
+    // is still loading it renders optimistically like every other gated
+    // action and the repaint settles it. Only PRs carry a watch.
+    function stageTrackerWatchAction(item, ctx) {
+      if (!ctx || !ctx.user || !item || item.kind !== 'pr') return null;
+      if (!ctx.authPending) {
+        const role = typeof window !== 'undefined' ? String(window._hiveRole || '') : '';
+        const atLeast = typeof dashboardRoleAtLeast === 'function'
+          ? dashboardRoleAtLeast(role, 'read-write')
+          : (role === 'read-write' || role === 'merger' || role === 'owner');
+        if (!atLeast) return null;
+      }
+      const watching = stageTrackerWatched(item);
+      return watching
+        ? { id: 'unwatch', label: 'Unwatch', hint: 'stop the notices for this PR', enabled: true, why: '' }
+        : { id: 'watch', label: 'Watch', hint: 'notify me when this PR changes', enabled: true, why: '' };
+    }
+    // Pure: the eye badge beside a row's chips on a PR this viewer watches.
+    // Its hover says how to stop, since the action lives in ⋯.
+    function stageTrackerWatchBadgeHtml(item) {
+      if (!stageTrackerWatched(item)) return '';
+      const ref = stageTrackerRefOf(item);
+      const tip = 'You watch ' + ref + ': Hive sends you its enabled PR notices for it until it merges or closes. Unwatch it from the row\'s ⋯ menu.';
+      const eye = typeof stageIconHtml === 'function' ? stageIconHtml('eye', 'ham-ico') : '';
+      return `<span class="ham-badge ham-watch-eye" role="img" title="${esc(tip)}" aria-label="${esc('Watching ' + ref)}">${eye}<span>watching</span></span>`;
+    }
     // Pure: where a PR's diff is reviewed on GitHub — the pull page's Files
     // tab when the row carries a pull URL, else the URL itself ('' when the
     // row has none). The 090 row's "Review on GitHub" target.
@@ -33525,6 +33820,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       out.push(has('hold')
         ? { id: 'release', label: 'Release hold', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE, sep: triage && !target }
         : { id: 'hold', label: 'Hold', enabled: write, why: write ? '' : STAGE_TRACKER_WHY_WRITE, sep: triage && !target });
+      // Watch / Unwatch sits beside Hold: both are this operator's own
+      // toggles on this item (#25219). It is hidden, never greyed, from a
+      // reader, because the follow route is read-write and above.
+      const watch = stageTrackerWatchAction(item, ctx);
+      if (watch) out.push(watch);
       // A SHA-held issue (needs-sha) offers the override next to the hold
       // actions: Waive SHA requirement, then Restore once it is waived
       // (hivecommons/hive#18866). Same roles as releasing a hold.
@@ -33911,6 +34211,56 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       document.body.appendChild(overlay);
       hiveWireDialog(overlay, () => { if (typeof onClose === 'function') onClose(); }, null, null, null, () => { if (typeof onEnter === 'function') onEnter(); });
       return overlay;
+    }
+    // The phone header's single ⋯ control (hivecommons/hive#mobile): the five
+    // 44px tools leave the title row and move, unchanged, into this sheet.
+    // Their ids and data-actions stay attached, so popout / full screen /
+    // display and the settings/help handlers do not fork. Each control comes
+    // back to the comment marker it left on close, so desktop markup and
+    // order are restored exactly.
+    var _stageTrackerHeaderToolsReturn = null;
+    function openStageTrackerHeaderTools() {
+      if (document.getElementById('activity-monitor-header-tools-overlay')) return;
+      const title = document.querySelector('#activity-monitor-section .dash-card-title');
+      const more = document.getElementById('activity-monitor-header-more');
+      if (!title) return;
+      const picks = [
+        ['Help', title.querySelector('.section-help-mark')],
+        ['Settings', title.querySelector('.section-settings-gear:not(.ham-header-more)')],
+        ['Pop out', title.querySelector('.ham-popout-btn')],
+        ['Full screen', title.querySelector('.ham-fullscreen-btn')],
+        ['Display', title.querySelector('.ham-display-btn')],
+      ].filter(p => p[1]);
+      if (!picks.length) return;
+      _stageTrackerHeaderToolsReturn = document.activeElement;
+      const body = document.createElement('div');
+      body.className = 'ham-header-tools';
+      const homes = [];
+      for (const [label, node] of picks) {
+        const home = document.createComment('ham-header-tools-home');
+        if (node.parentNode) { node.parentNode.insertBefore(home, node); homes.push([node, home]); }
+        const row = document.createElement('div');
+        row.className = 'ham-header-tools-row';
+        const name = document.createElement('span');
+        name.className = 'ham-header-tools-label';
+        name.textContent = label;
+        row.appendChild(name);
+        node.classList.add('ham-header-tools-item');
+        row.appendChild(node);
+        body.appendChild(row);
+      }
+      if (more) more.setAttribute('aria-expanded', 'true');
+      const overlay = stageTrackerOpenSheet('Activity monitor tools', body, 'ham-header-tools-dialog', () => {
+        for (const [node, home] of homes) {
+          if (home.parentNode) { home.parentNode.insertBefore(node, home); home.remove(); }
+        }
+        if (more) {
+          more.setAttribute('aria-expanded', 'false');
+          if (_stageTrackerHeaderToolsReturn && document.contains(_stageTrackerHeaderToolsReturn) && _stageTrackerHeaderToolsReturn.focus) _stageTrackerHeaderToolsReturn.focus({ preventScroll: true });
+        }
+        _stageTrackerHeaderToolsReturn = null;
+      });
+      if (overlay) overlay.id = 'activity-monitor-header-tools-overlay';
     }
     // Open the menu for `items` at (x, y) — or below `anchor` — and run the
     // picked action on them.
@@ -34527,6 +34877,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       switch (id) {
         case 'hold': return { url: '/api/repos/' + seg + '/items/' + n + '/hold', body: { held: true, type } };
         case 'release': return { url: '/api/repos/' + seg + '/items/' + n + '/hold', body: { held: false, type, head: item.head || '' } };
+        // This operator's own follow list (#25219): the route takes the PR
+        // as repo+number and records watch / unwatch in the ledger.
+        case 'watch': return item.kind !== 'pr' ? null : { url: '/api/pr-follow', body: { repo: item.repo, number: n, watching: true } };
+        case 'unwatch': return item.kind !== 'pr' ? null : { url: '/api/pr-follow', body: { repo: item.repo, number: n, watching: false } };
         case 'sha-waive': return item.kind === 'pr' ? null : { url: '/api/repos/' + seg + '/items/' + n + '/sha-waiver', body: { waived: true } };
         case 'sha-restore': return item.kind === 'pr' ? null : { url: '/api/repos/' + seg + '/items/' + n + '/sha-waiver', body: { waived: false } };
         case 'retry': return { url: '/api/repos/rescan', body: {}, once: true };
@@ -34762,6 +35116,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           if (id === 'accept-triage') stageTrackerPatchItem(it, stageTrackerTriageAccepted);
           const result = stageTrackerResultOf(id, it, data);
           results.push({ item: it, ok: true, data, result });
+          // A follow is this viewer's own state, not the item's: flip it and
+          // repaint so the eye badge and the ⋯ entry agree at once (#25219).
+          if (result.action === 'watched' || result.action === 'unwatched') {
+            stageTrackerSetWatched(it, result.action === 'watched');
+            if (typeof renderStageTracker === 'function' && _stageTracker) renderStageTracker(_stageTracker);
+          }
           // No change → nothing to wait for; otherwise the row keeps
           // acting until the tracker reports the target's new state.
           // An approval is recorded the moment the server answers; the
@@ -34769,7 +35129,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           // the tracker's to show, so "Approving…" must not linger beside
           // the ✓ waiting for it (#15103).
           if (result.action === 'refused') stageTrackerNoteActionFailure(it, id, result.outcome || 'refused');
-          if (result.action === STAGE_TRACKER_ACTION_NOOP || result.action === STAGE_TRACKER_ACTION_NO_EFFECT || result.action === 'refused' || result.action === 'approved' || result.action === 'dispatched') stageTrackerClearPending(pend);
+          if (result.action === STAGE_TRACKER_ACTION_NOOP || result.action === STAGE_TRACKER_ACTION_NO_EFFECT || result.action === 'refused' || result.action === 'approved' || result.action === 'watched' || result.action === 'unwatched' || result.action === 'dispatched') stageTrackerClearPending(pend);
           else {
             if (typeof stageTrackerDecidePending === 'function') stageTrackerDecidePending(pend, result, stageTrackerItemByKey(_stageTracker, stageTrackerTargetKey(result.target)));
             // Closed / merged: the terminal caption stays on the chevron
@@ -35629,7 +35989,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerMergeBannerMs() { return stageTrackerToastMs('info') * STAGE_TRACKER_MERGE_BANNER_FACTOR; }
     const STAGE_TRACKER_ACTING_MAX_MS = 180000;
     const STAGE_TRACKER_ACTING_CAPTIONS = {
-      'hold': 'Holding…', 'release': 'Releasing hold…', 'sha-waive': 'Waiving SHA requirement…', 'sha-restore': 'Restoring SHA requirement…', 'retry': 'Re-evaluating…', 'wf-dispatch': 'Sending to the agent…', 'needs-human': 'Marking needs-human…', 'accept-triage': 'Accepting triage…', 'claim:release': 'Releasing claim…',
+      'hold': 'Holding…', 'release': 'Releasing hold…', 'watch': 'Watching…', 'unwatch': 'Unwatching…', 'sha-waive': 'Waiving SHA requirement…', 'sha-restore': 'Restoring SHA requirement…', 'retry': 'Re-evaluating…', 'wf-dispatch': 'Sending to the agent…', 'needs-human': 'Marking needs-human…', 'accept-triage': 'Accepting triage…', 'claim:release': 'Releasing claim…',
       'blocker:handoff': 'Handing to workflows lane…', 'blocker:recheck': 'Checking App permissions…', 'blocker:close-partial': 'Closing as partial…',
       'decide:delegate': 'Hive deciding…', 'decide:delegate:preview': 'Asking the hive…', 'decide:delegate-all': 'Hive deciding each PR…', 'decide:delegate:rerun': 'Hive deciding again…', 'decide:approve': 'Approving…', 'decide:direction': 'Recording direction…', 'decide:close-superseded': 'Closing…', 'decide:close-wontfix': 'Closing…', 'decide:close-read': 'Closing…', 'decide:close-deferred': 'Closing…', 'decide:close-issue': 'Closing…', 'decide:release-filed-for-help': 'Handing back to its filer…',
       'decide:merge-now': 'Merging…', 'decide:queue-merge': 'Recording approval…',
@@ -35639,7 +35999,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_ACTION_WORDS = {
       adopted: 'adopted', approved: 'approved', dispatched: 'sent to its agent', recommended: 'recommendation only', closed: 'closed', directed: 'direction recorded', refused: 'refused', 'decided-each': 'decided per PR',
       merged: 'merged', 'queued-for-merge': 'queued for merge — hive merges it on its next pass once CI is green', [STAGE_TRACKER_ACTION_REBASE_QUEUED]: 'rebase queued, merge to follow',
-      held: 'held', released: 'hold released', 'released-to-queue': 'released to the fix queue (unclaimed)', 'sha-waived': 'SHA requirement waived', 'sha-restored': 'SHA requirement restored', 'sentinel-confirmed': 'sentinel confirmed safe', rescanned: 'rescanned', 'triage-accepted': 'triage accepted', 'needs-human': 'marked needs-human', rerouted: 'rerouted', [STAGE_TRACKER_ACTION_NOOP]: 'no change',
+      held: 'held', released: 'hold released', watched: 'watching', unwatched: 'no longer watching', 'released-to-queue': 'released to the fix queue (unclaimed)', 'sha-waived': 'SHA requirement waived', 'sha-restored': 'SHA requirement restored', 'sentinel-confirmed': 'sentinel confirmed safe', rescanned: 'rescanned', 'triage-accepted': 'triage accepted', 'needs-human': 'marked needs-human', rerouted: 'rerouted', [STAGE_TRACKER_ACTION_NOOP]: 'no change',
       [STAGE_TRACKER_ACTION_NO_EFFECT]: 'no effect yet', 'released-to-filer': 'released to its filer',
     };
     // Once the server has answered, a terminal action's caption says so
@@ -35652,7 +36012,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
     // The ledger name of a row action id (the inverse of the badge's
     // STAGE_TRACKER_ACTED_OPTION_ID), for a failure noted on the client.
-    const STAGE_TRACKER_ACTION_LEDGER_NAME = { 'decide:delegate': 'let-hive-decide', 'decide:approve': 'approve', 'decide:direction': 'give-direction', 'decide:close-superseded': 'close-superseded', 'decide:close-wontfix': 'wontfix', 'decide:close-deferred': 'wontfix', 'decide:close-read': 'close-read', 'decide:close-issue': 'close-issue', 'decide:release-filed-for-help': 'release-filed-for-help', 'accept-triage': 'accept-triage', hold: 'hold', release: 'release', 'needs-human': 'mark-needs-human', 'decide:merge-now': 'merge-now', 'decide:queue-merge': 'queue-merge', 'decide:adopt': 'adopt', 'decide:adopt-now': 'adopt-now', 'decide:reroute': 'reroute', 'decide:release-queue': 'release-queue', 'gate:decide': 'give-direction', 'gate:request-changes': 'give-direction', 'gate:confirm-sentinel': 'confirm-sentinel' };
+    const STAGE_TRACKER_ACTION_LEDGER_NAME = { 'decide:delegate': 'let-hive-decide', 'decide:approve': 'approve', 'decide:direction': 'give-direction', 'decide:close-superseded': 'close-superseded', 'decide:close-wontfix': 'wontfix', 'decide:close-deferred': 'wontfix', 'decide:close-read': 'close-read', 'decide:close-issue': 'close-issue', 'decide:release-filed-for-help': 'release-filed-for-help', 'accept-triage': 'accept-triage', hold: 'hold', release: 'release', watch: 'watch', unwatch: 'unwatch', 'needs-human': 'mark-needs-human', 'decide:merge-now': 'merge-now', 'decide:queue-merge': 'queue-merge', 'decide:adopt': 'adopt', 'decide:adopt-now': 'adopt-now', 'decide:reroute': 'reroute', 'decide:release-queue': 'release-queue', 'gate:decide': 'give-direction', 'gate:request-changes': 'give-direction', 'gate:confirm-sentinel': 'confirm-sentinel' };
     // A failed or refused action is noted on the row at once, so the
     // history badge turns red and its hover's first line names the reason
     // — the server's ledger only sees 5xx and refused answers, and a
@@ -57567,8 +57927,11 @@ function burnAreaChart() {
 
     // Skip innerHTML assignment when content hasn't changed — prevents
     // DOM reflow that causes scroll position to jump on SSE updates.
+    // Returns whether it wrote, so callers can skip post-render DOM work.
     function setIfChanged(el, html) {
-      if (el.innerHTML !== html) el.innerHTML = html;
+      if (el.innerHTML === html) return false;
+      el.innerHTML = html;
+      return true;
     }
     // ── Experiment Lab (Nous) rendering ──────────────────────────────────────
     let _nousCache = null;
@@ -67517,8 +67880,31 @@ function burnAreaChart() {
     // items it filed (with status) and the latest before/after
     // measurements. The loop only files evidence and a recommended fix; it
     // never edits Betty's prompts, config or knowledge.
+    // The block is a collapsible section built on the dashboard's section-card
+    // pattern (the left menu, Agents and Review cards use it): the same
+    // .dash-card-header / .section-header-toggle header, the same
+    // aria-expanded + aria-controls contract, and the shipped toggleSection()
+    // for the animation. It is called with persist:false, so this card never
+    // writes a hive-section-collapsed-* key: like the ClankeR agent roles
+    // block it starts collapsed on every load, and stays open only in memory
+    // across the panel's re-renders and polls.
+    const MEETINGS_IMPROVE_SECTION_ID = 'meetings-improve-panel';
+    const MEETINGS_IMPROVE_BODY_ID = 'meetings-improve-body';
+    const MEETINGS_IMPROVE_HEADER_ID = 'meetings-improve-header';
+    const MEETINGS_IMPROVE_SUMMARY_ID = 'meetings-improve-summary';
+    const MEETINGS_IMPROVE_MORE_ID = 'meetings-improve-more';
+    // Open candidates drawn per page while expanded. "Show more" adds another
+    // page, so a list that keeps growing never renders unbounded into the page.
+    const MEETINGS_IMPROVE_PAGE = 5;
+    // How long the section fold animation runs (sections.js
+    // SECTION_TRANSITION_MS); after it the body drops the inline max-height
+    // toggleSection() left so the DOM matches the rendered markup again.
+    const MEETINGS_IMPROVE_FOLD_MS = 200;
     let _meetingsImprove = null;
     let _meetingsImproveError = '';
+    // In memory only. Every page load starts collapsed and no key is written.
+    let _meetingsImproveOpen = false;
+    let _meetingsImproveShown = MEETINGS_IMPROVE_PAGE;
 
     function meetingsImproveRec(rec) {
       return (rec || '').replace(/-/g, ' ');
@@ -67556,29 +67942,178 @@ function burnAreaChart() {
         meetingsImproveMeasuredHtml(f.measurement) + '</li>';
     }
 
-    function renderMeetingsImprove() {
-      const host = document.getElementById('meetings-improve-panel');
-      if (!host) return;
-      if (!meetingsIsOwner()) { host.innerHTML = ''; return; }
-      if (_meetingsImproveError) {
-        host.innerHTML = '<p class="kc-error muted-xs">Betty improvement: ' + escapeHtml(_meetingsImproveError) + '</p>';
+    // meetingsImproveSummaryText is the one line the collapsed header keeps:
+    // how much work is waiting, what the loop has seen and done, and when it
+    // last ran. Every count is guarded, because an older hive may omit a field.
+    function meetingsImproveSummaryText(v) {
+      v = v || {};
+      const openCount = Array.isArray(v.open_candidates) ? v.open_candidates.length : 0;
+      const filedCount = Array.isArray(v.filed) ? v.filed.length : 0;
+      const measuredCount = Array.isArray(v.measurements) ? v.measurements.length : 0;
+      const signals = Number(v.signal_count);
+      const when = v.last_run ? 'last pass ' + meetingsFormatTime(v.last_run) : 'no pass yet';
+      return openCount + ' open · ' + (Number.isFinite(signals) ? signals : 0) + ' signals · ' +
+        filedCount + ' filed · ' + measuredCount + ' measured · ' + when;
+    }
+
+    function meetingsImproveBodyHtml(v, shown) {
+      const cands = Array.isArray(v.open_candidates) ? v.open_candidates : [];
+      const filed = Array.isArray(v.filed) ? v.filed : [];
+      const limit = Math.max(MEETINGS_IMPROVE_PAGE, Number(shown) || 0);
+      const visible = cands.slice(0, limit).map(meetingsImproveCandidateHtml).join('');
+      const remaining = cands.length - limit;
+      const more = remaining > 0
+        ? '<button type="button" class="hv-btn btn-ghost btn-sm" id="' + MEETINGS_IMPROVE_MORE_ID +
+          '" data-ux-tier="beginner" data-action="meetingsImproveShowMore" title="Show the next ' + MEETINGS_IMPROVE_PAGE +
+          ' open candidates">Show more (' + remaining + ' more)</button>'
+        : (cands.length > MEETINGS_IMPROVE_PAGE ? '<span class="muted-xs">Showing all ' + cands.length + '</span>' : '');
+      return '<div class="meetings-improve-cols">' +
+        '<section><h4 class="section-label meetings-section-label">Open candidates</h4><ul class="meetings-improve-list">' +
+        (visible || '<li class="muted-xs">No candidate above the evidence threshold.</li>') + '</ul>' + more + '</section>' +
+        '<section><h4 class="section-label meetings-section-label">Filed items</h4><ul class="meetings-improve-list">' +
+        (filed.map(meetingsImproveFiledHtml).join('') || '<li class="muted-xs">Nothing filed yet.</li>') + '</ul></section></div>';
+    }
+
+    // A failed pass stays visible even when the card is folded or empty.
+    function meetingsImproveLastErrorHtml(v) {
+      return v.last_error
+        ? '<p class="kc-error muted-xs" role="status">Betty improvement last pass failed: ' + escapeHtml(v.last_error) + '</p>'
+        : '';
+    }
+
+    // meetingsImproveCardHtml renders the collapsible card at a given state, so
+    // the markup ships in the state the section is in: no frame draws it
+    // expanded and then folds it a moment later.
+    function meetingsImproveCardHtml(v, open, shown) {
+      const collapsed = !open;
+      const bodyId = MEETINGS_IMPROVE_BODY_ID;
+      return '<div class="meetings-improve dash-card' + (collapsed ? ' collapsed' : '') + '">' + meetingsImproveLastErrorHtml(v) +
+        '<div class="dash-card-header section-header-toggle" id="' + MEETINGS_IMPROVE_HEADER_ID + '"' +
+        ' role="button" tabindex="0" aria-expanded="' + (collapsed ? 'false' : 'true') + '"' +
+        ' aria-controls="' + bodyId + '" data-ux-tier="beginner"' +
+        ' data-action="meetingsImproveToggle" data-keydown-action="meetingsImproveSectionKey" data-arg-types="e" data-keys="*"' +
+        ' title="Collapse or expand the Betty improvement details">' +
+        '<span class="section-chevron' + (collapsed ? ' collapsed' : '') + '" aria-hidden="true">▼</span>' +
+        '<span class="dash-card-title"><span class="dash-card-title-text">🐝 Betty improvement</span></span>' +
+        '<span class="dash-card-badges"></span><span class="dash-card-actions"></span>' +
+        '<span class="dash-card-summary" id="' + MEETINGS_IMPROVE_SUMMARY_ID + '">' + escapeHtml(meetingsImproveSummaryText(v)) + '</span>' +
+        '</div>' +
+        // The body ships byte-for-byte as the live DOM serialises it after
+        // meetingsImproveApplyOpenState() has drawn the same state: inert=""
+        // (a bare `inert` round-trips with the empty value) while folded and
+        // no style attribute in either state, because the inline max-height
+        // toggleSection() writes is cleared once its transition is over.
+        // That is what lets setIfChanged() skip a poll that changed nothing.
+        '<div class="dash-card-body section-body' + (collapsed ? ' collapsed' : '') + '" id="' + bodyId + '"' +
+        (collapsed ? ' inert=""' : '') + '>' +
+        meetingsImproveBodyHtml(v, shown) + '</div></div>';
+    }
+
+    // With no candidates, nothing filed and nothing measured there is nothing
+    // to expand: a compact line replaces the card rather than an empty region.
+    function meetingsImproveEmptyLineHtml(v) {
+      return meetingsImproveLastErrorHtml(v) + '<p class="muted-xs meetings-improve-empty">🐝 Betty improvement: no candidate above the evidence threshold yet · ' +
+        escapeHtml(meetingsImproveSummaryText(v)) + '</p>';
+    }
+
+    function meetingsImproveMarkup(v, err, open, shown) {
+      // The fetch/HTTP error is never inside the collapsible, so folding the
+      // section cannot hide it.
+      if (err) return '<p class="kc-error muted-xs" role="alert">Betty improvement: ' + escapeHtml(err) + '</p>';
+      if (!v) return '';
+      const cands = Array.isArray(v.open_candidates) ? v.open_candidates : [];
+      const filed = Array.isArray(v.filed) ? v.filed : [];
+      const measured = Array.isArray(v.measurements) ? v.measurements.length : 0;
+      if (!cands.length && !filed.length && !measured) return meetingsImproveEmptyLineHtml(v);
+      return meetingsImproveCardHtml(v, open, shown);
+    }
+
+    // meetingsImproveApplyOpenState draws the state into the card through the
+    // shipped toggleSection(), which owns the chevron, aria-expanded and the
+    // .dash-card.collapsed summary CSS. persist:false keeps it out of
+    // localStorage. `inert` keeps a folded body out of the tab order, which
+    // max-height and pointer-events alone do not.
+    function meetingsImproveApplyOpenState(animate) {
+      const body = document.getElementById(MEETINGS_IMPROVE_BODY_ID);
+      if (!body) return;
+      if (typeof toggleSection === 'function') {
+        toggleSection(MEETINGS_IMPROVE_SECTION_ID, { collapsed: !_meetingsImproveOpen, persist: false, animate: animate === true });
+      } else if (body.classList) {
+        body.classList.toggle('collapsed', !_meetingsImproveOpen);
+      }
+      const open = _meetingsImproveOpen;
+      if (open) body.removeAttribute('inert'); else body.setAttribute('inert', '');
+      // toggleSection() leaves max-height inline either way: a px value
+      // during an animated fold or unfold, none once expanded. Neither is
+      // needed afterwards (.collapsed wins with !important and .section-body
+      // already resolves to max-height: none), so clearing it after the
+      // transition is invisible and keeps the next poll a no-op: the rendered
+      // markup carries no style attribute in either state.
+      const clearSectionStyle = () => {
+        if (_meetingsImproveOpen === open && document.getElementById(MEETINGS_IMPROVE_BODY_ID) === body) body.removeAttribute('style');
+      };
+      if (animate === true) setTimeout(clearSectionStyle, MEETINGS_IMPROVE_FOLD_MS); else clearSectionStyle();
+    }
+
+    function meetingsImproveToggle() {
+      if (!_meetingsImproveOpen) {
+        // Re-opening starts at the first page again, so the fold always shows
+        // the top candidates rather than wherever a previous session stopped.
+        // The first page is redrawn under the still-folded card, so that is
+        // what unfolds; the header keeps focus across the redraw.
+        _meetingsImproveShown = MEETINGS_IMPROVE_PAGE;
+        if (renderMeetingsImprove()) {
+          const header = document.getElementById(MEETINGS_IMPROVE_HEADER_ID);
+          if (header && typeof header.focus === 'function') header.focus();
+        }
+      }
+      _meetingsImproveOpen = !_meetingsImproveOpen;
+      meetingsImproveApplyOpenState(true);
+    }
+
+    // The header's keyboard contract, matching the other section headers:
+    // Enter and Space toggle, Escape folds an open section. Keys typed inside
+    // a nested control (the show-more button) never reach it.
+    function meetingsImproveSectionKey(ev) {
+      if (!ev) return;
+      const key = ev.key;
+      if (key !== 'Enter' && key !== ' ' && key !== 'Spacebar' && key !== 'Escape') return;
+      const header = this && this.nodeType === 1 ? this : null;
+      if (header && ev.target && ev.target !== header && ev.target.closest &&
+        ev.target.closest('button,a,input,select,textarea,[role="button"]')) return;
+      ev.preventDefault();
+      if (key === 'Escape') {
+        if (!_meetingsImproveOpen) return;
+        _meetingsImproveOpen = false;
+        meetingsImproveApplyOpenState(true);
         return;
       }
-      const v = _meetingsImprove;
-      if (!v) { host.innerHTML = ''; return; }
-      const cands = (v.open_candidates || []).map(meetingsImproveCandidateHtml).join('');
-      const filed = (v.filed || []).map(meetingsImproveFiledHtml).join('');
-      const measured = (v.measurements || []).length;
-      const when = v.last_run ? ' last pass ' + escapeHtml(meetingsFormatTime(v.last_run)) : ' no pass yet';
-      host.innerHTML = '<div class="meetings-improve">' +
-        '<div class="meetings-improve-head"><strong>🐝 Betty improvement</strong> ' +
-        '<span class="muted-xs">' + escapeHtml(String(v.signal_count || 0)) + ' signals · ' +
-        escapeHtml(String((v.filed || []).length)) + ' filed · ' + measured + ' measured ·' + when + '</span></div>' +
-        '<div class="meetings-improve-cols">' +
-        '<section><h4 class="section-label meetings-section-label">Open candidates</h4><ul class="meetings-improve-list">' +
-        (cands || '<li class="muted-xs">No candidate above the evidence threshold.</li>') + '</ul></section>' +
-        '<section><h4 class="section-label meetings-section-label">Filed items</h4><ul class="meetings-improve-list">' +
-        (filed || '<li class="muted-xs">Nothing filed yet.</li>') + '</ul></section></div></div>';
+      meetingsImproveToggle();
+    }
+
+    function meetingsImproveShowMore() {
+      _meetingsImproveShown += MEETINGS_IMPROVE_PAGE;
+      renderMeetingsImprove();
+      const more = document.getElementById(MEETINGS_IMPROVE_MORE_ID);
+      const target = more || document.getElementById(MEETINGS_IMPROVE_HEADER_ID);
+      if (target && typeof target.focus === 'function') target.focus();
+    }
+
+    // renderMeetingsImprove draws the card and reports whether it wrote. A
+    // poll that changes nothing keeps the DOM (and any focus in it): the
+    // markup already ships in the current open state, so the open-state pass
+    // runs only after a real write, where it would otherwise leave inline
+    // style the markup never emits and make every later poll look changed.
+    function renderMeetingsImprove() {
+      const host = document.getElementById(MEETINGS_IMPROVE_SECTION_ID);
+      if (!host) return false;
+      if (!meetingsIsOwner()) { host.innerHTML = ''; return true; }
+      const html = meetingsImproveMarkup(_meetingsImprove, _meetingsImproveError, _meetingsImproveOpen, _meetingsImproveShown);
+      let wrote = true;
+      if (typeof setIfChanged === 'function') wrote = setIfChanged(host, html) !== false;
+      else host.innerHTML = html;
+      if (wrote) meetingsImproveApplyOpenState(false);
+      return wrote;
     }
 
     async function loadMeetingsImprove() {
@@ -72033,10 +72568,12 @@ function burnAreaChart() {
       return holds.map(h => {
         const until = h.until ? formatDashboardDateTime(h.until, undefined, h.until) : 'it is lifted';
         const count = Number(h.count) || 0;
-        const tooltip = (h.reason ? 'Reported: ' + h.reason + '\n' : '') +
+        const pr = Number(h.pr_number) || 0;
+        const tooltip = (h.reason ? 'Reported: ' + h.reason + '\n' : '') + (pr > 0 ?
+          'Rework on this PR is held until the hold ends. Check the contributor’s write access to the PR branch.' :
           'Not offered tasks from this repository until the hold ends: the agent could not push to the fork. ' +
-          'The contributor fixes it by syncing the fork (Sync fork on the fork\'s GitHub page) or by giving the token the workflow scope: gh auth refresh -h github.com -s workflow';
-        return `<div class="contrib-push-hold" title="${esc(tooltip)}">Push hold: ${esc(String(h.repo || ''))} until ${esc(String(until))}${count > 1 ? ' (hold ' + count + ')' : ''}</div>`;
+          'The contributor fixes it by syncing the fork (Sync fork on the fork\'s GitHub page) or by giving the token the workflow scope: gh auth refresh -h github.com -s workflow');
+        return `<div class="contrib-push-hold" title="${esc(tooltip)}">Push hold: ${esc(String(h.repo || ''))}${pr > 0 ? '#' + pr : ''} until ${esc(String(until))}${count > 1 ? ' (hold ' + count + ')' : ''}</div>`;
       }).join('');
     }
 
@@ -72139,13 +72676,31 @@ function burnAreaChart() {
             ' data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s"' +
             ' aria-label="Remove grant for ' + esc(login) + ' to run ' + roleEsc + '">✕</button></span>';
         }).join('');
+      // Collapsed on every first render (the open set is session-only, never
+      // persisted), and kept open across the re-render a grant or revoke
+      // triggers, so an edit does not eject the operator from the section.
+      const bodyID = contributorClankerRolesBodyID(login);
+      const open = _clankerRolesOpen.has(String(login || '').toLowerCase());
+      // The summary is what a collapsed operator decides on: how many grants
+      // exist out of how many roles, and any grant that is saved but cannot be
+      // admitted yet, which must not read as "all fine".
+      const notPermitted = Array.from(granted).filter(r => !permitted.has(r)).length;
+      const summary = granted.size + ' granted of ' + available.length +
+        (notPermitted ? ' · ' + notPermitted + ' not permitted yet' : '');
       return '<div class="contrib-clanker" data-contrib-clanker-login="' + esc(login) + '">' +
-        '<div class="contrib-clanker-title">ClankeR agent roles</div>' +
+        '<button type="button" class="contrib-clanker-toggle" data-ux-tier="advanced"' +
+        ' data-action="toggleContributorClankerRoles" data-arg0="' + esc(login) + '"' +
+        ' aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="' + esc(bodyID) + '">' +
+        '<span class="contrib-clanker-caret" aria-hidden="true">' + (open ? '▾' : '▸') + '</span>' +
+        '<span class="contrib-clanker-title">ClankeR agent roles</span>' +
+        '<span class="contrib-clanker-summary">' + esc(summary) + '</span>' +
+        '</button>' +
+        '<div class="contrib-clanker-body" id="' + esc(bodyID) + '"' + (open ? '' : ' hidden') + '>' +
         (chips
           ? '<div class="clanker-grants">' + chips + '</div>'
           : '<div class="clanker-help">No role granted. Ticking one lets this identity run that hive agent inside its ClankeR.</div>') +
         '<div class="clanker-settings">' + rows + '</div>' +
-        '</div>';
+        '</div></div>';
     }
 
     // contributorClankerWrite PUTs the whole grant list through the settings
@@ -72191,6 +72746,34 @@ function burnAreaChart() {
 
     function removeContributorClankerGrant(login, role) {
       contributorClankerWrite(login, role, false);
+    }
+
+    // Which identities' role list the operator has opened in THIS page. It is
+    // deliberately not persisted: a reload starts collapsed. It exists so the
+    // re-render after a grant or revoke can keep the section open.
+    const _clankerRolesOpen = new Set();
+
+    function contributorClankerRolesBodyID(login) {
+      return 'contrib-clanker-roles-' + String(login || '').toLowerCase();
+    }
+
+    // toggleContributorClankerRoles flips the disclosure. The button carries
+    // aria-expanded and the body carries hidden, so a screen reader and the
+    // keyboard get the same answer as the eye; Enter and Space work because it
+    // is a real <button>.
+    function toggleContributorClankerRoles(login) {
+      login = String(login || '').trim().toLowerCase();
+      if (!login) return;
+      const bodyID = contributorClankerRolesBodyID(login);
+      const body = document.getElementById(bodyID);
+      const btn = document.querySelector('.contrib-clanker-toggle[aria-controls="' + bodyID + '"]');
+      const open = !(btn && btn.getAttribute('aria-expanded') === 'true');
+      if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      const caret = btn && btn.querySelector ? btn.querySelector('.contrib-clanker-caret') : null;
+      if (caret) caret.textContent = open ? '▾' : '▸';
+      if (body) body.hidden = !open;
+      if (open) _clankerRolesOpen.add(login);
+      else _clankerRolesOpen.delete(login);
     }
 
     // contributorClankerInputID names one role's checkbox. The id is derived
@@ -72491,8 +73074,49 @@ function burnAreaChart() {
         return summary + '<div>Online contributor names unavailable</div>';
       }
       if (!logins.length) return summary + '<div>No contributors online</div>';
+      // Guarded: test harnesses lift this function by name without the row
+      // renderer, and a plain login line is the correct degraded output.
+      const row = typeof contributorsOnlineRow === 'function'
+        ? (login) => contributorsOnlineRow(login, pool)
+        : (login) => '<li>@' + esc(login) + '</li>';
       return summary + '<div>Online contributors</div><ul class="contributor-online-ids">' +
-        logins.map(login => '<li>@' + esc(login) + '</li>').join('') + '</ul>';
+        logins.map(row).join('') + '</ul>';
+    }
+
+    // One online contributor in the left menu's hover: face, login, relay id,
+    // then the two numbers the operator asked for - what they are working on
+    // right now and how much they have completed. The counts come from the
+    // pool status map (api_contribute.go), so no extra request is made.
+    //
+    // A count the server does not report is omitted rather than rendered as
+    // 0: "unknown" and "none" are different answers, and a contributor who
+    // has completed nothing is simply absent from completed_by_login.
+    const CONTRIBUTORS_ONLINE_AVATAR_PX = 16;
+    function contributorsOnlineRow(login, pool) {
+      const key = String(login || '').toLowerCase();
+      const pickInt = (field) => {
+        const m = pool && pool[field];
+        const v = m && typeof m === 'object' ? m[key] : undefined;
+        const n = Number(v);
+        return v !== undefined && v !== null && Number.isFinite(n) ? n : NaN;
+      };
+      const ids = pool && pool.id_by_login;
+      const id = ids && typeof ids === 'object' && ids[key] ? String(ids[key]) : '';
+      const work = pickInt('working_by_login');
+      const done = pickInt('completed_by_login');
+      // A login is always known here, so the CDN identicon is the fallback
+      // rather than a missing URL: ghAvatarURL serves one for any login.
+      const face = typeof avatarImg === 'function' && typeof ghAvatarURL === 'function'
+        ? avatarImg(ghAvatarURL(key, CONTRIBUTORS_ONLINE_AVATAR_PX * 2), CONTRIBUTORS_ONLINE_AVATAR_PX, 'margin-right:var(--sp-1)')
+        : '';
+      const facts = [];
+      if (Number.isFinite(work)) facts.push(work + ' working');
+      if (Number.isFinite(done)) facts.push(done + ' completed');
+      return '<li>' + face +
+        '<span class="contributor-online-login">@' + esc(login) + '</span>' +
+        (id ? ' <span class="contributor-online-id">' + esc(id) + '</span>' : '') +
+        (facts.length ? ' <span class="contributor-online-counts">' + esc(facts.join(' · ')) + '</span>' : '') +
+        '</li>';
     }
 
     // contributorsOnlineTitle is the presence summary: "3 online · 12 registered
@@ -83652,6 +84276,13 @@ function burnAreaChart() {
         noteSSEFrame();
         if (_stageTrackerSig || _stageTrackerEtag) stageTrackerNudge();
       });
+      // This viewer's PR watches are per operator and never ride the shared
+      // tracker body, so a newly published seq refetches them (#25219). A
+      // second listener keeps the nudge handler above untouched; the seq it
+      // reads means the same publish is a no-op.
+      source.addEventListener('stage-tracker', (e) => {
+        if (typeof stageTrackerRefreshWatches === 'function') stageTrackerRefreshWatches(e);
+      });
       // Another maintainer added or deleted a note on an item: refetch
       // that item's notes so the row's badge and open expander follow.
       source.addEventListener('maintainer-notes', (e) => {
@@ -85580,6 +86211,10 @@ function burnAreaChart() {
         // Health tab loads it from its own endpoint.
         if (tabId === 'Health') { loadEscalationConfig(); loadWatchdogActivity(); }
         if (tabId === 'Channels') loadChannelsConfig();
+        // The operator PR notices panel renders its shell synchronously, then
+        // loads the hive-wide switch (owner), the caller's own per-event
+        // preferences, watched PRs and recent audit rows (#25218).
+        if (tabId === 'Notifications' && typeof prnInitPanel === 'function') prnInitPanel();
         // Settings → Skills renders a shell synchronously, then lists the
         // server's /data/skills registry (hosted users cannot read it themselves).
         if (tabId === 'Skills') loadSkillsPanel();
@@ -95276,7 +95911,8 @@ function burnAreaChart() {
           <div class="config-grid notification-event-checkboxes">${eventBoxes}</div>
         </div>
         ${renderGovNotificationsDiscordBot(n)}
-        ${renderGovNotificationsGithubActivity(n)}`;
+        ${renderGovNotificationsGithubActivity(n)}
+        ${renderPRNotificationsPanel()}`;
     }
 
     function markNotificationsList(key, value) {
@@ -95935,6 +96571,650 @@ function burnAreaChart() {
           Restart backoff ladder: <code style="font-family:var(--font-mono)">${ladder}</code>
           <span style="opacity:0.8">— fixed progression; the last step is the cap.</span>
         </div>`;
+    }
+    // ── Settings → Notifications → Operator PR notices (hivecommons/hive#25218) ──
+    //
+    // The settings surface for operator PR notices (#25209). It has four parts:
+    //
+    //   1. the owner-only hive-wide block (notifications.pr_events): on/off,
+    //      the settle window, the burst threshold and period, and the channel
+    //      allowlist, PUT /api/notifications/pr-events;
+    //   2. "My PR notifications": one row per event, each with its own channel
+    //      checkboxes, repo/stage/author/author-kind filters, an "email digest"
+    //      opt-in and "Copy to all events", PUT /api/notifications/pr-prefs,
+    //      which is the caller's own record only;
+    //   3. the caller's watched PRs with Unwatch, GET/POST /api/pr-follow;
+    //   4. recent notices read from /api/audit?action=notify_pr_*, so an
+    //      operator can see what was sent and why anything was suppressed.
+    //
+    // Every value the server validates is offered from the vocabulary it
+    // returns (options.allowedChannels, options.stages, options.authorKinds,
+    // options.repos), so the panel cannot offer a choice that a save rejects.
+    // The pure builders below (prnEventsBody, prnPrefsBody, prnCollectEvent,
+    // prnParseAuditDetail) are unit-tested without a browser; the loaders only
+    // fetch, render and save.
+
+    const PRN_EVENTS = [
+      ['merged', 'PR merged', 'The pull request was merged.'],
+      ['closed', 'PR closed without merging', 'The pull request was closed and not merged.'],
+      ['sent_back', 'PR sent back', 'The pull request was sent back to its author.'],
+      ['stalled', 'PR stalled', 'The pull request stalled: no activity for its stage.'],
+      ['needs_decision', 'PR needs a decision', 'The pull request is parked for a person to decide.'],
+      ['ready_for_human_merge', 'PR ready for a human merge', 'The pull request is ready for a person to merge.']
+    ];
+    const PRN_CHANNELS = [
+      ['ntfy', 'ntfy'],
+      ['slack', 'Slack'],
+      ['discord', 'Discord'],
+      ['push', 'Escalation push'],
+      ['email_digest', 'Email digest']
+    ];
+    const PRN_AUTHOR_KINDS = [
+      ['person', 'Person'],
+      ['clanker', 'Clanker'],
+      ['hive', 'Hive']
+    ];
+    // How far back the recent-notices list reaches, and how many rows it keeps.
+    // A week is enough to explain a notice an operator missed; the audit API
+    // caps its own page and the list is display-only.
+    const PRN_RECENT_SINCE = '7d';
+    const PRN_RECENT_LIMIT = 50;
+    const PRN_NO_FILTERS_HINT = 'No filters = only PRs I watch.';
+    // Shown by every role-gated block until /api/role settles. Guessing 'read'
+    // here would tell an owner "Read-write role required" (#25307).
+    const PRN_ROLE_PENDING_HINT = 'Checking your role…';
+    const PRN_SENT_ACTION = 'notify_pr_sent';
+    const PRN_SUPPRESSED_ACTION = 'notify_pr_suppressed';
+
+    // Panel state lives here so a re-render after a save or an Unwatch keeps
+    // the last payload the server answered.
+    const _prn = { owner: null, prefs: null, watches: null, recent: null };
+
+    // ── Vocabulary helpers ──
+
+    function prnRoleAtLeast(tier) {
+      return typeof dashboardRoleAtLeast === 'function' && dashboardRoleAtLeast(window._hiveRole || 'read', tier);
+    }
+
+    // prnRoleKnown is true once /api/role answered, or gave up trying: the
+    // settled flag covers both, and a role that is already set is known even
+    // before the flag lands. Until then every gate below stays neutral instead
+    // of falling back to 'read' (#25307).
+    function prnRoleKnown() { return window._hiveRoleSettled === true || window._hiveRole !== undefined; }
+
+    function prnChannelLabel(kind) {
+      const hit = PRN_CHANNELS.find(c => c[0] === kind);
+      return hit ? hit[1] : kind;
+    }
+
+    function prnEventLabel(name) {
+      const hit = PRN_EVENTS.find(e => e[0] === name);
+      return hit ? hit[1] : name;
+    }
+
+    // prnList turns a text field into the canonical list the server expects:
+    // commas and newlines both separate, blanks are dropped, duplicates are
+    // removed in first-seen order.
+    function prnList(value) {
+      const out = [];
+      const seen = new Set();
+      String(value === undefined || value === null ? '' : value).split(/\r?\n|,/).forEach(raw => {
+        const item = raw.trim();
+        if (!item || seen.has(item)) return;
+        seen.add(item);
+        out.push(item);
+      });
+      return out;
+    }
+
+    function prnUniq(values) {
+      const out = [];
+      const seen = new Set();
+      (values || []).forEach(raw => {
+        const item = String(raw === undefined || raw === null ? '' : raw).trim();
+        if (!item || seen.has(item)) return;
+        seen.add(item);
+        out.push(item);
+      });
+      return out;
+    }
+
+    // prnOptionalNumber reads a numeric field that may be left empty. An empty
+    // box means "leave it unchanged", which the API expresses by omitting the
+    // key; a filled box is sent as a number so the server's range check sees a
+    // number, not a string.
+    function prnOptionalNumber(raw) {
+      const text = String(raw === undefined || raw === null ? '' : raw).trim();
+      if (text === '') return undefined;
+      const n = Number(text);
+      return Number.isFinite(n) ? n : undefined;
+    }
+
+    function prnAllowedChannels(options) {
+      if (!options) return [];
+      const allowed = Array.isArray(options.allowedChannels) ? options.allowedChannels : [];
+      if (allowed.length) return allowed;
+      return Array.isArray(options.channels) ? options.channels : [];
+    }
+
+    // ── Form state ↔ request bodies ──
+
+    function prnEmptyDraft() {
+      return { enabled: false, digest: false, channels: [], repos: [], stages: [], authors: [], authorKinds: [] };
+    }
+
+    // prnNormalizeDraft accepts one event as the API renders it (channels are
+    // {kind,name} objects) or as the form holds it (channel kinds), and returns
+    // the same shape either way.
+    function prnNormalizeDraft(pref) {
+      const p = pref || {};
+      const channels = (Array.isArray(p.channels) ? p.channels : []).map(c => {
+        if (typeof c === 'string') return c;
+        return c && c.kind ? c.kind : '';
+      });
+      return {
+        enabled: !!p.enabled,
+        digest: !!p.digest,
+        channels: prnUniq(channels),
+        repos: prnList(Array.isArray(p.repos) ? p.repos.join(',') : p.repos),
+        stages: prnList(Array.isArray(p.stages) ? p.stages.join(',') : p.stages),
+        authors: prnList(Array.isArray(p.authors) ? p.authors.join(',') : p.authors),
+        authorKinds: prnUniq(Array.isArray(p.authorKinds) ? p.authorKinds : [])
+      };
+    }
+
+    // prnDraftFromPrefs turns the GET /api/notifications/pr-prefs payload into
+    // one draft per event. Every known event is present, so saving a payload
+    // the server just answered rebuilds exactly the same preferences.
+    function prnDraftFromPrefs(prefs) {
+      const events = (prefs && prefs.events) || {};
+      const out = {};
+      PRN_EVENTS.forEach(([name]) => { out[name] = prnNormalizeDraft(events[name]); });
+      return out;
+    }
+
+    // prnPrefsBody is the PUT /api/notifications/pr-prefs body. The user is
+    // never part of it: the server takes the identity from the request.
+    function prnPrefsBody(draft) {
+      const events = {};
+      PRN_EVENTS.forEach(([name]) => {
+        const d = prnNormalizeDraft((draft || {})[name]);
+        events[name] = {
+          enabled: d.enabled,
+          digest: d.digest,
+          channels: d.channels.map(kind => ({ kind })),
+          repos: d.repos,
+          stages: d.stages,
+          authors: d.authors,
+          authorKinds: d.authorKinds
+        };
+      });
+      return { events };
+    }
+
+    // prnEventsBody is the PUT /api/notifications/pr-events body. allowedChannels
+    // is always sent because "none checked" is meaningful: it means every
+    // configured channel is allowed.
+    function prnEventsBody(values) {
+      const v = values || {};
+      const body = { enabled: !!v.enabled, allowedChannels: prnUniq(v.allowedChannels) };
+      const settle = prnOptionalNumber(v.settleWindowSeconds);
+      if (settle !== undefined) body.settleWindowSeconds = settle;
+      const threshold = prnOptionalNumber(v.burstThreshold);
+      if (threshold !== undefined) body.burstThreshold = threshold;
+      const period = prnOptionalNumber(v.burstPeriodSeconds);
+      if (period !== undefined) body.burstPeriodSeconds = period;
+      return body;
+    }
+
+    // prnCollectEvent reads one rendered event row back into a draft. It uses
+    // data-prn-field markers so the shape does not depend on DOM position.
+    function prnCollectEvent(row) {
+      if (!row || typeof row.querySelectorAll !== 'function') return prnEmptyDraft();
+      const field = sel => {
+        const el = typeof row.querySelector === 'function' ? row.querySelector('[data-prn-field="' + sel + '"]') : null;
+        return el ? el.value : '';
+      };
+      const flag = sel => {
+        const el = typeof row.querySelector === 'function' ? row.querySelector('[data-prn-field="' + sel + '"]') : null;
+        return !!(el && el.checked);
+      };
+      const checked = sel => Array.from(row.querySelectorAll('[data-prn-field="' + sel + '"]'))
+        .filter(el => el.checked)
+        .map(el => el.getAttribute('data-value') || el.value || '');
+      return {
+        enabled: flag('enabled'),
+        digest: flag('digest'),
+        channels: prnUniq(checked('channel')),
+        repos: prnList(field('repos')),
+        stages: prnList(field('stages')),
+        authors: prnList(field('authors')),
+        authorKinds: prnUniq(checked('author-kind'))
+      };
+    }
+
+    // prnCollectEvents reads every rendered row keyed by its data-event.
+    function prnCollectEvents(rows) {
+      const out = {};
+      Array.from(rows || []).forEach(row => {
+        const name = row && typeof row.getAttribute === 'function' ? row.getAttribute('data-event') : '';
+        if (!name) return;
+        out[name] = prnCollectEvent(row);
+      });
+      return out;
+    }
+
+    function prnOwnerFormValues() {
+      const checkedKeys = Array.from(document.querySelectorAll('[data-prn-field="owner-channel"]'))
+        .filter(el => el.checked)
+        .map(el => el.getAttribute('data-value') || '');
+      const enabledEl = document.getElementById('prn-owner-enabled');
+      return {
+        enabled: !!(enabledEl && enabledEl.checked),
+        settleWindowSeconds: (document.getElementById('prn-owner-settle') || {}).value,
+        burstThreshold: (document.getElementById('prn-owner-burst') || {}).value,
+        burstPeriodSeconds: (document.getElementById('prn-owner-burst-period') || {}).value,
+        allowedChannels: checkedKeys
+      };
+    }
+
+    // ── Rendering ──
+
+    function prnChannelChips(selected, allowed, field) {
+      const chosen = new Set(selected || []);
+      return allowed.map(kind => `<label class="extension-chip"><input type="checkbox" data-prn-field="${field}" data-value="${esc(kind)}" ${chosen.has(kind) ? 'checked' : ''}> ${esc(prnChannelLabel(kind))}</label>`).join('');
+    }
+
+    function prnAuthorKindChips(selected) {
+      const chosen = new Set(selected || []);
+      return PRN_AUTHOR_KINDS.map(([kind, label]) => `<label class="extension-chip"><input type="checkbox" data-prn-field="author-kind" data-value="${esc(kind)}" ${chosen.has(kind) ? 'checked' : ''}> ${esc(label)}</label>`).join('');
+    }
+
+    function prnOwnerBlockHtml(pe, owner) {
+      if (!owner) {
+        return '<div class="config-help">Only the hive owner can change the hive-wide PR event settings: whether notices are on, how long a stage must hold before a notice goes out, the burst limits and which channels may carry a notice.</div>';
+      }
+      if (!pe) return '<div class="config-help">Loading the hive-wide PR event settings…</div>';
+      const known = Array.isArray(pe.knownChannels) && pe.knownChannels.length ? pe.knownChannels : PRN_CHANNELS.map(c => c[0]);
+      const num = v => (v === undefined || v === null ? '' : String(v));
+      const suffix = s => (s < 0 ? ' - disabled' : '');
+      return `
+        <div class="config-field">
+          <label><input type="checkbox" id="prn-owner-enabled" ${pe.enabled ? 'checked' : ''}> Enable operator PR notices</label>
+          <div class="config-help">Off by default. While off, no PR notice reaches any operator, whatever their own preferences say.</div>
+        </div>
+        <div class="config-field-row4">
+          <div class="config-field">
+            <label>Settle window (seconds)</label>
+            <input type="number" id="prn-owner-settle" min="-1" value="${esc(num(pe.settleWindowSeconds))}" placeholder="300">
+            <div class="config-help">A stage must hold this long before its notice goes out${suffix(Number(pe.settleWindowSeconds))}. −1 sends immediately.</div>
+          </div>
+          <div class="config-field">
+            <label>Burst threshold</label>
+            <input type="number" id="prn-owner-burst" min="-1" value="${esc(num(pe.burstThreshold))}" placeholder="5">
+            <div class="config-help">Notices one channel may receive inside a burst period before the rest are summarised${suffix(Number(pe.burstThreshold))}.</div>
+          </div>
+          <div class="config-field">
+            <label>Burst period (seconds)</label>
+            <input type="number" id="prn-owner-burst-period" min="-1" value="${esc(num(pe.burstPeriodSeconds))}" placeholder="120">
+            <div class="config-help">The coalescing window. Leave a box empty to keep the stored value.</div>
+          </div>
+        </div>
+        <div class="config-field">
+          <label>Allowed channels</label>
+          <div class="extension-chip-row">${prnChannelChips(pe.allowedChannels || [], known, 'owner-channel')}</div>
+          <div class="config-help">Operators can only choose from these channels. No channels checked allows every configured channel.</div>
+        </div>
+        <button type="button" class="hv-btn btn-primary btn-sm" data-ux-tier="advanced" data-action="prnSaveOwner">Save hive-wide settings</button>`;
+    }
+
+    function prnEventRowHtml(name, label, draft, allowed, canWrite) {
+      const d = prnNormalizeDraft(draft);
+      const dis = canWrite ? '' : ' disabled';
+      const filters = canWrite
+        ? `<div class="config-field-row4 prn-event-filters">
+            <div class="config-field">
+              <label>Repos</label>
+              <input type="text" data-prn-field="repos" value="${esc(d.repos.join(', '))}" placeholder="owner/repo, …">
+            </div>
+            <div class="config-field">
+              <label>Stages</label>
+              <input type="text" data-prn-field="stages" value="${esc(d.stages.join(', '))}" placeholder="needs-decision, …">
+            </div>
+            <div class="config-field">
+              <label>Authors</label>
+              <input type="text" data-prn-field="authors" value="${esc(d.authors.join(', '))}" placeholder="github logins">
+            </div>
+            <div class="config-field">
+              <label>Author kinds</label>
+              <div class="extension-chip-row">${prnAuthorKindChips(d.authorKinds)}</div>
+            </div>
+          </div>`
+        : '';
+      return `
+        <div class="config-list-item config-repo-row prn-event-row" data-event="${esc(name)}">
+          <span class="config-repo-name">
+            <label><input type="checkbox" data-prn-field="enabled" ${d.enabled ? 'checked' : ''}${dis}> ${esc(label)}</label>
+          </span>
+          <div class="extension-chip-row">${prnChannelChips(d.channels, allowed, 'channel')}</div>
+          <label class="extension-chip"><input type="checkbox" data-prn-field="digest" ${d.digest ? 'checked' : ''}${dis}> email digest</label>
+          ${filters}
+          ${canWrite ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="prnCopyEvent" data-arg0="${esc(name)}" data-arg-types="s">Copy to all events</button>` : ''}
+        </div>`;
+    }
+
+    function prnEventRowsHtml(draft, options, canWrite) {
+      const allowed = prnAllowedChannels(options);
+      return PRN_EVENTS.map(([name, label]) => prnEventRowHtml(name, label, ((draft || {})[name]) || prnEmptyDraft(), allowed, canWrite)).join('');
+    }
+
+    function prnMineBlockHtml(prefs, canWrite) {
+      if (!canWrite) {
+        return '<div class="config-help">Read-write role required to choose your own PR notifications. A watched PR still notifies you for the events an operator enabled for you.</div>';
+      }
+      if (!prefs) return '<div class="config-help">Loading your PR notification settings…</div>';
+      const options = prefs.options || {};
+      return `
+        <div class="config-help">${esc(PRN_NO_FILTERS_HINT)} A watched PR always notifies you for the events you tick; an unwatched PR notifies you only when it matches one of your repo, stage, author or author-kind filters.</div>
+        <div id="prn-events-rows">${prnEventRowsHtml(prnDraftFromPrefs(prefs), options, canWrite)}</div>
+        <button type="button" class="hv-btn btn-primary btn-sm" data-ux-tier="advanced" data-action="prnSavePrefs">Save my PR notifications</button>`;
+    }
+
+    function prnWatchedBlockHtml(watches, canWrite) {
+      if (!watches) return '<div class="config-help">Loading watched PRs…</div>';
+      if (!watches.length) {
+        return '<div class="config-help">You do not watch any PRs. Watch one from its tracker row to be told about it even when it matches no filter.</div>';
+      }
+      const rows = watches.map(w => `<div class="config-list-item">
+          <span class="config-repo-name">${esc(w)}</span>
+          ${canWrite
+            ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="prnUnwatch" data-arg0="${esc(w)}" data-arg-types="s">Unwatch</button>`
+            : '<span class="config-help">Read-write role required to unwatch.</span>'}
+        </div>`).join('');
+      return rows;
+    }
+
+    // prnParseAuditDetail reads the audit row's detail column back into fields.
+    // The formatter writes comma-joined key=value pairs (agentaudit.FormatAuditDetail),
+    // and a free-text detail may itself contain a comma, so a value ends only
+    // at a comma that is followed by another key= pair.
+    function prnParseAuditDetail(detail) {
+      const out = {};
+      const text = String(detail || '');
+      let i = 0;
+      while (i < text.length) {
+        const eq = text.indexOf('=', i);
+        if (eq < 0) break;
+        const key = text.slice(i, eq).replace(/^[,\s]+/, '').trim();
+        let end = text.length;
+        let next = -1;
+        let at = text.indexOf(', ', eq + 1);
+        while (at >= 0) {
+          if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(text.slice(at + 2))) { next = at; end = at; break; }
+          at = text.indexOf(', ', at + 2);
+        }
+        if (key) out[key] = text.slice(eq + 1, end).trim();
+        if (next < 0) break;
+        i = next + 2;
+      }
+      return out;
+    }
+
+    function prnNoticeRows(entries) {
+      const rows = [];
+      (entries || []).forEach(e => {
+        if (!e || (e.action !== PRN_SENT_ACTION && e.action !== PRN_SUPPRESSED_ACTION)) return;
+        const detail = prnParseAuditDetail(e.detail);
+        const repo = detail.repo || e.repo || '';
+        const number = detail.number || e.target || '';
+        rows.push({
+          at: e.ts || '',
+          action: e.action,
+          sent: e.action === PRN_SENT_ACTION,
+          reason: detail.reason || '',
+          repo: repo,
+          number: number,
+          event: detail.event || '',
+          channel: detail.channel || '',
+          user: detail.user || e.user || '',
+          pr: repo && number ? repo + '#' + number : repo || (number ? '#' + number : ''),
+          transition: detail.transition || ''
+        });
+      });
+      return rows.slice(0, PRN_RECENT_LIMIT);
+    }
+
+    function prnNoticeOutcome(row) {
+      if (row.sent) return 'sent';
+      return row.reason ? 'suppressed · ' + row.reason : 'suppressed';
+    }
+
+    function prnRecentBlockHtml(recent, canWrite) {
+      if (!canWrite) {
+        return '<div class="config-help">Read-write role required: the recent-notice list reads the audit log.</div>';
+      }
+      if (!recent) return '<div class="config-help">Loading recent PR notices…</div>';
+      const rows = prnNoticeRows(recent);
+      if (!rows.length) return `<div class="config-help">No PR notices in the last ${esc(PRN_RECENT_SINCE)}.</div>`;
+      return rows.map(row => `<div class="config-list-item">
+          <span class="config-repo-name">${esc(row.pr || '-')}${row.event ? ' · ' + esc(prnEventLabel(row.event)) : ''}</span>
+          <span>${esc(row.channel ? prnChannelLabel(row.channel) : '-')}</span>
+          <span>${row.sent ? 'sent' : 'not sent: ' + esc(prnNoticeOutcome(row))}</span>
+          <span class="config-help">${esc(formatDashboardDateTime(row.at, undefined, row.at))}${row.transition ? ' · ' + esc(row.transition) : ''}</span>
+        </div>`).join('');
+    }
+
+    // ── Role-gated shells ──
+    //
+    // Each block renders from the settled role alone. While the role is still
+    // unknown they show PRN_ROLE_PENDING_HINT rather than the read-only form,
+    // and prnOnRoleReady re-renders them the moment hiveRoleSettled fires
+    // (#25307). The loaded payloads live in _prn, so a re-render never loses
+    // what the server already answered.
+
+    function prnPendingHtml() {
+      return '<div class="config-help prn-role-pending">' + PRN_ROLE_PENDING_HINT + '</div>';
+    }
+
+    function prnOwnerShellHtml() {
+      if (!prnRoleKnown()) return prnPendingHtml();
+      return prnOwnerBlockHtml(_prn.owner, prnRoleAtLeast('owner'));
+    }
+
+    function prnMineShellHtml() {
+      if (!prnRoleKnown()) return prnPendingHtml();
+      return prnMineBlockHtml(_prn.prefs, prnRoleAtLeast('read-write'));
+    }
+
+    function prnWatchedShellHtml() {
+      if (!prnRoleKnown()) return prnPendingHtml();
+      return prnWatchedBlockHtml(_prn.watches, prnRoleAtLeast('read-write'));
+    }
+
+    function prnRecentShellHtml() {
+      if (!prnRoleKnown()) return prnPendingHtml();
+      return prnRecentBlockHtml(_prn.recent, prnRoleAtLeast('read-write'));
+    }
+
+    // renderPRNotificationsPanel is the shell renderGovNotifications appends.
+    // It renders synchronously from the role alone; prnInitPanel fills the
+    // blocks from their endpoints once the tab is in the DOM.
+    function renderPRNotificationsPanel() {
+      return `
+        <div class="config-subgroup">Operator PR notices ${settingHelpMark('settings', 'notifications', 'Operator PR notices', `Turn on notices about pull request progress, choose per event which channels and which PRs notify you, and review what was sent or suppressed and why. Every send and every suppression is recorded in the audit log as notify_pr_sent or notify_pr_suppressed.`)}</div>
+        <div class="config-help">A notice is sent to one operator when a PR they watch (or a PR that matches their filters) merges, closes, is sent back, stalls, needs a decision or is ready to merge.</div>
+        <div id="prn-owner-block">${prnOwnerShellHtml()}</div>
+        <div id="prn-mine-block">${prnMineShellHtml()}</div>
+        <div class="config-subgroup">Watched PRs</div>
+        <div id="prn-watched-block">${prnWatchedShellHtml()}</div>
+        <div class="config-subgroup">Recent PR notices</div>
+        <div id="prn-recent-block">${prnRecentShellHtml()}</div>`;
+    }
+
+    // ── Loaders and actions ──
+
+    function prnSetHtml(id, html) {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = html;
+    }
+
+    async function prnFetchJSON(url, options) {
+      const r = await fetch(url, options || {});
+      let payload = null;
+      try { payload = await r.json(); } catch (e) { payload = null; }
+      if (!r.ok) {
+        const message = (payload && (payload.error || payload.message)) || ('HTTP ' + r.status);
+        throw new Error(message);
+      }
+      return payload;
+    }
+
+    async function prnLoadOwner() {
+      if (!prnRoleAtLeast('owner')) return;
+      try {
+        _prn.owner = await prnFetchJSON('/api/notifications/pr-events');
+        prnSetHtml('prn-owner-block', prnOwnerBlockHtml(_prn.owner, true));
+      } catch (e) {
+        prnSetHtml('prn-owner-block', `<div class="config-help">Could not load the hive-wide PR event settings: ${esc(e.message)}</div>`);
+      }
+    }
+
+    async function prnLoadPrefs() {
+      if (!prnRoleAtLeast('read-write')) return;
+      try {
+        _prn.prefs = await prnFetchJSON('/api/notifications/pr-prefs');
+        prnSetHtml('prn-mine-block', prnMineBlockHtml(_prn.prefs, true));
+      } catch (e) {
+        prnSetHtml('prn-mine-block', `<div class="config-help">Could not load your PR notification settings: ${esc(e.message)}</div>`);
+      }
+    }
+
+    async function prnLoadWatches() {
+      try {
+        const payload = await prnFetchJSON('/api/pr-follow');
+        _prn.watches = Array.isArray(payload && payload.watches) ? payload.watches : [];
+        prnSetHtml('prn-watched-block', prnWatchedBlockHtml(_prn.watches, prnRoleAtLeast('read-write')));
+      } catch (e) {
+        prnSetHtml('prn-watched-block', `<div class="config-help">Could not load watched PRs: ${esc(e.message)}</div>`);
+      }
+    }
+
+    async function prnLoadRecent() {
+      if (!prnRoleAtLeast('read-write')) return;
+      try {
+        const url = '/api/audit?action=notify_pr_*&since=' + encodeURIComponent(PRN_RECENT_SINCE);
+        const payload = await prnFetchJSON(url);
+        _prn.recent = Array.isArray(payload && payload.entries) ? payload.entries : [];
+        prnSetHtml('prn-recent-block', prnRecentBlockHtml(_prn.recent, true));
+      } catch (e) {
+        prnSetHtml('prn-recent-block', `<div class="config-help">Could not load recent PR notices: ${esc(e.message)}</div>`);
+      }
+    }
+
+    function prnRenderGatedBlocks() {
+      prnSetHtml('prn-owner-block', prnOwnerShellHtml());
+      prnSetHtml('prn-mine-block', prnMineShellHtml());
+      prnSetHtml('prn-watched-block', prnWatchedShellHtml());
+      prnSetHtml('prn-recent-block', prnRecentShellHtml());
+    }
+
+    // prnOnRoleReady re-renders the gated blocks and runs the loaders once the
+    // role settles. It is registered once, at load, so a tab opened before
+    // /api/role answers updates by itself instead of staying read-only until
+    // Settings is reopened (#25307).
+    function prnOnRoleReady() {
+      if (typeof document === 'undefined' || !document.getElementById('prn-owner-block')) return;
+      prnInitPanel();
+    }
+    (window._hiveRoleListeners = window._hiveRoleListeners || []).push(prnOnRoleReady);
+
+    // prnInitPanel runs after the Notifications tab renders its shell. It
+    // renders the neutral state first; the loaders only run once the role is
+    // known, since every gate below would otherwise fall back to 'read'.
+    function prnInitPanel() {
+      prnRenderGatedBlocks();
+      if (!prnRoleKnown()) return;
+      prnLoadOwner();
+      prnLoadPrefs();
+      prnLoadWatches();
+      prnLoadRecent();
+    }
+
+    async function prnSaveOwner() {
+      if (!prnRoleAtLeast('owner')) {
+        showToast('Owner role is required to change the hive-wide PR event settings.', 'error');
+        return;
+      }
+      const body = prnEventsBody(prnOwnerFormValues());
+      try {
+        const payload = await prnFetchJSON('/api/notifications/pr-events', {
+          method: 'PUT',
+          headers: _inceptionAuthHeaders(),
+          body: JSON.stringify(body)
+        });
+        _prn.owner = (payload && payload.prEvents) || _prn.owner;
+        prnSetHtml('prn-owner-block', prnOwnerBlockHtml(_prn.owner, true));
+        showToast('PR event settings saved.', 'success');
+      } catch (e) {
+        showToast('Could not save the PR event settings: ' + e.message, 'error');
+      }
+    }
+
+    async function prnSavePrefs() {
+      if (!prnRoleAtLeast('read-write')) {
+        showToast('Read-write role is required to change your PR notifications.', 'error');
+        return;
+      }
+      const rows = document.querySelectorAll('#prn-events-rows .prn-event-row');
+      const body = prnPrefsBody(prnCollectEvents(rows));
+      try {
+        const payload = await prnFetchJSON('/api/notifications/pr-prefs', {
+          method: 'PUT',
+          headers: _inceptionAuthHeaders(),
+          body: JSON.stringify(body)
+        });
+        _prn.prefs = (payload && payload.prefs) || _prn.prefs;
+        prnSetHtml('prn-mine-block', prnMineBlockHtml(_prn.prefs, true));
+        showToast('Your PR notification settings were saved.', 'success');
+      } catch (e) {
+        showToast('Could not save your PR notifications: ' + e.message, 'error');
+      }
+    }
+
+    // prnCopyEvent copies one event's channels, filters and digest opt-in to
+    // every other event. The enable checkbox is deliberately not copied: an
+    // operator may want the same filters while only one event is on.
+    function prnCopyEvent(name) {
+      if (!prnRoleAtLeast('read-write')) return;
+      const rows = document.querySelectorAll('#prn-events-rows .prn-event-row');
+      const drafts = prnCollectEvents(rows);
+      const source = drafts[name];
+      if (!source) return;
+      Object.keys(drafts).forEach(other => {
+        if (other === name) return;
+        drafts[other] = Object.assign({}, source, { enabled: drafts[other].enabled });
+      });
+      const options = (_prn.prefs && _prn.prefs.options) || null;
+      prnSetHtml('prn-events-rows', prnEventRowsHtml(drafts, options, true));
+      showToast('Copied ' + prnEventLabel(name) + ' settings to all events. Save to apply.', 'success');
+    }
+
+    async function prnUnwatch(pr) {
+      if (!prnRoleAtLeast('read-write')) {
+        showToast('Read-write role is required to change your watched PRs.', 'error');
+        return;
+      }
+      try {
+        await prnFetchJSON('/api/pr-follow', {
+          method: 'POST',
+          headers: _inceptionAuthHeaders(),
+          body: JSON.stringify({ pr: pr, watching: false })
+        });
+        await prnLoadWatches();
+        showToast('Stopped watching ' + pr + '.', 'success');
+      } catch (e) {
+        showToast('Could not unwatch ' + pr + ': ' + e.message, 'error');
+      }
     }
     // ── Governor bulk agent switch ──
     // Settings → Governor → Agents: select agents, then switch their backend or
@@ -103073,13 +104353,31 @@ function burnAreaChart() {
     // ── Review Gate → External review verdicts (review.external_verdicts) ──
     // The route by which a reviewer outside the hive records a verdict. The
     // block is owner-only and off by default; an empty grant list admits nobody
-    // even while it is on. The grant editor stages the whole block (enabled
-    // plus every grant) because the server replaces it whole on each PUT.
+    // even while it is on. The editor stages the whole block (enabled, the two
+    // admission limits and every grant) because the server replaces it whole
+    // on each PUT, so dropping a key would clear it.
+    //
+    // externalVerdictLimitNumber returns the whole number an admission-limit
+    // input holds, or null when it is empty (meaning "use the server default").
+    // A value that is not a number is passed through as typed so the server
+    // refuses it by field name rather than the editor silently substituting
+    // a different limit.
+    function externalVerdictLimitNumber(value) {
+      if (value === null || value === undefined || String(value).trim() === '') return null;
+      const n = Number(value);
+      return Number.isFinite(n) ? n : String(value).trim();
+    }
+
     function externalVerdictsNormalized(value) {
       const ev = value || {};
       const grants = Array.isArray(ev.grants) ? ev.grants : [];
       return {
         enabled: ev.enabled === true,
+        // The admission limits are a backstop against a runaway client, not a
+        // budget. They belong to the block and travel with every edit, or a
+        // grant change would clear a raised limit.
+        reviewer_limit_per_hour: externalVerdictLimitNumber(ev.reviewer_limit_per_hour),
+        pr_limit_per_hour: externalVerdictLimitNumber(ev.pr_limit_per_hour),
         grants: grants.filter(g => g && typeof g === 'object').map(g => ({
           login: String(g.login || '').trim(),
           // The stored role is preserved, never forced to reviewer: the
@@ -103136,12 +104434,19 @@ function burnAreaChart() {
 
     function externalVerdictsFromDOM() {
       const sw = document.getElementById('rv-external-verdicts-switch');
+      const reviewerLimit = document.getElementById('rv-external-verdicts-reviewer-limit');
+      const prLimit = document.getElementById('rv-external-verdicts-pr-limit');
       const grants = Array.from(document.querySelectorAll('#rv-external-verdicts .ev-grant-row')).map(row => ({
         login: (row.querySelector('.ev-grant-login') || {}).value || '',
         role: (() => { const el = row.querySelector('.ev-grant-role'); return el ? (el.dataset.role || '') : 'reviewer'; })(),
         repos: Array.from(row.querySelectorAll('.ev-repo-chip')).map(chip => chip.dataset.repo || '')
       }));
-      return externalVerdictsNormalized({ enabled: !!(sw && sw.classList.contains('on')), grants });
+      return externalVerdictsNormalized({
+        enabled: !!(sw && sw.classList.contains('on')),
+        reviewer_limit_per_hour: reviewerLimit ? reviewerLimit.value : null,
+        pr_limit_per_hour: prLimit ? prLimit.value : null,
+        grants
+      });
     }
 
     function externalVerdictsStage(next, opts) {
@@ -103192,6 +104497,14 @@ function burnAreaChart() {
           <div class="config-toggle">
             <div class="config-toggle-switch ${ev.enabled ? 'on' : ''}" id="rv-external-verdicts-switch" data-ux-tier="advanced" data-action="gh106" role="switch" aria-checked="${ev.enabled ? 'true' : 'false'}"></div>
             <span class="config-toggle-label">Allow granted outside reviewers to record a verdict ${settingHelpMark('review-swarm', 'configuration', 'Allow granted outside reviewers to record a verdict', `Turn on to let a login on the grant list record a review verdict. The default stays off, and an empty grant list admits nobody even while this is on.`)}</span>
+          </div>
+          <div class="config-field">
+            <label for="rv-external-verdicts-reviewer-limit">Reviewer limit per hour ${yamlHint('review.external_verdicts.reviewer_limit_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict reviewer limit per hour', `How many external verdicts one reviewer may submit in an hour, across every PR. Default 30. This is a backstop against a runaway client, not a review budget: raise it to whatever an owner-run Clanker fleet needs. Each perspective verdict is one admission, so the value must be at least the number of configured perspectives or a PR could never be fully reviewed.`)}</label>
+            <input id="rv-external-verdicts-reviewer-limit" type="number" min="1" step="1" data-ux-tier="advanced" value="${esc(String(ev.reviewer_limit_per_hour == null ? '' : ev.reviewer_limit_per_hour))}" placeholder="30" data-change-action="gh112">
+          </div>
+          <div class="config-field">
+            <label for="rv-external-verdicts-pr-limit">Per-PR limit per hour ${yamlHint('review.external_verdicts.pr_limit_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict per-PR limit per hour', `How many external verdicts all external reviewers together may submit for one PR in an hour. Default 10. Same backstop as the reviewer limit: it protects the forge and the PR thread from a runaway client, not a review budget. Each perspective verdict is one admission, so the value must be at least the number of configured perspectives.`)}</label>
+            <input id="rv-external-verdicts-pr-limit" type="number" min="1" step="1" data-ux-tier="advanced" value="${esc(String(ev.pr_limit_per_hour == null ? '' : ev.pr_limit_per_hour))}" placeholder="10" data-change-action="gh112">
           </div>
           <p class="config-help" id="rv-external-verdicts-copy">A granted login may record a review verdict for the named repositories only. The hive posts the review as a comment under its own App identity, with a footer naming that contributor. It never approves and never merges. The route refuses an ungranted login, an out-of-grant repository, a pull request the login authored, and a stale head. The grant requires the reviewer role. The hive does not check a contributor tier on this route, so grant only a login you already trust. An empty grant list admits nobody even while the switch is on.</p>
           <table class="ev-grant-table" aria-describedby="rv-external-verdicts-copy">
@@ -113644,9 +114957,15 @@ function burnAreaChart() {
       // added or removed row is visible with the staged value.
       gh106: function (event, A) {
         const ev = externalVerdictsCurrent();
-        externalVerdictsStage({ enabled: !ev.enabled, grants: ev.grants }, { focus: '#rv-external-verdicts-switch' });
+        externalVerdictsStage({
+          enabled: !ev.enabled,
+          grants: ev.grants,
+          reviewer_limit_per_hour: ev.reviewer_limit_per_hour,
+          pr_limit_per_hour: ev.pr_limit_per_hour
+        }, { focus: '#rv-external-verdicts-switch' });
       },
       gh107: function (event, A) { markDirty('review', 'external_verdicts', externalVerdictsFromDOM()); },
+      gh112: function (event, A) { markDirty('review', 'external_verdicts', externalVerdictsFromDOM()); },
       gh108: function (event, A) {
         externalVerdictsStage(externalVerdictsWithoutGrant(externalVerdictsCurrent(), parseInt(A[0], 10)), { focus: '#rv-external-verdicts' });
       },

@@ -27,6 +27,22 @@ func TestAuditLogReadPathSendsFilters(t *testing.T) {
 	}
 }
 
+// The operator PR notices are audited as notify_pr_sent and
+// notify_pr_suppressed; the trailing-* prefix is how one filter lists both
+// with their reasons (hivecommons/hive#25217).
+func TestAuditLogReadPathListsPRNoticeRows(t *testing.T) {
+	path, err := AuditLogReadPath(map[string]any{"action": "notify_pr_*"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path != "/api/audit?action=notify_pr_%2A" {
+		t.Fatalf("path = %q, want the notify_pr_ prefix filter", path)
+	}
+	if !strings.Contains(auditLogDescription, "notify_pr_*") {
+		t.Fatal("audit_log description does not name the notify_pr_ prefix")
+	}
+}
+
 func TestItemHistoryReadPath(t *testing.T) {
 	path, err := ItemHistoryReadPath(map[string]any{"repo": "hivecommons/hive", "number": "#19105"})
 	if err != nil || path != "/api/audit/item?number=19105&repo=hivecommons%2Fhive" {

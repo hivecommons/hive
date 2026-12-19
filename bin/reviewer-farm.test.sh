@@ -42,6 +42,29 @@ if [[ "$wins" == "1" ]]; then ok "exactly one concurrent claim wins"; else bad "
 rm -rf "$tmp/state/claims"
 mkdir -p "$tmp/state/claims"
 
+# ── 1b. claim stays exclusive when mkdir reports success on an existing dir ─
+# uutils coreutils (Ubuntu 26.04) mkdir can exit 0 for a directory that already
+# exists (#25251). A shim that always behaves that way makes the race
+# deterministic: the second claim must still lose.
+real_mkdir="$(command -v mkdir)"
+mkdir -p "$tmp/lax-mkdir"
+cat >"$tmp/lax-mkdir/mkdir" <<SHIM
+#!/bin/bash
+args=()
+for a in "\$@"; do [[ "\$a" == -p ]] || args+=("\$a"); done
+exec "$real_mkdir" -p "\${args[@]}"
+SHIM
+chmod +x "$tmp/lax-mkdir/mkdir"
+if PATH="$tmp/lax-mkdir:$PATH" "$CLAIM" claim "acme/widget" 8 worker-a >/dev/null 2>&1 \
+  && ! PATH="$tmp/lax-mkdir:$PATH" "$CLAIM" claim "acme/widget" 8 worker-b >/dev/null 2>&1 \
+  && [[ "$(sed -n '1p' "$tmp/state/claims/acme_widget_8/claim")" == worker-a ]]; then
+  ok "claim stays exclusive when mkdir succeeds on an existing directory"
+else
+  bad "second claim won under a non-exclusive mkdir"
+fi
+rm -rf "$tmp/state/claims"
+mkdir -p "$tmp/state/claims"
+
 # ── 2. prune cannot delete a live claim in the mkdir/write window ──────────
 live_dir="$tmp/state/claims/acme_widget_11"
 mkdir -p "$live_dir" # deliberately no claim file yet
@@ -119,6 +142,20 @@ if [[ "$invocations" == "1" ]]; then ok "two workers review one unreviewed PR ex
 if "$CLAIM" list | grep -q 'acme_widget_7'; then ok "the claim names the unreviewed queue row"; else bad "wrong PR was claimed"; fi
 if "$CLAIM" list | grep -q 'acme_widget_8'; then bad "an already-reviewed PR was claimed"; else ok "the already-reviewed row was never claimed"; fi
 
+# ── 3b. a restarted worker releases its own stale claims first ─────────────
+: >"$INVOCATIONS"
+"$CLAIM" release acme/widget 7 worker-1
+"$CLAIM" release acme/widget 7 worker-2
+"$CLAIM" claim acme/widget 7 worker-21 >/dev/null
+"$CLAIM" claim acme/widget 8 worker-22 >/dev/null
+"$FARM" worker 21 --once >"$tmp/restart-w21.log" 2>&1
+if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == 1 ]] &&
+  "$CLAIM" list | grep -qx 'acme_widget_8 worker-22'; then
+  ok "restarted worker can review its only queued PR and leaves another worker's claim alone"
+else
+  bad "restarted worker did not recover its old claim or touched another worker's claim"
+fi
+
 # ── 4. an already-reviewed PR is skipped ───────────────────────────────────
 : >"$INVOCATIONS"
 rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
@@ -128,6 +165,40 @@ JSON
 HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-reviewed.json" "$FARM" worker 3 --once >"$tmp/w3.log" 2>&1
 if [[ ! -s "$INVOCATIONS" ]]; then ok "a PR with a current verdict is skipped"; else bad "reviewed PR was claimed and reviewed"; fi
 if grep -q 'found no reviewable PRs' "$tmp/w3.log"; then ok "worker reports an empty reviewable set"; else bad "worker did not report an empty reviewable set"; fi
+
+# ── 4b. self-authored rows: skipped for a non-owner, kept for the owner ────
+# The hive's role-trust answer now carries is_owner. A worker that is not the
+# owner still skips the PRs its own login authored (the verdict would be
+# refused as author_self_review); the owner keeps them, because the owner's
+# review comes from a different session and agent run than the authoring work.
+cat >"$tmp/queue-self.json" <<'JSON'
+{"items":[
+  {"position":1,"repo":"acme/widget","number":21,"head_sha":"aaa222","reviewed":false,"author":"alice"},
+  {"position":2,"repo":"acme/widget","number":22,"head_sha":"bbb333","reviewed":false,"author":"bob"}
+]}
+JSON
+
+self_worker() { # $1=gate json body, $2=worker id, $3=out file
+  printf '%s\n' "$1" >"$tmp/gate-self.json"
+  : >"$INVOCATIONS"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  HIVE_REVIEWER_FARM_GATE_FILE="$tmp/gate-self.json" \
+    HIVE_REVIEWER_FARM_QUEUE_FILE="$tmp/queue-self.json" \
+    "$FARM" worker "$2" --once >"$3" 2>&1
+}
+
+# A non-owner's own row is skipped, so the other author's row is the one taken.
+self_worker '{"allowed":true,"role":"reviewer","github_username":"alice","is_owner":false}' 10 "$tmp/w10.log"
+if "$CLAIM" list | grep -q 'acme_widget_21'; then bad "non-owner worker claimed its own authored PR"; else ok "non-owner worker skips its own authored PR"; fi
+if "$CLAIM" list | grep -q 'acme_widget_22'; then ok "non-owner worker takes the other author's PR"; else bad "non-owner worker did not take the other author's PR"; fi
+
+# is_owner absent (an older hive) keeps today's skip behaviour.
+self_worker '{"allowed":true,"role":"reviewer","github_username":"alice"}' 11 "$tmp/w11.log"
+if "$CLAIM" list | grep -q 'acme_widget_21'; then bad "absent is_owner admitted an authored PR"; else ok "absent is_owner keeps the self-authored skip"; fi
+
+# The owner keeps its own row, and it is the first one taken.
+self_worker '{"allowed":true,"role":"reviewer","github_username":"alice","is_owner":true}' 12 "$tmp/w12.log"
+if "$CLAIM" list | grep -q 'acme_widget_21'; then ok "the owner's self-authored PR is kept"; else bad "the owner's self-authored PR was skipped"; fi
 
 # ── 5. a PR with a pending swarm dispatch is skipped ───────────────────────
 : >"$INVOCATIONS"

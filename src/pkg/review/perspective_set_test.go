@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // The settings dialog renders three things this package computes: the focus
@@ -132,5 +134,24 @@ func TestParseFocusOverridesSkipsBlankKey(t *testing.T) {
 	got := set.Overrides()
 	if len(got) != 1 || got["style"] != "keep this" {
 		t.Errorf("Overrides() = %v, want only the style entry", got)
+	}
+}
+
+// config cannot import review, so the number of built-in perspectives an
+// unconfigured hive runs is stated twice: here as DefaultPerspectives and in
+// config.DefaultReviewPerspectiveCount, which the external verdict admission
+// limits are checked against on a hive with no review.perspectives. Adding or
+// removing a default perspective must move both.
+func TestDefaultPerspectiveCountMatchesConfig(t *testing.T) {
+	set, err := NewPerspectiveSet(nil, nil)
+	if err != nil {
+		t.Fatalf("NewPerspectiveSet(nil, nil): %v", err)
+	}
+	if got := set.Len(); got != config.DefaultReviewPerspectiveCount {
+		t.Fatalf("an unconfigured hive runs %d perspectives but config.DefaultReviewPerspectiveCount is %d; update the constant", got, config.DefaultReviewPerspectiveCount)
+	}
+	var unconfigured config.ReviewConfig
+	if got := unconfigured.EffectivePerspectiveCount(); got != len(DefaultPerspectives) {
+		t.Fatalf("config.ReviewConfig{}.EffectivePerspectiveCount() = %d, want len(DefaultPerspectives) = %d", got, len(DefaultPerspectives))
 	}
 }

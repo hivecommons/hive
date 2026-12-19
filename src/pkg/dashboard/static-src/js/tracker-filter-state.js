@@ -422,6 +422,19 @@
         body.appendChild(node);
         return { node, home };
       });
+      // Row density and a manual refresh live here on a phone: the meta line
+      // carries only the 13px age (the sticky bar is at its 100px budget), so
+      // the 44px controls would cost the fold if they stayed in the chrome.
+      const density = typeof stageTrackerDensity === 'function' ? stageTrackerDensity() : 'compact';
+      const extra = document.createElement('div');
+      extra.className = 'ham-filter-sheet-extra';
+      extra.innerHTML = '<div class="ham-filter-sheet-title">Row density</div>'
+        + '<div class="ham-chips" role="group" aria-label="Row density">'
+        + '<button type="button" class="ham-chip" data-ux-tier="intermediate" data-action="hamDensitySet" data-arg0="compact" data-arg-types="s" data-ham-density-opt="compact" aria-pressed="' + (density === 'compact' ? 'true' : 'false') + '">Compact</button>'
+        + '<button type="button" class="ham-chip" data-ux-tier="intermediate" data-action="hamDensitySet" data-arg0="comfortable" data-arg-types="s" data-ham-density-opt="comfortable" aria-pressed="' + (density === 'comfortable' ? 'true' : 'false') + '">Comfortable</button>'
+        + '</div>'
+        + '<button type="button" class="ham-chip" data-ux-tier="intermediate" data-action="hamFreshRefresh">Refresh now</button>';
+      body.appendChild(extra);
       document.body.appendChild(overlay);
       const more = document.getElementById('activity-monitor-filters');
       if (more) more.setAttribute('aria-expanded', 'true');

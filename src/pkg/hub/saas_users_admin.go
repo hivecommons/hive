@@ -144,7 +144,7 @@ func saveSaaSUserPath(u *SaaSUser) (string, error) {
 
 // loadSaaSUserErr is loadSaaSUser with its failure surfaced: the error says
 // why the record could not be read or parsed. Callers building a complete
-// roster (listAllSaaSUsersComplete) use it to tell an unreadable record from
+// roster (scanSaaSUserStore) use it to tell an unreadable record from
 // a removed one, instead of silently dropping it (hivecommons/hive#25018).
 func loadSaaSUserErr(username string) (*SaaSUser, error) {
 	if strings.Contains(username, "..") || strings.Contains(username, "/") || strings.Contains(username, "\\") {
@@ -162,7 +162,7 @@ func loadSaaSUserErr(username string) (*SaaSUser, error) {
 // parseSaaSUserRecord decodes a user record's JSON and applies the read-time
 // normalisation every load does (nil Hives map, LoginCount floor, expired-grant
 // prune, CRM overlay). Shared by loadSaaSUserErr, which finds the file by
-// identity, and listAllSaaSUsersComplete, which reads the exact file the
+// identity, and scanSaaSUserStore, which reads the exact file the
 // directory listing named.
 func parseSaaSUserRecord(data []byte) (*SaaSUser, error) {
 	var u SaaSUser
@@ -196,7 +196,7 @@ func parseSaaSUserRecord(data []byte) (*SaaSUser, error) {
 
 // loadSaaSUser loads one user record, dropping the reason it could not be
 // read. Callers that need to tell an unreadable record from a missing one use
-// loadSaaSUserErr (see listAllSaaSUsersComplete).
+// loadSaaSUserErr (see scanSaaSUserStore).
 func loadSaaSUser(username string) *SaaSUser {
 	u, _ := loadSaaSUserErr(username)
 	return u
@@ -337,25 +337,42 @@ func listAllSaaSUsers() []SaaSUser {
 	return users
 }
 
-// listAllSaaSUsersComplete enumerates the user store exactly like
+// saasUserScan is one pass over the user store: the readable records, whether
+// the scan was complete, and — when it was not — what could not be read, so
+// the bounded hold's admin alert can name the exact files
+// (hivecommons/hive#25035).
+type saasUserScan struct {
+	Users    []SaaSUser
+	Complete bool
+	// Failures names each record that could not be read or parsed.
+	Failures []accessScanFailure
+	// DirError is non-empty when the user-store directory itself could not be
+	// read; there are no per-record failures then.
+	DirError string
+}
+
+// scanSaaSUserStore enumerates the user store exactly like
 // listAllSaaSUsers, and also reports whether the scan was complete. complete
 // is false when the directory cannot be read, or when a .json record cannot
 // be read or parsed — each such record is logged at WARN with its key and the
 // error, so a record that stays unreadable is visible in the hub log instead
-// of silently shortening every hive's access list (hivecommons/hive#25018).
-// One case is not a failure: a record that is gone (fs.ErrNotExist), because
-// the user was deleted between the directory read and the file read — that is
-// a removal, not an unreadable record.
-func listAllSaaSUsersComplete() (users []SaaSUser, complete bool) {
+// of silently shortening every hive's access list (hivecommons/hive#25018),
+// and collected into scan.Failures so the bounded hold
+// (hivecommons/hive#25035) can name it in the admin alert. One case is not a
+// failure: a record that is gone (fs.ErrNotExist), because the user was
+// deleted between the directory read and the file read — that is a removal,
+// not an unreadable record.
+func scanSaaSUserStore() saasUserScan {
 	// Best-effort: a failed mkdir surfaces via the ReadDir error below.
 	_ = os.MkdirAll(saasUsersDir, 0o755)
 	entries, err := os.ReadDir(saasUsersDir)
 	if err != nil {
 		slog.Warn("saas user store unreadable; access lists held", "dir", saasUsersDir, "error", err)
-		return nil, false
+		return saasUserScan{DirError: err.Error()}
 	}
-	users = make([]SaaSUser, 0, len(entries))
-	complete = true
+	users := make([]SaaSUser, 0, len(entries))
+	complete := true
+	var failures []accessScanFailure
 	for _, e := range entries {
 		if !strings.HasSuffix(e.Name(), ".json") {
 			continue
@@ -383,14 +400,15 @@ func listAllSaaSUsersComplete() (users []SaaSUser, complete bool) {
 				// read: a removal, not an unreadable record.
 				continue
 			}
-			slog.Warn("saas user record unreadable; access lists held until it is repaired",
+			slog.Warn("saas user record unreadable; access-list delivery held (bounded)",
 				"record", key, "file", e.Name(), "error", err)
+			failures = append(failures, accessScanFailure{File: e.Name(), Key: key, Error: err.Error()})
 			complete = false
 			continue
 		}
 		users = append(users, *u)
 	}
-	return users, complete
+	return saasUserScan{Users: users, Complete: complete, Failures: failures}
 }
 
 func (s *HubServer) requireAdmin(next http.HandlerFunc) http.HandlerFunc {

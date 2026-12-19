@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,219 @@ import (
 // push: git's own output, with no "push ... rejected" sentence of the
 // agent's around GitHub's refusal.
 const fixPushRefusal = "! [remote rejected] fix/563 -> fix/563 (refusing to allow a Personal Access Token to create or update workflow `.github/workflows/actionlint.yml` without `workflow` scope)"
+
+func TestFixPushHold_GitHubWriteDenialBlocksOnlyTheRefusedPR(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		failed       bool
+	}{
+		{"permission", "GitHub refused push: Permission to org/r.git denied to alice.", false},
+		{"403", "remote: Write access to repository not granted.\nfatal: unable to access 'https://github.com/org/r.git/': The requested URL returned error: 403", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub, _ := covK2Hub(t)
+			clock := time.Now()
+			hub.fixSched = fixqueue.New(fixqueue.Options{Now: func() time.Time { return clock }})
+			hub.taskRunLogFile = filepath.Join(t.TempDir(), taskRunLogFileName)
+			got := captureFixDispatch(hub)
+			hub.fixAckGrace = time.Millisecond
+			alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+			s := &wsSession{h: hub, contributor: alice}
+			n := fixNudge("r", 1, "build")
+			if out := hub.Nudge(context.Background(), n); out.Mode != string(fixqueue.ModeBoundary) {
+				t.Fatalf("setup: nudge = %+v, want a boundary dispatch", out)
+			}
+			taskID := (*got)[0].TaskID
+			if tc.failed {
+				s.handleTaskFailed(WSMessage{Type: "task_failed", TaskID: taskID, Reason: tc.reason})
+			} else {
+				s.handleTaskComplete(WSMessage{Type: "task_complete", TaskID: taskID, VerdictReason: tc.reason})
+			}
+			runs, _, err := readEffectiveModelRunsWithRework(hub.taskRunLogFile, 0)
+			if err != nil || len(runs) != 1 || runs[0].Outcome != "blocked" || runs[0].FixPush != "refused" || reworkPushKnown(runs[0]) {
+				t.Fatalf("runs = %+v, err = %v; want one blocked run outside the push rate", runs, err)
+			}
+			n.HeadSHA = "new-red-head"
+			if out := hub.Nudge(context.Background(), n); !out.PRPushHeld {
+				t.Fatalf("nudge for Alice's refused PR = %+v, want a push hold", out)
+			}
+			if queued := hub.FixQueueItems("alice"); len(queued) != 1 || queued[0].Attempts != 0 {
+				t.Fatalf("queued = %+v, want the refused PR returned without counting an attempt", queued)
+			}
+			clock = clock.Add(fixTaskRetryBackoff)
+			if msg := hub.selectFixTask(alice); msg != nil {
+				t.Fatalf("Alice's next ready got the refused PR: %+v", msg)
+			}
+			if out := hub.Nudge(context.Background(), fixNudge("r", 2, "lint")); out.Mode != string(fixqueue.ModeBoundary) {
+				t.Fatalf("Alice's other PR in the same repository = %+v, want a boundary dispatch", out)
+			}
+			bob := fixConn(hub, "bob", fixCaps(capFixPRInterrupt), time.Now())
+			if msg := hub.selectFixTask(bob); msg == nil || msg.Number != 1 {
+				t.Fatalf("Bob's ready = %+v, want the PR Alice cannot push", msg)
+			}
+		})
+	}
+}
+
+// hivecommons/hive#24966: a PR hold keeps the PR off its author's relay only.
+// A nudge for the PR still queues it (nothing was queued before), the
+// author's relay is sent nothing, and another relay takes it.
+func TestFixPushHold_PRHoldStillQueuesTheNudgeForOtherRelays(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	got := captureFixDispatch(hub)
+	hub.fixAckGrace = time.Millisecond
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	if _, out := hub.recordContributorPushFailure(alice, hub.canonicalRepoKey("org/r"), 1, "Permission to org/r.git denied to alice.", true, time.Now()); out != repoPushHoldBooked {
+		t.Fatalf("setup: hold outcome = %v", out)
+	}
+
+	out := hub.Nudge(context.Background(), fixNudge("r", 1, "build"))
+	if !out.PRPushHeld || out.PushHeld {
+		t.Fatalf("nudge = %+v, want PRPushHeld only", out)
+	}
+	if out.Mode != "queued" {
+		t.Fatalf("nudge mode = %q, want queued", out.Mode)
+	}
+	if len(*got) != 0 {
+		t.Fatalf("alice's relay was sent %+v, want nothing", *got)
+	}
+	if msg := hub.selectFixTask(alice); msg != nil {
+		t.Fatalf("alice's ready got the held PR: %+v", msg)
+	}
+	bob := fixConn(hub, "bob", fixCaps(capFixPRInterrupt), time.Now())
+	if msg := hub.selectFixTask(bob); msg == nil || msg.Number != 1 {
+		t.Fatalf("bob's ready = %+v, want PR 1", msg)
+	}
+}
+
+func TestFixPushHold_CoalescedCompletionWithPushAndRefusal(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	hub.taskRunLogFile = filepath.Join(t.TempDir(), taskRunLogFileName)
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	cause := fixqueue.Cause{Check: "build", Signature: "sig"}
+	for _, n := range []int{1, 2} {
+		hub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: n, Cause: cause})
+	}
+	msg := hub.selectFixTask(alice)
+	if msg == nil || len(msg.FixPRs) != 2 {
+		t.Fatalf("setup: assignment = %+v, want both PRs", msg)
+	}
+	hub.completeFixTaskFrame(alice, WSMessage{
+		TaskID:        msg.TaskID,
+		PRURL:         "https://github.com/org/r/pull/1",
+		VerdictReason: "remote: Write access to repository not granted.",
+	})
+	if _, held := hub.contributorPushHeldLogin("alice", "org/r", 1, time.Now()); held {
+		t.Error("the PR with a confirmed relay push must not be held")
+	}
+	if _, held := hub.contributorPushHeldLogin("alice", "org/r", 2, time.Now()); !held {
+		t.Error("the other PR must keep its write refusal hold")
+	}
+	hub.fixPushChecks.Wait()
+	runs, _, err := readEffectiveModelRunsWithRework(hub.taskRunLogFile, 0)
+	if err != nil || len(runs) != 1 || runs[0].Outcome != outcomeCompleted || runs[0].FixPush != fixPushPushed {
+		t.Fatalf("runs = %+v, err = %v; want the partial success recorded as a push", runs, err)
+	}
+}
+
+func TestFixPushHold_VerifiedIssuePRPreservesReworkHolds(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	now := time.Now()
+	const reason = "Permission to org/r.git denied to alice."
+	for _, pr := range []int{0, 1, 2} {
+		if _, out := hub.recordContributorPushFailure(alice, "org/r", pr, reason, true, now); out != repoPushHoldBooked {
+			t.Fatalf("setup: PR %d outcome = %v", pr, out)
+		}
+	}
+	id := contributorFlapIdentity(alice)
+	if !hub.clearContributorRepoPushHold(id, "Org/R") {
+		t.Fatal("the cleared repository hold must be reported")
+	}
+	at := now.Add(time.Minute)
+	if _, held := hub.contributorPushHeldLogin("alice", "org/r", 0, at); held {
+		t.Fatal("the repository-wide fork hold survived a verified issue PR")
+	}
+	for _, pr := range []int{1, 2} {
+		if _, held := hub.contributorPushHeldLogin("alice", "org/r", pr, at); !held {
+			t.Errorf("unrelated issue PR cleared the hold on rework PR %d", pr)
+		}
+	}
+	if hub.clearContributorRepoPushHold(id, "org/r") {
+		t.Fatal("a clear with only per-PR holds left must report false")
+	}
+}
+
+func TestFixPushHold_Unrelated403DoesNotBlockRework(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	prs := []WSFixPR{{Repo: "org/r", Number: 1}}
+	for _, reason := range []string{
+		"Permission to org/other.git denied to alice.",
+		"git fetch failed: fatal: unable to access 'https://github.com/org/r.git/': The requested URL returned error: 403",
+	} {
+		if hub.recordFixPRPushDenials(alice, "fix-test", prs, reason) {
+			t.Errorf("unrelated denial treated as a blocked push: %s", reason)
+		}
+	}
+}
+
+// hivecommons/hive#24966: a rework push to a fork head is refused under the
+// fork's name. The hub matches it through the head repository it cached when
+// it let the relay take the PR, and holds that PR for the relay.
+func TestFixPushHold_ForkHeadDenialBlocksThePR(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	repo := hub.canonicalRepoKey("org/r")
+	hub.rememberFixPushFacts(fixqueue.Key(repo, 1), fixPushFactsEntry{
+		author: "carol", headRepo: "carol/r", headOwner: "carol", maintainerCanModify: true, at: time.Now(),
+	})
+	const denial = "remote: Permission to carol/r.git denied to alice."
+	if !hub.recordFixPRPushDenials(alice, "fix-fork", []WSFixPR{{Repo: "org/r", Number: 1}}, denial) {
+		t.Fatal("a denial naming the PR's fork head must block the run")
+	}
+	if _, held := hub.contributorPushHeldLogin("alice", repo, 1, time.Now()); !held {
+		t.Error("the fork-head denial must hold PR 1 for alice")
+	}
+	if hub.recordFixPRPushDenials(alice, "fix-fork-2", []WSFixPR{{Repo: "org/r", Number: 2}}, denial) {
+		t.Error("a fork denial must not block a PR whose head repository is unknown or different")
+	}
+}
+
+// hivecommons/hive#24966: fix tasks coalesce on check and signature, not
+// repository, so one task can carry PRs from two repositories. A write
+// denial that names no repository cannot be pinned to either, so it books no
+// hold (TestFixPushHold_CoalescedWriteDenial covers the one-repository task).
+func TestFixPushHold_UnnamedDenialNeedsOneRepository(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	mixed := []WSFixPR{{Repo: "org/r", Number: 1}, {Repo: "org/other", Number: 7}}
+	if hub.recordFixPRPushDenials(alice, "fix-mixed", mixed, "remote: Write access to repository not granted.") {
+		t.Fatal("an unnamed denial on a cross-repository task must not block the run")
+	}
+	for _, pr := range mixed {
+		if _, held := hub.contributorPushHeldLogin("alice", hub.canonicalRepoKey(pr.Repo), pr.Number, time.Now()); held {
+			t.Errorf("unnamed denial held %s#%d on a cross-repository task", pr.Repo, pr.Number)
+		}
+	}
+}
+
+// hivecommons/hive#24966: a blocked rework run is GitHub refusing the relay's
+// push, not the model's work. The wall rollups leave it out, as
+// readTaskRunStats does, and no empty scenario bucket appears.
+func TestFixPushHold_BlockedRunsStayOutOfWallStats(t *testing.T) {
+	recs := []TaskRunRecord{
+		{Model: "claude", Outcome: outcomeCompleted, CompletionSignal: completionSignalVerdict},
+		{Model: "claude", Outcome: outcomeBlocked},
+	}
+	row := aggregateWallStatsBy(recs, taskRunModelKey)["claude"]
+	if row.Runs != 1 {
+		t.Fatalf("runs = %d, want 1 with the blocked run left out: %+v", row.Runs, row)
+	}
+	if _, ok := row.Scenarios[""]; ok {
+		t.Fatalf("scenarios = %v, want no empty bucket", row.Scenarios)
+	}
+}
 
 // A primary fix-pr run whose verdict reason carries GitHub's workflow-scope
 // refusal books the push hold for the PR's repository, so the next red head
@@ -222,5 +436,37 @@ func TestFixPRInstructionForbidsRefusedPushWorkaround(t *testing.T) {
 				t.Errorf("prompt is missing %q:\n%s", want, prompt)
 			}
 		}
+	}
+}
+
+func TestFixPushHold_Bare403NeedsTwoReports(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	prs := []WSFixPR{{Repo: "org/r", Number: 1}}
+	const reason = "git push failed: unable to access 'https://github.com/org/r.git/': The requested URL returned error: 403"
+	if hub.recordFixPRPushDenials(alice, "first", prs, reason) {
+		t.Fatal("a bare 403 must not book a hold immediately")
+	}
+	if !hub.recordFixPRPushDenials(alice, "second", prs, reason) {
+		t.Fatal("a second bare 403 should book a hold")
+	}
+}
+
+func TestFixPushHold_CoalescedWriteDenial(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	alice := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	alice.profile.ContributorID = "alice-id"
+	prs := []WSFixPR{{Repo: "org/r", Number: 1}, {Repo: "org/r", Number: 2}}
+	if !hub.recordFixPRPushDenials(alice, "coalesced", prs, "remote: Write access to repository not granted.") {
+		t.Fatal("explicit denial must book holds")
+	}
+	for _, pr := range prs {
+		if _, held := hub.contributorPushHeldLogin("alice", pr.Repo, pr.Number, time.Now()); !held {
+			t.Errorf("PR %d was not held", pr.Number)
+		}
+	}
+	views := hub.RepoPushHolds(time.Now())[alice.profile.ContributorID]
+	if len(views) != 2 || views[0].PRNumber != 1 || views[1].PRNumber != 2 {
+		t.Fatalf("operator view = %+v; want both PR holds", views)
 	}
 }
