@@ -167,6 +167,53 @@
       const label = 'History: ' + n + ' action' + (n === 1 ? '' : 's') + ' — ' + short + ' — ' + state;
       return `<span class="ham-badge ham-acted ham-acted-${esc(state)}${dec ? ' ham-acted-decided' : ''} config-info" tabindex="0" role="img" data-action="gh3" data-stop="1" data-ham-acted="${esc(state)}" data-ham-acted-count="${n}" aria-label="${esc(label)}" aria-describedby="${id}">${STAGE_TRACKER_ACTED_GLYPH[state] || STAGE_TRACKER_HISTORY_ICON}<span class="ham-acted-n" aria-hidden="true">${n}</span><span id="${id}" class="config-tooltip ham-acted-tip" role="tooltip">${esc(tip).replace(/\n/g, '<br>')}</span></span>`;
     }
+    // How long a row shows the one-line result of the last action taken on
+    // it (hivecommons/hive#25432). After that only the history badge
+    // remains. Ten minutes: well past the 15 s result toast, several
+    // tracker refreshes long, and under the 30 min stuck window.
+    const STAGE_TRACKER_ROW_RESULT_WINDOW_MS = 10 * 60 * 1000;
+    // Pure: the one-line result under a row for the first ten minutes after
+    // an action, read from the same record and state the history badge
+    // uses. '' with no recorded action, outside the window, or while this
+    // client still waits on its own decision (the pill caption is the cue).
+    function stageTrackerRowResultHtml(item, nowMs) {
+      const src = stageTrackerActedSource(item);
+      if (!src) return '';
+      if (typeof stageTrackerRowDeciding === 'function' && (stageTrackerRowDeciding(stageTrackerItemKey(src.item)) || stageTrackerRowDeciding(stageTrackerItemKey(item)))) return '';
+      nowMs = Number(nowMs) || Date.now();
+      const a = src.action;
+      const atMs = Date.parse(a.at || '');
+      if (!atMs || nowMs - atMs >= STAGE_TRACKER_ROW_RESULT_WINDOW_MS) return '';
+      let state = stageTrackerActedState(a, nowMs);
+      const dec = src.item.decided || item.decided;
+      if (dec) state = dec.effect === 'timed-out' ? 'stuck' : (dec.effect === 'landed' ? 'addressed' : 'waiting');
+      const kind = (a.outcome === 'no-op' || a.outcome === 'no-effect') && state !== 'addressed' ? 'nochange' : state;
+      const label = stageTrackerActedLabel(a.action).replace(/…$/, '');
+      const stageNow = stageTrackerActedStageName(src.item.stage);
+      const inTheWay = stageTrackerActedPlain(src.item.caption || src.item.reason);
+      const words = stageTrackerActedOutcomeWords(a);
+      let text;
+      if (kind === 'addressed') text = '✓ ' + label + ' · done — now at ' + stageNow;
+      else if (kind === 'nochange') text = label + ' changed nothing' + (inTheWay ? ' — still in the way: ' + inTheWay : '');
+      else if (kind === 'stuck') text = label + ' · still at ' + stageNow + (inTheWay ? ' — still in the way: ' + inTheWay : '');
+      else if (kind === 'failed') text = label + ' failed — ' + (a.detail ? stageTrackerActedPlain(a.detail) : 'try again, or act on GitHub');
+      else if (kind === 'blocked') text = label + ' blocked — ' + (a.progress ? stageTrackerActedPlain(a.progress) : 'the hive lacks a permission it needs');
+      else if (kind === 'executing') text = '✓ ' + label + ' · ' + (a.progress ? stageTrackerActedPlain(a.progress) : 'the hive is carrying it out…');
+      else if (kind === 'pending') text = '✓ ' + label + ' · ' + (a.outcome === 'pending' ? words : 'the hive is deciding…');
+      else text = '✓ ' + label + (words ? ' · ' + words : '') + ' · waiting for the hive to pick it up' + (a.progress ? ' · hive now: ' + stageTrackerActedPlain(a.progress) : '');
+      const me = !a.actor || (window._hiveUser && String(a.actor).toLowerCase() === String(window._hiveUser).toLowerCase());
+      if (!me) text += ' (by @' + a.actor + ')';
+      return `<p class="ham-row-result ham-row-result-${esc(kind)}" data-ham-row-result="${esc(kind)}" data-ham-row-result-until="${atMs + STAGE_TRACKER_ROW_RESULT_WINDOW_MS}">${esc(text)}</p>`;
+    }
+    // Drop row results whose window has passed: a quiet hive sends no new
+    // payload, so the 10 s tracker clock (stageTrackerTickClock) removes
+    // them. Returns how many it removed.
+    function stageTrackerRowResultExpire(root, nowMs) {
+      if (!root || typeof root.querySelectorAll !== 'function') return 0;
+      let n = 0;
+      root.querySelectorAll('.ham-row-result[data-ham-row-result-until]').forEach(el => { if (Number(el.getAttribute('data-ham-row-result-until')) <= nowMs) { el.remove(); n++; } });
+      return n;
+    }
     // Pure: the Decisions filter. awaiting = parked on a person with no
     // action recorded yet (or the last one failed / was overtaken without
     // moving it); acted = any action recorded; stuck = acted and still at

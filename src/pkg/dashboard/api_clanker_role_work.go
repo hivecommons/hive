@@ -65,7 +65,66 @@ const (
 	// caller cannot grow it without limit. Least-recently renewed claims are
 	// dropped first.
 	clankerLaneMaxClaims = 4096
+	// clankerLaneReleaseLogMax bounds the release audit the lane keeps so a
+	// release reason is recorded (and readable) instead of vanishing with the
+	// claim record. Only the newest records are kept.
+	clankerLaneReleaseLogMax = 256
+	// clankerLaneSettleWindow is how long an item released AFTER A PUSH stays
+	// out of the lane. CI and review own the item from that push until the
+	// next failure or verdict, so re-offering it to the same holder on the
+	// very next poll would put the relay back on work it just handed off. The
+	// window is a backstop: a head that moves (a real new CI failure) clears
+	// the settlement immediately, and the window only matters when no head
+	// moves at all.
+	clankerLaneSettleWindow = 15 * time.Minute
 )
+
+// Lane item sources. An issue lane offers all three classes of the unclaimed
+// set (see unclaimed_order.go), tagged so an operator can tell them apart.
+const (
+	// clankerLaneSourceIssue is an actionable issue in the role's lane.
+	clankerLaneSourceIssue = string(clankerLaneIssues)
+	// clankerLaneSourceFixCI is a PR that failed CI (fixqueue).
+	clankerLaneSourceFixCI = "fix_ci"
+	// clankerLaneSourceFixReview is a PR whose reviewer asked for changes.
+	clankerLaneSourceFixReview = "fix_review"
+)
+
+// Release outcomes/reasons the lane records. They are the relay's own words
+// about how a task ended; the hive does not re-derive a result from them.
+const (
+	// clankerLaneReleaseHeadPushed is a release after the agent pushed a head:
+	// the item goes to CI/review and is settled until its head moves.
+	clankerLaneReleaseHeadPushed = "head_pushed"
+	// clankerLaneReleaseNoHead is a release of a task that finished without a
+	// head: it is recorded and the item is offered again, never held.
+	clankerLaneReleaseNoHead = "no_head"
+	// clankerLaneReleaseHeadUnknown is the end-of-turn case where the forge
+	// could not be read: the claim is released anyway, the reason is recorded,
+	// and there is no retry loop.
+	clankerLaneReleaseHeadUnknown = "head_unknown"
+)
+
+// clankerLaneSettlement is the post-push suppression of one lane item.
+type clankerLaneSettlement struct {
+	HeadSHA string    `json:"head_sha,omitempty"`
+	Holder  string    `json:"holder"`
+	Until   time.Time `json:"until"`
+}
+
+// clankerLaneReleaseRecord is one recorded release. It outlives the claim it
+// released, so a task that ended without a head is evidence on the board
+// rather than a silent disappearance.
+type clankerLaneReleaseRecord struct {
+	Role    string    `json:"role"`
+	Repo    string    `json:"repo"`
+	Number  int       `json:"number"`
+	Holder  string    `json:"holder"`
+	Outcome string    `json:"outcome,omitempty"`
+	Reason  string    `json:"reason,omitempty"`
+	HeadSHA string    `json:"head_sha,omitempty"`
+	At      time.Time `json:"at"`
+}
 
 // clankerLaneClaim is the ONE claim record shape every role's lane uses.
 type clankerLaneClaim struct {
@@ -114,6 +173,16 @@ type clankerRoleWorkItem struct {
 	// not yet kicked it, so a worker knows the hive also intends to take it.
 	// A PR the hive fixer is ALREADY on is not offered at all.
 	governor.FixerQueueStatus
+	// EndUser marks an actionable issue an end user opened. It is the first
+	// key of the lane's offer order (unclaimed_order.go).
+	EndUser bool `json:"end_user,omitempty"`
+	// AgeMinutes is the item's age for the offer order: the issue's
+	// enumerated age, or a PR's creation age.
+	AgeMinutes int `json:"age_minutes,omitempty"`
+	// PriorityTier and PriorityRank are the issue priority keys, reused from
+	// github.ActionableIssueRank. A PR carries prPriorityTier and no label.
+	PriorityTier int `json:"priority_tier,omitempty"`
+	PriorityRank int `json:"priority_rank,omitempty"`
 	// ClaimedBy / ClaimExpiresAt are set only while another worker holds a
 	// live claim; the item is then not offered to this caller.
 	ClaimedBy      string    `json:"claimed_by,omitempty"`
@@ -134,8 +203,14 @@ type clankerRoleWorkResponse struct {
 	// value the hive was built with. It is read from the claim store itself
 	// (clankerLaneClaimStore.claimTTL), so it is the same number the claim
 	// and renew endpoints apply, including after a hive.yaml hot reload.
-	ClaimTTLS int                   `json:"claim_ttl_s"`
-	Items     []clankerRoleWorkItem `json:"items"`
+	ClaimTTLS int `json:"claim_ttl_s"`
+	// Capacity is how many items of this role the caller may hold at once.
+	// A relay that advertises subagent fan-out (its auth_response
+	// capabilities.parallel_sessions, or max_parallel_fixes beside the
+	// primary session) may hold several; a relay that reports none holds one.
+	// A grant's max_runners still bounds it from above.
+	Capacity int                   `json:"capacity"`
+	Items    []clankerRoleWorkItem `json:"items"`
 	// Snapshot staleness, set on the CI lane, which is served from the last
 	// stored enumeration rather than a live forge read.
 	clankerLaneSnapshotMeta
@@ -147,6 +222,15 @@ type clankerRoleClaimRequest struct {
 	Repo    string `json:"repo"`
 	Number  int    `json:"number"`
 	Outcome string `json:"outcome,omitempty"`
+	// Reason is the releasing relay's own account of how the task ended, on a
+	// release: "head_pushed" when the agent pushed a head, "no_head" when it
+	// finished without one, or any short free-form note. It is recorded, and
+	// it is what makes a no-push release visible on the board.
+	Reason string `json:"reason,omitempty"`
+	// HeadSHA is the head the agent pushed, on a release. It is the identity
+	// the settlement compares against: a different head on the item (a real
+	// new CI failure) clears the settlement and re-offers it.
+	HeadSHA string `json:"head_sha,omitempty"`
 }
 
 // clankerLaneClaimStore is the per-server in-memory claim registry. One item
@@ -166,6 +250,13 @@ type clankerLaneClaimStore struct {
 	now       func() time.Time
 	ttl       time.Duration
 	ttlSource func() time.Duration
+	// settled suppresses an item released after a push until its head moves
+	// or settleWindow elapses, so the next poll cannot hand the same relay
+	// the work it just pushed (CI/review own it in between).
+	settled       map[string]clankerLaneSettlement
+	settleWindow  time.Duration
+	releaseLog    []clankerLaneReleaseRecord
+	releaseLogMax int
 }
 
 // claimTTL returns the lifetime a claim taken or renewed now gets: the live
@@ -187,7 +278,15 @@ func (st *clankerLaneClaimStore) claimTTL() time.Duration {
 }
 
 func newClankerLaneClaimStore() *clankerLaneClaimStore {
-	return &clankerLaneClaimStore{claims: map[string]clankerLaneClaim{}, now: time.Now}
+	return &clankerLaneClaimStore{
+		claims: map[string]clankerLaneClaim{},
+		now:    time.Now,
+		// settled is built on first release so a store that never releases
+		// pays nothing for it.
+		settled:       map[string]clankerLaneSettlement{},
+		settleWindow:  clankerLaneSettleWindow,
+		releaseLogMax: clankerLaneReleaseLogMax,
+	}
 }
 
 // newClankerLaneClaimStoreWithTTL builds a store whose claims live for ttl.
@@ -339,22 +438,114 @@ func (st *clankerLaneClaimStore) Renew(role, repo string, number int, holder str
 }
 
 // Release frees the caller's claim. "not_held" means there was nothing to
-// release; "held" names the other holder.
+// release; "held" names the other holder. The safety rule is unchanged: a
+// holder can only release its OWN claim.
 func (st *clankerLaneClaimStore) Release(role, repo string, number int, holder string) (string, *clankerLaneClaim) {
+	status, blocked, _ := st.ReleaseWithOutcome(role, repo, number, holder, "", "", "")
+	return status, blocked
+}
+
+// ReleaseWithOutcome is Release plus the task's own result signal: outcome,
+// the relay's reason and the head it pushed. The reason is recorded in the
+// release log whatever it says, so a task that finished WITHOUT a head is
+// visible instead of silently disappearing.
+//
+// A release that reports a pushed head ALSO settles the item: until that head
+// moves or the settle window lapses, the lane does not offer it again. That is
+// the "CI takes over" half of the contract — the item belongs to CI/review
+// from the push to the next failure, not back to the relay that just pushed.
+// A release with no head (or an unrecognised reason) is recorded but never
+// settled, so the work is offered again on the next poll.
+//
+// The last result reports whether the release was recorded and whether it
+// settled the item.
+func (st *clankerLaneClaimStore) ReleaseWithOutcome(role, repo string, number int, holder, outcome, reason, headSHA string) (string, *clankerLaneClaim, bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.pruneLocked(st.now())
+	now := st.now()
+	st.pruneLocked(now)
 	key := clankerLaneClaimKey(role, repo, number)
 	existing, ok := st.claims[key]
 	if !ok {
-		return "not_held", nil
+		return "not_held", nil, false
 	}
 	if !strings.EqualFold(existing.Holder, holder) {
 		blocked := existing
-		return "held", &blocked
+		return "held", &blocked, false
 	}
 	delete(st.claims, key)
-	return "released", nil
+	headSHA = strings.TrimSpace(headSHA)
+	reason = strings.TrimSpace(reason)
+	settled := reason == clankerLaneReleaseHeadPushed || (headSHA != "" && reason != clankerLaneReleaseNoHead && reason != clankerLaneReleaseHeadUnknown)
+	if settled {
+		if st.settled == nil {
+			st.settled = map[string]clankerLaneSettlement{}
+		}
+		window := st.settleWindow
+		if window <= 0 {
+			window = clankerLaneSettleWindow
+		}
+		st.settled[key] = clankerLaneSettlement{HeadSHA: headSHA, Holder: holder, Until: now.Add(window)}
+	}
+	st.recordReleaseLocked(clankerLaneReleaseRecord{
+		Role: normalizeAgentRole(role), Repo: normalizeClankerLaneRepo(repo), Number: number,
+		Holder: holder, Outcome: strings.TrimSpace(outcome), Reason: reason, HeadSHA: headSHA, At: now,
+	})
+	return "released", nil, settled
+}
+
+// recordReleaseLocked appends one release record, keeping the newest
+// releaseLogMax entries.
+func (st *clankerLaneClaimStore) recordReleaseLocked(rec clankerLaneReleaseRecord) {
+	st.releaseLog = append(st.releaseLog, rec)
+	limit := st.releaseLogMax
+	if limit <= 0 {
+		limit = clankerLaneReleaseLogMax
+	}
+	if len(st.releaseLog) > limit {
+		st.releaseLog = append([]clankerLaneReleaseRecord(nil), st.releaseLog[len(st.releaseLog)-limit:]...)
+	}
+}
+
+// Releases returns a copy of the recorded releases, oldest first. It is how a
+// test (and an operator reading the lane audit) sees the reason a task ended
+// after its claim record is gone.
+func (st *clankerLaneClaimStore) Releases() []clankerLaneReleaseRecord {
+	if st == nil {
+		return nil
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return append([]clankerLaneReleaseRecord(nil), st.releaseLog...)
+}
+
+// settledFor reports whether the item is still owned by CI/review after a
+// push. currentHead is the head the item carries NOW: a different head means a
+// real new change happened, so the settlement is cleared and the item is
+// offerable again. An unknown current head keeps the settlement (the item is
+// a PR whose head could not be read; silence is not evidence of new work).
+func (st *clankerLaneClaimStore) settledFor(role, repo string, number int, currentHead string) bool {
+	if st == nil {
+		return false
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	now := st.now()
+	key := clankerLaneClaimKey(role, repo, number)
+	s, ok := st.settled[key]
+	if !ok {
+		return false
+	}
+	if !now.Before(s.Until) {
+		delete(st.settled, key)
+		return false
+	}
+	currentHead = strings.TrimSpace(currentHead)
+	if s.HeadSHA != "" && currentHead != "" && !strings.EqualFold(s.HeadSHA, currentHead) {
+		delete(st.settled, key)
+		return false
+	}
+	return true
 }
 
 // CountByHolder counts the live claims holder holds for role. A runner takes
@@ -471,6 +662,7 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		Reason:      lane.Reason,
 		Limit:       limit,
 		ClaimTTLS:   int(s.clankerLaneClaims().claimTTL() / time.Second),
+		Capacity:    s.clankerLaneCapacity(s.resolveVerifiedContributorIdentity(r), role),
 		Items:       []clankerRoleWorkItem{},
 	}
 	if lane.Kind == clankerLaneNone {
@@ -514,16 +706,107 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 	case clankerLaneCIQueue:
 		resp.Items, resp.Total, resp.clankerLaneSnapshotMeta = s.clankerCIQueueItems(role, limit)
 	case clankerLaneIssues:
-		resp.Items = s.clankerIssueLaneItems(role, limit)
-		resp.Total = len(resp.Items)
+		items, total := s.clankerUnclaimedItems(role, limit)
+		resp.Items = items
+		resp.Total = total
 	}
 	jsonResponse(w, resp)
+}
+
+// clankerUnclaimedItems is the issue lane's whole unclaimed set, in the one
+// operator order (unclaimed_order.go): actionable issues, PRs that failed CI
+// and PRs that failed review together. limit bounds the page; total is the
+// size of the whole set. Items settled after a push are left out until their
+// head moves or the settlement lapses (CI/review own them meanwhile).
+func (s *Server) clankerUnclaimedItems(role string, limit int) ([]clankerRoleWorkItem, int) {
+	items := s.clankerIssueLaneItems(role, 0)
+	items = append(items, s.clankerFixLaneItems(role)...)
+	// The operator's explicit queue pin is the top key on both surfaces
+	// (#queue-reorder), then the shared end-user/priority/age order.
+	s.sortUnclaimedByOperatorPin(items)
+	sortUnclaimedItems(items)
+	total := len(items)
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	if items == nil {
+		items = []clankerRoleWorkItem{}
+	}
+	return items, total
+}
+
+// sortUnclaimedByOperatorPin applies the operator's persisted queue override
+// (#queue-reorder) as the top sort key, the same key selectTask applies, so a
+// pinned issue is head-of-queue on both surfaces. A no-op when no override is
+// set.
+func (s *Server) sortUnclaimedByOperatorPin(items []clankerRoleWorkItem) {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return
+	}
+	idx := queueOrderIndex(s.deps.Config.Hub.ContributeQueueOrder)
+	if len(idx) == 0 {
+		return
+	}
+	rank := func(it clankerRoleWorkItem) int {
+		if r, ok := idx[fmt.Sprintf("%s#%d", it.Repo, it.Number)]; ok {
+			return r
+		}
+		return len(idx)
+	}
+	sort.SliceStable(items, func(i, j int) bool { return rank(items[i]) < rank(items[j]) })
+}
+
+// clankerFixLaneItems lists the fix queue's items as lane items: the red PRs
+// that failed CI and the PRs whose reviewer asked for changes. The fix queue
+// is lane-agnostic by design (pkg/fixqueue: any free relay, any identity), so
+// these are offered to every issue lane rather than filtered by the role's
+// keyword lane.
+func (s *Server) clankerFixLaneItems(role string) []clankerRoleWorkItem {
+	hub := s.contributeHub
+	if hub == nil {
+		return nil
+	}
+	now := time.Now()
+	claims := s.clankerLaneClaims()
+	items := []clankerRoleWorkItem{}
+	for _, it := range hub.fixQueue().Queued("") {
+		source := clankerLaneSourceFixCI
+		if it.HumanChangesRequested {
+			source = clankerLaneSourceFixReview
+		}
+		if claims != nil && claims.settledFor(role, it.Repo, it.Number, it.HeadSHA) {
+			// Released after a push and no new head since: CI/review own it.
+			continue
+		}
+		item := clankerRoleWorkItem{
+			Source:       source,
+			Role:         role,
+			Repo:         it.Repo,
+			Number:       it.Number,
+			HeadSHA:      it.HeadSHA,
+			Title:        it.Title,
+			URL:          it.URL,
+			AgeMinutes:   prAgeMinutes(it, now),
+			PriorityTier: prPriorityTier,
+			ClaimKey:     clankerLaneClaimKey(role, it.Repo, it.Number),
+		}
+		if claims != nil {
+			if claim, held := claims.liveClaim(role, it.Repo, it.Number); held {
+				item.ClaimedBy = claim.Holder
+				item.ClaimExpiresAt = claim.ExpiresAt
+			}
+		}
+		items = append(items, item)
+	}
+	return items
 }
 
 // clankerIssueLaneItems lists the actionable issues in role's lane that no
 // other live claim holds. It reads the same status snapshot the websocket
 // selector reads and applies the same lane matcher, so the HTTP surface and
-// the relay surface offer the same work.
+// the relay surface offer the same work. limit 0 means the whole lane (the
+// unclaimed-set builder sorts before it pages); a positive limit truncates the
+// snapshot scan as before.
 func (s *Server) clankerIssueLaneItems(role string, limit int) []clankerRoleWorkItem {
 	items := []clankerRoleWorkItem{}
 	if s == nil {
@@ -543,7 +826,7 @@ func (s *Server) clankerIssueLaneItems(role string, limit int) []clankerRoleWork
 			continue
 		}
 		forEachActionableIssue(nil, "", repo.Full, repo.ActionableIssues, func(issue map[string]any, ref worksource.Ref) {
-			if len(items) >= limit {
+			if limit > 0 && len(items) >= limit {
 				return
 			}
 			title, _ := issue["title"].(string)
@@ -553,15 +836,25 @@ func (s *Server) clankerIssueLaneItems(role string, limit int) []clankerRoleWork
 				return
 			}
 			url, _ := issue["url"].(string)
+			if claims != nil && claims.settledFor(role, repo.Full, ref.Number, "") {
+				// Released after a push and no replacement head is known yet:
+				// CI/review own the item, so it is not offered back.
+				return
+			}
+			rank := actionableIssueRankFromMap(issue)
 			item := clankerRoleWorkItem{
-				Source:   string(clankerLaneIssues),
-				Role:     role,
-				Repo:     repo.Full,
-				Number:   ref.Number,
-				Title:    title,
-				URL:      url,
-				Lane:     lane,
-				ClaimKey: clankerLaneClaimKey(role, repo.Full, ref.Number),
+				Source:       clankerLaneSourceIssue,
+				Role:         role,
+				Repo:         repo.Full,
+				Number:       ref.Number,
+				Title:        title,
+				URL:          url,
+				Lane:         lane,
+				ClaimKey:     clankerLaneClaimKey(role, repo.Full, ref.Number),
+				EndUser:      rank.EndUser,
+				AgeMinutes:   rank.AgeMinutes,
+				PriorityTier: rank.Tier,
+				PriorityRank: rank.PriorityRank,
 			}
 			if claims != nil {
 				if claim, held := claims.liveClaim(role, repo.Full, ref.Number); held {
@@ -603,7 +896,7 @@ func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clan
 // with it. Every refusal names why.
 func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneClaim, blocked *clankerLaneClaim, extra map[string]any) {
 	out := map[string]any{
-		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap",
+		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap" && status != "settling",
 		"status": status,
 	}
 	if claim.ClaimKey != "" {
@@ -622,6 +915,12 @@ func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneCla
 		// The caller's own plain-language reason is supplied in extra; 429 is
 		// the shape a retrying client already understands for "too many".
 		code = http.StatusTooManyRequests
+	case "settling":
+		// Released after a push: CI/review own it until its head moves or the
+		// settle window lapses. Not an error in the caller's claim, so 409
+		// with the reason mirrors "held".
+		code = http.StatusConflict
+		out["reason"] = "item was released after a push and is settling with CI/review; it is offered again when its head moves or the settle window lapses"
 	case "not_held":
 		out["reason"] = "no claim to renew or release for this item"
 	case "not_in_lane":
@@ -793,13 +1092,23 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	// against. The count and the take are one locked step inside the store,
 	// so racing claims cannot each see room; a runner that already holds this
 	// item is renewing, not adding a runner, and is never refused.
-	limit := s.clankerGrantMaxRunners(username, role)
+	if claims.settledFor(role, canonicalRepo, req.Number, "") {
+		writeClaimResult(w, "settling", clankerLaneClaim{}, nil, map[string]any{
+			"role": role, "repo": canonicalRepo, "number": req.Number,
+		})
+		return
+	}
+	// Capacity is the relay's fan-out when it advertised one, still bounded
+	// by the grant's max_runners (clankerLaneCapacity). A single-capacity
+	// relay holds one item; a relay with subagents may hold as many as it can
+	// run, so one relay can keep several lanes busy.
+	limit := s.clankerLaneCapacity(username, role)
 	claim, status, blocked, running := claims.ClaimCapped(role, canonicalRepo, req.Number, string(lane.Kind), username, limit)
-	extra := map[string]any{"role": role, "repo": canonicalRepo, "number": req.Number}
+	extra := map[string]any{"role": role, "repo": canonicalRepo, "number": req.Number, "capacity": limit}
 	if status == "at_cap" {
 		extra["max_runners"] = limit
 		extra["running"] = running
-		extra["reason"] = fmt.Sprintf("contributor %q is already holding %d claim(s) of agent role %q, the max_runners limit of %d on its hub.clanker_agent_grants entry; finish or release one, or ask an operator to raise the limit", username, running, role, limit)
+		extra["reason"] = fmt.Sprintf("contributor %q is already holding %d claim(s) of agent role %q, the capacity of %d for this relay (its advertised fan-out, bounded by max_runners on its hub.clanker_agent_grants entry); finish or release one, or ask an operator to raise the limit", username, running, role, limit)
 	}
 	writeClaimResult(w, status, claim, blocked, extra)
 }
@@ -846,10 +1155,16 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		return
 	}
 	repo := s.canonicalLaneRepo(req.Repo)
-	status, blocked := claims.Release(role, repo, req.Number, username)
+	status, blocked, settled := claims.ReleaseWithOutcome(role, repo, req.Number, username, req.Outcome, req.Reason, req.HeadSHA)
 	extra := map[string]any{
 		"role": role, "repo": repo, "number": req.Number,
 		"outcome": strings.TrimSpace(req.Outcome),
+		// The reason is echoed and recorded. "no_head" is the explicit
+		// "finished without pushing anything" answer: the item is released
+		// back to the queue (never held) and the record says why.
+		"reason":   strings.TrimSpace(req.Reason),
+		"settled":  settled,
+		"head_sha": strings.TrimSpace(req.HeadSHA),
 	}
 	switch lane := resolveClankerLane(s.laneConfig(), role); lane.Kind {
 	case clankerLaneReviewQueue:
@@ -863,4 +1178,64 @@ func (s *Server) handleClankerRoleWorkRelease(w http.ResponseWriter, r *http.Req
 		extra["result_path"] = "forge"
 	}
 	writeClaimResult(w, status, clankerLaneClaim{}, blocked, extra)
+}
+
+// clankerLaneCapacity is how many lane items one holder may hold for role at
+// once: the relay's advertised fan-out, bounded by the grant's max_runners.
+//
+// The fan-out is read from the relay's OWN auth_response capabilities: the
+// `parallel_sessions` capability's ParallelSessions (total sessions including
+// the primary), or MaxParallelFixes sub-sessions beside the primary. A relay
+// that advertises neither has capacity 1: it can work one item, so a second
+// claim is refused at_cap rather than stacked onto a relay that cannot run it
+// in parallel. max_runners on the grant, when set, still lowers the number (it
+// never raises it), so the operator's cap keeps winning.
+func (s *Server) clankerLaneCapacity(login, role string) int {
+	fanout := 1
+	if s != nil && s.contributeHub != nil {
+		if n := s.contributeHub.relayFanoutCapacity(login); n > fanout {
+			fanout = n
+		}
+	}
+	if grant := s.clankerGrantMaxRunners(login, role); grant > 0 && grant < fanout {
+		return grant
+	}
+	return fanout
+}
+
+// relayFanoutCapacity is the largest fan-out any live connection of login
+// advertised. A relay that declared no parallel capability answers 1.
+func (h *ContributeWSHub) relayFanoutCapacity(login string) int {
+	if h == nil || strings.TrimSpace(login) == "" {
+		return 1
+	}
+	h.mu.RLock()
+	conns := make([]*ContributorConnection, 0, len(h.connections))
+	for _, c := range h.connections {
+		conns = append(conns, c)
+	}
+	h.mu.RUnlock()
+	best := 1
+	for _, c := range conns {
+		if c == nil || c.profile == nil || !strings.EqualFold(c.profile.GitHubUsername, login) {
+			continue
+		}
+		c.mu.Lock()
+		caps := c.capabilities
+		if caps == nil {
+			c.mu.Unlock()
+			continue
+		}
+		// ParallelSessions counts the primary session; MaxParallelFixes counts
+		// sub-sessions BESIDE the primary, so its total is one more.
+		n := caps.ParallelSessions
+		if caps.MaxParallelFixes > 0 && caps.MaxParallelFixes+1 > n {
+			n = caps.MaxParallelFixes + 1
+		}
+		c.mu.Unlock()
+		if n > best {
+			best = n
+		}
+	}
+	return best
 }

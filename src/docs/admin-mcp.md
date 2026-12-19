@@ -2120,7 +2120,7 @@ the contributor relay. Its settings, in brief:
   PRs are never parked, closed or reported. No repository setting removes
   them or association approval.
 - **Editable notices.** Close and park notices, hive-wide and per repository,
-  with the `{linked_issues}` and `{relay_setup_url}` placeholders and a
+  with the `{linked_issues}`, `{relay_setup_url}` and `{contribute_url}` placeholders and a
   4000-byte limit. No PR receives the same kind of notice twice.
 - **Safety limit.** At most 60 automatic closes per repository per hour;
   beyond that the PR is parked and a `clanker_requested_safety_deferred` entry
@@ -2355,7 +2355,7 @@ The Activity monitor's row actions:
 | `repository.item_blocker_recheck`       | Re-check permissions                                                                                                       |
 | `repository.item_blocker_handoff`       | Hand to workflows lane                                                                                                     |
 | `repository.item_blocker_close_partial` | Mark partially-addressed and close                                                                                         |
-| `repository.item_decision`              | Decide: approve, direction, close-superseded, close-wontfix, close-read, close-issue, adopt, adopt-now, re-author, reroute |
+| `repository.item_decision`              | Decide: approve, direction, close-superseded, close-wontfix, close-read, close-issue, adopt, adopt-now, re-author, reroute, release-queue |
 | `repository.item_delegate`              | Let hive decide; read the outcome with `delegated_decision_status`                                                         |
 | `repository.item_claim_release`         | Release claim (owner only): releases the claim someone else holds, with a reason; the preview names holder, kind, since    |
 

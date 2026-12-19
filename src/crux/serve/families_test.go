@@ -238,6 +238,13 @@ func TestSnapshotRoutes(t *testing.T) {
 	}
 	f.expectCode(http.MethodGet, api.SnapshotPath("nope"), nil, http.StatusNotFound, api.CodeNotFound)
 
+	// A lookup that cannot answer is a 503, not a 404: a remote caller (the
+	// claim liveness reaper) must not read a busy manager as "no such agent".
+	f.rt.Err = cruxtest.ErrRecorder
+	f.expectCode(http.MethodGet, api.SnapshotPath("alpha"), nil, http.StatusServiceUnavailable, api.CodeUnavailable)
+	f.expectCode(http.MethodGet, api.SnapshotPath("alpha")+"?"+api.QueryFast+"=1", nil, http.StatusServiceUnavailable, api.CodeUnavailable)
+	f.rt.Err = nil
+
 	f.rt.Add("beta", "b1", crux.StateStopped)
 	var list api.SnapshotList
 	f.expect(http.MethodGet, api.PathSnapshots, nil, http.StatusOK, &list)

@@ -60,9 +60,6 @@ type Client struct {
 	foldedTrackers foldedTrackerSet
 	// gitTransportCheck replaces runRedOnGitTransport in tests; nil in production.
 	gitTransportCheck func(ctx context.Context, owner, repo string, run *gh.WorkflowRun) bool
-	// issueFolds counts agent findings the issue-request watcher folded into
-	// an open twin since process start (IssueFoldCount, #24287).
-	issueFolds atomic.Int64
 	// stacked is the stacked-PR classification (stacked_prs.go,
 	// hivecommons/hive#22615). Zero value ready.
 	stacked stackedPRTracker
@@ -683,6 +680,12 @@ type Client struct {
 	// query between enumerations. Zero value is ready to use.
 	stackConsolidationsMu sync.RWMutex
 	stackConsolidations   map[string]StackConsolidationIndex
+	// stackRecordMu serialises rememberStackConsolidations, so an index
+	// update and the audit rows describing it are one step: two concurrent
+	// enumerations cannot interleave their rows (#25157). Writers only; it
+	// is taken before stackConsolidationsMu, so StackCarriedIn readers never
+	// wait on the audit write.
+	stackRecordMu sync.Mutex
 	// closingLinks memoises issue↔PR pairs already pushed to GitHub's
 	// Development sidebar for PRs GitHub did not link itself (hivecommons/hive#11888).
 	// Zero value is ready to use.
@@ -1876,6 +1879,67 @@ func (p PullRequest) HasFailingRequiredCheck() bool {
 func (p PullRequest) OnlyNonRequiredChecksFailing() bool {
 	f := p.Protection
 	return f != nil && f.RequiredChecksKnown && f.RequiredChecksAllReported && len(f.FailingRequiredChecks) == 0
+}
+
+// HasFailingGatingCheck reports that the head is DEFINITELY red: at least one
+// check has completed in failure/action_required and that check is one the
+// merge policy actually gates on. It is the predicate the review lane uses to
+// send a head to rework instead of spending a reviewer on it.
+//
+// It differs from HasFailingRequiredCheck in two ways, both deliberate:
+//
+//   - A check the merge policy ignores by name never makes the head red:
+//     Playwright, coverage reporting, the "(report only)" dupl job and the
+//     other advisory checks isIgnorableCICheck lists. Those carry
+//     continue-on-error or a report-only contract, so GitHub shows them red
+//     while nothing about them blocks a merge (#25259: `dupl (report only)`
+//     alone classified #25259 and #25332 as failing CI).
+//   - A known-empty required set means nothing is required, so a failure
+//     outside it is not gating. HasFailingRequiredCheck fails closed there
+//     (RequiredChecksAllReported is false for an empty set), which is right
+//     for "can this merge" but wrong for "is this head red".
+//
+// When the required set is unknown it still inspects the failing names rather
+// than failing closed on everything, so an unprotected branch with a real
+// failing test run still reads red.
+func (p PullRequest) HasFailingGatingCheck() bool {
+	return len(p.FailingGatingChecks()) > 0
+}
+
+// FailingGatingChecks names the completed failing checks that make the head
+// definitely red (HasFailingGatingCheck). Empty means the head is not red for
+// review purposes, whether because nothing failed, because every failure is a
+// non-required or ignorable check, or because the checks are still running.
+// The names are what the review queue and the dispatch log show beside
+// "rework-required".
+func (p PullRequest) FailingGatingChecks() []string {
+	if !p.HasFailingCheck() {
+		return nil
+	}
+	// A known required set is authoritative: its failures are the gate, and
+	// an ignorable name inside it still never gates.
+	if f := p.Protection; f != nil && f.RequiredChecksKnown && len(f.FailingRequiredChecks) > 0 {
+		return nonIgnorableChecks(f.FailingRequiredChecks)
+	}
+	// The required set is unknown, or known and fully reported with nothing
+	// required failing: filter the observed failures by name.
+	if p.OnlyNonRequiredChecksFailing() {
+		return nil
+	}
+	return nonIgnorableChecks(p.FailingChecks)
+}
+
+// nonIgnorableChecks drops the checks isIgnorableCICheck treats as advisory
+// and returns the rest. It returns nil (not an empty slice) when none remain,
+// so callers can use len() as the predicate.
+func nonIgnorableChecks(names []string) []string {
+	var out []string
+	for _, name := range names {
+		if !isIgnorableCICheck(name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // Mergeable is a tri-state mergeability verdict for a pull request.
@@ -3884,6 +3948,13 @@ func isIgnorableCICheck(name string) bool {
 		return true
 	}
 	if strings.HasPrefix(name, "Playwright") || strings.HasPrefix(name, "Mobile Browser Tests") {
+		return true
+	}
+	// A check whose name ends in "(report only)" says it never gates a merge:
+	// dupl's job in .github/workflows/dupl.yml is named "dupl (report only)"
+	// and runs with continue-on-error. Its red conclusion must not hold a PR at
+	// check-failure when the required set is unknown (#25259).
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(name)), "(report only)") {
 		return true
 	}
 	return chromiumShardCheckRE.MatchString(name)
@@ -6881,26 +6952,51 @@ func actionableIssuePriorityRank(issue Issue, order []string) int {
 // issues themselves and among every remaining row, so the SLA order is
 // unchanged outside the one class that is deliberately front-loaded.
 func RankActionableIssues(issues []Issue) {
-	priorityLabels := effectivePriorityLabels()
-	order := effectivePriorityOrder()
 	sort.SliceStable(issues, func(i, j int) bool {
-		if issues[i].EndUser != issues[j].EndUser {
-			return issues[i].EndUser
-		}
-		leftTier := actionableIssueRankTier(issues[i], priorityLabels)
-		rightTier := actionableIssueRankTier(issues[j], priorityLabels)
-		if leftTier != rightTier {
-			return leftTier < rightTier
-		}
-		if leftTier == 0 {
-			leftRank := actionableIssuePriorityRank(issues[i], order)
-			rightRank := actionableIssuePriorityRank(issues[j], order)
-			if leftRank != rightRank {
-				return leftRank < rightRank
-			}
-		}
-		return issues[i].AgeMinutes > issues[j].AgeMinutes
+		return ActionableIssueRankOf(issues[i]).Less(ActionableIssueRankOf(issues[j]))
 	})
+}
+
+// ActionableIssueRank is one issue's position in the operator's claim order:
+// end-user first (the customers `end-user` tag), then the priority tier (a
+// human-filed issue carrying a priority label leads, then other human work,
+// then hive-filed work a person acknowledged, then the rest), then the mapped
+// priority label itself, and finally age — oldest first.
+//
+// It is EXPORTED so the other offer surfaces (the Clanker lane endpoint and the
+// relay websocket selector) read the SAME order instead of re-deriving it.
+// There is exactly one ranking of an actionable issue.
+type ActionableIssueRank struct {
+	EndUser      bool
+	Tier         int
+	PriorityRank int
+	AgeMinutes   int
+}
+
+// ActionableIssueRankOf computes the rank of one issue with the live priority
+// configuration.
+func ActionableIssueRankOf(issue Issue) ActionableIssueRank {
+	tier := actionableIssueRankTier(issue, effectivePriorityLabels())
+	rank := ActionableIssueRank{EndUser: issue.EndUser, Tier: tier, AgeMinutes: issue.AgeMinutes}
+	if tier == 0 {
+		rank.PriorityRank = actionableIssuePriorityRank(issue, effectivePriorityOrder())
+	}
+	return rank
+}
+
+// Less reports whether r is offered before other: end user, then tier, then
+// priority label, then older first.
+func (r ActionableIssueRank) Less(other ActionableIssueRank) bool {
+	if r.EndUser != other.EndUser {
+		return r.EndUser
+	}
+	if r.Tier != other.Tier {
+		return r.Tier < other.Tier
+	}
+	if r.PriorityRank != other.PriorityRank {
+		return r.PriorityRank < other.PriorityRank
+	}
+	return r.AgeMinutes > other.AgeMinutes
 }
 
 func makeLabelSet(labels []string) map[string]struct{} {

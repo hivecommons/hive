@@ -151,7 +151,7 @@ func TestRenderClankerNoticePreview_Close(t *testing.T) {
 	custom := "Custom close for {linked_issues}"
 	linked := []int{42}
 	addendum := "See docs"
-	got := RenderClankerNoticePreview(config.ClankerActionClose, custom, linked, addendum)
+	got := RenderClankerNoticePreview(config.ClankerActionClose, custom, linked, addendum, "")
 	if !strings.Contains(got, "Custom close") {
 		t.Errorf("custom text not used: %s", got)
 	}
@@ -170,7 +170,7 @@ func TestRenderClankerNoticePreview_Park(t *testing.T) {
 	custom := "Custom park for {label} and {relay_setup_url}"
 	linked := []int{1}
 	addendum := "Details"
-	got := RenderClankerNoticePreview(config.ClankerActionPark, custom, linked, addendum)
+	got := RenderClankerNoticePreview(config.ClankerActionPark, custom, linked, addendum, "")
 	if !strings.Contains(got, "Custom park") {
 		t.Errorf("custom text not used: %s", got)
 	}
@@ -333,5 +333,79 @@ func TestHasClankerCloseNotice_Delegates(t *testing.T) {
 	}
 	if !hasClankerCloseNotice(comments, "") {
 		t.Error("should delegate to hasClankerNoticeMarker with close marker")
+	}
+}
+
+const clankerTestContributeURL = "https://hive.example.test/contribute"
+
+const clankerTestContributeLink = "[this hive's contributor page](https://hive.example.test/contribute)"
+
+func TestClankerCloseNotice_DefaultLinksContributePage(t *testing.T) {
+	p := config.ClankerPolicy{Action: config.ClankerActionClose, ContributeURL: clankerTestContributeURL}
+	got := clankerCloseNotice(p, []int{9})
+	want := "Start on " + clankerTestContributeLink + ": sign in with GitHub there and connect your relay."
+	if !strings.Contains(got, want) {
+		t.Errorf("default close notice lacks the contributor page line %q:\n%s", want, got)
+	}
+	if strings.Contains(got, "{contribute_url}") {
+		t.Errorf("placeholder left unfilled:\n%s", got)
+	}
+	if strings.Index(got, clankerTestContributeLink) > strings.Index(got, "[contributor relay setup]") {
+		t.Errorf("the contributor page link must come before the relay setup link:\n%s", got)
+	}
+}
+
+func TestClankerCloseNotice_NoPublicOriginDropsContributeLine(t *testing.T) {
+	p := config.ClankerPolicy{Action: config.ClankerActionClose}
+	got := clankerCloseNotice(p, []int{9})
+	if strings.Contains(got, "{contribute_url}") || strings.Contains(got, "Start on") {
+		t.Errorf("the contributor page line must be dropped when no public origin is known:\n%s", got)
+	}
+	if !strings.Contains(got, "[contributor relay setup]") || !strings.Contains(got, "#9") {
+		t.Errorf("the rest of the notice must stay:\n%s", got)
+	}
+}
+
+func TestClankerParkNotice_DefaultLinksContributePage(t *testing.T) {
+	p := config.ClankerPolicy{Action: config.ClankerActionPark, Label: "clanker-requested", ContributeURL: clankerTestContributeURL}
+	got := clankerParkNotice(p, nil)
+	if !strings.Contains(got, "Start on "+clankerTestContributeLink+": sign in with GitHub there and connect your relay.") {
+		t.Errorf("default park notice lacks the contributor page line:\n%s", got)
+	}
+	p.ContributeURL = ""
+	got = clankerParkNotice(p, nil)
+	if strings.Contains(got, "{contribute_url}") || strings.Contains(got, "Start on") {
+		t.Errorf("the contributor page line must be dropped when no public origin is known:\n%s", got)
+	}
+}
+
+func TestClankerCloseNotice_CustomTextContributePlaceholder(t *testing.T) {
+	p := config.ClankerPolicy{Action: config.ClankerActionClose, CloseMessage: "Closed. Join at {contribute_url}.", ContributeURL: clankerTestContributeURL}
+	got := clankerCloseNotice(p, nil)
+	if !strings.Contains(got, "Closed. Join at "+clankerTestContributeLink+".") {
+		t.Errorf("custom text placeholder not filled:\n%s", got)
+	}
+	p.CloseMessage = "Closed."
+	got = clankerCloseNotice(p, nil)
+	if strings.Contains(got, "hive.example.test") {
+		t.Errorf("a custom text without the placeholder must not gain the link:\n%s", got)
+	}
+}
+
+func TestFillClankerContributeURL_NoPlaceholderUnchanged(t *testing.T) {
+	in := "<!-- marker -->\nNo placeholder here."
+	if got := FillClankerContributeURL(in, clankerTestContributeURL); got != in {
+		t.Errorf("got %q, want the input unchanged", got)
+	}
+}
+
+func TestRenderClankerNoticePreview_FillsContributeURL(t *testing.T) {
+	got := RenderClankerNoticePreview(config.ClankerActionClose, "", []int{42}, "", clankerTestContributeURL)
+	if !strings.Contains(got, clankerTestContributeLink) {
+		t.Errorf("preview lacks the contributor page link:\n%s", got)
+	}
+	got = RenderClankerNoticePreview(config.ClankerActionPark, "", nil, "", clankerTestContributeURL)
+	if !strings.Contains(got, clankerTestContributeLink) {
+		t.Errorf("park preview lacks the contributor page link:\n%s", got)
 	}
 }

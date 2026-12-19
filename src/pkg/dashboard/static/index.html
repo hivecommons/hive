@@ -597,12 +597,15 @@
     .oc-nav-child:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
     .oc-nav-child-icon { flex: none; display: inline-flex; align-items: center; }
     .oc-nav-child-avatar {
-      flex: none; position: relative; display: inline-flex; align-items: center; justify-content: center;
-      width: var(--sp-7); height: var(--sp-7); border-radius: var(--r-pill);
-      overflow: hidden; background: var(--line); color: var(--muted);
-      font-size: var(--fs-2xs); font-weight: 600;
+      flex: none; position: relative; display: inline-grid; place-items: center;
+      width: 1.75rem; height: 1.75rem; border-radius: var(--r-pill);
+      overflow: hidden; background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+      color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-semibold);
     }
-    .oc-nav-child-avatar > img { position: absolute; inset: 0; }
+    .oc-nav-child-avatar-img {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; border-radius: var(--r-pill); background: var(--surface);
+    }
     .oc-nav-child-initial { line-height: 1; }
     .oc-nav-child-when { flex: none; font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; color: var(--muted); }
     .oc-nav-child-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1761,6 +1764,10 @@
     .config-info.ham-acted.ham-acted-blocked { border-style: dashed; background: color-mix(in srgb, var(--yellow) 16%, transparent); border-color: color-mix(in srgb, var(--yellow) 60%, transparent); color: var(--yellow); }
     .config-info.ham-acted.ham-acted-blocked:hover, .config-info.ham-acted.ham-acted-blocked:focus-visible { background: var(--yellow); border-color: var(--yellow); color: var(--bg); }
     .ham-acted-tip { white-space: normal; text-align: left; font-weight: 400; }
+    .ham-row-result { margin: 0; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+    .ham-row-result-addressed, .ham-row-result-waiting, .ham-row-result-pending, .ham-row-result-executing { color: var(--green); }
+    .ham-row-result-nochange, .ham-row-result-stuck, .ham-row-result-blocked { color: var(--yellow); }
+    .ham-row-result-failed { color: var(--red); }
     .ham-badge-sentinel { color: var(--status-error); border-color: color-mix(in srgb, var(--status-error) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-sentinel.ham-sentinel-notice { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
     .ham-badge-adoption { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); }
@@ -5016,8 +5023,8 @@
     .config-tooltip-portal { display: block; position: fixed; }
     .config-tooltip-portal[hidden] { display: none; }
     .contributor-online-tooltip {
-      --contributor-online-tooltip-min-w: 22rem;
-      --contributor-online-tooltip-max-w: 36rem;
+      --contributor-online-tooltip-min-w: 14rem;
+      --contributor-online-tooltip-max-w: 28rem;
       width: max-content;
       min-width: min(var(--contributor-online-tooltip-min-w), calc(100vw - var(--sp-8)));
       max-width: min(var(--contributor-online-tooltip-max-w), calc(100vw - var(--sp-8)));
@@ -5026,8 +5033,7 @@
     }
     .contributor-online-ids { display: block; list-style: none; margin: var(--sp-2) 0 0; padding: 0; }
     .contributor-online-ids li { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--sp-1); white-space: nowrap; }
-    .contributor-online-login, .contributor-online-id { white-space: nowrap; }
-    .contributor-online-id { color: var(--muted); font-size: var(--fs-2xs); }
+    .contributor-online-login { white-space: nowrap; }
     .contributor-online-counts { margin-left: auto; padding-left: var(--sp-2); color: var(--text-faint); font-size: var(--fs-2xs); white-space: nowrap; }
     html[data-ff="phone"] .contributor-online-tooltip,
     html[data-ff="tablet"] .contributor-online-tooltip {
@@ -5039,8 +5045,6 @@
     html[data-ff="tablet"] .contributor-online-ids li { flex-wrap: wrap; white-space: normal; row-gap: var(--sp-1); }
     html[data-ff="phone"] .contributor-online-login,
     html[data-ff="tablet"] .contributor-online-login { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-    html[data-ff="phone"] .contributor-online-id,
-    html[data-ff="tablet"] .contributor-online-id { flex: 0 1 auto; }
     html[data-ff="phone"] .contributor-online-counts,
     html[data-ff="tablet"] .contributor-online-counts { margin-left: 0; }
     .config-info:hover .config-tooltip, .config-info:focus-within .config-tooltip { display: none; }
@@ -19311,7 +19315,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             if (awaiting > 0) planTitle = `${awaiting} plan(s) awaiting human review — decomposed epic children are withheld until approved`;
             if (paused) planTitle = `⏸ Architect is paused — ${pending} queued plan(s) won't be built until you resume the architect agent.`;
             else if (pending > 0) planTitle = `${pending} plan(s) queued for the architect to decompose`;
-            if (stuck > 0) planTitle = `⚠ ${stuck} plan(s) stuck — the architect was asked ${stuck === 1 ? 'for it' : 'for them'} repeatedly and produced no task list. Open the plan view and click Plan on the issue again to retry.` + (planTitle ? ` ${planTitle}.` : '');
+            if (stuck > 0) planTitle = `⚠ ${stuck} plan(s) stuck — the architect produced no task list after repeated asks, its plan file was rejected, or a materialization was abandoned mid-way. Open the plan view for the recorded reason, then click Plan on the issue again to retry.` + (planTitle ? ` ${planTitle}.` : '');
             // Empty-state discoverability hint when there is no planning activity.
             // Below ACMM L5 the architect that decomposes epics has no cadence, so
             // planning is unavailable — say so instead of pointing at a button we hide.
@@ -20204,7 +20208,38 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function _clankerGroupKey(a) {
       // Missing fields are folded with String(), so a malformed entry groups
       // with its malformed peers instead of throwing during a render.
-      return String((a && a.role) || '') + ':' + String((a && a.login) || '');
+      const base = String((a && a.role) || '') + ':' + String((a && a.login) || '');
+      // An external (heartbeat) runner is one row PER INSTANCE so the items it
+      // is working on stay attached to the worker that reported them. Relay
+      // rows keep the historical per-person+role grouping.
+      if (a && a.transport === 'external') {
+        return base + ':external:' + String(a.instance || '');
+      }
+      return base;
+    }
+
+    // One line per active item a group of runners reports. Empty when nobody
+    // reported any, so a row with no known work says nothing rather than "0".
+    function _clankerItemsText(group) {
+      const seen = {};
+      const parts = [];
+      (Array.isArray(group) ? group : []).forEach(function(m) {
+        ((m && m.items) || []).forEach(function(it) {
+          if (!it || !it.repo) return;
+          const key = String(it.repo) + '#' + String(it.number || '') + ':' + String(it.kind || '');
+          if (seen[key]) return;
+          seen[key] = true;
+          const kind = String(it.kind || '');
+          parts.push(String(it.repo) + '#' + String(it.number || '') + (kind ? ' (' + kind + ')' : ''));
+        });
+      });
+      return parts.length ? 'working on: ' + parts.join(', ') : '';
+    }
+
+    function _sidebarUnregisteredClankerRoles() {
+      if (Array.isArray(window._lastUnregisteredClankerRoles)) return window._lastUnregisteredClankerRoles;
+      const status = window._lastStatus || {};
+      return Array.isArray(status.unregisteredClankerRoles) ? status.unregisteredClankerRoles : [];
     }
 
     // A relay's connection time, for "oldest first" hover ordering. A missing
@@ -20310,6 +20345,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             // has many ids, so it carries none of its own: the hover lists
             // them instead.
             const cid = n === 1 ? String((first && first.contributorId) || '') : '';
+            // A row that arrived through the presence heartbeat, not a relay
+            // socket. It is display only; the badge says so.
+            const external = String((first && first.transport) || '') === 'external';
+            const instance = external ? String((first && first.instance) || '') : '';
+            const itemsText = _clankerItemsText(group);
             // The shared actor card when it is on the page; the row's own
             // sentence otherwise. A run is admitted unless the server said not;
             // for a group, any ordinary relay claim makes the caveat apply.
@@ -20326,8 +20366,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 : '\nan ordinary relay role claim, not a granted agent');
             let tip = cardText
               ? cardText + caveat
-              : role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
-                (admitted ? '' : ' - an ordinary relay role claim, not a granted agent');
+              : (external
+                ? role + ' is running as an external worker for ' + login +
+                  (instance ? ' (instance ' + instance + ')' : '') +
+                  ' - presence heartbeat only, display only'
+                : role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
+                  (admitted ? '' : ' - an ordinary relay role claim, not a granted agent'));
+            if (itemsText) tip += '\n' + itemsText;
             if (n > 1) {
               // Oldest first: the payload arrives in server order, so the
               // connection time (not the array position) orders the ids.
@@ -20341,14 +20386,38 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             const face = login && typeof avatarImg === 'function' && typeof ghAvatarURL === 'function'
               ? avatarImg(ghAvatarURL(login, OC_NAV_AVATAR_PX * 2), OC_NAV_AVATAR_PX, 'margin-right:var(--sp-1);flex:0 0 auto')
               : '<span class="oc-nav-emoji" aria-hidden="true">🤖</span>';
+            const badge = external
+              ? '<span class="oc-runner-badge" role="img" aria-label="External worker (presence heartbeat)">external</span>'
+              : '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span>';
             return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '"' +
+              ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
+              (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
               (cid ? ' data-clanker-contributor="' + esc(cid) + '"' : '') +
               (n > 1 ? ' data-clanker-count="' + esc(String(n)) + '"' : '') +
               ' title="' + esc(tip) + '">' +
               face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
-              '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span></div>';
+              badge + '</div>';
+          }).join('') + '</div>';
+      }
+
+      // Granted Clanker roles nobody is running: the invariant the operator
+      // asked for is that nothing a Clanker may run is silently invisible.
+      // These rows are WARNINGS, not agents: they carry no login, no count,
+      // and never add to "All agents (n)".
+      const unregistered = _sidebarUnregisteredClankerRoles();
+      if (unregistered.length) {
+        html += '<div class="oc-clanker-agent-list oc-clanker-unregistered" role="group" aria-label="Granted Clanker roles with no registered runner">' +
+          unregistered.map(function(u) {
+            const role = String((u && u.role) || '');
+            const logins = Array.isArray(u && u.grantedLogins) ? u.grantedLogins : [];
+            const reason = String((u && u.reason) || 'no live relay and no presence heartbeat');
+            const tip = role + ': ' + reason + (logins.length ? '\nGranted to: ' + logins.join(', ') : '');
+            return '<div class="oc-nav-item oc-clanker-agent oc-clanker-missing" data-clanker-unregistered="' + esc(role) + '"' +
+              ' title="' + esc(tip) + '">' +
+              '<span class="oc-nav-emoji" aria-hidden="true">⚠️</span>' +
+              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">no runner registered</span></span></div>';
           }).join('') + '</div>';
       }
       tree.innerHTML = html;
@@ -20611,6 +20680,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // section has never loaded, and then only that one section's own fetch.
     var NAV_CHILD_LIMIT_DEFAULT = 8;
     var NAV_CALENDAR_UPCOMING_CAP = 5;
+    // The left menu's person tile. 1.75rem is the Customers row's
+    // `.customers-avatar` box, so a contributor and a customer face read as
+    // the same size; the fetch is 2x for a retina dashboard. The box size
+    // comes from CSS, never from an inline width, so a density change scales
+    // the background and the picture together.
+    var NAV_CHILD_AVATAR_PX = 28;
+    var NAV_CHILD_AVATAR_FETCH_PX = 56;
     // One entry per expandable section: the load function fetches only when
     // the renderer reports no data yet (null), never on page load.
     var OC_NAV_CHILDREN = {
@@ -20921,8 +20997,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function ocNavAvatarHtml(login, avatarURL, name) {
       var text = String(name || login || '?').trim();
       var initial = (text.charAt(0) || '?').toUpperCase();
-      var src = login && typeof ghAvatarURL === 'function' ? (avatarURL || ghAvatarURL(login, ACCESS_LIST_AVATAR_PX)) : '';
-      var img = src && typeof avatarImg === 'function' ? avatarImg(src, ACCESS_LIST_AVATAR_PX) : '';
+      var src = login && typeof ghAvatarURL === 'function' ? (avatarURL || ghAvatarURL(login, NAV_CHILD_AVATAR_FETCH_PX)) : '';
+      // The picture must fill the tile exactly, like `.customers-avatar-img`:
+      // sizing is left to CSS (`width/height: 100%` on a 1.75rem box), so the
+      // two boxes cannot drift apart when a density rescales the spacing
+      // ladder. The width/height attributes are only the pre-CSS fallback;
+      // no inline width/height is written, because an inline px would beat
+      // the CSS percentage and leave the background showing around the face.
+      var img = src ? '<img class="oc-nav-child-avatar-img" src="' + escapeHtml(src) +
+        '" alt="" width="' + NAV_CHILD_AVATAR_PX + '" height="' + NAV_CHILD_AVATAR_PX +
+        '" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-error-action="gh19">' : '';
       return '<span class="oc-nav-child-avatar" title="' + escapeHtml(String(login || '')) + '">' +
         '<span class="oc-nav-child-initial" aria-hidden="true">' + escapeHtml(initial) + '</span>' + img + '</span>';
     }
@@ -20937,14 +21021,56 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return parts.join(' · ');
     }
 
+    // ocNavContributorActiveLogins reduces the status payload's
+    // contributorPool to the logins that count as "active right now": inside
+    // the presence window (online_logins) or holding at least one item
+    // (working_by_login > 0), both keyed canonical-lowercase. It returns null
+    // when the pool is absent so the caller can fall back to the unfiltered
+    // roster instead of hiding everyone on a missing poll.
+    function ocNavContributorActiveLogins(pool) {
+      if (!pool || typeof pool !== 'object') return null;
+      var active = {};
+      var online = Array.isArray(pool.online_logins) ? pool.online_logins : [];
+      for (var i = 0; i < online.length; i++) {
+        var l = String(online[i] || '').trim().toLowerCase();
+        if (l) active[l] = true;
+      }
+      var working = pool.working_by_login;
+      if (working && typeof working === 'object') {
+        Object.keys(working).forEach(function(login) {
+          if (Number(working[login]) > 0) active[String(login || '').trim().toLowerCase()] = true;
+        });
+      }
+      return active;
+    }
+
     // `_cachedContributors` starts as `[]`, so an unfilled roster is told
     // apart from an empty one by `_contributorsLoaded`; otherwise the first
     // expand would report "No contributors" without ever fetching.
+    //
+    // The list is "active now" only: online inside the presence window or
+    // working an item. Everyone else sits behind the View all link (which
+    // navigates to the Contributors section), so the menu answers "who can
+    // take work right now" instead of repeating the whole roster. When the
+    // status payload carries no pool, the full roster is shown unchanged.
     function ocNavContributorsRows() {
       if (typeof _cachedContributors === 'undefined' || !Array.isArray(_cachedContributors)) return null;
       if (typeof _contributorsLoaded !== 'undefined' && !_contributorsLoaded) return null;
       var list = _cachedContributors.slice();
       if (!list.length) return ocNavChildEmpty('No contributors registered yet.');
+      var total = list.length;
+      var pool = window._lastStatus && window._lastStatus.contributorPool;
+      var active = ocNavContributorActiveLogins(pool);
+      if (active) {
+        list = list.filter(function(c) {
+          var login = String((c && c.github_username) || '').trim().toLowerCase();
+          return !!login && active[login] === true;
+        });
+        if (!list.length) {
+          return ocNavChildEmpty('No contributors active right now.') +
+            ocNavViewAllRow('contributors-section', 'View all contributors');
+        }
+      }
       list.sort(function(a, b) {
         var ao = a && a.online ? 0 : 1;
         var bo = b && b.online ? 0 : 1;
@@ -20966,7 +21092,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           '<span class="oc-nav-child-meta">' + escapeHtml(stats) + '</span>',
           label + (id && id !== label ? ' · ' + id : '') + ' · ' + stats);
       });
-      if (list.length > shown.length) rows.push(ocNavViewAllRow('contributors-section', 'View all contributors'));
+      if (total > shown.length) rows.push(ocNavViewAllRow('contributors-section', 'View all contributors'));
       return rows.join('');
     }
 
@@ -26087,8 +26213,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           case 'author-is-person': return 'author-owned';
           case 'author-is-maintainer': return 'maintainer-owned';
           case 'operator-admission': return 'contributor-managed';
-          // A fork head the hive cannot push to: it stays with its author.
-          case 'fork-rehome-refused': return 'fork: stays with author';
+          // A fork head the hive cannot finish on the fork: not adopted in
+          // place (an idle one is taken over onto a hive branch, guards allowing).
+          case 'fork-rehome-refused': return 'fork: not adopted in place';
           default: return 'adoption blocked';
         }
       }
@@ -28932,6 +29059,53 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const label = 'History: ' + n + ' action' + (n === 1 ? '' : 's') + ' — ' + short + ' — ' + state;
       return `<span class="ham-badge ham-acted ham-acted-${esc(state)}${dec ? ' ham-acted-decided' : ''} config-info" tabindex="0" role="img" data-action="gh3" data-stop="1" data-ham-acted="${esc(state)}" data-ham-acted-count="${n}" aria-label="${esc(label)}" aria-describedby="${id}">${STAGE_TRACKER_ACTED_GLYPH[state] || STAGE_TRACKER_HISTORY_ICON}<span class="ham-acted-n" aria-hidden="true">${n}</span><span id="${id}" class="config-tooltip ham-acted-tip" role="tooltip">${esc(tip).replace(/\n/g, '<br>')}</span></span>`;
     }
+    // How long a row shows the one-line result of the last action taken on
+    // it (hivecommons/hive#25432). After that only the history badge
+    // remains. Ten minutes: well past the 15 s result toast, several
+    // tracker refreshes long, and under the 30 min stuck window.
+    const STAGE_TRACKER_ROW_RESULT_WINDOW_MS = 10 * 60 * 1000;
+    // Pure: the one-line result under a row for the first ten minutes after
+    // an action, read from the same record and state the history badge
+    // uses. '' with no recorded action, outside the window, or while this
+    // client still waits on its own decision (the pill caption is the cue).
+    function stageTrackerRowResultHtml(item, nowMs) {
+      const src = stageTrackerActedSource(item);
+      if (!src) return '';
+      if (typeof stageTrackerRowDeciding === 'function' && (stageTrackerRowDeciding(stageTrackerItemKey(src.item)) || stageTrackerRowDeciding(stageTrackerItemKey(item)))) return '';
+      nowMs = Number(nowMs) || Date.now();
+      const a = src.action;
+      const atMs = Date.parse(a.at || '');
+      if (!atMs || nowMs - atMs >= STAGE_TRACKER_ROW_RESULT_WINDOW_MS) return '';
+      let state = stageTrackerActedState(a, nowMs);
+      const dec = src.item.decided || item.decided;
+      if (dec) state = dec.effect === 'timed-out' ? 'stuck' : (dec.effect === 'landed' ? 'addressed' : 'waiting');
+      const kind = (a.outcome === 'no-op' || a.outcome === 'no-effect') && state !== 'addressed' ? 'nochange' : state;
+      const label = stageTrackerActedLabel(a.action).replace(/…$/, '');
+      const stageNow = stageTrackerActedStageName(src.item.stage);
+      const inTheWay = stageTrackerActedPlain(src.item.caption || src.item.reason);
+      const words = stageTrackerActedOutcomeWords(a);
+      let text;
+      if (kind === 'addressed') text = '✓ ' + label + ' · done — now at ' + stageNow;
+      else if (kind === 'nochange') text = label + ' changed nothing' + (inTheWay ? ' — still in the way: ' + inTheWay : '');
+      else if (kind === 'stuck') text = label + ' · still at ' + stageNow + (inTheWay ? ' — still in the way: ' + inTheWay : '');
+      else if (kind === 'failed') text = label + ' failed — ' + (a.detail ? stageTrackerActedPlain(a.detail) : 'try again, or act on GitHub');
+      else if (kind === 'blocked') text = label + ' blocked — ' + (a.progress ? stageTrackerActedPlain(a.progress) : 'the hive lacks a permission it needs');
+      else if (kind === 'executing') text = '✓ ' + label + ' · ' + (a.progress ? stageTrackerActedPlain(a.progress) : 'the hive is carrying it out…');
+      else if (kind === 'pending') text = '✓ ' + label + ' · ' + (a.outcome === 'pending' ? words : 'the hive is deciding…');
+      else text = '✓ ' + label + (words ? ' · ' + words : '') + ' · waiting for the hive to pick it up' + (a.progress ? ' · hive now: ' + stageTrackerActedPlain(a.progress) : '');
+      const me = !a.actor || (window._hiveUser && String(a.actor).toLowerCase() === String(window._hiveUser).toLowerCase());
+      if (!me) text += ' (by @' + a.actor + ')';
+      return `<p class="ham-row-result ham-row-result-${esc(kind)}" data-ham-row-result="${esc(kind)}" data-ham-row-result-until="${atMs + STAGE_TRACKER_ROW_RESULT_WINDOW_MS}">${esc(text)}</p>`;
+    }
+    // Drop row results whose window has passed: a quiet hive sends no new
+    // payload, so the 10 s tracker clock (stageTrackerTickClock) removes
+    // them. Returns how many it removed.
+    function stageTrackerRowResultExpire(root, nowMs) {
+      if (!root || typeof root.querySelectorAll !== 'function') return 0;
+      let n = 0;
+      root.querySelectorAll('.ham-row-result[data-ham-row-result-until]').forEach(el => { if (Number(el.getAttribute('data-ham-row-result-until')) <= nowMs) { el.remove(); n++; } });
+      return n;
+    }
     // Pure: the Decisions filter. awaiting = parked on a person with no
     // action recorded yet (or the last one failed / was overtaken without
     // moving it); acted = any action recorded; stuck = acted and still at
@@ -29955,7 +30129,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // execution/review notes, notes panel and nested PR sub-rows) is shared
       // with the phone row, so a phone render keeps every panel the strip
       // layout has. The phone row itself is built by tracker-row-phone.js.
-      const rowTail = humanNote
+      const rowTail = (typeof stageTrackerRowResultHtml === 'function' ? stageTrackerRowResultHtml(item, nowMs) : '')
+        + humanNote
         + (typeof stageTrackerCurrentStageHtml === 'function' ? stageTrackerCurrentStageHtml(shown, stages, range, nowMs) : '')
         + (typeof stageTrackerPreparationCommentHtml === 'function' ? stageTrackerPreparationCommentHtml(shown, noteCtx, rowKey) : typeof stageTrackerEventHtml === 'function' ? stageTrackerEventHtml(rowKey, noteCtx) : '')
         + (typeof stageTrackerExecutionHtml === 'function' ? stageTrackerExecutionHtml(shown) : '')
@@ -33553,6 +33728,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + '</span>';
     }
     function stageTrackerTickClock() {
+      if (typeof stageTrackerRowResultExpire === 'function') stageTrackerRowResultExpire(document, Date.now());
       // The line lives in the attention block on desktop and in the sticky
       // bar's slot on a phone; one class query covers both hosts.
       const fresh = document.querySelector('.ham-fresh-age');
@@ -33905,7 +34081,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "adopted": {"kind": "action", "plain": "close this PR and open a fresh hive-authored PR with the same commits", "detail": "Supersede means the hive closes this PR and opens a fresh hive-authored PR carrying the same commits and sign-off, then finishes it itself."},
       "adopted-fixer": {"kind": "rule", "plain": "the hive adopted this PR; its own fixer addresses the finding", "detail": "The hive adopted this PR in place and owns its branch, so the reviewer's finding and any blocker go to the hive's own fixer — not back to the contributor and not to a person. No action is needed."},
       "adopted-security-finding": {"kind": "rule", "plain": "the hive adopted this PR, but the security finding is a person's call", "detail": "The hive adopted this PR in place, but the reviewer's finding is the security review's. That policy call is a person's: read the finding and reply /hive decision with the instruction for the hive's fixer, or close the PR."},
-      "adopted-push-refused": {"kind": "rule", "plain": "the hive adopted this PR but cannot push its branch", "detail": "The hive adopted this PR, but it cannot push the branch: it recorded fork-rehome-refused, the fork allows no maintainer edits or the PR changes workflow files, or its fixer reported the push was refused. Where the hive can move the head itself (an editable fork whose diff leaves workflow files alone and no sentinel alert) it now takes the work over on its own branch instead of asking anyone; where a guard holds (a locked fork, a workflow-path change, an open sentinel alert, a step the App cannot take), the author is offline, so a person pushes the fix or closes the PR."},
+      "adopted-push-refused": {"kind": "rule", "plain": "the hive adopted this PR but cannot push its branch", "detail": "The hive adopted this PR, but it cannot push the branch: it recorded fork-rehome-refused, the fork allows no maintainer edits or the PR changes workflow files, or its fixer reported the push was refused. Where the hive can move the head itself (an editable fork whose diff leaves workflow files alone, with no sentinel alert, hold or pause, reviewer hand-off or fork-guarded check; a test-deleting diff keeps its merge a person's) it now takes the work over on its own branch instead of asking anyone; where a guard holds (a locked fork, a workflow-path change, a hold or hive-pause/<id> pause, an open sentinel alert, a reviewer hand-off, a step the App cannot take), the author is offline, so a person pushes the fix or closes the PR."},
       "adoption-disabled": {"kind": "reason", "plain": "adoption is switched off on this hive", "detail": "Stage adoption is disabled on this hive (governor.labels.stage.adoption), so a request to take a PR over is never carried out."},
       "adoption-executing": {"kind": "reason", "plain": "the adoption engine is carrying it out", "detail": "The decision is recorded and the adoption engine picks it up on its next stage pass (a few minutes): it pushes the commits to a hive branch and opens the hive's copy. Nothing to do yet."},
       "adoption-stalled:contributor-lane:workflow-path": {"kind": "reason", "plain": "the PR edits .github/workflows; the hive's App lacks the `workflows` permission, so it cannot adopt it", "detail": "The PR changes files under .github/workflows. The hive's GitHub App has no `workflows` permission, so the adoption fence refuses to publish those edits from the hive. Grant the App the `workflows` permission and re-run the decision, or have a person rebase and merge it on GitHub, or close it as superseded."},
@@ -34570,6 +34746,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // which issue loses its marker, who may then claim it, and that a note
     // naming the operator is posted there.
     function stageTrackerFiledForHelpReleaseConfirm(items, who) {
+      const list = (items || []).filter(Boolean);
+      if (list.length > 1) {
+        // Bulk (hivecommons/hive#25437): one line per issue and its filer;
+        // a PR row names the issue it is held for.
+        const names = list.map(it => {
+          const filer = String(it.filed_for_help || 'its filer');
+          return it.kind === 'pr' ? (it.repo || '') + '#' + (Number(it.filed_for_help_issue) || 0) + ' (' + filer + ', holding ' + stageTrackerRefOf(it) + ')' : stageTrackerRefOf(it) + ' (' + filer + ')';
+        }).join(', ');
+        return { title: 'Let filers work on these (' + list.length + ')', message: 'Remove the filed-for-help marker from ' + names + ' as ' + who + '? Each filer filed its issue without --claim, which kept it off that issue. A note naming you is posted on each issue. Each filer may claim its issue on its next pass, and the merge gate stops holding each listed PR on its next pass.', confirmLabel: 'Let filers work on these' };
+      }
       const it = (items || [])[0] || {};
       const filer = String(it.filed_for_help || 'its filer');
       const pr = it.kind === 'pr';
@@ -35049,6 +35235,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // and the menu when the whole selection is triage, as on one row.
       const triage = stageTrackerSelectionTriage(items, per);
       if (triage) { if (triage.lead) out.unshift(triage); else out.push(triage); }
+      // "Let filers work on these (N)" (hivecommons/hive#25437, #24141 P2):
+      // offered only when every selected row offers its own "Let <filer> work
+      // on this"; enabled only when each of those is enabled (the first
+      // reason otherwise). Each row is released by its own request, as on one row.
+      if (items.length && per.every(p => p.flat['decide:release-filed-for-help'])) {
+        out.push(Object.assign({ id: 'decide:release-filed-for-help', label: 'Let filers work on these (' + items.length + ')', hint: 'per issue' }, judge('decide:release-filed-for-help')));
+      }
       for (const id of STAGE_TRACKER_SEL_ACTIONS) out.push(Object.assign({ id, label: STAGE_TRACKER_ACTION_LABELS[id] + (id === 'needs-human' ? '…' : id === 'copy' ? 's' : '') }, judge(id)));
       return out;
     }
@@ -35892,6 +36085,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (id.indexOf('decide:') === 0) {
         const body = { decision: id.slice('decide:'.length), comment: payload.comment || '', type };
         if (payload.supersededBy) body.superseded_by = payload.supersededBy;
+        if (id === 'decide:merge-now' && item.head) body.head = String(item.head);
         if (payload.chosen) body.chosen = payload.chosen;
         return { url: '/api/repos/' + seg + '/items/' + n + '/decision', body };
       }
@@ -36897,7 +37091,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           if (items.some(stageTrackerNeedsRebase)) {
             return (await stageTrackerAsk(id, 'confirm', { title: STAGE_TRACKER_REBASE_MERGE_LABEL, message: preface + refs + ' is behind ' + base + ' (needs a rebase), so GitHub would refuse a plain merge. Record your approval as ' + who + ' and have the hive rebase it onto ' + base + ', wait for CI, then merge it with your approval on record? You get a toast when it lands or if the rebase conflicts.' + stageTrackerDCOCaveat(items), confirmLabel: 'Approve & rebase-merge', danger: true })) ? {} : null;
           }
-          return (await stageTrackerAsk(id, 'confirm', { title: 'Merge PR…', message: preface + 'Merge ' + refs + ' into ' + base + ' now, credited to ' + who + '? Hive left this merge to a person; this is you taking that call yourself instead of letting hive merge on its next tick. The version you see is the one that merges.' + stageTrackerDCOCaveat(items), confirmLabel: 'Merge now', danger: true })) ? {} : null;
+          return (await stageTrackerAsk(id, 'confirm', { title: 'Merge PR…', message: preface + 'Merge ' + refs + ' into ' + base + ' now, credited to ' + who + '? Hive left this merge to a person; this is you taking that call yourself instead of letting hive merge on its next tick. The version you see is the one that merges: if its head changed, or its checks could not be read, never ran, or are still running or failed (the DCO sign-off included), nothing is merged and you are told why.' + stageTrackerDCOCaveat(items), confirmLabel: 'Merge now', danger: true })) ? {} : null;
         }
         case 'decide:queue-merge':
           return (await stageTrackerAsk(id, 'confirm', { title: 'Approve and let hive merge', message: preface + 'Approve ' + refs + ' as ' + who + '? Your approval stands in for the author\'s trust on this version: hive merges it as-is through its own App on the next tick once CI is green, and will not adopt or re-author it.' + stageTrackerDCOCaveat(items), confirmLabel: 'Approve' })) ? {} : null;
@@ -37489,6 +37683,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           const here = (Array.isArray(it.linked_prs) ? it.linked_prs : []).filter(lp => lp && (!Number(lp.drawn_under) || Number(lp.drawn_under) === Number(it.number)) && stageTrackerLinkedPROpen(lp, it));
           return here.length === 1 && carries(here[0]) ? stageTrackerLinkedPRItem(it, here[0]) : it;
         }).filter(t => t && !seen[stageTrackerItemKey(t)] && (seen[stageTrackerItemKey(t)] = true));
+      } else if (id === 'decide:release-filed-for-help') {
+        // "Let <filer> work on this" acts on the item whose decision card
+        // offers it, the same item the row's lead button is drawn from
+        // (stageTrackerLeadActions). A stuck filed-for-help issue sits at
+        // 010 with no decision target, so the generic decide:* mapping
+        // below found nothing to act on (hivecommons/hive#25435).
+        const seen = {};
+        items = items.map(it => { const dec = stageTrackerServerOption(it, id) ? stageTrackerDecisionOf(it) : null; return dec ? dec.item : null; })
+          .filter(t => t && !seen[stageTrackerItemKey(t)] && (seen[stageTrackerItemKey(t)] = true));
+        if (!items.length) { stageTrackerNothingToActOn(id, rows); return { toasts: [], pending: [] }; }
       } else if (id.indexOf('decide:') === 0) {
         // A row decides its parked PR when it has one (the issue's stage is
         // only mirrored from it); dedupe when the PR row is selected too.
@@ -38404,6 +38608,54 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return Object.keys(next).filter(k => next[k] === true && prev[k] === false).sort();
     }
 
+    // How far a merged fact may sit behind the previous observation and
+    // still count as a merge this tab may celebrate: the same one-minute
+    // future skew the server's ledger tolerates, so a clock a little ahead
+    // never swallows a real merge.
+    const STAGE_TRACKER_MERGE_EVENT_SKEW_MS = 60000;
+    // When this tab last read a payload (ms); 0 before the first one, which
+    // seeds the merge state silently rather than replaying history.
+    var _stageTrackerMergedSeenAt = 0;
+    // Pure: when the payload says a PR merged (ms), else 0. recently_merged
+    // (audit + ledger, any merger) and the ledger's recent list are the only
+    // facts that carry merged_at.
+    function stageTrackerMergedAtOf(d, key) {
+      const i = String(key || '').lastIndexOf('/pr#');
+      const n = i < 0 ? 0 : Number(String(key || '').slice(i + 4)) || 0;
+      const repo = String(key || '').slice(0, i).toLowerCase();
+      if (!n || !repo) return 0;
+      const short = repo.slice(repo.lastIndexOf('/') + 1);
+      const ledger = d && d.merged && Array.isArray(d.merged.recent) ? d.merged.recent : [];
+      for (const m of (d && Array.isArray(d.recently_merged) ? d.recently_merged : []).concat(ledger)) {
+        if (!m || Number(m.number) !== n) continue;
+        const r = String(m.repo || '').toLowerCase();
+        if (r !== repo && !(r.indexOf('/') < 0 && r === short)) continue;
+        const at = Date.parse(m.merged_at || '');
+        if (at > 0) return at;
+      }
+      return 0;
+    }
+    // Pure: the other half of a merge event. stageTrackerNewlyMerged reads a
+    // PR the tab watched at an open stage (false → true); this reads a PR
+    // that merged before the tab ever listed it open — opened and merged
+    // between two polls, filtered out of the items, or merged while the tab
+    // was away — which enters as undefined → true. Only a fact merged at or
+    // after the previous observation (less the clock skew) counts, so the
+    // ledger's seed and its history backfill, whose old merges jump the
+    // all-time total on a boot, never celebrate. No previous observation
+    // (the page's first payload) → none: the first render seeds silently.
+    function stageTrackerNewlyEnteredMerged(prev, next, d, sinceMs) {
+      if (!prev || !next || !(Number(sinceMs) > 0)) return [];
+      const out = [];
+      for (const k of Object.keys(next)) {
+        if (next[k] !== true || prev[k] === true || prev[k] === false) continue;
+        const at = stageTrackerMergedAtOf(d, k);
+        if (!(at > 0) || at < Number(sinceMs) - STAGE_TRACKER_MERGE_EVENT_SKEW_MS) continue;
+        out.push(k);
+      }
+      return out.sort();
+    }
+
     const STAGE_TRACKER_MERGE_SESSION_KEY = 'hive.tracker.merge-session.v1';
     // Shape of a stageTrackerPRKey() key as stored in the session record.
     const STAGE_TRACKER_MERGE_SESSION_PR_KEY_RE = /^.+\/pr#[1-9][0-9]*$/;
@@ -38449,7 +38701,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _stageTrackerPRItems = stageTrackerPRItemsOf(d);
       Object.assign(_stageTrackerPRLast, _stageTrackerPRItems);
       const next = raw;
-      const fresh = stageTrackerNewlyMerged(_stageTrackerMergeState, next).filter(k => !_stageTrackerZapped[k]);
+      // One merge-event set for the toast, the bee, the count and the roll:
+      // a PR the tab watched open that merged, plus a PR that entered the
+      // server's merged set freshly (never seen open here). The odometer no
+      // longer rolls on a bare change of the server's all-time number: a
+      // ledger seed or backfill, a filtered repo, a re-sort or a re-read of
+      // the same list may raise it, and none of those is a merge this tab
+      // saw.
+      const fresh = stageTrackerNewlyMerged(_stageTrackerMergeState, next).filter(k => !_stageTrackerZapped[k])
+        .concat(stageTrackerNewlyEnteredMerged(_stageTrackerMergeState, next, d, _stageTrackerMergedSeenAt).filter(k => !_stageTrackerZapped[k]))
+        .sort();
+      _stageTrackerMergedSeenAt = nowMs;
       // A PR that left the board closed, not merged (recently_closed, the
       // closed twin of recently_merged): say so once, neutrally — no bee,
       // no count — instead of letting the row vanish in silence.
@@ -38689,11 +38951,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        rolled. Now the rightmost wheel, and every wheel right of the first
        changed one, spins a full turn (STAGE_TRACKER_ODOMETER_TURN) before
        settling, so even a +1 is a visible roll; the day/week line uses the
-       same mechanism, shorter (STAGE_TRACKER_ODOMETER_SUB_MS); and the
-       values last shown are kept in sessionStorage
-       (STAGE_TRACKER_MERGED_LAST_KEY) so a reload rolls up from them. The
-       glyph is drawn at --cue-flight-size (two type steps up) with a
-       theme-aware halo; STAGE_TRACKER_CELEBRATE_GLYPH_HALF centres it.
+       same mechanism, shorter (STAGE_TRACKER_ODOMETER_SUB_MS). The glyph is
+       drawn at --cue-flight-size (two type steps up) with a theme-aware
+       halo; STAGE_TRACKER_CELEBRATE_GLYPH_HALF centres it.
        Owner (2026-10-29, again): "where is my odometer look and feel?" —
        that PR sized the flying bee, not the pill's, and the roll was an
        overlay that existed for 900 ms over plain text. The counter is
@@ -38706,9 +38966,23 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        server had already raised rolled at once, and merges over the
        flight cap bumped under other bees. Now a glyph in the air holds
        the whole drum (stageTrackerMergedInFlight); the last landing draws
-       once, to the final numbers, and only then the roll (and the zap). */
+       once, to the final numbers, and only then the roll (and the zap).
+       Operator (2026-12-19): "i see the odometer spinning but no merge
+       toast/animation or increase in merge/hr. the mechanism that spins the
+       odometer looks like it is not tied with the merge toast, bee
+       animation, and merge/hr counter". The drum rolled on any rise of the
+       server's number (stageTrackerMergedCountDraw drew all_time + local −
+       holdback on every payload), while the toast, the bee and the zap
+       needed a merge event. The two came apart whenever the number rose
+       without one: a ledger seed or history backfill (old merges, so the
+       trailing-window velocity never moved with them), a filtered repo, or
+       a PR that entered the server's recent list without this tab ever
+       listing it open. Now stageTrackerNoteMerges builds one merge-event
+       set — false → true from the rows, plus a fresh undefined → true from
+       the server's merged list (stageTrackerNewlyEnteredMerged) — and only
+       that set, or a bee's landing, may roll; every other change is set at
+       rest. A page load sets the drum and celebrates nothing. */
     const STAGE_TRACKER_CELEBRATE_KEY = 'hive.tracker.celebrate';
-    const STAGE_TRACKER_MERGED_LAST_KEY = 'hive.tracker.merged.last';
     const STAGE_TRACKER_CELEBRATE_GLYPH_KEY = 'hive.tracker.celebrate_glyph';
     const STAGE_TRACKER_CELEBRATE_GLYPHS = { bee: '🐝', plus1: '+1' };
     const STAGE_TRACKER_CELEBRATE_GLYPH_DEFAULT = 'bee';
@@ -38837,9 +39111,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const fmt = at => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
       const lines = recent.slice(0, STAGE_TRACKER_MERGED_TIP_MAX).map(e => `${e.repo}#${e.number}${e.title ? ' ' + e.title : ''} · ${e.at ? fmt(e.at) : ''}`.trim());
       // Velocity is the server's, never this tab's guesses: the ledger's
-      // trailing-window rate. null hides it (an older hive's payload);
-      // a genuine 0 shows "0.0/hr". One decimal keeps a quiet hive honest
-      // without implying more precision than a 60-minute window has.
+      // trailing-window rate, from the same `merged` block, the same poll
+      // and the same ledger clock as all_time — not a second poll. It only
+      // counts merges inside the trailing window, so a seed/backfill of old
+      // merges never moves it; because the odometer now rolls on merge
+      // events only, the two can no longer disagree about a merge. null
+      // hides it (an older hive's payload); a genuine 0 shows "0.0/hr". One
+      // decimal keeps a quiet hive honest without implying more precision
+      // than a 60-minute window has.
       const velocity = server.velocity_per_hour == null || !Number.isFinite(Number(server.velocity_per_hour)) ? null : Math.max(0, Number(server.velocity_per_hour));
       const velocityWindow = Math.max(1, Math.floor(Number(server.velocity_window_minutes) || 60));
       const velocityText = velocity == null ? '' : velocity.toFixed(1) + '/hr';
@@ -38996,11 +39275,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     var _stageTrackerCelebratePending = {};
     // Stateful: fold one payload into the state and redraw the chip. The
     // count only bumps (pop + zap) through stageTrackerCelebrateTick; a
-    // plain reload draws the server's number without a flourish.
+    // plain reload draws the server's number without a flourish. fresh is
+    // the payload's merge-event set: when it is non-empty (and the
+    // celebration is off, so nothing is pending) this draw is the one that
+    // may roll the drum.
     function stageTrackerMergedSync(d, fresh, nowMs) {
       Object.assign(_stageTrackerPRTitle, stageTrackerPRTitles(d));
       _stageTrackerMerged = stageTrackerMergedNext(_stageTrackerMerged, d, fresh, nowMs, _stageTrackerCelebratePending);
-      stageTrackerMergedCountDraw(false);
+      stageTrackerMergedCountDraw(false, Array.isArray(fresh) && fresh.length > 0);
     }
     // The node is cached on the function itself (not a module var) so a
     // lifted copy of it (tests) is self-contained; a detached chip stays
@@ -39091,9 +39373,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // passes and the class ham-odo-roll; the strip slides for `ms`
     // (STAGE_TRACKER_ODOMETER_MS unless given), then settles to its final
     // cell. Instant (drawn at rest) on the first write, under reduced
-    // motion, and when the plan says nothing rolls. Returns whether a roll
-    // started.
-    function stageTrackerOdometerSet(el, text, ms) {
+    // motion, when the plan says nothing rolls, and when the caller says
+    // this change is not a merge (allowRoll === false: the number is still
+    // the server's, so it is set at rest rather than spun). Returns whether
+    // a roll started.
+    function stageTrackerOdometerSet(el, text, ms, allowRoll) {
       if (!el) return false;
       text = String(text);
       ms = Number(ms) > 0 ? Number(ms) : STAGE_TRACKER_ODOMETER_MS;
@@ -39103,7 +39387,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       el.setAttribute('role', 'img');
       el.setAttribute('aria-label', text);
       if (el._odoTimer) { clearTimeout(el._odoTimer); el._odoTimer = 0; }
-      const plan = prev == null || stageTrackerReducedMotion() ? null : stageTrackerOdometerPlan(prev, text);
+      const plan = prev == null || allowRoll === false || stageTrackerReducedMotion() ? null : stageTrackerOdometerPlan(prev, text);
       const wrap = stageTrackerOdometerDraw(el, plan || stageTrackerOdometerRest(text));
       wrap.style.setProperty('--odo-ms', ms + 'ms');
       el.classList.remove('ham-odo-rolling');
@@ -39145,32 +39429,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
       return wrap;
     }
-    // Stateful: seed an element that has not been written yet with the
-    // value it showed last time (so the first real write rolls up from
-    // it). Only a value the new text would roll from is taken; anything
-    // else leaves the first write instant. Returns whether it seeded.
-    function stageTrackerOdometerSeed(el, last, next) {
-      if (!el || last == null || el.getAttribute('data-odo-value') != null) return false;
-      if (!stageTrackerOdometerPlan(String(last), String(next))) return false;
-      el.setAttribute('data-odo-value', String(last));
-      el.setAttribute('role', 'img');
-      el.setAttribute('aria-label', String(last));
-      stageTrackerOdometerDraw(el, stageTrackerOdometerRest(String(last)));
-      return true;
-    }
-    // Pure: the chip's remembered values ({ n, sub }) from a sessionStorage
-    // string, or null when absent or malformed.
-    function stageTrackerMergedLastParse(raw) {
-      if (!raw) return null;
-      try { const v = JSON.parse(raw); if (v && typeof v === 'object' && /^\d+$/.test(String(v.n)) && typeof v.sub === 'string') return { n: String(v.n), sub: v.sub }; } catch {}
-      return null;
-    }
-    function stageTrackerMergedLastLoad() {
-      try { return stageTrackerMergedLastParse(sessionStorage.getItem(STAGE_TRACKER_MERGED_LAST_KEY)); } catch { return null; }
-    }
-    function stageTrackerMergedLastSave(n, sub) {
-      try { sessionStorage.setItem(STAGE_TRACKER_MERGED_LAST_KEY, JSON.stringify({ n: String(n), sub: String(sub) })); } catch {}
-    }
     // Stateful: whether a celebration glyph is in the air or about to be
     // (stageTrackerCelebrateMerges staggers the launches; a merge is
     // pending from the payload that brought it). The drum and the zap
@@ -39180,7 +39438,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // longer masks a known merge, #15808: the glyph is pending from the
     // payload that brings the merged fact.)
     function stageTrackerMergedInFlight() { return _stageTrackerFlights > 0 || Object.keys(_stageTrackerCelebratePending).length > 0; }
-    function stageTrackerMergedCountDraw(tick) {
+    function stageTrackerMergedCountDraw(tick, mergeEvent) {
       const chip = stageTrackerMergedChip();
       const now = Date.now();
       const txt = stageTrackerMergedText(_stageTrackerMerged, now, stageTrackerMergedHoldback(_stageTrackerMerged, _stageTrackerCelebratePending));
@@ -39190,23 +39448,30 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const shown = _stageTrackerMergedShown;
       if (!chip) return;
       const n = chip.querySelector('.ham-merged-n'), sub = chip.querySelector('.ham-merged-sub');
-      // First draw of this page: roll up from what the tab showed before
-      // the reload, when that is behind the number we have now.
+      // First draw of this page: set at rest, never rolled — a page load
+      // discovers the whole merged history at once, and a spin there said
+      // "a merge just happened" when nothing had.
       const first = !n || n.getAttribute('data-odo-value') == null;
-      if (n && first) {
-        const last = stageTrackerMergedLastLoad();
-        if (last) { stageTrackerOdometerSeed(n, last.n, shown); stageTrackerOdometerSeed(sub, last.sub, txt.sub); }
-      }
       // A glyph in the air owns the drum (issue 15568): neither number
       // moves under a flight — not the day/week line, not a total the
       // server already raised, not a merge over the flight cap. The last
       // landing (stageTrackerCelebrateTick) draws once, to the final
       // values, so the bee lands and then the drum rolls.
       const hold = !first && stageTrackerMergedInFlight();
+      // A spin means a merge: only a landing (the bee's tick) or a payload
+      // that delivered a merge event may roll the drum. Any other change of
+      // the displayed number — a ledger seed or history backfill (old
+      // merges whose total jumps on a boot), a repo whose rows are filtered
+      // out, a re-sort, pagination, or a poll that re-reads the same list —
+      // is set at rest. That keeps the odometer on the toast, the bee and
+      // the merges-per-hour figure, which all ride the same payload and
+      // the same clock: the velocity only counts merges inside the trailing
+      // window, so a backfill moves the total and never the rate, which is
+      // how the two came apart.
+      const roll = !!tick || mergeEvent === true;
       if (!hold) {
-        stageTrackerOdometerSet(n, shown);
-        stageTrackerOdometerSet(sub, txt.sub, STAGE_TRACKER_ODOMETER_SUB_MS);
-        if (shown > 0) stageTrackerMergedLastSave(shown, txt.sub);
+        stageTrackerOdometerSet(n, shown, undefined, roll && !first);
+        stageTrackerOdometerSet(sub, txt.sub, STAGE_TRACKER_ODOMETER_SUB_MS, roll && !first);
       }
       const title = txt.title.replace(/^Merged: \d+ all time/, `Merged: ${shown} all time`);
       if (chip.title !== title) chip.title = title;
@@ -74295,10 +74560,12 @@ function burnAreaChart() {
         logins.map(row).join('') + '</ul>';
     }
 
-    // One online contributor in the left menu's hover: face, login, relay id,
-    // then the two numbers the operator asked for - what they are working on
-    // right now and how much they have completed. The counts come from the
-    // pool status map (api_contribute.go), so no extra request is made.
+    // One online contributor in the left menu's hover: face, login, then the
+    // two numbers the operator asked for - what they are working on right now
+    // and how much they have completed. The relay id is a debugging key, not
+    // something to read in the row, so it stays in the actor-card title only.
+    // The counts come from the pool status map (api_contribute.go), so no
+    // extra request is made.
     //
     // A count the server does not report is omitted rather than rendered as
     // 0: "unknown" and "none" are different answers, and a contributor who
@@ -74335,7 +74602,6 @@ function burnAreaChart() {
       const tip = actor && typeof actorCardText === 'function' ? actorCardText(actor) : '';
       return '<li' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + face +
         '<span class="contributor-online-login">@' + esc(login) + '</span>' +
-        (id ? ' <span class="contributor-online-id">' + esc(id) + '</span>' : '') +
         (facts.length ? ' <span class="contributor-online-counts">' + esc(facts.join(' · ')) + '</span>' : '') +
         '</li>';
     }
@@ -74976,6 +75242,7 @@ function burnAreaChart() {
       // does not send them must clear stale rows, not keep them.
       window._lastDoctors = data.doctors || [];
       window._lastClankerAgents = data.clankerAgents || [];
+      window._lastUnregisteredClankerRoles = data.unregisteredClankerRoles || [];
       window._configuredAgents = data.configuredAgents || [];
       window._lastRuns = dashboardRunsFromStatus(data);
       const prevWorkers = window._lastStatus && typeof stageTrackerWorkers === 'function' ? JSON.stringify(stageTrackerWorkers(window._lastStatus)) : '';
@@ -81585,7 +81852,7 @@ function burnAreaChart() {
       if (p.designStatus === 'needs_human') return '<span class="text-danger">✎ design stuck — revisions exhausted</span>';
       if (p.designStatus === 'requested') return '<span class="text-warn">✎ ' + (p.designVia === 'spektacular' ? 'design via Spektacular — Spec checkpoint' : 'design posted') + ' — awaiting approval</span>';
       if (p.designStatus === 'queued') return '<span class="text-info">✎ ' + (p.designVia === 'spektacular' ? 'design via Spektacular queued' : 'design queued') + '</span>';
-      if (p.decomposeFailed) return '<span class="text-danger">⚠ stuck — architect produced no plan; click Plan on the issue to retry</span>';
+      if (p.decomposeFailed) return '<span class="text-danger">⚠ stuck — ' + escapeHtml(p.decomposeFailedReason || 'architect produced no plan') + '; click Plan on the issue to retry</span>';
       if (p.pendingDecompose) return '<span class="text-info">⧗ queued for architect' + (p.decomposeAttempts > 1 ? ' (attempt ' + p.decomposeAttempts + ')' : '') + '</span>';
       if (p.planStatus === 'draft') return '<span class="text-warn">● awaiting your review</span>';
       if (p.planStatus === 'approved') return '<span class="text-success">✓ approved</span>';
@@ -81651,8 +81918,8 @@ function burnAreaChart() {
             <div style="display:flex;gap:var(--sp-3);align-items:center;white-space:nowrap">${controls}</div>
           </div>`;
         }).join('') || (plan.decomposeFailed
-            ? '<p class="muted-note text-danger">⚠ Stuck — the architect was asked ' + escapeHtml(String(plan.decomposeAttempts || '')) + ' times and never ran <code>bd decompose</code> for this epic. Click 📋 Plan on the issue again to retry with a fresh budget.</p>'
-            : '<p class="muted-note">No children yet — the architect has been asked to plan this epic and will hand the task list back with <code>bd decompose</code>. Check back once the PLANNING tile stops counting it as queued.</p>');
+            ? '<p class="muted-note text-danger">⚠ Stuck — ' + escapeHtml(plan.decomposeFailedReason || ('the architect was asked ' + String(plan.decomposeAttempts || '') + ' times and produced no plan')) + '. Click 📋 Plan on the issue again to retry with a fresh budget.</p>'
+            : '<p class="muted-note">No children yet — the architect has been asked to plan this epic and will write the task list to a plan file that Hive ingests on its next cycle.' + (plan.decomposeFailedReason ? ' Last attempt: ' + escapeHtml(plan.decomposeFailedReason) + '.' : '') + ' Check back once the PLANNING tile stops counting it as queued.</p>');
         const designBlocking = plan.designStatus && plan.designStatus !== 'approved';
         const gate = designBlocking
           ? ''
@@ -85540,6 +85807,7 @@ function burnAreaChart() {
           window._lastAgents = payload.agents || [];
           window._lastDoctors = payload.doctors || [];
           window._lastClankerAgents = payload.clankerAgents || [];
+          window._lastUnregisteredClankerRoles = payload.unregisteredClankerRoles || [];
           window._configuredAgents = payload.configuredAgents || window._configuredAgents || [];
           if (window._lastStatus) {
             window._lastStatus.agents = payload.agents || [];
@@ -95984,14 +96252,14 @@ function burnAreaChart() {
             </div>
           </div>
           <div class="config-field">
-            <label for="cfg-clanker-close-message">Close notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Close notice', 'Posted before an unapproved PR is closed. Placeholders: {linked_issues} and {relay_setup_url}. Empty uses the built-in wording.')}</label>
-            <textarea id="cfg-clanker-close-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedCloseMessage" data-arg-types="s,v">${esc(st.clankerRequestedCloseMessage)}</textarea>
+            <label for="cfg-clanker-close-message">Close notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Close notice', 'Posted before an unapproved PR is closed. Placeholders: {linked_issues}, {relay_setup_url} and {contribute_url}. Empty uses the built-in wording.')}</label>
+            <textarea id="cfg-clanker-close-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}, {contribute_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedCloseMessage" data-arg-types="s,v">${esc(st.clankerRequestedCloseMessage)}</textarea>
             <div><button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="previewClankerNotice" data-arg0="close" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Preview</button> <button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="resetClankerNotice" data-arg0="close" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Reset to default</button></div>
             <pre id="cfg-clanker-close-preview" class="fs-xs"></pre>
           </div>
           <div class="config-field">
-            <label for="cfg-clanker-park-message">Park notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Park notice', 'Posted when an unapproved PR is parked. Placeholders: {linked_issues} and {relay_setup_url}. Empty uses the built-in wording.')}</label>
-            <textarea id="cfg-clanker-park-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedParkMessage" data-arg-types="s,v">${esc(st.clankerRequestedParkMessage)}</textarea>
+            <label for="cfg-clanker-park-message">Park notice ${settingHelpMark('agent-configuration', 'reporter-trust-who-filed-it-not-only-what-it-is-labelled', 'Park notice', 'Posted when an unapproved PR is parked. Placeholders: {linked_issues}, {relay_setup_url} and {contribute_url}. Empty uses the built-in wording.')}</label>
+            <textarea id="cfg-clanker-park-message" rows="4" maxlength="4000" placeholder="Empty uses the built-in wording. Placeholders: {linked_issues}, {relay_setup_url}, {contribute_url}" ${st.clankerRequested ? '' : 'disabled'} data-input-action="setClankerRequestedField" data-arg0="clankerRequestedParkMessage" data-arg-types="s,v">${esc(st.clankerRequestedParkMessage)}</textarea>
             <div><button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="previewClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Preview</button> <button class="hv-btn btn-secondary" data-ux-tier="advanced" data-action="resetClankerNotice" data-arg0="park" data-arg-types="s" ${st.clankerRequested ? '' : 'disabled'}>Reset to default</button></div>
             <pre id="cfg-clanker-park-preview" class="fs-xs"></pre>
           </div>

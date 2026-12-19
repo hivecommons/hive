@@ -1090,6 +1090,14 @@ type WSMessage struct {
 	// backends are still relying on it. Absent from relays predating #5376 and
 	// from the headless path, which takes the CLI's exit code instead.
 	CompletionSignal string `json:"completion_signal,omitempty"`
+	// HeadSHA is the head a relay reports pushing on task_complete
+	// (completion_signal head_pushed). Optional and additive; an older relay
+	// omits it.
+	HeadSHA string `json:"head_sha,omitempty"`
+	// ReleaseReason is the relay's own account of how the task ended:
+	// head_pushed (released for CI/review after a push) or no_head (finished
+	// without pushing anything). Recorded on the run; never selection input.
+	ReleaseReason string `json:"release_reason,omitempty"`
 	// LentPushResult and LentPushDetail report what a fix-pr task's push
 	// with a key the hub lent did (hivecommons/hive#25022), on task_complete
 	// and task_failed: "pushed", "refused", or empty when no push was
@@ -6608,6 +6616,8 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				Role:                s.contributor.role,
 				Outcome:             "completed",
 				CompletionSignal:    normalizeCompletionSignal(msg.CompletionSignal),
+				HeadSHA:             normalizeReportedHeadSHA(msg.HeadSHA),
+				ReleaseReason:       normalizeReleaseReason(msg.ReleaseReason),
 				Verdict:             verdict,
 				VerdictReason:       verdictReason,
 				VerdictReasonKind:   strings.TrimSpace(msg.VerdictReasonKind),
@@ -7478,8 +7488,8 @@ func (h *ContributeWSHub) tickLeaseLifecycle(now time.Time) {
 	// releaseClaimForLeaseRevision path the disconnect and lease-expiry
 	// releases use (claims_reaper.go), so the forge marker, labels and stage
 	// fact move and the issue is claimable on the next eval cycle.
-	if n := h.reapStaleContributorClaims(now); n > 0 {
-		h.logger.Info("[claims] stale contributor claims released: no live connection for the holder", "count", n)
+	if n := h.reapStaleHolderClaims(now); n > 0 {
+		h.logger.Info("[claims] stale claims released: absent holder, connected holder not working the item, or agent not running", "count", n)
 	}
 }
 

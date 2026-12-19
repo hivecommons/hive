@@ -138,6 +138,8 @@ type fixRunResult struct {
 	Push             string
 	PushChecked      bool
 	CompletionSignal string
+	HeadSHA          string
+	ReleaseReason    string
 	FailureKind      string
 	FailureReason    string
 	Reason           string
@@ -207,6 +209,8 @@ func (h *ContributeWSHub) fixTaskRunRecord(c *ContributorConnection, taskID stri
 	rec.FixPushChecked = res.PushChecked
 	rec.FixLentPush = res.LentPush
 	rec.CompletionSignal = normalizeCompletionSignal(res.CompletionSignal)
+	rec.HeadSHA = normalizeReportedHeadSHA(res.HeadSHA)
+	rec.ReleaseReason = normalizeReleaseReason(res.ReleaseReason)
 	if res.Outcome == outcomeFailed {
 		rec.FailureKind = NormalizeTaskFailureKind(res.FailureKind)
 		rec.FailureReason = NormalizeTaskFailureReason(res.FailureReason)

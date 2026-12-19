@@ -114,7 +114,7 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 		switch out.Status {
 		case ghpkg.ExternalVerdictRefusedUnauthorized:
 			status = http.StatusForbidden
-		case ghpkg.ExternalVerdictRefusedDuplicate:
+		case ghpkg.ExternalVerdictRefusedDuplicate, ghpkg.ExternalVerdictRefusedRedCI:
 			status = http.StatusConflict
 		case ghpkg.ExternalVerdictRefusedRateLimit:
 			status = http.StatusTooManyRequests

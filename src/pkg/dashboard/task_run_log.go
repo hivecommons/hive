@@ -203,8 +203,15 @@ type TaskRunRecord struct {
 	// AbandonCause is set only when Outcome is "abandoned": "handback" or
 	// "disconnect". Hub-observed; it is what deriveScenario keys on, so the
 	// scenario never has to be parsed back out of Reason's free text.
-	AbandonCause        string `json:"abandon_cause,omitempty"`
-	CompletionSignal    string `json:"completion_signal,omitempty"`
+	AbandonCause     string `json:"abandon_cause,omitempty"`
+	CompletionSignal string `json:"completion_signal,omitempty"`
+	// HeadSHA is the head the relay reported pushing (normalized to lower-case
+	// hex), on a head_pushed completion. Empty when the relay reported none.
+	HeadSHA string `json:"head_sha,omitempty"`
+	// ReleaseReason is the relay's closed reason for releasing the claim:
+	// head_pushed (CI/review take over) or no_head (nothing was pushed, the
+	// item is released back to the queue). Empty on older records.
+	ReleaseReason       string `json:"release_reason,omitempty"`
 	Verdict             string `json:"verdict,omitempty"`
 	VerdictReason       string `json:"verdict_reason,omitempty"`
 	NeedsDecisionLabel  string `json:"needs_decision_label,omitempty"`

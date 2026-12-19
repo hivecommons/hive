@@ -1,10 +1,13 @@
 package automerge
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v72/github"
+	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -229,5 +232,65 @@ func TestForkRehomeRefusedFailedSupersedeRecordsAndStops(t *testing.T) {
 	}
 	if notes := stalledComments(h.api); len(notes) != 1 || !strings.Contains(notes[0], "supersede-failed:"+AdoptReasonForkRefusedRehome) {
 		t.Fatalf("want one note naming supersede-failed: %v", h.api.comments)
+	}
+}
+
+// A head that deletes tests passes the eligibility (a test deletion is a
+// merge fence, not a publication one), so the copy MUST carry the fence:
+// the marker stops the hive's own lane merging it unattended. Every other
+// supersede path records the fence before the copy; so does this one.
+func TestForkRehomeRefusedTestDeletingHeadCarriesFence(t *testing.T) {
+	p := adoptPolicy()
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, p)
+	defer done()
+	key := stalledForkAt085(t, h)
+	h.adopt.prFiles = []map[string]any{{"filename": "src/widget.test.js", "status": "removed", "additions": 0, "deletions": 40}}
+
+	h.clock.advance(5 * time.Minute)
+	h.observe(forkPR(7, "aaa", forkRefusedParkedLabels()...), "check-failing:unit")
+
+	if len(h.adopt.pulls) != 1 {
+		t.Fatalf("the test-deleting head was not taken over: pulls=%v", h.adopt.pulls)
+	}
+	body, _ := h.adopt.pulls[0]["body"].(string)
+	for _, want := range []string{CarriedFenceMarkerPrefix, "reason=" + contributorLaneReasonTestsRemoved, "from=#7"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("superseding body does not carry the fence (%q missing):\n%s", want, body)
+		}
+	}
+	rec, _ := h.e.stageStoreOrShared().Get(key)
+	if rec.AdoptDiffFence != contributorLaneReasonTestsRemoved {
+		t.Fatalf("record fence = %q, want %q", rec.AdoptDiffFence, contributorLaneReasonTestsRemoved)
+	}
+	// The carried-fence gate is what makes the copy a person's merge.
+	gate := &gh.PullRequest{Number: gh.Ptr(90), Body: gh.Ptr(body), Head: &gh.PullRequestBranch{SHA: gh.Ptr("aaa")}}
+	if got := h.e.carriedFenceGate(context.Background(), "acme/widget", "acme", "widget", gate); got != contributorLaneReasonTestsRemoved {
+		t.Fatalf("carried-fence gate = %q, want %q (the copy would merge unattended)", got, contributorLaneReasonTestsRemoved)
+	}
+}
+
+// A deliberate pause is not overridden: a configured hold label or the
+// per-hive `hive-pause/<id>` pause keeps the automatic takeover off the
+// head, exactly as it keeps every other hive lane off it.
+func TestForkRehomeRefusedPausedHeadStaysHuman(t *testing.T) {
+	p := adoptPolicy()
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, p)
+	defer done()
+	client, ok := h.e.transport.(*hgithub.Client)
+	if !ok {
+		t.Fatalf("harness transport is %T, want the GitHub client", h.e.transport)
+	}
+	client.SetHoldLabels([]string{"hive-pause/acme-hive"})
+	key := stalledForkAt085(t, h)
+
+	h.clock.advance(5 * time.Minute)
+	h.observe(forkPR(7, "aaa", forkRefusedParkedLabels("hive-pause/acme-hive")...), "check-failing:unit")
+
+	if len(h.adopt.pulls) != 0 || h.adopt.refAttempts != 0 {
+		t.Fatalf("a paused fork head was taken over: pulls=%v refAttempts=%d", h.adopt.pulls, h.adopt.refAttempts)
+	}
+	rec, _ := h.e.stageStoreOrShared().Get(key)
+	if rec.Stage != stagelabels.NeedsDecision || !rec.ForkRehomeRefused("aaa") {
+		t.Fatalf("a pause must keep the human park: %+v", rec)
 	}
 }

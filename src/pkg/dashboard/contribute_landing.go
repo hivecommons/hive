@@ -519,10 +519,6 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .work-kind.new{background:color-mix(in srgb,var(--status-info) var(--component-tint),transparent);color:var(--status-info);border-color:color-mix(in srgb,var(--status-info) var(--component-border),transparent)}
 .work-kind.rework{background:color-mix(in srgb,var(--status-attention) var(--component-tint),transparent);color:var(--status-attention);border-color:color-mix(in srgb,var(--status-attention) var(--component-border),transparent)}
 .clanker-rework-pending{font-weight:500}
-.clanker-rework-more{display:inline;font-weight:400}
-.clanker-rework-more>summary{display:inline;cursor:pointer;color:var(--text-faint);user-select:none;list-style:none}
-.clanker-rework-more>summary::-webkit-details-marker{display:none}
-.clanker-rework-more[open]>summary{display:none}
 .clanker-pane{margin-top:var(--sp-3);font-size:.72rem}
 .clanker-pane>summary{cursor:pointer;color:var(--text-faint);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;user-select:none;list-style:none}
 .clanker-pane>summary::before{content:"\25B8";display:inline-block;width:1em;color:var(--text-muted)}
@@ -6483,29 +6479,21 @@ function clankerIdleLine(c){
   if(pend>0)return '';
   return c.idle_reason?('<div class="clanker-idle">idle: '+esc(idleReasonLabel(c.idle_reason))+'</div>'):'';
 }
-// At most this many pending PRs are linked inline; the rest sit behind a
-// "show N more" disclosure (the card is a status line, not a backlog).
-var CLANKER_REWORK_INLINE_MAX=3;
+// The card shows a count and a pointer, not the PRs themselves. The list was
+// the hub's one shared fix queue printed on every relay's card, so the same
+// PR appeared under several contributors (hivecommons/hive#25450).
+// The Rework queue card lists each PR once.
+var CLANKER_REWORK_POINTER_TITLE='The Rework queue card lists these pull requests and who is working on each.';
 function clankerPendingReworkLine(c){
   var pend=c.pending_rework|0;
   if(pend<=0)return '';
-  var items=c.pending_rework_prs||[];
-  var prs=items.map(function(p){return (p.repo||'')+'#'+(p.number||'')+(p.cause?(' ('+p.cause+')'):'')+(p.state?(' — '+p.state):'');}).join(', ');
-  var refs=items.map(function(p){return clankerWorkRef(p)+(p.state?(' <i class="clanker-rework-state">'+esc(p.state)+'</i>'):'');});
-  var links=refs.slice(0,CLANKER_REWORK_INLINE_MAX).join(', ');
-  var rest=refs.slice(CLANKER_REWORK_INLINE_MAX);
-  if(rest.length){
-    var key=(c.github_username||c.contributor_id||'').toLowerCase()+':rework';
-    var open=ccOpenPanes[key]?' open':'';
-    links+=', <details class="clanker-rework-more" data-pane="'+esc(key)+'"'+open+'><summary>show '+rest.length+' more</summary>'+rest.join(', ')+'</details>';
-  }
   // #24203: a short headline, then the reason on one muted line.
   // #24840: that line only when someone can act on the reason, in the
   // hub's plain words; the dispatcher's own reason and the fix queue depth
   // sit under Relay details (clankerReworkDetailLine).
   var notice=clankerReworkNotice(c);
   var why=notice?('<div class="clanker-alert-why cc-dots"><span class="clanker-rework-why">Not dispatched: '+esc(notice)+'</span></div>'):'';
-  return '<div class="clanker-alert clanker-rework-pending" title="'+esc(prs)+'">&#9888; '+pend+' PR'+(pend===1?'':'s')+' waiting for rework'+(links?(': '+links):'')+why+'</div>';
+  return '<div class="clanker-alert clanker-rework-pending" title="'+esc(CLANKER_REWORK_POINTER_TITLE)+'">&#9888; '+pend+' pull request'+(pend===1?'':'s')+' waiting for fixes &rarr; <button type="button" class="clanker-link" data-role="rework-queue" data-ux-tier="beginner">Rework queue</button>'+why+'</div>';
 }
 // clankerReworkNotice is the plain-language reason pending rework is held,
 // only when the contributor or an operator can act on it (#24840); its
@@ -6561,7 +6549,7 @@ function clankerPaneBlock(lines,key){
   return '<details class="clanker-pane" data-pane="'+esc(key)+'"'+open+'><summary>agent pane &middot; '+lines.length+' line'+(lines.length===1?'':'s')+'</summary><pre>'+esc(lines.join('\n'))+'</pre></details>';
 }
 onEl('clanker-list','toggle',function(e){
-  var d=e.target;if(!d||!d.classList||!['clanker-pane','clanker-rework-more','clanker-relay','clanker-fail','clanker-menu'].some(function(c){return d.classList.contains(c);}))return;
+  var d=e.target;if(!d||!d.classList||!['clanker-pane','clanker-relay','clanker-fail','clanker-menu'].some(function(c){return d.classList.contains(c);}))return;
   var k=d.getAttribute('data-pane');if(!k)return;
   if(d.open)ccOpenPanes[k]=true;else delete ccOpenPanes[k];
 },true);
@@ -6609,6 +6597,15 @@ onEl('clanker-list','click',function(e){
   if(!b||b.tagName!=='BUTTON'||b.getAttribute('data-role')!=='runs')return;
   ccLookupRuns(b.getAttribute('data-user'));
   var card=document.getElementById('runs-card');
+  if(card&&card.scrollIntoView)card.scrollIntoView({behavior:'smooth',block:'start'});
+});
+// The "Rework queue" pointer on a contributor card scrolls to the Rework
+// queue card (hivecommons/hive#25450). For every viewer, like
+// "run history".
+onEl('clanker-list','click',function(e){
+  var b=e.target;
+  if(!b||b.tagName!=='BUTTON'||b.getAttribute('data-role')!=='rework-queue')return;
+  var card=document.getElementById('cc-rework-card');
   if(card&&card.scrollIntoView)card.scrollIntoView({behavior:'smooth',block:'start'});
 });
 // ccUpdateArmy summarises the fleet into working/reviewing/idle counts. Army framing

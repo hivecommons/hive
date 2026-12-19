@@ -301,10 +301,10 @@ func (s labelPlanSink) KickedPlan(epic *beads.Bead) {
 
 func (s labelPlanSink) FailedPlan(epic *beads.Bead) {
 	if s.dashSrv != nil {
-		s.dashSrv.AuditLog("planning", "plan_decompose_failed", "epic="+epic.ID+" ref="+epic.ExternalRef+" attempts="+strconv.Itoa(planning.DecomposeMaxAttempts), planning.ArchitectAgentName)
+		s.dashSrv.AuditLog("planning", "plan_decompose_failed", "epic="+epic.ID+" ref="+epic.ExternalRef+" attempts="+strconv.Itoa(planning.DecomposeMaxAttempts)+" reason="+strconv.Quote(planning.DecomposeFailedReason(epic)), planning.ArchitectAgentName)
 	}
 	s.logger.Warn("plan-from-label: architect produced no plan after max attempts — epic marked stuck; re-request it from the dashboard",
-		"epic", epic.ID, "ref", epic.ExternalRef, "attempts", planning.DecomposeMaxAttempts)
+		"epic", epic.ID, "ref", epic.ExternalRef, "attempts", planning.DecomposeMaxAttempts, "reason", planning.DecomposeFailedReason(epic))
 }
 
 func (s labelPlanSink) QueuedPlan(epic *beads.Bead, paused bool) {
@@ -1396,12 +1396,17 @@ func runEvalCycle(
 	// the governor kick owns the agent and the fix kick times out every
 	// cycle (hivecommons/hive#13100).
 	for _, agent := range pendingKickAgentsFromMessages(messages) {
-		if governorKickFairness.GovernorFirst(agent) {
-			logger.Warn("governor kick displaced by fix kicks on consecutive cycles; governor kick goes first this cycle",
-				"agent", agent, "displaced_cycles", governorKickFairness.Displaced(agent), "limit", governorKickDisplacementLimit)
+		if !governorKickFairness.GovernorFirst(agent) {
+			continue
+		}
+		attrs := []any{"agent", agent, "displaced_cycles", governorKickFairness.Displaced(agent), "limit", governorKickDisplacementLimit}
+		if governorKickFairness.WarnOnce(agent) {
+			logger.Warn("governor kick displaced by fix kicks on consecutive cycles; governor kick goes first this cycle", attrs...)
+		} else {
+			logger.Debug("governor kick still goes first: waiting for the agent's lane", attrs...)
 		}
 	}
-	messages = orderReviewFixKicksFirst(messages, reviewKickByMessage, governorKickFairness.GovernorFirst)
+	messages = orderStarvedReviewKicksFirst(orderReviewFixKicksFirst(messages, reviewKickByMessage, governorKickFairness.GovernorFirst), reviewKickByMessage, reviewLaneFairness.ReviewFirst)
 	// Freshness bound before a kick (#13375): a ref older than
 	// github.DecisionFreshnessBound in a cache-served or last-good snapshot
 	// is confirmed with one targeted GET; during a hive-wide stale snapshot
@@ -1598,6 +1603,15 @@ func runEvalCycle(
 	// shows them this cycle.
 	if agentMgr != nil {
 		syncSupervisorFaultBeads(agentMgr.AllStatuses(), beadStores, time.Now(), logger)
+	}
+
+	// Daemon-side plan ingest (hivecommons/hive#25156): turn any architect plan
+	// file for a pending epic into children BEFORE the label trigger decides
+	// whether to re-kick, so a plan written this cycle is never re-requested.
+	// It reads local files and writes beads only, so it is not behind the
+	// plan-from-label config or approval desk: the epic was already requested.
+	if planning.PlanningAllowedAtLevel(inferACMMLevel(cfg)) {
+		ingestArchitectPlans(beadStores, dashSrv, logger)
 	}
 
 	// Phase 4 Part B: `plan`/`epic` label trigger. An actionable issue carrying a
@@ -2073,7 +2087,7 @@ func runEvalCycle(
 	if deferredAdvisoryPost != nil {
 		deferredAdvisoryPost()
 	}
-	governorKickFairness.ObserveCycle(messages, deliveredKicks, reviewKickByMessage)
+	observeKickLanes(messages, deliveredKicks, reviewKickByMessage)
 	persistReviewDispatchState(reviewPlan, deliveredReviewKicks, logger)
 
 	// A review gate holding green heads on a subsystem that cannot clear them

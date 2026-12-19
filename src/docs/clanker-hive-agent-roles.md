@@ -118,6 +118,26 @@ a live claim, `claimed_by` and `claim_expires_at`.
 `limit` defaults to 50 and is capped at 200. A caller with no verified identity
 gets `401`; a role the caller may not run gets `403`.
 
+An issue lane is the whole **unclaimed set**, not only issues: actionable
+issues (`source: issue_lane`), PRs that failed CI (`source: fix_ci`) and PRs
+whose reviewer asked for changes (`source: fix_review`) are offered in ONE
+order. End-user-opened issues and the highest-priority issues lead, then the
+oldest item, using the same ranking `RankActionableIssues` uses
+(`priority_tier`, `priority_rank`, `age_minutes` are on each item) and a PR's
+own creation age. The relay's websocket selector applies the same order, so a
+lane worker and a relay never disagree about what is next.
+
+`capacity` reports how many items the caller may hold at once: a relay that
+advertised `parallel_sessions` (or `max_parallel_fixes`) may hold several; a
+relay that advertised no fan-out holds one. A grant's `max_runners` still caps
+it from above.
+
+A release may carry `reason` (`head_pushed`, `no_head`, `head_unknown`) and the
+`head_sha` the agent pushed. A `head_pushed` release also settles the item:
+that head is now CI/review's until it moves or the settle window lapses, so the
+item is not offered straight back to the relay that pushed it. A `no_head`
+release is recorded and the item returns to the queue.
+
 The lane table decides what work exists. It does not decide who may take it;
 the grant check above still applies.
 

@@ -633,7 +633,38 @@
     function _clankerGroupKey(a) {
       // Missing fields are folded with String(), so a malformed entry groups
       // with its malformed peers instead of throwing during a render.
-      return String((a && a.role) || '') + ':' + String((a && a.login) || '');
+      const base = String((a && a.role) || '') + ':' + String((a && a.login) || '');
+      // An external (heartbeat) runner is one row PER INSTANCE so the items it
+      // is working on stay attached to the worker that reported them. Relay
+      // rows keep the historical per-person+role grouping.
+      if (a && a.transport === 'external') {
+        return base + ':external:' + String(a.instance || '');
+      }
+      return base;
+    }
+
+    // One line per active item a group of runners reports. Empty when nobody
+    // reported any, so a row with no known work says nothing rather than "0".
+    function _clankerItemsText(group) {
+      const seen = {};
+      const parts = [];
+      (Array.isArray(group) ? group : []).forEach(function(m) {
+        ((m && m.items) || []).forEach(function(it) {
+          if (!it || !it.repo) return;
+          const key = String(it.repo) + '#' + String(it.number || '') + ':' + String(it.kind || '');
+          if (seen[key]) return;
+          seen[key] = true;
+          const kind = String(it.kind || '');
+          parts.push(String(it.repo) + '#' + String(it.number || '') + (kind ? ' (' + kind + ')' : ''));
+        });
+      });
+      return parts.length ? 'working on: ' + parts.join(', ') : '';
+    }
+
+    function _sidebarUnregisteredClankerRoles() {
+      if (Array.isArray(window._lastUnregisteredClankerRoles)) return window._lastUnregisteredClankerRoles;
+      const status = window._lastStatus || {};
+      return Array.isArray(status.unregisteredClankerRoles) ? status.unregisteredClankerRoles : [];
     }
 
     // A relay's connection time, for "oldest first" hover ordering. A missing
@@ -739,6 +770,11 @@
             // has many ids, so it carries none of its own: the hover lists
             // them instead.
             const cid = n === 1 ? String((first && first.contributorId) || '') : '';
+            // A row that arrived through the presence heartbeat, not a relay
+            // socket. It is display only; the badge says so.
+            const external = String((first && first.transport) || '') === 'external';
+            const instance = external ? String((first && first.instance) || '') : '';
+            const itemsText = _clankerItemsText(group);
             // The shared actor card when it is on the page; the row's own
             // sentence otherwise. A run is admitted unless the server said not;
             // for a group, any ordinary relay claim makes the caveat apply.
@@ -755,8 +791,13 @@
                 : '\nan ordinary relay role claim, not a granted agent');
             let tip = cardText
               ? cardText + caveat
-              : role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
-                (admitted ? '' : ' - an ordinary relay role claim, not a granted agent');
+              : (external
+                ? role + ' is running as an external worker for ' + login +
+                  (instance ? ' (instance ' + instance + ')' : '') +
+                  ' - presence heartbeat only, display only'
+                : role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
+                  (admitted ? '' : ' - an ordinary relay role claim, not a granted agent'));
+            if (itemsText) tip += '\n' + itemsText;
             if (n > 1) {
               // Oldest first: the payload arrives in server order, so the
               // connection time (not the array position) orders the ids.
@@ -770,14 +811,38 @@
             const face = login && typeof avatarImg === 'function' && typeof ghAvatarURL === 'function'
               ? avatarImg(ghAvatarURL(login, OC_NAV_AVATAR_PX * 2), OC_NAV_AVATAR_PX, 'margin-right:var(--sp-1);flex:0 0 auto')
               : '<span class="oc-nav-emoji" aria-hidden="true">🤖</span>';
+            const badge = external
+              ? '<span class="oc-runner-badge" role="img" aria-label="External worker (presence heartbeat)">external</span>'
+              : '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span>';
             return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '"' +
+              ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
+              (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
               (cid ? ' data-clanker-contributor="' + esc(cid) + '"' : '') +
               (n > 1 ? ' data-clanker-count="' + esc(String(n)) + '"' : '') +
               ' title="' + esc(tip) + '">' +
               face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
-              '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span></div>';
+              badge + '</div>';
+          }).join('') + '</div>';
+      }
+
+      // Granted Clanker roles nobody is running: the invariant the operator
+      // asked for is that nothing a Clanker may run is silently invisible.
+      // These rows are WARNINGS, not agents: they carry no login, no count,
+      // and never add to "All agents (n)".
+      const unregistered = _sidebarUnregisteredClankerRoles();
+      if (unregistered.length) {
+        html += '<div class="oc-clanker-agent-list oc-clanker-unregistered" role="group" aria-label="Granted Clanker roles with no registered runner">' +
+          unregistered.map(function(u) {
+            const role = String((u && u.role) || '');
+            const logins = Array.isArray(u && u.grantedLogins) ? u.grantedLogins : [];
+            const reason = String((u && u.reason) || 'no live relay and no presence heartbeat');
+            const tip = role + ': ' + reason + (logins.length ? '\nGranted to: ' + logins.join(', ') : '');
+            return '<div class="oc-nav-item oc-clanker-agent oc-clanker-missing" data-clanker-unregistered="' + esc(role) + '"' +
+              ' title="' + esc(tip) + '">' +
+              '<span class="oc-nav-emoji" aria-hidden="true">⚠️</span>' +
+              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">no runner registered</span></span></div>';
           }).join('') + '</div>';
       }
       tree.innerHTML = html;
@@ -1040,6 +1105,13 @@
     // section has never loaded, and then only that one section's own fetch.
     var NAV_CHILD_LIMIT_DEFAULT = 8;
     var NAV_CALENDAR_UPCOMING_CAP = 5;
+    // The left menu's person tile. 1.75rem is the Customers row's
+    // `.customers-avatar` box, so a contributor and a customer face read as
+    // the same size; the fetch is 2x for a retina dashboard. The box size
+    // comes from CSS, never from an inline width, so a density change scales
+    // the background and the picture together.
+    var NAV_CHILD_AVATAR_PX = 28;
+    var NAV_CHILD_AVATAR_FETCH_PX = 56;
     // One entry per expandable section: the load function fetches only when
     // the renderer reports no data yet (null), never on page load.
     var OC_NAV_CHILDREN = {
@@ -1350,8 +1422,16 @@
     function ocNavAvatarHtml(login, avatarURL, name) {
       var text = String(name || login || '?').trim();
       var initial = (text.charAt(0) || '?').toUpperCase();
-      var src = login && typeof ghAvatarURL === 'function' ? (avatarURL || ghAvatarURL(login, ACCESS_LIST_AVATAR_PX)) : '';
-      var img = src && typeof avatarImg === 'function' ? avatarImg(src, ACCESS_LIST_AVATAR_PX) : '';
+      var src = login && typeof ghAvatarURL === 'function' ? (avatarURL || ghAvatarURL(login, NAV_CHILD_AVATAR_FETCH_PX)) : '';
+      // The picture must fill the tile exactly, like `.customers-avatar-img`:
+      // sizing is left to CSS (`width/height: 100%` on a 1.75rem box), so the
+      // two boxes cannot drift apart when a density rescales the spacing
+      // ladder. The width/height attributes are only the pre-CSS fallback;
+      // no inline width/height is written, because an inline px would beat
+      // the CSS percentage and leave the background showing around the face.
+      var img = src ? '<img class="oc-nav-child-avatar-img" src="' + escapeHtml(src) +
+        '" alt="" width="' + NAV_CHILD_AVATAR_PX + '" height="' + NAV_CHILD_AVATAR_PX +
+        '" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-error-action="gh19">' : '';
       return '<span class="oc-nav-child-avatar" title="' + escapeHtml(String(login || '')) + '">' +
         '<span class="oc-nav-child-initial" aria-hidden="true">' + escapeHtml(initial) + '</span>' + img + '</span>';
     }
@@ -1366,14 +1446,56 @@
       return parts.join(' · ');
     }
 
+    // ocNavContributorActiveLogins reduces the status payload's
+    // contributorPool to the logins that count as "active right now": inside
+    // the presence window (online_logins) or holding at least one item
+    // (working_by_login > 0), both keyed canonical-lowercase. It returns null
+    // when the pool is absent so the caller can fall back to the unfiltered
+    // roster instead of hiding everyone on a missing poll.
+    function ocNavContributorActiveLogins(pool) {
+      if (!pool || typeof pool !== 'object') return null;
+      var active = {};
+      var online = Array.isArray(pool.online_logins) ? pool.online_logins : [];
+      for (var i = 0; i < online.length; i++) {
+        var l = String(online[i] || '').trim().toLowerCase();
+        if (l) active[l] = true;
+      }
+      var working = pool.working_by_login;
+      if (working && typeof working === 'object') {
+        Object.keys(working).forEach(function(login) {
+          if (Number(working[login]) > 0) active[String(login || '').trim().toLowerCase()] = true;
+        });
+      }
+      return active;
+    }
+
     // `_cachedContributors` starts as `[]`, so an unfilled roster is told
     // apart from an empty one by `_contributorsLoaded`; otherwise the first
     // expand would report "No contributors" without ever fetching.
+    //
+    // The list is "active now" only: online inside the presence window or
+    // working an item. Everyone else sits behind the View all link (which
+    // navigates to the Contributors section), so the menu answers "who can
+    // take work right now" instead of repeating the whole roster. When the
+    // status payload carries no pool, the full roster is shown unchanged.
     function ocNavContributorsRows() {
       if (typeof _cachedContributors === 'undefined' || !Array.isArray(_cachedContributors)) return null;
       if (typeof _contributorsLoaded !== 'undefined' && !_contributorsLoaded) return null;
       var list = _cachedContributors.slice();
       if (!list.length) return ocNavChildEmpty('No contributors registered yet.');
+      var total = list.length;
+      var pool = window._lastStatus && window._lastStatus.contributorPool;
+      var active = ocNavContributorActiveLogins(pool);
+      if (active) {
+        list = list.filter(function(c) {
+          var login = String((c && c.github_username) || '').trim().toLowerCase();
+          return !!login && active[login] === true;
+        });
+        if (!list.length) {
+          return ocNavChildEmpty('No contributors active right now.') +
+            ocNavViewAllRow('contributors-section', 'View all contributors');
+        }
+      }
       list.sort(function(a, b) {
         var ao = a && a.online ? 0 : 1;
         var bo = b && b.online ? 0 : 1;
@@ -1395,7 +1517,7 @@
           '<span class="oc-nav-child-meta">' + escapeHtml(stats) + '</span>',
           label + (id && id !== label ? ' · ' + id : '') + ' · ' + stats);
       });
-      if (list.length > shown.length) rows.push(ocNavViewAllRow('contributors-section', 'View all contributors'));
+      if (total > shown.length) rows.push(ocNavViewAllRow('contributors-section', 'View all contributors'));
       return rows.join('');
     }
 
