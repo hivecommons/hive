@@ -63,12 +63,13 @@ import (
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-const (
-	// reworkOfferTickInterval is how often the rework-call sweep runs. It must
-	// be well under the configured floor (15s) so even the shortest window is
-	// checked more than once; 5s keeps a 60s window at 60-65s.
-	reworkOfferTickInterval = 5 * time.Second
+// reworkOfferTickInterval is how often the rework-call sweep runs. It must be
+// well under the configured floor (15s) so even the shortest window is checked
+// more than once; 5s keeps a 60s window at 60-65s. It is a variable only so the
+// test binary can park the background loop (see claims_rework_loop_test.go).
+var reworkOfferTickInterval = 5 * time.Second
 
+const (
 	// claimReleaseReasonReworkNotAccepted is the ledger release reason recorded
 	// when a rework call expires. It is not an expiry, so OnReleased posts the
 	// release marker that ends the forge-visible 🔒 until=.

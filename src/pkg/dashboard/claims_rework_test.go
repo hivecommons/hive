@@ -189,8 +189,12 @@ func TestReworkCall_ReleaseHonoursTheRevisionGuard(t *testing.T) {
 		OfferedAt: t0, ExpiresAt: t0.Add(60 * time.Second),
 	}
 	// A renewal lands between the observation and the release.
-	if _, ok := l.ExtendHeld(observed.Key(), "c-worker#a"); !ok {
+	renewed, ok := l.ExtendHeld(observed.Key(), "c-worker#a")
+	if !ok {
 		t.Fatal("ExtendHeld refused the renewal")
+	}
+	if renewed == observed {
+		t.Fatal("renewal left the claim identical to the observed revision; the guard has nothing to detect")
 	}
 	if hub.expireReworkOffer(observed, offer) {
 		t.Fatal("expiry released a claim whose revision moved after it was observed")
@@ -199,8 +203,10 @@ func TestReworkCall_ReleaseHonoursTheRevisionGuard(t *testing.T) {
 	if !ok {
 		t.Fatal("renewed claim was clobbered by the rework release")
 	}
-	if !got.ExpiresAt.After(observed.ExpiresAt) {
-		t.Fatalf("claim expiry = %v, want later than the observed %v", got.ExpiresAt, observed.ExpiresAt)
+	// The renewal resets the expiry to the lease TTL, which can be shorter than
+	// the observed claim's; assert it kept the renewed revision, not a later time.
+	if got != renewed {
+		t.Fatalf("claim = %+v, want the renewed revision %+v", got, renewed)
 	}
 }
 
