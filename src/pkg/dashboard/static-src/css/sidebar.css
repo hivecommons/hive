@@ -392,24 +392,41 @@
     .oc-nav-row { display: flex; align-items: center; gap: var(--sp-1); }
     .oc-nav-row > .oc-nav-item { flex: 1 1 auto; min-width: 0; }
     /* Chevron first, matching the Agents and Hive Doctors tree rows
-       (operator, 2026-12): the disclosure keeps its 20px hit target, sits in
-       the same left gutter, and uses the same gap to the icon. The item drops
-       its own left padding so the icon follows the chevron rather than being
-       indented twice. */
+       (operator, 2026-12): the disclosure keeps its gutter and hit target,
+       and the item drops its own left padding so the icon follows the
+       chevron rather than being indented twice. The button reaches into the
+       item's own left margin by one spacing step and hands it back as a
+       negative right margin, so the arrow can sit flush against the icon at
+       the tree rows' gap without moving the icon or the badge. */
     .oc-nav-row:has(> .oc-nav-disclosure) { gap: var(--oc-nav-item-gap); padding-left: var(--sp-4); }
     .oc-nav-row:has(> .oc-nav-disclosure) > .oc-nav-item { padding-left: var(--sp-0); }
     .oc-nav-disclosure {
-      flex: none; width: var(--sp-7); height: var(--sp-7);
+      flex: none; width: calc(var(--sp-7) + var(--sp-4)); height: var(--sp-7);
       padding: var(--sp-0); margin: 1px 0;
+      margin-right: calc(-1 * var(--sp-4));
       border: 1px solid transparent; border-radius: var(--r-sm);
       background: transparent; color: var(--muted);
       font: inherit; line-height: 1; cursor: pointer;
-      display: inline-flex; align-items: center; justify-content: center;
+      display: inline-flex; align-items: center; justify-content: flex-end;
     }
     .oc-nav-disclosure:hover { color: var(--text); background: var(--surface-2); }
     .oc-nav-disclosure:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
-    .oc-nav-disclosure-arrow { font-size: var(--fs-2xs); display: inline-block; transition: transform 0.15s; }
-    .oc-nav-disclosure[aria-expanded="true"] .oc-nav-disclosure-arrow { transform: rotate(90deg); }
+    /* One chevron for the six disclosures and the tree rows: the same glyph
+       (▼), the same --fs-2xs size and normal line height as .oc-tree-arrow,
+       and the same rotation (down when expanded, right when collapsed). The
+       tree chevron is a bare span, so matching its line box, not a 1em one,
+       is what makes the two arrows the same size on screen. */
+    .oc-nav-disclosure-arrow {
+      font-size: var(--fs-2xs); line-height: normal;
+      display: inline-block; transition: transform 0.15s; transform: rotate(-90deg);
+    }
+    .oc-nav-disclosure[aria-expanded="true"] .oc-nav-disclosure-arrow { transform: none; }
+    /* Touch tiers: the button grows to the row height the tree chevrons get
+       their tap target from and is never smaller than its desktop box; the
+       flush-right arrow keeps its position and size. */
+    @media (hover: none), (pointer: coarse) {
+      .oc-nav-disclosure { height: auto; align-self: stretch; }
+    }
     .oc-nav-children { padding: var(--sp-1) var(--sp-0) var(--sp-2); }
     .oc-nav-children.collapsed { display: none; }
     /* The wrapper follows the row it holds: when the section is hidden for
