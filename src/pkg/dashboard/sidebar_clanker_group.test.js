@@ -189,3 +189,102 @@ test('the shipped source and the generated bundle carry the same helpers', () =>
     assert.equal(extractFunction(html, name), extractFunction(source, name), `${name} is in sync`);
   }
 });
+
+// ── Expandable left-menu rows (#25223) ────────────────────────────────────
+// The six disclosure chevrons use the tree rows' chevron shape: the same ▼
+// glyph at --fs-2xs with normal line height, the same rotation, and the
+// glyph flush right in its button so it sits as close to the row's icon as
+// the All agents / Hive Doctors arrow does to its label. Each row is still a
+// native button with aria-expanded/aria-controls that toggles its own panel.
+const NAV_EXPANDABLE = [
+  ['inbox-section', 'Inbox folders'],
+  ['calendar-section', 'upcoming meetings'],
+  ['customers-section', 'customers'],
+  ['sessions-section', 'Inception sessions'],
+  ['repos-section', 'projects'],
+  ['contributors-section', 'contributors'],
+];
+
+function navRowHTML(section) {
+  const rows = html.match(/<div class="oc-nav-row">[\s\S]*?<\/div>/g) || [];
+  return rows.find(r => r.includes(`data-arg0="${section}"`)) || '';
+}
+
+test('expandable nav rows: tree chevron glyph, size and rotation', () => {
+  for (const [section, label] of NAV_EXPANDABLE) {
+    const row = navRowHTML(section);
+    assert.ok(row, `${section} row is in the bundle`);
+    assert.match(row, /<button type="button" class="oc-nav-disclosure"[\s\S]*?><span class="oc-nav-disclosure-arrow" aria-hidden="true">▼<\/span><\/button>/,
+      `${section} keeps a native disclosure button with the tree chevron glyph: ${row}`);
+    assert.match(row, /aria-expanded="false"/, `${section} starts collapsed`);
+    assert.match(row, new RegExp(`aria-controls="oc-nav-children-${section}"`), `${section} names its panel`);
+    assert.match(row, new RegExp(`aria-label="Show ${label}"`), `${section} has an accessible name`);
+  }
+  // Parity with .oc-tree-arrow (agent-detail.css): same size token and line
+  // box, and the same expanded/collapsed rotation convention.
+  assert.match(html, /\.oc-tree-arrow \{ font-size: var\(--fs-2xs\);/, 'the tree chevron is sized from --fs-2xs');
+  const arrowCSS = html.match(/\.oc-nav-disclosure-arrow \{[^}]*\}/);
+  assert.ok(arrowCSS, 'the disclosure arrow has its own rule');
+  assert.match(arrowCSS[0], /font-size: var\(--fs-2xs\);/, 'same glyph size as the tree chevron');
+  assert.match(arrowCSS[0], /line-height: normal;/, 'same line box as the tree chevron');
+  assert.match(arrowCSS[0], /transform: rotate\(-90deg\);/, 'collapsed points right, like the tree chevron');
+  assert.match(html, /\.oc-nav-disclosure\[aria-expanded="true"\] \.oc-nav-disclosure-arrow \{ transform: none; \}/,
+    'expanded points down, like the tree chevron');
+  assert.match(html, /\.oc-nav-disclosure \{[^}]*justify-content: flex-end;/,
+    'the arrow sits flush right so the gap to the icon is the tree rows\' gap');
+});
+
+test('expandable nav rows: all six disclosures still expand and collapse', () => {
+  const buttons = {};
+  const panels = {};
+  const renders = [];
+  for (const [section, label] of NAV_EXPANDABLE) {
+    const attrs = { 'aria-expanded': 'false', 'data-arg0': section, 'data-nav-label': label };
+    buttons[section] = {
+      title: '',
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+      setAttribute(k, v) { attrs[k] = String(v); },
+    };
+    panels[section] = {
+      id: 'oc-nav-children-' + section,
+      hidden: true,
+      innerHTML: '',
+      classList: {
+        collapsed: true,
+        toggle(name, on) { this.collapsed = !!on; },
+      },
+    };
+  }
+  const ctx = {
+    document: { getElementById: id => panels[id.replace('oc-nav-children-', '')] || null },
+    ocNavStartChildrenRefresh() {},
+    ocNavRenderChildren(section) { renders.push(section); },
+  };
+  vm.runInNewContext([
+    extractFunction(source, 'ocNavChildrenEl'),
+    extractFunction(source, 'ocNavApplyDisclosure'),
+    extractFunction(source, 'ocToggleNavSection'),
+    'globalThis.__toggle = ocToggleNavSection;',
+  ].join('\n'), ctx);
+
+  for (const [section, label] of NAV_EXPANDABLE) {
+    const btn = buttons[section];
+    const panel = panels[section];
+    ctx.__toggle(btn);
+    assert.equal(btn.getAttribute('aria-expanded'), 'true', `${section} expands`);
+    assert.equal(panel.hidden, false, `${section} reveals its panel`);
+    assert.equal(panel.classList.collapsed, false, `${section} drops the collapsed class`);
+    assert.equal(btn.getAttribute('aria-label'), `Hide ${label}`, `${section} renames to Hide`);
+    assert.equal(btn.title, `Hide ${label}`, `${section} retitles to Hide`);
+    assert.deepEqual(renders, [section], `${section} lazily renders its own children once`);
+
+    ctx.__toggle(btn);
+    assert.equal(btn.getAttribute('aria-expanded'), 'false', `${section} collapses`);
+    assert.equal(panel.hidden, true, `${section} hides its panel`);
+    assert.equal(panel.classList.collapsed, true, `${section} recloses`);
+    assert.equal(btn.getAttribute('aria-label'), `Show ${label}`, `${section} renames back to Show`);
+    assert.deepEqual(renders, [section], `${section} does not reload on collapse`);
+
+    renders.length = 0;
+  }
+});
