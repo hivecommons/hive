@@ -22,10 +22,14 @@ const (
 )
 
 // agyStaticModels is the pre-discovery floor used on first dashboard paint and
-// whenever `agy models` cannot run. Snapshot from agy 1.5.30,
+// whenever `agy models` cannot run. Snapshot from agy 1.6.1,
 // preserving the CLI's own order. Keep in sync with AGY_CLI_MODELS in
 // static/index.html.
 var agyStaticModels = []string{
+	"gemini-helium-high",
+	"gemini-helium-xhigh",
+	"gemini-helium-medium",
+	"gemini-helium-low",
 	"gemini-4-neon-high",
 	"gemini-4-neon-xhigh",
 	"gemini-4-neon-medium",
@@ -39,7 +43,6 @@ var agyStaticModels = []string{
 	"gemini-4-hydrogen-low",
 	"gemini-pro-orchestrator-neon",
 	"gemini-pro-orchestrator",
-	"gemini-pro-orchestrator-argon",
 	"claude-opus-5-5-low",
 	"claude-opus-5-5-medium",
 	"claude-opus-5-5-high",
