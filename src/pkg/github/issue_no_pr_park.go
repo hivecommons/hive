@@ -39,8 +39,9 @@ const noPRParkRecheck = time.Hour
 
 // noPRParkChecks remembers when each stalled issue was last looked at.
 type noPRParkChecks struct {
-	mu sync.Mutex
-	at map[string]time.Time
+	mu   sync.Mutex
+	at   map[string]time.Time
+	held map[string]string
 }
 
 // due reports whether key may be checked at now, and records the check.
@@ -55,6 +56,30 @@ func (n *noPRParkChecks) due(key string, now time.Time) bool {
 	}
 	n.at[key] = now
 	return true
+}
+
+// noteHeld records that the write-back gate refused the park of key for
+// reason, and reports whether that is news: the first refusal of key, or a
+// reason other than the one last noted.
+func (n *noPRParkChecks) noteHeld(key, reason string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if last, ok := n.held[key]; ok && last == reason {
+		return false
+	}
+	if n.held == nil {
+		n.held = map[string]string{}
+	}
+	n.held[key] = reason
+	return true
+}
+
+// forgetHeld drops what noteHeld kept for key, because the gate allowed the
+// park.
+func (n *noPRParkChecks) forgetHeld(key string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	delete(n.held, key)
 }
 
 // noPRParkCandidate: an actionable issue nothing is working on.
@@ -100,7 +125,8 @@ func noPRParkNote(answerURL string) string {
 // stall and noPRParkCandidate.
 func (c *Client) parkUnansweredNoPRIssue(ctx context.Context, in IssueStageInput, rec stagelabels.Record, now time.Time) (bool, error) {
 	owner, name := c.splitRepo(in.Repo)
-	if !c.noPRParkChecks.due(stagelabels.Key(owner+"/"+name, in.Number), now) {
+	key := stagelabels.Key(owner+"/"+name, in.Number)
+	if !c.noPRParkChecks.due(key, now) {
 		return false, nil
 	}
 	comments, err := c.listIssueComments(ctx, owner, name, in.Number)
@@ -138,10 +164,15 @@ func (c *Client) parkUnansweredNoPRIssue(ctx context.Context, in IssueStageInput
 		return false, nil
 	}
 	note := noPRParkNote(answerURL)
-	item := c.WritebackItemForIssue(Issue{Number: in.Number, Labels: in.Labels})
+	item := c.WritebackItemForIssue(Issue{Number: in.Number, Author: in.Author, AuthorIsHuman: in.AuthorIsHuman, Labels: in.Labels})
 	if d := c.WritebackAllowed(in.Repo, item, writeback.KindNeedsDecisionComment, note); !d.Allowed {
+		if c.noPRParkChecks.noteHeld(key, d.Reason) && c.logger != nil {
+			c.logger.Warn("issue stage labels: no-PR park held by writeback gate",
+				"repo", in.Repo, "issue", in.Number, "reason", d.Reason, "detail", d.Detail)
+		}
 		return false, nil
 	}
+	c.noPRParkChecks.forgetHeld(key)
 	// The note first: it carries the options the menu offers, and a retry
 	// after a failed park finds it and parks without posting it again.
 	if !noted {

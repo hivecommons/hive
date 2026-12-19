@@ -7,6 +7,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 const noPRHiveBot = "danathar-atomic-hive[bot]"
@@ -185,5 +186,72 @@ func TestHiveMachineryComment(t *testing.T) {
 		if got := hiveMachineryComment(body); got != want {
 			t.Errorf("hiveMachineryComment(%.40q) = %v, want %v", body, got, want)
 		}
+	}
+}
+
+// noPRGatedSweep runs the issue stage sweep for #834 filed by author.
+func noPRGatedSweep(t *testing.T, fake *issueStageServer, c *Client, store *stagelabels.Store, clock time.Time, author string, labels ...string) IssueStageResult {
+	t.Helper()
+	result := &ActionableResult{}
+	result.Issues = IssueResultFromItems([]Issue{{Repo: "acme/widgets", Number: 834, Author: author, Labels: labels}})
+	return syncSeeded(t, fake, c, result, store, clock)
+}
+
+// hivecommons/hive#25455: the park told the write-back gate nothing about
+// who filed the issue, so the gate refused it on the hive's own issue for
+// want of an opt-in label.
+func TestNoPRParkOnHiveAuthoredIssuePassesTheWritebackGate(t *testing.T) {
+	fake := newIssueStageServer(t)
+	c := noPRClient(t, fake)
+	c.SetWritebackGate(writeback.New(writeback.Config{}, writeback.Deps{LevelFor: func(string) int { return 6 }}, ""))
+	now := stageNow()
+	store := stagelabels.NewStore("", func() time.Time { return now })
+
+	noPRGatedSweep(t, fake, c, store, now, noPRHiveBot)
+	if rec, _ := store.Get(stagelabels.Key("acme/widgets", 834)); rec.Stage != stagelabels.Actionable {
+		t.Fatalf("stage after cycle 1 = %v", rec.Stage)
+	}
+	fake.mu.Lock()
+	fake.commentObjs = map[int][]map[string]any{834: {noPRComment(noPRHiveBot, "Bot", noPRDiagnosis, now.Add(time.Hour), 1)}}
+	fake.mu.Unlock()
+
+	res := noPRGatedSweep(t, fake, c, store, now.Add(26*time.Hour), noPRHiveBot, stagelabels.Actionable.Label())
+	if res.NoPRParked != 1 {
+		t.Fatalf("NoPRParked = %d, want 1: a hive-authored issue is the hive's own item (result %+v)", res.NoPRParked, res)
+	}
+	fake.mu.Lock()
+	notes := append([]string(nil), fake.commentBodies[834]...)
+	fake.mu.Unlock()
+	if len(notes) != 1 || !strings.Contains(notes[0], noPRParkMarker) {
+		t.Fatalf("park note = %q", notes)
+	}
+}
+
+// Danathar/atomic-image-builder#834 (hivecommons/hive#25455): a bot-opened
+// issue with no opt-in label. The default write-back policy refuses the park.
+// Nothing is written, and the refusal is noted once.
+func TestNoPRParkHeldByTheWritebackGateIsNoted(t *testing.T) {
+	fake := newIssueStageServer(t)
+	c := noPRClient(t, fake)
+	c.SetWritebackGate(writeback.New(writeback.Config{}, writeback.Deps{LevelFor: func(string) int { return 6 }}, ""))
+	now := stageNow()
+	store := stagelabels.NewStore("", func() time.Time { return now })
+
+	noPRGatedSweep(t, fake, c, store, now, "github-actions[bot]")
+	fake.mu.Lock()
+	fake.commentObjs = map[int][]map[string]any{834: {noPRComment(noPRHiveBot, "Bot", noPRDiagnosis, now.Add(time.Hour), 1)}}
+	fake.mu.Unlock()
+
+	res := noPRGatedSweep(t, fake, c, store, now.Add(26*time.Hour), "github-actions[bot]", stagelabels.Actionable.Label())
+	fake.mu.Lock()
+	posted := len(fake.commentBodies[834])
+	parked := labelPresent(fake.truth[834], c.needsDecisionLabel())
+	fake.mu.Unlock()
+	if res.NoPRParked != 0 || posted != 0 || parked {
+		t.Fatalf("the gate must hold the park: result %+v, posted %d, parked label %v", res, posted, parked)
+	}
+	key := stagelabels.Key("acme/widgets", 834)
+	if c.noPRParkChecks.noteHeld(key, writeback.ReasonNeedsLabel) {
+		t.Fatalf("the sweep did not note the write-back hold of %s for %s", key, writeback.ReasonNeedsLabel)
 	}
 }
