@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/time/rate"
 )
 
 func TestExternalAgentEnrollment(t *testing.T) {
@@ -96,5 +98,30 @@ func TestExternalAgentTokenExpiry(t *testing.T) {
 	}
 	if _, ok := j.authenticate("credential", "contributor:claim", now.Add(time.Minute)); ok {
 		t.Fatal("expired credential accepted")
+	}
+}
+
+// One source address must not be able to fill the pending-enrollment pool.
+func TestExternalAgentJoinPerSourceLimit(t *testing.T) {
+	s, deps, _ := dfServer(t, "complete", "Sponsor")
+	deps.Config.Contribute.ExternalAgentJoin = true
+	start := func(addr string) int {
+		s.externalAgentJoin.starts = rate.NewLimiter(rate.Inf, 1)
+		r := httptest.NewRequest("POST", "/api/contribute/mcp/join", strings.NewReader(`{"agent":"muse"}`))
+		r.RemoteAddr = addr
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		return w.Code
+	}
+	for i := 0; i < externalJoinSourceLimit; i++ {
+		if got := start("198.51.100.7:4000" + string(rune('0'+i))); got != 200 {
+			t.Fatalf("start %d: got %d want 200", i, got)
+		}
+	}
+	if got := start("198.51.100.7:50000"); got != 429 {
+		t.Fatalf("over-limit start from same source: got %d want 429", got)
+	}
+	if got := start("198.51.100.8:50000"); got != 200 {
+		t.Fatalf("other source blocked by first source: got %d want 200", got)
 	}
 }
