@@ -25,6 +25,10 @@ type CommitChecksSummary struct {
 	// DCO is 1 when a DCO context succeeded, -1 when one failed, 0 when the
 	// head carries none.
 	DCO int
+	// DCOPending is true when a DCO context is present and has not
+	// concluded: the sign-off check is still running. It is false when DCO
+	// is 1 or -1 (a conclusion outranks a sibling still running).
+	DCOPending bool
 	// MissingRequired names the required contexts (branch protection or
 	// rulesets) with no status and no check run on the head, sorted. Only
 	// SummarizeCommitChecksRequired fills it. A PR opened with GITHUB_TOKEN
@@ -190,8 +194,11 @@ func summarizeChecks(statuses []*gh.RepoStatus, runs []*gh.CheckRun) CommitCheck
 	for _, s := range statuses {
 		name := strings.TrimSpace(s.GetContext())
 		if isDCOContext(name) {
-			if out.DCO == 0 && (s.GetState() == "failure" || s.GetState() == "error") {
+			switch {
+			case out.DCO == 0 && (s.GetState() == "failure" || s.GetState() == "error"):
 				out.DCO = -1
+			case out.DCO == 0 && s.GetState() == "pending":
+				out.DCOPending = true
 			}
 			continue
 		}
@@ -211,8 +218,11 @@ func summarizeChecks(statuses []*gh.RepoStatus, runs []*gh.CheckRun) CommitCheck
 	for _, cr := range latestCheckRunsByNameAndApp(runs) {
 		name := strings.TrimSpace(cr.GetName())
 		if isDCOContext(name) {
-			if out.DCO == 0 && cr.GetStatus() == "completed" && checkRunConclusionRed(cr.GetConclusion()) {
+			switch {
+			case out.DCO == 0 && cr.GetStatus() == "completed" && checkRunConclusionRed(cr.GetConclusion()):
 				out.DCO = -1
+			case out.DCO == 0 && cr.GetStatus() != "completed":
+				out.DCOPending = true
 			}
 			continue
 		}
@@ -232,6 +242,9 @@ func summarizeChecks(statuses []*gh.RepoStatus, runs []*gh.CheckRun) CommitCheck
 			// success, neutral, skipped: nothing left for a human to fix.
 			out.Green++
 		}
+	}
+	if out.DCO != 0 {
+		out.DCOPending = false
 	}
 	for name := range red {
 		out.Red = append(out.Red, name)

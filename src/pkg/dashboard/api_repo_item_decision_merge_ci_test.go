@@ -59,6 +59,45 @@ func TestMergeNowRefusesUnreadableChecks(t *testing.T) {
 	assertMergeNowWroteNothing(t, srv, mock)
 }
 
+// TestMergeNowRefusesUnbuiltHead: a head with no check runs and no statuses
+// is not green. A push that starts no workflow leaves CI silent, and reading
+// that silence as success would merge an unbuilt head, so merge-now fails
+// closed on zero checks read (hivecommons/hive#25431).
+func TestMergeNowRefusesUnbuiltHead(t *testing.T) {
+	mock := &repoItemDecisionMock{prForeign: true, prNoCI: true, prLabels: []string{"stage/090-ready-for-human-merge"}}
+	srv := newRepoItemDecisionServer(t, mock)
+	w := postRepoItemDecisionAs(t, srv, 8, "writer", "merger", `{"decision":"merge-now","type":"pr","head":"`+mergeNowCITestHead+`"}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "no CI checks reported") {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	assertMergeNowWroteNothing(t, srv, mock)
+}
+
+// TestMergeNowRefusesFailingDCO: the DCO context is summarized apart from the
+// CI counts, but it is still a check on the head: a red one refuses merge-now
+// and is named in the 409, matching the dialog's promise.
+func TestMergeNowRefusesFailingDCO(t *testing.T) {
+	mock := &repoItemDecisionMock{prForeign: true, prDCORed: true, prLabels: []string{"stage/090-ready-for-human-merge"}}
+	srv := newRepoItemDecisionServer(t, mock)
+	w := postRepoItemDecisionAs(t, srv, 8, "writer", "merger", `{"decision":"merge-now","type":"pr","head":"`+mergeNowCITestHead+`"}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "checks failed") || !strings.Contains(w.Body.String(), "DCO") {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	assertMergeNowWroteNothing(t, srv, mock)
+}
+
+// TestMergeNowRefusesPendingDCO: a DCO context that has not concluded is a
+// running check, so merge-now waits for it like any other.
+func TestMergeNowRefusesPendingDCO(t *testing.T) {
+	mock := &repoItemDecisionMock{prForeign: true, prDCOPending: true, prLabels: []string{"stage/090-ready-for-human-merge"}}
+	srv := newRepoItemDecisionServer(t, mock)
+	w := postRepoItemDecisionAs(t, srv, 8, "writer", "merger", `{"decision":"merge-now","type":"pr","head":"`+mergeNowCITestHead+`"}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "1 check(s) are still running") {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	assertMergeNowWroteNothing(t, srv, mock)
+}
+
 // TestMergeNowRefusesMovedHead: the head the row showed is no longer the PR
 // head, so merge-now refuses instead of merging a version nobody saw.
 func TestMergeNowRefusesMovedHead(t *testing.T) {
@@ -111,10 +150,31 @@ func TestMergeNowNeedsRebaseSkipsCICheck(t *testing.T) {
 	}
 }
 
-// TestMergeNowHeadCIRefusal covers every branch of the pure refusal.
-func TestMergeNowHeadCIRefusal(t *testing.T) {
+// TestMergeNowNeedsRebaseRefusesMovedHead: the rebase path records an
+// approval for whichever head is current, so it checks the head identity too.
+// A row drawn before a new commit is refused before any approval, rebase or
+// merge (hivecommons/hive#25431).
+func TestMergeNowNeedsRebaseRefusesMovedHead(t *testing.T) {
+	useRebaseMergeStore(t)
+	mock := &repoItemDecisionMock{prForeign: true, prMergeState: "dirty", prCIRunning: true, prLabels: []string{"stage/085-needs-decision", "needs-rebase"}}
+	srv := newRepoItemDecisionServer(t, mock)
+	w := postRepoItemDecisionAs(t, srv, 8, "writer", "merger", `{"decision":"merge-now","type":"pr","head":"0000000000000000000000000000000000000000"}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "not the 0000000 you saw") {
+		t.Fatalf("code=%d body=%s", w.Code, w.Body.String())
+	}
+	assertMergeNowWroteNothing(t, srv, mock)
+	if mock.updates != 0 {
+		t.Fatalf("a refused rebase must not update the branch: %d", mock.updates)
+	}
+	if f, armed := rebaseMergeStore().Get("testorg/testrepo", 8); armed {
+		t.Fatalf("a refused rebase must not arm the follow-through: %+v", f)
+	}
+}
+
+// TestMergeNowHeadAndCIRefusal covers every branch of the pure refusals.
+func TestMergeNowHeadAndCIRefusal(t *testing.T) {
 	h := mergeNowCITestHead
-	green := ghpkg.PRMergeState{HeadSHA: h, CIKnown: true}
+	green := ghpkg.PRMergeState{HeadSHA: h, CIKnown: true, CITotal: 1}
 	for _, tc := range []struct {
 		name, seen, merge string
 		ms                ghpkg.PRMergeState
@@ -125,16 +185,30 @@ func TestMergeNowHeadCIRefusal(t *testing.T) {
 		{"seen head in upper case", strings.ToUpper(h), h, green, ""},
 		{"seen head differs", "0000000000000000000000000000000000000000", h, green, "not the 0000000 you saw"},
 		{"head moved after GetPRState", "", "1111111111111111111111111111111111111111", green, "its head moved to feedfac"},
-		{"checks unreadable", h, h, ghpkg.PRMergeState{HeadSHA: h}, "could not be read"},
-		{"checks failed", h, h, ghpkg.PRMergeState{HeadSHA: h, CIKnown: true, CIRed: true, RedChecks: []string{"lint", "unit"}}, "checks failed on its head feedfac (lint, unit)"},
-		{"checks running", h, h, ghpkg.PRMergeState{HeadSHA: h, CIKnown: true, CIPending: 2}, "2 check(s) are still running on its head feedfac"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := mergeNowHeadCIRefusal(8, tc.seen, tc.merge, tc.ms)
+			got := mergeNowHeadRefusal(8, tc.seen, tc.merge, tc.ms.HeadSHA)
 			if tc.want == "" && got != "" {
 				t.Fatalf("want no refusal, got %q", got)
 			}
 			if tc.want != "" && (!strings.Contains(got, tc.want) || !strings.HasPrefix(got, "#8 was not merged: ")) {
+				t.Fatalf("got %q, want it to start with %q and contain %q", got, "#8 was not merged: ", tc.want)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		ms   ghpkg.PRMergeState
+		want string
+	}{
+		{"checks unreadable", ghpkg.PRMergeState{HeadSHA: h}, "could not be read"},
+		{"checks failed", ghpkg.PRMergeState{HeadSHA: h, CIKnown: true, CITotal: 1, CIRed: true, RedChecks: []string{"lint", "unit"}}, "checks failed on its head feedfac (lint, unit)"},
+		{"checks running", ghpkg.PRMergeState{HeadSHA: h, CIKnown: true, CITotal: 1, CIPending: 2}, "2 check(s) are still running on its head feedfac"},
+		{"no checks reported", ghpkg.PRMergeState{HeadSHA: h, CIKnown: true}, "no CI checks reported on its head feedfac"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := mergeNowCIRefusal(8, tc.ms)
+			if !strings.Contains(got, tc.want) || !strings.HasPrefix(got, "#8 was not merged: ") {
 				t.Fatalf("got %q, want it to start with %q and contain %q", got, "#8 was not merged: ", tc.want)
 			}
 		})

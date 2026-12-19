@@ -84,10 +84,14 @@ func (s *Server) armRebaseThenMerge(ctx context.Context, w http.ResponseWriter, 
 	// No SentinelLabel: merge-now is not the sentinel confirmation, so its
 	// approval never takes the alert off (handlePullRequestMergeDecision
 	// already refused a PR wearing it; a person's Confirm safe or Approve
-	// clears it).
+	// clears it). ExpectedHead binds the approval to the head the caller
+	// just read, so a push landing between that read and this write refuses
+	// the approval instead of approving, rebasing and merging a newer head
+	// the operator never saw (hivecommons/hive#25431).
 	event, err := gh.RecordOperatorPullRequestApprovalWith(ctx, repoFull, number, user, ghpkg.PullRequestApprovalOptions{
 		HumanChangeRequests: repoItemDecisionChangeRequests(),
 		LiftNeedsHuman:      true,
+		ExpectedHead:        st.HeadSHA,
 	})
 	if err != nil {
 		jsonError(w, "recording your approval: "+err.Error(), http.StatusBadGateway)

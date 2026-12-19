@@ -751,11 +751,14 @@ func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.Resp
 		}
 	}
 	// Merge-now merges at once, so it re-reads the pull request fresh and
-	// refuses unless the head is the one the operator saw and its checks are
-	// finished and green (hivecommons/hive#25431). Before this, only
-	// branch protection stood between the click and the merge. A head that
-	// needs a rebase, or a rebase-then-merge already armed, goes on to the
-	// follow-through below, which waits for green CI itself.
+	// refuses unless the head is the one the operator saw and, for a plain
+	// merge, its checks are finished and green (hivecommons/hive#25431).
+	// Before this, only branch protection stood between the click and the
+	// merge. The head identity is checked on the rebase path too: that path
+	// records an approval for whichever head is current, so a head that
+	// moved would be merged unseen. A head that needs a rebase goes on to the
+	// follow-through below, which waits for green CI itself; an already-armed
+	// rebase-then-merge owns the merge, so nothing is re-checked here.
 	var ms ghpkg.PRMergeState
 	if decision == repoItemDecisionMergeNow {
 		var msErr error
@@ -764,10 +767,16 @@ func (s *Server) handlePullRequestMergeDecision(ctx context.Context, w http.Resp
 			jsonError(w, "reading the pull request head and checks: "+msErr.Error(), http.StatusBadGateway)
 			return
 		}
-		if !ms.NeedsRebase() && !rebaseMergeStore().Armed(repoFull, number) {
-			if msg := mergeNowHeadCIRefusal(number, seenHead, state.HeadSHA, ms); msg != "" {
+		if !rebaseMergeStore().Armed(repoFull, number) {
+			if msg := mergeNowHeadRefusal(number, seenHead, state.HeadSHA, ms.HeadSHA); msg != "" {
 				jsonError(w, msg, http.StatusConflict)
 				return
+			}
+			if !ms.NeedsRebase() {
+				if msg := mergeNowCIRefusal(number, ms); msg != "" {
+					jsonError(w, msg, http.StatusConflict)
+					return
+				}
 			}
 		}
 	}
@@ -916,20 +925,31 @@ func sentinelMergeRefusal(number int, label string) string {
 	return fmt.Sprintf("#%d carries the %s label: confirm the sentinel finding first (Confirm safe on the row); merging or queueing never clears or bypasses it", number, label)
 }
 
-// mergeNowHeadCIRefusal is the 409 merge-now answers when the pull request is
-// not in the state the operator agreed to merge (hivecommons/hive#25431):
-// its head is not the one the row showed (seenHead; "" skips this), the head
-// moved between GetPRState and the fresh read (mergeHead is the head the merge
-// would pin), its checks could not be read, a check failed, or a check is
-// still running. "" lets the merge go ahead.
-func mergeNowHeadCIRefusal(number int, seenHead, mergeHead string, ms ghpkg.PRMergeState) string {
-	cur := strings.TrimSpace(ms.HeadSHA)
+// mergeNowHeadRefusal is the 409 merge-now answers when the head is not the
+// one the operator agreed to merge (hivecommons/hive#25431): the row showed
+// seenHead ("" skips that comparison), and the merge would pin mergeHead. It
+// applies on the rebase-then-merge path too: the approval recorded there
+// covers whichever head is current when it is written, so a head that moved
+// since the row was drawn must be refused before that approval and the
+// rebase start from it.
+func mergeNowHeadRefusal(number int, seenHead, mergeHead, currentHead string) string {
+	cur := strings.TrimSpace(currentHead)
 	if seen := strings.TrimSpace(seenHead); seen != "" && !strings.EqualFold(seen, cur) {
 		return fmt.Sprintf("#%d was not merged: its head is now %s, not the %s you saw; refresh the row, check the new version and its CI, then merge again", number, shortHead(cur), shortHead(seen))
 	}
 	if !strings.EqualFold(strings.TrimSpace(mergeHead), cur) {
 		return fmt.Sprintf("#%d was not merged: its head moved to %s while the merge was being checked; refresh the row and merge again", number, shortHead(cur))
 	}
+	return ""
+}
+
+// mergeNowCIRefusal is the 409 merge-now answers on a head it would merge
+// now, when the head's checks are not finished and green. Zero checks read is
+// not green: a push that starts no workflow leaves a head CI never looked at,
+// so the refusal fails closed on it. A DCO context counts as a check here
+// even though SummarizeCommitChecks reports it apart.
+func mergeNowCIRefusal(number int, ms ghpkg.PRMergeState) string {
+	cur := strings.TrimSpace(ms.HeadSHA)
 	if !ms.CIKnown {
 		return fmt.Sprintf("#%d was not merged: the checks on its head %s could not be read; try again in a minute", number, shortHead(cur))
 	}
@@ -938,6 +958,9 @@ func mergeNowHeadCIRefusal(number int, seenHead, mergeHead string, ms ghpkg.PRMe
 	}
 	if ms.CIPending > 0 {
 		return fmt.Sprintf("#%d was not merged: %d check(s) are still running on its head %s; merge again when they finish", number, ms.CIPending, shortHead(cur))
+	}
+	if ms.CITotal == 0 {
+		return fmt.Sprintf("#%d was not merged: no CI checks reported on its head %s, so it is not known to be green; push a commit that starts CI (or re-run the workflow), then merge again", number, shortHead(cur))
 	}
 	return ""
 }
