@@ -46,7 +46,11 @@ import (
 // head's own CI is the only named blocker: a red check, or a required check
 // that produced no verdict. The CI activity gate already names both, and a
 // held, sentinel-flagged or unauthorized row is never this (those wait on a
-// person for their own reason).
+// person for their own reason). An outstanding rework request is a named
+// blocker of its own — the author owes code changes on this head — so a red
+// or verdict-less CI on a head the request stands on is not the only thing
+// parked on the author; the row keeps its your-turn read until the rework
+// is pushed (stageTrackerReworkFor).
 func stageTrackerAuthorWorkOnly(it StageTrackerItem) bool {
 	if it.Kind != "pr" || !slices.Contains(stageTrackerNeedsHumanAuthorStages, it.Stage) {
 		return false
@@ -55,6 +59,9 @@ func stageTrackerAuthorWorkOnly(it StageTrackerItem) bool {
 		return false
 	}
 	if stageTrackerSentinelHeld(it) || strings.TrimSpace(it.UnauthorizedStep) != "" || it.BlockedOwnerReason != "" {
+		return false
+	}
+	if it.Rework != nil && it.Rework.State != reworkStatePushed {
 		return false
 	}
 	switch stageTrackerHumanGateCIState(it) {

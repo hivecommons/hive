@@ -42,6 +42,20 @@ func TestAuthorStageCIFailingIsNotNeedsHuman(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "071 human author, outstanding rework request: CI is not the only blocker",
+			it: StageTrackerItem{Kind: "pr", Stage: 71, Head: "h1", AuthorKind: authorKindHuman,
+				CIActivity: &StageTrackerActivity{State: "unknown", Head: "h1"},
+				Rework:     &StageTrackerRework{State: reworkStateRequested}},
+			want: true,
+		},
+		{
+			name: "071 human author, rework pushed onto the red head: work, not a decision",
+			it: StageTrackerItem{Kind: "pr", Stage: 71, Head: "h1", AuthorKind: authorKindHuman,
+				CIActivity: failing,
+				Rework:     &StageTrackerRework{State: reworkStatePushed, Head: "h1"}},
+			want: false,
+		},
+		{
 			name: "072 human author, green CI: still their turn",
 			it:   StageTrackerItem{Kind: "pr", Stage: 72, Head: "h1", AuthorKind: authorKindHuman, CIActivity: passing},
 			want: true,
