@@ -347,7 +347,7 @@ func TestStageTrackerAdoptionForkRehomeRefused(t *testing.T) {
 	if a == nil || !a.Due || a.AutoDue || a.AutoAdoptAt != nil || a.BlockedBy != stagelabels.AdoptBlockedForkRehomeRefused || a.Action != "" {
 		t.Fatalf("adoption = %+v", a)
 	}
-	if strings.Contains(a.Text, "adopts it on the next sweep") || a.Text != "waiting on @hanthor (online): the hive cannot push to this fork's branch, so it will not adopt it; it stays with its author" {
+	if strings.Contains(a.Text, "adopts it on the next sweep") || a.Text != "waiting on @hanthor (online): the hive cannot push to this fork's branch, so it will not adopt it; an idle head the hive can move is taken over onto its own branch, otherwise it stays with its author" {
 		t.Fatalf("text = %q", a.Text)
 	}
 	if strings.Contains(it.Caption, "adopts it on the next sweep") {
