@@ -18023,6 +18023,27 @@ test('concurrent instances: the pid record names its instance, and auth_response
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// awaitRelayLikeChildArgv blocks until a just-spawned stand-in relay's
+// /proc/<pid>/cmdline names contributor-relay. spawn() returns once the
+// child's close-on-exec pipe closes, which the kernel does before it lays out
+// the new image's argv: in that window cmdline reads empty, the relay's real
+// liveness probe judges the live child dead, and a test asserting it is
+// treated as live flakes. Where /proc is absent the probe falls back to the
+// harness's `ps` stub, so there is nothing to wait for.
+function awaitRelayLikeChildArgv(child) {
+  const cmdline = `/proc/${child.pid}/cmdline`;
+  if (!fs.existsSync('/proc/self/cmdline')) return;
+  const deadline = Date.now() + 5000;
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  while (Date.now() < deadline) {
+    let argv = '';
+    try { argv = fs.readFileSync(cmdline, 'utf8'); } catch (_) {}
+    if (argv.includes('contributor-relay')) return;
+    Atomics.wait(nap, 0, 0, 5);
+  }
+  throw new Error(`stand-in relay ${child.pid} never showed its argv in ${cmdline}`);
+}
+
 test('concurrent instances: claiming a record held by a live relay is refused; a stale record is replaced', () => {
   const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'relay-instance-claim-'));
   const pidFile = path.join(dir, 'contributor-relay.acme.pid');
@@ -18032,6 +18053,7 @@ test('concurrent instances: claiming a record held by a live relay is refused; a
     // A real process whose command line names contributor-relay, so the
     // liveness check cannot be satisfied by a recycled pid.
     child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+    awaitRelayLikeChildArgv(child);
     const heldPid = child.pid;
     fs.writeFileSync(pidFile, JSON.stringify({ pid: heldPid, started_at: 'then', instance: 'other' }) + '\n');
     const relay = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
@@ -18093,6 +18115,7 @@ test('concurrent instances: replacing a stale record claims exclusively and neve
 
     // A live record from another process: refused, and left on disk.
     child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+    awaitRelayLikeChildArgv(child);
     const live = JSON.stringify({ pid: child.pid, started_at: 'now', instance: 'acme' }) + '\n';
     fs.writeFileSync(pidFile, live);
     const second = loadRelay({ env: { HIVE_RELAY_PID_FILE: pidFile, HIVE_CONTRIBUTOR_INSTANCE: 'acme' } });
@@ -18153,6 +18176,7 @@ test('concurrent instances: the stale-record replace unlinks only what it judged
       // A lock naming a live holder is waited out, not stolen: the record is
       // left on the path for the holder's claim, and the lock stands.
       child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+      awaitRelayLikeChildArgv(child);
       relay.__markLivePid(child.pid);
       relay.__setPidLockTimings({ waitMs: 5 });
       fs.writeFileSync(pidFile, stale);
@@ -18208,6 +18232,7 @@ test('concurrent instances: racing stealers and a wedged releaser cannot delete 
       // A real process whose command line names contributor-relay, so the
       // re-judged capture sees a holder the liveness probe reports as live.
       child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)', 'contributor-relay'], { stdio: 'ignore' });
+      awaitRelayLikeChildArgv(child);
       relay.__markLivePid(child.pid);
       const fresh = `${child.pid}\n`;
 
