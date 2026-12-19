@@ -453,6 +453,9 @@ type Server struct {
 
 	// lastFullBroadcast is guarded by statusMu (set/read alongside s.status).
 	lastFullBroadcast time.Time
+	// lastAgentRunnersSig is the doctor and Clanker-run agent set last sent in
+	// an agent-status frame. Guarded by statusMu.
+	lastAgentRunnersSig string
 
 	// statusSeq / statusMutationEpoch power the stale-snapshot guard (#4348).
 	// statusSeq increments on every published full snapshot and travels in the
@@ -4425,9 +4428,35 @@ func (s *Server) buildFrontendInception() *FrontendInception {
 	return &FrontendInception{Active: false}
 }
 
+// agentRunnersSignature identifies the doctor and Clanker-run agent set in an
+// agent-status payload, so a change in it can be told apart from a redundant
+// liveness frame.
+func agentRunnersSignature(p *AgentStatusPayload) string {
+	if p == nil {
+		return ""
+	}
+	return fmt.Sprintf("%v|%v", p.Doctors, p.ClankerAgents)
+}
+
+// agentStatusSkippedAfterFull reports whether the fast agent-status frame is
+// redundant because a full status frame just went out. The full status frames
+// carry neither doctors nor Clanker-run agents, and the sidebar reads both only
+// from agent-status, so a frame that lists any of them, or whose set changed
+// since the last frame sent (a doctor that disconnected), is never skipped.
+func agentStatusSkippedAfterFull(recentFull bool, p *AgentStatusPayload, runnersChanged bool) bool {
+	if !recentFull {
+		return false
+	}
+	if p != nil && (len(p.Doctors) > 0 || len(p.ClankerAgents) > 0) {
+		return false
+	}
+	return !runnersChanged
+}
+
 // BroadcastAgentStatus sends a lightweight agent-only SSE event on a fast
 // cadence. Skipped if a full status was broadcast within the last 5 seconds
-// to avoid redundant renders on the frontend.
+// to avoid redundant renders on the frontend, except when it carries doctors
+// or Clanker-run agents (see agentStatusSkippedAfterFull).
 func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
 	// The fast agent-only payload is built without the hub, so stamp the
 	// server's runner record here before it is cached or sent: an agent a
@@ -4443,10 +4472,15 @@ func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
 	// left serving eval-cycle-old liveness (#7526).
 	s.RefreshAgentSnapshot(payload)
 
-	s.statusMu.RLock()
+	sig := agentRunnersSignature(payload)
+	s.statusMu.Lock()
 	recentFull := time.Since(s.lastFullBroadcast) < agentSkipAfterFullBroadcastS
-	s.statusMu.RUnlock()
-	if recentFull {
+	skip := agentStatusSkippedAfterFull(recentFull, payload, s.lastAgentRunnersSig != sig)
+	if !skip {
+		s.lastAgentRunnersSig = sig
+	}
+	s.statusMu.Unlock()
+	if skip {
 		return
 	}
 

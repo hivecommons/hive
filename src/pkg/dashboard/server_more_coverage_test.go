@@ -167,3 +167,33 @@ func TestCovH2_HandleHealthReadyStates(t *testing.T) {
 		t.Fatalf("handleHealth (ready) expected 200, got %d", rec.Code)
 	}
 }
+
+func TestAgentStatusSkippedAfterFull(t *testing.T) {
+	doctor := []FrontendDoctor{{Login: "alice", Role: "hive-doctor"}}
+	clanker := []FrontendClankerAgent{{Login: "alice", Role: "scanner", Admitted: true}}
+	tests := []struct {
+		name      string
+		recent    bool
+		payload   *AgentStatusPayload
+		changed   bool
+		wantSkips bool
+	}{
+		{"no recent full frame sends", false, &AgentStatusPayload{}, false, false},
+		{"recent full, nothing to report, skips", true, &AgentStatusPayload{}, false, true},
+		{"recent full, doctor listed, sends", true, &AgentStatusPayload{Doctors: doctor}, false, false},
+		{"recent full, clanker agent listed, sends", true, &AgentStatusPayload{ClankerAgents: clanker}, false, false},
+		{"recent full, set emptied since last frame, sends", true, &AgentStatusPayload{}, true, false},
+		{"recent full, nil payload unchanged, skips", true, nil, false, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := agentStatusSkippedAfterFull(tc.recent, tc.payload, tc.changed); got != tc.wantSkips {
+				t.Fatalf("skipped = %v, want %v", got, tc.wantSkips)
+			}
+		})
+	}
+	a := &AgentStatusPayload{Doctors: doctor}
+	if agentRunnersSignature(a) == agentRunnersSignature(&AgentStatusPayload{}) {
+		t.Fatal("signature must differ when a doctor connects")
+	}
+}
