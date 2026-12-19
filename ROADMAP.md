@@ -16,8 +16,8 @@ near-term work plan (Now / Next / Later, item by item), see the
 | --- | --- | --- | --- |
 | v4 | `v4` | Historical: retired from CI by [#23260](https://github.com/hivecommons/hive/pull/23260); no longer in `release_lines` | none (it published `v4-latest` and short-SHA tags only, [#7721](https://github.com/hivecommons/hive/issues/7721) Phase 1) |
 | v5 | `v5` | Release line (cuts `v5.x.y` tags) | `v5-latest`; its `docker.yml` still writes `latest` (and may retag `candidate` until [#23194](https://github.com/hivecommons/hive/pull/23194) merges) until a v5-side change lands ([#25245](https://github.com/hivecommons/hive/issues/25245)) |
-| v6 | `v6` (default) | Release line since 2026-11-07 (cuts `v6.x.y` tags, GitHub Releases and SBOMs from the branch; first tag `v6.0.0`); the #7563 dashboard-optional tracks are merged on the branch (see [v6 section](#v6--dashboard-optional-operation-line-open)) | `candidate` and `stable` (promoted from the v6 candidate), `latest` (moved with `stable`), `edge` (plus `v6-latest`) |
-| v7 | `v7` | Release line since the #23260 re-cut (cuts `v7.x.y` tags); kept current with v6 by `v7-sync.yml` | `v7-latest` and short-SHA tags only (its `docker.yml` names `v6` as the release branch, so no channel) |
+| v6 | `v6` (default) | Release line since 2026-11-07 (cuts `v6.x.y` tags, GitHub Releases and SBOMs from the branch; first tag `v6.0.0`); the #7563 dashboard-optional tracks are merged on the branch (see [v6 section](#v6--dashboard-optional-operation-line-open)) | `candidate` and `stable` (promoted from the v6 candidate), `latest` (moved with `stable`), plus `v6-latest` |
+| v7 | `v7` | Release line since the #23260 re-cut (cuts `v7.x.y` tags); kept current with v6 by `v7-sync.yml` | `edge` (plus `v7-latest`); its `docker.yml` case gives `v7` the `edge` channel |
 
 Operators select a line by pointing a hive at a
 [release channel](src/docs/release-channels.md) rather than a branch tag.
@@ -118,7 +118,7 @@ through the soak-gated promotion workflow. Since the re-cut `v6` owns
   good build), `candidate` (awaiting soak), `stable` (promoted after
   soak) — exist as moving GHCR tags with enforced divergence: since the
   2026-09-21 re-base, `v5` builds published `candidate` (and `latest`); since the #23260
-  re-cut, `v6` builds publish `edge` and `candidate`, the stable-promotion
+  re-cut, `v6` builds publish `candidate` and `v7` builds publish `edge`, the stable-promotion
   workflow advances `stable` and `latest` by digest from the v6 candidate after
   the soak/evidence/blocker/smoke gate (and reconciles `latest` when `stable`
   is already current), and `v5` still writes `latest` (it may still retag
@@ -194,7 +194,7 @@ GA bar tracker ([#6016](https://github.com/hivecommons/hive/issues/6016))
 closed on 2026-09-21 and the channel re-base shipped the same day
 ([#7721](https://github.com/hivecommons/hive/issues/7721) Phases 1–3, with
 the emergency-exception deviation recorded on that tracker). `v6` now
-publishes the `edge` channel, and v6 work no longer queues behind v5 GA
+publishes the `candidate` channel, and v6 work no longer queues behind v5 GA
 evidence. The line's own release bar is
 [`src/docs/v6-readiness.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/v6-readiness.md)
 with live tracker [#7563](https://github.com/hivecommons/hive/issues/7563) §v6 readiness bar.
@@ -228,7 +228,7 @@ scrubbing on all outbound text. No surface grows its own authz.
 Workstreams (details and sequencing in
 [#7563](https://github.com/hivecommons/hive/issues/7563)). **Status below is
 `v6`-branch status, not a stable-release claim** — none of this code exists
-on `v4` or `v5`. Since the 2026-09-21 re-base, `edge` is built from `v6`,
+on `v4` or `v5`. Since the #23260 re-cut, `edge` is built from `v7` (v6 plus crux),
 so an operator tracking `edge` runs these surfaces as active-development
 builds; operators on `stable`/`candidate` (v5) do not have them:
 

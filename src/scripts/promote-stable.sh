@@ -147,15 +147,19 @@ inspect_raw() {
 }
 
 manifest_digest() {
-  local ref=$1 digest
+  local ref=$1 digest raw
   if ! digest=$(inspect_raw --format '{{.Manifest.Digest}}' "$ref" 2>&1); then
     echo "$digest" >&2
     return 1
   fi
+  raw=$digest
   if ! [[ $digest == sha256:* ]]; then
     digest=$(sed -n 's/^Digest:[[:space:]]*//p' <<<"$digest" | head -n 1)
   fi
-  [[ $digest == sha256:* ]] || return 1
+  if ! [[ $digest == sha256:* ]]; then
+    echo "unrecognised digest output: ${raw}" >&2
+    return 1
+  fi
   echo "$digest"
 }
 
@@ -465,7 +469,7 @@ digest_or_missing() {
   if is_missing_manifest_error <<<"$out"; then
     return 0
   fi
-  echo "${out:-could not read a manifest digest from ${ref}}" >&2
+  echo "could not read a manifest digest from ${ref}${out:+: ${out}}" >&2
   return 1
 }
 
