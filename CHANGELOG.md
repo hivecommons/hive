@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.325.0)
+
+### Added
+
+- Contributor MCP usage model (`pkg/contributorusage`): an external agent's usage state (`ok`, `limited`, `frozen`, `unknown`) and `resets_at`, from ccleft where the hive can measure the account and from the agent's own report otherwise (a reading's identity and source are set by the caller's trusted context, never by the report itself, a failed ccleft probe keeps the last ccleft verdict rather than deferring to the self-report, and no frozen reading stands longer than seven days unless repeated), plus the takeover predicate: a frozen holder's task is takeover-eligible when it is High priority and the holder has been frozen for multiple days, when it is due before the holder's usage resets, or when it has any due date and the holder is frozen with no reset. An `unknown` state is never eligible. Claim readers are not wired to it yet, so claims still release on their TTL alone ([#25288](https://github.com/hivecommons/hive/issues/25288)).
+
+### Fixed
+
+- Date every Inbox item: a Plaud recording renamed upstream no longer loses the date its old name carried. The fact keeps the recording time it already knew (and records which field it came from), and a source that never dated an item is shown under the hive's own ingest time, labelled as such on hover, instead of a "no date" row and an undated group that also split the sort from the grouping. An item can no longer reach the list without a date, and that ingest date stays put between refreshes for every source rather than reading as "just now" on each poll. A dibs idea or spek seed file sent from the Inbox no longer states that ingest date as the recording time (#25208).
+- Fix the Inbox reading pane's empty state painting under the item list: the pane's column is now reserved whether or not an item is open, so the empty state sits exactly where a selected item's content will and the layout no longer jumps on the first selection. On a phone the empty pane takes no column at all; the list keeps the full width until an item is opened (#25208).
+- The six expandable left-menu rows (Inbox, Calendar, Customers, Inception, Projects, Contributors) now use the same chevron as All agents and Hive Doctors: the same glyph and size, and it sits next to the row's icon instead of being marooned in a wide centred button box. The control is still a native button with `aria-expanded`/`aria-controls` and its Show/Hide name, and on touch screens its tap target grows with the row. Follow-up to [#25223](https://github.com/hivecommons/hive/pull/25223) and [#25342](https://github.com/hivecommons/hive/pull/25342).
+
 ## 2026-12-19 (v6.324.1)
 
 ### Fixed
