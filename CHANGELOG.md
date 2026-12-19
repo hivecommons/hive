@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.322.0)
+
+### Added
+
+- The "let hive decide" preview now shows who has already been on the item: one face per actor, newest first, with the contributor's relay id, the role they acted in, their last action and the item's commit it was on, on hover. The list is built from the hive's own records (recorded review perspectives and external verdicts, fix-pr rework runs, and the claim ledger's trail and live claim) rather than from GitHub's review authors, so work that landed under a shared contributor identity is attributed to the person whose relay did it. An actor the hive cannot resolve to a contributor (a resident reviewer, a pipeline identity) is drawn as initials with their role, never as a broken image.
+
+### Fixed
+
+- The left menu's Contributors hover now sizes to its roster, so each online contributor reads on one line (avatar, `@login`, relay id, then the working/completed counts) instead of wrapping the login and the `c-` id mid-token in a 240px box; on narrow or touch viewports it becomes a sheet-width popover that wraps only between fields and never overflows the viewport.
+
 ## 2026-12-19 (v6.321.0)
 
 ### Added
