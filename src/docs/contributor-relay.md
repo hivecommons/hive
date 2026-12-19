@@ -3145,6 +3145,7 @@ negotiated: a relay or a hub without them behaves exactly as before.
 - A parked task leaves the connection's one task slot but keeps its lease on the pause clock and its issue claim renewed, to `contribute.pause_max_hold_s`; the same item is never offered twice. It reports no progress. Past the hold the hub releases it as a hand-back (no failure, no cooldown) and sends `task_revoke` with `pause_hold_expired`.
 - `task_unpark` puts the task back in the slot when it is free, takes its lease off the pause clock and re-mints its credential on the next heartbeat. `task_release` on a parked task hands it back.
 - A parked task does not survive its connection: the hub forgets the slot on a reconnect (the lease runs out at the hold), and the relay drops its frozen agent then.
+- An operator smoke test of park, unpark and a relay restart with a parked task against a live hive, with its recorded result, is in [Task park and unpark: operator smoke test](task-park-smoke.md).
 
 Compare an unsolicited `ready` while holding a task, which the hub still books
 as `abandoned_handback` with a failure cooldown, and `task_failed`, which counts
