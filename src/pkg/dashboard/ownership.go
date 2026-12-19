@@ -15,6 +15,7 @@ import (
 	"github.com/hivecommons/hive/pkg/classify"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
+	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -94,6 +95,11 @@ const (
 	// out because the hive lacks a required capability (workflows permission,
 	// adoption disabled, etc.). This is a health item, not human work.
 	OwnershipReasonHiveCapabilityGap = "hive_capability_gap"
+	// OwnershipReasonForkRehomeTakeover: a fork PR the hive once declined to
+	// re-home, whose fork now allows maintainer edits, so the hive's own
+	// supersede carries the change instead of a person. It waits on the hive,
+	// never on a decision.
+	OwnershipReasonForkRehomeTakeover = "fork_rehome_takeover"
 )
 
 // ownershipReasonVerbs is the fixed reason-code set with the one verb each
@@ -269,6 +275,11 @@ const ownershipClockFormat = "15:04Z"
 // step it asked for and a later re-escalation repeats this reason (#13183).
 const adjudicatorHandoffReason = "The adjudicator handed this pull request to you — do the step in its \"Next step for a maintainer\" comment, then remove the reviewer-handoff and needs-human labels"
 
+// forkRehomeTakeoverWaitReason is the wait for a fork PR the hive's supersede
+// now carries. It names the actor (the hive) so the row never reads as a
+// decision still owed by a person.
+const forkRehomeTakeoverWaitReason = "The hive declined to re-home this fork once; its fork now allows maintainer edits, so the hive supersedes it with its own PR carrying the author's commits. Nothing here needs a person."
+
 func yourTurn(code, reason string) Ownership {
 	return Ownership{YourTurn: true, Verb: ownershipReasonVerbs[code], ReasonCode: code, Reason: reason}
 }
@@ -297,6 +308,14 @@ type ownershipEnv struct {
 	// (adopted_push.go); nil or "" lets a recorded answer read as the
 	// hive fixing it.
 	adoptedPushRefused func(pr github.PullRequest) string
+	// forkTakeoverInReach reports a fork PR the hive once declined to
+	// re-home and can now supersede itself (forkTakeoverInReachFor). Nil (or
+	// false) keeps the PR a person's, exactly as before.
+	forkTakeoverInReach func(pr github.PullRequest) bool
+	// isOwner is the hive's explicit owner check (dashboard.isOwnerLogin).
+	// Nil treats nobody as an owner, so the owner exemptions stay off until
+	// the dashboard installs it.
+	isOwner func(login string) bool
 	// abandonedPR reads the stage store's abandoned flag for a contributor
 	// PR (ownership_abandoned.go): the reason text and whether it is set.
 	abandonedPR func(pr github.PullRequest) (string, bool)
@@ -1015,6 +1034,15 @@ func decidePROwnership(pr github.PullRequest, held bool, env ownershipEnv) Owner
 	if labels[ownershipLabelNeedsHuman] {
 		switch {
 		case !hive:
+			// A fork PR the hive once declined to re-home is no longer a
+			// person's once its fork allows maintainer edits and every guard
+			// the tracker can see is clear: the hive's own supersede carries
+			// the change (hivecommons/hive#25366). The needs-human label the
+			// park set is lifted by that sweep; the row says it waits on the
+			// hive instead of counting as a decision nobody has left to make.
+			if env.forkTakeoverInReach != nil && env.forkTakeoverInReach(pr) {
+				return waitingElsewhereCode(OwnershipReasonForkRehomeTakeover, forkRehomeTakeoverWaitReason)
+			}
 			return yourTurn(OwnershipReasonPersonPRNeedsHuman, "Needs human review")
 		case !adjudicated:
 			return yourTurn(OwnershipReasonHivePRNeedsHuman, "Hive escalated this pull request for human review")
@@ -1367,8 +1395,36 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 		return ok && len(set) > 0
 	}
 	env.reviewSwarm.selfLogins, env.reviewSwarm.ownerLogins = reviewDeciderLoginsFor(cfg)
+	env.isOwner = ownerLoginCheck(cfg)
 	env.laneCanOpenPR = laneCanOpenPRAt(env, agentStatuses)
 	return env
+}
+
+// ownerLoginCheck is the ownership pass's copy of Server.isOwnerLogin: the
+// explicit owner identities in dashboard.authorized_users, normalised and
+// compared case-insensitively. It is never the trust tier or a merge right, so
+// a merger who is not an owner stays subject to every self-approval rule.
+// A nil config returns nil, which treats nobody as an owner.
+func ownerLoginCheck(cfg *config.Config) func(string) bool {
+	if cfg == nil {
+		return nil
+	}
+	owners := fleetreport.NormalizeLogins(cfg.Dashboard.OwnerLogins())
+	if len(owners) == 0 {
+		return nil
+	}
+	return func(login string) bool {
+		want := fleetreport.NormalizeLogin(login)
+		if want == "" {
+			return false
+		}
+		for _, owner := range owners {
+			if owner == want {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // laneCanOpenPRAt builds the lane push-rights check: the lane's agent is

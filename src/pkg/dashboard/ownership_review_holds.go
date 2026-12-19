@@ -36,6 +36,14 @@ const (
 	// the row names the missing check instead of the answered question
 	// (hivecommons/hive#23468).
 	OwnershipReasonReviewAnsweredCheckMissing = "review_answered_required_check_missing"
+	// OwnershipReasonReviewSecondApprover: a requires_human hold on a PR the
+	// author cannot release themselves. GitHub refuses an author's Approve
+	// review on their own pull request, and on a PR the owner authored the
+	// owner is the author: the recorded answer (or a verified sign-off)
+	// stands, and what is left is another trusted account's Approve review or
+	// `/hive approve` reply. It is its own wait, never a person decision the
+	// board can count and never a pin bump in the Needs human list.
+	OwnershipReasonReviewSecondApprover = "review_second_approver"
 )
 
 func init() {
@@ -43,6 +51,36 @@ func init() {
 	ownershipReasonVerbs[OwnershipReasonReviewDispatchHold] = OwnershipVerbReview
 	ownershipReasonVerbs[OwnershipReasonReviewLoopCap] = OwnershipVerbReview
 	ownershipReasonVerbs[OwnershipReasonReviewAnsweredCheckMissing] = OwnershipVerbReview
+}
+
+// needsSecondApproverReason is the wait for a requires_human hold on a PR its
+// own author cannot release. It says plainly who is needed, instead of asking
+// the author to do what GitHub refuses them.
+func needsSecondApproverReason(author string) string {
+	who := "the author"
+	if a := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(author), "@")); a != "" {
+		who = "@" + a
+	}
+	return "Waiting on a second trusted account: GitHub refuses an approval by " + who + " on their own pull request, so the review hold lifts on another trusted account's GitHub Approve review or `/hive approve` reply."
+}
+
+// answeredSecondApproverReason is the wait once the author's own decision is
+// recorded on the head: the answer stands, and only the second account's
+// approval is outstanding.
+func answeredSecondApproverReason(req review.HumanChangeRequest) string {
+	who := "Your"
+	if a := strings.TrimSpace(req.Actor); a != "" {
+		who = "@" + a + "'s"
+	}
+	return who + " decision is recorded on this head; the review hold lifts on another trusted account's GitHub Approve review or `/hive approve` reply, since GitHub refuses the author's own approval."
+}
+
+// authorIsOwner reports a PR the hive owner authored. GitHub refuses that
+// login's own Approve review, so a requires_human hold on it is a
+// second-account sign-off rather than a decision the owner can record by
+// approving. Nil is nobody (fail closed).
+func (e ownershipEnv) authorIsOwner(pr github.PullRequest) bool {
+	return e.isOwner != nil && e.isOwner(pr.Author)
 }
 
 // reviewSwarmState is what the review pipeline reads besides the verdicts:
@@ -134,17 +172,6 @@ func (e ownershipEnv) answeredApproval(pr github.PullRequest, holds []pipeline.R
 		}
 	}
 	return req, true
-}
-
-// answeredApprovalReason is the your-turn reason for a requires_human hold
-// whose question a recorded `/hive decision approve` answered on the head:
-// the answer is kept, and the row names what lifts the hold.
-func answeredApprovalReason(req review.HumanChangeRequest) string {
-	who := "Your"
-	if a := strings.TrimSpace(req.Actor); a != "" {
-		who = "@" + a + "'s"
-	}
-	return "Hive's review needs a human decision: " + who + " /hive decision approve on this head is recorded; the review hold lifts on a GitHub Approve review or a /hive approve reply"
 }
 
 // reviewAnsweredMissingCheckOwnership is the decision for a requires_human
@@ -251,7 +278,7 @@ func reportedCheckNames(pr github.PullRequest) []string {
 // admin must reconcile protection with the caller triggers
 // (hivecommons/hive#23468). A recorded `/hive decision approve` does not
 // itself lift the hold, so its reason keeps the hold-lifting instruction
-// answeredApprovalReason names.
+// answeredSecondApproverReason names.
 func reviewAnsweredMissingCheckReason(who string, missing []string, renamed []renamedRequiredCheck, decision bool) string {
 	actor := "A person"
 	if strings.TrimSpace(who) != "" {
@@ -453,7 +480,22 @@ func (e ownershipEnv) reviewHoldOwnership(pr github.PullRequest, withinAdjudicat
 			return o, true
 		}
 		if req, ok := e.answeredApproval(pr, holds); ok {
-			return yourTurn(OwnershipReasonReviewRequiresHuman, answeredApprovalReason(req)), true
+			// The answer is recorded: the question is not pending again. What
+			// remains is an approval GitHub will not take from the author,
+			// so the row names that wait instead of re-parking a decision
+			// (hivecommons/hive#25370).
+			return waitingElsewhereCode(OwnershipReasonReviewSecondApprover, answeredSecondApproverReason(req)), true
+		}
+		if e.authorIsOwner(pr) {
+			// The author holds the hive's owner role: GitHub refuses their own
+			// Approve review, so no amount of approval on their side lifts the
+			// hold. The owner's `/hive approve` reply (or a dashboard Approve)
+			// still records the decision; either way the row waits on a
+			// second trusted account, not on a person decision (the same
+			// owner self-review exemption #25152 applies to external
+			// verdicts, read honestly here because the merge gate itself is
+			// unchanged).
+			return waitingElsewhereCode(OwnershipReasonReviewSecondApprover, needsSecondApproverReason(pr.Author)), true
 		}
 		if o, ok := e.reviewDeciderOwnership(pr, holds); ok {
 			return o, true

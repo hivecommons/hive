@@ -93,6 +93,10 @@ type requiresHumanEligibility struct {
 	// the row entered 085.
 	Since time.Time
 	Now   time.Time
+	// Answered is true when a person's recorded decision stands on the head
+	// after the verdict that asked it. A question that is answered is not an
+	// open question: the delegate may default-approve without re-asking.
+	Answered bool
 	// Soak and SensitiveSoak are the configured soaks, from
 	// decisions.delegate.requires_human_default_approve.soak and
 	// decisions.delegate.requires_human_default_approve.sensitive_soak
@@ -120,7 +124,7 @@ func requiresHumanDefaultApproveEligible(e requiresHumanEligibility) (bool, stri
 		return false, "the security review routed the head to a person"
 	case reviewQuestionUnresolvedFindings(agg):
 		return false, "the review has findings on the head"
-	case requiresHumanOpenQuestion(agg):
+	case requiresHumanOpenQuestion(agg) && !e.Answered:
 		return false, "the review ends in an open question"
 	case requiresHumanProvenanceCall(agg):
 		return false, "the review is a provenance or licence call"
@@ -160,6 +164,14 @@ func requiresHumanOpenQuestion(agg review.Aggregate) bool {
 		}
 	}
 	return false
+}
+
+// requiresHumanQuestionAnswered reports a person's recorded decision on head
+// that stands after the verdict agg asking it. It reads the same ledger the
+// your-turn decision does, so an answered question neither re-parks the row
+// nor keeps the delegate from default-approving it.
+func requiresHumanQuestionAnswered(repos []string, number int, head string, agg review.Aggregate) bool {
+	return stageTrackerRecordedReviewAnswer(repos, number, head, &agg)
 }
 
 // requiresHumanProvenanceCall reports a review note that is a provenance or
@@ -221,6 +233,14 @@ func (s *Server) autoApproveRequiresHuman(ctx context.Context, cands []requiresH
 				_, short, _ := strings.Cut(c.Repo, "/")
 				e.Verdict, e.VerdictKnown = lookup(short, c.Number, c.Head)
 			}
+		}
+		if e.VerdictKnown {
+			// A question a person already answered is not open: without this
+			// the recorded question kept the delegate off a verified head
+			// forever, and the hive re-asked what was settled
+			// (hivecommons/hive#25370).
+			_, short, _ := strings.Cut(c.Repo, "/")
+			e.Answered = requiresHumanQuestionAnswered([]string{c.Repo, short}, c.Number, c.Head, e.Verdict)
 		}
 		// Everything but the sensitive-path soak first, so a head still
 		// inside the normal soak costs no GitHub read.

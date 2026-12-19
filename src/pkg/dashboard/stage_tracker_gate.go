@@ -320,15 +320,18 @@ func stageTrackerHumanGateReasons(it StageTrackerItem) []string {
 	// A requires_human verdict is a live ask only while the hive parks the
 	// PR on it. Off the park the person has answered (or the head is not
 	// there yet): the verdict for the head stays as it was recorded.
-	review := pr && stageTrackerHumanGateOnHead(it.ReviewActivity, it.Head) && it.ReviewActivity.State == "human_decision" && target
+	// An answered review question keeps the recorded answer as the row's
+	// state, not a fresh ask (stageTrackerReviewDecisionAnsweredHere).
+	answeredReview := stageTrackerReviewDecisionAnsweredHere(it)
+	review := pr && stageTrackerHumanGateOnHead(it.ReviewActivity, it.Head) && it.ReviewActivity.State == "human_decision" && target && !answeredReview
 	if review {
 		out = append(out, gateReasonReview)
 	}
 	decisionStage := it.Stage == trackerNumberNeedsDecision || (!pr && it.Stage == trackerNumberIssueDecision)
-	labelled := decisionStage || slices.Contains(it.Modifiers, modNeedsDecision) || slices.Contains(it.Modifiers, modNeedsHuman)
+	labelled := (decisionStage || slices.Contains(it.Modifiers, modNeedsDecision) || slices.Contains(it.Modifiers, modNeedsHuman)) && !answeredReview
 	// needs_human alone (triage needed, a human author's turn, ready for
 	// human merge) is a decision only where a decision can be recorded.
-	bare := stageTrackerNeedsHuman(it) && !slices.Contains(stageTrackerHumanGateAuthorDCO, strings.TrimSpace(it.Reason)) && target
+	bare := stageTrackerNeedsHuman(it) && !slices.Contains(stageTrackerHumanGateAuthorDCO, strings.TrimSpace(it.Reason)) && target && !answeredReview
 	blocked := it.Blocker != nil && strings.TrimSpace(it.Blocker.Short) != ""
 	if (labelled || bare) && strings.TrimSpace(it.UnauthorizedStep) == "" && !blocked && !review {
 		out = append(out, gateReasonDecision)

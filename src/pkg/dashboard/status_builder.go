@@ -425,6 +425,9 @@ func (o statusOptions) ownershipEnvAdjust(env *ownershipEnv) {
 	env.mergeLaneTakesAuthor = o.mergeLaneTakesAuthor
 	env.trustedBotReviewAdvisory = o.trustedBotReviewAdvisory
 	env.supersededPR = o.supersededPR
+	// A needs-human labelled fork PR the hive's supersede can now carry is
+	// the hive's, not a person's (forkTakeoverInReachFor).
+	env.forkTakeoverInReach = forkTakeoverInReachFor(o.stageStore(), env.reviewSwarm.org)
 	if o.hub != nil && o.hub.server != nil {
 		server := o.hub.server
 		env.stuckDelegatedDecision = func(repo string, number int) (string, bool) {
