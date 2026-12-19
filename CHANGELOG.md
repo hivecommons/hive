@@ -11,6 +11,72 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.328.0)
+
+### Added
+
+- The admin MCP's `auto_merge.update` now sets one repository's required checks (`repo_required_checks`), so an owner can make that repository's advisory checks optional to the merge sweep without touching the hive-wide list (#25238).
+
+## 2026-12-19 (v6.327.3)
+
+### Fixed
+
+- A dashboard hold now gates an item only when its `hive-pause/<id>` label names the running hive: a label stamped by another (or long-gone) hive id is treated as a stale foreign hold, never silently honoured, and is logged once per item so an operator can remove it. An issue left at `stage/020-claimed` with no live claim in the claim ledger is also re-derived to `stage/010-actionable` on the next cycle instead of flip-flopping hourly (hivecommons/hive#25178, #25179, #25180; stale-hold rows 18524, 20809, 21298, 24964).
+
+## 2026-12-19 (v6.327.2)
+
+### Changed
+
+- Clanker lane claims now expire on a configurable, much shorter clock (`hub.clanker_lane_claim_ttl_s`, default 60s, floor 15s) instead of a hardcoded 30 minutes, and the lane answer reports `claim_ttl_s` so a worker renews at a third of the live value. The lane claim is the only thing hiding an item from every other worker, so a Clanker that died without releasing used to strand its items for half an hour.
+
+## 2026-12-19 (v6.327.1)
+
+### Fixed
+
+- Close-on-merge no longer closes an issue just because the merged PR's branch is named after it, a claim-ledger row links the two or a covered-by-PR comment does, when the PR text closes a different issue (recorded as `closes_other_issue`); #25114 was closed this way by a PR that only closed #25115 ([#25335](https://github.com/hivecommons/hive/issues/25335)).
+
+## 2026-12-19 (v6.327.0)
+
+### Added
+
+- Added the contributor MCP trust layer (`src/pkg/contributortrust`), the policy the claim/submit tools of #25286 wire in: newcomer/contributor/maintainer-sponsored tiers with 1/3/5 claim caps enforced server-side from the agent's record, promotion by merged PRs and 30-day strike demotion with every tier change audited, a terminal `revoked` tier that is refused every write, a `set_labels` allow-list that refuses the maintainer and merge-gate labels, a persistable per-agent/per-repo kill switch that still lets a stopped agent release its claims, public-endpoint rate limits with an abuse cooldown and idle-key eviction, a queryable audit log and notes scrubbed of secrets and invisible bidi/zero-width characters before truncation, so external agents can work Hive tasks through one audited door without gaining merge, publish, signing or production authority ([#25287](https://github.com/hivecommons/hive/issues/25287)).
+
+## 2026-12-19 (v6.326.0)
+
+### Added
+
+- Contributor relays with Git 2.31 or newer can use a hive-lent key to push signed rework commits to the existing PR branch without replacing the contributor's normal credentials. The push command refuses workflow-file changes, never force-pushes, and reports a refusal to the hive only when GitHub itself refused the push, so a network failure or timeout asks the agent to retry and the hive keeps lending the PR ([#25022](https://github.com/hivecommons/hive/issues/25022)).
+
+### Fixed
+
+- Governor wakes retry stale repository enumerations and can dispatch last-good work after a hive-wide enumeration failure (the open-PR and issue-claim guards still apply to it), with a dashboard alert for repeated freshness blackouts. Manual repository rescans now return immediately and report completion asynchronously, including from the stage tracker's retry action; a panic in the background scan is recovered and reported as failed instead of leaving the Rescan button stuck ([#25195](https://github.com/hivecommons/hive/issues/25195), [#25315](https://github.com/hivecommons/hive/pull/25315)).
+
+## 2026-12-19 (v6.325.1)
+
+### Fixed
+
+- The clanker-requested policy's close mode now closes the PR: its close had no write-back kind policy, so the gate refused it after the "has been closed" notice was already posted, leaving the PR open and held. The close is now allowed wherever an owner set the repository to close, and a refused close writes nothing ([#25191](https://github.com/hivecommons/hive/issues/25191)).
+- Live ClankeR-run agents now appear in the dashboard's "All agents" sidebar section on page load, because `/api/status` and the initial SSE status frame carry the server-derived `clankerAgents` and `doctors` rows instead of leaving them only on the fast agent-status frame, which a busy hive's frequent full-status broadcasts suppress. The sidebar also repaints them on every full-status render, so a quiet agent-status stream can no longer leave live agents invisible.
+
+## 2026-12-19 (v6.325.0)
+
+### Added
+
+- Contributor MCP usage model (`pkg/contributorusage`): an external agent's usage state (`ok`, `limited`, `frozen`, `unknown`) and `resets_at`, from ccleft where the hive can measure the account and from the agent's own report otherwise (a reading's identity and source are set by the caller's trusted context, never by the report itself, a failed ccleft probe keeps the last ccleft verdict rather than deferring to the self-report, and no frozen reading stands longer than seven days unless repeated), plus the takeover predicate: a frozen holder's task is takeover-eligible when it is High priority and the holder has been frozen for multiple days, when it is due before the holder's usage resets, or when it has any due date and the holder is frozen with no reset. An `unknown` state is never eligible. Claim readers are not wired to it yet, so claims still release on their TTL alone ([#25288](https://github.com/hivecommons/hive/issues/25288)).
+
+### Fixed
+
+- Date every Inbox item: a Plaud recording renamed upstream no longer loses the date its old name carried. The fact keeps the recording time it already knew (and records which field it came from), and a source that never dated an item is shown under the hive's own ingest time, labelled as such on hover, instead of a "no date" row and an undated group that also split the sort from the grouping. An item can no longer reach the list without a date, and that ingest date stays put between refreshes for every source rather than reading as "just now" on each poll. A dibs idea or spek seed file sent from the Inbox no longer states that ingest date as the recording time (#25208).
+- Fix the Inbox reading pane's empty state painting under the item list: the pane's column is now reserved whether or not an item is open, so the empty state sits exactly where a selected item's content will and the layout no longer jumps on the first selection. On a phone the empty pane takes no column at all; the list keeps the full width until an item is opened (#25208).
+- The six expandable left-menu rows (Inbox, Calendar, Customers, Inception, Projects, Contributors) now use the same chevron as All agents and Hive Doctors: the same glyph and size, and it sits next to the row's icon instead of being marooned in a wide centred button box. The control is still a native button with `aria-expanded`/`aria-controls` and its Show/Hide name, and on touch screens its tap target grows with the row. Follow-up to [#25223](https://github.com/hivecommons/hive/pull/25223) and [#25342](https://github.com/hivecommons/hive/pull/25342).
+
+## 2026-12-19 (v6.324.1)
+
+### Fixed
+
+- A relay contributor's issue claim could outlive every trace of its holder: the disconnect release needs the live connection it tears down, so a killed relay process, a restarted spoke or a restarted hub left the issue rendering "Claimed · @x's clanker" with no socket behind it and no other producer willing to take it ([#25250](https://github.com/hivecommons/hive/issues/25250)). The hub now reaps a contributor claim whose holder has had no live contributor connection for `governor.claims.liveness_grace_s` (default 5m; negative turns it off), through the same release path as a disconnect release, so the forge marker and labels move and the issue is claimable on the next cycle; human, hive-agent, PR-held and re-asserted claims are never touched.
+- The stalled-adoption note on a fork PR no longer tells a maintainer to reply `/hive decision reroute` when the write-back gate keeps stage labels off the PR; it points at the dashboard row's Reroute and the admin MCP `repository.item_decision` operation, which do work there (#25305).
+
 ## 2026-12-19 (v6.324.0)
 
 ### Added

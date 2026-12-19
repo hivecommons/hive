@@ -477,6 +477,9 @@ components:
           type: string
         dashboardUrl:
           type: string
+        tunnelContributeUrl:
+          type: string
+          description: Relay configuration URL for a connected self-hosted spoke tunnel. Omitted when unavailable.
         snapshotUrl:
           type: string
         acmmLevel:

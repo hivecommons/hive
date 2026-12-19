@@ -7,9 +7,10 @@ import (
 
 // The Inbox list order (newest first, deterministically). The listing
 // aggregates items from several sources, so an order keyed on RecordedAt
-// alone is not total: items can share a timestamp, and sources without a
-// date produce a zero RecordedAt that must never sort ahead of a dated item.
-// sortItems therefore applies this total order:
+// alone is not total: items can share a timestamp, and a source that bypassed
+// the date resolver (dates.go) can produce a zero RecordedAt that must never
+// sort ahead of a dated item. A listed item is dated before it gets here, so
+// the zero case is defensive. sortItems therefore applies this total order:
 //
 //  1. RecordedAt descending. Items with no timestamp at all sort last,
 //     never first, and never interleave with dated items.
@@ -27,8 +28,8 @@ func sortItems(items []Item) {
 }
 
 // ReverseOldest turns the newest-first total order into the oldest-first one
-// in place. It reverses only the dated items: the undated tail stays pinned
-// last, in both directions, so "No date" never opens the list. The order
+// in place. It reverses only the dated items: a tail still missing a date (a
+// source that bypassed dates.go) stays pinned last, in both directions. The order
 // stays one total order across every source; the client's date groups are
 // derived from the same RecordedAt that drove the sort.
 func ReverseOldest(items []Item) {
