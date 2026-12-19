@@ -216,6 +216,7 @@ ENV_UNSET=(
   -u HIVE_CONTRIBUTOR_QUOTA_WEEKLY_MIN_REMAINING_PCT -u HIVE_CONTRIBUTOR_QUOTA_SIMPLE_MIN_REMAINING_PCT
   -u HIVE_CONTRIBUTOR_QUOTA_MEDIUM_MIN_REMAINING_PCT -u HIVE_CONTRIBUTOR_QUOTA_COMPLEX_MIN_REMAINING_PCT
   -u HIVE_CONTRIBUTOR_QUOTA_UNKNOWN_MIN_REMAINING_PCT
+  -u TZ
 )
 for name in ANTHROPIC_API_KEY OPENROUTER_API_KEY OPENAI_API_KEY OPENAI_HOST \
   OPENAI_BASE_PATH GOOGLE_API_KEY GOOSE_API_KEY GOOSE_PROVIDER GOOSE_MODEL \
@@ -379,10 +380,13 @@ echo "-- golden: unset krun leaves the launch command byte for byte (#12199) --"
 GOLDEN_DIR="$ROOT/src/deploy/testdata"
 for runtime in docker podman; do
   for value in unset empty; do
+    # TZ is pinned, not just unset: with TZ empty the recipe falls back to
+    # /etc/localtime, whose zone differs per host, and the golden is byte
+    # for byte (#25504).
     if [ "$value" = unset ]; then
-      OUT="$(run_contributor "$runtime")"; RC=$?
+      OUT="$(run_contributor "$runtime" TZ=UTC)"; RC=$?
     else
-      OUT="$(run_contributor "$runtime" HIVE_CONTAINER_OCI_RUNTIME=)"; RC=$?
+      OUT="$(run_contributor "$runtime" HIVE_CONTAINER_OCI_RUNTIME= TZ=UTC)"; RC=$?
     fi
     check "$runtime launch with krun $value succeeds" "0" "$RC"
     GOT="$(normalized_capture)"
