@@ -61,4 +61,5 @@ current deployment.
 
 - [Model rankings](model-rankings.md) — evidence breadth, difficulty mix, adjusted score and confidence tiers.
 - [Head-to-head evaluation](contribute-eval.md) — the opt-in eval task mode: sandboxed same-issue runs, pairwise scoring, Bradley-Terry ratings and the optional blinded judge.
+- [Consolidator proof run](consolidator-proof-run.md) — proof artifact from the consolidator bundling exercise; no code depends on it.
 - [`readme/`](readme/README.md) — graphics and chart data used by the root README.
