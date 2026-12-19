@@ -165,9 +165,20 @@ else
 fi
 PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" MOCK_CANDIDATE_GENERATION=300 MOCK_STABLE_GENERATION=200 \
   "$promoter" publish-stable ghcr.io/hivecommons/hive sha256:candidate false >/dev/null
-grep -q -- '-t ghcr.io/hivecommons/hive:stable ghcr.io/hivecommons/hive@sha256:candidate' "$capture" \
+grep -qF -- '-t ghcr.io/hivecommons/hive:stable' "$capture" \
+  && grep -qF -- 'ghcr.io/hivecommons/hive@sha256:candidate' "$capture" \
   && pass "publish-stable retags stable by digest when generation advances" \
   || bad "publish-stable did not retag stable by digest on a forward generation"
+grep -qF -- '-t ghcr.io/hivecommons/hive:latest' "$capture" \
+  && pass "publish-stable moves latest together with stable" \
+  || bad "publish-stable did not retag latest alongside stable"
+dry=$(PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$tmp/dry" MOCK_CANDIDATE_GENERATION=300 MOCK_STABLE_GENERATION=200 \
+  "$promoter" publish-stable ghcr.io/hivecommons/hive sha256:candidate true)
+if [[ ! -e $tmp/dry ]] && grep -qF 'hive:latest' <<<"$dry"; then
+  pass "publish-stable dry run names latest and creates nothing"
+else
+  bad "publish-stable dry run touched tags or omitted latest (output: ${dry})"
+fi
 rm -f "$capture"
 if PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" MOCK_STABLE_FAILURE=1 \
     "$promoter" publish-stable ghcr.io/hivecommons/hive sha256:candidate false >/dev/null 2>&1; then

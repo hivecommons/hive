@@ -6,6 +6,7 @@ SOAK_HOURS_DEFAULT=24
 RELEASE_BRANCH_DEFAULT=v5
 CANDIDATE_CHANNEL_DEFAULT=candidate
 STABLE_CHANNEL_DEFAULT=stable
+LATEST_CHANNEL_DEFAULT=latest
 IMAGE_NAMES_DEFAULT="hive hive-contributor hive-hub"
 BLOCKER_LABEL_DEFAULT=release-blocker
 SMOKE_VAR_DEFAULT=STABLE_SMOKE_EVIDENCE
@@ -23,7 +24,7 @@ usage: $0 decide|promote|publish-stable
 Subcommands:
   decide          Evaluate env-provided gate facts and print decision=<promote|hold>.
   promote         Resolve GHCR/GitHub evidence, evaluate, and optionally move stable.
-  publish-stable  Move one IMAGE:stable to DIGEST after the monotonic guard passes.
+  publish-stable  Move one IMAGE:stable and IMAGE:latest to DIGEST after the monotonic guard passes.
 USAGE
 }
 
@@ -455,6 +456,8 @@ publish_stable_from_source() {
   local image=$1 source_ref=$2 dry_run=${3:-true}
   local stable_channel=${STABLE_CHANNEL:-$STABLE_CHANNEL_DEFAULT}
   local stable_ref="${image}:${stable_channel}"
+  local latest_channel=${LATEST_CHANNEL:-$LATEST_CHANNEL_DEFAULT}
+  local latest_ref="${image}:${latest_channel}"
   local candidate_generation stable_generation
   candidate_generation=$(generation_for_ref "$source_ref")
   if (( candidate_generation == 0 )); then
@@ -467,10 +470,13 @@ publish_stable_from_source() {
     return 0
   fi
   if bool "$dry_run"; then
-    echo "DRY-RUN: would promote ${stable_ref} to ${source_ref} (generation ${candidate_generation} > ${stable_generation})"
+    echo "DRY-RUN: would promote ${stable_ref} and ${latest_ref} to ${source_ref} (generation ${candidate_generation} > ${stable_generation})"
   else
-    echo "Promoting ${stable_ref} to ${source_ref} (generation ${candidate_generation} > ${stable_generation})"
-    docker buildx imagetools create -t "$stable_ref" "$source_ref"
+    echo "Promoting ${stable_ref} and ${latest_ref} to ${source_ref} (generation ${candidate_generation} > ${stable_generation})"
+    # :latest follows :stable (#25245): same digest, same monotonic guard, one
+    # create call. v5's docker.yml still writes :latest on its own merges until
+    # a v5-side change lands, so the next promotion realigns it.
+    docker buildx imagetools create -t "$latest_ref" -t "$stable_ref" "$source_ref"
   fi
 }
 
