@@ -1251,3 +1251,14 @@ console.log('ok');
 		t.Fatalf("node failed: %v\n%s", err, out)
 	}
 }
+
+// TestMergedPopEscapesCardBodyClip: the Recent merges and merge-queue
+// popovers are not cut off by the card body's overflow:hidden when the
+// Activity Monitor list is short (hivecommons/hive#25258).
+func TestMergedPopEscapesCardBodyClip(t *testing.T) {
+	html := indexHTML(t)
+	want := `.dash-card-body:has(.ham-merged-pop:not([hidden])) { overflow: visible; }`
+	if !strings.Contains(html, want) {
+		t.Fatalf("index.html is missing %q", want)
+	}
+}

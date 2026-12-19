@@ -1,0 +1,1 @@
+- The Activity Monitor's Recent merges and merge-queue popovers are no longer cut off when the list below them is short ([#25258](https://github.com/hivecommons/hive/issues/25258)).
