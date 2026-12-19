@@ -263,7 +263,7 @@ func TestForkRehomeRefusedTestDeletingHeadCarriesFence(t *testing.T) {
 		t.Fatalf("record fence = %q, want %q", rec.AdoptDiffFence, contributorLaneReasonTestsRemoved)
 	}
 	// The carried-fence gate is what makes the copy a person's merge.
-	gate := &gh.PullRequest{Number: 90, Body: gh.Ptr(body), Head: &gh.PullRequestBranch{SHA: gh.Ptr("aaa")}}
+	gate := &gh.PullRequest{Number: gh.Ptr(90), Body: gh.Ptr(body), Head: &gh.PullRequestBranch{SHA: gh.Ptr("aaa")}}
 	if got := h.e.carriedFenceGate(context.Background(), "acme/widget", "acme", "widget", gate); got != contributorLaneReasonTestsRemoved {
 		t.Fatalf("carried-fence gate = %q, want %q (the copy would merge unattended)", got, contributorLaneReasonTestsRemoved)
 	}
