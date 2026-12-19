@@ -88,6 +88,12 @@ function render(clankerAgents, options) {
     extractFunction(html, '_clankerItemsText'),
     extractFunction(html, '_sidebarClankerAgents'),
     extractFunction(html, '_sidebarUnregisteredClankerRoles'),
+    extractFunction(html, '_clankerPersistKey'),
+    extractFunction(html, '_clankerDomKey'),
+    extractFunction(html, '_clankerSafeURL'),
+    extractFunction(html, '_clankerActiveItemURL'),
+    extractFunction(html, '_clankerActiveItemHTML'),
+    extractFunction(html, '_clankerInstanceHTML'),
     extractFunction(html, '_sidebarDoctors'),
     extractFunction(html, '_doctorKey'),
     extractFunction(html, 'ocUpdateSidebarAgents'),
@@ -108,7 +114,7 @@ function render(clankerAgents, options) {
 function rows(body) {
   // A hover may carry literal newlines, so rows are delimited by their end,
   // not by line breaks.
-  return body.match(/<div class="oc-nav-item oc-clanker-agent"[\s\S]*?ClankeR<\/span><\/div>/g) || [];
+  return body.match(/<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header[^"]*"[\s\S]*?(?:ClankeR|external)<\/span><\/button>/g) || [];
 }
 
 function titleOf(row) {
@@ -137,7 +143,7 @@ test('seven instances of one role collapse to one row with a ×7 suffix', () => 
   assert.match(lines[0], /@clubanderson/);
   assert.match(lines[1], /@kellyaa/);
   assert.doesNotMatch(lines[1], /×/, 'a single instance has no count suffix');
-  assert.match(lines[1], /ClankeR<\/span><\/div>$/, 'the ClankeR badge stays the last element');
+  assert.match(lines[1], /ClankeR<\/span><\/button>$/, 'the ClankeR badge stays the last element');
   // The section count is unchanged: it counts instances, not groups.
   assert.equal(count, '(8)', 'All agents (n) keeps counting represented instances');
 });
@@ -153,7 +159,7 @@ test('the grouped hover lists every member relay id, oldest first', () => {
   const title = titleOf(row);
   assert.match(title, /^scanner is running in clubanderson's ClankeR/);
   assert.ok(title.includes('c-first, c-mid, c-late'), 'oldest first: ' + title);
-  assert.match(title, /3 relay instances, oldest first:/);
+  assert.match(title, /3 instances, oldest first:/);
 });
 
 test('a missing since does not lose its relay id or break the row', () => {
@@ -164,14 +170,14 @@ test('a missing since does not lose its relay id or break the row', () => {
   ];
   const [row] = rows(render(instances).body);
   const title = titleOf(row);
-  assert.match(title, /3 relay instances, oldest first:/);
+  assert.match(title, /3 instances, oldest first:/);
   assert.ok(title.includes('c-new, c-no-since, (relay id unavailable)'), title);
 });
 
-test('a single instance keeps the existing row markup and classes', () => {
+test('a single instance keeps the row identity attributes and classes', () => {
   const { body } = render([clanker('kellyaa', 'scanner', 'c-k1', '2026-12-10T00:00:00Z')]);
   const [row] = rows(body);
-  assert.match(row, /class="oc-nav-item oc-clanker-agent"/);
+  assert.match(row, /class="oc-nav-item oc-clanker-agent oc-clanker-group-header collapsed"/);
   assert.match(row, /data-clanker-agent="scanner:kellyaa"/);
   assert.match(row, /data-clanker-contributor="c-k1"/);
   assert.match(row, /class="oc-clanker-owner">@kellyaa</);
@@ -179,8 +185,8 @@ test('a single instance keeps the existing row markup and classes', () => {
   assert.doesNotMatch(row, /oc-clanker-count/, 'no count suffix for one instance');
   assert.doesNotMatch(row, /data-clanker-count/);
   const title = titleOf(row);
-  assert.match(title, /\(c-k1\)$/, 'the single relay id stays in the hover');
-  assert.doesNotMatch(title, /relay instances/);
+  assert.match(title, /\(c-k1\)/, 'the single relay id stays in the hover');
+  assert.doesNotMatch(title, /instances, oldest first/);
 });
 
 test('different logins and roles group independently', () => {
@@ -201,13 +207,16 @@ test('different logins and roles group independently', () => {
   assert.equal(count, '(4)');
 });
 
-test('a grouped row is not an activation target', () => {
+test('a grouped row only toggles its own panel', () => {
   const [row] = rows(render([
     clanker('clubanderson', 'scanner', 'c-1', '2026-12-10T00:00:00Z'),
     clanker('clubanderson', 'scanner', 'c-2', '2026-12-11T00:00:00Z'),
   ]).body);
-  assert.doesNotMatch(row, /data-action/, 'no action is silently broadened to every instance');
-  assert.doesNotMatch(row, /role="button"|tabindex=/);
+  assert.deepEqual(row.match(/data-action="[^"]*"/g), ['data-action="ocToggleClankerInstances"'],
+    'the only action is the disclosure, never one broadened to every instance');
+  assert.match(row, /aria-expanded="false"/, 'starts collapsed');
+  assert.match(row, /aria-controls="oc-clanker-instances-scanner-clubanderson"/, 'names its own panel');
+  assert.doesNotMatch(row, /role="button"|tabindex=/, 'a native button needs neither');
 });
 
 test('malformed entries render without throwing', () => {
