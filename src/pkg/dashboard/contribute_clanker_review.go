@@ -22,15 +22,33 @@ const (
 	clankerReviewOfferTTL     = clankerLaneClaimTTL // an offer is useless once its lane claim has lapsed
 )
 
+// clankerReviewDisconnectGrace is how long an offer outlives the last
+// connection of the relay session it was made to. It outlasts the relay's
+// longest reconnect backoff (MAX_RECONNECT_DELAY_MS, 60 s), so a socket blip
+// does not throw away a review whose result is still coming, while a relay
+// that crashed or was stopped stops fencing the PR well before the offer TTL.
+// A variable so tests can shorten it.
+var clankerReviewDisconnectGrace = 2 * time.Minute
+
 type clankerReviewOffer struct {
-	TaskID     string
-	Repo       string
-	Number     int
-	HeadSHA    string
-	Title      string
-	Login      string
+	TaskID  string
+	Repo    string
+	Number  int
+	HeadSHA string
+	Title   string
+	Login   string
+	// Identity is identityOf the connection the offer was made to (login plus
+	// relay session label), so disconnect and restart handling release only
+	// that relay's review.
+	Identity   string
 	OfferedAt  time.Time
 	Submitting bool
+}
+
+// live reports whether the offer still holds its PR and its login: it is
+// being submitted, or it is inside the offer TTL.
+func (o clankerReviewOffer) live(now time.Time) bool {
+	return o.Submitting || now.Sub(o.OfferedAt) < clankerReviewOfferTTL
 }
 
 func (h *ContributeWSHub) isClankerReviewer(c *ContributorConnection) bool {
@@ -103,7 +121,7 @@ func (h *ContributeWSHub) clankerReviewInFlight(c *ContributorConnection, now ti
 	h.clankerReviewMu.Lock()
 	defer h.clankerReviewMu.Unlock()
 	for _, offer := range h.clankerReviewOffers {
-		if strings.EqualFold(offer.Login, login) && (offer.Submitting || now.Sub(offer.OfferedAt) < clankerReviewOfferTTL) {
+		if strings.EqualFold(offer.Login, login) && offer.live(now) {
 			return true
 		}
 	}
@@ -118,7 +136,7 @@ func (h *ContributeWSHub) activeClankerReviewTasks(now time.Time) map[string]*WS
 	defer h.clankerReviewMu.Unlock()
 	tasks := make(map[string]*WSTaskAssign, len(h.clankerReviewOffers))
 	for _, offer := range h.clankerReviewOffers {
-		if offer.Submitting || now.Sub(offer.OfferedAt) < clankerReviewOfferTTL {
+		if offer.live(now) {
 			tasks[strings.ToLower(offer.Login)] = &WSTaskAssign{
 				TaskID: offer.TaskID, Kind: "clanker-review", Role: clankerReviewRole,
 				Repo: offer.Repo, Number: offer.Number, Title: offer.Title,
@@ -146,7 +164,7 @@ func (h *ContributeWSHub) claimClankerReview(c *ContributorConnection, queue []g
 		h.clankerReviewOffers = make(map[string]clankerReviewOffer)
 	}
 	for id, offer := range h.clankerReviewOffers {
-		if !offer.Submitting && now.Sub(offer.OfferedAt) >= clankerReviewOfferTTL {
+		if !offer.live(now) {
 			delete(h.clankerReviewOffers, id)
 			claims.Release(clankerReviewRole, offer.Repo, offer.Number, offer.Login)
 		}
@@ -193,7 +211,7 @@ func (h *ContributeWSHub) claimClankerReview(c *ContributorConnection, queue []g
 			continue
 		}
 		taskID := clankerReviewTaskIDPrefix + randomHex(8)
-		h.clankerReviewOffers[taskID] = clankerReviewOffer{TaskID: taskID, Repo: entry.Repo, Number: entry.Number, HeadSHA: entry.HeadSHA, Title: entry.Title, Login: login, OfferedAt: now}
+		h.clankerReviewOffers[taskID] = clankerReviewOffer{TaskID: taskID, Repo: entry.Repo, Number: entry.Number, HeadSHA: entry.HeadSHA, Title: entry.Title, Login: login, Identity: identityOf(c), OfferedAt: now}
 		h.logger.Info("[contribute-ws] clanker review offered", "username", login, "task", taskID, "repo", entry.Repo, "number", entry.Number, "head", entry.HeadSHA)
 		return &WSMessage{Type: clankerReviewAssignType, Seq: h.nextSeq(), Kind: "clanker-review", TaskID: taskID, Repo: entry.Repo, Number: entry.Number, HeadSHA: entry.HeadSHA, BaseBranch: entry.BaseRef, Title: entry.Title, Prompt: clankerReviewPrompt(entry)}
 	}
@@ -229,6 +247,117 @@ func (h *ContributeWSHub) releaseClankerReviewOffer(taskID, login string, cooldo
 	h.finishClankerReviewLocked(offer, cooldown)
 }
 
+// abandonClankerReviews releases, without a cooldown, every offer that match
+// selects and that is not already being submitted: its relay is gone, never
+// started it, or lost the reviewer assignment. The PR goes back to the shared
+// reviewer lane and the login back to ordinary dispatch at once instead of
+// waiting out the offer TTL. A result that arrives later matches no offer
+// and is refused.
+func (h *ContributeWSHub) abandonClankerReviews(match func(clankerReviewOffer) bool, why string) int {
+	h.clankerReviewMu.Lock()
+	var dropped []clankerReviewOffer
+	for _, offer := range h.clankerReviewOffers {
+		if offer.Submitting || !match(offer) {
+			continue
+		}
+		h.finishClankerReviewLocked(offer, 0)
+		dropped = append(dropped, offer)
+	}
+	h.clankerReviewMu.Unlock()
+	for _, offer := range dropped {
+		h.logger.Info("[contribute-ws] clanker review offer released", "task", offer.TaskID, "username", offer.Login, "repo", offer.Repo, "number", offer.Number, "head", offer.HeadSHA, "reason", why)
+	}
+	return len(dropped)
+}
+
+// abandonClankerReviewsForIdentity releases the offers made to one relay
+// session (identityOf).
+func (h *ContributeWSHub) abandonClankerReviewsForIdentity(identity, why string) int {
+	if identity == "" {
+		return 0
+	}
+	return h.abandonClankerReviews(func(o clankerReviewOffer) bool { return strings.EqualFold(o.Identity, identity) }, why)
+}
+
+// clankerReviewReadyGrace keeps a `ready` that crossed a just-sent offer on
+// the wire from releasing it: only an offer older than this is treated as
+// lost when its relay session asks for new work.
+const clankerReviewReadyGrace = 30 * time.Second
+
+// abandonClankerReviewsOnReady releases the offers of a relay session that
+// asked for ordinary work: a relay running a review never does, so it no
+// longer has the review (it restarted or lost it).
+func (h *ContributeWSHub) abandonClankerReviewsOnReady(identity string, now time.Time) int {
+	if identity == "" {
+		return 0
+	}
+	return h.abandonClankerReviews(func(o clankerReviewOffer) bool {
+		return strings.EqualFold(o.Identity, identity) && now.Sub(o.OfferedAt) >= clankerReviewReadyGrace
+	}, "the relay session asked for new work while holding the offer")
+}
+
+// abandonClankerReviewsForLogin releases every offer held by a GitHub login,
+// whichever of its relay sessions it was made to.
+func (h *ContributeWSHub) abandonClankerReviewsForLogin(login, why string) int {
+	if strings.TrimSpace(login) == "" {
+		return 0
+	}
+	return h.abandonClankerReviews(func(o clankerReviewOffer) bool { return strings.EqualFold(o.Login, login) }, why)
+}
+
+// identityConnected reports whether any registered connection carries identity.
+func (h *ContributeWSHub) identityConnected(identity string) bool {
+	h.mu.RLock()
+	conns := make([]*ContributorConnection, 0, len(h.connections))
+	for _, c := range h.connections {
+		conns = append(conns, c)
+	}
+	h.mu.RUnlock()
+	for _, c := range conns {
+		c.mu.Lock()
+		id := identityOf(c)
+		c.mu.Unlock()
+		if strings.EqualFold(id, identity) {
+			return true
+		}
+	}
+	return false
+}
+
+// releaseClankerReviewsAfterDisconnect runs when a connection is deregistered.
+// A review holds no issue lease, so the ordinary disconnect release never
+// reaches it: once no connection of that relay session has come back within
+// clankerReviewDisconnectGrace, its offer is released instead of fencing the
+// PR and the login until the offer TTL (a relay crash or restart mid-review).
+func (h *ContributeWSHub) releaseClankerReviewsAfterDisconnect(identity string) {
+	if h == nil || identity == "" || h.identityConnected(identity) {
+		return
+	}
+	h.clankerReviewMu.Lock()
+	held := false
+	for _, offer := range h.clankerReviewOffers {
+		if strings.EqualFold(offer.Identity, identity) {
+			held = true
+			break
+		}
+	}
+	h.clankerReviewMu.Unlock()
+	if !held {
+		return
+	}
+	time.AfterFunc(clankerReviewDisconnectGrace, func() {
+		select {
+		case <-h.stopCh:
+			return
+		default:
+		}
+		if h.identityConnected(identity) {
+			return
+		}
+		h.abandonClankerReviewsForIdentity(identity, "relay did not reconnect after a disconnect")
+	})
+}
+
 func (h *ContributeWSHub) finishClankerReviewLocked(offer clankerReviewOffer, cooldown time.Duration) {
 	if cooldown > 0 {
 		if h.clankerReviewSkips == nil {
@@ -251,10 +380,27 @@ func (s *wsSession) handleClankerReviewResult(msg WSMessage) {
 		return
 	}
 	var report review.PerspectiveReport
-	if msg.Result != "completed" || json.Unmarshal([]byte(msg.ReviewReport), &report) != nil || report.Perspective != review.PerspectiveCorrectness || time.Since(offer.OfferedAt) >= clankerReviewOfferTTL {
+	failure := ""
+	switch {
+	case msg.Result != "completed":
+		failure = "relay reported the review failed"
+		if msg.Reason != "" {
+			failure += ": " + msg.Reason
+		}
+	case !offer.live(time.Now()):
+		failure = "result arrived after the offer expired"
+	default:
+		if err := json.Unmarshal([]byte(msg.ReviewReport), &report); err != nil {
+			failure = "review report is not valid JSON: " + err.Error()
+		} else if report.Perspective != review.PerspectiveCorrectness {
+			failure = fmt.Sprintf("review report perspective is %q, want %q", report.Perspective, review.PerspectiveCorrectness)
+		}
+	}
+	if failure != "" {
 		h.finishClankerReviewLocked(offer, clankerReviewSkipFor)
 		h.clankerReviewMu.Unlock()
-		h.logger.Info("[contribute-ws] clanker review failed", "task", msg.TaskID, "reason", msg.Reason)
+		h.logger.Info("[contribute-ws] clanker review failed", "task", msg.TaskID, "username", login, "repo", offer.Repo, "number", offer.Number, "head", offer.HeadSHA, "reason", failure)
+		h.recordDecision(login, decisionRefused, msg.TaskID, offer.Repo, offer.Number, "clanker review not submitted: "+failure+"; head skipped for this contributor for an hour")
 		return
 	}
 	if !strings.EqualFold(report.Repo, offer.Repo) || report.Number != offer.Number || !strings.EqualFold(report.HeadSHA, offer.HeadSHA) {

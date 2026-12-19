@@ -17853,7 +17853,16 @@ function handleMessage(data, hub) {
       hub.readyOutstanding = false;
       if (refuseOutOfScopeAssignment(hub, msg)) break;
       let reason;
-      if (batch.enabled()) reason = 'review_batch_bounded';
+      // The same per-hub controls task_assign honours: a hive the contributor
+      // disabled, one whose intake the operator stopped (hivectl relay
+      // intake), or one that is not the active polling slot gets no review,
+      // so it cannot make this relay clone a repository and spend the model
+      // credential on it (hivecommons/hive#25133).
+      if (hub.disabled) reason = 'review_hub_disabled';
+      else if (hubIntakeStopped(hub)) reason = 'review_intake_stopped';
+      else if (shuttingDown) reason = 'review_relay_shutting_down';
+      else if (hub !== hubs[activeHubIndex]) reason = 'review_hub_not_active';
+      else if (batch.enabled()) reason = 'review_batch_bounded';
       else if (currentTask || activeFixWorkerFor(msg)) reason = 'review_while_task_active';
       else if (quotaHoldActive() || loginHoldActive() || !evaluateContributorQuota(msg, undefined, { hub }).admit) reason = 'review_local_hold';
       if (reason) {
@@ -18704,6 +18713,14 @@ function cleanup() {
   // the release through the disconnect handler's cooldown path (#5097).
   dropAllParkedTasks('the relay is shutting down');
   if (currentTask && currentTask.kind === 'clanker-review') {
+    // A review holds no lease the socket drop would release, so hand the
+    // offer back now; otherwise the hub fences the PR and this login until
+    // its disconnect grace runs out (hivecommons/hive#25133). Best effort:
+    // the socket may already be gone.
+    const reviewHub = currentTaskHub();
+    try {
+      if (reviewHub) sendTo(reviewHub, { type: 'task_declined', seq: nextSeq(), task_id: currentTask.task_id, task_gen: currentTask.task_gen, reason: 'review_relay_shutting_down' });
+    } catch (_) { /* socket already closed */ }
     currentTask = null;
     if (evalChild && !evalChild.killed) evalChild.kill('SIGKILL');
     releaseQuotaPoolReservation();
