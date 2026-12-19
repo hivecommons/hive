@@ -221,6 +221,10 @@ type ContributorConnection struct {
 	// that survives the demotion and distinguishes this connection from an
 	// ordinary relay, for which the Clanker admission does not apply.
 	clankerAgentAdmitted bool
+	// clankerAgentByOwner is true when clankerAgent was set because an owner
+	// assigned an ownerAssignableClankerRoles role, not because the relay asked.
+	// Clearing that assignment clears clankerAgent again.
+	clankerAgentByOwner bool
 	// roleSince is when this connection took its current role: connectedAt
 	// for the role it was admitted with, reset by a live role change. The
 	// max_runners cap ranks a login's runners of one role by it, so lowering
@@ -1094,6 +1098,12 @@ type WSMessage struct {
 	// (completion_signal head_pushed). Optional and additive; an older relay
 	// omits it.
 	HeadSHA string `json:"head_sha,omitempty"`
+	// ReviewReport and ReviewBody carry an owner-assigned ClankeR review's
+	// verdict JSON and comment (clanker_review_result, hivecommons/hive#25133);
+	// HeadSHA above carries the reviewed head on clanker_review_assign and
+	// clanker_review_result. Additive.
+	ReviewReport string `json:"review_report,omitempty"`
+	ReviewBody   string `json:"review_body,omitempty"`
 	// ReleaseReason is the relay's own account of how the task ended:
 	// head_pushed (released for CI/review after a push) or no_head (finished
 	// without pushing anything). Recorded on the run; never selection input.
@@ -1740,6 +1750,19 @@ type ContributeWSHub struct {
 	// evalBaseResolver is a test hook for the base-commit lookup; nil means
 	// the read-only GitHub resolver.
 	evalBaseResolver evalBaseResolver
+	// clankerReviewOffers are the live owner-assigned ClankeR review offers
+	// (hivecommons/hive#25133; contribute_clanker_review.go), and
+	// clankerReviewSkips the PR heads a login failed to review recently.
+	clankerReviewMu     sync.Mutex
+	clankerReviewOffers map[string]clankerReviewOffer // by TaskID
+	clankerReviewSkips  map[string]time.Time          // login|repo#number@head -> until
+	// clankerReviewQueue, clankerReviewSubmit and clankerReviewRun are test
+	// hooks: the review queue (nil means reviewQueueSnapshot), the verdict
+	// submission (nil means GHClient.SubmitExternalVerdict) and how the
+	// submission runs (nil means its own goroutine).
+	clankerReviewQueue  func(time.Time) ([]ghpkg.ReviewQueueEntry, error)
+	clankerReviewSubmit func(context.Context, ghpkg.ExternalVerdictRequest) (ghpkg.ExternalVerdictResult, error)
+	clankerReviewRun    func(func())
 	// fixSched is the per-contributor red-PR fix scheduler behind stage 072
 	// (hivecommons/hive#12436; contribute_fixqueue.go). fixOwners maps a
 	// lower-cased username to the PR keys in their queue so Resolve can find
@@ -3455,6 +3478,7 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 			c.profile.AgentRoleGrants = append([]string(nil), grants...)
 		}
 		wasClanker := c.clankerAgent
+		wasByOwner := c.clankerAgentByOwner
 		oldRole := c.role
 		oldRoleSince := c.roleSince
 		c.assignedRole = assignedRole
@@ -3466,10 +3490,35 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 			c.roleSince = time.Now()
 		}
 		c.mu.Unlock()
-		// A live Clanker cannot be re-pointed at a role its grant does not
-		// name: the admission gate runs again for the NEW role, and a refusal
-		// leaves the connection on the role it was admitted for.
-		if wasClanker {
+		switch {
+		case ownerAssignableClankerRoles[effectiveRole]:
+			// hivecommons/hive#25133: an owner assignment of a ClankeR role puts
+			// this connection on the ClankeR path, behind the same grant gate a
+			// relay that asked for it passes.
+			if ok, reason := h.roleClaimAllowedForRunner(c, effectiveRole, true); !ok {
+				c.mu.Lock()
+				c.role = oldRole
+				c.roleSince = oldRoleSince
+				c.mu.Unlock()
+				h.logger.Warn("[contribute-ws] refusing owner ClankeR role assignment",
+					"id", c.connID, "username", identityOf(c), "role", effectiveRole, "reason", reason)
+				continue
+			}
+			c.mu.Lock()
+			c.clankerAgent = true
+			c.clankerAgentAdmitted = true
+			c.clankerAgentByOwner = true
+			c.mu.Unlock()
+		case wasByOwner:
+			// The owner moved this relay off its owner-assigned ClankeR role.
+			c.mu.Lock()
+			c.clankerAgent = false
+			c.clankerAgentByOwner = false
+			c.mu.Unlock()
+		case wasClanker:
+			// A live Clanker cannot be re-pointed at a role its grant does not
+			// name: the admission gate runs again for the NEW role, and a refusal
+			// leaves the connection on the role it was admitted for.
 			if ok, reason := h.roleClaimAllowedForRunner(c, effectiveRole, true); !ok {
 				c.mu.Lock()
 				c.role = oldRole
@@ -3724,6 +3773,9 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 			// #22316/#22336: an eval run's terminal report. Stored in the
 			// separate eval log only - never the task-run log.
 			s.handleEvalResult(msg)
+		case clankerReviewResultType:
+			// hivecommons/hive#25133: an owner-assigned ClankeR review's result.
+			s.handleClankerReviewResult(msg)
 		case "standby_declare":
 			s.handleStandbyDeclare(msg)
 		case "standby_release":
@@ -4169,6 +4221,22 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	// identity that follows are decided here, on the server, from the
 	// authenticated profile and the live config.
 	clankerAgent := msg.ClankerAgent
+	// hivecommons/hive#25133: an owner-assigned ClankeR role puts this
+	// connection on the ClankeR path without the relay asking for it.
+	clankerAgentByOwner := false
+	if !clankerAgent && hasOwnerAgentRoleAssignment(profile) && ownerAssignableClankerRoles[requestedRole] {
+		probe := &ContributorConnection{profile: profile}
+		if ok, reason := h.roleClaimAllowedForRunner(probe, requestedRole, true); ok {
+			clankerAgent = true
+			clankerAgentByOwner = true
+		} else {
+			// The owner's assignment no longer holds (grant or role removed).
+			// Fall back to general work instead of refusing the connection.
+			h.logger.Info("[contribute-ws] owner-assigned ClankeR role not admitted; general work instead",
+				"username", profile.GitHubUsername, "role", requestedRole, "reason", reason)
+			requestedRole = ""
+		}
+	}
 	probeContributor := &ContributorConnection{profile: profile}
 	if requestedRole != "" || clankerAgent {
 		if ok, reason := h.roleClaimAllowedForRunner(probeContributor, requestedRole, clankerAgent); !ok {
@@ -4316,6 +4384,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		assignedRole:          assignedRole,
 		clankerAgent:          clankerAgent,
 		clankerAgentAdmitted:  clankerAgent,
+		clankerAgentByOwner:   clankerAgentByOwner,
 		connectedAt:           now,
 		roleSince:             now,
 		lastPong:              now,
@@ -5233,6 +5302,18 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 			h.logger.Log(context.Background(), level, "[contribute-ws] failed to send eval_assign", "error", err, "eval_id", task.EvalID)
 			return true
 		}
+	case task.Type == clankerReviewAssignType:
+		// hivecommons/hive#25133: a ClankeR review holds a lane claim and an
+		// offer, both released when the frame never reaches the relay.
+		if err := s.contributor.send(*task); err != nil {
+			level := slog.LevelWarn
+			if errors.Is(err, websocket.ErrCloseSent) {
+				level = slog.LevelInfo
+			}
+			h.logger.Log(context.Background(), level, "[contribute-ws] failed to send clanker_review_assign; releasing the claim", "error", err, "task", task.TaskID)
+			h.releaseClankerReviewOffer(task.TaskID)
+			return true
+		}
 	case task.Type == "task_assign_external":
 		if err := s.contributor.send(*task); err != nil {
 			// ErrCloseSent is expected teardown, not a hub defect (#16496, #23916).
@@ -5398,6 +5479,10 @@ func (s *wsSession) handleTaskDeclined(msg WSMessage) {
 	h := s.h
 	contributor := s.contributor
 	if contributor == nil {
+		return
+	}
+	if strings.HasPrefix(msg.TaskID, clankerReviewTaskIDPrefix) {
+		s.h.releaseClankerReviewOffer(msg.TaskID)
 		return
 	}
 	contributor.mu.Lock()

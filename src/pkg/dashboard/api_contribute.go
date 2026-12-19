@@ -1578,6 +1578,12 @@ func contributorAgentRoleAssignableRoles(cfg *config.Config) []string {
 				roles = append(roles, role)
 			}
 		}
+		clankerRoles := cfg.Hub.ClankerAgentRoleSet()
+		for role := range ownerAssignableClankerRoles {
+			if clankerRoles[role] {
+				roles = append(roles, role)
+			}
+		}
 	}
 	seen := map[string]bool{}
 	out := make([]string, 0, len(roles))

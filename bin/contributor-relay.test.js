@@ -25384,6 +25384,115 @@ test('eval: a failed agent run reports a failed eval_result, not task_failed (#2
   } finally { teardown(relay); }
 });
 
+// ── Owner-assigned ClankeR reviews (hivecommons/hive#25133) ──
+// The hub sends clanker_review_assign for one PR head; the relay reviews a
+// credential-free checkout and reports both agent-written files in
+// clanker_review_result. The hub, not the relay, posts the review.
+
+const CLANKER_REVIEW_HEAD = 'abc123def4567890abc123def4567890abc12345';
+
+function clankerReviewAssign(relay, hub, over) {
+  relay.handleMessage(JSON.stringify(Object.assign({
+    type: 'clanker_review_assign',
+    task_id: 'crv-0123456789abcdef',
+    kind: 'clanker-review',
+    repo: 'foo/bar',
+    number: 7,
+    head_sha: CLANKER_REVIEW_HEAD,
+    title: 'a change',
+    url: 'https://github.com/foo/bar/pull/7',
+    forge: 'github',
+    host: 'github.com',
+    prompt: 'Review foo/bar#7.',
+  }, over || {})), hub);
+}
+
+function clankerReviewGitReplies(args) {
+  if (args.includes('rev-parse')) return `${CLANKER_REVIEW_HEAD}\n`;
+  return null;
+}
+
+function clankerReviewScratch(relay, taskID) {
+  const name = fs.readdirSync(relay.__tmpDir).find(n => n.startsWith(`review-${taskID}-`));
+  assert.ok(name, `no review scratch directory for ${taskID}`);
+  return path.join(relay.__tmpDir, name);
+}
+
+test('clanker review: relay_capabilities declares clanker_review_v1', () => {
+  const relay = loadRelay({ backend: 'copilot' });
+  try {
+    assert.ok(relay.RELAY_CAPABILITIES.includes('clanker_review_v1'));
+    assert.ok(relay.detectCapabilities().relay_capabilities.includes('clanker_review_v1'));
+  } finally { teardown(relay); }
+});
+
+test('clanker review: clanker_review_assign is declined while a real task is active', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless' });
+  try {
+    const hub = relay.getHubs()[0];
+    relay.setCurrentTask({ task_id: 'ct-real', kind: 'issue', repo: 'foo/bar', number: 6, title: 'real work' });
+    clankerReviewAssign(relay, hub);
+    const declined = relay.__sent.find(m => m.type === 'task_declined');
+    assert.ok(declined, 'expected a task_declined');
+    assert.strictEqual(declined.reason, 'review_while_task_active');
+    assert.strictEqual(declined.task_id, 'crv-0123456789abcdef');
+    assert.strictEqual(relay.getCurrentTask().task_id, 'ct-real', 'the real task must be untouched');
+    assert.ok(!relay.__sent.some(m => m.type === 'clanker_review_result'));
+  } finally { teardown(relay); }
+});
+
+test('clanker review: the review agent environment has no GitHub token', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies });
+  const previous = process.env;
+  process.env = { ...previous, GH_TOKEN: 'gh-test', GITHUB_TOKEN: 'github-test', GH_ENTERPRISE_TOKEN: 'ent-test', GITHUB_PAT: 'pat-test' };
+  try {
+    const hub = relay.getHubs()[0];
+    clankerReviewAssign(relay, hub);
+    const run = relay.__execFileCalls.find(c => c.opts && c.opts.env && c.opts.cwd && /review-checkout$/.test(c.opts.cwd));
+    assert.ok(run, `the review agent was not spawned: ${JSON.stringify(relay.__execFileCalls.map(c => c.bin))}`);
+    for (const name of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_PAT']) {
+      assert.ok(!Object.hasOwn(run.opts.env, name), `${name} reached the review agent`);
+    }
+    const gitCalls = relay.__execFileSyncCalls.filter(c => c.bin === 'git').map(c => c.args.join(' '));
+    assert.ok(gitCalls.some(c => c.includes('clone') && c.includes('https://github.com/foo/bar.git')), `no credential-free clone: ${gitCalls.join(' | ')}`);
+    assert.ok(gitCalls.some(c => c.includes('remote set-url --push') && c.includes('no-push-allowed-in-review://invalid')), `push URL not invalidated: ${gitCalls.join(' | ')}`);
+    assert.ok(gitCalls.some(c => c.includes('checkout') && c.includes(CLANKER_REVIEW_HEAD)), `head not pinned: ${gitCalls.join(' | ')}`);
+  } finally { process.env = previous; teardown(relay); }
+});
+
+test('clanker review: result frame carries the verdict and comment files', () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies, execFileResult: { defer: true } });
+  try {
+    const hub = relay.getHubs()[0];
+    clankerReviewAssign(relay, hub);
+    assert.ok(relay.__sent.some(m => m.type === 'task_accepted' && m.task_id === 'crv-0123456789abcdef'), 'the review task was not accepted');
+    const scratch = clankerReviewScratch(relay, 'crv-0123456789abcdef');
+    fs.writeFileSync(path.join(scratch, 'hive-review-verdict.json'), '{"verdict":"approve"}');
+    fs.writeFileSync(path.join(scratch, 'hive-review-comment.md'), 'Looks correct.');
+    relay.__completeDeferredExecFile(null);
+    const result = relay.__sent.find(m => m.type === 'clanker_review_result');
+    assert.ok(result, 'no clanker_review_result frame');
+    assert.strictEqual(result.result, 'completed');
+    assert.strictEqual(result.review_report, '{"verdict":"approve"}');
+    assert.strictEqual(result.review_body, 'Looks correct.');
+    assert.strictEqual(result.repo, 'foo/bar');
+    assert.strictEqual(result.number, 7);
+    assert.strictEqual(result.head_sha, CLANKER_REVIEW_HEAD);
+    assert.strictEqual(relay.getCurrentTask(), null, 'the review task slot must be released');
+  } finally { teardown(relay); }
+
+  const missing = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies, execFileResult: { defer: true } });
+  try {
+    const hub = missing.getHubs()[0];
+    clankerReviewAssign(missing, hub, { task_id: 'crv-fedcba9876543210' });
+    missing.__completeDeferredExecFile(null);
+    const result = missing.__sent.find(m => m.type === 'clanker_review_result');
+    assert.ok(result, 'no clanker_review_result frame');
+    assert.strictEqual(result.result, 'failed');
+    assert.ok(!result.review_report, 'a missing verdict file must not report one');
+  } finally { teardown(missing); }
+});
+
 test('#22606 opt-in works with HIVE_HUB unset (default hub counts as one hive)', () => {
   const consoleLib = require('./lib/contributor-console.js');
   const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'console-defhub-'));

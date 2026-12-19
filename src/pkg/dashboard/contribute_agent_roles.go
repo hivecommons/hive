@@ -34,6 +34,11 @@ var roleClaimNeedsGrant = map[string]bool{
 	scheduler.RoleHiveDoctor: true,
 }
 
+// ownerAssignableClankerRoles are the roles an owner may assign from "Acting
+// as" that run on the ClankeR path (hub.clanker_agent_roles plus a per-login
+// hub.clanker_agent_grants entry) instead of the contributor-delegation path.
+var ownerAssignableClankerRoles = map[string]bool{"reviewer": true}
+
 var trustTierRank = map[string]int{
 	"newcomer":    0,
 	"advisor":     0,

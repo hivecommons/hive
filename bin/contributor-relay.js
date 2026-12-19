@@ -2191,7 +2191,7 @@ function detectRelayVersion() {
 // bumped here and stays in step with the hub, keeping
 // TestRelayProtocolVersionMatchesHub honest. Lent push is advertised only
 // outside admission checks and when Git is at least 2.31.
-const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1'];
+const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1', 'clanker_review_v1'];
 if (!CHECK_ADMISSION && fixPush.supportsGit()) RELAY_CAPABILITIES.push('fix_lent_push_v1');
 
 // ── Stage-072 `fix-pr` interrupts (hivecommons/hive#12436) ──────────────────
@@ -11018,6 +11018,162 @@ function cleanupEvalScratch(scratchRoot) {
 // The in-flight eval child, so revoke/shutdown can kill it.
 let evalChild = null;
 
+// ── Owner-assigned ClankeR reviews (hivecommons/hive#25133) ─────────────────
+// An owner can set this relay to review PRs from the hive dashboard. The hub
+// then sends clanker_review_assign: one PR at one head, no credential, lease
+// or claim. The agent reviews a credential-free clone and writes a verdict
+// file and a comment file; the relay sends their contents back in
+// clanker_review_result and the HUB posts the review. Nothing here talks to
+// GitHub with a credential, and pushes are blocked as for eval.
+const CLANKER_REVIEW_ARTIFACT_MAX_BYTES = 65536;
+let clankerReviewChild = null;
+
+// prepareClankerReviewWorktree clones the PR's repository without
+// credentials, checks out the offered head, verifies it and applies the
+// push blocks. Returns { dir } or throws with a reason.
+function prepareClankerReviewWorktree(task, scratchRoot) {
+  const dir = path.join(scratchRoot, 'review-checkout');
+  const url = `https://github.com/${task.repo}.git`;
+  const run = (args, opts) => execFileSync('git', args, { encoding: 'utf8', ...opts });
+  run(['clone', '--quiet', url, dir]);
+  run(['-C', dir, 'fetch', '--quiet', 'origin', `pull/${task.number}/head`]);
+  run(['-C', dir, 'checkout', '--quiet', '--detach', String(task.head_sha || '')]);
+  const head = String(run(['-C', dir, 'rev-parse', 'HEAD']) || '').trim();
+  if (!task.head_sha || head !== task.head_sha) throw new Error('head mismatch');
+  run(['-C', dir, 'remote', 'set-url', '--push', 'origin', 'no-push-allowed-in-review://invalid']);
+  fs.mkdirSync(path.join(dir, '.git', 'hooks'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.git', 'hooks', 'pre-push'), '#!/bin/sh\necho "hive review sandbox: git push refused" >&2\nexit 1\n', { mode: 0o755 });
+  try { fs.chmodSync(path.join(dir, '.git', 'hooks', 'pre-push'), 0o755); } catch (_) { /* mode set at write */ }
+  return { dir };
+}
+
+// readClankerReviewArtifact reads one agent-written file, bounded and
+// redacted, or '' when it is absent.
+function readClankerReviewArtifact(file) {
+  try {
+    if (!fs.existsSync(file)) return '';
+    return redactTokens(fs.readFileSync(file, 'utf8').slice(0, CLANKER_REVIEW_ARTIFACT_MAX_BYTES));
+  } catch (_) {
+    return '';
+  }
+}
+
+// finishClankerReviewTask sends the clanker_review_result frame, cleans up
+// and asks for the next piece of work.
+function finishClankerReviewTask(hub, task, scratchRoot, failureReason, verdictText, commentText) {
+  if (failureReason) {
+    console.error(`Review task ${task.task_id} failed: ${failureReason}`);
+  } else {
+    console.log(`Review task ${task.task_id} completed for ${task.repo}#${task.number}; the hive posts the review`);
+  }
+  sendTo(hub, {
+    type: 'clanker_review_result',
+    seq: nextSeq(),
+    task_id: task.task_id,
+    task_gen: task.task_gen,
+    repo: task.repo,
+    number: task.number,
+    head_sha: task.head_sha,
+    result: failureReason ? 'failed' : 'completed',
+    reason: failureReason || undefined,
+    review_report: verdictText || undefined,
+    review_body: commentText || undefined,
+    ...effectiveSelectionFields(),
+  });
+  cleanupEvalScratch(scratchRoot);
+  currentTask = null;
+  currentTaskStartedAt = null;
+  writeRelayStatus();
+  releaseQuotaPoolReservation();
+  taskAssignedAt = 0;
+  if (STANDBY_MODE) {
+    console.log('Standby mode: review task complete; remaining connected without requesting ordinary work');
+  } else {
+    requestWork(hubs[activeHubIndex] || hub, 'clanker_review_result');
+  }
+}
+
+// runClankerReviewTask runs one sandboxed review (the runEvalTask sandbox:
+// no GitHub credential, gh shim on PATH, pushes blocked) and reports it.
+function runClankerReviewTask(task, hub) {
+  let scratchRoot;
+  try {
+    scratchRoot = fs.mkdtempSync(path.join(path.dirname(TASK_FILE), `review-${task.task_id}-`));
+  } catch (e) {
+    finishClankerReviewTask(hub, task, '', `cannot create the review scratch directory: ${e.message}`);
+    return;
+  }
+  console.log(`Review task assigned: ${sanitizeHubText(taskDisplay(task))} (head ${sanitizeHubText(task.head_sha || '')}) from ${hub.url}`);
+  const shimDir = path.join(scratchRoot, 'shim');
+  try {
+    writeEvalGhShim(shimDir);
+  } catch (e) {
+    finishClankerReviewTask(hub, task, scratchRoot, `cannot write the review gh shim: ${e.message}`);
+    return;
+  }
+  let worktree;
+  try {
+    worktree = prepareClankerReviewWorktree(task, scratchRoot);
+  } catch (e) {
+    finishClankerReviewTask(hub, task, scratchRoot, `cannot prepare the review checkout: ${e.message}`);
+    return;
+  }
+  const env = evalChildEnv(shimDir);
+  const verdictFile = path.join(scratchRoot, 'hive-review-verdict.json');
+  const commentFile = path.join(scratchRoot, 'hive-review-comment.md');
+  const prompt = `${task.prompt || ''}\n\nThe checkout is at ${worktree.dir}. Write the verdict JSON to ${verdictFile} and the comment to ${commentFile}.`;
+  let built;
+  try {
+    built = buildHeadlessArgv(prompt);
+  } catch (e) {
+    finishClankerReviewTask(hub, task, scratchRoot, `backend cannot run headless: ${e.message}`);
+    return;
+  }
+  const { bin, args } = built;
+  console.log(`Review: running ${bin} (one-shot, sandboxed) for ${task.repo}#${task.number}`);
+  let settled = false;
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    if (clankerReviewChild && !clankerReviewChild.killed) clankerReviewChild.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+  }, HEADLESS_TASK_TIMEOUT_MS);
+  if (timeout.unref) timeout.unref();
+  const child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: worktree.dir, env });
+  clankerReviewChild = child;
+  // Output is drained so the child never blocks on a full pipe; only the
+  // two files are reported.
+  if (child.stdout) child.stdout.on('data', () => {});
+  if (child.stderr) child.stderr.on('data', () => {});
+  if (child.stdin) {
+    child.stdin.on('error', () => { /* closed stdin is not a failure */ });
+    child.stdin.end(built.input);
+  }
+  const onDone = (code, signal, spawnError) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timeout);
+    if (clankerReviewChild === child) clankerReviewChild = null;
+    if (!currentTask || currentTask.task_id !== task.task_id) {
+      cleanupEvalScratch(scratchRoot);
+      return;
+    }
+    let failureReason = '';
+    if (spawnError) {
+      failureReason = `review CLI could not start: ${spawnError.message}`;
+    } else if (timedOut || signal === 'SIGKILL') {
+      failureReason = `review task exceeded ${HEADLESS_TASK_TIMEOUT_MS / 60000}min and was killed`;
+    } else if (code !== 0 || signal) {
+      failureReason = `review CLI exited with error: ${code !== null && code !== undefined ? `code ${code}` : `signal ${signal}`}`;
+    }
+    const verdictText = readClankerReviewArtifact(verdictFile);
+    const commentText = readClankerReviewArtifact(commentFile);
+    if (!failureReason && !verdictText) failureReason = 'the review agent wrote no verdict file';
+    finishClankerReviewTask(hub, task, scratchRoot, failureReason, verdictText, commentText);
+  };
+  child.on('error', err => onDone(null, null, err));
+  child.on('close', (code, signal) => onDone(code, signal, null));
+}
+
 function runHeadlessTask(task) {
   const prompt = resolveTaskPrompt(task);
   // Start state for the end-of-turn head check: the one-shot child's exit IS
@@ -17620,6 +17776,45 @@ function handleMessage(data, hub) {
       }
       break;
 
+    case 'clanker_review_assign': {
+      // hivecommons/hive#25133: the hive owner set this relay to review PRs.
+      // The owner's assignment is the opt-in; the local holds still apply,
+      // since a review spends the contributor's tokens.
+      hub.noWorkStreak = 0;
+      hub.noWorkReason = null;
+      hub.noWorkState = null;
+      allEmptyAnnounced = null;
+      hub.noWorkCountsSaid = false;
+      setQueueState(null);
+      hub.readyOutstanding = false;
+      if (refuseOutOfScopeAssignment(hub, msg)) break;
+      if (batch.enabled()) {
+        console.log(`Declining review task ${taskKey(msg)} - bounded batch run takes no review work`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'review_batch_bounded' });
+        break;
+      }
+      if (currentTask || activeFixWorkerFor(msg)) {
+        console.log(`Declining review task ${taskKey(msg)} - a real task is active`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'review_while_task_active' });
+        break;
+      }
+      if (quotaHoldActive() || loginHoldActive() || !evaluateContributorQuota(msg, undefined, { hub }).admit) {
+        console.log(`Declining review task ${taskKey(msg)} - local capacity guard (quota or login hold)`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'review_local_hold' });
+        break;
+      }
+      invalidateAllReadyRetries('task assigned');
+      currentTask = msg;
+      Object.defineProperty(currentTask, '_hub', { value: hub, enumerable: false, writable: true, configurable: true });
+      currentTaskStartedAt = new Date().toISOString();
+      taskAssignedAt = Date.now();
+      writeRelayStatus();
+      activeHubIndex = hubs.indexOf(hub);
+      sendTo(hub, { type: 'task_accepted', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen });
+      runClankerReviewTask(msg, hub);
+      break;
+    }
+
     case 'eval_assign': {
       // #22316/#22339: eval work arrives as its own eval_assign frame, never
       // a task_assign: no credential, lease or claim travels with it, and the
@@ -19081,6 +19276,9 @@ if (CHECK_ADMISSION) {
     detectEvalTestCommand,
     runEvalTask,
     failEvalTask,
+    // Owner-assigned ClankeR reviews (hivecommons/hive#25133).
+    prepareClankerReviewWorktree,
+    runClankerReviewTask,
     EVAL_PR_URL_RE,
     // #7778: the headless lease-renewal tick and whether its timer is armed.
     headlessProgressTick,
