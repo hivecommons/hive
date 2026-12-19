@@ -48,8 +48,26 @@ but not what the lanes think of the author tier or health, which they keep.
 Per issue the hooks also run in ledger order, so a release's re-read always
 follows its own claim's label writes rather than racing them
 (hivecommons/hive#14201).
+
+The contributor MCP queue (`src/pkg/contributorqueue`,
+[#25286](https://github.com/hivecommons/hive/issues/25286)) plans the stage
+moves an external agent's tool calls imply (claim, submit, release, park) and
+refuses any edge the issue graph below does not draw, but it performs them
+only through its `Store`. That `Store` is not wired yet; whatever implements
+it must route each `stage/*` write through `stagelabels.Enforce` like the
+claim hooks above, so the single-writer rule still holds. The queue's ledger
+comment also carries a
+`<!-- hive:claim who=<sponsor>/<name> kind=contributor at=<RFC3339> until=<RFC3339> -->`
+record, which the issue reconciler reads like any other claim marker, so the
+reconciler derives the same `020` the queue wrote instead of replacing it. The
+`at=` and `until=` fields are load-bearing: `at=` is restamped on every
+heartbeat and bounds the claim's lifetime to the TTL from its last write, and a
+record copied without them reads as lapsed. The queue honours `hive:claim` and
+contributor markers only in comments by the configured `LedgerAuthor` login (set it to the
+same App bot login the reconciler trusts); a marker from any other account is ignored.
+
 The hub's label writes are also journaled against the item's `updated_at`
-from that read: the mutation journal otherwise treats "remove `stage/020`
+from the reconcile's fresh re-read (`Enforce`, above): the mutation journal otherwise treats "remove `stage/020`
 from #N" as applied forever, so a label another writer put back could never
 come off again — the reconciler kept logging the remove while GitHub kept
 the label (hivecommons/hive#12443).
@@ -167,7 +185,8 @@ stateDiagram-v2
     s020 --> s018: claim released or lapsed with no PR on a proposal (not a regression)
     s030 --> s018: PR request failed / start mark lapsed with no PR on a proposal
     s040 --> s018: covering PR merged with Refs (hive/partially-addressed; progress, not a regression) or closed unmerged on a proposal
-    s020 --> s045: claim lapses on a parked issue
+    s020 --> s045: claim lapses on a parked issue; report_blocked(needs-decision) on a fresh claim
+    s030 --> s045: report_blocked(needs-decision) parks an in-progress issue
     s045 --> s010: eligible /hive approve or /hive decision (ordinary un-park; needs-human lifts for every applier; hold remains)
     s045 --> s015: park label removed by hand on an untriaged issue (approved-direction itself counts as triage, so /hive approve lands on 010)
     s020 --> s030: PR under way (hive-open-pr request or start marker naming a branch)
@@ -2160,12 +2179,13 @@ reported from #13041 / #13042 where `hive/claimed-by-clubanderson` appeared):
 a per-login label mints one label per person in every repo and leaks
 identities into the label vocabulary. The claimant's login lives in the
 claim record (ledger), the `<!-- hive:claim who=<login> … -->` marker
-comment and the dashboard claim detail (`@login` next to the claim).
+comment (an MCP-queue agent claim writes `who=<sponsor>/<name>` instead, never a login, so it does not satisfy the contributor-lane claim-marker path and relies on the registry path) and the dashboard claim detail (`@login` next to the claim).
 
 | Claim | Marker | Label |
 |---|---|---|
 | A person — dashboard, `/claim`, hivectl, or a Copilot CLI / Claude Code / Codex session acting on their behalf | `kind=human who=<login>` | `hive/claimed-by-human` |
 | A relay contributor or external bot | `kind=contributor` / `kind=external`, `who=<login>` | `hive/claimed-by-human` |
+| An external agent claiming through the contributor MCP queue | `kind=contributor`, `who=<sponsor>/<name>` | `hive/claimed-by-human` |
 | A hive agent with no human principal | `kind=agent who=<agent>` | `hive/claimed-by-<agent>` (e.g. `hive/claimed-by-scanner`) |
 
 **A person outranks a contributor, ledger entry or not.** The ledger ranks
