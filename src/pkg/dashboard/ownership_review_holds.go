@@ -39,7 +39,7 @@ const (
 	// OwnershipReasonReviewSecondApprover: a requires_human hold on a PR the
 	// author cannot release themselves. GitHub refuses an author's Approve
 	// review on their own pull request, and on a PR the owner authored the
-	// owner is the author: the recorded answer (or a verified sign-off)
+	// owner is the author: the recorded approval
 	// stands, and what is left is another trusted account's Approve review or
 	// `/hive approve` reply. It is its own wait, never a person decision the
 	// board can count and never a pin bump in the Needs human list.
@@ -466,31 +466,14 @@ func (e ownershipEnv) reviewHoldOwnership(pr github.PullRequest, withinAdjudicat
 		// anybody else authored can be approved by the person who recorded
 		// the answer, so their row keeps asking them for it (#25370's
 		// author-is-owner scope; the unsatisfiable owner-authored case).
-		answer, answered := e.answeredApproval(pr, holds)
-		if e.authorIsOwner(pr) {
-			// The author holds the hive's owner role: GitHub refuses their own
-			// Approve review, so no amount of approval on their side lifts the
-			// hold. The owner's `/hive approve` reply (or a dashboard Approve)
-			// still records the decision; either way the row waits on a
-			// second trusted account, not on a person decision (the same
-			// owner self-review exemption #25152 applies to external
-			// verdicts, read honestly here because the merge gate itself is
-			// unchanged).
-			if answered {
-				// The answer is recorded: the question is not pending again.
-				// What remains is an approval GitHub will not take from the
-				// author, so the row names that wait instead of re-parking a
-				// decision (hivecommons/hive#25370).
+		if answer, answered := e.answeredApproval(pr, holds); answered {
+			if e.authorIsOwner(pr) {
 				return waitingElsewhereCode(OwnershipReasonReviewSecondApprover, answeredSecondApproverReason(answer)), true
 			}
-			return waitingElsewhereCode(OwnershipReasonReviewSecondApprover, needsSecondApproverReason(pr.Author)), true
-		}
-		if answered {
-			// A contributor-authored PR keeps the your-turn row and its
-			// wording: whoever recorded the answer can also leave the GitHub
-			// Approve that lifts the hold, so the ask is still theirs.
 			return yourTurn(OwnershipReasonReviewRequiresHuman, answeredApprovalReason(answer)), true
 		}
+		// An unanswered question still needs a decision, even on the
+		// owner's PR. Preserve the named-decider and fix-cap rules.
 		if o, ok := e.reviewDeciderOwnership(pr, holds); ok {
 			return o, true
 		}

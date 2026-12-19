@@ -93,7 +93,7 @@ type requiresHumanEligibility struct {
 	// the row entered 085.
 	Since time.Time
 	Now   time.Time
-	// Answered is true when a person's recorded decision stands on the head
+	// Answered is true when a person's recorded approval stands on the head
 	// after the verdict that asked it. A question that is answered is not an
 	// open question: the delegate may default-approve without re-asking.
 	Answered bool
@@ -166,12 +166,13 @@ func requiresHumanOpenQuestion(agg review.Aggregate) bool {
 	return false
 }
 
-// requiresHumanQuestionAnswered reports a person's recorded decision on head
+// requiresHumanQuestionAnswered reports a person's recorded approval on head
 // that stands after the verdict agg asking it. It reads the same ledger the
 // your-turn decision does, so an answered question neither re-parks the row
 // nor keeps the delegate from default-approving it.
 func requiresHumanQuestionAnswered(repos []string, number int, head string, agg review.Aggregate) bool {
-	return stageTrackerRecordedReviewAnswer(repos, number, head, &agg)
+	answer, ok := recordedReviewAnswer(repos, number, head, &agg)
+	return ok && answer.IsApproval()
 }
 
 // requiresHumanProvenanceCall reports a review note that is a provenance or

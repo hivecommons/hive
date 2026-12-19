@@ -193,19 +193,19 @@ func TestRecordedDecisionApprovalNamedOnTheReviewHold(t *testing.T) {
 		{name: "approval recorded after the question", verdicts: []review.Aggregate{asked}, reqs: []review.HumanChangeRequest{approval}, named: true},
 		{name: "no answer", verdicts: []review.Aggregate{asked}},
 		{name: "approval recorded on the owner's own head", verdicts: []review.Aggregate{asked}, reqs: []review.HumanChangeRequest{approval}, owner: true, waiting: true},
-		{name: "no answer on the owner's own head", verdicts: []review.Aggregate{asked}, owner: true, waiting: true},
-		{name: "the swarm asked again after the approval", verdicts: []review.Aggregate{askedAgain}, reqs: []review.HumanChangeRequest{approval}, owner: true, waiting: true},
+		{name: "no answer on the owner's own head", verdicts: []review.Aggregate{asked}, owner: true},
+		{name: "the swarm asked again after the approval", verdicts: []review.Aggregate{askedAgain}, reqs: []review.HumanChangeRequest{approval}, owner: true},
 		{name: "a review-backed approval is left to the release ledger", verdicts: []review.Aggregate{asked}, reqs: []review.HumanChangeRequest{reviewApproval}},
-		{name: "approval on another head of the owner's own PR", verdicts: []review.Aggregate{asked}, reqs: []review.HumanChangeRequest{decisionAnswer(pr, "head-1", review.HumanChangeRequestKindApprove, ownershipNow11565.Add(-time.Hour))}, owner: true, waiting: true},
+		{name: "approval on another head of the owner's own PR", verdicts: []review.Aggregate{asked}, reqs: []review.HumanChangeRequest{decisionAnswer(pr, "head-1", review.HumanChangeRequestKindApprove, ownershipNow11565.Add(-time.Hour))}, owner: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := answeredEnv(t, tc.verdicts, review.DispatchState{}, tc.reqs...)
+			env.isOwner = func(login string) bool { return login == "queen" }
 			row := pr
 			if tc.owner {
 				// The owner authored this PR: GitHub refuses their own Approve
 				// review on it, so the recorded answer cannot lift the hold.
 				row.Author = "queen"
-				env.isOwner = func(login string) bool { return login == "queen" }
 			}
 			got := decidePROwnership(row, false, env)
 			// The owner-authored row waits on a second trusted account's
@@ -214,6 +214,9 @@ func TestRecordedDecisionApprovalNamedOnTheReviewHold(t *testing.T) {
 			if tc.waiting {
 				if got.YourTurn || !got.WaitingElsewhere || got.ReasonCode != OwnershipReasonReviewSecondApprover {
 					t.Fatalf("got %+v, want waiting elsewhere %s", got, OwnershipReasonReviewSecondApprover)
+				}
+				if !strings.Contains(got.Reason, "Waiting on a second trusted account") || !strings.Contains(got.Reason, "@Danathar's decision is recorded on this head") {
+					t.Fatalf("reason %q does not name the recorded approval and second account", got.Reason)
 				}
 				return
 			}

@@ -28,7 +28,7 @@ import (
 //     (stageTrackerForkTakeoverInReach).
 //   - a reviewer's requires_human question a person already answered on the
 //     head: the ask is answered, not pending (stageTrackerReviewDecisionAnsweredHere).
-//   - a requires_human hold on a PR the hive owner authored, whose only
+//   - an answered requires_human hold on a PR the hive owner authored, whose only
 //     remaining step is an approval GitHub refuses the author: a second
 //     trusted account's sign-off (OwnershipReasonReviewSecondApprover, the
 //     ownership-side helpers at the bottom of this file).
@@ -89,7 +89,7 @@ func stageTrackerForkTakeoverInReach(it StageTrackerItem) bool {
 // hold, sentinel alert, unauthorized step or second blocker keeps its own
 // ask, and a head that is not the one the review asked about never counts.
 func stageTrackerReviewDecisionAnsweredHere(it StageTrackerItem) bool {
-	if !it.reviewAnswered || it.Kind != "pr" {
+	if !it.reviewAnswered || it.Kind != "pr" || (it.Ownership != nil && it.Ownership.YourTurn) {
 		return false
 	}
 	if it.Stage != stagelabels.NeedsDecision.Number() && !slices.Contains(it.Modifiers, modNeedsDecision) {
@@ -115,8 +115,14 @@ func stageTrackerReviewDecisionAnsweredHere(it StageTrackerItem) bool {
 // repos are the spellings the snapshot may carry for one repository; the
 // ledger records owner/repo.
 func stageTrackerRecordedReviewAnswer(repos []string, number int, head string, agg *review.Aggregate) bool {
+	_, ok := recordedReviewAnswer(repos, number, head, agg)
+	return ok
+}
+
+// recordedReviewAnswer returns the current answer and whether it stands after the question.
+func recordedReviewAnswer(repos []string, number int, head string, agg *review.Aggregate) (review.HumanChangeRequest, bool) {
 	if agg == nil || strings.TrimSpace(head) == "" {
-		return false
+		return review.HumanChangeRequest{}, false
 	}
 	store := ownershipDecisionAnswers()
 	var req review.HumanChangeRequest
@@ -131,7 +137,7 @@ func stageTrackerRecordedReviewAnswer(repos []string, number int, head string, a
 		}
 	}
 	if !found {
-		return false
+		return review.HumanChangeRequest{}, false
 	}
 	at := req.CommentedAt
 	if at.IsZero() {
@@ -141,19 +147,23 @@ func stageTrackerRecordedReviewAnswer(repos []string, number int, head string, a
 	if at.IsZero() || since.IsZero() {
 		// An answer with no time cannot be placed against the question; an
 		// untimed verdict is answered by any recorded answer on the head.
-		return at.IsZero() || !since.After(at)
+		return req, at.IsZero() || !since.After(at)
 	}
-	return !at.Before(since)
+	return req, !at.Before(since)
 }
 
 // forkTakeoverInReachFor builds the ownership hook that tells a needs-human
 // labelled fork PR the hive can now supersede. org qualifies a bare
 // repository name the snapshot carries. A nil store, a head with no record,
-// an adopted head, or a recorded workflow-path fence leaves the PR a
-// person's, exactly as the tracker's own rule does.
-func forkTakeoverInReachFor(store *stagelabels.Store, org string) func(github.PullRequest) bool {
+// an adopted head, a workflow-path fence, a sentinel alert or an unauthorized
+// step leaves the PR a person's. The ownership pass has already handled
+// holds before calling this hook.
+func forkTakeoverInReachFor(store *stagelabels.Store, org, sentinelLabel string, server *Server) func(github.PullRequest) bool {
 	if store == nil {
 		return nil
+	}
+	if sentinelLabel == "" {
+		sentinelLabel = config.DefaultSentinelLabel
 	}
 	return func(pr github.PullRequest) bool {
 		head := strings.TrimSpace(pr.HeadSHA)
@@ -164,10 +174,27 @@ func forkTakeoverInReachFor(store *stagelabels.Store, org string) func(github.Pu
 		if !ok || !rec.ForkRehomeRefused(head) {
 			return false
 		}
-		if rec.Adopted(head) || rec.AdoptedInPlace() {
+		row := StageTrackerItem{
+			Kind: "pr", FromFork: pr.FromFork, MaintainerCanModify: pr.MaintainerCanModify,
+			Adopted:       rec.Adopted(head) || rec.AdoptedInPlace(),
+			WorkflowPath:  stageTrackerWorkflowPathHeld(rec.Reason, rec, true),
+			SentinelAlert: stageTrackerHasLabel(pr.Labels, sentinelLabel),
+			Labels:        pr.Labels,
+		}
+		row.UnauthorizedStep, _ = stageTrackerUnauthorized(rec.Reason)
+		if !forkRehomeSupersedeInReach(row, false) {
 			return false
 		}
-		return !stageTrackerWorkflowPathHeld("", rec, true)
+		if server != nil {
+			if verifier, err := server.reviewEvidenceVerifier(); err == nil {
+				repo := pr.Repo
+				if !strings.Contains(repo, "/") && org != "" {
+					repo = org + "/" + repo
+				}
+				row.SentinelAlert, _, _, _ = server.stageTrackerSentinel(&verifier, repo, pr.Number, head, pr.Labels)
+			}
+		}
+		return forkRehomeSupersedeInReach(row, false)
 	}
 }
 
@@ -191,14 +218,13 @@ func forkTakeoverRecord(store *stagelabels.Store, repo, org string, number int) 
 const forkRehomeTakeoverWaitReason = "The hive declined to re-home this fork once; its fork now allows maintainer edits, so the hive supersedes it with its own PR carrying the author's commits. Nothing here needs a person."
 
 // authorIsOwner reports a PR the hive owner authored. GitHub refuses that
-// login's own Approve review, so a requires_human hold on it is a
-// second-account sign-off rather than a decision the owner can record by
-// approving. Nil is nobody (fail closed).
+// login's own Approve review, so once the decision is recorded another
+// trusted account must release the hold. Nil is nobody (fail closed).
 func (e ownershipEnv) authorIsOwner(pr github.PullRequest) bool {
 	return e.isOwner != nil && e.isOwner(pr.Author)
 }
 
-// ownerLoginCheck is the ownership pass's copy of Server.isOwnerLogin: the
+// ownerLoginCheck is shared by the ownership pass and Server.isOwnerLogin: the
 // explicit owner identities in dashboard.authorized_users, normalised and
 // compared case-insensitively. It is never the trust tier or a merge right, so
 // a merger who is not an owner stays subject to every self-approval rule.
@@ -225,17 +251,6 @@ func ownerLoginCheck(cfg *config.Config) func(string) bool {
 	}
 }
 
-// needsSecondApproverReason is the wait for a requires_human hold on a PR its
-// own author cannot release. It says plainly who is needed, instead of asking
-// the author to do what GitHub refuses them.
-func needsSecondApproverReason(author string) string {
-	who := "the author"
-	if a := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(author), "@")); a != "" {
-		who = "@" + a
-	}
-	return "Waiting on a second trusted account: GitHub refuses an approval by " + who + " on their own pull request, so the review hold lifts on another trusted account's GitHub Approve review or `/hive approve` reply."
-}
-
 // answeredSecondApproverReason is the wait once the author's own decision is
 // recorded on the head: the answer stands, and only the second account's
 // approval is outstanding.
@@ -244,5 +259,5 @@ func answeredSecondApproverReason(req review.HumanChangeRequest) string {
 	if a := strings.TrimSpace(req.Actor); a != "" {
 		who = "@" + a + "'s"
 	}
-	return who + " decision is recorded on this head; the review hold lifts on another trusted account's GitHub Approve review or `/hive approve` reply, since GitHub refuses the author's own approval."
+	return "Waiting on a second trusted account: " + who + " decision is recorded on this head; the review hold lifts on another trusted account's GitHub Approve review or `/hive approve` reply, since GitHub refuses the author's own approval."
 }

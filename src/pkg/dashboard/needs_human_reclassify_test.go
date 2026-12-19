@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -109,6 +110,12 @@ func TestAnsweredReviewDecisionClearsTheAsk(t *testing.T) {
 		t.Fatalf("answered review question counted as needs human (%d)", nh)
 	}
 
+	stillYours := row(true)
+	stillYours.Ownership = &Ownership{YourTurn: true, ReasonCode: OwnershipReasonReviewRequiresHuman}
+	if d := stageTrackerDecisionNeededAt(stillYours, nil, "", ownershipNow11565); d == nil {
+		t.Fatal("a recorded answer with an outstanding owner action must still offer a decision")
+	}
+
 	open := row(false)
 	if d := stageTrackerDecisionNeededAt(open, nil, "", ownershipNow11565); d == nil {
 		t.Fatal("an unanswered review question must still ask")
@@ -118,84 +125,71 @@ func TestAnsweredReviewDecisionClearsTheAsk(t *testing.T) {
 // The delegate's default-approve reads an answered question as answered: the
 // recorded question no longer keeps a verified head parked forever.
 func TestRequiresHumanDefaultApproveAcceptsAnsweredQuestion(t *testing.T) {
-	e := rhEligible()
-	e.Verdict.DecisionQuestion = "should this merge ahead of the workflow edit?"
-	if ok, why := requiresHumanDefaultApproveEligible(e); ok || !strings.Contains(why, "open question") {
-		t.Fatalf("unanswered question must stay human, got ok=%v %q", ok, why)
-	}
-	e.Answered = true
-	if ok, why := requiresHumanDefaultApproveEligible(e); !ok {
-		t.Fatalf("answered question must be eligible, got %q", why)
+	for _, tc := range []struct {
+		name      string
+		kind      string
+		stale     bool
+		otherHead bool
+		want      bool
+	}{
+		{name: "unanswered"},
+		{name: "instruction to change the head", kind: review.HumanChangeRequestKindChanges},
+		{name: "approval", kind: review.HumanChangeRequestKindApprove, want: true},
+		{name: "approval before the question", kind: review.HumanChangeRequestKindApprove, stale: true},
+		{name: "approval on another head", kind: review.HumanChangeRequestKindApprove, otherHead: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := rhEligible()
+			e.Verdict.DecisionQuestion = "should this merge ahead of the workflow edit?"
+			store := review.NewHumanChangeRequests("")
+			previous := ownershipDecisionAnswers
+			ownershipDecisionAnswers = func() review.HumanChangeRequestStore { return store }
+			t.Cleanup(func() { ownershipDecisionAnswers = previous })
+			if tc.kind != "" {
+				pr := github.PullRequest{Repo: e.Verdict.Repo, Number: e.Verdict.Number}
+				head, at := e.Head, e.Now.Add(-time.Hour)
+				if tc.stale {
+					at = e.Verdict.RecordedAt.Add(-time.Minute)
+				}
+				if tc.otherHead {
+					head = "old-head"
+				}
+				if err := store.Record(decisionAnswer(pr, head, tc.kind, at)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.Answered = requiresHumanQuestionAnswered([]string{e.Verdict.Repo}, e.Verdict.Number, e.Head, e.Verdict)
+			if e.Answered != tc.want {
+				t.Fatalf("Answered = %v, want %v", e.Answered, tc.want)
+			}
+			if ok, why := requiresHumanDefaultApproveEligible(e); ok != tc.want {
+				t.Fatalf("eligible = %v (%s), want %v", ok, why, tc.want)
+			}
+		})
 	}
 }
 
-// A requires_human hold on a PR its own author cannot release is a second
-// account's sign-off, not a person decision; the same hold on a PR anybody
-// else authored — answered or not — stays the operator's turn, because the
-// person who recorded the answer can also leave the GitHub Approve that
-// lifts the hold.
-func TestReviewSecondApproverIsNotAPersonDecision(t *testing.T) {
-	verdicts := func(pr github.PullRequest) []review.Aggregate {
-		return []review.Aggregate{requiresHumanVerdict12329("o/r", pr.Number, pr.HeadSHA)}
-	}
-	owner := withHead12329(personPR11565(), "h1")
-	owner.Author = "owner"
-
+// The owner can still answer a question on their own PR. The named decider
+// retains the same answer window as on any other PR.
+func TestOwnerAuthoredReviewQuestionKeepsNamedDecider(t *testing.T) {
+	pr := withHead12329(personPR11565(), "h1")
+	pr.Author = "owner"
 	env := ownershipEnv11565(6)
-	env.reviewVerdicts = verdicts(owner)
 	env.isOwner = func(login string) bool { return strings.EqualFold(login, "owner") }
-	got := decidePROwnership(owner, false, env)
-	if got.YourTurn || !got.WaitingElsewhere || got.ReasonCode != OwnershipReasonReviewSecondApprover {
-		t.Fatalf("owner-authored requires_human = %+v, want waiting elsewhere %s", got, OwnershipReasonReviewSecondApprover)
+	env.reviewSwarm.ownerLogins = []string{"owner"}
+	verdict := deciderVerdict(pr, pr.HeadSHA, "@carol should decide", time.Hour)
+	env.reviewVerdicts = []review.Aggregate{verdict}
+	got := decidePROwnership(pr, false, env)
+	if got.YourTurn || !reviewDeciderWaiting(&got) {
+		t.Fatalf("owner-authored question = %+v, want named decider wait", got)
 	}
-	if !strings.Contains(got.Reason, "second trusted account") {
-		t.Fatalf("reason = %q, want it to name the second trusted account", got.Reason)
-	}
-
-	// Non-owner, unanswered: the real gate is unchanged.
-	alice := withHead12329(personPR11565(), "h1")
-	env = ownershipEnv11565(6)
-	env.reviewVerdicts = verdicts(alice)
-	env.isOwner = func(login string) bool { return strings.EqualFold(login, "owner") }
-	checkOwnership11565(t, decidePROwnership(alice, false, env), want11565{OwnershipVerbReview, OwnershipReasonReviewRequiresHuman})
-
-	// A recorded approval on a contributor's PR keeps the ask with the person
-	// who can still approve it: the row names the recorded answer and stays
-	// their turn instead of waiting on a second account.
-	env = ownershipEnv11565(6)
-	env.reviewVerdicts = verdicts(alice)
-	env.reviewSwarm.answer = func(string, int, string) (review.HumanChangeRequest, bool) {
-		return review.HumanChangeRequest{
-			Repo: "o/r", Number: alice.Number, HeadSHA: alice.HeadSHA,
-			Source: review.HumanChangeRequestSourceDecision, Kind: review.HumanChangeRequestKindApprove,
-			Actor: "maintainer", RecordedAt: ownershipNow11565.Add(-10 * time.Minute),
-		}, true
-	}
-	got = decidePROwnership(alice, false, env)
-	checkOwnership11565(t, got, want11565{OwnershipVerbReview, OwnershipReasonReviewRequiresHuman})
-	if !strings.Contains(got.Reason, "@maintainer's /hive decision approve on this head is recorded") {
-		t.Fatalf("reason = %q, want it to name the recorded approval", got.Reason)
-	}
-
-	// The same recorded approval on the owner's own PR is a second-approver
-	// wait: GitHub refuses the owner's Approve on their own pull request.
-	env = ownershipEnv11565(6)
-	env.reviewVerdicts = verdicts(owner)
-	env.isOwner = func(login string) bool { return strings.EqualFold(login, "owner") }
-	env.reviewSwarm.answer = func(string, int, string) (review.HumanChangeRequest, bool) {
-		return review.HumanChangeRequest{
-			Repo: "o/r", Number: owner.Number, HeadSHA: owner.HeadSHA,
-			Source: review.HumanChangeRequestSourceDecision, Kind: review.HumanChangeRequestKindApprove,
-			Actor: "maintainer", RecordedAt: ownershipNow11565.Add(-10 * time.Minute),
-		}, true
-	}
-	got = decidePROwnership(owner, false, env)
-	if got.YourTurn || !got.WaitingElsewhere || got.ReasonCode != OwnershipReasonReviewSecondApprover {
-		t.Fatalf("answered owner-authored requires_human = %+v, want waiting elsewhere %s", got, OwnershipReasonReviewSecondApprover)
-	}
-	if !strings.Contains(got.Reason, "@maintainer's decision is recorded on this head") {
-		t.Fatalf("reason = %q, want it to name the recorded approval", got.Reason)
-	}
+	verdict.DecisionQuestion = "@owner should decide"
+	env.reviewVerdicts = []review.Aggregate{verdict}
+	checkOwnership11565(t, decidePROwnership(pr, false, env), want11565{OwnershipVerbReview, OwnershipReasonReviewRequiresHuman})
+	verdict.DecisionQuestion = "@carol should decide"
+	verdict.FixAttempts, verdict.MaxFixAttempts = 6, 6
+	env.reviewVerdicts = []review.Aggregate{verdict}
+	checkOwnership11565(t, decidePROwnership(pr, false, env), want11565{OwnershipVerbReview, OwnershipReasonReviewRequiresHuman})
 }
 
 // A needs-human labelled fork PR the hive's supersede can now carry waits on
@@ -222,12 +216,12 @@ func TestForkRehomeTakeoverIsNotAPersonDecision(t *testing.T) {
 // workflow-path fence keeps the row a person's.
 func TestForkTakeoverInReachForGuards(t *testing.T) {
 	base := github.PullRequest{Repo: "acme/widgets", Number: 7, HeadSHA: "h1", FromFork: true, MaintainerCanModify: true}
-	if got := forkTakeoverInReachFor(nil, "acme"); got != nil {
+	if got := forkTakeoverInReachFor(nil, "acme", config.DefaultSentinelLabel, nil); got != nil {
 		t.Fatal("a nil store must not offer the takeover")
 	}
 	// A store with no record for the head never offers it.
 	store := stagelabels.NewStore("", time.Now)
-	hook := forkTakeoverInReachFor(store, "acme")
+	hook := forkTakeoverInReachFor(store, "acme", config.DefaultSentinelLabel, nil)
 	if hook(base) {
 		t.Fatal("a head with no fork-rehome refusal record must stay a person's")
 	}
@@ -236,7 +230,7 @@ func TestForkTakeoverInReachForGuards(t *testing.T) {
 	key := stagelabels.Key("acme/widgets", base.Number)
 	store.Observe(key, stagelabels.ReturnedToContributor, "")
 	store.MarkForkRehomeRefused(key, base.HeadSHA)
-	hook = forkTakeoverInReachFor(store, "acme")
+	hook = forkTakeoverInReachFor(store, "acme", config.DefaultSentinelLabel, nil)
 	if !hook(base) {
 		t.Fatal("a recorded refusal on an editable fork must be taken over")
 	}
@@ -246,9 +240,26 @@ func TestForkTakeoverInReachForGuards(t *testing.T) {
 	if hook(noEdits) {
 		t.Fatal("a fork without maintainer edits must stay a person's")
 	}
+	for _, label := range []string{config.DefaultSentinelLabel, stagelabels.UnauthorizedLabel} {
+		flagged := base
+		flagged.Labels = []string{label}
+		if hook(flagged) {
+			t.Fatalf("a fork with %s must stay a person's", label)
+		}
+	}
+	customLabel := "custom-sentinel"
+	flagged := base
+	flagged.Labels = []string{customLabel}
+	if forkTakeoverInReachFor(store, "acme", customLabel, nil)(flagged) {
+		t.Fatal("a configured sentinel label must block the takeover")
+	}
 	otherHead := base
 	otherHead.HeadSHA = "h2"
 	if hook(otherHead) {
 		t.Fatal("a refusal recorded on an older head must not count")
+	}
+	store.Observe(key, stagelabels.ReturnedToContributor, "unauthorized:approve-workflow-runs")
+	if hook(base) {
+		t.Fatal("an unauthorized step in the stage reason must block the takeover")
 	}
 }
