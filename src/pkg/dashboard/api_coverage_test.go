@@ -4079,3 +4079,27 @@ func TestHealthReportsCruxRuntime(t *testing.T) {
 		t.Fatalf("degraded health = %v", body)
 	}
 }
+
+func TestHandleGovernorBudget_PaceSettings(t *testing.T) {
+	s, deps := apiServer(t)
+	seedBudget(deps, 1000)
+	rec := doPutRaw(s, "/api/config/governor/budget", `{"paceOffload":"off","paceUpperRatio":1.5,"paceLowerRatio":1.1,"paceNeverOffload":["reviewer"]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	b := deps.Config.Governor.Budget
+	if b.PaceOffload != "off" || b.PaceOffloadPolicy.UpperRatio != 1.5 || b.PaceOffloadPolicy.LowerRatio != 1.1 || !b.PaceOffloadPolicy.IsNeverOffload("reviewer") {
+		t.Fatalf("stored pace settings = %q %+v", b.PaceOffload, b.PaceOffloadPolicy)
+	}
+	if b.TotalTokens != 1000 || b.PeriodDays != budgetTestPeriodDays {
+		t.Fatalf("a pace change touched the budget: %+v", b)
+	}
+	for _, bad := range []string{`{"paceOffload":"on"}`, `{"paceOffload":"x"}`, `{"paceUpperRatio":-1}`, `{"paceLowerRatio":1.5}`} {
+		if rec := doPutRaw(s, "/api/config/governor/budget", bad); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", bad, rec.Code)
+		}
+	}
+	if got := deps.Config.Governor.Budget.PaceOffloadPolicy; got.UpperRatio != 1.5 || got.LowerRatio != 1.1 {
+		t.Fatalf("a refused change was stored: %+v", got)
+	}
+}

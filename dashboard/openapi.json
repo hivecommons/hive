@@ -9340,6 +9340,25 @@
                         },
                         "criticalPct": {
                           "type": "integer"
+                        },
+                        "paceOffload": {
+                          "type": "string",
+                          "enum": [
+                            "off",
+                            "recommend"
+                          ]
+                        },
+                        "paceUpperRatio": {
+                          "type": "number"
+                        },
+                        "paceLowerRatio": {
+                          "type": "number"
+                        },
+                        "paceNeverOffload": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       }
                     },
@@ -14011,6 +14030,25 @@
                   },
                   "criticalPct": {
                     "type": "integer"
+                  },
+                  "paceOffload": {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "recommend"
+                    ]
+                  },
+                  "paceUpperRatio": {
+                    "type": "number"
+                  },
+                  "paceLowerRatio": {
+                    "type": "number"
+                  },
+                  "paceNeverOffload": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 }
               }

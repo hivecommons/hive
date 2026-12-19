@@ -1,0 +1,1 @@
+- The budget pace advice (on or off, its two thresholds, and the roles to leave out) can be changed in Settings → Governor → Budget and with the admin MCP's `budget.update`, not only in `hive.yaml` ([#25550](https://github.com/hivecommons/hive/issues/25550)).
