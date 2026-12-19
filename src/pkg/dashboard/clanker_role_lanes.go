@@ -220,6 +220,8 @@ func resolveClankerLane(cfg *config.Config, role string) clankerLane {
 // own lane's filters.
 //
 //   - A none role matches no issue: it has no work stream at all.
+//   - A ci_queue role matches no issue either: its work is pull requests,
+//     served by GET /api/contribute/role-work, never by the issue selector.
 //   - An issue whose lane field names a DIFFERENT role is not this role's
 //     work, even when a keyword happens to overlap.
 //   - An issue whose lane field names this role matches.
@@ -244,7 +246,7 @@ func (h *ContributeWSHub) issueMatchesAgentRole(role, title string, labels []str
 		// A real hive answers from the table. A legacy or unit-test hub with
 		// no config keeps the historical keyword behaviour below (its role
 		// name is still only a keyword, never a wildcard).
-		if resolveClankerLane(cfg, role).Kind == clankerLaneNone {
+		if kind := resolveClankerLane(cfg, role).Kind; kind == clankerLaneNone || kind == clankerLaneCIQueue {
 			return false
 		}
 	}

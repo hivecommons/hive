@@ -189,6 +189,49 @@ func TestNoLaneRoleRefusedWithReason(t *testing.T) {
 	}
 }
 
+// TestCIQueueRoleIsNotHandedIssuesByTheSelector pins that a ci_queue role is
+// never served issues by the websocket task selector, even when its
+// lane_keywords / detect_keywords match a CI-labelled issue: its work is pull
+// requests on GET /api/contribute/role-work, and the docs say this surface
+// does not serve it issues (hivecommons/hive#25147 review).
+func TestCIQueueRoleIsNotHandedIssuesByTheSelector(t *testing.T) {
+	hub, s := clankerTestHub(t)
+	cfg := s.deps.Config
+	cfg.Agents["ci-maintainer"] = config.AgentConfig{
+		Role: "ci-maintainer", Enabled: true,
+		LaneKeywords:   []string{"ci-maintainer", "ci", "workflow-failure"},
+		DetectKeywords: []string{"ci", "coverage"},
+	}
+	cfg.Hub.ClankerAgentRoles = []string{"ci-maintainer"}
+	cfg.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "ci-maintainer"}}
+	if lane := resolveClankerLane(cfg, "ci-maintainer"); lane.Kind != clankerLaneCIQueue {
+		t.Fatalf("ci-maintainer lane = %+v, want ci_queue", lane)
+	}
+	if hub.issueMatchesAgentRole("ci-maintainer", "ci: coverage job red on main", []string{"workflow-failure"}, "") {
+		t.Fatal("a ci_queue role must not match an issue by keyword")
+	}
+	if hub.issueMatchesAgentRole("ci-maintainer", "nightly failed", nil, "ci-maintainer") {
+		t.Fatal("a ci_queue role must not match an issue even when labelled with its lane")
+	}
+	setStatusIssues(s, map[string]any{
+		"number": float64(7), "title": "ci: coverage job red on main", "author": "bob",
+		"labels": []any{"workflow-failure"}, "lane": "ci-maintainer",
+	})
+	conn := &ContributorConnection{
+		profile:      &ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice", TrustTier: "trusted"},
+		role:         "ci-maintainer",
+		clankerAgent: true,
+		lastPong:     time.Now(),
+	}
+	msg := hub.selectTask(conn)
+	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableRoleNoLane {
+		t.Fatalf("ci_queue role should be refused issue work with %q, got %+v", taskUnavailableRoleNoLane, msg)
+	}
+	if !strings.Contains(msg.Message, "/api/contribute/role-work") {
+		t.Fatalf("refusal message does not name the role-work route: %q", msg.Message)
+	}
+}
+
 // TestConfiguredRoleOutsideTheTableStillRoutesByLaneLabel pins that a role the
 // table does not name, and which configures no keywords, still receives issues
 // explicitly labelled with its lane: the table is authoritative about "none"
