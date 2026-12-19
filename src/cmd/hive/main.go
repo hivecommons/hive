@@ -5702,6 +5702,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 			b.reporterName,
 			b.processStartedAt.UTC().Format(time.RFC3339),
 			gitShort,
+			b.cfg.HeartbeatForge(),
 		)
 		deps.startHeartbeat(b.ctx, b.hubURL, func() *spoke.HeartbeatPayload {
 			if !b.cfg.Hub.Enabled {
