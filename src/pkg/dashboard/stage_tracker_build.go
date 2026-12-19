@@ -842,7 +842,10 @@ var stageTrackerNeedsHumanMods = []string{modNeedsHuman, modNeedsDecision, modUn
 // waiting on a person (hivecommons/hive#15008). An author-stage row whose only
 // named blocker is CI, or a fork the hive can now supersede, is work for the
 // fix lane rather than a decision (stageTrackerAuthorWorkOnly,
-// stageTrackerForkTakeoverInReach).
+// stageTrackerForkTakeoverInReach). The SPA fallback
+// (static-src/js/tracker-filter.js stageTrackerItemNeedsHuman) is
+// intentionally not mirrored here: a row with an ownership decision reads
+// your_turn instead, so only ownership-less rows can diverge.
 func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	// An advisory waits on nobody: reading and closing it is a courtesy,
 	// not a decision the pipeline is parked on (hivecommons/hive#15381).

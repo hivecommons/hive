@@ -116,8 +116,10 @@ func TestRequiresHumanDefaultApproveAcceptsAnsweredQuestion(t *testing.T) {
 }
 
 // A requires_human hold on a PR its own author cannot release is a second
-// account's sign-off, not a person decision; the same hold on a non-owner's
-// unanswered head stays the operator's turn.
+// account's sign-off, not a person decision; the same hold on a PR anybody
+// else authored — answered or not — stays the operator's turn, because the
+// person who recorded the answer can also leave the GitHub Approve that
+// lifts the hold.
 func TestReviewSecondApproverIsNotAPersonDecision(t *testing.T) {
 	verdicts := func(pr github.PullRequest) []review.Aggregate {
 		return []review.Aggregate{requiresHumanVerdict12329("o/r", pr.Number, pr.HeadSHA)}
@@ -143,8 +145,9 @@ func TestReviewSecondApproverIsNotAPersonDecision(t *testing.T) {
 	env.isOwner = func(login string) bool { return strings.EqualFold(login, "owner") }
 	checkOwnership11565(t, decidePROwnership(alice, false, env), want11565{OwnershipVerbReview, OwnershipReasonReviewRequiresHuman})
 
-	// A recorded approval on the head moves the row to the second-approver
-	// wait instead of re-parking the decision.
+	// A recorded approval on a contributor's PR keeps the ask with the person
+	// who can still approve it: the row names the recorded answer and stays
+	// their turn instead of waiting on a second account.
 	env = ownershipEnv11565(6)
 	env.reviewVerdicts = verdicts(alice)
 	env.reviewSwarm.answer = func(string, int, string) (review.HumanChangeRequest, bool) {
@@ -155,8 +158,29 @@ func TestReviewSecondApproverIsNotAPersonDecision(t *testing.T) {
 		}, true
 	}
 	got = decidePROwnership(alice, false, env)
+	checkOwnership11565(t, got, want11565{OwnershipVerbReview, OwnershipReasonReviewRequiresHuman})
+	if !strings.Contains(got.Reason, "@maintainer's /hive decision approve on this head is recorded") {
+		t.Fatalf("reason = %q, want it to name the recorded approval", got.Reason)
+	}
+
+	// The same recorded approval on the owner's own PR is a second-approver
+	// wait: GitHub refuses the owner's Approve on their own pull request.
+	env = ownershipEnv11565(6)
+	env.reviewVerdicts = verdicts(owner)
+	env.isOwner = func(login string) bool { return strings.EqualFold(login, "owner") }
+	env.reviewSwarm.answer = func(string, int, string) (review.HumanChangeRequest, bool) {
+		return review.HumanChangeRequest{
+			Repo: "o/r", Number: owner.Number, HeadSHA: owner.HeadSHA,
+			Source: review.HumanChangeRequestSourceDecision, Kind: review.HumanChangeRequestKindApprove,
+			Actor: "maintainer", RecordedAt: ownershipNow11565.Add(-10 * time.Minute),
+		}, true
+	}
+	got = decidePROwnership(owner, false, env)
 	if got.YourTurn || !got.WaitingElsewhere || got.ReasonCode != OwnershipReasonReviewSecondApprover {
-		t.Fatalf("answered requires_human = %+v, want waiting elsewhere %s", got, OwnershipReasonReviewSecondApprover)
+		t.Fatalf("answered owner-authored requires_human = %+v, want waiting elsewhere %s", got, OwnershipReasonReviewSecondApprover)
+	}
+	if !strings.Contains(got.Reason, "@maintainer's decision is recorded on this head") {
+		t.Fatalf("reason = %q, want it to name the recorded approval", got.Reason)
 	}
 }
 

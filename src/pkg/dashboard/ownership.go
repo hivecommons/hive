@@ -15,7 +15,6 @@ import (
 	"github.com/hivecommons/hive/pkg/classify"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
-	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -274,11 +273,6 @@ const ownershipClockFormat = "15:04Z"
 // reviewer-handoff with needs-human; otherwise the verdict label outlives the
 // step it asked for and a later re-escalation repeats this reason (#13183).
 const adjudicatorHandoffReason = "The adjudicator handed this pull request to you — do the step in its \"Next step for a maintainer\" comment, then remove the reviewer-handoff and needs-human labels"
-
-// forkRehomeTakeoverWaitReason is the wait for a fork PR the hive's supersede
-// now carries. It names the actor (the hive) so the row never reads as a
-// decision still owed by a person.
-const forkRehomeTakeoverWaitReason = "The hive declined to re-home this fork once; its fork now allows maintainer edits, so the hive supersedes it with its own PR carrying the author's commits. Nothing here needs a person."
 
 func yourTurn(code, reason string) Ownership {
 	return Ownership{YourTurn: true, Verb: ownershipReasonVerbs[code], ReasonCode: code, Reason: reason}
@@ -1398,33 +1392,6 @@ func newOwnershipEnv(cfg *config.Config, agentStatuses map[string]*crux.Process,
 	env.isOwner = ownerLoginCheck(cfg)
 	env.laneCanOpenPR = laneCanOpenPRAt(env, agentStatuses)
 	return env
-}
-
-// ownerLoginCheck is the ownership pass's copy of Server.isOwnerLogin: the
-// explicit owner identities in dashboard.authorized_users, normalised and
-// compared case-insensitively. It is never the trust tier or a merge right, so
-// a merger who is not an owner stays subject to every self-approval rule.
-// A nil config returns nil, which treats nobody as an owner.
-func ownerLoginCheck(cfg *config.Config) func(string) bool {
-	if cfg == nil {
-		return nil
-	}
-	owners := fleetreport.NormalizeLogins(cfg.Dashboard.OwnerLogins())
-	if len(owners) == 0 {
-		return nil
-	}
-	return func(login string) bool {
-		want := fleetreport.NormalizeLogin(login)
-		if want == "" {
-			return false
-		}
-		for _, owner := range owners {
-			if owner == want {
-				return true
-			}
-		}
-		return false
-	}
 }
 
 // laneCanOpenPRAt builds the lane push-rights check: the lane's agent is
