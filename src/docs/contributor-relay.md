@@ -474,58 +474,15 @@ Presence is **display only**. A presence record is never a relay connection and 
 
 #### Pointing a ClankeR at CI work
 
-CI work is per pull request (a failing check on a specific head), not per
-issue, so the `ci-maintainer` role has its own lane, `ci_queue`. To point a
-ClankeR at it:
+CI work is per pull request (a failing check on a specific head), not per issue, so the `ci-maintainer` role has its own lane, `ci_queue`. To point a ClankeR at it:
 
-1. Enable the `ci-maintainer` agent on the hive, list it in
-   `hub.clanker_agent_roles`, and add one `hub.clanker_agent_grants` entry per
-   identity, exactly as for any other role. Nothing about the CI lane widens
-   the gate.
-2. Run the ClankeR with `role=ci-maintainer`. It reads the lane from
-   `GET /api/contribute/role-work?role=ci-maintainer` (the same surface every
-   other role uses, so there is no second queue to wire).
+1. Enable the `ci-maintainer` agent on the hive, list it in `hub.clanker_agent_roles`, and add one `hub.clanker_agent_grants` entry per identity, exactly as for any other role. Nothing about the CI lane widens the gate.
+2. Give the grant to a login that can push. The ClankeR pushes the fix to the PR's head branch with its own login; the claim issues no task credential and no key is lent on this path, so the grantee needs `write` or `admin` on the repository or must be the PR's author (the push-rights table under [Rework queue](#rework-queue) says who can push to which head branch). A grantee who cannot push ends every session with a refused push, which the lane cannot see, and the same red PR comes back when the claim lapses.
+3. Run the ClankeR with `role=ci-maintainer`. It reads the lane from `GET /api/contribute/role-work?role=ci-maintainer`, the same surface every other role uses, so there is no second queue to wire, and claims with the same `POST /api/contribute/role-work/*` calls as the reviewer lane (one holder per PR, 30 minute claim TTL).
 
-Each item carries `repo`, `number`, `head_sha`, `author`, the failing
-`failing_checks` names, their `failing_check_run_ids`, a `checks_url` log link,
-`ci_state` (`red` or `unstable`), the PR's `labels`, its stage when the stage
-engine has seen it, and `claimed_by` / `claim_expires_at` when another worker
-holds it. Claim, renew and release are the same `POST /api/contribute/role-work/*`
-calls the reviewer lane uses, with the same atomic one-holder-per-item rule
-(repo, number) and a 30 minute claim TTL.
+What each item carries, what the lane withholds and why (unpushable fork heads, reds the hive has triaged as not fixable by a push, PRs the hive's own fixer holds), the `held` and `fixer_queue_*` markers, and the `snapshot_stale` signal are described once, in [Point Clankers at CI work](clanker-hive-agent-roles.md#point-clankers-at-ci-work). The two points an operator should know before granting: the lane is rebuilt from the hive's last stored enumeration, not a fresh forge read, so a PR that went green since that cycle is still listed until the next enumeration lands and the ClankeR must re-check `head_sha` and the checks before pushing; and a fork PR only its author and the fork's owner can push (maintainer edits off) is never listed, since no grantee's login could push the fix.
 
-The lane is rebuilt on every read, and again at claim time, from the
-actionable snapshot the hive's last evaluation cycle stored, not from a fresh
-forge read. A PR whose failing checks have gone green leaves the lane once a
-newer enumeration has landed since the listing, and a claim on it is then
-refused rather than handed out, so a ClankeR that loses that race is told to
-pick another item; inside one cycle the PR is still listed and claimable, so
-the claimant must re-check `head_sha` and the checks before pushing. A fork PR the hive's token cannot
-push, and whose author did not allow maintainer edits, is not listed at all.
-
-The lane also keeps off a red the hive has already triaged as not fixable by a
-push, so no session is spent where no commit can help: a head whose checks are
-still running, a failure triaged as external to the repository or as
-transient (the fix is a re-run), a red deferred to an open `[shared-ci]`
-incident, and a PR whose every failing check is also red on its base branch.
-A PR the hive's own fix dispatcher already holds a pending fix on is withheld
-too, and a claim on it is refused, so a ClankeR and the hive never push
-competing fixes to one branch; when the hive has merely queued its fix and not
-yet kicked it, the item is still offered and carries `fixer_queue_position`
-and `fixer_queue_ahead` so the worker knows the hive also intends to take it.
-Hold-gated PRs are on the lane like any other red PR and carry `held: true`:
-their red can be repaired, but the hold is a person's gate the worker must
-not lift.
-
-How many CI ClankeRs can run at once: the safe ceiling is **one ClankeR per
-distinct red or unstable PR**, never more. Two workers on one PR cannot both
-hold it (the second claim is refused by name), so parallelism comes only from
-how many separate PRs are red at the same time. Practically, start with two or
-three and watch the lane depth: each worker must call renew well inside the 30
-minute TTL or its claim expires and the PR is re-offered to someone else, and
-because claims live in the hive's memory, a hive restart forgets them and
-re-offers every item. A worker that finishes early should release explicitly so
-the item returns to the lane at once instead of waiting out the TTL.
+How many CI ClankeRs can run at once: the safe ceiling is **one ClankeR per distinct red or unstable PR**, never more. Two workers on one PR cannot both hold it (the second claim is refused by name), so parallelism comes only from how many separate PRs are red at the same time. Practically, start with two or three and watch the lane depth: each worker must call renew well inside the 30 minute TTL or its claim expires and the PR is re-offered to someone else, and because claims live in the hive's memory, a hive restart forgets them and re-offers every item. A worker that finishes early should release explicitly so the item returns to the lane at once instead of waiting out the TTL.
 
 ## Optional local spend and egress view
 
