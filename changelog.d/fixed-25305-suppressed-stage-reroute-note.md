@@ -1,0 +1,1 @@
+- The stalled-adoption note on a fork PR no longer tells a maintainer to reply `/hive decision reroute` when the write-back gate keeps stage labels off the PR; it points at the dashboard row's Reroute and the admin MCP `repository.item_decision` operation, which do work there (#25305).
