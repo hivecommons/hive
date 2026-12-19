@@ -615,7 +615,7 @@ func TestSidecarHostGetStatusFastNotFoundIsAgentNotFound(t *testing.T) {
 		Body:   api.Error{Error: `agent "scanner-3" not found`, Code: api.CodeNotFound},
 	}
 	h := newSidecarHost(&statusErrorRuntime{Runtime: cruxtest.NewRecorder(), err: notFound}, slog.Default())
-	err := h.GetStatusFast("scanner-3")
+	_, err := h.GetStatusFast("scanner-3")
 	if !errors.Is(err, crux.ErrAgentNotFound) {
 		t.Fatalf("404 did not translate to ErrAgentNotFound: %v", err)
 	}

@@ -101,17 +101,6 @@ func (s *Server) registerFamilies(mux *http.ServeMux) {
 	}
 }
 
-// resolve resolves the {name} path value and reports whether the runtime
-// holds that agent; when it does not, a 404 has been written.
-func (s *Server) resolve(w http.ResponseWriter, r *http.Request) (string, bool) {
-	name := s.Runtime.ResolveAgent(r.PathValue("name"))
-	if p, err := s.Runtime.GetStatusFast(name); err != nil || p == nil {
-		s.writeError(w, http.StatusNotFound, api.CodeNotFound, fmt.Sprintf("agent %q not found", name))
-		return name, false
-	}
-	return name, true
-}
-
 // readOptionalJSON is readJSON for routes whose body may be empty.
 func (s *Server) readOptionalJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	if r.Body == nil || r.ContentLength == 0 {
