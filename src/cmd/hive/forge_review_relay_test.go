@@ -203,12 +203,12 @@ func TestForgeRelayVerdictAdmissionDenies(t *testing.T) {
 }
 
 // fakeForgejoReviewAPI is a Forgejo API that records the review posts the
-// relay makes and can refuse the next one the way a refused line anchor
-// does, so the inline-comment path is exercised against the real adapter.
+// relay makes and can refuse successive posts, so the fallback paths are
+// exercised against the real adapter.
 type fakeForgejoReviewAPI struct {
 	mu       sync.Mutex
 	posts    []string
-	failNext bool
+	refusals []string
 }
 
 func (f *fakeForgejoReviewAPI) server(t *testing.T) *httptest.Server {
@@ -221,12 +221,15 @@ func (f *fakeForgejoReviewAPI) server(t *testing.T) *httptest.Server {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/acme/widgets/pulls/7/reviews":
 			f.mu.Lock()
 			f.posts = append(f.posts, string(data))
-			fail := f.failNext
-			f.failNext = false
+			var refusal string
+			if len(f.refusals) > 0 {
+				refusal = f.refusals[0]
+				f.refusals = f.refusals[1:]
+			}
 			f.mu.Unlock()
-			if fail {
+			if refusal != "" {
 				w.WriteHeader(http.StatusUnprocessableEntity)
-				_, _ = w.Write([]byte(`{"message": "the comment position is not part of the diff"}`))
+				_ = json.NewEncoder(w).Encode(map[string]string{"message": refusal})
 				return
 			}
 			_, _ = w.Write([]byte(`{"id": 21}`))
@@ -301,9 +304,12 @@ func TestForgeRelayPostsInlineReviewComments(t *testing.T) {
 // into the summary body, the same fallback the GitHub watcher applies.
 func TestForgeRelayFoldsInlineCommentsOnAnchorRefusal(t *testing.T) {
 	h := newVerdictHarness(t)
-	fake := &fakeForgejoReviewAPI{failNext: true}
+	fake := &fakeForgejoReviewAPI{refusals: []string{"the comment position is not part of the diff"}}
 	relayOnFakeForgejoReviews(t, fake)
-	path := writeRelayRequest(t, h.relay.reviewDir, "r.json", relayInlineCommentRequest())
+	req := relayInlineCommentRequest()
+	req.Comments[0].Body = "first\n/approve"
+	req.Comments[0].StartLine = 10
+	path := writeRelayRequest(t, h.relay.reviewDir, "r.json", req)
 	h.relay.scanOnce(context.Background())
 
 	var rr github.ReviewResponse
@@ -321,7 +327,85 @@ func TestForgeRelayFoldsInlineCommentsOnAnchorRefusal(t *testing.T) {
 	if strings.Contains(retry, "new_position") || strings.Contains(retry, "commit_id") {
 		t.Errorf("retry body = %s, want every comment folded into the body", retry)
 	}
-	if !strings.Contains(retry, "src/a.go:12") || !strings.Contains(retry, "second") {
+	if !strings.Contains(retry, "src/a.go:10-12") || !strings.Contains(retry, "second") {
 		t.Errorf("retry body = %s, want the fold to name the locations and carry the bodies", retry)
+	}
+	var folded struct {
+		Body string `json:"body"`
+	}
+	if err := json.Unmarshal([]byte(retry), &folded); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(folded.Body, `\/approve`) || strings.Contains(folded.Body, "\n  /approve") {
+		t.Errorf("folded body = %q, want the slash command neutralized", folded.Body)
+	}
+}
+
+// Both 422 refusals can happen on the same review, in either order. Each
+// retry must keep the previous fallback and report the actual posted event.
+func TestForgeRelayCombinesReviewFallbacks(t *testing.T) {
+	const anchorRefusal = "the comment position is not part of the diff"
+	for _, tc := range []struct {
+		name        string
+		event       string
+		wireEvent   string
+		ownRefusal  string
+		anchorFirst bool
+	}{
+		{"approve anchor first", "approve", "APPROVED", "approve your own pull is not allowed", true},
+		{"approve own pull first", "approve", "APPROVED", "approve your own pull is not allowed", false},
+		{"request changes anchor first", "request_changes", "REQUEST_CHANGES", "reject your own pull is not allowed", true},
+		{"request changes own pull first", "request_changes", "REQUEST_CHANGES", "reject your own pull is not allowed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newReviewPostingHarness(t)
+			h.openedPR(t)
+			refusals := []string{tc.ownRefusal, anchorRefusal}
+			midEvent := "COMMENT"
+			if tc.anchorFirst {
+				refusals = []string{anchorRefusal, tc.ownRefusal}
+				midEvent = tc.wireEvent
+			}
+			fake := &fakeForgejoReviewAPI{refusals: refusals}
+			relayOnFakeForgejoReviews(t, fake)
+			req := relayInlineCommentRequest()
+			req.Event = tc.event
+			path := writeRelayRequest(t, h.relay.reviewDir, "r.json", req)
+			h.relay.scanOnce(context.Background())
+
+			var rr github.ReviewResponse
+			readRelayResult(t, path, &rr)
+			if !rr.OK || rr.State != "commented" || rr.Error != "" {
+				t.Fatalf("resp = %+v, want OK commented", rr)
+			}
+			if !strings.Contains(rr.Note, "downgraded to COMMENT") || !strings.Contains(rr.Note, "folded") {
+				t.Errorf("note = %q, want both fallbacks explained", rr.Note)
+			}
+			if len(fake.posts) != 3 {
+				t.Fatalf("posted %d reviews, want 3 attempts", len(fake.posts))
+			}
+			for i, wantEvent := range []string{tc.wireEvent, midEvent, "COMMENT"} {
+				var post struct {
+					Event    string            `json:"event"`
+					Body     string            `json:"body"`
+					Comments []json.RawMessage `json:"comments"`
+				}
+				if err := json.Unmarshal([]byte(fake.posts[i]), &post); err != nil {
+					t.Fatal(err)
+				}
+				folded := i == 2 || (i == 1 && tc.anchorFirst)
+				if post.Event != wantEvent {
+					t.Errorf("attempt %d event = %q, want %q", i+1, post.Event, wantEvent)
+				}
+				if folded {
+					if len(post.Comments) != 0 || strings.Count(post.Body, "Findings not on a changed line") != 1 || !strings.Contains(post.Body, "src/a.go:12") || !strings.Contains(post.Body, "second") {
+						t.Errorf("attempt %d = %s, want all findings folded exactly once", i+1, fake.posts[i])
+					}
+				} else if len(post.Comments) != 2 || strings.Contains(post.Body, "Findings not on a changed line") {
+					t.Errorf("attempt %d = %s, want two inline comments", i+1, fake.posts[i])
+				}
+			}
+			assertExists(t, path, false)
+		})
 	}
 }

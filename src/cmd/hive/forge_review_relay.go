@@ -322,9 +322,12 @@ func (r *forgeRequestRelay) serveForgeReviewPosting(ctx context.Context, path st
 	// visibly, and a refusal is retried below with every comment folded
 	// into the body - the same fold the GitHub watcher applies. The Gitea
 	// family has no range comments, so a range anchors on its last line.
+	sanitizedComments := slices.Clone(req.Comments)
 	var inline []forge.ReviewInlineComment
-	for _, rc := range req.Comments {
-		inline = append(inline, forge.ReviewInlineComment{Path: rc.Path, Line: rc.Line, Side: rc.Side, Body: sanitize(rc.Body)})
+	for i := range sanitizedComments {
+		rc := &sanitizedComments[i]
+		rc.Body = sanitize(rc.Body)
+		inline = append(inline, forge.ReviewInlineComment{Path: rc.Path, Line: rc.Line, Side: rc.Side, Body: rc.Body})
 	}
 	if downgradeNote != "" {
 		// A comment the forge will accept: a downgraded approve may have had
@@ -371,38 +374,38 @@ func (r *forgeRequestRelay) serveForgeReviewPosting(ctx context.Context, path st
 		default:
 			event = forge.ReviewEventComment
 		}
-		// The event the post actually carries, so a later fallback retries
-		// with the same verdict and not one the forge already refused.
-		postedEvent := event
-		err = poster.PostChangeRequestReview(ctx, req.Repo, req.Number, event, body, inline...) // writeback:solicited the agent's own review request
-		if err != nil {
-			// The forge refuses an approve or request-changes on the hive's own
-			// pull request (the relay opens and reviews as the same user), the
-			// same 422 GitHub gives the App on its own PR (#15666): post the same
-			// text once more as a COMMENT review so the verdict still lands on
-			// the change request, and say so.
-			if (apiEvent == "APPROVE" || apiEvent == "REQUEST_CHANGES") && forgeOwnReviewRefusal(err) {
+		// Each fallback changes one part of the post exactly once. Either
+		// refusal can surface first, so reconsider the latest error after
+		// every retry, preserving the already-applied fallback.
+		for {
+			err = poster.PostChangeRequestReview(ctx, req.Repo, req.Number, event, body, inline...) // writeback:solicited the agent's own review request
+			if err == nil {
+				break
+			}
+			// The relay opens and reviews as the same user. If the forge
+			// refuses its verdict on its own PR (#15666), post a comment.
+			if event != forge.ReviewEventComment && forgeOwnReviewRefusal(err) {
 				body = github.ContributorCommentBody(body)
-				postedEvent = forge.ReviewEventComment
-				if cerr := poster.PostChangeRequestReview(ctx, req.Repo, req.Number, postedEvent, body, inline...); cerr == nil { // writeback:solicited the agent's own review request
-					downgradeNote = apiEvent + " downgraded to COMMENT: the forge refuses a review on the hive's own pull request"
-					err = nil
+				event = forge.ReviewEventComment
+				_, state, _ = github.ReviewEventToAPI("comment")
+				if downgradeNote != "" {
+					downgradeNote += "\n"
 				}
+				downgradeNote += apiEvent + " downgraded to COMMENT: the forge refuses a review on the hive's own pull request"
+				continue
 			}
-			// The forge refused a line the inline comments anchor to (a stale
-			// head, a line outside the diff): submit once more with every
-			// comment folded into the summary body, exactly as the GitHub
-			// watcher resubmits on its own anchor refusal, so the findings
-			// still land as one review.
-			if err != nil && len(inline) > 0 && forge.IsInlineAnchorRefusal(err) {
-				if cerr := poster.PostChangeRequestReview(ctx, req.Repo, req.Number, postedEvent, github.FoldInlineComments(body, req.Comments)); cerr == nil { // writeback:solicited the agent's own review request
-					if downgradeNote != "" {
-						downgradeNote += "\n"
-					}
-					downgradeNote += "inline comments folded into the review body: the forge refused a line anchor"
-					err = nil
+			// A refused line anchor folds every sanitized comment into the
+			// summary, retaining its original location (including ranges).
+			if len(inline) > 0 && forge.IsInlineAnchorRefusal(err) {
+				body = github.FoldInlineComments(body, sanitizedComments)
+				inline = nil
+				if downgradeNote != "" {
+					downgradeNote += "\n"
 				}
+				downgradeNote += "inline comments folded into the review body: the forge refused a line anchor"
+				continue
 			}
+			break
 		}
 	}
 	if err != nil {
