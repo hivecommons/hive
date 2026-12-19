@@ -1030,6 +1030,10 @@ jobs:
         working-directory: .
         run: bash bin/reviewer-farm.test.sh
 
+      - name: local scanner lane worker tests
+        working-directory: .
+        run: bash bin/scanner-worker.test.sh
+
       - name: hive-topic helper tests
         working-directory: .
         run: bash bin/test_hive_topic.sh
