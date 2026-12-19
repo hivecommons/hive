@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.329.0)
+
+### Added
+
+- Contributor relay setup can discover an active self-hosted spoke tunnel through the hub registry, including hives behind NAT without a public dashboard; the offer is trusted only on the registry origin (set `HIVE_REGISTRY_ORIGIN` for a hub with a non-default public URL), and the relay now resolves its status endpoint for tunnel-prefixed `/h/<id>/contribute` URLs ([#25114](https://github.com/hivecommons/hive/issues/25114)).
+
 ## 2026-12-19 (v6.328.0)
 
 ### Added
