@@ -683,6 +683,12 @@ type Client struct {
 	// query between enumerations. Zero value is ready to use.
 	stackConsolidationsMu sync.RWMutex
 	stackConsolidations   map[string]StackConsolidationIndex
+	// stackRecordMu serialises rememberStackConsolidations, so an index
+	// update and the audit rows describing it are one step: two concurrent
+	// enumerations cannot interleave their rows (#25157). Writers only; it
+	// is taken before stackConsolidationsMu, so StackCarriedIn readers never
+	// wait on the audit write.
+	stackRecordMu sync.Mutex
 	// closingLinks memoises issue↔PR pairs already pushed to GitHub's
 	// Development sidebar for PRs GitHub did not link itself (hivecommons/hive#11888).
 	// Zero value is ready to use.
