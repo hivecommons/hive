@@ -144,6 +144,15 @@ func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, ro
 		if ok, reason := cfg.Hub.ClankerAgentAllowed(c.profile.GitHubUsername, role); !ok {
 			return false, reason
 		}
+		// The grant may also cap how many runners this login has on this
+		// role. The check runs HERE so every path that admits or re-admits a
+		// runner sees it: the relay's auth role claim, task selection, a live
+		// role change and the heartbeat re-check (clankerAgentStillAllowed).
+		// A probe connection is not a runner, so it counts the live runners
+		// without being one of them.
+		if reason := h.clankerRunnerCapReason(c.profile.GitHubUsername, role, c); reason != "" {
+			return false, reason
+		}
 	} else if !cfg.Hub.IsContributeRoleDelegatable(role) {
 		return false, fmt.Sprintf("agent role %q is not enabled for contributor delegation", role)
 	}
@@ -159,6 +168,64 @@ func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, ro
 		return false, fmt.Sprintf("agent role %q requires an operator grant", role)
 	}
 	return true, ""
+}
+
+// clankerRunnerCount counts the live Clanker-run connections for login and
+// role, never including self: a runner already admitted must keep passing its
+// own heartbeat while it is inside the cap. Only admitted connections
+// (clankerAgent set) count, so an ordinary relay for the same login and role
+// is not charged against a Clanker grant.
+func (h *ContributeWSHub) clankerRunnerCount(login, role string, self *ContributorConnection) int {
+	if h == nil {
+		return 0
+	}
+	login = strings.ToLower(strings.TrimSpace(login))
+	role = normalizeAgentRole(role)
+	if login == "" || role == "" {
+		return 0
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	n := 0
+	for _, c := range h.connections {
+		if c == nil || c == self {
+			continue
+		}
+		c.mu.Lock()
+		clanker := c.clankerAgent
+		cRole := normalizeAgentRole(c.role)
+		cLogin := ""
+		if c.profile != nil {
+			cLogin = strings.ToLower(strings.TrimSpace(c.profile.GitHubUsername))
+		}
+		c.mu.Unlock()
+		if clanker && cRole == role && cLogin == login {
+			n++
+		}
+	}
+	return n
+}
+
+// clankerRunnerCapReason refuses a Clanker runner when its login already has
+// as many live runners of this role as its hub.clanker_agent_grants entry
+// permits, and returns "" while there is room or no cap is set. self is the
+// connection being admitted or re-checked and is never counted against
+// itself. A connection that is not in the registry (the role-trust preflight,
+// which builds a throwaway hub with no connections) sees every live runner,
+// so the preflight answers the launch-time question: may one more start?
+func (h *ContributeWSHub) clankerRunnerCapReason(login, role string, self *ContributorConnection) string {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return ""
+	}
+	limit := h.server.deps.Config.Hub.ClankerAgentGrantMaxRunners(login, role)
+	if limit <= 0 {
+		return ""
+	}
+	running := h.clankerRunnerCount(login, role, self)
+	if running < limit {
+		return ""
+	}
+	return fmt.Sprintf("contributor %q is already running %d Clanker runner(s) of agent role %q, the max_runners limit on its hub.clanker_agent_grants entry; stop a runner or ask an operator to raise the limit", strings.ToLower(strings.TrimSpace(login)), running, role)
 }
 
 // clankerAgentStillAllowed re-runs the Clanker admission against the LIVE
@@ -193,8 +260,11 @@ func (h *ContributeWSHub) RevalidateClankerAgents() {
 	if h == nil {
 		return
 	}
-	var revoked []*ContributorConnection
-	var reasons []string
+	// Snapshot the clanker connections under the read lock, then evaluate them
+	// with the lock released. Admission now counts the live runners, which
+	// takes the same read lock: evaluating inside this loop would re-enter it
+	// and could deadlock behind a waiting writer.
+	var clankers []*ContributorConnection
 	h.mu.RLock()
 	for _, c := range h.connections {
 		if c == nil {
@@ -203,15 +273,19 @@ func (h *ContributeWSHub) RevalidateClankerAgents() {
 		c.mu.Lock()
 		clanker := c.clankerAgent
 		c.mu.Unlock()
-		if !clanker {
-			continue
+		if clanker {
+			clankers = append(clankers, c)
 		}
+	}
+	h.mu.RUnlock()
+	var revoked []*ContributorConnection
+	var reasons []string
+	for _, c := range clankers {
 		if ok, reason := h.clankerAgentStillAllowed(c); !ok {
 			revoked = append(revoked, c)
 			reasons = append(reasons, reason)
 		}
 	}
-	h.mu.RUnlock()
 	for i, c := range revoked {
 		reason := reasons[i]
 		h.logger.Info("[contribute-ws] Clanker grant revoked; closing",
@@ -255,6 +329,9 @@ func (h *ContributeWSHub) hiveDoctorClaimAllowed(c *ContributorConnection, role 
 	cfg := h.server.deps.Config
 	if clankerAgent {
 		if ok, reason := cfg.Hub.ClankerAgentAllowed(c.profile.GitHubUsername, role); !ok {
+			return false, reason
+		}
+		if reason := h.clankerRunnerCapReason(c.profile.GitHubUsername, role, c); reason != "" {
 			return false, reason
 		}
 	} else if !cfg.Hub.IsContributeRoleDelegatable(role) {

@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -311,6 +312,34 @@ func (st *clankerLaneClaimStore) Release(role, repo string, number int, holder s
 	return "released", nil
 }
 
+// CountByHolder counts the live claims holder holds for role. A runner takes
+// one item at a time, so this is the role-work surface's reading of "how many
+// runners of this role this login has working": anything above it is a login
+// holding more concurrent role work than its grant permits.
+func (st *clankerLaneClaimStore) CountByHolder(role, holder string) int {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.pruneLocked(st.now())
+	role = normalizeAgentRole(role)
+	n := 0
+	for _, claim := range st.claims {
+		if claim.Role == role && strings.EqualFold(claim.Holder, holder) {
+			n++
+		}
+	}
+	return n
+}
+
+// HeldBy reports whether holder already holds this exact item. A renewal of
+// the caller's own claim is not a new runner and must not be refused at cap.
+func (st *clankerLaneClaimStore) HeldBy(role, repo string, number int, holder string) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.pruneLocked(st.now())
+	claim, ok := st.claims[clankerLaneClaimKey(role, repo, number)]
+	return ok && strings.EqualFold(claim.Holder, holder)
+}
+
 // liveClaim returns the claim for the item when a live one exists, and clears
 // an expired one.
 func (st *clankerLaneClaimStore) liveClaim(role, repo string, number int) (clankerLaneClaim, bool) {
@@ -532,7 +561,7 @@ func decodeClankerRoleClaimRequest(w http.ResponseWriter, r *http.Request) (clan
 // with it. Every refusal names why.
 func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneClaim, blocked *clankerLaneClaim, extra map[string]any) {
 	out := map[string]any{
-		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane",
+		"ok":     status != "held" && status != "not_in_lane" && status != "no_lane" && status != "at_cap",
 		"status": status,
 	}
 	if claim.ClaimKey != "" {
@@ -547,6 +576,10 @@ func writeClaimResult(w http.ResponseWriter, status string, claim clankerLaneCla
 			out["held_by"] = blocked.Holder
 			out["expires_at"] = blocked.ExpiresAt
 		}
+	case "at_cap":
+		// The caller's own plain-language reason is supplied in extra; 429 is
+		// the shape a retrying client already understands for "too many".
+		code = http.StatusTooManyRequests
 	case "not_held":
 		out["reason"] = "no claim to renew or release for this item"
 	case "not_in_lane":
@@ -675,6 +708,20 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 	if claims == nil {
 		jsonError(w, "claim store unavailable", http.StatusServiceUnavailable)
 		return
+	}
+	// The role-work surface honors the same per-login cap the relay admits
+	// against. A runner that already holds this item is renewing, not adding a
+	// runner, so it is never refused here.
+	if limit := s.clankerGrantMaxRunners(username, role); limit > 0 &&
+		!claims.HeldBy(role, canonicalRepo, req.Number, username) {
+		if running := claims.CountByHolder(role, username); running >= limit {
+			writeClaimResult(w, "at_cap", clankerLaneClaim{}, nil, map[string]any{
+				"role": role, "repo": canonicalRepo, "number": req.Number,
+				"max_runners": limit, "running": running,
+				"reason": fmt.Sprintf("contributor %q is already holding %d claim(s) of agent role %q, the max_runners limit on its hub.clanker_agent_grants entry; finish or release one, or ask an operator to raise the limit", username, running, role),
+			})
+			return
+		}
 	}
 	claim, status, blocked := claims.Claim(role, canonicalRepo, req.Number, string(lane.Kind), username)
 	writeClaimResult(w, status, claim, blocked, map[string]any{"role": role, "repo": canonicalRepo, "number": req.Number})

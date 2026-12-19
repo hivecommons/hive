@@ -1,0 +1,114 @@
+package dashboard
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/hivecommons/hive/pkg/config"
+)
+
+// registerClankerRunner puts a live, admitted Clanker connection for login and
+// role into the hub registry, which is what the cap counts.
+func registerClankerRunner(hub *ContributeWSHub, id, login, role string) *ContributorConnection {
+	c := &ContributorConnection{
+		connID:  id,
+		profile: &ContributorProfile{GitHubUsername: login, ContributorID: "c-" + login, TrustTier: "trusted"},
+		role:    role,
+		// clankerAgent is the server's own record of how the connection was
+		// admitted, so setting it here is the same state an admitted relay has.
+		clankerAgent:         true,
+		clankerAgentAdmitted: true,
+	}
+	hub.mu.Lock()
+	if hub.connections == nil {
+		hub.connections = map[string]*ContributorConnection{}
+	}
+	hub.connections[id] = c
+	hub.mu.Unlock()
+	return c
+}
+
+// cappedScannerHub admits alice for scanner with the given max_runners.
+func cappedScannerHub(t *testing.T, maxRunners int) (*ContributeWSHub, *Server) {
+	t.Helper()
+	hub, s := clankerTestHub(t)
+	s.deps.Config.Hub.ClankerAgentRoles = []string{"scanner"}
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{
+		{Login: "alice", Role: "scanner", MaxRunners: maxRunners},
+	}
+	return hub, s
+}
+
+// TestClankerRunnerCapDefaultsToNoCap is the "default unchanged" case: a grant
+// with no max_runners admits any number of runners, exactly as before the cap
+// existed.
+func TestClankerRunnerCapDefaultsToNoCap(t *testing.T) {
+	hub, _ := cappedScannerHub(t, 0)
+	for i := 0; i < 40; i++ {
+		registerClankerRunner(hub, fmt.Sprintf("peer-%d", i), "alice", "scanner")
+	}
+	if ok, reason := clankerClaim(hub, "alice", "trusted", "scanner"); !ok {
+		t.Fatalf("an uncapped grant refused runner 41: %s", reason)
+	}
+}
+
+// TestClankerRunnerCapAdmitsUnderTheLimit covers the under-cap case, including
+// that runners for a different login or role are not charged.
+func TestClankerRunnerCapAdmitsUnderTheLimit(t *testing.T) {
+	hub, _ := cappedScannerHub(t, 2)
+	registerClankerRunner(hub, "alice-1", "alice", "scanner")
+	registerClankerRunner(hub, "bob-1", "bob", "scanner")
+	registerClankerRunner(hub, "alice-2", "alice", "quality")
+	if ok, reason := clankerClaim(hub, "alice", "trusted", "scanner"); !ok {
+		t.Fatalf("second runner under a cap of 2 was refused: %s", reason)
+	}
+}
+
+// TestClankerRunnerCapRefusesAtTheLimit is the required "at cap refused with
+// the reason" case. The reason must name the limit an operator set.
+func TestClankerRunnerCapRefusesAtTheLimit(t *testing.T) {
+	hub, _ := cappedScannerHub(t, 2)
+	registerClankerRunner(hub, "alice-1", "alice", "scanner")
+	registerClankerRunner(hub, "alice-2", "alice", "scanner")
+	ok, reason := clankerClaim(hub, "alice", "trusted", "scanner")
+	if ok {
+		t.Fatal("a third runner was admitted at a cap of 2")
+	}
+	for _, want := range []string{"max_runners", "2", "alice"} {
+		if !strings.Contains(reason, want) {
+			t.Fatalf("refusal reason %q does not name %q", reason, want)
+		}
+	}
+}
+
+// TestClankerRunnerCapRemovalAdmitsAgain is the required "cap removed admitted
+// again" case.
+func TestClankerRunnerCapRemovalAdmitsAgain(t *testing.T) {
+	hub, s := cappedScannerHub(t, 1)
+	registerClankerRunner(hub, "alice-1", "alice", "scanner")
+	if ok, _ := clankerClaim(hub, "alice", "trusted", "scanner"); ok {
+		t.Fatal("a second runner was admitted at a cap of 1")
+	}
+	s.deps.Config.Hub.ClankerAgentGrants = []config.ClankerAgentGrant{{Login: "alice", Role: "scanner"}}
+	if ok, reason := clankerClaim(hub, "alice", "trusted", "scanner"); !ok {
+		t.Fatalf("removing max_runners still refused: %s", reason)
+	}
+}
+
+// TestClankerRunnerCapExcludesTheRunnerItself: a runner already inside the cap
+// must keep passing its own heartbeat re-check, which is the same admission
+// call. Counting self would refuse every runner at a cap of 1.
+func TestClankerRunnerCapExcludesTheRunnerItself(t *testing.T) {
+	hub, _ := cappedScannerHub(t, 1)
+	self := registerClankerRunner(hub, "alice-1", "alice", "scanner")
+	if ok, reason := hub.clankerAgentStillAllowed(self); !ok {
+		t.Fatalf("the only runner was refused by its own heartbeat: %s", reason)
+	}
+	registerClankerRunner(hub, "alice-2", "alice", "scanner")
+	if ok, reason := hub.clankerAgentStillAllowed(self); ok {
+		t.Fatal("a runner over a lowered cap kept passing its heartbeat")
+	} else if !strings.Contains(reason, "max_runners") {
+		t.Fatalf("heartbeat refusal %q does not name the limit", reason)
+	}
+}
