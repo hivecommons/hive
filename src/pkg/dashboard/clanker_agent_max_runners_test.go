@@ -99,16 +99,24 @@ func TestClankerRunnerCapRemovalAdmitsAgain(t *testing.T) {
 
 // TestClankerRunnerCapExcludesTheRunnerItself: a runner already inside the cap
 // must keep passing its own heartbeat re-check, which is the same admission
-// call. Counting self would refuse every runner at a cap of 1.
+// call. Counting self would refuse every runner at a cap of 1. When a second
+// runner appears over the cap, the one that took the role first keeps passing
+// and only the newer one is refused.
 func TestClankerRunnerCapExcludesTheRunnerItself(t *testing.T) {
 	hub, _ := cappedScannerHub(t, 1)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	self := registerClankerRunner(hub, "alice-1", "alice", "scanner")
+	self.roleSince = base
 	if ok, reason := hub.clankerAgentStillAllowed(self); !ok {
 		t.Fatalf("the only runner was refused by its own heartbeat: %s", reason)
 	}
-	registerClankerRunner(hub, "alice-2", "alice", "scanner")
-	if ok, reason := hub.clankerAgentStillAllowed(self); ok {
-		t.Fatal("a runner over a lowered cap kept passing its heartbeat")
+	newer := registerClankerRunner(hub, "alice-2", "alice", "scanner")
+	newer.roleSince = base.Add(time.Minute)
+	if ok, reason := hub.clankerAgentStillAllowed(self); !ok {
+		t.Fatalf("the oldest runner inside a cap of 1 was refused by its heartbeat: %s", reason)
+	}
+	if ok, reason := hub.clankerAgentStillAllowed(newer); ok {
+		t.Fatal("a runner over the cap kept passing its heartbeat")
 	} else if !strings.Contains(reason, "max_runners") {
 		t.Fatalf("heartbeat refusal %q does not name the limit", reason)
 	}
