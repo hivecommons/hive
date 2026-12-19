@@ -1,1 +1,0 @@
-- The left menu's Contributors hover now sizes to its roster, so each online contributor reads on one line (avatar, `@login`, relay id, then the working/completed counts) instead of wrapping the login and the `c-` id mid-token in a 240px box; on narrow or touch viewports it becomes a sheet-width popover that wraps only between fields and never overflows the viewport.
