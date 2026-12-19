@@ -44,6 +44,11 @@ const (
 	// RelayLauncherEnv names the Justfile the supervisor runs the launcher
 	// from; `just contribute-tui` exports the same variable.
 	RelayLauncherEnv = "HIVE_JUSTFILE"
+	// RelayLauncherBuiltinEnv tells the supervisor `relay start` resolved no
+	// Justfile and chose the built-in checkout-free launcher (#24866):
+	// `hivectl relay launch`, which runs the contributor container itself.
+	// "just" (the default when unset) resolves the Justfile as before.
+	RelayLauncherBuiltinEnv = "HIVECTL_RELAY_LAUNCHER"
 )
 
 // Supervisor states reported in RelayStatusV1.Supervisor.
@@ -425,7 +430,11 @@ var ErrRelayLauncherMissing = errors.New("no relay launcher found")
 
 // ResolveRelayLauncher finds the Justfile whose contribute-hive-instance
 // recipe launches a relay: $HIVE_JUSTFILE, else the nearest Justfile above
-// dir that has the recipe. The launcher also needs `just` on PATH.
+// dir that has the recipe. An empty path with a nil error means none
+// resolved, and the supervisor launches the relay with its built-in
+// checkout-free launcher instead (#24866): `hivectl relay launch`, which
+// needs no checkout, no just and no node. An explicit $HIVE_JUSTFILE that
+// does not resolve is still an error — the operator named it.
 func ResolveRelayLauncher(dir string) (string, error) {
 	if path := os.Getenv(RelayLauncherEnv); path != "" {
 		if !hasLaunchRecipe(path) {
@@ -445,7 +454,7 @@ func ResolveRelayLauncher(dir string) (string, error) {
 		}
 		d = parent
 	}
-	return "", fmt.Errorf("%w: run from a hive checkout or set %s to its Justfile (a launch without a checkout is tracked in hivecommons/hive#24866)", ErrRelayLauncherMissing, RelayLauncherEnv)
+	return "", nil
 }
 
 func hasLaunchRecipe(path string) bool {
@@ -460,7 +469,8 @@ type RelayStartOptions struct {
 	Instance *ProfileStore
 	// Executable is the hivectl that runs `relay supervise`.
 	Executable string
-	// Launcher is the Justfile the supervisor launches the relay from.
+	// Launcher is the Justfile the supervisor launches the relay from; empty
+	// means the built-in checkout-free launcher (#24866).
 	Launcher string
 	// QuotaReserve is this run's reserve percentage; empty keeps the saved one.
 	QuotaReserve string
@@ -609,7 +619,16 @@ func startSupervisorProcess(opts RelayStartOptions) (<-chan error, error) {
 	// Fixed argv, no shell: the executable is this hivectl and the name passed
 	// ValidateRelayName or names a saved hive.
 	cmd := exec.Command(opts.Executable, args...) // #nosec G204 -- this binary, validated relay name
-	cmd.Env = append(os.Environ(), RelayLauncherEnv+"="+opts.Launcher, "HIVECTL="+opts.Executable)
+	cmd.Env = append(os.Environ(), "HIVECTL="+opts.Executable)
+	if opts.Launcher != "" {
+		cmd.Env = append(cmd.Env, RelayLauncherEnv+"="+opts.Launcher)
+	} else {
+		// No Justfile resolved: the supervisor runs the built-in
+		// checkout-free launcher (#24866). Pinned here, so supervise (which
+		// re-resolves from its own working directory) launches the same way
+		// start decided.
+		cmd.Env = append(cmd.Env, RelayLauncherBuiltinEnv+"=builtin")
+	}
 	if opts.QuotaReserve != "" {
 		cmd.Env = append(cmd.Env, RelayQuotaReserveEnv+"="+opts.QuotaReserve)
 	}
@@ -618,7 +637,9 @@ func startSupervisorProcess(opts RelayStartOptions) (<-chan error, error) {
 		cmd.ExtraFiles = []*os.File{opts.lock}
 		cmd.Env = append(cmd.Env, relaySupervisorLockFDEnv+"=3")
 	}
-	cmd.Dir = filepath.Dir(opts.Launcher)
+	if opts.Launcher != "" {
+		cmd.Dir = filepath.Dir(opts.Launcher)
+	}
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {

@@ -196,7 +196,8 @@ func TestCatalogAndActionsAreClosedSets(t *testing.T) {
 	wantTransitions := []Transition{
 		TransitionACMMLevelChange, TransitionAgentPaused, TransitionAgentResumed,
 		TransitionEscalationRed, TransitionGovernorModeChange, TransitionIssueClaimed,
-		TransitionIssueReleased, TransitionReviewRejected, TransitionStageCompleted,
+		TransitionIssueReleased, TransitionPRClosed, TransitionPRMerged,
+		TransitionPRStageChanged, TransitionReviewRejected, TransitionStageCompleted,
 		TransitionSweepCompleted, TransitionUpgradePause,
 	}
 	got := KnownTransitions()
@@ -217,6 +218,56 @@ func TestCatalogAndActionsAreClosedSets(t *testing.T) {
 	for _, forbidden := range []Action{"exec", "script", "shell", "run"} {
 		if IsVettedAction(forbidden) {
 			t.Errorf("%q must never be a vetted action in this slice", forbidden)
+		}
+	}
+}
+
+// TestPRTransitionsAreConfigurable proves the config loader accepts each PR
+// transition, so `on: pr_stage_changed`, `on: pr_merged` and `on: pr_closed`
+// are usable from operator config rather than only from in-package tests.
+func TestPRTransitionsAreConfigurable(t *testing.T) {
+	cfg := &config.Config{Hooks: []config.HookRule{
+		{Name: "pr-stage", On: string(TransitionPRStageChanged), Action: string(ActionNotify)},
+		{Name: "pr-merged", On: string(TransitionPRMerged), Action: string(ActionNotify)},
+		{Name: "pr-closed", On: string(TransitionPRClosed), Action: string(ActionNotify)},
+	}}
+	reg, err := CompileFromConfig(cfg)
+	if err != nil {
+		t.Fatalf("PR transitions should be accepted from config: %v", err)
+	}
+	for _, on := range []Transition{TransitionPRStageChanged, TransitionPRMerged, TransitionPRClosed} {
+		if got := reg.For(on); len(got) != 1 {
+			t.Errorf("%q: expected 1 compiled hook, got %d", on, len(got))
+		}
+	}
+}
+
+// TestPRTransitionCatalogFields pins the attribute contract the docs table and
+// the CEL examples share. Changing these rows is a deliberate review of what
+// operators may write predicates against, not a refactor.
+func TestPRTransitionCatalogFields(t *testing.T) {
+	want := map[Transition][]string{
+		TransitionPRStageChanged: {
+			"repo", "attrs.number", "attrs.title", "attrs.url", "attrs.author",
+			"attrs.author_kind", "attrs.from_stage", "attrs.to_stage", "attrs.observed_at",
+			"attrs.entered_at",
+		},
+		TransitionPRMerged: {
+			"repo", "attrs.number", "attrs.title", "attrs.url", "attrs.author",
+			"attrs.author_kind", "attrs.observed_at", "attrs.merged_by", "attrs.merge_path",
+		},
+		TransitionPRClosed: {
+			"repo", "attrs.number", "attrs.title", "attrs.url", "attrs.author",
+			"attrs.author_kind", "attrs.observed_at", "attrs.closed_by",
+		},
+	}
+	for transition, fields := range want {
+		entry, ok := Describe(transition)
+		if !ok {
+			t.Fatalf("%q missing from the catalog", transition)
+		}
+		if strings.Join(entry.Fields, ",") != strings.Join(fields, ",") {
+			t.Errorf("%q fields = %v, want %v", transition, entry.Fields, fields)
 		}
 	}
 }

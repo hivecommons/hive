@@ -11,6 +11,165 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.318.1)
+
+### Fixed
+
+- The reporter-trust wait notice now creates the admission label it names (`triage/accepted` by default) when the repository does not have it, so a maintainer with triage rights can admit the issue as the notice says (#25302).
+- The Settings → Notifications → Operator PR notices panel no longer reads the viewer's role once and never again: while `/api/role` is still settling the four role-gated blocks show a neutral "Checking your role…" state, and the panel re-renders itself when the role settles, so an owner who opens the tab early gets the owner and write controls instead of "Read-write role required" until they reopen Settings (#25307).
+- The Activity Monitor's Review chevrons now advance for an external ClankeR verdict as soon as the verdict is recorded, instead of showing a stale "Review n/5 · queued" until the tracker cache expired. An external verdict binds no review dispatch, so the relay's dispatch-gated governor wake never fired for it; the external verdict route now requests the same wake a resident verdict does, and that cycle aggregates the report and republishes the tracker.
+
+## 2026-12-19 (v6.318.0)
+
+### Added
+
+- `hivectl relay start` now launches a container relay on a machine with no hive checkout, no `just` and no node: when no Justfile resolves, the detached supervisor runs hivectl's own built-in launcher, which projects the instance, stages the backend's CLI config (running the omp/agy/pi helpers from the contributor image, which now ships them, each with no network, no new privileges and every capability dropped, and refusing an image that predates the helper the backend needs; the Claude login is staged and re-staged in Go on the host, so its refresh token never reaches an image; a symlinked config dir is staged as a copy of its target; and the omp sync-back timer never relabels the running container's staging tree under SELinux), runs the container with the same mounts and env narrowing as `just contribute-hive`, keeps the Claude re-staging and omp credential sync-back timers, and cleans up every staging dir on exit; krun and native relays still need a checkout's launcher (#24866).
+
+### Fixed
+
+- A restarting reviewer-farm worker now releases the claims left under its worker ID before reading the queue, so an old claim no longer prevents it from taking the only available PR.
+
+## 2026-12-19 (v6.317.0)
+
+### Added
+
+- The left menu now shows who a Clanker is and how much they are carrying. "All agents" lists every live relay that holds an agent role, not only the ones admitted through the grant gate, each with the contributor's GitHub avatar and their relay id and admission state on hover, so a reviewer or scanner running on someone's laptop no longer disappears from the list. The Contributors hover now puts each online contributor's relay id beside their login with two counts, items in hand right now and total completed, so an operator can see load and history without leaving the page. The counts ride the existing contributor pool status, and an unreported count is left out rather than shown as zero.
+
+### Changed
+
+- Two small left-menu and contributor-card corrections. An empty Hive Doctors section no longer prints "none connected" under its `(0)` count: the count already says it is empty, and the line is gone on first render and after a live update empties the list, so it cannot flash back in. The contributor card's `ClankeR agent roles` list is now a collapsed-by-default disclosure whose summary reads `N granted of M`, calling out any grant that is saved but not permitted yet, instead of opening a checkbox per role on every card. It opens on click or keyboard, and stays open across the re-render a grant or revoke triggers so an edit is not interrupted; the expanded list is unchanged, guidance lines included.
+
+## 2026-12-18 (v6.316.0)
+
+### Added
+
+- The hub now limits each self-hosted hive's spoke tunnel traffic (8 MiB/s by default, `HIVE_HUB_TUNNEL_MAX_BYTES_PER_SEC`; stream cap via `HIVE_HUB_TUNNEL_MAX_STREAMS`), slowing only the hive over its limit and logging and counting each throttle so one busy hive cannot starve the others ([#25115](https://github.com/hivecommons/hive/issues/25115)).
+
+## 2026-12-18 (v6.315.0)
+
+### Added
+
+- The admin MCP can now read and change the operator PR notification settings: `settings_read` section `pr_notifications` returns the hive-wide switch, your own per-event preferences and your watched PRs (a part your role cannot read is omitted with a note), and the new preview/confirm operations `pr_events_set` (owner only), `pr_prefs_set` and `pr_follow_set` change them through the dashboard's own endpoints, so a confirmed change matches the panel's and a stale preview is refused. `audit_log` with `action: "notify_pr_*"` lists the notices sent and suppressed with their reasons (#25217, part of #25209).
+
+## 2026-12-18 (v6.314.0)
+
+### Added
+
+- An operator with read-write access can now watch or unwatch a pull request from its Activity monitor row and sees an eye badge on the PRs they watch, so Hive's enabled PR notices reach them for the pull requests they care about without adding anyone else's watches to the shared tracker payload ([#25219](https://github.com/hivecommons/hive/issues/25219)).
+
+## 2026-12-18 (v6.313.0)
+
+### Added
+
+- Add the Operator PR notices panel to Settings → Notifications: an owner-only hive-wide block for the `notifications.pr_events` switch, settle window, burst limits and channel allowlist, plus per-operator per-event channel and repo/stage/author/author-kind filters, an email-digest opt-in, a copy-to-all-events shortcut, the operator's watched PRs with Unwatch, and the recent `notify_pr_sent`/`notify_pr_suppressed` audit rows that say why a notice was sent or held back ([#25218](https://github.com/hivecommons/hive/issues/25218)).
+
+## 2026-12-18 (v6.312.0)
+
+### Added
+
+- Wire the operator PR notice route, settle flusher and `notifications.pr_events` settings, so an operator can be told over their chosen channel when a watched PR merges, closes, is sent back, stalls, needs a decision or is ready to merge ([#25215](https://github.com/hivecommons/hive/issues/25215)).
+- Add dashboard APIs for operator PR notices: an owner-only hive-wide `notifications.pr_events` switch, each operator's own per-event preferences, and per-viewer PR watches, all validated by one shared service ([#25216](https://github.com/hivecommons/hive/issues/25216)).
+
+### Fixed
+
+- Source ratchets in `src/internal/testutil` now skip dot-directories and ignore entries deleted mid-walk, so lane tests removing their `.lane-fixture-*` directories no longer cause spurious CI failures ([#25132](https://github.com/hivecommons/hive/issues/25132)).
+- Where the self-authorization hold is off (ACMM L6, or a repository override), the hive now admits unacknowledged strategist and outreach proposals to the work queue; before, they were filtered from every lane yet never shown as the operator's turn, so a proposal its filing lane could not finish sat untouched (#25240).
+- Isolated Compose contributors (`src/examples/contributor-isolated`) signed in to Claude with `claude auth login` in their own `/home/dev` volume no longer stall in the contributor quota guard's `unknown` hold once the access token expires: the compose file now sets `HIVE_CLAUDE_CREDENTIALS_CONTAINER_OWNED=true`, and `bin/contributor-agent.sh` marks that container-owned login as one `hive-quota-publisher` may refresh. A login reached through a symlink or owned by another user, and a host `~/.claude` in `just contribute-hive claude local` mode, are still never refreshed ([#25243](https://github.com/hivecommons/hive/issues/25243)).
+- The scanner and reviewer autoscalers, and the spare pending-CI review floor, now read the quota headroom of the provider their lane actually runs on, so an exhausted provider that no agent uses no longer pins both lanes at one replica ([#25260](https://github.com/hivecommons/hive/issues/25260)).
+- Allowlist pkg/prnotice for the dashboard settings routes (#25216) (#25268)
+
+## 2026-12-18 (v6.311.1)
+
+### Security
+
+- The hive image's Node.js base moves from 26.12.0 to 26.15.1, which fixes CVE-2026-143945, a critical remote-code-execution flaw in `JSON.parse()`; rebuild and restart hives to pick it up ([#25150](https://github.com/hivecommons/hive/issues/25150)).
+
+## 2026-12-18 (v6.311.0)
+
+### Added
+
+- Operator PR notifications now receive one `pr_merged` per deduped merge (naming the merger and the sweep, queue, relay, forge, dashboard or external path) and one `pr_closed` per close without a merge, with the PR's title, URL and author filled from the stage tracker when the audit entry carries none (#25212).
+- PR notices can now be delivered to one chosen channel. `notify.SendTo` sends to only the named ntfy, Slack or Discord channel and reports sent, rate-limited or failed; `escalate.Dispatcher.DispatchTo` reaches one registered push sink and reports its outcome; and the email digest folds in each operator's PR notices read back from the durable store, clearing them only after a successful send so they survive a restart. Existing fan-out notifications and escalations are unchanged (#25214, part of #25209).
+
+### Fixed
+
+- A claim's stage write no longer shares one 15s GitHub budget with its claimed-by label write: each step of the stage-and-label unit (label writes, stage write, rollback) now gets a budget of its own, so a slow label write under paced GitHub traffic no longer runs the stage write out of time on every retry, which left the claimed issue at stage/010-actionable and logged `issue-claims: GitHub side effect failed` with `context deadline exceeded` (hivecommons/hive#25226).
+
+## 2026-12-18 (v6.310.0)
+
+### Added
+
+- Hives now emit the `pr_stage_changed` hook transition from the real observation points: the stage pass reports each stage move and stalled-flag flip, and an operator reroute reports its move to returned-to-contributor. Events fire before and independently of the gated GitHub label write, so they work with stage write-back off, and the first pass after a restart stays silent. See #25211.
+
+## 2026-12-18 (v6.309.0)
+
+### Added
+
+- The hive can now file a GitHub issue from a chat message. Inbound issue intake (#25186) is off by default and fails closed: only the Discord user ids in `intake.discord.operators` may file, and only in channels bound by `intake.discord.channels`, each entry naming the repository (or the hive project, whose primary repo it files into) with no syntax needed in the message. The first line becomes the issue title with a type indicator (a Conventional Commits prefix maps to its emoji, anything else gets `intake.discord.title_prefix`, default `✨`), the rest becomes the body plus provenance (transport, channel, message id, timestamp, sender, permalink, project), and the issue carries `origin/intake` and the label set a fresh owner-filed issue has (`triage/accepted`, `help wanted`, `stage/010-actionable` by default) so it enters the actionable queue instead of parking as untriaged. A `repo: owner/name` first line files into a different repository. A message id files at most once: a ledger makes a retried delivery a no-op, on top of the exact-title reuse. The bot starts a thread on the message and posts the issue link in it. The Discord transport reuses the Ask front-end's gateway client and unprivileged intents (mention trigger); a channel bound with `all_messages: true` files every operator message and needs the Message Content intent. See `src/docs/issue-intake.md` for setup.
+- Hooks can now attach to three pull-request transitions — `pr_stage_changed`, `pr_merged` and `pr_closed` — with CEL `when:` predicates over the PR's repo, number, title, URL, author and author kind, the from/to stages, the merger and merge path, or whoever closed it, so an operator can notify on PR progress without polling the dashboard. `pr_stage_changed` is emitted raw and unsettled; the operator-notice route applies the settle window. See #25210.
+- Add the operator PR notice foundation (`pkg/prnotice`): a durable, versioned `/data` store for per-operator preferences, watches, pending settle items, the at-most-once delivery ledger, burst windows and email digest items, plus a clock- and sender-injected engine that applies the settle window, de-duplicates each transition occurrence per channel, coalesces bursts into one summary per channel, and audits every send and suppression. No hooks, routes or emitters are wired yet (#25213, part of #25209).
+
+### Fixed
+
+- Record GitHub write denials on contributor rework as blocked, including a denial on the PR's fork branch, and keep blocked runs out of the model and run-configuration stats. Rework on that PR is no longer offered to the refused contributor, while other relays can still take it and the contributor's other PRs in the repository are not withheld ([#24966](https://github.com/hivecommons/hive/issues/24966)).
+- `just contribute-hive` now passes `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED`, `HIVE_CONTRIBUTOR_BUDGET_KIND` and `HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD` into the contributor container, so the ways out of a `quota_unmeasurable` hold that the relay names (for example on a Copilot relay) actually reach the relay (#25164).
+
+## 2026-12-18 (v6.308.1)
+
+### Fixed
+
+- A delivered work bundle is now visible where an operator looks for it: every render of a kick logs one `work bundle:` lane-log line per package, renewals of an already-held bundle included, naming the root, the children, the joined delta, the reason and whether the package was `delivered` in that kick or `withheld` as a ledger-only renewal; and prompt history keeps the head and the tail of an oversized prompt around the truncation marker instead of the head alone, so the actionable list and its WORK PACKAGE block at the end of a kick survive in the stored entry (hivecommons/hive#25196).
+- The Prow merge-gate self-satisfaction pass now takes the recorded review aggregate as its approval evidence, so an approving verdict written by the swarm applies `lgtm` and `approved` without waiting for a person to add them by hand (#25151, #25149, #25080). The pass previously read only the stage label and the author's trust tier, so a head the swarm had approved stayed unlabelled whenever the stage engine had not yet moved the PR to 080/095/100. A verdict that arrived through the external Clanker route reaches this decision exactly as a resident one does, because both record through the same `recordReviewVerdict` path and the same `review-verdicts.json` artifact. The labels are refused for a partial perspective set, any withholding perspective (`requires_human`, `changes_requested`, `reject`), an aggregate recorded for an older head or for a PR body that has since been edited, a stage that records a non-review refusal (060 gated, 070-074 sent back to an author, 085 parked on a decision, 090 a person's merge), and every existing human gate: `needs-human` and other hold labels, oversize changes, the author trust tier, a sentinel alert, and an open change request. Each write is audited with `evidence=aggregate`, the aggregate's verdict and head, and the perspectives that approved.
+
+## 2026-12-18 (v6.308.0)
+
+### Added
+
+- The Hive activity monitor's **Repo** filter now names how much each option would show — `hivecommons/forager (12)`, `All repos (37)` — so a glance at the menu tells you which project holds the work instead of opening each one in turn. A number is the rows that option would draw under the other filters in force (kind, search, Since, Author, Filed by, Decisions, Needs attention / Your turn / On hold and the label chips), counted with the same row rule as the list, so a PR drawn on its issue's row counts once. The figures move when those filters change and hold still when the Repo filter itself is what changed, and a repository with nothing matching still lists at `(0)` so an idle project stays visible.
+
+### Fixed
+
+- An external verdict array no longer loses new work when one of its perspectives is already recorded. `POST /api/contribute/review-verdict` now records and posts the new perspectives in one comment-only review and reports the recorded set in `perspectives` and the already-recorded set in `skipped`. This is the normal case on a hive whose single-perspective Clanker turns have already reviewed the head, where the whole array used to be refused as `duplicate` and nothing landed. An array whose perspectives are all already recorded is still refused as `duplicate`, and the single-object form is unchanged.
+- The Hive activity monitor is usable on a phone or tablet again. The Merged odometer keeps its "N today · N this week · R/hr" counts as a readable second line instead of hiding them; the row verbs carry a full 44px tap target around their 26px painted pill; preparation-train and PR-connector rows draw the compact phone layout instead of falling back to the desktop grid; the title, grip and chevron share one header line with all five tools behind a single ⋯ control; the freshness line moves into the sticky bar so more rows fit above the fold; a cold load paints the last cached payload or a skeleton instead of a 0 badge and "Waiting for the first scan…"; titles clamp at two lines; the repo chip no longer clips; the fixed Ask Hive button gets a reserved bottom gutter; and 768px tablets and landscape phones get the same compact rows, full odometer text and no blank selection boxes.
+
+## 2026-12-18 (v6.307.2)
+
+### Fixed
+
+- A relay that parks a headless task no longer stashes the parked task's uncommitted work when the next task on the same repository exits; the exit sweep and toolchain install now use the task's own workspace slot, and a dropped parked task's checkout is swept too ([#25163](https://github.com/hivecommons/hive/issues/25163)).
+
+### Security
+
+- Contributor agent launches no longer inherit the relay's hub registration token or router lookup credentials, and interactive contributors now need tmux 3.2 or newer to mask them (Debian 11 and Ubuntu 20.04 ship older tmux). If your LiteLLM proxy requires inference authentication, give Claude Code a separate inference key in `ANTHROPIC_API_KEY`, because `HIVE_LITELLM_API_KEY` now stays with the relay for model discovery and the launcher warns when only that key is set ([#25110](https://github.com/hivecommons/hive/issues/25110)).
+
+## 2026-12-18 (v6.307.1)
+
+### Fixed
+
+- A reviewer Clanker no longer spends a turn on a PR its own contributor authored: the farm reads the resolved login from the gate response and skips those rows, since the hive refuses such a verdict as author_self_review. The hive owner is the one exemption: the role-trust answer now says `is_owner`, and the farm keeps the owner's own rows because the owner's reviews come from a different session and agent run than the authoring work.
+
+## 2026-12-18 (v6.307.0)
+
+### Added
+
+- Added a Branch Protection Guard CI check and ready-to-apply ruleset definitions for the `v6` and `v7` branches, closing the exposure reported in [GHSA-cjrc-j8qw-hv72](https://github.com/hivecommons/hive/security/advisories/GHSA-cjrc-j8qw-hv72): the hub mints per-task installation tokens with `contents: write` from the contributor tier up, and those keys are repository-scoped, never branch-scoped, so on the then-unprotected default branch a prompt-injected agent push would have landed with no review, CI gate or merge queue. The new `.github/workflows/branch-protection-guard.yml` reads the live protection state of both branches and fails closed (skipping, not failing, when a fork token cannot read the repository), `src/scripts/test-check-branch-protection.sh` proves the guard still catches every failure shape it exists for, and `.github/rulesets/v6-default-branch.json` / `v7-maintainer-line.json` let an admin protect both branches with one `gh api` command each; see the [runbook](https://github.com/hivecommons/hive/blob/v6/src/docs/branch-protection-runbook.md) for what the ruleset does and does not break (the buzzsaw merge queue's direct fast-forward to `v6` stops working until it lands by pull request; releases and Tide are unaffected).
+
+### Changed
+
+- The hub no longer holds every hive's access list indefinitely when a user record cannot be read: once the hold has lasted 30 minutes (`HIVE_HUB_ACCESS_HOLD_FOR`) it delivers the list built from the readable records and shows hub admins an alert naming the unreadable files and how long the hold lasted, so a revoked login still reaches hives instead of being frozen behind one bad file. An unreadable user-store directory still holds the lists until it reads again, with the same alert; the alert clears on the next complete scan ([#25035](https://github.com/hivecommons/hive/issues/25035)).
+
+## 2026-12-18 (v6.306.0)
+
+### Added
+
+- The hive owner may now record a review verdict on a pull request the owner authored. The `author_self_review` refusal still applies to every other reviewer, including a merger who authors the pull request. The owner is exempt because the owner's reviews come from a different session and a different agent run than the authoring work, so they are adversarial enough to be useful. Each admitted owner self-verdict is audited, and `GET /api/contribute/role-trust` now answers `is_owner` so a reviewer farm can keep the owner's own queue rows.
+
+## 2026-12-18 (v6.305.0)
+
+### Added
+
+- A local reviewer Clanker can now fan out one read-only sub-agent per review perspective (`HIVE_REVIEWER_FARM_FANOUT=1`) and deliver the collected reports as one array: the external review-verdict route accepts an array as well as a single verdict, validates every element (same PR, same head, no repeated perspective), posts ONE comment-only review for the whole set, and records every perspective, so a five-perspective review costs one review comment and five sub-agent turns instead of a serial loop. Sub-agents are read-only and have no delivery path; only the parent worker posts and submits. Off by default, and a single-object submission behaves exactly as before.
+
 ## 2026-12-18 (v6.304.0)
 
 ### Added

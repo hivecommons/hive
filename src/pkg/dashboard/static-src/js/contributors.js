@@ -405,10 +405,12 @@
       return holds.map(h => {
         const until = h.until ? formatDashboardDateTime(h.until, undefined, h.until) : 'it is lifted';
         const count = Number(h.count) || 0;
-        const tooltip = (h.reason ? 'Reported: ' + h.reason + '\n' : '') +
+        const pr = Number(h.pr_number) || 0;
+        const tooltip = (h.reason ? 'Reported: ' + h.reason + '\n' : '') + (pr > 0 ?
+          'Rework on this PR is held until the hold ends. Check the contributor’s write access to the PR branch.' :
           'Not offered tasks from this repository until the hold ends: the agent could not push to the fork. ' +
-          'The contributor fixes it by syncing the fork (Sync fork on the fork\'s GitHub page) or by giving the token the workflow scope: gh auth refresh -h github.com -s workflow';
-        return `<div class="contrib-push-hold" title="${esc(tooltip)}">Push hold: ${esc(String(h.repo || ''))} until ${esc(String(until))}${count > 1 ? ' (hold ' + count + ')' : ''}</div>`;
+          'The contributor fixes it by syncing the fork (Sync fork on the fork\'s GitHub page) or by giving the token the workflow scope: gh auth refresh -h github.com -s workflow');
+        return `<div class="contrib-push-hold" title="${esc(tooltip)}">Push hold: ${esc(String(h.repo || ''))}${pr > 0 ? '#' + pr : ''} until ${esc(String(until))}${count > 1 ? ' (hold ' + count + ')' : ''}</div>`;
       }).join('');
     }
 
@@ -511,13 +513,31 @@
             ' data-arg0="' + esc(login) + '" data-arg1="' + roleEsc + '" data-arg-types="s,s"' +
             ' aria-label="Remove grant for ' + esc(login) + ' to run ' + roleEsc + '">✕</button></span>';
         }).join('');
+      // Collapsed on every first render (the open set is session-only, never
+      // persisted), and kept open across the re-render a grant or revoke
+      // triggers, so an edit does not eject the operator from the section.
+      const bodyID = contributorClankerRolesBodyID(login);
+      const open = _clankerRolesOpen.has(String(login || '').toLowerCase());
+      // The summary is what a collapsed operator decides on: how many grants
+      // exist out of how many roles, and any grant that is saved but cannot be
+      // admitted yet, which must not read as "all fine".
+      const notPermitted = Array.from(granted).filter(r => !permitted.has(r)).length;
+      const summary = granted.size + ' granted of ' + available.length +
+        (notPermitted ? ' · ' + notPermitted + ' not permitted yet' : '');
       return '<div class="contrib-clanker" data-contrib-clanker-login="' + esc(login) + '">' +
-        '<div class="contrib-clanker-title">ClankeR agent roles</div>' +
+        '<button type="button" class="contrib-clanker-toggle" data-ux-tier="advanced"' +
+        ' data-action="toggleContributorClankerRoles" data-arg0="' + esc(login) + '"' +
+        ' aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="' + esc(bodyID) + '">' +
+        '<span class="contrib-clanker-caret" aria-hidden="true">' + (open ? '▾' : '▸') + '</span>' +
+        '<span class="contrib-clanker-title">ClankeR agent roles</span>' +
+        '<span class="contrib-clanker-summary">' + esc(summary) + '</span>' +
+        '</button>' +
+        '<div class="contrib-clanker-body" id="' + esc(bodyID) + '"' + (open ? '' : ' hidden') + '>' +
         (chips
           ? '<div class="clanker-grants">' + chips + '</div>'
           : '<div class="clanker-help">No role granted. Ticking one lets this identity run that hive agent inside its ClankeR.</div>') +
         '<div class="clanker-settings">' + rows + '</div>' +
-        '</div>';
+        '</div></div>';
     }
 
     // contributorClankerWrite PUTs the whole grant list through the settings
@@ -563,6 +583,34 @@
 
     function removeContributorClankerGrant(login, role) {
       contributorClankerWrite(login, role, false);
+    }
+
+    // Which identities' role list the operator has opened in THIS page. It is
+    // deliberately not persisted: a reload starts collapsed. It exists so the
+    // re-render after a grant or revoke can keep the section open.
+    const _clankerRolesOpen = new Set();
+
+    function contributorClankerRolesBodyID(login) {
+      return 'contrib-clanker-roles-' + String(login || '').toLowerCase();
+    }
+
+    // toggleContributorClankerRoles flips the disclosure. The button carries
+    // aria-expanded and the body carries hidden, so a screen reader and the
+    // keyboard get the same answer as the eye; Enter and Space work because it
+    // is a real <button>.
+    function toggleContributorClankerRoles(login) {
+      login = String(login || '').trim().toLowerCase();
+      if (!login) return;
+      const bodyID = contributorClankerRolesBodyID(login);
+      const body = document.getElementById(bodyID);
+      const btn = document.querySelector('.contrib-clanker-toggle[aria-controls="' + bodyID + '"]');
+      const open = !(btn && btn.getAttribute('aria-expanded') === 'true');
+      if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      const caret = btn && btn.querySelector ? btn.querySelector('.contrib-clanker-caret') : null;
+      if (caret) caret.textContent = open ? '▾' : '▸';
+      if (body) body.hidden = !open;
+      if (open) _clankerRolesOpen.add(login);
+      else _clankerRolesOpen.delete(login);
     }
 
     // contributorClankerInputID names one role's checkbox. The id is derived
@@ -863,8 +911,49 @@
         return summary + '<div>Online contributor names unavailable</div>';
       }
       if (!logins.length) return summary + '<div>No contributors online</div>';
+      // Guarded: test harnesses lift this function by name without the row
+      // renderer, and a plain login line is the correct degraded output.
+      const row = typeof contributorsOnlineRow === 'function'
+        ? (login) => contributorsOnlineRow(login, pool)
+        : (login) => '<li>@' + esc(login) + '</li>';
       return summary + '<div>Online contributors</div><ul class="contributor-online-ids">' +
-        logins.map(login => '<li>@' + esc(login) + '</li>').join('') + '</ul>';
+        logins.map(row).join('') + '</ul>';
+    }
+
+    // One online contributor in the left menu's hover: face, login, relay id,
+    // then the two numbers the operator asked for - what they are working on
+    // right now and how much they have completed. The counts come from the
+    // pool status map (api_contribute.go), so no extra request is made.
+    //
+    // A count the server does not report is omitted rather than rendered as
+    // 0: "unknown" and "none" are different answers, and a contributor who
+    // has completed nothing is simply absent from completed_by_login.
+    const CONTRIBUTORS_ONLINE_AVATAR_PX = 16;
+    function contributorsOnlineRow(login, pool) {
+      const key = String(login || '').toLowerCase();
+      const pickInt = (field) => {
+        const m = pool && pool[field];
+        const v = m && typeof m === 'object' ? m[key] : undefined;
+        const n = Number(v);
+        return v !== undefined && v !== null && Number.isFinite(n) ? n : NaN;
+      };
+      const ids = pool && pool.id_by_login;
+      const id = ids && typeof ids === 'object' && ids[key] ? String(ids[key]) : '';
+      const work = pickInt('working_by_login');
+      const done = pickInt('completed_by_login');
+      // A login is always known here, so the CDN identicon is the fallback
+      // rather than a missing URL: ghAvatarURL serves one for any login.
+      const face = typeof avatarImg === 'function' && typeof ghAvatarURL === 'function'
+        ? avatarImg(ghAvatarURL(key, CONTRIBUTORS_ONLINE_AVATAR_PX * 2), CONTRIBUTORS_ONLINE_AVATAR_PX, 'margin-right:var(--sp-1)')
+        : '';
+      const facts = [];
+      if (Number.isFinite(work)) facts.push(work + ' working');
+      if (Number.isFinite(done)) facts.push(done + ' completed');
+      return '<li>' + face +
+        '<span class="contributor-online-login">@' + esc(login) + '</span>' +
+        (id ? ' <span class="contributor-online-id">' + esc(id) + '</span>' : '') +
+        (facts.length ? ' <span class="contributor-online-counts">' + esc(facts.join(' · ')) + '</span>' : '') +
+        '</li>';
     }
 
     // contributorsOnlineTitle is the presence summary: "3 online · 12 registered

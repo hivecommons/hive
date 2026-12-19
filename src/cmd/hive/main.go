@@ -866,6 +866,8 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	for _, warning := range config.WriteSurfaceWarnings(b.cfg) {
 		b.logger.Warn("write surface allowlist", "issue", warning)
 	}
+	// This specific gap is also surfaced by hive doctor; slogfeed keeps this
+	// warning local. Give any new kind of configuration warning its own message.
 	for _, warning := range fixerConfigWarnings(b.cfg) {
 		b.logger.Warn("review fixer config", "issue", warning)
 	}
@@ -1220,8 +1222,11 @@ func (b *boot) wireBootClosures() {
 				}
 				return dashboardChatPoll(b.dashChat, since)
 			},
-			Governor:            b.gov,
-			GHClient:            b.ghClient,
+			Governor: b.gov,
+			GHClient: b.ghClient,
+			// The PR notification settings routes read and write the same
+			// durable store the delivery engine owns (#25216).
+			PRNoticeStore:       prNoticeStoreHandle,
 			ContributeIssueGate: contributeIssueGate(b.cfg, func() *github.Client { return b.ghClient }),
 			ForgejoHiveLogin: func(ctx context.Context, repo string) (string, error) {
 				return forgejoHiveLogin(ctx, b.cfg, repo)
@@ -4817,9 +4822,14 @@ func (b *boot) bootWatchersWith(deps bootWatchersDeps) {
 	// the observer reads the dispatcher through hookDispatcher() on each
 	// firing, so a later config reload that arms or disarms hooks is picked up
 	// without re-registering.
+	// The PR stage-change emitter is independent of the observers above and
+	// below; installed here to keep it clear of the sibling terminal-PR
+	// emitter's insertion point.
+	installPRStageChangeEmitter()
 	installGovernorModeChangeEmitter(b.gov)
 	b.installLaneParticipant()
 	installAgentPauseEmitter(b.agentMgr)
+	installPRTransitionEmitter(b.dashSrv)
 
 	// Register custom GHE hostnames with the proxy allowlist so mode
 	// enforcement applies to GitHub Enterprise API and web requests.
@@ -5556,6 +5566,7 @@ func (b *boot) bootLaunchWith(deps bootLaunchDeps) {
 	}
 
 	b.startAskDiscord()
+	b.startIssueIntake()
 	b.onDemandFromPack = deps.onDemandFromPack()
 	if len(b.onDemandFromPack) > 0 {
 		b.logger.Info("on-demand agents from pack definitions", "agents", b.onDemandFromPack)

@@ -1,0 +1,1 @@
+- A person's PR whose stage label is held back only because it lacks the opt-in label (`hive-review`) is placed by its real stage again (Decide, Approve and the rest) instead of "Blocked by writeback gate", so PRs that need a person's approval or decision are back in the inbox ([#25255](https://github.com/hivecommons/hive/issues/25255)).

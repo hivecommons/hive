@@ -302,6 +302,70 @@ func TestMarkReporterTrustAwaiting_HTTP(t *testing.T) {
 	}
 }
 
+func TestMarkReporterTrustAwaiting_EnsuresAdmissionLabel(t *testing.T) {
+	const (
+		listComments = "GET /repos/o/r/issues/1/comments"
+		getAwaiting  = "GET /repos/o/r/labels/needs-triage"
+		addLabels    = "POST /repos/o/r/issues/1/labels"
+		postComment  = "POST /repos/o/r/issues/1/comments"
+		getAdmission = "GET /repos/o/r/labels/accepted"
+		createLabel  = "POST /repos/o/r/labels"
+	)
+	created := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprint(w, `{"name":"accepted"}`)
+	}
+	ra := noticeWaitAdmitter{required: []string{"accepted"}, awaiting: "needs-triage", comment: true}
+	tests := []struct {
+		name     string
+		statuses map[string]int
+		handlers map[string]http.HandlerFunc
+		wantLog  string
+		wantCall []string
+		noCall   []string
+	}{
+		{
+			name:     "missing admission label is created",
+			statuses: map[string]int{listComments: 200, getAwaiting: 200, addLabels: 200, postComment: 201},
+			handlers: map[string]http.HandlerFunc{createLabel: created},
+			wantCall: []string{getAdmission, createLabel, postComment},
+		},
+		{
+			name:     "existing admission label is not created again",
+			statuses: map[string]int{listComments: 200, getAwaiting: 200, addLabels: 200, getAdmission: 200, postComment: 201},
+			wantCall: []string{getAdmission, postComment},
+			noCall:   []string{createLabel},
+		},
+		{
+			name:     "admission label create error still comments",
+			statuses: map[string]int{listComments: 200, getAwaiting: 200, addLabels: 200, createLabel: 500, postComment: 201},
+			wantLog:  "admission label ensure failed",
+			wantCall: []string{createLabel, postComment},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server, rec := newWaitTestServer(t, tt.statuses, tt.handlers)
+			c, buf := waitTestClient(t, server)
+			c.markReporterTrustAwaiting(context.Background(), "o/r", &gh.Issue{Number: gh.Ptr(1)}, nil, ra, nil)
+			if tt.wantLog != "" && !strings.Contains(buf.String(), tt.wantLog) {
+				t.Errorf("log %q missing %q", buf.String(), tt.wantLog)
+			}
+			for _, call := range tt.wantCall {
+				if !rec.has(call) {
+					t.Errorf("expected call %q, got %v", call, rec.calls)
+				}
+			}
+			for _, call := range tt.noCall {
+				if rec.has(call) {
+					t.Errorf("unexpected call %q", call)
+				}
+			}
+		})
+	}
+}
+
 func TestMarkReporterTrustAwaiting_ExistingNoticeSkips(t *testing.T) {
 	marked := reporterTrustWaitComment("o/r", "needs-triage", plainWaitAdmitter{})
 	handlers := map[string]http.HandlerFunc{

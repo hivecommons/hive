@@ -31,6 +31,13 @@ import (
 // the hive's App identity, and records the verdict through the SAME
 // recordReviewVerdict path a resident verdict uses. Nothing here keeps a
 // second counter or writes a second artifact.
+//
+// An external verdict binds no dispatch record, so the relay's
+// dispatch-gated governor wake does not fire for it. SubmitExternalVerdict
+// therefore asks for the same wake itself: that eval cycle aggregates the
+// report into review-verdicts.json and republishes the Activity Monitor's
+// tracker, so the "Review n/5" chevrons advance within the same timeframe as
+// a resident verdict's instead of waiting for the next scheduled cycle.
 
 // ExternalVerdictStatus is the outcome kind of an external verdict
 // submission. The dashboard maps it to an HTTP status; the client always
@@ -49,13 +56,23 @@ const (
 	ExternalVerdictFailedRecord        ExternalVerdictStatus = "record_failed"
 )
 
-// Rate limits. They are deliberately small enough to make an abusive client
-// expensive to run and large enough for a normal reviewer farm working a
-// queue: one review is one verdict, and a worker cannot legitimately submit
-// more than a handful for one PR.
+// externalVerdictOwnerSelfReviewAudit is the audit state recorded when a
+// verdict on a PR the reviewer authored is admitted under the owner
+// exemption. The resident relay records every verdict it adjudicates as
+// agent_pr_reviewed; this row follows that same shape, and its state says the
+// self-review rule was applied and waived for the hive owner, while the
+// author/author_is_owner pairs name why.
+const externalVerdictOwnerSelfReviewAudit = "external_verdict_owner_self_review"
+
+// Rate limits. They are a backstop against a runaway client, not a review
+// budget: an operator running their own Clanker fleet can raise them through
+// review.external_verdicts without a code change. The values here are the
+// defaults an unconfigured hive uses, and they match
+// config.DefaultExternalVerdictReviewerLimitPerHour and
+// config.DefaultExternalVerdictPRLimitPerHour.
 const (
-	// externalVerdictReviewerLimit is the verdicts one reviewer may submit
-	// in externalVerdictReviewerWindow, across every PR.
+	// externalVerdictReviewerLimit is the default verdicts one reviewer may
+	// submit in externalVerdictReviewerWindow, across every PR.
 	externalVerdictReviewerLimit  = 30
 	externalVerdictReviewerWindow = time.Hour
 	// externalVerdictPRLimit is the verdicts all external reviewers together
@@ -76,11 +93,17 @@ type ExternalVerdictRequest struct {
 
 // ExternalVerdictResult is what an external submission came to.
 type ExternalVerdictResult struct {
-	OK            bool
-	Status        ExternalVerdictStatus
-	Reason        string
-	Perspective   string
-	Perspectives  []string
+	OK           bool
+	Status       ExternalVerdictStatus
+	Reason       string
+	Perspective  string
+	Perspectives []string
+	// Skipped names the perspectives an array submission did not record
+	// because a verdict for that PR, head and perspective was already
+	// recorded. The rest of the array is recorded, so the caller can read
+	// exactly what landed and what a prior submission (often a
+	// single-perspective turn) had already covered.
+	Skipped       []string
 	HeadSHA       string
 	CommentPosted bool
 	Recorded      bool
@@ -92,11 +115,22 @@ type ExternalVerdictResult struct {
 type externalVerdictState struct {
 	mu       sync.RWMutex
 	reviewer func(login, repo string) (bool, string)
+	// owner reports whether login holds the hive's dashboard owner role. It
+	// is the explicit owner check the self-review exemption uses; nil means
+	// nobody is an owner, so the exemption is unavailable (fail closed).
+	// Trust tier and merge rights are deliberately not consulted: a merger
+	// who is not an owner is refused exactly like any other reviewer.
+	owner func(login string) bool
 	// post posts the comment-only review. Nil uses the hive's App identity.
 	// Tests replace it to capture the request without a forge.
 	post func(ctx context.Context, repo string, number int, review *gh.PullRequestReviewRequest) error
 	// limiter enforces the per-reviewer and per-PR rate limits.
 	limiter externalVerdictLimiter
+	// reviewerLimit and prLimit are the per-hour admissions from
+	// review.external_verdicts. Zero means the package default, which is
+	// what an unconfigured hive uses.
+	reviewerLimit int
+	prLimit       int
 	// submitMu serialises the duplicate check through the record, so two
 	// identical submissions racing cannot both post.
 	submitMu sync.Mutex
@@ -130,6 +164,75 @@ func (c *Client) SetExternalReviewerFunc(fn func(login, repo string) (bool, stri
 	state.mu.Lock()
 	state.reviewer = fn
 	state.mu.Unlock()
+}
+
+// SetExternalVerdictOwnerFunc installs the owner identity check the
+// self-review exemption uses (the operator's decision: the owner's reviews
+// come from a different session and a different agent run than the authoring
+// work, so reviewing the owner's own PR is not a conflict of interest). It is
+// an explicit owner check, never the reviewer grant or a trust tier: a merger
+// who is not an owner is still refused as author_self_review. nil fails
+// closed, so no login is treated as an owner.
+func (c *Client) SetExternalVerdictOwnerFunc(fn func(login string) bool) {
+	state := c.externalVerdictState()
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	state.owner = fn
+	state.mu.Unlock()
+}
+
+// externalVerdictOwner reports whether login is a hive owner. A nil resolver
+// is not an owner, so the exemption stays unavailable until the dashboard
+// wires the real one.
+func (c *Client) externalVerdictOwner(login string) bool {
+	state := c.externalVerdictState()
+	if state == nil {
+		return false
+	}
+	state.mu.RLock()
+	fn := state.owner
+	state.mu.RUnlock()
+	if fn == nil {
+		return false
+	}
+	return fn(login)
+}
+
+// SetExternalVerdictLimits installs the per-hour admission limits from
+// review.external_verdicts (reviewer_limit_per_hour, pr_limit_per_hour). A
+// value of zero or less leaves the package default in place, so an
+// unconfigured hive keeps its historic behaviour. Safe to call while handlers
+// read: a raised limit applies to the next verdict.
+func (c *Client) SetExternalVerdictLimits(reviewerLimit, prLimit int) {
+	state := c.externalVerdictState()
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	state.reviewerLimit = reviewerLimit
+	state.prLimit = prLimit
+	state.mu.Unlock()
+}
+
+// externalVerdictLimits returns the admission limits to apply, falling back to
+// the package defaults only for an unset value.
+func (c *Client) externalVerdictLimits() (reviewer, pr int) {
+	reviewer, pr = externalVerdictReviewerLimit, externalVerdictPRLimit
+	state := c.externalVerdictState()
+	if state == nil {
+		return reviewer, pr
+	}
+	state.mu.RLock()
+	defer state.mu.RUnlock()
+	if state.reviewerLimit > 0 {
+		reviewer = state.reviewerLimit
+	}
+	if state.prLimit > 0 {
+		pr = state.prLimit
+	}
+	return reviewer, pr
 }
 
 func (c *Client) externalReviewerAllowed(login, repo string) (bool, string) {
@@ -192,6 +295,9 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	if raw == "" {
 		return result(ExternalVerdictRefusedShape, "external verdict requires a structured report")
 	}
+	// The shape decides how the outcome is reported (a single object keeps its
+	// one perspective field), not what is admitted.
+	arraySubmission := strings.HasPrefix(raw, "[")
 	// One submission may carry one perspective or a whole perspective set.
 	// The resident relay has accepted both shapes since a combined review
 	// started delivering every perspective as one array, and a local Clanker
@@ -223,8 +329,19 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	if currentHead == "" {
 		return result(ExternalVerdictRefusedStaleHead, "the PR reports no head SHA, so the verdict cannot be bound to a revision")
 	}
+	// A reviewer may not review its own work: the refusal below is the rule
+	// and stays exactly as it is for everyone else. The hive owner is the one
+	// explicit exemption, and only because the owner's review arrives from a
+	// different session and a different agent run than the authoring work, so
+	// it is not a conflict of interest. The check is ownership itself, not
+	// the reviewer grant or a trust tier: a merger who is not an owner is
+	// refused here like any other author.
+	ownerSelfReview := false
 	if author := strings.TrimSpace(pr.Author); author != "" && strings.EqualFold(author, login) {
-		return result(ExternalVerdictRefusedAuthor, "the reviewer authored this PR; a reviewer may not review its own work")
+		if !c.externalVerdictOwner(login) {
+			return result(ExternalVerdictRefusedAuthor, "the reviewer authored this PR; a reviewer may not review its own work")
+		}
+		ownerSelfReview = true
 	}
 	// The head the verdict is recorded against must be the head the verdict
 	// itself judged. A separate request-level head_sha is never the source of
@@ -245,22 +362,43 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		}
 	}
 
+	// A perspective already recorded for this head is not re-recorded. On a
+	// hive where single-perspective turns have already run, a fan-out array
+	// normally covers some perspectives that are recorded and some that are
+	// new; refusing the whole array would throw away the new work. So the
+	// recorded ones are skipped and the rest are admitted normally. An array
+	// that is entirely recorded is still refused as a duplicate: a caller
+	// retrying identical work must not get a success that posts nothing. A
+	// single object therefore keeps its exact prior behaviour, since its one
+	// perspective is either new or wholly recorded.
 	dir := review.ReportDir("")
+	admitted := make([]review.PerspectiveReport, 0, len(reports))
+	skipped := make([]string, 0, len(reports))
 	for i := range reports {
 		if externalVerdictStored(dir, repo, req.Number, reports[i].Perspective, currentHead) {
-			return result(ExternalVerdictRefusedDuplicate, fmt.Sprintf("a verdict for %s#%d perspective %q at head %s is already recorded; a repeat is refused",
-				repo, req.Number, reports[i].Perspective, currentHead))
+			skipped = append(skipped, string(reports[i].Perspective))
+			continue
 		}
+		admitted = append(admitted, reports[i])
 	}
+	if len(admitted) == 0 {
+		return result(ExternalVerdictRefusedDuplicate, fmt.Sprintf("a verdict for %s#%d perspective %q at head %s is already recorded; a repeat is refused",
+			repo, req.Number, reports[0].Perspective, currentHead))
+	}
+	// Everything below admits, posts and records only the new perspectives.
+	// The skipped ones already passed every check when they were recorded, and
+	// their stored verdicts are untouched.
+	reports = admitted
 
 	// One verdict per perspective: a five-perspective submission costs the
 	// same five admissions five single submissions would. A partial admission
 	// counts the attempts it granted, which is the conservative direction for
 	// a backstop.
+	reviewerLimit, prLimit := c.externalVerdictLimits()
 	for range reports {
 		if reason, ok := state.limiter.admit(login, externalVerdictPRKey(repo, req.Number), time.Now().UTC(),
-			externalVerdictReviewerLimit, externalVerdictReviewerWindow,
-			externalVerdictPRLimit, externalVerdictPRWindow); !ok {
+			reviewerLimit, externalVerdictReviewerWindow,
+			prLimit, externalVerdictPRWindow); !ok {
 			return result(ExternalVerdictRefusedRateLimit, reason)
 		}
 	}
@@ -347,6 +485,22 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		}
 	}
 
+	// Each admitted owner self-review perspective leaves the same
+	// agent_pr_reviewed audit record as a resident verdict. Write these
+	// after every admission check and before posting, so a failed post
+	// cannot hide that the self-review rule was waived for the owner.
+	if ownerSelfReview {
+		for _, report := range reports {
+			c.recordWriteAudit(AuditActionPRReviewed, c.attributionMeta(login),
+				WriteTarget{Repo: repo, Number: req.Number},
+				"state", externalVerdictOwnerSelfReviewAudit,
+				"author", login,
+				"author_is_owner", "true",
+				"perspective", string(report.Perspective),
+				"head", currentHead)
+		}
+	}
+
 	body := c.externalReviewBody(login, req.Body, reports)
 	state.mu.RLock()
 	post := state.post
@@ -375,19 +529,32 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		}
 		return out, nil
 	}
-	// A combined submission must record every perspective it carried. Some
-	// recorded and some not is a partial success the caller must not retry
-	// blindly: the posted review is already on the PR.
+	// A combined submission must record every new perspective it carried.
+	// Some recorded and some not is a partial success the caller must not
+	// retry blindly: the posted review is already on the PR.
 	if len(recorded) != len(reports) {
-		return ExternalVerdictResult{
+		out := ExternalVerdictResult{
 			OK:            false,
 			Status:        ExternalVerdictFailedRecord,
-			Reason:        fmt.Sprintf("the review was posted but only %d of %d perspective verdicts were recorded; do not retry blindly, check the hive log", len(recorded), len(reports)),
+			Reason:        fmt.Sprintf("the review was posted but only %d of %d new perspective verdicts were recorded; do not retry blindly, check the hive log", len(recorded), len(reports)),
 			Perspectives:  externalVerdictPerspectives(recorded),
+			Skipped:       skipped,
 			HeadSHA:       currentHead,
 			CommentPosted: true,
-		}, nil
+		}
+		return out, nil
 	}
+	// The same wake the resident watcher gets: recordReviewVerdict notifies the
+	// governor only for a verdict bound to a dispatch record, and an external
+	// verdict binds none (advisoryVerdictAuthorized, Dispatched=false), so it
+	// would record and then wait for the next scheduled eval cycle. That cycle
+	// is what turns the per-perspective report into the review-verdicts.json
+	// aggregate the Activity Monitor reads and what publishes the status that
+	// drops the tracker cache, so without this wake the PR kept its old
+	// "Review n/5" chevrons long after the verdict was recorded. The waker
+	// coalesces, so the overlap with a dispatched external verdict costs one
+	// cycle at most.
+	c.notifyReviewVerdict(repo, req.Number)
 	// The same follow-through the resident watcher performs after a recorded
 	// verdict: the evidence bundle and the activity notification.
 	now := time.Now().UTC()
@@ -396,13 +563,19 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	out := ExternalVerdictResult{
 		OK:            true,
 		Status:        ExternalVerdictRecorded,
+		Skipped:       skipped,
 		HeadSHA:       currentHead,
 		CommentPosted: true,
 		Recorded:      true,
 	}
-	if len(recorded) == 1 {
-		// A one-report submission, including a one-element array, reports the
-		// same single perspective field it always has.
+	// A single-object submission reports the one perspective field it always
+	// has. An array reports the recorded set, including when only one
+	// perspective in it was new, because the caller must be able to tell a
+	// partial landing from a whole-array one. A one-element array with nothing
+	// skipped keeps the older single-field shape.
+	if arraySubmission && (len(recorded) > 1 || len(skipped) > 0) {
+		out.Perspectives = externalVerdictPerspectives(recorded)
+	} else if len(recorded) == 1 {
 		out.Perspective = string(recorded[0].Perspective)
 	} else {
 		out.Perspectives = externalVerdictPerspectives(recorded)
@@ -583,12 +756,12 @@ func (l *externalVerdictLimiter) admit(login, prKey string, now time.Time,
 	prTimes := pruneExternalVerdictTimes(l.pr[prKey], now.Add(-prWindow))
 	if len(reviewerTimes) >= reviewerLimit {
 		l.reviewer[login] = reviewerTimes
-		return fmt.Sprintf("rate limit: reviewer %q is limited to %d external verdicts per %s (external_verdict_reviewer_limit)",
+		return fmt.Sprintf("rate limit: reviewer %q is limited to %d external verdicts per %s; raise review.external_verdicts.reviewer_limit_per_hour to admit more (external_verdict_reviewer_limit)",
 			login, reviewerLimit, reviewerWindow), false
 	}
 	if len(prTimes) >= prLimit {
 		l.pr[prKey] = prTimes
-		return fmt.Sprintf("rate limit: %s is limited to %d external verdicts per %s (external_verdict_pr_limit)",
+		return fmt.Sprintf("rate limit: %s is limited to %d external verdicts per %s; raise review.external_verdicts.pr_limit_per_hour to admit more (external_verdict_pr_limit)",
 			prKey, prLimit, prWindow), false
 	}
 	l.reviewer[login] = append(reviewerTimes, now)

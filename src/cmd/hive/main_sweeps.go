@@ -3616,7 +3616,7 @@ func planReviewDispatchWith(ctx context.Context, cfg *config.Config, actionable 
 	// switch's since time carries the request to re-check the hive's open
 	// blocking notes (own_threads_fixed_blocking.go).
 	verifyOwnBlockingNotes := fixedBlockingNotes.on(cfg)
-	providerBudgetExceeded, providerHeadroomPct := reviewerAutoscaler.providerGuardInputs()
+	providerBudgetExceeded, providerHeadroomPct := reviewerAutoscaler.providerGuardInputs(laneProvider(cfg, cfg.ReviewerAutoscaleAgent()))
 	// review.spare_ci_pending (#21829) reads the same lowest provider
 	// headroom as the floor: the operator's lever over spare slots on
 	// CI-pending heads above it.
