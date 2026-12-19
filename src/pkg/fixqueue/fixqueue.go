@@ -920,10 +920,11 @@ func (s *Scheduler) InFlight(user string) []Dispatch {
 // never pushed, held PR #25168's adoption until an operator was paged).
 //
 // unleasedGrace is the acceptance window: how long a relay has to take a
-// dispatch it was handed before it counts as unattended. It is the
-// operator's rule (hub.rework_accept_window_s, default 60s) at the
-// dashboard's call sites; a non-positive value falls back to
-// DefaultLeaseTTL so a misconfiguration cannot resurrect the forever hold.
+// dispatch it was handed before it counts as unattended. The dashboard's
+// call sites pass the documented 60s default; the hub.rework_accept_window_s
+// operator knob arrives with the claims rework call
+// (hivecommons/hive#25423). A non-positive value falls back to
+// DefaultLeaseTTL so a zero window cannot resurrect the forever hold.
 func (s *Scheduler) LiveInFlight(now time.Time, unleasedGrace time.Duration) []Dispatch {
 	if unleasedGrace <= 0 {
 		unleasedGrace = DefaultLeaseTTL
