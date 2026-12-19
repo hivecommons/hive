@@ -187,7 +187,12 @@ the reviewer lane already has.
 The claim lifecycle is bookkeeping, not a result store. The result goes where
 the hive already records results for that role:
 
-- **reviewer lane:** `POST /api/contribute/review-verdict`, described below.
+- **reviewer lane:** `POST /api/contribute/review-verdict`, described below,
+  for a farm or another HTTP reviewer. An owner-assigned reviewer relay is
+  dispatched over the socket instead: the hub sends `clanker_review_assign`
+  and the relay answers `clanker_review_result`, which the hub posts through
+  the same verdict route. See
+  [Owner-assigned reviewer relay](#owner-assigned-reviewer-relay).
 - **issue lane:** the forge, through the contributor identity's pull request
   and the issue's own state.
 
@@ -238,6 +243,49 @@ another worker.
 
 The token is sent to `curl` through a config on stdin, never on the command
 line, and is removed from the reviewer agent process's environment.
+
+## Owner-assigned reviewer relay
+
+An owner can point a contributor's connected relay at the review queue from
+the dashboard, with no change to the contributor's configuration. All four of
+these are needed:
+
+1. `reviewer` is listed in `hub.clanker_agent_roles`.
+2. `hub.clanker_agent_grants` has a grant for that login with role
+   `reviewer`, and the contributor is at least the `trusted` tier.
+3. `review.external_verdicts` grants that login the `reviewer` role for each
+   repository it should review (see
+   [Deliver an outside review verdict](#deliver-an-outside-review-verdict)).
+4. On the contributor's card, choose **Acting as → reviewer**.
+
+```yaml
+hub:
+  clanker_agent_roles: [reviewer]
+  clanker_agent_grants:
+    - login: octocat
+      role: reviewer
+review:
+  external_verdicts:
+    enabled: true
+    grants:
+      - login: octocat
+        role: reviewer
+        repos: [owner/name]
+```
+
+The assignment re-runs the ClankeR admission when it is made, when the relay
+connects and again before a result is posted. From its next `ready`, the relay
+is offered only review-queue PRs in granted repositories that it did not
+author, one at a time, over the socket (`clanker_review_assign` /
+`clanker_review_result`); it takes no ordinary or eval tasks while assigned.
+The relay must run a one-shot backend and a build that advertises
+`clanker_review_v1`. What the review process can read and what the relay
+redacts is in
+[ClankeR review tasks](contributor-relay.md#clanker-review-tasks-clanker_review_v1).
+
+Clearing the assignment returns a relay that was admitted only by the
+assignment to general work. A relay already admitted as a ClankeR on its own
+grant keeps that admission.
 
 ## Deliver an outside review verdict
 

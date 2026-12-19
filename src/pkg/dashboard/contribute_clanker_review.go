@@ -177,7 +177,7 @@ func clankerReviewPrompt(entry ghpkg.ReviewQueueEntry) string {
 The checkout at the path given below is already at that head. Read the change with git (git log refs/hive/review-base..HEAD, git diff refs/hive/review-base...HEAD). Do not pick other work.
 
 Hard rules:
-- Do not push, comment, approve, request changes, merge, close, or edit labels. You have no GitHub credential; the hive posts your review.
+- Do not push, comment, approve, request changes, merge, close, or edit labels, and do not read credential files. Your environment carries no GitHub credential; the hive posts your review.
 - Judge correctness: does the change do what its title and commits say, without breaking anything? If you cannot verify a finding, drop it. Do not invent evidence.
 - Write exactly one JSON object to the verdict file named below, shaped like:
   {"lane":"review-swarm","kind":"review","perspective":"correctness","verdict":"approve","repo":%q,"number":%d,"head_sha":%q,"summary":"one paragraph: the judgement and why","findings":[{"title":"short title","severity":"high","summary":"mechanism and consequence","file":"path/to/file","line":1}],"prs_opened":[],"beads_filed":[]}
@@ -242,19 +242,26 @@ func (s *wsSession) handleClankerReviewResult(msg WSMessage) {
 			defer h.clankerReviewMu.Unlock()
 			h.finishClankerReviewLocked(offer, cooldown)
 		}()
-		if h.resumeGateReason(s.contributor) != "" {
+		dropped := func(why string) {
+			h.logger.Warn("[contribute-ws] clanker review result not submitted", "task", msg.TaskID, "username", login, "repo", offer.Repo, "number", offer.Number, "head", offer.HeadSHA, "reason", why)
+		}
+		if reason := h.resumeGateReason(s.contributor); reason != "" {
+			dropped("resume gate: " + reason)
 			return
 		}
-		if ok, _ := h.roleClaimAllowedForRunner(s.contributor, clankerReviewRole, true); !ok {
+		if ok, reason := h.roleClaimAllowedForRunner(s.contributor, clankerReviewRole, true); !ok {
+			dropped("reviewer admission no longer allowed: " + reason)
 			return
 		}
 		// A delayed result must still own the shared lane claim.
 		if _, status, _ := h.server.clankerLaneClaims().Renew(clankerReviewRole, offer.Repo, offer.Number, login); status != "renewed" {
+			dropped("lane claim not renewed: " + status)
 			return
 		}
 		submit := h.clankerReviewSubmit
 		if submit == nil {
 			if h.server.deps == nil || h.server.deps.GHClient == nil {
+				dropped("no GitHub client configured")
 				return
 			}
 			h.server.installExternalReviewerGrant()

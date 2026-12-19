@@ -221,7 +221,9 @@ type ContributorConnection struct {
 	// that survives the demotion and distinguishes this connection from an
 	// ordinary relay, for which the Clanker admission does not apply.
 	clankerAgentAdmitted bool
-	// clankerAgentByOwner tracks admission due to an owner-assigned role.
+	// clankerAgentByOwner is true only when the ClankeR admission came solely
+	// from an owner-assigned role; clearing that assignment demotes the
+	// connection. A self- or operator-granted ClankeR never carries it.
 	clankerAgentByOwner bool
 	connectedAt         time.Time
 	currentTask         *WSTaskAssign
@@ -3462,9 +3464,14 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 		c.assignedRole = assignedRole
 		c.role = effectiveRole
 		if ownerClanker {
+			// A connection already admitted as a ClankeR on its own grant keeps
+			// that admission source: marking it owner-admitted would demote it
+			// to an ordinary relay when the owner later assigns another role.
+			if !wasClanker || wasByOwner {
+				c.clankerAgentByOwner = true
+			}
 			c.clankerAgent = true
 			c.clankerAgentAdmitted = true
-			c.clankerAgentByOwner = true
 		} else if wasByOwner {
 			c.clankerAgent = false
 			c.clankerAgentAdmitted = false
