@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.327.1)
+
+### Fixed
+
+- Close-on-merge no longer closes an issue just because the merged PR's branch is named after it, a claim-ledger row links the two or a covered-by-PR comment does, when the PR text closes a different issue (recorded as `closes_other_issue`); #25114 was closed this way by a PR that only closed #25115 ([#25335](https://github.com/hivecommons/hive/issues/25335)).
+
+## 2026-12-19 (v6.327.0)
+
+### Added
+
+- Added the contributor MCP trust layer (`src/pkg/contributortrust`), the policy the claim/submit tools of #25286 wire in: newcomer/contributor/maintainer-sponsored tiers with 1/3/5 claim caps enforced server-side from the agent's record, promotion by merged PRs and 30-day strike demotion with every tier change audited, a terminal `revoked` tier that is refused every write, a `set_labels` allow-list that refuses the maintainer and merge-gate labels, a persistable per-agent/per-repo kill switch that still lets a stopped agent release its claims, public-endpoint rate limits with an abuse cooldown and idle-key eviction, a queryable audit log and notes scrubbed of secrets and invisible bidi/zero-width characters before truncation, so external agents can work Hive tasks through one audited door without gaining merge, publish, signing or production authority ([#25287](https://github.com/hivecommons/hive/issues/25287)).
+
 ## 2026-12-19 (v6.326.0)
 
 ### Added

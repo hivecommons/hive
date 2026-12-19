@@ -26834,7 +26834,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Role work page with generated_at, role, lane, source, limit, total and items."
+            "description": "Role work page with generated_at, role, lane, source, limit, total, claim_ttl_s (the live claim lifetime in seconds; renew at a third of it) and items."
           },
           "400": {
             "description": "Invalid limit."
@@ -26860,7 +26860,7 @@
           "Contribute"
         ],
         "summary": "Claim an item in a local Clanker role's lane",
-        "description": "Acquires a 30-minute claim or extends the caller's existing claim. Uses the same identity and role grant as GET /api/contribute/role-work.",
+        "description": "Acquires a claim lasting hub.clanker_lane_claim_ttl_s seconds (default 60; reported as claim_ttl_s by GET /api/contribute/role-work) or extends the caller's existing claim. Uses the same identity and role grant as GET /api/contribute/role-work.",
         "requestBody": {
           "$ref": "#/components/requestBodies/ClankerRoleClaim"
         },
@@ -26892,7 +26892,7 @@
           "Contribute"
         ],
         "summary": "Renew the caller's active Clanker role-work claim",
-        "description": "Extends the caller's claim by 30 minutes from renewal. Uses the same identity and role grant as GET /api/contribute/role-work.",
+        "description": "Extends the caller's claim by hub.clanker_lane_claim_ttl_s seconds (default 60; reported as claim_ttl_s by GET /api/contribute/role-work) from renewal. Uses the same identity and role grant as GET /api/contribute/role-work.",
         "requestBody": {
           "$ref": "#/components/requestBodies/ClankerRoleClaim"
         },
