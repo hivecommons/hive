@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-19T17:08:26Z",
+  "repository": "hivecommons/hive",
+  "branch": "v6",
+  "entries": [
+    {
+      "id": "tests",
+      "label": "tests",
+      "status": "failing",
+      "message": "failing",
+      "color": "red",
+      "value": "failure",
+      "source": "https://github.com/hivecommons/hive/actions/runs/50513511546",
+      "as_of": "2026-12-19T16:57:44Z",
+      "detail": "latest completed v2-tests.yml run on v6"
+    },
+    {
+      "id": "coverage",
+      "label": "coverage",
+      "status": "ok",
+      "message": "89.4%",
+      "color": "yellowgreen",
+      "value": 89.37,
+      "source": "https://github.com/hivecommons/hive/actions/runs/50512953212",
+      "as_of": "2026-12-19T17:07:45Z",
+      "detail": "statement coverage of the coverage profile uploaded by coverage-hourly.yml"
+    },
+    {
+      "id": "acmm",
+      "label": "ACMM level",
+      "status": "unknown",
+      "message": "unknown",
+      "color": "lightgrey",
+      "value": null,
+      "source": "not configured",
+      "as_of": null,
+      "detail": "set the QUALITY_ACMM_URL repository variable to a public JSON with overall_level and last_evaluated_at"
+    },
+    {
+      "id": "security",
+      "label": "security scan",
+      "status": "ok",
+      "message": "clean",
+      "color": "brightgreen",
+      "value": "success",
+      "source": "https://github.com/hivecommons/hive/actions/runs/50513511476",
+      "as_of": "2026-12-19T16:57:21Z",
+      "detail": "latest completed go-security-analysis.yml run on v6"
+    },
+    {
+      "id": "scorecard",
+      "label": "scorecard",
+      "status": "unknown",
+      "message": "unknown",
+      "color": "lightgrey",
+      "value": null,
+      "source": "https://api.securityscorecards.dev/projects/github.com/hivecommons/hive",
+      "as_of": null,
+      "detail": "could not read the published score: HTTPError"
+    },
+    {
+      "id": "outcomes",
+      "label": "revised, then approved",
+      "status": "ok",
+      "message": "65.5% (369/563)",
+      "color": "blue",
+      "value": 65.54,
+      "source": "https://github.com/hivecommons/hive/blob/v6/src/docs/benchmarks/outcomes-2026-10.json",
+      "as_of": "2026-10-27T00:00:00Z",
+      "detail": "Followup.FixedAndApproved in outcomes-2026-10.json"
+    }
+  ]
+}
