@@ -12,9 +12,15 @@ import (
 // at stage/020-claimed whose external claim has expired (staleClaim), and
 // returns the ones agent may claim: in a repository its enrollment grants,
 // approved (unless AllowUnapproved), not held, not parked for a person, not
-// claimed by anyone, and within its trust tier. limit > 0 truncates.
+// claimed by anyone, and within its trust tier. limit > 0 truncates. On a
+// repository a hive-lite spoke serves, it lists only what the spoke would
+// lease (hivelitequeue.Offerable), since a claim there needs its lease.
 func (s *Service) ListTasks(ctx context.Context, agent Agent, repo string, limit int) ([]Task, error) {
 	if err := checkAgent(agent, repo); err != nil {
+		return nil, err
+	}
+	spoke, err := s.spokeFor(agent, repo)
+	if err != nil {
 		return nil, err
 	}
 	issues, err := s.store.ListIssues(ctx, repo, StageActionable)
@@ -31,6 +37,9 @@ func (s *Service) ListTasks(ctx context.Context, agent Agent, repo string, limit
 	seen := map[Ref]bool{}
 	for _, is := range issues {
 		if seen[is.Ref] || s.offerable(is, now) != nil {
+			continue
+		}
+		if spoke != nil && spokeOfferable(is, now) != nil {
 			continue
 		}
 		seen[is.Ref] = true

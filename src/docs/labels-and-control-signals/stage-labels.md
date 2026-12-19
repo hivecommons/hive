@@ -73,6 +73,20 @@ reading ends a claim early; an `ok`, `limited` or `unknown` reading, or a
 contributor markers only in comments by the configured `LedgerAuthor` login (set it to the
 same App bot login the reconciler trusts); a marker from any other account is ignored.
 
+On a repository a hive-lite spoke serves (reef, school; `Options.HiveLite`,
+[#25290](https://github.com/hivecommons/hive/issues/25290)) the stage labels
+alone do not keep hive-lite's own workers off an item: those workers honour
+only hive-lite's lease. There a claim first takes the lease through the relay
+protocol (`src/pkg/hivelitequeue`) and writes nothing if hive-lite offers a
+different item. It leaves `hive-lite/actionable` in place, because removing the
+label makes hive-lite close the item and restart it minutes after the label
+returns. A heartbeat renews the lease. `submit_work` reports the PR through the
+lease so hive-lite adopts it. A release, or a block that does not need a person,
+gives the lease back. A park for a person reports `task_failed`. `list_tasks`
+there shows only what `hivelitequeue.Offerable` says the spoke would lease. The
+lease lives in the writer's memory, so if the lease is lost (it lapsed, or the
+writer restarted) the claim ends and the issue goes back to `stage/010`.
+
 The hub's label writes are also journaled against the item's `updated_at`
 from the reconcile's fresh re-read (`Enforce`, above): the mutation journal otherwise treats "remove `stage/020`
 from #N" as applied forever, so a label another writer put back could never
