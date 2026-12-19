@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.333.0)
+
+### Added
+
+- The consolidator now leaves a durable audit trail for all three of its mechanisms (hivecommons/hive#25157). Work bundling writes `consolidator_bundle_grouped` / `consolidator_bundle_skipped` rows naming the root, child set and file evidence. Stack-carried recognition writes `consolidator_stack_carried` / `consolidator_stack_released` rows when a PR starts or stops being carried. `GET /api/status` gains a `consolidator` block whose counts (`bundles_grouped`, `bundles_skipped`, `stack_carried`, `stack_released`, `issues_folded`) persist in `/data/consolidator-counters.json`, so an operator can tell "nothing happened" from "never ran" after a restart. Repeated decisions are counted and written once, keyed by `event_key`.
+
+### Fixed
+
+- Fresh roots can accept their first decomposition child when the claim attempt reports no holder or admission refusal. Genuine claim conflicts and earlier breakdowns report their actual cause, with open child numbers included when present ([#25188](https://github.com/hivecommons/hive/issues/25188)).
+- A sentinel alert rewritten for a new head while the alert label is still on now records what it flagged, so a maintainer's later clearance carries over to pushes that leave the flagged changes untouched instead of re-alerting the same reviewed change ([#25395](https://github.com/hivecommons/hive/issues/25395)).
+- Fixed the Forgejo and GitLab automerge sweeps never merging: their mutation claims carried the repo's short name, which the effects boundary rejects, so every gated merge and close-comment was skipped as `mutation-denied`. Claims now carry `owner/name` and the sweeps merge again ([#25411](https://github.com/hivecommons/hive/issues/25411)).
+- The left menu's Contributors list now shows only people who are online or working an item, with the rest behind "View all contributors", and its avatar tile matches the Customers row so the picture fills the background; the contributor hover no longer prints the long relay id.
+
 ## 2026-12-19 (v6.332.0)
 
 ### Added
