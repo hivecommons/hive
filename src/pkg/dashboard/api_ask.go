@@ -389,6 +389,16 @@ func featuresAskResponse(cfg *config.Config) map[string]interface{} {
 	hubProblem := askHubGate(cfg)
 	out["askHubLinked"] = cfg != nil && strings.TrimSpace(cfg.Hub.URL) != "" && strings.TrimSpace(cfg.HiveID) != ""
 	out["askHubAvailable"], out["askHubProblem"] = hubProblem == "", hubProblem
+	// askHubVouches: the hub can ask as the owner's hub login over this hive's
+	// tunnel (#25116) whenever Ask is on here, in hub or direct mode:
+	// TunnelAskHandler gates only on Ask being on. Settings shows a warning
+	// (#25134) when this self-hosted hive runs the hub tunnel (which only dials with
+	// a hub URL and hive id, as askHubLinked) and Ask is on, or is
+	// requested with a mode other than off (being set up). Both come from the
+	// env-aware settings, so HIVE_ASK_ENABLED=false or HIVE_ASK_MODE=off over a
+	// saved hub mode does not count: the tunnel Ask route 404s then.
+	askInUse := (st.Requested && st.Mode != config.AskModeOff) || (st.Enabled && problem == "")
+	out["askHubVouches"] = cfg != nil && cfg.Hub.Tunnel && out["askHubLinked"] == true && askInUse && !config.IsHostedHiveType(cfg.Hub.HiveType)
 	return out
 }
 
