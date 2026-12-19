@@ -34,8 +34,9 @@ var roleClaimNeedsGrant = map[string]bool{
 	scheduler.RoleHiveDoctor: true,
 }
 
-// ownerAssignableClankerRoles use ClankeR admission for owner assignments.
-var ownerAssignableClankerRoles = map[string]bool{"reviewer": true}
+// ownerAssignableClankerRoles names the roles an owner may assign to a live
+// relay from the dashboard, which are then admitted through the ClankeR gate.
+var ownerAssignableClankerRoles = map[string]bool{scheduler.RoleReviewer: true}
 
 var trustTierRank = map[string]int{
 	"newcomer":    0,

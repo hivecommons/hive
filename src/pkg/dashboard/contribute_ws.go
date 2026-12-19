@@ -3469,33 +3469,33 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 		}
 		wasClanker := c.clankerAgent
 		wasByOwner := c.clankerAgentByOwner
-		ownerClanker := ownerAssignableClankerRoles[effectiveRole]
-		oldRole := c.role
-		oldRoleSince := c.roleSince
-		c.assignedRole = assignedRole
-		c.role = effectiveRole
-		if effectiveRole != oldRole {
-			// A re-pointed runner is the newest of its new role for the
-			// max_runners ranking, so it never displaces a runner already
-			// inside that role's cap.
-			c.roleSince = time.Now()
-		}
 		c.mu.Unlock()
+		ownerClanker := ownerAssignableClankerRoles[effectiveRole]
 		// A live Clanker cannot be re-pointed at a role its grant does not
 		// name: the admission gate runs again for the NEW role, and a refusal
 		// leaves the connection on the role it was admitted for.
 		if ownerClanker || (wasClanker && !wasByOwner) {
+			// The admission gate must run WITHOUT c.mu: a max_runners cap
+			// counts runners through clankerRunnerCountLocked, which locks
+			// this very connection, and a non-reentrant mutex held here would
+			// deadlock the owner's request and every send on the relay.
 			if ok, reason := h.roleClaimAllowedForRunner(c, effectiveRole, true); !ok {
-				c.mu.Lock()
-				c.role = oldRole
-				c.roleSince = oldRoleSince
-				c.mu.Unlock()
 				h.logger.Warn("[contribute-ws] refusing live Clanker role change",
 					"id", c.connID, "username", identityOf(c), "role", effectiveRole, "reason", reason)
 				continue
 			}
 		}
 		c.mu.Lock()
+		wasClanker = c.clankerAgent
+		wasByOwner = c.clankerAgentByOwner
+		if effectiveRole != c.role {
+			// A re-pointed runner is the newest of its new role for the
+			// max_runners ranking, so it never displaces a runner already
+			// inside that role's cap.
+			c.roleSince = time.Now()
+		}
+		c.assignedRole = assignedRole
+		c.role = effectiveRole
 		if ownerClanker {
 			// A connection already admitted as a ClankeR on its own grant keeps
 			// that admission source: marking it owner-admitted would demote it

@@ -10,6 +10,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/scheduler"
 )
 
 const (
@@ -17,7 +18,7 @@ const (
 	clankerReviewResultType   = "clanker_review_result"
 	capClankerReviewV1        = "clanker_review_v1"
 	clankerReviewTaskIDPrefix = "crv-"
-	clankerReviewRole         = "reviewer"
+	clankerReviewRole         = scheduler.RoleReviewer
 	clankerReviewSkipFor      = time.Hour
 	clankerReviewDeclineFor   = time.Minute
 	clankerReviewOfferTTL     = clankerLaneClaimTTL // an offer is useless once its lane claim has lapsed
@@ -58,6 +59,12 @@ func (h *ContributeWSHub) isClankerReviewer(c *ContributorConnection) bool {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return clankerReviewerLocked(c)
+}
+
+// clankerReviewerLocked reports whether c is an owner-assigned reviewer. The
+// caller holds c.mu; isClankerReviewer is the locking form.
+func clankerReviewerLocked(c *ContributorConnection) bool {
 	return c.clankerAgent && normalizeAgentRole(c.role) == clankerReviewRole
 }
 
@@ -403,7 +410,7 @@ func (s *wsSession) handleClankerReviewResult(msg WSMessage) {
 		h.finishClankerReviewLocked(offer, clankerReviewSkipFor)
 		h.clankerReviewMu.Unlock()
 		h.logger.Info("[contribute-ws] clanker review failed", "task", msg.TaskID, "username", login, "repo", offer.Repo, "number", offer.Number, "head", offer.HeadSHA, "reason", failure)
-		h.recordDecision(login, decisionRefused, msg.TaskID, offer.Repo, offer.Number, "clanker review not submitted: "+failure+"; head skipped for this contributor for an hour")
+		h.recordDecision(login, decisionRefused, msg.TaskID, offer.Repo, offer.Number, "clanker review not submitted: "+failure+"; head skipped for this contributor for "+clankerReviewSkipFor.String())
 		return
 	}
 	if !strings.EqualFold(report.Repo, offer.Repo) || report.Number != offer.Number || !strings.EqualFold(report.HeadSHA, offer.HeadSHA) {
