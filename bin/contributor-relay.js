@@ -11474,9 +11474,7 @@ function runHeadlessTask(task) {
       // claim is released. All three outcomes release; the reason is recorded.
       const headOutcome = endOfTurnHeadOutcome(task, prFinding);
       const headSummary = headCheckSummary(headOutcome);
-      const releaseReason = headOutcome && headOutcome.status === 'moved'
-        ? 'head_pushed'
-        : (headOutcome && headOutcome.status === 'unchanged' ? 'no_head' : 'head_unknown');
+      const releaseReason = releaseReasonForOutcome(headOutcome);
       const headSha = headOutcome && headOutcome.status === 'moved' ? headOutcome.to : '';
       console.log(`Headless task ${task.task_id} completed (exit 0) — head check: ${headSummary} (release_reason=${releaseReason})`);
       writeHeadlessStatus(HEADLESS_STATE_DONE, { task_id: task.task_id, task_gen: task.task_gen, result: 'completed', pr_url: prURL, head_sha: headSha, release_reason: releaseReason });
@@ -12664,6 +12662,14 @@ function headCheckSummary(outcome) {
     default:
       return 'head unknown';
   }
+}
+
+// releaseReasonForOutcome maps the end-of-turn head verdict to the release
+// reason the hub records (mirrors releaseReason* in contribute_ledgers.go).
+function releaseReasonForOutcome(outcome) {
+  if (outcome && outcome.status === 'moved') return 'head_pushed';
+  if (outcome && outcome.status === 'unchanged') return 'no_head';
+  return 'head_unknown';
 }
 
 // Check if the local branch is behind the remote.
@@ -17371,9 +17377,7 @@ function progressTick() {
     // The authoritative end-of-turn verdict: whether a head was produced. All
     // three outcomes release the claim; the reason is what the hub records.
     const headSummary = headCheckSummary(headOutcome);
-    const releaseReason = headOutcome && headOutcome.status === 'moved'
-      ? 'head_pushed'
-      : (headOutcome && headOutcome.status === 'unchanged' ? 'no_head' : 'head_unknown');
+    const releaseReason = releaseReasonForOutcome(headOutcome);
     const headSha = headOutcome && headOutcome.status === 'moved' ? headOutcome.to : '';
     console.log(`Task ${currentTask.task_id}: end-of-turn head check — ${headSummary} (release_reason=${releaseReason})`);
     // #6717 item 4: make the weakest completion the loudest line in the log.
