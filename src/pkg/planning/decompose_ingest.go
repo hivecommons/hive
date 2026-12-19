@@ -19,6 +19,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -173,7 +174,9 @@ type PlanIngestResult struct {
 // `bd decompose` racing this pass for the same epic leaves exactly one child
 // set. A materialization that fails part-way rolls its children back before
 // the claim is released, so the next pass retries the whole plan instead of
-// mistaking the fragment for a decomposition. Epics still in the design gate
+// mistaking the fragment for a decomposition; a writer that died mid-way
+// leaves a stale claim, and its fragment is rolled back the same way when the
+// claim is reclaimed. Epics still in the design gate
 // are skipped. opts is passed to DecomposeFromOutput.
 //
 // plans/ sits in an agent-writable store directory, so every file operation
@@ -198,7 +201,8 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 	}
 	defer dir.Close()
 
-	var pending, staleClaims []string
+	var pending []string
+	staleClaims := map[string]string{} // epic ID -> its abandoned claim value
 	hasChildren := map[string]bool{}
 	now := decomposeNow()
 	// ReadEach holds the read lock: collect IDs only, act after it returns.
@@ -213,15 +217,28 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 		case DecomposePending(b):
 			pending = append(pending, b.ID)
 		case decomposeClaimStale(b.Meta(MetaDecomposePending), now):
-			staleClaims = append(staleClaims, b.ID)
+			staleClaims[b.ID] = b.Meta(MetaDecomposePending)
 		}
 	})
 	// An abandoned claim goes back to plain pending first, so this pass (and
-	// the label trigger and stuck view) see the epic again.
-	for _, id := range staleClaims {
-		if ok, err := ReclaimStaleDecomposeClaim(store, id); err == nil && ok {
-			pending = append(pending, id)
+	// the label trigger and stuck view) see the epic again. Its writer died
+	// before MarkDecomposed (which clears the claim and stamps decomposed_at
+	// in one write), so any child it created is a fragment of the plan, not
+	// the plan: roll those back so the whole plan is materialized again
+	// rather than the fragment being adopted as the decomposition. Rolling
+	// back after the reclaim is safe: a writer that claims in between finds
+	// the fragment and refuses with ErrAlreadyDecomposed, so no second set is
+	// built alongside it.
+	for _, id := range sortedKeys(staleClaims) {
+		ok, err := ReclaimStaleDecomposeClaim(store, id)
+		if err != nil || !ok {
+			continue
 		}
+		if hasChildren[id] {
+			rollbackAbandonedClaimChildren(store, id, staleClaims[id])
+			hasChildren[id] = hasPlanChildren(store, id)
+		}
+		pending = append(pending, id)
 	}
 
 	for _, id := range pending {
@@ -236,12 +253,7 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 		// Children already exist (a CLI run whose marker clear failed): the
 		// repair is clearing the marker, which needs no plan file.
 		if hasChildren[id] {
-			if err := MarkDecomposed(store, id); err != nil {
-				res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: "clearing decompose_pending: " + err.Error()})
-				continue
-			}
-			_ = dir.rename(name, name+planIngestedSuffix)
-			res.AlreadyDecomposed = append(res.AlreadyDecomposed, id)
+			res.alreadyDecomposed(store, dir, id, name, true)
 			continue
 		}
 		output, err := dir.readPlan(name, now)
@@ -276,12 +288,7 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 		case errors.Is(err, ErrAlreadyDecomposed):
 			// The claim found children the snapshot missed: same repair as
 			// the hasChildren case above.
-			if cerr := MarkDecomposed(store, id); cerr != nil {
-				res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: "clearing decompose_pending: " + cerr.Error()})
-				continue
-			}
-			_ = dir.rename(name, name+planIngestedSuffix)
-			res.AlreadyDecomposed = append(res.AlreadyDecomposed, id)
+			res.alreadyDecomposed(store, dir, id, name, true)
 		case errors.Is(err, ErrDecomposeNotPending):
 			// Another writer (a `bd decompose` run) got there between the
 			// snapshot above and the claim. Only when it has finished (the
@@ -291,8 +298,7 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 			// request withdrawn in the window leaves the file too.
 			fresh, gerr := store.Get(id)
 			if gerr == nil && fresh.Meta(MetaDecomposePending) == "" && Decomposed(fresh) {
-				_ = dir.rename(name, name+planIngestedSuffix)
-				res.AlreadyDecomposed = append(res.AlreadyDecomposed, id)
+				res.alreadyDecomposed(store, dir, id, name, false)
 				continue
 			}
 			reason := "another writer is materializing this epic"
@@ -320,6 +326,50 @@ func IngestPendingPlans(store *beads.Store, opts Options) PlanIngestResult {
 	return res
 }
 
+// alreadyDecomposed records an epic whose children already exist: with
+// markDone it first clears the pending marker (stamping decomposed_at), and on
+// a failed write it defers the epic instead. The plan file, if any, is moved
+// aside as ingested: the children are the plan.
+func (res *PlanIngestResult) alreadyDecomposed(store *beads.Store, dir *planDir, id, name string, markDone bool) {
+	if markDone {
+		if err := MarkDecomposed(store, id); err != nil {
+			res.Deferred = append(res.Deferred, PlanIngestDeferral{EpicID: id, Reason: "clearing decompose_pending: " + err.Error()})
+			return
+		}
+	}
+	_ = dir.rename(name, name+planIngestedSuffix)
+	res.AlreadyDecomposed = append(res.AlreadyDecomposed, id)
+}
+
+// rollbackAbandonedClaimChildren detaches and closes the plan children of
+// epicID that were created at or after the abandoned claim (claimValue, a
+// "claimed:<RFC3339>" value): the fragment a writer that died mid-way through
+// materializeTasks left behind. Children that predate the claim were not
+// built by that writer and are kept. An unparseable claim time rolls nothing
+// back: without it the fragment cannot be told apart from older children.
+func rollbackAbandonedClaimChildren(store *beads.Store, epicID, claimValue string) {
+	claimedAt, err := time.Parse(time.RFC3339, strings.TrimPrefix(claimValue, decomposeClaimPrefix))
+	if err != nil {
+		return
+	}
+	fragment := &Result{}
+	store.ReadEach(beads.ListFilter{}, func(b *beads.Bead) {
+		if planChildEpic(b) == epicID && !b.CreatedAt.Before(claimedAt) {
+			fragment.Children = append(fragment.Children, b)
+		}
+	})
+	rollbackPlanChildren(store, epicID, fragment)
+}
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
 // planDir is an open, symlink-free handle on a store's plans/ directory.
 type planDir struct {
 	f *os.File
@@ -339,22 +389,22 @@ func openPlanDir(path string) (*planDir, error) {
 	// MkdirAll leaves an existing entry alone; whether it is a real
 	// directory is decided by the O_NOFOLLOW open below.
 	if err := os.MkdirAll(path, planDirPerm); err != nil && !errors.Is(err, fs.ErrExist) {
-		return nil, fmt.Errorf("creating plan directory %s: %w", path, err)
+		return nil, fmt.Errorf("planning: creating plan directory %s: %w", path, err)
 	}
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, fmt.Errorf("opening plan directory %s (a symlink or non-directory is refused): %w", path, err)
+		return nil, fmt.Errorf("planning: opening plan directory %s (a symlink or non-directory is refused): %w", path, err)
 	}
 	f := os.NewFile(uintptr(fd), path)
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return nil, fmt.Errorf("stat plan directory %s: %w", path, err)
+		return nil, fmt.Errorf("planning: stat plan directory %s: %w", path, err)
 	}
 	if want := os.ModeDir | os.ModeSetgid | planDirPerm; info.Mode()&(os.ModeDir|os.ModeSetgid|os.ModePerm) != want {
 		if err := f.Chmod(os.ModeSetgid | planDirPerm); err != nil {
 			f.Close()
-			return nil, fmt.Errorf("setting mode on plan directory %s (refusing to read plans from a directory whose mode the daemon cannot enforce): %w", path, err)
+			return nil, fmt.Errorf("planning: setting mode on plan directory %s (refusing to read plans from a directory whose mode the daemon cannot enforce): %w", path, err)
 		}
 	}
 	return &planDir{f: f}, nil

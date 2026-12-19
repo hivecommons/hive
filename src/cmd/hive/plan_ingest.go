@@ -2,7 +2,6 @@ package main
 
 import (
 	"log/slog"
-	"sort"
 	"strconv"
 
 	"github.com/hivecommons/hive/pkg/beads"
@@ -19,12 +18,7 @@ import (
 // outcome is logged (and the ingests and rejections audited) here; the store
 // is the record of what happened.
 func ingestArchitectPlans(beadStores map[string]*beads.Store, dashSrv *dashboard.Server, logger *slog.Logger) {
-	names := make([]string, 0, len(beadStores))
-	for name := range beadStores {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
+	for _, name := range sortedStoreNames(beadStores) {
 		store := beadStores[name]
 		if store == nil {
 			continue
