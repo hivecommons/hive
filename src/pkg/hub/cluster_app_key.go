@@ -1804,7 +1804,7 @@ func (s *HubServer) appKeySyncForHeartbeat(payload *HeartbeatPayload) (cfg *Hear
 	// KEY. Sending 0 tells the spoke to leave its (already correct) installation
 	// ID alone — see the callback in cmd/hive.
 	const installationIDUnchanged = 0
-	cfg := s.appKeyConfigForHeartbeat(
+	cfg = s.appKeyConfigForHeartbeat(
 		payload.HiveID,
 		clusterID,
 		payload.GitHubAppKeyFingerprint,
