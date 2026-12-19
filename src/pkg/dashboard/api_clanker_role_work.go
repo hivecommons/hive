@@ -448,7 +448,7 @@ func (st *clankerLaneClaimStore) ReleaseWithOutcome(role, repo string, number in
 	delete(st.claims, key)
 	headSHA = strings.TrimSpace(headSHA)
 	reason = strings.TrimSpace(reason)
-	settled := reason == clankerLaneReleaseHeadPushed || (headSHA != "" && reason != clankerLaneReleaseNoHead)
+	settled := reason == clankerLaneReleaseHeadPushed || (headSHA != "" && reason != clankerLaneReleaseNoHead && reason != clankerLaneReleaseHeadUnknown)
 	if settled {
 		if st.settled == nil {
 			st.settled = map[string]clankerLaneSettlement{}

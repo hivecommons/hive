@@ -12382,10 +12382,11 @@ function endOfTurnHeadOutcome(task, prFinding) {
       // failed, which is its own recorded outcome.
       return { status: 'unknown' };
     }
-    const number = prNumberFromURL(prFinding.url);
-    const now = readForgePRHead(base.repo, number, task);
-    if (now.unknown) return { status: 'unknown' };
-    return { status: 'moved', from: '', to: now.head, repo: base.repo, number };
+    // resolveTaskPR just read this PR from the forge at turn end. Use
+    // that same verified head so attribution and release agree.
+    const head = prFinding.evidence && prFinding.evidence.headSha;
+    if (!head) return { status: 'unknown' };
+    return { status: 'moved', from: '', to: head, repo: base.repo, number: prNumberFromURL(prFinding.url) };
   }
   return { status: 'unchanged' };
 }
@@ -13484,7 +13485,11 @@ function verifyTaskPR(url, opts) {
       reason: `could not query GitHub for ${url}: ${prLookupErrorDetail(e)}`,
     };
   }
-  return prAttributionEvidence(meta, opts);
+  const evidence = prAttributionEvidence(meta, opts);
+  if (evidence.status === PR_ATTRIBUTION_CONFIRMED && meta && meta.headRefOid) {
+    evidence.headSha = String(meta.headRefOid).trim().toLowerCase();
+  }
+  return evidence;
 }
 
 // resolveTaskPR turns a pane scrape into the two decisions the completion site

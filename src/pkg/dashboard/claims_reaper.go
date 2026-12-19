@@ -42,6 +42,9 @@ package dashboard
 //   - a claim held for a covering PR (PRNumber > 0) is the PR-held sweep's
 //     (sweepPRHeldClaims): it is supposed to outlive the holder's connection,
 //     so the reaper never touches it.
+//   - a fresh connection currently holding the item, including under a
+//     rotated session label, protects the claim. A connected holder that is
+//     idle or working another item gets a shorter grace window.
 //
 // The release goes through releaseClaimForLeaseRevision, the same call the
 // disconnect, lease-revoke and lease-expiry paths end at, so the ledger's

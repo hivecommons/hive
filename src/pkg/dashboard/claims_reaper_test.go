@@ -67,6 +67,9 @@ func TestClaimReaper_LeavesClaimWithLiveHolderAlone(t *testing.T) {
 	reaperSeedClaim(t, l, &t0, 24141, identityOf(c), "worker", "a")
 
 	for _, at := range []time.Time{t0, t0.Add(grace), t0.Add(10 * grace)} {
+		c.mu.Lock()
+		c.lastPong = at
+		c.mu.Unlock()
 		if n := hub.reapStaleHolderClaims(at); n != 0 {
 			t.Fatalf("reaper released %d claims with a live holder at %v, want 0", n, at)
 		}
@@ -94,8 +97,13 @@ func TestClaimReaper_LeavesClaimHeldOnALiveConnectionUnderAnotherSession(t *test
 	hub.mu.Unlock()
 	reaperSeedClaim(t, l, &t0, 5, "c-worker#a", "worker", "a")
 
-	if n := hub.reapStaleHolderClaims(t0.Add(2 * grace)); n != 0 {
-		t.Fatalf("reaper released %d claims held on a live connection, want 0", n)
+	for _, at := range []time.Time{t0, t0.Add(2 * grace)} {
+		conn.mu.Lock()
+		conn.lastPong = at
+		conn.mu.Unlock()
+		if n := hub.reapStaleHolderClaims(at); n != 0 {
+			t.Fatalf("reaper released %d claims held on a live connection, want 0", n)
+		}
 	}
 	if _, ok := l.Lookup("myorg/repo1", 5); !ok {
 		t.Fatal("claim was released although a live connection holds the item")
@@ -396,6 +404,12 @@ func TestClaimReaper_ReleasesClaimHeldByConnectedButIdleHolder(t *testing.T) {
 	hub.mu.Unlock()
 	reaperSeedClaim(t, l, &t0, 24142, identityOf(c), "worker", "a")
 
+	if n := hub.reapStaleHolderClaims(t0); n != 0 {
+		t.Fatalf("reaper released %d claims on first observation, want 0", n)
+	}
+	c.mu.Lock()
+	c.lastPong = t0.Add(claimIdleHolderGrace - time.Second)
+	c.mu.Unlock()
 	if n := hub.reapStaleHolderClaims(t0.Add(claimIdleHolderGrace - time.Second)); n != 0 {
 		t.Fatalf("reaper released %d claims inside the idle grace, want 0", n)
 	}
@@ -455,6 +469,12 @@ func TestClaimReaper_ReleasesClaimWhenConnectedHolderWorksAnotherItem(t *testing
 	hub.mu.Unlock()
 	reaperSeedClaim(t, l, &t0, 24144, identityOf(c), "worker", "a")
 
+	if n := hub.reapStaleHolderClaims(t0); n != 0 {
+		t.Fatalf("reaper released %d claims on first observation, want 0", n)
+	}
+	c.mu.Lock()
+	c.lastPong = t0.Add(claimIdleHolderGrace)
+	c.mu.Unlock()
 	if n := hub.reapStaleHolderClaims(t0.Add(claimIdleHolderGrace)); n != 1 {
 		t.Fatalf("reaper released %d claims, want 1 for the item nobody was working", n)
 	}

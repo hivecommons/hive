@@ -598,9 +598,21 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 // status-snapshot scan); the real selection still runs the full gates, so a
 // peeking mistake costs a fallback, never a wrong assignment.
 func (h *ContributeWSHub) fixBeforeIssue(c *ContributorConnection) bool {
+	// A ready crossing a primary fix refill must reach selectFixTask's
+	// one-shot guard regardless of the issue's rank.
+	if c != nil {
+		c.mu.Lock()
+		_, primaryHeld := c.fixTasks[c.unseenPrimaryFix]
+		c.mu.Unlock()
+		if primaryHeld {
+			return true
+		}
+	}
 	fixRank, ok := h.headQueuedFixRank(c)
 	if !ok {
-		return false
+		// Let selectFixTask recover orphaned or directed rework even when
+		// the queue is currently empty.
+		return true
 	}
 	issueRank, ok := h.bestIssueRank(c)
 	if !ok {

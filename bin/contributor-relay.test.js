@@ -16406,6 +16406,7 @@ const UTAH131_META = (taskStartedAt) => ({
   [UTAH131_SHIPPED]: {
     url: UTAH131_SHIPPED, author: { login: 'Danathar' },
     createdAt: new Date(taskStartedAt + 20 * 60 * 1000).toISOString(), mergedAt: null, state: 'OPEN',
+    headRefOid: FIX_PR_HEAD_NEW,
   },
 });
 const UTAH131_PANE = [
@@ -16445,6 +16446,8 @@ test('#7789 the PR the agent shipped is credited even when a researched PR sits 
     assert.strictEqual(completed.length, 1);
     assert.strictEqual(completed[0].pr_url, UTAH131_SHIPPED,
       'the PR this task opened must be credited, whatever the agent read before opening it');
+    assert.strictEqual(completed[0].head_sha, FIX_PR_HEAD_NEW);
+    assert.strictEqual(completed[0].release_reason, 'head_pushed');
     assert.strictEqual(completed[0].verdict, undefined,
       'the retracted no_work_needed must not be reported: the task shipped');
     assert.ok(logged.some(l => l.includes(`Detected PR for ct-foo/bar-131: ${UTAH131_SHIPPED}`)),
