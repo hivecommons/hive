@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.340.0)
+
+### Added
+
+- Contributors can now set their own leaderboard opt-out: `PUT /api/v1/contributor/me/leaderboard-opt-out` (registration-token authenticated, body `{"opt_out": <boolean>}`) and `hivectl hives optout <name>` (`--opt-in` to reverse) store the `leaderboard_opt_out` profile field, drop the caller's cached stats, and print fresh stats so an opted-out contributor sees `leaderboard: null` in `hivectl hives stats` ([#25179](https://github.com/hivecommons/hive/issues/25179)).
+
+## 2026-12-19 (v6.339.2)
+
+### Fixed
+
+- The open change-request gate's blocked warning is no longer self-reported as `unclassified_error_repeated`: a writer's open change request refusing an approval, label or merge is the gate working as designed, and the sweep re-evaluates the PR on every pass, so one PR held for ten minutes filed a runtime-defect report ([#25535](https://github.com/hivecommons/hive/issues/25535)). The warning stays in the spoke's logs, and a failed review read still reports.
+
+## 2026-12-19 (v6.339.1)
+
+### Fixed
+
+- An adopted copy of a pull request now keeps a closing line that ends in punctuation, such as `Fixes #123.`, so the issue stays covered by the copy and closes when it merges ([#25537](https://github.com/hivecommons/hive/issues/25537)).
+
 ## 2026-12-19 (v6.339.0)
 
 ### Added

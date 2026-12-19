@@ -463,6 +463,10 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("POST /api/v1/", s.handleAPIv1)
 	s.mux.HandleFunc("GET /api/v1/contributor/me/waiting", s.handleContributorWaiting)
 	s.mux.HandleFunc("GET /api/v1/contributor/me/stats", s.handleContributorStats)
+	// Setter for the leaderboard_opt_out profile field (#25179, Forager H15):
+	// token-authenticated like the stats endpoint above, so a contributor can
+	// only change their OWN standing. See contribute_stats.go.
+	s.mux.HandleFunc("PUT /api/v1/contributor/me/leaderboard-opt-out", s.handleContributorLeaderboardOptOut)
 	s.mux.HandleFunc("GET /api/docs", s.handleAPIDocs)
 
 	s.mux.HandleFunc("GET /leaderboard", s.handleLeaderboardPage)
