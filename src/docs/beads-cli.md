@@ -105,10 +105,10 @@ cat plan.txt | bd decompose <epic-id>          # or read the plan from stdin
 | `--print-prompt` | Print the architect decomposition prompt for this epic and exit without writing anything. |
 
 **This does not run an agent.** The task breakdown is read from `--plan` or
-stdin, so the trigger stays manual and the planning package carries no
-agent/tmux dependency. Wiring the architect lane's live output in place of the
-file/stdin source is later-phase work — see `cmdDecompose` in
-`src/cmd/bd/decompose.go`.
+stdin. For epics minted from an issue, Hive's daemon ingests the architect's
+plan file (`$BD_DIR/plans/<epic-id>.plan`) on each eval cycle, so you only run
+`bd decompose` to materialize a plan by hand; see
+[planning-intelligence.md](planning-intelligence.md).
 
 Decomposed children live in the architect's store (`/data/beads/architect`).
 Once the plan is approved, `bd ready` run by any other agent also lists that
