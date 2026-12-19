@@ -303,6 +303,16 @@ func TestConsentRetriedAfterFailure(t *testing.T) {
 	if _, err := m.Say(context.Background(), mt.ID, "x"); !errors.Is(err, ErrConsentPending) {
 		t.Fatalf("Say before consent = %v", err)
 	}
+	// The retry only happens on a later event, spaced ConsentRetry (1ms
+	// here) after the failed attempt, and no timer re-arms it: if the only
+	// segment lands inside that window the retry is skipped for good. Wait
+	// for the failure to be recorded (the goLive helper in preconsent_test
+	// does the same), then let the window pass before the trigger segment.
+	eventually(t, "consent failure recorded", func() bool {
+		got, _ := m.Get(mt.ID)
+		return got.ConsentError != ""
+	})
+	time.Sleep(10 * time.Millisecond)
 	ch <- Event{Type: EventSegment, Speaker: &Person{Name: "Ana"}, Text: "hello", Final: true}
 	eventually(t, "consent retry", func() bool {
 		got, _ := m.Get(mt.ID)
