@@ -200,7 +200,7 @@ var inferRules = []struct {
 		cannotRE + "\\s+(set|add|create|read|rotate|update|configure)[^.\\n]{0,60}\\b(secrets?|credentials?)\\b" +
 		"|\\b(repository|organization|org|actions)\\s+secrets?[^.\\n]{0,60}(" + cannotRE + "|needs a (human|person|maintainer))")},
 	{CapabilityRepoWrite, regexp.MustCompile("(?is)" +
-		cannotRE + "\\s+(push|write|commit)[^.\\n]{0,60}\\b(repository|repo|branch|fork)\\b" +
+		cannotRE + "\\s+(push|write|commit)[^.\\n]{0,60}\\b(repository|repo)\\b" +
 		"|(no|lacks?|missing|without)\\s+(the\\s+)?`?(contents|write|push)`?(:\\s*write)?\\s+(permission|access)")},
 	{HumanOnlyCLA, regexp.MustCompile("(?is)\\b(sign|signing|signed)\\b[^.\\n]{0,30}\\b(cla|contributor license agreement)\\b|\\bcla\\b[^.\\n]{0,40}(must|needs?|required)")},
 }
