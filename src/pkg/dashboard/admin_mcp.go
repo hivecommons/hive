@@ -288,23 +288,29 @@ func (p dashboardAdminMCPProvider) Read(_ context.Context, tool string, args map
 	}
 	if tool == adminmcp.ToolSettingsRead {
 		// An unknown section or a missing agent is refused with its reason.
-		path, err := adminmcp.SettingsReadPath(args)
+		// A section may span several Settings blocks (PR notifications): each
+		// endpoint is read as the caller and a block this caller's role cannot
+		// read is omitted with a note, as the dashboard shows only the blocks
+		// the role may see.
+		reqs, err := adminmcp.SettingsReadRequests(args)
 		if err != nil {
 			return nil, err
 		}
-		// Most Settings endpoints answer a verified owner only, as they do
-		// for the Settings page. The marker is copied onto the inner request
-		// only when this hive verified the outer one (as readDiag does), so a
-		// role claimed in a header still reads only what that role may.
-		data, err := p.getVerified(tool, path, p.ownerVerified)
-		if err != nil {
-			return nil, err
-		}
-		// A Settings view is not a list to page: settings_read has no limit
-		// argument, so the row cap would cut a hive's 21st agent out of its
-		// governor settings with no way to ask for it. The text cap still
-		// bounds the answer.
-		return data, nil
+		return adminmcp.ReadSettingsSection(reqs, func(path string) (any, error) {
+			// Most Settings endpoints answer a verified owner only, as they do
+			// for the Settings page. The marker is copied onto the inner
+			// request only when this hive verified the outer one (as readDiag
+			// does), so a role claimed in a header still reads only what that
+			// role may.
+			data, status, err := p.getVerifiedStatus(tool, path, p.ownerVerified)
+			if err != nil {
+				if status == http.StatusForbidden {
+					return nil, adminmcp.SettingsPartForbidden(err)
+				}
+				return nil, err
+			}
+			return data, nil
+		})
 	}
 	path, ok := adminMCPReadPath(tool, args)
 	if !ok {
@@ -345,8 +351,16 @@ func (p dashboardAdminMCPProvider) get(tool, path string) (any, error) {
 // getVerified is get with the verified-owner marker set on the inner request
 // when ownerVerified is true; callers pass p.ownerVerified, never a constant.
 func (p dashboardAdminMCPProvider) getVerified(tool, path string, ownerVerified bool) (any, error) {
+	data, _, err := p.getVerifiedStatus(tool, path, ownerVerified)
+	return data, err
+}
+
+// getVerifiedStatus is getVerified with the endpoint's HTTP status, so a
+// caller that spans several endpoints (settings_read) can tell a role refusal
+// (403) from a failure.
+func (p dashboardAdminMCPProvider) getVerifiedStatus(tool, path string, ownerVerified bool) (any, int, error) {
 	if err := adminmcp.CheckRequestPath(path); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -364,11 +378,12 @@ func (p dashboardAdminMCPProvider) getVerified(tool, path string, ownerVerified 
 		// Same wording as the standalone client's APIError so both transports
 		// give the caller the hive's reason; toolErr scrubs the text outbound.
 		if reason := adminMCPRefusalReason(rec.Body.Bytes()); reason != "" {
-			return nil, fmt.Errorf("Hive API returned HTTP %d: %s", rec.Code, reason)
+			return nil, rec.Code, fmt.Errorf("Hive API returned HTTP %d: %s", rec.Code, reason)
 		}
-		return nil, fmt.Errorf("Hive API returned HTTP %d", rec.Code)
+		return nil, rec.Code, fmt.Errorf("Hive API returned HTTP %d", rec.Code)
 	}
-	return decodeAdminMCPJSON(rec.Body.Bytes())
+	data, err := decodeAdminMCPJSON(rec.Body.Bytes())
+	return data, rec.Code, err
 }
 
 func adminMCPRefusalReason(body []byte) string {

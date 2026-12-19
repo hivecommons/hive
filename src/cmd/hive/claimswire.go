@@ -39,8 +39,16 @@ import (
 var claimsLedgerPath = "/data/issue-claims.json"
 
 // claimsGitHubTimeout bounds each attempt of a best-effort GitHub side
-// effect.
+// effect. A multi-step effect (stageWithClaimLabel) budgets each of its
+// GitHub steps with it separately, so the budget scales with the number of
+// writes the unit makes instead of being shared across them.
 const claimsGitHubTimeout = 15 * time.Second
+
+// claimEffectStep budgets one GitHub step of a side effect. The parent's own
+// deadline, when it has one, still bounds the step.
+func claimEffectStep(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, claimsGitHubTimeout)
+}
 
 // Retry policy for the label and stage side effects (hivecommons/hive#14766).
 // One 15s attempt was the whole budget: on the hosted hive a startup burst
@@ -466,6 +474,19 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 			logger.Warn("issue-claims: GitHub side effect failed", "what", what, "issue", c.Key(), "attempts", 1, "error", err)
 		}
 	}
+	// runSteps is run for an effect that budgets its own GitHub steps
+	// (stageWithClaimLabel): fn gets the hub context, not one attempt's
+	// 15s budget, so its label write and its stage write each get a full
+	// claimsGitHubTimeout. Sharing one budget across both starved the stage
+	// write under paced GitHub traffic and every retry timed out the same
+	// way (hivecommons/hive#25226).
+	runSteps := func(what string, c claims.Claim, fn func(ctx context.Context, gh *github.Client) error) {
+		gh := client()
+		if gh == nil {
+			return
+		}
+		retryClaimEffect(ctx, logger, what, c.Key(), func() error { return fn(ctx, gh) })
+	}
 	// ledger edits the issue's claim ledger comment for event, posting the
 	// one notifying comment a human owed one gets. The edit is retried: a
 	// PATCH that lands twice is the same body, unlike a POST.
@@ -528,7 +549,7 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 					// stage/020-claimed, or stage/030 when it carries PR
 					// evidence, replacing whatever stage the issue wears
 					// (#12512).
-					run("claimed stage and label", c, func(ctx context.Context, gh *github.Client) error {
+					runSteps("claimed stage and label", c, func(ctx context.Context, gh *github.Client) error {
 						return stageWithClaimLabel(ctx, gh, c, nil, logger)
 					})
 				}
@@ -559,7 +580,7 @@ func githubClaimHooksOn(queue *claimEffectQueue, ctx context.Context, cfg *confi
 					// As on a fresh claim, the stage and the claimed-by label
 					// move together; the displaced holder's label comes off in
 					// the same unit (hivecommons/hive#24247).
-					run("takeover stage and label", now, func(ctx context.Context, gh *github.Client) error {
+					runSteps("takeover stage and label", now, func(ctx context.Context, gh *github.Client) error {
 						return stageWithClaimLabel(ctx, gh, now, &previous, logger)
 					})
 				}
@@ -665,29 +686,44 @@ func claimFactFor(c claims.Claim) stageengine.ClaimFact {
 // caller's point of view: the ledger stays authoritative either way, and
 // Activity Detail now renders a live claim from the ledger even when the label
 // write failed.
+//
+// Each GitHub step (the label writes, the stage write, the rollback) gets a
+// claimsGitHubTimeout of its own. One budget shared across the label and
+// stage writes left the stage write only what the label writes had not
+// spent: under paced GitHub traffic it ran out on every one of the four
+// attempts, the label was rolled back each time, and the claimed issue stayed
+// stage/010-actionable (hivecommons/hive#25226, after the same coupling bit
+// the rollback in #24534). ctx is the caller's unbudgeted context; a deadline
+// it carries still bounds every step.
 func stageWithClaimLabel(ctx context.Context, gh *github.Client, c claims.Claim, previous *claims.Claim, logger *slog.Logger) error {
 	if gh == nil {
 		return nil
 	}
-	var labelErr error
-	if previous != nil && previous.Holder != "" {
-		labelErr = gh.RemoveClaimedByLabel(ctx, previous.Repo, previous.Issue, *previous)
-	}
-	if labelErr == nil {
-		if _, _, err := gh.ApplyClaimedByLabel(ctx, c.Repo, c.Issue, c); err != nil {
-			labelErr = err
+	labelErr := func() error {
+		lctx, cancel := claimEffectStep(ctx)
+		defer cancel()
+		if previous != nil && previous.Holder != "" {
+			if err := gh.RemoveClaimedByLabel(lctx, previous.Repo, previous.Issue, *previous); err != nil {
+				return err
+			}
 		}
-	}
+		_, _, err := gh.ApplyClaimedByLabel(lctx, c.Repo, c.Issue, c)
+		return err
+	}()
 	// The stage is written even when the label write failed: the claim record
 	// is what Activity Detail renders, and a stage without its modifier is
 	// the safe half of the pair (hivecommons/hive#24247).
-	if stageErr := gh.StageFacts().Claimed(ctx, gh.IssueStageRef(c.Repo, c.Issue), claimFactFor(c)); stageErr != nil {
+	sctx, cancelStage := claimEffectStep(ctx)
+	stageErr := gh.StageFacts().Claimed(sctx, gh.IssueStageRef(c.Repo, c.Issue), claimFactFor(c))
+	cancelStage()
+	if stageErr != nil {
 		// The stage could not be written, so the claim's label must not stay:
 		// that is exactly stage/010-actionable sitting next to a live claim.
-		// The rollback gets a budget of its own (hivecommons/hive#24534): the
-		// label and stage writes share ctx's deadline, so a stage write that
-		// failed by timing out left the rollback an already-expired context,
-		// and it failed every time with "context deadline exceeded".
+		// The rollback gets a budget of its own (hivecommons/hive#24534): a
+		// stage write that failed by timing out, or a caller whose own
+		// deadline has passed, would otherwise hand the rollback an
+		// already-expired context, and it failed every time with "context
+		// deadline exceeded".
 		if labels := gh.ClaimedByLabels(c); len(labels) > 0 {
 			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), claimsGitHubTimeout)
 			rerr := gh.RemoveLabelsFresh(rctx, c.Repo, c.Issue, labels...) // writeback:solicited rollback of the label this claim hook just wrote

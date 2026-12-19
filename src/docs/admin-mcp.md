@@ -537,8 +537,10 @@ is also available.
 
 - It takes a section name, never a path.
 - Each section is the endpoint that Settings tab reads, so the answer matches
-  the page for the same caller. Most sections need a verified owner, as the tabs
-  do.
+  the page for the same caller. A section that spans several blocks (PR
+  notifications) nests each endpoint's answer under its block name and omits
+  one the caller's role may not read. Most sections need a verified owner, as
+  the tabs do.
 - Secret values are never returned. Settings name the environment variable,
   file or header that supplies a secret, and the answer is scrubbed like every
   other read.
@@ -567,6 +569,12 @@ The sections:
   `until`, `reason`, `saved_count`, `set_by`, `set_at`, and `producers`),
   `upstream_watch`, `linear_agent`,
   `compliance_status`, `classifier_stats`, `watchdog_activity`.
+- **PR notifications:** `pr_notifications` spans the three endpoints the
+  panel reads and nests each answer: `events` (the hive-wide switch and
+  tuning, owner only), `prefs` (your own per-event channels, repo, stage,
+  author and author-kind filters, and the email digest) and `follows` (the PRs
+  you watch). A part your role cannot read is omitted with `<key>_omitted`
+  saying why, as the panel shows only the blocks that role may see.
 - **One agent** (needs `agent`): `agent`, `agent_prompt`, `agent_variables`.
   Prompt history is `prompt_history_read`.
 
@@ -809,7 +817,7 @@ applies to what comes back.
 | ------------- | ------------------------------------------------------------------------------------- |
 | `repo`        | `owner/name` or the bare name; the entry's typed repo or a `repo=` pair in its detail |
 | `number`      | An issue or PR number; the entry's typed target or a `number=` pair in its detail     |
-| `action`      | Action names, comma-separated; a trailing `*` matches a prefix (`pr_*`, `relay_*`)    |
+| `action`      | Action names, comma-separated; a trailing `*` matches a prefix (`pr_*`, `relay_*`, `notify_pr_*`) |
 | `since`       | RFC3339, or a duration back from now (`24h`, `7d`); at most 90 days                   |
 | `contributor` | The entry's user (a login, case-insensitive)                                          |
 | `sensitive`   | `true`: sensitive actions only; without `since`, the last 24 hours                    |
@@ -820,6 +828,12 @@ A filtered answer adds:
 - `scanned`: `files`, or `ring` on a hive without audit files.
 
 The Audit Log section's filter row on the dashboard sends the same parameters.
+
+Operator PR notices are audited as `notify_pr_sent` and `notify_pr_suppressed`,
+so `action: "notify_pr_*"` lists every notice sent or held back with its reason
+(`settle`, `dedupe`, `rate_limit`, `scope`, `channel_disabled`,
+`delivery_unknown` or `send_failed`), plus the operator, channel, PR and
+transition each row names.
 
 ### Item history
 
@@ -1261,6 +1275,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Review settings              | `review.settings`                                                                                                                                                                                                                       |
 | Scanner settings             | `scanner.settings` |
 | Session publishing           | `sessions.publish` |
+| PR notifications             | `pr_events_set` (owner only), `pr_prefs_set`, `pr_follow_set` (see [Operator PR notifications](#operator-pr-notifications)) |
 | Model effectiveness rank     | `dashboard.effective_models` |
 | Advisor lane                 | `advisor.settings`, `advisor.agent`, `advisor.roles`                                                                                                                                                                                    |
 | Repositories                 | `repository.pause`, `repository.resume`, `repository.auto_merge`, `repository.item_hold`                                                                                                                                                |
@@ -2347,6 +2362,48 @@ the holder's own release does, and the audit log records `claim_release` with
 you, the previous holder and the reason. `write_confirm` is refused if the
 claim changed after the preview. `claims_list` with `owner`, `repo` and
 `number` reads that one issue's claim.
+
+### Operator PR notifications
+
+The three operations behind Settings → Notifications → PR notifications send the
+same requests the panel sends, so a confirmed change is the change the dashboard
+would make, with the same role gate, validation and durable store
+(`notifications.pr_events` is read with `settings_read` section
+`pr_notifications`, above).
+
+- **`pr_events_set`** changes the hive-wide switch and tuning through the
+  owner-only `PUT /api/notifications/pr-events`: `enabled`,
+  `settle_window_seconds` (0 is the 5m default, -1 sends at once),
+  `burst_threshold` (0 is the default 5, -1 disables coalescing),
+  `burst_period_seconds` (0 is the 2m default) and `allowed_channels` (empty
+  allows every configured channel). The preview reads the current values and
+  shows each before → after; `write_confirm` is refused if they changed after
+  the preview. Saving enabled or disabled also regenerates the managed
+  `dashboard-notify-pr-*` hooks, and the write is audited as `config_pr_events`.
+- **`pr_prefs_set`** changes your own preferences through
+  `PUT /api/notifications/pr-prefs`. `events` maps an event (`merged`,
+  `closed`, `sent_back`, `stalled`, `needs_decision`,
+  `ready_for_human_merge`) to the fields to change: `enabled`, `channels`
+  (`{kind, name}` objects chosen from the hive's allowed channels), `repos`,
+  `stages`, `authors`, `author_kinds` and `digest`. A named list replaces the
+  stored one; an omitted field keeps its value, and every event you did not
+  name keeps its own settings and its filters. The endpoint's store always
+  addresses your own record, so nobody else's preferences can be changed. The
+  preview reads your preferences and shows each event before → after;
+  `write_confirm` is refused if they changed after the preview. Audited as
+  `config_pr_prefs`.
+- **`pr_follow_set`** watches or unwatches one PR for you with `watching` and
+  `repo` + `number`, through the read-write `POST /api/pr-follow` the Activity
+  monitor's Watch / Unwatch action sends. A watched PR notifies you for every
+  event you enabled, through to merge or close, regardless of your filters. The
+  preview reads your watch list and refuses a change already in effect;
+  `write_confirm` is refused if the list changed after the preview. The change
+  is recorded as your own operator action.
+
+Every notice a hive sends or suppresses is audited as `notify_pr_sent` or
+`notify_pr_suppressed` with its reason, so `audit_log` with
+`action: "notify_pr_*"` answers why a notice did or did not arrive. None of
+these operations writes to a pull request.
 
 Anything not listed is refused. The assistant must not approximate it by
 combining other operations.

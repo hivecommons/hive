@@ -18,7 +18,7 @@ import (
 // ToolItemHistoryRead is the per-item history tool.
 const ToolItemHistoryRead = "item_history_read"
 
-const auditLogDescription = "Read this hive's audit log through GET /api/audit, newest first. Without filters it is the newest page of the in-memory log. With repo (owner/name or the bare name), number (an issue or PR), action (comma-separated names; a trailing * matches a prefix, e.g. relay_*), since (RFC3339, or a duration back from now such as 24h or 7d, at most 90 days), contributor (a login) or sensitive=true, the hive searches every retained audit file and filters before its 200-row cap; the answer then carries matched (how many rows matched), truncated and scanned (files, or ring on a hive without audit files). entries is capped by limit. Read-only."
+const auditLogDescription = "Read this hive's audit log through GET /api/audit, newest first. Without filters it is the newest page of the in-memory log. With repo (owner/name or the bare name), number (an issue or PR), action (comma-separated names; a trailing * matches a prefix, e.g. relay_* or notify_pr_*, which lists the operator PR notices sent and suppressed with their reasons), since (RFC3339, or a duration back from now such as 24h or 7d, at most 90 days), contributor (a login) or sensitive=true, the hive searches every retained audit file and filters before its 200-row cap; the answer then carries matched (how many rows matched), truncated and scanned (files, or ring on a hive without audit files). entries is capped by limit. Read-only."
 
 const itemHistoryReadDescription = "Read everything the hive recorded about one issue or PR, open or closed, through GET /api/audit/item: state (open, merged, closed or unknown), its audit entries newest first (every retained row naming this repo and number, plus the rows of the issue the PR was nested under, where an agent's claim is recorded; each row's target says which item), merged (the merged-ledger entry: merged_at, merged_by = hive or a login, lane, issue) when it merged in the last 90 days, tracker (its Activity monitor row) while it is still open, and closed (the monitor's record) for 30 minutes after it closed. Use it for a PR that has left the board. Read-only."
 
@@ -27,7 +27,7 @@ func auditLogSchema() map[string]any {
 		"limit":       limitSchema(),
 		"repo":        map[string]any{"type": "string", "description": "owner/name, or the bare repository name."},
 		"number":      map[string]any{"type": "integer", "minimum": 1, "description": "An issue or PR number."},
-		"action":      map[string]any{"type": "string", "description": "Action name(s), comma-separated; a trailing * matches a prefix (pr_*, relay_*)."},
+		"action":      map[string]any{"type": "string", "description": "Action name(s), comma-separated; a trailing * matches a prefix (pr_*, relay_*, notify_pr_* for the PR notices sent and suppressed)."},
 		"since":       map[string]any{"type": "string", "description": "RFC3339, or a duration back from now (24h, 7d); at most 90 days."},
 		"contributor": map[string]any{"type": "string", "description": "Only rows whose user is this login."},
 		"sensitive":   map[string]any{"type": "boolean", "description": "Only sensitive actions; without since, the last 24 hours."},

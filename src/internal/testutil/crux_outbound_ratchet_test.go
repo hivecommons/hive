@@ -223,7 +223,7 @@ func measureCruxOutbound(t *testing.T) (map[string]map[string]*cruxOutboundEdge,
 	fset := token.NewFileSet()
 	srcRoot := filepath.Join("..", "..")
 	for _, root := range cruxModuleRoots {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		err := filepath.WalkDir(root, ratchetWalk(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -271,7 +271,7 @@ func measureCruxOutbound(t *testing.T) (map[string]map[string]*cruxOutboundEdge,
 				e.files = append(e.files, rel)
 			}
 			return nil
-		})
+		}))
 		if err != nil {
 			t.Fatalf("walking %s: %v", root, err)
 		}

@@ -583,7 +583,12 @@
     .config-tooltip-portal[hidden] { display: none; }
     .contributor-online-tooltip { max-height: calc(100vh - var(--sp-8)); overflow-y: auto; pointer-events: auto; overflow-wrap: anywhere; }
     .contributor-online-ids { display: block; list-style: none; margin: var(--sp-2) 0 0; padding: 0; }
-    .contributor-online-ids li { display: block; }
+    /* One line per online contributor: face, login, relay id, then the two
+       counts. The counts sit right-aligned so they line up down the list and
+       read as a column rather than trailing prose. Tokens only. */
+    .contributor-online-ids li { display: flex; align-items: center; gap: var(--sp-1); }
+    .contributor-online-id { color: var(--muted); font-size: var(--fs-2xs); }
+    .contributor-online-counts { margin-left: auto; padding-left: var(--sp-2); color: var(--text-faint); font-size: var(--fs-2xs); white-space: nowrap; }
     .config-info:hover .config-tooltip, .config-info:focus-within .config-tooltip { display: none; }
     .section-help-mark { text-decoration: none; }
     .section-help-mark .section-help-tip-action { display: block; margin-top: var(--sp-2); color: var(--muted); }
@@ -774,6 +779,16 @@
        stretching the row. */
     .contrib-clanker { margin-top: var(--sp-5); padding-top: var(--sp-4); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: var(--sp-2); }
     .contrib-clanker-title { font-size: var(--fs-2xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    /* The role list is a disclosure, collapsed by default (operator, 2026-12).
+       A real button, so Enter and Space work and aria-expanded is honest. */
+    .contrib-clanker-toggle { display: flex; align-items: center; gap: var(--sp-1); width: 100%; padding: 0; background: transparent; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+    .contrib-clanker-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .contrib-clanker-caret { color: var(--muted); font-size: var(--fs-2xs); }
+    /* The summary carries the grant counts, so a collapsed section is still
+       decidable without opening it. */
+    .contrib-clanker-summary { margin-left: auto; color: var(--muted); font-size: var(--fs-2xs); font-weight: 400; text-transform: none; letter-spacing: 0; }
+    .contrib-clanker-body { display: flex; flex-direction: column; gap: var(--sp-2); }
+    .contrib-clanker-body[hidden] { display: none; }
     .contrib-clanker .clanker-role-option { flex-wrap: wrap; }
     .contrib-clanker .clanker-role-note { flex-basis: 100%; }
     .contrib-clanker .clanker-grant-remove { background: none; border: 0; padding: 0; color: inherit; font: inherit; }
