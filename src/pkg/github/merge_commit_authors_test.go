@@ -109,3 +109,33 @@ func TestSquashCreditsAdoptedCommitAuthor(t *testing.T) {
 		})
 	}
 }
+
+// An unsigned branch allowed by the repo's DCO policy must still credit its
+// commit authors when the hive supplies a squash body. With an empty body,
+// GitHub retains responsibility for the default message and credit.
+func TestSquashCreditsUnsignedCommitAuthor(t *testing.T) {
+	const kay = "5+kay@users.noreply.github.com"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/acme/widget/pulls/7/commits" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusTeapot)
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]*gh.RepositoryCommit{commitBy("kay", 5, "User", kay, "Fix the widget")})
+	}))
+	defer srv.Close()
+	c := NewClientForTest(srv.URL, "acme", []string{"widget"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m := NewMergeCreditor(c.client, nil, c.logger)
+	m.dcoRequired = func(string) (bool, bool) { return false, true }
+	for _, tc := range []struct{ name, message, want string }{
+		{"custom message", "Fix the widget", "Fix the widget\n\nCo-authored-by: kay <" + kay + ">"},
+		{"GitHub's default message", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := m.SquashSignoffFor(context.Background(), "acme", "widget", 7, "owner", "", "", "squash", tc.message)
+			if err != nil || got != tc.want {
+				t.Fatalf("err=%v message =\n%s\nwant\n%s", err, got, tc.want)
+			}
+		})
+	}
+}

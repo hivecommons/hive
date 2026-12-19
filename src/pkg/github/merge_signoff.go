@@ -91,7 +91,7 @@ func (m *MergeCreditor) SquashSignoffFor(ctx context.Context, owner, repo string
 	}
 	m.logger.Info("squash sign-off: no branch sign-off and the repo does not require DCO, merging as built",
 		slog.String("repo", owner+"/"+repo), slog.Int("number", number))
-	return message, nil
+	return withCommitAuthors(commits, prAuthor, message), nil
 }
 
 // dcoEvidenceMaxPages bounds the head's status and check-run reads.
