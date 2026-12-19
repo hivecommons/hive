@@ -43,7 +43,7 @@ func cachedSnapshotFor(source evalCycleSource, last *atomic.Pointer[github.Actio
 		return nil
 	}
 	snapshot := last.Load()
-	if snapshot.Stale() && len(snapshot.StaleRepos) == len(snapshot.TotalByRepo) {
+	if snapshot.AllStale() {
 		return nil
 	}
 	return snapshot.Clone()
@@ -53,6 +53,11 @@ func cachedSnapshotFor(source evalCycleSource, last *atomic.Pointer[github.Actio
 // the snapshot the governor already holds (including any webhook patches)
 // stays published, marked stale for every repo, until a later pass
 // succeeds. Returns the kept snapshot, nil when there was none.
+//
+// attemptStarted is when the failed enumeration began. A snapshot generated
+// after it was published by a concurrent pass that succeeded while this one
+// was failing; that newer copy is returned untouched rather than being
+// overwritten with a stale-marked older view.
 func keepLastGoodAfterFailedEnumerate(last *atomic.Pointer[github.ActionableResult], logger *slog.Logger, attemptStarted time.Time) *github.ActionableResult {
 	if last == nil {
 		return nil
@@ -62,7 +67,7 @@ func keepLastGoodAfterFailedEnumerate(last *atomic.Pointer[github.ActionableResu
 		if prev == nil || prev.GeneratedAt.After(attemptStarted) {
 			return prev
 		}
-		if prev.Stale() && len(prev.StaleRepos) == len(prev.TotalByRepo) {
+		if prev.AllStale() {
 			return prev
 		}
 		next := prev.Clone()

@@ -649,6 +649,11 @@ func runEvalCycle(
 	}
 
 	var actionable *github.ActionableResult
+	// enumFallback marks a cycle planning from the last-good snapshot after a
+	// failed enumeration. The snapshot is wholly stale, so the per-item
+	// freshness guard cannot confirm anything; the claim ledger is then the
+	// only protection against re-offering an already-claimed issue.
+	enumFallback := false
 	if cachedSnapshot != nil {
 		actionable = cachedSnapshot
 		logger.Info("eval cycle planning from cached snapshot",
@@ -680,6 +685,7 @@ func runEvalCycle(
 			actionable = cachedSnapshot
 			budgetDecision.SkipOptional = true
 			budgetDecision.SkipUnstick = true
+			enumFallback = true
 			ctx = github.WithIrreversibleGuard(ctx, ghClient.SnapshotFreshnessGuard(actionable, time.Now))
 		}
 
@@ -782,6 +788,12 @@ func runEvalCycle(
 	if !budgetDecision.SkipOptional {
 		applyDuplicatePRGuard(github.WithRESTCaller(ctx, "hive:duplicate_pr_guard"), cfg, ghClient, actionable, logger)
 		syncForgeIssueStages(ctx, cfg, ghClient, actionable, logger)
+	}
+	if enumFallback {
+		// Read-only claim filters only: the fallback snapshot is wholly stale
+		// and the per-item freshness guard cannot confirm it, so the ledger
+		// is what stops an already-claimed issue being re-offered.
+		applyClaimGuards(github.WithRESTCaller(ctx, "hive:duplicate_pr_guard"), cfg, ghClient, actionable, logger)
 	}
 	// Every cycle, cached ones included: heal issue stage records the
 	// claim ledger says an open PR covers but the store still holds below

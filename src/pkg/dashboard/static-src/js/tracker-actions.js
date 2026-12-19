@@ -2019,6 +2019,9 @@
             data = await r.json().catch(() => ({}));
           }
           if (!r.ok) throw new Error(stageTrackerActionError(r.status, data));
+          // The hive-wide rescan answers 202 and runs in the background: wait
+          // for it to settle so a scan that fails after the 202 is a failure here too.
+          if (id === 'retry' && typeof reposRescanSettle === 'function') data = await reposRescanSettle(data, {});
           if (id === 'accept-triage' && data.ok !== true) throw new Error(data.error || 'The server did not confirm the triage handoff');
           if (id === 'claim:release' && data.released !== true) throw new Error(data.error || 'Nobody holds a claim on this issue now');
           if (id === 'decide:close-issue' && data.status !== 'closed' && data.status !== 'refused') throw new Error(data.error || 'The server did not confirm that the issue closed');

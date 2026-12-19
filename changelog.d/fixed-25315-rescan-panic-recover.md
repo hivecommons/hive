@@ -1,1 +1,0 @@
-- A manual repository rescan that panics in its background goroutine is now recovered and reported as failed instead of crashing the dashboard and leaving the Rescan button stuck on in-progress (#25315).

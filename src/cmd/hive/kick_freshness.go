@@ -73,7 +73,7 @@ func freshenKickMessages(ctx context.Context, guard github.IrreversibleGuard, ac
 	if guard == nil || len(messages) == 0 {
 		return messages
 	}
-	allStale := actionable != nil && len(actionable.TotalByRepo) > 0 && len(actionable.StaleRepos) == len(actionable.TotalByRepo)
+	allStale := actionable.AllStale()
 	prRefs := prRefSet(actionable)
 	// #23732: the guard's re-read is one targeted GitHub GET per stale ref.
 	// Running those serially across every message put minutes between kick
@@ -150,7 +150,7 @@ func freshenKickMessages(ctx context.Context, guard github.IrreversibleGuard, ac
 				// item closed. Let the agent re-check the last-good work.
 				kept = append(kept, raw)
 				if logger != nil {
-					logger.Info("kick ref allowed from last-good snapshot", "agent", msg.Agent, "ref", raw,
+					logger.Log(ctx, slog.LevelInfo, "kick ref allowed from last-good snapshot", "agent", msg.Agent, "ref", raw,
 						"snapshot_age", time.Since(actionable.StaleSince).Round(time.Second).String())
 				}
 			case errors.Is(err, github.ErrSnapshotStaleForDecision):
@@ -224,6 +224,12 @@ func prRefSet(actionable *github.ActionableResult) map[string]struct{} {
 // Consecutive cycles with no deliverable kick are surfaced on the dashboard.
 var kickFreshnessBlackoutCycles atomic.Uint32
 
+// kickFreshnessBlackoutThreshold is how many consecutive withheld cycles count
+// as a blackout. One withheld cycle is routine (a transient enumeration
+// failure heals on the next pass); two in a row means the outage outlived a
+// retry and an operator should hear about it.
+const kickFreshnessBlackoutThreshold = 2
+
 func observeKickFreshnessBlackout(dash *dashboard.Server, snapshot *github.ActionableResult, withheld bool) {
 	const alertID = "kick-freshness-blackout"
 	if !withheld {
@@ -233,7 +239,7 @@ func observeKickFreshnessBlackout(dash *dashboard.Server, snapshot *github.Actio
 		}
 		return
 	}
-	if cycles := kickFreshnessBlackoutCycles.Add(1); cycles >= 2 && dash != nil {
+	if cycles := kickFreshnessBlackoutCycles.Add(1); cycles >= kickFreshnessBlackoutThreshold && dash != nil {
 		staleCount, lastGood := 0, "unknown"
 		if snapshot != nil {
 			staleCount = len(snapshot.StaleRepos)

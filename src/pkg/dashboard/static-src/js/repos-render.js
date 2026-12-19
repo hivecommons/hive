@@ -748,6 +748,27 @@
     // budget, and a debounced reply means "already this fresh" — it is
     // reported as such, never as a failure. The scan is read-only: it
     // re-enumerates issues and PRs and does NOT kick any agent.
+    // The rescan runs in the background (POST answers 202), so completion is
+    // read from GET. Polls until the scan leaves 'in-progress', bounded so a
+    // stuck server flag cannot become an endless request loop, and throws for
+    // anything but a finished scan: a failure, or an 'idle' answer (the hive
+    // restarted mid-scan and forgot it) that must not read as 'scanned 0'.
+    const REPOS_RESCAN_POLL_MS = 1000;
+    const REPOS_RESCAN_POLL_MAX = 120;
+    async function reposRescanSettle(first, headers) {
+      let d = first || {};
+      for (let i = 0; d.status === 'in-progress'; i++) {
+        if (i >= REPOS_RESCAN_POLL_MAX) throw new Error('the scan is still running - check back shortly');
+        await new Promise(resolve => setTimeout(resolve, REPOS_RESCAN_POLL_MS));
+        const status = await fetch('/api/repos/rescan', { headers: headers || {} });
+        if (!status.ok) throw new Error('HTTP ' + status.status);
+        d = await status.json();
+      }
+      if (d.status === 'failed') throw new Error(d.error || 'Scan failed');
+      if (d.status === 'idle') throw new Error('the scan was interrupted - run it again');
+      return d;
+    }
+
     async function reposForceRescan() {
       const btn = document.getElementById('repos-rescan-btn');
       if (btn && btn.disabled) return;
@@ -761,14 +782,7 @@
           showToast('Project rescan failed: ' + (d.error || ('HTTP ' + r.status)), 'error');
           return;
         }
-        // Poll the read-only status endpoint; each request returns promptly.
-        while (d.status === 'in-progress') {
-          await new Promise(resolve => setTimeout(resolve, 1000));
-          const status = await fetch('/api/repos/rescan', { headers: _inceptionAuthHeaders() });
-          if (!status.ok) throw new Error('HTTP ' + status.status);
-          d = await status.json();
-        }
-        if (d.status === 'failed') throw new Error(d.error || 'Scan failed');
+        d = await reposRescanSettle(d, _inceptionAuthHeaders());
         // The server republishes the status snapshot as part of the scan, so
         // re-fetch it here rather than waiting for the next poll to repaint.
         await refreshStatus();

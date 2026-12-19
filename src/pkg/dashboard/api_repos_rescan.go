@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"net/http"
 	"strconv"
@@ -22,7 +21,9 @@ const repoRescanDebounce = 30 * time.Second
 // GitHub that is rate-limiting, must not leave the button spinning forever.
 const repoRescanTimeout = 90 * time.Second
 
-// ReposRescanResult is the response body of POST /api/repos/rescan.
+// ReposRescanResult is the body of POST /api/repos/rescan (the 202/200 start,
+// join or debounce answer) and of GET /api/repos/rescan (the latest attempt).
+// POST never carries a final failed or idle status; those come from GET only.
 //
 // Status distinguishes the outcomes the caller must render differently:
 //
@@ -93,12 +94,8 @@ func (s *Server) handleReposRescan(w http.ResponseWriter, r *http.Request) {
 	// counts rather than queueing a second enumeration behind the first. Two
 	// operators (or a double-click) must cost one GitHub sweep, not two.
 	if s.repoRescanInFlight {
-		last := s.repoRescanLast
+		last := inProgressView(s.repoRescanLast)
 		s.repoRescanMu.Unlock()
-		last.Status = "in-progress"
-		last.Error = ""
-		last.RetryAfterS = 0
-		last.Result = reposRescanRowResult(last)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
 		jsonResponse(w, last)
@@ -116,13 +113,9 @@ func (s *Server) handleReposRescan(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.repoRescanInFlight = true
-	last := s.repoRescanLast
+	last := inProgressView(s.repoRescanLast)
 	s.repoRescanMu.Unlock()
 
-	last.Status = "in-progress"
-	last.Error = ""
-	last.RetryAfterS = 0
-	last.Result = reposRescanRowResult(last)
 	go s.runReposRescan(requestUser(r))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
@@ -134,9 +127,7 @@ func (s *Server) handleReposRescanStatus(w http.ResponseWriter, r *http.Request)
 	s.repoRescanMu.Lock()
 	last := s.repoRescanLast
 	if s.repoRescanInFlight {
-		last.Status = "in-progress"
-		last.Error = ""
-		last.Result = reposRescanRowResult(last)
+		last = inProgressView(last)
 	} else if last.Status == "" {
 		last.Status = "idle"
 	}
@@ -152,14 +143,9 @@ func (s *Server) runReposRescan(user string) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			if s.logger != nil {
-				s.logger.Error("manual repository rescan panicked", "panic", fmt.Sprint(rec))
+				s.logger.Error("manual repository rescan panicked", "panic", rec)
 			}
-			s.repoRescanMu.Lock()
-			s.repoRescanLast.Status = "failed"
-			s.repoRescanLast.Error = "repository rescan failed unexpectedly"
-			s.repoRescanLast.Result = nil
-			s.repoRescanInFlight = false
-			s.repoRescanMu.Unlock()
+			s.finishReposRescanFailed("repository rescan failed unexpectedly")
 		}
 	}()
 
@@ -179,12 +165,7 @@ func (s *Server) runReposRescan(user string) {
 		if s.logger != nil {
 			s.logger.Warn("manual repository rescan failed", "error", err)
 		}
-		s.repoRescanMu.Lock()
-		s.repoRescanLast.Status = "failed"
-		s.repoRescanLast.Error = err.Error()
-		s.repoRescanLast.Result = nil
-		s.repoRescanInFlight = false
-		s.repoRescanMu.Unlock()
+		s.finishReposRescanFailed(err.Error())
 		return
 	}
 
@@ -211,4 +192,26 @@ func (s *Server) runReposRescan(user string) {
 	s.repoRescanLast = result
 	s.repoRescanInFlight = false
 	s.repoRescanMu.Unlock()
+}
+
+// inProgressView returns the previous scan's counts presented as the running
+// scan's answer. It copies, so the stored attempt is never mutated.
+func inProgressView(last ReposRescanResult) ReposRescanResult {
+	last.Status = "in-progress"
+	last.Error = ""
+	last.RetryAfterS = 0
+	last.Result = reposRescanRowResult(last)
+	return last
+}
+
+// finishReposRescanFailed records the latest attempt as failed and releases
+// the in-flight flag. Every failure path goes through it so the stored state
+// and the lock discipline cannot drift between copies.
+func (s *Server) finishReposRescanFailed(msg string) {
+	s.repoRescanMu.Lock()
+	defer s.repoRescanMu.Unlock()
+	s.repoRescanLast.Status = "failed"
+	s.repoRescanLast.Error = msg
+	s.repoRescanLast.Result = nil
+	s.repoRescanInFlight = false
 }

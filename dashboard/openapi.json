@@ -43764,7 +43764,6 @@
                       "type": "string",
                       "enum": [
                         "rescanned",
-                        "debounced",
                         "in-progress",
                         "failed",
                         "idle"
@@ -43797,6 +43796,10 @@
                     "retry_after_s": {
                       "type": "integer",
                       "description": "Seconds until another scan is allowed (debounced responses only)."
+                    },
+                    "result": {
+                      "type": "object",
+                      "description": "Shared row-action outcome for the dashboard toast."
                     }
                   }
                 }
@@ -43816,7 +43819,7 @@
             "description": "A scan was started or is already running; the counts are the previous scan's. Poll GET /api/repos/rescan for the result."
           },
           "200": {
-            "description": "Previous scan's counts when debounced",
+            "description": "Previous scan's counts when debounced; the only 200 outcome. failed and idle are never returned by POST - read them from GET.",
             "content": {
               "application/json": {
                 "schema": {
@@ -43825,16 +43828,8 @@
                     "status": {
                       "type": "string",
                       "enum": [
-                        "rescanned",
-                        "debounced",
-                        "in-progress",
-                        "failed",
-                        "idle"
+                        "debounced"
                       ]
-                    },
-                    "error": {
-                      "type": "string",
-                      "description": "Why the latest attempt failed (status \"failed\" only)."
                     },
                     "issues": {
                       "type": "integer",
@@ -43859,6 +43854,10 @@
                     "retry_after_s": {
                       "type": "integer",
                       "description": "Seconds until another scan is allowed (debounced responses only)."
+                    },
+                    "result": {
+                      "type": "object",
+                      "description": "Shared row-action outcome for the dashboard toast."
                     }
                   }
                 }

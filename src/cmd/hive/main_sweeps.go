@@ -2437,13 +2437,19 @@ func reconcileLedgerCoverRecords(ctx context.Context, cfg *config.Config, ghClie
 	}
 }
 
-func applyDuplicatePRGuard(
+// applyClaimGuards runs only the read-side claim filters of the duplicate-PR
+// guard: open-PR claims from the ledger and live contributor issue claims. It
+// writes nothing to GitHub, so it is safe on a cycle planning from a wholly
+// stale snapshot, where it is the only protection against re-offering an issue
+// claimed since the last good enumeration. It returns the ledger (nil when
+// there is none) so the full guard can go on to its side-effecting sweeps.
+func applyClaimGuards(
 	ctx context.Context,
 	cfg *config.Config,
 	ghClient *github.Client,
 	actionable *github.ActionableResult,
 	logger *slog.Logger,
-) {
+) *github.ClaimLedger {
 	// The PR-claim guard runs FIRST: an open PR that fixes the issue is the
 	// stronger evidence, and the guards below only walk what is still in
 	// the actionable set. With the live-claim filter ahead of it, an issue
@@ -2475,6 +2481,17 @@ func applyDuplicatePRGuard(
 			logger.Info("issue-claim guard applied", "withheld", withheld)
 		}
 	}
+	return ledger
+}
+
+func applyDuplicatePRGuard(
+	ctx context.Context,
+	cfg *config.Config,
+	ghClient *github.Client,
+	actionable *github.ActionableResult,
+	logger *slog.Logger,
+) {
+	ledger := applyClaimGuards(ctx, cfg, ghClient, actionable, logger)
 	if ledger == nil {
 		return
 	}
