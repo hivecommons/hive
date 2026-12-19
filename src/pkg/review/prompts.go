@@ -136,6 +136,17 @@ type PullRequest struct {
 	// the PR this cycle (ReviewPriority*), stamped onto its kicks.
 	MergeReady bool
 	CIPending  bool
+	// CIFailing is true when a gating check on HeadSHA is definitely red
+	// (github.PullRequest.HasFailingGatingCheck): a required check, or —
+	// when the required set is unknown — any completed failure the merge
+	// policy does not ignore by name. A non-required, continue-on-error or
+	// "(report only)" check never sets it, and neither does a head whose
+	// checks are merely still running (CIPending). Such a head belongs to
+	// the rework/fix lane, so the planner plans no perspective on it at
+	// this head (DispatchPlan.RedCISkipped). CIFailingChecks names those
+	// failing checks for the reason text; it is never part of a prompt.
+	CIFailing       bool
+	CIFailingChecks []string
 	// PreflightSection is the pre-rendered evidence block the hive gathered
 	// for this PR (hivecommons/hive#19069): repository rule documents, named
 	// operator rules, dependency advisories and release age. It holds

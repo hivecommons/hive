@@ -51,9 +51,14 @@ const (
 	ExternalVerdictRefusedStaleHead    ExternalVerdictStatus = "stale_head"
 	ExternalVerdictRefusedDuplicate    ExternalVerdictStatus = "duplicate"
 	ExternalVerdictRefusedAuthor       ExternalVerdictStatus = "author_self_review"
-	ExternalVerdictRefusedRateLimit    ExternalVerdictStatus = "rate_limited"
-	ExternalVerdictFailedPost          ExternalVerdictStatus = "post_failed"
-	ExternalVerdictFailedRecord        ExternalVerdictStatus = "record_failed"
+	// ExternalVerdictRefusedRedCI: a gating check on the head has failed.
+	// The review swarm leaves such a head to the rework/fix lane, so a
+	// verdict admitted here would be recorded against a commit the fix lane
+	// is already replacing (#25168, #25422).
+	ExternalVerdictRefusedRedCI     ExternalVerdictStatus = "red_ci"
+	ExternalVerdictRefusedRateLimit ExternalVerdictStatus = "rate_limited"
+	ExternalVerdictFailedPost       ExternalVerdictStatus = "post_failed"
+	ExternalVerdictFailedRecord     ExternalVerdictStatus = "record_failed"
 )
 
 // externalVerdictOwnerSelfReviewAudit is the audit state recorded when a
@@ -360,6 +365,16 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		if !review.SameHeadSHA(reportHead, currentHead) {
 			return result(ExternalVerdictRefusedStaleHead, fmt.Sprintf("stale head: the verdict judged %s but the PR is at %s; re-review the current head", reportHead, currentHead))
 		}
+	}
+
+	// A head whose gating CI is definitely red is rework, not review: the
+	// swarm plans no perspective on it and the fix lane owns it until a
+	// green head exists. Admitting a verdict here would attach it to a
+	// commit already being replaced, which is exactly what parked #25422.
+	// A CI read that fails refuses nothing: the verdict route must not fail
+	// closed on a GitHub outage.
+	if red := externalVerdictHeadRed(c, ctx, repo, req.Number, currentHead, pr.Base); len(red) > 0 {
+		return result(ExternalVerdictRefusedRedCI, fmt.Sprintf("the head is red (%s); the review swarm leaves it to the rework lane, so re-review when a green head exists", strings.Join(red, ", ")))
 	}
 
 	// A perspective already recorded for this head is not re-recorded. On a
@@ -777,4 +792,28 @@ func pruneExternalVerdictTimes(times []time.Time, cutoff time.Time) []time.Time 
 		}
 	}
 	return kept
+}
+
+// externalVerdictHeadRedCI names the gating checks that failed on head, so
+// SubmitExternalVerdict can refuse a verdict the review swarm would not have
+// asked for. It reuses the EnrichCIStatus steps (check-run listing plus the
+// base branch's required set) rather than a second CI implementation. A nil
+// REST client, a missing base ref, or any read failure yields no names: a
+// verdict is never refused because CI could not be read.
+func (c *Client) externalVerdictHeadRedCI(ctx context.Context, repo string, number int, head, base string) []string {
+	if c == nil || c.client == nil || strings.TrimSpace(head) == "" {
+		return nil
+	}
+	pr := PullRequest{Repo: repo, Number: number, HeadSHA: head, BaseRef: strings.TrimSpace(base)}
+	facts := newProtectionCollector(c)
+	reported := c.enrichPRCI(ctx, &pr)
+	facts.attach(ctx, &pr, reported)
+	return pr.FailingGatingChecks()
+}
+
+// externalVerdictHeadRed is the CI read behind the red_ci refusal. A var so
+// the admission tests can supply check state without a REST fake; nil names
+// (the default) refuse nothing.
+var externalVerdictHeadRed = func(c *Client, ctx context.Context, repo string, number int, head, base string) []string {
+	return c.externalVerdictHeadRedCI(ctx, repo, number, head, base)
 }
