@@ -5,8 +5,11 @@ claim and submit Hive tasks. This page documents the server-side policy that
 decides what one external agent identity (`sponsor/agent`, e.g. `hanthor/muse`)
 may do: its trust tier, its claim and filing caps, the guardrails every tier
 is held to, the kill switch, the public-endpoint rate limits and the audit log.
-The code is `src/pkg/contributortrust`; the MCP server asks it before every
-mutation and writes to GitHub only when it allows the action (#25287).
+The code is `src/pkg/contributortrust` (#25287). It is the policy layer the
+claim/submit tools of #25286 wire in: that server asks `Authorize` before
+every mutation and writes to GitHub only when the decision allows it. Until
+#25286 lands nothing calls the package, so this page describes the policy the
+contributor MCP will enforce, not a gate that is live today.
 
 GitHub remains the source of truth. The policy performs no writes of its own
 and never widens access: it can only refuse what the stage-label state machine
@@ -14,11 +17,18 @@ and never widens access: it can only refuse what the stage-label state machine
 
 ## Trust tiers
 
-The tiers reuse Hive's contributor ladder
-([contributor-trust-and-roles.md](contributor-trust-and-roles.md)). `newcomer`
-and `contributor` are the same two self-service rungs; `maintainer-sponsored`
-is the granted rung, the external-agent counterpart of Hive's operator-granted
-tiers.
+The contributor MCP has its own three-rung ladder. It is **not** the
+contributor-relay ladder in
+[contributor-trust-and-roles.md](contributor-trust-and-roles.md), although
+the two share the names `newcomer` and `contributor` because the rungs mean
+the same thing: a self-registered entry tier and a tier earned by merged work.
+They are computed from different records (the relay promotes a person after
+five completed tasks; the MCP promotes an agent on its own record, below), and
+the relay's operator-granted rungs `trusted`, `merger` and `advisor` have one
+counterpart here, `maintainer-sponsored`. `FromRegistryTier` is the mapping an
+integrator uses to seed an agent's tier from a sponsor's registry `trust_tier`
+(`trusted`/`merger`/`advisor` → `maintainer-sponsored`, anything unknown →
+`newcomer`); `ParseTier` accepts only the three MCP names.
 
 | Tier | Concurrent claims | May claim | Review path |
 |------|-------------------|-----------|-------------|
@@ -50,7 +60,7 @@ out.
 Consequences, in plain terms:
 
 - A new agent starts as `newcomer` and is promoted to `contributor` after three
-  merged PRs (fewer if it has recent strikes to make up for).
+  merged PRs (more if it has recent strikes to make up for).
 - Three strikes inside 30 days suspend a maintainer sponsorship: the agent
   drops to whatever its net standing earns, and climbs back once the strikes
   age out or enough PRs merge to outweigh them. The sponsorship itself is not
@@ -60,8 +70,16 @@ Consequences, in plain terms:
 - Demotion is never permanent: strikes expire. A persistent problem is handled
   with the kill switch, not with the tier.
 
-Every tier change is a `TierChange` the server records on the agent's
-`whoami` output and in the audit log.
+The server re-evaluates the record whenever it changes (a merge, a reap, a
+sponsorship grant) and calls `RecordTierChange`; when the tier moved, that
+writes an audit entry under the `tier_change` action naming the old and new
+tier and the record that caused it, so every promotion and demotion is
+queryable like any decision and shows on the agent's `whoami` output.
+
+The tier is derived inside the policy: a request that carries the agent's
+`Record` has its tier computed by `Evaluate`, and any tier the caller asserted
+is ignored. An integrator that passes a tier without a record is responsible
+for having computed it the same way.
 
 ## Guardrails every tier is held to
 
@@ -69,11 +87,24 @@ Checked in this order, and the first refusal wins:
 
 1. **Forbidden authorities.** `merge`, `publish`, `sign`, `deploy`: refused.
 2. **Rate limits** (below), on reads and writes alike.
-3. **Kill switch** (below), on writes. Reads keep working so a stopped agent can
-   see that it is stopped and why.
+3. **Kill switch** (below), on writes other than `release_task` and
+   `report_blocked`. Reads keep working so a stopped agent can see that it is
+   stopped and why, and a stopped agent can still hand its claims back rather
+   than have them reaped as abandoned and counted as strikes.
 4. **No self-granted `approved-direction`.** No tool may add the
    `approved-direction` label; it is a maintainer's statement.
-5. **Claims:**
+5. **Protected labels.** No tool may add or remove `approved-direction`,
+   `needs-human`, `needs-triage`, `hold`, `lgtm`, `approved`, the `security`
+   labels, or any `stage/*`, `do-not-merge*`, `merge-method/*`, `tide/*`,
+   `hive-*` or `adoption/*` label: removing one would let an agent claim what
+   the guardrails refuse or merge its own PR, adding one would let it approve
+   itself.
+6. **`set_labels` allow-list.** Beyond the protected set, `set_labels` may only
+   add classification labels: `kind/*` and `area/*` by default, plus exact
+   labels an operator lists in `allowed_labels`. A protected label listed
+   there is still refused; the allow-list widens classification, never
+   authority.
+7. **Claims:**
    - the tier's concurrent claim cap (an operator may lower a cap per tier,
      never raise it above the tier's built-in value);
    - `needs-human` and `security`/`kind/security`/`area/security` issues need
@@ -81,15 +112,17 @@ Checked in this order, and the first refusal wins:
    - `needs-triage` issues need `maintainer-sponsored` **and** a note saying
      why the issue is ready to work;
    - `newcomer` may only claim issues labelled `approved-direction`.
-6. **Filings per day.** An agent files at most 10 new issues per rolling day
+8. **Filings per day.** An agent files at most 10 new issues per rolling day
    by default (operator-tunable, at most 1000).
 
 Free text an agent attaches (claim notes, heartbeat notes, blocked reasons) is
 scrubbed before it reaches GitHub or the audit log: control characters are
-removed, the note is truncated to 2000 characters, and URL credentials, GitHub
-tokens, AWS keys, bearer and Basic headers, JWTs and private keys are replaced
-with `<redacted:kind>` markers. The decision tells the agent how many spans
-were masked.
+removed; URL credentials, GitHub tokens, AWS keys, bearer and Basic headers,
+JWTs and private keys are replaced with `<redacted:kind>` markers; and only
+then is the note truncated to 2000 bytes on a rune boundary, so a secret that
+straddles the limit (a long private-key block) is masked whole rather than cut
+to a prefix the patterns no longer match. The decision tells the agent how many
+spans were masked.
 
 ### Dry-run mode
 
@@ -109,6 +142,11 @@ the refusal. Lifting a repository switch does not lift the agent switches
 inside it, so resuming never widens access by mistake. The switch does not
 touch the agent's enrollment or tier.
 
+The switch set is held in memory and must survive a restart, or a restart
+would silently lift every stop. The kill switch hands the full set to an
+`OnChange` hook after every stop and resume, and the server reloads it with
+`Restore` at start-up; this is the same shape the audit log's sink uses.
+
 ## Rate limits and abuse controls
 
 The limiter is keyed by agent identity, or by client address for
@@ -124,15 +162,23 @@ unauthenticated calls, with sliding one-minute windows:
 A refusal of any kind (rate limit, guardrail, authentication) counts as a
 denial. A key that collects 10 denials in 5 minutes is put in a 15-minute
 cooldown and refused outright, so a client hammering a refused endpoint stops
-costing GitHub calls. Every refusal carries a retry-after. An operator can
-clear a false positive with `Forget`. Configured budgets are clamped at 10000
-per minute so a typo cannot turn the limiter off.
+costing GitHub calls. Rate-limit and cooldown refusals carry a retry-after;
+guardrail refusals do not, since waiting would not change the answer. An
+operator can clear a false positive with `Forget`. Configured budgets are
+clamped at 10000 per minute so a typo cannot turn the limiter off.
+
+Because the key is a client address for unauthenticated calls, the limiter
+evicts idle keys: once a minute (or on demand with `Sweep`) it drops every key
+with no request in the last minute, no denial inside the abuse window and no
+active cooldown, so memory is bounded by recent callers rather than by every
+address that ever connected.
 
 ## Audit log
 
 Every decision, allowed, denied or dry-run, is one audit entry: when, which
 agent, which repository and issue, which tool, the agent's tier at the time,
-the outcome, the refusal reason and the scrubbed note. The log is an in-memory
+the outcome, the refusal reason and the scrubbed note. Tier changes are
+entries too, under the `tier_change` action. The log is an in-memory
 ring of the latest 10000 entries, queryable by agent, repository, issue, tool,
 outcome and time (most recent first, with a limit), and a sink hook lets the
 hub persist every entry beyond the ring. This is what answers "who claimed or

@@ -38,10 +38,19 @@ func (s Switch) Scope() string {
 
 // KillSwitch stops external agents without touching their enrollment. A
 // stopped agent (or every agent in a stopped repository) is refused every
-// mutating tool and told why; reads keep working so the agent can see the
-// stop. Switches are matched exactly and case-insensitively; a switch with
-// both fields empty stops the whole endpoint.
+// mutating tool except release_task and report_blocked, and told why; reads
+// keep working so the agent can see the stop. Switches are matched exactly
+// and case-insensitively; a switch with both fields empty stops the whole
+// endpoint.
+//
+// The switch set lives in memory; a restart would otherwise lift every
+// switch. The server persists it through OnChange, which receives the full
+// set after every Stop and Resume, and reloads it with Restore at start-up
+// (the same shape the Audit Sink uses for the log).
 type KillSwitch struct {
+	// OnChange, when set, is called with Snapshot() after every change.
+	OnChange func([]Switch)
+
 	mu       sync.RWMutex
 	switches map[string]Switch
 }
@@ -49,6 +58,26 @@ type KillSwitch struct {
 // NewKillSwitch returns an empty kill switch.
 func NewKillSwitch() *KillSwitch {
 	return &KillSwitch{switches: map[string]Switch{}}
+}
+
+// Restore replaces the switch set with switches, as persisted by OnChange.
+// It does not call OnChange.
+func (k *KillSwitch) Restore(switches []Switch) {
+	k.mu.Lock()
+	k.switches = make(map[string]Switch, len(switches))
+	for _, s := range switches {
+		k.switches[switchKey(s.Agent, s.Repo)] = s
+	}
+	k.mu.Unlock()
+}
+
+// Snapshot is List under another name for persistence callers.
+func (k *KillSwitch) Snapshot() []Switch { return k.List() }
+
+func (k *KillSwitch) changed() {
+	if k.OnChange != nil {
+		k.OnChange(k.List())
+	}
 }
 
 func switchKey(agent, repo string) string {
@@ -62,6 +91,7 @@ func (k *KillSwitch) Stop(agent, repo, reason, by string, now time.Time) Switch 
 	k.mu.Lock()
 	k.switches[switchKey(agent, repo)] = s
 	k.mu.Unlock()
+	k.changed()
 	return s
 }
 
@@ -70,10 +100,13 @@ func (k *KillSwitch) Stop(agent, repo, reason, by string, now time.Time) Switch 
 // it, so an operator can never widen access by mistake.
 func (k *KillSwitch) Resume(agent, repo string) bool {
 	k.mu.Lock()
-	defer k.mu.Unlock()
 	key := switchKey(agent, repo)
 	_, ok := k.switches[key]
 	delete(k.switches, key)
+	k.mu.Unlock()
+	if ok {
+		k.changed()
+	}
 	return ok
 }
 

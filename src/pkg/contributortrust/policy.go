@@ -52,6 +52,22 @@ func (a Action) Forbidden() bool {
 	return false
 }
 
+// WindsDown reports whether the action only shrinks the agent's footprint
+// (releasing a claim, reporting it blocked). The kill switch lets these
+// through so a stopped agent can hand its work back instead of having its
+// claims reaped as abandoned and counted as strikes.
+func (a Action) WindsDown() bool {
+	switch a {
+	case ActionRelease, ActionReportBlocked:
+		return true
+	}
+	return false
+}
+
+// ActionTierChange is not a tool: it is the audit-only action under which
+// Policy.RecordTierChange logs a promotion or demotion.
+const ActionTierChange Action = "tier_change"
+
 // Labels the guardrails key on.
 const (
 	// LabelApprovedDirection marks an issue a maintainer approved for
@@ -65,6 +81,43 @@ const (
 
 // securityLabels are the labels that make an issue sensitive.
 var securityLabels = []string{"security", "kind/security", "area/security"}
+
+// protectedLabels are labels no agent may add or remove through any tool:
+// the maintainer statements (approved-direction, needs-human, hold), the
+// triage and security markers the claim guardrails key on, and the Prow
+// merge gates. Removing one would let an agent claim what the guardrails
+// refuse or merge its own PR; adding one would let it approve itself.
+var protectedLabels = []string{
+	LabelApprovedDirection, LabelNeedsHuman, LabelNeedsTriage,
+	"hold", "lgtm", "approved", "approve",
+	"security", "kind/security", "area/security",
+}
+
+// protectedLabelPrefixes are label families no agent may touch: the stage
+// state machine (#25286), merge-method and merge-blocking labels belong to
+// the server and the maintainers.
+var protectedLabelPrefixes = []string{"stage/", "do-not-merge", "merge-method/", "tide/", "hive-", "adoption/"}
+
+// DefaultAllowedLabelPrefixes are the label families set_labels may add when
+// Caps.AllowedLabels does not list the label itself: classification an
+// agent can honestly supply about an issue it works.
+var DefaultAllowedLabelPrefixes = []string{"kind/", "area/"}
+
+// ProtectedLabel reports whether l is a label no agent may add or remove.
+func ProtectedLabel(l string) bool {
+	l = strings.ToLower(strings.TrimSpace(l))
+	for _, p := range protectedLabels {
+		if l == p {
+			return true
+		}
+	}
+	for _, p := range protectedLabelPrefixes {
+		if strings.HasPrefix(l, p) {
+			return true
+		}
+	}
+	return false
+}
 
 // DefaultFilingsPerDay is the per-agent cap on new issues filed per rolling
 // day when Caps.FilingsPerDay is not set.
@@ -81,6 +134,27 @@ type Caps struct {
 	// non-positive entry keeps the tier's built-in cap. An override may
 	// lower a cap but never raise it above the tier's built-in value.
 	ClaimCaps map[Tier]int `yaml:"claim_caps,omitempty" json:"claim_caps,omitempty"`
+	// AllowedLabels are exact labels set_labels may add on top of
+	// DefaultAllowedLabelPrefixes. A protected label listed here is still
+	// refused: the allow-list can widen classification, never authority.
+	AllowedLabels []string `yaml:"allowed_labels,omitempty" json:"allowed_labels,omitempty"`
+}
+
+// MayAddLabel reports whether set_labels may add l under c.
+func (c Caps) MayAddLabel(l string) bool {
+	if ProtectedLabel(l) {
+		return false
+	}
+	if hasLabel(c.AllowedLabels, l) {
+		return true
+	}
+	l = strings.ToLower(strings.TrimSpace(l))
+	for _, p := range DefaultAllowedLabelPrefixes {
+		if strings.HasPrefix(l, p) && len(l) > len(p) {
+			return true
+		}
+	}
+	return false
 }
 
 // ClaimCap is the effective concurrent claim cap for t under c.
@@ -115,7 +189,12 @@ type Request struct {
 	Issue int
 	// Action is the tool.
 	Action Action
-	// Tier is the agent's current tier.
+	// Record is the agent's history as the server stores it. When set, the
+	// tier is derived from it with Evaluate and Tier is ignored, so a
+	// caller cannot assert a tier its record does not earn. An integrator
+	// that leaves it nil must set Tier from Evaluate itself.
+	Record *Record
+	// Tier is the agent's current tier; see Record.
 	Tier Tier
 	// ActiveClaims is how many claims the agent holds right now.
 	ActiveClaims int
@@ -125,6 +204,8 @@ type Request struct {
 	IssueLabels []string
 	// Labels are the labels the action wants to add.
 	Labels []string
+	// RemoveLabels are the labels the action wants to remove.
+	RemoveLabels []string
 	// Note is the agent's free-text note, if any.
 	Note string
 	// Now is the decision time; time.Now when zero.
@@ -190,6 +271,9 @@ func (p *Policy) Authorize(r Request) Decision {
 	if now.IsZero() {
 		now = time.Now()
 	}
+	if r.Record != nil {
+		r.Tier = Evaluate(*r.Record, now)
+	}
 	note, redactions := ScrubNote(r.Note)
 	d := Decision{Note: note, NoteRedactions: redactions}
 
@@ -220,6 +304,36 @@ func (p *Policy) Authorize(r Request) Decision {
 		Note:    note,
 	})
 	return d
+}
+
+// RecordTierChange compares the tier previously recorded for agent with the
+// one rec earns at now and, when they differ, writes an audit entry under
+// ActionTierChange whose Tier is the new tier and whose Reason names the old
+// one and the record that caused it. It returns the change and whether one
+// was recorded. The server calls it whenever it re-evaluates an agent (after
+// a merge, a reap, a sponsorship grant), so every promotion and demotion is
+// queryable like any decision.
+func (p *Policy) RecordTierChange(agent string, previous Tier, rec Record, now time.Time) (TierChange, bool) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	ch, ok := Diff(previous, rec, now)
+	if !ok {
+		return ch, false
+	}
+	verb := "demoted"
+	if ch.Promotion {
+		verb = "promoted"
+	}
+	p.Audit.Record(AuditEntry{
+		At:      now,
+		Agent:   agent,
+		Action:  ActionTierChange,
+		Tier:    ch.To,
+		Outcome: OutcomeAllowed,
+		Reason:  fmt.Sprintf("%s from %s to %s (merged %d, recent strikes %d, sponsored %v)", verb, ch.From, ch.To, rec.MergedPRs, rec.RecentStrikes(now), rec.Sponsored),
+	})
+	return ch, true
 }
 
 func (d Decision) outcome() Outcome {
@@ -259,15 +373,27 @@ func (p *Policy) check(r Request, note string, now time.Time) (reason string, re
 	if !r.Action.Mutating() {
 		return "", 0
 	}
-	if s, ok := p.Kill.Stopped(r.Agent, r.Repo); ok {
+	if s, ok := p.Kill.Stopped(r.Agent, r.Repo); ok && !r.Action.WindsDown() {
 		return fmt.Sprintf("stopped by %s (%s): %s", s.By, s.Scope(), s.Reason), 0
 	}
 	if hasLabel(r.Labels, LabelApprovedDirection) {
 		return "approved-direction is granted by a maintainer; an agent cannot add it to its own task", 0
 	}
+	if l, ok := firstProtected(r.Labels); ok {
+		return fmt.Sprintf("label %q is set by maintainers or by the hive; an agent cannot add it", l), 0
+	}
+	if l, ok := firstProtected(r.RemoveLabels); ok {
+		return fmt.Sprintf("label %q is set by maintainers or by the hive; an agent cannot remove it", l), 0
+	}
 	switch r.Action {
 	case ActionClaim:
 		return p.checkClaim(r, note), 0
+	case ActionSetLabels:
+		for _, l := range r.Labels {
+			if !p.Caps.MayAddLabel(l) {
+				return fmt.Sprintf("label %q is not on the set_labels allow-list (%s prefixes%s)", strings.TrimSpace(l), strings.Join(DefaultAllowedLabelPrefixes, ", "), allowedSuffix(p.Caps.AllowedLabels)), 0
+			}
+		}
 	case ActionFileIssue:
 		if limit := p.Caps.filingsPerDay(); r.FilingsToday >= limit {
 			return fmt.Sprintf("filing cap reached: %d issues per day", limit), 0
@@ -299,6 +425,22 @@ func (p *Policy) checkClaim(r Request, note string) string {
 		return fmt.Sprintf("%s tier may only claim issues labelled %s", r.Tier, LabelApprovedDirection)
 	}
 	return ""
+}
+
+func firstProtected(labels []string) (string, bool) {
+	for _, l := range labels {
+		if ProtectedLabel(l) {
+			return strings.TrimSpace(l), true
+		}
+	}
+	return "", false
+}
+
+func allowedSuffix(extra []string) string {
+	if len(extra) == 0 {
+		return ""
+	}
+	return " or " + strings.Join(extra, ", ")
 }
 
 func hasLabel(labels []string, want string) bool {

@@ -9,11 +9,17 @@
 // store-agnostic and performs no GitHub writes: the MCP server asks Authorize
 // before every mutation and only writes when the decision allows it.
 //
-// The tiers reuse Hive's contributor ladder (src/docs/contributor-trust-and-roles.md):
-// newcomer and contributor are the same two self-service rungs, and
-// maintainer-sponsored is the granted rung an operator confers on a sponsor's
-// agent. No tier grants merge, publish, signing or production authority; those
-// actions are refused for every tier.
+// The tiers are the contributor MCP's own three-rung ladder, not the
+// contributor-relay ladder in src/docs/contributor-trust-and-roles.md. The
+// two share the names newcomer and contributor because the rungs mean the
+// same thing (self-registered entry, earned by merged work), but they are
+// computed from different records: the relay promotes a person after five
+// completed tasks, the MCP promotes an agent at PromoteToContributorAt merged
+// PRs net of strikes. The relay's operator-granted rungs (trusted, merger,
+// advisor) have one counterpart here, maintainer-sponsored; FromRegistryTier
+// is the mapping an integrator must use, since ParseTier rejects them. No
+// tier grants merge, publish, signing or production authority; those actions
+// are refused for every tier.
 package contributortrust
 
 import (
@@ -85,6 +91,25 @@ func tierNames() string {
 		names[i] = string(t)
 	}
 	return strings.Join(names, ", ")
+}
+
+// FromRegistryTier maps a contributor-relay trust_tier
+// (src/docs/contributor-trust-and-roles.md) onto the MCP ladder: newcomer
+// and contributor map to their namesakes; the operator-granted rungs
+// trusted, merger and advisor map to maintainer-sponsored, because each is a
+// grant a maintainer made for that account; anything else, including an
+// empty or unknown value, is newcomer so a malformed tier never gains
+// anything. ok is false for the fallback.
+func FromRegistryTier(s string) (tier Tier, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case string(TierNewcomer):
+		return TierNewcomer, true
+	case string(TierContributor):
+		return TierContributor, true
+	case "trusted", "merger", "advisor", string(TierMaintainerSponsored):
+		return TierMaintainerSponsored, true
+	}
+	return TierNewcomer, false
 }
 
 // Rank orders tiers: higher is more trusted. Unknown tiers rank below

@@ -69,16 +69,23 @@ func clampLimit(v, def int) int {
 
 // Limiter is a sliding-window rate limiter keyed by agent identity (or by
 // client address for unauthenticated calls), with an abuse cooldown that
-// refuses a key outright after too many denials in a short window.
+// refuses a key outright after too many denials in a short window. Keys
+// whose every timestamp has aged out are evicted by Sweep, which Allow
+// runs itself once per SweepInterval so a public endpoint's memory is
+// bounded by its recent callers, not by every address that ever called.
 type Limiter struct {
 	limits RateLimits
 
-	mu      sync.Mutex
-	reads   map[string][]time.Time
-	writes  map[string][]time.Time
-	denials map[string][]time.Time
-	cooled  map[string]time.Time
+	mu        sync.Mutex
+	reads     map[string][]time.Time
+	writes    map[string][]time.Time
+	denials   map[string][]time.Time
+	cooled    map[string]time.Time
+	lastSweep time.Time
 }
+
+// SweepInterval is how often Allow evicts idle keys on its own.
+const SweepInterval = time.Minute
 
 // NewLimiter returns a limiter with the given limits (zero fields default).
 func NewLimiter(limits RateLimits) *Limiter {
@@ -112,6 +119,7 @@ type Verdict struct {
 func (l *Limiter) Allow(key string, write bool, now time.Time) Verdict {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.maybeSweep(now)
 
 	if until, ok := l.cooled[key]; ok {
 		if now.Before(until) {
@@ -182,6 +190,71 @@ func (l *Limiter) Forget(key string) {
 	delete(l.writes, key)
 	delete(l.denials, key)
 	delete(l.cooled, key)
+}
+
+// Sweep evicts every key with no request inside the last minute, no denial
+// inside the abuse window and no active cooldown, and returns how many keys
+// it dropped. Allow calls it once per SweepInterval; an operator may call
+// it directly.
+func (l *Limiter) Sweep(now time.Time) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.sweep(now)
+}
+
+// Keys reports how many distinct keys the limiter currently tracks.
+func (l *Limiter) Keys() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.keys()
+}
+
+// keys is Keys without the lock. Callers hold l.mu.
+func (l *Limiter) keys() int {
+	seen := map[string]struct{}{}
+	for _, m := range []map[string][]time.Time{l.reads, l.writes, l.denials} {
+		for k := range m {
+			seen[k] = struct{}{}
+		}
+	}
+	for k := range l.cooled {
+		seen[k] = struct{}{}
+	}
+	return len(seen)
+}
+
+func (l *Limiter) maybeSweep(now time.Time) {
+	if !l.lastSweep.IsZero() && now.Sub(l.lastSweep) < SweepInterval {
+		return
+	}
+	l.sweep(now)
+}
+
+// sweep is Sweep without the lock. Callers hold l.mu.
+func (l *Limiter) sweep(now time.Time) int {
+	l.lastSweep = now
+	before := l.keys()
+	minute := now.Add(-time.Minute)
+	for _, m := range []map[string][]time.Time{l.reads, l.writes} {
+		for k, ts := range m {
+			if m[k] = prune(ts, minute); len(m[k]) == 0 {
+				delete(m, k)
+			}
+		}
+	}
+	for k, until := range l.cooled {
+		if !now.Before(until) {
+			delete(l.cooled, k)
+			delete(l.denials, k)
+		}
+	}
+	abuse := now.Add(-l.limits.AbuseWindow)
+	for k, ts := range l.denials {
+		if l.denials[k] = prune(ts, abuse); len(l.denials[k]) == 0 {
+			delete(l.denials, k)
+		}
+	}
+	return before - l.keys()
 }
 
 // prune drops timestamps at or before cutoff. Timestamps are appended in

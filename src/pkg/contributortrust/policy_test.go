@@ -218,3 +218,73 @@ func TestEveryDecisionIsQueryable(t *testing.T) {
 		t.Fatal("zero Now must be replaced by the clock")
 	}
 }
+
+func TestSetLabelsAllowListAndProtectedLabels(t *testing.T) {
+	p := New(Caps{AllowedLabels: []string{"good first issue"}}, RateLimits{RequestsPerMinute: 1000, WritesPerMinute: 1000, AbuseDenials: 1000}, false)
+	set := func(add, remove []string) Request {
+		return Request{Agent: "hanthor/muse", Repo: "o/r", Issue: 7, Action: ActionSetLabels, Tier: TierMaintainerSponsored, Labels: add, RemoveLabels: remove, Now: t0}
+	}
+	mustAllow(t, p.Authorize(set([]string{"kind/bug", "Area/Dashboard", "good first issue"}, nil)))
+	mustDeny(t, p.Authorize(set([]string{"kind/bug", "priority/p0"}, nil)), `"priority/p0" is not on the set_labels allow-list`)
+	mustDeny(t, p.Authorize(set([]string{"kind/"}, nil)), "not on the set_labels allow-list")
+	for _, l := range []string{"lgtm", "approved", "hold", LabelNeedsHuman, "stage/090-ready-for-human-merge", "do-not-merge/hold", "tide/merge-method-squash", "kind/security"} {
+		mustDeny(t, p.Authorize(set([]string{l}, nil)), "cannot add it")
+		mustDeny(t, p.Authorize(set(nil, []string{l})), "cannot remove it")
+	}
+	// Protected labels stay refused even when an operator lists them.
+	wide := New(Caps{AllowedLabels: []string{"lgtm"}}, RateLimits{AbuseDenials: 1000}, false)
+	mustDeny(t, wide.Authorize(set([]string{"lgtm"}, nil)), "cannot add it")
+	// Removing a plain classification label is fine; removing a protected
+	// one is refused on every tool, not only set_labels.
+	mustAllow(t, p.Authorize(set(nil, []string{"kind/bug"})))
+	sub := Request{Agent: "hanthor/muse", Repo: "o/r", Issue: 7, Action: ActionSubmit, Tier: TierContributor, RemoveLabels: []string{"needs-human"}, Now: t0}
+	mustDeny(t, p.Authorize(sub), "cannot remove it")
+}
+
+func TestStoppedAgentMayStillReleaseAndReportBlocked(t *testing.T) {
+	p := newTestPolicy()
+	p.Kill.Stop("hanthor/muse", "", "incident", "andy", t0)
+	for _, a := range []Action{ActionRelease, ActionReportBlocked} {
+		r := Request{Agent: "hanthor/muse", Repo: "o/r", Issue: 1, Action: a, Tier: TierContributor, Note: "handing back", Now: t0}
+		mustAllow(t, p.Authorize(r))
+	}
+	for _, a := range []Action{ActionHeartbeat, ActionSubmit, ActionFileIssue, ActionSetLabels} {
+		r := Request{Agent: "hanthor/muse", Repo: "o/r", Issue: 1, Action: a, Tier: TierContributor, Now: t0}
+		mustDeny(t, p.Authorize(r), "stopped by andy")
+	}
+}
+
+func TestTierDerivedFromRecordOverridesAssertedTier(t *testing.T) {
+	p := newTestPolicy()
+	r := claim(TierMaintainerSponsored, LabelNeedsHuman)
+	r.Record = &Record{} // brand-new agent: the asserted tier must not count
+	d := p.Authorize(r)
+	mustDeny(t, d, "need the maintainer-sponsored tier")
+	if d.Entry.Tier != TierNewcomer {
+		t.Fatalf("audit tier = %s, want the derived newcomer", d.Entry.Tier)
+	}
+	r.Record = &Record{Sponsored: true}
+	mustAllow(t, p.Authorize(r))
+	// Without a record the caller's tier stands.
+	r.Record = nil
+	mustAllow(t, p.Authorize(r))
+}
+
+func TestRecordTierChangeIsAudited(t *testing.T) {
+	p := newTestPolicy()
+	if _, ok := p.RecordTierChange("hanthor/muse", TierNewcomer, Record{}, t0); ok {
+		t.Fatal("unchanged tier must not be recorded")
+	}
+	ch, ok := p.RecordTierChange("hanthor/muse", TierNewcomer, Record{MergedPRs: PromoteToContributorAt}, t0)
+	if !ok || !ch.Promotion || ch.To != TierContributor {
+		t.Fatalf("change = %+v ok=%v", ch, ok)
+	}
+	ch, ok = p.RecordTierChange("hanthor/muse", TierMaintainerSponsored, Record{Sponsored: true, Strikes: strikes(DemotionStrikes, t0)}, t0)
+	if !ok || ch.Promotion {
+		t.Fatalf("demotion = %+v ok=%v", ch, ok)
+	}
+	got := p.Audit.Query(AuditQuery{Agent: "hanthor/muse", Action: ActionTierChange})
+	if len(got) != 2 || got[0].Tier != TierNewcomer || !strings.Contains(got[0].Reason, "demoted from maintainer-sponsored to newcomer") || !strings.Contains(got[1].Reason, "promoted from newcomer to contributor") {
+		t.Fatalf("tier-change audit = %+v", got)
+	}
+}

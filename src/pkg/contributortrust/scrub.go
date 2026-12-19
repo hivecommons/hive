@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/hivecommons/hive/crux/logscrub"
 )
@@ -17,16 +18,16 @@ const MaxNoteLength = 2000
 var urlCredRE = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@:"']+(?::[^\s/@"']*)?@`)
 
 // ScrubNote prepares agent-supplied free text for publication: control
-// characters are removed, the text is truncated to MaxNoteLength, URL
-// credentials are masked, and every credential shape crux/logscrub knows
-// (GitHub tokens, AWS keys, bearer and Basic headers, JWTs, private keys) is
-// replaced with a <redacted:kind> marker. It returns the text and how many
-// spans it masked so the caller can tell the agent its note was changed.
+// characters are removed, URL credentials are masked, every credential shape
+// crux/logscrub knows (GitHub tokens, AWS keys, bearer and Basic headers,
+// JWTs, private keys) is replaced with a <redacted:kind> marker, and only
+// then is the text truncated to MaxNoteLength on a rune boundary. Scrubbing
+// before truncating means a secret that straddles the limit (a long PEM
+// block, a token at byte 2000) is masked whole rather than cut to a prefix
+// the patterns no longer match. It returns the text and how many spans it
+// masked so the caller can tell the agent its note was changed.
 func ScrubNote(text string) (string, int) {
 	text = stripControls(text)
-	if len(text) > MaxNoteLength {
-		text = text[:MaxNoteLength]
-	}
 	n := 0
 	if m := urlCredRE.FindAllStringIndex(text, -1); len(m) > 0 {
 		n += len(m)
@@ -36,7 +37,19 @@ func ScrubNote(text string) (string, int) {
 	for _, c := range counts {
 		n += c
 	}
-	return strings.TrimSpace(text), n
+	return strings.TrimSpace(truncateRunes(text, MaxNoteLength)), n
+}
+
+// truncateRunes cuts s to at most max bytes without splitting a UTF-8 rune.
+func truncateRunes(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // stripControls removes control characters other than tab and newline.

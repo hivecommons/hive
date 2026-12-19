@@ -1,9 +1,11 @@
 package contributortrust
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestLimiterRequestBudget(t *testing.T) {
@@ -176,5 +178,96 @@ func TestScrubNote(t *testing.T) {
 	}
 	if out, n := ScrubNote("plain note"); out != "plain note" || n != 0 {
 		t.Fatalf("plain note changed: %q %d", out, n)
+	}
+}
+
+func TestLimiterSweepEvictsIdleKeys(t *testing.T) {
+	l := NewLimiter(RateLimits{RequestsPerMinute: 1, AbuseDenials: 2, AbuseWindow: time.Minute, AbuseCooldown: 5 * time.Minute})
+	for i := 0; i < 50; i++ {
+		l.Allow(fmt.Sprintf("203.0.113.%d", i), false, t0)
+	}
+	l.Allow("hot", false, t0) // second request below trips the denial, third the cooldown
+	l.Allow("hot", false, t0)
+	l.Allow("hot", false, t0)
+	if l.Keys() != 51 {
+		t.Fatalf("Keys = %d, want 51 before the sweep", l.Keys())
+	}
+	if n := l.Sweep(t0.Add(2 * time.Minute)); n != 50 {
+		t.Fatalf("Sweep dropped %d, want the 50 idle addresses", n)
+	}
+	if l.Keys() != 1 {
+		t.Fatalf("Keys = %d, want only the cooled key kept", l.Keys())
+	}
+	if n := l.Sweep(t0.Add(10 * time.Minute)); n != 1 || l.Keys() != 0 {
+		t.Fatalf("after the cooldown: dropped %d, Keys = %d", n, l.Keys())
+	}
+	// Allow sweeps on its own once SweepInterval has passed.
+	l.Allow("a", false, t0.Add(20*time.Minute))
+	l.Allow("b", false, t0.Add(21*time.Minute+time.Second))
+	if l.Keys() != 1 {
+		t.Fatalf("Keys = %d, want Allow to have evicted the idle key", l.Keys())
+	}
+}
+
+func TestKillSwitchPersistsThroughOnChangeAndRestore(t *testing.T) {
+	k := NewKillSwitch()
+	var saved []Switch
+	k.OnChange = func(s []Switch) { saved = s }
+	k.Stop("hanthor/muse", "", "misbehaving", "andy", t0)
+	k.Stop("", "o/r", "incident", "andy", t0.Add(time.Minute))
+	if len(saved) != 2 {
+		t.Fatalf("OnChange saw %d switches, want 2", len(saved))
+	}
+	k.Resume("", "o/r")
+	if len(saved) != 1 || saved[0].Agent != "hanthor/muse" {
+		t.Fatalf("OnChange after Resume = %+v", saved)
+	}
+	calls := 0
+	k.OnChange = func([]Switch) { calls++ }
+	if k.Resume("", "o/r") || calls != 0 {
+		t.Fatal("Resume of a lifted switch must not report a change")
+	}
+
+	fresh := NewKillSwitch()
+	fresh.Restore(saved)
+	if s, ok := fresh.Stopped("Hanthor/Muse", "any/repo"); !ok || s.Reason != "misbehaving" {
+		t.Fatalf("restored switch = %+v ok=%v", s, ok)
+	}
+}
+
+func TestScrubNoteMasksSecretsThatStraddleTheLimit(t *testing.T) {
+	// Assembled from parts so the fixture is not itself a key block in source.
+	armor := func(kind string) string { return "-----" + kind + " RSA PRIVATE" + " KEY-----" }
+	pem := armor("BEGIN") + "\n" + strings.Repeat("MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AK7W\n", 60) + armor("END")
+	if len(pem) <= MaxNoteLength {
+		t.Fatalf("test key is %d bytes, must exceed MaxNoteLength", len(pem))
+	}
+	out, n := ScrubNote("key follows\n" + pem + "\nend")
+	if strings.Contains(out, "MIIEowIBAAKCAQEA") || n == 0 {
+		t.Fatalf("private key survived truncation (n=%d): %q", n, out)
+	}
+	if !strings.Contains(out, "<redacted:") {
+		t.Fatalf("no marker: %q", out)
+	}
+	tok := "ghp_" + strings.Repeat("c", 36)
+	out, _ = ScrubNote(strings.Repeat("x", MaxNoteLength-10) + tok)
+	if strings.Contains(out, "ghp_c") {
+		t.Fatalf("token at the limit survived: %q", out[len(out)-60:])
+	}
+	// Truncation never splits a rune.
+	out, _ = ScrubNote(strings.Repeat("€", MaxNoteLength)) // 3-byte rune: byte 2000 is mid-rune
+	if want := MaxNoteLength - MaxNoteLength%3; !utf8.ValidString(out) || len(out) != want {
+		t.Fatalf("len = %d valid=%v", len(out), utf8.ValidString(out))
+	}
+}
+
+func TestFromRegistryTier(t *testing.T) {
+	for in, want := range map[string]Tier{"newcomer": TierNewcomer, "Contributor": TierContributor, "trusted": TierMaintainerSponsored, "merger": TierMaintainerSponsored, "advisor": TierMaintainerSponsored, "maintainer-sponsored": TierMaintainerSponsored} {
+		if got, ok := FromRegistryTier(in); got != want || !ok {
+			t.Fatalf("FromRegistryTier(%q) = %s ok=%v, want %s", in, got, ok, want)
+		}
+	}
+	if got, ok := FromRegistryTier("owner"); got != TierNewcomer || ok {
+		t.Fatalf("unknown registry tier = %s ok=%v, want newcomer fallback", got, ok)
 	}
 }
