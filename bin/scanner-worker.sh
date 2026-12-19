@@ -1,0 +1,769 @@
+#!/bin/bash
+# scanner-worker.sh - take the top item from the hive's ranked scanner lane.
+#
+# The websocket relay only pushes work when it happens to select one, so a
+# connected scanner Clanker can sit idle while the hive's own ranked issue lane
+# has actionable items. This worker polls that lane instead: it asks the hive
+# what the scanner role's lane currently offers, claims the first item the lane
+# returns (never a lower one), runs one agent turn for it, releases the claim,
+# and polls again. It mirrors bin/reviewer-farm.sh for the gate, the claim
+# renewal and the durable stop, but the lane and the claims are the hive's
+# (GET /api/contribute/role-work and POST /api/contribute/role-work/{claim,
+# renew,release}), not a local review queue.
+#
+# Priority is the hive's. The lane arrives already ranked, and this worker
+# walks it in ARRAY ORDER. It never sorts, never scores, and never skips a
+# higher item to take a cheaper one further down: an item is passed over only
+# when it is already held (the lane reports claimed_by, or the claim endpoint
+# answers held), when the claim endpoint says it left the lane, or when the
+# retryable read of a higher item failed (then the whole cycle stops and
+# retries rather than lowering the bar).
+#
+# Two workers on one laptop usually share one GitHub identity, and the hive
+# keys a claim by that identity: a second POST claim from the same identity
+# answers "renewed", not "held". The hive alone therefore cannot stop two local
+# instances from taking the same issue. The worker takes a local atomic claim
+# (bin/reviewer-claim.sh, the reviewer farm's mkdir ledger, reused rather than
+# copied) BEFORE the hive claim, from a ledger shared by every instance on the
+# machine. The hive claim is still authoritative for the rest of the fleet.
+#
+# Usage:
+#   scanner-worker.sh run [--once]   run the loop in the foreground
+#   scanner-worker.sh start [--force]
+#   scanner-worker.sh stop           abort any turn in progress, release the
+#                                    claim and stop the worker durably
+#   scanner-worker.sh status
+#   scanner-worker.sh gate
+#   scanner-worker.sh lane           print the lane the hive currently offers
+#
+# Configuration (sourced in order, later wins):
+#   $HIVE_SCANNER_CONFIG (default ~/.config/hive/scanner-worker.env)
+#   environment
+#
+#   HIVE_URL                     hive base URL (default http://127.0.0.1:8080)
+#   HIVE_SCANNER_TOKEN           GitHub token used for the gate, the lane and claims
+#   HIVE_SCANNER_TOKEN_FILE      file holding that token (default ~/.config/hive/scanner-token)
+#   HIVE_SCANNER_WORKER_STATE    THIS instance's state directory (pid, logs,
+#                                stop marker). One directory per instance; two
+#                                instances must not share it.
+#   HIVE_SCANNER_WORKER_ID       instance id used in logs and the local ledger
+#                                (default: the state directory's name)
+#   HIVE_SCANNER_LEDGER          local claim ledger shared by every instance on
+#                                this machine (default ~/.local/state/hive/scanner-lane)
+#   HIVE_SCANNER_POLL_SEC        idle poll interval seconds (default 60)
+#   HIVE_SCANNER_CLAIM_TTL       claim expiry seconds (default 1800, the hive's own
+#                                clankerLaneClaimTTL)
+#   HIVE_SCANNER_RENEW_SEC       renewal interval; default is a third of the TTL,
+#                                and an explicit value is honoured as given
+#   HIVE_SCANNER_LANE_LIMIT      lane page size (default 50)
+#   HIVE_SCANNER_AGENT_CMD       executable that receives the issue prompt as $1.
+#                                Default: agent-launch.sh --exec claude -p
+#   HIVE_SCANNER_POLICY          scanner policy handed to the agent
+#
+# The token is sent to curl through --config on stdin, never on the command
+# line, and is unset for the agent process. Nothing here writes it to a log.
+#
+# Test seams (do not set in production): HIVE_SCANNER_GATE_FILE and
+# HIVE_SCANNER_LANE_FILE make the gate and the lane come from local JSON files
+# instead of the hive. The claim calls are always real HTTP.
+set -euo pipefail
+
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
+
+CONFIG_FILE="${HIVE_SCANNER_CONFIG:-$HOME/.config/hive/scanner-worker.env}"
+if [[ -r "$CONFIG_FILE" ]]; then
+  # shellcheck source=/dev/null
+  source "$CONFIG_FILE"
+fi
+
+HIVE_URL="${HIVE_URL:-http://127.0.0.1:8080}"
+HIVE_URL="${HIVE_URL%/}"
+# The agent may talk to the same hive, so export the URL it must use.
+export HIVE_URL
+ROLE="scanner"
+STATE="${HIVE_SCANNER_WORKER_STATE:-$HOME/.local/state/hive/scanner-worker}"
+LEDGER="${HIVE_SCANNER_LEDGER:-$HOME/.local/state/hive/scanner-lane}"
+WORKER_ID="${HIVE_SCANNER_WORKER_ID:-$(basename "$STATE")}"
+WORKER_ID="$(printf '%s' "$WORKER_ID" | tr -c 'A-Za-z0-9._-' '_')"
+STOP_MARKER="$STATE/stopped"
+PID_FILE="$STATE/worker.pid"
+# The renewer and the agent child are recorded too, so `stop` can finish them
+# off if the worker itself had to be killed before its cleanup ran.
+RENEW_PID_FILE="$STATE/renewer.pid"
+AGENT_PID_FILE="$STATE/agent.pid"
+LOG_DIR="$STATE/logs"
+LOG_FILE="$LOG_DIR/worker.log"
+HELD_SEEN_FILE="$STATE/held-seen"
+HELD_SUMMARY_FILE="$STATE/held-summary"
+POLL_SEC="${HIVE_SCANNER_POLL_SEC:-60}"
+CLAIM_TTL="${HIVE_SCANNER_CLAIM_TTL:-1800}"
+# Renew at a third of the TTL so a turn longer than the TTL cannot be pruned
+# and re-claimed. An explicit RENEW_SEC is a test/ops override and is kept.
+if [[ -n "${HIVE_SCANNER_RENEW_SEC:-}" ]]; then
+  RENEW_SEC="$HIVE_SCANNER_RENEW_SEC"
+else
+  RENEW_SEC=$(( CLAIM_TTL / 3 ))
+  (( RENEW_SEC < 30 )) && RENEW_SEC=30
+fi
+LANE_LIMIT="${HIVE_SCANNER_LANE_LIMIT:-50}"
+POLICY="${HIVE_SCANNER_POLICY:-$ROOT_DIR/src/policies/scanner.md}"
+
+CURRENT_REPO=""
+CURRENT_NUMBER=""
+RENEW_PID=""
+AGENT_PID=""
+# http runs inside $(...) for every caller, so a shell variable it sets would
+# die with the subshell. The response code is written to a per-process file
+# instead, which the parent (and the renew subshell) can read back.
+HTTP_CODE_FILE="${TMPDIR:-/tmp}/hive-scanner-http-$$.code"
+
+http_code() { cat "$HTTP_CODE_FILE" 2>/dev/null || printf '000'; }
+set_http_code() { printf '%s\n' "$1" >"$HTTP_CODE_FILE" 2>/dev/null || true; }
+# Every one-shot command that reads a code leaves the file behind; drop it on
+# exit. run_loop's own EXIT trap calls cleanup_worker, which removes it too.
+trap 'rm -f "$HTTP_CODE_FILE"' EXIT
+
+# log is SIGHUP-safe: it appends with an O_APPEND open on every call instead of
+# holding a pipe or a descriptor from the terminal that started it. A closed
+# terminal therefore cannot truncate the log or make the next write fail.
+log() {
+  local line
+  line="$(printf '%s [scanner-worker:%s] %s' "$(date '+%Y-%m-%dT%H:%M:%S')" "$WORKER_ID" "$*")"
+  printf '%s\n' "$line" || true
+  if [[ -n "${LOG_FILE:-}" ]]; then
+    printf '%s\n' "$line" >>"$LOG_FILE" 2>/dev/null || true
+  fi
+}
+
+load_token() {
+  if [[ -n "${HIVE_SCANNER_TOKEN:-}" ]]; then
+    TOKEN="$HIVE_SCANNER_TOKEN"
+  else
+    local f="${HIVE_SCANNER_TOKEN_FILE:-$HOME/.config/hive/scanner-token}"
+    if [[ -r "$f" ]]; then
+      TOKEN="$(tr -d '\r\n' <"$f")"
+    fi
+  fi
+  if [[ -z "${TOKEN:-}" ]]; then
+    echo "scanner-worker: no scanner token (set HIVE_SCANNER_TOKEN or HIVE_SCANNER_TOKEN_FILE)" >&2
+    return 1
+  fi
+}
+
+# http <method> <url> [body] - request with the token in a curl config on
+# stdin, so it never appears in the process table. Prints the body and records
+# the response code in HTTP_CODE_FILE (read with http_code). A non-2xx is NOT a
+# transport failure here: the lane answers 409 with a reasoned body, and the
+# claim endpoint answers 409 held, and both are decisions this worker has to
+# read rather than errors to swallow.
+http() {
+  local method="$1" url="$2" body="${3:-}" out
+  local cfg='header = "Authorization: Bearer %s"\nheader = "Accept: application/json"\n'
+  if [[ -n "$body" ]]; then
+    cfg+='header = "Content-Type: application/json"\n'
+    if ! out="$(printf "$cfg" "$TOKEN" |
+      curl -sS --max-time 30 --config - -X "$method" \
+        --write-out '\n%{http_code}' --data-binary "$body" "$url" 2>/dev/null)"; then
+      set_http_code 000
+      return 1
+    fi
+  else
+    if ! out="$(printf "$cfg" "$TOKEN" |
+      curl -sS --max-time 30 --config - -X "$method" \
+        --write-out '\n%{http_code}' "$url" 2>/dev/null)"; then
+      set_http_code 000
+      return 1
+    fi
+  fi
+  set_http_code "${out##*$'\n'}"
+  printf '%s' "${out%$'\n'*}"
+}
+
+gate_json() {
+  if [[ -n "${HIVE_SCANNER_GATE_FILE:-}" ]]; then
+    cat "$HIVE_SCANNER_GATE_FILE"
+    return
+  fi
+  http GET "$HIVE_URL/api/contribute/role-trust?role=$ROLE"
+}
+
+# gate_check returns 0 only when the hive says allowed:true. Anything it cannot
+# determine is a refusal.
+gate_check() {
+  GATE_REASON=""
+  if ! command -v jq >/dev/null 2>&1; then
+    GATE_REASON="jq is required to evaluate the authorization gate; refusing"
+    return 1
+  fi
+  local body allowed
+  if ! body="$(gate_json 2>/dev/null)"; then
+    GATE_REASON="authorization gate unreachable at $HIVE_URL; refusing"
+    return 1
+  fi
+  allowed="$(printf '%s' "$body" | jq -r 'if .allowed == true then "true" else "false" end' 2>/dev/null || printf 'false')"
+  GATE_REASON="$(printf '%s' "$body" | jq -r '.reason // "not trusted for this role"' 2>/dev/null || printf 'not trusted for this role')"
+  [[ "$allowed" == "true" ]]
+}
+
+lane_json() {
+  if [[ -n "${HIVE_SCANNER_LANE_FILE:-}" ]]; then
+    set_http_code 200
+    cat "$HIVE_SCANNER_LANE_FILE"
+    return
+  fi
+  http GET "$HIVE_URL/api/contribute/role-work?role=$ROLE&limit=$LANE_LIMIT"
+}
+
+# lane_rows prints the lane in the exact order the hive returned it:
+# repo<TAB>number<TAB>claim_key<TAB>claimed_by<TAB>title. There is no sort
+# anywhere in this script, by design.
+lane_rows() {
+  jq -r '.items[]?
+    | [.repo, (.number|tostring), (.claim_key // ""), (.claimed_by // ""), (.title // "")]
+    | @tsv'
+}
+
+lane_total() {
+  jq -r 'if (.total|type) == "number" then (.total|tostring) else (.items|length|tostring) end'
+}
+
+lane_reason() {
+  jq -r '.reason // "the hive offered no scanner lane"'
+}
+
+# ledger talks to the reviewer farm's atomic claim ledger, pointed at this
+# worker's shared scanner ledger. Reusing it beats copying its mkdir(2)
+# exclusion, its prune window handling and its renewal semantics.
+ledger() {
+  HIVE_LANE_CLAIM_STATE="$LEDGER" "$BIN_DIR/reviewer-claim.sh" "$@"
+}
+
+claim_body() {
+  jq -nc --arg role "$ROLE" --arg repo "$1" --argjson number "$2" \
+    '{role:$role,repo:$repo,number:$number}'
+}
+
+posted_status() {
+  jq -r '.status // ""' 2>/dev/null || printf ''
+}
+
+# log_held_once records a held item and logs it only the first time this
+# instance sees it held, so a 60s poll does not repeat the same line forever.
+HELD_NOW=""
+held_now_add() { HELD_NOW+="$1"$'\n'; }
+held_seen() { [[ -f "$HELD_SEEN_FILE" ]] && grep -Fxq -- "$1" "$HELD_SEEN_FILE"; }
+held_note() {
+  held_now_add "$1"
+  if held_seen "$1"; then
+    return 0
+  fi
+  log "held $2; taking the next item in lane order"
+}
+
+store_held() {
+  local tmp="$HELD_SEEN_FILE.$$"
+  printf '%s' "$HELD_NOW" >"$tmp"
+  mv -f "$tmp" "$HELD_SEEN_FILE"
+}
+
+build_prompt() {
+  local repo="$1" number="$2" title="$3" url="$4" lane="$5"
+  cat <<PROMPT
+You are the hive scanner agent running as a local Clanker worker.
+
+Read the scanner policy at ${POLICY} and follow it, with these substitutions:
+the hive already selected and claimed this item, so you work exactly one issue
+and take no other work; and the claim is held by this worker, which releases it
+when your turn ends.
+
+Issue: ${repo}#${number}
+Title: ${title:-unknown}
+URL: ${url:-unknown}
+Lane: ${lane:-scanner}
+
+Hard rules:
+- Work ONLY this issue. Do not list, filter or redirect the lane; the hive owns
+  prioritisation and another worker has the next item.
+- Deliver the change as a pull request from the contributor identity, signed off
+  DCO-safe (git commit -s), following the target repository's own AGENTS.md /
+  CLAUDE.md, PR title and base-branch rules.
+- Never merge, never approve, never close the issue yourself, and never push to
+  a branch this hive did not author. The hive records the result on the forge.
+- Respect hold labels: an item labelled hold, on-hold, hold/review,
+  hive-pause/<hive-id> or do-not-merge is released untouched.
+- If the issue is not agent work (already fixed, needs a person, duplicate,
+  out of scope), say so in your exit message instead of forcing a change.
+- Do not invent evidence: if you cannot verify something, say so.
+
+When the pull request is open, or you have decided the issue is not agent work,
+stop. Exit with 0 for work delivered and non-zero for a failed turn; the worker
+releases the claim either way, with the outcome recorded.
+PROMPT
+}
+
+run_agent() {
+  local prompt="$1" rc=0
+  # The token is for the worker's own gate, lane and claim calls. Never hand it
+  # to the agent.
+  #
+  # The agent runs as a background job that the worker waits on, not in the
+  # foreground: bash defers a trapped signal until a foreground command ends,
+  # so a `stop` during a long turn would otherwise sit unhandled until the
+  # turn finished (or `stop` escalated to KILL, skipping the release). `wait`
+  # returns as soon as TERM arrives, and the trap kills the agent, kills the
+  # renewer and releases the claim.
+  if [[ -n "${HIVE_SCANNER_AGENT_CMD:-}" ]]; then
+    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE "$HIVE_SCANNER_AGENT_CMD" "$prompt" &
+  else
+    env -u HIVE_SCANNER_TOKEN -u HIVE_SCANNER_TOKEN_FILE \
+      "$BIN_DIR/agent-launch.sh" --exec "${HIVE_SCANNER_AGENT_BIN:-claude}" -p "$prompt" &
+  fi
+  AGENT_PID=$!
+  printf '%s\n' "$AGENT_PID" >"$AGENT_PID_FILE" 2>/dev/null || true
+  wait "$AGENT_PID" || rc=$?
+  AGENT_PID=""
+  rm -f "$AGENT_PID_FILE" 2>/dev/null || true
+  return "$rc"
+}
+
+# stop_agent ends a turn that is still running: TERM first, then KILL if it
+# has not gone after a short grace period.
+stop_agent() {
+  if [[ -n "${AGENT_PID:-}" ]]; then
+    kill -TERM "$AGENT_PID" 2>/dev/null || true
+    local i
+    for ((i = 1; i <= 20; i++)); do
+      kill -0 "$AGENT_PID" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL "$AGENT_PID" 2>/dev/null || true
+    wait "$AGENT_PID" 2>/dev/null || true
+    AGENT_PID=""
+  fi
+  rm -f "$AGENT_PID_FILE" 2>/dev/null || true
+}
+
+release_claim() {
+  local repo="$1" number="$2" outcome="$3" body resp
+  CURRENT_REPO=""
+  CURRENT_NUMBER=""
+  body="$(claim_body "$repo" "$number")"
+  body="$(printf '%s' "$body" | jq -c --arg outcome "$outcome" '. + {outcome:$outcome}')"
+  resp="$(http POST "$HIVE_URL/api/contribute/role-work/release" "$body" 2>/dev/null || true)"
+  local status
+  status="$(printf '%s' "$resp" | posted_status)"
+  case "$status" in
+    released) log "released $repo#$number (outcome=$outcome)" ;;
+    not_held) log "released $repo#$number locally; the hive already had no claim (outcome=$outcome)" ;;
+    held) log "could not release $repo#$number: the hive says another holder has it" ;;
+    *) log "released $repo#$number locally; the hive release answer was '${status:-none}' (outcome=$outcome)" ;;
+  esac
+  ledger release "$repo" "$number" "$WORKER_ID" || true
+}
+
+start_renewer() {
+  local repo="$1" number="$2" body parent=$$
+  body="$(claim_body "$repo" "$number")"
+  (
+    while sleep "$RENEW_SEC"; do
+      # The renewer is its own process and is not taken down with the worker.
+      # If the worker is gone (killed before its cleanup ran), stop here
+      # rather than holding the issue for the fleet until someone clears it.
+      kill -0 "$parent" 2>/dev/null || exit 0
+      # Refresh the local claim and the hive claim together. If the hive no
+      # longer recognizes the claim (pruned, or taken over), stop renewing
+      # rather than fighting the lane.
+      ledger renew "$repo" "$number" "$WORKER_ID" >/dev/null 2>&1 || exit 0
+      local resp status
+      resp="$(http POST "$HIVE_URL/api/contribute/role-work/renew" "$body" 2>/dev/null || true)"
+      status="$(printf '%s' "$resp" | posted_status)"
+      case "$status" in
+        renewed|claimed) ;;
+        *) exit 0 ;;
+      esac
+    done
+  ) &
+  RENEW_PID=$!
+  printf '%s\n' "$RENEW_PID" >"$RENEW_PID_FILE" 2>/dev/null || true
+}
+
+stop_renewer() {
+  if [[ -n "${RENEW_PID:-}" ]]; then
+    kill "$RENEW_PID" 2>/dev/null || true
+    wait "$RENEW_PID" 2>/dev/null || true
+    RENEW_PID=""
+  fi
+  rm -f "$RENEW_PID_FILE" 2>/dev/null || true
+}
+
+cleanup_worker() {
+  stop_renewer
+  stop_agent
+  if [[ -n "${CURRENT_REPO:-}" && -n "${CURRENT_NUMBER:-}" ]]; then
+    release_claim "$CURRENT_REPO" "$CURRENT_NUMBER" abandoned
+  fi
+  rm -f "${PID_FILE:-}" "$HTTP_CODE_FILE" 2>/dev/null || true
+}
+
+# A signal must actually stop the loop, and it aborts a turn in progress: a
+# stopped worker must not keep holding the claim. Releasing the claim without
+# exiting would leave a worker running after `stop`.
+on_worker_signal() {
+  if [[ -n "${CURRENT_REPO:-}" && -n "${CURRENT_NUMBER:-}" ]]; then
+    log "stopping during the turn for $CURRENT_REPO#$CURRENT_NUMBER; aborting the agent and releasing the claim"
+  fi
+  cleanup_worker
+  exit 143
+}
+
+# one_cycle is the loop body: gate, lane, claim, turn, release. It returns 0
+# when there was nothing to do or the turn succeeded, non-zero when a retryable
+# read failed.
+one_cycle() {
+  HELD_NOW=""
+  if ! gate_check; then
+    log "refused: $GATE_REASON; not reading the lane or claiming anything"
+    return 0
+  fi
+
+  local lane total
+  if ! lane="$(lane_json 2>/dev/null)"; then
+    log "could not read the scanner lane (HTTP $(http_code))"
+    return 1
+  fi
+  if [[ "$(http_code)" != "200" ]]; then
+    log "the hive refused the scanner lane (HTTP $(http_code)): $(printf '%s' "$lane" | lane_reason 2>/dev/null || true)"
+    return 1
+  fi
+  total="$(printf '%s' "$lane" | lane_total 2>/dev/null || printf '0')"
+  if [[ "$total" == "0" ]]; then
+    # Nothing offered at all. Forget the held set so a future hold logs again.
+    rm -f "$HELD_SEEN_FILE" "$HELD_SUMMARY_FILE" 2>/dev/null || true
+    log "lane empty: 0 items offered; polling again in ${POLL_SEC}s"
+    return 0
+  fi
+
+  # A crashed instance can leave its local claim behind until the TTL. Prune
+  # with the same TTL the hive uses, never a shorter one.
+  ledger prune "$CLAIM_TTL" || true
+
+  local repo number claim_key claimed_by title body resp status
+  local chosen_repo="" chosen_number="" chosen_title="" chosen_lane=""
+  while IFS=$'\t' read -r repo number claim_key claimed_by title; do
+    [[ -n "$repo" && -n "$number" ]] || continue
+    if [[ -n "$claimed_by" ]]; then
+      held_note "${claim_key:-$repo#$number}" "$repo#$number by $claimed_by"
+      continue
+    fi
+    # Local ledger first: the hive cannot tell two workers sharing one GitHub
+    # identity apart, but mkdir(2) can.
+    if ! ledger claim "$repo" "$number" "$WORKER_ID" >/dev/null 2>&1; then
+      held_note "${claim_key:-$repo#$number}" "$repo#$number by another local worker"
+      continue
+    fi
+    body="$(claim_body "$repo" "$number")"
+    if ! resp="$(http POST "$HIVE_URL/api/contribute/role-work/claim" "$body" 2>/dev/null)"; then
+      ledger release "$repo" "$number" "$WORKER_ID" || true
+      store_held
+      log "could not claim $repo#$number: the claim endpoint was unreachable; retrying the lane next cycle"
+      return 1
+    fi
+    status="$(printf '%s' "$resp" | posted_status)"
+    case "$status" in
+      claimed|renewed)
+        chosen_repo="$repo"
+        chosen_number="$number"
+        chosen_title="$title"
+        chosen_lane="$(printf '%s' "$resp" | jq -r '.claim.source // ""' 2>/dev/null || true)"
+        break
+        ;;
+      held)
+        ledger release "$repo" "$number" "$WORKER_ID" || true
+        held_note "${claim_key:-$repo#$number}" "$repo#$number by $(printf '%s' "$resp" | jq -r '.held_by // "another holder"' 2>/dev/null || printf 'another holder')"
+        continue
+        ;;
+      not_in_lane)
+        # The lane offered it and the claim endpoint says it left the lane in
+        # between. Not a cheaper item; just no longer work.
+        ledger release "$repo" "$number" "$WORKER_ID" || true
+        log "skipped $repo#$number: the hive says it is no longer in the scanner lane"
+        continue
+        ;;
+      *)
+        ledger release "$repo" "$number" "$WORKER_ID" || true
+        store_held
+        log "claim refused for $repo#$number with status '${status:-none}' (HTTP $(http_code)); retrying the lane next cycle"
+        return 1
+        ;;
+    esac
+  done < <(printf '%s' "$lane" | lane_rows)
+
+  store_held
+
+  if [[ -z "$chosen_repo" ]]; then
+    local held_count summary
+    held_count="$(printf '%s' "$HELD_NOW" | grep -c . || true)"
+    summary="none of the $total offered item(s) are claimable: $held_count held"
+    if [[ "$(cat "$HELD_SUMMARY_FILE" 2>/dev/null || true)" != "$summary" ]]; then
+      printf '%s\n' "$summary" >"$HELD_SUMMARY_FILE"
+      log "$summary; polling again in ${POLL_SEC}s"
+    fi
+    return 0
+  fi
+
+  # Re-check immediately before the turn: a grant revoked between the cycle's
+  # first check and the claim must not get one more turn.
+  if ! gate_check; then
+    log "refused after claim: $GATE_REASON; releasing $chosen_repo#$chosen_number"
+    release_claim "$chosen_repo" "$chosen_number" abandoned
+    return 0
+  fi
+
+  CURRENT_REPO="$chosen_repo"
+  CURRENT_NUMBER="$chosen_number"
+  log "claimed $chosen_repo#$chosen_number${chosen_title:+ ($chosen_title)} from lane '${chosen_lane:-scanner}'; renewing every ${RENEW_SEC}s"
+
+  start_renewer "$chosen_repo" "$chosen_number"
+
+  local turn_rc=0
+  run_agent "$(build_prompt "$chosen_repo" "$chosen_number" "$chosen_title" "" "$chosen_lane")" || turn_rc=$?
+
+  stop_renewer
+
+  if [[ "$turn_rc" == "0" ]]; then
+    log "finished $chosen_repo#$chosen_number"
+    release_claim "$chosen_repo" "$chosen_number" completed
+    return 0
+  fi
+  log "agent turn failed for $chosen_repo#$chosen_number (rc=$turn_rc); releasing the claim"
+  release_claim "$chosen_repo" "$chosen_number" failed
+  return 1
+}
+
+resolve_instance() {
+  WORKER_ID="${HIVE_SCANNER_WORKER_ID:-$(basename "$STATE")}"
+  WORKER_ID="$(printf '%s' "$WORKER_ID" | tr -c 'A-Za-z0-9._-' '_')"
+}
+
+run_loop() {
+  local once="${1:-}"
+  resolve_instance
+  mkdir -p "$LOG_DIR"
+  printf '%s\n' "$$" >"$PID_FILE"
+  trap cleanup_worker EXIT
+  trap on_worker_signal INT TERM
+  # A worker started detached must survive its terminal closing. Logging is
+  # already append-only, so ignoring SIGHUP loses no output.
+  trap '' HUP
+  log "starting (role=$ROLE, state=$STATE, ledger=$LEDGER, once=${once:-no})"
+  while :; do
+    # The token is read here, not only in start/gate: a worker started on its
+    # own, or after a token rotation, must load it before http reads it under
+    # set -u.
+    if ! load_token; then
+      log "cannot read a scanner token"
+      [[ -n "$once" ]] && return 1
+      sleep "$POLL_SEC"
+      continue
+    fi
+    one_cycle || true
+    if [[ -n "$once" ]]; then
+      log "exiting after one cycle"
+      return 0
+    fi
+    sleep "$POLL_SEC"
+  done
+}
+
+# pid_alive checks the PROCESS, not a tmux session name: a session can be
+# renamed, reused or reported present by a server that lost the pane, and a
+# stop marker or status that trusts it lies.
+pid_alive() {
+  local pid="$1" cmd
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  cmd="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+  [[ "$cmd" == *"scanner-worker.sh"* && "$cmd" == *"run"* ]] || return 1
+  return 0
+}
+
+read_pid() {
+  local pid=""
+  [[ -r "$PID_FILE" ]] && pid="$(tr -d '\r\n' <"$PID_FILE" 2>/dev/null || true)"
+  printf '%s' "$pid"
+}
+
+start_worker() {
+  mkdir -p "$STATE" "$LOG_DIR"
+  if [[ -f "$STOP_MARKER" && "${FORCE_START:-0}" != "1" ]]; then
+    echo "scanner-worker: this instance is stopped ($STOP_MARKER); run 'start --force' to resume"
+    return 0
+  fi
+  load_token || exit 1
+  if ! gate_check; then
+    echo "scanner-worker: refusing to start: $GATE_REASON" >&2
+    echo "scanner-worker: an owner must grant role '$ROLE' to this identity in the hive's contributor settings" >&2
+    exit 2
+  fi
+  local pid
+  pid="$(read_pid)"
+  if pid_alive "$pid"; then
+    echo "scanner-worker: already running (pid $pid, state $STATE)"
+    return 0
+  fi
+  # Detached for survival, but the pid record is what status and stop trust.
+  local sess="scanner-worker-$WORKER_ID"
+  if tmux has-session -t "$sess" 2>/dev/null; then
+    tmux kill-session -t "$sess" 2>/dev/null || true
+  fi
+  tmux new-session -d -s "$sess" "exec '$SELF' run >>'$LOG_FILE' 2>&1"
+  # Wait for the pid record so a start that reports success has a live worker.
+  local i
+  for ((i = 1; i <= 50; i++)); do
+    pid="$(read_pid)"
+    pid_alive "$pid" && break
+    sleep 0.1
+  done
+  if pid_alive "$pid"; then
+    echo "scanner-worker: started (pid $pid, state $STATE, log $LOG_FILE)"
+  else
+    echo "scanner-worker: started the tmux session but no live pid recorded; check $LOG_FILE" >&2
+    return 1
+  fi
+  # Clear the durable stop only after the token and gate validated AND the
+  # worker is live.
+  rm -f "$STOP_MARKER"
+}
+
+stop_worker() {
+  mkdir -p "$STATE"
+  local pid
+  pid="$(read_pid)"
+  if pid_alive "$pid"; then
+    # TERM aborts a turn in progress: the worker kills its agent child and
+    # renewer and releases the claim before it exits. Give that cleanup
+    # (one or two HTTP calls) room before escalating.
+    kill -TERM "$pid" 2>/dev/null || true
+    local i
+    for ((i = 1; i <= 150; i++)); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+      kill -KILL "$pid" 2>/dev/null || true
+    fi
+    echo "scanner-worker: stopped worker pid $pid"
+  else
+    echo "scanner-worker: no live worker pid in $PID_FILE"
+  fi
+  rm -f "$PID_FILE"
+  # A worker that was killed before its cleanup ran leaves its renewer and
+  # agent child behind, and the renewer would keep the claim alive. Finish
+  # them from the pids the worker recorded.
+  local f child
+  for f in "$RENEW_PID_FILE" "$AGENT_PID_FILE"; do
+    [[ -r "$f" ]] || continue
+    child="$(tr -d '\r\n' <"$f" 2>/dev/null || true)"
+    if [[ "$child" =~ ^[0-9]+$ ]] && kill -0 "$child" 2>/dev/null; then
+      kill -TERM "$child" 2>/dev/null || true
+      for ((i = 1; i <= 20; i++)); do
+        kill -0 "$child" 2>/dev/null || break
+        sleep 0.1
+      done
+      kill -KILL "$child" 2>/dev/null || true
+      echo "scanner-worker: stopped leftover $(basename "${f%.pid}") pid $child"
+    fi
+    rm -f "$f"
+  done
+  # Tidy a surviving tmux session only after the process it held is gone; the
+  # pid, not this name, decided whether anything was running.
+  local sess="scanner-worker-$WORKER_ID"
+  if tmux has-session -t "$sess" 2>/dev/null; then
+    tmux kill-session -t "$sess" 2>/dev/null || true
+  fi
+  date +%s >"$STOP_MARKER"
+  echo "scanner-worker: stopped; run 'start --force' to resume"
+}
+
+status_worker() {
+  resolve_instance
+  local pid state
+  pid="$(read_pid)"
+  if pid_alive "$pid"; then
+    state="running (pid $pid)"
+  elif [[ -n "$pid" ]]; then
+    state="stopped (stale pid $pid)"
+  else
+    state="stopped (no pid record)"
+  fi
+  echo "instance: $WORKER_ID"
+  echo "state: $state"
+  echo "state dir: $STATE"
+  echo "ledger: $LEDGER"
+  if [[ -f "$STOP_MARKER" ]]; then
+    echo "durable stop: present (start --force to resume)"
+  else
+    echo "durable stop: absent"
+  fi
+  load_token >/dev/null 2>&1 || true
+  if gate_check; then
+    echo "gate: allowed (role=$ROLE)"
+  else
+    echo "gate: REFUSED (role=$ROLE): $GATE_REASON"
+  fi
+  if [[ -r "$LOG_FILE" ]]; then
+    echo "last log: $(tail -n 1 "$LOG_FILE")"
+  fi
+}
+
+lane_print() {
+  load_token || exit 1
+  if ! gate_check; then
+    echo "scanner-worker: refusing: $GATE_REASON" >&2
+    exit 2
+  fi
+  local lane
+  if ! lane="$(lane_json)"; then
+    echo "scanner-worker: the lane is unreachable (HTTP $(http_code))" >&2
+    exit 1
+  fi
+  printf '%s' "$lane" | jq .
+}
+
+usage() {
+  sed -n '2,80p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+main() {
+  local cmd="${1:-}"
+  shift || true
+  case "$cmd" in
+    run)
+      local once=""
+      [[ "${1:-}" == "--once" ]] && once=1
+      run_loop "$once"
+      ;;
+    start)
+      [[ "${1:-}" == "--force" ]] && FORCE_START=1
+      start_worker
+      ;;
+    stop) stop_worker ;;
+    status) status_worker ;;
+    lane) lane_print ;;
+    gate)
+      load_token || exit 1
+      if gate_check; then
+        echo "allowed (role=$ROLE)"
+      else
+        echo "refused (role=$ROLE): $GATE_REASON" >&2
+        exit 2
+      fi
+      ;;
+    ""|-h|--help|help) usage ;;
+    *) echo "unknown command: $cmd" >&2; usage >&2; exit 2 ;;
+  esac
+}
+
+main "$@"

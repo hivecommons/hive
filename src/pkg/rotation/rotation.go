@@ -2195,6 +2195,20 @@ func (m *Manager) SetCodexModel(model string) {
 	}
 }
 
+// SetCopilotMonthlyAllowance sets the plan's included premium requests per
+// calendar month on every CopilotProber (hivecommons/hive#25129). Zero leaves
+// the reading an explicit unknown. Call it before Start/StartPublishing.
+func (m *Manager) SetCopilotMonthlyAllowance(n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, p := range m.probers {
+		if cp, ok := p.(CopilotProber); ok {
+			cp.MonthlyAllowance = n
+			m.probers[i] = cp
+		}
+	}
+}
+
 // NewManager builds a Manager with the default prober set for every provider
 // named in cfg.Providers. Unknown provider names get no prober (their
 // headroom stays unknown, which fails open).
@@ -2585,10 +2599,10 @@ type HeadroomResponse struct {
 // reading, and false when none has one. A failed probe is no reading: its
 // PctRemaining is 0 but it means "could not measure", never "exhausted", so it
 // must not trip the provider floor. A stale last-good reading kept through a
-// rate limit still counts. This all-provider form is what
-// GET /api/review/capacity and the boost usage gauge read; the scanner and
-// reviewer lane guards read LowestPctRemainingFor with the lane's own
-// provider, so the two can differ (hivecommons/hive#25260).
+// rate limit still counts. This all-provider form is what the boost usage
+// gauge reads; the scanner, reviewer and review-capacity lane guards read
+// LowestPctRemainingFor / LowestPctRemainingForProviders with the providers
+// the lane itself spends, so the two can differ (hivecommons/hive#25260).
 func (r HeadroomResponse) LowestPctRemaining() (float64, bool) {
 	return r.LowestPctRemainingFor("")
 }
@@ -2597,22 +2611,89 @@ func (r HeadroomResponse) LowestPctRemaining() (float64, bool) {
 // (Headroom.Provider, e.g. "anthropic"); "" means every provider. A provider
 // no agent spends must not hold a lane's floor (hivecommons/hive#25260).
 func (r HeadroomResponse) LowestPctRemainingFor(provider string) (float64, bool) {
+	return r.lowestPctRemaining(func(h Headroom) bool { return provider == "" || h.Provider == provider })
+}
+
+// LowestPctRemainingForProviders is LowestPctRemaining restricted to a set of
+// providers: the lowest remaining quota among the providers a lane's own
+// backends spend, and false when none of them has a reading. A lane whose
+// provider set is empty (or resolves to none of them) has no reading at all —
+// unknown, never 0, so a missing probe cannot silently stop the lane.
+// Providers outside the set are ignored: the Copilot premium-request quota
+// (provider "github") of a lane that runs no reviewer on copilot, or a CLI
+// no agent runs, must not hold its floor
+// (hivecommons/hive#25260).
+func (r HeadroomResponse) LowestPctRemainingForProviders(providers []string) (float64, bool) {
+	if len(providers) == 0 {
+		return 0, false
+	}
+	want := make(map[string]bool, len(providers))
+	for _, p := range providers {
+		if p = strings.TrimSpace(p); p != "" {
+			want[p] = true
+		}
+	}
+	if len(want) == 0 {
+		return 0, false
+	}
+	return r.lowestPctRemaining(func(h Headroom) bool { return want[h.Provider] })
+}
+
+// lowestPctRemaining scans the readings match admits and returns the lowest
+// one, false when none counts. One reading counts only when it measured
+// something (headroomReading).
+func (r HeadroomResponse) lowestPctRemaining(match func(Headroom) bool) (float64, bool) {
 	lowest, found := 0.0, false
 	for _, h := range r.Providers {
-		if provider != "" && h.Provider != provider {
+		if !match(h) {
 			continue
 		}
-		if h.CapturedAt.IsZero() && !h.Available {
+		pct, ok := headroomReading(h)
+		if !ok {
 			continue
 		}
-		if h.ProbeErr != nil && !h.Stale {
-			continue
-		}
-		if pct := float64(h.PctRemaining); !found || pct < lowest {
+		if !found || pct < lowest {
 			lowest, found = pct, true
 		}
 	}
 	return lowest, found
+}
+
+// headroomReading reports whether h is a measurement of the plan's spend and
+// its remaining quota. A failed probe is no reading: PctRemaining is 0 by
+// convention, meaning "could not measure", never "exhausted". That holds for
+// every cause: a provider whose probe failed because the hive has no
+// credentials for it, its CLI is not installed, it is signed in with a
+// metered API key, or its usage envelope did not parse says nothing about how
+// much quota a lane has left, so it must never contribute a reading that
+// throttles a lane. Any other failure (rate limit, timeout, transport, an
+// unclassified cause) may fall back to the last-good reading it kept, and
+// that stale reading still counts — it did measure the plan.
+func headroomReading(h Headroom) (float64, bool) {
+	if h.ProbeErr != nil {
+		if !h.Stale || !transientProbeCause(h.ProbeErrCause) {
+			return 0, false
+		}
+	}
+	if h.CapturedAt.IsZero() && !h.Available {
+		return 0, false
+	}
+	return float64(h.PctRemaining), true
+}
+
+// transientProbeCause reports whether cause is a read that failed
+// transiently, where a kept last-good reading is still a measurement of the
+// same plan: the provider throttled the read-only probe, it timed out, the
+// transport failed, or the cause was not classified (#21830: a stale reading
+// counts). Only a credential, installation, auth-mode, schema or
+// usage-unavailable cause is not, because nothing about the plan was measured.
+func transientProbeCause(cause ProbeErrorCause) bool {
+	switch cause {
+	case ProbeCauseNoCredentials, ProbeCauseNotInstalled, ProbeCauseAPIKeyLogin,
+		ProbeCauseUnrecognizedSchema, ProbeCauseUsageUnavailable:
+		return false
+	}
+	return true
 }
 
 // HeadroomResponse snapshots the last known headroom for every provider.

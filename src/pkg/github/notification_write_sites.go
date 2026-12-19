@@ -80,6 +80,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"github.(*Client).markInProgressStarted":                  {Class: NotificationClassStatus},
 	"github.(*Client).postUnblockedNote":                      {Class: NotificationClassStatus},
 	"github.(*Client).releaseFiledForHelp":                    {Class: NotificationClassStatus},
+	"github.(*Client).retractFiledForHelpReleaseNote":         {Class: NotificationClassStatus},
 	"github.(*Client).PostTransientRetestComment":             {Class: NotificationClassStatus},
 	"github.(*Client).priorArtGateClose":                      {Class: NotificationClassStatus},
 	"github.(*Client).reconcileBlockedTargets":                {Class: NotificationClassStatus},

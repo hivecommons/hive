@@ -2625,7 +2625,15 @@ or a branch named after the issue links the two: the author's own `Refs` is
 the stronger signal, and the sweep records the verdict `refs_only` (logged
 at info) and settles the claim. An issue labelled `hive/partially-addressed`
 is likewise left open (`partially_addressed_no_closing_keyword`) unless the
-merged PR names it with `Fixes`/`Closes`/`Resolves`. The Forgejo sweep only
+merged PR names it with `Fixes`/`Closes`/`Resolves`. The same weaker-signal
+rule applies when the merged PR closes a different issue: a PR whose text
+claims to close another issue with a closing keyword (`Closes #N`, prose
+such as `Fixes the crash in #N`, or a cross-repo `Closes owner/repo#N`) and
+names no closing keyword for this one does not close an issue it is linked to
+only by its branch name, a claim-ledger row or a covered-by-PR comment; the
+sweep records `closes_other_issue` (logged at info) and settles the claim
+(#25114 was closed this way by a PR that only closed #25115,
+[#25335](https://github.com/hivecommons/hive/issues/25335)). The Forgejo sweep only
 ever acts on closing keywords, and the task-list sweep, which otherwise
 accepts a merged `Refs` PR once every box is ticked (#7071), does not close
 a `hive/partially-addressed` issue without a merged closing PR either

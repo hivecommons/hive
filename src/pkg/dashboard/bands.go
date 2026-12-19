@@ -797,7 +797,18 @@ func holdLabels(labels []string, hiveID string) []string {
 	out := make([]string, 0)
 	for _, label := range labels {
 		lower := strings.ToLower(label)
-		if lower == canonical || lower == "do-not-merge" || strings.HasPrefix(lower, "do-not-merge/") || containsAnyHoldLabel(lower, holdLabelSpellings) || github.IsHiveGateLabel(label) {
+		// A `hive-pause/` label holds only the hive it names. Any other one is
+		// a stale foreign hold whose hive is gone and can never lift it, so it
+		// must not read as a hold here either — and it must not fall through
+		// to the substring rule, where a hosted id's "placeHOLDer" reads as a
+		// generic `hold` (hivecommons/hive#25178 family; rows 18524, 20809, 21298, 24964).
+		if strings.HasPrefix(lower, github.HiveHoldLabelPrefix) {
+			if lower == canonical {
+				out = append(out, label)
+			}
+			continue
+		}
+		if lower == "do-not-merge" || strings.HasPrefix(lower, "do-not-merge/") || containsAnyHoldLabel(lower, holdLabelSpellings) || github.IsHiveGateLabel(label) {
 			out = append(out, label)
 		}
 	}

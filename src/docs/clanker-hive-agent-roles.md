@@ -38,10 +38,17 @@ hub:
 - `hub.clanker_agent_roles` lists the roles a ClankeR may run at all.
   `supervisor` is never runnable and is dropped if listed.
 - `hub.clanker_agent_grants` lists explicit grants, each one contributor
-  `login` and one `role`. A grant for one role does not admit another, and one
-  login's grant says nothing about another's. A grant for a role that
-  `hub.clanker_agent_roles` does not list is refused at load, because it could
-  never take effect.
+  `login` and one `role`, with an optional `max_runners`. A grant for one role
+  does not admit another, and one login's grant says nothing about another's.
+  A grant for a role that `hub.clanker_agent_roles` does not list is refused at
+  load, because it could never take effect.
+- `max_runners` caps how many relay-connected ClankeR runners of that role the
+  login may have live at once; `0` or omitted means no cap. An over-cap runner
+  is refused with a reason naming the limit, and lowering the cap below the
+  live count keeps the oldest runners and refuses only the newest. A negative
+  value is refused on write and on load. See
+  [contributor-trust-and-roles.md](contributor-trust-and-roles.md) for what is
+  counted.
 
 A contributor may run a role only when the role is listed and they hold a grant
 for that same role. The trust-tier floor applies on top:
@@ -102,7 +109,9 @@ curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
 ```
 
 The response carries `generated_at`, `role`, `lane`, `source`, `reason`,
-`limit`, `total`, and `items`. Each item has `source`, `role`, `repo`,
+`limit`, `total`, `claim_ttl_s`, and `items`. `claim_ttl_s` is how many
+seconds a claim taken from this lane lasts without renewal; renew at a third
+of it rather than at a compiled-in interval. Each item has `source`, `role`, `repo`,
 `number`, `title`, `url`, `lane`, `claim_key`, and, while another worker holds
 a live claim, `claimed_by` and `claim_expires_at`.
 
@@ -143,8 +152,13 @@ ever.
 
 ## Claim an item
 
-Claims are keyed by role, repository and item number, and are held for 30
-minutes without renewal.
+Claims are keyed by role, repository and item number, and are held without
+renewal for `hub.clanker_lane_claim_ttl_s` seconds (default 60, floor 15; the
+lane answer's `claim_ttl_s` reports the live value). The claim is the only
+thing keeping an item away from other workers, so the lifetime is short: a
+worker that dies without releasing strands its items for at most this long. A
+running worker renews at a third of `claim_ttl_s`. A hive.yaml hot reload
+applies a changed value to the next claim or renew.
 
 ```bash
 # take, or renew your own, one item

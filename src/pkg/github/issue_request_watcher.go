@@ -835,31 +835,39 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 				// or one whose parent another principal has claimed
 				// (hivecommons/hive#22614), is refused with the same audit
 				// action, naming both agents.
-				refusal := repeatBreakdownRefusal(parentRepo, req.Parent, block.Open)
-				reason := "earlier_breakdown"
+				var refusal, reason string
 				switch {
 				case block.Sibling.Number > 0:
 					// The duplicate-work rule (#23961): the child repeats an
 					// open sibling of the same root.
 					refusal = duplicateSiblingRefusal(parentRepo, req.Parent, block.Sibling, block.SiblingWhy)
 					reason = "sibling_overlap"
+				case block.ClaimRefusal != "":
+					refusal = fmt.Sprintf("not filed: claim on %s#%d refused: %s", parentRepo, req.Parent, block.ClaimRefusal)
+					reason = "parent_claim_refused"
+				case block.ClaimHeld:
+					refusal = concurrentBreakdownRefusal(parentRepo, req.Parent, block)
+					reason = "parent_claimed"
 				case block.Holder != "":
 					refusal = concurrentBreakdownRefusal(parentRepo, req.Parent, block)
 					reason = "concurrent_breakdown"
-					if block.ClaimHeld {
-						reason = "parent_claimed"
-					}
+				default:
+					refusal = repeatBreakdownRefusal(parentRepo, req.Parent, block.Open)
+					reason = "earlier_breakdown"
 				}
 				extra := []string{"open_children", strconv.Itoa(len(block.Open)), "reason", reason, "requesting_agent", req.Agent}
 				if block.Holder != "" {
 					extra = append(extra, "holder", block.Holder)
+				}
+				if block.ClaimRefusal != "" {
+					extra = append(extra, "claim_refusal", block.ClaimRefusal)
 				}
 				if block.Sibling.Number > 0 {
 					extra = append(extra, "overlap", block.Sibling.String(), "overlap_by", block.SiblingWhy)
 				}
 				c.recordWriteAudit(AuditActionAgentIssueRepeatBreakdownRefused, meta,
 					WriteTarget{Repo: parentRepo, Number: req.Parent}, extra...)
-				c.logger.Info("issue-request watcher: refused a child request for a decomposed parent",
+				c.logger.Info("issue-request watcher: breakdown guard refused a child request",
 					slog.String("repo", req.Repo), slog.Int("parent", req.Parent), slog.Int("open_children", len(block.Open)),
 					slog.String("agent", req.Agent), slog.String("holder", block.Holder), slog.String("reason", reason))
 				c.writeIssueResult(path, IssueResponse{OK: false, Error: refusal, At: nowFn().UTC().Format(time.RFC3339)})
@@ -968,10 +976,10 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 				resp.BundleChildren, resp.BundleNote = bundle.Children, bundle.Note
 			}
 		} else {
-			var held *claimHeldError
+			var held *IssueClaimRefusalError
 			if errors.As(err, &held) {
-				// Terminal, not a retry: the issue is another replica's now.
-				// Writing nothing leaves the winner's claim and label alone.
+				// The atomic gate refused the claim. Leave the issue and
+				// any competing holder's claim and label alone.
 				c.denyIssueRequest(path, req, "issue claim refused: "+held.Error()+"; back off and pick other work", nowFn)
 				return
 			}
@@ -1637,19 +1645,6 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 		slog.String("agent", req.Agent))
 }
 
-// claimHeldError means the atomic claim gate refused the request because
-// another holder — normally a sibling replica of the same autoscaling lane —
-// already has the issue. It is terminal: the caller denies the request so the
-// loser backs off instead of retrying or writing a label.
-type claimHeldError struct{ holder string }
-
-func (e *claimHeldError) Error() string {
-	if e == nil || e.holder == "" {
-		return "issue is already claimed by another worker"
-	}
-	return "issue is already claimed by " + e.holder
-}
-
 // claimIssueForAgent is the write half of a claim, shared by the "claim"
 // request and an "issue" request with Claim set. It first asks the ledger to
 // record the claim atomically (IssueClaimCommit), then applies a namespaced
@@ -1675,7 +1670,7 @@ func (c *Client) claimIssueForAgent(ctx context.Context, repo string, number int
 			return err
 		}
 		if !won {
-			return &claimHeldError{holder: holder}
+			return &IssueClaimRefusalError{Holder: holder}
 		}
 		recorded = holder != IssueClaimUnrecorded
 	}

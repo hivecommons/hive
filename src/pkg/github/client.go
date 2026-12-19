@@ -58,9 +58,8 @@ type Client struct {
 	blockedOwnerReasons sync.Map
 	// foldedTrackers records issues that finding folds landed on (#11587).
 	foldedTrackers foldedTrackerSet
-	// issueFolds counts agent findings the issue-request watcher folded into
-	// an open twin since process start (IssueFoldCount, #24287).
-	issueFolds atomic.Int64
+	// gitTransportCheck replaces runRedOnGitTransport in tests; nil in production.
+	gitTransportCheck func(ctx context.Context, owner, repo string, run *gh.WorkflowRun) bool
 	// stacked is the stacked-PR classification (stacked_prs.go,
 	// hivecommons/hive#22615). Zero value ready.
 	stacked stackedPRTracker
@@ -681,6 +680,12 @@ type Client struct {
 	// query between enumerations. Zero value is ready to use.
 	stackConsolidationsMu sync.RWMutex
 	stackConsolidations   map[string]StackConsolidationIndex
+	// stackRecordMu serialises rememberStackConsolidations, so an index
+	// update and the audit rows describing it are one step: two concurrent
+	// enumerations cannot interleave their rows (#25157). Writers only; it
+	// is taken before stackConsolidationsMu, so StackCarriedIn readers never
+	// wait on the audit write.
+	stackRecordMu sync.Mutex
 	// closingLinks memoises issue↔PR pairs already pushed to GitHub's
 	// Development sidebar for PRs GitHub did not link itself (hivecommons/hive#11888).
 	// Zero value is ready to use.
@@ -2045,6 +2050,12 @@ func (r *ActionableResult) Stale() bool {
 	return r != nil && len(r.StaleRepos) > 0
 }
 
+// AllStale reports whether every repo's share of the result was served from
+// the last-good enumeration, i.e. nothing in it was fetched this pass.
+func (r *ActionableResult) AllStale() bool {
+	return r.Stale() && len(r.StaleRepos) == len(r.TotalByRepo)
+}
+
 type RepoCounts struct {
 	Issues int `json:"issues"`
 	PRs    int `json:"prs"`
@@ -2633,6 +2644,11 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 			continue
 		}
 
+		// A `hive-pause/` label stamped by another hive id is a stale foreign
+		// hold: it does not gate the issue (isHeld ignores it), and it is
+		// named once here so an operator can remove it (hivecommons/hive#25178 family; rows 18524, 20809, 21298, 24964).
+		c.ReportStaleHivePauseHolds(c.logger, repo, issue.GetNumber(), labels)
+
 		if c.isHeld(labels) {
 			breakdown.Hold++
 			held = append(held, HoldItem{
@@ -3032,6 +3048,11 @@ func (c *Client) fetchPRsWithDetails(ctx context.Context, repo string, clankerBu
 		runKey, planRef := ParseRunTrailers(pr.GetBody())
 		headRef, _, _ := prHeadOrigin(pr)
 		scopeContract := reviewScopeContract(pr.GetTitle(), pr.GetBody(), owner+"/"+repoName, runKey, planRef, headRef, c.linearScopeTeams(owner+"/"+repoName))
+
+		// Same stale foreign pause report as the issue loop: a pause label
+		// another hive id stamped must not gate the PR and must be visible
+		// once so it can be cleaned (hivecommons/hive#25178 family; rows 18524, 20809, 21298, 24964).
+		c.ReportStaleHivePauseHolds(c.logger, repo, pr.GetNumber(), labels)
 
 		if c.isHeld(labels) {
 			breakdown.Hold++
@@ -3866,6 +3887,13 @@ func isIgnorableCICheck(name string) bool {
 		return true
 	}
 	if strings.HasPrefix(name, "Playwright") || strings.HasPrefix(name, "Mobile Browser Tests") {
+		return true
+	}
+	// A check whose name ends in "(report only)" says it never gates a merge:
+	// dupl's job in .github/workflows/dupl.yml is named "dupl (report only)"
+	// and runs with continue-on-error. Its red conclusion must not hold a PR at
+	// check-failure when the required set is unknown (#25259).
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(name)), "(report only)") {
 		return true
 	}
 	return chromiumShardCheckRE.MatchString(name)
@@ -5070,6 +5098,23 @@ func HasHoldLabelWith(labels, extraHoldLabels []string) bool {
 		if strings.EqualFold(strings.TrimSpace(label), HumanMergePathLabel) {
 			for _, extra := range extraHoldLabels {
 				if strings.EqualFold(strings.TrimSpace(extra), HumanMergePathLabel) {
+					return true
+				}
+			}
+			continue
+		}
+		// A per-hive pause label gates only the hive it names, matched
+		// exactly against this hive's own `hive-pause/<id>` spelling. Any
+		// other pause label was stamped by a hive that is not this one — most
+		// often one that no longer exists — so nothing here will ever lift it
+		// and honouring it freezes the item forever (rows 18524, 20809, 21298,
+		// 24964, 2026-12-18). The generic substring rule below must never see
+		// it either: a hosted hive id contains the literal "hold"
+		// ("placeHOLDer"), so `hive-pause/hosted-...-placeholder-x` otherwise
+		// reads as a generic `hold` on every hive.
+		if strings.HasPrefix(lower, HiveHoldLabelPrefix) {
+			for _, exact := range exactHoldLabels {
+				if strings.EqualFold(strings.TrimSpace(label), exact) {
 					return true
 				}
 			}

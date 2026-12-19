@@ -66,7 +66,9 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -159,6 +161,11 @@ type IssueStageResult struct {
 	// verification marker said complete and every guard held
 	// (closeVerifiedComplete).
 	VerifiedClosed int
+	// ClaimStageFallbacks counts issues whose claim-derived stage came from a
+	// claim the LIVE ledger no longer holds, so the reconciler re-derived
+	// 010-actionable instead of letting a stale stage/020-claimed stand
+	// (fallBackStaleClaimStage).
+	ClaimStageFallbacks int
 }
 
 // issueStageRESTCaller tags the writes for /api/gh-rate-limits.
@@ -783,6 +790,9 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			in.ClaimedBy = ""
 			in.PRStarted = false
 		}
+		if fellBack := client.fallBackStaleClaimStage(&in, now, logger); fellBack {
+			res.ClaimStageFallbacks++
+		}
 		in = client.withLedgerCover(in)
 		d := issueStageDecision(in, prStage)
 		stage, covered, reason := d.Stage, d.Covered, d.Reason
@@ -988,6 +998,84 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 		}
 	}
 	return res
+}
+
+// staleClaimStageReportMax bounds the once-per-issue reconciler report. Past
+// it the ledger is dropped wholesale, like the hive's other bounded caches: a
+// re-report after the drop costs one log line.
+const staleClaimStageReportMax = 4096
+
+// staleClaimStageReports is the once-per-issue report ledger for
+// fallBackStaleClaimStage, so a claim stage that stays stale logs once, not on
+// every enumeration cycle.
+var staleClaimStageReports = struct {
+	mu       sync.Mutex
+	reported map[string]bool
+}{}
+
+// resetStaleClaimStageReports clears the once-per-issue ledger; tests call it
+// so each case starts from "never reported".
+func resetStaleClaimStageReports() {
+	staleClaimStageReports.mu.Lock()
+	defer staleClaimStageReports.mu.Unlock()
+	staleClaimStageReports.reported = nil
+}
+
+func reportStaleClaimStage(logger *slog.Logger, repo string, number int, claimedBy string) {
+	key := strings.ToLower(strings.TrimSpace(repo)) + "#" + strconv.Itoa(number)
+	staleClaimStageReports.mu.Lock()
+	if staleClaimStageReports.reported == nil || len(staleClaimStageReports.reported) >= staleClaimStageReportMax {
+		staleClaimStageReports.reported = map[string]bool{}
+	}
+	first := !staleClaimStageReports.reported[key]
+	staleClaimStageReports.reported[key] = true
+	staleClaimStageReports.mu.Unlock()
+	if !first || logger == nil {
+		return
+	}
+	logger.Info("issue stage labels: claim-derived stage has no live claim in the ledger; re-deriving 010-actionable",
+		"repo", repo, "issue", number, "claim_holder", claimedBy)
+}
+
+// fallBackStaleClaimStage keeps stage/020-claimed tied to the LIVE claim
+// ledger. An issue's claim state is read from the forge (a marker comment or
+// an assignee), and the assignee inference runs for a TTL measured from the
+// issue's updated_at — which the hive's own stage-label write bumps. An
+// issue whose claim had already vanished therefore re-inferred a claim from
+// its lingering assignee every time the stage label settled, flipping
+// 010 → 020 → 010 about once an hour with no PR and no ledger entry
+// (hivecommons/hive#25178, #25179, #25180).
+//
+// So the claim stage is never honoured on the forge's word alone: when the
+// hive has a claim ledger (GET /api/claims), a 020 derivation needs a live
+// claim there too, otherwise the item is re-derived 010-actionable in this
+// cycle. The fall-back is idempotent — the next cycle derives the same 010
+// from the same ledger and plans no write — and it never touches an issue at
+// 020 whose claim the ledger does hold. It is skipped entirely when no ledger
+// is installed (claims off), where "no live claim" cannot be known.
+func (c *Client) fallBackStaleClaimStage(in *IssueStageInput, now time.Time, logger *slog.Logger) bool {
+	if c == nil || in == nil || in.ClaimedBy == "" {
+		return false
+	}
+	// Only a plain claim row: a claim carrying PR evidence derives 030 and a
+	// PR-covering claim derives 040, both of which the PR lanes own.
+	if in.PRStarted || in.Claim != nil {
+		return false
+	}
+	if in.Bucket != "" && in.Bucket != workBucketClaimed {
+		return false
+	}
+	live, installed := c.HasLiveIssueClaim(in.Repo, in.Number, now)
+	if !installed || live {
+		return false
+	}
+	claimedBy := in.ClaimedBy
+	in.Bucket = ""
+	in.ClaimedBy = ""
+	in.ClaimKind = ""
+	in.PRStarted = false
+	reportStaleClaimStage(logger, in.Repo, in.Number, claimedBy)
+	return true
 }
 
 // noteIssueCoveringPR mirrors stageengine's covering-PR note for the

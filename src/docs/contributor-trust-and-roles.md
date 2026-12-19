@@ -144,6 +144,68 @@ If the list is empty, Hive uses the safe default: `scanner`, `quality`, and `out
 
 This table governs a relay taking delegated work as a role. Running a hive agent role inside the ClankeR itself is a separate, stricter path with its own `hub.clanker_agent_roles` and `hub.clanker_agent_grants` settings, and its own work lanes. See [Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md).
 
+### Capping how many runners a contributor may run
+
+A grant can also carry `max_runners`, the number of runners of that one role
+the login may have connected at the same time:
+
+```yaml
+hub:
+  clanker_agent_roles:
+    - scanner
+  clanker_agent_grants:
+    - login: alice
+      role: scanner
+      max_runners: 2
+```
+
+The cap is per grant, not per role, because the grant already names one
+identity and one role: an operator answering "how many may this contributor
+run" never has to reason about another contributor sharing the limit. `0` or
+an omitted `max_runners` is the default and means no cap, which is how every
+grant written before this key existed keeps behaving.
+
+The hive enforces the cap where a runner is admitted or re-admitted: the
+relay's role claim at connect, task selection, a live role change, and the
+heartbeat re-check. A runner over the cap is refused with a reason that names
+`max_runners` and the limit. A runner already inside the cap is never counted
+against itself, so its own heartbeat keeps passing. Runners are ranked by how
+long they have held the role, so lowering the cap below the live count keeps
+the oldest `max_runners` runners and refuses only the newer ones; the whole
+set is never closed at once. The role-work HTTP claim
+surface applies the same number to how many claims one login may hold at once,
+and refuses a new claim at the cap.
+
+The cap is enforced where the hive can count. The relay count covers
+connected runners with a fresh heartbeat (the same rows the fleet view lists,
+so a relay that died without a clean close stops holding a slot when it drops
+out of the report). Local tools that read the review queue over HTTP without a
+relay connection, such as the reviewer farm's workers, are not counted there
+and `--role reviewer` in `bin/clanker-run.sh` is therefore not capped by the
+relay check; the role-work claim surface does count them, one claim per
+working runner, and refuses a new claim at the cap with `429 at_cap`. To see
+what is actually running, the contributor card and Settings > Hub show the
+live count next to each grant, and `GET /api/contribute/role-trust` returns
+`running` and `max_runners` alongside `allowed`, which stays cap-blind.
+
+For a set of local runners, `bin/clanker-run.sh` starts several role groups in
+one operation, at a quantity per group:
+
+```bash
+bin/clanker-run.sh --role reviewer --count 4 --role scanner --count 2
+bin/clanker-run.sh --status --role reviewer --count 4
+bin/clanker-run.sh --stop --role reviewer --count 4 --role scanner --count 2
+bin/clanker-run.sh --stop --all
+```
+
+Each group runs the existing entry point rather than a second worker loop: the
+reviewer role runs `bin/reviewer-farm.sh worker <id>`, and every other role
+runs the relay through `just contribute-hive <backend> local` with
+`HIVE_AGENT_ROLE` and `HIVE_CONTRIBUTOR_INSTANCE` set to `<role>-<n>`. A start
+refuses to double-start an instance whose own pid record is live (the relay's
+`contributor-relay.<role>-<n>.pid`, or the farm's `pids/worker-<role>-<n>.pid`),
+never a stale tmux session, and reports each instance it started.
+
 ### What a contributor receives in a role
 
 A contributor acting as a role gets one assigned task, plus the role's guidance on how to do it. The guidance is not the resident agent's kick. The prompt has three parts, in this order:

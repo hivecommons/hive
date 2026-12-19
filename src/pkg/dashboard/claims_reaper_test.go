@@ -1,0 +1,214 @@
+package dashboard
+
+import (
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/claims"
+)
+
+// The claim liveness reaper releases a contributor claim whose holder has had
+// no live contributor connection for the grace window — the case the
+// disconnect release cannot reach, because a killed relay, a restarted spoke
+// or a restarted hub leaves no connection object to tear down. The release is
+// asserted on the ledger itself (the claim is gone and the issue is offerable
+// again), not on a log line or a call count.
+func TestClaimReaper_ReleasesClaimWithNoLiveHolderAfterGrace(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	grace := hub.claimLivenessGrace()
+	if grace <= 0 {
+		t.Fatalf("liveness grace is %v; expected a default window", grace)
+	}
+	t0 := time.Now()
+	reaperSeedClaim(t, l, &t0, 24445, "c-worker#a", "worker", "a")
+
+	if n := hub.reapStaleContributorClaims(t0); n != 0 {
+		t.Fatalf("reaper released %d claims inside the grace window, want 0", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 24445); !ok {
+		t.Fatal("claim was released before the grace window elapsed")
+	}
+
+	if n := hub.reapStaleContributorClaims(t0.Add(grace)); n != 1 {
+		t.Fatalf("reaper released %d claims after the grace window, want 1", n)
+	}
+	if c, ok := l.Lookup("myorg/repo1", 24445); ok {
+		t.Fatalf("claim %+v survived the grace window with no live holder", c)
+	}
+	// The freed issue is offerable again: HeldKeys is what selectTask and the
+	// governor's in-flight filter read, so the next cycle no longer withholds it.
+	if l.HeldKeys("")[claims.Key("myorg/repo1", 24445)] {
+		t.Fatal("released issue is still withheld as held")
+	}
+
+	// Idempotent: running again releases nothing and panics on nothing.
+	if n := hub.reapStaleContributorClaims(t0.Add(2 * grace)); n != 0 {
+		t.Fatalf("second reaper pass released %d claims, want 0", n)
+	}
+}
+
+// A holder with a live connection is never touched, however long the reaper
+// runs.
+func TestClaimReaper_LeavesClaimWithLiveHolderAlone(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	grace := hub.claimLivenessGrace()
+	t0 := time.Now()
+	c := &ContributorConnection{
+		profile:  &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
+		session:  "a",
+		lastPong: t0,
+	}
+	hub.mu.Lock()
+	hub.connections["conn-a"] = c
+	hub.mu.Unlock()
+	reaperSeedClaim(t, l, &t0, 24141, identityOf(c), "worker", "a")
+
+	for _, at := range []time.Time{t0, t0.Add(grace), t0.Add(10 * grace)} {
+		if n := hub.reapStaleContributorClaims(at); n != 0 {
+			t.Fatalf("reaper released %d claims with a live holder at %v, want 0", n, at)
+		}
+	}
+	if _, ok := l.Lookup("myorg/repo1", 24141); !ok {
+		t.Fatal("a live holder's claim was released")
+	}
+}
+
+// A relay that reconnected under a rotated session label is a new identity to
+// the hub but is demonstrably working the item, so the old session's claim is
+// not reaped from under it.
+func TestClaimReaper_LeavesClaimHeldOnALiveConnectionUnderAnotherSession(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	grace := hub.claimLivenessGrace()
+	t0 := time.Now()
+	conn := &ContributorConnection{
+		profile:     &ContributorProfile{GitHubUsername: "worker", ContributorID: "c-worker", TrustTier: "contributor"},
+		session:     "b",
+		lastPong:    t0,
+		currentTask: &WSTaskAssign{TaskID: "t-1", Repo: "myorg/repo1", Number: 5},
+	}
+	hub.mu.Lock()
+	hub.connections["conn-b"] = conn
+	hub.mu.Unlock()
+	reaperSeedClaim(t, l, &t0, 5, "c-worker#a", "worker", "a")
+
+	if n := hub.reapStaleContributorClaims(t0.Add(2 * grace)); n != 0 {
+		t.Fatalf("reaper released %d claims held on a live connection, want 0", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 5); !ok {
+		t.Fatal("claim was released although a live connection holds the item")
+	}
+}
+
+// A claim re-asserted inside the grace window restarts the clock: it is not
+// released on the strength of the earlier observation, and only goes once the
+// re-asserted revision itself has been absent for the full window.
+func TestClaimReaper_DoesNotReleaseClaimReassertedInsideTheGraceWindow(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	grace := hub.claimLivenessGrace()
+	clock := time.Now()
+	l.SetNow(func() time.Time { return clock })
+	res, err := l.Claim(claims.Request{
+		Repo: "myorg/repo1", Issue: 25250, Holder: "worker", HolderID: "c-worker#a",
+		Kind: claims.KindContributor, Session: "a",
+	})
+	if err != nil || res.Outcome != claims.OutcomeClaimed {
+		t.Fatalf("seed claim: outcome=%v err=%v", res.Outcome, err)
+	}
+	firstObserved := clock
+
+	if n := hub.reapStaleContributorClaims(firstObserved); n != 0 {
+		t.Fatalf("reaper released %d claims on first observation, want 0", n)
+	}
+
+	// The relay re-asserts the claim inside the window (the resume path
+	// re-records it through claims.Ledger.Claim), which moves ExpiresAt.
+	clock = firstObserved.Add(time.Minute)
+	renewed, err := l.Claim(claims.Request{
+		Repo: "myorg/repo1", Issue: 25250, Holder: "worker", HolderID: "c-worker#a",
+		Kind: claims.KindContributor, Session: "a",
+	})
+	if err != nil || renewed.Outcome != claims.OutcomeRenewed {
+		t.Fatalf("renew claim: outcome=%v err=%v", renewed.Outcome, err)
+	}
+
+	// The window since the FIRST observation has now elapsed, but only one
+	// minute has passed since the re-assertion: the claim must survive.
+	if n := hub.reapStaleContributorClaims(firstObserved.Add(grace + time.Minute)); n != 0 {
+		t.Fatalf("reaper released %d re-asserted claims, want 0", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 25250); !ok {
+		t.Fatal("a claim re-asserted inside the grace window was released")
+	}
+
+	// Once the re-asserted revision itself has been absent for the window,
+	// it goes.
+	if n := hub.reapStaleContributorClaims(firstObserved.Add(2*grace + 2*time.Minute)); n != 1 {
+		t.Fatalf("reaper released %d claims after the re-asserted revision's window, want 1", n)
+	}
+	if _, ok := l.Lookup("myorg/repo1", 25250); ok {
+		t.Fatal("the re-asserted claim was never released")
+	}
+}
+
+// A claim held for a covering PR is the PR-held sweep's, not the reaper's: it
+// is supposed to outlive its holder's connection, and its release rule is the
+// #24247 verdict (every covering PR merged, issue not partially addressed).
+func TestClaimReaper_LeavesPRHeldClaimAlone(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	grace := hub.claimLivenessGrace()
+	t0 := time.Now()
+	c := reaperSeedClaim(t, l, &t0, 24142, "c-worker#a", "worker", "a")
+	if _, ok := l.HoldForPR("c-worker#a", c.Key(), "myorg/repo1", 900); !ok {
+		t.Fatal("seed PR hold")
+	}
+	for _, at := range []time.Time{t0, t0.Add(grace), t0.Add(5 * grace)} {
+		if n := hub.reapStaleContributorClaims(at); n != 0 {
+			t.Fatalf("reaper released %d PR-held claims at %v, want 0", n, at)
+		}
+	}
+	if held, ok := l.Lookup("myorg/repo1", 24142); !ok || held.PRNumber != 900 {
+		t.Fatalf("PR-held claim = %+v (live %v), want it kept for PR 900", held, ok)
+	}
+}
+
+// Human claims are never reaped, and neither is a legacy contributor claim
+// with no holder identity to attribute to a socket.
+func TestClaimReaper_NeverReleasesHumanOrUnattributedClaims(t *testing.T) {
+	hub, _, l := claimsHub(t)
+	grace := hub.claimLivenessGrace()
+	t0 := time.Now()
+	l.SetNow(func() time.Time { return t0 })
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 21411, Holder: "alice", Kind: claims.KindHuman}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 21412, Holder: "legacy", Kind: claims.KindContributor}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, at := range []time.Time{t0, t0.Add(grace), t0.Add(5 * grace)} {
+		if n := hub.reapStaleContributorClaims(at); n != 0 {
+			t.Fatalf("reaper released %d human/unattributed claims at %v, want 0", n, at)
+		}
+	}
+	if _, ok := l.Lookup("myorg/repo1", 21411); !ok {
+		t.Fatal("a human claim was released by the reaper")
+	}
+	if _, ok := l.Lookup("myorg/repo1", 21412); !ok {
+		t.Fatal("an unattributed contributor claim was released by the reaper")
+	}
+}
+
+// reaperSeedClaim records one contributor claim with the ledger clock pinned
+// to now.
+func reaperSeedClaim(t *testing.T, l *claims.Ledger, now *time.Time, issue int, holderID, holder, session string) claims.Claim {
+	t.Helper()
+	l.SetNow(func() time.Time { return *now })
+	res, err := l.Claim(claims.Request{
+		Repo: "myorg/repo1", Issue: issue, Holder: holder, HolderID: holderID,
+		Kind: claims.KindContributor, Session: session,
+	})
+	if err != nil || res.Outcome != claims.OutcomeClaimed {
+		t.Fatalf("seed claim #%d: outcome=%v err=%v", issue, res.Outcome, err)
+	}
+	return res.Claim
+}

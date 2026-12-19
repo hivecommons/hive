@@ -7,7 +7,7 @@ on:
     # 2-5h instead of hourly (#6627). :23 is not used by any other workflow.
     - cron: '23 * * * *'
   # Non-schedule backstop (#10877): schedule: delivery is starved (~one tick
-  # per 6-7h), so also measure v5 after each successful post-merge image build,
+  # per 6-7h), so also measure v6 after each successful post-merge image build,
   # mirroring tagged-release.yml's workflow_run trigger (#5318). The `gate`
   # job de-duplicates against cron and repeat events.
   workflow_run:
@@ -19,13 +19,14 @@ on:
   # v2-tests.yml's `coverage` job, which parses the coverprofile emitted by the
   # SAME sharded `go test -short -race -count=1` run that gates the PR, so PRs
   # run the test suite exactly once instead of twice. This workflow remains the
-  # scheduled hourly monitor for the v5 branch (the default branch, #9632),
-  # including the create-issue-on-coverage-drop machinery below.
+  # scheduled hourly monitor for the v6 branch (the default branch, #25272;
+  # v5 before that, #9632), including the create-issue-on-coverage-drop
+  # machinery below.
   #
-  # v5 is covered by the pre-merge half too: v2-tests.yml's `pull_request`
+  # v6 is covered by the pre-merge half too: v2-tests.yml's `pull_request`
   # filter is `branches: [v5, v6, v7]`, so the coverage floor already gates
-  # every v5 PR. This workflow is the hourly monitor for whatever lands on
-  # v5 between PRs (merge commits, direct pushes) and the issue-filer of
+  # every v6 PR. This workflow is the hourly monitor for whatever lands on
+  # v6 between PRs (merge commits, direct pushes) and the issue-filer of
   # record for a sustained drop.
   #
   # KEEP THE FLOORS IN SYNC: PKG_THRESHOLD below is duplicated in
@@ -47,7 +48,7 @@ jobs:
     if: >-
       github.event_name != 'workflow_run' || (
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_branch == 'v5' )
+      github.event.workflow_run.head_branch == 'v6' )
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -64,7 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           since=$(date -u -d '30 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
-          # runs[].head_sha is the v5 HEAD at trigger time, not the upstream
+          # runs[].head_sha is the v6 HEAD at trigger time, not the upstream
           # build's SHA, and a run whose `coverage` job this gate skipped still
           # concludes "success". Counting those as covering the commit made every
           # gate-only run block the next real measurement. Only a run whose
@@ -110,20 +111,22 @@ jobs:
       # On `schedule`/`workflow_dispatch` there is no PR ref, so pin explicitly
       # to the branch whose floor this gate reports on hourly.
       #
-      # That branch is v5 (#9632) — the default branch and the one Tide
-      # actually merges to. It was v4 (#3903) before that, and v2 before that;
-      # each move happened because the previous branch stopped being where the
-      # fleet lands work, so a gate measuring it was reporting on a branch
-      # nobody could fix from. Pinning to a frozen branch has repeatedly cost
-      # more than "stale numbers": moving v2->v4 surfaced 14 packages that
-      # never existed on v2 and so had never been subject to any floor.
+      # That branch is v6 (#25272) — the default branch and the one Tide
+      # actually merges to. It was v5 (#9632) before that, v4 (#3903) before
+      # that, and v2 before that; each move happened because the previous
+      # branch stopped being where the fleet lands work, so a gate measuring
+      # it was reporting on a branch nobody could fix from. Pinning to a frozen
+      # branch has repeatedly cost more than "stale numbers": moving v2->v4
+      # surfaced 14 packages that never existed on v2 and so had never been
+      # subject to any floor, and leaving the pin on v5 after the v6 cut filed
+      # #25272 for a crux/lanes test flake v6 had already fixed (e6f4e695f).
       #
       # (This workflow no longer runs on pull_request — the pre-merge floor
       # check lives in v2-tests.yml now, see #4112 — so the ref can be pinned
       # unconditionally.)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 'v5'
+          ref: 'v6'
 
       # Populate the shared node-local Go tool cache under the runner pods'
       # node-wide lock before setup-go, so parallel jobs on a cold cache (a

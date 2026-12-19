@@ -353,7 +353,7 @@ func readJSONFile(t *testing.T, path string, v interface{}) {
 // Guard against an accidental drift in which providers are considered
 // guard-supported.
 func TestContributorGuardProviders(t *testing.T) {
-	for _, p := range []string{"anthropic", "openai", "google", "aws-kiro"} {
+	for _, p := range []string{"anthropic", "openai", "google", "aws-kiro", "github"} {
 		if !contributorGuardProviders[p] {
 			t.Errorf("%q should be a guard-supported provider", p)
 		}
@@ -365,12 +365,12 @@ func TestContributorGuardProviders(t *testing.T) {
 
 // The publish-only default backend map (kubestellar/hive#6987) must flatten to
 // exactly QUOTA_GUARD_SUPPORTED_BACKENDS in bin/contributor-relay.js
-// ({claude, codex, agy, gemini, kiro}): a backend the relay guards but this map
+// ({claude, codex, agy, gemini, kiro, copilot}): a backend the relay guards but this map
 // omits gets no reading and silently stays on the unprovisioned admit; a
 // backend here the relay does not guard writes files nothing reads. Every
 // provider in the map must itself be guard-supported.
 func TestContributorGuardDefaultBackends_MatchesRelaySupportedSet(t *testing.T) {
-	want := map[string]bool{"claude": true, "codex": true, "agy": true, "gemini": true, "kiro": true}
+	want := map[string]bool{"claude": true, "codex": true, "agy": true, "gemini": true, "kiro": true, "copilot": true}
 	got := map[string]bool{}
 	for provider, backends := range contributorGuardDefaultBackends {
 		if !contributorGuardProviders[provider] {
@@ -673,11 +673,12 @@ func TestContributorBackendReadingPublisher_KeepsNotInstalledSkip(t *testing.T) 
 // at contributor startup instead of waiting forever for a reading.
 func TestContributorGuardBackendProvider_CoversTheRelaySupportedSet(t *testing.T) {
 	want := map[string]string{
-		"claude": "anthropic",
-		"codex":  "openai",
-		"agy":    "google",
-		"gemini": "google",
-		"kiro":   "aws-kiro",
+		"claude":  "anthropic",
+		"codex":   "openai",
+		"agy":     "google",
+		"gemini":  "google",
+		"kiro":    "aws-kiro",
+		"copilot": "github",
 	}
 	for backend, provider := range want {
 		got, ok := ContributorGuardBackendProvider(backend)
@@ -685,12 +686,12 @@ func TestContributorGuardBackendProvider_CoversTheRelaySupportedSet(t *testing.T
 			t.Errorf("ContributorGuardBackendProvider(%q) = %q,%v; want %q,true", backend, got, ok, provider)
 		}
 	}
-	for _, backend := range []string{"pi", "copilot", "bob", "goose", "opencode", ""} {
+	for _, backend := range []string{"pi", "bob", "goose", "opencode", ""} {
 		if _, ok := ContributorGuardBackendProvider(backend); ok {
 			t.Errorf("backend %q has no guard reading and must report unsupported", backend)
 		}
 	}
-	if _, ok := NewContributorBackendReadingPublisher(t.TempDir(), "", "copilot"); ok {
+	if _, ok := NewContributorBackendReadingPublisher(t.TempDir(), "", "pi"); ok {
 		t.Error("an unsupported backend must not get a publisher")
 	}
 }

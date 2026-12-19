@@ -12,13 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
 // rescanTestServer is the smallest server the rescan handler needs: an audit
-// log (auditFromRequest dereferences it) and a Dependencies carrying the hook
-// under test.
+// log (the rescan goroutine's s.AuditLog call writes to it) and a Dependencies
+// carrying the hook under test.
 func rescanTestServer(fn func(context.Context) (*ghpkg.ActionableResult, error)) *Server {
 	return &Server{
 		audit: &AuditLog{},
@@ -38,6 +39,19 @@ func postRescan(t *testing.T, s *Server) (*httptest.ResponseRecorder, ReposResca
 		_ = json.Unmarshal(w.Body.Bytes(), &got)
 	}
 	return w, got
+}
+
+func waitRescan(t *testing.T, s *Server) ReposRescanResult {
+	t.Helper()
+	return testutil.EventuallyValue(t, 5*time.Second, func() (ReposRescanResult, bool) {
+		w := httptest.NewRecorder()
+		s.handleReposRescanStatus(w, httptest.NewRequest(http.MethodGet, "/api/repos/rescan", nil))
+		var got ReposRescanResult
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got, got.Status != "in-progress"
+	}, "rescan never finished")
 }
 
 func sampleActionable() *ghpkg.ActionableResult {
@@ -76,10 +90,11 @@ func TestHandleReposRescan_ReportsFreshCounts(t *testing.T) {
 		return sampleActionable(), nil
 	})
 
-	w, got := postRescan(t, s)
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (body %s)", w.Code, w.Body.String())
+	w, accepted := postRescan(t, s)
+	if w.Code != http.StatusAccepted || accepted.Status != "in-progress" {
+		t.Fatalf("response = %d %+v, want 202 in-progress", w.Code, accepted)
 	}
+	got := waitRescan(t, s)
 	if calls != 1 {
 		t.Fatalf("rescan func called %d times, want 1", calls)
 	}
@@ -136,9 +151,10 @@ func TestReposRescanRouteRequiresDashboardAuth(t *testing.T) {
 		t.Fatalf("POST with auth: %v", err)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("authenticated status = %d, want %d", resp.StatusCode, http.StatusOK)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("authenticated status = %d, want %d", resp.StatusCode, http.StatusAccepted)
 	}
+	waitRescan(t, s)
 	if calls != 1 {
 		t.Fatalf("authenticated request ran rescan %d times, want 1", calls)
 	}
@@ -151,7 +167,8 @@ func TestHandleReposRescan_RepoCountFallsBackToConfig(t *testing.T) {
 	s := rescanTestServer(func(context.Context) (*ghpkg.ActionableResult, error) {
 		return &ghpkg.ActionableResult{}, nil
 	})
-	_, got := postRescan(t, s)
+	postRescan(t, s)
+	got := waitRescan(t, s)
 	if got.Repos != 2 {
 		t.Fatalf("repos = %d, want 2 (from Project.Repos)", got.Repos)
 	}
@@ -167,9 +184,10 @@ func TestHandleReposRescan_DebouncesRepeatPresses(t *testing.T) {
 		return sampleActionable(), nil
 	})
 
-	if w, _ := postRescan(t, s); w.Code != http.StatusOK {
-		t.Fatalf("first scan status = %d, want 200", w.Code)
+	if w, _ := postRescan(t, s); w.Code != http.StatusAccepted {
+		t.Fatalf("first scan status = %d, want 202", w.Code)
 	}
+	waitRescan(t, s)
 	w, got := postRescan(t, s)
 	if w.Code != http.StatusOK {
 		t.Fatalf("debounced status = %d, want 200", w.Code)
@@ -198,11 +216,13 @@ func TestHandleReposRescan_ScansAgainAfterDebounceWindow(t *testing.T) {
 		return sampleActionable(), nil
 	})
 	postRescan(t, s)
+	waitRescan(t, s)
 	s.repoRescanMu.Lock()
 	s.repoRescanAt = time.Now().Add(-repoRescanDebounce - time.Second)
 	s.repoRescanMu.Unlock()
 
-	_, got := postRescan(t, s)
+	postRescan(t, s)
+	got := waitRescan(t, s)
 	if calls != 2 {
 		t.Fatalf("rescan func called %d times, want 2", calls)
 	}
@@ -225,22 +245,18 @@ func TestHandleReposRescan_CollapsesConcurrentPresses(t *testing.T) {
 		return sampleActionable(), nil
 	})
 
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		postRescan(t, s)
-	}()
+	w, got := postRescan(t, s)
+	if w.Code != http.StatusAccepted || got.Status != "in-progress" {
+		t.Fatalf("first response = %d %+v", w.Code, got)
+	}
 	<-entered
 
-	w, got := postRescan(t, s)
-	if w.Code != http.StatusOK {
-		t.Fatalf("concurrent status = %d, want 200", w.Code)
-	}
-	if got.Status != "in-progress" {
-		t.Errorf("status = %q, want %q", got.Status, "in-progress")
+	w, got = postRescan(t, s)
+	if w.Code != http.StatusAccepted || got.Status != "in-progress" {
+		t.Fatalf("concurrent response = %d %+v", w.Code, got)
 	}
 	close(release)
-	<-done
+	waitRescan(t, s)
 	if calls != 1 {
 		t.Fatalf("rescan func called %d times, want 1", calls)
 	}
@@ -254,13 +270,39 @@ func TestHandleReposRescan_ForgeError(t *testing.T) {
 		return nil, errors.New("boom")
 	})
 	w, _ := postRescan(t, s)
-	if w.Code != http.StatusBadGateway {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusBadGateway)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202", w.Code)
+	}
+	if got := waitRescan(t, s); got.Status != "failed" || got.Error != "boom" {
+		t.Fatalf("failure result = %+v", got)
 	}
 	s.repoRescanMu.Lock()
 	armed := !s.repoRescanAt.IsZero()
 	s.repoRescanMu.Unlock()
 	if armed {
 		t.Fatal("a failed scan armed the debounce; the retry would be refused")
+	}
+}
+
+func TestHandleReposRescan_PanicReleasesInFlight(t *testing.T) {
+	s := rescanTestServer(func(context.Context) (*ghpkg.ActionableResult, error) {
+		panic("enumeration exploded")
+	})
+	w, _ := postRescan(t, s)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202", w.Code)
+	}
+	if got := waitRescan(t, s); got.Status != "failed" || got.Error == "" {
+		t.Fatalf("panic result = %+v, want failed with an error", got)
+	}
+	s.repoRescanMu.Lock()
+	inFlight := s.repoRescanInFlight
+	armed := !s.repoRescanAt.IsZero()
+	s.repoRescanMu.Unlock()
+	if inFlight {
+		t.Fatal("a panicking scan left repoRescanInFlight stuck true")
+	}
+	if armed {
+		t.Fatal("a panicking scan armed the debounce; the retry would be refused")
 	}
 }

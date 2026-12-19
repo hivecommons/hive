@@ -60,6 +60,7 @@ func gitLabSweeperFor(cfg *config.Config, deps forgejoSweepDeps) *forgesweep.Swe
 	}
 	return &forgesweep.Sweeper{
 		Repos:            repos,
+		Org:              cfg.Project.Org,
 		API:              func(repo string) (forge.SweepAPI, error) { return gitLabSweepAPIForRepo(cfg, repo) },
 		AutoMergeEnabled: cfg.RepoAutoMergeEnabled,
 		AutoMergeLabel:   cfg.Governor.Labels.AutoMerge,

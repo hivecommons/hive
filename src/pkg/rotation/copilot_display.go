@@ -34,9 +34,8 @@ var copilotUserTokenPath = "/data/copilot-user-token"
 // call: ccleft's own discovery would fall back to GH_TOKEN, GITHUB_TOKEN or a
 // gh login, which on a hive can be a different account from the agents'.
 //
-// The reading is display-only: "github" is not a contributor-guard provider
-// (contributorGuardProviders), so publishContributorReading never writes it
-// and no relay holds work on it.
+// The reading is display-only: NewContributorReadingPublisher does not map
+// this source to any contributor backend pool, so no relay holds work on it.
 type copilotDisplaySource struct {
 	ccleftHeadroomSource
 	token func() string

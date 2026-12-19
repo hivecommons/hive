@@ -175,6 +175,9 @@
     .oc-clanker-agent-list { display: flex; flex-direction: column; gap: var(--sp-1); }
     .oc-clanker-agent { cursor: default; }
     .oc-clanker-owner { color: var(--muted); font-size: var(--fs-2xs); }
+    /* Instance count on a person+role row that collapsed N relay instances
+       into one line. The per-instance relay ids stay in the row's hover. */
+    .oc-clanker-count { flex-shrink: 0; margin-left: var(--sp-1); color: var(--muted); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
     .oc-doctor-row { width: 100%; text-align: left; background: transparent; border: 0; cursor: pointer; font: inherit; }
     .oc-doctor-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .oc-doctor-empty { padding: var(--sp-2) var(--sp-4); color: var(--muted); font-size: var(--fs-2xs); }
@@ -381,3 +384,95 @@
     .oc-effect-badge.oc-effect-gates {
       color: var(--muted);
     }
+
+    /* ── Expandable nav rows ─────────────────────────────────────────────
+       A row keeps its flat link and badge; a disclosure button beside it
+       reveals that section's children. Collapsed on every fresh render. */
+    .oc-nav-expandable { display: block; }
+    .oc-nav-row { display: flex; align-items: center; gap: var(--sp-1); }
+    .oc-nav-row > .oc-nav-item { flex: 1 1 auto; min-width: 0; }
+    /* Chevron first, matching the Agents and Hive Doctors tree rows
+       (operator, 2026-12): the disclosure keeps its gutter and hit target,
+       and the item drops its own left padding so the icon follows the
+       chevron rather than being indented twice. The button reaches into the
+       item's own left margin by one spacing step and hands it back as a
+       negative right margin, so the arrow can sit flush against the icon at
+       the tree rows' gap without moving the icon or the badge. */
+    .oc-nav-row:has(> .oc-nav-disclosure) { gap: var(--oc-nav-item-gap); padding-left: var(--sp-4); }
+    .oc-nav-row:has(> .oc-nav-disclosure) > .oc-nav-item { padding-left: var(--sp-0); }
+    .oc-nav-disclosure {
+      flex: none; width: calc(var(--sp-7) + var(--sp-4)); height: var(--sp-7);
+      padding: var(--sp-0); margin: 1px 0;
+      margin-right: calc(-1 * var(--sp-4));
+      border: 1px solid transparent; border-radius: var(--r-sm);
+      background: transparent; color: var(--muted);
+      font: inherit; line-height: 1; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: flex-end;
+    }
+    .oc-nav-disclosure:hover { color: var(--text); background: var(--surface-2); }
+    .oc-nav-disclosure:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+    /* One chevron for the six disclosures and the tree rows: the same glyph
+       (▼), the same --fs-2xs size and normal line height as .oc-tree-arrow,
+       and the same rotation (down when expanded, right when collapsed). The
+       tree chevron is a bare span, so matching its line box, not a 1em one,
+       is what makes the two arrows the same size on screen. */
+    .oc-nav-disclosure-arrow {
+      font-size: var(--fs-2xs); line-height: normal;
+      display: inline-block; transition: transform 0.15s; transform: rotate(-90deg);
+    }
+    .oc-nav-disclosure[aria-expanded="true"] .oc-nav-disclosure-arrow { transform: none; }
+    /* Touch tiers: the button grows to the row height the tree chevrons get
+       their tap target from and is never smaller than its desktop box; the
+       flush-right arrow keeps its position and size. */
+    @media (hover: none), (pointer: coarse) {
+      .oc-nav-disclosure { height: auto; align-self: stretch; }
+    }
+    .oc-nav-children { padding: var(--sp-1) var(--sp-0) var(--sp-2); }
+    .oc-nav-children.collapsed { display: none; }
+    /* The wrapper follows the row it holds: when the section is hidden for
+       this viewer (role gate, feature flag, experience layer or an explicit
+       hide), the whole expandable entry goes with it, disclosure included. */
+    .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item[hidden]),
+    .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item.xp-nav-hidden),
+    .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item[data-role-hidden="true"]),
+    .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item.dashboard-section-hidden) { display: none; }
+    .oc-nav-child {
+      display: flex; align-items: center; gap: var(--sp-3);
+      width: calc(100% - 16px); margin: 1px 8px;
+      padding: var(--sp-2) var(--oc-nav-item-pad-x) var(--sp-2) calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--sp-4));
+      border: 0; border-radius: var(--r); background: transparent;
+      color: var(--muted); font: inherit; font-size: var(--fs-sm);
+      line-height: 1.35; text-align: left; cursor: pointer;
+    }
+    .oc-nav-child:hover { background: var(--bg); color: var(--text); }
+    .oc-nav-child:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+    .oc-nav-child-icon { flex: none; display: inline-flex; align-items: center; }
+    /* The person tile matches the Customers row's `.customers-avatar`
+       (1.75rem box, tinted background): the owner compared the two lists and
+       asked for the same size and treatment. The picture is a fill layer
+       (100% of the box), never an inline px, so a density rescale cannot
+       leave the background showing around the face. */
+    .oc-nav-child-avatar {
+      flex: none; position: relative; display: inline-grid; place-items: center;
+      width: 1.75rem; height: 1.75rem; border-radius: var(--r-pill);
+      overflow: hidden; background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+      color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-semibold);
+    }
+    .oc-nav-child-avatar-img {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; border-radius: var(--r-pill); background: var(--surface);
+    }
+    .oc-nav-child-initial { line-height: 1; }
+    .oc-nav-child-when { flex: none; font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; color: var(--muted); }
+    .oc-nav-child-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .oc-nav-child-meta { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-2xs); color: var(--muted); }
+    /* The customer classification column: the section list's pills, kept inline
+       so several read as one classification instead of a run of words. */
+    .oc-nav-child-pills { display: inline-flex; align-items: center; gap: var(--sp-1); }
+    .oc-nav-child-count { margin-left: auto; flex: none; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+    .oc-nav-children-viewall { color: var(--blue); }
+    .oc-nav-child-empty, .oc-nav-child-error {
+      padding: var(--sp-2) var(--oc-nav-item-pad-x) var(--sp-2) calc(var(--oc-nav-item-pad-x) + var(--oc-nav-child-inset) + var(--sp-4));
+      font-size: var(--fs-2xs); color: var(--muted);
+    }
+    .oc-nav-child-error { color: var(--red); }

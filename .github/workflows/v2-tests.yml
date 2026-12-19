@@ -567,12 +567,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { lane: dashboard, pkg: pkg/dashboard, idx: 1, total: 6 }
-          - { lane: dashboard, pkg: pkg/dashboard, idx: 2, total: 6 }
-          - { lane: dashboard, pkg: pkg/dashboard, idx: 3, total: 6 }
-          - { lane: dashboard, pkg: pkg/dashboard, idx: 4, total: 6 }
-          - { lane: dashboard, pkg: pkg/dashboard, idx: 5, total: 6 }
-          - { lane: dashboard, pkg: pkg/dashboard, idx: 6, total: 6 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 1, total: 7 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 2, total: 7 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 3, total: 7 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 4, total: 7 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 5, total: 7 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 6, total: 7 }
+          - { lane: dashboard, pkg: pkg/dashboard, idx: 7, total: 7 }
           - { lane: scheduler, pkg: pkg/scheduler, idx: 1, total: 3 }
           - { lane: scheduler, pkg: pkg/scheduler, idx: 2, total: 3 }
           - { lane: scheduler, pkg: pkg/scheduler, idx: 3, total: 3 }
@@ -1422,16 +1423,20 @@ jobs:
   test-dashboard-shuffle:
     needs: [required-context-scope, list-packages]
     if: ${{ (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-tests == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
-    name: test (dashboard shuffle ${{ matrix.idx }}/5)
+    name: test (dashboard shuffle ${{ matrix.idx }}/6)
     strategy:
       fail-fast: false
       matrix:
-        # Five slices (was three; slices ran 400-490s on 2026-12-17, the v2
-        # Tests critical path). Not two: the slice regex is passed as ONE argv string
-        # and Linux caps a single argument at 128 KiB (MAX_ARG_STRLEN). At
-        # ~6600 dashboard test functions a 1/2 slice is ~130 KiB and gotestsum
-        # fails to exec with "Argument list too long"; 1/3 left headroom and 1/5 leaves more.
-        idx: [1, 2, 3, 4, 5]
+        # Six slices (was five, and three before that; slices ran 400-490s on
+        # 2026-12-17, the v2 Tests critical path, and median 308-338s / p90
+        # 366-389s across 14 merged code PRs on 2026-12-18). Six lands at about
+        # 270s, under the 312s median of the slowest other shard (rest 1/4), so
+        # more slices would add runner setup without shortening the lane. Not two:
+        # the slice regex is passed as ONE argv string and Linux caps a single
+        # argument at 128 KiB (MAX_ARG_STRLEN). At ~6600 dashboard test functions
+        # a 1/2 slice is ~130 KiB and gotestsum fails to exec with "Argument list
+        # too long"; 1/3 left headroom and more slices leave more.
+        idx: [1, 2, 3, 4, 5, 6]
     runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
@@ -1680,7 +1685,7 @@ jobs:
       - name: Surface flaky reruns
         id: flaky-reruns
         if: ${{ steps.select.outputs.run == 'true' && (always()) }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-gotestsum-flake-summary.sh" "flaky-tests-dashboard-shuffle-${{ matrix.idx }}.txt" "dashboard shuffle ${{ matrix.idx }}/5"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-gotestsum-flake-summary.sh" "flaky-tests-dashboard-shuffle-${{ matrix.idx }}.txt" "dashboard shuffle ${{ matrix.idx }}/6"
 
       - name: Upload flaky rerun report
         if: ${{ steps.select.outputs.run == 'true' && (always() && steps.flaky-reruns.outputs.has-flakes == 'true') }}
@@ -1693,7 +1698,7 @@ jobs:
 
       - name: Slowest tests in this lane
         if: ${{ steps.select.outputs.run == 'true' && (always()) }}
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/slowest-tests.sh" "dashboard shuffle ${{ matrix.idx }}/5" test-dashboard-shuffle-${{ matrix.idx }}.log
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/slowest-tests.sh" "dashboard shuffle ${{ matrix.idx }}/6" test-dashboard-shuffle-${{ matrix.idx }}.log
 
       - name: Upload shuffle log
         if: ${{ steps.select.outputs.run == 'true' && (failure()) }}

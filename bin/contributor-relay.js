@@ -81,6 +81,7 @@ const DEFAULT_NEEDS_DECISION_LABEL = 'needs-decision';
 // Leveled local audit (hivecommons/hive#13456): levels, redaction, the
 // commands shim's row shape and reasoning binding. See bin/lib/relay-audit.js.
 const relayAudit = require('./lib/relay-audit.js');
+const fixPush = require('./lib/fix-push.js');
 const {
   parsePiModelSelection,
   redactPiCredentials,
@@ -350,6 +351,11 @@ function relayPidFileNameFor(key) {
 const INSTANCE_KEY = relayInstanceKey();
 const RELAY_PID_FILE = process.env.HIVE_RELAY_PID_FILE
   || path.join(CONTRIBUTOR_CONFIG_DIR, relayPidFileNameFor(INSTANCE_KEY));
+// Scope the startup sweep to this instance even when two relays share the
+// primary cache's parent directory.
+const FIX_PUSH_DIR = path.join(path.dirname(path.resolve(GH_TOKEN_CACHE)),
+  `hive-fix-push-${createHash('sha256').update(path.resolve(RELAY_PID_FILE)).digest('hex').slice(0, 24)}`);
+const fixPushOwners = new Map();
 const HUBS_SEEN_FILE = process.env.HIVE_HUBS_SEEN_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'hubs-seen.json');
 const RELAY_STATUS_FILE = process.env.HIVE_RELAY_STATUS_FILE || path.join(CONTRIBUTOR_CONFIG_DIR, 'relay-status.json');
 const relaySession = randomUUID();
@@ -1311,9 +1317,14 @@ function quotaPoolActive() { return quotaPool !== null; }
 // / #6833). On these, the Go rotation probers publish a normalized reading into
 // the pool directory, so "no reading yet" is a transient startup/torn state to
 // HOLD on, not the permanent `unprovisioned` admit an unsupported backend gets.
-// `pi` fronts anthropic and `gemini` fronts google in the default rotation set.
-const QUOTA_GUARD_SUPPORTED_BACKENDS = new Set(['claude', 'codex', 'agy', 'gemini', 'kiro']);
-const quotaBackendSupported = QUOTA_GUARD_SUPPORTED_BACKENDS.has(BACKEND);
+// `gemini` fronts google and `copilot` fronts github in the default rotation set.
+const QUOTA_GUARD_SUPPORTED_BACKENDS = new Set(['claude', 'codex', 'agy', 'gemini', 'kiro', 'copilot']);
+// The standalone publisher only writes Copilot readings with a positive
+// monthly allowance. Otherwise retain the unprovisioned budget/admit path.
+const copilotAllowance = (process.env.HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE || '').trim();
+const quotaBackendSupported = QUOTA_GUARD_SUPPORTED_BACKENDS.has(BACKEND)
+  && (BACKEND !== 'copilot' || (/^\+?\d+$/.test(copilotAllowance) && Number(copilotAllowance) > 0
+    && BigInt(copilotAllowance) <= 9223372036854775807n));
 
 // The pool-keyed reading file the Go publisher writes and this relay reads when
 // no reading env var is set. Same directory and key as the #6953 store, its own
@@ -1746,10 +1757,11 @@ function warnQuotaGuardUnprovisionedOnce() {
     return;
   }
   if (BACKEND === 'copilot') {
-    console.warn('Contributor quota guard: the copilot backend has no built-in quota reader (no premium-request reading), ' +
+    console.warn('Contributor quota guard: the copilot backend has no quota reading configured, ' +
       (QUOTA_UNPROVISIONED_ADMIT
         ? 'and HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED=admit is set, so tasks run without quota protection and may consume paid premium requests. '
         : 'so work is held (quota_unmeasurable) until you choose one of: ' +
+          '(0) HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE=<n> to turn on the built-in premium-request reading; ' +
           '(1) a capped budget: hivectl hives relay edit <name> --budget-kind pay_per_use --monthly-cap <usd> ' +
           '(or HIVE_CONTRIBUTOR_BUDGET_KIND=pay_per_use and HIVE_CONTRIBUTOR_BUDGET_MONTHLY_CAP_USD=<usd>); ' +
           '(2) HIVE_CONTRIBUTOR_QUOTA_READING_FILE or HIVE_CONTRIBUTOR_QUOTA_READING_JSON with your own reading; ' +
@@ -2166,8 +2178,10 @@ function detectRelayVersion() {
 // a wire-contract change under the additive-versioning rule (see
 // contributorProtocolVersion), so RELAY_PROTOCOL_VERSION is deliberately NOT
 // bumped here and stays in step with the hub, keeping
-// TestRelayProtocolVersionMatchesHub honest.
+// TestRelayProtocolVersionMatchesHub honest. Lent push is advertised only
+// outside admission checks and when Git is at least 2.31.
 const RELAY_CAPABILITIES = ['quota_preflight_v1', 'standby_v1', 'run-stage', 'fix_pr_interrupt_v1', 'forgejo_contributor_v1', 'console_diagnostics_v1'];
+if (!CHECK_ADMISSION && fixPush.supportsGit()) RELAY_CAPABILITIES.push('fix_lent_push_v1');
 
 // ── Stage-072 `fix-pr` interrupts (hivecommons/hive#12436) ──────────────────
 // When one of this contributor's earlier PRs goes red the hub pushes a
@@ -4965,6 +4979,16 @@ function sendTo(hub, msg) {
   // rationale. Everything else about the task is unchanged — it still runs,
   // still ticks locally, and still reports task_complete/ready when it ends.
   if (msg && HUB_OWNERSHIP_FRAMES.has(msg.type) && isLocalOnlyTaskId(msg.task_id)) return;
+  const lent = msg && fixPushOwners.get(msg.task_id);
+  if (lent && lent.hub === hub && lent.task.task_gen === msg.task_gen) {
+    if (msg.type === 'task_complete' || msg.type === 'task_failed') {
+      try { msg = { ...msg, ...fixPush.readResult(FIX_PUSH_DIR, msg.task_id) }; }
+      catch (_) { console.warn('Could not read lent push result'); }
+      dropFixPush(msg.task_id);
+    } else if (msg.type === 'task_declined' || msg.type === 'task_release') {
+      dropFixPush(msg.task_id);
+    }
+  }
   recordAuditForFrame(hub, msg);
   recordActivityForFrame(msg);
   // #6541: while the provider has refused this account on quota, do not ask for
@@ -5214,7 +5238,8 @@ function contributeStatusURL(hub) {
     const u = new URL(hub.sourceURL || hub.url);
     if (u.protocol === 'ws:') u.protocol = 'http:';
     if (u.protocol === 'wss:') u.protocol = 'https:';
-    u.pathname = '/api/contribute/status';
+    const prefix = u.pathname.match(/^(.*)\/(?:api\/contribute\/ws|contribute)\/?$/);
+    u.pathname = (prefix ? prefix[1] : '') + '/api/contribute/status';
     u.search = '';
     u.hash = '';
     return u;
@@ -9760,7 +9785,9 @@ function resolveTaskPrompt(task) {
     return branch ? `${withCache}\n\nName your branch exactly ${branch} and open the pull request from it; a PR from any other branch is not credited to this task.` : withCache;
   }
   if (task.kind !== FIX_PR_KIND) return resolved;
-  return `${resolved}\n\n${FIX_PR_SIGNOFF_REQUIREMENT}`;
+  const withPush = lentFixPR(task) ? resolved.replace(/\$HIVE_FIX_PUSH\b/g, () =>
+    `HIVE_FIX_PUSH_DIR=${shellQuote(FIX_PUSH_DIR)} HIVE_FIX_PUSH_TASK=${shellQuote(task.task_id)} ${shellQuote(process.execPath)} ${shellQuote(path.join(__dirname, 'lib', 'fix-push.js'))}`) : resolved;
+  return `${withPush}\n\n${FIX_PR_SIGNOFF_REQUIREMENT}`;
 }
 
 // installRepoToolchain runs bin/repo-toolchain.sh against the task's checkout
@@ -9950,6 +9977,66 @@ function fixPRHeldTask(taskId) {
   if (heldBehind) return heldBehind.task;
   if (preemptingFix && preemptingFix.task_id === taskId) return preemptingFix;
   return null;
+}
+
+function lentFixPR(task) {
+  const prs = task?.fix_prs;
+  return task?.kind === FIX_PR_KIND && Array.isArray(prs) && prs.length === 1 &&
+    prs[0]?.lent_push === true ? prs[0] : null;
+}
+
+function fixPushAssignment(taskID) {
+  if (currentTask?.task_id === taskID) return { task: currentTask, hub: currentTaskHub() };
+  const waiting = parallelFixes.get(taskID)
+    || deferredFixes.find(entry => entry.task.task_id === taskID)
+    || heldFixes.find(entry => entry.task.task_id === taskID);
+  if (waiting) return waiting;
+  if (preemptingFix?.task_id === taskID) return { task: preemptingFix, hub: preemptingFix._hub };
+  return null;
+}
+
+function receiveFixPushCredential(hub, msg) {
+  if (shuttingDown || !RELAY_CAPABILITIES.includes('fix_lent_push_v1') ||
+      typeof msg.task_id !== 'string' || !msg.task_id) return;
+  const assignment = fixPushAssignment(msg.task_id);
+  const pr = lentFixPR(assignment?.task);
+  if (!pr || assignment.hub !== hub || msg.task_gen !== assignment.task.task_gen ||
+      typeof msg.repo !== 'string' || typeof pr.repo !== 'string' ||
+      msg.repo.toLowerCase() !== pr.repo.toLowerCase() || msg.number !== pr.number) {
+    console.log('Ignoring lent push credential for an unowned or mismatched task');
+    return;
+  }
+  const old = fixPushOwners.get(msg.task_id);
+  if (old && old.hub !== hub) return;
+  try {
+    if (fixPush.writeRecord(FIX_PUSH_DIR, {
+      task_id: msg.task_id, task_gen: msg.task_gen, host: assignment.task.host,
+      repo: pr.repo, number: pr.number,
+      head_repo: pr.head_repo, head_ref: pr.head_ref, head_sha: pr.head_sha,
+      token: msg.github_token, expires_at: msg.token_expires_at,
+    })) {
+      fixPushOwners.set(msg.task_id, assignment);
+      noteAuditTokenEvent(auditFactsForTask(assignment.task), old ? 'token_renewed' : 'token_received');
+    } else {
+      console.warn('Ignoring invalid lent push credential');
+    }
+  } catch (_) {
+    console.warn('Could not store lent push credential');
+  }
+}
+
+function dropFixPush(taskID) {
+  try {
+    fixPush.deleteRecord(FIX_PUSH_DIR, taskID);
+    fixPushOwners.delete(taskID);
+  } catch (_) {
+    console.warn('Could not remove lent push credential');
+  }
+}
+
+function sweepFixPushCredentials() {
+  try { fixPush.deleteLeftovers(FIX_PUSH_DIR); }
+  catch (_) { console.warn('Could not sweep lent push credentials'); }
 }
 
 function fixPRWorkspaceDir(task) {
@@ -10240,7 +10327,7 @@ function settleReworkSubagent(taskId, ok, resultOrReason) {
   }
 }
 
-function settlePreemptingFix(ok, reason) {
+function settlePreemptingFix(ok, reason, revoked = false) {
   const fix = preemptingFix;
   if (!fix) return;
   preemptingFix = null;
@@ -10250,14 +10337,16 @@ function settlePreemptingFix(ok, reason) {
     clearTaskFooter();
   }
   const hub = fix._hub || currentTaskHub() || hubs[activeHubIndex];
-  if (ok) {
+  if (revoked) {
+    console.log(`fix-pr ${fixPRLabel(fix)}: preempting fix revoked`);
+  } else if (ok) {
     sendTo(hub, { type: 'task_complete', seq: nextSeq(), task_id: fix.task_id, task_gen: fix.task_gen, result: 'completed', summary: `fix-pr ${fixPRLabel(fix)}: agent reported the fix pushed (preempt mode)` });
   } else {
     // The agent ran, was told to fix the PR, and reported it could not: work
     // attempted and failed on its merits (#22321).
     sendTo(hub, { type: 'task_failed', seq: nextSeq(), task_id: fix.task_id, task_gen: fix.task_gen, reason, failure_kind: 'task' });
   }
-  console.log(`fix-pr ${fixPRLabel(fix)}: preempting fix ${ok ? 'completed' : 'failed: ' + reason}`);
+  if (!revoked) console.log(`fix-pr ${fixPRLabel(fix)}: preempting fix ${ok ? 'completed' : 'failed: ' + reason}`);
   if (deferredFixes.length && currentTask && CONTRIBUTOR_MODE !== MODE_HEADLESS) {
     while (deferredFixes.length) {
       const next = deferredFixes.shift();
@@ -10317,7 +10406,8 @@ function startReworkFanout(hub, trigger) {
     return false;
   }
   // Cap: max subagents per task (per fan-out cycle), bounded by remaining concurrency capacity
-  const fixesToFanOut = deferredFixes.slice(0, Math.min(REWORK_MAX_PER_TASK, remainingCapacity));
+  const fixesToFanOut = deferredFixes.filter(({ task }) => !lentFixPR(task))
+    .slice(0, Math.min(REWORK_MAX_PER_TASK, remainingCapacity));
   if (fixesToFanOut.length === 0) return false;
 
   console.log(`Rework fan-out: dispatching ${fixesToFanOut.length} deferred fix(es) to subagents (cap per task: ${REWORK_MAX_PER_TASK}, concurrent: ${REWORK_MAX_SUBAGENTS}, remaining: ${remainingCapacity})`);
@@ -10371,7 +10461,7 @@ function startReworkFanout(hub, trigger) {
   tmuxSendKeys(prompt);
 
   // Remove the fanned-out fixes from deferredFixes (they're now in-flight)
-  deferredFixes.splice(0, fixesToFanOut.length);
+  for (const fix of fixesToFanOut) deferredFixes.splice(deferredFixes.indexOf(fix), 1);
 
   return true;
 }
@@ -12933,8 +13023,8 @@ const PR_ATTRIBUTION_UNKNOWN = 'unknown';
 // moved since, to a commit made after the task started, is the fix. A head
 // still at the queued SHA, or moved to a commit older than the task (a push
 // before dispatch), is refuted; a lookup that cannot compare them is UNKNOWN. Rules 1 and 3 still apply,
-// except that an operator reroute (rerouted_from) grants another
-// contributor's PR to this one, so its author is not compared.
+// except that an operator reroute or a lent push grants another contributor's
+// PR to this one, so its author is not compared.
 function prAttributionEvidence(meta, opts) {
   const o = opts || {};
   if (!meta || typeof meta !== 'object') {
@@ -12958,7 +13048,8 @@ function prAttributionEvidence(meta, opts) {
         reason: `this fix-pr task's target PR, but it merged ${meta.mergedAt}, before this task started` };
     }
     const author = meta.author && typeof meta.author === 'object' ? (meta.author.login || '') : '';
-    if (!fixTarget.rerouted_from && knownLogin && author && author.toLowerCase() !== knownLogin.toLowerCase()) {
+    if (!fixTarget.rerouted_from && fixTarget !== lentFixPR(o.task) &&
+        knownLogin && author && author.toLowerCase() !== knownLogin.toLowerCase()) {
       return { status: PR_ATTRIBUTION_REFUTED, fixTarget: true,
         reason: `this fix-pr task's target PR, but authored by ${author}, not ${knownLogin}` };
     }
@@ -17603,6 +17694,10 @@ function handleMessage(data, hub) {
       }));
       break;
 
+    case 'fix_push_credential':
+      receiveFixPushCredential(hub, msg);
+      break;
+
     case 'token_refresh':
       if (!currentTask || currentTaskHub() !== hub) {
         console.log(`Ignoring token_refresh from ${hub.url} — it does not own the active task`);
@@ -17650,7 +17745,33 @@ function handleMessage(data, hub) {
       break;
     }
 
-    case 'task_revoke':
+    case 'task_revoke': {
+      const assignment = fixPushAssignment(msg.task_id);
+      if (lentFixPR(assignment?.task)) {
+        if (assignment.hub !== hub || (msg.task_gen && msg.task_gen !== assignment.task.task_gen)) break;
+        dropFixPush(msg.task_id);
+        if (assignment.task === preemptingFix) {
+          tmuxSendKeys('The hive revoked the lent rework task. Stop working on it; do not push.');
+          settlePreemptingFix(false, 'revoked', true);
+          break;
+        }
+        const parallel = parallelFixes.get(msg.task_id);
+        if (parallel) {
+          thawParallelFix(parallel);
+          parallel.released = true;
+          parallel.timer?.clear();
+          parallelFixes.delete(msg.task_id);
+          parallel.child?.kill(BACKEND === 'cline' ? 'SIGTERM' : 'SIGKILL');
+          if (releaseHeldFixes(hub)) requestWork(hub, 'held_fix_released');
+          break;
+        }
+        const queue = deferredFixes.includes(assignment) ? deferredFixes : heldFixes;
+        const i = queue.indexOf(assignment);
+        if (i !== -1) {
+          queue.splice(i, 1);
+          break;
+        }
+      }
       if (parkedTasks.has(msg.task_id) && parkedTasks.get(msg.task_id).hub === hub) {
         dropParkedTask(msg.task_id, `the hive revoked it (${sanitizeHubText(msg.reason)})`);
         break;
@@ -17723,6 +17844,7 @@ function handleMessage(data, hub) {
       if (hub.disabled) chooseHubForNextTask('task_revoke');
       if (CONTRIBUTOR_MODE === MODE_HEADLESS) requestWork(hubs[activeHubIndex], 'task_revoke_headless');
       break;
+    }
 
     case 'task_unavailable':
       // #7732: the hub's explicit "nothing for you" answers the outstanding
@@ -18040,6 +18162,7 @@ function connect() {
 }
 
 function cleanup() {
+  for (const taskID of fixPushOwners.keys()) dropFixPush(taskID);
   if (quotaHoldTimer) { clearTimeout(quotaHoldTimer); quotaHoldTimer = null; }
   if (githubLoginCheckTimer) { clearInterval(githubLoginCheckTimer); githubLoginCheckTimer = null; }
   if (batchCheckTimer) { clearInterval(batchCheckTimer); batchCheckTimer = null; }
@@ -18131,6 +18254,7 @@ if (!CHECK_ADMISSION) {
 // handlers must be synchronous; a bare unlink is, and it is a no-op when
 // cleanup() already dropped the credential (or none was ever written).
   process.on('exit', () => {
+    for (const taskID of fixPushOwners.keys()) dropFixPush(taskID);
     try { fs.unlinkSync(GH_TOKEN_CACHE); } catch (_) {}
     try { fs.unlinkSync(FORGEJO_TOKEN_CACHE); } catch (_) {}
     clearTaskFooter();
@@ -18617,6 +18741,8 @@ if (CHECK_ADMISSION) {
     REWORK_FAILED_MARKER,
     activeReworkSubagents,
     deferredFixes,
+    startReworkFanout,
+    FIX_PUSH_DIR,
     scanPaneForReworkMarkers,
     relaySupportsParallelFixes,
     fixPRIdentity,
@@ -18767,6 +18893,7 @@ if (CHECK_ADMISSION) {
     relocateRetiredHiveURL,
     normalizeRetiredHiveURL,
     hubWsURL,
+    contributeStatusURL,
     hiveNameSlug,
     hiveDisplayName,
     hubPublicURL,
@@ -18883,6 +19010,7 @@ if (CHECK_ADMISSION) {
   // against our own predecessor.
   waitForReexecHandoff();
   if (!claimRelayPidRecord()) process.exit(1);
+  sweepFixPushCredentials();
   writeRelayPidFile();
   writeRelayStatus();
   // Launch-time auto-update check. On a re-exec this process becomes the

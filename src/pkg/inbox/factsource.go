@@ -96,11 +96,18 @@ func itemFromFact(fm map[string]string, body, layer, path string) Item {
 	it.HasTranscript = sections["transcript"] != ""
 	it.Pending = it.Summary == "" && !it.HasTranscript
 	it.FactState = factState(fm, it.Pending)
-	for _, key := range []string{"attr_recorded_at", "synthesized"} {
-		if t, err := time.Parse(time.RFC3339, fm[key]); err == nil {
-			it.RecordedAt = t.UTC()
-			break
-		}
+	// The item's own recorded time first. When the source never gave one, the
+	// fact's synthesis time and then the fact file's modification time on
+	// this hive stand in, marked as ingest times (dates.go) so the dashboard
+	// never presents one as a recording date.
+	if t, err := time.Parse(time.RFC3339, fm["attr_recorded_at"]); err == nil {
+		it.RecordedAt = t.UTC()
+	} else if t, err := time.Parse(time.RFC3339, fm["synthesized"]); err == nil {
+		it.RecordedAt = t.UTC()
+		it.DateSource = DateSourceIngest
+	} else if fi, err := os.Stat(path); err == nil {
+		it.RecordedAt = fi.ModTime().UTC()
+		it.DateSource = DateSourceIngest
 	}
 	if ms, err := strconv.ParseInt(fm["attr_duration_ms"], 10, 64); err == nil {
 		it.DurationMS = ms

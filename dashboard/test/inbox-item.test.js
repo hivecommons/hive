@@ -41,6 +41,9 @@ function makeContext(role) {
     _inboxContent: {},
     _inboxTranscribing: new Set(),
     INBOX_TX_STATUS_LABELS: { queued: 'Transcription queued', running: 'Transcribing', done: 'Machine transcript', failed: 'Transcription failed', skipped: 'Not transcribed' },
+    // The date-resolution helpers (inbox.js) build the meta line's date
+    // fragment; the server resolves every item's date (pkg/inbox/dates.go).
+    INBOX_INGEST_DATE_TITLE: (indexHtml.match(/const INBOX_INGEST_DATE_TITLE = '([^']+)'/) || [])[1],
     // The mail layer (inbox-folders.js / inbox-mail.js) is not under test
     // here; the page's gates resolve to "no folders" in this sandbox.
     inboxFoldersEnabled: () => false,
@@ -65,7 +68,7 @@ function makeContext(role) {
     Array,
   };
   vm.createContext(ctx);
-  for (const fn of ['inboxIconSvg', 'inboxTitleParts', 'inboxMarkdownToText', 'inboxFactStateHtml', 'inboxFactLayer', 'inboxSharePillText', 'inboxShareTargetHref', 'inboxSharePillHtml', 'inboxSharePillsHtml', 'inboxCanShare', 'inboxIntentLabel', 'inboxIntentThen', 'inboxSourceIcon', 'inboxItemHasAudio', 'inboxItemKey', 'inboxViewerCanPlay', 'inboxApiPath', 'inboxFmtDuration', 'inboxStatePill', 'inboxSummaryHtml', 'inboxTranscriptHtml', 'inboxTxUnavailableText', 'inboxTxEtaText', 'inboxTxElapsedText', 'inboxTxProgressHtml', 'inboxTranscriptionHtml', 'inboxDeleteKind', 'inboxCanDelete', 'inboxDeleteBusy', 'inboxDeleteButtonHtml', 'inboxItemHtml']) {
+  for (const fn of ['inboxIconSvg', 'inboxTitleParts', 'inboxMarkdownToText', 'inboxFactStateHtml', 'inboxFactLayer', 'inboxSharePillText', 'inboxShareTargetHref', 'inboxSharePillHtml', 'inboxSharePillsHtml', 'inboxCanShare', 'inboxIntentLabel', 'inboxIntentThen', 'inboxSourceIcon', 'inboxItemHasAudio', 'inboxItemKey', 'inboxViewerCanPlay', 'inboxApiPath', 'inboxFmtDuration', 'inboxStatePill', 'inboxSummaryHtml', 'inboxTranscriptHtml', 'inboxTxUnavailableText', 'inboxTxEtaText', 'inboxTxElapsedText', 'inboxTxProgressHtml', 'inboxTranscriptionHtml', 'inboxDeleteKind', 'inboxCanDelete', 'inboxDeleteBusy', 'inboxDeleteButtonHtml', 'inboxItemDate', 'inboxDateIsIngest', 'inboxDateHtml', 'inboxItemHtml']) {
     vm.runInContext(extractFunction(fn), ctx);
   }
   return ctx;
@@ -199,16 +202,22 @@ test('play control follows the role: owner, merger and read-write, never read', 
   assert.equal(vm.runInContext('inboxApiPath("plaud", "a/b c", "audio")', ctx), '/api/inbox/plaud/a%2Fb%20c/audio');
 });
 
-test('an item whose source never provided a timestamp says "no date", never an empty space', () => {
+test('every item shows a resolved date, and the hive ingest fallback is labelled', () => {
   const ctx = makeContext('owner');
-  const undated = vm.runInContext('inboxItemHtml(' + JSON.stringify({ source: 'plaud', id: 'f_3', title: 'Untitled note', duration_ms: 307100 }) + ')', ctx);
-  assert.match(undated, /<span class="inbox-no-date"[^>]*>no date<\/span>/);
-  assert.match(undated, /plaud · <span class="inbox-no-date"/, 'the marker sits where the date belongs');
-  assert.doesNotMatch(undated, /recorded /);
-  // A dated item keeps its relative age instead.
+  // A source date keeps its relative age and the item's own verb.
   const dated = vm.runInContext('inboxItemHtml(' + JSON.stringify(pendingItem) + ')', ctx);
   assert.match(dated, /recorded 2h ago/);
-  assert.doesNotMatch(dated, /inbox-no-date/);
+  assert.doesNotMatch(dated, /inbox-date-ingest|no date/i);
+  // A date the server resolved from the hive's ingest time says "ingested"
+  // and explains itself on hover.
+  const ingested = vm.runInContext('inboxItemHtml(' + JSON.stringify({ source: 'plaud', id: 'f_3', title: 'Renamed note', recorded_at: '2026-12-18T10:00:00Z', date_source: 'ingest' }) + ')', ctx);
+  assert.match(ingested, /ingested <span class="inbox-date-ingest" title="The source gave no time for this item; this is when the hive ingested it">2h ago<\/span>/);
+  assert.doesNotMatch(ingested, /recorded 2h ago/);
+  // An older hive's payload with no timestamp renders no date fragment at
+  // all, never an undated placeholder.
+  const legacy = vm.runInContext('inboxItemHtml(' + JSON.stringify({ source: 'plaud', id: 'f_4', title: 'Untitled note', duration_ms: 307100 }) + ')', ctx);
+  assert.doesNotMatch(legacy, /no date|inbox-no-date/i);
+  assert.doesNotMatch(legacy, /recorded |ingested /);
 });
 
 test('File RFC route state: a failed hand-off shows its error inline, delegated names the agent', () => {

@@ -545,6 +545,12 @@ jobs:
     - name: local reviewer farm trust gate and claim tests
       working-directory: .
       run: bash bin/reviewer-farm.test.sh
+    - name: local scanner lane worker tests
+      working-directory: .
+      run: bash bin/scanner-worker.test.sh
+    - name: multi-role local Clanker launcher tests
+      working-directory: .
+      run: bash bin/clanker-run.test.sh
     - name: hive-topic helper tests
       working-directory: .
       run: bash bin/test_hive_topic.sh
@@ -1331,27 +1337,31 @@ jobs:
         - lane: dashboard
           pkg: pkg/dashboard
           idx: 1
-          total: 6
+          total: 7
         - lane: dashboard
           pkg: pkg/dashboard
           idx: 2
-          total: 6
+          total: 7
         - lane: dashboard
           pkg: pkg/dashboard
           idx: 3
-          total: 6
+          total: 7
         - lane: dashboard
           pkg: pkg/dashboard
           idx: 4
-          total: 6
+          total: 7
         - lane: dashboard
           pkg: pkg/dashboard
           idx: 5
-          total: 6
+          total: 7
         - lane: dashboard
           pkg: pkg/dashboard
           idx: 6
-          total: 6
+          total: 7
+        - lane: dashboard
+          pkg: pkg/dashboard
+          idx: 7
+          total: 7
         - lane: scheduler
           pkg: pkg/scheduler
           idx: 1
@@ -1871,7 +1881,7 @@ jobs:
     - tests-required-context-scope
     - tests-list-packages
     if: ${{ always() && needs.subject.result == 'success' && ((needs.tests-required-context-scope.result != 'success' || needs.tests-required-context-scope.outputs.run-tests == 'true') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/'))) }}
-    name: test (dashboard shuffle ${{ matrix.idx }}/5)
+    name: test (dashboard shuffle ${{ matrix.idx }}/6)
     strategy:
       fail-fast: false
       matrix:
@@ -1881,6 +1891,7 @@ jobs:
         - 3
         - 4
         - 5
+        - 6
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -2026,7 +2037,7 @@ jobs:
     - name: Surface flaky reruns
       id: flaky-reruns
       if: ${{ steps.select.outputs.run == 'true' && (always()) }}
-      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-gotestsum-flake-summary.sh" "flaky-tests-dashboard-shuffle-${{ matrix.idx }}.txt" "dashboard shuffle ${{ matrix.idx }}/5"
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/ci-gotestsum-flake-summary.sh" "flaky-tests-dashboard-shuffle-${{ matrix.idx }}.txt" "dashboard shuffle ${{ matrix.idx }}/6"
     - name: Upload flaky rerun report
       if: ${{ steps.select.outputs.run == 'true' && (always() && steps.flaky-reruns.outputs.has-flakes == 'true') }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -2037,7 +2048,7 @@ jobs:
         retention-days: 14
     - name: Slowest tests in this lane
       if: ${{ steps.select.outputs.run == 'true' && (always()) }}
-      run: bash "$GITHUB_WORKSPACE/.github/scripts/slowest-tests.sh" "dashboard shuffle ${{ matrix.idx }}/5" test-dashboard-shuffle-${{ matrix.idx }}.log
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/slowest-tests.sh" "dashboard shuffle ${{ matrix.idx }}/6" test-dashboard-shuffle-${{ matrix.idx }}.log
     - name: Upload shuffle log
       if: ${{ steps.select.outputs.run == 'true' && (failure()) }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

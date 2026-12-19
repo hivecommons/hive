@@ -64,6 +64,7 @@ const src = [
   fn('stageTrackerDelegateConfirm', 'items'),
   fn('stageTrackerPlanSentence', 'pl'),
   fn('stageTrackerPlanTruncate', 'text, max'),
+  fn('stageTrackerPlanClankers', 'pl'),
   fn('stageTrackerDelegatePlanMergeAction', 'plans'),
   fn('stageTrackerDelegatePlanOffersMerge', 'plans'),
   fn('stageTrackerDelegatePlanMergeLabel', 'plans'),

@@ -86,6 +86,7 @@ func forgejoSweeperFor(cfg *config.Config, deps forgejoSweepDeps) *forgesweep.Sw
 	s := &forgesweep.Sweeper{
 		ContributorLogins: contributorLogins,
 		Repos:             repos,
+		Org:               cfg.Project.Org,
 		API:               func(repo string) (forge.SweepAPI, error) { return forgejoSweepAPIForRepo(cfg, repo) },
 		AutoMergeEnabled:  cfg.RepoAutoMergeEnabled,
 		AutoMergeLabel:    cfg.Governor.Labels.AutoMerge,

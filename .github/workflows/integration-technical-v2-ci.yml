@@ -405,6 +405,12 @@ jobs:
     - name: local reviewer farm trust gate and claim tests
       working-directory: .
       run: bash bin/reviewer-farm.test.sh
+    - name: local scanner lane worker tests
+      working-directory: .
+      run: bash bin/scanner-worker.test.sh
+    - name: multi-role local Clanker launcher tests
+      working-directory: .
+      run: bash bin/clanker-run.test.sh
     - name: hive-topic helper tests
       working-directory: .
       run: bash bin/test_hive_topic.sh

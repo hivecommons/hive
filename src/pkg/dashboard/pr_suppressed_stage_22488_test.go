@@ -13,11 +13,11 @@ import (
 
 // hivecommons/hive#22435 (2026-12-08): a person's PR the hive parked at 085
 // for hive-signoff-attribution, whose stage label the write-back gate held
-// back (needs-opt-in-label). The Activity monitor said waiting_on_you with
+// back. The Activity monitor said waiting_on_you with
 // a decision question; the Overview card said "No rule matched" with
 // unexplained:stage_085_not_your_turn (hivecommons/hive#22488).
 
-const gateHeld22488Reason = "needs-opt-in-label — #22435 carries none of hive-review; stage_label needs the label at L5"
+const gateHeld22488Reason = "backfill-off — #22435 predates first_seen"
 
 func gateHeld22488PR(now time.Time) github.PullRequest {
 	return github.PullRequest{
@@ -70,7 +70,7 @@ func TestGateHeldNeedsDecisionPRIsWritebackSuppressed(t *testing.T) {
 		t.Fatalf("card = %+v, want WritebackSuppressed in Blocked", band)
 	}
 	// Reason should contain the specific writeback gate refusal reason
-	if !strings.Contains(band.Reason, "needs-opt-in-label") {
+	if !strings.Contains(band.Reason, "backfill-off") {
 		t.Fatalf("reason = %q, want the gate's refusal reason", band.Reason)
 	}
 }
@@ -80,13 +80,13 @@ func TestGateHeldNeedsDecisionPRIsWritebackSuppressed(t *testing.T) {
 // policy issue, not a human decision.
 func TestDecidePRCardGateHeldNeedsDecision(t *testing.T) {
 	pr := cardPR(22435, "clubanderson", "dco-signoff: yes", "approved", "size/XXL")
-	facts := cardStageFacts{Stage: stagelabels.NeedsDecision, Reason: "hive-signoff-attribution", EnteredAt: cardTestNow.Add(-time.Hour), LabelsSuppressed: true, LabelsSuppressedReason: "needs-opt-in-label — #22435 carries none of hive-review; stage_label needs the label at L5"}
+	facts := cardStageFacts{Stage: stagelabels.NeedsDecision, Reason: "hive-signoff-attribution", EnteredAt: cardTestNow.Add(-time.Hour), LabelsSuppressed: true, LabelsSuppressedReason: "backfill-off — #22435 predates first_seen"}
 
 	got := decidePRCard(cardPRRow{repoFull: cardTestRepo, pr: pr}, cardTestInputs(cardStageStash(22435, facts)))
 	if got.Key != cardBandWritebackSuppressed || got.Group != cardGroupBlocked || got.ReasonCode != "stage:085:writeback_suppressed" {
 		t.Fatalf("unstamped row, suppressed facts: %+v, want WritebackSuppressed stage:085:writeback_suppressed", got)
 	}
-	if !strings.Contains(got.Reason, "needs-opt-in-label") {
+	if !strings.Contains(got.Reason, "backfill-off") {
 		t.Fatalf("reason = %q, want the gate's refusal reason", got.Reason)
 	}
 
@@ -161,7 +161,7 @@ func TestWebhookPatchRestampsSuppressedStage(t *testing.T) {
 	after := srv.status
 	srv.statusMu.RUnlock()
 	fp, ok := after.Repos[0].OpenPrs[0].(FrontendPR)
-	if !ok || fp.SuppressedStage != stagelabels.NeedsDecision.Label() || !strings.Contains(fp.SuppressedStageReason, "needs-opt-in-label") {
+	if !ok || fp.SuppressedStage != stagelabels.NeedsDecision.Label() || !strings.Contains(fp.SuppressedStageReason, "backfill-off") {
 		t.Fatalf("patched row = %#v, want the recorded 085 and the gate's reason", after.Repos[0].OpenPrs[0])
 	}
 	if old := before.Repos[0].OpenPrs[0].(FrontendPR); old.SuppressedStage != "" {

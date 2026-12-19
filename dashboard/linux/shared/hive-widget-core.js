@@ -425,8 +425,12 @@ var HiveWidgetCore = (function () {
   // activity. runsKnown is false when the run-history source itself is
   // absent, true when it projected and found no finished runs, and null on a
   // payload from before the field, where the two cannot be told apart.
+  //
+  // The true wording says "yet" and not a period: recentRuns is the most
+  // recent finished runs whenever they completed, never narrowed to a time
+  // range.
   function activityRunsEmptyNote(runsKnown) {
-    if (runsKnown === true) return "no agent runs in this period";
+    if (runsKnown === true) return "no finished runs yet";
     if (runsKnown === false) return "run history unavailable";
     return ACTIVITY_LEGACY_RUNS_NOTE;
   }
