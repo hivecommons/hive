@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.335.1)
+
+### Fixed
+
+- The claim-escalation gate no longer reads the hive's own `hive/claimed-by-<who>` marker as progress: a claim/unclaim pair of that label alone no longer resets the no-progress run, so an issue a live holder sits on without moving anything is escalated to `needs-human` after `escalate_after_claims` instead of being re-claimable forever. Labels a person adds still count as progress (#25457).
+
 ## 2026-12-19 (v6.335.0)
 
 ### Added
