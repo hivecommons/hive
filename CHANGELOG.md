@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.334.0)
+
+### Added
+
+- The Activity Monitor now shows the result of the last action on a row in one line under its progress strip for ten minutes (for example `✓ Approve · done · waiting for the hive to pick it up`, or `Approve changed nothing — still in the way: …` when it did not clear the block), so the answer stays on the row after the result toast has gone; after that only the history badge remains ([#25432](https://github.com/hivecommons/hive/issues/25432)).
+
 ## 2026-12-19 (v6.333.3)
 
 ### Fixed
