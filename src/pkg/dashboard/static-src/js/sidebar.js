@@ -709,6 +709,97 @@
       return Array.isArray(status.doctors) ? status.doctors : [];
     }
 
+    // ── Clanker instances (expandable rows) ────────────────────────────────
+    // The aggregated row is one person+role. Expanding it shows one row per
+    // live instance, and under each instance the items it holds RIGHT NOW.
+    // Collapsed by default; the expanded state persists through the same
+    // hive-sidebar-collapsed object the sidebar's other collapsible sections
+    // use, keyed by a clanker-specific name so it can never collide with a
+    // user's group name.
+    function _clankerPersistKey(role, login) {
+      return 'clanker:' + String(role || '') + ':' + String(login || '');
+    }
+
+    function _clankerDomKey(role, login) {
+      return ('oc-clanker-instances-' + String(role || '') + '-' + String(login || ''))
+        .replace(/[^A-Za-z0-9_-]/g, '_');
+    }
+
+    // Only an absolute http(s) URL is followed. Everything else renders as
+    // plain text, so a task URL can never smuggle a javascript: link in.
+    function _clankerSafeURL(raw) {
+      const url = String(raw || '');
+      return /^https?:\/\//i.test(url) ? url : '';
+    }
+
+    function _clankerActiveItemURL(item) {
+      const direct = _clankerSafeURL(item && item.url);
+      if (direct) return direct;
+      const repo = String((item && item.repo) || '');
+      const number = Number((item && item.number) || 0) || 0;
+      if (!repo || !number) return '';
+      const kind = String((item && item.kind) || '');
+      const segment = (kind === 'pr' || kind === 'fix-pr') ? 'pull' : 'issues';
+      return 'https://github.com/' + repo + '/' + segment + '/' + number;
+    }
+
+    // One active item: repo#number, title and the state word. Titles and refs
+    // are escaped exactly like the neighbouring rows; no innerHTML of server
+    // text.
+    function _clankerActiveItemHTML(item) {
+      const repo = String((item && item.repo) || '');
+      const number = Number((item && item.number) || 0) || 0;
+      const ref = repo ? repo + (number ? '#' + number : '') : (number ? '#' + number : 'item');
+      const title = String((item && item.title) || '');
+      const state = String((item && item.state) || '');
+      const inner = '<span class="oc-clanker-item-ref">' + esc(ref) + '</span>' +
+        (title ? ' <span class="oc-clanker-item-title">' + esc(title) + '</span>' : '') +
+        (state ? ' <span class="oc-clanker-item-state">' + esc(state) + '</span>' : '');
+      const url = _clankerActiveItemURL(item);
+      if (!url) return '<div class="oc-clanker-active-item">' + inner + '</div>';
+      return '<a class="oc-clanker-active-item" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"' +
+        ' title="' + esc((title ? title + ' - ' : '') + ref + ' on GitHub') + '">' + inner + '</a>';
+    }
+
+    // One instance row. Its id (contributor id + ordinal) is what tells two
+    // instances of the same role+person apart. An instance with no active
+    // items stays visible with a quiet idle marker. External presence
+    // announcements render identically apart from an honest transport marker.
+    function _clankerInstanceHTML(instance, index) {
+      const id = String((instance && instance.instanceId) || (instance && instance.instance) || '') || ('instance ' + (index + 1));
+      const since = String((instance && instance.since) || '');
+      const transport = String((instance && instance.transport) || 'relay');
+      const items = Array.isArray(instance && instance.items) ? instance.items : [];
+      const transportBadge = transport && transport !== 'relay'
+        ? '<span class="oc-clanker-transport" title="Announced over the display-only presence channel; not a live relay">' + esc(transport) + '</span>'
+        : '';
+      const body = items.length
+        ? items.map(_clankerActiveItemHTML).join('')
+        : '<div class="oc-clanker-idle">idle - no active items</div>';
+      return '<div class="oc-clanker-instance">' +
+        '<div class="oc-clanker-instance-head">' +
+        '<span class="oc-clanker-instance-id" title="' + esc(id + (since ? ' · connected ' + since : '')) + '">' + esc(id) + '</span>' +
+        transportBadge +
+        '</div>' + body + '</div>';
+    }
+
+    // Toggle one aggregated row, persist the choice and keep aria-expanded in
+    // step. A <button> already gives keyboard activation (Enter/Space).
+    function ocToggleClankerInstances(el) {
+      if (!el) return;
+      const body = document.getElementById(el.getAttribute('aria-controls') || '');
+      el.classList.toggle('collapsed');
+      if (body) body.classList.toggle('collapsed');
+      const collapsed = el.classList.contains('collapsed');
+      el.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      const key = String(el.dataset.clankerGroup || '');
+      if (key) {
+        const saved = safeJsonParse(localStorage.getItem('hive-sidebar-collapsed') || '{}', {});
+        saved[key] = collapsed;
+        try { localStorage.setItem('hive-sidebar-collapsed', JSON.stringify(saved)); } catch (_) {}
+      }
+    }
+
     function ocUpdateSidebarAgents() {
       const tree = document.getElementById('oc-agent-tree');
       if (!tree) return;
@@ -749,16 +840,15 @@
 
       // Clanker-run agents are their own rows, keyed by person and role, never
       // a relabel of the hive's in-process agent of that role. One row per
-      // person+role: several relay instances of the same role collapse into a
-      // single line with a "×N" suffix, and the hover names every relay id,
-      // oldest first, so the individual instances are still identifiable.
-      // A grouped row is not an activation target: like every Clanker row it
-      // carries no data-action or click handler (`.oc-clanker-agent` is
-      // cursor:default), so collapsing N rows never widens a row action to
-      // all N instances. A future action must pick the first member
-      // explicitly, not fan out.
+      // person+role: several instances of the same role collapse into a single
+      // line with a "×N" suffix. The row is a disclosure (a real <button>, so
+      // Enter/Space work): expanding it lists each instance and, under it, the
+      // items that instance holds right now. Collapsed by default.
+      // Doctors get their own section below, so a live doctor row is not
+      // repeated here.
+      const clankerCollapsed = safeJsonParse(localStorage.getItem('hive-sidebar-collapsed') || '{}', {});
       if (clankerAgents.length) {
-        html += '<div class="oc-clanker-agent-list" role="group" aria-label="Hive agents running in a ClankeR">' +
+        html += '<div class="oc-clanker-agent-list" role="group" aria-label="Hive agents a ClankeR runs">' +
           _clankerRowGroups(clankerAgents).map(function(group) {
             const first = group[0] || {};
             const login = String((first && first.login) || '');
@@ -803,8 +893,9 @@
               // connection time (not the array position) orders the ids.
               const ids = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
                 .map(function(m) { return String((m && m.contributorId) || '') || '(relay id unavailable)'; });
-              tip += '\n' + n + ' relay instances, oldest first: ' + ids.join(', ');
+              tip += '\n' + n + ' instances, oldest first: ' + ids.join(', ');
             }
+            tip += '\nExpand to see each instance and the items it is working on now.';
             // The face is drawn from the login through the shared avatar
             // helpers, so it is escaped, sized and error-handled like every
             // other avatar on the dashboard. No login -> the robot glyph.
@@ -814,16 +905,32 @@
             const badge = external
               ? '<span class="oc-runner-badge" role="img" aria-label="External worker (presence heartbeat)">external</span>'
               : '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span>';
-            return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '"' +
+            const domKey = _clankerDomKey(role, login + (instance ? ':' + instance : ''));
+            const persistKey = _clankerPersistKey(role, login + (instance ? ':' + instance : ''));
+            // Absent means collapsed: an expanded row is an explicit choice.
+            const isCollapsed = clankerCollapsed[persistKey] !== false;
+            const instances = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
+              .map(_clankerInstanceHTML).join('');
+            return '<div class="oc-clanker-group">' +
+              '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + '"' +
+              ' data-clanker-agent="' + esc(role + ':' + login) + '"' +
               ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
               (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
+              ' data-clanker-group="' + esc(persistKey) + '"' +
+              ' data-action="ocToggleClankerInstances"' +
+              ' aria-expanded="' + (isCollapsed ? 'false' : 'true') + '"' +
+              ' aria-controls="' + esc(domKey) + '"' +
               (cid ? ' data-clanker-contributor="' + esc(cid) + '"' : '') +
               (n > 1 ? ' data-clanker-count="' + esc(String(n)) + '"' : '') +
               ' title="' + esc(tip) + '">' +
+              '<span class="oc-clanker-arrow" aria-hidden="true">▼</span>' +
               face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
-              badge + '</div>';
+              badge + '</button>' +
+              '<div class="oc-clanker-instances' + (isCollapsed ? ' collapsed' : '') + '" id="' + esc(domKey) + '"' +
+              ' role="group" aria-label="' + esc(role + ' instances for ' + login) + '">' + instances + '</div>' +
+              '</div>';
           }).join('') + '</div>';
       }
 

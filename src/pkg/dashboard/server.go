@@ -1298,6 +1298,16 @@ type FrontendDoctor struct {
 	Since string `json:"since,omitempty"`
 }
 
+// Clanker instance transports. A "relay" is a live contributor WebSocket the
+// hub holds; an "external" instance announced itself over the display-only
+// presence channel (it has no socket here). The sidebar renders both the same
+// way and shows an honest marker for anything that is not a relay, so an
+// external runner never reads as a relay.
+const (
+	ClankerTransportRelay    = "relay"
+	ClankerTransportExternal = "external"
+)
+
 // FrontendClankerAgent is one live hive agent a contributor is running in a
 // ClankeR. It is keyed by CONNECTION, so it never merges with or relabels the
 // hive's own in-process agent of the same role. Login is the authenticated
@@ -1315,6 +1325,12 @@ type FrontendClankerAgent struct {
 	// through the ordinary delegatable-role path is still a runner on
 	// someone's laptop, so it is listed too, with Admitted false.
 	Admitted bool `json:"admitted"`
+	// InstanceID names THIS instance among the ones the same person runs for
+	// the same role: the contributor id plus a stable, one-based ordinal
+	// (c-<hex>-1, c-<hex>-2). It is what lets the sidebar list each live
+	// relay instance separately instead of only a ×N count. Empty for an
+	// external row, which is named by Instance.
+	InstanceID string `json:"instanceId,omitempty"`
 	// Transport says how this runner reached the hive: "relay" for a live
 	// contributor WebSocket connection, "external" for a heartbeat-only
 	// worker (POST /api/contribute/worker-presence). It is DISPLAY ONLY.
@@ -4492,7 +4508,7 @@ func agentRunnersSignature(p *AgentStatusPayload) string {
 	if p == nil {
 		return ""
 	}
-	return fmt.Sprintf("%v|%v", p.Doctors, p.ClankerAgents)
+	return fmt.Sprintf("%v|%v|%v", p.Doctors, p.ClankerAgents, p.UnregisteredClankerRoles)
 }
 
 // agentStatusSkippedAfterFull reports whether the fast agent-status frame is
