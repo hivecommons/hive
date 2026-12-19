@@ -226,7 +226,9 @@ type ContributorConnection struct {
 	// max_runners cap ranks a login's runners of one role by it, so lowering
 	// the cap keeps the longest-serving runners and refuses only the newest.
 	roleSince time.Time
-	// clankerAgentByOwner tracks admission due to an owner-assigned role.
+	// clankerAgentByOwner is true only when the ClankeR admission came solely
+	// from an owner-assigned role; clearing that assignment demotes the
+	// connection. A self- or operator-granted ClankeR never carries it.
 	clankerAgentByOwner bool
 	connectedAt         time.Time
 	currentTask         *WSTaskAssign
@@ -3495,9 +3497,14 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 		}
 		c.mu.Lock()
 		if ownerClanker {
+			// A connection already admitted as a ClankeR on its own grant keeps
+			// that admission source: marking it owner-admitted would demote it
+			// to an ordinary relay when the owner later assigns another role.
+			if !wasClanker || wasByOwner {
+				c.clankerAgentByOwner = true
+			}
 			c.clankerAgent = true
 			c.clankerAgentAdmitted = true
-			c.clankerAgentByOwner = true
 		} else if wasByOwner {
 			c.clankerAgent = false
 			c.clankerAgentAdmitted = false

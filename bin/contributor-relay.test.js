@@ -25251,6 +25251,34 @@ test('clanker review: result frame carries the verdict and comment files', () =>
   }
 });
 
+test('clanker review: relay registration tokens from the hub and contributor.env are redacted', () => {
+  const scratchRoot = path.join(__dirname, '..', '.relay-test-tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(scratchRoot, 'review-secrets-'));
+  const envFile = path.join(dir, 'contributor.env');
+  fs.writeFileSync(envFile, 'HIVE_HUB=wss://hub.example/contribute\nHIVE_REGISTRATION_TOKEN=file-registration-token-0123\n');
+  const relay = loadRelay({ mode: 'headless', gitHead: 'a'.repeat(40), execFileResult: { defer: true }, env: {
+    HIVE_HUB: 'wss://hub.example/contribute', HIVE_REGISTRATION_TOKEN: 'live-registration-token-4567',
+    HIVE_CONTRIBUTOR_ENV: envFile,
+  } });
+  try {
+    reviewAssign(relay, relay.getHubs()[0]);
+    const run = relay.__execFileCalls.find(c => c.opts && c.opts.cwd && c.opts.cwd.endsWith('review-checkout'));
+    assert.ok(run, 'review agent launched');
+    const scratch = path.dirname(run.opts.cwd);
+    fs.writeFileSync(path.join(scratch, 'hive-review-verdict.json'), '{"perspective":"correctness","summary":"live-registration-token-4567"}');
+    fs.writeFileSync(path.join(scratch, 'hive-review-comment.md'), 'leak file-registration-token-0123 and live-registration-token-4567');
+    relay.__completeDeferredExecFile(null);
+    const result = relay.__sent.find(m => m.type === 'clanker_review_result');
+    assert.equal(result.result, 'completed');
+    assert.equal(result.review_body, 'leak [REDACTED] and [REDACTED]');
+    assert.ok(!result.review_report.includes('live-registration-token-4567'));
+  } finally {
+    teardown(relay);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('clanker review: failed CLI logs a bounded redacted diagnostic', () => {
   const relay = loadRelay({ mode: 'headless', gitHead: 'a'.repeat(40), execFileResult: { defer: true } });
   const originalError = console.error;

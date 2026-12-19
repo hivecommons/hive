@@ -11066,6 +11066,19 @@ function prepareClankerReviewWorktree(task, scratchRoot) {
   return { dir };
 }
 
+// clankerReviewRelaySecrets lists the relay's own registration tokens: the
+// live hub tokens, the environment and the contributor.env file. The review
+// child keeps HOME for its provider login, so it can read that file; any of
+// these values in a review artifact is redacted before the artifact is sent.
+function clankerReviewRelaySecrets() {
+  const values = new Set();
+  const add = raw => String(raw || '').split(',').map(v => v.trim()).filter(v => v.length >= 8).forEach(v => values.add(v));
+  for (const hub of hubs) add(hub.regToken);
+  add(process.env.HIVE_REGISTRATION_TOKEN);
+  try { add(parseContributorEnvFile(CONTRIBUTOR_ENV_FILE).HIVE_REGISTRATION_TOKEN); } catch (_) { /* no file */ }
+  return [...values];
+}
+
 // Run a single review through the same credential-stripped, one-shot agent
 // path as eval. The only artifacts sent are the verdict and review comment.
 function runClankerReviewTask(task, hub) {
@@ -11078,10 +11091,11 @@ function runClankerReviewTask(task, hub) {
   let commentFile;
   const providerCredentials = (HEADLESS_BACKENDS[BACKEND]?.reviewCredentials || [])
     .filter(key => process.env[key])
-    .map(key => [key, process.env[key]])
-    .sort((a, b) => b[1].length - a[1].length);
+    .map(key => [key, process.env[key]]);
+  const redactValues = [...providerCredentials.map(([, value]) => value), ...clankerReviewRelaySecrets()]
+    .sort((a, b) => b.length - a.length);
   function redactReviewText(text) {
-    for (const [, value] of providerCredentials) {
+    for (const value of redactValues) {
       text = text.split(value).join('[REDACTED]');
     }
     return redactTokens(text);
@@ -17832,6 +17846,7 @@ function handleMessage(data, hub) {
       else if (currentTask || activeFixWorkerFor(msg)) reason = 'review_while_task_active';
       else if (quotaHoldActive() || loginHoldActive() || !evaluateContributorQuota(msg, undefined, { hub }).admit) reason = 'review_local_hold';
       if (reason) {
+        console.log(`Declining ClankeR review ${msg.task_id} for ${msg.repo}#${msg.number}: ${reason}`);
         sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason });
         break;
       }

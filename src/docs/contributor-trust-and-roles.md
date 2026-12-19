@@ -127,6 +127,7 @@ The current role gates are:
 | `ci-maintainer` | `trusted` | Yes |
 | `sec-check` | `trusted` | Yes |
 | `architect` | `trusted` | Yes |
+| `reviewer` | `trusted` | Yes, a ClankeR grant (owner assignment only; see below) |
 | `supervisor` | never delegatable | N/A |
 
 Hive also checks that the corresponding agent is enabled and that the role is in the hive-wide allow-list:
@@ -141,6 +142,8 @@ hub:
 ```
 
 If the list is empty, Hive uses the safe default: `scanner`, `quality`, and `outreach`. Privileged roles must be both listed here and granted on the contributor profile. The owner UI exposes these grants as chips/check boxes; assigning a privileged role auto-preserves the matching grant so reconnects keep working.
+
+`reviewer` is not a delegated role. An owner can assign it from a contributor card, and the assignment goes through the ClankeR gate instead: `reviewer` must be in `hub.clanker_agent_roles`, the login needs a `reviewer` grant in `hub.clanker_agent_grants`, and its repositories must be covered by `review.external_verdicts`. See [Owner-assigned reviewer relay](clanker-hive-agent-roles.md#owner-assigned-reviewer-relay).
 
 This table governs a relay taking delegated work as a role. Running a hive agent role inside the ClankeR itself is a separate, stricter path with its own `hub.clanker_agent_roles` and `hub.clanker_agent_grants` settings, and its own work lanes. See [Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md).
 

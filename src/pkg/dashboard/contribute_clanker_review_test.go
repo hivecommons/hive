@@ -78,6 +78,24 @@ func TestOwnerAssignReviewerSetsClankerOnLiveConnection(t *testing.T) {
 	}
 }
 
+// A ClankeR admitted on its own grant keeps that admission when the owner
+// points it at reviewer and later clears the assignment.
+func TestOwnerAssignReviewerKeepsSelfGrantedClankerAdmission(t *testing.T) {
+	h, s := clankerTestHub(t)
+	reviewerGrantConfig(s.deps.Config)
+	c := reviewRelay()
+	c.clankerAgent, c.clankerAgentAdmitted, c.clankerAgentByOwner = true, true, false
+	h.connections["alice"] = c
+	h.SetAssignedAgentRole("c-alice", "reviewer", nil)
+	if !c.clankerAgent || !c.clankerAgentAdmitted || c.clankerAgentByOwner {
+		t.Fatalf("self-granted ClankeR re-marked as owner-admitted: agent=%v admitted=%v byOwner=%v", c.clankerAgent, c.clankerAgentAdmitted, c.clankerAgentByOwner)
+	}
+	h.SetAssignedAgentRole("c-alice", "none", nil)
+	if !c.clankerAgent || !c.clankerAgentAdmitted {
+		t.Fatal("clearing the owner assignment demoted a self-granted ClankeR")
+	}
+}
+
 func TestOwnerAssignedReviewerWithoutGrantFallsBackOnConnect(t *testing.T) {
 	setupContributeEnv(t)
 	p := reviewRelay().profile
