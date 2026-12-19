@@ -403,7 +403,7 @@ func TestInferenceProxy_Second401CountsFailure(t *testing.T) {
 		t.Fatalf("auth failures %d, want exactly 1", p.authFailures())
 	}
 	out := logs.String()
-	for _, want := range []string{"inference backend auth failure", "key_source=file:/secrets/litellm_api_key", "key_changed_since_start=true"} {
+	for _, want := range []string{"inference backend auth failure", "key_source=file:/secrets/litellm_api_key", "key_changed_since_start=true", "cause=", "Invalid proxy server token passed"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("log missing %q:\n%s", want, out)
 		}
