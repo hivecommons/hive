@@ -340,6 +340,10 @@ type AgentStatusPayload struct {
 	// keyed by connection so the hive's own agent of the same role is never
 	// relabelled. Server-derived; the broadcast paths stamp it.
 	ClankerAgents []FrontendClankerAgent `json:"clankerAgents,omitempty"`
+	// ClankerUnregistered lists granted Clanker roles with no live relay or
+	// fresh external presence announcement (see ContributeWSHub.ClankerUnregistered).
+	// Display-only, like ClankerAgents.
+	ClankerUnregistered []FrontendClankerUnregistered `json:"clankerUnregistered,omitempty"`
 	// Doctors lists the Clanker-run hive doctors currently connected. It is
 	// server-derived from admitted connections (see ContributeWSHub.ClankerDoctors)
 	// and is deliberately NOT filled by BuildAgentOnlyStatus, which has no hub:

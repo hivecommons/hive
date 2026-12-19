@@ -989,6 +989,10 @@ type StatusPayload struct {
 	// quiet (it can be starved by full-broadcast suppression; see
 	// BroadcastAgentStatus).
 	ClankerAgents []FrontendClankerAgent `json:"clankerAgents,omitempty"`
+	// ClankerUnregistered lists granted Clanker roles with no live relay or
+	// fresh external presence announcement, so the sidebar can show the gap
+	// instead of silently omitting the role. Display-only.
+	ClankerUnregistered []FrontendClankerUnregistered `json:"clankerUnregistered,omitempty"`
 	// Doctors lists the Clanker-run hive doctors currently connected (see
 	// ContributeWSHub.ClankerDoctors), stamped at serve time for the same
 	// reason as ClankerAgents.
@@ -1288,6 +1292,35 @@ type FrontendDoctor struct {
 	Since string `json:"since,omitempty"`
 }
 
+// Clanker instance transports. A "relay" is a live contributor WebSocket the
+// hub holds; an "external" instance announced itself over the display-only
+// presence channel (it has no socket here). The sidebar renders both the same
+// way and shows an honest marker for anything that is not a relay, so an
+// external runner never reads as a relay.
+const (
+	ClankerTransportRelay    = "relay"
+	ClankerTransportExternal = "external"
+)
+
+// FrontendClankerActiveItem is one item a Clanker instance is working on RIGHT
+// NOW. Only current work is projected: a finished task is history and never
+// appears here. Multiple items per instance are normal (a Clanker fans out to
+// subagents), so the payload never collapses them to one.
+type FrontendClankerActiveItem struct {
+	Repo   string `json:"repo,omitempty"`
+	Number int    `json:"number,omitempty"`
+	// Kind is "issue" or "pr" — the target kind, not the task kind ("fix-pr"
+	// is a PR repair and is reported as "pr").
+	Kind  string `json:"kind,omitempty"`
+	Title string `json:"title,omitempty"`
+	// Status is the word the sidebar shows beside the item: the role's own
+	// word (scanner, reviewing, …), "fixing" for a PR repair, or "in flight"
+	// when the role names no better word.
+	Status string `json:"status,omitempty"`
+	URL    string `json:"url,omitempty"`
+	TaskID string `json:"taskId,omitempty"`
+}
+
 // FrontendClankerAgent is one live hive agent a contributor is running in a
 // ClankeR. It is keyed by CONNECTION, so it never merges with or relabels the
 // hive's own in-process agent of the same role. Login is the authenticated
@@ -1305,6 +1338,29 @@ type FrontendClankerAgent struct {
 	// through the ordinary delegatable-role path is still a runner on
 	// someone's laptop, so it is listed too, with Admitted false.
 	Admitted bool `json:"admitted"`
+	// InstanceID names THIS instance among the ones the same person runs for
+	// the same role: the contributor id plus a stable, one-based ordinal
+	// (c-<hex>-1, c-<hex>-2). It is what lets the sidebar list each live
+	// instance separately instead of only a ×N count.
+	InstanceID string `json:"instanceId,omitempty"`
+	// Transport is how this instance reaches the hive (ClankerTransportRelay
+	// or ClankerTransportExternal). Never inferred from the role; an external
+	// presence announcement is shown as external, not as a relay.
+	Transport string `json:"transport,omitempty"`
+	// ActiveItems is what this instance holds or is running right now. Empty
+	// means idle, which the sidebar marks explicitly rather than hiding the
+	// instance.
+	ActiveItems []FrontendClankerActiveItem `json:"activeItems,omitempty"`
+}
+
+// FrontendClankerUnregistered is a role the hive expects a Clanker to run (an
+// accepted operator grant) that currently has neither a live relay nor a fresh
+// external presence announcement. It is a display-only hint: it is not a
+// runner, carries no work and gates nothing.
+type FrontendClankerUnregistered struct {
+	Login  string `json:"login"`
+	Role   string `json:"role"`
+	Reason string `json:"reason,omitempty"`
 }
 
 type FrontendAgent struct {
@@ -4452,7 +4508,7 @@ func agentRunnersSignature(p *AgentStatusPayload) string {
 	if p == nil {
 		return ""
 	}
-	return fmt.Sprintf("%v|%v", p.Doctors, p.ClankerAgents)
+	return fmt.Sprintf("%v|%v|%v", p.Doctors, p.ClankerAgents, p.ClankerUnregistered)
 }
 
 // agentStatusSkippedAfterFull reports whether the fast agent-status frame is
@@ -4483,6 +4539,7 @@ func (s *Server) BroadcastAgentStatus(payload *AgentStatusPayload) {
 	if payload != nil {
 		now := time.Now()
 		payload.ClankerAgents = s.contributeHub.ClankerAgents(now)
+		payload.ClankerUnregistered = s.contributeHub.ClankerUnregisteredFor(payload.ClankerAgents)
 		payload.Doctors = s.contributeHub.ClankerDoctors(now)
 	}
 	// Refresh the cached snapshot FIRST, ahead of the skip below: even when the
@@ -4521,6 +4578,7 @@ func (s *Server) BroadcastAgentStatusNow(payload *AgentStatusPayload) {
 	// Same server-derived Clanker runs and doctor list as BroadcastAgentStatus.
 	now := time.Now()
 	payload.ClankerAgents = s.contributeHub.ClankerAgents(now)
+	payload.ClankerUnregistered = s.contributeHub.ClankerUnregisteredFor(payload.ClankerAgents)
 	payload.Doctors = s.contributeHub.ClankerDoctors(now)
 	// Refresh the cached snapshot immediately so /api/status stays fresh.
 	s.RefreshAgentSnapshot(payload)
