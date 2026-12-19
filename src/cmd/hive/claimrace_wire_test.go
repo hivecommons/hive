@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -104,5 +105,22 @@ func TestIssueClaimCommit_NoLedgerReportsUnrecorded(t *testing.T) {
 	won, holder, err := commit(context.Background(), "repo", 1, "scanner")
 	if err != nil || !won || holder != github.IssueClaimUnrecorded {
 		t.Fatalf("commit = (%v, %q, %v), want (true, IssueClaimUnrecorded, nil)", won, holder, err)
+	}
+}
+
+// Admission can refuse a claim without any live owner. The adapter must
+// preserve that reason so the decomposition guard can distinguish it from
+// a claim attempt that could not identify a holder.
+func TestIssueClaimCommit_AdmissionRefusalPreservesReason(t *testing.T) {
+	l := testClaimsLedger(t)
+	l.SetAdmissionCheck(func(claims.Request) (string, error) { return "hold", nil })
+	commit := issueClaimCommit(func() *claims.Ledger { return l }, "o")
+	won, holder, err := commit(context.Background(), "r", 1, "scanner")
+	var refused *github.IssueClaimRefusalError
+	if won || holder != "" || !errors.As(err, &refused) || refused.Reason != "hold" {
+		t.Fatalf("commit = (%v, %q, %v), want an admission refusal with no holder", won, holder, err)
+	}
+	if _, ok := l.Lookup("o/r", 1); ok {
+		t.Fatal("admission refusal must not record a claim")
 	}
 }

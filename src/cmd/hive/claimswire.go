@@ -934,6 +934,9 @@ func issueClaimCommit(ledger func() *claims.Ledger, org string) github.IssueClai
 		if started && res.Outcome.Changed() {
 			return true, "", nil
 		}
+		if res.Reason != "" {
+			return false, "", &github.IssueClaimRefusalError{Reason: res.Reason}
+		}
 		return false, res.Claim.Holder, nil
 	}
 }

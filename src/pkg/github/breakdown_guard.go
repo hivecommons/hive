@@ -67,22 +67,24 @@ const duplicateFileSetMinPaths = 2
 // request. Open lists the open hive-filed children the refusal names; Holder
 // is the other agent whose breakdown (or claim on the parent) the request
 // would collide with, empty for the sequential #21062 case; ClaimHeld says
-// Holder holds the parent's claim rather than its open children; Sibling and
+// Holder holds the parent's claim rather than its open children; ClaimRefusal
+// records an explicit admission refusal with no competing holder; Sibling and
 // SiblingWhy name the open sibling this request duplicates. Own reports that
 // the requesting agent is continuing a breakdown of its own, which the
 // root-claim step leaves alone.
 type breakdownBlock struct {
-	Open       []ChildRef
-	Holder     string
-	ClaimHeld  bool
-	Own        bool
-	Sibling    ChildRef
-	SiblingWhy string
+	Open         []ChildRef
+	Holder       string
+	ClaimHeld    bool
+	ClaimRefusal string
+	Own          bool
+	Sibling      ChildRef
+	SiblingWhy   string
 }
 
 // Blocked reports whether the request must be refused.
 func (b breakdownBlock) Blocked() bool {
-	return len(b.Open) > 0 || b.ClaimHeld || b.Sibling.Number > 0
+	return len(b.Open) > 0 || b.ClaimHeld || b.ClaimRefusal != "" || b.Sibling.Number > 0
 }
 
 // priorBreakdownChildren decides whether req, a child request for its
@@ -94,9 +96,10 @@ func (b breakdownBlock) Blocked() bool {
 // automatic decomposition needs no separate claim step. requestedAt is when
 // the request was written. An error reading the parent's sub-issues is
 // returned for the caller to log; the guard then lets the request through. A
-// failed claim lookup or claim write is logged and lets the request through
-// too, like an unreadable sub-issue list: the guard never stalls a breakdown
-// on a transient read or write.
+// failed claim lookup or claim write with no holder or explicit admission
+// refusal is logged and lets the request through too, like an unreadable
+// sub-issue list: the guard never stalls a breakdown on a transient read or
+// write.
 func (c *Client) priorBreakdownChildren(ctx context.Context, req IssueRequest, requestedAt time.Time) (breakdownBlock, error) {
 	if req.Parent <= 0 {
 		return breakdownBlock{}, nil
@@ -135,7 +138,7 @@ func (c *Client) priorBreakdownChildren(ctx context.Context, req IssueRequest, r
 		}
 		return block, nil
 	}
-	if found {
+	if found && strings.TrimSpace(claim.Identity) != "" {
 		if !c.isOwnTargetClaim(claim, req.Agent) {
 			block.Holder = claim.Identity
 			block.ClaimHeld = true
@@ -148,13 +151,23 @@ func (c *Client) priorBreakdownChildren(ctx context.Context, req IssueRequest, r
 		return block, nil
 	}
 	if aErr := c.claimIssueForAgent(ctx, parentRepo, req.Parent, req.Agent, time.Now); aErr != nil {
-		var held *claimHeldError
+		var held *IssueClaimRefusalError
 		if errors.As(aErr, &held) {
-			// A concurrent decomposition claimed the root between the read and
-			// the write. That is a real conflict; the loser is refused.
-			block.Holder = held.holder
-			block.ClaimHeld = true
-			return block, nil
+			if held.Reason != "" {
+				// Admission refused the claim for a policy reason, without
+				// a competing claim or any evidence of an earlier breakdown.
+				block.ClaimRefusal = held.Reason
+				return block, nil
+			}
+			if strings.TrimSpace(held.Holder) != "" {
+				// A concurrent decomposition claimed the root between the read
+				// and the write. The loser must back off.
+				block.Holder = held.Holder
+				block.ClaimHeld = true
+				return block, nil
+			}
+			// No holder or admission reason was reported. Treat this like
+			// any other failed claim write and allow the child request.
 		}
 		if c.logger != nil {
 			c.logger.Warn("issue-request watcher: could not claim the parent for a breakdown; child filed without the root claim",
