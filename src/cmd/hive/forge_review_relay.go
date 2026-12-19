@@ -312,11 +312,20 @@ func (r *forgeRequestRelay) serveForgeReviewPosting(ctx context.Context, path st
 			apiEvent, state, _ = github.ReviewEventToAPI("comment")
 		}
 	}
-	body := github.NeutralizeSlashCommands(prosefilter.StripAgentAttribution(prosefilter.Sanitize(req.Body)))
-	// A forge adapter posts no line-anchored threads, so every inline comment
-	// rides the review body instead, named with its location - the same fold
-	// the GitHub watcher applies to a comment the diff cannot anchor.
-	body = github.FoldInlineComments(body, req.Comments)
+	sanitize := func(text string) string {
+		return github.NeutralizeSlashCommands(prosefilter.StripAgentAttribution(prosefilter.Sanitize(text)))
+	}
+	body := sanitize(req.Body)
+	// Inline comments ride the one review call as line-anchored threads
+	// (hivecommons/hive#25490), sanitized like the body: the adapter pins
+	// them to the head it reads, so a line the diff cannot anchor fails
+	// visibly, and a refusal is retried below with every comment folded
+	// into the body - the same fold the GitHub watcher applies. The Gitea
+	// family has no range comments, so a range anchors on its last line.
+	var inline []forge.ReviewComment
+	for _, rc := range req.Comments {
+		inline = append(inline, forge.ReviewComment{Path: rc.Path, Line: rc.Line, Side: rc.Side, Body: sanitize(rc.Body)})
+	}
 	if downgradeNote != "" {
 		// A comment the forge will accept: a downgraded approve may have had
 		// no body of its own.
@@ -362,19 +371,37 @@ func (r *forgeRequestRelay) serveForgeReviewPosting(ctx context.Context, path st
 		default:
 			event = forge.ReviewEventComment
 		}
-		err = poster.PostChangeRequestReview(ctx, req.Repo, req.Number, event, body) // writeback:solicited the agent's own review request
-	}
-	if err != nil {
-		// The forge refuses an approve or request-changes on the hive's own
-		// pull request (the relay opens and reviews as the same user), the
-		// same 422 GitHub gives the App on its own PR (#15666): post the same
-		// text once more as a COMMENT review so the verdict still lands on
-		// the change request, and say so.
-		if !threadReply && (apiEvent == "APPROVE" || apiEvent == "REQUEST_CHANGES") && forgeOwnReviewRefusal(err) {
-			body = github.ContributorCommentBody(body)
-			if cerr := poster.PostChangeRequestReview(ctx, req.Repo, req.Number, forge.ReviewEventComment, body); cerr == nil { // writeback:solicited the agent's own review request
-				downgradeNote = apiEvent + " downgraded to COMMENT: the forge refuses a review on the hive's own pull request"
-				err = nil
+		// The event the post actually carries, so a later fallback retries
+		// with the same verdict and not one the forge already refused.
+		postedEvent := event
+		err = poster.PostChangeRequestReview(ctx, req.Repo, req.Number, event, body, inline...) // writeback:solicited the agent's own review request
+		if err != nil {
+			// The forge refuses an approve or request-changes on the hive's own
+			// pull request (the relay opens and reviews as the same user), the
+			// same 422 GitHub gives the App on its own PR (#15666): post the same
+			// text once more as a COMMENT review so the verdict still lands on
+			// the change request, and say so.
+			if (apiEvent == "APPROVE" || apiEvent == "REQUEST_CHANGES") && forgeOwnReviewRefusal(err) {
+				body = github.ContributorCommentBody(body)
+				postedEvent = forge.ReviewEventComment
+				if cerr := poster.PostChangeRequestReview(ctx, req.Repo, req.Number, postedEvent, body, inline...); cerr == nil { // writeback:solicited the agent's own review request
+					downgradeNote = apiEvent + " downgraded to COMMENT: the forge refuses a review on the hive's own pull request"
+					err = nil
+				}
+			}
+			// The forge refused a line the inline comments anchor to (a stale
+			// head, a line outside the diff): submit once more with every
+			// comment folded into the summary body, exactly as the GitHub
+			// watcher resubmits on its own anchor refusal, so the findings
+			// still land as one review.
+			if err != nil && len(inline) > 0 && forge.IsInlineAnchorRefusal(err) {
+				if cerr := poster.PostChangeRequestReview(ctx, req.Repo, req.Number, postedEvent, github.FoldInlineComments(body, req.Comments)); cerr == nil { // writeback:solicited the agent's own review request
+					if downgradeNote != "" {
+						downgradeNote += "\n"
+					}
+					downgradeNote += "inline comments folded into the review body: the forge refused a line anchor"
+					err = nil
+				}
 			}
 		}
 	}

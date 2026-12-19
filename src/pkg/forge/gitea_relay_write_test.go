@@ -61,6 +61,8 @@ func (f *fakeForgejoRelayWrites) server(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte(`{"number": 5, "state": "closed"}`))
 		case r.Method == http.MethodPatch && r.URL.Path == repo+"/pulls/7":
 			_, _ = w.Write([]byte(`{"number": 7, "title": "t", "body": "b"}`))
+		case r.Method == http.MethodGet && r.URL.Path == repo+"/pulls/7":
+			_, _ = w.Write([]byte(`{"number": 7, "head": {"ref": "feat", "sha": "sha-head-1"}, "base": {"ref": "main"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == repo+"/pulls/7/reviews":
 			_, _ = w.Write([]byte(`{"id": 11}`))
 		case r.Method == http.MethodPost && r.URL.Path == repo+"/pulls/7/comments/12/replies":
@@ -182,5 +184,72 @@ func TestGiteaRelayWriteReplyToReviewComment(t *testing.T) {
 	fake.replyFail = true
 	if err := poster.ReplyToChangeRequestReviewComment(context.Background(), "widgets", 7, 12, "again"); err == nil {
 		t.Fatal("reply to a non-review comment: want the forge's refusal")
+	}
+}
+
+// Inline comments ride the one create-review call as line-anchored threads
+// (hivecommons/hive#25490): a RIGHT comment lands on new_position, a LEFT
+// one on old_position, and the threads are pinned to the head the adapter
+// reads in the same request, so the forge — not this code — refuses a line
+// the diff cannot anchor.
+func TestGiteaRelayWritePostReviewInlineComments(t *testing.T) {
+	fake := newFakeForgejoRelayWrites()
+	f := newRelayWriteForge(t, KindGitea, fake)
+	poster := f.(ReviewPoster)
+	err := poster.PostChangeRequestReview(context.Background(), "widgets", 7, ReviewEventRequestChanges, "two findings",
+		ReviewComment{Path: "src/a.go", Line: 12, Body: "first"},
+		ReviewComment{Path: "src/b.go", Line: 3, Side: "LEFT", Body: "second"})
+	if err != nil {
+		t.Fatalf("PostChangeRequestReview with inline comments: %v", err)
+	}
+	const key = "POST /api/v1/repos/acme/widgets/pulls/7/reviews"
+	got := fake.lastBody(key)
+	for _, want := range []string{`"commit_id":"sha-head-1"`, `"path":"src/a.go"`, `"new_position":12`, `"path":"src/b.go"`, `"old_position":3`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("review body = %s, want it to carry %s", got, want)
+		}
+	}
+	// Without comments the post is exactly what it always was: no head read,
+	// no commit_id, no comments list.
+	if err := poster.PostChangeRequestReview(context.Background(), "widgets", 7, ReviewEventComment, "note"); err != nil {
+		t.Fatalf("PostChangeRequestReview: %v", err)
+	}
+	if got := fake.lastBody(key); strings.Contains(got, "commit_id") || strings.Contains(got, "comments") {
+		t.Errorf("review body without comments = %s, want no commit_id or comments", got)
+	}
+	// A comment no head's diff can carry is refused here rather than sent.
+	for name, rc := range map[string]ReviewComment{
+		"no path":   {Line: 1, Body: "b"},
+		"root path": {Path: "/etc/passwd", Line: 1, Body: "b"},
+		"no line":   {Path: "a.go", Body: "b"},
+		"bad side":  {Path: "a.go", Line: 1, Side: "UP", Body: "b"},
+		"no body":   {Path: "a.go", Line: 1, Body: " "},
+	} {
+		if err := poster.PostChangeRequestReview(context.Background(), "widgets", 7, ReviewEventComment, "b", rc); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+	if got := len(fake.allBodies(key)); got != 2 {
+		t.Errorf("posted %d reviews, want only the two valid ones", got)
+	}
+}
+
+// IsInlineAnchorRefusal separates the 422 a refused line anchor earns from
+// the 422 the forge gives a verdict on its own pull request.
+func TestIsInlineAnchorRefusal(t *testing.T) {
+	anchor := func(status int, body string) error {
+		return &giteaStatusError{label: "forgejo", endpoint: "/pulls/7/reviews", status: status, body: body}
+	}
+	if IsInlineAnchorRefusal(nil) {
+		t.Error("nil: want false")
+	}
+	if !IsInlineAnchorRefusal(anchor(422, `{"message":"the comment position is not part of the diff"}`)) {
+		t.Error("a refused anchor: want true")
+	}
+	if IsInlineAnchorRefusal(anchor(422, `{"message":"approve your own pull is not allowed"}`)) {
+		t.Error("the own-pull refusal: want false")
+	}
+	if IsInlineAnchorRefusal(anchor(400, `{"message":"the comment position is not part of the diff"}`)) {
+		t.Error("a 400: want false")
 	}
 }

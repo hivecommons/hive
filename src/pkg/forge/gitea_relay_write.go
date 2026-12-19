@@ -45,14 +45,31 @@ const (
 	ReviewEventComment ReviewEvent = "comment"
 )
 
+// ReviewComment is one line-anchored finding a posted review may carry
+// (hivecommons/hive#25490): a body on a path and line of the change
+// request's diff. Side "RIGHT" (the default) anchors the line in the head
+// file, "LEFT" in the base file. The Gitea family's create-review call has
+// no multi-line comments, so a range anchors on its last line.
+type ReviewComment struct {
+	Path string
+	Line int
+	Side string
+	Body string
+}
+
 // ReviewPoster is the optional seam for the review requests that post to the
 // forge: a PR-level review (approve, request changes, comment) and a reply in
 // one of the change request's review threads.
 type ReviewPoster interface {
 	// PostChangeRequestReview submits a review with event and body on the
 	// change request numbered number in repo. A body is required for
-	// ReviewEventRequestChanges and ReviewEventComment.
-	PostChangeRequestReview(ctx context.Context, repo string, number int, event ReviewEvent, body string) error
+	// ReviewEventRequestChanges and ReviewEventComment. Comments, when
+	// given, ride the same call as line-anchored threads, pinned to the
+	// head the adapter reads (commit_id), so the forge refuses a line that
+	// is not in that head's diff — a stale review among them — instead of
+	// anchoring it wherever the line sits now (hivecommons/hive#25490);
+	// without them the post is exactly what it always was.
+	PostChangeRequestReview(ctx context.Context, repo string, number int, event ReviewEvent, body string, comments ...ReviewComment) error
 	// ReplyToChangeRequestReviewComment posts body as a reply in the review
 	// thread of the comment numbered commentID on the change request numbered
 	// number in repo. The comment must be a review comment of that change
@@ -117,12 +134,35 @@ func (f *giteaForge) EditChangeRequest(ctx context.Context, repo string, number 
 	return nil
 }
 
+// giteaReviewComment is Gitea's CreatePullReviewComment: one line-anchored
+// comment of a posted review. new_position names a line of the head file,
+// old_position a line of the base file; only one of the two is set.
+type giteaReviewComment struct {
+	Path        string `json:"path"`
+	Body        string `json:"body"`
+	NewPosition int    `json:"new_position,omitempty"`
+	OldPosition int    `json:"old_position,omitempty"`
+}
+
+// giteaReviewPayload is Gitea's CreatePullReviewOptions: the event and body
+// a review has always carried, plus the line-anchored comments and the
+// commit_id they are pinned to (hivecommons/hive#25490).
+type giteaReviewPayload struct {
+	Event    string               `json:"event"`
+	Body     string               `json:"body"`
+	CommitID string               `json:"commit_id,omitempty"`
+	Comments []giteaReviewComment `json:"comments,omitempty"`
+}
+
 // PostChangeRequestReview submits a review via POST
 // /repos/{owner}/{repo}/pulls/{index}/reviews. Gitea submits the review in
 // the same call when the event is one of the three verbs; an empty event
 // would create a pending review, which the relay never wants, so it is
-// refused here rather than sent.
-func (f *giteaForge) PostChangeRequestReview(ctx context.Context, repo string, number int, event ReviewEvent, body string) error {
+// refused here rather than sent. Comments, when given, ride the same call
+// as line-anchored threads, pinned to the head read in the same request, so
+// a line that head's diff cannot anchor is refused by the forge rather than
+// landing on the wrong line (hivecommons/hive#25490).
+func (f *giteaForge) PostChangeRequestReview(ctx context.Context, repo string, number int, event ReviewEvent, body string, comments ...ReviewComment) error {
 	owner, name := f.ownerRepo(repo)
 	slug := owner + "/" + name
 	apiEvent := giteaReviewEvent(event)
@@ -132,8 +172,48 @@ func (f *giteaForge) PostChangeRequestReview(ctx context.Context, repo string, n
 	if apiEvent != "APPROVED" && strings.TrimSpace(body) == "" {
 		return fmt.Errorf("%s: review %s#%d: a body is required for request_changes and comment", f.label, slug, number)
 	}
+	payload := giteaReviewPayload{Event: apiEvent, Body: body}
+	if len(comments) > 0 {
+		// The commit_id the threads are pinned to: the pull's head, read in
+		// the same request. Gitea validates each comment's position against
+		// that commit's diff, so a review of a stale head fails visibly
+		// (IsInlineAnchorRefusal) instead of anchoring wherever the line
+		// sits on the current head.
+		head, err := f.getPull(ctx, owner, name, number)
+		if err != nil {
+			return fmt.Errorf("%s: review %s#%d: reading the head to anchor inline comments: %w", f.label, slug, number, err)
+		}
+		commitID := strings.TrimSpace(head.Head.SHA)
+		if commitID == "" {
+			return fmt.Errorf("%s: review %s#%d: the pull request carries no head commit to anchor inline comments", f.label, slug, number)
+		}
+		payload.CommitID = commitID
+		for i, rc := range comments {
+			path := strings.TrimSpace(rc.Path)
+			side := strings.ToUpper(strings.TrimSpace(rc.Side))
+			if side == "" {
+				side = "RIGHT"
+			}
+			switch {
+			case path == "" || strings.HasPrefix(path, "/"):
+				return fmt.Errorf("%s: review %s#%d: inline comment %d requires a repository-relative path", f.label, slug, number, i)
+			case rc.Line <= 0:
+				return fmt.Errorf("%s: review %s#%d: inline comment %d requires a positive line", f.label, slug, number, i)
+			case side != "RIGHT" && side != "LEFT":
+				return fmt.Errorf("%s: review %s#%d: inline comment %d side must be RIGHT or LEFT", f.label, slug, number, i)
+			case strings.TrimSpace(rc.Body) == "":
+				return fmt.Errorf("%s: review %s#%d: inline comment %d requires a body", f.label, slug, number, i)
+			}
+			gc := giteaReviewComment{Path: path, Body: rc.Body}
+			if side == "LEFT" {
+				gc.OldPosition = rc.Line
+			} else {
+				gc.NewPosition = rc.Line
+			}
+			payload.Comments = append(payload.Comments, gc)
+		}
+	}
 	endpoint := fmt.Sprintf("/repos/%s/%s/pulls/%d/reviews", url.PathEscape(owner), url.PathEscape(name), number)
-	payload := map[string]string{"event": apiEvent, "body": body}
 	var out struct {
 		ID int64 `json:"id"`
 	}
@@ -141,6 +221,20 @@ func (f *giteaForge) PostChangeRequestReview(ctx context.Context, repo string, n
 		return fmt.Errorf("%s: review %s#%d: %w", f.label, slug, number, err)
 	}
 	return nil
+}
+
+// IsInlineAnchorRefusal reports whether err is the forge refusing a line an
+// inline review comment anchors to: with comments attached, the create-review
+// call's 422 is about the anchor, not the verdict. The own-pull refusal
+// (approve/reject your own pull) is a different 422 and is excluded, so a
+// caller falls back to folding the comments into the body only when it is
+// the anchor that failed.
+func IsInlineAnchorRefusal(err error) bool {
+	if err == nil || !isGiteaStatus(err, http.StatusUnprocessableEntity) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return !strings.Contains(msg, "approve your own pull") && !strings.Contains(msg, "reject your own pull")
 }
 
 // ReplyToChangeRequestReviewComment posts a reply in a review thread via

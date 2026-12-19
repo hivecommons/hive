@@ -4,8 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -195,4 +200,124 @@ func TestForgeRelayVerdictAdmissionDenies(t *testing.T) {
 			t.Fatalf("verdict recorded with no authorizer: %+v", got)
 		}
 	})
+}
+
+// fakeForgejoReviewAPI is a Forgejo API that records the review posts the
+// relay makes and can refuse the next one the way a refused line anchor
+// does, so the inline-comment path is exercised against the real adapter.
+type fakeForgejoReviewAPI struct {
+	mu       sync.Mutex
+	posts    []string
+	failNext bool
+}
+
+func (f *fakeForgejoReviewAPI) server(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/acme/widgets/pulls/7":
+			_, _ = w.Write([]byte(`{"number": 7, "head": {"ref": "fix-1", "sha": "sha-relay-head"}, "base": {"ref": "main"}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/repos/acme/widgets/pulls/7/reviews":
+			f.mu.Lock()
+			f.posts = append(f.posts, string(data))
+			fail := f.failNext
+			f.failNext = false
+			f.mu.Unlock()
+			if fail {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"message": "the comment position is not part of the diff"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"id": 21}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// relayOnFakeForgejoReviews points the relay's writer at a real Gitea
+// adapter over fake's server, so the review posts carry the wire shape the
+// forge expects.
+func relayOnFakeForgejoReviews(t *testing.T, fake *fakeForgejoReviewAPI) {
+	t.Helper()
+	w, err := forge.NewForge(forge.KindGitea, "fj", forge.Options{BaseURL: fake.server(t).URL, Org: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := forgeRelayWriterForRepo
+	t.Cleanup(func() { forgeRelayWriterForRepo = prev })
+	forgeRelayWriterForRepo = func(*config.Config, string) (forgeRelayWriter, error) { return w, nil }
+}
+
+func relayInlineCommentRequest() github.ReviewRequest {
+	return github.ReviewRequest{
+		Repo: "acme/widgets", Number: 7, Event: "comment", Body: "two findings", Agent: "reviewer",
+		Comments: []github.ReviewInlineComment{
+			{Path: "src/a.go", Line: 12, Body: "first"},
+			{Path: "src/b.go", Line: 3, Side: "LEFT", Body: "second"},
+		},
+	}
+}
+
+// A PR-level review posts its inline comments as line-anchored threads in
+// the one review call (hivecommons/hive#25490), pinned to the head the
+// adapter reads, so the forge — not the relay — judges the anchor.
+func TestForgeRelayPostsInlineReviewComments(t *testing.T) {
+	h := newVerdictHarness(t)
+	fake := &fakeForgejoReviewAPI{}
+	relayOnFakeForgejoReviews(t, fake)
+	path := writeRelayRequest(t, h.relay.reviewDir, "r.json", relayInlineCommentRequest())
+	h.relay.scanOnce(context.Background())
+
+	var rr github.ReviewResponse
+	readRelayResult(t, path, &rr)
+	if !rr.OK || rr.Number != 7 || rr.State != "commented" || rr.Error != "" {
+		t.Fatalf("resp = %+v, want OK commented", rr)
+	}
+	if len(fake.posts) != 1 {
+		t.Fatalf("posted %d reviews, want 1", len(fake.posts))
+	}
+	posted := fake.posts[0]
+	for _, want := range []string{`"commit_id":"sha-relay-head"`, `"new_position":12`, `"old_position":3`, "first", "second"} {
+		if !strings.Contains(posted, want) {
+			t.Errorf("review body = %s, want it to carry %s", posted, want)
+		}
+	}
+	if strings.Contains(posted, "Findings not on a changed line") {
+		t.Errorf("review body = %s, want the comments as threads, not folded", posted)
+	}
+}
+
+// A line the forge refuses to anchor (a stale head among them) does not lose
+// the finding: the review is resubmitted once with every comment folded
+// into the summary body, the same fallback the GitHub watcher applies.
+func TestForgeRelayFoldsInlineCommentsOnAnchorRefusal(t *testing.T) {
+	h := newVerdictHarness(t)
+	fake := &fakeForgejoReviewAPI{failNext: true}
+	relayOnFakeForgejoReviews(t, fake)
+	path := writeRelayRequest(t, h.relay.reviewDir, "r.json", relayInlineCommentRequest())
+	h.relay.scanOnce(context.Background())
+
+	var rr github.ReviewResponse
+	readRelayResult(t, path, &rr)
+	if !rr.OK || rr.Error != "" {
+		t.Fatalf("resp = %+v, want OK after the fold retry", rr)
+	}
+	if !strings.Contains(rr.Note, "folded") {
+		t.Errorf("note = %q, want the fold explained", rr.Note)
+	}
+	if len(fake.posts) != 2 {
+		t.Fatalf("posted %d reviews, want the refused one and the folded retry", len(fake.posts))
+	}
+	retry := fake.posts[1]
+	if strings.Contains(retry, "new_position") || strings.Contains(retry, "commit_id") {
+		t.Errorf("retry body = %s, want every comment folded into the body", retry)
+	}
+	if !strings.Contains(retry, "src/a.go:12") || !strings.Contains(retry, "second") {
+		t.Errorf("retry body = %s, want the fold to name the locations and carry the bodies", retry)
+	}
 }
