@@ -178,6 +178,30 @@
     /* Instance count on a person+role row that collapsed N relay instances
        into one line. The per-instance relay ids stay in the row's hover. */
     .oc-clanker-count { flex-shrink: 0; margin-left: var(--sp-1); color: var(--muted); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+    /* Expandable person+role row: a real button so Enter/Space work, styled
+       like the neighbouring nav rows. The arrow follows the same collapsed
+       convention as .oc-tree-toggle. */
+    .oc-clanker-group { display: flex; flex-direction: column; }
+    .oc-clanker-group-header { width: 100%; text-align: left; background: transparent; border: 0; font: inherit; cursor: pointer; }
+    .oc-clanker-group-header:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .oc-clanker-arrow { flex: 0 0 auto; font-size: var(--fs-2xs); transition: transform 0.15s; }
+    .oc-clanker-group-header.collapsed .oc-clanker-arrow { transform: rotate(-90deg); }
+    .oc-clanker-instances { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-4); }
+    .oc-clanker-instances.collapsed { display: none; }
+    .oc-clanker-instance { border-left: 1px solid var(--border); padding-left: var(--sp-2); }
+    .oc-clanker-instance-head { display: flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-2xs); color: var(--muted); }
+    .oc-clanker-instance-id { color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    /* Honest transport marker: only a non-relay instance carries one. */
+    .oc-clanker-transport { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px solid currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
+    .oc-clanker-active-item { display: block; padding: var(--sp-0) 0; font-size: var(--fs-2xs); color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+    a.oc-clanker-active-item:hover .oc-clanker-item-ref { text-decoration: underline; }
+    .oc-clanker-item-ref { color: var(--blue); font-variant-numeric: tabular-nums; }
+    .oc-clanker-item-state { color: var(--muted); }
+    .oc-clanker-idle { font-size: var(--fs-2xs); color: var(--muted); font-style: italic; }
+    /* A granted role with no live instance: visible, quiet, and never counted
+       as a live agent. */
+    .oc-clanker-unregistered { cursor: default; opacity: 0.8; }
+    .oc-clanker-unregistered-badge { flex-shrink: 0; margin-left: var(--sp-1); padding: 0 var(--sp-1); border-radius: var(--r-pill); border: 1px dashed currentColor; color: var(--muted); font-size: var(--fs-2xs); line-height: 1.4; }
     .oc-doctor-row { width: 100%; text-align: left; background: transparent; border: 0; cursor: pointer; font: inherit; }
     .oc-doctor-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .oc-doctor-empty { padding: var(--sp-2) var(--sp-4); color: var(--muted); font-size: var(--fs-2xs); }

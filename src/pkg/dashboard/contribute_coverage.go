@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,12 +35,14 @@ const clankerDoctorRole = "hive-doctor"
 func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent {
 	type run struct {
 		conn                              *ContributorConnection
+		connID                            string
 		login, role, since, contributorID string
 		admitted                          bool
+		active                            []FrontendClankerActiveItem
 	}
 	var runs []run
 	h.mu.RLock()
-	for _, c := range h.connections {
+	for id, c := range h.connections {
 		if c == nil {
 			continue
 		}
@@ -56,6 +59,13 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 		if !c.connectedAt.IsZero() {
 			since = c.connectedAt.UTC().Format(time.RFC3339)
 		}
+		// Current work only: the primary task plus every fix-pr task in
+		// flight on THIS connection. Completed tasks are not stored on the
+		// connection, so there is no history to filter out here.
+		var active []FrontendClankerActiveItem
+		if fresh {
+			active = clankerActiveItemsLocked(c, role)
+		}
 		clanker := c.clankerAgent
 		// RevalidateClankerAgents clears clankerAgent on a revoked Clanker and
 		// leaves the socket registered until cleanup. clankerAgentAdmitted
@@ -66,24 +76,223 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 		if role == "" || !fresh || login == "" || demoted {
 			continue
 		}
-		runs = append(runs, run{conn: c, login: login, role: role, since: since, contributorID: contributorID, admitted: clanker})
+		runs = append(runs, run{
+			conn: c, connID: id, login: login, role: role, since: since,
+			contributorID: contributorID, admitted: clanker, active: active,
+		})
 	}
 	h.mu.RUnlock()
 
 	// The live grant re-check runs with the lock released: admission counts
 	// the live runners, which takes the same read lock. It is a no-op for a
 	// connection that never took the granted-agent path.
-	var out []FrontendClankerAgent
+	type servedRun struct {
+		connID string
+		row    FrontendClankerAgent
+	}
+	var served []servedRun
 	for _, r := range runs {
 		if ok, _ := h.clankerAgentStillAllowed(r.conn); !ok {
 			continue
 		}
-		out = append(out, FrontendClankerAgent{
+		served = append(served, servedRun{connID: r.connID, row: FrontendClankerAgent{
 			Login:         r.login,
 			Role:          r.role,
 			Since:         r.since,
 			ContributorID: r.contributorID,
 			Admitted:      r.admitted,
+			Transport:     ClankerTransportRelay,
+			ActiveItems:   r.active,
+		}})
+	}
+	// Deterministic order, including between two connections of the same
+	// person and role: the ordinal below must not shuffle between polls.
+	sort.Slice(served, func(i, j int) bool {
+		a, b := served[i].row, served[j].row
+		if a.Role != b.Role {
+			return a.Role < b.Role
+		}
+		if a.Login != b.Login {
+			return a.Login < b.Login
+		}
+		if a.Since != b.Since {
+			return a.Since < b.Since
+		}
+		if a.ContributorID != b.ContributorID {
+			return a.ContributorID < b.ContributorID
+		}
+		return served[i].connID < served[j].connID
+	})
+	out := make([]FrontendClankerAgent, 0, len(served))
+	ordinals := make(map[string]int, len(served))
+	for _, s := range served {
+		// Ordinal per (role, login): exactly the pairs the sidebar collapses
+		// into one aggregate row. The id stays stable while the connection
+		// lives because the order above is deterministic.
+		group := s.row.Role + "\x00" + s.row.Login
+		ordinals[group]++
+		s.row.InstanceID = clankerInstanceID(s.row.ContributorID, s.row.Login, ordinals[group])
+		out = append(out, s.row)
+	}
+	return out
+}
+
+// clankerActiveItemsLocked projects the work a connection holds RIGHT NOW.
+// The caller holds c.mu. The primary task and every in-flight fix-pr task are
+// included, because a Clanker fans out to subagents; de-duplicated by target
+// so the same repo#number cannot appear twice. Idle is an empty slice.
+func clankerActiveItemsLocked(c *ContributorConnection, role string) []FrontendClankerActiveItem {
+	if c == nil {
+		return nil
+	}
+	out := make([]FrontendClankerActiveItem, 0, 1+len(c.fixTasks))
+	seen := make(map[string]bool, 1+len(c.fixTasks))
+	add := func(t *WSTaskAssign) {
+		if t == nil {
+			return
+		}
+		key := clankerActiveItemKey(t)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, clankerActiveItem(t, role))
+	}
+	add(c.currentTask)
+	ids := make([]string, 0, len(c.fixTasks))
+	for id := range c.fixTasks {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		add(c.fixTasks[id])
+	}
+	return out
+}
+
+// clankerActiveItemKey identifies one work target, mirroring FleetSnapshot's
+// de-duplication: the repo and number when the task names a target, else the
+// task id.
+func clankerActiveItemKey(t *WSTaskAssign) string {
+	if t == nil {
+		return ""
+	}
+	if t.Repo != "" && t.Number > 0 {
+		return strings.ToLower(t.Repo) + "#" + strconv.Itoa(t.Number)
+	}
+	return "task:" + t.TaskID
+}
+
+// clankerActiveItem copies the operator-visible fields of a held task. The
+// projection is field-by-field so a token, prompt or other task plumbing can
+// never ride along.
+func clankerActiveItem(t *WSTaskAssign, role string) FrontendClankerActiveItem {
+	kind := "issue"
+	if t.Kind == taskKindFixPR || t.Kind == "pr" {
+		kind = "pr"
+	}
+	url := strings.TrimSpace(t.URL)
+	if url == "" && t.Repo != "" && t.Number > 0 {
+		segment := "issues"
+		if kind == "pr" {
+			segment = "pull"
+		}
+		url = "https://github.com/" + t.Repo + "/" + segment + "/" + strconv.Itoa(t.Number)
+	}
+	return FrontendClankerActiveItem{
+		Repo:   t.Repo,
+		Number: t.Number,
+		Kind:   kind,
+		Title:  t.Title,
+		Status: clankerActiveItemStatus(role, t.Kind),
+		URL:    url,
+		TaskID: t.TaskID,
+	}
+}
+
+const (
+	clankerStatusFixing    = "fixing"
+	clankerStatusReviewing = "reviewing"
+	clankerStatusInFlight  = "in flight"
+)
+
+// clankerActiveItemStatus is the one word the sidebar shows beside an active
+// item. A PR repair says what it is doing; otherwise the role's own word is
+// the most useful one (scanner, quality, …). "in flight" is the honest
+// fallback when the role names no better word.
+func clankerActiveItemStatus(role, taskKind string) string {
+	switch {
+	case taskKind == taskKindFixPR:
+		return clankerStatusFixing
+	case role == "reviewer":
+		return clankerStatusReviewing
+	case role != "":
+		return role
+	default:
+		return clankerStatusInFlight
+	}
+}
+
+// clankerInstanceID is the stable, human-distinguishable identity of one
+// instance: the contributor id plus a one-based ordinal within its
+// (role, login) group. The login is the fallback when the profile carries no
+// contributor id.
+func clankerInstanceID(contributorID, login string, ordinal int) string {
+	base := strings.TrimSpace(contributorID)
+	if base == "" {
+		base = strings.TrimSpace(login)
+	}
+	return base + "-" + strconv.Itoa(ordinal)
+}
+
+const clankerUnregisteredNoInstance = "granted, no live instance"
+
+// ClankerUnregistered reports the operator's Clanker grants that currently
+// have neither a live relay nor a fresh external presence announcement. It is
+// a display-only hint for the All agents section: a role the hive expects a
+// Clanker to run is shown as unregistered instead of silently absent. It
+// carries no work and gates nothing.
+func (h *ContributeWSHub) ClankerUnregistered(now time.Time) []FrontendClankerUnregistered {
+	if h == nil {
+		return nil
+	}
+	return h.ClankerUnregisteredFor(h.clankerAgentRuns(now))
+}
+
+// ClankerUnregisteredFor is ClankerUnregistered over an already-computed run
+// list, so a status stamp does not walk the connection set twice.
+func (h *ContributeWSHub) ClankerUnregisteredFor(runs []FrontendClankerAgent) []FrontendClankerUnregistered {
+	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.Config == nil {
+		return nil
+	}
+	grants := h.server.deps.Config.Hub.ClankerAgentGrants
+	if len(grants) == 0 {
+		return nil
+	}
+	// Only roles the hive actually permits can be "expected": a grant for any
+	// other role never takes effect (config load refuses it).
+	allowed := h.server.deps.Config.Hub.ClankerAgentRoleSet()
+	live := make(map[string]bool, len(runs))
+	for _, run := range runs {
+		live[clankerInstanceGroupKey(run.Role, run.Login)] = true
+	}
+	var out []FrontendClankerUnregistered
+	seen := make(map[string]bool, len(grants))
+	for _, g := range grants {
+		role := normalizeAgentRole(g.Role)
+		login := strings.TrimSpace(g.Login)
+		if role == "" || login == "" || !allowed[role] {
+			continue
+		}
+		key := clankerInstanceGroupKey(role, login)
+		if live[key] || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, FrontendClankerUnregistered{
+			Login:  login,
+			Role:   role,
+			Reason: clankerUnregisteredNoInstance,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -93,6 +302,11 @@ func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent
 		return out[i].Login < out[j].Login
 	})
 	return out
+}
+
+// clankerInstanceGroupKey is the (role, login) pair the sidebar aggregates on.
+func clankerInstanceGroupKey(role, login string) string {
+	return strings.ToLower(strings.TrimSpace(role)) + "\x00" + strings.ToLower(strings.TrimSpace(login))
 }
 
 // ClankerAgents reports the live Clanker-run agents, keyed by connection.
