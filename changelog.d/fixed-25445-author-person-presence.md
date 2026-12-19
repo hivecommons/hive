@@ -1,0 +1,1 @@
+- The decision question for a 072 PR blocked as `author-is-person` now reads the author's live presence instead of always saying they are offline, so it no longer claims an online relay has been offline for hours (#25445).

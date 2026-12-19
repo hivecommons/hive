@@ -125,10 +125,21 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 	if rec.AdoptionBlocked(it.Head) == stagelabels.AdoptBlockedAuthorPerson {
 		// A person's PR was asked to be adopted and refused: say so on the
 		// row even though no nudge clock ever ran (hivecommons/hive#15202).
-		out := &StageTrackerAdoption{Author: it.Author, Policy: policy, Due: true, BlockedBy: stagelabels.AdoptBlockedAuthorPerson}
+		out := &StageTrackerAdoption{Author: it.Author, Policy: policy, Due: true, BlockedBy: stagelabels.AdoptBlockedAuthorPerson, Nudges: rec.NudgeCount}
 		if !rec.AdoptBlockedAt.IsZero() {
 			since := rec.AdoptBlockedAt
 			out.Since = &since
+		}
+		// Presence comes from the same lookup as the nudge path below, so
+		// the decision question never says "offline" about a live relay.
+		if presence != nil && it.Author != "" {
+			if p, ok := presence(it.Author); ok {
+				out.AuthorOnline, out.AuthorRegistered = p.Online, p.Registered
+				if !p.LastSeen.IsZero() {
+					t := p.LastSeen
+					out.AuthorLastSeen = &t
+				}
+			}
 		}
 		out.Text = stageTrackerAdoptionText(it.Author, *out, now)
 		return out
