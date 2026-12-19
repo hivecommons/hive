@@ -226,7 +226,8 @@
       // execution/review notes, notes panel and nested PR sub-rows) is shared
       // with the phone row, so a phone render keeps every panel the strip
       // layout has. The phone row itself is built by tracker-row-phone.js.
-      const rowTail = humanNote
+      const rowTail = (typeof stageTrackerRowResultHtml === 'function' ? stageTrackerRowResultHtml(item, nowMs) : '')
+        + humanNote
         + (typeof stageTrackerCurrentStageHtml === 'function' ? stageTrackerCurrentStageHtml(shown, stages, range, nowMs) : '')
         + (typeof stageTrackerPreparationCommentHtml === 'function' ? stageTrackerPreparationCommentHtml(shown, noteCtx, rowKey) : typeof stageTrackerEventHtml === 'function' ? stageTrackerEventHtml(rowKey, noteCtx) : '')
         + (typeof stageTrackerExecutionHtml === 'function' ? stageTrackerExecutionHtml(shown) : '')
