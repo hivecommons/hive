@@ -95,15 +95,28 @@ one without children is materialized, and the switch out of pending is an
 atomic claim on the epic decided against the store's current state, so a
 re-run or a concurrent `bd decompose <epic-id> --plan <file>` never duplicates
 the children. A claim older than `planning.DecomposeClaimStaleAfter` (its
-writer died mid-way) is handed back to pending on the next ingest pass, so the
-epic is not left stuck. Any children that writer created after taking the
-claim are a fragment of the plan, so they are detached and closed and the
-whole plan is materialized again; children older than the claim are kept.
+writer died mid-way) is taken over by whichever reclaimer reaches it first:
+the next ingest pass hands it back to pending, and a `bd decompose` or a
+dashboard run-plan import of the epic takes it over directly (even while
+planning is disallowed), so the epic is not left stuck. Either way, any
+children that writer created after taking the claim are a fragment of the
+plan, so they are detached and closed (tagged `plan_rolled_back_from`) while
+the reclaimer holds the claim, and the whole plan is materialized again;
+children older than the claim are kept. If closing the fragment cannot be
+written to the store, the abandoned claim is left in place and nothing is
+built on top of it: the ingest logs the epic as deferred and retries next
+pass, and `bd decompose` exits with the error.
 While a claim is held the epic still counts as queued in the plan list and on
 the PLANNING tile, and the auto-approve sweep leaves its draft alone; once the
 claim is stale the epic shows as stuck, so an epic whose claim was abandoned
 while planning is disallowed (and the ingest does not run) is still visible.
-The ingest pass also creates `plans/` before the first kick. The prompt no longer asks the architect to run `bd decompose`; operators
+The ingest pass also creates `plans/`, even when nothing is pending, so it
+exists before any kick made from an eval cycle; an architect kicked from the
+dashboard before a freshly upgraded hive has run its first cycle can find it
+missing. The prompt asks the architect to run `bd decompose` only when it
+cannot use the file: for an epic whose ID cannot name a plan file, and when
+`$BD_DIR` is not set in its environment. Otherwise it is told to write the file
+and not to run `bd decompose` as well; operators
 can still run it on a plan file to materialize the children immediately, and
 once the daemon has ingested an epic a later `bd decompose` of it is refused
 (`decomposed_at` stays on the epic) rather than building a second child set.

@@ -329,12 +329,14 @@ func decomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, op
 	}
 	switch {
 	case claimed:
-		if abandoned != "" {
-			// This writer took over a claim whose writer died: children
-			// created at or after that claim are its fragment, not the plan.
-			// Roll them back before the has-children check, as the ingest's
-			// reclaim does, so the fragment is never adopted.
-			rollbackAbandonedClaimChildren(store, epic.ID, abandoned)
+		// This writer may have taken over a claim whose writer died: children
+		// created at or after that claim are its fragment, not the plan.
+		// Roll them back before the has-children check, as the ingest's
+		// reclaim does, so the fragment is never adopted. If the rollback
+		// cannot be persisted the abandoned claim is put back and nothing
+		// is built on top of a fragment that may still be attached on disk.
+		if rerr := rollbackAbandonedClaim(store, epic.ID, abandoned); rerr != nil {
+			return nil, rerr
 		}
 		if hasPlanChildren(store, epic.ID) {
 			_ = ReleaseDecomposeClaim(store, epic.ID)
@@ -349,11 +351,10 @@ func decomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, op
 		// no decomposed_at, and a Replace caller (a run-plan import of a
 		// regenerated plan, including design-via-Spektacular epics minted
 		// pending) retires the old set itself, so both keep re-importing.
-		if opts.Replace {
-			break
-		}
-		if fresh, gerr := store.Get(epic.ID); gerr == nil && Decomposed(fresh) && hasPlanChildren(store, epic.ID) {
-			return nil, ErrAlreadyDecomposed
+		if !opts.Replace {
+			if fresh, gerr := store.Get(epic.ID); gerr == nil && Decomposed(fresh) && hasPlanChildren(store, epic.ID) {
+				return nil, ErrAlreadyDecomposed
+			}
 		}
 	}
 	result, err := materializeTasks(store, epic, tasks, opts)
@@ -362,7 +363,7 @@ func decomposeFromOutput(store *beads.Store, epic *beads.Bead, output string, op
 		// pass would otherwise find children and treat the truncated plan as
 		// decomposed. The untag runs in memory even when the disk write that
 		// failed here fails again, so the in-memory store agrees with disk.
-		rollbackPlanChildren(store, epic.ID, result)
+		_ = rollbackPlanChildren(store, epic.ID, result)
 		if claimed {
 			_ = ReleaseDecomposeClaim(store, epic.ID)
 		}
@@ -409,25 +410,31 @@ var ErrPlanTooManyTasks = errors.New("planning: plan has too many tasks")
 
 // rollbackPlanChildren detaches and closes the children a failed
 // materializeTasks created, so hasPlanChildren and the daemon ingest no longer
-// see a partial child set for the epic. Best-effort: each child is handled
-// on its own, and store.Update applies in memory even when the persist fails.
-func rollbackPlanChildren(store *beads.Store, epicID string, partial *Result) {
+// see a partial child set for the epic. Each child is handled on its own, and
+// store.Update applies in memory even when the persist fails; the persist
+// errors are returned joined, so a caller that must not build on top of a
+// fragment still attached on disk (rollbackAbandonedClaim) can tell.
+func rollbackPlanChildren(store *beads.Store, epicID string, partial *Result) error {
 	if partial == nil {
-		return
+		return nil
 	}
+	var errs []error
 	for _, child := range partial.Children {
 		if child == nil {
 			continue
 		}
-		_ = store.Update(child.ID, func(b *beads.Bead) {
+		if err := store.Update(child.ID, func(b *beads.Bead) {
 			if b.Metadata == nil {
 				b.Metadata = map[string]interface{}{}
 			}
 			delete(b.Metadata, MetaParentEpic)
 			b.Metadata[MetaRolledBackFrom] = epicID
 			b.Status = beads.StatusClosed
-		})
+		}); err != nil {
+			errs = append(errs, fmt.Errorf("rolling back child %s: %w", child.ID, err))
+		}
 	}
+	return errors.Join(errs...)
 }
 
 // materializeAfterChild, when set, runs after each child of a plan has been

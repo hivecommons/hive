@@ -116,6 +116,14 @@ decomposed`); the epic already has plan children, whether it is still marked
 pending or the daemon has already ingested it (`already has plan children`);
 or the plan has no tasks or more than `planning.MaxPlanTasks` tasks.
 
+An epic whose claim is older than `planning.DecomposeClaimStaleAfter` (its
+writer died part-way) is not refused: the command takes the claim over, closes
+the children that writer created after taking its claim (each is detached from
+the epic and tagged `plan_rolled_back_from=<epic-id>`), keeps any older
+children, and builds the whole plan. If those children cannot be closed, the
+command exits with `rolling back an abandoned decompose claim's fragment
+failed`, builds nothing, and leaves the abandoned claim in place.
+
 Decomposed children live in the architect's store (`/data/beads/architect`).
 Once the plan is approved, `bd ready` run by any other agent also lists that
 store's open, unblocked `agent_suitable` children, and `bd update`, `bd show`
