@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.332.0)
+
+### Added
+
+- The Activity Monitor has a ☆ star at the left of each row: starred items are pinned to the top while no filter is set, a new ★ Starred chip shows only them, and stars are saved per signed-in user on the hive so they follow you across browsers ([#25246](https://github.com/hivecommons/hive/issues/25246)).
+- Cap how many ClankeR runners one contributor may run per role: a `hub.clanker_agent_grants` entry accepts `max_runners`, enforced by the hive on the relay's role claim, task selection and every heartbeat, and on concurrent role-work claims. `0` or omitted is the default and means no cap, so existing grants behave exactly as before; an over-cap runner is refused with a reason naming the limit, and lowering the cap below the live count keeps the oldest runners and refuses only the newest. The contributor card and Settings > Hub now show the cap next to each grant together with the live runner count per login and role, and `GET /api/contribute/role-trust` reports `running` and `max_runners`.
+- Add `bin/clanker-run.sh`, one launcher for several local role groups at different quantities (`--role reviewer --count 4 --role scanner --count 2`, `--status`, `--stop`, `--stop --all`). It wraps the existing entry points (the reviewer farm's worker loop and `just contribute-hive <backend> local`), gives each runner its own `HIVE_CONTRIBUTOR_INSTANCE` of `<role>-<n>`, refuses to double-start an instance whose own pid record is live, and reports what it started. Farm reviewers are HTTP-only and hold no relay connection, so `--role reviewer` is counted and capped only through the role-work claim surface, not the relay check.
+
+### Changed
+
+- An operator's Adopt now comment is now recorded on the hive's copy as a change request, the same as a dashboard direction, so the copy is held for its author agent to act on the instructions instead of merging the original commits unchanged ([#25391](https://github.com/hivecommons/hive/issues/25391)).
+
+### Fixed
+
+- A fork pull request the hive declined to re-home (`fork-rehome-refused`) is no longer a terminal "needs human" park: once its author's relay is gone the hive takes the work over through its existing supersede path, opening its own PR that carries the contributor's commits and the fix, and closing the original as superseded. A locked fork, a `.github/workflows/` change, an open sentinel alert, a hold or a step the App cannot take still leaves the PR with a person, with the exact reason recorded (hivecommons/hive#25198).
+
 ## 2026-12-19 (v6.331.0)
 
 ### Added
