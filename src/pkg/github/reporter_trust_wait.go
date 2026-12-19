@@ -177,6 +177,11 @@ func (c *Client) markReporterTrustAwaiting(ctx context.Context, repo string, iss
 				WriteTarget{Repo: c.reporterTrustAuditRepo(repo), Number: number}, "label", label, "reason", "reporter_trust_wait")
 		}
 	}
+	for _, required := range reporterTrustRequiredLabelsForNotice(ra) {
+		if err := c.EnsureIssueLabel(ctx, repo, required, "0e8a16", "A maintainer admitted this issue for the hive to work"); err != nil {
+			c.warnReporterTrustWait("admission label ensure failed", repo, number, err)
+		}
+	}
 	if err := c.CreateIssueComment(ctx, repo, number, reporterTrustWaitCommentAt(c.reporterTrustWebBase(), repo, c.qualifiedRepo(repo), addedLabel, ra)); err != nil {
 		c.warnReporterTrustWait("comment post failed", repo, number, err)
 		if addedLabel != "" {

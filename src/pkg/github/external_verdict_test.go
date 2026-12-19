@@ -535,8 +535,108 @@ func TestExternalVerdictSubmitRefusesOverReviewerLimit(t *testing.T) {
 	if !strings.Contains(out.Reason, "external_verdict_reviewer_limit") {
 		t.Fatalf("reason does not name the limit: %q", out.Reason)
 	}
+	if !strings.Contains(out.Reason, "review.external_verdicts.reviewer_limit_per_hour") {
+		t.Fatalf("reason does not name the config field a caller must change: %q", out.Reason)
+	}
 	if len(h.posted) != 0 {
 		t.Fatalf("rate-limited verdict posted %d reviews, want 0", len(h.posted))
+	}
+}
+
+// An unconfigured client keeps the historic limits, and an installed value
+// replaces them. Zero means "unset", so it can never accidentally admit
+// nothing: config validation refuses an explicit zero before it reaches here.
+func TestExternalVerdictLimitsDefaultAndOverride(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
+	if reviewer, pr := h.client.externalVerdictLimits(); reviewer != externalVerdictReviewerLimit || pr != externalVerdictPRLimit {
+		t.Fatalf("default limits = %d,%d, want %d,%d", reviewer, pr, externalVerdictReviewerLimit, externalVerdictPRLimit)
+	}
+	h.client.SetExternalVerdictLimits(240, 60)
+	if reviewer, pr := h.client.externalVerdictLimits(); reviewer != 240 || pr != 60 {
+		t.Fatalf("installed limits = %d,%d, want 240,60", reviewer, pr)
+	}
+	h.client.SetExternalVerdictLimits(0, 0)
+	if reviewer, pr := h.client.externalVerdictLimits(); reviewer != externalVerdictReviewerLimit || pr != externalVerdictPRLimit {
+		t.Fatalf("limits after reset = %d,%d, want the defaults", reviewer, pr)
+	}
+}
+
+// A reviewer limit raised above the default admits a verdict the default would
+// have refused: this is the operator-facing point of the knob.
+func TestExternalVerdictSubmitAdmitsMoreUnderARaisedReviewerLimit(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
+	raised := externalVerdictReviewerLimit + 1
+	h.client.SetExternalVerdictLimits(raised, externalVerdictPRLimit)
+	state := h.client.externalVerdictState()
+	now := time.Now().UTC()
+	for i := 0; i < externalVerdictReviewerLimit; i++ {
+		if reason, ok := state.limiter.admit("granted", fmt.Sprintf("o/r#%d", 200+i), now,
+			raised, externalVerdictReviewerWindow,
+			externalVerdictPRLimit, externalVerdictPRWindow); !ok {
+			t.Fatalf("fixture admit %d refused: %s", i, reason)
+		}
+	}
+	report := externalReport(t, "o/r", 1, "correctness", "approve", externalTestHead)
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 1, "granted", report))
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if !out.OK {
+		t.Fatalf("outcome = %+v, want admitted: %d verdicts is below the raised limit of %d", out, externalVerdictReviewerLimit, raised)
+	}
+}
+
+// A reviewer limit lowered below the default refuses the next verdict and the
+// reason names the config field an operator has to change.
+func TestExternalVerdictSubmitRefusesUnderALoweredReviewerLimit(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
+	lowered := 2
+	h.client.SetExternalVerdictLimits(lowered, externalVerdictPRLimit)
+	state := h.client.externalVerdictState()
+	now := time.Now().UTC()
+	for i := 0; i < lowered; i++ {
+		if reason, ok := state.limiter.admit("granted", fmt.Sprintf("o/r#%d", 300+i), now,
+			lowered, externalVerdictReviewerWindow,
+			externalVerdictPRLimit, externalVerdictPRWindow); !ok {
+			t.Fatalf("fixture admit %d refused: %s", i, reason)
+		}
+	}
+	report := externalReport(t, "o/r", 1, "correctness", "approve", externalTestHead)
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 1, "granted", report))
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if out.OK || out.Status != ExternalVerdictRefusedRateLimit {
+		t.Fatalf("outcome = %+v, want rate_limited", out)
+	}
+	if !strings.Contains(out.Reason, "review.external_verdicts.reviewer_limit_per_hour") {
+		t.Fatalf("reason does not name the config field to raise: %q", out.Reason)
+	}
+}
+
+// The per-PR limit is configurable too: a raised value admits a verdict the
+// default ten would have refused.
+func TestExternalVerdictSubmitAdmitsMoreUnderARaisedPRLimit(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
+	raised := externalVerdictPRLimit + 1
+	h.client.SetExternalVerdictLimits(externalVerdictReviewerLimit*10, raised)
+	state := h.client.externalVerdictState()
+	now := time.Now().UTC()
+	prKey := externalVerdictPRKey("o/r", 1)
+	for i := 0; i < externalVerdictPRLimit; i++ {
+		if reason, ok := state.limiter.admit(fmt.Sprintf("other-%d", i), prKey, now,
+			externalVerdictReviewerLimit*10, externalVerdictReviewerWindow,
+			raised, externalVerdictPRWindow); !ok {
+			t.Fatalf("fixture admit %d refused: %s", i, reason)
+		}
+	}
+	report := externalReport(t, "o/r", 1, "correctness", "approve", externalTestHead)
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 1, "granted", report))
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if !out.OK {
+		t.Fatalf("outcome = %+v, want admitted: %d verdicts is below the raised PR limit of %d", out, externalVerdictPRLimit, raised)
 	}
 }
 
@@ -898,5 +998,41 @@ func TestExternalVerdictSingleObjectStillReportsOnePerspective(t *testing.T) {
 	}
 	if body := h.posted[0].GetBody(); !strings.Contains(body, "the `correctness` perspective verdict for this PR") {
 		t.Fatalf("single-object footer changed: %q", body)
+	}
+}
+
+// An external verdict binds no dispatch row, so recordReviewVerdict's
+// dispatch-gated wake stays silent for it. The hive still has to run the eval
+// cycle that aggregates the report into review-verdicts.json and republishes
+// the tracker, so SubmitExternalVerdict asks for that same wake itself.
+func TestExternalVerdictWakesReviewVerdictHook(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
+	calls := recordingVerdictHook(h.client)
+	report := externalReport(t, "o/r", 21, "correctness", "approve", externalTestHead)
+
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 21, "granted", report))
+	if err != nil || !out.OK {
+		t.Fatalf("submit: %+v err=%v", out, err)
+	}
+	if len(*calls) != 1 || (*calls)[0] != (verdictHookCall{"o/r", 21}) {
+		t.Fatalf("hook calls = %+v, want one for o/r#21", *calls)
+	}
+}
+
+// A refusal records nothing, so it wakes nothing.
+func TestRefusedExternalVerdictDoesNotWakeReviewVerdictHook(t *testing.T) {
+	h := newExternalVerdictTestClient(t, ReviewedPR{HeadSHA: externalTestHead, Author: "someone"})
+	calls := recordingVerdictHook(h.client)
+	report := externalReport(t, "o/r", 22, "correctness", "approve", externalTestHead)
+
+	out, err := h.client.SubmitExternalVerdict(context.Background(), externalRequest("o/r", 22, "stranger", report))
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if out.OK || out.Status != ExternalVerdictRefusedUnauthorized {
+		t.Fatalf("outcome = %+v, want unauthorized refusal", out)
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("refused external verdict called the hook: %+v", *calls)
 	}
 }

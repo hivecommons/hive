@@ -525,6 +525,9 @@
 
     // Skip innerHTML assignment when content hasn't changed — prevents
     // DOM reflow that causes scroll position to jump on SSE updates.
+    // Returns whether it wrote, so callers can skip post-render DOM work.
     function setIfChanged(el, html) {
-      if (el.innerHTML !== html) el.innerHTML = html;
+      if (el.innerHTML === html) return false;
+      el.innerHTML = html;
+      return true;
     }
