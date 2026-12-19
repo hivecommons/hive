@@ -15,7 +15,9 @@ import (
 const (
 	// DefaultTTL is how long a claim stands without a heartbeat.
 	DefaultTTL = 30 * time.Minute
-	// DefaultClaimCap is how many live claims one agent may hold.
+	// DefaultClaimCap is how many live claims one agent may hold through
+	// one writer. The count is this process's memory, so it is a
+	// per-writer limit: the trust layer (#25287) owns the cross-writer cap.
 	DefaultClaimCap = 3
 	// MaxTTL caps what a claim_task call may ask for.
 	MaxTTL = 2 * time.Hour
@@ -84,8 +86,8 @@ type PullRequest struct {
 type Store interface {
 	ListIssues(ctx context.Context, repo, label string) ([]Issue, error)
 	Issue(ctx context.Context, ref Ref) (Issue, error)
-	AddLabels(ctx context.Context, ref Ref, labels ...string) error
-	RemoveLabel(ctx context.Context, ref Ref, label string) error
+	AddIssueLabels(ctx context.Context, ref Ref, labels ...string) error
+	RemoveIssueLabel(ctx context.Context, ref Ref, label string) error
 	CreateComment(ctx context.Context, ref Ref, body string) (int64, error)
 	UpdateComment(ctx context.Context, ref Ref, id int64, body string) error
 	PullRequest(ctx context.Context, url string) (PullRequest, error)
@@ -211,6 +213,40 @@ func (e *ErrRepoNotGranted) Error() string {
 	return fmt.Sprintf("%s is not enrolled for %s", e.Agent, e.Repo)
 }
 
+// Trust tiers, lowest first: the ladder pkg/contributortrust (#25287)
+// computes. An Agent whose Tier is empty or unknown is treated as a
+// newcomer, so a missing enrollment field never widens what it may claim.
+const (
+	TierNewcomer            = "newcomer"
+	TierContributor         = "contributor"
+	TierMaintainerSponsored = "maintainer-sponsored"
+)
+
+var tierRank = map[string]int{TierNewcomer: 0, TierContributor: 1, TierMaintainerSponsored: 2}
+
+// tierAllows reports whether an agent of tier have may take an item that
+// requires tier need.
+func tierAllows(have, need string) bool {
+	return tierRank[strings.ToLower(strings.TrimSpace(have))] >= tierRank[need]
+}
+
+// ErrTier is a claim on an issue that needs a higher trust tier than the
+// agent's enrollment grants.
+type ErrTier struct {
+	Ref      Ref
+	Agent    string
+	Have     string
+	Required string
+}
+
+func (e *ErrTier) Error() string {
+	have := e.Have
+	if have == "" {
+		have = TierNewcomer
+	}
+	return fmt.Sprintf("%s needs trust tier %s; %s is %s", e.Ref, e.Required, e.Agent, have)
+}
+
 // ErrHeld is a claim on an issue a hold or needs-human label parks.
 type ErrHeld struct {
 	Ref   Ref
@@ -297,9 +333,13 @@ func (s *Service) liveCount(agent string, now time.Time) int {
 
 // ListTasks reads the issues at stage/010-actionable in repo, plus the ones
 // at stage/020-claimed whose external claim has expired (staleClaim), and
-// returns the ones a claim may take: approved (unless AllowUnapproved), not
-// held, not parked for a person, not claimed by anyone. limit > 0 truncates.
-func (s *Service) ListTasks(ctx context.Context, repo string, limit int) ([]Task, error) {
+// returns the ones agent may claim: in a repository its enrollment grants,
+// approved (unless AllowUnapproved), not held, not parked for a person, not
+// claimed by anyone, and within its trust tier. limit > 0 truncates.
+func (s *Service) ListTasks(ctx context.Context, agent Agent, repo string, limit int) ([]Task, error) {
+	if err := checkAgent(agent, repo); err != nil {
+		return nil, err
+	}
 	issues, err := s.store.ListIssues(ctx, repo, StageActionable)
 	if err != nil {
 		return nil, err
@@ -317,7 +357,11 @@ func (s *Service) ListTasks(ctx context.Context, repo string, limit int) ([]Task
 			continue
 		}
 		seen[is.Ref] = true
-		tasks = append(tasks, describe(is))
+		t := describe(is)
+		if !tierAllows(agent.Tier, t.TrustTierRequired) {
+			continue
+		}
+		tasks = append(tasks, t)
 		if limit > 0 && len(tasks) == limit {
 			break
 		}
@@ -340,7 +384,7 @@ func (s *Service) offerable(is Issue, now time.Time) error {
 		return &ErrIllegalTransition{Ref: is.Ref, Current: Stage(is.Labels), To: StageClaimed}
 	}
 	for _, l := range is.Labels {
-		if strings.HasPrefix(strings.ToLower(l), ClaimedByPrefix) && !(stale && strings.EqualFold(l, ClaimedByExternalLabel)) {
+		if strings.HasPrefix(strings.ToLower(l), ClaimedByPrefix) && !(stale && strings.EqualFold(l, ClaimedByLabel)) {
 			return &ErrClaimed{Ref: is.Ref, Holder: l}
 		}
 	}
@@ -470,6 +514,9 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 	if err := s.offerable(is, now); err != nil {
 		return nil, err
 	}
+	if need := describe(is).TrustTierRequired; !tierAllows(agent.Tier, need) {
+		return nil, &ErrTier{Ref: ref, Agent: agent.ID, Have: agent.Tier, Required: need}
+	}
 	if n, limit := s.liveCount(agent.ID, now), s.capFor(agent); n >= limit {
 		return nil, &ErrClaimCap{Agent: agent.ID, Cap: limit}
 	}
@@ -488,7 +535,7 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 		return nil, err
 	}
 
-	if err := s.store.AddLabels(ctx, ref, StageClaimed, ClaimedByExternalLabel); err != nil {
+	if err := s.store.AddIssueLabels(ctx, ref, StageClaimed, ClaimedByLabel); err != nil {
 		return nil, err
 	}
 	restore := hasLabel(is.Labels, HiveLiteActionableLabel)
@@ -496,7 +543,7 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 		remove = append(remove, HiveLiteActionableLabel)
 	}
 	for _, l := range remove {
-		if err := s.store.RemoveLabel(ctx, ref, l); err != nil {
+		if err := s.store.RemoveIssueLabel(ctx, ref, l); err != nil {
 			return nil, err
 		}
 	}
@@ -535,7 +582,7 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 func labelsAfterExpiry(labels []string) []string {
 	out := []string{StageActionable}
 	for _, l := range labels {
-		if !strings.HasPrefix(strings.ToLower(l), StagePrefix) && !strings.EqualFold(l, ClaimedByExternalLabel) {
+		if !strings.HasPrefix(strings.ToLower(l), StagePrefix) && !strings.EqualFold(l, ClaimedByLabel) {
 			out = append(out, l)
 		}
 	}
@@ -729,24 +776,32 @@ func (s *Service) expire(ctx context.Context, labels []string, c Claim, now time
 	return true, s.store.UpdateComment(ctx, c.Ref, c.LedgerID, ledgerBody(c.Agent, now, statusExpired, "no heartbeat before "+c.ExpiresAt.Format(time.RFC3339)))
 }
 
-// move applies one stage transition with its label writes.
+// move applies one stage transition with its label writes. An issue already
+// at `to` is not an illegal self-edge but a retry of a move whose label
+// writes landed before a later step (the ledger write) failed: the label
+// writes are re-applied idempotently so the caller can finish.
 func (s *Service) move(ctx context.Context, ref Ref, labels []string, to string, extra []string, restoreHiveLite bool) error {
-	remove, err := transition(ref, labels, to)
-	if err != nil {
-		return err
+	var remove []string
+	if strings.EqualFold(Stage(labels), to) {
+		remove = stageLabelsExcept(labels, to)
+	} else {
+		var err error
+		if remove, err = transition(ref, labels, to); err != nil {
+			return err
+		}
 	}
 	add := append([]string{to}, extra...)
 	if restoreHiveLite && !hasLabel(labels, HiveLiteActionableLabel) {
 		add = append(add, HiveLiteActionableLabel)
 	}
-	if err := s.store.AddLabels(ctx, ref, add...); err != nil {
+	if err := s.store.AddIssueLabels(ctx, ref, add...); err != nil {
 		return err
 	}
-	if hasLabel(labels, ClaimedByExternalLabel) {
-		remove = append(remove, ClaimedByExternalLabel)
+	if hasLabel(labels, ClaimedByLabel) {
+		remove = append(remove, ClaimedByLabel)
 	}
 	for _, l := range remove {
-		if err := s.store.RemoveLabel(ctx, ref, l); err != nil {
+		if err := s.store.RemoveIssueLabel(ctx, ref, l); err != nil {
 			return err
 		}
 	}
@@ -774,6 +829,18 @@ func (s *Service) Reap(ctx context.Context) ([]Ref, error) {
 		}
 		if Stage(is.Labels) != StageClaimed {
 			// Submitted or parked through another path; nothing to reopen.
+			delete(s.claims, ref)
+			continue
+		}
+		if who, ledgerID, ok := holder(is, s.opts.TTL, now); ok {
+			if who == c.Agent && ledgerID == c.LedgerID {
+				// Our own marker is still live: another writer renewed it.
+				// The ledger is authoritative, so follow it.
+				_, c.ExpiresAt, _ = ParseMarker(ledgerComment(is, ledgerID))
+				continue
+			}
+			// Someone re-claimed the lapsed issue (through another writer,
+			// or a human /claim): it is theirs now, not ours to reopen.
 			delete(s.claims, ref)
 			continue
 		}

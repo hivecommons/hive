@@ -141,23 +141,27 @@ func holder(is Issue, ttl time.Duration, now time.Time) (who string, ledgerID in
 }
 
 // staleClaim recognises an issue a writer that no longer runs left behind:
-// it carries stage/020-claimed and hive/claimed-by-external, but no live
-// holder of any kind. The returned Claim names the newest contributor
-// marker (expired) so the caller can write the expiry into that ledger
-// comment; its LedgerID is 0 when the ledger comment is gone.
+// it carries stage/020-claimed and the claimed-by label, its newest claim
+// record is a contributor-claim marker, and no holder of any kind is live.
+// A lapsed human or hive claim that wears the same label is not this
+// package's to expire. The returned Claim names that marker (expired) so
+// the caller can write the expiry into its ledger comment.
 func staleClaim(is Issue, ttl time.Duration, now time.Time) (Claim, bool) {
-	if Stage(is.Labels) != StageClaimed || !hasLabel(is.Labels, ClaimedByExternalLabel) {
+	if Stage(is.Labels) != StageClaimed || !hasLabel(is.Labels, ClaimedByLabel) {
 		return Claim{}, false
 	}
 	if _, _, held := holder(is, ttl, now); held {
 		return Claim{}, false
 	}
-	c := Claim{Ref: is.Ref, ExpiresAt: now}
 	for i := len(is.Comments) - 1; i >= 0; i-- {
-		if agent, expiry, found := ParseMarker(is.Comments[i].Body); found {
-			c.Agent, c.ExpiresAt, c.LedgerID = agent, expiry, is.Comments[i].ID
-			break
+		body := is.Comments[i].Body
+		if agent, expiry, found := ParseMarker(body); found {
+			return Claim{Ref: is.Ref, Agent: agent, ExpiresAt: expiry, LedgerID: is.Comments[i].ID}, true
+		}
+		if _, hive := issueclaim.ParseMarker(body); hive {
+			// The newest claim record is the hive's own: not ours.
+			return Claim{}, false
 		}
 	}
-	return c, true
+	return Claim{}, false
 }

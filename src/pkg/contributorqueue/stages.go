@@ -3,8 +3,8 @@
 // lists, claims, heartbeats, submits, releases and parks Hive work.
 //
 // GitHub stays the source of truth. Every tool call here lands as a visible
-// artifact on the issue: a stage label, a `hive/claimed-by-external` label,
-// a ledger comment carrying `<!-- contributor-claim: <agent>:<expiry> -->`,
+// artifact on the issue: a stage label, the `hive/claimed-by-human` label
+// every human-principal claim wears (pkg/claims), a ledger comment carrying `<!-- contributor-claim: <agent>:<expiry> -->`,
 // a PR link. The Store interface is the only GitHub writer; the service
 // performs no merge, no approval and never adds `approved-direction`.
 //
@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -43,11 +44,15 @@ var (
 const (
 	// StagePrefix opens every stage label.
 	StagePrefix = stagelabels.Prefix
-	// ClaimedByExternalLabel marks an issue an external agent holds through
-	// this package, so dashboards and lanes can tell it from a hive claim.
-	ClaimedByExternalLabel = "hive/claimed-by-external"
+	// ClaimedByLabel is the "who" label a contributor-MCP claim wears. An
+	// external agent acts for its human sponsor, so by the one-rule label
+	// vocabulary (pkg/claims, owner decision 2026-10-19) it wears the
+	// generic human label; the agent identity lives in the ledger marker,
+	// never in a label. Every hive consumer that clears or migrates
+	// claimed-by labels already knows this one.
+	ClaimedByLabel = claims.ClaimedByHumanLabel
 	// ClaimedByPrefix opens every hive/claimed-by-<kind> label.
-	ClaimedByPrefix = "hive/claimed-by-"
+	ClaimedByPrefix = claims.ClaimedByPrefix
 	// ApprovedDirectionLabel is the maintainer's go-ahead list_tasks requires
 	// by default. Nothing here ever adds it.
 	ApprovedDirectionLabel = "approved-direction"

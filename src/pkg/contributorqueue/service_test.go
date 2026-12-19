@@ -70,7 +70,7 @@ func (s *fakeStore) Issue(_ context.Context, ref Ref) (Issue, error) {
 	return cp, nil
 }
 
-func (s *fakeStore) AddLabels(_ context.Context, ref Ref, labels ...string) error {
+func (s *fakeStore) AddIssueLabels(_ context.Context, ref Ref, labels ...string) error {
 	if err := s.fail["add"]; err != nil {
 		return err
 	}
@@ -84,7 +84,7 @@ func (s *fakeStore) AddLabels(_ context.Context, ref Ref, labels ...string) erro
 	return nil
 }
 
-func (s *fakeStore) RemoveLabel(_ context.Context, ref Ref, label string) error {
+func (s *fakeStore) RemoveIssueLabel(_ context.Context, ref Ref, label string) error {
 	if err := s.fail["remove"]; err != nil {
 		return err
 	}
@@ -344,7 +344,8 @@ func TestListTasksFiltersAndDescribes(t *testing.T) {
 
 	st := newStore(rich, held, parked, claimedLabel, hiveClaimed, mcpClaimed, expiredMCP, unapproved, security, assigned, moved, other)
 	s, _ := newService(st, Options{})
-	tasks, err := s.ListTasks(context.Background(), repo, 0)
+	sponsored := Agent{ID: "hanthor/muse", Tier: TierMaintainerSponsored}
+	tasks, err := s.ListTasks(context.Background(), sponsored, repo, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,15 +371,22 @@ func TestListTasksFiltersAndDescribes(t *testing.T) {
 		t.Errorf("tiers/scope: %+v %+v", tasks[1], tasks[2])
 	}
 
-	if limited, _ := s.ListTasks(context.Background(), repo, 1); len(limited) != 1 {
+	// A newcomer is not offered what its tier may not claim.
+	if tasks, _ := s.ListTasks(context.Background(), codex, repo, 0); len(tasks) != 2 || tasks[0].Number != 1 || tasks[1].Number != 7 {
+		t.Errorf("newcomer tasks = %+v, want #1 and #7", tasks)
+	}
+	if _, err := s.ListTasks(context.Background(), Agent{ID: "x/y", Repos: []string{"hivecommons/other"}}, repo, 0); !errors.As(err, new(*ErrRepoNotGranted)) {
+		t.Errorf("list outside the enrolled repos err = %v", err)
+	}
+	if limited, _ := s.ListTasks(context.Background(), sponsored, repo, 1); len(limited) != 1 {
 		t.Errorf("limit 1 returned %d", len(limited))
 	}
 	loose, _ := newService(st, Options{AllowUnapproved: true})
-	if tasks, _ = loose.ListTasks(context.Background(), repo, 0); len(tasks) != 4 {
+	if tasks, _ = loose.ListTasks(context.Background(), sponsored, repo, 0); len(tasks) != 4 {
 		t.Errorf("AllowUnapproved returned %d tasks, want 4", len(tasks))
 	}
 	st.fail["list"] = errors.New("rate limited")
-	if _, err := s.ListTasks(context.Background(), repo, 0); err == nil {
+	if _, err := s.ListTasks(context.Background(), sponsored, repo, 0); err == nil {
 		t.Error("list error swallowed")
 	}
 }
@@ -396,7 +404,7 @@ func TestClaimIsAtomicAndIdempotent(t *testing.T) {
 	if c.Agent != muse.ID || !c.ExpiresAt.Equal(t0.Add(DefaultTTL)) || c.LedgerID == 0 || !c.restoreHiveLite {
 		t.Fatalf("claim = %+v", c)
 	}
-	if want := []string{ApprovedDirectionLabel, ClaimedByExternalLabel, StageClaimed}; !reflect.DeepEqual(st.labels(ref), want) {
+	if want := []string{ApprovedDirectionLabel, ClaimedByLabel, StageClaimed}; !reflect.DeepEqual(st.labels(ref), want) {
 		t.Fatalf("labels after claim = %v, want %v", st.labels(ref), want)
 	}
 	if agent, exp, ok := ParseMarker(st.ledger(ref)); !ok || agent != muse.ID || !exp.Equal(c.ExpiresAt) {
@@ -528,7 +536,7 @@ func TestClaimRefusals(t *testing.T) {
 		if err == nil || !errors.As(err, c.want) {
 			t.Errorf("#%d err = %v, want %T", c.n, err, c.want)
 		}
-		if l := st.labels(Ref{repo, c.n}); hasLabel(l, ClaimedByExternalLabel) {
+		if l := st.labels(Ref{repo, c.n}); hasLabel(l, ClaimedByLabel) {
 			t.Errorf("#%d refused but labelled: %v", c.n, l)
 		}
 	}
@@ -547,7 +555,7 @@ func TestClaimRefusals(t *testing.T) {
 	if _, err := s.Claim(ctx, scoped, Ref{repo, 6}, 0); !errors.As(err, &notGranted) || notGranted.Repo != repo {
 		t.Errorf("claim outside the enrolled repos err = %v", err)
 	}
-	if l := st.labels(Ref{repo, 6}); hasLabel(l, ClaimedByExternalLabel) {
+	if l := st.labels(Ref{repo, 6}); hasLabel(l, ClaimedByLabel) {
 		t.Errorf("refused claim labelled: %v", l)
 	}
 	scoped.Repos = append(scoped.Repos, strings.ToUpper(repo))
@@ -581,7 +589,22 @@ func TestClaimRefusals(t *testing.T) {
 	if _, err := s2.Claim(ctx, codex, Ref{repo, 2}, 0); !errors.As(err, &capErr) || capErr.Cap != 1 {
 		t.Fatalf("newcomer cap err = %v", err)
 	}
-	for _, e := range []error{capErr, &ErrHeld{Ref{repo, 1}, "hold"}, &ErrNotApproved{Ref{repo, 1}}, &ErrNoClaim{Ref{repo, 1}, "a/b"}, &ErrPR{"u", "r"}} {
+	// The trust tier the task advertises is enforced, not advisory.
+	st3 := newStore(actionable(1, "security"), Issue{Ref: Ref{repo, 2}, Labels: []string{StageActionable}})
+	s3, _ := newService(st3, Options{AllowUnapproved: true})
+	var tierErr *ErrTier
+	if _, err := s3.Claim(ctx, muse, Ref{repo, 1}, 0); !errors.As(err, &tierErr) || tierErr.Required != TierMaintainerSponsored {
+		t.Errorf("contributor claim on a security issue err = %v", err)
+	}
+	if _, err := s3.Claim(ctx, Agent{ID: "no/tier"}, Ref{repo, 2}, 0); !errors.As(err, &tierErr) || tierErr.Required != TierContributor {
+		t.Errorf("tierless claim on an unapproved issue err = %v", err)
+	}
+	if l := st3.labels(Ref{repo, 1}); hasLabel(l, ClaimedByLabel) {
+		t.Errorf("tier-refused claim labelled: %v", l)
+	}
+	mustClaim(t, s3, Agent{ID: "kellyaa/sponsored", Tier: TierMaintainerSponsored}, Ref{repo, 1})
+	mustClaim(t, s3, muse, Ref{repo, 2})
+	for _, e := range []error{capErr, tierErr, &ErrHeld{Ref{repo, 1}, "hold"}, &ErrNotApproved{Ref{repo, 1}}, &ErrNoClaim{Ref{repo, 1}, "a/b"}, &ErrPR{"u", "r"}} {
 		if e.Error() == "" {
 			t.Errorf("%T renders empty", e)
 		}
@@ -773,7 +796,7 @@ func TestReleaseAndBlockedRestoreTheQueue(t *testing.T) {
 	if err := s.Release(ctx, codex, a, "branch abandoned"); err != nil {
 		t.Fatalf("release from 030: %v", err)
 	}
-	if Stage(st.labels(a)) != StageActionable || hasLabel(st.labels(a), ClaimedByExternalLabel) {
+	if Stage(st.labels(a)) != StageActionable || hasLabel(st.labels(a), ClaimedByLabel) {
 		t.Errorf("labels after release from 030 = %v", st.labels(a))
 	}
 }
@@ -821,7 +844,7 @@ func TestExpiredClaimIsReclaimableAfterRestart(t *testing.T) {
 	// The writer that held the claims is gone; a new one knows nothing.
 	s2 := New(st, Options{Now: ck.now})
 	ck.advance(5 * time.Minute)
-	tasks, err := s2.ListTasks(ctx, repo, 0)
+	tasks, err := s2.ListTasks(ctx, codex, repo, 0)
 	if err != nil || len(tasks) != 1 || tasks[0].Number != 3 {
 		t.Fatalf("tasks while the claims are live = %+v err=%v", tasks, err)
 	}
@@ -830,7 +853,7 @@ func TestExpiredClaimIsReclaimableAfterRestart(t *testing.T) {
 	}
 
 	ck.advance(DefaultTTL) // both claims lapsed with nobody to reap them
-	tasks, err = s2.ListTasks(ctx, repo, 0)
+	tasks, err = s2.ListTasks(ctx, codex, repo, 0)
 	var nums []int
 	for _, task := range tasks {
 		nums = append(nums, task.Number)
@@ -843,7 +866,7 @@ func TestExpiredClaimIsReclaimableAfterRestart(t *testing.T) {
 	if err != nil || claim.Agent != codex.ID || claim.LedgerID == 0 {
 		t.Fatalf("claim of an expired claim = %+v err=%v", claim, err)
 	}
-	if want := []string{ApprovedDirectionLabel, ClaimedByExternalLabel, StageClaimed}; !reflect.DeepEqual(st.labels(a), want) {
+	if want := []string{ApprovedDirectionLabel, ClaimedByLabel, StageClaimed}; !reflect.DeepEqual(st.labels(a), want) {
 		t.Errorf("labels after reclaim = %v, want %v", st.labels(a), want)
 	}
 	is, _ := st.Issue(ctx, a)
@@ -871,7 +894,7 @@ func TestExpiredClaimIsReclaimableAfterRestart(t *testing.T) {
 		t.Errorf("second repo reap = %v err=%v", reaped, err)
 	}
 	// A hive claim on a 020 issue is not stale, whatever the external label says.
-	hive := actionable(4, StageClaimed, ClaimedByExternalLabel)
+	hive := actionable(4, StageClaimed, ClaimedByLabel)
 	hive.Comments = []Comment{{ID: 1, Body: issueclaim.CommentBody("kellyaa", ck.now(), ck.now().Add(time.Hour))}}
 	st.issues[hive.Ref] = &hive
 	if _, err := s2.Claim(ctx, codex, hive.Ref, 0); !errors.As(err, new(*ErrClaimed)) {
@@ -918,12 +941,94 @@ func TestStoreErrorsSurface(t *testing.T) {
 			t.Errorf("reap with %s failing reopened %v", step, reaped)
 		}
 	}
+	// A release whose labels landed but whose ledger write failed is
+	// retryable: the issue is already at 010, which is not an illegal edge.
+	{
+		st := newStore(actionable(1))
+		s, _ := newService(st, Options{})
+		mustClaim(t, s, muse, ref)
+		st.fail["update"] = errors.New("update failed")
+		if err := s.Release(ctx, muse, ref, ""); err == nil {
+			t.Fatal("release with a failing ledger write succeeded")
+		}
+		delete(st.fail, "update")
+		if Stage(st.labels(ref)) != StageActionable {
+			t.Fatalf("labels after the partial release = %v", st.labels(ref))
+		}
+		if err := s.Release(ctx, muse, ref, "retry"); err != nil {
+			t.Fatalf("release retry: %v", err)
+		}
+		if !strings.Contains(st.ledger(ref), "(released)") || len(s.WhoAmI(muse).Claims) != 0 {
+			t.Errorf("retry left ledger %q claims %+v", st.ledger(ref), s.WhoAmI(muse).Claims)
+		}
+	}
 	// An illegal move surfaces through end as the state machine's error.
 	st := newStore(actionable(2))
 	s, _ := newService(st, Options{})
 	mustClaim(t, s, muse, Ref{repo, 2})
-	st.issues[Ref{repo, 2}].Labels = []string{StageMergeQueue, ClaimedByExternalLabel}
+	st.issues[Ref{repo, 2}].Labels = []string{StageMergeQueue, ClaimedByLabel}
 	if err := s.Release(ctx, muse, Ref{repo, 2}, ""); !errors.As(err, new(*ErrIllegalTransition)) {
 		t.Errorf("release from 100 err = %v", err)
+	}
+}
+
+func TestReapLeavesAReclaimedIssueAlone(t *testing.T) {
+	st := newStore(actionable(1), actionable(2))
+	s1, ck := newService(st, Options{})
+	ctx := context.Background()
+	a, b := Ref{repo, 1}, Ref{repo, 2}
+	mustClaim(t, s1, muse, a)
+	mustClaim(t, s1, muse, b)
+	ck.advance(DefaultTTL + time.Minute)
+
+	// A second writer re-claims the lapsed issue a for another agent, and
+	// renews muse's claim on b; s1 still remembers both claims as its own.
+	s2 := New(st, Options{Now: ck.now})
+	won, err := s2.Claim(ctx, codex, a, 0)
+	if err != nil {
+		t.Fatalf("re-claim through another writer: %v", err)
+	}
+	st.issues[b].Comments[0].Body = ledgerBody(muse.ID, ck.now().Add(DefaultTTL), statusHeartbeat, "")
+
+	reaped, err := s1.Reap(ctx)
+	if err != nil || len(reaped) != 0 {
+		t.Fatalf("reap = %v err=%v, want nothing reopened", reaped, err)
+	}
+	if Stage(st.labels(a)) != StageClaimed || !hasLabel(st.labels(a), ClaimedByLabel) {
+		t.Errorf("re-claimed issue reopened: %v", st.labels(a))
+	}
+	is, _ := st.Issue(ctx, a)
+	if who, id, ok := holder(is, DefaultTTL, ck.now()); !ok || who != codex.ID || id != won.LedgerID {
+		t.Errorf("holder after reap = %q %d %v", who, id, ok)
+	}
+	if Stage(st.labels(b)) != StageClaimed {
+		t.Errorf("renewed claim reopened: %v", st.labels(b))
+	}
+	if claims := s1.WhoAmI(muse).Claims; len(claims) != 1 || claims[0].Ref != b {
+		t.Errorf("s1 claims after reap = %+v, want only the renewed one", claims)
+	}
+	if _, err := s2.Heartbeat(ctx, codex, a, "", ""); err != nil {
+		t.Errorf("the re-claim's holder lost its claim: %v", err)
+	}
+}
+
+func TestLapsedHumanClaimIsNotStale(t *testing.T) {
+	// A person's /claim at 020 wears the same claimed-by-human label; once
+	// it lapses it is the hive's reconciler's to clear, not this package's.
+	human := actionable(1, StageClaimed, ClaimedByLabel)
+	human.Comments = []Comment{
+		{ID: 1, Body: ledgerBody(muse.ID, t0.Add(-2*time.Hour), statusReleased, "")},
+		{ID: 2, Body: issueclaim.CommentBody("kellyaa", t0.Add(-3*time.Hour), t0.Add(-time.Hour))},
+	}
+	st := newStore(human)
+	s, _ := newService(st, Options{})
+	if _, ok := staleClaim(human, DefaultTTL, t0); ok {
+		t.Fatal("lapsed human claim read as a stale contributor claim")
+	}
+	if tasks, err := s.ListTasks(context.Background(), muse, repo, 0); err != nil || len(tasks) != 0 {
+		t.Errorf("tasks = %+v err=%v", tasks, err)
+	}
+	if reaped, err := s.ReapRepo(context.Background(), repo); err != nil || len(reaped) != 0 {
+		t.Errorf("reap repo = %v err=%v", reaped, err)
 	}
 }
