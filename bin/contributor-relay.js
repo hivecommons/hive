@@ -11029,8 +11029,8 @@ function cleanupEvalScratch(scratchRoot) {
   try { fs.rmSync(scratchRoot, { recursive: true, force: true }); } catch (_) { /* OS will clean /tmp */ }
 }
 
-// Keep provider login under HOME, but disable GitHub CLI's stored login and
-// git's inherited credential helpers for this review process.
+// Build the review child's environment: an empty staged HOME, no stored
+// GitHub CLI login and no inherited git credential helpers.
 function clankerReviewEnv(scratchRoot) {
   const env = evalChildEnv(path.join(scratchRoot, 'shim'));
   for (const key of Object.keys(env)) {
@@ -11041,6 +11041,18 @@ function clankerReviewEnv(scratchRoot) {
     }
   }
   delete env.SSH_AUTH_SOCK;
+  // Model auth for a review is env-only (HEADLESS_BACKENDS reviewCredentials),
+  // so the child never needs the real HOME. Stage an empty one: the relay's
+  // contributor.env, ~/.claude, ~/.netrc and other login files stay out of the
+  // default lookup paths of an agent that reads untrusted PR content.
+  const home = path.join(scratchRoot, 'home');
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  env.HOME = home;
+  env.USERPROFILE = home;
+  for (const key of ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME',
+    'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'HIVE_CONTRIBUTOR_CONFIG_DIR', 'HIVE_CONTRIBUTOR_ENV']) {
+    delete env[key];
+  }
   env.GH_CONFIG_DIR = path.join(scratchRoot, 'gh-config');
   env.GH_PROMPT_DISABLED = '1';
   env.GIT_CONFIG_GLOBAL = '/dev/null';
@@ -11059,7 +11071,7 @@ function prepareClankerReviewWorktree(task, scratchRoot) {
   }
   const dir = path.join(scratchRoot, 'review-checkout');
   // The git subprocess needs neither the provider login nor any ~/.netrc.
-  const env = { ...clankerReviewEnv(scratchRoot), HOME: scratchRoot };
+  const env = clankerReviewEnv(scratchRoot);
   const run = args => execFileSync('git', args, { encoding: 'utf8', env, timeout: 120000 });
   const baseRef = `refs/heads/${task.base_branch}`;
   run(['check-ref-format', baseRef]);
@@ -11079,8 +11091,9 @@ function prepareClankerReviewWorktree(task, scratchRoot) {
 
 // clankerReviewRelaySecrets lists the relay's own registration tokens: the
 // live hub tokens, the environment and the contributor.env file. The review
-// child keeps HOME for its provider login, so it can read that file; any of
-// these values in a review artifact is redacted before the artifact is sent.
+// child runs with a staged empty HOME (clankerReviewEnv), but a permissive
+// agent could still open that file by absolute path; any of these values in a
+// review artifact is redacted before the artifact is sent (defence in depth).
 function clankerReviewRelaySecrets() {
   const values = new Set();
   const add = raw => String(raw || '').split(',').map(v => v.trim()).filter(v => v.length >= 8).forEach(v => values.add(v));

@@ -25218,6 +25218,11 @@ test('clanker review: the review agent environment excludes GitHub and relay cre
       assert.ok(!(key in run.opts.env), key);
       assert.equal(process.env[key], 'dummy', 'relay still retains ' + key);
     }
+    // The review child gets a staged empty HOME, not the relay's own.
+    assert.notEqual(run.opts.env.HOME, process.env.HOME);
+    assert.ok(/review-crv-[a-f0-9]+-[^/]*\/home$/.test(run.opts.env.HOME), run.opts.env.HOME);
+    assert.ok(!('HIVE_CONTRIBUTOR_ENV' in run.opts.env));
+    assert.ok(!('HIVE_CONTRIBUTOR_CONFIG_DIR' in run.opts.env));
     relay.__completeDeferredExecFile(null);
   } finally {
     keys.forEach((key, i) => {

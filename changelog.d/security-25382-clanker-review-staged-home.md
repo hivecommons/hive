@@ -1,0 +1,1 @@
+- The ClankeR review child now runs with an empty staged `HOME` instead of the relay's, so a prompt-injected PR cannot read `contributor.env` or provider login files from the default locations (#25382).
