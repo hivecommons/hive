@@ -98,6 +98,7 @@
           ['history', () => fetchTrendHistory().then(() => fetchHistory()).then(() => { dashboardSetInterval('history', fetchHistory, HISTORY_REFRESH_MS); })],
           ['budget-ignore', () => fetch('/api/budget-ignore').then(r => r.json()).then(d => { budgetIgnored = d.ignored; }).catch(console.error)],
           ['budget-history', () => fetchBudgetHistory().then(() => { dashboardSetInterval('budget-history', fetchBudgetHistory, HISTORY_REFRESH_MS); })],
+          ['budget-pace', () => fetchBudgetPace().then(() => { dashboardSetInterval('budget-pace', fetchBudgetPace, HISTORY_REFRESH_MS); })],
           ['nous-status', () => ensureNousPolling()],
           ['public-knowledge', () => fetchPublicKnowledgeSetting()],
           ['knowledge-stats', () => fetchKnowledgeStats().then(() => { dashboardSetInterval('knowledge-stats', fetchKnowledgeStats, KB_POLL_MS); })],
