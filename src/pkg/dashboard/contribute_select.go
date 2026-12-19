@@ -591,7 +591,7 @@ const evalAssignType = "eval_assign"
 // other answer, including a production task and every operator or policy
 // refusal, is returned unchanged.
 func (h *ContributeWSHub) selectTaskOrEval(c *ContributorConnection) *WSMessage {
-	if h.activeClankerReviewTasks(time.Now())[strings.ToLower(decisionUsername(c))] != nil {
+	if h.clankerReviewInFlight(c, time.Now()) {
 		return h.taskUnavailable(taskUnavailableNoMatchingWork)
 	}
 	if h.isClankerReviewer(c) {

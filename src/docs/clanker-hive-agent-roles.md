@@ -278,7 +278,8 @@ connects and again before a result is posted. From its next `ready`, the relay
 is offered only review-queue PRs in granted repositories that it did not
 author, one at a time, over the socket (`clanker_review_assign` /
 `clanker_review_result`); it takes no ordinary or eval tasks while assigned.
-The relay must run a one-shot backend and a build that advertises
+The relay must run a one-shot backend that declares a review credential
+path, and a build that advertises
 `clanker_review_v1`. What the review process can read and what the relay
 redacts is in
 [ClankeR review tasks](contributor-relay.md#clanker-review-tasks-clanker_review_v1).

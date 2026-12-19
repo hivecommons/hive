@@ -46,10 +46,11 @@ func (h *ContributeWSHub) offerClankerReviewTask(c *ContributorConnection, now t
 	c.mu.Lock()
 	supported := c.capabilities != nil && c.capabilities.DeclaresCapability(capClankerReviewV1)
 	idle := c.currentTask == nil && !c.quotaHeld && !c.loginHeld && !c.busyElsewhere && !c.standbyDeclared
+	backend := c.cliBackend
 	c.mu.Unlock()
 	if !supported {
 		msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
-		msg.Message = "this relay is too old to review pull requests; it will take review work after its next automatic update"
+		msg.Message = clankerReviewUnsupportedMessage(backend)
 		return msg
 	}
 	if !idle {
@@ -75,6 +76,38 @@ func (h *ContributeWSHub) offerClankerReviewTask(c *ContributorConnection, now t
 		return h.taskUnavailable(taskUnavailableHubNotReady)
 	}
 	return h.claimClankerReview(c, snapshot.Queue, now)
+}
+
+// clankerReviewUnsupportedMessage explains why a reviewer relay that does not
+// advertise clanker_review_v1 gets no review work. A current relay withholds
+// the capability when its backend has no one-shot mode or no model login that
+// survives the review sandbox, so "too old" alone would send the operator to
+// wait for an update that never fixes it.
+func clankerReviewUnsupportedMessage(backend string) string {
+	b := strings.TrimSpace(backend)
+	if b == "" {
+		b = "its configured backend"
+	} else {
+		b = "backend " + b
+	}
+	return fmt.Sprintf("this relay does not support pull request review: either it predates review support (it updates automatically), or %s has no one-shot mode or no model credential the review sandbox keeps; switch to a backend that supports review", b)
+}
+
+// clankerReviewInFlight reports whether c's login holds a live review offer:
+// the relay is running a review and is not idle for coverage or fix dispatch.
+func (h *ContributeWSHub) clankerReviewInFlight(c *ContributorConnection, now time.Time) bool {
+	login := decisionUsername(c)
+	if login == "" {
+		return false
+	}
+	h.clankerReviewMu.Lock()
+	defer h.clankerReviewMu.Unlock()
+	for _, offer := range h.clankerReviewOffers {
+		if strings.EqualFold(offer.Login, login) && (offer.Submitting || now.Sub(offer.OfferedAt) < clankerReviewOfferTTL) {
+			return true
+		}
+	}
+	return false
 }
 
 // activeClankerReviewTasks projects the login-owned offers into task summaries
