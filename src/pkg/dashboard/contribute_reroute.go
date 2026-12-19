@@ -79,7 +79,7 @@ func (h *ContributeWSHub) RerouteCandidates(now time.Time, exclude string) []Rer
 		}
 		busy += len(c.fixTasks)
 		capable := relaySupportsFixPR(c)
-		reviewer := c.clankerAgent && normalizeAgentRole(c.role) == clankerReviewRole
+		reviewer := clankerReviewerLocked(c)
 		c.mu.Unlock()
 		// dispatchFixesHeld never hands a fix to an owner-assigned reviewer or
 		// a relay running a review (hivecommons/hive#25133), so a reroute or

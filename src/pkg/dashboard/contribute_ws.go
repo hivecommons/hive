@@ -3461,15 +3461,22 @@ func (h *ContributeWSHub) SetAssignedAgentRole(contributorID, assignedRole strin
 		}
 		wasClanker := c.clankerAgent
 		wasByOwner := c.clankerAgentByOwner
+		c.mu.Unlock()
 		ownerClanker := ownerAssignableClankerRoles[effectiveRole]
 		if ownerClanker || (wasClanker && !wasByOwner) {
+			// The admission gate must run WITHOUT c.mu: a max_runners cap
+			// counts runners through clankerRunnerCountLocked, which locks
+			// this very connection, and a non-reentrant mutex held here would
+			// deadlock the owner's request and every send on the relay.
 			if ok, reason := h.roleClaimAllowedForRunner(c, effectiveRole, true); !ok {
-				c.mu.Unlock()
 				h.logger.Warn("[contribute-ws] refusing live Clanker role change",
 					"id", c.connID, "username", identityOf(c), "role", effectiveRole, "reason", reason)
 				continue
 			}
 		}
+		c.mu.Lock()
+		wasClanker = c.clankerAgent
+		wasByOwner = c.clankerAgentByOwner
 		if effectiveRole != c.role {
 			// A re-pointed runner is the newest of its new role for the
 			// max_runners ranking, so it never displaces a runner already

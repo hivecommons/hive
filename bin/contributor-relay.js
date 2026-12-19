@@ -416,6 +416,8 @@ const EVAL_STATE_FILE = process.env.HIVE_EVAL_STATE_FILE || path.join(CONTRIBUTO
 // Bounded eval diff: the relay caps what it sends (the hub bounds again on
 // receipt). Same order as the hub's cap.
 const EVAL_DIFF_MAX_BYTES = 256 * 1024;
+// Largest review verdict or comment artifact the relay reads back from the child.
+const REVIEW_ARTIFACT_MAX_BYTES = 64 * 1024;
 // The repo test command an eval run tries on the patched tree. Explicit
 // override first; else a best-effort detection from the checkout's manifests
 // (package.json scripts.test, go.mod, Makefile); else none (the hub's scoring
@@ -11026,6 +11028,7 @@ function clankerReviewEnv(scratchRoot) {
     }
   }
   delete env.SSH_AUTH_SOCK;
+  delete env.GIT_SSH_COMMAND;
   // Model auth for a review is env-only (HEADLESS_BACKENDS reviewCredentials),
   // so the child never needs the real HOME. Stage an empty one: the relay's
   // contributor.env, ~/.claude, ~/.netrc and other login files stay out of the
@@ -11074,6 +11077,25 @@ function prepareClankerReviewWorktree(task, scratchRoot) {
   return { dir };
 }
 
+// clankerReviewProxySecrets lists the credentials embedded in proxy URLs of
+// the relay's environment (http://user:pass@proxy). The review child keeps the
+// proxy variables so it can reach the network, so the same values must be
+// redacted from anything it posts: the name-based env strip cannot see them.
+function clankerReviewProxySecrets() {
+  const out = [];
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!/^(?:https?|all|ftp|no)_proxy$/i.test(key) || !value) continue;
+    for (const url of String(value).split(',')) {
+      const m = /^[a-z][a-z0-9+.-]*:\/\/([^/?#@]+)@/i.exec(url.trim());
+      if (!m) continue;
+      out.push(url.trim(), m[1]);
+      const colon = m[1].indexOf(':');
+      if (colon >= 0 && colon < m[1].length - 1) out.push(m[1].slice(colon + 1));
+    }
+  }
+  return out.filter(v => v.length >= 4);
+}
+
 // clankerReviewRelaySecrets lists the relay's own registration tokens: the
 // live hub tokens, the environment and the contributor.env file. The review
 // child runs with a staged empty HOME (clankerReviewEnv), but a permissive
@@ -11101,7 +11123,8 @@ function runClankerReviewTask(task, hub) {
   const providerCredentials = (HEADLESS_BACKENDS[BACKEND]?.reviewCredentials || [])
     .filter(key => process.env[key])
     .map(key => [key, process.env[key]]);
-  const redactValues = [...providerCredentials.map(([, value]) => value), ...clankerReviewRelaySecrets()]
+  const redactValues = [...providerCredentials.map(([, value]) => value), ...clankerReviewRelaySecrets(), ...clankerReviewProxySecrets()]
+    .filter(Boolean)
     .sort((a, b) => b.length - a.length);
   function redactReviewText(text) {
     for (const value of redactValues) {
@@ -11111,7 +11134,7 @@ function runClankerReviewTask(task, hub) {
   }
   function readReviewFile(file) {
     if (!file) return '';
-    const maxBytes = 65536;
+    const maxBytes = REVIEW_ARTIFACT_MAX_BYTES;
     let fd;
     try {
       fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
@@ -11122,7 +11145,7 @@ function runClankerReviewTask(task, hub) {
     try {
       const stat = fs.fstatSync(fd);
       if (!stat.isFile()) throw new Error('review artifact must be a regular file');
-      if (stat.size > maxBytes) throw new Error('review artifact exceeds 65536 bytes');
+      if (stat.size > maxBytes) throw new Error(`review artifact exceeds ${REVIEW_ARTIFACT_MAX_BYTES} bytes`);
       const buf = Buffer.alloc(maxBytes + 1);
       let used = 0;
       while (used < buf.length) {
@@ -11130,7 +11153,7 @@ function runClankerReviewTask(task, hub) {
         if (n === 0) break;
         used += n;
       }
-      if (used > maxBytes) throw new Error('review artifact exceeds 65536 bytes');
+      if (used > maxBytes) throw new Error(`review artifact exceeds ${REVIEW_ARTIFACT_MAX_BYTES} bytes`);
       return redactReviewText(buf.subarray(0, used).toString('utf8'));
     } finally {
       fs.closeSync(fd);
@@ -17610,6 +17633,7 @@ function handleMessage(data, hub) {
       hub.readyOutstanding = false;
       if (refuseOutOfScopeAssignment(hub, msg)) break;
       let reason;
+      let quotaDecision = null;
       // The same per-hub controls task_assign honours: a hive the contributor
       // disabled, one whose intake the operator stopped (hivectl relay
       // intake), or one that is not the active polling slot gets no review,
@@ -17621,13 +17645,22 @@ function handleMessage(data, hub) {
       else if (hub !== hubs[activeHubIndex]) reason = 'review_hub_not_active';
       else if (batch.enabled()) reason = 'review_batch_bounded';
       else if (currentTask || activeFixWorkerFor(msg)) reason = 'review_while_task_active';
-      else if (quotaHoldActive() || loginHoldActive() || !evaluateContributorQuota(msg, undefined, { hub }).admit) reason = 'review_local_hold';
+      else if (quotaHoldActive() || loginHoldActive()) reason = 'review_local_hold';
+      else {
+        quotaDecision = evaluateContributorQuota(msg, undefined, { hub });
+        if (!quotaDecision.admit) reason = 'review_local_hold';
+      }
       if (reason) {
         console.log(`Declining ClankeR review ${msg.task_id} for ${msg.repo}#${msg.number}: ${reason}`);
         sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason });
         break;
       }
       invalidateAllReadyRetries('task assigned');
+      // The same admission bookkeeping task_assign does: a continue-once
+      // override authorized this one admission, and the pool reservation keeps
+      // a peer relay from double-booking the shared reserve.
+      if (quotaDecision.override === 'continue_once') consumeQuotaOverrideOnce();
+      reserveQuotaPool();
       currentTask = msg;
       Object.defineProperty(currentTask, '_hub', { value: hub, enumerable: false, writable: true, configurable: true });
       currentTaskStartedAt = new Date().toISOString();
