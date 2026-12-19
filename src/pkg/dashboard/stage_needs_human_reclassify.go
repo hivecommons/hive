@@ -87,7 +87,9 @@ func stageTrackerForkTakeoverInReach(it StageTrackerItem) bool {
 // on a requires_human question a person has already answered on this head:
 // the recorded answer clears the ask instead of the hive asking again. A
 // hold, sentinel alert, unauthorized step or second blocker keeps its own
-// ask, and a head that is not the one the review asked about never counts.
+// ask, a head that is not the one the review asked about never counts, and a
+// row the ownership pass already returned to a person keeps that ask too —
+// the your-turn decision leads, so this reader never reclassifies it.
 func stageTrackerReviewDecisionAnsweredHere(it StageTrackerItem) bool {
 	if !it.reviewAnswered || it.Kind != "pr" || (it.Ownership != nil && it.Ownership.YourTurn) {
 		return false
@@ -182,6 +184,11 @@ func forkTakeoverInReachFor(store *stagelabels.Store, org, sentinelLabel string,
 			Labels:        pr.Labels,
 		}
 		row.UnauthorizedStep, _ = stageTrackerUnauthorized(rec.Reason)
+		// The reach check runs twice on purpose: this first pass is a cheap
+		// early-out that skips the sentinel verifier's GitHub read below
+		// for a row that can never be in reach, and the second re-checks
+		// after that read, because a live sentinel alert it finds on the
+		// head flips the row out of reach.
 		if !forkRehomeSupersedeInReach(row, false) {
 			return false
 		}

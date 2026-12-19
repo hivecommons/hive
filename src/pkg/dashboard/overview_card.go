@@ -137,7 +137,7 @@ var cardBandDefs = map[string]cardBandDef{
 	cardBandCoveredByPR: {label: "Covered by a PR", group: cardGroupWaiting,
 		rule: "A PR is doing the work, or a fix has merged and the issue waits to be closed. Follow the PR."},
 	cardBandWaitingOnItem: {label: "Waiting on another item", group: cardGroupWaiting,
-		rule: "Another issue or PR must finish first, or someone who was asked must answer. Check that the blocker is still real and moving."},
+		rule: "Another issue or PR must finish first, someone who was asked must answer, or a review hold waits on a second trusted account's approval nobody was asked for yet. Check that the blocker is still real and moving."},
 	cardBandHumanHold: {label: "Human placed on hold", group: cardGroupWaiting,
 		rule: "A person put a hold on it or paused it from the dashboard."},
 	cardBandReporterConfirm: {label: "Reporter to confirm the fix", group: cardGroupWaiting,
