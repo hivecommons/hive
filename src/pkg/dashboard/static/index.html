@@ -20208,7 +20208,38 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function _clankerGroupKey(a) {
       // Missing fields are folded with String(), so a malformed entry groups
       // with its malformed peers instead of throwing during a render.
-      return String((a && a.role) || '') + ':' + String((a && a.login) || '');
+      const base = String((a && a.role) || '') + ':' + String((a && a.login) || '');
+      // An external (heartbeat) runner is one row PER INSTANCE so the items it
+      // is working on stay attached to the worker that reported them. Relay
+      // rows keep the historical per-person+role grouping.
+      if (a && a.transport === 'external') {
+        return base + ':external:' + String(a.instance || '');
+      }
+      return base;
+    }
+
+    // One line per active item a group of runners reports. Empty when nobody
+    // reported any, so a row with no known work says nothing rather than "0".
+    function _clankerItemsText(group) {
+      const seen = {};
+      const parts = [];
+      (Array.isArray(group) ? group : []).forEach(function(m) {
+        ((m && m.items) || []).forEach(function(it) {
+          if (!it || !it.repo) return;
+          const key = String(it.repo) + '#' + String(it.number || '') + ':' + String(it.kind || '');
+          if (seen[key]) return;
+          seen[key] = true;
+          const kind = String(it.kind || '');
+          parts.push(String(it.repo) + '#' + String(it.number || '') + (kind ? ' (' + kind + ')' : ''));
+        });
+      });
+      return parts.length ? 'working on: ' + parts.join(', ') : '';
+    }
+
+    function _sidebarUnregisteredClankerRoles() {
+      if (Array.isArray(window._lastUnregisteredClankerRoles)) return window._lastUnregisteredClankerRoles;
+      const status = window._lastStatus || {};
+      return Array.isArray(status.unregisteredClankerRoles) ? status.unregisteredClankerRoles : [];
     }
 
     // A relay's connection time, for "oldest first" hover ordering. A missing
@@ -20314,6 +20345,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             // has many ids, so it carries none of its own: the hover lists
             // them instead.
             const cid = n === 1 ? String((first && first.contributorId) || '') : '';
+            // A row that arrived through the presence heartbeat, not a relay
+            // socket. It is display only; the badge says so.
+            const external = String((first && first.transport) || '') === 'external';
+            const instance = external ? String((first && first.instance) || '') : '';
+            const itemsText = _clankerItemsText(group);
             // The shared actor card when it is on the page; the row's own
             // sentence otherwise. A run is admitted unless the server said not;
             // for a group, any ordinary relay claim makes the caveat apply.
@@ -20330,8 +20366,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
                 : '\nan ordinary relay role claim, not a granted agent');
             let tip = cardText
               ? cardText + caveat
-              : role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
-                (admitted ? '' : ' - an ordinary relay role claim, not a granted agent');
+              : (external
+                ? role + ' is running as an external worker for ' + login +
+                  (instance ? ' (instance ' + instance + ')' : '') +
+                  ' - presence heartbeat only, display only'
+                : role + ' is running in ' + login + "'s ClankeR" + (cid ? ' (' + cid + ')' : '') +
+                  (admitted ? '' : ' - an ordinary relay role claim, not a granted agent'));
+            if (itemsText) tip += '\n' + itemsText;
             if (n > 1) {
               // Oldest first: the payload arrives in server order, so the
               // connection time (not the array position) orders the ids.
@@ -20345,14 +20386,38 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
             const face = login && typeof avatarImg === 'function' && typeof ghAvatarURL === 'function'
               ? avatarImg(ghAvatarURL(login, OC_NAV_AVATAR_PX * 2), OC_NAV_AVATAR_PX, 'margin-right:var(--sp-1);flex:0 0 auto')
               : '<span class="oc-nav-emoji" aria-hidden="true">🤖</span>';
+            const badge = external
+              ? '<span class="oc-runner-badge" role="img" aria-label="External worker (presence heartbeat)">external</span>'
+              : '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span>';
             return '<div class="oc-nav-item oc-clanker-agent" data-clanker-agent="' + esc(role + ':' + login) + '"' +
+              ' data-clanker-transport="' + esc(external ? 'external' : 'relay') + '"' +
+              (external && instance ? ' data-clanker-instance="' + esc(instance) + '"' : '') +
               (cid ? ' data-clanker-contributor="' + esc(cid) + '"' : '') +
               (n > 1 ? ' data-clanker-count="' + esc(String(n)) + '"' : '') +
               ' title="' + esc(tip) + '">' +
               face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
-              '<span class="oc-runner-badge" role="img" aria-label="Runs in a ClankeR">ClankeR</span></div>';
+              badge + '</div>';
+          }).join('') + '</div>';
+      }
+
+      // Granted Clanker roles nobody is running: the invariant the operator
+      // asked for is that nothing a Clanker may run is silently invisible.
+      // These rows are WARNINGS, not agents: they carry no login, no count,
+      // and never add to "All agents (n)".
+      const unregistered = _sidebarUnregisteredClankerRoles();
+      if (unregistered.length) {
+        html += '<div class="oc-clanker-agent-list oc-clanker-unregistered" role="group" aria-label="Granted Clanker roles with no registered runner">' +
+          unregistered.map(function(u) {
+            const role = String((u && u.role) || '');
+            const logins = Array.isArray(u && u.grantedLogins) ? u.grantedLogins : [];
+            const reason = String((u && u.reason) || 'no live relay and no presence heartbeat');
+            const tip = role + ': ' + reason + (logins.length ? '\nGranted to: ' + logins.join(', ') : '');
+            return '<div class="oc-nav-item oc-clanker-agent oc-clanker-missing" data-clanker-unregistered="' + esc(role) + '"' +
+              ' title="' + esc(tip) + '">' +
+              '<span class="oc-nav-emoji" aria-hidden="true">⚠️</span>' +
+              '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">no runner registered</span></span></div>';
           }).join('') + '</div>';
       }
       tree.innerHTML = html;
@@ -75098,6 +75163,7 @@ function burnAreaChart() {
       // does not send them must clear stale rows, not keep them.
       window._lastDoctors = data.doctors || [];
       window._lastClankerAgents = data.clankerAgents || [];
+      window._lastUnregisteredClankerRoles = data.unregisteredClankerRoles || [];
       window._configuredAgents = data.configuredAgents || [];
       window._lastRuns = dashboardRunsFromStatus(data);
       const prevWorkers = window._lastStatus && typeof stageTrackerWorkers === 'function' ? JSON.stringify(stageTrackerWorkers(window._lastStatus)) : '';
@@ -85662,6 +85728,7 @@ function burnAreaChart() {
           window._lastAgents = payload.agents || [];
           window._lastDoctors = payload.doctors || [];
           window._lastClankerAgents = payload.clankerAgents || [];
+          window._lastUnregisteredClankerRoles = payload.unregisteredClankerRoles || [];
           window._configuredAgents = payload.configuredAgents || window._configuredAgents || [];
           if (window._lastStatus) {
             window._lastStatus.agents = payload.agents || [];

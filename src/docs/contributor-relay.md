@@ -452,6 +452,26 @@ A contributor may run a role only when the role is listed and they hold a grant 
 
 A granted role also needs a work lane before a ClankeR can take anything for it. A runner checks `GET /api/contribute/role-trust?role=<role>` before starting, reads the lane with `GET /api/contribute/role-work?role=<role>`, and claims items with the `role-work` claim, renew and release routes. The reviewer can run several workers from `bin/reviewer-farm.sh` and deliver each verdict through `POST /api/contribute/review-verdict`. A granted `hive-doctor` files through `hive-doctor-file`. The lane table, claim lifecycle, farm settings, verdict grants and doctor volume limits are in [Run a hive agent role in your ClankeR](clanker-hive-agent-roles.md).
 
+#### External worker presence
+
+An external runner does not open a contributor relay socket, so the dashboard cannot see it from its connection table alone. `POST /api/contribute/worker-presence` is the small presence channel that makes such a worker visible in the left menu's **All agents** list. It is role-agnostic: any configured agent role a caller is granted (`scanner`, `reviewer`, `quality`, `ci-maintainer`, `architect`, and the rest) can announce itself.
+
+The body names the role, one instance, the items the worker is working on, and a heartbeat lifetime:
+
+```
+curl -sS -X POST "$HIVE_URL/api/contribute/worker-presence" \
+  -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" -H "Content-Type: application/json" \
+  -d '{"role":"reviewer","instance":"worker-3","items":[{"repo":"owner/name","number":42,"kind":"review","state":"working"}],"ttl_s":120}'
+```
+
+The response reports `ok`, `display_only`, `login`, `role`, `instance`, `since`, `expires_at`, `ttl_s` and the stored `items`. Authentication and authorization are the same as `role-work`: a server-verified identity (`resolveVerifiedContributorIdentity`) plus `localClankerGate` (`hub.clanker_agent_roles`, `hub.clanker_agent_grants` and the role's trust tier). A heartbeat is idempotent per `(login, role, instance)`; a second instance of the same login is a separate row. `ttl_s` defaults to 120 seconds and is clamped to a 30 to 900 second floor and ceiling. A record disappears when its TTL lapses, and an empty `items` array clears the instance's active work while keeping the row until then. **Omitting** `items` is different: it only refreshes the lease and leaves the reported work untouched, so a heartbeat from another tool on the same instance cannot wipe a claimed PR. One announcement carries at most 16 items, each `repo` is at most 140 characters, and the roster payload renders at most 2048 items in total, so the display stays bounded.
+
+A stored record is not evidence that the grant still exists. The hive re-runs the live `localClankerGate` for every presence row on every render, the same check it applies to a relay connection, so a revoked role, grant or trust downgrade removes the worker and its items from the roster immediately instead of when the TTL lapses, and the role it covered is reported unregistered again.
+
+Presence is **display only**. A presence record is never a relay connection and never holds a lane claim, satisfies contributor-first coverage, keeps a task alive, counts toward `max_runners` (the runner counts and the governor's `clanker_agent_runners` read relay rows only), or makes liveness true. Only the relay rows in the roster come from real connections; presence rows carry `"transport":"external"` so the UI can tell them apart. `GET /api/contribute/worker-presence` returns the live external workers plus an `unregistered` list: every role a contributor holds a Clanker grant for that has neither a live relay nor a fresh presence heartbeat. That list is how an operator sees that something a Clanker may run is not registered. Because it names worker logins and the PRs they hold, the GET requires the same server-verified identity as the POST; it is not anonymous.
+
+`bin/reviewer-farm.sh` uses the endpoint for every worker: it announces the claimed PR when the review turn starts, refreshes every 30 seconds while the turn runs, and sends one final heartbeat with an empty item list when the turn finishes or the claim is released. A failed heartbeat is logged once and never stops the farm. Any other external runner (a CI Clanker, a quality Clanker) should call the same endpoint from the same choke point; `bin/hive-review-verdict.sh` also refreshes presence after a recorded verdict unless `HIVE_WORKER_PRESENCE=0` is set, and it omits `items` so that refresh does not clear the farm's claimed PR.
+
 ## Optional local spend and egress view
 
 Because the relay runs outside any hive's proxy, a contributor who wants their own per-request spend and egress view on that machine can follow [Cortex alongside a ClankeR](integrations/clanker-cortex.md), a third-party tool Hive does not ship or require and that changes nothing about admission, task credentials or completion reporting.

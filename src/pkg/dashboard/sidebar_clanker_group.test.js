@@ -85,7 +85,9 @@ function render(clankerAgents, options) {
     extractFunction(html, '_clankerGroupKey'),
     extractFunction(html, '_clankerSinceMs'),
     extractFunction(html, '_clankerRowGroups'),
+    extractFunction(html, '_clankerItemsText'),
     extractFunction(html, '_sidebarClankerAgents'),
+    extractFunction(html, '_sidebarUnregisteredClankerRoles'),
     extractFunction(html, '_sidebarDoctors'),
     extractFunction(html, '_doctorKey'),
     extractFunction(html, 'ocUpdateSidebarAgents'),
@@ -284,9 +286,37 @@ test('doctors from the status payload are counted separately and not duplicated'
 });
 
 test('the shipped source and the generated bundle carry the same helpers', () => {
-  for (const name of ['_clankerGroupKey', '_clankerSinceMs', '_clankerRowGroups']) {
+  for (const name of ['_clankerGroupKey', '_clankerSinceMs', '_clankerRowGroups', '_clankerItemsText', '_sidebarUnregisteredClankerRoles']) {
     assert.equal(extractFunction(html, name), extractFunction(source, name), `${name} is in sync`);
   }
+});
+
+test('an external worker is one row per instance and names its active items', () => {
+  const roster = [
+    { login: 'clubanderson', role: 'reviewer', transport: 'external', instance: 'worker-1', items: [{ repo: 'acme/widgets', number: 42, kind: 'review' }] },
+    { login: 'clubanderson', role: 'reviewer', transport: 'external', instance: 'worker-2', items: [{ repo: 'acme/widgets', number: 43, kind: 'review' }] },
+  ];
+  const { body, count } = render(roster);
+  assert.equal((body.match(/data-clanker-transport="external"/g) || []).length, 2, 'two instances are two rows: ' + body);
+  assert.match(body, /data-clanker-instance="worker-1"/);
+  assert.match(body, /data-clanker-instance="worker-2"/);
+  assert.match(body, /aria-label="External worker \(presence heartbeat\)"/);
+  assert.match(body, /acme\/widgets#42 \(review\)/);
+  assert.match(body, /acme\/widgets#43 \(review\)/);
+  assert.equal(count, '(2)', 'the count still counts represented instances');
+});
+
+test('a granted role with no registered runner renders as a warning row, not an agent', () => {
+  const payload = {
+    clankerAgents: [],
+    unregisteredClankerRoles: [
+      { role: 'ci-maintainer', grantedLogins: ['alice'], reason: 'granted to a contributor but no live relay and no presence heartbeat is registered for this role' },
+    ],
+  };
+  const { body, count } = render([], { status: payload });
+  assert.match(body, /data-clanker-unregistered="ci-maintainer"/);
+  assert.match(body, /no runner registered/);
+  assert.equal(count, '(0)', 'a warning row is not an agent');
 });
 
 // ── Expandable left-menu rows (#25223) ────────────────────────────────────
