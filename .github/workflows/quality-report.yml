@@ -63,7 +63,7 @@ jobs:
   publish-report:
     if: >-
       github.event_name != 'pull_request' && github.repository == 'hivecommons/hive' &&
-      (github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'v5')
+      (github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'v6')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     continue-on-error: true
@@ -73,7 +73,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: v5
+          ref: v6
       - name: Generate the report
         id: generate
         continue-on-error: true

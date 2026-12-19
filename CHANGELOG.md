@@ -11,6 +11,50 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.324.0)
+
+### Added
+
+- A Copilot contributor relay can now be quota-guarded: set `HIVE_CONTRIBUTOR_COPILOT_MONTHLY_ALLOWANCE` to the plan's included premium requests per month, and the quota publisher reads Copilot premium-request usage instead of leaving the relay held as `quota_unmeasurable`. Fixes hivecommons/hive#25129.
+
+## 2026-12-19 (v6.323.2)
+
+### Changed
+
+- The left menu's All agents section now draws one line per person and role for ClankeR-run agents: a contributor running several relay instances of the same role (for example seven `scanner` connections) sees a single row with a `×N` suffix instead of N identical rows, and the row's hover lists every `c-` relay id oldest first so the individual instances stay identifiable. A single instance keeps the existing row unchanged, and the section's "(n)" count still counts instances, not rows.
+
+### Fixed
+
+- A stage-072 PR that briefly leaves 072 and comes back on the same head no longer gets a fresh rework requeue budget: the hub now keeps the 15-minute spacing and the three-requeue cap per head across stage flaps ([#25169](https://github.com/hivecommons/hive/issues/25169)).
+
+## 2026-12-19 (v6.323.1)
+
+### Fixed
+
+- The hourly coverage monitor (`coverage-hourly.yml`) kept measuring `v5` after `v6` became the default branch, so it filed [#25272](https://github.com/hivecommons/hive/issues/25272) for a work-budget ack flake that `v6` had already fixed. It now measures `v6`, and the quality report (`quality-report.yml`, `quality-report.py`) publishes from and queries `v6` to match, so coverage-drop issues and the README badges reflect the branch operators actually ship from ([#25274](https://github.com/hivecommons/hive/pull/25274)).
+- The Hive Doctors sidebar list (and Clanker-run agents) now appears on a busy hive: the fast agent-status frame that carries them is no longer skipped right after every full status frame, and a change in that set is always sent, so a doctor that connects or disconnects shows up within one poll instead of only after agent activity (#25349).
+
+## 2026-12-19 (v6.323.0)
+
+### Added
+
+- Settings → Features now warns when a self-hosted hive's hub can ask Ask Hive questions as the owner's hub login over the hub tunnel, which applies whenever Ask is on in hub or direct mode, and `governor.feature_settings` in the admin MCP can turn Ask on or off and set its mode, naming the tunnel in its preview ([#25134](https://github.com/hivecommons/hive/issues/25134)).
+
+### Changed
+
+- The pkg/dashboard test lanes in v2 Tests now run as 7 ordered slices (was 6) and 6 shuffled slices (was 5), cutting the slowest dashboard shard from about 340s to about 290s per PR without removing any test or coverage profile; the `test` and `coverage` check names are unchanged ([#25068](https://github.com/hivecommons/hive/issues/25068)).
+
+## 2026-12-19 (v6.322.1)
+
+### Changed
+
+- Three left-menu readability fixes. The expanded Contributors list now names each person by their GitHub login instead of the opaque relay id, with the `c-<hex>` id and the working/completed counts kept in the hover where they are useful for debugging. The expanded Customers list replaces its internal person id column with the customer's own classification pills (the confirmed tags the customer profile already carries, such as "end user"), and shows no pill for a customer that has no classification rather than inventing one; the id stays in the hover. The expand/collapse chevron now sits on the left of Inbox, Calendar, Customers, Inception, Projects and Contributors, matching the Agents and Hive Doctors rows: same 20px hit target, same gap to the icon, badges and counts unchanged.
+
+### Fixed
+
+- The dashboard reports when GitHub refuses a filed-for-help release and posts a correction. The release note names a ready branch only when the handoff comes from a verified Hive account (#24893).
+- The dashboard Runs section and both desktop activity widgets now say what a run is and why their run list is empty: an unconfigured hive is told run stages are off (`runs.spektacular.enabled`) instead of seeing a bare "No active runs", and the widget footer says "no finished runs yet" because its list was never window-filtered.
+
 ## 2026-12-19 (v6.322.0)
 
 ### Added

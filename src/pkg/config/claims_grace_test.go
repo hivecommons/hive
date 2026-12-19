@@ -25,3 +25,24 @@ func TestEffectiveContributorGrace(t *testing.T) {
 		t.Fatalf("default grace = %v, want 15m", DefaultContributorGrace)
 	}
 }
+
+func TestEffectiveLivenessGrace(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		s    int
+		want time.Duration
+	}{
+		{"unset uses the default", 0, DefaultClaimLivenessGrace},
+		{"explicit", 60, time.Minute},
+		{"negative turns the reaper off", -1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := (ClaimsConfig{LivenessGraceS: tc.s}).EffectiveLivenessGrace(); got != tc.want {
+				t.Fatalf("EffectiveLivenessGrace() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if DefaultClaimLivenessGrace != 5*time.Minute {
+		t.Fatalf("default liveness grace = %v, want 5m", DefaultClaimLivenessGrace)
+	}
+}
