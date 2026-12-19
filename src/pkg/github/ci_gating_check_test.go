@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // hivecommons/hive#25259, #25332: `dupl (report only)` is a
