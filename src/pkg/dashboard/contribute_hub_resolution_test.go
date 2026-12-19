@@ -140,3 +140,50 @@ func TestContributeStatusWalksEveryConfiguredHub(t *testing.T) {
 		t.Error("contribute-status does not pair each contributor id with its own hub")
 	}
 }
+
+// contributeSetupRecipe returns the body of the contribute-setup recipe, from
+// its target line to the start of the next top-level recipe.
+func contributeSetupRecipe(t *testing.T, src string) string {
+	t.Helper()
+	start := justRecipeStart(src, "contribute-setup")
+	if start < 0 {
+		t.Fatal("the contribute-setup recipe was not found in the Justfile")
+	}
+	rest := src[start+1:]
+	lines := strings.SplitAfter(rest, "\n")
+	end := len(rest)
+	offset := len(lines[0])
+	for _, line := range lines[1:] {
+		if line != "" && line[0] >= 'a' && line[0] <= 'z' {
+			end = offset
+			break
+		}
+		offset += len(line)
+	}
+	return rest[:end]
+}
+
+// TestContributeSetupFallsBackToDashboardWhenTunnelIsDown pins the #25114
+// follow-up: the hub omits tunnelContributeUrl whenever a self-service hive's
+// tunnel is down, so a byo- hive that reports hubTunnel without an offer must
+// still fall back to its public dashboardUrl. Only a non-empty offer that fails
+// the origin pin is a hard refusal, and "tunnel is unreachable" applies only
+// when there is no dashboardUrl to fall back to.
+func TestContributeSetupFallsBackToDashboardWhenTunnelIsDown(t *testing.T) {
+	recipe := contributeSetupRecipe(t, justfileSource(t))
+
+	if !strings.Contains(recipe, `elif [[ "$SELECTED" == byo-* && -n "$TUNNEL_URL" ]]; then`) {
+		t.Error("contribute-setup no longer refuses a non-empty tunnel offer that fails the origin pin")
+	}
+	if !strings.Contains(recipe, `"$TUNNEL_REPORTED" == "true" && ( -z "$DASH_URL" || "$DASH_URL" == "null" )`) {
+		t.Error("contribute-setup refuses a hive whose tunnel is down even when it has a dashboardUrl")
+	}
+	unreachableIdx := strings.Index(recipe, `echo "ERROR: This hive's tunnel is unreachable.`)
+	dashIdx := strings.Index(recipe, `elif [[ -n "$DASH_URL" && "$DASH_URL" != "null" ]]; then`)
+	if unreachableIdx < 0 || dashIdx < 0 {
+		t.Fatal("contribute-setup lost its tunnel-unreachable error or its dashboardUrl branch")
+	}
+	if unreachableIdx > dashIdx {
+		t.Error("the tunnel-unreachable error must come before the dashboardUrl fallback branch")
+	}
+}

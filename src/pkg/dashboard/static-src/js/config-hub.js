@@ -33,6 +33,14 @@
       const clankerRoles = (hub.clanker_agent_roles || []).map(function(r) { return String(r || '').toLowerCase(); });
       const clankerGrants = Array.isArray(hub.clanker_agent_grants) ? hub.clanker_agent_grants : [];
       const clankerAvailable = (hub.clanker_agent_roles_available || []);
+      // Live runners per login and role, so a grant's cap can be read next to
+      // what it is currently admitting.
+      const clankerRunners = (hub.clanker_agent_runners && typeof hub.clanker_agent_runners === 'object') ? hub.clanker_agent_runners : {};
+      const clankerRunning = function(login, role) {
+        const perRole = clankerRunners[String(login || '').toLowerCase()];
+        if (!perRole || typeof perRole !== 'object') return 0;
+        return Math.max(0, Math.floor(Number(perRole[String(role || '').toLowerCase()]) || 0));
+      };
       // Which roles have work a ClankeR can actually be handed (a review or
       // issue lane) and which have none, with the server's reason. A role with
       // no lane is marked so an operator does not grant a role that sits idle.
@@ -161,7 +169,7 @@
 
         <div class="config-field">
           <label>ClankeR-run hive agent roles ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run hive agent roles', `Which hive agent roles a contributor may run inside their ClankeR, so the hive reports that agent as running in the ClankeR rather than in the hive. This is a SEPARATE, STRICTER path than Contributor Agent Roles above: being delegatable to a contributor relay never makes a role runnable by a ClankeR, and scanner is refused here by default even though it is delegatable there. Both this list and the grants below ship EMPTY, so no contributor and no role is permitted until you tick one here and add a grant for that same role below. supervisor is never runnable by a ClankeR.`)}</label>
-          <span hidden data-setting-keys="hub.clanker_agent_roles[] hub.clanker_agent_grants[].login hub.clanker_agent_grants[].role"></span>
+          <span hidden data-setting-keys="hub.clanker_agent_roles[] hub.clanker_agent_grants[].login hub.clanker_agent_grants[].role hub.clanker_agent_grants[].max_runners"></span>
           <div class="config-help clanker-help">Empty is the safe default: nothing is permitted. Ticking a role makes it available, not granted. Agents not marked as ClankeR-run in the left menu run in the hive.</div>
           <div class="clanker-settings" id="hub-clanker-agent-roles">
             ${clankerAvailable.length === 0 ? '<span class="fs-xs text-muted">No selectable agent roles are configured.</span>' : clankerAvailable.map(function(r) {
@@ -183,11 +191,16 @@
             : '<div class="clanker-grants">' + clankerGrants.map(function(g) {
                 const login = esc(String((g && g.login) || ''));
                 const role = esc(String((g && g.role) || ''));
-                return '<span class="clanker-grant-chip">' + login + ' <span class="clanker-grant-as">as</span> ' + role + ' <span class="clanker-grant-remove" data-ux-tier="advanced" data-action="removeClankerAgentGrant" data-arg0="' + login + '" data-arg1="' + role + '" role="button" tabindex="0" aria-label="Remove grant for ' + login + ' as ' + role + '">✕</span></span>';
+                const cap = Math.max(0, Math.floor(Number((g && g.max_runners) || 0)));
+                const running = clankerRunning(login, role);
+                return '<span class="clanker-grant-chip">' + login + ' <span class="clanker-grant-as">as</span> ' + role +
+                  ' <span class="clanker-grant-running">running ' + running + '</span>' +
+                  ' <label class="clanker-grant-cap-label">max <input class="clanker-grant-cap" type="number" min="0" step="1" value="' + (cap > 0 ? cap : '') + '" placeholder="no cap" data-ux-tier="advanced" data-change-action="setClankerAgentGrantMaxRunners" data-arg0="' + login + '" data-arg1="' + role + '" data-arg-types="s,s,N" aria-label="Maximum runners for ' + login + ' as ' + role + '"></label>' +
+                  ' <span class="clanker-grant-remove" data-ux-tier="advanced" data-action="removeClankerAgentGrant" data-arg0="' + login + '" data-arg1="' + role + '" role="button" tabindex="0" aria-label="Remove grant for ' + login + ' as ' + role + '">✕</span></span>';
               }).join('') + '</div>'}
           ${clankerRoles.length === 0
             ? '<div class="config-help clanker-help">Tick at least one role above before adding a grant; a grant for a role that is not permitted could never take effect.</div>'
-            : '<div class="clanker-grant-form"><input class="clanker-grant-login" type="text" id="hub-clanker-grant-login" placeholder="GitHub login" aria-label="Contributor GitHub login for the grant"><select id="hub-clanker-grant-role" aria-label="Role for the grant">' + clankerRoles.map(function(r) { return '<option value="' + esc(r) + '">' + esc(r) + '</option>'; }).join('') + '</select><button class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="addClankerAgentGrant">Add grant</button></div>'}
+            : '<div class="clanker-grant-form"><input class="clanker-grant-login" type="text" id="hub-clanker-grant-login" placeholder="GitHub login" aria-label="Contributor GitHub login for the grant"><select id="hub-clanker-grant-role" aria-label="Role for the grant">' + clankerRoles.map(function(r) { return '<option value="' + esc(r) + '">' + esc(r) + '</option>'; }).join('') + '</select><input class="clanker-grant-cap" type="number" min="0" step="1" id="hub-clanker-grant-max" placeholder="max runners" aria-label="Maximum concurrent runners for this grant; blank means no cap"><button class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="addClankerAgentGrant">Add grant</button></div>'}
         </div>
 
         <div class="config-field">
@@ -636,8 +649,10 @@
       var hub = (_configState.data && _configState.data.hub) || (_configState.data.hub = {});
       var loginEl = document.getElementById('hub-clanker-grant-login');
       var roleEl = document.getElementById('hub-clanker-grant-role');
+      var maxEl = document.getElementById('hub-clanker-grant-max');
       var login = String((loginEl && loginEl.value) || '').trim().toLowerCase();
       var role = String((roleEl && roleEl.value) || '').trim().toLowerCase();
+      var maxRunners = Math.max(0, Math.floor(Number((maxEl && maxEl.value) || 0) || 0));
       if (!login || !role) return;
       var roles = (hub.clanker_agent_roles || []).map(function(r) { return String(r || '').toLowerCase(); });
       if (roles.indexOf(role) === -1) return;
@@ -646,7 +661,7 @@
         return String((g && g.login) || '').toLowerCase() === login && String((g && g.role) || '').toLowerCase() === role;
       });
       if (!exists) {
-        grants.push({ login: login, role: role });
+        grants.push(maxRunners > 0 ? { login: login, role: role, max_runners: maxRunners } : { login: login, role: role });
         grants.sort(function(a, b) {
           if (a.role !== b.role) return a.role < b.role ? -1 : 1;
           return a.login < b.login ? -1 : (a.login > b.login ? 1 : 0);
@@ -655,6 +670,25 @@
         markDirty('hub', 'clanker_agent_grants', grants);
       }
       if (loginEl) loginEl.value = '';
+      if (maxEl) maxEl.value = '';
+      renderConfigTab('Hub');
+    }
+
+    // setClankerAgentGrantMaxRunners saves one grant's runner cap. 0 or a
+    // blank input removes the cap, which is the documented default.
+    function setClankerAgentGrantMaxRunners(login, role, raw) {
+      var hub = (_configState.data && _configState.data.hub) || {};
+      login = String(login || '').toLowerCase();
+      role = String(role || '').toLowerCase();
+      var maxRunners = Math.max(0, Math.floor(Number(raw) || 0));
+      var grants = Array.isArray(hub.clanker_agent_grants) ? hub.clanker_agent_grants.map(function(g) {
+        if (String((g && g.login) || '').toLowerCase() !== login || String((g && g.role) || '').toLowerCase() !== role) return g;
+        var next = { login: g.login, role: g.role };
+        if (maxRunners > 0) next.max_runners = maxRunners;
+        return next;
+      }) : [];
+      hub.clanker_agent_grants = grants;
+      markDirty('hub', 'clanker_agent_grants', grants);
       renderConfigTab('Hub');
     }
 

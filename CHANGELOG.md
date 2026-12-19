@@ -11,6 +11,53 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.330.0)
+
+### Added
+
+- Add `bin/scanner-worker.sh`, a local scanner Clanker worker that takes work from the hive's own ranked issue lane instead of waiting for the websocket relay to select an item. It re-checks `role-trust?role=scanner` on every cycle, claims the first item the lane returns in the hive's order (never a lower one), renews the claim at a third of its TTL while the agent turn runs, releases it with an outcome, and polls again. `stop` during a turn aborts the agent, ends the renewer and releases the claim instead of leaving a renewer holding the issue for the fleet. Each instance keeps its own state directory (`HIVE_SCANNER_WORKER_STATE`) and a pid record that is checked for liveness rather than trusted from a session name, while instances that share one GitHub identity are kept off the same item by an atomic ledger shared on the machine. Held items are passed over and logged once instead of being retried in a spin. `bin/scanner-worker.test.sh` covers an already claimed item, release on failure, a refused gate, renewal during a long turn, stop during a turn, lane priority, an empty lane and an all-held lane.
+
+### Changed
+
+- The dashboard's offline `agy` model catalogue is refreshed to the `agy 1.6.1` snapshot ([#25375](https://github.com/hivecommons/hive/issues/25375)): the four Gemini Helium efforts (`gemini-helium-high`, `-xhigh`, `-medium`, `-low`) now appear in the `agy` model picker on first paint and whenever `agy models` cannot run, and the retired `gemini-pro-orchestrator-argon` no longer does. Previously an operator on a hive that could not reach the CLI saw neither — Helium was missing from the dropdown until the live probe answered, and selecting Argon offered a model the CLI no longer serves. `gemini-4-hydrogen-*` is kept for now, since `agy 1.6.1` still lists it.
+
+### Fixed
+
+- The Activity Monitor's Recent merges and merge-queue popovers are no longer cut off when the list below them is short ([#25258](https://github.com/hivecommons/hive/issues/25258)).
+- The "Let hive decide" status read for an older decision now reports `keeps_park` correctly and says the full recommendation is the hive's comment on the item, instead of showing a recommend-only decision with no recommendation ([#25386](https://github.com/hivecommons/hive/issues/25386)).
+- The admin MCP's merge-settings preview now judges a per-repository required-checks change against the checks that repository actually requires (its own list or the hive-wide one), so removing a stricter list is flagged as loosening and a list that only adds checks is not ([#25390](https://github.com/hivecommons/hive/issues/25390)).
+- A PR the fix loop escalated is returned to the automated lane once its head is green, even when `native-queue-policy` is still red only because of the hive's own `needs-human` label; before, that label kept the PR counted as red and parked until a person removed it ([#25403](https://github.com/hivecommons/hive/issues/25403)).
+
+## 2026-12-19 (v6.329.2)
+
+### Fixed
+
+- A contributor pull request whose CI failed only because the runner could not fetch the repository (a network failure in checkout) is now re-run once instead of being sent back to the contributor as "CI failed" with fix tasks that have nothing to fix ([#25388](https://github.com/hivecommons/hive/issues/25388)).
+
+## 2026-12-19 (v6.329.1)
+
+### Fixed
+
+- A fork pull request whose work an owner rerouted to another clanker is no longer parked again for a decision 25 minutes after that clanker pushes just because the original author is offline; it now waits for the normal returned-to-contributor dwell ([#25387](https://github.com/hivecommons/hive/issues/25387)).
+
+## 2026-12-19 (v6.329.0)
+
+### Added
+
+- Contributor relay setup can discover an active self-hosted spoke tunnel through the hub registry, including hives behind NAT without a public dashboard; the offer is trusted only on the registry origin (set `HIVE_REGISTRY_ORIGIN` for a hub with a non-default public URL), and the relay now resolves its status endpoint for tunnel-prefixed `/h/<id>/contribute` URLs ([#25114](https://github.com/hivecommons/hive/issues/25114)).
+
+## 2026-12-19 (v6.328.0)
+
+### Added
+
+- The admin MCP's `auto_merge.update` now sets one repository's required checks (`repo_required_checks`), so an owner can make that repository's advisory checks optional to the merge sweep without touching the hive-wide list (#25238).
+
+## 2026-12-19 (v6.327.3)
+
+### Fixed
+
+- A dashboard hold now gates an item only when its `hive-pause/<id>` label names the running hive: a label stamped by another (or long-gone) hive id is treated as a stale foreign hold, never silently honoured, and is logged once per item so an operator can remove it. An issue left at `stage/020-claimed` with no live claim in the claim ledger is also re-derived to `stage/010-actionable` on the next cycle instead of flip-flopping hourly (hivecommons/hive#25178, #25179, #25180; stale-hold rows 18524, 20809, 21298, 24964).
+
 ## 2026-12-19 (v6.327.2)
 
 ### Changed

@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -936,6 +935,15 @@ func (s *Server) localClankerGate(username, role string) (bool, string, *Contrib
 	return allowed, reason, profile
 }
 
+// clankerGrantMaxRunners returns the runner cap on username's grant for role,
+// or 0 when there is no config, no grant, or no cap.
+func (s *Server) clankerGrantMaxRunners(username, role string) int {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return 0
+	}
+	return s.deps.Config.Hub.ClankerAgentGrantMaxRunners(username, role)
+}
+
 // handleContributeRoleTrust serves GET /api/contribute/role-trust?role=<role>: a
 // preflight a local Clanker runner makes BEFORE starting any worker. It answers
 // the stricter Clanker question (hub.clanker_agent_roles plus an explicit
@@ -991,10 +999,25 @@ func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Reques
 		resp["trust_tier"] = profile.TrustTier
 	}
 	resp["allowed"] = allowed
+	// The runner cap is part of the answer, not a separate call: a launcher
+	// asks this before starting one more runner. max_runners 0 means no cap.
+	// These are informational; `allowed` stays the identity/role answer so a
+	// running farm can keep reading it every cycle.
+	resp["max_runners"] = s.clankerGrantMaxRunners(username, role)
+	resp["running"] = jsonRunnerCount(s, username, role)
 	if !allowed {
 		resp["reason"] = reason
 	}
 	jsonResponse(w, resp)
+}
+
+// jsonRunnerCount reads the live runner count for one login and role.
+func jsonRunnerCount(s *Server, username, role string) int {
+	if s == nil || s.contributeHub == nil {
+		return 0
+	}
+	counts := s.clankerRunnerCounts(time.Now())
+	return counts[strings.ToLower(strings.TrimSpace(username))][normalizeAgentRole(role)]
 }
 
 // handleContributeReviewQueue serves GET /api/contribute/review-queue: the same
@@ -1004,10 +1027,10 @@ func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Reques
 // Clanker grant for the reviewer role, so an untrusted runner cannot obtain
 // work even though the /api/contribute prefix is public at the middleware.
 func (s *Server) handleContributeReviewQueue(w http.ResponseWriter, r *http.Request) {
-	username := s.resolveVerifiedContributorIdentity(r)
+	username, failure := s.resolveVerifiedContributorIdentityDetail(r)
 	if username == "" {
 		s.recordClankerGateRefusal("", "reviewer", "GitHub identity required to read the reviewer queue")
-		jsonError(w, "GitHub identity required to read the reviewer queue", http.StatusUnauthorized)
+		refuseUnverifiedGitHubIdentity(w, failure, "GitHub identity required to read the reviewer queue")
 		return
 	}
 	if allowed, reason, _ := s.localClankerGate(username, "reviewer"); !allowed {
@@ -1075,11 +1098,10 @@ func (s *Server) handleContributeReissueToken(w http.ResponseWriter, r *http.Req
 		token = ""
 	}
 
-	username := validateGitHubToken(token, s.deps.Config.GitHub.OAuthAPIURL())
+	// A rejected token is 401; a rate-limited check is 429 with Retry-After.
+	username, failure := validateGitHubTokenDetail(token, s.deps.Config.GitHub.OAuthAPIURL())
 	if username == "" {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"error":"Invalid or missing GitHub token. Use: Authorization: Bearer <gh-personal-access-token>"}`))
+		refuseUnverifiedGitHubIdentity(w, failure, "Invalid or missing GitHub token. Use: Authorization: Bearer <gh-personal-access-token>")
 		return
 	}
 
@@ -2301,74 +2323,6 @@ func isPrivateURL(ctx context.Context, rawURL string) bool {
 	return netguard.IsPrivateURL(ctx, rawURL, netguard.Resolver(privateURLResolver))
 }
 
-// validateGitHubToken checks a GitHub personal access token against the GitHub API
-// and returns the authenticated username, or empty string on failure.
-var (
-	ghTokenCacheMu sync.RWMutex
-	ghTokenCache   = map[string]ghTokenCacheEntry{}
-)
-
-const ghTokenCacheTTL = 5 * time.Minute
-
-type ghTokenCacheEntry struct {
-	username  string
-	expiresAt time.Time
-}
-
-// validateGitHubToken checks a token against the GitHub API user endpoint.
-// apiURL overrides the API base for GHE; pass empty for default github.com.
-func validateGitHubToken(token, apiURL string) string {
-	if token == "" {
-		return ""
-	}
-
-	ghTokenCacheMu.RLock()
-	if entry, ok := ghTokenCache[token]; ok && time.Now().Before(entry.expiresAt) {
-		ghTokenCacheMu.RUnlock()
-		return entry.username
-	}
-	ghTokenCacheMu.RUnlock()
-
-	userEndpoint := config.DefaultGitHubAPIURL + "/user"
-	ctx := context.Background()
-	if apiURL != "" && apiURL != config.DefaultGitHubAPIURL {
-		userEndpoint = apiURL + "/user"
-		// A configured API URL is intentionally chosen and may be private;
-		// githubTokenTransport still pins and checks every dial to it.
-		ctx = context.WithValue(ctx, githubTokenConfiguredTargetKey{}, true)
-	}
-
-	const tokenValidateTimeout = 10 * time.Second
-	client := &http.Client{
-		Timeout:       tokenValidateTimeout,
-		Transport:     githubTokenRoundTripper(),
-		CheckRedirect: githubTokenCheckRedirect,
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, userEndpoint, nil)
-	if err != nil {
-		return ""
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := client.Do(req)
-	if err != nil || resp.StatusCode != 200 {
-		return ""
-	}
-	defer closeHTTPBody(resp.Body)
-	var user struct {
-		Login string `json:"login"`
-	}
-	if json.NewDecoder(resp.Body).Decode(&user) != nil {
-		return ""
-	}
-
-	ghTokenCacheMu.Lock()
-	ghTokenCache[token] = ghTokenCacheEntry{username: user.Login, expiresAt: time.Now().Add(ghTokenCacheTTL)}
-	ghTokenCacheMu.Unlock()
-
-	return user.Login
-}
-
 // handleAPIv1 wraps contribute API endpoints with GitHub token auth.
 //
 // Authentication accepts BOTH the bearer scheme (hosted clients) and the legacy
@@ -2403,11 +2357,9 @@ func (s *Server) handleAPIv1(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username := validateGitHubToken(token, s.deps.Config.GitHub.OAuthAPIURL())
+	username, failure := validateGitHubTokenDetail(token, s.deps.Config.GitHub.OAuthAPIURL())
 	if username == "" {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"error":"Invalid or missing GitHub token. Use: Authorization: Bearer <gh-token>"}`))
+		refuseUnverifiedGitHubIdentity(w, failure, "Invalid or missing GitHub token. Use: Authorization: Bearer <gh-token>")
 		return
 	}
 

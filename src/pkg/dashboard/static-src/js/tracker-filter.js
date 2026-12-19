@@ -170,6 +170,7 @@
       f.labels = Array.isArray(f.labels) ? f.labels.filter(l => typeof l === 'string' && l).map(l => l.toLowerCase()) : [];
       f.needsHuman = !!f.needsHuman;
       f.onHold = !!f.onHold;
+      f.starred = !!f.starred;
       f.waitingOnYou = !!f.waitingOnYou;
       // The 🙋 needs-human chip is retired (hivecommons/hive#24141 P0-3):
       // its filter folds into Your turn, so a stored filter or an old
@@ -196,7 +197,7 @@
 
     // True when any narrowing filter (not sort / paging) is set.
     function stageTrackerFilterActive(f) {
-      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.onHold || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any' || f.yourTurnKind !== 'all';
+      return f.kind !== 'all' || !!f.repo || !!f.q || f.labels.length > 0 || f.onHold || f.starred || f.waitingOnYou || f.age !== 'any' || f.author !== 'any' || !!f.filedBy || f.attention || f.acted !== 'any' || f.yourTurnKind !== 'all';
     }
 
     // How many narrowing filters the phone Filters sheet holds are set:
@@ -206,7 +207,7 @@
     // waitingOnYou, which lives on the compact bar, not in the sheet.
     function stageTrackerSheetFilterCount(f) {
       f = stageTrackerNormalizeFilter(f);
-      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.onHold ? 1 : 0) + (f.yourTurnKind !== 'all' ? 1 : 0);
+      return (f.repo ? 1 : 0) + (f.q ? 1 : 0) + (f.age !== 'any' ? 1 : 0) + (f.author !== 'any' ? 1 : 0) + (f.filedBy ? 1 : 0) + (f.acted !== 'any' ? 1 : 0) + f.labels.length + (f.onHold ? 1 : 0) + (f.starred ? 1 : 0) + (f.yourTurnKind !== 'all' ? 1 : 0);
     }
 
     // Does one item pass the narrowing filters? ctx.nowMs anchors the age
@@ -243,6 +244,7 @@
       // needsHuman needs no branch here: stageTrackerNormalizeFilter
       // migrates it to waitingOnYou, which the line above already applies.
       if (f.onHold && !stageTrackerItemOnHold(item)) return false;
+      if (f.starred && !stageTrackerItemStarred(item, ctx && ctx.starred)) return false;
       if (f.author !== 'any' && (item.author_kind || '') !== f.author) return false;
       if (f.attention && !stageTrackerNeedsAttention(item)) return false;
       if (f.acted !== 'any' && !stageTrackerActedMatches(item, f.acted, Number(ctx.nowMs) || Date.now())) return false;
@@ -380,6 +382,54 @@
     var _hamNotesBusy = new Set();
 
     function hamNotesKey(repo, number) { return String(repo || '').toLowerCase() + '#' + (Number(number) || 0); }
+    // ★ stars (per-user, server-side): the set of lowercase owner/repo#N keys.
+    var _hamStars = new Set();
+    var _hamStarsLoaded = false;
+    var _hamStarsPending = Promise.resolve();
+    function hamStarKey(item) { return hamNotesKey(item && item.repo, item && item.number); }
+    // Pure: is this item starred in `stars` (a Set)?
+    function stageTrackerItemStarred(item, stars) { return !!(stars && item && stars.has(hamStarKey(item))); }
+    // Pure: starred rows first, each group keeping its order (stable).
+    function stageTrackerPinStarred(rows, stars) {
+      if (!stars || !stars.size) return rows;
+      const top = [], rest = [];
+      (rows || []).forEach(r => (stageTrackerItemStarred(r, stars) ? top : rest).push(r));
+      return top.concat(rest);
+    }
+    function hamStarsLoad() {
+      if (!window._hiveUser || _hamStarsLoaded) return;
+      _hamStarsLoaded = true;
+      _hamStarsPending = _hamStarsPending.then(async () => {
+        try {
+          const r = await fetch('/api/stars');
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          const d = await r.json();
+          _hamStars = new Set(Array.isArray(d && d.stars) ? d.stars : []);
+          renderStageTracker();
+        } catch (e) { _hamStarsLoaded = false; /* the next poll retries */ }
+      });
+    }
+    function hamStarToggle(e, btn) {
+      const row = btn && btn.closest ? btn.closest('[data-ham-star-key]') : null;
+      const key = row ? row.getAttribute('data-ham-star-key') : '';
+      if (!key) return;
+      _hamStarsPending = _hamStarsPending.then(async () => {
+        const was = _hamStars.has(key);
+        if (was) _hamStars.delete(key); else _hamStars.add(key);
+        try {
+          renderStageTracker();
+          const r = await fetch('/api/stars', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, starred: !was }) });
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || ('HTTP ' + r.status));
+          const d = await r.json();
+          _hamStars = new Set(Array.isArray(d && d.stars) ? d.stars : []);
+        } catch (err) {
+          if (was) _hamStars.add(key); else _hamStars.delete(key);
+          if (typeof showToast === 'function') showToast('Could not save star: ' + err.message, 'error');
+        }
+        renderStageTracker();
+      }).catch(err => console.error('Could not render stars:', err));
+    }
+
     function hamNotesPanelId(key) { return 'ham-notes-' + String(key || '').replace(/[^a-z0-9]+/gi, '-'); }
     // Pure: a /api/notes list → { 'owner/repo#n': [notes, oldest first] }.
     function hamNotesIndex(notes) {
@@ -663,7 +713,7 @@
     // chip (hivecommons/hive#24141 P0-3): the filter migrates to Your turn
     // in stageTrackerNormalizeFilter, and stageTrackerItemNeedsHuman stays
     // only as the row predicate (the strip's blocker note).
-    function stageTrackerLabelFacets(items, f, yourTurnCount) {
+    function stageTrackerLabelFacets(items, f, yourTurnCount, stars) {
       f = stageTrackerNormalizeFilter(f);
       items = (items || []).filter(it => !stageTrackerIsStandingMeta(it));
       const counts = {};
@@ -677,7 +727,8 @@
       // same rows the badge/pill/tile count (hivecommons/hive#24141 P0-3).
       const yourTurn = { count: yourTurnCount ?? items.filter(it => it && it.waiting_on_you && !it.nested_under).length, on: f.waitingOnYou, kind: f.yourTurnKind };
       const onHold = { count: items.filter(stageTrackerItemOnHold).length, on: f.onHold };
-      return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), yourTurn, onHold, filter: f };
+      const starred = { count: stars ? items.filter(it => it && !it.nested_under && stageTrackerItemStarred(it, stars)).length : 0, on: f.starred };
+      return { chips: shown.map(chip), all: all.map(chip), hidden: Math.max(0, all.length - shown.length), yourTurn, onHold, starred, filter: f };
     }
 
     // Rows of the "all labels" dialog: `facets.all` narrowed by a

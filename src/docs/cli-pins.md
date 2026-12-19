@@ -240,8 +240,10 @@ A pin change can leave Hive's model lists behind. Two layers cover it:
   providers and a reasoning-effort map), so it is not used as a source. Both
   floors are therefore **a manual capture**: sign in on a machine running the
   pinned binary, run the two commands above, and copy the result into the Go
-  and JS lists in the CLI's own order. The agy floor is still the 1.1.18
-  snapshot until someone does that. Neither list is guessed.
+  and JS lists in the CLI's own order. The agy floor is the 1.6.1 snapshot,
+  contributed that way from a signed-in machine
+  ([#25375](https://github.com/hivecommons/hive/issues/25375)); the omp floor
+  is still waiting for someone to do the same. Neither list is guessed.
 - Copilot and codex are tracked under
   [#19028](https://github.com/hivecommons/hive/issues/19028). Copilot has no
   offline gate: with no login, the pinned 1.0.88 answers every
