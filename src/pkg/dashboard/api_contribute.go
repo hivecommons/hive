@@ -935,6 +935,15 @@ func (s *Server) localClankerGate(username, role string) (bool, string, *Contrib
 	return allowed, reason, profile
 }
 
+// clankerGrantMaxRunners returns the runner cap on username's grant for role,
+// or 0 when there is no config, no grant, or no cap.
+func (s *Server) clankerGrantMaxRunners(username, role string) int {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return 0
+	}
+	return s.deps.Config.Hub.ClankerAgentGrantMaxRunners(username, role)
+}
+
 // handleContributeRoleTrust serves GET /api/contribute/role-trust?role=<role>: a
 // preflight a local Clanker runner makes BEFORE starting any worker. It answers
 // the stricter Clanker question (hub.clanker_agent_roles plus an explicit
@@ -990,10 +999,25 @@ func (s *Server) handleContributeRoleTrust(w http.ResponseWriter, r *http.Reques
 		resp["trust_tier"] = profile.TrustTier
 	}
 	resp["allowed"] = allowed
+	// The runner cap is part of the answer, not a separate call: a launcher
+	// asks this before starting one more runner. max_runners 0 means no cap.
+	// These are informational; `allowed` stays the identity/role answer so a
+	// running farm can keep reading it every cycle.
+	resp["max_runners"] = s.clankerGrantMaxRunners(username, role)
+	resp["running"] = jsonRunnerCount(s, username, role)
 	if !allowed {
 		resp["reason"] = reason
 	}
 	jsonResponse(w, resp)
+}
+
+// jsonRunnerCount reads the live runner count for one login and role.
+func jsonRunnerCount(s *Server, username, role string) int {
+	if s == nil || s.contributeHub == nil {
+		return 0
+	}
+	counts := s.clankerRunnerCounts(time.Now())
+	return counts[strings.ToLower(strings.TrimSpace(username))][normalizeAgentRole(role)]
 }
 
 // handleContributeReviewQueue serves GET /api/contribute/review-queue: the same

@@ -14,8 +14,10 @@ import (
 // place the role name is decided.
 const clankerDoctorRole = "hive-doctor"
 
-// clankerAgentRunsLocked lists the live Clanker-run agents. Caller holds
-// h.mu.RLock. Each entry is a CONNECTION (login plus role), never a role name:
+// clankerAgentRuns lists the live Clanker-run agents. It takes h.mu.RLock to
+// snapshot the connections and releases it before the live grant re-check,
+// which counts runners and therefore takes the same read lock. Each entry is
+// a CONNECTION (login plus role), never a role name:
 // the hive's own in-process agent of that role is a different runner and must
 // not inherit the label.
 //
@@ -29,8 +31,14 @@ const clankerDoctorRole = "hive-doctor"
 // soon as the role or grant behind it is revoked, so revocation still stops
 // the row on the next build rather than at the relay's next reconnect.
 // Admitted distinguishes the two on the row itself.
-func (h *ContributeWSHub) clankerAgentRunsLocked(now time.Time) []FrontendClankerAgent {
-	var out []FrontendClankerAgent
+func (h *ContributeWSHub) clankerAgentRuns(now time.Time) []FrontendClankerAgent {
+	type run struct {
+		conn                              *ContributorConnection
+		login, role, since, contributorID string
+		admitted                          bool
+	}
+	var runs []run
+	h.mu.RLock()
 	for _, c := range h.connections {
 		if c == nil {
 			continue
@@ -58,17 +66,24 @@ func (h *ContributeWSHub) clankerAgentRunsLocked(now time.Time) []FrontendClanke
 		if role == "" || !fresh || login == "" || demoted {
 			continue
 		}
-		// No-op for a connection that never took the granted-agent path; a
-		// live-grant recheck for one that did.
-		if ok, _ := h.clankerAgentStillAllowed(c); !ok {
+		runs = append(runs, run{conn: c, login: login, role: role, since: since, contributorID: contributorID, admitted: clanker})
+	}
+	h.mu.RUnlock()
+
+	// The live grant re-check runs with the lock released: admission counts
+	// the live runners, which takes the same read lock. It is a no-op for a
+	// connection that never took the granted-agent path.
+	var out []FrontendClankerAgent
+	for _, r := range runs {
+		if ok, _ := h.clankerAgentStillAllowed(r.conn); !ok {
 			continue
 		}
 		out = append(out, FrontendClankerAgent{
-			Login:         login,
-			Role:          role,
-			Since:         since,
-			ContributorID: contributorID,
-			Admitted:      clanker,
+			Login:         r.login,
+			Role:          r.role,
+			Since:         r.since,
+			ContributorID: r.contributorID,
+			Admitted:      r.admitted,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -85,9 +100,7 @@ func (h *ContributeWSHub) ClankerAgents(now time.Time) []FrontendClankerAgent {
 	if h == nil {
 		return nil
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	return h.clankerAgentRunsLocked(now)
+	return h.clankerAgentRuns(now)
 }
 
 // ClankerDoctors reports the hive doctors currently connected: live
@@ -98,13 +111,11 @@ func (h *ContributeWSHub) ClankerDoctors(now time.Time) []FrontendDoctor {
 	if h == nil {
 		return nil
 	}
-	h.mu.RLock()
-	runs := h.clankerAgentRunsLocked(now)
-	h.mu.RUnlock()
+	runs := h.clankerAgentRuns(now)
 	out := make([]FrontendDoctor, 0, len(runs))
 	for _, run := range runs {
 		// A doctor's authority is the owner's per-contributor grant, not a role
-		// claim. clankerAgentRunsLocked intentionally lists ordinary role
+		// claim. clankerAgentRuns intentionally lists ordinary role
 		// holders for All agents, so the admission rule that keeps a non-doctor
 		// out of THIS list belongs here, not there.
 		if run.Role != clankerDoctorRole || !run.Admitted {
@@ -199,6 +210,8 @@ func (h *ContributeWSHub) RoleCoverage(now time.Time) map[string]governor.Contri
 	}
 	type candidate struct {
 		role, login, identity, account, tier string
+		conn                                 *ContributorConnection
+		clanker                              bool
 	}
 	var candidates []candidate
 	h.mu.RLock()
@@ -225,17 +238,27 @@ func (h *ContributeWSHub) RoleCoverage(now time.Time) map[string]governor.Contri
 		if role == "" || !fresh || login == "" || notTakingWork || queueEmpty {
 			continue
 		}
-		// A Clanker-run connection must still hold the grant that admitted it.
-		// The heartbeat re-check usually closes it first; this keeps a coverage
-		// report sampled in that window from counting a revoked Clanker.
-		if admittedClanker {
-			if ok, _ := h.roleClaimAllowedForRunner(c, role, true); !ok {
-				continue
-			}
-		}
-		candidates = append(candidates, candidate{role: role, login: login, identity: identityOf(c), account: accountOf(c), tier: tier})
+		candidates = append(candidates, candidate{role: role, login: login, identity: identityOf(c), account: accountOf(c), tier: tier, conn: c, clanker: admittedClanker})
 	}
 	h.mu.RUnlock()
+
+	// A Clanker-run connection must still hold the grant that admitted it.
+	// The heartbeat re-check usually closes it first; this keeps a coverage
+	// report sampled in that window from counting a revoked Clanker. The check
+	// runs after the lock is released because admission counts the live
+	// runners and takes the same read lock.
+	if len(candidates) > 0 {
+		kept := candidates[:0]
+		for _, cand := range candidates {
+			if cand.clanker {
+				if ok, _ := h.roleClaimAllowedForRunner(cand.conn, cand.role, true); !ok {
+					continue
+				}
+			}
+			kept = append(kept, cand)
+		}
+		candidates = kept
+	}
 
 	// The failure-streak ledger, the quota holds and the assignment-rate
 	// windows each have their own lock (failureStreakMu, quotaHoldMu, rateMu);
