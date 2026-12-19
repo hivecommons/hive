@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.329.2)
+
+### Fixed
+
+- A contributor pull request whose CI failed only because the runner could not fetch the repository (a network failure in checkout) is now re-run once instead of being sent back to the contributor as "CI failed" with fix tasks that have nothing to fix ([#25388](https://github.com/hivecommons/hive/issues/25388)).
+
 ## 2026-12-19 (v6.329.1)
 
 ### Fixed
