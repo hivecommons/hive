@@ -757,8 +757,8 @@ func (s *Server) handleClaimGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload := map[string]any{"held": true, "claim": c}
-	if s.contributeHub != nil {
-		if offer, offered := s.contributeHub.reworkOfferForKey(c.Key(), time.Now()); offered {
+	if hub := s.contributeHub; hub != nil {
+		if offer, offered := hub.reworkOfferForKey(c.Key(), time.Now()); offered {
 			payload["rework_offer"] = offer
 		}
 	}

@@ -7366,8 +7366,8 @@ func (h *ContributeWSHub) blockedClaimsLoop(interval time.Duration) {
 func (h *ContributeWSHub) cleanupLoop() {
 	go h.blockedClaimsLoop(5 * time.Minute)
 	// The rework call (claims_rework.go) has its own, finer clock: the
-	// acceptance window's documented floor is 15s, so a 30s cleanup tick could
-	// miss a whole window.
+	// acceptance window's documented floor is 15s, so the 1-5 minute cleanup
+	// ticks below could miss a whole window.
 	go h.reworkOfferLoop(reworkOfferTickInterval)
 	go h.authorReplyReleaseLoop(authorReplyReleaseInterval)
 	go h.unverifiedAlreadyDoneCleanupLoop(unverifiedAlreadyDoneCleanupInterval)

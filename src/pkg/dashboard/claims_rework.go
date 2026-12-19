@@ -58,6 +58,7 @@ package dashboard
 import (
 	"cmp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -205,29 +206,36 @@ func (h *ContributeWSHub) noteReworkAccepted(c claims.Claim, outcome claims.Outc
 		return
 	}
 	key := c.Key()
-	h.reworkMu.Lock()
-	if h.reworkUpkeep[key] > 0 {
-		h.reworkMu.Unlock()
+	prKey, reason, ok := h.acceptReworkOffer(key, c)
+	if !ok {
 		return
+	}
+	h.logger.Info("[claims] rework call accepted: claim renewed inside the acceptance window",
+		"issue", key, "holder", c.Holder, "kind", c.Kind, "pr", prKey, "reason", reason)
+}
+
+// acceptReworkOffer marks the open call on key accepted when c is the holder it
+// was made to, and returns the call's PR and reason. ok is false when there is
+// no open call, it is already accepted, hub upkeep is in flight, or c is not
+// the holder.
+func (h *ContributeWSHub) acceptReworkOffer(key string, c claims.Claim) (prKey, reason string, ok bool) {
+	h.reworkMu.Lock()
+	defer h.reworkMu.Unlock()
+	if h.reworkUpkeep[key] > 0 {
+		return "", "", false
 	}
 	offer := h.reworkOffers[key]
 	if offer == nil || offer.Accepted {
-		h.reworkMu.Unlock()
-		return
+		return "", "", false
 	}
 	if offer.HolderID != "" && c.HolderID != offer.HolderID {
-		h.reworkMu.Unlock()
-		return
+		return "", "", false
 	}
 	if !strings.EqualFold(c.Holder, offer.Holder) {
-		h.reworkMu.Unlock()
-		return
+		return "", "", false
 	}
 	offer.Accepted = true
-	prKey, reason := offer.PRKey, offer.Reason
-	h.reworkMu.Unlock()
-	h.logger.Info("[claims] rework call accepted: claim renewed inside the acceptance window",
-		"issue", key, "holder", c.Holder, "kind", c.Kind, "pr", prKey, "reason", reason)
+	return offer.PRKey, offer.Reason, true
 }
 
 // withoutReworkAcceptance runs fn, a hub-initiated claim write (lease upkeep or
@@ -249,7 +257,8 @@ func (h *ContributeWSHub) withoutReworkAcceptance(key string, fn func()) {
 	h.reworkMu.Unlock()
 	defer func() {
 		h.reworkMu.Lock()
-		if h.reworkUpkeep[key]--; h.reworkUpkeep[key] <= 0 {
+		h.reworkUpkeep[key]--
+		if h.reworkUpkeep[key] <= 0 {
 			delete(h.reworkUpkeep, key)
 		}
 		h.reworkMu.Unlock()
@@ -476,29 +485,36 @@ func (h *ContributeWSHub) reworkOffersForView(now time.Time) []reworkOfferView {
 		if o == nil {
 			continue
 		}
-		repo, issue := splitClaimKey(key)
-		left := 0
-		if !o.Accepted && o.ExpiresAt.After(now) {
-			left = int(o.ExpiresAt.Sub(now).Round(time.Second) / time.Second)
-		}
-		out = append(out, reworkOfferView{
-			Repo: repo, Issue: issue, Holder: o.Holder, HolderID: o.HolderID, Kind: string(o.Kind),
-			PR: o.PRKey, Head: o.Head, Reason: o.Reason,
-			OfferedAt: o.OfferedAt.UTC().Format(time.RFC3339), SecondsLeft: left, Accepted: o.Accepted,
-		})
+		out = append(out, reworkOfferViewOf(key, o, now))
 	}
 	sortReworkOffers(out)
 	return out
 }
 
+// reworkOfferViewOf renders one call. The caller holds reworkMu.
+func reworkOfferViewOf(key string, o *reworkOfferState, now time.Time) reworkOfferView {
+	repo, issue := splitClaimKey(key)
+	left := 0
+	if !o.Accepted && o.ExpiresAt.After(now) {
+		left = int(o.ExpiresAt.Sub(now).Round(time.Second) / time.Second)
+	}
+	return reworkOfferView{
+		Repo: repo, Issue: issue, Holder: o.Holder, HolderID: o.HolderID, Kind: string(o.Kind),
+		PR: o.PRKey, Head: o.Head, Reason: o.Reason,
+		OfferedAt: o.OfferedAt.UTC().Format(time.RFC3339), SecondsLeft: left, Accepted: o.Accepted,
+	}
+}
+
 // reworkOfferForKey is the per-item view used by GET /api/claims/{owner}/{repo}/{n}.
 func (h *ContributeWSHub) reworkOfferForKey(key string, now time.Time) (reworkOfferView, bool) {
-	for _, v := range h.reworkOffersForView(now) {
-		if claims.Key(v.Repo, v.Issue) == strings.TrimSpace(key) {
-			return v, true
-		}
+	h.reworkMu.Lock()
+	defer h.reworkMu.Unlock()
+	key = strings.TrimSpace(key)
+	o := h.reworkOffers[key]
+	if o == nil {
+		return reworkOfferView{}, false
 	}
-	return reworkOfferView{}, false
+	return reworkOfferViewOf(key, o, now), true
 }
 
 // splitClaimKey splits "owner/repo#N" into its parts. The key is built by
@@ -509,12 +525,9 @@ func splitClaimKey(key string) (string, int) {
 	if i <= 0 {
 		return key, 0
 	}
-	n := 0
-	for _, r := range key[i+1:] {
-		if r < '0' || r > '9' {
-			return key, 0
-		}
-		n = n*10 + int(r-'0')
+	n, err := strconv.Atoi(key[i+1:])
+	if err != nil || n < 0 {
+		return key, 0
 	}
 	return key[:i], n
 }
