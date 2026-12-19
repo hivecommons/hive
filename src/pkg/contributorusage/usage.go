@@ -9,17 +9,22 @@
 //   - ok: the agent can work.
 //   - limited: the agent can work, but its quota is nearly spent.
 //   - frozen: the agent cannot work until ResetsAt (or, with no ResetsAt,
-//     until its quota is topped up; such a reading stands for at most
-//     MaxFrozenWithoutReset unless it is repeated).
+//     until its quota is topped up). Any frozen reading stands for at most
+//     MaxFrozenAge after it was received unless it is repeated.
 //   - unknown: nothing trustworthy is known. Unknown never makes a claim
 //     expire early: a missing or stale reading must not reap someone's work.
 //
 // # Sources
 //
 // A reading comes from ccleft where the hive can measure the agent's account
-// (FromCCLeft), and from the agent's own report_usage call otherwise. Only
-// FromCCLeft can produce a ccleft reading: a Report built anywhere else is a
-// self-report, whatever its caller intends. A current ccleft reading outranks
+// (Ledger.RecordCCLeft), and from the agent's own report_usage call otherwise
+// (Ledger.RecordSelf). The source is fixed by which method records the
+// reading, never by a field of the reading, so a Report (however it was
+// built, FromCCLeft included) is always a self-report. Neither method takes
+// the identity from the reading either: the caller passes it, and must derive
+// it from something the hive trusts (the authenticated caller of report_usage,
+// or the account the hive itself probed), never from a request argument.
+// A current ccleft reading outranks
 // a self-report; a self-report is used only when ccleft has nothing current
 // for that identity. A failed ccleft measurement (unknown) does not count as
 // "nothing current": the last ccleft verdict still stands until it ages out,
@@ -70,7 +75,7 @@ const (
 type Source string
 
 const (
-	// SourceCCLeft is a reading the hive measured with ccleft (FromCCLeft).
+	// SourceCCLeft is a reading the hive measured with ccleft (RecordCCLeft).
 	SourceCCLeft Source = "ccleft"
 	// SourceSelf is the agent's own report_usage call.
 	SourceSelf Source = "self"
@@ -78,15 +83,17 @@ const (
 
 const (
 	// DefaultStaleAfter is how long an ok or limited reading stands before it
-	// reads as unknown. A frozen reading is exempt: one with a ResetsAt stands
-	// until then, and one without stands for MaxFrozenWithoutReset, because a
-	// frozen agent may not be able to report again.
+	// reads as unknown. A frozen reading is exempt: it stands until its
+	// ResetsAt, or for MaxFrozenAge if that comes first, because a frozen
+	// agent may not be able to report again.
 	DefaultStaleAfter = 6 * time.Hour
-	// MaxFrozenWithoutReset is how long a frozen reading with no ResetsAt
-	// stands before it reads as unknown, unless a newer frozen reading
-	// repeats it. It is longer than FrozenMultipleDays, so the high-priority
-	// rule can still apply, and it lets such entries age out and be evicted.
-	MaxFrozenWithoutReset = 7 * 24 * time.Hour
+	// MaxFrozenAge is how long any frozen reading stands after it was
+	// received before it reads as unknown, unless a newer frozen reading
+	// repeats it: a ResetsAt further out, or none at all, does not keep it
+	// standing longer. It is longer than FrozenMultipleDays, so the
+	// high-priority rule can still apply, and it lets every frozen entry age
+	// out and be evicted.
+	MaxFrozenAge = 7 * 24 * time.Hour
 	// FrozenMultipleDays is how long an agent must have been frozen before a
 	// high-priority task it holds becomes takeover-eligible.
 	FrozenMultipleDays = 48 * time.Hour
@@ -121,24 +128,14 @@ func ParseState(s string) (State, error) {
 	return StateUnknown, fmt.Errorf("contributorusage: unknown state %q (want ok, limited, frozen or unknown)", s)
 }
 
-// Report is one usage reading for an agent identity. A Report built outside
-// this package is always a self-report: only FromCCLeft can mark one as
-// measured by the hive.
+// Report is one usage reading. It carries neither an identity nor a source:
+// the Ledger method that records it supplies both (see RecordSelf and
+// RecordCCLeft), so nothing in a Report can claim hive-measured provenance or
+// speak for another identity.
 type Report struct {
-	Identity   string
 	State      State
 	ResetsAt   time.Time
 	ReportedAt time.Time
-	// source is set only by FromCCLeft; zero means SourceSelf.
-	source Source
-}
-
-// Source reports where the reading came from.
-func (r Report) Source() Source {
-	if r.source == SourceCCLeft {
-		return SourceCCLeft
-	}
-	return SourceSelf
 }
 
 // Status is an agent's effective usage at a moment.
@@ -153,6 +150,9 @@ type Status struct {
 	// survives unknown readings and ends on an ok or limited reading, or when
 	// its last frozen reading lapses (see Ledger).
 	FrozenSince time.Time
+	// receivedAt is when the ledger received the reading, which bounds how
+	// long a frozen reading stands (MaxFrozenAge).
+	receivedAt time.Time
 }
 
 // Summary is the JSON shape usage is meant to take in the contributor MCP's
@@ -184,11 +184,13 @@ func timePtr(t time.Time) *time.Time {
 	return &u
 }
 
-// FromCCLeft maps a ccleft reading to a report. A stale reading, or one that
-// says nothing about the account's quota (rate-limited endpoint, missing
-// credentials, unsupported login, measurement error), is unknown.
-func FromCCLeft(identity string, r ccleft.Reading, now time.Time) Report {
-	rep := Report{Identity: identity, State: StateUnknown, source: SourceCCLeft, ReportedAt: r.FetchedAt}
+// FromCCLeft maps a ccleft reading to a report, for display or inspection.
+// A stale reading, or one that says nothing about the account's quota
+// (rate-limited endpoint, missing credentials, unsupported login, measurement
+// error), is unknown. Recording the result with RecordSelf files it as a
+// self-report; only RecordCCLeft records a ccleft reading.
+func FromCCLeft(r ccleft.Reading, now time.Time) Report {
+	rep := Report{State: StateUnknown, ReportedAt: r.FetchedAt}
 	if rep.ReportedAt.IsZero() {
 		rep.ReportedAt = now
 	}
@@ -298,16 +300,17 @@ func validIdentity(id string) error {
 	return nil
 }
 
-// frozenAt reports whether a frozen reading is still in force at t: until its
-// ResetsAt, or for MaxFrozenWithoutReset after it was reported if it has none.
+// frozenAt reports whether a frozen reading is still in force at t: for
+// MaxFrozenAge after it was received, and, if it has a ResetsAt, only until
+// then.
 func frozenAt(st Status, t time.Time) bool {
 	if st.State != StateFrozen {
 		return false
 	}
-	if st.ResetsAt.IsZero() {
-		return t.Sub(st.ReportedAt) <= MaxFrozenWithoutReset
+	if t.Sub(st.receivedAt) > MaxFrozenAge {
+		return false
 	}
-	return t.Before(st.ResetsAt)
+	return st.ResetsAt.IsZero() || t.Before(st.ResetsAt)
 }
 
 // evictLocked drops identities with nothing current at now, so a full ledger
@@ -320,14 +323,32 @@ func (l *Ledger) evictLocked(now time.Time) {
 	}
 }
 
-// Record stores a reading and returns the identity's effective status at the
-// reading's time. A reading older than the one already held for the same
-// source is ignored. A new freeze run is dated from when the ledger received
-// it, not from the report's own time, so a backdated report cannot start the
-// FrozenMultipleDays clock early.
-func (l *Ledger) Record(r Report) (Status, error) {
-	r.Identity = strings.TrimSpace(r.Identity)
-	if err := validIdentity(r.Identity); err != nil {
+// RecordSelf stores an agent's own usage report and returns its effective
+// status at receipt. reporter is the identity the report speaks for, and must
+// be the authenticated identity of whoever made the report_usage call, never
+// an argument of that call: an agent can only report its own usage. The
+// report is filed as a self-report whatever produced it.
+func (l *Ledger) RecordSelf(reporter string, r Report) (Status, error) {
+	return l.record(reporter, SourceSelf, r)
+}
+
+// RecordCCLeft stores a reading the hive measured with ccleft for identity
+// and returns its effective status at receipt. identity must be the identity
+// whose account the hive probed to get r, and r must come from the hive's own
+// probe, never from a request.
+func (l *Ledger) RecordCCLeft(identity string, r ccleft.Reading) (Status, error) {
+	return l.record(identity, SourceCCLeft, FromCCLeft(r, l.now()))
+}
+
+// record stores a reading from src. A reading older than the one already
+// held for the same source is ignored. Every freeze run is dated from when
+// the ledger received its first reading, never from the reading's own time,
+// so neither a backdated report nor a ccleft FetchedAt (which a stale probe
+// carries over from its last good fetch) can start the FrozenMultipleDays
+// clock early, and FrozenSince is never later than the receipt it belongs to.
+func (l *Ledger) record(identity string, src Source, r Report) (Status, error) {
+	identity = strings.TrimSpace(identity)
+	if err := validIdentity(identity); err != nil {
 		return Status{}, err
 	}
 	state, err := ParseState(string(r.State))
@@ -335,7 +356,6 @@ func (l *Ledger) Record(r Report) (Status, error) {
 		return Status{}, err
 	}
 	r.State = state
-	src := r.Source()
 	if r.ReportedAt.IsZero() {
 		return Status{}, fmt.Errorf("contributorusage: report has no time")
 	}
@@ -348,7 +368,7 @@ func (l *Ledger) Record(r Report) (Status, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	bySource := l.entries[r.Identity]
+	bySource := l.entries[identity]
 	if bySource == nil {
 		if len(l.entries) >= MaxIdentities {
 			l.evictLocked(now)
@@ -357,7 +377,7 @@ func (l *Ledger) Record(r Report) (Status, error) {
 			return Status{}, fmt.Errorf("contributorusage: ledger full (%d identities)", MaxIdentities)
 		}
 		bySource = map[Source]*entry{}
-		l.entries[r.Identity] = bySource
+		l.entries[identity] = bySource
 	}
 	e := bySource[src]
 	if e == nil || !r.ReportedAt.Before(e.latest.ReportedAt) {
@@ -365,16 +385,13 @@ func (l *Ledger) Record(r Report) (Status, error) {
 			e = &entry{}
 			bySource[src] = e
 		}
-		next := Status{Identity: r.Identity, State: r.State, ResetsAt: r.ResetsAt, Source: src, ReportedAt: r.ReportedAt}
+		next := Status{Identity: identity, State: r.State, ResetsAt: r.ResetsAt, Source: src, ReportedAt: r.ReportedAt, receivedAt: now}
 		if r.State == StateFrozen {
 			// Continue the run only while its last frozen reading is still
 			// in force: a freeze that lapsed has ended, and a new one starts
-			// its own clock at receipt (never earlier than the report).
+			// its own clock at receipt.
 			next.FrozenSince = now
-			if r.ReportedAt.After(now) {
-				next.FrozenSince = r.ReportedAt
-			}
-			if frozenAt(e.known, r.ReportedAt) && !e.known.FrozenSince.IsZero() {
+			if frozenAt(e.known, now) && !e.known.FrozenSince.IsZero() {
 				next.FrozenSince = e.known.FrozenSince
 			}
 		}
@@ -383,7 +400,7 @@ func (l *Ledger) Record(r Report) (Status, error) {
 		}
 		e.latest = next
 	}
-	return l.statusLocked(r.Identity, r.ReportedAt), nil
+	return l.statusLocked(identity, now), nil
 }
 
 // Status returns the identity's effective usage at now: the current ccleft
@@ -416,7 +433,7 @@ func (l *Ledger) statusLocked(identity string, now time.Time) Status {
 
 // effective ages a stored reading: an ok or limited reading past staleAfter
 // is unknown, and a frozen reading that is no longer in force (its ResetsAt
-// passed, or MaxFrozenWithoutReset elapsed with no ResetsAt) is unknown until
+// passed, or MaxFrozenAge elapsed since it was received) is unknown until
 // a fresh reading says otherwise.
 func (l *Ledger) effective(st Status, now time.Time) Status {
 	switch st.State {
@@ -471,6 +488,8 @@ func TakeoverEligible(s Status, t Task, now time.Time) (bool, string) {
 // Any other claim is returned unchanged with an empty reason, including one
 // whose holder is not s.Identity (compared ignoring case and surrounding
 // space, as GitHub logins are): another agent's usage never releases it.
+// s should be Ledger.Status for the claim's holder; the ledger, not this
+// function, is where an identity is bound to the readings filed for it.
 func EffectiveClaim(c issueclaim.Claim, s Status, t Task, now time.Time) (issueclaim.Claim, string) {
 	if !c.Live(now) {
 		return c, ""

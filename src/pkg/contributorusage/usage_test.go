@@ -18,10 +18,21 @@ func testLedger(staleAfter time.Duration) *Ledger {
 	return NewLedger(staleAfter)
 }
 
-// rec records r as if the ledger received it at its own ReportedAt.
-func rec(l *Ledger, r Report) (Status, error) {
+// rec records r as identity's self-report, as if the ledger received it at
+// its own ReportedAt.
+func rec(l *Ledger, identity string, r Report) (Status, error) {
 	l.now = func() time.Time { return r.ReportedAt }
-	return l.Record(r)
+	return l.RecordSelf(identity, r)
+}
+
+// recCC records a ccleft reading for identity, as if the ledger received it
+// at its FetchedAt, or at now when it has none.
+func recCC(l *Ledger, identity string, r ccleft.Reading, now time.Time) (Status, error) {
+	if !r.FetchedAt.IsZero() {
+		now = r.FetchedAt
+	}
+	l.now = func() time.Time { return now }
+	return l.RecordCCLeft(identity, r)
 }
 
 func liveClaim(identity string, now time.Time) issueclaim.Claim {
@@ -31,7 +42,7 @@ func liveClaim(identity string, now time.Time) issueclaim.Claim {
 func TestFrozenReportMakesClaimTakeoverEligible(t *testing.T) {
 	l := testLedger(0)
 	resets := t0.Add(7 * 24 * time.Hour)
-	if _, err := rec(l, Report{Identity: "octo/muse", State: StateFrozen, ResetsAt: resets, ReportedAt: t0}); err != nil {
+	if _, err := rec(l, "octo/muse", Report{State: StateFrozen, ResetsAt: resets, ReportedAt: t0}); err != nil {
 		t.Fatal(err)
 	}
 	now := t0.Add(FrozenMultipleDays + time.Minute)
@@ -51,7 +62,7 @@ func TestFrozenReportMakesClaimTakeoverEligible(t *testing.T) {
 
 func TestFrozenOneDayHighPriorityNotYetEligible(t *testing.T) {
 	l := testLedger(0)
-	_, _ = rec(l, Report{Identity: "a", State: StateFrozen, ResetsAt: t0.Add(5 * 24 * time.Hour), ReportedAt: t0})
+	_, _ = rec(l, "a", Report{State: StateFrozen, ResetsAt: t0.Add(5 * 24 * time.Hour), ReportedAt: t0})
 	now := t0.Add(24 * time.Hour)
 	if ok, _ := TakeoverEligible(l.Status("a", now), Task{HighPriority: true}, now); ok {
 		t.Fatal("one day frozen is not multiple days")
@@ -63,7 +74,7 @@ func TestFrozenOneDayHighPriorityNotYetEligible(t *testing.T) {
 
 func TestDueBeforeResetIsTakeoverEligible(t *testing.T) {
 	l := testLedger(0)
-	st, err := rec(l, Report{Identity: "a", State: StateFrozen, ResetsAt: t0.Add(3 * 24 * time.Hour), ReportedAt: t0})
+	st, err := rec(l, "a", Report{State: StateFrozen, ResetsAt: t0.Add(3 * 24 * time.Hour), ReportedAt: t0})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +84,7 @@ func TestDueBeforeResetIsTakeoverEligible(t *testing.T) {
 	if ok, _ := TakeoverEligible(st, Task{DueAt: t0.Add(4 * 24 * time.Hour)}, t0); ok {
 		t.Fatal("due after resets_at must not be takeover-eligible")
 	}
-	noReset, _ := rec(l, Report{Identity: "b", State: StateFrozen, ReportedAt: t0})
+	noReset, _ := rec(l, "b", Report{State: StateFrozen, ReportedAt: t0})
 	if ok, _ := TakeoverEligible(noReset, Task{DueAt: t0.Add(30 * 24 * time.Hour)}, t0); !ok {
 		t.Fatal("a holder frozen with no reset (top-up only) must make any due-dated task takeover-eligible")
 	}
@@ -81,13 +92,13 @@ func TestDueBeforeResetIsTakeoverEligible(t *testing.T) {
 
 func TestOKReportRestoresClaim(t *testing.T) {
 	l := testLedger(0)
-	_, _ = rec(l, Report{Identity: "a", State: StateFrozen, ResetsAt: t0.Add(7 * 24 * time.Hour), ReportedAt: t0})
+	_, _ = rec(l, "a", Report{State: StateFrozen, ResetsAt: t0.Add(7 * 24 * time.Hour), ReportedAt: t0})
 	now := t0.Add(FrozenMultipleDays + time.Hour)
 	task := Task{HighPriority: true}
 	if c, _ := EffectiveClaim(liveClaim("a", now), l.Status("a", now), task, now); c.Live(now) {
 		t.Fatal("precondition: frozen claim must be reapable")
 	}
-	if _, err := rec(l, Report{Identity: "a", State: StateOK, ReportedAt: now}); err != nil {
+	if _, err := rec(l, "a", Report{State: StateOK, ReportedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	st := l.Status("a", now)
@@ -98,7 +109,7 @@ func TestOKReportRestoresClaim(t *testing.T) {
 		t.Fatal("ok report must restore the claim")
 	}
 	// A later freeze starts a new run instead of inheriting the old one.
-	st, _ = rec(l, Report{Identity: "a", State: StateFrozen, ResetsAt: now.Add(7 * 24 * time.Hour), ReportedAt: now.Add(time.Minute)})
+	st, _ = rec(l, "a", Report{State: StateFrozen, ResetsAt: now.Add(7 * 24 * time.Hour), ReportedAt: now.Add(time.Minute)})
 	if !st.FrozenSince.Equal(now.Add(time.Minute)) {
 		t.Fatalf("new freeze must restart FrozenSince, got %s", st.FrozenSince)
 	}
@@ -111,11 +122,11 @@ func TestUnknownDoesNotReapEarly(t *testing.T) {
 	cases := map[string]Status{
 		"never reported": l.Status("nobody", now),
 	}
-	_, _ = rec(l, Report{Identity: "u", State: StateUnknown, ReportedAt: now})
+	_, _ = rec(l, "u", Report{State: StateUnknown, ReportedAt: now})
 	cases["reported unknown"] = l.Status("u", now)
-	_, _ = rec(l, Report{Identity: "s", State: StateOK, ReportedAt: t0})
+	_, _ = rec(l, "s", Report{State: StateOK, ReportedAt: t0})
 	cases["stale ok"] = l.Status("s", now)
-	_, _ = rec(l, Report{Identity: "r", State: StateFrozen, ResetsAt: t0.Add(time.Hour), ReportedAt: t0})
+	_, _ = rec(l, "r", Report{State: StateFrozen, ResetsAt: t0.Add(time.Hour), ReportedAt: t0})
 	cases["frozen past its reset"] = l.Status("r", now)
 	for name, st := range cases {
 		if st.State != StateUnknown {
@@ -130,11 +141,11 @@ func TestUnknownDoesNotReapEarly(t *testing.T) {
 
 func TestCCLeftOutranksSelfReport(t *testing.T) {
 	l := testLedger(0)
-	_, _ = rec(l, Report{Identity: "a", State: StateOK, ReportedAt: t0})
+	_, _ = rec(l, "a", Report{State: StateOK, ReportedAt: t0})
 	resets := t0.Add(48 * time.Hour)
 	zero := 0.0
 	reading := ccleft.Reading{State: ccleft.StateLimited, FetchedAt: t0, Windows: []ccleft.Window{{Binding: true, RemainingPct: &zero, ResetsAt: &resets}}}
-	st, err := rec(l, FromCCLeft("a", reading, t0))
+	st, err := recCC(l, "a", reading, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,40 +158,55 @@ func TestCCLeftOutranksSelfReport(t *testing.T) {
 		{State: ccleft.StateOK, Stale: true, FetchedAt: t0.Add(time.Minute)},
 		{State: ccleft.StateAuthRequired, FetchedAt: t0.Add(2 * time.Minute)},
 	} {
-		_, _ = rec(l, FromCCLeft("a", failed, t0))
+		_, _ = recCC(l, "a", failed, t0)
 	}
-	_, _ = rec(l, Report{Identity: "a", State: StateOK, ReportedAt: t0.Add(3 * time.Minute)})
+	_, _ = rec(l, "a", Report{State: StateOK, ReportedAt: t0.Add(3 * time.Minute)})
 	if st := l.Status("a", t0.Add(4*time.Minute)); st.Source != SourceCCLeft || st.State != StateFrozen || !st.FrozenSince.Equal(t0) {
 		t.Fatalf("a failed probe must leave the last ccleft verdict standing, got %+v", st)
 	}
 	// Once the ccleft verdict has lapsed, the self-report stands.
 	after := resets.Add(time.Minute)
-	_, _ = rec(l, Report{Identity: "a", State: StateLimited, ResetsAt: after.Add(time.Hour), ReportedAt: after})
+	_, _ = rec(l, "a", Report{State: StateLimited, ResetsAt: after.Add(time.Hour), ReportedAt: after})
 	if st := l.Status("a", after); st.Source != SourceSelf || st.State != StateLimited {
 		t.Fatalf("without a current ccleft verdict the self-report stands, got %+v", st)
 	}
 }
 
-func TestReportBuiltOutsideFromCCLeftIsSelf(t *testing.T) {
-	if got := (Report{Identity: "a"}).Source(); got != SourceSelf {
-		t.Fatalf("a plain Report must be a self-report, got %s", got)
-	}
+func TestOnlyRecordCCLeftRecordsCCLeft(t *testing.T) {
 	l := testLedger(0)
-	st, err := rec(l, Report{Identity: "a", State: StateOK, ReportedAt: t0})
-	if err != nil || st.Source != SourceSelf {
-		t.Fatalf("recorded plain Report must be self, got %+v %v", st, err)
+	plenty := 80.0
+	if _, err := recCC(l, "a", ccleft.Reading{State: ccleft.StateOK, FetchedAt: t0, Windows: []ccleft.Window{{Binding: true, RemainingPct: &plenty}}}, t0); err != nil {
+		t.Fatal(err)
+	}
+	// A Report that came out of FromCCLeft, then had its state rewritten,
+	// is still a self-report when recorded: it cannot outrank the measured
+	// ok reading or start a ccleft freeze.
+	forged := FromCCLeft(ccleft.Reading{State: ccleft.StateExhausted, FetchedAt: t0.Add(time.Minute)}, t0)
+	forged.State = StateFrozen
+	st, err := rec(l, "a", forged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Source != SourceCCLeft || st.State != StateOK {
+		t.Fatalf("a recorded Report must not displace the ccleft reading, got %+v", st)
+	}
+	l.mu.Lock()
+	self := l.entries["a"][SourceSelf]
+	l.mu.Unlock()
+	if self == nil || self.latest.State != StateFrozen {
+		t.Fatalf("the Report must be filed as a self-report, got %+v", self)
 	}
 }
 
 func TestFrozenWithoutResetLapsesAndEvicts(t *testing.T) {
 	l := testLedger(0)
-	_, _ = rec(l, Report{Identity: "a", State: StateFrozen, ReportedAt: t0})
-	if st := l.Status("a", t0.Add(MaxFrozenWithoutReset)); st.State != StateFrozen {
-		t.Fatalf("a no-reset freeze stands for MaxFrozenWithoutReset, got %s", st.State)
+	_, _ = rec(l, "a", Report{State: StateFrozen, ReportedAt: t0})
+	if st := l.Status("a", t0.Add(MaxFrozenAge)); st.State != StateFrozen {
+		t.Fatalf("a no-reset freeze stands for MaxFrozenAge, got %s", st.State)
 	}
-	lapsed := t0.Add(MaxFrozenWithoutReset + time.Second)
+	lapsed := t0.Add(MaxFrozenAge + time.Second)
 	if st := l.Status("a", lapsed); st.State != StateUnknown {
-		t.Fatalf("a no-reset freeze past MaxFrozenWithoutReset must read unknown, got %s", st.State)
+		t.Fatalf("a no-reset freeze past MaxFrozenAge must read unknown, got %s", st.State)
 	}
 	l.mu.Lock()
 	l.evictLocked(lapsed)
@@ -190,8 +216,8 @@ func TestFrozenWithoutResetLapsesAndEvicts(t *testing.T) {
 		t.Fatalf("a lapsed no-reset freeze must be evictable, ledger holds %d", n)
 	}
 	// Repeating the freeze keeps the run going.
-	_, _ = rec(l, Report{Identity: "b", State: StateFrozen, ReportedAt: t0})
-	st, _ := rec(l, Report{Identity: "b", State: StateFrozen, ReportedAt: t0.Add(5 * 24 * time.Hour)})
+	_, _ = rec(l, "b", Report{State: StateFrozen, ReportedAt: t0})
+	st, _ := rec(l, "b", Report{State: StateFrozen, ReportedAt: t0.Add(5 * 24 * time.Hour)})
 	if !st.FrozenSince.Equal(t0) {
 		t.Fatalf("a repeated no-reset freeze must continue its run, FrozenSince = %s", st.FrozenSince)
 	}
@@ -201,7 +227,7 @@ func TestBackdatedFreezeStartsAtReceipt(t *testing.T) {
 	l := testLedger(0)
 	now := t0.Add(3 * 24 * time.Hour)
 	l.now = func() time.Time { return now }
-	st, err := l.Record(Report{Identity: "a", State: StateFrozen, ResetsAt: now.Add(7 * 24 * time.Hour), ReportedAt: t0})
+	st, err := l.RecordSelf("a", Report{State: StateFrozen, ResetsAt: now.Add(7 * 24 * time.Hour), ReportedAt: t0})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,8 +271,8 @@ func TestFromCCLeftMapping(t *testing.T) {
 		{"stale", ccleft.Reading{State: ccleft.StateExhausted, Stale: true}, StateUnknown},
 	}
 	for _, tc := range cases {
-		if got := FromCCLeft("a", tc.r, t0); got.State != tc.want || got.Source() != SourceCCLeft {
-			t.Errorf("%s: got %s/%s, want %s/ccleft", tc.name, got.State, got.Source(), tc.want)
+		if got := FromCCLeft(tc.r, t0); got.State != tc.want {
+			t.Errorf("%s: got %s, want %s", tc.name, got.State, tc.want)
 		}
 	}
 }
@@ -254,7 +280,7 @@ func TestFromCCLeftMapping(t *testing.T) {
 func TestSummaryShowsResetsAt(t *testing.T) {
 	l := testLedger(0)
 	resets := t0.Add(36 * time.Hour)
-	st, _ := rec(l, Report{Identity: "a", State: StateFrozen, ResetsAt: resets, ReportedAt: t0})
+	st, _ := rec(l, "a", Report{State: StateFrozen, ResetsAt: resets, ReportedAt: t0})
 	raw, err := json.Marshal(st.Summary())
 	if err != nil {
 		t.Fatal(err)
@@ -270,18 +296,18 @@ func TestSummaryShowsResetsAt(t *testing.T) {
 
 func TestRecordRejectsBadReports(t *testing.T) {
 	l := testLedger(0)
-	if _, err := rec(l, Report{State: StateOK, ReportedAt: t0}); err == nil {
+	if _, err := rec(l, "", Report{State: StateOK, ReportedAt: t0}); err == nil {
 		t.Error("report without identity must be refused")
 	}
-	if _, err := rec(l, Report{Identity: "a", State: "melting", ReportedAt: t0}); err == nil {
+	if _, err := rec(l, "a", Report{State: "melting", ReportedAt: t0}); err == nil {
 		t.Error("unknown state must be refused")
 	}
 	if _, err := ParseState(" Frozen "); err != nil {
 		t.Errorf("ParseState must ignore case and space: %v", err)
 	}
 	// An older reading never overwrites a newer one.
-	_, _ = rec(l, Report{Identity: "a", State: StateOK, ReportedAt: t0.Add(time.Hour)})
-	_, _ = rec(l, Report{Identity: "a", State: StateFrozen, ReportedAt: t0})
+	_, _ = rec(l, "a", Report{State: StateOK, ReportedAt: t0.Add(time.Hour)})
+	_, _ = rec(l, "a", Report{State: StateFrozen, ReportedAt: t0})
 	if st := l.Status("a", t0.Add(time.Hour)); st.State != StateOK {
 		t.Fatalf("out-of-order report overwrote a newer one: %+v", st)
 	}
@@ -289,7 +315,7 @@ func TestRecordRejectsBadReports(t *testing.T) {
 
 func TestRecordStoresNormalisedState(t *testing.T) {
 	l := testLedger(0)
-	st, err := rec(l, Report{Identity: "a", State: " Frozen ", ResetsAt: t0.Add(time.Hour), ReportedAt: t0})
+	st, err := rec(l, "a", Report{State: " Frozen ", ResetsAt: t0.Add(time.Hour), ReportedAt: t0})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,10 +326,10 @@ func TestRecordStoresNormalisedState(t *testing.T) {
 
 func TestFrozenRunRestartsAfterItsReset(t *testing.T) {
 	l := testLedger(0)
-	_, _ = rec(l, Report{Identity: "a", State: StateFrozen, ResetsAt: t0.Add(time.Hour), ReportedAt: t0})
+	_, _ = rec(l, "a", Report{State: StateFrozen, ResetsAt: t0.Add(time.Hour), ReportedAt: t0})
 	// The first freeze ended at its reset; a later freeze starts its own run.
 	later := t0.Add(3 * 24 * time.Hour)
-	st, _ := rec(l, Report{Identity: "a", State: StateFrozen, ResetsAt: later.Add(7 * 24 * time.Hour), ReportedAt: later})
+	st, _ := rec(l, "a", Report{State: StateFrozen, ResetsAt: later.Add(7 * 24 * time.Hour), ReportedAt: later})
 	if !st.FrozenSince.Equal(later) {
 		t.Fatalf("a freeze re-entered after its reset must restart FrozenSince, got %s", st.FrozenSince)
 	}
@@ -319,23 +345,23 @@ func TestFrozenRunSurvivesUnknownBlip(t *testing.T) {
 	frozen := func(at time.Time) ccleft.Reading {
 		return ccleft.Reading{State: ccleft.StateLimited, FetchedAt: at, Windows: []ccleft.Window{{Binding: true, RemainingPct: &zero, ResetsAt: &resets}}}
 	}
-	_, _ = rec(l, FromCCLeft("a", frozen(t0), t0))
+	_, _ = recCC(l, "a", frozen(t0), t0)
 	// A failed probe is stamped now and reads unknown: it leaves the last
 	// ccleft freeze standing ...
 	blip := t0.Add(24 * time.Hour)
-	if st, _ := rec(l, FromCCLeft("a", ccleft.Reading{State: ccleft.StateError}, blip)); st.State != StateFrozen || !st.FrozenSince.Equal(t0) {
+	if st, _ := recCC(l, "a", ccleft.Reading{State: ccleft.StateError}, blip); st.State != StateFrozen || !st.FrozenSince.Equal(t0) {
 		t.Fatalf("a failed probe must leave the last freeze standing, got %+v", st)
 	}
 	// ... nor restart the freeze clock once a good reading comes back.
 	back := t0.Add(FrozenMultipleDays + time.Hour)
-	st, _ := rec(l, FromCCLeft("a", frozen(back), back))
+	st, _ := recCC(l, "a", frozen(back), back)
 	if !st.FrozenSince.Equal(t0) {
 		t.Fatalf("an unknown gap must not break the freeze run, FrozenSince = %s", st.FrozenSince)
 	}
 	// An ok reading in between does end the run.
-	_, _ = rec(l, Report{Identity: "a", State: StateOK, source: SourceCCLeft, ReportedAt: back.Add(time.Minute)})
+	_, _ = recCC(l, "a", ccleft.Reading{State: ccleft.StateOK, FetchedAt: back.Add(time.Minute)}, back)
 	again := back.Add(time.Hour)
-	if st, _ := rec(l, FromCCLeft("a", frozen(again), again)); !st.FrozenSince.Equal(again) {
+	if st, _ := recCC(l, "a", frozen(again), again); !st.FrozenSince.Equal(again) {
 		t.Fatalf("an ok reading must end the run, FrozenSince = %s", st.FrozenSince)
 	}
 }
@@ -348,7 +374,7 @@ func TestCCLeftLimitedWithoutDepletedWindowUsesEarliestReset(t *testing.T) {
 		{Binding: true, RemainingPct: &plenty, ResetsAt: &soon},
 		{Binding: false, RemainingPct: &plenty, ResetsAt: &t0},
 	}}
-	rep := FromCCLeft("a", r, t0)
+	rep := FromCCLeft(r, t0)
 	if rep.State != StateFrozen || !rep.ResetsAt.Equal(soon) {
 		t.Fatalf("limited with headroom must freeze until the earliest binding reset, got %+v", rep)
 	}
@@ -364,7 +390,7 @@ func TestCCLeftDepletedWindowWithoutResetIsUnknown(t *testing.T) {
 		{Binding: true, RemainingPct: &zero},
 		{Binding: true, RemainingPct: &plenty, ResetsAt: &soon},
 	}}
-	if rep := FromCCLeft("a", r, t0); rep.State != StateUnknown || !rep.ResetsAt.IsZero() {
+	if rep := FromCCLeft(r, t0); rep.State != StateUnknown || !rep.ResetsAt.IsZero() {
 		t.Fatalf("a depleted window with no reset must not borrow another window's reset, got %+v", rep)
 	}
 }
@@ -373,14 +399,14 @@ func TestRecordRefusesFutureAndMalformedReports(t *testing.T) {
 	l := testLedger(0)
 	now := t0
 	l.now = func() time.Time { return now }
-	if _, err := l.Record(Report{Identity: "a", State: StateOK, ReportedAt: now.Add(MaxClockSkew + time.Second)}); err == nil {
+	if _, err := l.RecordSelf("a", Report{State: StateOK, ReportedAt: now.Add(MaxClockSkew + time.Second)}); err == nil {
 		t.Error("a report from the future must be refused")
 	}
-	if _, err := l.Record(Report{Identity: "a", State: StateOK, ReportedAt: now.Add(MaxClockSkew)}); err != nil {
+	if _, err := l.RecordSelf("a", Report{State: StateOK, ReportedAt: now.Add(MaxClockSkew)}); err != nil {
 		t.Errorf("a report within the clock skew must be accepted: %v", err)
 	}
 	for _, id := range []string{strings.Repeat("x", MaxIdentityLen+1), "octo muse", "octo\x00muse", "octo\xffmuse"} {
-		if _, err := l.Record(Report{Identity: id, State: StateOK, ReportedAt: now}); err == nil {
+		if _, err := l.RecordSelf(id, Report{State: StateOK, ReportedAt: now}); err == nil {
 			t.Errorf("identity %q must be refused", id)
 		}
 	}
@@ -391,15 +417,15 @@ func TestLedgerEvictsIdentitiesWithNothingCurrent(t *testing.T) {
 	now := t0
 	l.now = func() time.Time { return now }
 	for i := 0; i < MaxIdentities; i++ {
-		if _, err := l.Record(Report{Identity: fmt.Sprintf("id%d", i), State: StateOK, ReportedAt: now}); err != nil {
+		if _, err := l.RecordSelf(fmt.Sprintf("id%d", i), Report{State: StateOK, ReportedAt: now}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := l.Record(Report{Identity: "new", State: StateOK, ReportedAt: now}); err == nil {
+	if _, err := l.RecordSelf("new", Report{State: StateOK, ReportedAt: now}); err == nil {
 		t.Fatal("a full ledger of current readings must refuse a new identity")
 	}
 	now = now.Add(2 * time.Hour)
-	if _, err := l.Record(Report{Identity: "new", State: StateOK, ReportedAt: now}); err != nil {
+	if _, err := l.RecordSelf("new", Report{State: StateOK, ReportedAt: now}); err != nil {
 		t.Fatalf("stale identities must be evicted to make room: %v", err)
 	}
 	if got := len(l.entries); got != 1 {
@@ -409,14 +435,14 @@ func TestLedgerEvictsIdentitiesWithNothingCurrent(t *testing.T) {
 
 func TestBoundaries(t *testing.T) {
 	at, above := float64(LimitedRemainingPct), float64(LimitedRemainingPct)+0.5
-	if got := FromCCLeft("a", ccleft.Reading{State: ccleft.StateOK, Windows: []ccleft.Window{{Binding: true, RemainingPct: &at}}}, t0); got.State != StateLimited {
+	if got := FromCCLeft(ccleft.Reading{State: ccleft.StateOK, Windows: []ccleft.Window{{Binding: true, RemainingPct: &at}}}, t0); got.State != StateLimited {
 		t.Errorf("remaining exactly at the limited threshold must read limited, got %s", got.State)
 	}
-	if got := FromCCLeft("a", ccleft.Reading{State: ccleft.StateOK, Windows: []ccleft.Window{{Binding: true, RemainingPct: &above}}}, t0); got.State != StateOK {
+	if got := FromCCLeft(ccleft.Reading{State: ccleft.StateOK, Windows: []ccleft.Window{{Binding: true, RemainingPct: &above}}}, t0); got.State != StateOK {
 		t.Errorf("remaining above the threshold must read ok, got %s", got.State)
 	}
 	l := testLedger(time.Hour)
-	_, _ = rec(l, Report{Identity: "a", State: StateOK, ReportedAt: t0})
+	_, _ = rec(l, "a", Report{State: StateOK, ReportedAt: t0})
 	if st := l.Status("a", t0.Add(time.Hour)); st.State != StateOK {
 		t.Errorf("a reading exactly staleAfter old still stands, got %s", st.State)
 	}
@@ -429,5 +455,54 @@ func TestBoundaries(t *testing.T) {
 	}
 	if ok, _ := TakeoverEligible(st, Task{DueAt: st.ResetsAt}, t0); ok {
 		t.Error("due exactly at the reset is not before it")
+	}
+}
+
+func TestFrozenWithFarResetLapsesAndEvicts(t *testing.T) {
+	l := testLedger(0)
+	far := t0.Add(100 * 365 * 24 * time.Hour)
+	if _, err := rec(l, "a", Report{State: StateFrozen, ResetsAt: far, ReportedAt: t0}); err != nil {
+		t.Fatal(err)
+	}
+	if st := l.Status("a", t0.Add(MaxFrozenAge)); st.State != StateFrozen {
+		t.Fatalf("a freeze stands for MaxFrozenAge, got %s", st.State)
+	}
+	lapsed := t0.Add(MaxFrozenAge + time.Second)
+	if st := l.Status("a", lapsed); st.State != StateUnknown {
+		t.Fatalf("a freeze with a far-off reset must lapse after MaxFrozenAge, got %s", st.State)
+	}
+	l.mu.Lock()
+	l.evictLocked(lapsed)
+	n := len(l.entries)
+	l.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("a lapsed freeze with a far-off reset must be evictable, ledger holds %d", n)
+	}
+}
+
+func TestRecordReturnsStatusAtReceipt(t *testing.T) {
+	l := testLedger(0)
+	now := t0.Add(2 * time.Hour)
+	l.now = func() time.Time { return now }
+	if _, err := l.RecordSelf("a", Report{State: StateFrozen, ResetsAt: t0.Add(24 * time.Hour), ReportedAt: t0.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	// An out-of-order report is ignored, and the status returned is the one
+	// in force at receipt, not at the stale report's own time.
+	st, err := l.RecordSelf("a", Report{State: StateOK, ReportedAt: t0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.State != StateFrozen || !st.FrozenSince.Equal(now) {
+		t.Fatalf("status at receipt = %+v, want frozen since %s", st, now)
+	}
+	// A report a little in the future starts its run at receipt too, so
+	// FrozenSince never post-dates the instant the status was evaluated for.
+	st, err = l.RecordSelf("b", Report{State: StateFrozen, ResetsAt: t0.Add(24 * time.Hour), ReportedAt: now.Add(MaxClockSkew)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.FrozenSince.Equal(now) {
+		t.Fatalf("a future-dated freeze must start at receipt, FrozenSince = %s", st.FrozenSince)
 	}
 }
