@@ -3585,6 +3585,12 @@ func (c *Engine) escalateUnadoptableFork(ctx context.Context, store *stagelabels
 		if decided {
 			return adoptionEscape{}, 0, nil
 		}
+		if !rec.ReroutedAt.IsZero() && now.Sub(rec.ReroutedAt) < wait {
+			// An operator rerouted this PR's work to another clanker within
+			// the last 072 dwell: the original author being offline no longer
+			// means nobody is on it. Only the end of the dwell parks it now.
+			return adoptionEscape{}, 0, nil
+		}
 		away = (rec.AdoptionEscalated(obs.HeadSHA) && rec.AdoptEscalatedReason == reason) || c.forkAuthorAway(ctx, rec, obs, policy, now)
 		if !away {
 			return adoptionEscape{}, 0, nil

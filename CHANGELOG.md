@@ -11,6 +11,24 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.329.1)
+
+### Fixed
+
+- A fork pull request whose work an owner rerouted to another clanker is no longer parked again for a decision 25 minutes after that clanker pushes just because the original author is offline; it now waits for the normal returned-to-contributor dwell ([#25387](https://github.com/hivecommons/hive/issues/25387)).
+
+## 2026-12-19 (v6.329.0)
+
+### Added
+
+- Contributor relay setup can discover an active self-hosted spoke tunnel through the hub registry, including hives behind NAT without a public dashboard; the offer is trusted only on the registry origin (set `HIVE_REGISTRY_ORIGIN` for a hub with a non-default public URL), and the relay now resolves its status endpoint for tunnel-prefixed `/h/<id>/contribute` URLs ([#25114](https://github.com/hivecommons/hive/issues/25114)).
+
+## 2026-12-19 (v6.328.0)
+
+### Added
+
+- The admin MCP's `auto_merge.update` now sets one repository's required checks (`repo_required_checks`), so an owner can make that repository's advisory checks optional to the merge sweep without touching the hive-wide list (#25238).
+
 ## 2026-12-19 (v6.327.3)
 
 ### Fixed

@@ -446,6 +446,10 @@ type Record struct {
 	RerouteReason     string    `json:"reroute_reason,omitempty"`
 	RerouteHead       string    `json:"reroute_head,omitempty"`
 	RerouteFallbackAt time.Time `json:"reroute_fallback_at,omitempty"`
+	// ReroutedAt is when an operator last rerouted this PR's work. Unlike
+	// RerouteAt it survives ClearReroute, so the fork escalation can tell
+	// that someone other than the author was asked to carry the work.
+	ReroutedAt time.Time `json:"rerouted_at,omitempty"`
 	// DCORepairHead is the in-place-adopted head whose unsigned hive
 	// commits the hive last rewrote with its sign-off on the contributor
 	// branch (hivecommons/hive#14666); one attempt per head.
@@ -2818,6 +2822,7 @@ func (s *Store) NoteReroute(key, head, login, by, reason string, now time.Time) 
 		return
 	}
 	r.RerouteTo, r.RerouteBy, r.RerouteAt, r.RerouteReason, r.RerouteHead = login, by, now, reason, head
+	r.ReroutedAt = now
 	r.RerouteFallbackAt = time.Time{}
 	s.items[key] = r
 	s.resetDampenerLocked(key)

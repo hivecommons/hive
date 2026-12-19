@@ -928,6 +928,7 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 		repaired[id] = true
 	}
 	for i := range result {
+		result[i].TunnelContributeURL = s.tunnelContributeURL(result[i].RegistryEntry)
 		result[i].AccessRole = hubAccessRole(username, user.Hives, result[i].ID, isAdmin, saasByID[result[i].ID], repaired)
 		result[i].AskViaTunnel = result[i].HubTunnel != nil && !user.Blocked && !s.tunnels.Disabled &&
 			s.askTunnelAllowed(result[i].ID, username)

@@ -76,6 +76,9 @@ func TestStoreTakeover(t *testing.T) {
 	if r.RerouteTo != "" || !r.RerouteFallbackAt.Equal(now.Add(31*time.Minute)) {
 		t.Fatalf("fallback clear: %+v", r)
 	}
+	if !r.ReroutedAt.Equal(now) {
+		t.Fatalf("ReroutedAt must survive ClearReroute: %+v", r)
+	}
 	// A fresh reroute forgets the old fallback stamp.
 	st.NoteReroute(key, "bbb", "bee2", "op", "", now)
 	if r, _ = st.Get(key); !r.RerouteFallbackAt.IsZero() || r.Rerouted("bbb") != "bee2" {
