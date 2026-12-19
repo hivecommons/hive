@@ -456,7 +456,7 @@ func readPRChecks(ctx context.Context, client *gh.Client, owner, name, head stri
 		return checks
 	}
 
-	runs, resp, err := client.Checks.ListCheckRunsForRef(ctx, owner, name, head, &gh.ListOptions{PerPage: prReadMaxCheckRuns})
+	runs, resp, err := client.Checks.ListCheckRunsForRef(ctx, owner, name, head, &gh.ListCheckRunsOptions{ListOptions: gh.ListOptions{PerPage: prReadMaxCheckRuns}})
 	if err == nil && runs != nil {
 		for _, run := range runs.CheckRuns {
 			if len(checks.Runs) >= prReadMaxCheckRuns {
