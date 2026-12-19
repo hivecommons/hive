@@ -664,8 +664,15 @@ func (h *ContributeWSHub) dispatchFixes(conns []*ContributorConnection, boundary
 func (h *ContributeWSHub) dispatchFixesHeld(conns []*ContributorConnection, boundary bool) (*WSMessage, bool) {
 	var target *ContributorConnection
 	var targetPong time.Time
+	now := time.Now()
 	for _, c := range conns {
 		if !relaySupportsFixPR(c) {
+			continue
+		}
+		// An owner-assigned reviewer takes only review-queue work, and a relay
+		// running a review would get the fix as a parallel session beside it
+		// (hivecommons/hive#25133).
+		if h.isClankerReviewer(c) || h.clankerReviewInFlight(c, now) {
 			continue
 		}
 		c.mu.Lock()

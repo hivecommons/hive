@@ -5216,7 +5216,10 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		"role", s.contributor.role,
 	)
 	var task *WSMessage
-	if msg.FixOnly && (h.isClankerReviewer(s.contributor) || h.activeClankerReviewTasks(time.Now())[strings.ToLower(decisionUsername(s.contributor))] != nil) {
+	// A review in flight is work: its no_matching_work answer must not start
+	// an idle run that RoleCoverage would read as an empty queue.
+	reviewing := h.clankerReviewInFlight(s.contributor, time.Now())
+	if msg.FixOnly && (h.isClankerReviewer(s.contributor) || reviewing) {
 		task = h.taskUnavailable(taskUnavailableNoMatchingWork)
 	} else if msg.FixOnly {
 		task = h.selectFixOnlyTask(s.contributor)
@@ -5241,7 +5244,7 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 		// no-work-right-now reasons (contribution_suspended, hub_not_ready,
 		// no_matching_work). Record the reason on the connection so the ops
 		// tab can show WHY this clanker is idle, then send it.
-		if !keepTask {
+		if !keepTask && !reviewing {
 			s.contributor.mu.Lock()
 			s.contributor.noteIdleReasonLocked(task.Reason, time.Now())
 			s.contributor.mu.Unlock()
@@ -5291,6 +5294,11 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 			return true
 		}
 		// A review is visible through its login-owned offer (no issue lease).
+		// It is work, so end the idle run: RoleCoverage must not read the
+		// reviewer's earlier no_matching_work as an empty queue.
+		s.contributor.mu.Lock()
+		s.contributor.clearIdleReasonLocked()
+		s.contributor.mu.Unlock()
 		h.addActivity(s.contributor.profile.GitHubUsername, "picked up", s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, assignDesc(task.Kind, worksource.Ref{Repo: task.Repo, Number: task.Number}.Key(), task.Title, task.TaskID), s.contributor.advisor())
 	case task.Type == "task_assign_external":
 		if err := s.contributor.send(*task); err != nil {

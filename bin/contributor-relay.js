@@ -6436,7 +6436,7 @@ function detectCapabilities() {
     // (kubestellar/hive#6954). Copied so a caller cannot mutate the constant.
     relay_capabilities: RELAY_CAPABILITIES.slice(),
   };
-  if (headlessSupportsBackend()) caps.relay_capabilities.push('clanker_review_v1');
+  if (clankerReviewSupportsBackend()) caps.relay_capabilities.push('clanker_review_v1');
   if (relaySupportsParallelFixes()) {
     caps.relay_capabilities.push('parallel_sessions');
     caps.max_parallel_fixes = FIX_PR_MAX_PARALLEL;
@@ -9506,7 +9506,7 @@ const HEADLESS_BACKENDS = {
   // #24541): claude-shaped `-p <prompt>` one-shot, no credential, no quota.
   // Selected with the backend setting like any real CLI so a client test
   // drives THIS relay and a real container, only swapping the AI for a script.
-  fakeclaude: { flag: '-p' },
+  fakeclaude: { flag: '-p', reviewCredentials: [] },
   // copilot -p "<prompt>" — non-interactive programmatic mode.
   copilot: { flag: '-p' },
   // codex exec "<prompt>" — Codex's non-interactive execution sub-command.
@@ -9651,6 +9651,17 @@ const HEADLESS_BACKENDS = {
 // one-shot invocation. Used to fail fast at startup and per task.
 function headlessSupportsBackend() {
   return Object.prototype.hasOwnProperty.call(HEADLESS_BACKENDS, BACKEND);
+}
+
+// clankerReviewSupportsBackend reports whether this relay can run a ClankeR
+// review (clanker_review_v1). The review child strips every credential-shaped
+// variable and points GH_CONFIG_DIR at an empty directory, then restores only
+// the backend's reviewCredentials. A backend that declares none (copilot's
+// GitHub credential, an OAuth-only login, a Crux-isolated adapter) has no
+// verified auth path inside that sandbox, so it would accept every offer and
+// fail at model auth; it does not advertise review support.
+function clankerReviewSupportsBackend() {
+  return headlessSupportsBackend() && Array.isArray(HEADLESS_BACKENDS[BACKEND].reviewCredentials);
 }
 
 // buildHeadlessArgv turns a task prompt into the argv for a one-shot,

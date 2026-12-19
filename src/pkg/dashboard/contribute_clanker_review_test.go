@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/fixqueue"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 )
@@ -188,8 +189,54 @@ func TestClankerReviewerWithoutRelayCapabilityIsToldWhy(t *testing.T) {
 	c := reviewRelay()
 	c.capabilities = nil
 	msg := h.selectTaskOrEval(c)
-	if msg.Type != "task_unavailable" || !strings.Contains(msg.Message, "too old to review") {
+	if msg.Type != "task_unavailable" || !strings.Contains(msg.Message, "predates review support") || !strings.Contains(msg.Message, "its configured backend") {
 		t.Fatalf("offer: %+v", msg)
+	}
+	// A current relay withholds the capability for a backend that cannot
+	// review, so the answer must name the backend, not only the version.
+	c.cliBackend = "gemini"
+	if msg := h.selectTaskOrEval(c); !strings.Contains(msg.Message, "backend gemini") {
+		t.Fatalf("backend not named: %+v", msg)
+	}
+}
+
+// holdReviewOffer records a live review offer for login, as claimClankerReview
+// does, without needing the review queue.
+func holdReviewOffer(h *ContributeWSHub, login string) {
+	h.clankerReviewMu.Lock()
+	defer h.clankerReviewMu.Unlock()
+	if h.clankerReviewOffers == nil {
+		h.clankerReviewOffers = make(map[string]clankerReviewOffer)
+	}
+	h.clankerReviewOffers["crv-held"] = clankerReviewOffer{TaskID: "crv-held", Repo: "myorg/repo1", Number: 9, HeadSHA: strings.Repeat("a", 40), Login: login, OfferedAt: time.Now()}
+}
+
+func TestClankerReviewInFlightGetsNoPushedFix(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	fixPRStates(hub, nil)
+	got := captureFixDispatch(hub)
+	c := fixConn(hub, "alice", fixCaps(capFixPRInterrupt), time.Now())
+	holdReviewOffer(hub, "alice")
+	hub.fixQueue().Enqueue("alice", fixqueue.Item{Repo: "org/r", Number: 20, OpenedAt: time.Now().Add(-time.Hour), Cause: fixqueue.Cause{Check: "build"}})
+	hub.dispatchFixes([]*ContributorConnection{c}, false)
+	if len(*got) != 0 {
+		t.Fatalf("a relay running a review must not be pushed a fix, got %d dispatches", len(*got))
+	}
+	hub.releaseClankerReviewOffer("crv-held", "alice", 0)
+	hub.dispatchFixes([]*ContributorConnection{c}, false)
+	if len(*got) != 1 {
+		t.Fatalf("once the review ends the fix must be dispatched, got %d", len(*got))
+	}
+}
+
+func TestClankerReviewInFlightIsNotAnIdleRun(t *testing.T) {
+	hub, _, relay, sess, read := noWorkRelay(t)
+	holdReviewOffer(hub, "alice")
+	if frame := sendReady(t, sess, read); frame["reason"] != taskUnavailableNoMatchingWork {
+		t.Fatalf("ready while reviewing: %+v", frame)
+	}
+	if !idleSince(relay).IsZero() {
+		t.Fatal("a relay with a review in flight started an idle run")
 	}
 }
 

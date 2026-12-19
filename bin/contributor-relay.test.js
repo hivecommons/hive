@@ -25135,8 +25135,10 @@ function evalAssign(relay, hub, over) {
   }, over || {})), hub);
 }
 
-test('clanker review: only one-shot backends advertise clanker_review_v1', () => {
-  for (const [backend, supported] of [['copilot', true], ['bob', false]]) {
+test('clanker review: only one-shot backends with a review credential path advertise clanker_review_v1', () => {
+  // copilot has a one-shot mode but authenticates with the GitHub credential
+  // the review sandbox strips; bob has no one-shot mode at all.
+  for (const [backend, supported] of [['claude', true], ['muse', true], ['copilot', false], ['bob', false]]) {
     const relay = loadRelay({ backend });
     try {
       assert.equal(relay.detectCapabilities().relay_capabilities.includes('clanker_review_v1'), supported);
