@@ -262,8 +262,10 @@ func ClaimDecompose(store *beads.Store, epicID string) error {
 		switch {
 		case v == "true":
 		case strings.HasPrefix(v, decomposeClaimPrefix):
-			at, err := time.Parse(time.RFC3339, strings.TrimPrefix(v, decomposeClaimPrefix))
-			if err == nil && now.Sub(at) < DecomposeClaimStaleAfter {
+			// One staleness rule for the claim and the ingest's reclaim:
+			// if they disagreed, one side would take over a claim the
+			// other still honours.
+			if !decomposeClaimStale(v, now) {
 				return ErrDecomposeNotPending
 			}
 		default:
@@ -291,8 +293,9 @@ func ReleaseDecomposeClaim(store *beads.Store, epicID string) error {
 }
 
 // decomposeClaimStale reports whether v is a claim value older than
-// DecomposeClaimStaleAfter (or one whose time does not parse), the same test
-// ClaimDecompose uses to take a claim over.
+// DecomposeClaimStaleAfter (or one whose time does not parse). It is the only
+// statement of the rule: ClaimDecompose and ReclaimStaleDecomposeClaim both
+// call it.
 func decomposeClaimStale(v string, now time.Time) bool {
 	if !strings.HasPrefix(v, decomposeClaimPrefix) {
 		return false
