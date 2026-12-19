@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.325.1)
+
+### Fixed
+
+- The clanker-requested policy's close mode now closes the PR: its close had no write-back kind policy, so the gate refused it after the "has been closed" notice was already posted, leaving the PR open and held. The close is now allowed wherever an owner set the repository to close, and a refused close writes nothing ([#25191](https://github.com/hivecommons/hive/issues/25191)).
+- Live ClankeR-run agents now appear in the dashboard's "All agents" sidebar section on page load, because `/api/status` and the initial SSE status frame carry the server-derived `clankerAgents` and `doctors` rows instead of leaving them only on the fast agent-status frame, which a busy hive's frequent full-status broadcasts suppress. The sidebar also repaints them on every full-status render, so a quiet agent-status stream can no longer leave live agents invisible.
+
 ## 2026-12-19 (v6.325.0)
 
 ### Added
