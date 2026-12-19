@@ -79,6 +79,18 @@ for the same inputs:
 3. **CI state** - green, then pending, then red.
 4. **Age** - oldest first; then repo and number as a final tiebreak.
 
+A red entry is not waiting on a reviewer. When a **gating** check has failed,
+the item carries `review_state: "rework-required"` and a reason naming the
+failing checks (`rework-required: unit, lint; review waits for a green head`);
+the review swarm leaves that head to the rework/fix lane and plans no
+perspective on it. A non-required check, or one the merge policy ignores by
+name (`continue-on-error`, a check named `… (report only)`, Playwright,
+coverage), never sets that state; its CI reason reads
+`(advisory; not gating)`. The state is per head: once a green head exists the
+PR is reviewed normally, and verdicts recorded at earlier heads stay attached
+to them. See
+[review-swarm.md](review-swarm.md#red-heads-go-to-rework-not-review).
+
 Each entry carries `reasons` in that order (for example `T0 fix (from title
 prefix)`, `not reviewed at this head: confidence unknown, ranked as needs
 attention`, `CI red: build`, `open 3d`), plus context that does not move the

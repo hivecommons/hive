@@ -361,6 +361,11 @@ var stageNeedsHumanReasons = map[string]bool{
 	// GitHub requires every review conversation resolved, and a thread the
 	// hive may not resolve itself is still open: a person's call.
 	prstage.AutoMergeReasonUnresolvedReviewThreads: true,
+	// The engine's last-word merge gate refuses a PR stacked on another
+	// author's PR branch on every pass (automerge_person_pr_base.go). No
+	// retry cures it: a person merges it by hand, retargets it, or labels
+	// the base PR merge-method/merge.
+	"person-pr-base": true,
 }
 
 // stageHeldGateReasons are the lane reasons that are gates, not stages
@@ -770,10 +775,14 @@ func ClassifyStage(o stageObservation) stageVerdict {
 	// refused for a required check that failed on the head waits on a
 	// person too: the App cannot re-run the check, so a person re-runs it
 	// or pushes a fix.
+	// An empty PR the hive did not open: the lanes skip it on every pass
+	// (automerge_empty_diff.go) and the hive closes only its own, so a
+	// person closes it or gives direction.
+	emptyDiffNotOurs := reason == "empty-diff" && o.Lane != stageLaneSelf
 	_, reReview := prstage.ParseReReviewRequested(reason)
 	_, checkRefused := prstage.ParseMergeRefusedRequiredCheck(reason)
 	if _, _, _, linked := prstage.ParseLinkedIssueReason(reason); linked || reReview || checkRefused ||
-		strings.HasPrefix(reason, "excluded-label:") || strings.HasPrefix(reason, prstage.MergeHoldReasonPrefix) || stageNeedsHumanReasons[reason] {
+		strings.HasPrefix(reason, "excluded-label:") || strings.HasPrefix(reason, prstage.MergeHoldReasonPrefix) || stageNeedsHumanReasons[reason] || emptyDiffNotOurs {
 		if HasLabelFold(o.Labels, "needs-rebase") {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned}
 		}

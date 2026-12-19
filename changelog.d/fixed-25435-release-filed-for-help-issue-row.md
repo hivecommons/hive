@@ -1,1 +1,0 @@
-- **Let \<filer\> work on this** on a stuck filed-for-help issue row in the activity monitor now releases the issue; it used to answer "nothing to act on" and send no request, so the only way to release such an issue was the hive-wide setting ([#25435](https://github.com/hivecommons/hive/issues/25435)).

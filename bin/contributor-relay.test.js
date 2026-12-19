@@ -36,7 +36,7 @@ const RELAY_PATH = path.join(__dirname, 'contributor-relay.js');
 // bash and no WebSocket are ever touched.
 // ---------------------------------------------------------------------------
 
-function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, newSessionFails = false, gitStatus = '', ghIssueEditFailures = 0, subIssuesSummary = null, mlxPreflightError = null, forgejoResponse = null } = {}) {
+function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, sessionProbeTimeout = false, newSessionFails = false, newSessionError = null, gitStatus = '', ghIssueEditFailures = 0, subIssuesSummary = null, mlxPreflightError = null, forgejoResponse = null } = {}) {
   const commands = [];
   const tmuxNewSessions = [];
   // #7924: how many `gh issue edit` calls fail before one succeeds — models a
@@ -78,11 +78,20 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
       return JSON.stringify({ result: { process_info: { foreground_processes: [{ name: backend }] } } });
     }
     if (/\btmux has-session\b/.test(cmd)) {
+      // #24851: a probe that TIMED OUT is not a probe that saw the session die.
+      // execSync reports the timeout as code ETIMEDOUT, which is what
+      // probeTmuxSession() reads as 'unresponsive'.
+      if (sessionProbeTimeout) {
+        const err = new Error('Command failed: tmux has-session');
+        err.code = 'ETIMEDOUT';
+        throw err;
+      }
       if (tmuxSessionGone()) throw new Error('no server running on /tmp/tmux-1000/default');
       return '';
     }
     if (/\btmux new-session\b/.test(cmd)) {
       tmuxNewSessions.push({ cmd, env: { ...(opts?.env || process.env) } });
+      if (newSessionError) throw new Error(newSessionError);
       if (newSessionFails) throw new Error('tmux: cannot create session');
       sessionGone = false;
       return '';
@@ -15412,6 +15421,46 @@ test('pane-classifier: classifyReadiness reads backend-specific ready/login/onbo
   assert.strictEqual(paneClassifier.classifyReadiness('$ ', 'goose'), 'starting');
 });
 
+// Regression: AGENT_BACKEND=litellm is the claude binary pointed at a LiteLLM
+// proxy (config/backends.conf: `litellm) echo "claude"`), so the pane it draws
+// is Claude Code's pane. Both classifiers used to branch only on the literal
+// 'claude'/'fakeclaude', so a litellm relay fell through to the generic
+// shell-shaped branch: readiness called a `$` shell prompt 'ready' before the
+// CLI was up, and classifyPane could never see claude's `⏵⏵` idle footer, so a
+// finished turn stayed WORKING and the relay held the task with nothing in the
+// log after "Task credential refreshed".
+test('pane-classifier: litellm classifies as the claude UI it actually draws', () => {
+  const idleClaudePane = [
+    '✻ Worked for 12s',
+    '',
+    '  Opened the pull request.',
+    '',
+    '❯ ',
+    '────────────────────────────────────────',
+    '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
+  ].join('\n');
+  const busyClaudePane = [
+    '✻ Puttering… (12m 12s · ↓ 20.1k tokens)',
+    '',
+    '  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt',
+  ].join('\n');
+
+  // A finished turn is IDLE_COMPLETE for litellm exactly as for claude.
+  assert.strictEqual(paneClassifier.classifyPane(idleClaudePane, 'claude'), paneClassifier.PANE_STATE_IDLE_COMPLETE);
+  assert.strictEqual(paneClassifier.classifyPane(idleClaudePane, 'litellm'), paneClassifier.PANE_STATE_IDLE_COMPLETE);
+  // A turn still running stays WORKING for both (claude's busy marker wins).
+  assert.strictEqual(paneClassifier.classifyPane(busyClaudePane, 'litellm'), paneClassifier.PANE_STATE_WORKING);
+  // Claude's persistent footer alone is enough for readiness on both names;
+  // the generic branch required a `>`/`$`/`❯` line ending and said 'starting'.
+  assert.strictEqual(paneClassifier.classifyReadiness('  ⏵⏵ bypass permissions on (shift+tab to cycle)', 'claude'), 'ready');
+  assert.strictEqual(paneClassifier.classifyReadiness('  ⏵⏵ bypass permissions on (shift+tab to cycle)', 'litellm'), 'ready');
+  // A bare shell prompt is NOT a ready CLI under either name. The generic
+  // branch read the trailing `$` as readiness and let the relay type a task
+  // prompt into the shell before Claude Code had started.
+  assert.strictEqual(paneClassifier.classifyReadiness('andan02@mac hive-relay-v6$ ', 'claude'), 'starting');
+  assert.strictEqual(paneClassifier.classifyReadiness('andan02@mac hive-relay-v6$ ', 'litellm'), 'starting');
+});
+
 test('pane-classifier: copilot 1.0.88 footer chrome ("/ commands" without "for help") is ready/idle, "Working … esc interrupt" is busy', () => {
   const fixture = (name) => fs.readFileSync(path.join(PANE_FIXTURES_DIR, `${name}.pane.txt`), 'utf8');
   assert.strictEqual(paneClassifier.classifyReadiness(fixture('copilot_1_0_88_idle'), 'copilot'), 'ready');
@@ -21135,6 +21184,34 @@ test('#7907 with the settle at zero (the harness default) a verdict is judged on
 // relaunched within a single readiness poll; and when it cannot be recreated
 // the current task is failed as `environment` on that same poll, not ten
 // minutes later.
+
+// #24851 follow-up: a has-session PROBE that times out is not proof the
+// session died. The old tmuxSessionMissing() treated 'unresponsive' as
+// missing, so a loaded machine produced "session no longer exists" → new-
+// session → "duplicate session" → repeat, forever, while the pane was alive.
+// One poll must therefore probe but never recreate.
+test('#7863/#24851 a timed-out session probe does not recreate a live session', () => {
+  const { relay } = captureStartupWithImmediateTimers(
+    { sessionProbeTimeout: true, cliStates: ['starting'] }, 1);
+  try {
+    assert.ok(relay.__commands.some(c => /tmux has-session/.test(c)),
+      'the readiness poll never probed the session');
+    assert.ok(!relay.__commands.some(c => /tmux new-session/.test(c)),
+      `a timed-out probe must not trigger a recreate, got: ${JSON.stringify(relay.__commands.filter(c => /new-session/.test(c)))}`);
+  } finally {
+    teardown(relay);
+  }
+});
+
+test('#7863/#24851 `duplicate session` on recreate means the session is present, not a failure', () => {
+  const relay = loadRelay({ sessionMissing: true, newSessionError: 'tmux: duplicate session: contributor' });
+  try {
+    assert.strictEqual(relay.recreateTmuxSession(), 'present',
+      'a duplicate-session error must be reported as present, not as a recreate failure');
+  } finally {
+    teardown(relay);
+  }
+});
 
 test('#7863 a vanished tmux session is recreated and the CLI relaunched within one readiness poll', () => {
   const { relay } = captureStartupWithImmediateTimers({ sessionMissing: true, cliStates: ['starting'] }, 1);

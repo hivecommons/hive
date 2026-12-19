@@ -151,6 +151,17 @@ if (!CHECK_ADMISSION && rawHubList.length > 1 && rawTokenList.length !== rawHubL
   process.exit(1);
 }
 const BACKEND = process.env.AGENT_BACKEND || 'claude';
+// isClaudeFamilyBackend answers "does this backend run the claude binary and
+// draw claude's interactive UI". config/backends.conf maps `litellm` to the
+// claude binary (an Anthropic-compatible LiteLLM route), so its trust and
+// Bypass Permissions gates are Claude Code's gates. Keying those handlers on
+// the literal 'claude' left a litellm relay parked at the consent/trust dialog
+// until CLI_READY_TIMEOUT_MS and then handing the task back, while the pane
+// itself was healthy — the same shape as the classifier gap that
+// bin/lib/pane-classifier.js fixes with normalizePaneBackend().
+function isClaudeFamilyBackend(backend = BACKEND) {
+  return backend === 'claude' || backend === 'litellm';
+}
 const COMMONS_STRATEGY_RANKED = 'ranked';
 const COMMONS_STRATEGY_SPREAD = 'spread';
 const COMMONS_STRATEGY_NEEDIEST = 'neediest';
@@ -11630,7 +11641,7 @@ function probeTmuxSession() {
 }
 
 function tmuxSessionMissing() {
-  return probeTmuxSession() !== 'present';
+  return probeTmuxSession() === 'gone';
 }
 
 function recreateTmuxSession() {
@@ -11645,7 +11656,14 @@ function recreateTmuxSession() {
     }
     return true;
   } catch (e) {
-    console.error(`Could not recreate tmux session '${TMUX_SESSION}' (requires tmux 3.2+ for environment masking): ${e && e.message ? e.message : e}`);
+    const message = e && e.message ? e.message : String(e);
+    // `duplicate session` means the session is ALIVE: the probe that sent us
+    // here lost a race with a slow server, it did not see the session die.
+    // Report that distinctly ('present') so the caller does not announce a
+    // failure or hand the task back — and does not type a second launch
+    // command into a CLI that is already running.
+    if (/duplicate session/i.test(message)) return 'present';
+    console.error(`Could not recreate tmux session '${TMUX_SESSION}' (requires tmux 3.2+ for environment masking): ${message}`);
     return false;
   }
 }
@@ -11747,7 +11765,7 @@ function unrecognisedDialogReason() {
 // Returns true when the dialog was present (whatever came of the answer), so
 // the caller skips the rest of this poll.
 function answerClaudeBypassConsent() {
-  if (BACKEND !== 'claude') return false;
+  if (!isClaudeFamilyBackend()) return false;
   // A shell pane can still show the dialog's last frame above the prompt;
   // keys sent to the shell would recall and run history.
   if (paneIsRunningShell()) return false;
@@ -11774,7 +11792,7 @@ function answerClaudeBypassConsent() {
 // apply. Typing the launch line directly (not relaunchCLI) mirrors the
 // #7863 recreate path: this runs inside the readiness wait that is armed.
 function handleClaudeExitedAtConsent() {
-  if (BACKEND !== 'claude' || claudeConsentGaveUp) return null;
+  if (!isClaudeFamilyBackend() || claudeConsentGaveUp) return null;
   // The pane is a shell that still shows the dialog's last frame: claude left
   // at the prompt. It does not matter whether this poll ever saw the dialog
   // live (the container's own startup loop may have answered it first).
@@ -11814,20 +11832,54 @@ function waitForCLI() {
   let relaunchedAfterExit = false;
   let needsLoginTicks = 0;
   let unrecognisedDialogTicks = 0;
+  // Say the "probe timed out, not gone" line once per run of unresponsive
+  // polls, not every CLI_READY_POLL_MS.
+  let sessionUnresponsiveLogged = false;
   return new Promise((resolve, reject) => {
     const start = Date.now();
     // Tests find this poll by its name (readinessPolls24847); keep it `check`.
     const check = () => {
       // #7863: a missing SESSION is a hard condition, not `starting`. Handle it
       // before classifying the (necessarily empty) capture.
-      if (tmuxSessionMissing()) {
+      //
+      // #24851 follow-up: an UNRESPONSIVE probe (has-session itself timed out
+      // under load) is not a missing session. Treating the two alike made the
+      // relay claim a live session "no longer exists", try to recreate it, hit
+      // `duplicate session`, and repeat that pair every poll forever — a task
+      // held with nothing in the log. Wait for the server instead: the next
+      // poll re-probes, and a server that never answers still trips
+      // CLI_READY_TIMEOUT_MS below and hands the task back.
+      const sessionProbe = probeTmuxSession();
+      if (sessionProbe === 'unresponsive' && !sessionUnresponsiveLogged) {
+        sessionUnresponsiveLogged = true;
+        console.error(`tmux server is unresponsive (has-session timed out) while waiting for the CLI; keeping the session and retrying, not recreating it (#24851).`);
+      } else if (sessionProbe !== 'unresponsive') {
+        sessionUnresponsiveLogged = false;
+      }
+      if (sessionProbe === 'gone') {
         console.error(`tmux session '${TMUX_SESSION}' no longer exists — the pane's shell was ended (an attached client closing it, or the server dying). The relay owns the session now: recreating it (#7863).`);
-        if (recreateTmuxSession()) {
+        const recreated = recreateTmuxSession();
+        if (recreated === true) {
           try {
             typeLaunchCommand();
             console.error(`Recreated tmux session '${TMUX_SESSION}' and relaunched ${BACKEND}; waiting for it to become ready.`);
           } catch (e) {
             console.error(`Recreated tmux session '${TMUX_SESSION}' but could not type the ${BACKEND} launch: ${e && e.message ? e.message : e}`);
+          }
+        } else if (recreated === 'present') {
+          // The session was there all along. If its pane is still a bare shell
+          // this relay owns it and can type the launch; if a CLI is already
+          // drawing in it, typing the launch again would land in that CLI's
+          // input box, so leave it for the classifier on the next poll.
+          let shellPane = false;
+          try { shellPane = paneIsRunningShell(); } catch (_) {}
+          if (shellPane) {
+            try {
+              typeLaunchCommand();
+              console.error(`tmux session '${TMUX_SESSION}' was present after all; launched ${BACKEND} into its shell pane.`);
+            } catch (e) {
+              console.error(`tmux session '${TMUX_SESSION}' was present but could not type the ${BACKEND} launch: ${e && e.message ? e.message : e}`);
+            }
           }
         } else if (currentTask && taskExitDepth === 0) {
           // taskExitDepth: when this check runs synchronously from inside a
