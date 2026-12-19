@@ -636,7 +636,7 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
       fi
       if [[ -z "$HIVE_LIST" ]]; then
         HIVES_JSON=$(curl -sf "${_REGISTRY_ORIGIN}/api/registry" 2>/dev/null) || {
-          echo "ERROR: Could not reach hive.hivecommons.dev"
+          echo "ERROR: Could not reach ${_REGISTRY_ORIGIN}"
           echo "Set HIVE_HUB manually: export HIVE_HUB=wss://<hive>/contribute"
           exit 1
         }
@@ -645,7 +645,7 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
         HIVE_LIST=$(echo "$HIVES_JSON" | jq -r '(.hives // empty) | select(type == "array") | .[] | select(type == "object" and .online == true) | "\(.id)|\(.name // .id)"' 2>/dev/null || true)
       fi
       if [[ -z "$HIVE_LIST" ]]; then
-        echo "No hives available. Check https://hive.hivecommons.dev"
+        echo "No hives available. Check ${_REGISTRY_ORIGIN}"
         echo "Or set the hub directly: export HIVE_HUB=wss://<hive>/contribute"
         exit 1
       fi
@@ -675,9 +675,15 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
       # Only accept a hub-derived tunnel URL on the registry's own origin.
       TUNNEL_REPORTED=$(echo "$HIVES_JSON" | jq -r --arg id "$SELECTED" '.hives[] | select(.id==$id) | .hubTunnel != null' 2>/dev/null || echo "false")
       if [[ "$SELECTED" == byo-* && "$TUNNEL_URL" == "${_REGISTRY_ORIGIN}/h/${SELECTED}/contribute" ]]; then
-        export HIVE_HUB="${TUNNEL_URL/https:/wss:}"
+        # The offer follows the hub's public origin, which may be plain http
+        # for a private hub; the relay only accepts ws/wss.
+        TUNNEL_URL=$(echo "$TUNNEL_URL" | sed 's|^http://|ws://|;s|^https://|wss://|')
+        export HIVE_HUB="$TUNNEL_URL"
       elif [[ "$SELECTED" == byo-* && -n "$TUNNEL_URL" ]]; then
         echo "ERROR: This hive's tunnel offer does not match the registry origin and selected hive."
+        echo "Expected: ${_REGISTRY_ORIGIN}/h/${SELECTED}/contribute"
+        echo "Got:      ${TUNNEL_URL}"
+        echo "If the hub's public URL differs, run: export HIVE_REGISTRY_ORIGIN=https://<hub>"
         exit 1
       elif [[ "$SELECTED" == byo-* && "$TUNNEL_REPORTED" == "true" && ( -z "$DASH_URL" || "$DASH_URL" == "null" ) ]]; then
         echo "ERROR: This hive's tunnel is unreachable. Try again after it reconnects."

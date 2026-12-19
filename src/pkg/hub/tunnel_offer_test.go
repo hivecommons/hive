@@ -36,7 +36,6 @@ func TestTunnelRelayOffer(t *testing.T) {
 		{"unreported", nil, SelfServiceHiveType, false, ""},
 		{"down", &spoke.HubTunnelReport{}, SelfServiceHiveType, false, ""},
 		{"up", &spoke.HubTunnelReport{Up: true}, SelfServiceHiveType, false, "https://hub.example.com/h/" + id + "/contribute"},
-		{"hosted", &spoke.HubTunnelReport{Up: true}, "hosted", false, ""},
 		{"disabled", &spoke.HubTunnelReport{Up: true}, SelfServiceHiveType, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -56,6 +55,30 @@ func TestTunnelRelayOffer(t *testing.T) {
 	}
 	s.tunnels.Disabled = false
 	s.registry.Hives[0].HubTunnel = &spoke.HubTunnelReport{Up: true}
+	s.registry.Hives[0].HiveType = SelfServiceHiveType
+	// The preferred contributor-setup source, /api/saas/my-hives, must carry
+	// the same offer through its embedded-RegistryEntry JSON shape.
+	saveSaaSUser(&SaaSUser{GitHubUsername: "alice", Hives: map[string]string{id: "owner"}})
+	s.registry.Hives[0].Owner = "alice"
+	rec := httptest.NewRecorder()
+	s.handleMyHives(rec, reqWithUser(http.MethodGet, "/api/saas/my-hives", "", "alice"))
+	var mine struct {
+		Hives []struct {
+			ID                  string `json:"id"`
+			TunnelContributeURL string `json:"tunnelContributeUrl"`
+		} `json:"hives"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &mine); err != nil {
+		t.Fatal(err)
+	}
+	wantMine := "https://hub.example.com/h/" + id + "/contribute"
+	if len(mine.Hives) != 1 || mine.Hives[0].TunnelContributeURL != wantMine {
+		t.Fatalf("my-hives = %s, want tunnel URL %q", rec.Body.String(), wantMine)
+	}
+	// A non-self-service id never gets an offer, whatever its tunnel state.
+	if got := s.tunnelContributeURL(RegistryEntry{ID: "hosted-acme", HubTunnel: &spoke.HubTunnelReport{Up: true}}); got != "" {
+		t.Fatalf("hosted offer = %q", got)
+	}
 	ws.Close()
 	testutil.Eventually(t, 5*time.Second, func() bool { return !s.tunnels.Connected(id) }, "tunnel still connected")
 	if got := s.tunnelContributeURL(s.registry.Hives[0]); got != "" {

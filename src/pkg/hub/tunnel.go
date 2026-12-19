@@ -64,10 +64,17 @@ func (s *HubServer) authorizeTunnelRequest(r *http.Request, hiveID string) int {
 	return 0
 }
 
+// tunnelUsable is the one rule for "this hive's tunnel can carry traffic":
+// the spoke reports it up, tunnels are enabled, and it is connected now.
+// Shared by the Ask path and the relay offer so they cannot drift.
+func (s *HubServer) tunnelUsable(h RegistryEntry) bool {
+	return h.HubTunnel != nil && h.HubTunnel.Up && !s.tunnels.Disabled && s.tunnels.Connected(h.ID)
+}
+
 // tunnelContributeURL is the relay's configured URL. The relay converts the
 // /contribute suffix into /api/contribute/ws while retaining the hive prefix.
 func (s *HubServer) tunnelContributeURL(h RegistryEntry) string {
-	if h.HiveType == "hosted" || !IsSelfServiceHiveID(h.ID) || !isValidName(h.ID) || h.HubTunnel == nil || !h.HubTunnel.Up || s.tunnels.Disabled || !s.tunnels.Connected(h.ID) {
+	if !IsSelfServiceHiveID(h.ID) || !isValidName(h.ID) || !s.tunnelUsable(h) {
 		return ""
 	}
 	return hubPublicURL() + "/h/" + h.ID + "/contribute"

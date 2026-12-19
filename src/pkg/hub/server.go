@@ -262,6 +262,11 @@ type RegistryEntry struct {
 	// /api/registry copies only, never persisted. Nil means the hub has not
 	// probed it yet.
 	PublicReachable *bool `json:"publicReachable,omitempty"`
+	// TunnelContributeURL is the hub-side relay URL for a connected spoke
+	// tunnel (<hub>/h/<id>/contribute). Derived at read time on /api/registry
+	// and /api/saas/my-hives copies only, never persisted and not part of the
+	// heartbeat rebuild. Empty means no usable tunnel.
+	TunnelContributeURL string `json:"tunnelContributeUrl,omitempty"`
 	// RouteExists is the spoke's in-cluster confirmation that an Ingress or
 	// OpenShift Route exists for DashboardURL's host. Nil means an old spoke
 	// did not report it; unknown means it could not verify (for example RBAC).
@@ -275,16 +280,14 @@ type RegistryEntry struct {
 	// the tunnel is configured but currently down, so relays and the
 	// tunnelled dashboard answer as offline even though the heartbeat still
 	// arrives. Rebuilt verbatim from each beat.
-	HubTunnel *spoke.HubTunnelReport `json:"hubTunnel,omitempty"`
-	// TunnelContributeURL is the relay configuration URL, derived at read time.
-	TunnelContributeURL string `json:"tunnelContributeUrl,omitempty"`
-	SnapshotURL         string `json:"snapshotUrl,omitempty"`
-	ACMMLevel           int    `json:"acmmLevel"`
-	AgentCount          int    `json:"agentCount"`
-	GovernorMode        string `json:"governorMode"`
-	TotalTokens24h      int64  `json:"totalTokens24h"`
-	ActionableIssues    int    `json:"actionableIssues"`
-	ActionablePRs       int    `json:"actionablePRs"`
+	HubTunnel        *spoke.HubTunnelReport `json:"hubTunnel,omitempty"`
+	SnapshotURL      string                 `json:"snapshotUrl,omitempty"`
+	ACMMLevel        int                    `json:"acmmLevel"`
+	AgentCount       int                    `json:"agentCount"`
+	GovernorMode     string                 `json:"governorMode"`
+	TotalTokens24h   int64                  `json:"totalTokens24h"`
+	ActionableIssues int                    `json:"actionableIssues"`
+	ActionablePRs    int                    `json:"actionablePRs"`
 	// OpenIssues/OpenPRs are all open issues and PRs across the hive's repos,
 	// from the heartbeat's governor summary. Zero when an older spoke did not
 	// report them.
