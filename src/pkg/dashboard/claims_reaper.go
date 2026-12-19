@@ -15,14 +15,22 @@ package dashboard
 // (contribute_flap.go) both need the connection object; this file is the
 // watchdog for the case where it never arrives.
 //
-// The reaper is deliberately narrow:
+// The reaper covers the two kinds of claim whose holder can be proved absent:
 //
-//   - only a KindContributor claim with a HolderID is a candidate: that id is
-//     the contribute-hub identity of a relay session, the only claim a socket
-//     can prove alive. A human's claim (KindHuman) is theirs until they
-//     release it or its TTL lapses, a hive agent's claim (KindAgent) is not
-//     connection-backed, and a legacy contributor claim with no HolderID is
-//     left to its own TTL because nothing attributes it to a socket.
+//   - a KindContributor claim with a HolderID: that id is the contribute-hub
+//     identity of a relay session, and a socket proves it alive. A legacy
+//     contributor claim with no HolderID is left to its own TTL because
+//     nothing attributes it to a socket.
+//   - a KindAgent claim: HolderID is the agent name and there is no socket
+//     behind it, so the agent runtime's own process state is the proof. This
+//     is what frees an issue from a materialized replica that was scaled in or
+//     killed (hivecommons/hive#25097: `scanner-3` claimed the issue and would
+//     never run again, so the claim parked it until the agent TTL). With no
+//     agent liveness source wired the claim is left alone — unknown is not a
+//     verdict.
+//   - a human's claim (KindHuman) is theirs until they release it or its TTL
+//     lapses. That is deliberate, not a gap: a person's claim is not
+//     connection-backed and the hive never overrides it behind their back.
 //   - a claim held for a covering PR (PRNumber > 0) is the PR-held sweep's
 //     (sweepPRHeldClaims): it is supposed to outlive the holder's connection,
 //     so the reaper never touches it.
@@ -40,9 +48,12 @@ package dashboard
 // scanner/coder or from adoption.
 
 import (
+	"errors"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/claims"
 	"github.com/hivecommons/hive/pkg/config"
 )
@@ -52,6 +63,9 @@ const (
 	// records. It is not an expiry, so the OnReleased hook posts the release
 	// marker that ends the forge-visible 🔒 until=.
 	claimReleaseReasonHolderGone = "holder has no live contributor connection"
+	// claimReleaseReasonAgentGone is the same release for a KindAgent claim
+	// whose agent the runtime no longer knows.
+	claimReleaseReasonAgentGone = "holder agent no longer exists"
 )
 
 // claimAbsenceRecord is one claim's absence history: the instant its CURRENT
@@ -69,6 +83,10 @@ type claimAbsenceRecord struct {
 type claimLivenessReaperState struct {
 	reaperMu     sync.Mutex
 	absentClaims map[string]claimAbsenceRecord
+	// gate is the last gate/scope description the reaper logged, so the
+	// operator sees a disabled reaper (or a missing agent liveness source)
+	// once per state instead of never or every 30 seconds.
+	gate string
 }
 
 // claimAbsenceKey scopes one absence record to the holder identity and the
@@ -90,18 +108,167 @@ func (h *ContributeWSHub) claimLivenessGrace() time.Duration {
 // claimLivenessReapable reports whether c is a claim the reaper may ever
 // release. See the file comment for why each exclusion exists.
 func claimLivenessReapable(c claims.Claim) bool {
-	return c.Kind == claims.KindContributor && c.HolderID != "" && c.PRNumber == 0
+	if c.PRNumber != 0 {
+		return false
+	}
+	switch c.Kind {
+	// Both kinds stamp HolderID: the relay session's hub identity for a
+	// contributor claim, the agent name for a KindAgent claim (ClaimOnStart).
+	// An entry with no HolderID is a legacy write nothing can attribute, so it
+	// is left to its own TTL.
+	case claims.KindContributor, claims.KindAgent:
+		return c.HolderID != ""
+	}
+	return false
 }
 
-// claimHolderLive reports whether c's holder has a live contributor connection:
-// the exact identity, or any connection currently holding the claim's item.
-// The second test covers a relay that reconnected under a rotated session label
-// (a new identityOf) and re-adopted the lease: it is demonstrably working the
-// item even though the ledger still carries the old session's HolderID.
+// claimBelongsToThisHive reports whether c was recorded by THIS hive. A claim
+// built from another hive's forge marker can reach a reader's view
+// (stage_tracker_claimant.go); asking this hive's runtime about that hive's
+// agent would answer "not found" and release a claim this hive does not own.
+// An unstamped entry (Hive "") is this ledger's own legacy write.
+func (h *ContributeWSHub) claimBelongsToThisHive(c claims.Claim) bool {
+	if c.Hive == "" {
+		return true
+	}
+	hive := ""
+	if h != nil && h.server != nil && h.server.deps != nil && h.server.deps.Config != nil {
+		hive = strings.TrimSpace(h.server.deps.Config.HiveID)
+	}
+	return hive != "" && strings.EqualFold(strings.TrimSpace(c.Hive), hive)
+}
+
+// agentStatusReader is the single runtime method the reaper needs. It is a
+// narrow interface so the state predicate is testable against every
+// crux.ProcessState without standing up a whole agent runtime.
+type agentStatusReader interface {
+	GetStatusFast(name string) (*crux.Process, error)
+}
+
+// claimAgentStateAlive reports whether a runtime state means the agent is
+// still THERE. A sandboxed agent has no process between kicks and sits in
+// StateIdle, and StatePaused is an agent an operator parked for later: both
+// are live holders, and only StateStopped and StateFailed mean the holder is
+// gone. Treating "not currently executing" as "gone" would release the claim
+// of a working agent every time its kick ended (hivecommons/hive#25097).
+func claimAgentStateAlive(state crux.ProcessState) bool {
+	switch state {
+	case crux.StateRunning, crux.StateIdle, crux.StatePaused:
+		return true
+	}
+	return false
+}
+
+// claimAgentRunning reports whether the named agent still exists, and whether
+// this hive can tell at all. known is false when no agent liveness source is
+// wired, when the runtime could not answer, or when the name is empty; a
+// caller must then leave the claim alone rather than read unknown as "gone".
+// "The runtime says this agent is not defined" is an answer — gone.
+func (h *ContributeWSHub) claimAgentRunning(name string) (alive, known bool) {
+	if h == nil || h.server == nil || h.server.deps == nil || name == "" {
+		return false, false
+	}
+	if fn := h.server.deps.AgentLiveness; fn != nil {
+		return fn(name), true
+	}
+	if mgr := h.server.deps.AgentMgr; mgr != nil {
+		return claimAgentRunningFrom(mgr, name)
+	}
+	return false, false
+}
+
+// claimAgentRunningFrom is claimAgentRunning's body over a status reader.
+func claimAgentRunningFrom(reader agentStatusReader, name string) (alive, known bool) {
+	if reader == nil || name == "" {
+		return false, false
+	}
+	proc, err := reader.GetStatusFast(name)
+	switch {
+	case err == nil && proc != nil:
+		return claimAgentStateAlive(proc.State), true
+	case errors.Is(err, crux.ErrAgentNotFound):
+		// The runtime positively says no such agent exists.
+		return false, true
+	default:
+		// A busy manager lock, an unreachable runtime: the lookup answered
+		// nothing. Unknown is not a verdict.
+		return false, false
+	}
+}
+
+// claimAgentLivenessKnown reports whether this hive has any way to tell
+// whether an agent still exists. False leaves agent claims to their own TTL.
+func (h *ContributeWSHub) claimAgentLivenessKnown() bool {
+	return h != nil && h.server != nil && h.server.deps != nil &&
+		(h.server.deps.AgentLiveness != nil || h.server.deps.AgentMgr != nil)
+}
+
+// noteGate logs the reaper's gate and scope once per state, so an operator can
+// tell "the reaper is off / cannot judge agent claims" from "the reaper runs
+// and found nothing" without reading the config.
+func (h *ContributeWSHub) noteGate(state string) {
+	h.reaperMu.Lock()
+	changed := h.gate != state
+	h.gate = state
+	h.reaperMu.Unlock()
+	if !changed || h.logger == nil {
+		return
+	}
+	switch state {
+	case claimReaperGateOff:
+		h.logger.Warn("[claims] claim liveness reaper disabled by governor.claims.liveness_grace_s; a claim is only released by its own TTL or its holder")
+	case claimReaperGateNoAgentRuntime:
+		h.logger.Info("[claims] claim liveness reaper: relay claims are reaped; agent claims are left to the agent TTL (no agent runtime wired)")
+	default:
+		h.logger.Info("[claims] claim liveness reaper enabled", "grace", state, "kinds", "contributor,agent")
+	}
+}
+
+// claimReaperGateOff / claimReaperGateNoAgentRuntime are the two non-default
+// gate states noteGate reports.
+const (
+	claimReaperGateOff            = "off"
+	claimReaperGateNoAgentRuntime = "no-agent-runtime"
+)
+
+// claimHolderGone reports whether c's holder is provably no longer there.
+// known is false when this hive cannot tell, and a caller must never read that
+// as gone — the same "unknown is not a verdict" rule the runtime lookup
+// follows. gone is only ever true together with known.
+func (h *ContributeWSHub) claimHolderGone(c claims.Claim) (gone, known bool) {
+	if h == nil {
+		return false, false
+	}
+	if c.Kind == claims.KindAgent {
+		// An agent claim has no socket; the runtime's knowledge of it is the
+		// proof. A running, idle-between-kicks or paused agent is still there.
+		alive, known := h.claimAgentRunning(c.HolderID)
+		if !known {
+			return false, false
+		}
+		if alive || h.claimHeldOnLiveConnection(c) {
+			return false, true
+		}
+		return true, true
+	}
+	if c.HolderID == "" {
+		return false, false
+	}
+	if h.claimHeldOnLiveConnection(c) {
+		return false, true
+	}
+	return true, true
+}
+
+// claimHeldOnLiveConnection reports whether a live contributor connection is
+// the exact holder identity, or currently holds the claim's item. The second
+// test covers a relay that reconnected under a rotated session label (a new
+// identityOf) and re-adopted the lease: it is demonstrably working the item
+// even though the ledger still carries the old session's HolderID.
 //
 // Concurrency: takes h.mu.RLock and each candidate's own mu, the same order
 // taskReadoptedByLiveConnection uses, so it cannot participate in a deadlock.
-func (h *ContributeWSHub) claimHolderLive(c claims.Claim) bool {
+func (h *ContributeWSHub) claimHeldOnLiveConnection(c claims.Claim) bool {
 	if h == nil || c.HolderID == "" {
 		return false
 	}
@@ -158,13 +325,14 @@ func (h *ContributeWSHub) forgetAbsentClaimsExcept(keep map[string]bool) {
 	}
 }
 
-// reapStaleContributorClaims releases contributor claims whose holder has had
-// no live contributor connection for the grace window, and returns how many it
+// reapStaleHolderClaims releases a claim whose holder has been provably
+// absent for the grace window — a relay contributor with no live connection,
+// or a hive agent the runtime no longer knows — and returns how many it
 // released. It is safe to call every cleanup tick: a claim that is live, was
 // renewed, or has not yet waited out the window is skipped, and a release only
 // ever removes the exact revision that was observed (ReleaseClaimRevision), so
 // it cannot undo a renewal that landed in the meantime.
-func (h *ContributeWSHub) reapStaleContributorClaims(now time.Time) int {
+func (h *ContributeWSHub) reapStaleHolderClaims(now time.Time) int {
 	if h == nil {
 		return 0
 	}
@@ -172,13 +340,27 @@ func (h *ContributeWSHub) reapStaleContributorClaims(now time.Time) int {
 	grace := h.claimLivenessGrace()
 	if ledger == nil || grace <= 0 {
 		h.forgetAbsentClaimsExcept(nil)
+		if ledger != nil {
+			h.noteGate(claimReaperGateOff)
+		}
 		return 0
+	}
+	if !h.claimAgentLivenessKnown() {
+		h.noteGate(claimReaperGateNoAgentRuntime)
+	} else {
+		h.noteGate(grace.String())
 	}
 
 	keep := make(map[string]bool)
 	released := 0
 	for _, c := range ledger.List() {
-		if !claimLivenessReapable(c) || h.claimHolderLive(c) {
+		if !claimLivenessReapable(c) || !h.claimBelongsToThisHive(c) {
+			continue
+		}
+		// A holder this hive cannot judge (no runtime, a busy manager lock,
+		// an agent name with no source) is left to its own TTL.
+		gone, known := h.claimHolderGone(c)
+		if !known || !gone {
 			continue
 		}
 		key := claimAbsenceKey(c)
@@ -186,23 +368,30 @@ func (h *ContributeWSHub) reapStaleContributorClaims(now time.Time) int {
 		if now.Sub(h.absentSince(key, c, now)) < grace {
 			continue
 		}
-		// Re-check liveness immediately before releasing: a relay that
-		// reconnected during this tick must not lose the claim.
-		if h.claimHolderLive(c) {
+		// Re-check immediately before releasing: a relay that reconnected, or
+		// an agent that just relaunched, must not lose the claim. A check that
+		// cannot answer this time also stops the release.
+		gone, known = h.claimHolderGone(c)
+		if !known || !gone {
 			continue
 		}
 		// Mirror the disconnect path's lease bookkeeping: the lease stays
 		// resumable, but it no longer advertises a claim the ledger dropped.
 		h.clearLeaseClaimsForKey(c.HolderID, c.Key())
-		if h.releaseClaimForLeaseRevision(c.HolderID, c.Key(), claimReleaseReasonHolderGone, &c) == 0 {
+		reason := claimReleaseReasonHolderGone
+		if c.Kind == claims.KindAgent {
+			reason = claimReleaseReasonAgentGone
+		}
+		if h.releaseClaimForLeaseRevision(c.HolderID, c.Key(), reason, &c) == 0 {
 			// Renewed or replaced between the observation and the release, or
 			// kept for a covering PR: nothing was freed. The next tick observes
 			// the current revision afresh.
 			continue
 		}
 		released++
-		h.logger.Info("[claims] stale contributor claim released: holder has no live connection",
-			"issue", c.Key(), "holder", c.Holder, "holder_id", c.HolderID, "grace", grace.String())
+		h.logger.Info("[claims] stale claim released: the holder is gone",
+			"issue", c.Key(), "holder", c.Holder, "holder_id", c.HolderID,
+			"kind", string(c.Kind), "reason", reason, "grace", grace.String())
 		delete(keep, key)
 	}
 	h.forgetAbsentClaimsExcept(keep)
