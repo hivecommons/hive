@@ -476,3 +476,36 @@ func TestCIQueueHeldPRsOffered(t *testing.T) {
 		t.Fatalf("claim of held PR = %d %s, want 200", rec.Code, rec.Body.String())
 	}
 }
+
+// TestCIQueueSettledItemHiddenUntilHeadMoves pins that a PR a worker released
+// after a push is not advertised while the claim handler would refuse it, and
+// that a moved head clears the settlement so the re-red PR is offered again.
+func TestCIQueueSettledItemHiddenUntilHeadMoves(t *testing.T) {
+	now := time.Now()
+	s := ciQueueTestServer(t,
+		ciQueueRedPR(1, now.Add(-2*time.Hour)),
+		ciQueueRedPR(2, now.Add(-1*time.Hour)),
+	)
+	claims := s.clankerLaneClaims()
+	if _, status, _ := claims.Claim("ci-maintainer", "myorg/repo1", 1, string(clankerLaneCIQueue), "alice"); status != "claimed" {
+		t.Fatalf("claim status = %q", status)
+	}
+	if status, _, settled := claims.ReleaseWithOutcome("ci-maintainer", "myorg/repo1", 1, "alice",
+		"pushed", clankerLaneReleaseHeadPushed, "head1"); status != "released" || !settled {
+		t.Fatalf("release = %q settled=%v", status, settled)
+	}
+
+	resp := ciQueueList(t, s, "alice")
+	if resp.Total != 1 || len(resp.Items) != 1 || resp.Items[0].Number != 2 {
+		t.Fatalf("settled #1 still listed: total=%d items=%+v", resp.Total, resp.Items)
+	}
+
+	// The PR goes red again on a new head: the settlement clears.
+	moved := ciQueueRedPR(1, now.Add(-2*time.Hour))
+	moved.HeadSHA = "head1-new"
+	s.deps.Scheduler = metricsSchedulerStub{actionable: ciQueueActionable(moved, ciQueueRedPR(2, now.Add(-1*time.Hour)))}
+	resp = ciQueueList(t, s, "alice")
+	if resp.Total != 2 || len(resp.Items) != 2 {
+		t.Fatalf("moved head not offered again: total=%d items=%+v", resp.Total, resp.Items)
+	}
+}

@@ -312,6 +312,20 @@ func (s *Server) clankerCIQueueItems(role string, limit int) ([]clankerRoleWorkI
 	meta := clankerCISnapshotMeta(actionable)
 	cands := s.clankerCIQueueCandidatesFrom(actionable)
 	claims := s.clankerLaneClaims()
+	if claims != nil {
+		// A worker that released after a push settled the item: the claim
+		// handler refuses it until the head moves or the window lapses, so
+		// the lane must not advertise it. Passing the item's current head
+		// lets a moved head clear the settlement, as on the fix lane.
+		open := make([]clankerCIQueueCandidate, 0, len(cands))
+		for _, c := range cands {
+			if claims.settledFor(role, c.repo, c.pr.Number, c.pr.HeadSHA) {
+				continue
+			}
+			open = append(open, c)
+		}
+		cands = open
+	}
 	for _, c := range cands {
 		if len(items) >= limit {
 			break
