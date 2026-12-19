@@ -604,12 +604,17 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ "{{hive_hub}}" == "wss://hive.hivecommons.dev/contribute" || "{{hive_hub}}" == "{{legacy_hive_hub}}" ]]; then
+      # Origin of the registry this recipe queries. A tunnel URL from the
+      # registry is only trusted when it is on this same origin, so a hub with a
+      # non-default HIVE_HUB_PUBLIC_URL can set HIVE_REGISTRY_ORIGIN to match.
+      _REGISTRY_ORIGIN="${HIVE_REGISTRY_ORIGIN:-https://hive.hivecommons.dev}"
+      _REGISTRY_ORIGIN="${_REGISTRY_ORIGIN%/}"
       echo "HIVE_HUB not set — looking up your hives..."
       echo ""
       _TOKEN=$(gh auth token 2>/dev/null || echo "")
       HIVE_LIST=""
       if [[ -n "$_TOKEN" ]]; then
-        MY_HIVES=$(curl -sf -H "Authorization: Bearer ${_TOKEN}" "https://hive.hivecommons.dev/api/saas/my-hives" 2>/dev/null || echo "")
+        MY_HIVES=$(curl -sf -H "Authorization: Bearer ${_TOKEN}" "${_REGISTRY_ORIGIN}/api/saas/my-hives" 2>/dev/null || echo "")
         if [[ -n "$MY_HIVES" ]]; then
           # /api/saas/my-hives answers with "hives": null for an account that
           # owns no SaaS-hosted hive — the normal case for a contributor who
@@ -630,7 +635,7 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
         fi
       fi
       if [[ -z "$HIVE_LIST" ]]; then
-        HIVES_JSON=$(curl -sf "https://hive.hivecommons.dev/api/registry" 2>/dev/null) || {
+        HIVES_JSON=$(curl -sf "${_REGISTRY_ORIGIN}/api/registry" 2>/dev/null) || {
           echo "ERROR: Could not reach hive.hivecommons.dev"
           echo "Set HIVE_HUB manually: export HIVE_HUB=wss://<hive>/contribute"
           exit 1
@@ -669,7 +674,7 @@ contribute-setup backend="claude": check-version (contribute-check-backend backe
       TUNNEL_URL=$(echo "$HIVES_JSON" | jq -r --arg id "$SELECTED" '.hives[] | select(.id==$id) | .tunnelContributeUrl // empty' 2>/dev/null || echo "")
       # Only accept a hub-derived tunnel URL on the registry's own origin.
       TUNNEL_REPORTED=$(echo "$HIVES_JSON" | jq -r --arg id "$SELECTED" '.hives[] | select(.id==$id) | .hubTunnel != null' 2>/dev/null || echo "false")
-      if [[ "$SELECTED" == byo-* && "$TUNNEL_URL" == "https://hive.hivecommons.dev/h/${SELECTED}/contribute" ]]; then
+      if [[ "$SELECTED" == byo-* && "$TUNNEL_URL" == "${_REGISTRY_ORIGIN}/h/${SELECTED}/contribute" ]]; then
         export HIVE_HUB="${TUNNEL_URL/https:/wss:}"
       elif [[ "$SELECTED" == byo-* && -n "$TUNNEL_URL" ]]; then
         echo "ERROR: This hive's tunnel offer does not match the registry origin and selected hive."
