@@ -102,7 +102,9 @@ curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
 ```
 
 The response carries `generated_at`, `role`, `lane`, `source`, `reason`,
-`limit`, `total`, and `items`. Each item has `source`, `role`, `repo`,
+`limit`, `total`, `claim_ttl_s`, and `items`. `claim_ttl_s` is how many
+seconds a claim taken from this lane lasts without renewal; renew at a third
+of it rather than at a compiled-in interval. Each item has `source`, `role`, `repo`,
 `number`, `title`, `url`, `lane`, `claim_key`, and, while another worker holds
 a live claim, `claimed_by` and `claim_expires_at`.
 
@@ -143,8 +145,13 @@ ever.
 
 ## Claim an item
 
-Claims are keyed by role, repository and item number, and are held for 30
-minutes without renewal.
+Claims are keyed by role, repository and item number, and are held without
+renewal for `hub.clanker_lane_claim_ttl_s` seconds (default 60, floor 15; the
+lane answer's `claim_ttl_s` reports the live value). The claim is the only
+thing keeping an item away from other workers, so the lifetime is short: a
+worker that dies without releasing strands its items for at most this long. A
+running worker renews at a third of `claim_ttl_s`. A hive.yaml hot reload
+applies a changed value to the next claim or renew.
 
 ```bash
 # take, or renew your own, one item
@@ -288,8 +295,13 @@ The hive applies the same admission a resident verdict gets:
 - a reviewer may not review its own PR;
 - one verdict per PR, head and perspective. A repeat is refused rather than
   overwriting the first;
-- rate limits apply: 30 verdicts per reviewer per hour, and 10 external
-  verdicts per PR per hour across all reviewers.
+- rate limits apply: `review.external_verdicts.reviewer_limit_per_hour`
+  verdicts per reviewer per hour (default 30), and
+  `review.external_verdicts.pr_limit_per_hour` external verdicts per PR per
+  hour across all reviewers (default 10). Each perspective verdict costs one
+  admission, so an owner running a Clanker fleet raises the reviewer limit to
+  reach its throughput; the defaults are a backstop against a runaway client,
+  and a `429` names the field to raise.
 
 The review is posted as a `COMMENT` review, never an approval. Refusals map to
 `403` (unauthorized or author self-review), `409` (duplicate), `429` (rate

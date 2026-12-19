@@ -866,6 +866,8 @@ func (b *boot) bootConfigWith(deps bootConfigDeps) bool {
 	for _, warning := range config.WriteSurfaceWarnings(b.cfg) {
 		b.logger.Warn("write surface allowlist", "issue", warning)
 	}
+	// This specific gap is also surfaced by hive doctor; slogfeed keeps this
+	// warning local. Give any new kind of configuration warning its own message.
 	for _, warning := range fixerConfigWarnings(b.cfg) {
 		b.logger.Warn("review fixer config", "issue", warning)
 	}

@@ -1876,7 +1876,7 @@
       let msg = label + ': ' + (id === 'decide:delegate' || id === 'decide:delegate-all' ? stageTrackerDelegateTally(results) : ok + '/' + n + ' done');
       if (id === 'accept-triage' && n > 1) msg = 'Accepted ' + ok + (fails.length ? ' of ' + n : '') + ' issue' + (ok === 1 && !fails.length ? '' : 's');
       const debounced = results.some(r => r.ok && r.data && (r.data.status === 'debounced' || r.data.status === 'in-progress'));
-      if (debounced) msg += ' (a rescan was already running — the next one is queued by the hive)';
+      if (debounced) msg += ' (a rescan is running or recently finished; results appear on refresh)';
       if (fails.length) {
         msg += '. Failed: ' + fails.slice(0, STAGE_TRACKER_MENU_FAIL_LINES).map(r => stageTrackerRefOf(r.item) + ' — ' + r.error).join('; ');
         if (fails.length > STAGE_TRACKER_MENU_FAIL_LINES) msg += '; +' + (fails.length - STAGE_TRACKER_MENU_FAIL_LINES) + ' more';
@@ -2019,6 +2019,9 @@
             data = await r.json().catch(() => ({}));
           }
           if (!r.ok) throw new Error(stageTrackerActionError(r.status, data));
+          // The hive-wide rescan answers 202 and runs in the background: wait
+          // for it to settle so a scan that fails after the 202 is a failure here too.
+          if (id === 'retry' && typeof reposRescanSettle === 'function') data = await reposRescanSettle(data, {});
           if (id === 'accept-triage' && data.ok !== true) throw new Error(data.error || 'The server did not confirm the triage handoff');
           if (id === 'claim:release' && data.released !== true) throw new Error(data.error || 'Nobody holds a claim on this issue now');
           if (id === 'decide:close-issue' && data.status !== 'closed' && data.status !== 'refused') throw new Error(data.error || 'The server did not confirm that the issue closed');
@@ -2227,6 +2230,10 @@
     const STAGE_TRACKER_PLAN_EYEBROW = 'Hive would';
     const STAGE_TRACKER_PLAN_NEXT_MAX = 2;
     const STAGE_TRACKER_PLAN_TITLE_MAX = 48;
+    // Rendered size of a Clanker face in the preview, in CSS pixels. Same
+    // visual language as the activity monitor's rows (13px) but a touch larger:
+    // the dialog is a deliberate read, not a dense row.
+    const STAGE_TRACKER_PLAN_ACTOR_PX = 20;
     const STAGE_TRACKER_PLAN_RAILS = 'Rails: never merges, never touches held items, never grants secrets; the sentinel label stays with a person.';
     const STAGE_TRACKER_PLAN_MERGE_WHY = 'Not mergeable as it is';
     // Pure: the decision sentence without a stale "Hive would:" prefix —
@@ -2251,6 +2258,83 @@
     // The finding is the row's sentinel preface, or, when the row predates
     // the alert, the plan's own sentinel_finding: the chip and the danger
     // primary follow the server's sentinel label either way.
+    // Pure: the contributors the server could prove touched this item, in the
+    // order it sent them (newest first). A malformed entry is dropped rather
+    // than drawn as an empty face.
+    function stageTrackerPlanClankers(pl) {
+      const list = pl && Array.isArray(pl.clankers) ? pl.clankers : [];
+      return list.filter(a => a && typeof a === 'object' && (a.login || a.initials)).map(a => ({
+        login: String(a.login || ''),
+        contributorId: String(a.contributorId || ''),
+        initials: String(a.initials || ''),
+        role: String(a.role || ''),
+        action: String(a.action || ''),
+        head: String(a.head || ''),
+        at: String(a.at || ''),
+        count: Number(a.count) || 0,
+      }));
+    }
+    // "security · reviewed · head abc1234 · 3 actions"
+    function stageTrackerPlanActorFacts(a) {
+      const facts = [];
+      if (a.role) facts.push(a.role);
+      if (a.action) facts.push(a.action);
+      if (a.head) facts.push('head ' + a.head);
+      if (a.count > 1) facts.push(a.count + ' actions');
+      return facts;
+    }
+    // The hover: who, their relay identity, then the role and the LAST action
+    // they took, so five perspectives from one person stay one face while still
+    // naming what that face did.
+    function stageTrackerPlanActorTitle(a) {
+      const facts = stageTrackerPlanActorFacts(a);
+      // The shared actor card (actor-card.js) when it is on the page, so these
+      // faces open the same hover as every other avatar. Guarded: this branch
+      // and the card PR land independently, and the sentence below is the
+      // correct fallback until both are in.
+      const cardFn = typeof window !== 'undefined' ? window.actorCardText : null;
+      if (typeof cardFn === 'function') {
+        const card = cardFn({
+          kind: 'clanker',
+          login: a.login,
+          id: a.contributorId,
+          role: a.role,
+          extra: facts.filter(f => f !== a.role).join(' · '),
+        });
+        if (card) return card;
+      }
+      const who = a.login || a.initials;
+      return who + (a.contributorId ? ' (' + a.contributorId + ')' : '') + (facts.length ? ' · ' + facts.join(' · ') : '');
+    }
+    // The accessible name of a face: the image has an empty alt and the
+    // initials are aria-hidden, so the li itself names who and in what role.
+    function stageTrackerPlanActorLabel(a) {
+      const who = a.login || a.initials || '?';
+      return a.role ? who + ', ' + a.role : who;
+    }
+    // A face: the contributor's avatar only when the hive resolved BOTH a login
+    // and that login's contributor id. An unresolved actor has no URL to ask
+    // for, so it gets an initials tile instead - never a broken image.
+    function stageTrackerPlanActorFace(a, esc) {
+      const px = STAGE_TRACKER_PLAN_ACTOR_PX;
+      if (a.login && a.contributorId && typeof ghAvatarURL === 'function' && typeof avatarImg === 'function') {
+        return avatarImg(ghAvatarURL(a.login, px * 2), px, 'flex:0 0 auto');
+      }
+      const initials = a.initials || String(a.login || '').slice(0, 2).toUpperCase() || '?';
+      return '<span class="ham-plan-actor-initials" aria-hidden="true">' + esc(initials) + '</span>';
+    }
+    function stageTrackerPlanClankersHtml(list, esc) {
+      if (!Array.isArray(list) || !list.length) return '';
+      return '<div class="ham-plan-actors-block">'
+        + '<div class="ham-plan-label">Who has been on this' + (list.length > 1 ? ' (' + list.length + ')' : '') + '</div>'
+        + '<ul class="ham-plan-actors" aria-label="Who has been on this item">'
+        + list.map(a => '<li class="ham-plan-actor" title="' + esc(stageTrackerPlanActorTitle(a)) + '" aria-label="' + esc(stageTrackerPlanActorLabel(a)) + '">'
+          + stageTrackerPlanActorFace(a, esc)
+          + (a.role || a.action ? '<span class="ham-plan-actor-role">' + esc(a.role || a.action) + '</span>' : '')
+          + '</li>').join('')
+        + '</ul></div>';
+    }
+
     function stageTrackerDelegatePlanView(plans, sentinel, copy) {
       plans = plans || [];
       copy = copy || {};
@@ -2288,6 +2372,10 @@
         finding,
         decisions,
         ruledOut,
+        // Who the hive can prove touched this item. Only one item's history is
+        // shown: a batch preview would have to name which face belongs to
+        // which item, and the dialog's subject is the batch, not one PR.
+        clankers: plans.length === 1 ? stageTrackerPlanClankers(plans[0]) : [],
         rails: STAGE_TRACKER_PLAN_RAILS,
         mergeable,
         mergeWhy: mergeable ? '' : (stageTrackerDelegatePlanMergeReason(plans) || STAGE_TRACKER_PLAN_MERGE_WHY),
@@ -2334,7 +2422,7 @@
         .concat(['<p class="ham-plan-rails">' + esc(view.rails) + '</p>']);
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(view.title) + '</div>'
         + '<div class="ham-plan-subject">' + esc(view.subject) + (view.finding ? ' ' + stageTrackerSentinelAlertChipHtml(view.finding) : '') + '</div>'
-        + '<div class="hive-dialog-body ham-plan-body">' + blocks + '</div>'
+        + '<div class="hive-dialog-body ham-plan-body">' + blocks + stageTrackerPlanClankersHtml(view.clankers, esc) + '</div>'
         + '<details class="ham-plan-details"><summary>Details</summary>' + details.join('') + '</details>'
         + '<div class="hive-dialog-buttons">'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'

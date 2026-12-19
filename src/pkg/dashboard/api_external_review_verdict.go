@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
@@ -90,6 +91,15 @@ func (s *Server) handleContributeReviewVerdict(w http.ResponseWriter, r *http.Re
 	// config too, so an owner added or removed applies without a restart. A
 	// missing config fails closed (nobody is an owner).
 	s.deps.GHClient.SetExternalVerdictOwnerFunc(s.isOwnerLogin)
+	// Install the admission limits the same way, so a limit raised in the
+	// dashboard applies to the next verdict without a hive restart. The
+	// config loader has already validated them; an absent config keeps the
+	// defaults.
+	reviewerLimit, prLimit := config.DefaultExternalVerdictReviewerLimitPerHour, config.DefaultExternalVerdictPRLimitPerHour
+	if cfg != nil {
+		reviewerLimit, prLimit = cfg.Review.ExternalVerdicts.LimitsPerHour()
+	}
+	s.deps.GHClient.SetExternalVerdictLimits(reviewerLimit, prLimit)
 
 	out, _ := s.deps.GHClient.SubmitExternalVerdict(r.Context(), ghpkg.ExternalVerdictRequest{
 		Repo:    req.Repo,

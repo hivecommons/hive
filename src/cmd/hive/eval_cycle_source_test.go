@@ -183,7 +183,7 @@ func TestEvalCycleSourceCachedSkipsListingAndReconcileOverwrites(t *testing.T) {
 	if ok || got != nil {
 		t.Fatalf("failed enumeration must not publish: %+v ok=%v err=%v", got, ok, err)
 	}
-	kept := keepLastGoodAfterFailedEnumerate(&last, logger)
+	kept := keepLastGoodAfterFailedEnumerate(&last, logger, time.Now())
 	if kept == nil || kept != last.Load() {
 		t.Fatal("expected the previous snapshot to be kept and published")
 	}
@@ -194,14 +194,32 @@ func TestEvalCycleSourceCachedSkipsListingAndReconcileOverwrites(t *testing.T) {
 		t.Fatalf("stale-since marker = %v, want the kept snapshot's generation time %v", kept.StaleSince, kept.GeneratedAt)
 	}
 	// Idempotent: a second failure does not republish.
-	if again := keepLastGoodAfterFailedEnumerate(&last, logger); again != kept || last.Load() != kept {
+	if again := keepLastGoodAfterFailedEnumerate(&last, logger, time.Now()); again != kept || last.Load() != kept {
 		t.Fatal("already-stale snapshot must not be republished")
+	}
+	if cachedSnapshotFor(evalSourceCached, &last) != nil {
+		t.Fatal("a stale cached wake must attempt enumeration")
 	}
 	// A later successful pass clears the stale mark.
 	f.fail.Store(false)
 	full3, err := gh.EnumerateActionable(ctx)
 	if err != nil || full3.Stale() {
 		t.Fatalf("recovery: err=%v stale=%v", err, full3 != nil && full3.Stale())
+	}
+}
+
+// A partial enumeration failure still permits cached wakes to plan from
+// healthy repositories. The stale marker remains available to freshness guards.
+func TestCachedSnapshotForPartialStale(t *testing.T) {
+	var last atomic.Pointer[github.ActionableResult]
+	snapshot := &github.ActionableResult{
+		TotalByRepo: map[string]github.RepoCounts{"org/healthy": {}, "org/stale": {}},
+		StaleRepos:  []string{"org/stale"},
+	}
+	last.Store(snapshot)
+	got := cachedSnapshotFor(evalSourceCached, &last)
+	if got == nil || got == snapshot || !got.RepoStale("org/stale") || got.RepoStale("org/healthy") {
+		t.Fatalf("cached partial snapshot = %+v", got)
 	}
 }
 

@@ -492,13 +492,37 @@
       renderInbox();
     }
 
+    // ── Item dates ── Every item has a date. The server resolves it
+    // (pkg/inbox/dates.go) and sets date_source to "ingest" when the item's
+    // own source never dated it, so the row shows the time this hive ingested
+    // the item and says so on hover instead of claiming a recording time.
+    const INBOX_INGEST_DATE_TITLE = 'The source gave no time for this item; this is when the hive ingested it';
+    function inboxItemDate(it) {
+      const raw = it && it.recorded_at;
+      if (!raw || String(raw).startsWith('0001')) return '';
+      return isNaN(Date.parse(raw)) ? '' : raw;
+    }
+    function inboxDateIsIngest(it) { return !!(it && it.date_source === 'ingest'); }
+    // The visible date fragment of a meta line. A source date stays plain
+    // text; the ingest fallback is marked and carries a title saying so, so
+    // the viewer is never shown a wrong recording date.
+    function inboxDateHtml(it, text) {
+      if (!inboxDateIsIngest(it)) return escapeHtml(text);
+      return '<span class="inbox-date-ingest" title="' + INBOX_INGEST_DATE_TITLE + '">' + escapeHtml(text) + '</span>';
+    }
+
     function inboxItemHtml(it) {
       const key = inboxItemKey(it);
       // Filing into folders needs the folder payload and a writable viewer
       // (inbox-folders.js); only then is the item draggable.
       const canFile = typeof inboxFoldersCanFile === 'function' && inboxFoldersCanFile();
       const checked = _inboxSelected.has(key) ? ' checked' : '';
-      const when = it.recorded_at && !String(it.recorded_at).startsWith('0001') ? relativeTimeShort(it.recorded_at) : '';
+      const dateAt = inboxItemDate(it);
+      const when = dateAt ? relativeTimeShort(dateAt) : '';
+      // An ingest-dated item says "ingested", never "recorded": the time is
+      // when the hive first saw it, not when it was recorded.
+      const whenHtml = when ? inboxDateHtml(it, when) : '';
+      const whenVerb = inboxDateIsIngest(it) ? 'ingested' : (it.source === 'upload' ? 'added' : it.source === 'email' ? 'received' : 'recorded');
       const dur = inboxFmtDuration(it.duration_ms);
       // The backing Knowledge fact is a plain link in the metadata line, not
       // an action: it only opens the fact.
@@ -518,18 +542,17 @@
       const idMeta = tp.id ? '<span class="inbox-meta-id" title="Recording id">' + escapeHtml(tp.id) + '</span>' : '';
       const originalMeta = renamed ? '<span class="inbox-meta-original" title="The source\'s own title, kept so a renamed item still traces to its origin">original: ' + escapeHtml(inboxRenameOriginal(it)) + '</span>' : '';
       const state = inboxFactStateHtml(it);
-      // An item whose source never provided a timestamp says so in its row
-      // (an explicit "no date" marker in the meta line), never an empty
-      // space where the date belongs; the date groups close the list with
-      // the same label (inbox-folders.js).
-      const noDate = '<span class="inbox-no-date" title="This item\'s source never provided a timestamp, so it sorts last as undated">no date</span>';
+      // The date is resolved by the server (an item whose source never dated
+      // it carries the hive's ingest time, marked as such). A payload from an
+      // older hive that sends no timestamp renders without the date fragment, not
+      // as an undated marker.
       // Files and links someone added show where they came from and who
       // added them ("upload · notes.md · added 2h ago by ana").
       const meta = it.source === 'upload'
-        ? [escapeHtml(it.origin || 'upload'), when ? 'added ' + when : noDate, it.added_by ? 'by ' + escapeHtml(it.added_by) : '', dur, originalMeta, idMeta, state, factLink].filter(Boolean).join(' · ')
+        ? [escapeHtml(it.origin || 'upload'), when ? whenVerb + ' ' + whenHtml : '', it.added_by ? 'by ' + escapeHtml(it.added_by) : '', dur, originalMeta, idMeta, state, factLink].filter(Boolean).join(' · ')
         : it.source === 'email'
-          ? ['email', it.sender ? 'from ' + escapeHtml(it.sender) : '', when ? 'received ' + when : noDate, escapeHtml(it.upload_kind || ''), originalMeta, idMeta, state].filter(Boolean).join(' · ')
-          : [escapeHtml(it.source), when ? 'recorded ' + when : noDate, it.recorded_by ? 'by ' + escapeHtml(it.recorded_by) : '', dur, originalMeta, idMeta, state, factLink].filter(Boolean).join(' · ');
+          ? ['email', it.sender ? 'from ' + escapeHtml(it.sender) : '', when ? whenVerb + ' ' + whenHtml : '', escapeHtml(it.upload_kind || ''), originalMeta, idMeta, state].filter(Boolean).join(' · ')
+          : [escapeHtml(it.source), when ? whenVerb + ' ' + whenHtml : '', it.recorded_by ? 'by ' + escapeHtml(it.recorded_by) : '', dur, originalMeta, idMeta, state, factLink].filter(Boolean).join(' · ');
       const routes = it.routes || {};
       let pills = '';
       for (const d of Object.keys(routes)) pills += inboxStatePill(d, routes[d]) + ' ';

@@ -396,13 +396,31 @@
     // ── Review Gate → External review verdicts (review.external_verdicts) ──
     // The route by which a reviewer outside the hive records a verdict. The
     // block is owner-only and off by default; an empty grant list admits nobody
-    // even while it is on. The grant editor stages the whole block (enabled
-    // plus every grant) because the server replaces it whole on each PUT.
+    // even while it is on. The editor stages the whole block (enabled, the two
+    // admission limits and every grant) because the server replaces it whole
+    // on each PUT, so dropping a key would clear it.
+    //
+    // externalVerdictLimitNumber returns the whole number an admission-limit
+    // input holds, or null when it is empty (meaning "use the server default").
+    // A value that is not a number is passed through as typed so the server
+    // refuses it by field name rather than the editor silently substituting
+    // a different limit.
+    function externalVerdictLimitNumber(value) {
+      if (value === null || value === undefined || String(value).trim() === '') return null;
+      const n = Number(value);
+      return Number.isFinite(n) ? n : String(value).trim();
+    }
+
     function externalVerdictsNormalized(value) {
       const ev = value || {};
       const grants = Array.isArray(ev.grants) ? ev.grants : [];
       return {
         enabled: ev.enabled === true,
+        // The admission limits are a backstop against a runaway client, not a
+        // budget. They belong to the block and travel with every edit, or a
+        // grant change would clear a raised limit.
+        reviewer_limit_per_hour: externalVerdictLimitNumber(ev.reviewer_limit_per_hour),
+        pr_limit_per_hour: externalVerdictLimitNumber(ev.pr_limit_per_hour),
         grants: grants.filter(g => g && typeof g === 'object').map(g => ({
           login: String(g.login || '').trim(),
           // The stored role is preserved, never forced to reviewer: the
@@ -459,12 +477,19 @@
 
     function externalVerdictsFromDOM() {
       const sw = document.getElementById('rv-external-verdicts-switch');
+      const reviewerLimit = document.getElementById('rv-external-verdicts-reviewer-limit');
+      const prLimit = document.getElementById('rv-external-verdicts-pr-limit');
       const grants = Array.from(document.querySelectorAll('#rv-external-verdicts .ev-grant-row')).map(row => ({
         login: (row.querySelector('.ev-grant-login') || {}).value || '',
         role: (() => { const el = row.querySelector('.ev-grant-role'); return el ? (el.dataset.role || '') : 'reviewer'; })(),
         repos: Array.from(row.querySelectorAll('.ev-repo-chip')).map(chip => chip.dataset.repo || '')
       }));
-      return externalVerdictsNormalized({ enabled: !!(sw && sw.classList.contains('on')), grants });
+      return externalVerdictsNormalized({
+        enabled: !!(sw && sw.classList.contains('on')),
+        reviewer_limit_per_hour: reviewerLimit ? reviewerLimit.value : null,
+        pr_limit_per_hour: prLimit ? prLimit.value : null,
+        grants
+      });
     }
 
     function externalVerdictsStage(next, opts) {
@@ -515,6 +540,14 @@
           <div class="config-toggle">
             <div class="config-toggle-switch ${ev.enabled ? 'on' : ''}" id="rv-external-verdicts-switch" data-ux-tier="advanced" data-action="gh106" role="switch" aria-checked="${ev.enabled ? 'true' : 'false'}"></div>
             <span class="config-toggle-label">Allow granted outside reviewers to record a verdict ${settingHelpMark('review-swarm', 'configuration', 'Allow granted outside reviewers to record a verdict', `Turn on to let a login on the grant list record a review verdict. The default stays off, and an empty grant list admits nobody even while this is on.`)}</span>
+          </div>
+          <div class="config-field">
+            <label for="rv-external-verdicts-reviewer-limit">Reviewer limit per hour ${yamlHint('review.external_verdicts.reviewer_limit_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict reviewer limit per hour', `How many external verdicts one reviewer may submit in an hour, across every PR. Default 30. This is a backstop against a runaway client, not a review budget: raise it to whatever an owner-run Clanker fleet needs. Each perspective verdict is one admission, so the value must be at least the number of configured perspectives or a PR could never be fully reviewed.`)}</label>
+            <input id="rv-external-verdicts-reviewer-limit" type="number" min="1" step="1" data-ux-tier="advanced" value="${esc(String(ev.reviewer_limit_per_hour == null ? '' : ev.reviewer_limit_per_hour))}" placeholder="30" data-change-action="gh112">
+          </div>
+          <div class="config-field">
+            <label for="rv-external-verdicts-pr-limit">Per-PR limit per hour ${yamlHint('review.external_verdicts.pr_limit_per_hour')} ${settingHelpMark('review-swarm', 'configuration', 'External verdict per-PR limit per hour', `How many external verdicts all external reviewers together may submit for one PR in an hour. Default 10. Same backstop as the reviewer limit: it protects the forge and the PR thread from a runaway client, not a review budget. Each perspective verdict is one admission, so the value must be at least the number of configured perspectives.`)}</label>
+            <input id="rv-external-verdicts-pr-limit" type="number" min="1" step="1" data-ux-tier="advanced" value="${esc(String(ev.pr_limit_per_hour == null ? '' : ev.pr_limit_per_hour))}" placeholder="10" data-change-action="gh112">
           </div>
           <p class="config-help" id="rv-external-verdicts-copy">A granted login may record a review verdict for the named repositories only. The hive posts the review as a comment under its own App identity, with a footer naming that contributor. It never approves and never merges. The route refuses an ungranted login, an out-of-grant repository, a pull request the login authored, and a stale head. The grant requires the reviewer role. The hive does not check a contributor tier on this route, so grant only a login you already trust. An empty grant list admits nobody even while the switch is on.</p>
           <table class="ev-grant-table" aria-describedby="rv-external-verdicts-copy">
@@ -1581,13 +1614,14 @@
         <div class="settings-subsection">
           <div class="config-toggle">
             <div class="config-toggle-switch ${f.askEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="askEnabled"></div>
-            <span class="config-toggle-label">Ask Hive ${yamlHint('ask.enabled')} ${settingHelpMark('settings', 'features', 'Ask Hive', `ON by default on a hosted hive (hub mode, through the hub relay, no key kept here); OFF by default on a self-hosted hive, which needs direct mode and its own key. Shows an Ask Hive panel, also in the Help menu, that answers questions about using this dashboard from the Hive docs. What is sent: the question a person types, and the label of the dashboard section they are in (from a fixed list, never anything on screen), to Kapa.ai, an AI service; the project's Kapa administrators can read questions in their analytics. Nothing else leaves: no login, email, page content, URL, repo, hive or agent name. Each person confirms a notice before their first question and can withdraw. Questions that look like a password, token or key are refused and not sent. Answers show their sources and an "AI generated, may be wrong" label. Turning it off here saves ask.enabled: false, which stays off. Needs a mode: hub (hosted hives, through the hub relay; no key on this hive; the default on a hosted hive) or direct (this hive calls Kapa.ai with its own key, set as ask.kapa.project_id, ask.kapa.integration_id and ask.kapa.api_key_file in hive.yaml or HIVE_ASK_* env). Limits: ask.limits.person_per_minute, ask.limits.person_per_hour, ask.limits.hive_per_hour, ask.limits.global_per_minute, ask.limits.in_flight, ask.limits.daily. HIVE_ASK_ENABLED overrides the switch. See src/docs/design/dashboard-ask-ai-help.md.`)}</span>
+            <span class="config-toggle-label">Ask Hive ${yamlHint('ask.enabled')} ${settingHelpMark('settings', 'features', 'Ask Hive', `ON by default on a hosted hive (hub mode, through the hub relay, no key kept here); OFF by default on a self-hosted hive, which opts in with hub mode (through a hub that serves registered hives) or direct mode (its own key). Shows an Ask Hive panel, also in the Help menu, that answers questions about using this dashboard from the Hive docs. What is sent: the question a person types, and the label of the dashboard section they are in (from a fixed list, never anything on screen), to Kapa.ai, an AI service; the project's Kapa administrators can read questions in their analytics. Nothing else leaves: no login, email, page content, URL, repo, hive or agent name. Each person confirms a notice before their first question and can withdraw. Questions that look like a password, token or key are refused and not sent. Answers show their sources and an "AI generated, may be wrong" label. Turning it off here saves ask.enabled: false, which stays off. Needs a mode: hub (hosted hives, through the hub relay; no key on this hive; the default on a hosted hive) or direct (this hive calls Kapa.ai with its own key, set as ask.kapa.project_id, ask.kapa.integration_id and ask.kapa.api_key_file in hive.yaml or HIVE_ASK_* env). Limits: ask.limits.person_per_minute, ask.limits.person_per_hour, ask.limits.hive_per_hour, ask.limits.global_per_minute, ask.limits.in_flight, ask.limits.daily. HIVE_ASK_ENABLED overrides the switch. See src/docs/design/dashboard-ask-ai-help.md.`)}</span>
           </div>
           ${f.askEnabled && !f.askEffective ? `<p class="config-help">Ask stays off: ${esc(f.askProblem || 'HIVE_ASK_ENABLED overrides this setting')}.</p>` : ''}
           ${!f.askEnabled && f.askEffective ? `<p class="config-help">HIVE_ASK_ENABLED overrides this setting: Ask is currently <b>on</b>.</p>` : ''}
           ${f.askDefaulted && f.askEffective ? `<p class="config-help">On by default for this hosted hive. Turn it off to save ask.enabled: false.</p>` : ''}
-          <div class="config-field"><label>Ask mode ${yamlHint('ask.mode')} ${settingHelpMark('settings', 'features', 'Ask mode', `off does nothing. hub (hosted hives, and their default) asks through the hub relay with this hive's existing hub credential, so no Kapa key is kept here. direct calls Kapa.ai with this hive's own key file. HIVE_ASK_MODE overrides it.`)}</label><select data-change-action="markDirty" data-arg0="features" data-arg1="askMode" data-arg-types="s,s,v">${['off', 'hub', 'direct'].map(m => `<option value="${esc(m)}"${(f.askMode || 'off') === m ? ' selected' : ''}>${esc(m === 'hub' ? (f.askHubLinked ? 'hub (recommended: served by your hub; no key on this hive)' : 'hub (served by your hub; needs hub registration)') : m)}</option>`).join('')}</select></div>
+          <div class="config-field"><label>Ask mode ${yamlHint('ask.mode')} ${settingHelpMark('settings', 'features', 'Ask mode', `off does nothing. hub (the default on a hosted hive; a self-hosted hive opts in with it, through a hub that serves registered hives) asks through the hub relay with this hive's existing hub credential, so no Kapa key is kept here. direct calls Kapa.ai with this hive's own key file. HIVE_ASK_MODE overrides it.`)}</label><select data-change-action="markDirty" data-arg0="features" data-arg1="askMode" data-arg-types="s,s,v">${['off', 'hub', 'direct'].map(m => `<option value="${esc(m)}"${(f.askMode || 'off') === m ? ' selected' : ''}>${esc(m === 'hub' ? (f.askHubLinked ? 'hub (recommended: served by your hub; no key on this hive)' : 'hub (served by your hub; needs hub registration)') : m)}</option>`).join('')}</select></div>
           <p class="config-help">Effective now: Ask is <b>${f.askEffective ? 'on' : 'off'}</b>${f.askEffective ? ' (' + esc(f.askModeEffective || '') + ' mode)' : ''}.${f.askHubLinked ? '' : ' This hive has no hub link: register it with the hub to use hub mode. <a href="#" data-action="askOpenHubSettings" data-prevent="1">Open Hub settings</a>.'}${f.askHubLinked && !f.askHubAvailable && f.askHubProblem ? ' Hub mode is not available yet: ' + esc(f.askHubProblem) + '.' : ''}</p>
+          ${f.askHubVouches ? `<p class="config-help config-toggle-note-warn">Your hub can ask questions on this hive as your hub login, over the hub tunnel, and can grant or withdraw that login's Ask consent. This applies whenever Ask is on, in hub or direct mode; in direct mode those questions use this hive's own Kapa.ai key. Ask uses that login's role from the dashboard access list (<code>dashboard.authorized_users</code>). With no list, the login gets the owner role for Ask only, with no other dashboard access. To stop this, turn Ask Hive off, or turn off the hub tunnel in hive.yaml.</p>` : ''}
           <p class="config-help">Direct mode (your own Kapa.ai project and key) is configured only in hive.yaml (<code>ask.kapa.project_id</code>, <code>ask.kapa.integration_id</code>, <code>ask.kapa.api_key_file</code>) or <code>HIVE_ASK_KAPA_*</code> env. Hive does not distribute its own Kapa key to hives, and the dashboard never stores or shows a key.</p>
           <div class="config-toggle">
             <div class="config-toggle-switch ${f.askSendSectionLabel ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="askSendSectionLabel"></div>

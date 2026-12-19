@@ -632,8 +632,31 @@
     // items it filed (with status) and the latest before/after
     // measurements. The loop only files evidence and a recommended fix; it
     // never edits Betty's prompts, config or knowledge.
+    // The block is a collapsible section built on the dashboard's section-card
+    // pattern (the left menu, Agents and Review cards use it): the same
+    // .dash-card-header / .section-header-toggle header, the same
+    // aria-expanded + aria-controls contract, and the shipped toggleSection()
+    // for the animation. It is called with persist:false, so this card never
+    // writes a hive-section-collapsed-* key: like the ClankeR agent roles
+    // block it starts collapsed on every load, and stays open only in memory
+    // across the panel's re-renders and polls.
+    const MEETINGS_IMPROVE_SECTION_ID = 'meetings-improve-panel';
+    const MEETINGS_IMPROVE_BODY_ID = 'meetings-improve-body';
+    const MEETINGS_IMPROVE_HEADER_ID = 'meetings-improve-header';
+    const MEETINGS_IMPROVE_SUMMARY_ID = 'meetings-improve-summary';
+    const MEETINGS_IMPROVE_MORE_ID = 'meetings-improve-more';
+    // Open candidates drawn per page while expanded. "Show more" adds another
+    // page, so a list that keeps growing never renders unbounded into the page.
+    const MEETINGS_IMPROVE_PAGE = 5;
+    // How long the section fold animation runs (sections.js
+    // SECTION_TRANSITION_MS); after it the body drops the inline max-height
+    // toggleSection() left so the DOM matches the rendered markup again.
+    const MEETINGS_IMPROVE_FOLD_MS = 200;
     let _meetingsImprove = null;
     let _meetingsImproveError = '';
+    // In memory only. Every page load starts collapsed and no key is written.
+    let _meetingsImproveOpen = false;
+    let _meetingsImproveShown = MEETINGS_IMPROVE_PAGE;
 
     function meetingsImproveRec(rec) {
       return (rec || '').replace(/-/g, ' ');
@@ -671,29 +694,178 @@
         meetingsImproveMeasuredHtml(f.measurement) + '</li>';
     }
 
-    function renderMeetingsImprove() {
-      const host = document.getElementById('meetings-improve-panel');
-      if (!host) return;
-      if (!meetingsIsOwner()) { host.innerHTML = ''; return; }
-      if (_meetingsImproveError) {
-        host.innerHTML = '<p class="kc-error muted-xs">Betty improvement: ' + escapeHtml(_meetingsImproveError) + '</p>';
+    // meetingsImproveSummaryText is the one line the collapsed header keeps:
+    // how much work is waiting, what the loop has seen and done, and when it
+    // last ran. Every count is guarded, because an older hive may omit a field.
+    function meetingsImproveSummaryText(v) {
+      v = v || {};
+      const openCount = Array.isArray(v.open_candidates) ? v.open_candidates.length : 0;
+      const filedCount = Array.isArray(v.filed) ? v.filed.length : 0;
+      const measuredCount = Array.isArray(v.measurements) ? v.measurements.length : 0;
+      const signals = Number(v.signal_count);
+      const when = v.last_run ? 'last pass ' + meetingsFormatTime(v.last_run) : 'no pass yet';
+      return openCount + ' open · ' + (Number.isFinite(signals) ? signals : 0) + ' signals · ' +
+        filedCount + ' filed · ' + measuredCount + ' measured · ' + when;
+    }
+
+    function meetingsImproveBodyHtml(v, shown) {
+      const cands = Array.isArray(v.open_candidates) ? v.open_candidates : [];
+      const filed = Array.isArray(v.filed) ? v.filed : [];
+      const limit = Math.max(MEETINGS_IMPROVE_PAGE, Number(shown) || 0);
+      const visible = cands.slice(0, limit).map(meetingsImproveCandidateHtml).join('');
+      const remaining = cands.length - limit;
+      const more = remaining > 0
+        ? '<button type="button" class="hv-btn btn-ghost btn-sm" id="' + MEETINGS_IMPROVE_MORE_ID +
+          '" data-ux-tier="beginner" data-action="meetingsImproveShowMore" title="Show the next ' + MEETINGS_IMPROVE_PAGE +
+          ' open candidates">Show more (' + remaining + ' more)</button>'
+        : (cands.length > MEETINGS_IMPROVE_PAGE ? '<span class="muted-xs">Showing all ' + cands.length + '</span>' : '');
+      return '<div class="meetings-improve-cols">' +
+        '<section><h4 class="section-label meetings-section-label">Open candidates</h4><ul class="meetings-improve-list">' +
+        (visible || '<li class="muted-xs">No candidate above the evidence threshold.</li>') + '</ul>' + more + '</section>' +
+        '<section><h4 class="section-label meetings-section-label">Filed items</h4><ul class="meetings-improve-list">' +
+        (filed.map(meetingsImproveFiledHtml).join('') || '<li class="muted-xs">Nothing filed yet.</li>') + '</ul></section></div>';
+    }
+
+    // A failed pass stays visible even when the card is folded or empty.
+    function meetingsImproveLastErrorHtml(v) {
+      return v.last_error
+        ? '<p class="kc-error muted-xs" role="status">Betty improvement last pass failed: ' + escapeHtml(v.last_error) + '</p>'
+        : '';
+    }
+
+    // meetingsImproveCardHtml renders the collapsible card at a given state, so
+    // the markup ships in the state the section is in: no frame draws it
+    // expanded and then folds it a moment later.
+    function meetingsImproveCardHtml(v, open, shown) {
+      const collapsed = !open;
+      const bodyId = MEETINGS_IMPROVE_BODY_ID;
+      return '<div class="meetings-improve dash-card' + (collapsed ? ' collapsed' : '') + '">' + meetingsImproveLastErrorHtml(v) +
+        '<div class="dash-card-header section-header-toggle" id="' + MEETINGS_IMPROVE_HEADER_ID + '"' +
+        ' role="button" tabindex="0" aria-expanded="' + (collapsed ? 'false' : 'true') + '"' +
+        ' aria-controls="' + bodyId + '" data-ux-tier="beginner"' +
+        ' data-action="meetingsImproveToggle" data-keydown-action="meetingsImproveSectionKey" data-arg-types="e" data-keys="*"' +
+        ' title="Collapse or expand the Betty improvement details">' +
+        '<span class="section-chevron' + (collapsed ? ' collapsed' : '') + '" aria-hidden="true">▼</span>' +
+        '<span class="dash-card-title"><span class="dash-card-title-text">🐝 Betty improvement</span></span>' +
+        '<span class="dash-card-badges"></span><span class="dash-card-actions"></span>' +
+        '<span class="dash-card-summary" id="' + MEETINGS_IMPROVE_SUMMARY_ID + '">' + escapeHtml(meetingsImproveSummaryText(v)) + '</span>' +
+        '</div>' +
+        // The body ships byte-for-byte as the live DOM serialises it after
+        // meetingsImproveApplyOpenState() has drawn the same state: inert=""
+        // (a bare `inert` round-trips with the empty value) while folded and
+        // no style attribute in either state, because the inline max-height
+        // toggleSection() writes is cleared once its transition is over.
+        // That is what lets setIfChanged() skip a poll that changed nothing.
+        '<div class="dash-card-body section-body' + (collapsed ? ' collapsed' : '') + '" id="' + bodyId + '"' +
+        (collapsed ? ' inert=""' : '') + '>' +
+        meetingsImproveBodyHtml(v, shown) + '</div></div>';
+    }
+
+    // With no candidates, nothing filed and nothing measured there is nothing
+    // to expand: a compact line replaces the card rather than an empty region.
+    function meetingsImproveEmptyLineHtml(v) {
+      return meetingsImproveLastErrorHtml(v) + '<p class="muted-xs meetings-improve-empty">🐝 Betty improvement: no candidate above the evidence threshold yet · ' +
+        escapeHtml(meetingsImproveSummaryText(v)) + '</p>';
+    }
+
+    function meetingsImproveMarkup(v, err, open, shown) {
+      // The fetch/HTTP error is never inside the collapsible, so folding the
+      // section cannot hide it.
+      if (err) return '<p class="kc-error muted-xs" role="alert">Betty improvement: ' + escapeHtml(err) + '</p>';
+      if (!v) return '';
+      const cands = Array.isArray(v.open_candidates) ? v.open_candidates : [];
+      const filed = Array.isArray(v.filed) ? v.filed : [];
+      const measured = Array.isArray(v.measurements) ? v.measurements.length : 0;
+      if (!cands.length && !filed.length && !measured) return meetingsImproveEmptyLineHtml(v);
+      return meetingsImproveCardHtml(v, open, shown);
+    }
+
+    // meetingsImproveApplyOpenState draws the state into the card through the
+    // shipped toggleSection(), which owns the chevron, aria-expanded and the
+    // .dash-card.collapsed summary CSS. persist:false keeps it out of
+    // localStorage. `inert` keeps a folded body out of the tab order, which
+    // max-height and pointer-events alone do not.
+    function meetingsImproveApplyOpenState(animate) {
+      const body = document.getElementById(MEETINGS_IMPROVE_BODY_ID);
+      if (!body) return;
+      if (typeof toggleSection === 'function') {
+        toggleSection(MEETINGS_IMPROVE_SECTION_ID, { collapsed: !_meetingsImproveOpen, persist: false, animate: animate === true });
+      } else if (body.classList) {
+        body.classList.toggle('collapsed', !_meetingsImproveOpen);
+      }
+      const open = _meetingsImproveOpen;
+      if (open) body.removeAttribute('inert'); else body.setAttribute('inert', '');
+      // toggleSection() leaves max-height inline either way: a px value
+      // during an animated fold or unfold, none once expanded. Neither is
+      // needed afterwards (.collapsed wins with !important and .section-body
+      // already resolves to max-height: none), so clearing it after the
+      // transition is invisible and keeps the next poll a no-op: the rendered
+      // markup carries no style attribute in either state.
+      const clearSectionStyle = () => {
+        if (_meetingsImproveOpen === open && document.getElementById(MEETINGS_IMPROVE_BODY_ID) === body) body.removeAttribute('style');
+      };
+      if (animate === true) setTimeout(clearSectionStyle, MEETINGS_IMPROVE_FOLD_MS); else clearSectionStyle();
+    }
+
+    function meetingsImproveToggle() {
+      if (!_meetingsImproveOpen) {
+        // Re-opening starts at the first page again, so the fold always shows
+        // the top candidates rather than wherever a previous session stopped.
+        // The first page is redrawn under the still-folded card, so that is
+        // what unfolds; the header keeps focus across the redraw.
+        _meetingsImproveShown = MEETINGS_IMPROVE_PAGE;
+        if (renderMeetingsImprove()) {
+          const header = document.getElementById(MEETINGS_IMPROVE_HEADER_ID);
+          if (header && typeof header.focus === 'function') header.focus();
+        }
+      }
+      _meetingsImproveOpen = !_meetingsImproveOpen;
+      meetingsImproveApplyOpenState(true);
+    }
+
+    // The header's keyboard contract, matching the other section headers:
+    // Enter and Space toggle, Escape folds an open section. Keys typed inside
+    // a nested control (the show-more button) never reach it.
+    function meetingsImproveSectionKey(ev) {
+      if (!ev) return;
+      const key = ev.key;
+      if (key !== 'Enter' && key !== ' ' && key !== 'Spacebar' && key !== 'Escape') return;
+      const header = this && this.nodeType === 1 ? this : null;
+      if (header && ev.target && ev.target !== header && ev.target.closest &&
+        ev.target.closest('button,a,input,select,textarea,[role="button"]')) return;
+      ev.preventDefault();
+      if (key === 'Escape') {
+        if (!_meetingsImproveOpen) return;
+        _meetingsImproveOpen = false;
+        meetingsImproveApplyOpenState(true);
         return;
       }
-      const v = _meetingsImprove;
-      if (!v) { host.innerHTML = ''; return; }
-      const cands = (v.open_candidates || []).map(meetingsImproveCandidateHtml).join('');
-      const filed = (v.filed || []).map(meetingsImproveFiledHtml).join('');
-      const measured = (v.measurements || []).length;
-      const when = v.last_run ? ' last pass ' + escapeHtml(meetingsFormatTime(v.last_run)) : ' no pass yet';
-      host.innerHTML = '<div class="meetings-improve">' +
-        '<div class="meetings-improve-head"><strong>🐝 Betty improvement</strong> ' +
-        '<span class="muted-xs">' + escapeHtml(String(v.signal_count || 0)) + ' signals · ' +
-        escapeHtml(String((v.filed || []).length)) + ' filed · ' + measured + ' measured ·' + when + '</span></div>' +
-        '<div class="meetings-improve-cols">' +
-        '<section><h4 class="section-label meetings-section-label">Open candidates</h4><ul class="meetings-improve-list">' +
-        (cands || '<li class="muted-xs">No candidate above the evidence threshold.</li>') + '</ul></section>' +
-        '<section><h4 class="section-label meetings-section-label">Filed items</h4><ul class="meetings-improve-list">' +
-        (filed || '<li class="muted-xs">Nothing filed yet.</li>') + '</ul></section></div></div>';
+      meetingsImproveToggle();
+    }
+
+    function meetingsImproveShowMore() {
+      _meetingsImproveShown += MEETINGS_IMPROVE_PAGE;
+      renderMeetingsImprove();
+      const more = document.getElementById(MEETINGS_IMPROVE_MORE_ID);
+      const target = more || document.getElementById(MEETINGS_IMPROVE_HEADER_ID);
+      if (target && typeof target.focus === 'function') target.focus();
+    }
+
+    // renderMeetingsImprove draws the card and reports whether it wrote. A
+    // poll that changes nothing keeps the DOM (and any focus in it): the
+    // markup already ships in the current open state, so the open-state pass
+    // runs only after a real write, where it would otherwise leave inline
+    // style the markup never emits and make every later poll look changed.
+    function renderMeetingsImprove() {
+      const host = document.getElementById(MEETINGS_IMPROVE_SECTION_ID);
+      if (!host) return false;
+      if (!meetingsIsOwner()) { host.innerHTML = ''; return true; }
+      const html = meetingsImproveMarkup(_meetingsImprove, _meetingsImproveError, _meetingsImproveOpen, _meetingsImproveShown);
+      let wrote = true;
+      if (typeof setIfChanged === 'function') wrote = setIfChanged(host, html) !== false;
+      else host.innerHTML = html;
+      if (wrote) meetingsImproveApplyOpenState(false);
+      return wrote;
     }
 
     async function loadMeetingsImprove() {

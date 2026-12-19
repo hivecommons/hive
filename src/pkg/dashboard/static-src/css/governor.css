@@ -1,6 +1,10 @@
     /* Governor uses the shared dash-card shell; the outer #governor node is only
        the reorder/collapse container so it does not draw a second frame. */
     .governor { margin-bottom: var(--sp-8); }
+    /* Runs empty state: what a run is, why the grid is empty, and the doc link.
+       Classed, not inline: the styling ratchet counts style= attributes. */
+    .runs-empty { color: var(--text-muted); font-size: var(--fs-sm); max-width: 70ch; }
+    .runs-empty-why { margin-top: var(--sp-1); }
     .gov-title { font-size: var(--fs-lg); font-weight: 700; margin-bottom: var(--sp-4); }
     .gov-boost { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: var(--sp-3) 0; }
     .gov-boost-active { padding: var(--sp-2) var(--sp-3); border: 1px solid var(--green); border-radius: 6px; }

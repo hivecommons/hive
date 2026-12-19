@@ -924,7 +924,7 @@ delivery trigger a full re-list:
 | --- | --- | --- | --- |
 | **Reconcile** | cadence tick — `governor.eval_interval_webhook_s` (default `900`) while webhooks are healthy, `governor.eval_interval_s` otherwise | full: lists issues and PRs for every tracked repo | Authoritative. Rebuilds the actionable snapshot from scratch and **overwrites** every webhook patch. If the pass fails outright (every repo refused: rate limit, 429, 5xx) the previous snapshot — patches included — stays published, marked stale for every repo (`stale_repos`, repo card `countsStale`), and the next tick retries; a repo refused on its own is served from its last-good enumeration the same way. |
 | **Webhook patch** | one delivery naming an issue/PR | one `GET` per item, debounced and coalesced | Upserts, moves or removes that single item in both the activity-monitor row and the governor's cached snapshot. Counted in `/api/status.webhookPatches`. |
-| **Cached cycle** | webhook wake, review wake, continuous-agent wake | dirty-PR detail refreshes only | Runs the governor's decision pass (kicks, automerge, stage moves) from the patched snapshot without listing. `source=cached` in the wake log; counted in `/api/status.cachedCycles`. Before the first reconcile has produced a snapshot a wake enumerates instead. |
+| **Cached cycle** | webhook wake, review wake, continuous-agent wake | dirty-PR detail refreshes only | Runs the governor's decision pass (kicks, automerge, stage moves) from the patched snapshot without listing. `source=cached` in the wake log; counted in `/api/status.cachedCycles`. Before the first reconcile has produced a snapshot, or while the held snapshot is stale for every repo (the last reconcile failed outright), a wake enumerates instead. If that enumeration also fails, the cycle plans from the last-good snapshot, filtered only by the recorded claims (open-PR ledger and live issue claims; nothing is written to GitHub from it). |
 
 Cadence ticks reconcile; webhooks keep the picture current in between. The
 priority order is accuracy of issue/PR state, then latency, then API thrift,
@@ -979,7 +979,14 @@ them exactly as before. What changes:
   the bound is kicked as-is, an older one is confirmed with one targeted
   `GET` (dropped from the kick if it closed or merged meanwhile), and a ref
   in a stale repo is withheld (`kick ref withheld: snapshot not fresh enough
-  to act on`). A kick whose refs all fail is not sent. A confirming read that
+  to act on`), except when the whole snapshot is stale (a hive-wide
+  enumeration refusal, not evidence the item closed): those last-good refs are
+  dispatched so the agent re-checks them (`kick ref allowed from last-good
+  snapshot`). A kick whose refs all fail is not sent; two consecutive cycles in
+  which every kick is withheld, or in which enumeration failed with no
+  last-good snapshot to plan from (no kick was ever assembled; the alert then
+  reads `stale repositories: 0`, `last good enumeration: unknown`), raise the
+  `kick-freshness-blackout` dashboard alert. A confirming read that
   errors is retried once; if it still fails the ref is kept with its
   freshness recorded as unknown (`kick ref unreadable: freshness unknown,
   kick allowed`) rather than treated as failed, since an unanswered read is

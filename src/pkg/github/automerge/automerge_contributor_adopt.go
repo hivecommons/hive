@@ -1026,7 +1026,7 @@ func ForkRerouteQuestion(author string) string {
 		who = "@" + a
 	}
 	return fmt.Sprintf("**Question (maintainer):** reroute this PR's follow-up work to another contributor, or leave it with %s?\n"+
-		"- **Reroute:** reply `/hive decision reroute` (any online contributor) or `/hive decision reroute @login` (a named one). Their hive pushes the fix here if the branch allows it, or opens a replacement PR that carries %s's commits and sign-off. Reroute on the dashboard row does the same.\n"+
+		"- **Reroute:** "+forkRerouteReplyInstruction+" Their hive pushes the fix here if the branch allows it, or opens a replacement PR that carries %s's commits and sign-off. Reroute on the dashboard row does the same.\n"+
 		"- **Leave it with %s:** move the PR back to `%s` by hand; the hive waits on %s again for the stage dwell, then asks again. Add `hold` instead to keep the hive off it altogether.",
 		who, who, who, stagelabels.ReturnedToContributor.Label(), who)
 }
@@ -3130,8 +3130,8 @@ func suppressedStageMove(body, label string, d writeback.Decision) string {
 	if d.Detail != "" {
 		why += " — " + d.Detail
 	}
-	return strings.Replace(body, "Moving to `"+label+"`",
-		"The hive would move this to `"+label+"`, but the write-back gate keeps its labels off this PR ("+why+"), so no label changes here. The hive tracks it at `"+label+"` and lists it on the dashboard", 1)
+	return strings.Replace(strings.Replace(body, "Moving to `"+label+"`",
+		"The hive would move this to `"+label+"`, but the write-back gate keeps its labels off this PR ("+why+"), so no label changes here. The hive tracks it at `"+label+"` and lists it on the dashboard", 1), forkRerouteReplyInstruction, forkRerouteDashboardInstruction, 1)
 }
 
 // adoptionCIPending reports whether the lane saw CI still running on the

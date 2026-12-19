@@ -458,6 +458,19 @@ type HubConfig struct {
 	// refused at load, because it could never take effect. Resolve through
 	// HasClankerAgentGrant/ClankerAgentAllowed.
 	ClankerAgentGrants []ClankerAgentGrant `yaml:"clanker_agent_grants,omitempty" json:"clanker_agent_grants,omitempty"`
+	// ClankerLaneClaimTTLS is how long a Clanker's lane claim
+	// (/api/contribute/role-work/{claim,renew}) is held without renewal. It
+	// exists because the claim is the ONLY thing that keeps an item away from
+	// every other worker: the lane claim store is in memory and expires on
+	// this deadline, so a Clanker that dies without releasing leaves its
+	// items unoffered for exactly this long. The default is deliberately
+	// short (see DefaultClankerLaneClaimTTLS) because renewal is one cheap
+	// HTTP call and a dead holder is the failure worth bounding. A relay
+	// renews at a third of this value, so nothing is lost to a single slow
+	// request. Zero means the default; the loader raises anything below
+	// MinClankerLaneClaimTTLS to that floor. Hot reload applies a new value to
+	// the next claim or renew without a restart.
+	ClankerLaneClaimTTLS int `yaml:"clanker_lane_claim_ttl_s,omitempty" json:"clanker_lane_claim_ttl_s,omitempty"`
 	// StandbyContributors is the hive-wide approved list for standby
 	// (RFC #7629): the GitHub logins whose relays may be offered work from a
 	// lane paused for budget. Approval is durable and lives here; a relay
