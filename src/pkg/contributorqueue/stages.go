@@ -4,9 +4,13 @@
 //
 // GitHub stays the source of truth. Every tool call here lands as a visible
 // artifact on the issue: a stage label, the `hive/claimed-by-human` label
-// every human-principal claim wears (pkg/claims), a ledger comment carrying `<!-- contributor-claim: <agent>:<expiry> -->`,
-// a PR link. The Store interface is the only GitHub writer; the service
-// performs no merge, no approval and never adds `approved-direction`.
+// every human-principal claim wears (pkg/claims), a ledger comment carrying
+// `<!-- contributor-claim: <agent>:<expiry> -->` and the canonical
+// `<!-- hive:claim kind=contributor -->` record the hive's issue reconciler
+// reads, a PR link. The Store interface is the only GitHub writer, and its
+// stage writes must go through stagelabels.Enforce (ADR-0025's single
+// writer; see stage-labels.md "One writer"). The service performs no merge,
+// no approval and never adds `approved-direction`.
 //
 // The stage labels are the state machine. A tool call that would move an
 // issue along an edge the machine does not have is refused with
@@ -25,7 +29,9 @@ import (
 // Stage labels the contributor MCP reads and writes, spelled by
 // pkg/stagelabels' Table so a renamed or retired stage cannot be
 // re-declared here. They are the full hive's queue vocabulary, so a
-// transition made here is one Hive's own lanes would have made.
+// transition made here is one the hive's issue reconciler would derive
+// from the same facts (the ledger's hive:claim record, the PR link, the
+// needs-human label).
 var (
 	StageActionable   = stagelabels.Actionable.Label()
 	StageClaimed      = stagelabels.Claimed.Label()
@@ -34,7 +40,10 @@ var (
 	// StageNeedsDecision is the issue-side park, stage/045-needs-decision:
 	// where report_blocked with needs_human leaves an issue. (stage/090 is
 	// a PR-only stage since hivecommons/hive#12528 and is never written.)
-	StageNeedsDecision          = stagelabels.IssueNeedsDecision.Label()
+	StageNeedsDecision = stagelabels.IssueNeedsDecision.Label()
+	// The PR review stages. An issue never carries one through these tools
+	// (it stays at 040 while its PR moves, stage-labels.md "the PR takes
+	// over"); they are named so a refusal can say where an item is.
 	StageReviewPending          = stagelabels.ReviewPending.Label()
 	StageFixing                 = stagelabels.Fixing.Label()
 	StageAwaitingMergeAdmission = stagelabels.AwaitingMergeAdmission.Label()
@@ -60,27 +69,29 @@ const (
 	NeedsHumanLabel = "needs-human"
 	// HiveLiteActionableLabel pools an issue for hive-lite's own workers. A
 	// claim removes it so hive-lite does not work the item in parallel; a
-	// release or reap restores it.
+	// release, report_blocked without needs_human, or a Reap by the writer
+	// that made the claim restores it. ReapRepo and a claim rebuilt after a
+	// restart do not: nothing on the issue records whether the claim took
+	// the label off.
 	HiveLiteActionableLabel = "hive-lite/actionable"
 	// HoldLabelPrefix opens the hive-scoped hold labels.
 	HoldLabelPrefix = "hive-pause/"
 )
 
-// legal lists, for each stage, the stages a contributor MCP tool may move
-// it to. The edges are the queue's own order (010→020→030/040→050→070→080
-// →100), the park edge to 045 from any working stage, and the edges back
-// to 010 (release, reap, a lapsed PR start, un-park), as
-// docs/labels-and-control-signals/stage-labels.md draws them.
+// legal lists, for each issue stage, the stages a contributor MCP tool may
+// move it to. Every edge is one docs/labels-and-control-signals/
+// stage-labels.md draws for an issue: 010→020 (claim), 020→030/040 and
+// 030→040 (PR under way / opened), 020→010 and 030→010 (released, or the
+// claim or start mark lapsed with no PR), 045→010 (un-park), and the park
+// to 045 that the needs-human label derives from any working stage. Past
+// 040 the PR takes over and the issue stays put, so 040 has no edge here
+// and no PR stage (050 onwards) appears at all.
 var legal = map[stagelabels.Stage][]stagelabels.Stage{
-	stagelabels.Actionable:             {stagelabels.Claimed},
-	stagelabels.Claimed:                {stagelabels.PRInProgress, stagelabels.CoveredByPR, stagelabels.Actionable, stagelabels.IssueNeedsDecision},
-	stagelabels.PRInProgress:           {stagelabels.CoveredByPR, stagelabels.ReviewPending, stagelabels.Actionable, stagelabels.IssueNeedsDecision},
-	stagelabels.CoveredByPR:            {stagelabels.ReviewPending, stagelabels.IssueNeedsDecision},
-	stagelabels.ReviewPending:          {stagelabels.Fixing, stagelabels.AwaitingMergeAdmission, stagelabels.IssueNeedsDecision},
-	stagelabels.Fixing:                 {stagelabels.ReviewPending, stagelabels.AwaitingMergeAdmission, stagelabels.IssueNeedsDecision},
-	stagelabels.AwaitingMergeAdmission: {stagelabels.MergeQueue, stagelabels.Fixing, stagelabels.IssueNeedsDecision},
-	stagelabels.MergeQueue:             {},
-	stagelabels.IssueNeedsDecision:     {stagelabels.Actionable},
+	stagelabels.Actionable:         {stagelabels.Claimed},
+	stagelabels.Claimed:            {stagelabels.PRInProgress, stagelabels.CoveredByPR, stagelabels.Actionable, stagelabels.IssueNeedsDecision},
+	stagelabels.PRInProgress:       {stagelabels.CoveredByPR, stagelabels.Actionable, stagelabels.IssueNeedsDecision},
+	stagelabels.CoveredByPR:        {},
+	stagelabels.IssueNeedsDecision: {stagelabels.Actionable},
 }
 
 // ErrIllegalTransition is a stage change the state machine does not allow.

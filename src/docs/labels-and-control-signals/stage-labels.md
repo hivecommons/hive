@@ -48,6 +48,17 @@ but not what the lanes think of the author tier or health, which they keep.
 Per issue the hooks also run in ledger order, so a release's re-read always
 follows its own claim's label writes rather than racing them
 (hivecommons/hive#14201).
+
+The contributor MCP queue (`src/pkg/contributorqueue`,
+[#25286](https://github.com/hivecommons/hive/issues/25286)) plans the stage
+moves an external agent's tool calls imply (claim, submit, release, park) and
+refuses any edge the issue graph below does not draw, but it performs them
+only through its `Store`. That `Store` is not wired yet; whatever implements
+it must route each `stage/*` write through `stagelabels.Enforce` like the
+claim hooks above, so the single-writer rule still holds. The queue's ledger
+comment also carries a `<!-- hive:claim who=<sponsor>/<name> kind=contributor -->`
+record, which the issue reconciler reads like any other claim marker, so the
+reconciler derives the same `020` the queue wrote instead of replacing it.
 The hub's label writes are also journaled against the item's `updated_at`
 from that read: the mutation journal otherwise treats "remove `stage/020`
 from #N" as applied forever, so a label another writer put back could never

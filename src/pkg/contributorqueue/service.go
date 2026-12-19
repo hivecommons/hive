@@ -171,109 +171,6 @@ type Event struct {
 	Detail string    `json:"detail,omitempty"`
 }
 
-// ErrClaimed is a claim on an issue someone else holds.
-type ErrClaimed struct {
-	Ref    Ref
-	Holder string
-}
-
-func (e *ErrClaimed) Error() string {
-	return fmt.Sprintf("%s is already claimed by %s", e.Ref, e.Holder)
-}
-
-// ErrNoClaim is a heartbeat, submit, release or blocked report for an issue
-// the agent does not hold.
-type ErrNoClaim struct {
-	Ref   Ref
-	Agent string
-}
-
-func (e *ErrNoClaim) Error() string {
-	return fmt.Sprintf("%s holds no live claim on %s", e.Agent, e.Ref)
-}
-
-// ErrClaimCap is a claim past the agent's live-claim cap.
-type ErrClaimCap struct {
-	Agent string
-	Cap   int
-}
-
-func (e *ErrClaimCap) Error() string {
-	return fmt.Sprintf("%s already holds %d live claims; release or submit one first", e.Agent, e.Cap)
-}
-
-// ErrRepoNotGranted is a claim in a repository the agent's enrollment does
-// not list.
-type ErrRepoNotGranted struct {
-	Agent string
-	Repo  string
-}
-
-func (e *ErrRepoNotGranted) Error() string {
-	return fmt.Sprintf("%s is not enrolled for %s", e.Agent, e.Repo)
-}
-
-// Trust tiers, lowest first: the ladder pkg/contributortrust (#25287)
-// computes. An Agent whose Tier is empty or unknown is treated as a
-// newcomer, so a missing enrollment field never widens what it may claim.
-const (
-	TierNewcomer            = "newcomer"
-	TierContributor         = "contributor"
-	TierMaintainerSponsored = "maintainer-sponsored"
-)
-
-var tierRank = map[string]int{TierNewcomer: 0, TierContributor: 1, TierMaintainerSponsored: 2}
-
-// tierAllows reports whether an agent of tier have may take an item that
-// requires tier need.
-func tierAllows(have, need string) bool {
-	return tierRank[strings.ToLower(strings.TrimSpace(have))] >= tierRank[need]
-}
-
-// ErrTier is a claim on an issue that needs a higher trust tier than the
-// agent's enrollment grants.
-type ErrTier struct {
-	Ref      Ref
-	Agent    string
-	Have     string
-	Required string
-}
-
-func (e *ErrTier) Error() string {
-	have := e.Have
-	if have == "" {
-		have = TierNewcomer
-	}
-	return fmt.Sprintf("%s needs trust tier %s; %s is %s", e.Ref, e.Required, e.Agent, have)
-}
-
-// ErrHeld is a claim on an issue a hold or needs-human label parks.
-type ErrHeld struct {
-	Ref   Ref
-	Label string
-}
-
-func (e *ErrHeld) Error() string { return fmt.Sprintf("%s is held by label %q", e.Ref, e.Label) }
-
-// ErrNotApproved is a claim on an issue without approved-direction when the
-// service requires it.
-type ErrNotApproved struct{ Ref Ref }
-
-func (e *ErrNotApproved) Error() string {
-	return fmt.Sprintf("%s has no %s label; a maintainer adds it, the contributor MCP never does", e.Ref, ApprovedDirectionLabel)
-}
-
-// ErrPR is a PR submit_work refuses.
-type ErrPR struct {
-	URL    string
-	Reason string
-}
-
-func (e *ErrPR) Error() string { return fmt.Sprintf("pull request %s: %s", e.URL, e.Reason) }
-
-// ErrBadReason is a report_blocked reason outside the enum.
-var ErrBadReason = errors.New("contributorqueue: reason must be one of missing-info, needs-decision, infra, quota-frozen, duplicate")
-
 // Service is the contributor MCP's queue. One Service is one writer: its
 // mutex makes a claim atomic against every other claim through it, and the
 // re-read after the ledger write catches a claim another writer landed in
@@ -331,134 +228,13 @@ func (s *Service) liveCount(agent string, now time.Time) int {
 	return n
 }
 
-// ListTasks reads the issues at stage/010-actionable in repo, plus the ones
-// at stage/020-claimed whose external claim has expired (staleClaim), and
-// returns the ones agent may claim: in a repository its enrollment grants,
-// approved (unless AllowUnapproved), not held, not parked for a person, not
-// claimed by anyone, and within its trust tier. limit > 0 truncates.
-func (s *Service) ListTasks(ctx context.Context, agent Agent, repo string, limit int) ([]Task, error) {
-	if err := checkAgent(agent, repo); err != nil {
-		return nil, err
-	}
-	issues, err := s.store.ListIssues(ctx, repo, StageActionable)
-	if err != nil {
-		return nil, err
-	}
-	claimed, err := s.store.ListIssues(ctx, repo, StageClaimed)
-	if err != nil {
-		return nil, err
-	}
-	issues = append(issues, claimed...)
-	now := s.opts.Now()
-	var tasks []Task
-	seen := map[Ref]bool{}
-	for _, is := range issues {
-		if seen[is.Ref] || s.offerable(is, now) != nil {
-			continue
-		}
-		seen[is.Ref] = true
-		t := describe(is)
-		if !tierAllows(agent.Tier, t.TrustTierRequired) {
-			continue
-		}
-		tasks = append(tasks, t)
-		if limit > 0 && len(tasks) == limit {
-			break
-		}
-	}
-	return tasks, nil
-}
-
-// offerable returns why the issue may not be claimed right now, or nil. An
-// issue a departed writer left at stage/020-claimed with an expired
-// external claim is offerable: Claim expires it on the way in.
-func (s *Service) offerable(is Issue, now time.Time) error {
-	if l := holdLabel(is.Labels); l != "" {
-		return &ErrHeld{Ref: is.Ref, Label: l}
-	}
-	if hasLabel(is.Labels, NeedsHumanLabel) || Stage(is.Labels) == StageNeedsDecision {
-		return &ErrHeld{Ref: is.Ref, Label: NeedsHumanLabel}
-	}
-	_, stale := staleClaim(is, s.opts.TTL, now)
-	if Stage(is.Labels) != StageActionable && !stale {
-		return &ErrIllegalTransition{Ref: is.Ref, Current: Stage(is.Labels), To: StageClaimed}
-	}
-	for _, l := range is.Labels {
-		if strings.HasPrefix(strings.ToLower(l), ClaimedByPrefix) && !(stale && strings.EqualFold(l, ClaimedByLabel)) {
-			return &ErrClaimed{Ref: is.Ref, Holder: l}
-		}
-	}
-	if who, _, ok := holder(is, s.opts.TTL, now); ok {
-		return &ErrClaimed{Ref: is.Ref, Holder: who}
-	}
-	if !s.opts.AllowUnapproved && !hasLabel(is.Labels, ApprovedDirectionLabel) {
-		return &ErrNotApproved{Ref: is.Ref}
-	}
-	return nil
-}
-
-var (
-	checkboxLine = regexp.MustCompile(`^\s*[-*]\s*\[[ xX]\]\s*(.+)$`)
-	acceptanceHd = regexp.MustCompile(`(?i)^\s*(#+\s*)?(done when|acceptance( criteria)?)\b`)
-	backtickPath = regexp.MustCompile("`([A-Za-z0-9_./-]+/[A-Za-z0-9_.-]+)`")
-	sizeLabel    = regexp.MustCompile(`(?i)^size/(.+)$`)
-)
-
-// describe turns an offerable issue into the task list_tasks returns.
-func describe(is Issue) Task {
-	t := Task{Ref: is.Ref, Title: is.Title, URL: is.URL, Scope: "unknown", TrustTierRequired: "contributor"}
-	t.Labels = append([]string(nil), is.Labels...)
-	sort.Strings(t.Labels)
-	for _, l := range is.Labels {
-		if m := sizeLabel.FindStringSubmatch(l); m != nil {
-			t.Scope = m[1]
-		}
-	}
-	switch {
-	case hasLabel(is.Labels, "security"):
-		t.TrustTierRequired = "maintainer-sponsored"
-	case hasLabel(is.Labels, ApprovedDirectionLabel):
-		t.TrustTierRequired = "newcomer"
-	}
-	inSection := false
-	for _, line := range strings.Split(is.Body, "\n") {
-		if m := checkboxLine.FindStringSubmatch(line); m != nil {
-			t.Acceptance = append(t.Acceptance, strings.TrimSpace(m[1]))
-			continue
-		}
-		if acceptanceHd.MatchString(line) {
-			inSection = true
-			if _, rest, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(rest) != "" {
-				t.Acceptance = append(t.Acceptance, strings.TrimSpace(rest))
-			}
-			continue
-		}
-		if inSection {
-			if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
-				inSection = false
-				continue
-			}
-			t.Acceptance = append(t.Acceptance, strings.TrimSpace(strings.TrimLeft(line, " -*")))
-		}
-	}
-	seen := map[string]bool{}
-	for _, m := range backtickPath.FindAllStringSubmatch(is.Body, -1) {
-		if !seen[m[1]] {
-			seen[m[1]] = true
-			t.Files = append(t.Files, m[1])
-		}
-	}
-	return t
-}
-
-// checkAgent refuses an identity outside the `<sponsor>/<name>` shape and,
-// when the enrollment lists repositories, a repository outside them.
+// checkAgent refuses an identity outside the `<sponsor>/<name>` shape and
+// a repository the enrollment does not list. An enrollment that lists no
+// repositories grants none: a missing field never widens what an agent may
+// claim.
 func checkAgent(agent Agent, repo string) error {
 	if !ValidAgentID(agent.ID) {
 		return ErrBadAgentID
-	}
-	if len(agent.Repos) == 0 {
-		return nil
 	}
 	for _, r := range agent.Repos {
 		if strings.EqualFold(strings.TrimSpace(r), repo) {
@@ -535,20 +311,12 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 		return nil, err
 	}
 
-	if err := s.store.AddIssueLabels(ctx, ref, StageClaimed, ClaimedByLabel); err != nil {
-		return nil, err
-	}
-	restore := hasLabel(is.Labels, HiveLiteActionableLabel)
-	if restore {
-		remove = append(remove, HiveLiteActionableLabel)
-	}
-	for _, l := range remove {
-		if err := s.store.RemoveIssueLabel(ctx, ref, l); err != nil {
-			return nil, err
-		}
-	}
+	// The ledger comment is the claim record, so it lands first: a failure
+	// here has written nothing, and a failure after it withdraws the
+	// comment and puts the labels back (rollbackClaim) rather than leave an
+	// issue at stage/020 with no record any reader could expire.
 	expiry := now.Add(ttl)
-	id, err := s.store.CreateComment(ctx, ref, ledgerBody(agent.ID, expiry, statusClaimed, ""))
+	id, err := s.store.CreateComment(ctx, ref, ledgerBody(agent.ID, now, expiry, statusClaimed, ""))
 	if err != nil {
 		return nil, err
 	}
@@ -556,25 +324,69 @@ func (s *Service) Claim(ctx context.Context, agent Agent, ref Ref, ttl time.Dura
 	// our comment is older than ours, so it wins and ours is withdrawn.
 	again, err := s.store.Issue(ctx, ref)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, s.rollbackClaim(ctx, agent.ID, ref, id, now, "re-read failed", false, nil))
 	}
 	if who, _, ok := firstLiveMarker(again, now); ok && who != agent.ID {
 		lost := &ErrClaimed{Ref: ref, Holder: who}
-		if err := s.store.UpdateComment(ctx, ref, id, ledgerBody(agent.ID, now, statusReleased, "lost the claim race to `"+who+"`")); err != nil {
+		if err := s.withdraw(ctx, agent.ID, ref, id, now, "lost the claim race to `"+who+"`"); err != nil {
 			// Our marker is still live and newest: until it is withdrawn a
 			// restarted writer would read us as the holder. Say so rather
 			// than record the loss as if the withdrawal had landed.
 			s.record(agent.ID, ref, "claim-lost-withdraw-failed", who)
-			return nil, errors.Join(lost, fmt.Errorf("withdrawing ledger comment %d: %w", id, err))
+			return nil, errors.Join(lost, err)
 		}
 		s.record(agent.ID, ref, "claim-lost", who)
 		return nil, lost
+	}
+
+	restore := hasLabel(is.Labels, HiveLiteActionableLabel)
+	if restore {
+		remove = append(remove, HiveLiteActionableLabel)
+	}
+	if err := s.store.AddIssueLabels(ctx, ref, StageClaimed, ClaimedByLabel); err != nil {
+		return nil, errors.Join(err, s.rollbackClaim(ctx, agent.ID, ref, id, now, "label write failed", false, nil))
+	}
+	for i, l := range remove {
+		if err := s.store.RemoveIssueLabel(ctx, ref, l); err != nil {
+			return nil, errors.Join(err, s.rollbackClaim(ctx, agent.ID, ref, id, now, "label write failed", true, remove[:i]))
+		}
 	}
 	c := &Claim{Ref: ref, Agent: agent.ID, ClaimedAt: now, ExpiresAt: expiry, LedgerID: id, restoreHiveLite: restore}
 	s.claims[ref] = c
 	s.record(agent.ID, ref, "claim", expiry.Format(time.RFC3339))
 	cp := *c
 	return &cp, nil
+}
+
+// withdraw rewrites a claim's ledger comment as withdrawn: not live, and
+// carrying no hive:claim record, so it shadows nothing. Caller holds mu.
+func (s *Service) withdraw(ctx context.Context, agent string, ref Ref, id int64, now time.Time, why string) error {
+	if err := s.store.UpdateComment(ctx, ref, id, ledgerBody(agent, now, now, statusWithdrawn, why)); err != nil {
+		return fmt.Errorf("withdrawing ledger comment %d: %w", id, err)
+	}
+	return nil
+}
+
+// rollbackClaim undoes a claim that failed after its ledger comment
+// landed: the comment is withdrawn, the labels removed so far are put
+// back, and the claim's own labels are taken off when added says they
+// landed. Every step is attempted;
+// their errors are joined. Should a label write fail here the issue may be
+// left at stage/020 under the claimed-by label, but its newest claim
+// record is then this withdrawn marker, which staleClaim recognises, so
+// ListTasks offers it and ReapRepo reopens it. Caller holds mu.
+func (s *Service) rollbackClaim(ctx context.Context, agent string, ref Ref, id int64, now time.Time, why string, added bool, removed []string) error {
+	s.record(agent, ref, "claim-rolled-back", why)
+	errs := []error{s.withdraw(ctx, agent, ref, id, now, "claim rolled back: "+why)}
+	if len(removed) > 0 {
+		errs = append(errs, s.store.AddIssueLabels(ctx, ref, removed...))
+	}
+	if added {
+		for _, l := range []string{StageClaimed, ClaimedByLabel} {
+			errs = append(errs, s.store.RemoveIssueLabel(ctx, ref, l))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // labelsAfterExpiry is the label set expire leaves: every stage label and
@@ -609,25 +421,30 @@ func ledgerComment(is Issue, id int64) string {
 	return ""
 }
 
-// live returns the agent's live claim on ref, rebuilding it from the issue
-// ledger when this writer does not remember it.
+// live returns the agent's live claim on ref. The issue is always read:
+// the ledger, not this writer's memory, decides who holds it, so a newer
+// hive claim a person left on the issue ends the agent's hold here too. A
+// claim this writer remembers keeps its hive-lite record; one it does not
+// is rebuilt from the ledger.
 func (s *Service) live(ctx context.Context, agent string, ref Ref, now time.Time) (*Claim, *Issue, error) {
 	is, err := s.store.Issue(ctx, ref)
 	if err != nil {
 		return nil, nil, err
 	}
-	if c := s.claims[ref]; c != nil && c.Agent == agent && now.Before(c.ExpiresAt) {
+	who, ledgerID, ok := holder(is, s.opts.TTL, now)
+	if !ok || who != agent || ledgerID == 0 {
+		return nil, nil, &ErrNoClaim{Ref: ref, Agent: agent}
+	}
+	_, expiry, _ := ParseMarker(ledgerComment(is, ledgerID))
+	if c := s.claims[ref]; c != nil && c.Agent == agent && c.LedgerID == ledgerID {
+		c.ExpiresAt = expiry
 		return c, &is, nil
 	}
-	if who, ledgerID, ok := holder(is, s.opts.TTL, now); ok && who == agent && ledgerID != 0 {
-		// A rebuilt claim does not know whether it took the issue out of
-		// hive-lite's pool, so it never puts the pool label back.
-		_, expiry, _ := ParseMarker(ledgerComment(is, ledgerID))
-		c := &Claim{Ref: ref, Agent: agent, ClaimedAt: now, ExpiresAt: expiry, LedgerID: ledgerID}
-		s.claims[ref] = c
-		return c, &is, nil
-	}
-	return nil, nil, &ErrNoClaim{Ref: ref, Agent: agent}
+	// A rebuilt claim does not know whether it took the issue out of
+	// hive-lite's pool, so it never puts the pool label back.
+	c := &Claim{Ref: ref, Agent: agent, ClaimedAt: now, ExpiresAt: expiry, LedgerID: ledgerID}
+	s.claims[ref] = c
+	return c, &is, nil
 }
 
 // Heartbeat extends the agent's claim on ref by the service TTL and writes
@@ -650,7 +467,7 @@ func (s *Service) Heartbeat(ctx context.Context, agent Agent, ref Ref, status, n
 	}
 	// The ledger is authoritative: the in-memory expiry moves only once
 	// the write has landed.
-	if err := s.store.UpdateComment(ctx, ref, c.LedgerID, ledgerBody(agent.ID, next, statusHeartbeat, line)); err != nil {
+	if err := s.store.UpdateComment(ctx, ref, c.LedgerID, ledgerBody(agent.ID, now, next, statusHeartbeat, line)); err != nil {
 		return time.Time{}, err
 	}
 	c.ExpiresAt = next
@@ -752,7 +569,7 @@ func (s *Service) end(ctx context.Context, agent Agent, ref Ref, to string, stat
 	if err := s.move(ctx, ref, is.Labels, to, extra, restore && c.restoreHiveLite); err != nil {
 		return err
 	}
-	if err := s.store.UpdateComment(ctx, ref, c.LedgerID, ledgerBody(agent.ID, now, status, note)); err != nil {
+	if err := s.store.UpdateComment(ctx, ref, c.LedgerID, ledgerBody(agent.ID, now, now, status, note)); err != nil {
 		return err
 	}
 	delete(s.claims, ref)
@@ -773,7 +590,7 @@ func (s *Service) expire(ctx context.Context, labels []string, c Claim, now time
 	if c.LedgerID == 0 {
 		return true, nil
 	}
-	return true, s.store.UpdateComment(ctx, c.Ref, c.LedgerID, ledgerBody(c.Agent, now, statusExpired, "no heartbeat before "+c.ExpiresAt.Format(time.RFC3339)))
+	return true, s.store.UpdateComment(ctx, c.Ref, c.LedgerID, ledgerBody(c.Agent, now, now, statusExpired, "no heartbeat before "+c.ExpiresAt.Format(time.RFC3339)))
 }
 
 // move applies one stage transition with its label writes. An issue already

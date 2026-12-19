@@ -76,6 +76,10 @@ const (
 	statusReleased  ledgerStatus = "released"
 	statusBlocked   ledgerStatus = "blocked"
 	statusExpired   ledgerStatus = "expired"
+	// statusWithdrawn is a race loser's comment: it never held the issue,
+	// so it carries no hive:claim record at all (an ended record would be
+	// newer than the winner's and shadow it in issueclaim.Latest).
+	statusWithdrawn ledgerStatus = "withdrawn"
 )
 
 // live reports whether the status describes a claim that still stands.
@@ -91,17 +95,34 @@ func neutralise(text string) string {
 	return markerDelimiters.Replace(text)
 }
 
-// ledgerBody renders the ledger comment: the marker, then one line a person
-// can read, then the agent's own words (note), when any, with comment
-// delimiters neutralised.
-func ledgerBody(agent string, expiry time.Time, status ledgerStatus, note string) string {
+// ledgerBody renders the ledger comment: the contributor-claim marker,
+// the canonical `<!-- hive:claim kind=contributor -->` record the hive's
+// own claim readers understand, then one line a person can read, then the
+// agent's own words (note), when any, with comment delimiters neutralised.
+//
+// The hive:claim record is what makes the claim visible to the rest of the
+// hive: the issue stage reconciler (pkg/github issue_claims.go) builds its
+// claim fact from that marker in App-authored comments, so without it a
+// claim at stage/020 would be derived back to 010. A live claim records
+// at=<this write> until=<expiry>, so the hive's TTL clamp (at + ttl) never
+// shortens a heartbeated claim; an ended claim records until=at so it reads
+// as lapsed and shadows any older record; a withdrawn race loser records
+// none.
+func ledgerBody(agent string, at, expiry time.Time, status ledgerStatus, note string) string {
 	var b strings.Builder
 	b.WriteString(Marker(agent, expiry))
 	b.WriteString("\n")
-	if status.live() {
+	switch {
+	case status.live():
+		b.WriteString(hiveClaimRecord(agent, at, expiry))
+		b.WriteString("\n")
 		fmt.Fprintf(&b, "🔒 Claimed by external agent `%s` through the contributor MCP. The claim lasts until %s and renews on heartbeat.",
 			agent, expiry.UTC().Format(time.RFC3339))
-	} else {
+	case status == statusWithdrawn:
+		fmt.Fprintf(&b, "🔓 Claim by external agent `%s` withdrawn at %s.", agent, expiry.UTC().Format(time.RFC3339))
+	default:
+		b.WriteString(hiveClaimRecord(agent, expiry, expiry))
+		b.WriteString("\n")
 		fmt.Fprintf(&b, "🔓 Claim by external agent `%s` ended (%s) at %s.", agent, status, expiry.UTC().Format(time.RFC3339))
 	}
 	if note = strings.TrimSpace(neutralise(note)); note != "" {
@@ -111,26 +132,59 @@ func ledgerBody(agent string, expiry time.Time, status ledgerStatus, note string
 	return b.String()
 }
 
-// holder returns who holds the issue at now: the newest live
-// contributor-claim marker, the latest live `<!-- hive:claim -->` marker
-// (issueclaim.Resolve), or an assignee, who parks the issue for as long as
-// the assignment stands. ledgerID is the comment carrying the contributor
-// marker, when the holder is an external agent. Ended markers are skipped,
-// not stopped at: a race loser's withdrawn comment is newer than the
-// winner's live one and must not shadow it.
+// hiveClaimRecord is the canonical issueclaim marker for an external
+// agent's claim. kind=contributor maps to hive/claimed-by-human in
+// pkg/claims, the label Claim itself writes.
+func hiveClaimRecord(agent string, at, until time.Time) string {
+	return fmt.Sprintf("%s who=%s kind=contributor at=%s until=%s %s", issueclaim.MarkerPrefix, agent,
+		at.UTC().Format(time.RFC3339), until.UTC().Format(time.RFC3339), issueclaim.MarkerSuffix)
+}
+
+// holder returns who holds the issue at now: whichever is newer of the
+// newest live contributor-claim marker and the latest live hive claim
+// recorded outside the contributor ledger (issueclaim.Latest over the
+// issue body and every comment without a contributor marker), else an
+// assignee, who parks the issue for as long as the assignment stands.
+// ledgerID is the comment carrying the contributor marker, when the holder
+// is an external agent. Ended markers are skipped, not stopped at: a race
+// loser's withdrawn comment is newer than the winner's live one and must
+// not shadow it. A person's `<!-- hive:claim -->` posted after the agent's
+// ledger comment supersedes the agent's claim: comments are listed oldest
+// first and the ledger is edited in place, so position is claim order.
 func holder(is Issue, ttl time.Duration, now time.Time) (who string, ledgerID int64, ok bool) {
+	ledgerIdx := -1
+	var ledgerAgent string
 	for i := len(is.Comments) - 1; i >= 0; i-- {
 		if agent, expiry, found := ParseMarker(is.Comments[i].Body); found && now.Before(expiry) {
-			return agent, is.Comments[i].ID, true
+			ledgerIdx, ledgerAgent = i, agent
+			break
 		}
 	}
-	bodies := make([]string, 0, len(is.Comments)+1)
-	bodies = append(bodies, is.Body)
-	for _, c := range is.Comments {
+	// Hive claims outside the contributor ledger, with the comment index
+	// each sits at (-1 for the issue body).
+	bodies := []string{is.Body}
+	at := []int{-1}
+	for i, c := range is.Comments {
+		if _, _, found := ParseMarker(c.Body); found {
+			continue
+		}
 		bodies = append(bodies, c.Body)
+		at = append(at, i)
 	}
-	if c, live := issueclaim.Resolve(bodies, is.Assignees, is.UpdatedAt, ttl, now); live {
-		return c.Identity, 0, true
+	if c, found := issueclaim.Latest(bodies, ttl); found && c.Live(now) {
+		pos := -1
+		for j := len(bodies) - 1; j >= 0; j-- {
+			if m, ok := issueclaim.ParseMarker(bodies[j]); ok && m.Identity == c.Identity && m.StartedAt.Equal(c.StartedAt) {
+				pos = at[j]
+				break
+			}
+		}
+		if ledgerIdx < 0 || pos > ledgerIdx {
+			return c.Identity, 0, true
+		}
+	}
+	if ledgerIdx >= 0 {
+		return ledgerAgent, is.Comments[ledgerIdx].ID, true
 	}
 	for _, login := range is.Assignees {
 		if login = strings.TrimSpace(login); login != "" {

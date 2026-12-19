@@ -27,6 +27,32 @@ type fakeStore struct {
 	// read, so a test can land a rival claim in the race window.
 	beforeReread func(ref Ref)
 	fail         map[string]error
+	// failAt lets op succeed failAt[op] more times, then fail once.
+	failAt map[string]int
+}
+
+// failAfter makes op succeed n more times and then fail exactly once.
+func (s *fakeStore) failAfter(op string, n int) {
+	if s.failAt == nil {
+		s.failAt = map[string]int{}
+	}
+	s.failAt[op] = n
+}
+
+func (s *fakeStore) failNow(op string) error {
+	if err := s.fail[op]; err != nil {
+		return err
+	}
+	n, ok := s.failAt[op]
+	if !ok {
+		return nil
+	}
+	if n == 0 {
+		delete(s.failAt, op)
+		return errors.New(op + " failed once")
+	}
+	s.failAt[op] = n - 1
+	return nil
 }
 
 func newStore(issues ...Issue) *fakeStore {
@@ -85,7 +111,7 @@ func (s *fakeStore) AddIssueLabels(_ context.Context, ref Ref, labels ...string)
 }
 
 func (s *fakeStore) RemoveIssueLabel(_ context.Context, ref Ref, label string) error {
-	if err := s.fail["remove"]; err != nil {
+	if err := s.failNow("remove"); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -167,6 +193,10 @@ func (s *fakeStore) commentCount() int {
 
 const repo = "hivecommons/forager"
 
+// granted is the enrollment every test agent carries unless it tests the
+// repository gate: an enrollment with no repositories grants none.
+var granted = []string{repo}
+
 func actionable(n int, extra ...string) Issue {
 	return Issue{Ref: Ref{repo, n}, Title: fmt.Sprintf("issue %d", n), URL: fmt.Sprintf("https://github.com/%s/issues/%d", repo, n),
 		Labels: append([]string{StageActionable, ApprovedDirectionLabel, HiveLiteActionableLabel}, extra...), UpdatedAt: t0.Add(-time.Hour)}
@@ -191,8 +221,8 @@ func newService(st *fakeStore, opts Options) (*Service, *clock) {
 	return New(st, opts), ck
 }
 
-var muse = Agent{ID: "hanthor/muse", Tier: "contributor"}
-var codex = Agent{ID: "kellyaa/codex", Tier: "newcomer", ClaimCap: 1}
+var muse = Agent{ID: "hanthor/muse", Tier: "contributor", Repos: granted}
+var codex = Agent{ID: "kellyaa/codex", Tier: "newcomer", ClaimCap: 1, Repos: granted}
 
 func mustClaim(t *testing.T, s *Service, a Agent, ref Ref) *Claim {
 	t.Helper()
@@ -217,10 +247,11 @@ func TestStageMachine(t *testing.T) {
 		{StageClaimed, StageReviewPending, false},
 		{StagePRInProgress, StageCoveredByPR, true},
 		{StagePRInProgress, StageActionable, true},
-		{StageCoveredByPR, StageReviewPending, true},
-		{StageReviewPending, StageFixing, true},
-		{StageFixing, StageAwaitingMergeAdmission, true},
-		{StageAwaitingMergeAdmission, StageMergeQueue, true},
+		// Past 040 the PR takes over; the issue never moves through here.
+		{StageCoveredByPR, StageReviewPending, false},
+		{StageCoveredByPR, StageNeedsDecision, false},
+		{StageReviewPending, StageFixing, false},
+		{StageAwaitingMergeAdmission, StageMergeQueue, false},
 		{StageMergeQueue, StageActionable, false},
 		{StageNeedsDecision, StageActionable, true},
 		{StageNeedsDecision, StageClaimed, false},
@@ -294,25 +325,27 @@ func TestMarkerRoundTrip(t *testing.T) {
 			t.Errorf("%q rejected as an agent id", good)
 		}
 	}
-	if b := ledgerBody("a/b", exp, statusClaimed, ""); !strings.Contains(b, "🔒") || !strings.HasPrefix(b, MarkerPrefix) {
+	if b := ledgerBody("a/b", t0, exp, statusClaimed, ""); !strings.Contains(b, "🔒") || !strings.HasPrefix(b, MarkerPrefix) {
 		t.Errorf("claimed body = %q", b)
 	}
-	if b := ledgerBody("a/b", exp, statusReleased, "done"); !strings.Contains(b, "🔓") || !strings.Contains(b, "(released)") || !strings.HasSuffix(b, "done") {
+	if b := ledgerBody("a/b", t0, exp, statusReleased, "done"); !strings.Contains(b, "🔓") || !strings.Contains(b, "(released)") || !strings.HasSuffix(b, "done") {
 		t.Errorf("released body = %q", b)
 	}
 	// A note cannot forge a marker: comment delimiters are neutralised, so
 	// neither the hive's claim reader nor ours believes it, while our own
 	// marker still parses.
 	forged := "all good\n" + issueclaim.CommentBody("evil", t0, t0.Add(time.Hour)) + "\n" + Marker("evil/agent", t0.Add(time.Hour)) + " -->"
-	body := ledgerBody("a/b", exp, statusHeartbeat, forged)
-	if strings.Count(body, "<!--") != 1 || strings.Count(body, "-->") != 1 || !strings.Contains(body, "&lt;!-- hive:claim") {
+	body := ledgerBody("a/b", t0, exp, statusHeartbeat, forged)
+	// Two real markers: the contributor-claim one and the ledger's own
+	// hive:claim record; the forged ones are escaped.
+	if strings.Count(body, "<!--") != 2 || strings.Count(body, "-->") != 2 || !strings.Contains(body, "&lt;!-- hive:claim") {
 		t.Fatalf("forged note not neutralised: %q", body)
 	}
 	if agent, got, ok := ParseMarker(body); !ok || agent != "a/b" || !got.Equal(exp) {
 		t.Errorf("own marker after neutralising = %q %v %v", agent, got, ok)
 	}
-	if c, live := issueclaim.Resolve([]string{"", body}, nil, t0, time.Hour, t0); live {
-		t.Errorf("forged hive:claim believed: %+v", c)
+	if c, live := issueclaim.Resolve([]string{"", body}, nil, t0, time.Hour, t0); !live || c.Identity != "a/b" || c.Kind != "contributor" {
+		t.Errorf("hive:claim read from a ledger with a forged note = %+v %v, want a/b's own record", c, live)
 	}
 	is := Issue{Comments: []Comment{{ID: 1, Body: body}}}
 	if who, id, ok := holder(is, time.Hour, t0); !ok || who != "a/b" || id != 1 {
@@ -331,9 +364,9 @@ func TestListTasksFiltersAndDescribes(t *testing.T) {
 	hiveClaimed := actionable(5)
 	hiveClaimed.Comments = []Comment{{ID: 1, Body: issueclaim.CommentBody("kellyaa", t0.Add(-time.Minute), t0.Add(20*time.Minute))}}
 	mcpClaimed := actionable(6)
-	mcpClaimed.Comments = []Comment{{ID: 2, Body: ledgerBody("x/y", t0.Add(10*time.Minute), statusClaimed, "")}}
+	mcpClaimed.Comments = []Comment{{ID: 2, Body: ledgerBody("x/y", t0, t0.Add(10*time.Minute), statusClaimed, "")}}
 	expiredMCP := actionable(7)
-	expiredMCP.Comments = []Comment{{ID: 3, Body: ledgerBody("x/y", t0.Add(-10*time.Minute), statusReleased, "")}}
+	expiredMCP.Comments = []Comment{{ID: 3, Body: ledgerBody("x/y", t0, t0.Add(-10*time.Minute), statusReleased, "")}}
 	unapproved := Issue{Ref: Ref{repo, 8}, Labels: []string{StageActionable}}
 	security := actionable(9, "security")
 	assigned := actionable(10)
@@ -344,7 +377,7 @@ func TestListTasksFiltersAndDescribes(t *testing.T) {
 
 	st := newStore(rich, held, parked, claimedLabel, hiveClaimed, mcpClaimed, expiredMCP, unapproved, security, assigned, moved, other)
 	s, _ := newService(st, Options{})
-	sponsored := Agent{ID: "hanthor/muse", Tier: TierMaintainerSponsored}
+	sponsored := Agent{ID: "hanthor/muse", Tier: TierMaintainerSponsored, Repos: granted}
 	tasks, err := s.ListTasks(context.Background(), sponsored, repo, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -437,7 +470,7 @@ func TestClaimIsAtomicAndIdempotent(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			if _, err := s.Claim(ctx, Agent{ID: fmt.Sprintf("racer/%d", i)}, ref2, 0); err == nil {
+			if _, err := s.Claim(ctx, Agent{ID: fmt.Sprintf("racer/%d", i), Repos: granted}, ref2, 0); err == nil {
 				winsMu.Lock()
 				wins++
 				winsMu.Unlock()
@@ -466,7 +499,7 @@ func TestClaimLosesRaceToAnotherWriter(t *testing.T) {
 		st.mu.Lock()
 		defer st.mu.Unlock()
 		is := st.issues[ref]
-		rival := Comment{ID: 50, Body: ledgerBody("rival/agent", t0.Add(20*time.Minute), "claimed", "")}
+		rival := Comment{ID: 50, Body: ledgerBody("rival/agent", t0, t0.Add(20*time.Minute), "claimed", "")}
 		is.Comments = append([]Comment{rival}, is.Comments...)
 	}
 	_, err := s.Claim(context.Background(), muse, ref, 0)
@@ -491,7 +524,7 @@ func TestClaimLosesRaceToAnotherWriter(t *testing.T) {
 		t.Errorf("third agent err = %v, want claimed by rival", err)
 	}
 	fresh := New(st, Options{Now: func() time.Time { return t0.Add(time.Minute) }})
-	rival := Agent{ID: "rival/agent"}
+	rival := Agent{ID: "rival/agent", Repos: granted}
 	if c, err := fresh.Claim(context.Background(), rival, ref, 0); err != nil || c.LedgerID != 50 || st.commentCount() != 1 {
 		t.Fatalf("winner's retry after restart = %+v err=%v comments=%d", c, err, st.commentCount())
 	}
@@ -507,7 +540,7 @@ func TestClaimLosesRaceToAnotherWriter(t *testing.T) {
 		st2.mu.Lock()
 		defer st2.mu.Unlock()
 		is := st2.issues[ref]
-		is.Comments = append([]Comment{{ID: 50, Body: ledgerBody("rival/agent", t0.Add(20*time.Minute), statusClaimed, "")}}, is.Comments...)
+		is.Comments = append([]Comment{{ID: 50, Body: ledgerBody("rival/agent", t0, t0.Add(20*time.Minute), statusClaimed, "")}}, is.Comments...)
 		st2.fail["update"] = errors.New("update failed")
 	}
 	_, err = s2.Claim(context.Background(), muse, ref, 0)
@@ -541,16 +574,19 @@ func TestClaimRefusals(t *testing.T) {
 		}
 	}
 	for _, id := range []string{"", "hanthor", "a/b:c", "a/b -->", "x\ny/z"} {
-		if _, err := s.Claim(ctx, Agent{ID: id}, Ref{repo, 6}, 0); !errors.Is(err, ErrBadAgentID) {
+		if _, err := s.Claim(ctx, Agent{ID: id, Repos: granted}, Ref{repo, 6}, 0); !errors.Is(err, ErrBadAgentID) {
 			t.Errorf("agent id %q err = %v, want ErrBadAgentID", id, err)
 		}
 	}
-	if _, err := s.Heartbeat(ctx, Agent{ID: "a/b -->"}, Ref{repo, 6}, "", ""); !errors.Is(err, ErrBadAgentID) {
+	if _, err := s.Heartbeat(ctx, Agent{ID: "a/b -->", Repos: granted}, Ref{repo, 6}, "", ""); !errors.Is(err, ErrBadAgentID) {
 		t.Errorf("heartbeat with a bad id err = %v", err)
 	}
-	// An enrollment that lists repositories gates the claim; an empty list
-	// leaves the decision to the trust layer.
+	// The enrollment's repositories gate the claim; an empty list grants
+	// none rather than every repository the App can write.
 	var notGranted *ErrRepoNotGranted
+	if _, err := s.Claim(ctx, Agent{ID: "bare/agent"}, Ref{repo, 6}, 0); !errors.As(err, &notGranted) {
+		t.Errorf("claim with no enrolled repos err = %v", err)
+	}
 	scoped := Agent{ID: "scoped/agent", Repos: []string{"hivecommons/other"}}
 	if _, err := s.Claim(ctx, scoped, Ref{repo, 6}, 0); !errors.As(err, &notGranted) || notGranted.Repo != repo {
 		t.Errorf("claim outside the enrolled repos err = %v", err)
@@ -596,13 +632,13 @@ func TestClaimRefusals(t *testing.T) {
 	if _, err := s3.Claim(ctx, muse, Ref{repo, 1}, 0); !errors.As(err, &tierErr) || tierErr.Required != TierMaintainerSponsored {
 		t.Errorf("contributor claim on a security issue err = %v", err)
 	}
-	if _, err := s3.Claim(ctx, Agent{ID: "no/tier"}, Ref{repo, 2}, 0); !errors.As(err, &tierErr) || tierErr.Required != TierContributor {
+	if _, err := s3.Claim(ctx, Agent{ID: "no/tier", Repos: granted}, Ref{repo, 2}, 0); !errors.As(err, &tierErr) || tierErr.Required != TierContributor {
 		t.Errorf("tierless claim on an unapproved issue err = %v", err)
 	}
 	if l := st3.labels(Ref{repo, 1}); hasLabel(l, ClaimedByLabel) {
 		t.Errorf("tier-refused claim labelled: %v", l)
 	}
-	mustClaim(t, s3, Agent{ID: "kellyaa/sponsored", Tier: TierMaintainerSponsored}, Ref{repo, 1})
+	mustClaim(t, s3, Agent{ID: "kellyaa/sponsored", Tier: TierMaintainerSponsored, Repos: granted}, Ref{repo, 1})
 	mustClaim(t, s3, muse, Ref{repo, 2})
 	for _, e := range []error{capErr, tierErr, &ErrHeld{Ref{repo, 1}, "hold"}, &ErrNotApproved{Ref{repo, 1}}, &ErrNoClaim{Ref{repo, 1}, "a/b"}, &ErrPR{"u", "r"}} {
 		if e.Error() == "" {
@@ -807,7 +843,7 @@ func TestClaimSurvivesAWriterRestart(t *testing.T) {
 	ref := Ref{repo, 1}
 	c1 := mustClaim(t, s1, muse, ref)
 	// A racer that lost and withdrew left a newer, ended marker beside ours.
-	st.issues[ref].Comments = append(st.issues[ref].Comments, Comment{ID: 900, Body: ledgerBody("loser/agent", t0, statusReleased, "lost the claim race to `hanthor/muse`")})
+	st.issues[ref].Comments = append(st.issues[ref].Comments, Comment{ID: 900, Body: ledgerBody("loser/agent", t0, t0, statusReleased, "lost the claim race to `hanthor/muse`")})
 
 	// A new writer over the same GitHub state: the ledger is the memory.
 	s2 := New(st, Options{Now: ck.now})
@@ -988,7 +1024,7 @@ func TestReapLeavesAReclaimedIssueAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("re-claim through another writer: %v", err)
 	}
-	st.issues[b].Comments[0].Body = ledgerBody(muse.ID, ck.now().Add(DefaultTTL), statusHeartbeat, "")
+	st.issues[b].Comments[0].Body = ledgerBody(muse.ID, ck.now(), ck.now().Add(DefaultTTL), statusHeartbeat, "")
 
 	reaped, err := s1.Reap(ctx)
 	if err != nil || len(reaped) != 0 {
@@ -1017,7 +1053,7 @@ func TestLapsedHumanClaimIsNotStale(t *testing.T) {
 	// it lapses it is the hive's reconciler's to clear, not this package's.
 	human := actionable(1, StageClaimed, ClaimedByLabel)
 	human.Comments = []Comment{
-		{ID: 1, Body: ledgerBody(muse.ID, t0.Add(-2*time.Hour), statusReleased, "")},
+		{ID: 1, Body: ledgerBody(muse.ID, t0.Add(-2*time.Hour), t0.Add(-2*time.Hour), statusReleased, "")},
 		{ID: 2, Body: issueclaim.CommentBody("kellyaa", t0.Add(-3*time.Hour), t0.Add(-time.Hour))},
 	}
 	st := newStore(human)
