@@ -977,7 +977,19 @@ type StatusPayload struct {
 	// HiddenAgentInfo (status_builder.go).
 	HiddenAgents     []HiddenAgentInfo         `json:"hiddenAgents,omitempty"`
 	ConfiguredAgents []FrontendConfiguredAgent `json:"configuredAgents"`
-	Governor         FrontendGovernor          `json:"governor"`
+	// ClankerAgents lists the hive agents live Clanker connections are running
+	// right now, keyed by connection like the agent-status payload's copy (see
+	// ContributeWSHub.ClankerAgents). Stamped on the response copy at serve
+	// time, never on the cached snapshot: a page load or a status poll alone
+	// must show the live Clanker rows even when the fast agent-status stream is
+	// quiet (it can be starved by full-broadcast suppression; see
+	// BroadcastAgentStatus).
+	ClankerAgents []FrontendClankerAgent `json:"clankerAgents,omitempty"`
+	// Doctors lists the Clanker-run hive doctors currently connected (see
+	// ContributeWSHub.ClankerDoctors), stamped at serve time for the same
+	// reason as ClankerAgents.
+	Doctors  []FrontendDoctor `json:"doctors,omitempty"`
+	Governor FrontendGovernor `json:"governor"`
 	// YourTurn is the hive-wide your-turn count and its collapsed root
 	// causes (computeCriticalPath); the phone widget's YOUR TURN cells read
 	// the root causes.
@@ -4439,10 +4451,11 @@ func agentRunnersSignature(p *AgentStatusPayload) string {
 }
 
 // agentStatusSkippedAfterFull reports whether the fast agent-status frame is
-// redundant because a full status frame just went out. The full status frames
-// carry neither doctors nor Clanker-run agents, and the sidebar reads both only
-// from agent-status, so a frame that lists any of them, or whose set changed
-// since the last frame sent (a doctor that disconnected), is never skipped.
+// redundant because a full status frame just went out. The sidebar now also
+// reads both lists from the full status payload (see statusForDashboard), so a
+// skip here can no longer empty the section; a frame that still lists any of
+// them, or whose set changed since the last frame sent (a doctor that
+// disconnected), is never skipped, so the fast path keeps its liveness role.
 func agentStatusSkippedAfterFull(recentFull bool, p *AgentStatusPayload, runnersChanged bool) bool {
 	if !recentFull {
 		return false

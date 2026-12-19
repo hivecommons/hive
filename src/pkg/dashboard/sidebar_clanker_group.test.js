@@ -37,16 +37,31 @@ function esc(s) {
 }
 
 // Renders the section for a clanker roster and returns the tree HTML plus the
-// "(n)" count the section wrote.
-function render(clankerAgents) {
+// "(n)" counts the sections wrote. `clankerAgents` is what the fast path
+// assigns to window._lastClankerAgents; `options.status` is a full status
+// payload (the shape refresh.js renders), and `options.snapshotOnly` leaves
+// the fast-path globals unset so the sidebar has to read the snapshot.
+function render(clankerAgents, options) {
+  options = options || {};
   const els = {};
   const el = id => (els[id] || (els[id] = {
     id, innerHTML: '', textContent: '', dataset: {},
     classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
     querySelectorAll() { return []; },
   }));
+  const win = { _lastAgents: [] };
+  if (clankerAgents !== undefined) win._lastClankerAgents = clankerAgents;
+  if (options.status) win._lastStatus = options.status;
+  if (!options.snapshotOnly) {
+    // A full status render assigns the payload's own lists to the fast-path
+    // globals, exactly as refresh.js does; absent that, the empty list is what
+    // an older spoke sends.
+    win._lastDoctors = options.doctors
+      || (options.status && options.status.doctors)
+      || [];
+  }
   const ctx = {
-    window: { _lastAgents: [], _lastDoctors: [], _lastClankerAgents: clankerAgents },
+    window: win,
     document: { getElementById: id => el(id) },
     localStorage: { getItem() { return null; }, setItem() {} },
     esc,
@@ -58,7 +73,7 @@ function render(clankerAgents) {
     agentQueueEffectApplyFilter() {},
     _sidebarAttachDragHandlers() {},
     ocRefreshDrainState() {},
-    ocUpdateSidebarDoctors() {},
+    ocShowDoctorDetail() {},
     navGroupsRefresh() {},
     // avatarImg/ghAvatarURL are present so the login face path is exercised,
     // but the markup is irrelevant to these assertions.
@@ -70,11 +85,22 @@ function render(clankerAgents) {
     extractFunction(html, '_clankerGroupKey'),
     extractFunction(html, '_clankerSinceMs'),
     extractFunction(html, '_clankerRowGroups'),
+    extractFunction(html, '_sidebarClankerAgents'),
+    extractFunction(html, '_sidebarDoctors'),
+    extractFunction(html, '_doctorKey'),
     extractFunction(html, 'ocUpdateSidebarAgents'),
+    extractFunction(html, 'ocUpdateSidebarDoctors'),
     'const OC_NAV_AVATAR_PX = 18;',
+    'const _doctorOpen = new Set();',
     'ocUpdateSidebarAgents();',
+    'ocUpdateSidebarDoctors();',
   ].join('\n'), ctx);
-  return { body: els['oc-agent-tree'].innerHTML, count: els['oc-agent-tree-count'].textContent };
+  return {
+    body: els['oc-agent-tree'].innerHTML,
+    count: els['oc-agent-tree-count'].textContent,
+    doctors: els['oc-doctor-tree'].innerHTML,
+    doctorsCount: els['oc-doctor-tree-count'].textContent,
+  };
 }
 
 function rows(body) {
@@ -92,6 +118,12 @@ function titleOf(row) {
 // A relay instance as /api/status reports it. `since` is RFC3339.
 function clanker(login, role, id, since) {
   return { login, role, contributorId: id, since, admitted: true };
+}
+
+// A doctor as the status payload's `doctors` list reports it (FrontendDoctor:
+// login, role, since — no contributorId).
+function doctor(login, since) {
+  return { login, role: 'hive-doctor', since };
 }
 
 test('seven instances of one role collapse to one row with a ×7 suffix', () => {
@@ -182,6 +214,73 @@ test('malformed entries render without throwing', () => {
   const lines = rows(body);
   assert.ok(lines.length >= 1 && lines.length <= 3, 'no crash, bounded rows: ' + body);
   assert.ok(body.includes('ClankeR'));
+});
+
+// The bug behind hivecommons/hive#25349/#25356: the rows rode ONLY the fast
+// agent-status frame, so after a reload the menu showed an empty section
+// while the hive was running relays. The full status payload now carries the
+// same lists, and a status render must fill the section from it.
+test('a full status render fills the section from the payload clankerAgents', () => {
+  const payload = {
+    clankerAgents: [
+      clanker('clubanderson', 'scanner', 'c-01', '2026-12-11T00:00:00Z'),
+      clanker('clubanderson', 'scanner', 'c-02', '2026-12-12T00:00:00Z'),
+      clanker('kellyaa', 'scanner', 'c-k1', '2026-12-10T00:00:00Z'),
+    ],
+    doctors: [],
+  };
+  // refresh.js copies the payload's lists onto the globals the fast path uses.
+  const { body, count } = render(payload.clankerAgents, { status: payload });
+  const lines = rows(body);
+  assert.equal(lines.length, 2, 'grouping still applies to the payload list: ' + body);
+  assert.match(lines[0], /×2/);
+  assert.equal(count, '(3)');
+});
+
+test('a status snapshot alone fills the section when the fast path never ran', () => {
+  // No window._lastClankerAgents at all: the page loaded, the agent-status
+  // stream stayed quiet, and only the status payload arrived.
+  const payload = {
+    clankerAgents: [
+      clanker('clubanderson', 'scanner', 'c-01', '2026-12-11T00:00:00Z'),
+      clanker('clubanderson', 'scanner', 'c-02', '2026-12-12T00:00:00Z'),
+    ],
+    doctors: [],
+  };
+  const { body, count } = render(undefined, { status: payload, snapshotOnly: true });
+  const lines = rows(body);
+  assert.equal(lines.length, 1, 'the snapshot list groups the same way: ' + body);
+  assert.match(lines[0], /×2/);
+  assert.match(lines[0], /@clubanderson/);
+  assert.equal(count, '(2)');
+});
+
+test('an explicit empty list wins over a stale snapshot', () => {
+  // The newest render said "no relays"; the older snapshot must not resurrect
+  // rows the server already cleared.
+  const payload = { clankerAgents: [clanker('clubanderson', 'scanner', 'c-01', '2026-12-11T00:00:00Z')], doctors: [] };
+  const { body, count } = render([], { status: payload });
+  assert.equal(rows(body).length, 0, 'empty explicit list clears the rows: ' + body);
+  assert.equal(count, '(0)');
+});
+
+test('doctors from the status payload are counted separately and not duplicated', () => {
+  const payload = {
+    // A doctor is also a live Clanker run, so the payload lists it in both.
+    clankerAgents: [
+      clanker('clubanderson', 'scanner', 'c-01', '2026-12-11T00:00:00Z'),
+      clanker('kellyaa', 'hive-doctor', 'c-k1', '2026-12-10T00:00:00Z'),
+    ],
+    doctors: [doctor('kellyaa', '2026-12-10T00:00:00Z')],
+  };
+  const { body, count, doctors, doctorsCount } = render(undefined, { status: payload, snapshotOnly: true });
+  assert.equal(doctorsCount, '(1)', 'Doctors (n) counts the payload doctors');
+  assert.match(doctors, /data-doctor="kellyaa"/);
+  const lines = rows(body);
+  assert.equal(lines.length, 1, 'the doctor is not repeated among All agents: ' + body);
+  assert.match(lines[0], /@clubanderson/);
+  assert.doesNotMatch(body, /@kellyaa/);
+  assert.equal(count, '(1)', 'All agents excludes the doctor row');
 });
 
 test('the shipped source and the generated bundle carry the same helpers', () => {
