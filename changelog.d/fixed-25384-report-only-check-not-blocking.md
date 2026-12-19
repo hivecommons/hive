@@ -1,1 +1,0 @@
-- A red check whose name ends in "(report only)", such as `dupl (report only)`, no longer holds a pull request at "CI failed" when the hive does not know the branch's required checks ([#25384](https://github.com/hivecommons/hive/issues/25384)).
