@@ -1,0 +1,1 @@
+- The hive no longer reads an agent's "cannot push to the author's branch" (or a fork) as the GitHub App lacking `contents: write`, so such items stop telling maintainers to fix the App grant and keep "Let hive decide" available ([#25426](https://github.com/hivecommons/hive/issues/25426)).
