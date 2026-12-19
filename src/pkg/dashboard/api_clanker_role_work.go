@@ -242,23 +242,40 @@ func lastActivity(c clankerLaneClaim) time.Time {
 // outcome ("claimed", "renewed" or "held") plus the blocking claim when the
 // item belongs to someone else.
 func (st *clankerLaneClaimStore) Claim(role, repo string, number int, source, holder string) (clankerLaneClaim, string, *clankerLaneClaim) {
+	claim, status, blocked, _ := st.ClaimCapped(role, repo, number, source, holder, 0)
+	return claim, status, blocked
+}
+
+// ClaimCapped is Claim with the holder's max_runners limit applied: when limit
+// is positive and holder already holds limit live claims for role, the outcome
+// is "at_cap" and nothing is taken. The count and the take happen under the
+// one lock, so N racing claims from a login holding none cannot each observe
+// room and all succeed. A renewal of an item the holder already has is never
+// refused: it is not a new runner. The last result is the holder's live claim
+// count for role after the call (the running figure a refusal reports).
+func (st *clankerLaneClaimStore) ClaimCapped(role, repo string, number int, source, holder string, limit int) (clankerLaneClaim, string, *clankerLaneClaim, int) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	now := st.now()
 	st.pruneLocked(now)
 	key := clankerLaneClaimKey(role, repo, number)
+	normRole := normalizeAgentRole(role)
 	if existing, ok := st.claims[key]; ok {
 		if !strings.EqualFold(existing.Holder, holder) {
 			blocked := existing
-			return clankerLaneClaim{}, "held", &blocked
+			return clankerLaneClaim{}, "held", &blocked, st.countByHolderLocked(normRole, holder)
 		}
 		existing.ExpiresAt = now.Add(st.claimTTL())
 		existing.RenewedAt = now
 		st.claims[key] = existing
-		return existing, "renewed", nil
+		return existing, "renewed", nil, st.countByHolderLocked(normRole, holder)
+	}
+	running := st.countByHolderLocked(normRole, holder)
+	if limit > 0 && running >= limit {
+		return clankerLaneClaim{}, "at_cap", nil, running
 	}
 	claim := clankerLaneClaim{
-		Role:      normalizeAgentRole(role),
+		Role:      normRole,
 		Repo:      normalizeClankerLaneRepo(repo),
 		Number:    number,
 		Source:    source,
@@ -268,7 +285,7 @@ func (st *clankerLaneClaimStore) Claim(role, repo string, number int, source, ho
 		ExpiresAt: now.Add(st.claimTTL()),
 	}
 	st.claims[key] = claim
-	return claim, "claimed", nil
+	return claim, "claimed", nil, running + 1
 }
 
 // Renew moves only the caller's own claim's expiry; a claim held by someone
@@ -320,7 +337,12 @@ func (st *clankerLaneClaimStore) CountByHolder(role, holder string) int {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.pruneLocked(st.now())
-	role = normalizeAgentRole(role)
+	return st.countByHolderLocked(normalizeAgentRole(role), holder)
+}
+
+// countByHolderLocked is CountByHolder with st.mu held and role already
+// normalized, so ClaimCapped can count and take under the one lock.
+func (st *clankerLaneClaimStore) countByHolderLocked(role, holder string) int {
 	n := 0
 	for _, claim := range st.claims {
 		if claim.Role == role && strings.EqualFold(claim.Holder, holder) {
@@ -328,16 +350,6 @@ func (st *clankerLaneClaimStore) CountByHolder(role, holder string) int {
 		}
 	}
 	return n
-}
-
-// HeldBy reports whether holder already holds this exact item. A renewal of
-// the caller's own claim is not a new runner and must not be refused at cap.
-func (st *clankerLaneClaimStore) HeldBy(role, repo string, number int, holder string) bool {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.pruneLocked(st.now())
-	claim, ok := st.claims[clankerLaneClaimKey(role, repo, number)]
-	return ok && strings.EqualFold(claim.Holder, holder)
 }
 
 // liveClaim returns the claim for the item when a live one exists, and clears
@@ -710,21 +722,18 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	// The role-work surface honors the same per-login cap the relay admits
-	// against. A runner that already holds this item is renewing, not adding a
-	// runner, so it is never refused here.
-	if limit := s.clankerGrantMaxRunners(username, role); limit > 0 &&
-		!claims.HeldBy(role, canonicalRepo, req.Number, username) {
-		if running := claims.CountByHolder(role, username); running >= limit {
-			writeClaimResult(w, "at_cap", clankerLaneClaim{}, nil, map[string]any{
-				"role": role, "repo": canonicalRepo, "number": req.Number,
-				"max_runners": limit, "running": running,
-				"reason": fmt.Sprintf("contributor %q is already holding %d claim(s) of agent role %q, the max_runners limit on its hub.clanker_agent_grants entry; finish or release one, or ask an operator to raise the limit", username, running, role),
-			})
-			return
-		}
+	// against. The count and the take are one locked step inside the store,
+	// so racing claims cannot each see room; a runner that already holds this
+	// item is renewing, not adding a runner, and is never refused.
+	limit := s.clankerGrantMaxRunners(username, role)
+	claim, status, blocked, running := claims.ClaimCapped(role, canonicalRepo, req.Number, string(lane.Kind), username, limit)
+	extra := map[string]any{"role": role, "repo": canonicalRepo, "number": req.Number}
+	if status == "at_cap" {
+		extra["max_runners"] = limit
+		extra["running"] = running
+		extra["reason"] = fmt.Sprintf("contributor %q is already holding %d claim(s) of agent role %q, the max_runners limit of %d on its hub.clanker_agent_grants entry; finish or release one, or ask an operator to raise the limit", username, running, role, limit)
 	}
-	claim, status, blocked := claims.Claim(role, canonicalRepo, req.Number, string(lane.Kind), username)
-	writeClaimResult(w, status, claim, blocked, map[string]any{"role": role, "repo": canonicalRepo, "number": req.Number})
+	writeClaimResult(w, status, claim, blocked, extra)
 }
 
 // handleClankerRoleWorkRenew serves POST /api/contribute/role-work/renew.

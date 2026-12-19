@@ -176,12 +176,17 @@ set is never closed at once. The role-work HTTP claim
 surface applies the same number to how many claims one login may hold at once,
 and refuses a new claim at the cap.
 
-The cap governs connected runners, which is what the hive can see and count.
-It does not count local tools on the contributor's machine that read the
-review queue without holding a relay connection. To see what is actually
-running, the contributor card and Settings > Hub show the live count next to
-each grant, and `GET /api/contribute/role-trust` returns `running` and
-`max_runners` alongside `allowed`.
+The cap is enforced where the hive can count. The relay count covers
+connected runners with a fresh heartbeat (the same rows the fleet view lists,
+so a relay that died without a clean close stops holding a slot when it drops
+out of the report). Local tools that read the review queue over HTTP without a
+relay connection, such as the reviewer farm's workers, are not counted there
+and `--role reviewer` in `bin/clanker-run.sh` is therefore not capped by the
+relay check; the role-work claim surface does count them, one claim per
+working runner, and refuses a new claim at the cap with `429 at_cap`. To see
+what is actually running, the contributor card and Settings > Hub show the
+live count next to each grant, and `GET /api/contribute/role-trust` returns
+`running` and `max_runners` alongside `allowed`, which stays cap-blind.
 
 For a set of local runners, `bin/clanker-run.sh` starts several role groups in
 one operation, at a quantity per group:

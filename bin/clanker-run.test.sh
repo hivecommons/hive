@@ -126,6 +126,18 @@ else
 fi
 
 # ── 4. stop the same set ───────────────────────────────────────────────────
+# Read the PIDs BEFORE stopping: stop deletes the records, so reading them
+# afterwards would leave nothing to signal and the liveness check could never
+# fail.
+stop_pids=()
+for instance in scanner-1 scanner-2; do
+  stop_pids+=("$(record_pid "$(relay_record "$instance")")")
+done
+if [[ "${#stop_pids[@]}" == "2" && -n "${stop_pids[0]}" && -n "${stop_pids[1]}" ]]; then
+  ok "both relay PIDs were recorded before stop"
+else
+  bad "could not read both relay PIDs before stop: ${stop_pids[*]}"
+fi
 "$LAUNCHER" --stop --role scanner --count 2 >/dev/null 2>&1
 stopped=0
 for instance in scanner-1 scanner-2; do
@@ -137,14 +149,13 @@ else
   bad "stop left $((2 - stopped)) instance record(s)"
 fi
 alive=0
-for instance in scanner-1 scanner-2; do
-  pid="$(record_pid "$(relay_record "$instance")" 2>/dev/null || true)"
+for pid in "${stop_pids[@]}"; do
   [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && alive=$((alive + 1))
 done
 if [[ "$alive" == "0" ]]; then
   ok "stop ended both relay processes"
 else
-  bad "stop left $alive relay process(es) running"
+  bad "stop left $alive relay process(es) running (PIDs ${stop_pids[*]})"
 fi
 
 # ── 5. several roles at different quantities in one operation ──────────────
@@ -184,6 +195,12 @@ if [[ "$rc" == "2" ]]; then ok "an invalid role name is refused"; else bad "inva
 rc=0
 "$LAUNCHER" --count 2 >/dev/null 2>&1 || rc=$?
 if [[ "$rc" == "2" ]]; then ok "--count without --role is refused"; else bad "--count without --role exited $rc, want 2"; fi
+rc=0
+"$LAUNCHER" --role scanner --backend "claude'; touch $tmp/pwned; '" >/dev/null 2>&1 || rc=$?
+if [[ "$rc" == "2" && ! -e "$tmp/pwned" ]]; then ok "a backend that is not a plain token is refused"; else bad "shell-ish backend exited $rc, want 2 (pwned marker present: $([[ -e "$tmp/pwned" ]] && echo yes || echo no))"; fi
+rc=0
+HIVE_CLANKER_BACKEND='bad backend' "$LAUNCHER" --role scanner >/dev/null 2>&1 || rc=$?
+if [[ "$rc" == "2" ]]; then ok "an invalid HIVE_CLANKER_BACKEND is refused"; else bad "invalid HIVE_CLANKER_BACKEND exited $rc, want 2"; fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))

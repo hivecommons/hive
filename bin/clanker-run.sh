@@ -30,7 +30,8 @@
 # every instance it started, and leaves the rest of the set alone.
 #
 # Configuration (environment):
-#   HIVE_CLANKER_BACKEND          relay backend for non-reviewer roles (default claude)
+#   HIVE_CLANKER_BACKEND          relay backend for non-reviewer roles (default claude;
+#                                 --backend overrides it)
 #   HIVE_CLANKER_CONFIG_DIR       relay config dir (default ~/.config/hive)
 #   HIVE_CLANKER_STATE            this launcher's records and logs
 #                                 (default ~/.local/state/hive/clanker-run)
@@ -39,9 +40,12 @@
 #   HIVE_CLANKER_JUST             just binary (default just)
 #   HIVE_CLANKER_NO_TMUX          test seam: run children with nohup instead of
 #                                 tmux, for hosts and CI without a tmux server
+#
+# Note: farm reviewers talk to the hive over HTTP only and hold no relay
+# connection, so `--role reviewer` is neither counted nor capped by a grant's
+# max_runners; the role-work claim surface still applies the cap per claim.
 set -euo pipefail
 
-SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$BIN_DIR/.." && pwd)"
 
@@ -65,7 +69,20 @@ stop_all=0
 log() { printf 'clanker-run: %s\n' "$*"; }
 
 usage() {
-  sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
+  # Print the header comment up to the first blank non-comment line.
+  sed -n '2,/^[^#]/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+}
+
+# check_backend NAME - the relay backend reaches `just contribute-hive` as one
+# argv word, and that recipe refuses any name it does not support, so the
+# launcher only insists on a plain token here (from --backend or
+# HIVE_CLANKER_BACKEND) instead of keeping a second copy of the recipe's list.
+check_backend() {
+  local backend="$1"
+  if [[ ! "$backend" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]]; then
+    echo "clanker-run: invalid backend $backend (lower-case letters, digits, dashes and underscores only)" >&2
+    exit 2
+  fi
 }
 
 # add_role ROLE - push a role group with the default quantity of 1.
@@ -145,20 +162,27 @@ instance_live() {
 
 session_name() { printf 'clanker-%s\n' "$1"; }
 
-# spawn SESSION COMMAND - run the child detached. tmux is the survival
-# mechanism the farm and the relay recipe already use; the no-tmux seam exists
-# for CI and for a host with no tmux server.
+# spawn SESSION WORKDIR LOG_FILE COMMAND... - run the child detached in
+# WORKDIR with its output appended to LOG_FILE. The command is an argv array,
+# never a string a shell re-parses, so a quote or metacharacter in a path, a
+# backend name or an environment value cannot escape its argument. tmux is the
+# survival mechanism the farm and the relay recipe already use; the no-tmux
+# seam exists for CI and for a host with no tmux server.
 spawn() {
-  local session="$1" cmd="$2"
+  local session="$1" workdir="$2" log_file="$3"
+  shift 3
   if [[ "${HIVE_CLANKER_NO_TMUX:-0}" == "1" ]]; then
-    nohup bash -c "$cmd" >/dev/null 2>&1 &
+    ( cd "$workdir" && exec nohup "$@" >>"$log_file" 2>&1 ) &
     return 0
   fi
   if ! command -v tmux >/dev/null 2>&1; then
     echo "clanker-run: tmux is required to keep $session running (or set HIVE_CLANKER_NO_TMUX=1)" >&2
     return 1
   fi
-  tmux new-session -d -s "$session" "$cmd"
+  # tmux runs one shell command; hand it a literal bash -c whose arguments
+  # arrive as positional parameters, so nothing from them is re-parsed.
+  # shellcheck disable=SC2016
+  tmux new-session -d -s "$session" -c "$workdir" bash -c 'exec "$@" >>"$0" 2>&1' "$log_file" "$@"
 }
 
 # record_instance ROLE INSTANCE SESSION - one small file per instance, so a
@@ -171,7 +195,8 @@ record_instance() {
 forget_instance() { rm -f "$RECORD_DIR/$1"; }
 
 start_instance() {
-  local role="$1" n="$2" instance session log_file cmd live
+  local role="$1" n="$2" instance session log_file live workdir="$PWD"
+  local -a cmd
   instance="$(instance_of "$role" "$n")"
   session="$(session_name "$instance")"
   if live="$(instance_live "$role" "$instance")"; then
@@ -185,16 +210,17 @@ start_instance() {
     mkdir -p "$FARM_STATE/logs" "$FARM_STATE/pids"
     # The farm's own worker loop; the id keeps the role prefix so it can never
     # collide with a worker the farm itself started.
-    cmd="exec env HIVE_REVIEWER_FARM_ROLE='$role' '$FARM' worker '$instance' >>'$log_file' 2>&1"
+    cmd=(env "HIVE_REVIEWER_FARM_ROLE=$role" "$FARM" worker "$instance")
   else
     log_file="$LOG_DIR/$instance.log"
     # The relay recipe owns every backend, sandbox and credential decision;
     # this launcher only names the role and the instance. The explicit
     # per-instance pid and log paths are the ones contributor-local-relay.sh
     # derives, handed over so the launcher and the relay agree on the record.
-    cmd="cd '$ROOT_DIR' && env HIVE_AGENT_ROLE='$role' HIVE_CONTRIBUTOR_CONFIG_DIR='$CONFIG_DIR' HIVE_CONTRIBUTOR_INSTANCE='$instance' HIVE_RELAY_LOG_FILE='$(relay_log_file "$instance")' HIVE_RELAY_PID_FILE='$(relay_pid_file "$instance")' '$JUST_BIN' contribute-hive '$BACKEND' local >>'$log_file' 2>&1"
+    workdir="$ROOT_DIR"
+    cmd=(env "HIVE_AGENT_ROLE=$role" "HIVE_CONTRIBUTOR_CONFIG_DIR=$CONFIG_DIR" "HIVE_CONTRIBUTOR_INSTANCE=$instance" "HIVE_RELAY_LOG_FILE=$(relay_log_file "$instance")" "HIVE_RELAY_PID_FILE=$(relay_pid_file "$instance")" "$JUST_BIN" contribute-hive "$BACKEND" local)
   fi
-  if ! spawn "$session" "$cmd"; then
+  if ! spawn "$session" "$workdir" "$log_file" "${cmd[@]}"; then
     log "$instance FAILED to start (see $log_file)"
     return 1
   fi
@@ -323,6 +349,7 @@ main() {
       *) echo "clanker-run: unknown argument $arg" >&2; usage >&2; exit 2 ;;
     esac
   done
+  check_backend "$BACKEND"
   case "$mode" in
     start) run_start ;;
     stop) run_stop ;;

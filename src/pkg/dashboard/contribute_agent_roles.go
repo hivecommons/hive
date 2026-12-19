@@ -186,6 +186,11 @@ func (h *ContributeWSHub) roleClaimAllowedForRunner(c *ContributorConnection, ro
 // that is not registered (the auth probe, a connection being registered, the
 // role-trust preflight) has no rank yet and counts every live runner, which
 // is the launch-time question: may one more start?
+//
+// "Live" is the same test the fleet view and the role-trust `running` figure
+// apply (clankerAgentRuns): a pong within wsHeartbeatTimeout. A relay that
+// died without a clean close therefore stops holding a cap slot at the same
+// moment it drops out of the report, so a refusal always has a visible cause.
 func (h *ContributeWSHub) clankerRunnerCount(login, role string, self *ContributorConnection) int {
 	if h == nil {
 		return 0
@@ -214,6 +219,7 @@ func (h *ContributeWSHub) clankerRunnerCountLocked(login, role string, self *Con
 		selfID = self.connID
 		self.mu.Unlock()
 	}
+	now := time.Now()
 	n := 0
 	for _, c := range h.connections {
 		if c == nil || c == self {
@@ -223,12 +229,13 @@ func (h *ContributeWSHub) clankerRunnerCountLocked(login, role string, self *Con
 		clanker := c.clankerAgent
 		cRole := normalizeAgentRole(c.role)
 		cSince := c.roleSince
+		fresh := now.Sub(c.lastPong) <= wsHeartbeatTimeout
 		cLogin := ""
 		if c.profile != nil {
 			cLogin = strings.ToLower(strings.TrimSpace(c.profile.GitHubUsername))
 		}
 		c.mu.Unlock()
-		if !clanker || cRole != role || cLogin != login {
+		if !clanker || !fresh || cRole != role || cLogin != login {
 			continue
 		}
 		if ranked && !runnerRanksBefore(cSince, c.connID, selfSince, selfID) {
@@ -282,7 +289,7 @@ func clankerRunnerCapMessage(login, role string, limit, running int) string {
 	if running < limit {
 		return ""
 	}
-	return fmt.Sprintf("contributor %q is already running %d Clanker runner(s) of agent role %q, the max_runners limit on its hub.clanker_agent_grants entry; stop a runner or ask an operator to raise the limit", strings.ToLower(strings.TrimSpace(login)), running, role)
+	return fmt.Sprintf("contributor %q is already running %d Clanker runner(s) of agent role %q, at or over the max_runners limit of %d on its hub.clanker_agent_grants entry; stop a runner or ask an operator to raise the limit", strings.ToLower(strings.TrimSpace(login)), running, role, limit)
 }
 
 // clankerAgentStillAllowed re-runs the Clanker admission against the LIVE

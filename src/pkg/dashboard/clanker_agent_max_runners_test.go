@@ -3,6 +3,7 @@ package dashboard
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,8 @@ func registerClankerRunner(hub *ContributeWSHub, id, login, role string) *Contri
 		// admitted, so setting it here is the same state an admitted relay has.
 		clankerAgent:         true,
 		clankerAgentAdmitted: true,
+		// A fresh pong: the cap, like the fleet view, counts live runners only.
+		lastPong: time.Now(),
 	}
 	hub.mu.Lock()
 	if hub.connections == nil {
@@ -55,19 +58,30 @@ func TestClankerRunnerCapDefaultsToNoCap(t *testing.T) {
 }
 
 // TestClankerRunnerCapAdmitsUnderTheLimit covers the under-cap case, including
-// that runners for a different login or role are not charged.
+// that runners for a different login or role, an ordinary (non-Clanker) relay
+// for the same login and role, and a connection with no profile are not
+// charged against the grant.
 func TestClankerRunnerCapAdmitsUnderTheLimit(t *testing.T) {
 	hub, _ := cappedScannerHub(t, 2)
 	registerClankerRunner(hub, "alice-1", "alice", "scanner")
 	registerClankerRunner(hub, "bob-1", "bob", "scanner")
 	registerClankerRunner(hub, "alice-2", "alice", "quality")
+	plain := registerClankerRunner(hub, "alice-plain", "alice", "scanner")
+	plain.clankerAgent = false
+	plain.clankerAgentAdmitted = false
+	ghost := registerClankerRunner(hub, "ghost", "alice", "scanner")
+	ghost.profile = nil
 	if ok, reason := clankerClaim(hub, "alice", "trusted", "scanner"); !ok {
 		t.Fatalf("second runner under a cap of 2 was refused: %s", reason)
+	}
+	if n := hub.clankerRunnerCount("alice", "scanner", nil); n != 1 {
+		t.Fatalf("alice/scanner counts %d runners, want 1 (only the admitted Clanker)", n)
 	}
 }
 
 // TestClankerRunnerCapRefusesAtTheLimit is the required "at cap refused with
-// the reason" case. The reason must name the limit an operator set.
+// the reason" case. The reason must name the limit an operator set as well as
+// the live count, even when the two differ.
 func TestClankerRunnerCapRefusesAtTheLimit(t *testing.T) {
 	hub, _ := cappedScannerHub(t, 2)
 	registerClankerRunner(hub, "alice-1", "alice", "scanner")
@@ -76,10 +90,75 @@ func TestClankerRunnerCapRefusesAtTheLimit(t *testing.T) {
 	if ok {
 		t.Fatal("a third runner was admitted at a cap of 2")
 	}
-	for _, want := range []string{"max_runners", "2", "alice"} {
+	for _, want := range []string{"max_runners", "limit of 2", "alice"} {
 		if !strings.Contains(reason, want) {
 			t.Fatalf("refusal reason %q does not name %q", reason, want)
 		}
+	}
+	registerClankerRunner(hub, "alice-3", "alice", "scanner")
+	_, reason = clankerClaim(hub, "alice", "trusted", "scanner")
+	for _, want := range []string{"running 3", "limit of 2"} {
+		if !strings.Contains(reason, want) {
+			t.Fatalf("over-cap refusal %q does not name %q", reason, want)
+		}
+	}
+}
+
+// TestClankerRunnerCapIgnoresStaleConnections: a relay that died without a
+// clean close drops out of the fleet view after wsHeartbeatTimeout, and must
+// stop holding a cap slot at the same moment, or the card reports running 0
+// while a new runner is refused for no visible reason.
+func TestClankerRunnerCapIgnoresStaleConnections(t *testing.T) {
+	hub, s := cappedScannerHub(t, 1)
+	stale := registerClankerRunner(hub, "alice-stale", "alice", "scanner")
+	stale.lastPong = time.Now().Add(-wsHeartbeatTimeout - time.Second)
+	if n := s.clankerRunnerCounts(time.Now())["alice"]["scanner"]; n != 0 {
+		t.Fatalf("the report counts %d stale runner(s), want 0", n)
+	}
+	if ok, reason := clankerClaim(hub, "alice", "trusted", "scanner"); !ok {
+		t.Fatalf("a stale connection held the only cap slot: %s", reason)
+	}
+	stale.lastPong = time.Now()
+	if ok, _ := clankerClaim(hub, "alice", "trusted", "scanner"); ok {
+		t.Fatal("a fresh runner did not fill a cap of 1")
+	}
+}
+
+// TestLaneClaimCapIsEnforcedUnderOneLock: the role-work claim surface counts
+// and takes inside the store's lock, so concurrent claims for distinct items
+// cannot each see room and together exceed max_runners. A renewal of an item
+// the holder already has is never refused.
+func TestLaneClaimCapIsEnforcedUnderOneLock(t *testing.T) {
+	store := newClankerLaneClaimStore()
+	if _, status, _, running := store.ClaimCapped("scanner", "o/r", 1, "issue_lane", "alice", 1); status != "claimed" || running != 1 {
+		t.Fatalf("first claim = %q running %d", status, running)
+	}
+	if _, status, _, running := store.ClaimCapped("scanner", "o/r", 2, "issue_lane", "alice", 1); status != "at_cap" || running != 1 {
+		t.Fatalf("second item at a cap of 1 = %q running %d, want at_cap 1", status, running)
+	}
+	if _, status, _, _ := store.ClaimCapped("scanner", "o/r", 1, "issue_lane", "alice", 1); status != "renewed" {
+		t.Fatalf("renewing the held item at cap = %q, want renewed", status)
+	}
+	if _, status, _, _ := store.ClaimCapped("scanner", "o/r", 2, "issue_lane", "alice", 0); status != "claimed" {
+		t.Fatalf("no cap still refused: %q", status)
+	}
+	if _, status, _, _ := store.ClaimCapped("quality", "o/r", 3, "issue_lane", "alice", 1); status != "claimed" {
+		t.Fatalf("another role's claim was charged against scanner: %q", status)
+	}
+
+	racing := newClankerLaneClaimStore()
+	const limit, attempts = 3, 40
+	var wg sync.WaitGroup
+	for i := 1; i <= attempts; i++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			racing.ClaimCapped("scanner", "o/r", n, "issue_lane", "alice", limit)
+		}(i)
+	}
+	wg.Wait()
+	if held := racing.CountByHolder("scanner", "alice"); held != limit {
+		t.Fatalf("%d racing claims left alice holding %d, want exactly %d", attempts, held, limit)
 	}
 }
 

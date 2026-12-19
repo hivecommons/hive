@@ -78,21 +78,28 @@ func (h HubConfig) ClankerAgentRoleSet() map[string]bool {
 	return out
 }
 
-// HasClankerAgentGrant reports whether login holds an explicit grant for
-// role. The match is exact on both: a grant for scanner never admits
-// reviewer, and one login's grant never admits another's.
-func (h HubConfig) HasClankerAgentGrant(login, role string) bool {
+// clankerAgentGrant finds login's grant for role. The match is exact on
+// both: a grant for scanner never matches reviewer, and one login's grant
+// never matches another's.
+func (h HubConfig) clankerAgentGrant(login, role string) (ClankerAgentGrant, bool) {
 	login = normalizeClankerLogin(login)
 	role = normalizeClankerRole(role)
 	if login == "" || role == "" {
-		return false
+		return ClankerAgentGrant{}, false
 	}
 	for _, grant := range h.ClankerAgentGrants {
 		if normalizeClankerLogin(grant.Login) == login && normalizeClankerRole(grant.Role) == role {
-			return true
+			return grant, true
 		}
 	}
-	return false
+	return ClankerAgentGrant{}, false
+}
+
+// HasClankerAgentGrant reports whether login holds an explicit grant for
+// role.
+func (h HubConfig) HasClankerAgentGrant(login, role string) bool {
+	_, ok := h.clankerAgentGrant(login, role)
+	return ok
 }
 
 // ClankerAgentGrantMaxRunners returns the runner cap on login's grant for
@@ -100,20 +107,11 @@ func (h HubConfig) HasClankerAgentGrant(login, role string) bool {
 // no cap either: it is not admitted at all, and admission says so before the
 // cap is consulted.
 func (h HubConfig) ClankerAgentGrantMaxRunners(login, role string) int {
-	login = normalizeClankerLogin(login)
-	role = normalizeClankerRole(role)
-	if login == "" || role == "" {
+	grant, ok := h.clankerAgentGrant(login, role)
+	if !ok || grant.MaxRunners <= 0 {
 		return 0
 	}
-	for _, grant := range h.ClankerAgentGrants {
-		if normalizeClankerLogin(grant.Login) == login && normalizeClankerRole(grant.Role) == role {
-			if grant.MaxRunners > 0 {
-				return grant.MaxRunners
-			}
-			return 0
-		}
-	}
-	return 0
+	return grant.MaxRunners
 }
 
 // ClankerAgentAllowed is the single resolution for "may this identity run

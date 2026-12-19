@@ -808,6 +808,13 @@
     .clanker-grant-remove:hover, .clanker-grant-remove:focus-visible { opacity: 1; }
     .clanker-grant-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
     .clanker-grant-login { max-width: 16rem; }
+    .clanker-grant-running { color: var(--muted); }
+    .clanker-grant-cap-label { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--muted); }
+    /* Inline cap fields: the shared .config-field input recipe stretches to the
+       field width, which would blow the chip and the role row apart. */
+    .config-field input[type="number"].clanker-grant-cap,
+    .config-field .clanker-runner-cap input[type="number"] { width: 4.5rem; min-width: 0; padding: 0 var(--sp-1); font-size: var(--fs-2xs); }
+    .clanker-runner-cap { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--muted); font-size: var(--fs-2xs); }
 
     /* The same grant controls on a Contributor card (Contributors section).
        The card is narrow, so the role note wraps under the tick instead of
