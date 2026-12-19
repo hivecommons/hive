@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.324.1)
+
+### Fixed
+
+- A relay contributor's issue claim could outlive every trace of its holder: the disconnect release needs the live connection it tears down, so a killed relay process, a restarted spoke or a restarted hub left the issue rendering "Claimed · @x's clanker" with no socket behind it and no other producer willing to take it ([#25250](https://github.com/hivecommons/hive/issues/25250)). The hub now reaps a contributor claim whose holder has had no live contributor connection for `governor.claims.liveness_grace_s` (default 5m; negative turns it off), through the same release path as a disconnect release, so the forge marker and labels move and the issue is claimable on the next cycle; human, hive-agent, PR-held and re-asserted claims are never touched.
+- The stalled-adoption note on a fork PR no longer tells a maintainer to reply `/hive decision reroute` when the write-back gate keeps stage labels off the PR; it points at the dashboard row's Reroute and the admin MCP `repository.item_decision` operation, which do work there (#25305).
+
 ## 2026-12-19 (v6.324.0)
 
 ### Added
