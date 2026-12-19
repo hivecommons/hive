@@ -248,9 +248,13 @@ func relayOnFakeForgejoReviews(t *testing.T, fake *fakeForgejoReviewAPI) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	writer, ok := w.(forgeRelayWriter)
+	if !ok {
+		t.Fatal("Gitea adapter does not implement forgeRelayWriter")
+	}
 	prev := forgeRelayWriterForRepo
 	t.Cleanup(func() { forgeRelayWriterForRepo = prev })
-	forgeRelayWriterForRepo = func(*config.Config, string) (forgeRelayWriter, error) { return w, nil }
+	forgeRelayWriterForRepo = func(*config.Config, string) (forgeRelayWriter, error) { return writer, nil }
 }
 
 func relayInlineCommentRequest() github.ReviewRequest {

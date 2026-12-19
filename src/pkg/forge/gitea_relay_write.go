@@ -45,12 +45,12 @@ const (
 	ReviewEventComment ReviewEvent = "comment"
 )
 
-// ReviewComment is one line-anchored finding a posted review may carry
+// ReviewInlineComment is one line-anchored finding a posted review may carry
 // (hivecommons/hive#25490): a body on a path and line of the change
 // request's diff. Side "RIGHT" (the default) anchors the line in the head
 // file, "LEFT" in the base file. The Gitea family's create-review call has
 // no multi-line comments, so a range anchors on its last line.
-type ReviewComment struct {
+type ReviewInlineComment struct {
 	Path string
 	Line int
 	Side string
@@ -69,7 +69,7 @@ type ReviewPoster interface {
 	// is not in that head's diff — a stale review among them — instead of
 	// anchoring it wherever the line sits now (hivecommons/hive#25490);
 	// without them the post is exactly what it always was.
-	PostChangeRequestReview(ctx context.Context, repo string, number int, event ReviewEvent, body string, comments ...ReviewComment) error
+	PostChangeRequestReview(ctx context.Context, repo string, number int, event ReviewEvent, body string, comments ...ReviewInlineComment) error
 	// ReplyToChangeRequestReviewComment posts body as a reply in the review
 	// thread of the comment numbered commentID on the change request numbered
 	// number in repo. The comment must be a review comment of that change
@@ -162,7 +162,7 @@ type giteaReviewPayload struct {
 // as line-anchored threads, pinned to the head read in the same request, so
 // a line that head's diff cannot anchor is refused by the forge rather than
 // landing on the wrong line (hivecommons/hive#25490).
-func (f *giteaForge) PostChangeRequestReview(ctx context.Context, repo string, number int, event ReviewEvent, body string, comments ...ReviewComment) error {
+func (f *giteaForge) PostChangeRequestReview(ctx context.Context, repo string, number int, event ReviewEvent, body string, comments ...ReviewInlineComment) error {
 	owner, name := f.ownerRepo(repo)
 	slug := owner + "/" + name
 	apiEvent := giteaReviewEvent(event)

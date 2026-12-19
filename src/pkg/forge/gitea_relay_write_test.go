@@ -197,8 +197,8 @@ func TestGiteaRelayWritePostReviewInlineComments(t *testing.T) {
 	f := newRelayWriteForge(t, KindGitea, fake)
 	poster := f.(ReviewPoster)
 	err := poster.PostChangeRequestReview(context.Background(), "widgets", 7, ReviewEventRequestChanges, "two findings",
-		ReviewComment{Path: "src/a.go", Line: 12, Body: "first"},
-		ReviewComment{Path: "src/b.go", Line: 3, Side: "LEFT", Body: "second"})
+		ReviewInlineComment{Path: "src/a.go", Line: 12, Body: "first"},
+		ReviewInlineComment{Path: "src/b.go", Line: 3, Side: "LEFT", Body: "second"})
 	if err != nil {
 		t.Fatalf("PostChangeRequestReview with inline comments: %v", err)
 	}
@@ -218,7 +218,7 @@ func TestGiteaRelayWritePostReviewInlineComments(t *testing.T) {
 		t.Errorf("review body without comments = %s, want no commit_id or comments", got)
 	}
 	// A comment no head's diff can carry is refused here rather than sent.
-	for name, rc := range map[string]ReviewComment{
+	for name, rc := range map[string]ReviewInlineComment{
 		"no path":   {Line: 1, Body: "b"},
 		"root path": {Path: "/etc/passwd", Line: 1, Body: "b"},
 		"no line":   {Path: "a.go", Body: "b"},

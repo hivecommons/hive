@@ -322,9 +322,9 @@ func (r *forgeRequestRelay) serveForgeReviewPosting(ctx context.Context, path st
 	// visibly, and a refusal is retried below with every comment folded
 	// into the body - the same fold the GitHub watcher applies. The Gitea
 	// family has no range comments, so a range anchors on its last line.
-	var inline []forge.ReviewComment
+	var inline []forge.ReviewInlineComment
 	for _, rc := range req.Comments {
-		inline = append(inline, forge.ReviewComment{Path: rc.Path, Line: rc.Line, Side: rc.Side, Body: sanitize(rc.Body)})
+		inline = append(inline, forge.ReviewInlineComment{Path: rc.Path, Line: rc.Line, Side: rc.Side, Body: sanitize(rc.Body)})
 	}
 	if downgradeNote != "" {
 		// A comment the forge will accept: a downgraded approve may have had
