@@ -105,10 +105,26 @@ cat plan.txt | bd decompose <epic-id>          # or read the plan from stdin
 | `--print-prompt` | Print the architect decomposition prompt for this epic and exit without writing anything. |
 
 **This does not run an agent.** The task breakdown is read from `--plan` or
-stdin, so the trigger stays manual and the planning package carries no
-agent/tmux dependency. Wiring the architect lane's live output in place of the
-file/stdin source is later-phase work — see `cmdDecompose` in
-`src/cmd/bd/decompose.go`.
+stdin. For epics minted from an issue, Hive's daemon ingests the architect's
+plan file (`$BD_DIR/plans/<epic-id>.plan`) on each eval cycle, so you only run
+`bd decompose` to materialize a plan by hand; see
+[planning-intelligence.md](planning-intelligence.md). Because the daemon and
+the CLI share one atomic claim on the epic, the command exits with an error
+instead of duplicating children when: another writer is materializing the
+epic right now (`not decompose_pending: already decomposed or being
+decomposed`); the epic already has plan children, whether it is still marked
+pending or the daemon has already ingested it (`already has plan children`);
+or the plan has no tasks or more than `planning.MaxPlanTasks` tasks.
+
+An epic whose claim is older than `planning.DecomposeClaimStaleAfter` (its
+writer died part-way) is not refused: the command takes the claim over, closes
+the children that writer created after taking its claim (each is detached from
+the epic and tagged `plan_rolled_back_from=<epic-id>`), and keeps any older
+children. It builds the whole plan only when no older plan children remain;
+if any do, it releases the claim and exits with `already has plan children`.
+If those children cannot be closed, the
+command exits with `rolling back an abandoned decompose claim's fragment
+failed`, builds nothing, and leaves the abandoned claim in place.
 
 Decomposed children live in the architect's store (`/data/beads/architect`).
 Once the plan is approved, `bd ready` run by any other agent also lists that
