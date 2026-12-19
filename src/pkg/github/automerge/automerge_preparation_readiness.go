@@ -161,7 +161,15 @@ func (c *Engine) preparationIndependent(ctx context.Context, owner, repo string,
 		return false
 	}
 	for _, file := range af {
-		if slices.Contains(bf, file) {
+		// Only a shared path that can affect a build or test makes two
+		// refreshes collide. Documentary paths (docsOnlyRoots,
+		// docsOnlyRootFiles, root *.md) are ignored: sharing a prose line
+		// cannot invalidate either head's CI evidence, so a ready successor
+		// must not queue behind an unready front merely because both PRs
+		// touched the same contributor documentation. A shared code, script,
+		// workflow, build, asset, or config path still requires the
+		// successor to wait for the front.
+		if slices.Contains(bf, file) && !isDocsOnlyPath(file) {
 			return false
 		}
 	}

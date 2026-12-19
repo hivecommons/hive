@@ -898,7 +898,7 @@ func (s *Server) ImportRunPlan(runKey, repo, taskList string, engineName ...stri
 			return fmt.Errorf("tagging run epic: %w", err)
 		}
 	}
-	result, err := planning.DecomposeFromOutput(store, epic, taskList, planning.Options{AutoApprove: false})
+	result, err := planning.DecomposeFromOutput(store, epic, taskList, planning.Options{AutoApprove: false, Replace: true})
 	if err != nil {
 		return fmt.Errorf("importing %s plan: %w", source, err)
 	}

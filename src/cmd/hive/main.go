@@ -5702,6 +5702,7 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 			b.reporterName,
 			b.processStartedAt.UTC().Format(time.RFC3339),
 			gitShort,
+			b.cfg.HeartbeatForge(),
 		)
 		deps.startHeartbeat(b.ctx, b.hubURL, func() *spoke.HeartbeatPayload {
 			if !b.cfg.Hub.Enabled {
@@ -5988,6 +5989,9 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				ForgeKind:    heartbeatForge.Kind,
 				ForgeBaseURL: heartbeatForge.BaseURL,
 				ForgeLogin:   heartbeatForge.Login,
+				// Every repo off GitHub: the hub must not push its cluster's
+				// GitHub App identity onto this hive (#25413).
+				NoGitHubRepos: heartbeatForge.NoGitHubRepos,
 				// Read after Health above, so it reflects this beat's probe.
 				ForgeUnreachable:         b.dashSrv.ForgeUnreachable(),
 				GitHubAppRequired:        b.dashSrv.IsGitHubAppRequired(),
@@ -6373,9 +6377,10 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 						NoCadenceAgents:   b.gov.NoCadenceAgents(),
 						// Plain config reads like Repos above, so this beat does
 						// not redraw a Forgejo hive as github.com (#20181).
-						ForgeKind:    hbForge.Kind,
-						ForgeBaseURL: hbForge.BaseURL,
-						ForgeLogin:   hbForge.Login,
+						ForgeKind:     hbForge.Kind,
+						ForgeBaseURL:  hbForge.BaseURL,
+						ForgeLogin:    hbForge.Login,
+						NoGitHubRepos: hbForge.NoGitHubRepos,
 					}
 
 				}, targetSHA, b.logger)

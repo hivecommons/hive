@@ -34,7 +34,8 @@ func (c Call) String() string {
 // the CLI. Every method appends a Call; the exported fields are the answers.
 // Err, when set, is returned by every method that returns an error, except
 // the ones with their own error field (ResumeErr, AuthorizeErr, KickErr).
-// Methods that look an agent up answer "agent X not found" for a name absent
+// Methods that look an agent up answer crux.AgentNotFoundError ("agent X not
+// found") for a name absent
 // from Procs. The zero value is usable; NewRecorder pre-sizes the maps.
 type Recorder struct {
 	mu    sync.Mutex
@@ -217,7 +218,7 @@ func (r *Recorder) lookup(name string) (*crux.Process, error) {
 	defer r.mu.Unlock()
 	p, ok := r.Procs[name]
 	if !ok {
-		return nil, fmt.Errorf("agent %s not found", name)
+		return nil, crux.AgentNotFoundError{Name: name}
 	}
 	return p, nil
 }
@@ -320,40 +321,6 @@ func (r *Recorder) ResetRestartCount(name string) error {
 	r.Procs[name].RestartCount = 0
 	r.mu.Unlock()
 	return nil
-}
-
-// ---- Observer ----
-
-func (r *Recorder) GetStatus(name string) (*crux.Process, error) {
-	r.record("GetStatus", name)
-	p, err := r.lookup(name)
-	if err != nil {
-		return nil, err
-	}
-	c := copyProcess(p)
-	r.mu.Lock()
-	pane := append([]string(nil), r.Pane[name]...)
-	r.mu.Unlock()
-	if len(pane) > 0 {
-		c.SetPaneCapture(pane, tail)
-	}
-	return c, nil
-}
-
-func tail(lines []string, n int) []string {
-	if n <= 0 || n >= len(lines) {
-		return lines
-	}
-	return lines[len(lines)-n:]
-}
-
-func (r *Recorder) GetStatusFast(name string) (*crux.Process, error) {
-	r.record("GetStatusFast", name)
-	p, err := r.lookup(name)
-	if err != nil {
-		return nil, err
-	}
-	return copyProcess(p), nil
 }
 
 func (r *Recorder) AllStatuses() map[string]*crux.Process {

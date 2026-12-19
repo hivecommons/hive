@@ -758,3 +758,65 @@ func TestClaims_RelayAssignmentAndAgentClaimExcludeEachOther(t *testing.T) {
 		}
 	})
 }
+
+// An entry past expires_at is never reported as held and withholds nothing —
+// the invariant #25133 was read as violating. The list and the held set judge
+// liveness against the clock at read time, so an issue whose claim lapsed is
+// free to every producer even before the expiry tick has pruned the entry.
+func TestClaimsAPI_ExpiredClaimIsNotListedAndDoesNotWithhold(t *testing.T) {
+	_, s, l := claimsHub(t)
+	clock := time.Date(2026, 12, 19, 13, 10, 0, 0, time.UTC)
+	l.SetNow(func() time.Time { return clock })
+	res, err := l.Claim(claims.Request{
+		Repo: "myorg/repo1", Issue: 25133, Holder: "Danathar", HolderID: "c-danathar#claude",
+		Kind: claims.KindContributor, Session: "claude",
+	})
+	if err != nil || res.Outcome != claims.OutcomeClaimed {
+		t.Fatalf("seed claim: outcome=%v err=%v", res.Outcome, err)
+	}
+	listed := func() []any {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/claims", nil)
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, req)
+		var out struct {
+			Enabled bool  `json:"enabled"`
+			Claims  []any `json:"claims"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode /api/claims: %v", err)
+		}
+		if !out.Enabled {
+			t.Fatal("/api/claims reports claims disabled")
+		}
+		return out.Claims
+	}
+
+	if got := len(listed()); got != 1 {
+		t.Fatalf("/api/claims lists %d live claims, want 1", got)
+	}
+	if !l.HeldKeys("")[claims.Key("myorg/repo1", 25133)] {
+		t.Fatal("a live claim does not withhold its issue")
+	}
+
+	// Past expires_at, with NO ledger mutation: only the clock moved.
+	clock = res.Claim.ExpiresAt.Add(time.Second)
+	if got := listed(); len(got) != 0 {
+		t.Fatalf("/api/claims still lists an expired claim: %v", got)
+	}
+	if l.HeldKeys("")[claims.Key("myorg/repo1", 25133)] {
+		t.Fatal("an expired claim still withholds its issue from selection")
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/claims/myorg/repo1/25133", nil)
+	w := httptest.NewRecorder()
+	s.mux.ServeHTTP(w, req)
+	var one struct {
+		Held bool `json:"held"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &one); err != nil {
+		t.Fatalf("decode /api/claims/{repo}/{issue}: %v", err)
+	}
+	if one.Held {
+		t.Fatal("the per-issue claim route still reports an expired claim as held")
+	}
+}

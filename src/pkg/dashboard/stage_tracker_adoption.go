@@ -125,11 +125,15 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 	if rec.AdoptionBlocked(it.Head) == stagelabels.AdoptBlockedAuthorPerson {
 		// A person's PR was asked to be adopted and refused: say so on the
 		// row even though no nudge clock ever ran (hivecommons/hive#15202).
-		out := &StageTrackerAdoption{Author: it.Author, Policy: policy, Due: true, BlockedBy: stagelabels.AdoptBlockedAuthorPerson}
+		out := &StageTrackerAdoption{Author: it.Author, Policy: policy, Due: true, BlockedBy: stagelabels.AdoptBlockedAuthorPerson, Nudges: rec.NudgeCount}
 		if !rec.AdoptBlockedAt.IsZero() {
 			since := rec.AdoptBlockedAt
 			out.Since = &since
 		}
+		// The decision question built from this payload says whether the
+		// author is online (hivecommons/hive#25445): read it, never leave it
+		// false by default.
+		stageTrackerAdoptionFillPresence(out, it.Author, presence)
 		out.Text = stageTrackerAdoptionText(it.Author, *out, now)
 		return out
 	}
@@ -183,10 +187,10 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		}
 	} else if forkRefused {
 		// The engine declined this fork head: it cannot push to the fork's
-		// branch and never copies fork code into the base repository, so
-		// neither the adoption clock nor Adopt now adopts it. It stays with
-		// its author (escalateUnadoptableFork may hand it to a person after
-		// the 072 dwell).
+		// branch, so neither the adoption clock nor Adopt now adopts it in
+		// place. It stays with its author until escalateUnadoptableFork
+		// supersedes it onto hive/adopt-<n> (every guard holding) or hands
+		// it to a person after the 072 dwell.
 		out.Due, out.BlockedBy = true, stagelabels.AdoptBlockedForkRehomeRefused
 	} else if v := stageTrackerAutoAdoption(it, rec, hasRec, presence, clock, now); v.Running {
 		at := v.At
@@ -197,6 +201,24 @@ func stageTrackerAdoption(it StageTrackerItem, rec stagelabels.Record, hasRec bo
 		out.Text += "; the queued Adopt now cannot take it over"
 	}
 	return out
+}
+
+// stageTrackerAdoptionFillPresence copies the author's live presence onto a:
+// online, registered and the freshest heartbeat. A nil lookup, an empty
+// author or an unknown login leaves a unchanged (hivecommons/hive#25445).
+func stageTrackerAdoptionFillPresence(a *StageTrackerAdoption, author string, presence func(login string) (automerge.ContributorPresence, bool)) {
+	if a == nil || presence == nil || author == "" {
+		return
+	}
+	p, ok := presence(author)
+	if !ok {
+		return
+	}
+	a.AuthorOnline, a.AuthorRegistered = p.Online, p.Registered
+	if !p.LastSeen.IsZero() {
+		t := p.LastSeen
+		a.AuthorLastSeen = &t
+	}
 }
 
 // stageTrackerForkRehomeRefused reports whether the adoption engine declined
@@ -482,7 +504,7 @@ func stageTrackerAdoptionBlockedText(blockedBy, policy string) string {
 		}
 		return "author maintains this repository"
 	case stagelabels.AdoptBlockedForkRehomeRefused:
-		return "the hive cannot push to this fork's branch, so it will not adopt it; it stays with its author"
+		return "the hive cannot push to this fork's branch, so it will not adopt it; an idle head the hive can move is taken over onto its own branch, otherwise it stays with its author"
 	case stagelabels.AdoptBlockedHumanClaim:
 		return "an owner or maintainer has claimed the issue: the hive will not adopt this PR unless they release the claim"
 	case stagelabels.AdoptBlockedOperatorAdmission:

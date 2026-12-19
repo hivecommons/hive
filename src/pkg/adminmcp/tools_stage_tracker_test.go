@@ -293,6 +293,7 @@ func TestItemDecisionRequests(t *testing.T) {
 		{"close superseded", itemArgs("projectbluefin/chairlift", 639, map[string]any{"decision": "close-superseded", "superseded_by": "#700"}), map[string]any{"decision": "close-superseded", "comment": "", "type": "issue", "superseded_by": "#700"}},
 		{"adopt now", itemArgs("projectbluefin/utah-packages", 892, map[string]any{"decision": "adopt-now"}), map[string]any{"decision": "adopt", "force": true, "comment": "", "type": "pr"}},
 		{"reroute defaults to any", itemArgs("projectbluefin/utah-packages", 892, map[string]any{"decision": "reroute"}), map[string]any{"decision": "reroute", "to": "any", "comment": "", "type": "pr"}},
+		{"release to the fix queue", itemArgs("projectbluefin/utah-packages", 892, map[string]any{"decision": "release-queue"}), map[string]any{"decision": "release-queue", "comment": "", "type": "pr"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -322,6 +323,7 @@ func TestItemDecisionRefusals(t *testing.T) {
 		{"unknown", itemArgs("projectbluefin/utah-packages", 892, map[string]any{"decision": "ship-it"}), "must be one of"},
 		{"direction needs text", itemArgs("projectbluefin/chairlift", 639, map[string]any{"decision": "direction"}), "direction text"},
 		{"close-issue on a pr", itemArgs("projectbluefin/utah-packages", 892, map[string]any{"decision": "close-issue"}), "pull request"},
+		{"release-queue on an issue", itemArgs("projectbluefin/chairlift", 639, map[string]any{"decision": "release-queue"}), "is an issue"},
 		{"off board needs type", itemArgs("projectbluefin/chairlift", 9999, map[string]any{"decision": "approve"}), "type is required"},
 		{"bad type", itemArgs("projectbluefin/chairlift", 639, map[string]any{"decision": "approve", "type": "epic"}), "issue or pr"},
 		{"comment too long", itemArgs("projectbluefin/chairlift", 639, map[string]any{"decision": "direction", "comment": strings.Repeat("x", 4001)}), "exceeds"},

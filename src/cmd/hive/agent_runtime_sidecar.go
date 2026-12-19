@@ -105,6 +105,21 @@ func (h *sidecarHost) setLogger(l *slog.Logger) {
 	h.logger = l
 }
 
+// GetStatusFast answers over the wire and then translates the server's
+// not-found into the runtime's own error, so a caller asking whether an
+// agent exists (the claim liveness reaper's errors.Is(crux.ErrAgentNotFound))
+// gets the same verdict in sidecar mode as in-process. The server 404s only
+// a lookup the runtime positively answered "no such agent"; a busy manager
+// or an unreachable server answers 503 and passes through untouched —
+// unknown stays unknown, never "gone".
+func (h *sidecarHost) GetStatusFast(name string) (*crux.Process, error) {
+	p, err := h.Runtime.GetStatusFast(name)
+	if err != nil && api.IsNotFound(err) {
+		return nil, crux.AgentNotFoundError{Name: name}
+	}
+	return p, err
+}
+
 // ---- observers: fed from the event stream ----
 
 // install subscribes to the event stream once, on the first observer.
