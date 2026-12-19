@@ -3056,11 +3056,11 @@ func TestAdoptionSupersederMergedCloseRefusedMarksSupersededOpen(t *testing.T) {
 }
 
 // hivecommons/hive#14471: a `Refs #N` line travels into the superseder body;
-// hivecommons/hive#15499: an annotated `Refs #N — partial` travels as the
-// bare reference, so the copy keeps the issue link its original had.
+// hivecommons/hive#15499: an annotated `Refs #N — partial` travels as
+// `Refs #N (partial)`, so the copy keeps the issue link its original had.
 func TestAdoptionClosesCarriesRefs(t *testing.T) {
 	got := adoptionCloses("Refs #14389 — addresses root cause 2\nRefs #5\nCloses #12\nRefs #15395 - partial\nRefs #5 — again\n")
-	if len(got) != 4 || got[0] != "Refs #5" || got[1] != "Closes #12" || got[2] != "Refs #14389" || got[3] != "Refs #15395" {
+	if len(got) != 4 || got[0] != "Refs #5" || got[1] != "Closes #12" || got[2] != "Refs #14389" || got[3] != "Refs #15395 (partial)" {
 		t.Fatalf("adoptionCloses: %v", got)
 	}
 }
@@ -3075,7 +3075,7 @@ func TestAdoptionClosesCarriesRefsWithTrailingText(t *testing.T) {
 		"See Refs #99 for background\n" +
 		"Refs #98abc\n" +
 		"Refs\n#97 with context\n"
-	want := []string{"Closes #12", "Refs #24407", "Refs #21", "Refs acme/other#32", "Refs #34"}
+	want := []string{"Closes #12", "Refs #24407 (partial)", "Refs #21", "Refs acme/other#32 (partial)", "Refs #34"}
 	if got := adoptionCloses(body); !slices.Equal(got, want) {
 		t.Fatalf("adoptionCloses() = %q, want %q", got, want)
 	}
@@ -3093,6 +3093,27 @@ func TestAdoptionClosesCarriesClosingLineWithTrailingPunctuation(t *testing.T) {
 	} {
 		if got := adoptionCloses(body); !slices.Equal(got, want) {
 			t.Errorf("adoptionCloses(%q) = %q, want %q", body, got, want)
+		}
+	}
+}
+
+// A contributor's partial PR was adopted with a bare Refs line; the hive then
+// rewrote it to Fixes and the merge closed an issue with work left on it.
+func TestAdoptionClosesKeepsPartialNote(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		want []string
+	}{
+		"parenthesis":   {"Refs #25114 (partial) — relay discovery and setup implemented; dashboard link and sign-in handoff remain pending a browser-origin isolation and path-prefix design.\n", []string{"Refs #25114 (partial)"}},
+		"dash":          {"Refs #24513 — partial: this covers proposal steps 1–2. Steps 3–5 and the hub-side pause remain.\r\n", []string{"Refs #24513 (partial)"}},
+		"stays open":    {"Refs #7: stays open for the docs\n", []string{"Refs #7 (partial)"}},
+		"bare and note": {"Refs #7\nRefs #7 (partial)\n", []string{"Refs #7 (partial)"}},
+		"hive run":      {"Refs #7 (partial)\n\nHive-Run: hivecommons/hive#7\n", []string{"Refs #7 (partial)"}},
+		"other note":    {"Refs #7 — implemented by this PR\n", []string{"Refs #7"}},
+		"closing":       {"Closes #12\nRefs #7 (partial)\n", []string{"Closes #12", "Refs #7 (partial)"}},
+	} {
+		if got := adoptionCloses(tc.body); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: adoptionCloses() = %q, want %q", name, got, tc.want)
 		}
 	}
 }
