@@ -85,18 +85,23 @@ func (c *Client) reconcileStaleHumanClaimLabel(ctx context.Context, in IssueStag
 	if !installed || live {
 		return false
 	}
+	// Claims switched off at runtime leave the ledger installed (a reload only
+	// re-policies it), but the hand-applied label is then the only claim signal
+	// again: leave it alone, as on a hive booted with claims off.
+	enabled, ttl := c.issueClaimsSetting()
+	if !enabled {
+		return false
+	}
 	// A live marker claim is an explicit statement by a trusted writer and
 	// outranks the ledger's silence (the ledger's own write can have failed).
-	if enabled, ttl := c.issueClaimsSetting(); enabled {
-		owner, repo := c.splitRepo(in.Repo)
-		issue := Issue{Repo: in.Repo, Number: in.Number, UpdatedAt: in.UpdatedAt, Assignees: in.Assignees}
-		if _, markerLive, err := c.issueClaimFor(ctx, owner, repo, &issue, ttl, now); err != nil || markerLive {
-			if err != nil && logger != nil {
-				logger.Warn("claimed-by label: claim read failed; keeping the label this cycle",
-					"repo", in.Repo, "issue", in.Number, "error", err)
-			}
-			return false
+	owner, repo := c.splitRepo(in.Repo)
+	issue := Issue{Repo: in.Repo, Number: in.Number, UpdatedAt: in.UpdatedAt, Assignees: in.Assignees}
+	if _, markerLive, err := c.issueClaimFor(ctx, owner, repo, &issue, ttl, now); err != nil || markerLive {
+		if err != nil && logger != nil {
+			logger.Warn("claimed-by label: claim read failed; keeping the label this cycle",
+				"repo", in.Repo, "issue", in.Number, "error", err)
 		}
+		return false
 	}
 	if err := c.RemoveLabelsFresh(ctx, in.Repo, in.Number, claims.ClaimedByHumanLabel); err != nil { // writeback:gated: uses the stage labeler
 		if logger != nil {

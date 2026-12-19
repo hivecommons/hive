@@ -100,7 +100,7 @@ func (c *Client) defaultStageFactSink() stageengine.FactSink {
 	// A fact derived from a snapshot the issue reconciler has just overtaken
 	// must not put a stage back in the same cycle (stage_revision.go,
 	// hivecommons/hive#25097).
-	return revisionGatedFactSink{c: c, inner: sink}
+	return &revisionGatedFactSink{c: c, inner: sink}
 }
 
 // enrichTriageClearYield tells the deriver whether the hive yielded the

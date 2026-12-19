@@ -44,7 +44,8 @@ func claimLabelReconcileServer(t *testing.T, present *atomic.Bool, comments []st
 		}
 		_ = json.NewEncoder(w).Encode(out)
 	})
-	mux.HandleFunc("/repos/acme/widgets/issues/7/labels/"+claims.ClaimedByHumanLabel, func(w http.ResponseWriter, r *http.Request) {
+	// Prefix route: the client percent-encodes the label (hive%2Fclaimed-by-human), and ServeMux matches the escaped path.
+	mux.HandleFunc("/repos/acme/widgets/issues/7/labels/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodDelete {
 			t.Errorf("unexpected %s on the label", r.Method)
 		}
