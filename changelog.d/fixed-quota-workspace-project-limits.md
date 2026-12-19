@@ -1,0 +1,1 @@
+- Quota detection now recognizes Anthropic's "reached your specified workspace API usage limits" refusal and OpenAI's "Your API project has reached its spend limit" CLI error, so both latch the quota hold instead of repeating failed runs (#25477).
