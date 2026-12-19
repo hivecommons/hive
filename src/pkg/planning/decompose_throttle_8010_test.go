@@ -190,8 +190,13 @@ func TestBuildPrompt_TellsArchitectToWriteThePlanFile(t *testing.T) {
 	if strings.Contains(p, "also run") || !strings.Contains(p, "Do NOT run `bd decompose` as well") {
 		t.Errorf("prompt still asks the architect to run bd decompose alongside the plan file\n---\n%s", p)
 	}
-	if !strings.Contains(p, "If it is not set in your environment, run `bd decompose "+epic.ID+" --plan <file>`") {
+	if !strings.Contains(p, "If `$BD_DIR` is NOT set: do not write that file") || !strings.Contains(p, "run `bd decompose "+epic.ID+" --plan <file>` instead") {
 		t.Errorf("prompt has no hand-off for an architect without BD_DIR\n---\n%s", p)
+	}
+	// The "do not run bd decompose" rule binds only the BD_DIR case, so an
+	// architect without BD_DIR is not told both to run it and not to.
+	if !strings.Contains(p, "If `$BD_DIR` is set: Hive reads that file on its next cycle and creates the child tasks itself. Do NOT run `bd decompose` as well") {
+		t.Errorf("prompt does not scope the no-CLI rule to the BD_DIR case\n---\n%s", p)
 	}
 	// A bd-created epic with no issue gets no ISSUE line or read-first step.
 	bare := BuildPrompt(&beads.Bead{ID: "e9", Title: "Local epic", Type: beads.TypeEpic})

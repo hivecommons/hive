@@ -68,62 +68,72 @@ ahead of the daemon's clock, is logged as deferred each pass; one dated more
 than `planning.PlanFileFutureSkewTolerance` ahead is read as settled rather
 than waited on forever): it creates the child beads, clears
 `decompose_pending`, and renames the file to `.plan.ingested`, so the plan
-lands even if the architect never runs a command. Ingested and rejected files
-are kept under `plans/` as a record and are never pruned; delete them when you
-no longer need them. A file that yields no
-tasks (or is empty, over 1 MiB, or not a regular file) is renamed to
-`.plan.rejected` and the cause is recorded on the epic as
-`decompose_failed_reason`; so is a plan with more than
-`planning.MaxPlanTasks` tasks, since every child is a full rewrite of the
-store. The plan review panel shows the reason at once; the plan list badge
-shows it once the epic is marked stuck. A store write that fails during the
-ingest is not blamed on the plan: the children built before the failure are
-detached and closed, the file stays in place and the next pass retries the
-whole plan. If only the final write fails (clearing `decompose_pending` after
-the children exist), the children stand and the file also stays in place: a
-daemon restart before that write reaches disk reads the epic as an abandoned
-claim, rolls the children back and rebuilds them from the file; otherwise the
-file is simply left behind, and you can delete it once the plan shows in
-review. `plans/` and the plan files are opened without following
-symlinks. A symlinked `plans/`, or a `plans/` whose mode the daemon cannot
-enforce, is refused for the whole store: the refusal is logged and nothing in
-that store is ingested that pass. A symlinked plan file fails only its own
-epic: it is rejected like any other unusable plan file, and the store's other
-epics are still ingested. Ingest only acts on epics still pending: one that
-already has children only has its marker cleared, with or without a plan file;
-one without children is materialized, and the switch out of pending is an
-atomic claim on the epic decided against the store's current state, so a
-re-run or a concurrent `bd decompose <epic-id> --plan <file>` never duplicates
-the children. A claim older than `planning.DecomposeClaimStaleAfter` (its
-writer died mid-way) is taken over by whichever reclaimer reaches it first:
-the next ingest pass hands it back to pending, and a `bd decompose` or a
-dashboard run-plan import of the epic takes it over directly (even while
-planning is disallowed), so the epic is not left stuck. Either way, any
-children that writer created after taking the claim are a fragment of the
-plan, so they are detached and closed (tagged `plan_rolled_back_from`) while
-the reclaimer holds the claim, and the whole plan is materialized again;
-children older than the claim are kept. If closing the fragment cannot be
-written to the store, the abandoned claim is left in place and nothing is
-built on top of it: the ingest logs the epic as deferred and retries next
-pass, and `bd decompose` exits with the error.
-While a claim is held the epic still counts as queued in the plan list and on
-the PLANNING tile, and the auto-approve sweep leaves its draft alone; once the
-claim is stale the epic shows as stuck, so an epic whose claim was abandoned
-while planning is disallowed (and the ingest does not run) is still visible.
-The ingest pass also creates `plans/`, even when nothing is pending, so it
-exists before any kick made from an eval cycle; an architect kicked from the
-dashboard before a freshly upgraded hive has run its first cycle can find it
-missing. The prompt asks the architect to run `bd decompose` only when it
-cannot use the file: for an epic whose ID cannot name a plan file, and when
-`$BD_DIR` is not set in its environment. Otherwise it is told to write the file
-and not to run `bd decompose` as well; operators
-can still run it on a plan file to materialize the children immediately, and
-once the daemon has ingested an epic a later `bd decompose` of it is refused
-(`decomposed_at` stays on the epic) rather than building a second child set.
-An epic whose ID cannot name a file under `plans/` (an imported bead with a
-path separator in its ID) is prompted to use `bd decompose` instead, and the
-ingest logs that every pass. Once the children exist, the plan appears in the
-plan-review view for your approval.
+lands even if the architect never runs a command. Once the children exist,
+the plan appears in the plan-review view for your approval.
+
+**Rejected plans.** Ingested and rejected files are kept under `plans/` as a
+record and are never pruned; delete them when you no longer need them. A file
+that yields no tasks (or is empty, over 1 MiB, or not a regular file) is
+renamed to `.plan.rejected` and the cause is recorded on the epic as
+`decompose_failed_reason`; so is a plan with more than `planning.MaxPlanTasks`
+tasks, since every child is a full rewrite of the store. The plan review panel
+shows the reason at once; the plan list badge shows it once the epic is marked
+stuck.
+
+**Store write failures.** A store write that fails during the ingest is not
+blamed on the plan: the children built before the failure are detached and
+closed, the file stays in place and the next pass retries the whole plan. If
+only the final write fails (clearing `decompose_pending` after the children
+exist), the children stand and the file also stays in place: a daemon restart
+before that write reaches disk reads the epic as an abandoned claim, rolls the
+children back and rebuilds them from the file; otherwise the file is simply
+left behind, and you can delete it once the plan shows in review.
+
+**Links.** `plans/` and the plan files are opened without following symlinks.
+A symlinked `plans/`, or a `plans/` whose mode the daemon cannot enforce, is
+refused for the whole store: the refusal is logged and nothing in that store is
+ingested that pass. A symlinked plan file, or one with more than one hard link,
+fails only its own epic: it is rejected like any other unusable plan file, and
+the store's other epics are still ingested.
+
+**Claims.** Ingest only acts on epics still pending: one that already has
+children only has its marker cleared, with or without a plan file; one without
+children is materialized, and the switch out of pending is an atomic claim on
+the epic decided against the store's current state, so a re-run or a
+concurrent `bd decompose <epic-id> --plan <file>` never duplicates the
+children. A claim older than `planning.DecomposeClaimStaleAfter` (its writer
+died mid-way) is taken over by whichever reclaimer reaches it first: the next
+ingest pass hands it back to pending, and a `bd decompose` or a dashboard
+run-plan import of the epic takes it over directly (even while planning is
+disallowed), so the epic is not left stuck. Either way, any children that
+writer created after taking the claim are a fragment of the plan, so they are
+detached and closed (tagged `plan_rolled_back_from`) while the reclaimer holds
+the claim. Children older than the claim are kept; if none are left the whole
+plan is materialized again, and if any are, the epic counts as already
+decomposed (the ingest clears its marker, `bd decompose` exits with `already
+has plan children`). If closing the fragment cannot be written to the store,
+the abandoned claim is left in place and nothing is built on top of it: the
+ingest logs the epic as deferred and retries next pass, and `bd decompose`
+exits with the error.
+
+**Visibility.** While a claim is held the epic still counts as queued in the
+plan list and on the PLANNING tile, and the auto-approve sweep leaves its draft
+alone; once the claim is stale the epic shows as stuck, so an epic whose claim
+was abandoned while planning is disallowed (and the ingest does not run) is
+still visible. The ingest pass also creates `plans/`, even when nothing is
+pending, so it exists before any kick made from an eval cycle; an architect
+kicked from the dashboard before a freshly upgraded hive has run its first
+cycle can find it missing.
+
+**When the prompt names `bd decompose`.** The prompt asks the architect to run
+`bd decompose` only when it cannot use the file: for an epic whose ID cannot
+name a file under `plans/` (an imported bead with a path separator in its ID;
+the ingest logs that every pass), and when `$BD_DIR` is not set in its
+environment. Otherwise it is told to write the file and not to run
+`bd decompose` as well. Operators can still run it on a plan file to
+materialize the children immediately; once the daemon has ingested an epic a
+later `bd decompose` of it is refused (`decomposed_at` stays on the epic)
+rather than building a second child set.
 
 The label trigger does **not** kick the architect every cycle. A pending epic is
 kicked once, then left alone for 30 minutes (`planning.DecomposeRekickAfter`)
