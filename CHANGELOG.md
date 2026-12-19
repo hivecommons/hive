@@ -11,6 +11,14 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.337.3)
+
+### Fixed
+
+- A relay running the `litellm` backend (Claude Code pointed at a LiteLLM proxy) now classifies its pane as the Claude Code UI it actually draws, instead of falling through to the generic shell branch: readiness no longer reads a `$` shell prompt as a ready CLI, and a finished turn is recognised as complete rather than staying busy forever. A timed-out tmux session probe is also no longer mistaken for a dead session, so a loaded machine cannot send the relay into a recreate/`duplicate session` loop while holding a task ([#24851](https://github.com/hivecommons/hive/issues/24851)).
+- After "Let hive decide" gives a direction on a fork PR the hive cannot adopt (`fork-rehome-refused`), the Activity Monitor no longer shows "adopt due to no response" on `070-fixing` once the author stays silent; the row keeps its decision park and says the hive cannot adopt this fork head ([#25440](https://github.com/hivecommons/hive/issues/25440)).
+- The activity monitor no longer asks whether to take over a PR because its author "has been offline for Nh" while that author's relay is online: a PR whose adoption is blocked because its author is a person now reads the author's live presence and nudge count, so the question says "is online but has not answered N nudges" when they are connected ([#25445](https://github.com/hivecommons/hive/issues/25445)).
+
 ## 2026-12-19 (v6.337.2)
 
 ### Fixed
