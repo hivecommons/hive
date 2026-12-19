@@ -277,3 +277,25 @@ func TestReworkCall_DisabledByConfig(t *testing.T) {
 		t.Fatal("disabled rule released a claim")
 	}
 }
+
+// Automatic upkeep is not acceptance: the lease renewal riding every progress
+// message and the PR-held re-hold both fire OnClaimed as a renewal, and an
+// online holder must not accept a rework call just by staying connected.
+func TestReworkCall_AutomaticUpkeepIsNotAcceptance(t *testing.T) {
+	hub, _, l := reworkPolicyHub(t, stagelabels.ReturnedToContributor, "check-failing:unit")
+	t0 := time.Now()
+
+	if offered, _ := hub.sweepReworkOffers(t0); offered != 1 {
+		t.Fatalf("offered=%d, want 1", offered)
+	}
+	hub.renewClaimForLease("c-worker#a", "myorg/repo1", 100)
+	hub.withoutReworkAcceptance(claims.Key("myorg/repo1", 100), func() {
+		l.HoldForPR("c-worker#a", claims.Key("myorg/repo1", 100), "myorg/repo1", 201)
+	})
+	if views := hub.reworkOffersForView(t0); len(views) != 1 || views[0].Accepted {
+		t.Fatalf("upkeep accepted the call: %+v", views)
+	}
+	if _, released := hub.sweepReworkOffers(t0.Add(61 * time.Second)); released != 1 {
+		t.Fatalf("released=%d, want 1: a renewal by upkeep must not save the claim", released)
+	}
+}

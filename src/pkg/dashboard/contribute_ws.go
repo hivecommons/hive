@@ -1840,6 +1840,7 @@ type ContributeWSHub struct {
 	// reworkUnclaimed counts the claims this rule has released since start.
 	// Guarded by reworkMu.
 	reworkOffers    map[string]*reworkOfferState
+	reworkUpkeep    map[string]int // claim key -> in-flight hub-initiated writes (see withoutReworkAcceptance)
 	reworkUnclaimed int
 	reworkMu        sync.Mutex
 	// claimCommenter is the forge seam issue claims are posted through

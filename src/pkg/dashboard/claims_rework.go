@@ -30,9 +30,13 @@ package dashboard
 // re-claiming the item goes through claims.Ledger.Claim, which fires the
 // ledger's OnClaimed hook (InstallClaimHooks). noteReworkAccepted is appended to
 // that same hook, so the "renew", "re-claim" and relay claim-on-start paths all
-// count without a new wire mechanism. The PR-held claim's internal
-// HoldForPR renewal does not fire OnClaimed (nothing about the claim changed)
-// and so is not mistaken for an acceptance.
+// count without a new wire mechanism. The hub's own automatic upkeep is NOT an
+// acceptance: the lease renewal that rides every progress, park and pause
+// message (renewClaimForLease) and the PR-held sweep's HoldForPR re-hold both
+// reach OnClaimed as OutcomeRenewed, so they run under
+// withoutReworkAcceptance, which makes noteReworkAccepted ignore them. Without
+// that an online holder would accept every call just by staying connected,
+// which is the failure this rule exists to end.
 //
 // Expiry releases through claims.Ledger.ReleaseClaimRevision — the primitive the
 // disconnect release and the liveness reaper end at — with the revision observed
@@ -202,6 +206,10 @@ func (h *ContributeWSHub) noteReworkAccepted(c claims.Claim, outcome claims.Outc
 	}
 	key := c.Key()
 	h.reworkMu.Lock()
+	if h.reworkUpkeep[key] > 0 {
+		h.reworkMu.Unlock()
+		return
+	}
 	offer := h.reworkOffers[key]
 	if offer == nil || offer.Accepted {
 		h.reworkMu.Unlock()
@@ -220,6 +228,33 @@ func (h *ContributeWSHub) noteReworkAccepted(c claims.Claim, outcome claims.Outc
 	h.reworkMu.Unlock()
 	h.logger.Info("[claims] rework call accepted: claim renewed inside the acceptance window",
 		"issue", key, "holder", c.Holder, "kind", c.Kind, "pr", prKey, "reason", reason)
+}
+
+// withoutReworkAcceptance runs fn, a hub-initiated claim write (lease upkeep or
+// the PR-held re-hold), so that the OnClaimed hook it fires does not count as
+// the holder accepting a rework call on key. The suppression is per claim key
+// and lasts only for fn; an explicit renew or re-claim that lands on the same
+// key inside that instant is also ignored, which costs the holder at most one
+// retry inside a window of at least 15s.
+func (h *ContributeWSHub) withoutReworkAcceptance(key string, fn func()) {
+	if h == nil {
+		fn()
+		return
+	}
+	h.reworkMu.Lock()
+	if h.reworkUpkeep == nil {
+		h.reworkUpkeep = make(map[string]int)
+	}
+	h.reworkUpkeep[key]++
+	h.reworkMu.Unlock()
+	defer func() {
+		h.reworkMu.Lock()
+		if h.reworkUpkeep[key]--; h.reworkUpkeep[key] <= 0 {
+			delete(h.reworkUpkeep, key)
+		}
+		h.reworkMu.Unlock()
+	}()
+	fn()
 }
 
 // sweepReworkOffers makes or expires the rework calls for this pass and reports
