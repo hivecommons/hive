@@ -245,7 +245,7 @@ STABLE_CHANNEL_DEFAULT=stable
 LATEST_CHANNEL_DEFAULT=latest
 PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" \
   MOCK_STABLE_DIGEST=sha256:stable MOCK_LATEST_DIGEST=sha256:v5latest \
-  reconcile_latest_from_stable ghcr.io/hivecommons/hive false hive
+  reconcile_latest_from_stable ghcr.io/hivecommons false hive
 create_line=$(grep -F -- 'ghcr.io/hivecommons/hive:stable@sha256:stable' "$capture" 2>/dev/null | head -n 1 || true)
 if [[ $create_line == *'-t ghcr.io/hivecommons/hive:latest'* ]]; then
   pass "the hold path reconciles latest from the stable digest alone"
@@ -255,14 +255,14 @@ fi
 rm -f "$capture"
 PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" \
   MOCK_STABLE_DIGEST=sha256:stable MOCK_LATEST_DIGEST=sha256:stable \
-  reconcile_latest_from_stable ghcr.io/hivecommons/hive false hive
+  reconcile_latest_from_stable ghcr.io/hivecommons false hive
 if [[ -e $capture ]]; then
   bad "the hold path re-created latest when it already matched stable"
 else
   pass "the hold path is a no-op when latest already matches stable"
 fi
 if PATH="$tmp/bin:$PATH" MOCK_CAPTURE="$capture" MOCK_LATEST_FAILURE=1 \
-    reconcile_latest_from_stable ghcr.io/hivecommons/hive false hive >/dev/null 2>&1; then
+    reconcile_latest_from_stable ghcr.io/hivecommons false hive >/dev/null 2>&1; then
   bad "the hold path treated a latest inspection failure as stale"
 elif [[ -e $capture ]]; then
   bad "the hold path moved latest after an inspection failure"
