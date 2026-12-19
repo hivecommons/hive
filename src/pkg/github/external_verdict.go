@@ -31,6 +31,13 @@ import (
 // the hive's App identity, and records the verdict through the SAME
 // recordReviewVerdict path a resident verdict uses. Nothing here keeps a
 // second counter or writes a second artifact.
+//
+// An external verdict binds no dispatch record, so the relay's
+// dispatch-gated governor wake does not fire for it. SubmitExternalVerdict
+// therefore asks for the same wake itself: that eval cycle aggregates the
+// report into review-verdicts.json and republishes the Activity Monitor's
+// tracker, so the "Review n/5" chevrons advance within the same timeframe as
+// a resident verdict's instead of waiting for the next scheduled cycle.
 
 // ExternalVerdictStatus is the outcome kind of an external verdict
 // submission. The dashboard maps it to an HTTP status; the client always
@@ -494,6 +501,17 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 		}
 		return out, nil
 	}
+	// The same wake the resident watcher gets: recordReviewVerdict notifies the
+	// governor only for a verdict bound to a dispatch record, and an external
+	// verdict binds none (advisoryVerdictAuthorized, Dispatched=false), so it
+	// would record and then wait for the next scheduled eval cycle. That cycle
+	// is what turns the per-perspective report into the review-verdicts.json
+	// aggregate the Activity Monitor reads and what publishes the status that
+	// drops the tracker cache, so without this wake the PR kept its old
+	// "Review n/5" chevrons long after the verdict was recorded. The waker
+	// coalesces, so the overlap with a dispatched external verdict costs one
+	// cycle at most.
+	c.notifyReviewVerdict(repo, req.Number)
 	// The same follow-through the resident watcher performs after a recorded
 	// verdict: the evidence bundle and the activity notification.
 	now := time.Now().UTC()
