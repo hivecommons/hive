@@ -1,1 +1,0 @@
-- On Kubernetes boot, the entrypoint now logs one WARN listing the config keys (never values) where the merged config differs from the ConfigMap seed, and the stale comment that said the ConfigMap owns `acmm_level` is corrected ([#25479](https://github.com/hivecommons/hive/issues/25479)).

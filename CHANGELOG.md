@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-19 (v6.337.1)
+
+### Fixed
+
+- A fix dispatch nobody is working no longer holds a PR's rework: the stage tracker and the takeover gates now read only live dispatches (a live lease, or one handed out inside the 60-second acceptance window), so an expired or never-leased dispatch can no longer disable Adopt now, Reroute and Release for hours on an author who is offline. Fixes hivecommons/hive#25168.
+- An issue the Activity Monitor shows as claimed from its claim record, while its labels still say `stage/010-actionable`, now reads "Claimed; work is about to start" instead of "Triaged and eligible; waiting for the scanner to pick it up" ([#25443](https://github.com/hivecommons/hive/issues/25443)).
+- Fleet work no longer shows a hive agent "fixing PR" on a pull request for hours after the fix request went stale; fix requests older than two hours, or with no dispatch time, are left out, as the Activity monitor already does (#25451).
+- On Kubernetes boot, the entrypoint now logs one WARN listing the config keys (never values) where the merged config differs from the ConfigMap seed, and the stale comment that said the ConfigMap owns `acmm_level` is corrected ([#25479](https://github.com/hivecommons/hive/issues/25479)).
+- Hive's daemon now ingests the architect's decomposition plan itself: the architect writes it to `$BD_DIR/plans/<epic>.plan` and the next eval cycle creates the child beads and clears `decompose_pending`, so a plan no longer stalls when the model skips `bd decompose`. A plan that cannot be parsed, or no plan within the attempt cap, records `decompose_failed_reason` on the epic and in the plan review panel (hivecommons/hive#25156).
+
 ## 2026-12-19 (v6.337.0)
 
 ### Added
